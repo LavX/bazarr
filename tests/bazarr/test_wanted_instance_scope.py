@@ -7,95 +7,107 @@ import pytest
 from sqlalchemy import insert, select
 
 
-pytestmark = pytest.mark.usefixtures('languages_loaded')
+pytestmark = pytest.mark.usefixtures("languages_loaded")
 
 
 def _seed_colliding_episodes(session):
     from app.database import TableEpisodes, TableShows
 
-    session.execute(insert(TableShows).values(
-        id=100,
-        sonarrSeriesId=10,
-        arr_instance_id=1,
-        path="/series/default",
-        title="Default",
-        imdbId="tt-default",
-        tvdbId=100,
-    ))
-    session.execute(insert(TableShows).values(
-        id=200,
-        sonarrSeriesId=10,
-        arr_instance_id=2,
-        path="/series/anime",
-        title="Anime",
-        imdbId="tt-anime",
-        tvdbId=200,
-    ))
-    session.execute(insert(TableEpisodes).values(
-        id=101,
-        series_id=100,
-        sonarrSeriesId=10,
-        sonarrEpisodeId=20,
-        arr_instance_id=1,
-        path="/series/default/s01e01.mkv",
-        title="Pilot",
-        season=1,
-        episode=1,
-        audio_language="English",
-        sceneName="Default.Scene",
-        missing_subtitles="['en']",
-        failedAttempts="[]",
-        subtitles="[]",
-    ))
-    session.execute(insert(TableEpisodes).values(
-        id=201,
-        series_id=200,
-        sonarrSeriesId=10,
-        sonarrEpisodeId=20,
-        arr_instance_id=2,
-        path="/series/anime/s01e01.mkv",
-        title="Pilot",
-        season=1,
-        episode=1,
-        audio_language="Japanese",
-        sceneName="Anime.Scene",
-        missing_subtitles="['en']",
-        failedAttempts="[]",
-        subtitles="[]",
-    ))
+    session.execute(
+        insert(TableShows).values(
+            id=100,
+            sonarrSeriesId=10,
+            arr_instance_id=1,
+            path="/series/default",
+            title="Default",
+            imdbId="tt-default",
+            tvdbId=100,
+        )
+    )
+    session.execute(
+        insert(TableShows).values(
+            id=200,
+            sonarrSeriesId=10,
+            arr_instance_id=2,
+            path="/series/anime",
+            title="Anime",
+            imdbId="tt-anime",
+            tvdbId=200,
+        )
+    )
+    session.execute(
+        insert(TableEpisodes).values(
+            id=101,
+            series_id=100,
+            sonarrSeriesId=10,
+            sonarrEpisodeId=20,
+            arr_instance_id=1,
+            path="/series/default/s01e01.mkv",
+            title="Pilot",
+            season=1,
+            episode=1,
+            audio_language="English",
+            sceneName="Default.Scene",
+            missing_subtitles="['en']",
+            failedAttempts="[]",
+            subtitles="[]",
+        )
+    )
+    session.execute(
+        insert(TableEpisodes).values(
+            id=201,
+            series_id=200,
+            sonarrSeriesId=10,
+            sonarrEpisodeId=20,
+            arr_instance_id=2,
+            path="/series/anime/s01e01.mkv",
+            title="Pilot",
+            season=1,
+            episode=1,
+            audio_language="Japanese",
+            sceneName="Anime.Scene",
+            missing_subtitles="['en']",
+            failedAttempts="[]",
+            subtitles="[]",
+        )
+    )
 
 
 def _seed_colliding_movies(session):
     from app.database import TableMovies
 
-    session.execute(insert(TableMovies).values(
-        id=301,
-        radarrId=30,
-        arr_instance_id=1,
-        path="/movies/default.mkv",
-        title="Default Movie",
-        tmdbId="300",
-        imdbId="tt-default",
-        audio_language="English",
-        sceneName="Default.Movie",
-        missing_subtitles="['en']",
-        failedAttempts="[]",
-        subtitles="[]",
-    ))
-    session.execute(insert(TableMovies).values(
-        id=303,
-        radarrId=30,
-        arr_instance_id=3,
-        path="/movies/uhd.mkv",
-        title="UHD Movie",
-        tmdbId="303",
-        imdbId="tt-uhd",
-        audio_language="English",
-        sceneName="UHD.Movie",
-        missing_subtitles="['en']",
-        failedAttempts="[]",
-        subtitles="[]",
-    ))
+    session.execute(
+        insert(TableMovies).values(
+            id=301,
+            radarrId=30,
+            arr_instance_id=1,
+            path="/movies/default.mkv",
+            title="Default Movie",
+            tmdbId="300",
+            imdbId="tt-default",
+            audio_language="English",
+            sceneName="Default.Movie",
+            missing_subtitles="['en']",
+            failedAttempts="[]",
+            subtitles="[]",
+        )
+    )
+    session.execute(
+        insert(TableMovies).values(
+            id=303,
+            radarrId=30,
+            arr_instance_id=3,
+            path="/movies/uhd.mkv",
+            title="UHD Movie",
+            tmdbId="303",
+            imdbId="tt-uhd",
+            audio_language="English",
+            sceneName="UHD.Movie",
+            missing_subtitles="['en']",
+            failedAttempts="[]",
+            subtitles="[]",
+        )
+    )
 
 
 def _download_result(path):
@@ -112,7 +124,9 @@ def _download_result(path):
     )
 
 
-def test_wanted_episode_failed_attempts_are_scoped_to_requested_instance(schema_session, monkeypatch):
+def test_wanted_episode_failed_attempts_are_scoped_to_requested_instance(
+    schema_session, monkeypatch
+):
     from app.database import TableEpisodes
     import subtitles.wanted.series as wanted_series
 
@@ -122,11 +136,18 @@ def test_wanted_episode_failed_attempts_are_scoped_to_requested_instance(schema_
     monkeypatch.setattr(wanted_series, "get_providers", lambda: ["provider"])
     monkeypatch.setattr(wanted_series, "get_audio_profile_languages", lambda value: [])
     monkeypatch.setattr(wanted_series, "get_profiles_list", lambda profile_id: None)
-    monkeypatch.setattr(wanted_series, "is_search_active", lambda desired_language, attempt_string: True)
-    monkeypatch.setattr(wanted_series, "updateFailedAttempts",
-                        lambda desired_language, attempt_string: "scoped-attempt")
+    monkeypatch.setattr(
+        wanted_series, "is_search_active", lambda desired_language, attempt_string: True
+    )
+    monkeypatch.setattr(
+        wanted_series,
+        "updateFailedAttempts",
+        lambda desired_language, attempt_string: "scoped-attempt",
+    )
     monkeypatch.setattr(wanted_series, "generate_subtitles", lambda *args, **kwargs: [])
-    monkeypatch.setattr(wanted_series.path_mappings, "path_replace", lambda value: value)
+    monkeypatch.setattr(
+        wanted_series.path_mappings, "path_replace", lambda value: value
+    )
 
     wanted_series.wanted_download_subtitles(20, arr_instance_id=2)
 
@@ -139,7 +160,9 @@ def test_wanted_episode_failed_attempts_are_scoped_to_requested_instance(schema_
     assert rows == [(1, "[]"), (2, "scoped-attempt")]
 
 
-def test_wanted_movie_failed_attempts_are_scoped_to_requested_instance(schema_session, monkeypatch):
+def test_wanted_movie_failed_attempts_are_scoped_to_requested_instance(
+    schema_session, monkeypatch
+):
     from app.database import TableMovies
     import subtitles.wanted.movies as wanted_movies
 
@@ -149,11 +172,18 @@ def test_wanted_movie_failed_attempts_are_scoped_to_requested_instance(schema_se
     monkeypatch.setattr(wanted_movies, "get_providers", lambda: ["provider"])
     monkeypatch.setattr(wanted_movies, "get_audio_profile_languages", lambda value: [])
     monkeypatch.setattr(wanted_movies, "get_profiles_list", lambda profile_id: None)
-    monkeypatch.setattr(wanted_movies, "is_search_active", lambda desired_language, attempt_string: True)
-    monkeypatch.setattr(wanted_movies, "updateFailedAttempts",
-                        lambda desired_language, attempt_string: "scoped-attempt")
+    monkeypatch.setattr(
+        wanted_movies, "is_search_active", lambda desired_language, attempt_string: True
+    )
+    monkeypatch.setattr(
+        wanted_movies,
+        "updateFailedAttempts",
+        lambda desired_language, attempt_string: "scoped-attempt",
+    )
     monkeypatch.setattr(wanted_movies, "generate_subtitles", lambda *args, **kwargs: [])
-    monkeypatch.setattr(wanted_movies.path_mappings, "path_replace_movie", lambda value: value)
+    monkeypatch.setattr(
+        wanted_movies.path_mappings, "path_replace_movie", lambda value: value
+    )
 
     wanted_movies.wanted_download_subtitles_movie(30, arr_instance_id=3)
 
@@ -177,12 +207,18 @@ def test_wanted_episode_history_log_receives_owner(schema_session, monkeypatch):
     monkeypatch.setattr(wanted_series, "get_providers", lambda: ["provider"])
     monkeypatch.setattr(wanted_series, "get_audio_profile_languages", lambda value: [])
     monkeypatch.setattr(wanted_series, "get_profiles_list", lambda profile_id: None)
-    monkeypatch.setattr(wanted_series, "generate_subtitles", lambda *args, **kwargs: [result])
+    monkeypatch.setattr(
+        wanted_series, "generate_subtitles", lambda *args, **kwargs: [result]
+    )
     monkeypatch.setattr(wanted_series, "store_subtitles", lambda *args, **kwargs: None)
     monkeypatch.setattr(wanted_series, "history_log", mock_history_log)
     monkeypatch.setattr(wanted_series, "event_stream", lambda *args, **kwargs: None)
-    monkeypatch.setattr(wanted_series, "send_notifications", lambda *args, **kwargs: None)
-    monkeypatch.setattr(wanted_series.path_mappings, "path_replace", lambda value: value)
+    monkeypatch.setattr(
+        wanted_series, "send_notifications", lambda *args, **kwargs: None
+    )
+    monkeypatch.setattr(
+        wanted_series.path_mappings, "path_replace", lambda value: value
+    )
 
     wanted_series.wanted_download_subtitles(20, arr_instance_id=2)
 
@@ -200,19 +236,29 @@ def test_wanted_movie_history_log_receives_owner(schema_session, monkeypatch):
     monkeypatch.setattr(wanted_movies, "get_providers", lambda: ["provider"])
     monkeypatch.setattr(wanted_movies, "get_audio_profile_languages", lambda value: [])
     monkeypatch.setattr(wanted_movies, "get_profiles_list", lambda profile_id: None)
-    monkeypatch.setattr(wanted_movies, "generate_subtitles", lambda *args, **kwargs: [result])
-    monkeypatch.setattr(wanted_movies, "store_subtitles_movie", lambda *args, **kwargs: None)
+    monkeypatch.setattr(
+        wanted_movies, "generate_subtitles", lambda *args, **kwargs: [result]
+    )
+    monkeypatch.setattr(
+        wanted_movies, "store_subtitles_movie", lambda *args, **kwargs: None
+    )
     monkeypatch.setattr(wanted_movies, "history_log_movie", mock_history_log)
     monkeypatch.setattr(wanted_movies, "event_stream", lambda *args, **kwargs: None)
-    monkeypatch.setattr(wanted_movies, "send_notifications_movie", lambda *args, **kwargs: None)
-    monkeypatch.setattr(wanted_movies.path_mappings, "path_replace_movie", lambda value: value)
+    monkeypatch.setattr(
+        wanted_movies, "send_notifications_movie", lambda *args, **kwargs: None
+    )
+    monkeypatch.setattr(
+        wanted_movies.path_mappings, "path_replace_movie", lambda value: value
+    )
 
     wanted_movies.wanted_download_subtitles_movie(30, arr_instance_id=3)
 
     mock_history_log.assert_called_once_with(1, 30, result, arr_instance_id=3)
 
 
-def test_wanted_episode_translation_metadata_uses_requested_instance(schema_session, monkeypatch):
+def test_wanted_episode_translation_metadata_uses_requested_instance(
+    schema_session, monkeypatch
+):
     import subtitles.wanted.series as wanted_series
 
     _seed_colliding_episodes(schema_session)
@@ -234,20 +280,43 @@ def test_wanted_episode_translation_metadata_uses_requested_instance(schema_sess
 
     monkeypatch.setattr(wanted_series, "database", schema_session)
     monkeypatch.setattr(wanted_series, "get_audio_profile_languages", lambda value: [])
-    monkeypatch.setattr(wanted_series, "get_profiles_list", lambda profile_id: {
-        "items": [{"language": "hu", "translate_from": "en", "forced": "False", "hi": "False"}]
-    })
-    monkeypatch.setattr(wanted_series, "_find_existing_subtitle_path",
-                        lambda subtitles, source_lang, path_replace_fn=None: "/series/anime/s01e01.en.srt")
-    monkeypatch.setattr(wanted_series, "settings",
-                        SimpleNamespace(
-                            general=SimpleNamespace(use_whisper_fallback=False),
-                            translator=SimpleNamespace(min_source_score=0),
-                        ))
+    monkeypatch.setattr(
+        wanted_series,
+        "get_profiles_list",
+        lambda profile_id: {
+            "items": [
+                {
+                    "language": "hu",
+                    "translate_from": "en",
+                    "forced": "False",
+                    "hi": "False",
+                }
+            ]
+        },
+    )
+    monkeypatch.setattr(
+        wanted_series,
+        "_find_existing_subtitle_path",
+        lambda subtitles, source_lang, path_replace_fn=None: (
+            "/series/anime/s01e01.en.srt"
+        ),
+    )
+    monkeypatch.setattr(
+        wanted_series,
+        "settings",
+        SimpleNamespace(
+            general=SimpleNamespace(use_whisper_fallback=False),
+            translator=SimpleNamespace(min_source_score=0),
+        ),
+    )
     monkeypatch.setattr(wanted_series, "jobs_queue", mock_jobs_queue)
     monkeypatch.setattr(wanted_series, "generate_subtitles", lambda *args, **kwargs: [])
-    monkeypatch.setattr(wanted_series.path_mappings, "path_replace", lambda value: value)
-    monkeypatch.setattr("subtitles.tools.translate.main.translate_subtitles_file", mock_translate)
+    monkeypatch.setattr(
+        wanted_series.path_mappings, "path_replace", lambda value: value
+    )
+    monkeypatch.setattr(
+        "subtitles.tools.translate.main.translate_subtitles_file", mock_translate
+    )
 
     wanted_series._wanted_episode(episode, providers_list=[])
 
@@ -257,7 +326,9 @@ def test_wanted_episode_translation_metadata_uses_requested_instance(schema_sess
     assert metadata.tvdbId == 200
 
 
-def test_wanted_movie_translation_metadata_uses_requested_instance(schema_session, monkeypatch):
+def test_wanted_movie_translation_metadata_uses_requested_instance(
+    schema_session, monkeypatch
+):
     import subtitles.wanted.movies as wanted_movies
 
     _seed_colliding_movies(schema_session)
@@ -278,20 +349,41 @@ def test_wanted_movie_translation_metadata_uses_requested_instance(schema_sessio
 
     monkeypatch.setattr(wanted_movies, "database", schema_session)
     monkeypatch.setattr(wanted_movies, "get_audio_profile_languages", lambda value: [])
-    monkeypatch.setattr(wanted_movies, "get_profiles_list", lambda profile_id: {
-        "items": [{"language": "hu", "translate_from": "en", "forced": "False", "hi": "False"}]
-    })
-    monkeypatch.setattr(wanted_movies, "_find_existing_subtitle_path",
-                        lambda subtitles, source_lang, path_replace_fn=None: "/movies/uhd.en.srt")
-    monkeypatch.setattr(wanted_movies, "settings",
-                        SimpleNamespace(
-                            general=SimpleNamespace(use_whisper_fallback=False),
-                            translator=SimpleNamespace(min_source_score=0),
-                        ))
+    monkeypatch.setattr(
+        wanted_movies,
+        "get_profiles_list",
+        lambda profile_id: {
+            "items": [
+                {
+                    "language": "hu",
+                    "translate_from": "en",
+                    "forced": "False",
+                    "hi": "False",
+                }
+            ]
+        },
+    )
+    monkeypatch.setattr(
+        wanted_movies,
+        "_find_existing_subtitle_path",
+        lambda subtitles, source_lang, path_replace_fn=None: "/movies/uhd.en.srt",
+    )
+    monkeypatch.setattr(
+        wanted_movies,
+        "settings",
+        SimpleNamespace(
+            general=SimpleNamespace(use_whisper_fallback=False),
+            translator=SimpleNamespace(min_source_score=0),
+        ),
+    )
     monkeypatch.setattr(wanted_movies, "jobs_queue", mock_jobs_queue)
     monkeypatch.setattr(wanted_movies, "generate_subtitles", lambda *args, **kwargs: [])
-    monkeypatch.setattr(wanted_movies.path_mappings, "path_replace_movie", lambda value: value)
-    monkeypatch.setattr("subtitles.tools.translate.main.translate_subtitles_file", mock_translate)
+    monkeypatch.setattr(
+        wanted_movies.path_mappings, "path_replace_movie", lambda value: value
+    )
+    monkeypatch.setattr(
+        "subtitles.tools.translate.main.translate_subtitles_file", mock_translate
+    )
 
     wanted_movies._wanted_movie(movie, providers_list=[])
 

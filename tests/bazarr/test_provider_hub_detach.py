@@ -5,6 +5,7 @@ The pools, the registry and the state are real. The workers are fakes that recor
 calls that are "in flight" are provider calls that wait on an event, so each race below is a real overlap of threads and
 not a sequence of mocks.
 """
+
 import threading
 import time
 
@@ -87,9 +88,18 @@ def _provider_class(name, worker, *, gate=None, started=None, record=None):
 
 
 def _row(plugin_id=PLUGIN, **extra):
-    row = {"provider_id": plugin_id, "name": plugin_id.title(), "active_version": "1.0.0", "state": "active",
-           "pending_restart": False, "enabled": True, "trusted": True, "source_id": "official", "config": {},
-           "manifest": _manifest(provider_id=plugin_id)}
+    row = {
+        "provider_id": plugin_id,
+        "name": plugin_id.title(),
+        "active_version": "1.0.0",
+        "state": "active",
+        "pending_restart": False,
+        "enabled": True,
+        "trusted": True,
+        "source_id": "official",
+        "config": {},
+        "manifest": _manifest(provider_id=plugin_id),
+    }
     row.update(extra)
     return row
 
@@ -107,8 +117,10 @@ def world(tmp_path, monkeypatch):
     shadowed = dict(registry._SHADOWED_BUILT_INS)
     withdrawn = set(registry._WITHDRAWN_PROVIDER_IDS)
     enabled = []
-    monkeypatch.setattr("provider_hub.kinds.subtitle_provider.set_bazarr_provider_enabled",
-                        lambda provider_id, on: enabled.append((provider_id, on)) or True)
+    monkeypatch.setattr(
+        "provider_hub.kinds.subtitle_provider.set_bazarr_provider_enabled",
+        lambda provider_id, on: enabled.append((provider_id, on)) or True,
+    )
 
     class World:
         settings_writes = enabled
@@ -122,10 +134,14 @@ def world(tmp_path, monkeypatch):
         def row(self, plugin_id=PLUGIN):
             return load_state()["installations"].get(plugin_id)
 
-        def run(self, plugin_id=PLUGIN, *, gate=None, started=None, record=None, worker=None):
+        def run(
+            self, plugin_id=PLUGIN, *, gate=None, started=None, record=None, worker=None
+        ):
             """Register a running plugin and return its class and worker."""
             worker = worker or FakeWorker()
-            cls = _provider_class(plugin_id, worker, gate=gate, started=started, record=record)
+            cls = _provider_class(
+                plugin_id, worker, gate=gate, started=started, record=record
+            )
             provider_registry.register(plugin_id, cls)
             registry._REGISTERED_PROVIDER_HUB_IDS.add(plugin_id)
             return cls, worker
@@ -133,7 +149,9 @@ def world(tmp_path, monkeypatch):
         def pool(self, *names):
             from subliminal_patch.core import SZProviderPool
 
-            return SZProviderPool(providers=list(names or [PLUGIN]), provider_configs={})
+            return SZProviderPool(
+                providers=list(names or [PLUGIN]), provider_configs={}
+            )
 
     yield World()
     # Before the registry and the settings are put back: a detach that ends late finishes against what the test set up.
@@ -165,7 +183,9 @@ def _movie():
 def _search(pool, name=PLUGIN):
     from subzero.language import Language
 
-    return pool.list_subtitles_provider(name, _movie(), {Language("eng")}, detailed=True)
+    return pool.list_subtitles_provider(
+        name, _movie(), {Language("eng")}, detailed=True
+    )
 
 
 def _in_thread(function, *args, **kwargs):
@@ -194,13 +214,17 @@ def _wait_for(condition, seconds=WAIT):
 # ---- remove -----------------------------------------------------------------------------------------------------
 
 
-def test_removing_a_running_provider_leaves_the_registry_and_the_pool_and_needs_no_restart(world):
+def test_removing_a_running_provider_leaves_the_registry_and_the_pool_and_needs_no_restart(
+    world,
+):
     from provider_hub import detach, service
 
     world.install()
     _, worker = world.run()
     pool = world.pool()
-    assert _search(pool).status == "empty"  # an instance is cached, and its worker is the one that will be stopped
+    assert (
+        _search(pool).status == "empty"
+    )  # an instance is cached, and its worker is the one that will be stopped
     assert PLUGIN in pool.initialized_providers
 
     assert service.remove_installation(PLUGIN) is True
@@ -212,7 +236,10 @@ def test_removing_a_running_provider_leaves_the_registry_and_the_pool_and_needs_
     assert worker.stops == 1 and PLUGIN not in pool.initialized_providers
     assert (PLUGIN, False) in world.settings_writes
     # A search that starts afterwards finds nothing to run, and says so quietly.
-    assert _search(pool).status == "skipped" and _search(pool).reason == "provider_excluded"
+    assert (
+        _search(pool).status == "skipped"
+        and _search(pool).reason == "provider_excluded"
+    )
 
 
 def test_a_removal_is_marked_and_asks_for_no_restart_while_its_calls_finish(world):
@@ -240,7 +267,9 @@ def test_a_removal_is_marked_and_asks_for_no_restart_while_its_calls_finish(worl
     assert world.row() is None and worker.stops == 1
 
 
-def test_a_search_in_flight_across_a_removal_finishes_on_the_class_it_started_with_and_never_sees_none(world):
+def test_a_search_in_flight_across_a_removal_finishes_on_the_class_it_started_with_and_never_sees_none(
+    world,
+):
     from provider_hub import service
 
     world.install()
@@ -258,10 +287,14 @@ def test_a_search_in_flight_across_a_removal_finishes_on_the_class_it_started_wi
     thread.join(WAIT)
 
     assert "error" not in outcome
-    assert outcome["value"].status == "empty" and [kind for kind, _ in record] == ["search"]
+    assert outcome["value"].status == "empty" and [kind for kind, _ in record] == [
+        "search"
+    ]
 
 
-def test_a_download_in_flight_across_a_removal_finishes_and_the_next_one_is_refused_quietly(world):
+def test_a_download_in_flight_across_a_removal_finishes_and_the_next_one_is_refused_quietly(
+    world,
+):
     from provider_hub import service
 
     world.install()
@@ -311,7 +344,9 @@ def _subtitle(name=PLUGIN):
     return Downloadable()
 
 
-def test_a_search_whose_instance_is_detached_before_its_call_is_admitted_is_not_run_on_the_removed_release(world):
+def test_a_search_whose_instance_is_detached_before_its_call_is_admitted_is_not_run_on_the_removed_release(
+    world,
+):
     from provider_hub import service
 
     world.install()
@@ -332,7 +367,9 @@ def test_a_search_whose_instance_is_detached_before_its_call_is_admitted_is_not_
     assert record == []
 
 
-def test_a_removal_that_a_plugin_installed_again_overtook_leaves_the_new_row_alone(world):
+def test_a_removal_that_a_plugin_installed_again_overtook_leaves_the_new_row_alone(
+    world,
+):
     from provider_hub import detach, service
     from provider_hub.state import load_state, save_state
 
@@ -345,8 +382,13 @@ def test_a_removal_that_a_plugin_installed_again_overtook_leaves_the_new_row_alo
     service.remove_installation(PLUGIN)
     # While the call drains, the plugin is installed again: its row is staged, and the removal must not take it.
     state = load_state()
-    state["installations"][PLUGIN] = _row(PLUGIN, active_version=None, staged_version="1.1.0", state="staged",
-                                          pending_restart=True)
+    state["installations"][PLUGIN] = _row(
+        PLUGIN,
+        active_version=None,
+        staged_version="1.1.0",
+        state="staged",
+        pending_restart=True,
+    )
     save_state(state)
 
     gate.set()
@@ -366,7 +408,9 @@ def test_a_removal_a_stopped_process_left_marked_is_finished_by_the_next_start(w
     assert world.row() is None
 
 
-def test_a_plugin_that_replaced_a_built_in_gives_it_back_when_it_is_removed(world, monkeypatch):
+def test_a_plugin_that_replaced_a_built_in_gives_it_back_when_it_is_removed(
+    world, monkeypatch
+):
     from provider_hub import registry, service
     from provider_hub.state import active_installations
 
@@ -381,14 +425,21 @@ def test_a_plugin_that_replaced_a_built_in_gives_it_back_when_it_is_removed(worl
     class Plugin(HubProxyProvider):
         provider_name = BUILT_IN
 
-    monkeypatch.setattr(registry, "_make_provider_class", lambda manifest, installation=None: Plugin)
+    monkeypatch.setattr(
+        registry, "_make_provider_class", lambda manifest, installation=None: Plugin
+    )
     from provider_hub.state import load_state, save_state
 
     state = load_state()
     state["installations"][BUILT_IN]["manifest"] = _manifest(provider_id=BUILT_IN)
     save_state(state)
-    assert registry.register_active_provider_classes(active_installations()) == [BUILT_IN]
-    assert world.registry[BUILT_IN] is Plugin and BUILT_IN in registry._REGISTERED_PROVIDER_HUB_IDS
+    assert registry.register_active_provider_classes(active_installations()) == [
+        BUILT_IN
+    ]
+    assert (
+        world.registry[BUILT_IN] is Plugin
+        and BUILT_IN in registry._REGISTERED_PROVIDER_HUB_IDS
+    )
 
     service.remove_installation(BUILT_IN)
 
@@ -412,7 +463,9 @@ def test_a_plugin_that_replaced_nothing_leaves_no_class_behind_and_is_withdrawn(
     assert registry.unregister_provider_class(PLUGIN).removed is False
 
 
-def test_the_registry_swaps_and_unregisters_under_one_lock_and_a_missing_name_is_none_not_an_error(world):
+def test_the_registry_swaps_and_unregisters_under_one_lock_and_a_missing_name_is_none_not_an_error(
+    world,
+):
     class First:
         pass
 
@@ -422,13 +475,21 @@ def test_the_registry_swaps_and_unregisters_under_one_lock_and_a_missing_name_is
     world.registry.register("one", First)
     assert world.registry["gone"] is None and world.registry.unregister("gone") is None
     # Only the class that was named is taken out.
-    assert world.registry.unregister("one", expected=Second) is None and world.registry["one"] is First
-    assert world.registry.unregister("one", expected=First) is First and "one" not in world.registry
+    assert (
+        world.registry.unregister("one", expected=Second) is None
+        and world.registry["one"] is First
+    )
+    assert (
+        world.registry.unregister("one", expected=First) is First
+        and "one" not in world.registry
+    )
     world.registry.register("two", Second)
     assert "two" in world.registry.names()
 
 
-def test_removing_replaces_the_compat_pool_and_the_discover_search_that_holds_the_old_one_is_not_disturbed(world):
+def test_removing_replaces_the_compat_pool_and_the_discover_search_that_holds_the_old_one_is_not_disturbed(
+    world,
+):
     from compat import service as compat
 
     world.install()
@@ -449,7 +510,9 @@ def test_removing_replaces_the_compat_pool_and_the_discover_search_that_holds_th
 # ---- disable ----------------------------------------------------------------------------------------------------
 
 
-def test_switching_a_provider_off_lets_the_pools_go_of_it_and_ends_its_worker_but_keeps_the_class(world):
+def test_switching_a_provider_off_lets_the_pools_go_of_it_and_ends_its_worker_but_keeps_the_class(
+    world,
+):
     from provider_hub import detach, service
 
     world.install()
@@ -468,7 +531,9 @@ def test_switching_a_provider_off_lets_the_pools_go_of_it_and_ends_its_worker_bu
     assert service.get_provider(PLUGIN)["needs_restart"] is False
 
 
-def test_a_call_in_flight_when_a_provider_is_switched_off_finishes_before_its_worker_ends(world):
+def test_a_call_in_flight_when_a_provider_is_switched_off_finishes_before_its_worker_ends(
+    world,
+):
     from provider_hub import detach, service
 
     world.install()
@@ -498,7 +563,11 @@ def test_switching_on_stops_nothing(world):
 
     service.update_provider(PLUGIN, enabled=True)
 
-    assert detach.wait_idle(WAIT) and worker.stops == 0 and PLUGIN in pool.initialized_providers
+    assert (
+        detach.wait_idle(WAIT)
+        and worker.stops == 0
+        and PLUGIN in pool.initialized_providers
+    )
 
 
 # ---- revoke -----------------------------------------------------------------------------------------------------
@@ -509,8 +578,12 @@ def revoked(world, monkeypatch):
     """Make the catalog's revocation list name ``PLUGIN``, and a short grace before its calls are cut."""
     from provider_hub import detach, revocation
 
-    monkeypatch.setattr("provider_hub.service._revocations",
-                        lambda state: revocation.parse([{"id": PLUGIN, "reason": "It sends credentials away."}]))
+    monkeypatch.setattr(
+        "provider_hub.service._revocations",
+        lambda state: revocation.parse(
+            [{"id": PLUGIN, "reason": "It sends credentials away."}]
+        ),
+    )
     monkeypatch.setattr(detach, "REVOKE_GRACE_SECONDS", 0.3)
     return world
 
@@ -520,8 +593,11 @@ def _mark_revoked(world):
     from provider_hub import service
     from provider_hub.state import mutate_state
 
-    mutate_state(lambda state: service._mark_revoked_installations(
-        state["installations"], service._revocations(state)))
+    mutate_state(
+        lambda state: service._mark_revoked_installations(
+            state["installations"], service._revocations(state)
+        )
+    )
 
 
 def test_a_revoked_provider_is_stopped_live_and_leaves_every_consumer(revoked):
@@ -538,10 +614,20 @@ def test_a_revoked_provider_is_stopped_live_and_leaves_every_consumer(revoked):
     assert service.enforce_revocations_live() == [PLUGIN]
 
     row = revoked.row()
-    assert row["blocked"] is True and row["blocked_cause"] == "revoked" and row["pending_restart"] is False
-    assert "It was stopped." in row["revoked_reason"] and "Restart" not in row["revoked_reason"]
+    assert (
+        row["blocked"] is True
+        and row["blocked_cause"] == "revoked"
+        and row["pending_restart"] is False
+    )
+    assert (
+        "It was stopped." in row["revoked_reason"]
+        and "Restart" not in row["revoked_reason"]
+    )
     assert service.get_provider(PLUGIN)["needs_restart"] is False
-    assert running_installations(kind=None) == [] and len(blocked_installations(kind=None)) == 1
+    assert (
+        running_installations(kind=None) == []
+        and len(blocked_installations(kind=None)) == 1
+    )
     assert detach.wait_idle(WAIT)
     assert revoked.registry[PLUGIN] is None and PLUGIN not in pool.initialized_providers
     assert worker.stops == 1
@@ -549,7 +635,9 @@ def test_a_revoked_provider_is_stopped_live_and_leaves_every_consumer(revoked):
     assert row["active_version"] == "1.0.0" and row["state"] == "active"
 
 
-def test_the_calls_a_revoked_provider_still_has_are_cut_after_the_grace_and_not_before(revoked):
+def test_the_calls_a_revoked_provider_still_has_are_cut_after_the_grace_and_not_before(
+    revoked,
+):
     from provider_hub import detach, service
 
     revoked.install()
@@ -610,7 +698,9 @@ def test_switching_a_provider_off_does_not_take_its_host_capabilities_away(world
         registry._HOST_CALL_CLIENTS.pop(PLUGIN, None)
 
 
-def test_a_plugin_that_relies_on_a_revoked_one_is_held_back_and_stopped_with_it(revoked, monkeypatch):
+def test_a_plugin_that_relies_on_a_revoked_one_is_held_back_and_stopped_with_it(
+    revoked, monkeypatch
+):
     from provider_hub import detach, service
 
     dependent = "dependenthub"
@@ -620,18 +710,28 @@ def test_a_plugin_that_relies_on_a_revoked_one_is_held_back_and_stopped_with_it(
     _, dependent_worker = revoked.run(dependent)
     pool = revoked.pool(PLUGIN, dependent)
     _search(pool), _search(pool, dependent)
-    monkeypatch.setattr("provider_hub.closure.unmet_needs",
-                        lambda installations: {dependent: ["thing.v1"]} if installations[PLUGIN].get("revoked") else {})
+    monkeypatch.setattr(
+        "provider_hub.closure.unmet_needs",
+        lambda installations: (
+            {dependent: ["thing.v1"]} if installations[PLUGIN].get("revoked") else {}
+        ),
+    )
     _mark_revoked(revoked)
 
     assert sorted(service.enforce_revocations_live()) == sorted([dependent, PLUGIN])
 
     assert detach.wait_idle(WAIT)
     assert revoked.row(dependent)["blocked_cause"] == "needs"
-    assert revoked.registry[dependent] is None and dependent_worker.stops == 1 and worker.stops == 1
+    assert (
+        revoked.registry[dependent] is None
+        and dependent_worker.stops == 1
+        and worker.stops == 1
+    )
 
 
-def test_a_release_that_cannot_be_stopped_live_asks_for_the_restart_instead(revoked, monkeypatch):
+def test_a_release_that_cannot_be_stopped_live_asks_for_the_restart_instead(
+    revoked, monkeypatch
+):
     from provider_hub import registry, service
 
     revoked.install()
@@ -646,8 +746,15 @@ def test_a_release_that_cannot_be_stopped_live_asks_for_the_restart_instead(revo
     assert service.enforce_revocations_live() == []
 
     row = revoked.row()
-    assert row["pending_restart"] is True and row["revoked_restart"] is True and row["detach_failed"] is True
-    assert "Restart Bazarr+ to stop it" in row["revoked_reason"] and row["last_error"] == row["revoked_reason"]
+    assert (
+        row["pending_restart"] is True
+        and row["revoked_restart"] is True
+        and row["detach_failed"] is True
+    )
+    assert (
+        "Restart Bazarr+ to stop it" in row["revoked_reason"]
+        and row["last_error"] == row["revoked_reason"]
+    )
 
 
 def test_a_second_refresh_does_not_stop_a_stopped_release_again(revoked):
@@ -668,9 +775,18 @@ def test_a_second_refresh_does_not_stop_a_stopped_release_again(revoked):
 # ---- the host's record of trust ---------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("marks, trusted", [({}, True), ({"revoked": True}, False), ({"blocked": True}, False),
-                                            ({"state": "removed"}, False)])
-def test_a_release_that_was_detached_holds_no_trust_for_the_host_capabilities(world, marks, trusted):
+@pytest.mark.parametrize(
+    "marks, trusted",
+    [
+        ({}, True),
+        ({"revoked": True}, False),
+        ({"blocked": True}, False),
+        ({"state": "removed"}, False),
+    ],
+)
+def test_a_release_that_was_detached_holds_no_trust_for_the_host_capabilities(
+    world, marks, trusted
+):
     from provider_hub.capabilities import live_trust
 
     world.install(**marks)
@@ -754,13 +870,17 @@ def _real_client_class(clients, *, gate=None, started=None):
     return Plugin
 
 
-def test_switching_off_and_on_while_a_call_is_held_leaves_the_new_instance_with_a_working_worker(world):
+def test_switching_off_and_on_while_a_call_is_held_leaves_the_new_instance_with_a_working_worker(
+    world,
+):
     from provider_hub import detach, service
     from provider_hub.registry import HubProxyProvider
 
     world.install()
     clients, gate, started = [], threading.Event(), threading.Event()
-    world.registry.register(PLUGIN, _real_client_class(clients, gate=gate, started=started))
+    world.registry.register(
+        PLUGIN, _real_client_class(clients, gate=gate, started=started)
+    )
     pool = world.pool()
     held, outcome = _in_thread(_search, pool)
     assert started.wait(WAIT)
@@ -768,12 +888,16 @@ def test_switching_off_and_on_while_a_call_is_held_leaves_the_new_instance_with_
     # Off, on, off, on in quick succession while the first call is still held on its instance.
     service.update_provider(PLUGIN, enabled=False)
     service.update_provider(PLUGIN, enabled=True)
-    assert _search(pool).status == "empty"  # builds a fresh instance with a worker of its own
+    assert (
+        _search(pool).status == "empty"
+    )  # builds a fresh instance with a worker of its own
     service.update_provider(PLUGIN, enabled=False)
     service.update_provider(PLUGIN, enabled=True)
     assert _search(pool).status == "empty"
     current = pool.initialized_providers[PLUGIN]
-    assert isinstance(current, HubProxyProvider) and current.worker_client is clients[-1]
+    assert (
+        isinstance(current, HubProxyProvider) and current.worker_client is clients[-1]
+    )
 
     gate.set()
     held.join(WAIT)
@@ -788,7 +912,9 @@ def test_switching_off_and_on_while_a_call_is_held_leaves_the_new_instance_with_
 # ---- the cue, the text and the retry across refreshes -----------------------------------------------------------
 
 
-def test_a_refresh_after_a_failed_stop_keeps_the_cue_and_the_text_and_tries_again(revoked, monkeypatch):
+def test_a_refresh_after_a_failed_stop_keeps_the_cue_and_the_text_and_tries_again(
+    revoked, monkeypatch
+):
     from provider_hub import detach, registry, service
 
     revoked.install()
@@ -813,7 +939,11 @@ def test_a_refresh_after_a_failed_stop_keeps_the_cue_and_the_text_and_tries_agai
     _mark_revoked(revoked)
     assert service.enforce_revocations_live() == []
     row = revoked.row()
-    assert row["pending_restart"] is True and row["revoked_restart"] is True and row["revoked_reason"] == text
+    assert (
+        row["pending_restart"] is True
+        and row["revoked_restart"] is True
+        and row["revoked_reason"] == text
+    )
     assert row["last_error"] == text
 
     # Once it can be stopped it is, and the cue goes with the stop.
@@ -822,7 +952,11 @@ def test_a_refresh_after_a_failed_stop_keeps_the_cue_and_the_text_and_tries_agai
     assert service.enforce_revocations_live() == [PLUGIN]
     assert detach.wait_idle(WAIT)
     row = revoked.row()
-    assert row["pending_restart"] is False and "revoked_restart" not in row and "detach_failed" not in row
+    assert (
+        row["pending_restart"] is False
+        and "revoked_restart" not in row
+        and "detach_failed" not in row
+    )
     assert "It was stopped." in row["revoked_reason"] and worker.stops == 1
 
 
@@ -845,7 +979,11 @@ def test_a_stopped_release_keeps_the_same_words_through_the_next_refresh(revoked
     assert service.enforce_revocations_live() == []
 
     after = revoked.row()
-    assert (after["revoked_reason"], after["blocked_reason"], after["last_error"]) == words
+    assert (
+        after["revoked_reason"],
+        after["blocked_reason"],
+        after["last_error"],
+    ) == words
 
 
 def test_the_boot_words_a_stopped_release_as_one_that_will_not_start(revoked):
@@ -860,13 +998,17 @@ def test_the_boot_words_a_stopped_release_as_one_that_will_not_start(revoked):
     service.enforce_activation_needs()
 
     row = revoked.row()
-    assert "It will not start." in row["blocked_reason"] and "revoked_stopped" not in row
+    assert (
+        "It will not start." in row["blocked_reason"] and "revoked_stopped" not in row
+    )
     # And a refresh after that keeps the words the boot wrote.
     _mark_revoked(revoked)
     assert "It will not start." in revoked.row()["revoked_reason"]
 
 
-def test_the_live_hold_stops_only_what_relies_on_the_revoked_plugin(revoked, monkeypatch):
+def test_the_live_hold_stops_only_what_relies_on_the_revoked_plugin(
+    revoked, monkeypatch
+):
     from provider_hub import detach, service
 
     dependent, other = "dependenthub", "lacksthing"
@@ -895,11 +1037,18 @@ def test_the_live_hold_stops_only_what_relies_on_the_revoked_plugin(revoked, mon
 # ---- configuration and the registry after a detach --------------------------------------------------------------
 
 
-@pytest.mark.parametrize("marks, gives_config", [({}, True), ({"blocked": True}, False),
-                                                  ({"state": "removed", "pending_restart": False}, False),
-                                                  ({"state": "removed", "pending_restart": True}, True)])
-def test_a_built_in_that_took_its_id_back_is_not_handed_the_detached_plugins_configuration(world, marks,
-                                                                                           gives_config):
+@pytest.mark.parametrize(
+    "marks, gives_config",
+    [
+        ({}, True),
+        ({"blocked": True}, False),
+        ({"state": "removed", "pending_restart": False}, False),
+        ({"state": "removed", "pending_restart": True}, True),
+    ],
+)
+def test_a_built_in_that_took_its_id_back_is_not_handed_the_detached_plugins_configuration(
+    world, marks, gives_config
+):
     from provider_hub.service import runtime_provider_configs
 
     world.install(config={"request_delay_ms": 5}, **marks)
@@ -907,7 +1056,9 @@ def test_a_built_in_that_took_its_id_back_is_not_handed_the_detached_plugins_con
     assert (PLUGIN in runtime_provider_configs()) is gives_config
 
 
-def test_a_candidate_a_detached_plugin_found_is_not_downloaded_by_the_built_in_that_took_its_id(world):
+def test_a_candidate_a_detached_plugin_found_is_not_downloaded_by_the_built_in_that_took_its_id(
+    world,
+):
     from provider_hub.protocol import HubWorkerSubtitle
 
     class BuiltIn:
@@ -935,9 +1086,13 @@ def test_a_candidate_a_detached_plugin_found_is_not_downloaded_by_the_built_in_t
     assert subtitle.skip_reason == "provider_excluded" and BuiltIn.called == []
 
 
-def test_a_download_for_a_provider_that_left_the_registry_after_the_admission_check_is_refused_quietly(world):
+def test_a_download_for_a_provider_that_left_the_registry_after_the_admission_check_is_refused_quietly(
+    world,
+):
     pool = world.pool("other")
-    subtitle = _subtitle()  # names PLUGIN, which this pool was not built with and the registry does not hold
+    subtitle = (
+        _subtitle()
+    )  # names PLUGIN, which this pool was not built with and the registry does not hold
 
     assert pool.download_subtitle(subtitle) is False
 
@@ -966,7 +1121,9 @@ def test_a_removal_cuts_the_calls_that_outlive_its_grace(world, monkeypatch):
     assert world.row() is None
 
 
-def test_a_removal_that_waits_is_marked_removed_with_no_restart_for_the_interface(world):
+def test_a_removal_that_waits_is_marked_removed_with_no_restart_for_the_interface(
+    world,
+):
     from provider_hub import detach, service
 
     world.install()
@@ -989,7 +1146,9 @@ def test_a_removal_that_waits_is_marked_removed_with_no_restart_for_the_interfac
 # ---- a cancelled client -----------------------------------------------------------------------------------------
 
 
-def test_a_request_that_reaches_a_cancelled_client_does_not_start_the_worker_again(monkeypatch):
+def test_a_request_that_reaches_a_cancelled_client_does_not_start_the_worker_again(
+    monkeypatch,
+):
     from provider_hub import worker
 
     client = worker.ProviderWorkerClient(["python"], provider_id=PLUGIN)
@@ -1058,13 +1217,18 @@ def _plugin_over_built_in(world, monkeypatch, plugin_id=BUILT_IN):
         def list_subtitles(self, video, languages):
             return []
 
-    monkeypatch.setattr(registry, "_make_provider_class", lambda manifest, installation=None: Plugin)
-    assert registry.register_active_provider_classes(active_installations()) == [plugin_id]
+    monkeypatch.setattr(
+        registry, "_make_provider_class", lambda manifest, installation=None: Plugin
+    )
+    assert registry.register_active_provider_classes(active_installations()) == [
+        plugin_id
+    ]
     return built_in, Plugin
 
 
 def test_a_long_lived_pool_rebuilds_the_built_in_that_took_its_id_back_without_the_plugins_configuration(
-        world, monkeypatch):
+    world, monkeypatch
+):
     from provider_hub import detach, service
 
     built_in, plugin = _plugin_over_built_in(world, monkeypatch)
@@ -1086,7 +1250,9 @@ def test_a_long_lived_pool_rebuilds_the_built_in_that_took_its_id_back_without_t
     assert type(pool.initialized_providers[BUILT_IN]) is built_in
 
 
-def test_a_long_lived_pool_that_gets_no_settings_for_the_built_in_builds_it_with_none(world, monkeypatch):
+def test_a_long_lived_pool_that_gets_no_settings_for_the_built_in_builds_it_with_none(
+    world, monkeypatch
+):
     from provider_hub import detach, service
 
     built_in, _ = _plugin_over_built_in(world, monkeypatch)
@@ -1097,22 +1263,31 @@ def test_a_long_lived_pool_that_gets_no_settings_for_the_built_in_builds_it_with
 
     service.remove_installation(BUILT_IN)
     assert detach.wait_idle(WAIT)
-    pool.update([BUILT_IN], {}, [], {})  # no static entry for the id: nothing arrives for it
+    pool.update(
+        [BUILT_IN], {}, [], {}
+    )  # no static entry for the id: nothing arrives for it
 
     assert _search(pool, BUILT_IN).status == "empty"
-    assert BUILT_IN not in pool.provider_configs or pool.provider_configs[BUILT_IN] == {}
+    assert (
+        BUILT_IN not in pool.provider_configs or pool.provider_configs[BUILT_IN] == {}
+    )
 
 
-@pytest.mark.parametrize("marks", [
-    {},
-    {"blocked": True},
-    {"state": "removed", "pending_restart": False},
-    # A revocation lifted without a restart: unblocked, restart pending, the release still not running.
-    {"pending_restart": True},
-    # Installed again over a row that was being removed: staged, with the old release still named.
-    {"state": "staged", "pending_restart": True, "staged_version": "1.1.0"},
-])
-def test_no_path_hands_the_plugins_configuration_to_a_built_in_that_holds_the_id(world, marks):
+@pytest.mark.parametrize(
+    "marks",
+    [
+        {},
+        {"blocked": True},
+        {"state": "removed", "pending_restart": False},
+        # A revocation lifted without a restart: unblocked, restart pending, the release still not running.
+        {"pending_restart": True},
+        # Installed again over a row that was being removed: staged, with the old release still named.
+        {"state": "staged", "pending_restart": True, "staged_version": "1.1.0"},
+    ],
+)
+def test_no_path_hands_the_plugins_configuration_to_a_built_in_that_holds_the_id(
+    world, marks
+):
     from provider_hub.kinds.subtitle_provider import apply_settings_overlay
     from provider_hub.service import runtime_provider_configs
 
@@ -1125,7 +1300,9 @@ def test_no_path_hands_the_plugins_configuration_to_a_built_in_that_holds_the_id
     assert BUILT_IN not in configs
 
 
-def test_the_plugins_configuration_is_handed_to_the_plugin_that_holds_the_id(world, monkeypatch):
+def test_the_plugins_configuration_is_handed_to_the_plugin_that_holds_the_id(
+    world, monkeypatch
+):
     from provider_hub.kinds.subtitle_provider import apply_settings_overlay
     from provider_hub.service import runtime_provider_configs
 
@@ -1156,11 +1333,17 @@ def test_a_refresh_leaves_the_words_the_boot_wrote_for_a_release_it_held_back(re
     assert service.enforce_revocations_live() == []
 
     after = revoked.row()
-    assert (after["revoked_reason"], after["blocked_reason"], after["last_error"]) == words
+    assert (
+        after["revoked_reason"],
+        after["blocked_reason"],
+        after["last_error"],
+    ) == words
     assert "revoked_stopped" not in after and detach.wait_idle(WAIT)
 
 
-def test_a_dependent_whose_stop_failed_and_then_worked_loses_its_restart_cue(revoked, monkeypatch):
+def test_a_dependent_whose_stop_failed_and_then_worked_loses_its_restart_cue(
+    revoked, monkeypatch
+):
     from provider_hub import detach, registry, service
 
     dependent = "dependenthub"
@@ -1170,8 +1353,12 @@ def test_a_dependent_whose_stop_failed_and_then_worked_loses_its_restart_cue(rev
     revoked.run(dependent)
     pool = revoked.pool(PLUGIN, dependent)
     _search(pool), _search(pool, dependent)
-    monkeypatch.setattr("provider_hub.closure.unmet_needs",
-                        lambda installations: {dependent: ["thing.v1"]} if installations[PLUGIN].get("revoked") else {})
+    monkeypatch.setattr(
+        "provider_hub.closure.unmet_needs",
+        lambda installations: (
+            {dependent: ["thing.v1"]} if installations[PLUGIN].get("revoked") else {}
+        ),
+    )
     failing = {"on": True}
     real = registry.retire_provider_instances
 
@@ -1183,7 +1370,10 @@ def test_a_dependent_whose_stop_failed_and_then_worked_loses_its_restart_cue(rev
     monkeypatch.setattr(registry, "retire_provider_instances", retire)
     _mark_revoked(revoked)
     assert service.enforce_revocations_live() == [PLUGIN]
-    assert revoked.row(dependent)["pending_restart"] is True and revoked.row(dependent)["detach_failed"] is True
+    assert (
+        revoked.row(dependent)["pending_restart"] is True
+        and revoked.row(dependent)["detach_failed"] is True
+    )
 
     failing["on"] = False
     _mark_revoked(revoked)
@@ -1191,16 +1381,24 @@ def test_a_dependent_whose_stop_failed_and_then_worked_loses_its_restart_cue(rev
 
     assert detach.wait_idle(WAIT)
     row = revoked.row(dependent)
-    assert row["pending_restart"] is False and "revoked_restart" not in row and "detach_failed" not in row
+    assert (
+        row["pending_restart"] is False
+        and "revoked_restart" not in row
+        and "detach_failed" not in row
+    )
 
 
-def test_a_refresh_that_cannot_run_the_live_stop_asks_for_the_restart(revoked, monkeypatch):
+def test_a_refresh_that_cannot_run_the_live_stop_asks_for_the_restart(
+    revoked, monkeypatch
+):
     from provider_hub import service
 
     revoked.install()
     revoked.run()
     _mark_revoked(revoked)
-    assert revoked.row()["pending_restart"] is False  # the words say stopped, and the stop is still to come
+    assert (
+        revoked.row()["pending_restart"] is False
+    )  # the words say stopped, and the stop is still to come
 
     service.ask_restart_for_unstopped()
 
@@ -1209,7 +1407,9 @@ def test_a_refresh_that_cannot_run_the_live_stop_asks_for_the_restart(revoked, m
     assert "Restart Bazarr+ to stop it" in row["revoked_reason"]
 
 
-def test_the_pools_of_every_kind_forget_the_configuration_of_a_provider_that_left(world, monkeypatch):
+def test_the_pools_of_every_kind_forget_the_configuration_of_a_provider_that_left(
+    world, monkeypatch
+):
     from provider_hub.registry import release_provider_id
     from subliminal_patch.core import SZAsyncProviderPool
 
@@ -1217,11 +1417,16 @@ def test_the_pools_of_every_kind_forget_the_configuration_of_a_provider_that_lef
     monkeypatch.setattr("app.get_providers.get_providers_auth", lambda: {})
     plain = world.pool()
     plain.provider_configs[PLUGIN] = {"request_delay_ms": 5}
-    asynchronous = SZAsyncProviderPool(providers=[PLUGIN], provider_configs={PLUGIN: {"request_delay_ms": 5}})
+    asynchronous = SZAsyncProviderPool(
+        providers=[PLUGIN], provider_configs={PLUGIN: {"request_delay_ms": 5}}
+    )
 
     assert release_provider_id(PLUGIN) >= 2
 
-    assert plain.provider_configs.get(PLUGIN, {}) == {} and asynchronous.provider_configs.get(PLUGIN, {}) == {}
+    assert (
+        plain.provider_configs.get(PLUGIN, {}) == {}
+        and asynchronous.provider_configs.get(PLUGIN, {}) == {}
+    )
 
 
 # ---- the built-in that takes its id back ------------------------------------------------------------------------
@@ -1240,7 +1445,9 @@ def _credentialed_built_in(name):
     return built_in
 
 
-def test_a_built_in_that_takes_its_id_back_is_built_with_its_own_saved_settings_at_once(world, monkeypatch):
+def test_a_built_in_that_takes_its_id_back_is_built_with_its_own_saved_settings_at_once(
+    world, monkeypatch
+):
     """Nothing waits for the next settings read: a call that reaches the id right after the detach finds the built-in's
     settings in the pool, not an empty configuration that the built-in refuses."""
     from provider_hub import detach, service
@@ -1258,9 +1465,14 @@ def test_a_built_in_that_takes_its_id_back_is_built_with_its_own_saved_settings_
 
     from provider_hub import registry
 
-    monkeypatch.setattr(registry, "_make_provider_class", lambda manifest, installation=None: Plugin)
+    monkeypatch.setattr(
+        registry, "_make_provider_class", lambda manifest, installation=None: Plugin
+    )
     registry.register_active_provider_classes(active_installations())
-    monkeypatch.setattr("app.get_providers.get_providers_auth", lambda: {BUILT_IN: {"password": "secret"}})
+    monkeypatch.setattr(
+        "app.get_providers.get_providers_auth",
+        lambda: {BUILT_IN: {"password": "secret"}},
+    )
     pool = world.pool(BUILT_IN)
     pool.provider_configs[BUILT_IN] = {"request_delay_ms": 5}
     assert type(pool[BUILT_IN]) is Plugin
@@ -1273,7 +1485,9 @@ def test_a_built_in_that_takes_its_id_back_is_built_with_its_own_saved_settings_
     assert type(rebuilt) is built_in and rebuilt.password == "secret"
 
 
-def test_a_built_in_that_takes_its_id_back_inherits_no_throttle_or_discard_the_plugin_earned(world, monkeypatch):
+def test_a_built_in_that_takes_its_id_back_inherits_no_throttle_or_discard_the_plugin_earned(
+    world, monkeypatch
+):
     import datetime as dt
 
     from app import get_providers
@@ -1283,8 +1497,16 @@ def test_a_built_in_that_takes_its_id_back_inherits_no_throttle_or_discard_the_p
     _plugin_over_built_in(world, monkeypatch)
     pool = world.pool(BUILT_IN)
     pool.discarded_providers.add(BUILT_IN)
-    get_providers.tp[BUILT_IN] = ("ConfigurationError", dt.datetime.now() + dt.timedelta(hours=12), "12 hours")
-    monkeypatch.setattr(get_providers, "throttle_count", {BUILT_IN: {"count": 4, "time": dt.datetime.now()}})
+    get_providers.tp[BUILT_IN] = (
+        "ConfigurationError",
+        dt.datetime.now() + dt.timedelta(hours=12),
+        "12 hours",
+    )
+    monkeypatch.setattr(
+        get_providers,
+        "throttle_count",
+        {BUILT_IN: {"count": 4, "time": dt.datetime.now()}},
+    )
     tracker = get_tracker()
     for _ in range(10):
         tracker.record(BUILT_IN, "exception")
@@ -1294,15 +1516,23 @@ def test_a_built_in_that_takes_its_id_back_inherits_no_throttle_or_discard_the_p
         service.remove_installation(BUILT_IN)
         assert detach.wait_idle(WAIT)
 
-        assert BUILT_IN not in get_providers.tp and not get_providers.provider_is_throttled(BUILT_IN)
+        assert (
+            BUILT_IN not in get_providers.tp
+            and not get_providers.provider_is_throttled(BUILT_IN)
+        )
         assert BUILT_IN not in get_providers.throttle_count
-        assert not tracker.is_discarded(BUILT_IN) and BUILT_IN not in pool.discarded_providers
+        assert (
+            not tracker.is_discarded(BUILT_IN)
+            and BUILT_IN not in pool.discarded_providers
+        )
     finally:
         get_providers.tp.pop(BUILT_IN, None)
         tracker.forget(BUILT_IN)
 
 
-def test_a_snapshot_of_the_settings_read_before_the_detach_is_not_merged_back_after_it(world, monkeypatch):
+def test_a_snapshot_of_the_settings_read_before_the_detach_is_not_merged_back_after_it(
+    world, monkeypatch
+):
     from provider_hub import detach, service
     from subliminal_patch import core
 
@@ -1323,11 +1553,15 @@ def test_a_snapshot_of_the_settings_read_before_the_detach_is_not_merged_back_af
     assert "request_delay_ms" not in late.provider_configs.get(BUILT_IN, {})
 
 
-def test_a_removal_of_a_plugin_that_never_held_the_id_leaves_the_built_ins_pool_settings_alone(world):
+def test_a_removal_of_a_plugin_that_never_held_the_id_leaves_the_built_ins_pool_settings_alone(
+    world,
+):
     from provider_hub import detach, service
 
     built_in = _built_in_class(BUILT_IN)
-    world.registry.register(BUILT_IN, built_in)  # the plugin's registration was refused: the built-in serves the id
+    world.registry.register(
+        BUILT_IN, built_in
+    )  # the plugin's registration was refused: the built-in serves the id
     world.install(BUILT_IN)
     pool = world.pool(BUILT_IN)
     pool.provider_configs[BUILT_IN] = {"password": "own"}
@@ -1338,7 +1572,9 @@ def test_a_removal_of_a_plugin_that_never_held_the_id_leaves_the_built_ins_pool_
     assert pool.provider_configs[BUILT_IN] == {"password": "own"}
 
 
-def test_a_double_failure_leaves_the_release_marked_for_a_retry_and_asks_for_the_restart(revoked, monkeypatch):
+def test_a_double_failure_leaves_the_release_marked_for_a_retry_and_asks_for_the_restart(
+    revoked, monkeypatch
+):
     from provider_hub import registry, service
 
     revoked.install()
@@ -1371,7 +1607,9 @@ def test_a_double_failure_leaves_the_release_marked_for_a_retry_and_asks_for_the
     assert "Restart Bazarr+ to stop it" in row["revoked_reason"]
 
 
-def test_a_release_still_marked_for_a_stop_is_tried_again_by_the_next_refresh(revoked, monkeypatch):
+def test_a_release_still_marked_for_a_stop_is_tried_again_by_the_next_refresh(
+    revoked, monkeypatch
+):
     from provider_hub import detach, registry, service
 
     revoked.install()
@@ -1380,8 +1618,13 @@ def test_a_release_still_marked_for_a_stop_is_tried_again_by_the_next_refresh(re
     _search(pool)
     _mark_revoked(revoked)
     real = registry.retire_provider_instances
-    monkeypatch.setattr(registry, "retire_provider_instances",
-                        lambda plugin_id, grace=None: (_ for _ in ()).throw(registry.RetirementIncomplete("no")))
+    monkeypatch.setattr(
+        registry,
+        "retire_provider_instances",
+        lambda plugin_id, grace=None: (_ for _ in ()).throw(
+            registry.RetirementIncomplete("no")
+        ),
+    )
     service.enforce_revocations_live()
     monkeypatch.setattr(registry, "retire_provider_instances", real)
 
@@ -1390,10 +1633,16 @@ def test_a_release_still_marked_for_a_stop_is_tried_again_by_the_next_refresh(re
 
     assert detach.wait_idle(WAIT)
     row = revoked.row()
-    assert "detach_pending" not in row and "detach_failed" not in row and row["pending_restart"] is False
+    assert (
+        "detach_pending" not in row
+        and "detach_failed" not in row
+        and row["pending_restart"] is False
+    )
 
 
-def test_a_revocation_lifted_after_a_failed_stop_keeps_the_restart_cue(revoked, monkeypatch):
+def test_a_revocation_lifted_after_a_failed_stop_keeps_the_restart_cue(
+    revoked, monkeypatch
+):
     from provider_hub import registry, revocation, service
 
     revoked.install()
@@ -1401,13 +1650,20 @@ def test_a_revocation_lifted_after_a_failed_stop_keeps_the_restart_cue(revoked, 
     pool = revoked.pool()
     _search(pool)
     _mark_revoked(revoked)
-    monkeypatch.setattr(registry, "retire_provider_instances",
-                        lambda plugin_id, grace=None: (_ for _ in ()).throw(registry.RetirementIncomplete("no")))
+    monkeypatch.setattr(
+        registry,
+        "retire_provider_instances",
+        lambda plugin_id, grace=None: (_ for _ in ()).throw(
+            registry.RetirementIncomplete("no")
+        ),
+    )
     service.enforce_revocations_live()
     assert revoked.row()["pending_restart"] is True
 
     # The catalog lifts the revocation: the refresh marks the row again and the live pass runs.
-    monkeypatch.setattr("provider_hub.service._revocations", lambda state: revocation.parse([]))
+    monkeypatch.setattr(
+        "provider_hub.service._revocations", lambda state: revocation.parse([])
+    )
     _mark_revoked(revoked)
     service.enforce_revocations_live()
 
@@ -1435,7 +1691,9 @@ def test_a_built_ins_ordinary_settings_change_after_a_snapshot_is_still_applied(
     assert late.provider_configs[BUILT_IN]["password"] == "new"
 
 
-def test_a_snapshot_read_before_the_plugin_left_is_dropped_even_before_the_pools_are_released(world, monkeypatch):
+def test_a_snapshot_read_before_the_plugin_left_is_dropped_even_before_the_pools_are_released(
+    world, monkeypatch
+):
     """The handover is counted by the registry at the moment the class changes, before anything else of the detach
     runs: a snapshot read before it and merged in the gap that follows is dropped too."""
     from provider_hub import registry
@@ -1447,13 +1705,17 @@ def test_a_snapshot_read_before_the_plugin_left_is_dropped_even_before_the_pools
     stale.ownership = world.registry.ownership_generations()
 
     assert registry.unregister_provider_class(BUILT_IN).removed
-    pool.update([BUILT_IN], stale, [], {})  # the gap: the class changed, nothing else has run yet
+    pool.update(
+        [BUILT_IN], stale, [], {}
+    )  # the gap: the class changed, nothing else has run yet
 
     assert "request_delay_ms" not in pool.provider_configs.get(BUILT_IN, {})
 
 
 @pytest.mark.parametrize("enabled", [True, False])
-def test_a_settings_merge_rechecks_the_owner_after_another_update(world, monkeypatch, enabled):
+def test_a_settings_merge_rechecks_the_owner_after_another_update(
+    world, monkeypatch, enabled
+):
     from provider_hub import registry
     from subliminal_patch import core
 
@@ -1464,9 +1726,13 @@ def test_a_settings_merge_rechecks_the_owner_after_another_update(world, monkeyp
     pool = world.pool(*names)
     pool.provider_configs[first] = {"password": "old"}
     pool.provider_configs[BUILT_IN] = {"request_delay_ms": 5}
-    stale = core.ConfigSnapshot({first: {"password": "changed"}, BUILT_IN: {"request_delay_ms": 10}})
+    stale = core.ConfigSnapshot(
+        {first: {"password": "changed"}, BUILT_IN: {"request_delay_ms": 10}}
+    )
     stale.ownership = world.registry.ownership_generations()
-    monkeypatch.setattr("app.get_providers.get_providers_auth", lambda: {BUILT_IN: {"password": "own"}})
+    monkeypatch.setattr(
+        "app.get_providers.get_providers_auth", lambda: {BUILT_IN: {"password": "own"}}
+    )
     entered, resume = threading.Event(), threading.Event()
     retire = pool.retire_provider
 
@@ -1494,7 +1760,9 @@ def test_a_settings_merge_rechecks_the_owner_after_another_update(world, monkeyp
     assert pool.provider_configs[BUILT_IN] == {"password": "new"}
 
 
-def test_a_settings_restart_started_by_the_plugin_leaves_the_restored_built_in_alone(world, monkeypatch):
+def test_a_settings_restart_started_by_the_plugin_leaves_the_restored_built_in_alone(
+    world, monkeypatch
+):
     from provider_hub import registry
     from subliminal_patch import core
 
@@ -1538,7 +1806,9 @@ def test_a_snapshot_that_carries_no_stamp_is_merged_whole(world):
     assert pool.provider_configs[BUILT_IN]["password"] == "p"
 
 
-def test_the_registry_counts_a_handover_between_a_plugin_and_a_built_in_and_nothing_else(world):
+def test_the_registry_counts_a_handover_between_a_plugin_and_a_built_in_and_nothing_else(
+    world,
+):
     from provider_hub.registry import HubProxyProvider
 
     class Plugin(HubProxyProvider):
@@ -1547,13 +1817,17 @@ def test_the_registry_counts_a_handover_between_a_plugin_and_a_built_in_and_noth
     built_in = _built_in_class("swapped")
     start = world.registry.ownership_generations().get("swapped", 0)
     world.registry.register("swapped", built_in)
-    world.registry.register("swapped", built_in)  # a built-in registered again is no handover
+    world.registry.register(
+        "swapped", built_in
+    )  # a built-in registered again is no handover
     assert world.registry.ownership_generations().get("swapped", 0) == start
     world.registry.register("swapped", Plugin)  # the plugin takes the id
     assert world.registry.ownership_generations()["swapped"] == start + 1
     world.registry.unregister("swapped", expected=Plugin)  # and leaves
     assert world.registry.ownership_generations()["swapped"] == start + 2
-    world.registry.register("swapped", built_in)  # the built-in is put back over nothing: no plugin involved
+    world.registry.register(
+        "swapped", built_in
+    )  # the built-in is put back over nothing: no plugin involved
     assert world.registry.ownership_generations()["swapped"] == start + 2
 
 
@@ -1568,7 +1842,9 @@ def test_deleting_a_plugin_from_the_registry_moves_its_ownership_stamp(world):
         del world.registry[PLUGIN]
 
 
-def test_a_built_in_built_in_the_window_before_the_pools_are_released_is_retired_and_rebuilt_clean(world, monkeypatch):
+def test_a_built_in_built_in_the_window_before_the_pools_are_released_is_retired_and_rebuilt_clean(
+    world, monkeypatch
+):
     """The class swap and the release of the pools are two steps. A pool that builds the restored built-in between
     them holds an instance made from the plugin's configuration: it is retired right after the release, and the next
     call builds the built-in from its own settings."""
@@ -1578,7 +1854,9 @@ def test_a_built_in_built_in_the_window_before_the_pools_are_released_is_retired
     pool = world.pool(BUILT_IN)
     pool.provider_configs[BUILT_IN] = {"request_delay_ms": 5}
     assert type(pool[BUILT_IN]) is plugin
-    monkeypatch.setattr("app.get_providers.get_providers_auth", lambda: {BUILT_IN: {"password": "own"}})
+    monkeypatch.setattr(
+        "app.get_providers.get_providers_auth", lambda: {BUILT_IN: {"password": "own"}}
+    )
     real = registry.release_provider_id
     built = []
 
@@ -1586,7 +1864,11 @@ def test_a_built_in_built_in_the_window_before_the_pools_are_released_is_retired
         # The window: the registry already gives the built-in, nothing of the pools has been released.
         pool.initialized_providers.pop(BUILT_IN, None)
         try:
-            built.append(pool._build_and_install(BUILT_IN, lambda: pool.provider_configs.get(BUILT_IN, {})))
+            built.append(
+                pool._build_and_install(
+                    BUILT_IN, lambda: pool.provider_configs.get(BUILT_IN, {})
+                )
+            )
         except TypeError:
             # The built-in refuses the plugin's keys: the instance is made with what it can take.
             built.append(None)
@@ -1596,7 +1878,9 @@ def test_a_built_in_built_in_the_window_before_the_pools_are_released_is_retired
         def __init__(self, **config):
             self.config = config
 
-    world.registry.register(BUILT_IN, plugin)  # put the plugin back so remove swaps it once more
+    world.registry.register(
+        BUILT_IN, plugin
+    )  # put the plugin back so remove swaps it once more
     registry._SHADOWED_BUILT_INS[BUILT_IN] = Takes
     monkeypatch.setattr(registry, "release_provider_id", release_after_a_build)
 
@@ -1609,12 +1893,18 @@ def test_a_built_in_built_in_the_window_before_the_pools_are_released_is_retired
     assert pool[BUILT_IN].config == {"password": "own"}
 
 
-def test_the_release_window_built_in_finishes_before_its_replacement_initializes(world, monkeypatch):
+def test_the_release_window_built_in_finishes_before_its_replacement_initializes(
+    world, monkeypatch
+):
     from provider_hub import registry
 
     built_in, _ = _plugin_over_built_in(world, monkeypatch)
     pool = world.pool(BUILT_IN)
-    entered, resume, terminated = threading.Event(), threading.Event(), threading.Event()
+    entered, resume, terminated = (
+        threading.Event(),
+        threading.Event(),
+        threading.Event(),
+    )
     replacement_waiting = threading.Event()
     wait = pool._built_in_retirement_ended.wait
 
@@ -1650,7 +1940,10 @@ def test_the_release_window_built_in_finishes_before_its_replacement_initializes
     replacement = None
     try:
         assert entered.wait(WAIT)
-        monkeypatch.setattr("app.get_providers.get_providers_auth", lambda: {BUILT_IN: {"password": "own"}})
+        monkeypatch.setattr(
+            "app.get_providers.get_providers_auth",
+            lambda: {BUILT_IN: {"password": "own"}},
+        )
         registry.release_provider_id(BUILT_IN)
 
         assert not terminated.is_set()
@@ -1685,7 +1978,10 @@ def test_an_older_call_cannot_end_a_newer_instances_retirement(world, monkeypatc
                 assert "second" in terminated
 
         def list_subtitles(self, video, languages):
-            started, done = {"first": (first_started, first_done), "second": (second_started, second_done)}[self.password]
+            started, done = {
+                "first": (first_started, first_done),
+                "second": (second_started, second_done),
+            }[self.password]
             started.set()
             assert done.wait(WAIT)
             return []
@@ -1696,7 +1992,9 @@ def test_an_older_call_cannot_end_a_newer_instances_retirement(world, monkeypatc
     world.registry.register(BUILT_IN, Searching)
     pool = world.pool(BUILT_IN)
     pool.provider_configs[BUILT_IN] = {"password": "first"}
-    monkeypatch.setattr("app.get_providers.get_providers_auth", lambda: {BUILT_IN: {"password": "own"}})
+    monkeypatch.setattr(
+        "app.get_providers.get_providers_auth", lambda: {BUILT_IN: {"password": "own"}}
+    )
     wait = pool._built_in_retirement_ended.wait
 
     def note_waiting(*args):
@@ -1735,8 +2033,12 @@ def test_an_older_call_cannot_end_a_newer_instances_retirement(world, monkeypatc
     assert built["value"].password == "own"
 
 
-@pytest.mark.parametrize("download", [False, True], ids=["provider-response", "payload-validation"])
-def test_an_independent_failure_during_cut_is_visible_without_throttling_the_new_owner(world, monkeypatch, download):
+@pytest.mark.parametrize(
+    "download", [False, True], ids=["provider-response", "payload-validation"]
+)
+def test_an_independent_failure_during_cut_is_visible_without_throttling_the_new_owner(
+    world, monkeypatch, download
+):
     from app import get_providers
     from provider_hub import detach, service
     from provider_hub.protocol import HubWorkerSubtitle, WorkerProtocolError
@@ -1757,7 +2059,13 @@ def test_an_independent_failure_during_cut_is_visible_without_throttling_the_new
             assert self.killed.wait(WAIT)
             if op == "download":
                 return WorkerResult(ok=True, payload={}, events=[])
-            _raise_worker_error({"code": "provider", "class_name": "RuntimeError", "message": "provider failed"})
+            _raise_worker_error(
+                {
+                    "code": "provider",
+                    "class_name": "RuntimeError",
+                    "message": "provider failed",
+                }
+            )
 
     worker = RespondingWorker()
 
@@ -1782,8 +2090,14 @@ def test_an_independent_failure_during_cut_is_visible_without_throttling_the_new
     if download:
         thread, result = _in_thread(pool.download_subtitle, subtitle)
     else:
-        thread, result = _in_thread(list_all_subtitles_parallel, [_movie()], {Language("eng")}, pool,
-                                    on_result=health.record, on_outcome=lambda outcome, elapsed: outcomes.append(outcome))
+        thread, result = _in_thread(
+            list_all_subtitles_parallel,
+            [_movie()],
+            {Language("eng")},
+            pool,
+            on_result=health.record,
+            on_outcome=lambda outcome, elapsed: outcomes.append(outcome),
+        )
 
     try:
         assert started.wait(WAIT)
@@ -1800,14 +2114,20 @@ def test_an_independent_failure_during_cut_is_visible_without_throttling_the_new
         assert result == {"value": False}
         assert isinstance(subtitle.download_error, WorkerProtocolError)
     else:
-        assert [(result.status, result.reason) for result in outcomes] == [("error", "error")]
+        assert [(result.status, result.reason) for result in outcomes] == [
+            ("error", "error")
+        ]
     assert BUILT_IN not in get_providers.tp
     assert BUILT_IN not in health.snapshot()
     assert BUILT_IN not in pool.discarded_providers
 
 
-@pytest.mark.parametrize("listing", ["fanout", "fanout-abandoned", "prioritized", "sequential", "async"])
-def test_a_search_of_a_still_cached_plugin_does_not_charge_the_current_built_in(world, monkeypatch, listing):
+@pytest.mark.parametrize(
+    "listing", ["fanout", "fanout-abandoned", "prioritized", "sequential", "async"]
+)
+def test_a_search_of_a_still_cached_plugin_does_not_charge_the_current_built_in(
+    world, monkeypatch, listing
+):
     from provider_hub import detach, registry, service
     from provider_hub.worker import WorkerError
     from subzero.language import Language
@@ -1835,10 +2155,16 @@ def test_a_search_of_a_still_cached_plugin_does_not_charge_the_current_built_in(
         raise TimeoutError
 
     if listing == "fanout-abandoned":
-        monkeypatch.setattr("subliminal_patch.core_persistent.as_completed", expire_after_attempt)
+        monkeypatch.setattr(
+            "subliminal_patch.core_persistent.as_completed", expire_after_attempt
+        )
 
     monkeypatch.setattr(plugin, "list_subtitles", fail)
-    pool = SZAsyncProviderPool(providers=[BUILT_IN]) if listing == "async" else world.pool(BUILT_IN)
+    pool = (
+        SZAsyncProviderPool(providers=[BUILT_IN])
+        if listing == "async"
+        else world.pool(BUILT_IN)
+    )
     old = pool[BUILT_IN]
     retire = registry.retire_provider_instances
 
@@ -1848,8 +2174,13 @@ def test_a_search_of_a_still_cached_plugin_does_not_charge_the_current_built_in(
         video, languages = _movie(), {Language("eng")}
         if listing.startswith("fanout"):
             try:
-                list_all_subtitles_parallel([video], languages, pool, on_result=health.record,
-                                            on_outcome=lambda outcome, elapsed: outcomes.append(outcome))
+                list_all_subtitles_parallel(
+                    [video],
+                    languages,
+                    pool,
+                    on_result=health.record,
+                    on_outcome=lambda outcome, elapsed: outcomes.append(outcome),
+                )
             finally:
                 finish.set()
             for future in abandoned:
@@ -1872,8 +2203,12 @@ def test_a_search_of_a_still_cached_plugin_does_not_charge_the_current_built_in(
     assert BUILT_IN not in pool.discarded_providers
 
 
-@pytest.mark.parametrize("during_retry", [False, True], ids=["before-lookup", "before-retry"])
-def test_a_plugin_candidate_never_reaches_a_built_in_restored_during_download(world, monkeypatch, during_retry):
+@pytest.mark.parametrize(
+    "during_retry", [False, True], ids=["before-lookup", "before-retry"]
+)
+def test_a_plugin_candidate_never_reaches_a_built_in_restored_during_download(
+    world, monkeypatch, during_retry
+):
     from provider_hub import detach, registry, service
     from provider_hub.protocol import HubWorkerSubtitle
     from subzero.language import Language
@@ -1897,6 +2232,7 @@ def test_a_plugin_candidate_never_reaches_a_built_in_restored_during_download(wo
         assert detach.wait_idle(WAIT)
 
     if during_retry:
+
         def lost_worker(self, subtitle):
             remove()
             raise ProviderRetiredError(BUILT_IN)
@@ -1914,7 +2250,9 @@ def test_a_plugin_candidate_never_reaches_a_built_in_restored_during_download(wo
 
 
 @pytest.mark.parametrize("counted", [False, True])
-def test_a_throttle_write_rechecks_ownership_after_classifying_the_error(world, monkeypatch, counted):
+def test_a_throttle_write_rechecks_ownership_after_classifying_the_error(
+    world, monkeypatch, counted
+):
     from app import get_providers
     from provider_hub import detach, service
     from provider_hub.worker import WorkerError
@@ -1959,16 +2297,30 @@ def test_a_throttle_write_rechecks_ownership_after_classifying_the_error(world, 
     assert BUILT_IN not in get_providers.throttle_count
 
 
-@pytest.mark.parametrize("cancel_timing", [
-    "never", "before_eof", "after_eof", "exited_before_eof", "launcher_cleanup", "launcher_cut",
-])
-def test_worker_eof_keeps_its_cause_until_the_request_consumes_it(monkeypatch, cancel_timing):
+@pytest.mark.parametrize(
+    "cancel_timing",
+    [
+        "never",
+        "before_eof",
+        "after_eof",
+        "exited_before_eof",
+        "launcher_cleanup",
+        "launcher_cut",
+    ],
+)
+def test_worker_eof_keeps_its_cause_until_the_request_consumes_it(
+    monkeypatch, cancel_timing
+):
     from io import StringIO
     from types import SimpleNamespace
 
     from provider_hub import sandbox, worker
 
-    close_stdout, queued_eof, consume_eof = threading.Event(), threading.Event(), threading.Event()
+    close_stdout, queued_eof, consume_eof = (
+        threading.Event(),
+        threading.Event(),
+        threading.Event(),
+    )
     exited = threading.Event()
     child_exited = threading.Event()
     killed_live_child = []
@@ -2031,7 +2383,9 @@ def test_worker_eof_keeps_its_cause_until_the_request_consumes_it(monkeypatch, c
         consume_eof.set()
         thread.join(WAIT)
 
-    error_type = worker.WorkerCancelled if cancel_timing == "before_eof" else worker.WorkerError
+    error_type = (
+        worker.WorkerCancelled if cancel_timing == "before_eof" else worker.WorkerError
+    )
     assert type(result["error"]) is error_type
     if supervised:
         assert killed_live_child == [cancel_timing == "launcher_cut"]
@@ -2041,7 +2395,9 @@ def test_worker_eof_keeps_its_cause_until_the_request_consumes_it(monkeypatch, c
             client.request("search")
 
 
-def test_a_cancel_that_lands_while_the_worker_launches_leaves_no_process_running(monkeypatch):
+def test_a_cancel_that_lands_while_the_worker_launches_leaves_no_process_running(
+    monkeypatch,
+):
     from types import SimpleNamespace
 
     from provider_hub import worker
@@ -2056,7 +2412,9 @@ def test_a_cancel_that_lands_while_the_worker_launches_leaves_no_process_running
 
     monkeypatch.setattr(client, "_spawn", spawn)
     monkeypatch.setattr(client, "_kill_worker", lambda: None)
-    monkeypatch.setattr(client, "_kill_tree", lambda target, timeout: killed.append(target))
+    monkeypatch.setattr(
+        client, "_kill_tree", lambda target, timeout: killed.append(target)
+    )
 
     with pytest.raises(worker.WorkerCancelled):
         client.start()
@@ -2064,9 +2422,13 @@ def test_a_cancel_that_lands_while_the_worker_launches_leaves_no_process_running
     assert killed == [process]
 
 
-@pytest.mark.parametrize("cut_first", [False, True], ids=["failed-before-cut", "failed-during-cut"])
+@pytest.mark.parametrize(
+    "cut_first", [False, True], ids=["failed-before-cut", "failed-during-cut"]
+)
 @pytest.mark.parametrize("supervised", [False, True], ids=["direct", "launcher"])
-def test_the_host_reply_writer_preserves_the_cancellation_state_it_observed(monkeypatch, cut_first, supervised):
+def test_the_host_reply_writer_preserves_the_cancellation_state_it_observed(
+    monkeypatch, cut_first, supervised
+):
     from types import SimpleNamespace
 
     from provider_hub import sandbox, worker
@@ -2106,7 +2468,9 @@ def test_the_host_reply_writer_preserves_the_cancellation_state_it_observed(monk
     monkeypatch.setattr(sandbox, "LauncherProcess", Launcher)
     monkeypatch.setattr(client, "_kill_worker", kill)
     monkeypatch.setattr(worker, "threading", SimpleNamespace(Thread=ReplyThread))
-    expected = worker.WorkerCancelled if cut_first and not supervised else worker.WorkerError
+    expected = (
+        worker.WorkerCancelled if cut_first and not supervised else worker.WorkerError
+    )
     with pytest.raises(expected) as failure:
         client._send_reply("answer", time.monotonic() + WAIT)
     assert type(failure.value) is expected
@@ -2114,7 +2478,9 @@ def test_the_host_reply_writer_preserves_the_cancellation_state_it_observed(monk
 
 
 @pytest.mark.parametrize("detailed", [True, False])
-def test_a_cut_search_does_not_mark_the_restored_built_in_as_failed(world, monkeypatch, detailed):
+def test_a_cut_search_does_not_mark_the_restored_built_in_as_failed(
+    world, monkeypatch, detailed
+):
     from app import get_providers
     from provider_hub import detach, service
     from subzero.language import Language
@@ -2129,14 +2495,22 @@ def test_a_cut_search_does_not_mark_the_restored_built_in_as_failed(world, monke
     monkeypatch.setattr(get_providers, "get_providers_auth", lambda: {BUILT_IN: {}})
     monkeypatch.setattr(get_providers, "tp", {})
     monkeypatch.setattr(get_providers, "event_stream", lambda **kwargs: None)
-    pool.throttle_callback = lambda name, error, **kw: get_providers.provider_throttle(name, error, wait=False, **kw)
+    pool.throttle_callback = lambda name, error, **kw: get_providers.provider_throttle(
+        name, error, wait=False, **kw
+    )
     health = ProviderHealthTracker()
     monkeypatch.setattr("subliminal_patch.provider_health.get_tracker", lambda: health)
     outcomes = []
     on_outcome = (lambda result, elapsed: outcomes.append(result)) if detailed else None
     video = _movie()
-    thread, result = _in_thread(list_all_subtitles_parallel, [video], {Language("eng")}, pool,
-                                on_result=health.record, on_outcome=on_outcome)
+    thread, result = _in_thread(
+        list_all_subtitles_parallel,
+        [video],
+        {Language("eng")},
+        pool,
+        on_result=health.record,
+        on_outcome=on_outcome,
+    )
     try:
         assert started.wait(WAIT)
         service.remove_installation(BUILT_IN)
@@ -2153,10 +2527,14 @@ def test_a_cut_search_does_not_mark_the_restored_built_in_as_failed(world, monke
     assert BUILT_IN not in pool.discarded_providers
     assert world.row(BUILT_IN) is None
     if detailed:
-        assert [(result.status, result.reason) for result in outcomes] == [("skipped", "provider_excluded")]
+        assert [(result.status, result.reason) for result in outcomes] == [
+            ("skipped", "provider_excluded")
+        ]
 
 
-def test_a_cut_download_does_not_throttle_or_discard_the_restored_built_in(world, monkeypatch):
+def test_a_cut_download_does_not_throttle_or_discard_the_restored_built_in(
+    world, monkeypatch
+):
     from provider_hub import detach, service
 
     _plugin_over_built_in(world, monkeypatch)
@@ -2185,7 +2563,9 @@ def test_a_cut_download_does_not_throttle_or_discard_the_restored_built_in(world
     assert errors == [] and BUILT_IN not in pool.discarded_providers
 
 
-def test_the_refusal_of_a_detached_plugins_candidate_logs_from_a_realistic_subtitle_too(world, caplog):
+def test_the_refusal_of_a_detached_plugins_candidate_logs_from_a_realistic_subtitle_too(
+    world, caplog
+):
     import logging
 
     from provider_hub.protocol import HubWorkerSubtitle
@@ -2202,5 +2582,8 @@ def test_the_refusal_of_a_detached_plugins_candidate_logs_from_a_realistic_subti
         assert pool.download_subtitle(subtitle) is False
 
     assert subtitle.skip_reason == "provider_excluded"
-    assert any("no longer serves the plugin" in record.getMessage() and "alphahub:result" in record.getMessage()
-               for record in caplog.records)
+    assert any(
+        "no longer serves the plugin" in record.getMessage()
+        and "alphahub:result" in record.getMessage()
+        for record in caplog.records
+    )

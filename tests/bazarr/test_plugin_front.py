@@ -4,6 +4,7 @@
 The server under test is the real ``front.FrontServer`` on a loopback port, with a stub upstream standing in for the
 daemon. No Docker, no container: the container half is in ``test_plugin_front_runtime``.
 """
+
 import ast
 import hashlib
 import http.client
@@ -55,7 +56,9 @@ class Upstream:
             def do_POST(self):
                 length = int(self.headers.get("Content-Length") or 0)
                 data = self.rfile.read(length)
-                outer.requests.append({"path": self.path, "body": data, "headers": dict(self.headers)})
+                outer.requests.append(
+                    {"path": self.path, "body": data, "headers": dict(self.headers)}
+                )
                 outer.arrived.set()
                 if outer.gate is not None:
                     outer.gate.wait(10)
@@ -70,7 +73,11 @@ class Upstream:
         self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.server.daemon_threads = True
         self.port = self.server.server_address[1]
-        self.thread = threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
+        self.thread = threading.Thread(
+            target=self.server.serve_forever,
+            kwargs={"poll_interval": 0.05},
+            daemon=True,
+        )
         self.thread.start()
 
     def close(self):
@@ -91,16 +98,28 @@ class Running:
     """The proxy listener and the admin listener of one front, sharing one lease set."""
 
     def __init__(self, upstream, **config):
-        values = dict(admin_sha256=digest(ADMIN_SECRET), upstream_host="127.0.0.1", upstream_port=upstream.port,
-                      port=0, admin_port=0, upstream_timeout=5)
+        values = dict(
+            admin_sha256=digest(ADMIN_SECRET),
+            upstream_host="127.0.0.1",
+            upstream_port=upstream.port,
+            port=0,
+            admin_port=0,
+            upstream_timeout=5,
+        )
         values.update(config)
         self.config = front.FrontConfig(**values)
-        self.server = front.FrontServer(("127.0.0.1", 0), self.config, role=front.ROLE_PROXY)
-        self.admin = front.FrontServer(("127.0.0.1", 0), self.config, self.server.leases, role=front.ROLE_ADMIN)
+        self.server = front.FrontServer(
+            ("127.0.0.1", 0), self.config, role=front.ROLE_PROXY
+        )
+        self.admin = front.FrontServer(
+            ("127.0.0.1", 0), self.config, self.server.leases, role=front.ROLE_ADMIN
+        )
         self.port = self.server.server_address[1]
         self.admin_port = self.admin.server_address[1]
         for server in (self.server, self.admin):
-            threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
+            threading.Thread(
+                target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True
+            ).start()
 
     def close(self):
         for server in (self.server, self.admin):
@@ -120,8 +139,12 @@ class Running:
 
     def push(self, *tokens, secret=ADMIN_SECRET):
         payload = json.dumps({"tokens": [digest(token) for token in tokens]}).encode()
-        return self.call("PUT", front.ADMIN_PATH, payload, {"Authorization": "Bearer " + secret,
-                                                           "Content-Length": str(len(payload))})
+        return self.call(
+            "PUT",
+            front.ADMIN_PATH,
+            payload,
+            {"Authorization": "Bearer " + secret, "Content-Length": str(len(payload))},
+        )
 
     def post(self, token, body=b'{"cmd": "request.get"}', path=None, headers=None):
         headers = {"Content-Type": "application/json", **(headers or {})}
@@ -145,19 +168,31 @@ def test_the_front_starts_empty_and_refuses_everything(running, upstream):
     assert upstream.requests == []
 
 
-def test_a_pushed_token_is_forwarded_to_v1_with_only_the_content_type(running, upstream):
+def test_a_pushed_token_is_forwarded_to_v1_with_only_the_content_type(
+    running, upstream
+):
     assert running.push(TOKEN)[0] == 200
 
-    status, body, response = running.post(TOKEN, b'{"cmd": "request.get", "url": "http://x"}',
-                                          headers={"Authorization": "Bearer abc", "Cookie": "a=b",
-                                                   "X-Forwarded-For": "1.2.3.4", "Content-Type": "application/json"})
+    status, body, response = running.post(
+        TOKEN,
+        b'{"cmd": "request.get", "url": "http://x"}',
+        headers={
+            "Authorization": "Bearer abc",
+            "Cookie": "a=b",
+            "X-Forwarded-For": "1.2.3.4",
+            "Content-Type": "application/json",
+        },
+    )
 
     assert status == 200 and json.loads(body)["status"] == "ok"
     assert response.getheader("Content-Type") == "application/json"
     assert response.getheader("Set-Cookie") is None
     assert len(upstream.requests) == 1
     sent = upstream.requests[0]
-    assert sent["path"] == "/v1" and sent["body"] == b'{"cmd": "request.get", "url": "http://x"}'
+    assert (
+        sent["path"] == "/v1"
+        and sent["body"] == b'{"cmd": "request.get", "url": "http://x"}'
+    )
     lowered = {key.lower() for key in sent["headers"]}
     assert not lowered & {"authorization", "cookie", "x-forwarded-for"}
     assert sent["headers"]["Content-Type"] == "application/json"
@@ -188,31 +223,38 @@ def test_a_token_missing_from_the_latest_push_is_stale_at_once(running, upstream
     assert running.post(OTHER_TOKEN)[0] == 401
 
 
-@pytest.mark.parametrize("path", [
-    "/",
-    "/v1",
-    "/healthz",
-    "/l/v1",
-    "/l//v1",
-    "/l/short/v1",
-    "/l/" + "T" * 43,
-    "/l/" + "T" * 43 + "/v1/extra",
-    "/l/" + "T" * 43 + "/v2",
-    "/l/" + "T" * 43 + "/v1?x=1",
-    "/l/" + "T" * 43 + "/v1#frag",
-    "/L/" + "T" * 43 + "/v1",
-    "/l/" + "T" * 129 + "/v1",
-    "/l/" + "T" * 42 + "!/v1",
-    "/l/%54" + "T" * 42 + "/v1",
-    "/_admin",
-    "/_admin/leases/",
-])
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/",
+        "/v1",
+        "/healthz",
+        "/l/v1",
+        "/l//v1",
+        "/l/short/v1",
+        "/l/" + "T" * 43,
+        "/l/" + "T" * 43 + "/v1/extra",
+        "/l/" + "T" * 43 + "/v2",
+        "/l/" + "T" * 43 + "/v1?x=1",
+        "/l/" + "T" * 43 + "/v1#frag",
+        "/L/" + "T" * 43 + "/v1",
+        "/l/" + "T" * 129 + "/v1",
+        "/l/" + "T" * 42 + "!/v1",
+        "/l/%54" + "T" * 42 + "/v1",
+        "/_admin",
+        "/_admin/leases/",
+    ],
+)
 def test_every_other_path_is_401_with_the_same_body(running, upstream, path):
     running.push(TOKEN)
 
     for method in ("GET", "POST"):
-        status, body, response = running.call(method, path, b"{}" if method == "POST" else None,
-                                              {"Content-Type": "application/json"} if method == "POST" else {})
+        status, body, response = running.call(
+            method,
+            path,
+            b"{}" if method == "POST" else None,
+            {"Content-Type": "application/json"} if method == "POST" else {},
+        )
         assert status == 401 and body == UNAUTHORIZED, (method, path)
         assert response.getheader("Server") == "front"
     assert upstream.requests == []
@@ -224,7 +266,9 @@ def test_the_admin_secret_is_not_a_lease_token(running, upstream):
     assert running.post(ADMIN_SECRET)[0] == 401
 
 
-def test_a_valid_token_on_the_wrong_method_is_refused_after_the_check(running, upstream):
+def test_a_valid_token_on_the_wrong_method_is_refused_after_the_check(
+    running, upstream
+):
     running.push(TOKEN)
 
     status, _, _ = running.call("GET", f"/l/{TOKEN}/v1")
@@ -239,7 +283,9 @@ def test_the_token_check_compares_every_digest_whatever_the_first_says(monkeypat
     leases.replace(front.token_digest(token) for token in tokens)
     calls = []
     real = front.hmac.compare_digest
-    monkeypatch.setattr(front.hmac, "compare_digest", lambda a, b: calls.append(1) or real(a, b))
+    monkeypatch.setattr(
+        front.hmac, "compare_digest", lambda a, b: calls.append(1) or real(a, b)
+    )
 
     assert leases.allows(tokens[0]) and len(calls) == 7
     calls.clear()
@@ -261,19 +307,27 @@ def test_the_lease_set_holds_digests_and_never_a_token():
 # ------------------------------------------------------------------ the admin path
 
 
-@pytest.mark.parametrize("headers", [
-    {},
-    {"Authorization": "Bearer wrong"},
-    {"Authorization": "Basic " + ADMIN_SECRET},
-    {"Authorization": ADMIN_SECRET},
-    {"Authorization": "Bearer"},
-    {"Authorization": "Bearer " + ADMIN_SECRET[:-1]},
-    {"Authorization": "Bearer " + ADMIN_SECRET + "x"},
-])
+@pytest.mark.parametrize(
+    "headers",
+    [
+        {},
+        {"Authorization": "Bearer wrong"},
+        {"Authorization": "Basic " + ADMIN_SECRET},
+        {"Authorization": ADMIN_SECRET},
+        {"Authorization": "Bearer"},
+        {"Authorization": "Bearer " + ADMIN_SECRET[:-1]},
+        {"Authorization": "Bearer " + ADMIN_SECRET + "x"},
+    ],
+)
 def test_the_admin_path_needs_the_secret(running, headers):
     payload = json.dumps({"tokens": [digest(TOKEN)]}).encode()
 
-    status, body, _ = running.call("PUT", front.ADMIN_PATH, payload, {**headers, "Content-Length": str(len(payload))})
+    status, body, _ = running.call(
+        "PUT",
+        front.ADMIN_PATH,
+        payload,
+        {**headers, "Content-Length": str(len(payload))},
+    )
     getter = running.call("GET", front.ADMIN_PATH, None, headers)
 
     assert (status, body) == (401, UNAUTHORIZED) and getter[:2] == (401, UNAUTHORIZED)
@@ -285,40 +339,71 @@ def test_the_admin_path_replaces_the_set_and_reports_the_count(running):
     status, body, _ = running.push(TOKEN, OTHER_TOKEN)
     assert status == 200 and json.loads(body) == {"count": 2}
     state = json.loads(running.call("GET", front.ADMIN_PATH, None, secret)[1])
-    assert state["count"] == 2 and state["fingerprint"] == running.server.leases.fingerprint()
+    assert (
+        state["count"] == 2
+        and state["fingerprint"] == running.server.leases.fingerprint()
+    )
 
     assert json.loads(running.push(TOKEN)[1]) == {"count": 1}
     assert json.loads(running.push()[1]) == {"count": 0}
     assert running.call("DELETE", front.ADMIN_PATH, None, secret)[0] == 405
 
 
-@pytest.mark.parametrize("payload", [
-    b"not json",
-    b"[]",
-    b"{}",
-    b'{"tokens": "x"}',
-    b'{"tokens": ["short"]}',
-    b'{"tokens": [5]}',
-    b'{"tokens": ["' + b"A" * 64 + b'"]}',
-    json.dumps({"tokens": ["%064x" % index for index in range(front.MAX_LEASES + 1)]}).encode(),
-])
+@pytest.mark.parametrize(
+    "payload",
+    [
+        b"not json",
+        b"[]",
+        b"{}",
+        b'{"tokens": "x"}',
+        b'{"tokens": ["short"]}',
+        b'{"tokens": [5]}',
+        b'{"tokens": ["' + b"A" * 64 + b'"]}',
+        json.dumps(
+            {"tokens": ["%064x" % index for index in range(front.MAX_LEASES + 1)]}
+        ).encode(),
+    ],
+)
 def test_a_bad_lease_set_is_400_and_changes_nothing(running, payload):
     running.push(TOKEN)
 
-    status, _, _ = running.call("PUT", front.ADMIN_PATH, payload, {"Authorization": "Bearer " + ADMIN_SECRET,
-                                                                   "Content-Length": str(len(payload))})
+    status, _, _ = running.call(
+        "PUT",
+        front.ADMIN_PATH,
+        payload,
+        {
+            "Authorization": "Bearer " + ADMIN_SECRET,
+            "Content-Length": str(len(payload)),
+        },
+    )
 
     assert status == 400
     assert running.post(TOKEN)[0] == 200
-    assert json.loads(running.call("GET", front.ADMIN_PATH, None,
-                                   {"Authorization": "Bearer " + ADMIN_SECRET})[1])["count"] == 1
+    assert (
+        json.loads(
+            running.call(
+                "GET",
+                front.ADMIN_PATH,
+                None,
+                {"Authorization": "Bearer " + ADMIN_SECRET},
+            )[1]
+        )["count"]
+        == 1
+    )
 
 
 def test_the_admin_body_has_its_own_small_cap(running):
     payload = b"x" * (front.MAX_ADMIN_BODY + 1)
 
-    status, _, _ = running.call("PUT", front.ADMIN_PATH, payload, {"Authorization": "Bearer " + ADMIN_SECRET,
-                                                                   "Content-Length": str(len(payload))})
+    status, _, _ = running.call(
+        "PUT",
+        front.ADMIN_PATH,
+        payload,
+        {
+            "Authorization": "Bearer " + ADMIN_SECRET,
+            "Content-Length": str(len(payload)),
+        },
+    )
 
     assert status == 413
 
@@ -342,7 +427,13 @@ def test_a_body_needs_a_content_length_and_no_transfer_encoding(running, upstrea
     running.push(TOKEN)
     for extra in (b"Transfer-Encoding: chunked\r\n", b""):
         with socket.create_connection(("127.0.0.1", running.port), timeout=5) as sock:
-            sock.sendall(b"POST /l/" + TOKEN.encode() + b"/v1 HTTP/1.0\r\n" + extra + b"\r\n0\r\n\r\n")
+            sock.sendall(
+                b"POST /l/"
+                + TOKEN.encode()
+                + b"/v1 HTTP/1.0\r\n"
+                + extra
+                + b"\r\n0\r\n\r\n"
+            )
             assert sock.recv(64).startswith(b"HTTP/1.0 411")
     assert upstream.requests == []
 
@@ -394,7 +485,9 @@ def test_a_connection_beyond_the_limit_is_503(upstream, monkeypatch):
 # ------------------------------------------------------------------ the network check
 
 
-def test_a_connection_outside_the_allowed_network_is_dropped_even_with_a_token(upstream):
+def test_a_connection_outside_the_allowed_network_is_dropped_even_with_a_token(
+    upstream,
+):
     instance = Running(upstream, allow_net="192.0.2.0/24")
     try:
         # The admin path is the way in for the token, so allow it through a second front to prepare the set.
@@ -438,8 +531,11 @@ def test_no_token_secret_or_path_is_ever_written_out(running, upstream, capsys, 
 
 def test_refusals_are_summarised_at_most_once_a_minute(upstream, capsys):
     now = [1000.0]
-    config = front.FrontConfig(admin_sha256=digest(ADMIN_SECRET), upstream_host="127.0.0.1",
-                               upstream_port=upstream.port)
+    config = front.FrontConfig(
+        admin_sha256=digest(ADMIN_SECRET),
+        upstream_host="127.0.0.1",
+        upstream_port=upstream.port,
+    )
     server = front.FrontServer(("127.0.0.1", 0), config, clock=lambda: now[0])
     try:
         for _ in range(5):
@@ -450,25 +546,46 @@ def test_refusals_are_summarised_at_most_once_a_minute(upstream, capsys):
         server.server_close()
 
     lines = capsys.readouterr().err.splitlines()
-    assert len(lines) == 2 and "1 unauthorized" in lines[0] and "5 unauthorized" in lines[1]
+    assert (
+        len(lines) == 2
+        and "1 unauthorized" in lines[0]
+        and "5 unauthorized" in lines[1]
+    )
 
 
 # ------------------------------------------------------------------ the configuration
 
 
 def good_env(**overrides):
-    env = {front.ENV_ADMIN_SHA256: digest(ADMIN_SECRET), front.ENV_UPSTREAM: "daemon:8191"}
+    env = {
+        front.ENV_ADMIN_SHA256: digest(ADMIN_SECRET),
+        front.ENV_UPSTREAM: "daemon:8191",
+    }
     env.update(overrides)
     return env
 
 
 def test_the_front_reads_its_configuration_from_the_environment():
-    config = front.FrontConfig.from_env(good_env(**{front.ENV_ALLOW_NET: "198.51.100.0/24",
-                                                    front.ENV_MAX_BODY: "5000", front.ENV_PORT: "9000",
-                                                    front.ENV_ADMIN_PORT: "9001"}))
+    config = front.FrontConfig.from_env(
+        good_env(
+            **{
+                front.ENV_ALLOW_NET: "198.51.100.0/24",
+                front.ENV_MAX_BODY: "5000",
+                front.ENV_PORT: "9000",
+                front.ENV_ADMIN_PORT: "9001",
+            }
+        )
+    )
 
-    assert (config.upstream_host, config.upstream_port, config.port) == ("daemon", 8191, 9000)
-    assert config.admin_port == 9001 and front.FrontConfig.from_env(good_env()).admin_port == front.ADMIN_PORT
+    assert (config.upstream_host, config.upstream_port, config.port) == (
+        "daemon",
+        8191,
+        9000,
+    )
+    assert (
+        config.admin_port == 9001
+        and front.FrontConfig.from_env(good_env()).admin_port == front.ADMIN_PORT
+    )
     assert str(config.allow_net) == "198.51.100.0/24" and config.max_body == 5000
     assert config.admin_digest == bytes.fromhex(digest(ADMIN_SECRET))
     assert front.FrontConfig.from_env(good_env()).port == front.FRONT_PORT
@@ -476,44 +593,63 @@ def test_the_front_reads_its_configuration_from_the_environment():
 
 def test_the_two_listeners_cannot_share_a_port():
     with pytest.raises(ValueError, match="differ"):
-        front.FrontConfig.from_env(good_env(**{front.ENV_PORT: "9000", front.ENV_ADMIN_PORT: "9000"}))
-    assert front.FrontConfig(admin_sha256=digest(ADMIN_SECRET), upstream_host="x", upstream_port=1, port=0,
-                             admin_port=0).port == 0
+        front.FrontConfig.from_env(
+            good_env(**{front.ENV_PORT: "9000", front.ENV_ADMIN_PORT: "9000"})
+        )
+    assert (
+        front.FrontConfig(
+            admin_sha256=digest(ADMIN_SECRET),
+            upstream_host="x",
+            upstream_port=1,
+            port=0,
+            admin_port=0,
+        ).port
+        == 0
+    )
 
 
 def test_the_header_limits_the_front_tightens_still_exist_in_the_standard_library():
-    assert isinstance(http.client._MAXLINE, int) and isinstance(http.client._MAXHEADERS, int)
+    assert isinstance(http.client._MAXLINE, int) and isinstance(
+        http.client._MAXHEADERS, int
+    )
 
 
-def test_an_admin_head_that_is_trickled_is_cut_off_much_sooner_than_a_proxy_head(upstream, monkeypatch):
+def test_an_admin_head_that_is_trickled_is_cut_off_much_sooner_than_a_proxy_head(
+    upstream, monkeypatch
+):
     monkeypatch.setattr(front, "ADMIN_HEAD_DEADLINE", 0.3)
     instance = Running(upstream)
     try:
         started = time.monotonic()
-        with socket.create_connection(("127.0.0.1", instance.admin_port), timeout=5) as sock:
+        with socket.create_connection(
+            ("127.0.0.1", instance.admin_port), timeout=5
+        ) as sock:
             sock.sendall(b"PUT /_admin/leases HTTP/1.0\r\n")
             assert sock.recv(64) == b"" and time.monotonic() - started < 3
     finally:
         instance.close()
 
 
-@pytest.mark.parametrize("overrides", [
-    {front.ENV_ADMIN_SHA256: ""},
-    {front.ENV_ADMIN_SHA256: "A" * 64},
-    {front.ENV_ADMIN_SHA256: "a" * 63},
-    {front.ENV_UPSTREAM: "daemon"},
-    {front.ENV_UPSTREAM: "daemon:0"},
-    {front.ENV_UPSTREAM: "daemon:70000"},
-    {front.ENV_UPSTREAM: "http://daemon:8191"},
-    {front.ENV_UPSTREAM: "da emon:8191"},
-    {front.ENV_PORT: "x"},
-    {front.ENV_PORT: "70000"},
-    {front.ENV_ADMIN_PORT: "70000"},
-    {front.ENV_ALLOW_NET: "not-a-network"},
-    {front.ENV_MAX_BODY: "0"},
-    {front.ENV_MAX_RESPONSE: "999999999999"},
-    {front.ENV_UPSTREAM_TIMEOUT: "0"},
-])
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {front.ENV_ADMIN_SHA256: ""},
+        {front.ENV_ADMIN_SHA256: "A" * 64},
+        {front.ENV_ADMIN_SHA256: "a" * 63},
+        {front.ENV_UPSTREAM: "daemon"},
+        {front.ENV_UPSTREAM: "daemon:0"},
+        {front.ENV_UPSTREAM: "daemon:70000"},
+        {front.ENV_UPSTREAM: "http://daemon:8191"},
+        {front.ENV_UPSTREAM: "da emon:8191"},
+        {front.ENV_PORT: "x"},
+        {front.ENV_PORT: "70000"},
+        {front.ENV_ADMIN_PORT: "70000"},
+        {front.ENV_ALLOW_NET: "not-a-network"},
+        {front.ENV_MAX_BODY: "0"},
+        {front.ENV_MAX_RESPONSE: "999999999999"},
+        {front.ENV_UPSTREAM_TIMEOUT: "0"},
+    ],
+)
 def test_a_bad_configuration_is_refused(overrides):
     with pytest.raises(ValueError):
         front.FrontConfig.from_env(good_env(**overrides))
@@ -553,13 +689,27 @@ def free_port():
         return sock.getsockname()[1]
 
 
-def test_the_program_runs_as_a_script_under_isolated_mode_and_stops_on_sigterm(upstream):
+def test_the_program_runs_as_a_script_under_isolated_mode_and_stops_on_sigterm(
+    upstream,
+):
     port, admin_port = free_port(), free_port()
-    env = {"PATH": os.environ.get("PATH", ""), **good_env(**{
-        front.ENV_UPSTREAM: "127.0.0.1:%d" % upstream.port, front.ENV_PORT: str(port),
-        front.ENV_ADMIN_PORT: str(admin_port)})}
-    process = subprocess.Popen([sys.executable, "-I", front.__file__], env=env, stdout=subprocess.DEVNULL,
-                               stderr=subprocess.PIPE, text=True)
+    env = {
+        "PATH": os.environ.get("PATH", ""),
+        **good_env(
+            **{
+                front.ENV_UPSTREAM: "127.0.0.1:%d" % upstream.port,
+                front.ENV_PORT: str(port),
+                front.ENV_ADMIN_PORT: str(admin_port),
+            }
+        ),
+    }
+    process = subprocess.Popen(
+        [sys.executable, "-I", front.__file__],
+        env=env,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
     try:
         deadline = time.monotonic() + 15
         while True:
@@ -571,14 +721,23 @@ def test_the_program_runs_as_a_script_under_isolated_mode_and_stops_on_sigterm(u
                 assert process.poll() is None and time.monotonic() < deadline
                 time.sleep(0.05)
         connection = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
-        connection.request("POST", f"/l/{TOKEN}/v1", b"{}", {"Content-Type": "application/json"})
+        connection.request(
+            "POST", f"/l/{TOKEN}/v1", b"{}", {"Content-Type": "application/json"}
+        )
         assert connection.getresponse().status == 401
         payload = json.dumps({"tokens": [digest(TOKEN)]}).encode()
         connection = http.client.HTTPConnection("127.0.0.1", admin_port, timeout=5)
-        connection.request("PUT", front.ADMIN_PATH, payload, {"Authorization": "Bearer " + ADMIN_SECRET})
+        connection.request(
+            "PUT",
+            front.ADMIN_PATH,
+            payload,
+            {"Authorization": "Bearer " + ADMIN_SECRET},
+        )
         assert connection.getresponse().status == 200
         connection = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
-        connection.request("POST", f"/l/{TOKEN}/v1", b"{}", {"Content-Type": "application/json"})
+        connection.request(
+            "POST", f"/l/{TOKEN}/v1", b"{}", {"Content-Type": "application/json"}
+        )
         assert connection.getresponse().status == 200
         process.send_signal(signal.SIGTERM)
         assert process.wait(timeout=10) == 0
@@ -605,7 +764,10 @@ def refused(call):
 def hold_proxy_slots(instance, upstream, count):
     """Park ``count`` proxied requests at the daemon, so every proxy slot is taken."""
     upstream.gate = threading.Event()
-    threads = [threading.Thread(target=lambda: instance.post(TOKEN), daemon=True) for _ in range(count)]
+    threads = [
+        threading.Thread(target=lambda: instance.post(TOKEN), daemon=True)
+        for _ in range(count)
+    ]
     for thread in threads:
         thread.start()
     deadline = time.monotonic() + 5
@@ -622,7 +784,9 @@ def test_a_saturated_proxy_never_blocks_a_push_so_a_revoke_lands(running, upstre
         assert refused(lambda: running.post(TOKEN)) == 503
 
         status, body, _ = running.push(OTHER_TOKEN)
-        state = running.call("GET", front.ADMIN_PATH, None, {"Authorization": "Bearer " + ADMIN_SECRET})
+        state = running.call(
+            "GET", front.ADMIN_PATH, None, {"Authorization": "Bearer " + ADMIN_SECRET}
+        )
 
         assert status == 200 and json.loads(body) == {"count": 1} and state[0] == 200
         assert refused(lambda: running.post(TOKEN)) == 503
@@ -639,7 +803,9 @@ def test_the_admin_listener_has_its_own_small_limit(upstream, monkeypatch):
     monkeypatch.setattr(front, "MAX_ADMIN_CONCURRENT", 1)
     instance = Running(upstream)
     try:
-        with socket.create_connection(("127.0.0.1", instance.admin_port), timeout=5) as holder:
+        with socket.create_connection(
+            ("127.0.0.1", instance.admin_port), timeout=5
+        ) as holder:
             holder.sendall(b"PUT /_admin/leases HTTP/1.0\r\n")
             time.sleep(0.2)
             assert refused(lambda: instance.push(TOKEN)) == 503
@@ -662,10 +828,20 @@ def test_each_listener_answers_only_its_own_routes(running, upstream):
     secret = {"Authorization": "Bearer " + ADMIN_SECRET}
     payload = json.dumps({"tokens": []}).encode()
 
-    on_proxy = running.call("PUT", front.ADMIN_PATH, payload, {**secret, "Content-Length": str(len(payload))},
-                            port=running.port)
-    on_admin = running.call("POST", f"/l/{TOKEN}/v1", b"{}", {"Content-Type": "application/json"},
-                            port=running.admin_port)
+    on_proxy = running.call(
+        "PUT",
+        front.ADMIN_PATH,
+        payload,
+        {**secret, "Content-Length": str(len(payload))},
+        port=running.port,
+    )
+    on_admin = running.call(
+        "POST",
+        f"/l/{TOKEN}/v1",
+        b"{}",
+        {"Content-Type": "application/json"},
+        port=running.admin_port,
+    )
 
     assert on_proxy[:2] == (401, UNAUTHORIZED) and on_admin[:2] == (401, UNAUTHORIZED)
     assert upstream.requests == [] and len(running.server.leases) == 1
@@ -674,7 +850,9 @@ def test_each_listener_answers_only_its_own_routes(running, upstream):
 # ------------------------------------------------------------------ time is bounded by the wall clock
 
 
-def test_a_request_head_that_is_trickled_is_cut_off_at_the_deadline(upstream, monkeypatch):
+def test_a_request_head_that_is_trickled_is_cut_off_at_the_deadline(
+    upstream, monkeypatch
+):
     monkeypatch.setattr(front, "HEAD_DEADLINE", 0.4)
     instance = Running(upstream)
     try:
@@ -700,7 +878,11 @@ def test_a_body_that_is_trickled_is_cut_off_at_the_deadline(upstream, monkeypatc
         instance.push(TOKEN)
         started = time.monotonic()
         with socket.create_connection(("127.0.0.1", instance.port), timeout=5) as sock:
-            sock.sendall(b"POST /l/" + TOKEN.encode() + b"/v1 HTTP/1.0\r\nContent-Length: 100\r\n\r\nab")
+            sock.sendall(
+                b"POST /l/"
+                + TOKEN.encode()
+                + b"/v1 HTTP/1.0\r\nContent-Length: 100\r\n\r\nab"
+            )
             assert sock.recv(64) == b"" and time.monotonic() - started < 3
         assert upstream.requests == []
     finally:
@@ -724,24 +906,36 @@ def test_a_proxied_exchange_is_bounded_in_total_and_frees_its_slot(upstream):
         instance.close()
 
 
-def test_a_connection_from_outside_the_allowed_network_is_closed_before_it_is_read(upstream):
+def test_a_connection_from_outside_the_allowed_network_is_closed_before_it_is_read(
+    upstream,
+):
     instance = Running(upstream, allow_net="192.0.2.0/24")
     try:
         started = time.monotonic()
         with socket.create_connection(("127.0.0.1", instance.port), timeout=5) as sock:
             # Nothing is sent: a front that waited for a request head would hold this open until its deadline.
             assert sock.recv(64) == b"" and time.monotonic() - started < 2
-        with socket.create_connection(("127.0.0.1", instance.admin_port), timeout=5) as sock:
+        with socket.create_connection(
+            ("127.0.0.1", instance.admin_port), timeout=5
+        ) as sock:
             assert sock.recv(64) == b""
     finally:
         instance.close()
 
 
 @pytest.mark.parametrize("length", [b"\xb2", b"1\xb2", b"-1", b"+5", b"1_0", b" "])
-def test_a_content_length_that_is_not_plain_ascii_digits_is_refused(running, upstream, length):
+def test_a_content_length_that_is_not_plain_ascii_digits_is_refused(
+    running, upstream, length
+):
     running.push(TOKEN)
     with socket.create_connection(("127.0.0.1", running.port), timeout=5) as sock:
-        sock.sendall(b"POST /l/" + TOKEN.encode() + b"/v1 HTTP/1.0\r\nContent-Length: " + length + b"\r\n\r\n")
+        sock.sendall(
+            b"POST /l/"
+            + TOKEN.encode()
+            + b"/v1 HTTP/1.0\r\nContent-Length: "
+            + length
+            + b"\r\n\r\n"
+        )
         assert sock.recv(64).startswith(b"HTTP/1.0 411")
     assert upstream.requests == []
 
@@ -791,7 +985,9 @@ def test_ai_harness_client_disconnect_closes_upstream_connection():
     server = front.FrontServer(("127.0.0.1", 0), config, role=front.ROLE_PROXY)
     server.leases.replace([bytes.fromhex(digest(TOKEN))])
     proxy_port = server.server_address[1]
-    threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
+    threading.Thread(
+        target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True
+    ).start()
 
     try:
         body = b'{"hello": "world"}'

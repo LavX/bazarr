@@ -36,7 +36,11 @@ from sportarr.output import (
     validate_output_path,
 )
 from sportarr.sync.leagues import require_sportarr
-from subtitles.score_override import MANUAL_SCORE_ACTION, newer_sports_file_history, sports_history_path
+from subtitles.score_override import (
+    MANUAL_SCORE_ACTION,
+    newer_sports_file_history,
+    sports_history_path,
+)
 from subtitles.wanted.utils import FILE_REPLACING_ACTIONS
 from utilities.path_mappings import apply_sports_mapping, read_sports_mappings
 
@@ -136,7 +140,9 @@ def validate_candidate(candidate, context, session=None, cancel=None):
         ) from exc
     if signature != candidate.signature:
         raise ValueError("Sports file changed. Please search again.")
-    if not get_blacklist_sports(context, session).is_valid(candidate.subtitle.provider_name, candidate.subtitle):
+    if not get_blacklist_sports(context, session).is_valid(
+        candidate.subtitle.provider_name, candidate.subtitle
+    ):
         raise ValueError("Subtitle has been blacklisted. Please search again.")
     check_cancelled(cancel)
     return instance
@@ -145,18 +151,22 @@ def validate_candidate(candidate, context, session=None, cancel=None):
 def get_blacklist_sports(context, session=None):
     session = database if session is None else session
     validate_context(context, session)
-    return blacklist_from_rows(session.execute(
-        select(TableBlacklistSports.provider, TableBlacklistSports.subs_id, TableBlacklistSports.language).where(
-            TableBlacklistSports.arr_instance_id == context.arr_instance_id
-        )
-    ).all())
+    return blacklist_from_rows(
+        session.execute(
+            select(
+                TableBlacklistSports.provider,
+                TableBlacklistSports.subs_id,
+                TableBlacklistSports.language,
+            ).where(TableBlacklistSports.arr_instance_id == context.arr_instance_id)
+        ).all()
+    )
 
 
 # 55P03 is a lock this boundary asked for with NOWAIT and could not have.
 # 40001 and 40P01 are the server discarding the whole transaction, so nothing
 # it wrote survived. SQLite reports the same conditions as a busy or locked
 # database, with no code to read.
-_CONTENTION_SQLSTATES = ('55P03', '40001', '40P01')
+_CONTENTION_SQLSTATES = ("55P03", "40001", "40P01")
 
 
 def _is_owner_contention(exc):
@@ -175,14 +185,20 @@ def _is_owner_contention(exc):
     state = error_sqlstate(exc)
     if state is not None:
         return state in _CONTENTION_SQLSTATES
-    original = getattr(exc, 'orig', None)
+    original = getattr(exc, "orig", None)
     message = str(original or exc).lower()
-    return 'database is locked' in message or 'database is busy' in message
+    return "database is locked" in message or "database is busy" in message
 
 
 @contextmanager
 def sports_file_publication(
-    context, signature, cancel=None, extra_validate=None, *, outcome=None, output_path=None
+    context,
+    signature,
+    cancel=None,
+    extra_validate=None,
+    *,
+    outcome=None,
+    output_path=None,
 ):
     """Short owned publication boundary for provider and nonprovider file work."""
     namespace = SportsOutputNamespace(context, database, read_path=output_path)
@@ -236,7 +252,9 @@ def sports_file_publication(
         # cannot know whether repeating that body is safe.
         if in_body or not _is_owner_contention(exc):
             raise
-        raise SportsOwnersBusy("Subtitle destination owners are busy. Please retry.") from exc
+        raise SportsOwnersBusy(
+            "Subtitle destination owners are busy. Please retry."
+        ) from exc
 
 
 @contextmanager
@@ -289,13 +307,17 @@ def sports_manual_operation(event_id, arr_instance_id, cancel=None):
 
     @contextmanager
     def publication_guard(*, output_path=None):
-        with sports_file_publication(context, signature, cancel, output_path=output_path) as guard:
+        with sports_file_publication(
+            context, signature, cancel, output_path=output_path
+        ) as guard:
             yield guard
 
     yield context, validate, publication_guard, context.mapped_path
 
 
-def sports_modification_guard(event_id, arr_instance_id, video_path, source_path, cancel=None):
+def sports_modification_guard(
+    event_id, arr_instance_id, video_path, source_path, cancel=None
+):
     """Pin a mod's source and validate its actual destination before any mutation.
 
     Called under the shared subtitle directory locks. In-place edits can use a
@@ -312,7 +334,11 @@ def sports_modification_guard(event_id, arr_instance_id, video_path, source_path
     signature = candidate_signature(context)
     source_namespace = SportsOutputNamespace(context, database, read_path=source_path)
     source_version = subtitle_source_version(source_path)
-    if source_version is None or os.path.islink(source_path) or not os.path.isfile(source_path):
+    if (
+        source_version is None
+        or os.path.islink(source_path)
+        or not os.path.isfile(source_path)
+    ):
         raise ValueError("Sports mod requires a current regular subtitle source")
 
     @contextmanager
@@ -321,7 +347,10 @@ def sports_modification_guard(event_id, arr_instance_id, video_path, source_path
         if os.path.islink(source_path) or os.path.islink(destination):
             raise ValueError("Sports mod paths cannot be symlinks")
         with sports_file_publication(
-            context, signature, extra_validate=source_namespace.validate, output_path=destination
+            context,
+            signature,
+            extra_validate=source_namespace.validate,
+            output_path=destination,
         ):
             # Cancellation stops work before mutation. Once bytes are written,
             # finish indexing and refreshes before the batch observes a stop.
@@ -347,7 +376,9 @@ def sports_history(
         video_path=result.path,
         language=result.language_code,
         provider=result.provider,
-        ai_translated=(getattr(result, 'ai_translated', False) is True) if action in (1, 2, 3) else None,
+        ai_translated=(getattr(result, "ai_translated", False) is True)
+        if action in (1, 2, 3)
+        else None,
         score=result.score,
         score_out_of=MAX_SCORES["movie"],
         subs_id=result.subs_id,
@@ -361,8 +392,9 @@ def sports_history(
     return row
 
 
-def _remove_superseded_sports_subtitle(path, previous_artifact, written_paths, is_upgrade,
-                                      on_publish=None):
+def _remove_superseded_sports_subtitle(
+    path, previous_artifact, written_paths, is_upgrade, on_publish=None
+):
     """Delete the subtitle an upgrade replaced, when it lands under a new name.
 
     Mirrors subtitles/download.py:166. previous_artifact alone only proved the
@@ -410,7 +442,8 @@ def _validate_upgrade_score_pins(session, context, mappings, *paths):
         select(history.subtitles_path).where(
             history.event_id == context.event_id,
             history.arr_instance_id == context.arr_instance_id,
-            sports_history_path(history.video_path) == sports_history_path(context.original_path),
+            sports_history_path(history.video_path)
+            == sports_history_path(context.original_path),
             history.action == MANUAL_SCORE_ACTION,
             history.subtitles_path.is_not(None),
             ~newer_sports_file_history(FILE_REPLACING_ACTIONS + (MANUAL_SCORE_ACTION,)),
@@ -452,7 +485,9 @@ def _publish_after_release(video_path, arr_instance_id):
         finally:
             for operation, subtitle_path in changes:
                 _report_subtitle_publication(
-                    publication_callback("sports", video_path, operation, arr_instance_id),
+                    publication_callback(
+                        "sports", video_path, operation, arr_instance_id
+                    ),
                     subtitle_path,
                 )
 
@@ -509,8 +544,11 @@ def save_sports_subtitle(
             if pending_upgrade:
                 # Format and language tags can change the path selected by the saver.
                 _validate_upgrade_score_pins(
-                    session, context, read_sports_mappings(instance.path_mappings),
-                    publication_destination, previous_artifact[0] if previous_artifact else None,
+                    session,
+                    context,
+                    read_sports_mappings(instance.path_mappings),
+                    publication_destination,
+                    previous_artifact[0] if previous_artifact else None,
                 )
             if pending_replacement:
                 from sportarr.artifacts import validate_replacement_state
@@ -519,7 +557,10 @@ def save_sports_subtitle(
             yield session, check
             # Keep the owner and event locked over both the write and the old-file removal.
             _remove_superseded_sports_subtitle(
-                path, previous_artifact, written_paths, pending_upgrade,
+                path,
+                previous_artifact,
+                written_paths,
+                pending_upgrade,
                 on_publish=lambda removed: changes.append(("delete", removed)),
             )
         pending_upgrade = False
@@ -574,11 +615,14 @@ def save_sports_subtitle(
             # Clear it here, where the write is known to have happened.
             try:
                 from subtitles.manual import clear_mismatch_after_manual_save
+
                 clear_mismatch_after_manual_save(
-                    video, "sports", saved, context.arr_instance_id)
+                    video, "sports", saved, context.arr_instance_id
+                )
             except Exception:
                 logging.exception(
-                    "BAZARR could not clear the sports release-type mismatch after a save")
+                    "BAZARR could not clear the sports release-type mismatch after a save"
+                )
             state["published"] = True
             phase = "processing"
             state[phase] = "running"
@@ -607,6 +651,7 @@ def save_sports_subtitle(
             state[phase] = "completed"
             phase = "history"
             state[phase] = "running"
+
             def write_history():
                 nonlocal history_started
                 with sports_publication(candidate, cancel, outcome=history_outcome) as (
@@ -642,7 +687,8 @@ def save_sports_subtitle(
             if not (is_manual and settings.general.dont_notify_manual_actions):
                 try:
                     send_notifications_sports(
-                        context.event_id, result.message,
+                        context.event_id,
+                        result.message,
                         arr_instance_id=context.arr_instance_id,
                     )
                 except Exception:
@@ -719,7 +765,14 @@ def requested_search_language(language, hi=False, forced=False):
 
 
 def manual_search_sports(
-    event_id, language, hi=False, forced=False, arr_instance_id=None, *, cancel=None, observed=True
+    event_id,
+    language,
+    hi=False,
+    forced=False,
+    arr_instance_id=None,
+    *,
+    cancel=None,
+    observed=True,
 ):
     from subtitles.manual import manual_search
 

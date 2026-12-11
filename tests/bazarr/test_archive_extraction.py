@@ -4,6 +4,7 @@
 See https://github.com/LavX/bazarr/issues/233 - users upload a compressed file
 and Bazarr extracts the subtitle entries, discarding everything else.
 """
+
 import zipfile
 from io import BytesIO
 
@@ -47,12 +48,14 @@ def test_is_archive_by_extension():
 
 
 def test_zip_keeps_subtitles_and_discards_other_files():
-    data = _zip([
-        ("movie.srt", b"sub-one"),
-        ("subs/movie.es.ass", b"sub-two"),
-        ("poster.jpg", b"img"),
-        ("info.nfo", b"nfo"),
-    ])
+    data = _zip(
+        [
+            ("movie.srt", b"sub-one"),
+            ("subs/movie.es.ass", b"sub-two"),
+            ("poster.jpg", b"img"),
+            ("info.nfo", b"nfo"),
+        ]
+    )
     result = extract_subtitles_from_archive("pack.zip", data)
     assert sorted(n for n, _ in result) == ["movie.es.ass", "movie.srt"]
     by_name = dict(result)
@@ -151,16 +154,20 @@ def test_unsupported_extension_raises_archive_error():
 # "<what> is too large: the limit is N MiB." message; an archive over its own
 # ceiling is refused the same way, and one right at it is still extracted.
 
+
 def _post_archive(content, *, filename="pack.zip", declared=None):
     from flask import Flask
 
     from api.subtitles.archive import SubtitleArchive
 
     environ = {"CONTENT_LENGTH": str(declared)} if declared is not None else None
-    with Flask(__name__).test_request_context("/api/subtitles/archive", method="POST",
-                                              data={"file": (BytesIO(content), filename)},
-                                              content_type="multipart/form-data",
-                                              environ_overrides=environ):
+    with Flask(__name__).test_request_context(
+        "/api/subtitles/archive",
+        method="POST",
+        data={"file": (BytesIO(content), filename)},
+        content_type="multipart/form-data",
+        environ_overrides=environ,
+    ):
         return SubtitleArchive.post.__wrapped__(SubtitleArchive())
 
 
@@ -185,17 +192,23 @@ def test_the_archive_upload_ceiling_is_50_mib():
     assert archive.MAX_ARCHIVE_SIZE == 50 * 1024 * 1024
 
 
-def test_an_archive_declared_over_the_ceiling_is_refused_as_too_large(archive_extractions):
+def test_an_archive_declared_over_the_ceiling_is_refused_as_too_large(
+    archive_extractions,
+):
     from api.subtitles.archive import MAX_ARCHIVE_SIZE
     from api.utils import UPLOAD_FORM_ALLOWANCE
 
-    body, status = _post_archive(b"PK", declared=MAX_ARCHIVE_SIZE + UPLOAD_FORM_ALLOWANCE + 1)
+    body, status = _post_archive(
+        b"PK", declared=MAX_ARCHIVE_SIZE + UPLOAD_FORM_ALLOWANCE + 1
+    )
 
     assert (body, status) == ("Archive is too large: the limit is 50 MiB.", 413)
     assert archive_extractions == []
 
 
-def test_an_archive_over_the_ceiling_is_refused_as_too_large(archive_extractions, monkeypatch):
+def test_an_archive_over_the_ceiling_is_refused_as_too_large(
+    archive_extractions, monkeypatch
+):
     from api.subtitles import archive
     from api.utils import upload_too_large_message
 

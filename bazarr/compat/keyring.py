@@ -8,6 +8,7 @@ an is_legacy, Unlimited "Default" key so existing integrations keep working.
 Intra-package imports drop the `bazarr.` prefix (see compat/routes.py header):
 the rest of bazarr resolves modules from `bazarr/` as the sys.path root.
 """
+
 from __future__ import annotations
 import hashlib
 import hmac
@@ -19,14 +20,20 @@ from datetime import datetime
 from threading import Lock
 
 from app.config import settings
-from app.database import (database, select, insert, update as sa_update,
-                          delete as sa_delete, TableCompatApiKeys)
+from app.database import (
+    database,
+    select,
+    insert,
+    update as sa_update,
+    delete as sa_delete,
+    TableCompatApiKeys,
+)
 
 logger = logging.getLogger(__name__)
 
 _PREFIX = "bzr_"
 _cache_lock = Lock()
-_cache: dict[str, tuple[float, dict | None]] = {}   # key_hash -> (expiry, rec|None)
+_cache: dict[str, tuple[float, dict | None]] = {}  # key_hash -> (expiry, rec|None)
 _CACHE_TTL = 30.0
 
 
@@ -41,7 +48,9 @@ def _key_hash_secret() -> bytes:
 
 
 def hash_token(token: str) -> str:
-    return hmac.new(_key_hash_secret(), (token or "").encode(), hashlib.sha256).hexdigest()
+    return hmac.new(
+        _key_hash_secret(), (token or "").encode(), hashlib.sha256
+    ).hexdigest()
 
 
 def _legacy_hash_token(token: str) -> str:
@@ -56,9 +65,19 @@ def generate_token() -> tuple[str, str, str]:
     return token, token[:8], hash_token(token)
 
 
-_SCALAR_COLS = ("id", "name", "key_prefix", "key_hash", "tier", "enabled",
-                "is_legacy", "timeout_seconds", "created_at", "last_used_at",
-                "note")
+_SCALAR_COLS = (
+    "id",
+    "name",
+    "key_prefix",
+    "key_hash",
+    "tier",
+    "enabled",
+    "is_legacy",
+    "timeout_seconds",
+    "created_at",
+    "last_used_at",
+    "note",
+)
 
 
 def _safe_json(raw):
@@ -110,17 +129,22 @@ def resolve(token: str) -> dict | None:
         legacy_h = _legacy_hash_token(token)
         if legacy_h != h:
             row = database.execute(
-                select(TableCompatApiKeys).where(TableCompatApiKeys.key_hash == legacy_h)
+                select(TableCompatApiKeys).where(
+                    TableCompatApiKeys.key_hash == legacy_h
+                )
             ).scalar_one_or_none()
             if row is not None:
                 try:
                     database.execute(
                         sa_update(TableCompatApiKeys)
                         .where(TableCompatApiKeys.id == int(row.id))
-                        .values(key_hash=h))
+                        .values(key_hash=h)
+                    )
                     invalidate_cache()
                 except Exception:
-                    logger.debug("compat keyring: legacy hash migration failed", exc_info=True)
+                    logger.debug(
+                        "compat keyring: legacy hash migration failed", exc_info=True
+                    )
     rec = _row_to_dict(row) if (row is not None and int(row.enabled) == 1) else None
     with _cache_lock:
         _cache[h] = (now + _CACHE_TTL, rec)
@@ -134,21 +158,39 @@ def get(key_id: int) -> dict | None:
     return _row_to_dict(row) if row is not None else None
 
 
-def create(name: str, tier: str = "free", *, custom_limits=None,
-           excluded_providers=None, allowed_providers=None,
-           timeout_seconds=None, note=None,
-           is_legacy: int = 0) -> tuple[int, str]:
+def create(
+    name: str,
+    tier: str = "free",
+    *,
+    custom_limits=None,
+    excluded_providers=None,
+    allowed_providers=None,
+    timeout_seconds=None,
+    note=None,
+    is_legacy: int = 0,
+) -> tuple[int, str]:
     """Create a key. Returns (id, full_token). The token is returned once."""
     token, prefix, h = generate_token()
-    database.execute(insert(TableCompatApiKeys).values(
-        name=name, key_prefix=prefix, key_hash=h, tier=tier,
-        custom_limits=json.dumps(custom_limits) if custom_limits else None,
-        excluded_providers=(json.dumps(excluded_providers)
-                            if excluded_providers else None),
-        allowed_providers=(json.dumps(allowed_providers)
-                           if allowed_providers else None),
-        timeout_seconds=timeout_seconds, enabled=1, is_legacy=is_legacy,
-        created_at=datetime.now(), note=note))
+    database.execute(
+        insert(TableCompatApiKeys).values(
+            name=name,
+            key_prefix=prefix,
+            key_hash=h,
+            tier=tier,
+            custom_limits=json.dumps(custom_limits) if custom_limits else None,
+            excluded_providers=(
+                json.dumps(excluded_providers) if excluded_providers else None
+            ),
+            allowed_providers=(
+                json.dumps(allowed_providers) if allowed_providers else None
+            ),
+            timeout_seconds=timeout_seconds,
+            enabled=1,
+            is_legacy=is_legacy,
+            created_at=datetime.now(),
+            note=note,
+        )
+    )
     new_id = database.execute(
         select(TableCompatApiKeys.id).where(TableCompatApiKeys.key_hash == h)
     ).scalar_one()
@@ -159,9 +201,11 @@ def create(name: str, tier: str = "free", *, custom_limits=None,
 def rotate(key_id: int) -> str:
     """Issue a fresh token for an existing key (id + usage preserved)."""
     token, prefix, h = generate_token()
-    database.execute(sa_update(TableCompatApiKeys)
-                     .where(TableCompatApiKeys.id == int(key_id))
-                     .values(key_hash=h, key_prefix=prefix))
+    database.execute(
+        sa_update(TableCompatApiKeys)
+        .where(TableCompatApiKeys.id == int(key_id))
+        .values(key_hash=h, key_prefix=prefix)
+    )
     invalidate_cache()
     return token
 
@@ -181,21 +225,27 @@ def update(key_id: int, **fields) -> None:
         ap = fields["allowed_providers"]
         vals["allowed_providers"] = json.dumps(ap) if ap else None
     if vals:
-        database.execute(sa_update(TableCompatApiKeys)
-                         .where(TableCompatApiKeys.id == int(key_id))
-                         .values(**vals))
+        database.execute(
+            sa_update(TableCompatApiKeys)
+            .where(TableCompatApiKeys.id == int(key_id))
+            .values(**vals)
+        )
         invalidate_cache()
 
 
 def delete(key_id: int) -> None:
-    database.execute(sa_delete(TableCompatApiKeys)
-                     .where(TableCompatApiKeys.id == int(key_id)))
+    database.execute(
+        sa_delete(TableCompatApiKeys).where(TableCompatApiKeys.id == int(key_id))
+    )
     invalidate_cache()
 
 
 def list_keys() -> list[dict]:
-    rows = database.execute(
-        select(TableCompatApiKeys).order_by(TableCompatApiKeys.id)).scalars().all()
+    rows = (
+        database.execute(select(TableCompatApiKeys).order_by(TableCompatApiKeys.id))
+        .scalars()
+        .all()
+    )
     return [_row_to_dict(r) for r in rows]
 
 
@@ -205,17 +255,22 @@ def touch_last_used(key_id: int) -> None:
     # cache entirely (a DB read per request). last_used_at is display-only
     # (read from the DB by the management API, never from the resolve cache),
     # so a slightly stale cached value is harmless.
-    database.execute(sa_update(TableCompatApiKeys)
-                     .where(TableCompatApiKeys.id == int(key_id))
-                     .values(last_used_at=datetime.now()))
+    database.execute(
+        sa_update(TableCompatApiKeys)
+        .where(TableCompatApiKeys.id == int(key_id))
+        .values(last_used_at=datetime.now())
+    )
 
 
 def has_legacy_key() -> bool:
     """Whether an is_legacy row exists (any enabled state). Raises if the
     table is absent - the caller distinguishes 'absent' from 'not seeded'."""
-    return database.execute(
-        select(TableCompatApiKeys.id)
-        .where(TableCompatApiKeys.is_legacy == 1)).first() is not None
+    return (
+        database.execute(
+            select(TableCompatApiKeys.id).where(TableCompatApiKeys.is_legacy == 1)
+        ).first()
+        is not None
+    )
 
 
 def seed_legacy_key() -> None:
@@ -231,6 +286,7 @@ def seed_legacy_key() -> None:
     table exists, and the legacy token keeps working via the auth fallback in
     the meantime."""
     from app.config import settings
+
     token = settings.compat_endpoint.token or ""
     if len(token) < 32:
         return
@@ -241,14 +297,18 @@ def seed_legacy_key() -> None:
         ).scalar_one_or_none()
     except Exception:
         import logging
+
         logging.getLogger("bazarr.compat.keyring").info(
-            "seed_legacy_key skipped: compat_api_keys table not ready yet")
+            "seed_legacy_key skipped: compat_api_keys table not ready yet"
+        )
         return
     if existing is not None:
         if existing.key_hash != h:
-            database.execute(sa_update(TableCompatApiKeys)
-                             .where(TableCompatApiKeys.id == existing.id)
-                             .values(key_hash=h, key_prefix=token[:8]))
+            database.execute(
+                sa_update(TableCompatApiKeys)
+                .where(TableCompatApiKeys.id == existing.id)
+                .values(key_hash=h, key_prefix=token[:8])
+            )
             invalidate_cache()
         return
     # The check-then-insert above is not atomic under AUTOCOMMIT. If two callers
@@ -256,11 +316,20 @@ def seed_legacy_key() -> None:
     # the unique key_hash index. Swallow it and treat as already-seeded so the
     # race can't fail boot or leave duplicate legacy rows.
     from sqlalchemy.exc import IntegrityError
+
     try:
-        database.execute(insert(TableCompatApiKeys).values(
-            name="Default (legacy token)", key_prefix=token[:8], key_hash=h,
-            tier="unlimited", enabled=1, is_legacy=1, created_at=datetime.now(),
-            note="Auto-migrated shared Api-Key. Existing integrations use this key."))
+        database.execute(
+            insert(TableCompatApiKeys).values(
+                name="Default (legacy token)",
+                key_prefix=token[:8],
+                key_hash=h,
+                tier="unlimited",
+                enabled=1,
+                is_legacy=1,
+                created_at=datetime.now(),
+                note="Auto-migrated shared Api-Key. Existing integrations use this key.",
+            )
+        )
     except IntegrityError:
         pass
     invalidate_cache()

@@ -22,11 +22,17 @@ def _sonarr_client(http_get=None, http_post=None, api_key="KEY"):
     from arr_instances.client import ArrClient
 
     return ArrClient(
-        kind="sonarr", ip=settings.sonarr.ip, port=settings.sonarr.port,
-        base_url=settings.sonarr.base_url, ssl=settings.sonarr.ssl,
-        verify_ssl=get_ssl_verify("sonarr"), api_key=api_key,
+        kind="sonarr",
+        ip=settings.sonarr.ip,
+        port=settings.sonarr.port,
+        base_url=settings.sonarr.base_url,
+        ssl=settings.sonarr.ssl,
+        verify_ssl=get_ssl_verify("sonarr"),
+        api_key=api_key,
         http_timeout=settings.sonarr.http_timeout,
-        http_get=http_get, http_post=http_post)
+        http_get=http_get,
+        http_post=http_post,
+    )
 
 
 def test_browse_sonarr_filesystem_legacy_path(monkeypatch):
@@ -44,8 +50,10 @@ def test_browse_sonarr_filesystem_legacy_path(monkeypatch):
     monkeypatch.setattr(filesystem, "sonarr_session", lambda: _S())
     filesystem.browse_sonarr_filesystem("/tv")
 
-    assert calls[0]["url"] == (f"{url_api_sonarr()}filesystem?path=/tv"
-                               "&allowFoldersWithoutTrailingSlashes=true&includeFiles=false")
+    assert calls[0]["url"] == (
+        f"{url_api_sonarr()}filesystem?path=/tv"
+        "&allowFoldersWithoutTrailingSlashes=true&includeFiles=false"
+    )
     assert calls[0]["timeout"] == int(settings.sonarr.http_timeout)
 
 
@@ -59,9 +67,13 @@ def test_browse_sonarr_filesystem_client_path():
         captured["url"] = url
         return _Resp()
 
-    filesystem.browse_sonarr_filesystem("/tv", arr_client=_sonarr_client(http_get=spy_get))
-    assert captured["url"] == (f"{url_api_sonarr()}filesystem?path=/tv"
-                               "&allowFoldersWithoutTrailingSlashes=true&includeFiles=false")
+    filesystem.browse_sonarr_filesystem(
+        "/tv", arr_client=_sonarr_client(http_get=spy_get)
+    )
+    assert captured["url"] == (
+        f"{url_api_sonarr()}filesystem?path=/tv"
+        "&allowFoldersWithoutTrailingSlashes=true&includeFiles=false"
+    )
 
 
 def test_notify_sonarr_legacy_posts_rescan_command(monkeypatch):
@@ -110,10 +122,16 @@ def test_notify_radarr_client_path_posts_rescan_movie():
         return _Resp()
 
     client = ArrClient(
-        kind="radarr", ip=settings.radarr.ip, port=settings.radarr.port,
-        base_url=settings.radarr.base_url, ssl=settings.radarr.ssl,
-        verify_ssl=get_ssl_verify("radarr"), api_key="K",
-        http_timeout=settings.radarr.http_timeout, http_post=spy_post)
+        kind="radarr",
+        ip=settings.radarr.ip,
+        port=settings.radarr.port,
+        base_url=settings.radarr.base_url,
+        ssl=settings.radarr.ssl,
+        verify_ssl=get_ssl_verify("radarr"),
+        api_key="K",
+        http_timeout=settings.radarr.http_timeout,
+        http_post=spy_post,
+    )
     notify.notify_radarr(11, arr_client=client)
 
     assert captured["url"].endswith("/api/v3/command")

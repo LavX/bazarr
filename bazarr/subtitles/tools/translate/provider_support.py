@@ -1,5 +1,6 @@
 # coding=utf-8
 """Local subtitle discovery, content language detection, and translation bridge for Auto Translate."""
+
 from __future__ import annotations
 
 import functools
@@ -27,7 +28,9 @@ _DEFAULT_SAMPLE_BYTES = 65536
 _DEFAULT_MAX_CUES = 120
 _MIN_DETECT_ALPHA_CHARS = 40
 
-_TIMESTAMP_RE = re.compile(r"^\d{1,2}:\d{2}:\d{2}[,.]\d{2,3}\s*-->\s*\d{1,2}:\d{2}:\d{2}[,.]\d{2,3}")
+_TIMESTAMP_RE = re.compile(
+    r"^\d{1,2}:\d{2}:\d{2}[,.]\d{2,3}\s*-->\s*\d{1,2}:\d{2}:\d{2}[,.]\d{2,3}"
+)
 _CUE_INDEX_RE = re.compile(r"^\d+$")
 _ASS_TAG_RE = re.compile(r"\{[^}]*\}")
 _HTML_TAG_RE = re.compile(r"<[^>]+>")
@@ -38,10 +41,26 @@ _CREDIT_RE = re.compile(
 )
 _HI_TOKENS = frozenset({"hi", "sdh", "cc"})
 _FORCED_TOKENS = frozenset({"forced", "force"})
-_NON_LANG_TOKENS = frozenset({
-    "default", "sdh", "hi", "cc", "forced", "force", "signs", "songs", "full",
-    "commentary", "hearing", "impaired", "srt", "ass", "ssa", "vtt",
-})
+_NON_LANG_TOKENS = frozenset(
+    {
+        "default",
+        "sdh",
+        "hi",
+        "cc",
+        "forced",
+        "force",
+        "signs",
+        "songs",
+        "full",
+        "commentary",
+        "hearing",
+        "impaired",
+        "srt",
+        "ass",
+        "ssa",
+        "vtt",
+    }
+)
 _SPECIAL_TARGET_CODES = {
     ("por", "BR"): "pb",
     ("zho", "TW"): "zt",
@@ -140,7 +159,9 @@ def _alpha3_from_alpha2_safe(code: str | None) -> str | None:
     return cleaned
 
 
-def _language_name_from_alpha3_safe(alpha3: str | None, fallback: str | None = None) -> str | None:
+def _language_name_from_alpha3_safe(
+    alpha3: str | None, fallback: str | None = None
+) -> str | None:
     if alpha3:
         try:
             from languages.get_languages import language_from_alpha3
@@ -248,7 +269,9 @@ def extract_dialogue_sample(raw_text: str, *, max_cues: int = _DEFAULT_MAX_CUES)
         if not stripped:
             continue
         upper = stripped.upper()
-        if upper == "WEBVTT" or upper.startswith(("NOTE", "STYLE", "REGION", "[SCRIPT INFO]", "[V4")):
+        if upper == "WEBVTT" or upper.startswith(
+            ("NOTE", "STYLE", "REGION", "[SCRIPT INFO]", "[V4")
+        ):
             continue
         if _CUE_INDEX_RE.match(stripped) or _TIMESTAMP_RE.match(stripped):
             continue
@@ -314,7 +337,7 @@ def _parse_external_filename(
     lower_video_stem = video_stem.lower()
 
     if lower_stem.startswith(lower_video_stem):
-        suffix = stem[len(video_stem):]
+        suffix = stem[len(video_stem) :]
         if suffix and suffix[0] not in (".", "_", "-", " "):
             if not inside_video_folder:
                 return None, False, True
@@ -509,7 +532,9 @@ def _scan_embedded_candidates(
     except OSError:
         return []
 
-    streams = _probe_embedded_streams_cached(video_path, st.st_size, int(st.st_mtime), probe_bin)
+    streams = _probe_embedded_streams_cached(
+        video_path, st.st_size, int(st.st_mtime), probe_bin
+    )
     if not streams:
         return []
 
@@ -575,8 +600,16 @@ def discover_translation_sources(
         return []
 
     _target_code, target_alpha2, target_hi = _target_to_codes(target_language)
-    want_external = source_priority in ("external_first", "embedded_first", "external_only")
-    want_embedded = source_priority in ("external_first", "embedded_first", "embedded_only")
+    want_external = source_priority in (
+        "external_first",
+        "embedded_first",
+        "external_only",
+    )
+    want_embedded = source_priority in (
+        "external_first",
+        "embedded_first",
+        "embedded_only",
+    )
 
     raw_candidates: list[LocalSourceCandidate] = []
     if want_external:
@@ -598,7 +631,9 @@ def discover_translation_sources(
         )
 
     preferred: list[str] = []
-    for lang in (preferred_source_languages if preferred_source_languages is not None else ["en"]):
+    for lang in (
+        preferred_source_languages if preferred_source_languages is not None else ["en"]
+    ):
         norm = _normalize_alpha2(lang)
         if norm and norm not in preferred:
             preferred.append(norm)
@@ -613,7 +648,15 @@ def discover_translation_sources(
             continue
         filtered.append(item)
 
-    codec_rank = {"srt": 0, "subrip": 0, "ass": 1, "ssa": 2, "webvtt": 3, "vtt": 3, "mov_text": 4}
+    codec_rank = {
+        "srt": 0,
+        "subrip": 0,
+        "ass": 1,
+        "ssa": 2,
+        "webvtt": 3,
+        "vtt": 3,
+        "mov_text": 4,
+    }
 
     def sort_key(item: LocalSourceCandidate) -> tuple[int, int, int, int, str]:
         if source_priority == "embedded_first":
@@ -703,7 +746,11 @@ def extract_embedded_stream(
             timeout=max(1, int(timeout)),
             check=False,
         )
-        if proc.returncode == 0 and os.path.isfile(temp_path) and os.path.getsize(temp_path) > 0:
+        if (
+            proc.returncode == 0
+            and os.path.isfile(temp_path)
+            and os.path.getsize(temp_path) > 0
+        ):
             os.replace(temp_path, output_path)
             return output_path
         logger.warning(
@@ -713,7 +760,9 @@ def extract_embedded_stream(
             (proc.stderr or "").strip(),
         )
     except Exception:
-        logger.warning("AutoTranslate ffmpeg extraction failed for %s", video_path, exc_info=True)
+        logger.warning(
+            "AutoTranslate ffmpeg extraction failed for %s", video_path, exc_info=True
+        )
     finally:
         if os.path.exists(temp_path):
             try:
@@ -772,9 +821,11 @@ def _video_context(video: Any) -> tuple[dict[str, Any], dict[str, Any]]:
             ep_label = f"{title} S{season:02d}E{episode:02d}"
         media = {
             "type": "episode",
-            "title": ep_label or os.path.basename(getattr(video, "original_path", "") or ""),
+            "title": ep_label
+            or os.path.basename(getattr(video, "original_path", "") or ""),
             "year": getattr(video, "year", None),
-            "imdb_id": getattr(video, "series_imdb_id", None) or getattr(video, "imdb_id", None),
+            "imdb_id": getattr(video, "series_imdb_id", None)
+            or getattr(video, "imdb_id", None),
         }
         history_media = {
             "media_type": "episode",
@@ -783,9 +834,12 @@ def _video_context(video: Any) -> tuple[dict[str, Any], dict[str, Any]]:
             "arr_instance_id": getattr(video, "arr_instance_id", None),
         }
     else:
-        title = getattr(video, "title", None) or os.path.splitext(
-            os.path.basename(getattr(video, "original_path", "") or "")
-        )[0]
+        title = (
+            getattr(video, "title", None)
+            or os.path.splitext(
+                os.path.basename(getattr(video, "original_path", "") or "")
+            )[0]
+        )
         media = {
             "type": "movie",
             "title": title,
@@ -854,7 +908,11 @@ def translate_candidate_to_bytes(
             norm
             for norm in (
                 _normalize_alpha2(code)
-                for code in (preferred_source_languages if preferred_source_languages is not None else ["en"])
+                for code in (
+                    preferred_source_languages
+                    if preferred_source_languages is not None
+                    else ["en"]
+                )
             )
             if norm
         }
@@ -870,7 +928,10 @@ def translate_candidate_to_bytes(
     subs = _load_pysubs2(source_path)
     if subs is None:
         return None
-    source_lines = [_subrip_worker_text(cue) if subs.format == "srt" else cue.plaintext for cue in subs]
+    source_lines = [
+        _subrip_worker_text(cue) if subs.format == "srt" else cue.plaintext
+        for cue in subs
+    ]
     if not any(line.strip() for line in source_lines):
         return None
 
@@ -907,12 +968,16 @@ def translate_candidate_to_bytes(
             complete_cb()
         return raw_srt.encode("utf-8"), engine_name
     except Exception as error:
-        logger.warning("AutoTranslate failed serializing translated subtitle", exc_info=True)
+        logger.warning(
+            "AutoTranslate failed serializing translated subtitle", exc_info=True
+        )
         if failed_cb is not None:
             try:
                 failed_cb(error)
             except Exception:
-                logger.warning("AutoTranslate could not record publication failure", exc_info=True)
+                logger.warning(
+                    "AutoTranslate could not record publication failure", exc_info=True
+                )
         return None
 
 
@@ -920,15 +985,21 @@ def _is_unreachable_legacy_error(error: BaseException) -> bool:
     import requests
     from deep_translator.exceptions import RequestError
 
-    if isinstance(error, (requests.exceptions.ConnectionError, requests.exceptions.Timeout)):
+    if isinstance(
+        error, (requests.exceptions.ConnectionError, requests.exceptions.Timeout)
+    ):
         return True
-    if isinstance(error, RequestError) and str(error).startswith(("Connection error", "Request timed out")):
+    if isinstance(error, RequestError) and str(error).startswith(
+        ("Connection error", "Request timed out")
+    ):
         return True
     name = type(error).__name__
     return "Connection" in name or "Timeout" in name
 
 
-def _map_positioned_lines(answered: Any, source_lines: Sequence[str]) -> list[str] | None:
+def _map_positioned_lines(
+    answered: Any, source_lines: Sequence[str]
+) -> list[str] | None:
     if not isinstance(answered, list):
         return None
     by_position = {
@@ -1027,20 +1098,26 @@ def _translate_lines_with_legacy_service(
                 translated = service._translate_text(line, job_id=None)
             except TranslationNotFound:
                 translated = line
-            translated_lines.append(translated if isinstance(translated, str) and translated else line)
+            translated_lines.append(
+                translated if isinstance(translated, str) and translated else line
+            )
         return translated_lines
 
     if translator_type == "gemini":
         import srt
 
-        with tempfile.TemporaryDirectory(prefix="bazarr_autotranslate_gemini_") as tmp_dir:
+        with tempfile.TemporaryDirectory(
+            prefix="bazarr_autotranslate_gemini_"
+        ) as tmp_dir:
             output_file = os.path.join(tmp_dir, "out.srt")
             progress_file = os.path.join(tmp_dir, ".progress")
             service.job_id = None
             service.api_keys = service._get_configured_api_keys()
             service.current_api_key = service._select_next_api_key()
             service.gemini_api_key = service.current_api_key
-            service.target_language = _language_name_from_alpha3_safe(to_lang, target_code) or target_code
+            service.target_language = (
+                _language_name_from_alpha3_safe(to_lang, target_code) or target_code
+            )
             service.source_srt_file = source_path or "autotranslate.srt"
             service.input_file = service.source_srt_file
             service.output_file = output_file
@@ -1048,7 +1125,9 @@ def _translate_lines_with_legacy_service(
             service.model_name = settings.translator.gemini_model
             service.batch_size = service._get_batch_size()
             service.description = ""
-            service._translate_with_gemini(source_text=_build_srt_from_lines(source_lines))
+            service._translate_with_gemini(
+                source_text=_build_srt_from_lines(source_lines)
+            )
             if not os.path.isfile(output_file) or os.path.getsize(output_file) == 0:
                 if raise_on_error:
                     raise RuntimeError(f"{label} did not return a usable translation.")
@@ -1116,7 +1195,9 @@ def _translate_via_runtime(
             )
         except Exception as error:
             if _is_unreachable_legacy_error(error):
-                raise LegacyDeclined(f"The {engine.name} server could not be reached.") from error
+                raise LegacyDeclined(
+                    f"The {engine.name} server could not be reached."
+                ) from error
             raise
         if translated_lines is None:
             raise RuntimeError(f"{engine.name} did not return a usable translation.")
@@ -1138,15 +1219,32 @@ def _translate_via_runtime(
     try:
         outcome = Dispatcher().run(spec)
     except (GateClosed, Declined, DispatchFailed) as error:
-        logger.warning("AutoTranslate translation declined or failed for %s: %s", candidate.display_name, error)
+        logger.warning(
+            "AutoTranslate translation declined or failed for %s: %s",
+            candidate.display_name,
+            error,
+        )
         return None
     except Exception:
-        logger.warning("AutoTranslate unexpected dispatcher failure for %s", candidate.display_name, exc_info=True)
+        logger.warning(
+            "AutoTranslate unexpected dispatcher failure for %s",
+            candidate.display_name,
+            exc_info=True,
+        )
         return None
     if outcome.kind == "skipped" or not outcome.lines:
         return None
-    engine_name = outcome.engine_name or getattr(settings.translator, "translator_type", None) or "AI Translator"
-    return list(outcome.lines), engine_name, outcome.complete, outcome.publication_failed
+    engine_name = (
+        outcome.engine_name
+        or getattr(settings.translator, "translator_type", None)
+        or "AI Translator"
+    )
+    return (
+        list(outcome.lines),
+        engine_name,
+        outcome.complete,
+        outcome.publication_failed,
+    )
 
 
 def _translate_via_legacy(

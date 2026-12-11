@@ -4,6 +4,7 @@
 Every world generates its own Ed25519 root and CI key at run time and bakes only the root's public
 half into the host for the test. No key material is stored in the repository.
 """
+
 import json
 from datetime import datetime, timedelta, timezone
 
@@ -37,7 +38,9 @@ class FeedResponse:
         if self.status_code >= 400:
             import requests
 
-            raise requests.exceptions.HTTPError(f"HTTP {self.status_code}", response=self)
+            raise requests.exceptions.HTTPError(
+                f"HTTP {self.status_code}", response=self
+            )
 
 
 class SignedWorld:
@@ -57,15 +60,27 @@ class SignedWorld:
         self.ancestors = set()
         self.now = datetime.now(timezone.utc).replace(microsecond=0)
         monkeypatch.setattr(signing_roots, "SIGNING_ROOTS", dict(self.keys.roots))
-        monkeypatch.setattr(signing_roots, "PLUGIN_SIGNING_ROOTS", dict(self.keys.roots))
+        monkeypatch.setattr(
+            signing_roots, "PLUGIN_SIGNING_ROOTS", dict(self.keys.roots)
+        )
         monkeypatch.setattr(catalog_feed, "current_time", lambda: self.now)
         monkeypatch.setattr("provider_hub.service.requests.get", self._get)
         self.monkeypatch = monkeypatch
 
     # --- building files ---
 
-    def catalog_body(self, channel="main", *, version=100, plugins=(), providers=(), source_commit=HEAD,
-                     not_before=None, expires=None, **extra):
+    def catalog_body(
+        self,
+        channel="main",
+        *,
+        version=100,
+        plugins=(),
+        providers=(),
+        source_commit=HEAD,
+        not_before=None,
+        expires=None,
+        **extra,
+    ):
         document = {
             "schema_version": 2,
             "name": "Official",
@@ -86,16 +101,33 @@ class SignedWorld:
     def key_file(self, **kwargs):
         return json.dumps(self.keys.key_file(**kwargs)).encode("utf-8")
 
-    def publish(self, commit=HEAD, channel="main", *, body=None, envelope=None, key_file=None, **kwargs):
+    def publish(
+        self,
+        commit=HEAD,
+        channel="main",
+        *,
+        body=None,
+        envelope=None,
+        key_file=None,
+        **kwargs,
+    ):
         """Put a signed catalog at ``commit``, validly signed unless a part is given."""
         body = body if body is not None else self.catalog_body(channel, **kwargs)
         self.files[(commit, f"signed/{channel}/catalog.json")] = body
-        self.files[(commit, f"signed/{channel}/catalog.json.sig")] = envelope if envelope is not None else self.sign(body)
-        self.files[(commit, "keys/catalog-signing-keys.json")] = key_file if key_file is not None else self.key_file()
+        self.files[(commit, f"signed/{channel}/catalog.json.sig")] = (
+            envelope if envelope is not None else self.sign(body)
+        )
+        self.files[(commit, "keys/catalog-signing-keys.json")] = (
+            key_file if key_file is not None else self.key_file()
+        )
         return body
 
     def legacy(self, commit=HEAD, providers=(), plugins=()):
-        document = {"schema_version": 1, "name": "Official", "providers": [{"manifest": item} for item in providers]}
+        document = {
+            "schema_version": 1,
+            "name": "Official",
+            "providers": [{"manifest": item} for item in providers],
+        }
         if plugins:
             document["plugins"] = [{"manifest": item} for item in plugins]
         self.files[(commit, "catalog.json")] = json.dumps(document).encode("utf-8")
@@ -106,11 +138,17 @@ class SignedWorld:
         self.requests.append(url)
         if url.endswith("/info/refs?service=git-upload-pack"):
             if self.repo in url:
-                return _AdvertisementResponse(_git_advertisement(
-                    [(self.heads["main"], "refs/heads/main"), (self.heads["beta"], "refs/heads/beta")]))
+                return _AdvertisementResponse(
+                    _git_advertisement(
+                        [
+                            (self.heads["main"], "refs/heads/main"),
+                            (self.heads["beta"], "refs/heads/beta"),
+                        ]
+                    )
+                )
         compare = f"https://api.github.com/repos/{self.repo}/compare/"
         if url.startswith(compare):
-            base, _, commit = url[len(compare):].partition("...")
+            base, _, commit = url[len(compare) :].partition("...")
             if commit == base:
                 status = "identical"
             elif commit in self.ancestors:
@@ -121,7 +159,7 @@ class SignedWorld:
                 return FeedResponse(b"", 404)
             return FeedResponse(json.dumps({"status": status}).encode("utf-8"))
         if url.startswith(self.raw_prefix):
-            commit, _, path = url[len(self.raw_prefix):].partition("/")
+            commit, _, path = url[len(self.raw_prefix) :].partition("/")
             content = self.files.get((commit, path))
             return FeedResponse(b"", 404) if content is None else FeedResponse(content)
         if self.community is not None:

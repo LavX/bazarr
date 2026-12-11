@@ -35,6 +35,7 @@ The container is removed whenever the pool stops it (idle, drain, uninstall, fai
 no state, so a start is always from the pinned image. ``cleanup_orphans`` removes what a crash left behind
 at boot, ``remove_plugin`` is the call an uninstall makes.
 """
+
 from __future__ import annotations
 
 import errno
@@ -49,7 +50,13 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Mapping, Sequence
 
-from ..plugin_manifest import OCI, OCI_IMAGE_RE, OCI_INDEX_DIGEST_RE, PLUGIN_ID_RE, PluginManifest
+from ..plugin_manifest import (
+    OCI,
+    OCI_IMAGE_RE,
+    OCI_INDEX_DIGEST_RE,
+    PLUGIN_ID_RE,
+    PluginManifest,
+)
 from .docker_api import (
     DockerApiError,
     DockerCancelled,
@@ -196,7 +203,9 @@ def load_owner_id(path: str | os.PathLike) -> str:
                 except OSError:
                     pass
         except OSError as error:
-            raise OciUnavailable("the install id file cannot be created: %s" % type(error).__name__) from error
+            raise OciUnavailable(
+                "the install id file cannot be created: %s" % type(error).__name__
+            ) from error
         found = _read_owner_id(path)
         if found is None:
             raise OciUnavailable("the install id file is missing after it was created")
@@ -231,13 +240,17 @@ def _read_owner_id(path: str) -> str | None:
         except FileNotFoundError:
             return None
         except (OSError, UnicodeDecodeError) as error:
-            raise OciUnavailable("the install id file cannot be read (%s), so it is left alone"
-                                 % type(error).__name__) from error
+            raise OciUnavailable(
+                "the install id file cannot be read (%s), so it is left alone"
+                % type(error).__name__
+            ) from error
         if value:
             break
         time.sleep(0.05)
     if not OWNER_ID_RE.fullmatch(value):
-        raise OciUnavailable("the install id file does not hold an install id, so it is left alone")
+        raise OciUnavailable(
+            "the install id file does not hold an install id, so it is left alone"
+        )
     return value
 
 
@@ -250,8 +263,15 @@ def network_name(owner_id: str, plugin_id: str) -> str:
     return f"bazarr-plus-{owner_id[:8]}-{plugin_id}-net"
 
 
-def _labels(owner_id: str, plugin_id: str, role: str, creator: str | None = None) -> dict[str, str]:
-    labels = {MANAGED_LABEL: "true", OWNER_LABEL: owner_id, PLUGIN_LABEL: plugin_id, ROLE_LABEL: role}
+def _labels(
+    owner_id: str, plugin_id: str, role: str, creator: str | None = None
+) -> dict[str, str]:
+    labels = {
+        MANAGED_LABEL: "true",
+        OWNER_LABEL: owner_id,
+        PLUGIN_LABEL: plugin_id,
+        ROLE_LABEL: role,
+    }
     if creator:
         labels[CREATOR_LABEL] = creator
     return labels
@@ -271,10 +291,16 @@ class HealthSpec:
     start_period: float = 20.0
 
     def __post_init__(self):
-        if not self.test or not all(isinstance(item, str) and item and "\x00" not in item for item in self.test):
+        if not self.test or not all(
+            isinstance(item, str) and item and "\x00" not in item for item in self.test
+        ):
             raise ValueError("a health check needs a command")
-        if not (1 <= self.interval <= 300 and 1 <= self.timeout <= 60 and 1 <= self.retries <= 20
-                and 0 <= self.start_period <= 600):
+        if not (
+            1 <= self.interval <= 300
+            and 1 <= self.timeout <= 60
+            and 1 <= self.retries <= 20
+            and 0 <= self.start_period <= 600
+        ):
             raise ValueError("health check timings are out of range")
 
     def docker(self) -> dict[str, Any]:
@@ -311,12 +337,22 @@ class ContainerSpec:
     def __post_init__(self):
         if not PLUGIN_ID_RE.fullmatch(str(self.plugin_id)):
             raise ValueError("plugin_id is not a plugin id")
-        if not isinstance(self.image, str) or "@" in self.image or ":" in self.image.rsplit("/", 1)[-1] \
-                or not OCI_IMAGE_RE.fullmatch(self.image):
+        if (
+            not isinstance(self.image, str)
+            or "@" in self.image
+            or ":" in self.image.rsplit("/", 1)[-1]
+            or not OCI_IMAGE_RE.fullmatch(self.image)
+        ):
             raise ValueError("image must be a name without a tag or a digest")
-        if not isinstance(self.index_digest, str) or not OCI_INDEX_DIGEST_RE.fullmatch(self.index_digest):
+        if not isinstance(self.index_digest, str) or not OCI_INDEX_DIGEST_RE.fullmatch(
+            self.index_digest
+        ):
             raise ValueError("index_digest must be a sha256 digest")
-        if isinstance(self.port, bool) or not isinstance(self.port, int) or not 1 <= self.port <= 65535:
+        if (
+            isinstance(self.port, bool)
+            or not isinstance(self.port, int)
+            or not 1 <= self.port <= 65535
+        ):
             raise ValueError("port must be a TCP port")
         if not MIN_MEMORY_BYTES <= self.memory_bytes <= MAX_MEMORY_BYTES:
             raise ValueError("memory_bytes is out of range")
@@ -325,14 +361,27 @@ class ContainerSpec:
         if not 0 <= self.shm_bytes <= self.memory_bytes:
             raise ValueError("shm_bytes is out of range")
         for key, value in dict(self.env).items():
-            if not isinstance(key, str) or not _ENV_KEY_RE.fullmatch(key) or not isinstance(value, str) \
-                    or "\x00" in value:
+            if (
+                not isinstance(key, str)
+                or not _ENV_KEY_RE.fullmatch(key)
+                or not isinstance(value, str)
+                or "\x00" in value
+            ):
                 raise ValueError("env must map names to text values")
         for path, size in self.tmpfs:
-            if (not isinstance(path, str) or not path.startswith("/") or path == "/" or ".." in path.split("/")
-                    or "," in path or "\x00" in path or not 1 * MIB <= size <= self.memory_bytes):
+            if (
+                not isinstance(path, str)
+                or not path.startswith("/")
+                or path == "/"
+                or ".." in path.split("/")
+                or "," in path
+                or "\x00" in path
+                or not 1 * MIB <= size <= self.memory_bytes
+            ):
                 raise ValueError("tmpfs entries must be an absolute path and a size")
-        if self.user is not None and not re.fullmatch(r"[A-Za-z0-9_.-]{1,64}(?::[A-Za-z0-9_.-]{1,64})?", self.user):
+        if self.user is not None and not re.fullmatch(
+            r"[A-Za-z0-9_.-]{1,64}(?::[A-Za-z0-9_.-]{1,64})?", self.user
+        ):
             raise ValueError("user is not a user or a user:group")
         if not 1 <= self.start_timeout <= 900 or not 0 <= self.stop_timeout <= 120:
             raise ValueError("timeouts are out of range")
@@ -342,15 +391,28 @@ class ContainerSpec:
         return f"{self.image}@{self.index_digest}"
 
     @classmethod
-    def from_manifest(cls, plugin: PluginManifest, *, port: int, **kwargs) -> "ContainerSpec":
+    def from_manifest(
+        cls, plugin: PluginManifest, *, port: int, **kwargs
+    ) -> "ContainerSpec":
         """A spec for a parsed ``(oci, daemon)`` manifest. The image and its digest come from the manifest."""
-        if plugin.artifact != OCI or plugin.oci_image is None or plugin.oci_index_digest is None:
+        if (
+            plugin.artifact != OCI
+            or plugin.oci_image is None
+            or plugin.oci_index_digest is None
+        ):
             raise ValueError("the manifest does not declare an oci runtime")
-        return cls(plugin_id=plugin.plugin_id, image=plugin.oci_image, index_digest=plugin.oci_index_digest,
-                   port=port, **kwargs)
+        return cls(
+            plugin_id=plugin.plugin_id,
+            image=plugin.oci_image,
+            index_digest=plugin.oci_index_digest,
+            port=port,
+            **kwargs,
+        )
 
 
-def flaresolverr_spec(plugin_id: str, image: str, index_digest: str, **overrides) -> ContainerSpec:
+def flaresolverr_spec(
+    plugin_id: str, image: str, index_digest: str, **overrides
+) -> ContainerSpec:
     """The spec for a managed FlareSolverr: its port, a 1.5 GiB cap and ``LOG_LEVEL=warning``.
 
     Logging stays at warning because FlareSolverr logs cookies at info. FlareSolverr's upstream image patches
@@ -367,10 +429,15 @@ def flaresolverr_spec(plugin_id: str, image: str, index_digest: str, **overrides
         "memory_bytes": 1536 * MIB,
         "read_only_rootfs": False,
         "tmpfs": (("/tmp", 256 * MIB),),
-        "health": HealthSpec(test=("python3", "-c",
-                                   "import urllib.request,sys;"
-                                   "sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8191/health',"
-                                   "timeout=4).status==200 else 1)")),
+        "health": HealthSpec(
+            test=(
+                "python3",
+                "-c",
+                "import urllib.request,sys;"
+                "sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8191/health',"
+                "timeout=4).status==200 else 1)",
+            )
+        ),
     }
     values.update(overrides)
     env = dict(values["env"])
@@ -380,7 +447,9 @@ def flaresolverr_spec(plugin_id: str, image: str, index_digest: str, **overrides
     return ContainerSpec(**values)
 
 
-def ai_harness_spec(plugin_id: str, image: str, index_digest: str, **overrides) -> ContainerSpec:
+def ai_harness_spec(
+    plugin_id: str, image: str, index_digest: str, **overrides
+) -> ContainerSpec:
     """The spec for a managed AI Harness daemon exposing an OpenAI-compatible HTTP API."""
     values: dict[str, Any] = {
         "plugin_id": plugin_id,
@@ -411,18 +480,28 @@ def ai_harness_spec(plugin_id: str, image: str, index_digest: str, **overrides) 
     return ContainerSpec(**values)
 
 
-def _endpoint(network_id: str | None, aliases: Sequence[str] = (DAEMON_ALIAS,)) -> dict[str, Any]:
+def _endpoint(
+    network_id: str | None, aliases: Sequence[str] = (DAEMON_ALIAS,)
+) -> dict[str, Any]:
     entry: dict[str, Any] = {"Aliases": list(aliases)}
     if network_id:
         entry["NetworkID"] = network_id
     return entry
 
 
-def container_config(spec: ContainerSpec, *, owner_id: str, role: str = ROLE_DAEMON,
-                     network: str | None = None, creator: str | None = None,
-                     network_id: str | None = None, aliases: Sequence[str] = (DAEMON_ALIAS,),
-                     entrypoint: Sequence[str] | None = None, cmd: Sequence[str] | None = None,
-                     extra_tmpfs: Mapping[str, str] | None = None) -> dict[str, Any]:
+def container_config(
+    spec: ContainerSpec,
+    *,
+    owner_id: str,
+    role: str = ROLE_DAEMON,
+    network: str | None = None,
+    creator: str | None = None,
+    network_id: str | None = None,
+    aliases: Sequence[str] = (DAEMON_ALIAS,),
+    entrypoint: Sequence[str] | None = None,
+    cmd: Sequence[str] | None = None,
+    extra_tmpfs: Mapping[str, str] | None = None,
+) -> dict[str, Any]:
     """The body of ``POST /containers/create`` for ``spec``. Every limit is stated; nothing is left to a default.
 
     ``network_id`` is the id of the label-checked private network. It goes into the endpoint entry, so the daemon
@@ -450,8 +529,13 @@ def container_config(spec: ContainerSpec, *, owner_id: str, role: str = ROLE_DAE
         "PublishAllPorts": False,
         "PortBindings": {},
         "IpcMode": "private",
-        "LogConfig": {"Type": "json-file", "Config": {"max-size": LOG_MAX_SIZE, "max-file": LOG_MAX_FILES}},
-        "Tmpfs": {path: f"rw,nosuid,nodev,size={size},mode=1777" for path, size in spec.tmpfs},
+        "LogConfig": {
+            "Type": "json-file",
+            "Config": {"max-size": LOG_MAX_SIZE, "max-file": LOG_MAX_FILES},
+        },
+        "Tmpfs": {
+            path: f"rw,nosuid,nodev,size={size},mode=1777" for path, size in spec.tmpfs
+        },
     }
     host["Tmpfs"].update(dict(extra_tmpfs or {}))
     body: dict[str, Any] = {
@@ -460,7 +544,9 @@ def container_config(spec: ContainerSpec, *, owner_id: str, role: str = ROLE_DAE
         "Labels": _labels(owner_id, spec.plugin_id, role, creator),
         "StopTimeout": int(spec.stop_timeout),
         "HostConfig": host,
-        "NetworkingConfig": {"EndpointsConfig": {network: _endpoint(network_id, aliases)}},
+        "NetworkingConfig": {
+            "EndpointsConfig": {network: _endpoint(network_id, aliases)}
+        },
     }
     if entrypoint is not None:
         body["Entrypoint"] = list(entrypoint)
@@ -488,10 +574,16 @@ class HostCheck:
     api_version: str | None = None
 
     def as_dict(self) -> dict[str, Any]:
-        return {"available": self.available, "reason": self.reason, "api_version": self.api_version}
+        return {
+            "available": self.available,
+            "reason": self.reason,
+            "api_version": self.api_version,
+        }
 
 
-def own_container_id(mountinfo: str | None = None, hostname: str | None = None) -> str | None:
+def own_container_id(
+    mountinfo: str | None = None, hostname: str | None = None
+) -> str | None:
     """The id of the container this process runs in.
 
     The container's own mounts name it (``/var/lib/docker/containers/<id>/hostname``), which holds when the
@@ -500,7 +592,9 @@ def own_container_id(mountinfo: str | None = None, hostname: str | None = None) 
     text = mountinfo
     if text is None:
         try:
-            with open("/proc/self/mountinfo", encoding="utf-8", errors="replace") as handle:
+            with open(
+                "/proc/self/mountinfo", encoding="utf-8", errors="replace"
+            ) as handle:
                 text = handle.read(1024 * 1024)
         except OSError:
             text = ""
@@ -515,37 +609,70 @@ def own_container_id(mountinfo: str | None = None, hostname: str | None = None) 
     return hostname if _CONTAINER_ID_RE.fullmatch(hostname or "") else None
 
 
-def check_daemon_host(client: DockerClient | None, *, in_container: bool, container_id: str | None) -> HostCheck:
+def check_daemon_host(
+    client: DockerClient | None, *, in_container: bool, container_id: str | None
+) -> HostCheck:
     """The four conditions for offering managed containers; the first that fails is the reason."""
     if not in_container:
-        return HostCheck(False, "managed containers need Bazarr+ itself to run in a container")
+        return HostCheck(
+            False, "managed containers need Bazarr+ itself to run in a container"
+        )
     if client is None:
         return HostCheck(False, "no Docker socket or DOCKER_HOST is configured")
     try:
         version = client.ping()
     except DockerApiError as error:
-        return HostCheck(False, "the Docker daemon cannot be used: " + error.message[:120])
+        return HostCheck(
+            False, "the Docker daemon cannot be used: " + error.message[:120]
+        )
     if not container_id:
-        return HostCheck(False, "Bazarr+ cannot tell which container it runs in", api_version=version)
+        return HostCheck(
+            False, "Bazarr+ cannot tell which container it runs in", api_version=version
+        )
     try:
         info = client.inspect_container(container_id)
     except DockerNotFound:
-        return HostCheck(False, "the Docker daemon does not know the container Bazarr+ runs in, "
-                                "so it is not the same host", api_version=version)
+        return HostCheck(
+            False,
+            "the Docker daemon does not know the container Bazarr+ runs in, "
+            "so it is not the same host",
+            api_version=version,
+        )
     except DockerApiError as error:
-        return HostCheck(False, "the Docker daemon cannot be used: " + error.message[:120], api_version=version)
+        return HostCheck(
+            False,
+            "the Docker daemon cannot be used: " + error.message[:120],
+            api_version=version,
+        )
     full_id = str(info.get("Id") or "")
-    if not full_id.startswith(container_id[:12]) or not _CONTAINER_ID_RE.fullmatch(full_id):
-        return HostCheck(False, "the Docker daemon answered for another container", api_version=version)
+    if not full_id.startswith(container_id[:12]) or not _CONTAINER_ID_RE.fullmatch(
+        full_id
+    ):
+        return HostCheck(
+            False,
+            "the Docker daemon answered for another container",
+            api_version=version,
+        )
     mode = str((info.get("HostConfig") or {}).get("NetworkMode") or "")
     if mode == "host":
-        return HostCheck(False, "Bazarr+ runs on the host network, so a private network cannot be shared with it",
-                         api_version=version)
+        return HostCheck(
+            False,
+            "Bazarr+ runs on the host network, so a private network cannot be shared with it",
+            api_version=version,
+        )
     if mode in ("none", "") or mode.startswith("container:"):
-        return HostCheck(False, "Bazarr+ has no network of its own to share", api_version=version)
+        return HostCheck(
+            False, "Bazarr+ has no network of its own to share", api_version=version
+        )
     networks = tuple(sorted((info.get("NetworkSettings") or {}).get("Networks") or ()))
-    return HostCheck(True, None, container_id=full_id, image_id=str(info.get("Image") or "") or None,
-                     networks=networks, api_version=version)
+    return HostCheck(
+        True,
+        None,
+        container_id=full_id,
+        image_id=str(info.get("Image") or "") or None,
+        networks=networks,
+        api_version=version,
+    )
 
 
 # The switch for offering managed containers. Off unless set to a true value: nothing installs an oci plugin
@@ -567,8 +694,11 @@ def managed_containers_enabled(environ: Mapping[str, str] | None = None) -> bool
     return value.strip().lower() in ("1", "true", "yes", "on")
 
 
-def _probe(environ: Mapping[str, str], in_container: bool,
-           client_factory: Callable[[Any], DockerClient] | None) -> HostCheck:
+def _probe(
+    environ: Mapping[str, str],
+    in_container: bool,
+    client_factory: Callable[[Any], DockerClient] | None,
+) -> HostCheck:
     if not managed_containers_enabled(environ):
         return HostCheck(False, "managed containers are switched off (%s)" % ENABLE_ENV)
     client = None
@@ -578,14 +708,23 @@ def _probe(environ: Mapping[str, str], in_container: bool,
         except DockerRefused as error:
             return HostCheck(False, error.message)
         if endpoint is not None:
-            client = (client_factory or (lambda ep: DockerClient(ep, timeout=PROBE_TIMEOUT)))(endpoint)
-    return check_daemon_host(client, in_container=in_container,
-                             container_id=own_container_id() if client is not None else None)
+            client = (
+                client_factory or (lambda ep: DockerClient(ep, timeout=PROBE_TIMEOUT))
+            )(endpoint)
+    return check_daemon_host(
+        client,
+        in_container=in_container,
+        container_id=own_container_id() if client is not None else None,
+    )
 
 
-def offer_status(*, environ: Mapping[str, str] | None = None, in_container: bool | None = None,
-                 client_factory: Callable[[Any], DockerClient] | None = None,
-                 clock: Callable[[], float] = time.monotonic) -> HostCheck:
+def offer_status(
+    *,
+    environ: Mapping[str, str] | None = None,
+    in_container: bool | None = None,
+    client_factory: Callable[[Any], DockerClient] | None = None,
+    clock: Callable[[], float] = time.monotonic,
+) -> HostCheck:
     """``check_daemon_host`` for this process, cached for a minute (30 seconds after a failure).
 
     Off unless ``ENABLE_ENV`` is set. Nothing is contacted when the switch is off, Bazarr+ is not in a container
@@ -605,20 +744,30 @@ def offer_status(*, environ: Mapping[str, str] | None = None, in_container: bool
             from ..compatibility import running_in_container
 
             in_container = running_in_container()
-        result = _probe(os.environ if environ is None else environ, in_container, client_factory)
+        result = _probe(
+            os.environ if environ is None else environ, in_container, client_factory
+        )
     except BaseException:
         with _offer_lock:
             _offer_cache["probing"] = False
         raise
     with _offer_lock:
-        _offer_cache.update(at=clock(), check=result, ttl=_OFFER_TTL if result.available else _OFFER_FAIL_TTL,
-                            probing=False)
+        _offer_cache.update(
+            at=clock(),
+            check=result,
+            ttl=_OFFER_TTL if result.available else _OFFER_FAIL_TTL,
+            probing=False,
+        )
     return result
 
 
 def offered_runtimes(**kwargs) -> frozenset[tuple[str, str]]:
     """The runtime pairs the daemon runtime adds to this host: ``{(oci, daemon)}`` or nothing."""
-    return frozenset({(OCI, "daemon")}) if offer_status(**kwargs).available else frozenset()
+    return (
+        frozenset({(OCI, "daemon")})
+        if offer_status(**kwargs).available
+        else frozenset()
+    )
 
 
 # --------------------------------------------------------------------------- the runtime
@@ -635,14 +784,24 @@ class DaemonEndpoint:
     container_id: str
 
     def as_dict(self) -> dict[str, Any]:
-        return {"network": self.network, "alias": self.alias, "ip": self.ip, "port": self.port,
-                "container": self.container_id[:12]}
+        return {
+            "network": self.network,
+            "alias": self.alias,
+            "ip": self.ip,
+            "port": self.port,
+            "container": self.container_id[:12],
+        }
 
 
 class _DoneHandle:
     """A request that was answered when it was made: a daemon has no work queue."""
 
-    def __init__(self, request_id: int, result: RequestResult | None = None, error: BaseException | None = None):
+    def __init__(
+        self,
+        request_id: int,
+        result: RequestResult | None = None,
+        error: BaseException | None = None,
+    ):
         self.id = request_id
         self.error = error
         self._result = result
@@ -662,7 +821,9 @@ class _DoneHandle:
         return self._result
 
 
-def _creator_elsewhere(client, labels: Mapping[str, str] | None, self_id: str | None) -> bool:
+def _creator_elsewhere(
+    client, labels: Mapping[str, str] | None, self_id: str | None
+) -> bool:
     """Whether ``labels`` name a creator that is not this Bazarr+ and still exists on the daemon.
 
     Such an object belongs to another running install that shares this owner id (a copied config). A creator
@@ -681,7 +842,9 @@ def _creator_elsewhere(client, labels: Mapping[str, str] | None, self_id: str | 
     return True
 
 
-def _ownership(client, ident: str, owner_id: str, plugin_id: str | None, self_id: str | None) -> tuple[str, str | None]:
+def _ownership(
+    client, ident: str, owner_id: str, plugin_id: str | None, self_id: str | None
+) -> tuple[str, str | None]:
     """Who owns the container ``ident``: ``("ours", full id)``, ``("gone", None)`` or ``("foreign", full id)``.
 
     Every stop and removal goes through this first, and acts on the full id it returns, never on a name. A
@@ -695,9 +858,15 @@ def _ownership(client, ident: str, owner_id: str, plugin_id: str | None, self_id
         return "gone", None
     full = str(info.get("Id") or "")
     labels = (info.get("Config") or {}).get("Labels") or {}
-    if not full or full == self_id or (self_id and len(self_id) < 64 and full.startswith(self_id)):
+    if (
+        not full
+        or full == self_id
+        or (self_id and len(self_id) < 64 and full.startswith(self_id))
+    ):
         return "foreign", full or None
-    if not _ours(labels, owner_id, plugin_id) or _creator_elsewhere(client, labels, self_id):
+    if not _ours(labels, owner_id, plugin_id) or _creator_elsewhere(
+        client, labels, self_id
+    ):
         return "foreign", full
     return "ours", full
 
@@ -733,10 +902,19 @@ class OciDaemonRuntime:
     recycle_needed = False
     answers_prove_health = False
 
-    def __init__(self, spec: ContainerSpec, *, client: DockerClient, owner_id: str,
-                 host_check: Callable[[DockerClient], HostCheck] | None = None,
-                 poll_interval: float = 5.0, ready_interval: float = 0.5, clock=time.monotonic,
-                 sleep=time.sleep, on_event: Callable[[str, dict], None] | None = None):
+    def __init__(
+        self,
+        spec: ContainerSpec,
+        *,
+        client: DockerClient,
+        owner_id: str,
+        host_check: Callable[[DockerClient], HostCheck] | None = None,
+        poll_interval: float = 5.0,
+        ready_interval: float = 0.5,
+        clock=time.monotonic,
+        sleep=time.sleep,
+        on_event: Callable[[str, dict], None] | None = None,
+    ):
         if not OWNER_ID_RE.fullmatch(str(owner_id)):
             raise ValueError("owner_id must be an install id")
         self.spec = spec
@@ -766,7 +944,10 @@ class OciDaemonRuntime:
         self._failures = 0
         self._self_id: str | None = None
         self.last_error: str | None = None
-        self.names = (container_name(owner_id, spec.plugin_id), network_name(owner_id, spec.plugin_id))
+        self.names = (
+            container_name(owner_id, spec.plugin_id),
+            network_name(owner_id, spec.plugin_id),
+        )
 
     # -------------------------------------------------------------- WorkerRuntime surface
 
@@ -808,11 +989,22 @@ class OciDaemonRuntime:
             self._healthy = True
             event = self._record_state(info)
         self._emit(event)
-        self._monitor = threading.Thread(target=self._watch, name="oci-monitor-" + self.spec.plugin_id, daemon=True)
+        self._monitor = threading.Thread(
+            target=self._watch, name="oci-monitor-" + self.spec.plugin_id, daemon=True
+        )
         self._monitor.start()
         return {"container": (self._container_id or "")[:12], "network": self.names[1]}
 
-    def submit(self, op, params=None, *, timeout=None, max_result_bytes=None, secrets=None, on_progress=None):
+    def submit(
+        self,
+        op,
+        params=None,
+        *,
+        timeout=None,
+        max_result_bytes=None,
+        secrets=None,
+        on_progress=None,
+    ):
         if secrets:
             raise ValueError("a managed container takes no per-request secrets")
         if not self.alive or self._closing:
@@ -826,9 +1018,14 @@ class OciDaemonRuntime:
             try:
                 result = self.endpoint().as_dict()
             except OciError as error:
-                return _DoneHandle(request_id, error=RequestError(str(error), code=Codes.HOST_CALL_FAILED))
+                return _DoneHandle(
+                    request_id,
+                    error=RequestError(str(error), code=Codes.HOST_CALL_FAILED),
+                )
             return _DoneHandle(request_id, RequestResult(result=result))
-        return _DoneHandle(request_id, error=RequestError("unknown operation", code=Codes.UNKNOWN_OP))
+        return _DoneHandle(
+            request_id, error=RequestError("unknown operation", code=Codes.UNKNOWN_OP)
+        )
 
     def request(self, op, params=None, *, timeout=None, **kwargs):
         return self.submit(op, params, timeout=timeout, **kwargs).wait()
@@ -860,8 +1057,13 @@ class OciDaemonRuntime:
                 state = "unhealthy"
             else:
                 state = "starting"
-            return {"state": state, "health": self._health, "container": (self._container_id or "")[:12],
-                    "image": self.spec.reference, "error": self.last_error}
+            return {
+                "state": state,
+                "health": self._health,
+                "container": (self._container_id or "")[:12],
+                "image": self.spec.reference,
+                "error": self.last_error,
+            }
 
     def endpoint(self) -> DaemonEndpoint:
         """The daemon's address on its private network, read from the daemon now."""
@@ -872,24 +1074,37 @@ class OciDaemonRuntime:
         try:
             info = self._client.inspect_container(container)
         except DockerApiError as error:
-            raise OciError("the Docker daemon cannot be used: " + error.message[:120]) from error
-        entry = ((info.get("NetworkSettings") or {}).get("Networks") or {}).get(self.names[1]) or {}
-        return DaemonEndpoint(network=self.names[1], alias=DAEMON_ALIAS, ip=entry.get("IPAddress") or None,
-                              port=self.spec.port, container_id=container)
+            raise OciError(
+                "the Docker daemon cannot be used: " + error.message[:120]
+            ) from error
+        entry = ((info.get("NetworkSettings") or {}).get("Networks") or {}).get(
+            self.names[1]
+        ) or {}
+        return DaemonEndpoint(
+            network=self.names[1],
+            alias=DAEMON_ALIAS,
+            ip=entry.get("IPAddress") or None,
+            port=self.spec.port,
+            container_id=container,
+        )
 
     # -------------------------------------------------------------- start
 
     def _default_host_check(self, client: DockerClient) -> HostCheck:
         from ..compatibility import running_in_container
 
-        return check_daemon_host(client, in_container=running_in_container(), container_id=own_container_id())
+        return check_daemon_host(
+            client, in_container=running_in_container(), container_id=own_container_id()
+        )
 
     def _start(self) -> dict[str, Any]:
         client = self._client
         try:
             check = self._host_check(client)
             if not check.available or not check.container_id:
-                raise OciUnavailable(check.reason or "managed containers are not available here")
+                raise OciUnavailable(
+                    check.reason or "managed containers are not available here"
+                )
             _negotiate(client)
             self._self_id = check.container_id
             self._check_cancelled()
@@ -906,16 +1121,28 @@ class OciDaemonRuntime:
         except DockerCancelled as error:
             raise OciError("the start was cancelled") from error
         except DockerApiError as error:
-            raise OciError("the Docker daemon refused the request: " + error.message[:160]) from error
+            raise OciError(
+                "the Docker daemon refused the request: " + error.message[:160]
+            ) from error
 
     def _ensure_network(self) -> None:
-        self._network_id = ensure_private_network(self._client, self.names[1], owner_id=self.owner_id,
-                                                  plugin_id=self.spec.plugin_id, self_id=self._self_id)
+        self._network_id = ensure_private_network(
+            self._client,
+            self.names[1],
+            owner_id=self.owner_id,
+            plugin_id=self.spec.plugin_id,
+            self_id=self._self_id,
+        )
 
     def _audit_network(self) -> None:
         """Nothing but this plugin's own managed containers may share the private network, and Bazarr+ may not."""
-        audit_network_members(self._client, self._network_id, owner_id=self.owner_id,
-                              plugin_id=self.spec.plugin_id, self_id=self._self_id)
+        audit_network_members(
+            self._client,
+            self._network_id,
+            owner_id=self.owner_id,
+            plugin_id=self.spec.plugin_id,
+            self_id=self._self_id,
+        )
 
     def _ensure_image(self) -> None:
         client, spec = self._client, self.spec
@@ -935,11 +1162,21 @@ class OciDaemonRuntime:
         self._image_id = str(info.get("Id") or "")
 
     def _remove_stale(self) -> None:
-        remove_stale_container(self._client, self.names[0], owner_id=self.owner_id,
-                               plugin_id=self.spec.plugin_id, self_id=self._self_id)
+        remove_stale_container(
+            self._client,
+            self.names[0],
+            owner_id=self.owner_id,
+            plugin_id=self.spec.plugin_id,
+            self_id=self._self_id,
+        )
 
     def _create(self) -> None:
-        body = container_config(self.spec, owner_id=self.owner_id, creator=self._self_id, network_id=self._network_id)
+        body = container_config(
+            self.spec,
+            owner_id=self.owner_id,
+            creator=self._self_id,
+            network_id=self._network_id,
+        )
         identity, warnings = self._client.create_container(self.names[0], body)
         self._container_id = identity
         if check_create_warnings(warnings):
@@ -947,10 +1184,20 @@ class OciDaemonRuntime:
 
     def _audit_container(self) -> None:
         info = self._client.inspect_container(self._container_id)
-        problem = _audit(info, self.spec, self.owner_id, self.names[1], self._network_id, self._image_id,
-                         self._self_id, self._swap_unlimited)
+        problem = _audit(
+            info,
+            self.spec,
+            self.owner_id,
+            self.names[1],
+            self._network_id,
+            self._image_id,
+            self._self_id,
+            self._swap_unlimited,
+        )
         if problem:
-            raise OciError("the container Docker built does not match what was asked: " + problem)
+            raise OciError(
+                "the container Docker built does not match what was asked: " + problem
+            )
 
     def _check_attached(self, info: Mapping[str, Any]) -> None:
         """After the start: the daemon connected the container to the checked network and to no other."""
@@ -979,14 +1226,21 @@ class OciDaemonRuntime:
                 first = False
             state = info.get("State") or {}
             if not state.get("Running"):
-                raise OciError(_exit_text("the container exited while it started", state))
+                raise OciError(
+                    _exit_text("the container exited while it started", state)
+                )
             health = (state.get("Health") or {}).get("Status")
             if self.spec.health is None or health == "healthy":
                 return info
             if health == "unhealthy":
-                raise OciError("the container reported itself unhealthy while it started")
+                raise OciError(
+                    "the container reported itself unhealthy while it started"
+                )
             if self._clock() >= deadline:
-                raise OciError("the container did not become healthy in %d seconds" % self.spec.start_timeout)
+                raise OciError(
+                    "the container did not become healthy in %d seconds"
+                    % self.spec.start_timeout
+                )
             self._sleep(self._ready_interval)
 
     def _abort_start(self) -> None:
@@ -1012,7 +1266,11 @@ class OciDaemonRuntime:
         self._health = health
         self._healthy = healthy
         if not running:
-            self.exit_code = state.get("ExitCode") if isinstance(state.get("ExitCode"), int) else None
+            self.exit_code = (
+                state.get("ExitCode")
+                if isinstance(state.get("ExitCode"), int)
+                else None
+            )
             self.last_error = _exit_text("the container stopped", state)
         elif not healthy:
             self.last_error = "the container reported itself unhealthy"
@@ -1060,9 +1318,15 @@ class OciDaemonRuntime:
 
         See ``remove_if_ours``. A container that is not ours is reported in ``last_error`` and counts as released.
         """
-        gone, refusal = remove_if_ours(self._client, container, owner_id=self.owner_id,
-                                       plugin_id=self.spec.plugin_id, self_id=self._self_id, grace=grace,
-                                       sleep=self._sleep)
+        gone, refusal = remove_if_ours(
+            self._client,
+            container,
+            owner_id=self.owner_id,
+            plugin_id=self.spec.plugin_id,
+            self_id=self._self_id,
+            grace=grace,
+            sleep=self._sleep,
+        )
         if refusal:
             self.last_error = refusal
         return gone
@@ -1078,14 +1342,24 @@ def check_create_warnings(warnings: Sequence[str]) -> bool:
     for warning in warnings:
         text = warning.lower()
         if "not support memory limit" in text or "pids limit" in text:
-            raise OciError("the Docker host cannot enforce the container's limits: " + warning[:120])
+            raise OciError(
+                "the Docker host cannot enforce the container's limits: "
+                + warning[:120]
+            )
         if "not support swap limit" in text:
             swap_unlimited = True
     return swap_unlimited
 
 
-def ensure_private_network(client: DockerClient, name: str, *, owner_id: str, plugin_id: str,
-                           self_id: str | None, internal: bool = False) -> str:
+def ensure_private_network(
+    client: DockerClient,
+    name: str,
+    *,
+    owner_id: str,
+    plugin_id: str,
+    self_id: str | None,
+    internal: bool = False,
+) -> str:
     """The id of the plugin's private network ``name``: found and label-checked, or created. Raises ``OciError``.
 
     A network of that name that Bazarr+ did not create, or that another running install created under a shared
@@ -1093,16 +1367,27 @@ def ensure_private_network(client: DockerClient, name: str, *, owner_id: str, pl
     refused, because a network cannot be changed after it is made.
     """
     labels = _labels(owner_id, plugin_id, ROLE_DAEMON, self_id)
-    wanted = {key: labels[key] for key in (MANAGED_LABEL, OWNER_LABEL, PLUGIN_LABEL, CREATOR_LABEL) if key in labels}
+    wanted = {
+        key: labels[key]
+        for key in (MANAGED_LABEL, OWNER_LABEL, PLUGIN_LABEL, CREATOR_LABEL)
+        if key in labels
+    }
     for _attempt in range(2):
-        found = [net for net in client.list_networks(name=name) if net.get("Name") == name]
+        found = [
+            net for net in client.list_networks(name=name) if net.get("Name") == name
+        ]
         if found:
             net = found[0]
             have = net.get("Labels") or {}
             if not _ours(have, owner_id, plugin_id):
-                raise OciError("a network named %s exists that Bazarr+ did not create" % name)
+                raise OciError(
+                    "a network named %s exists that Bazarr+ did not create" % name
+                )
             if _creator_elsewhere(client, have, self_id):
-                raise OciError("the network %s belongs to another running Bazarr+ that shares this install id" % name)
+                raise OciError(
+                    "the network %s belongs to another running Bazarr+ that shares this install id"
+                    % name
+                )
             if internal and not net.get("Internal"):
                 raise OciError("the network %s is not internal" % name)
             return str(net.get("Id"))
@@ -1116,8 +1401,14 @@ def ensure_private_network(client: DockerClient, name: str, *, owner_id: str, pl
     raise OciError("the private network could not be created")
 
 
-def remove_private_network(client: DockerClient, network: str, *, owner_id: str, plugin_id: str,
-                           self_id: str | None) -> bool:
+def remove_private_network(
+    client: DockerClient,
+    network: str,
+    *,
+    owner_id: str,
+    plugin_id: str,
+    self_id: str | None,
+) -> bool:
     """Remove ``network`` if it is this plugin's own: Bazarr+'s container is disconnected first, then it is removed.
 
     True when the network is gone or was never ours (left alone), False when it is still there.
@@ -1127,23 +1418,36 @@ def remove_private_network(client: DockerClient, network: str, *, owner_id: str,
     except DockerNotFound:
         return True
     except DockerApiError as error:
-        logger.warning("%s: checking the network failed: %s", plugin_id, error.message[:120])
+        logger.warning(
+            "%s: checking the network failed: %s", plugin_id, error.message[:120]
+        )
         return False
     labels = net.get("Labels") or {}
-    if not _ours(labels, owner_id, plugin_id) or _creator_elsewhere(client, labels, self_id):
+    if not _ours(labels, owner_id, plugin_id) or _creator_elsewhere(
+        client, labels, self_id
+    ):
         return True
     identity = str(net.get("Id") or network)
     try:
         _detach_self(client, identity, self_id)
         client.remove_network(identity)
     except DockerApiError as error:
-        logger.warning("%s: removing the network failed: %s", plugin_id, error.message[:120])
+        logger.warning(
+            "%s: removing the network failed: %s", plugin_id, error.message[:120]
+        )
         return False
     return True
 
 
-def audit_network_members(client: DockerClient, network_id: str | None, *, owner_id: str, plugin_id: str,
-                          self_id: str | None, allow_self: bool = False) -> None:
+def audit_network_members(
+    client: DockerClient,
+    network_id: str | None,
+    *,
+    owner_id: str,
+    plugin_id: str,
+    self_id: str | None,
+    allow_self: bool = False,
+) -> None:
     """Nothing but this plugin's own managed containers may share the network, and Bazarr+ only when allowed."""
     members = client.list_containers(network=network_id, include_stopped=True)
     for member in members:
@@ -1154,11 +1458,19 @@ def audit_network_members(client: DockerClient, network_id: str | None, *, owner
                 continue
             raise OciError("Bazarr+ itself is attached to the plugin's private network")
         if not _ours(labels, owner_id, plugin_id):
-            raise OciError("a container that Bazarr+ did not create is attached to the plugin's private network")
+            raise OciError(
+                "a container that Bazarr+ did not create is attached to the plugin's private network"
+            )
 
 
-def remove_stale_container(client: DockerClient, name: str, *, owner_id: str, plugin_id: str,
-                           self_id: str | None) -> None:
+def remove_stale_container(
+    client: DockerClient,
+    name: str,
+    *,
+    owner_id: str,
+    plugin_id: str,
+    self_id: str | None,
+) -> None:
     """A container left under ``name`` by an earlier run is removed, if it is ours; a stranger's is never touched."""
     verdict, full = _ownership(client, name, owner_id, plugin_id, self_id)
     if verdict == "gone":
@@ -1169,8 +1481,16 @@ def remove_stale_container(client: DockerClient, name: str, *, owner_id: str, pl
     client.remove_container(full, force=True)
 
 
-def remove_if_ours(client: DockerClient, container: str, *, owner_id: str, plugin_id: str, self_id: str | None,
-                   grace: float, sleep: Callable[[float], None] = time.sleep) -> tuple[bool, str | None]:
+def remove_if_ours(
+    client: DockerClient,
+    container: str,
+    *,
+    owner_id: str,
+    plugin_id: str,
+    self_id: str | None,
+    grace: float,
+    sleep: Callable[[float], None] = time.sleep,
+) -> tuple[bool, str | None]:
     """Stop and remove ``container`` if it is ours. Returns ``(gone, refusal)``.
 
     ``gone`` is True only when the container is certainly gone or was never ours. The daemon's record is checked
@@ -1181,7 +1501,9 @@ def remove_if_ours(client: DockerClient, container: str, *, owner_id: str, plugi
     try:
         verdict, full = _ownership(client, container, owner_id, plugin_id, self_id)
     except DockerApiError as error:
-        logger.warning("%s: checking the container failed: %s", plugin_id, error.message[:120])
+        logger.warning(
+            "%s: checking the container failed: %s", plugin_id, error.message[:120]
+        )
         return False, None
     if verdict == "gone":
         return True, None
@@ -1195,7 +1517,9 @@ def remove_if_ours(client: DockerClient, container: str, *, owner_id: str, plugi
         pass
     except DockerApiError as error:
         # The forced removal below stops it too; a failed stop is only worth a line in the log.
-        logger.debug("%s: stopping the container failed: %s", plugin_id, error.message[:120])
+        logger.debug(
+            "%s: stopping the container failed: %s", plugin_id, error.message[:120]
+        )
     try:
         client.remove_container(full, force=True)
         for _attempt in range(5):
@@ -1206,15 +1530,17 @@ def remove_if_ours(client: DockerClient, container: str, *, owner_id: str, plugi
             sleep(0.2)
         return False, None
     except DockerApiError as error:
-        logger.warning("%s: removing the container failed: %s", plugin_id, error.message[:120])
+        logger.warning(
+            "%s: removing the container failed: %s", plugin_id, error.message[:120]
+        )
         return False, None
 
 
 def _familiar(name: str) -> str:
     for prefix in ("docker.io/", "index.docker.io/", "registry-1.docker.io/"):
         if name.startswith(prefix):
-            name = name[len(prefix):]
-    return name[len("library/"):] if name.startswith("library/") else name
+            name = name[len(prefix) :]
+    return name[len("library/") :] if name.startswith("library/") else name
 
 
 def _names_digest(info: Mapping[str, Any], spec: ContainerSpec) -> bool:
@@ -1233,9 +1559,17 @@ def _exit_text(prefix: str, state: Mapping[str, Any]) -> str:
     return text
 
 
-def _audit(info: Mapping[str, Any], spec: ContainerSpec, owner_id: str, network: str, network_id: str | None,
-           image_id: str | None, creator: str | None, swap_unlimited: bool = False,
-           role: str = ROLE_DAEMON) -> str | None:
+def _audit(
+    info: Mapping[str, Any],
+    spec: ContainerSpec,
+    owner_id: str,
+    network: str,
+    network_id: str | None,
+    image_id: str | None,
+    creator: str | None,
+    swap_unlimited: bool = False,
+    role: str = ROLE_DAEMON,
+) -> str | None:
     """The first way the daemon's record of a container differs from what was asked, or None.
 
     ``swap_unlimited`` is set only when create warned that the host cannot limit swap: then, and only then, a
@@ -1253,7 +1587,15 @@ def _audit(info: Mapping[str, Any], spec: ContainerSpec, owner_id: str, network:
             return "its labels are wrong"
     if host.get("Privileged"):
         return "it is privileged"
-    for key in ("Binds", "Devices", "CapAdd", "VolumesFrom", "Links", "ExtraHosts", "GroupAdd"):
+    for key in (
+        "Binds",
+        "Devices",
+        "CapAdd",
+        "VolumesFrom",
+        "Links",
+        "ExtraHosts",
+        "GroupAdd",
+    ):
         if host.get(key):
             return "it sets " + key
     if host.get("PortBindings") or host.get("PublishAllPorts"):
@@ -1268,14 +1610,23 @@ def _audit(info: Mapping[str, Any], spec: ContainerSpec, owner_id: str, network:
     attached = (info.get("NetworkSettings") or {}).get("Networks") or {}
     if set(attached) - {network}:
         return "it is on another network"
-    if network_id and (attached.get(network) or {}).get("NetworkID") not in ("", None, network_id):
+    if network_id and (attached.get(network) or {}).get("NetworkID") not in (
+        "",
+        None,
+        network_id,
+    ):
         return "it is on a network with the wrong id"
     if "ALL" not in [str(item).upper() for item in host.get("CapDrop") or ()]:
         return "it keeps capabilities"
-    if not any("no-new-privileges" in str(item) for item in host.get("SecurityOpt") or ()):
+    if not any(
+        "no-new-privileges" in str(item) for item in host.get("SecurityOpt") or ()
+    ):
         return "it may gain privileges"
     expected_swap = -1 if swap_unlimited else spec.memory_bytes
-    if host.get("Memory") != spec.memory_bytes or host.get("MemorySwap") != expected_swap:
+    if (
+        host.get("Memory") != spec.memory_bytes
+        or host.get("MemorySwap") != expected_swap
+    ):
         return "its memory cap differs"
     if host.get("PidsLimit") != spec.pids_limit:
         return "its process cap differs"
@@ -1299,7 +1650,9 @@ class CleanupReport:
     errors: tuple[str, ...] = ()
 
 
-def _ours(labels: Mapping[str, str] | None, owner_id: str, plugin_id: str | None) -> bool:
+def _ours(
+    labels: Mapping[str, str] | None, owner_id: str, plugin_id: str | None
+) -> bool:
     labels = labels or {}
     if labels.get(MANAGED_LABEL) != "true" or labels.get(OWNER_LABEL) != owner_id:
         return False
@@ -1319,12 +1672,22 @@ def _detach_self(client: DockerClient, network: str, self_id: str | None) -> Non
         attached = client.inspect_network(network).get("Containers") or {}
     except DockerNotFound:
         return
-    if any(str(key) == self_id or str(key).startswith(self_id) or self_id.startswith(str(key)) for key in attached):
+    if any(
+        str(key) == self_id
+        or str(key).startswith(self_id)
+        or self_id.startswith(str(key))
+        for key in attached
+    ):
         client.disconnect_network(network, self_id, force=True)
 
 
-def _remove_managed(client: DockerClient, owner_id: str, plugin_id: str | None, self_id: str,
-                    stop_timeout: int) -> CleanupReport:
+def _remove_managed(
+    client: DockerClient,
+    owner_id: str,
+    plugin_id: str | None,
+    self_id: str,
+    stop_timeout: int,
+) -> CleanupReport:
     if not OWNER_ID_RE.fullmatch(str(owner_id)):
         raise ValueError("owner_id must be an install id")
     if not isinstance(self_id, str) or not _CONTAINER_ID_RE.fullmatch(self_id):
@@ -1344,7 +1707,9 @@ def _remove_managed(client: DockerClient, owner_id: str, plugin_id: str | None, 
             # The filter alone is not trusted: the daemon's own record of each container is read again, and
             # the removal acts on the id it returns.
             try:
-                verdict, full = _ownership(client, identity, owner_id, plugin_id, self_id)
+                verdict, full = _ownership(
+                    client, identity, owner_id, plugin_id, self_id
+                )
             except DockerApiError as error:
                 errors.append("checking a container failed: " + error.message[:100])
                 continue
@@ -1363,8 +1728,11 @@ def _remove_managed(client: DockerClient, owner_id: str, plugin_id: str | None, 
                 errors.append("removing a container failed: " + error.message[:100])
         for net in client.list_networks(labels=wanted):
             identity = str(net.get("Id") or "")
-            if (not identity or not _ours(net.get("Labels"), owner_id, plugin_id)
-                    or _creator_elsewhere(client, net.get("Labels"), self_id)):
+            if (
+                not identity
+                or not _ours(net.get("Labels"), owner_id, plugin_id)
+                or _creator_elsewhere(client, net.get("Labels"), self_id)
+            ):
                 continue
             try:
                 _detach_self(client, identity, self_id)
@@ -1378,7 +1746,9 @@ def _remove_managed(client: DockerClient, owner_id: str, plugin_id: str | None, 
     return CleanupReport(containers, networks, tuple(errors))
 
 
-def cleanup_orphans(client: DockerClient, owner_id: str, *, self_id: str, stop_timeout: int = 5) -> CleanupReport:
+def cleanup_orphans(
+    client: DockerClient, owner_id: str, *, self_id: str, stop_timeout: int = 5
+) -> CleanupReport:
     """At boot: remove every managed container and network of this install that an earlier run left behind.
 
     The pool is empty at boot, so anything carrying this install's labels is an orphan. Containers of
@@ -1389,8 +1759,14 @@ def cleanup_orphans(client: DockerClient, owner_id: str, *, self_id: str, stop_t
     return _remove_managed(client, owner_id, None, self_id, stop_timeout)
 
 
-def remove_plugin(client: DockerClient, owner_id: str, plugin_id: str, *, self_id: str,
-                  stop_timeout: int = 5) -> CleanupReport:
+def remove_plugin(
+    client: DockerClient,
+    owner_id: str,
+    plugin_id: str,
+    *,
+    self_id: str,
+    stop_timeout: int = 5,
+) -> CleanupReport:
     """On uninstall: remove the plugin's containers, then its private network."""
     if not PLUGIN_ID_RE.fullmatch(str(plugin_id)):
         raise ValueError("plugin_id is not a plugin id")
@@ -1400,10 +1776,16 @@ def remove_plugin(client: DockerClient, owner_id: str, plugin_id: str, *, self_i
 # --------------------------------------------------------------------------- the pool seam
 
 
-def oci_worker_definition(key: str, spec: ContainerSpec, *, owner_id: str,
-                          client_factory: Callable[[], DockerClient],
-                          idle_timeout: float | None = DEFAULT_IDLE_TIMEOUT, poll_interval: float = 5.0,
-                          host_check: Callable[[DockerClient], HostCheck] | None = None) -> WorkerDefinition:
+def oci_worker_definition(
+    key: str,
+    spec: ContainerSpec,
+    *,
+    owner_id: str,
+    client_factory: Callable[[], DockerClient],
+    idle_timeout: float | None = DEFAULT_IDLE_TIMEOUT,
+    poll_interval: float = 5.0,
+    host_check: Callable[[DockerClient], HostCheck] | None = None,
+) -> WorkerDefinition:
     """A ``WorkerDefinition`` the pool starts as a managed container.
 
     The pool's memory sampler skips it (there is no local process); the container's own cap, taken from the
@@ -1411,8 +1793,21 @@ def oci_worker_definition(key: str, spec: ContainerSpec, *, owner_id: str,
     """
 
     def runtime(definition, limits, host_calls, on_event, on_stderr):
-        return OciDaemonRuntime(spec, client=client_factory(), owner_id=owner_id, host_check=host_check,
-                                poll_interval=poll_interval, on_event=on_event)
+        return OciDaemonRuntime(
+            spec,
+            client=client_factory(),
+            owner_id=owner_id,
+            host_check=host_check,
+            poll_interval=poll_interval,
+            on_event=on_event,
+        )
 
-    return WorkerDefinition(key=key, kind="service", runtime=runtime, memory_limit_bytes=spec.memory_bytes,
-                            writes_data=False, idle_timeout=idle_timeout, name=spec.plugin_id)
+    return WorkerDefinition(
+        key=key,
+        kind="service",
+        runtime=runtime,
+        memory_limit_bytes=spec.memory_bytes,
+        writes_data=False,
+        idle_timeout=idle_timeout,
+        name=spec.plugin_id,
+    )

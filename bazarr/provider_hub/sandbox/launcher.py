@@ -84,6 +84,7 @@ In ``declared`` mode no ruleset is applied; limits, ``no_new_privs``, the
 clean environment and, where the architecture is supported, the metadata
 filter still are.
 """
+
 import errno
 import importlib.util
 import json
@@ -211,7 +212,9 @@ def _read_spec(fd):
         isinstance(k, str) and isinstance(v, str) for k, v in spec["env"].items()
     ):
         raise ValueError("env must map strings to strings")
-    if not isinstance(spec["args"], list) or not all(isinstance(a, str) for a in spec["args"]):
+    if not isinstance(spec["args"], list) or not all(
+        isinstance(a, str) for a in spec["args"]
+    ):
         raise ValueError("args must be a list of strings")
     if spec.get("mode", "enforce") not in ("enforce", "declared"):
         raise ValueError("unknown mode")
@@ -285,7 +288,9 @@ def _child(spec, landlock, seccomp, capabilities, parent_pid, close_fds, report_
         # it: a host running as root would hand its capabilities to the worker.
         # This goes before the seccomp filter, which is then free to deny calls
         # the drop itself needs. Required when enforced; best effort otherwise.
-        if spec.get("mode", "enforce") == "enforce" and spec.get("require_capabilities", True):
+        if spec.get("mode", "enforce") == "enforce" and spec.get(
+            "require_capabilities", True
+        ):
             capabilities.drop_all()
         else:
             try:
@@ -443,7 +448,9 @@ def _proc_is_unfiltered(mountinfo=None):
     """
     if mountinfo is None:
         try:
-            with open("/proc/self/mountinfo", encoding="utf-8", errors="replace") as handle:
+            with open(
+                "/proc/self/mountinfo", encoding="utf-8", errors="replace"
+            ) as handle:
                 mountinfo = handle.read()
         except OSError:
             return False
@@ -569,10 +576,15 @@ def _emergency_kill(reason):
         outcome = "a descendant of the worker survived"
     if outcome is None:
         outcome = "could not list its children either and killed its process group"
-    _report("sandbox", "launcher could not list its process tree (%s); %s" % (reason, outcome))
+    _report(
+        "sandbox",
+        "launcher could not list its process tree (%s); %s" % (reason, outcome),
+    )
     _say("cannot list the process tree (%s); %s" % (reason, outcome))
     # Only a proven empty tree (waitpid found no children) counts as cleaned up.
-    _report_cleanup("complete" if outcome.startswith("killed and reaped") else "survivors")
+    _report_cleanup(
+        "complete" if outcome.startswith("killed and reaped") else "survivors"
+    )
     if outcome.startswith("could not"):
         # Only when it really leads the group: a launcher run by hand inside a
         # shell's group must not take the shell down. The worker has a
@@ -841,14 +853,26 @@ def main(argv):
                 pass
         return EXIT_SANDBOX_FAILED
     if pid == 0:
-        _child(spec, landlock, seccomp, capabilities, parent_pid, (lifeline_fd, wake_r, wake_w, report_r, _STATUS_FD), report_w)
+        _child(
+            spec,
+            landlock,
+            seccomp,
+            capabilities,
+            parent_pid,
+            (lifeline_fd, wake_r, wake_w, report_r, _STATUS_FD),
+            report_w,
+        )
     os.close(report_w)
     try:
-        status = _supervise(pid, wake_r, lifeline_fd, float(spec.get("term_grace", DEFAULT_TERM_GRACE)))
+        status = _supervise(
+            pid, wake_r, lifeline_fd, float(spec.get("term_grace", DEFAULT_TERM_GRACE))
+        )
         _forward_child_report(report_r)
         if not _cleanup_tree():
             _say("a descendant of the worker survived the cleanup")
-            _report("sandbox", "a descendant of the worker survived the launcher's cleanup")
+            _report(
+                "sandbox", "a descendant of the worker survived the launcher's cleanup"
+            )
             _report_cleanup("survivors", _survivor_count())
             return EXIT_SANDBOX_FAILED
         _report_cleanup("complete")
@@ -860,7 +884,10 @@ def main(argv):
         except Exception:
             survived = True
         if survived:
-            _report("sandbox", "a descendant of the worker may have survived the launcher's cleanup")
+            _report(
+                "sandbox",
+                "a descendant of the worker may have survived the launcher's cleanup",
+            )
             _report_cleanup("survivors", _survivor_count())
         else:
             _report_cleanup("complete")

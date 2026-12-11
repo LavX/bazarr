@@ -8,8 +8,14 @@ import rarfile
 
 from dogpile.cache.region import register_backend as register_cache_backend
 
-from app.config import (settings, configure_captcha_func, finish_backup_restore_startup, log_startup_notices,
-                        open_database_after_backup_restore, write_config)
+from app.config import (
+    settings,
+    configure_captcha_func,
+    finish_backup_restore_startup,
+    log_startup_notices,
+    open_database_after_backup_restore,
+    write_config,
+)
 from app.get_args import args
 from app.logger import configure_logging
 from utilities.binaries import get_binary, BinaryNotFound
@@ -19,8 +25,16 @@ from utilities.backup import apply_pending_plugin_restore, restore_from_backup
 
 from app.database import init_db
 
-from literals import (EXIT_CONFIG_CREATE_ERROR, ENV_BAZARR_ROOT_DIR, DIR_BACKUP, DIR_CACHE, DIR_CONFIG, DIR_DB, DIR_LOG,
-                      DIR_RESTORE)
+from literals import (
+    EXIT_CONFIG_CREATE_ERROR,
+    ENV_BAZARR_ROOT_DIR,
+    DIR_BACKUP,
+    DIR_CACHE,
+    DIR_CONFIG,
+    DIR_DB,
+    DIR_LOG,
+    DIR_RESTORE,
+)
 from utilities.central import make_bazarr_dir, stop_bazarr
 
 # set start time global variable as epoch
@@ -36,7 +50,9 @@ if not os.path.exists(args.config_dir):
     try:
         os.mkdir(os.path.join(args.config_dir))
     except OSError:
-        print("BAZARR The configuration directory doesn't exist and Bazarr cannot create it (permission issue?).")
+        print(
+            "BAZARR The configuration directory doesn't exist and Bazarr cannot create it (permission issue?)."
+        )
         stop_bazarr(EXIT_CONFIG_CREATE_ERROR)
 
 os.environ[ENV_BAZARR_ROOT_DIR] = os.path.join(args.config_dir)
@@ -59,6 +75,7 @@ import logging  # noqa: E402
 
 # numpy needs SSE4.2 and POPCNT. Say so in the log once, before anything imports it.
 from utilities.cpu_features import log_cpu_check  # noqa: E402
+
 log_cpu_check()
 
 # What reading the configuration changed in what was stored. It was found before there was a log to say it in.
@@ -67,6 +84,7 @@ log_startup_notices()
 # Mark workers started during initialization as well as those started after it.
 try:
     from provider_hub.sandbox import sweep as sandbox_sweep
+
     sandbox_sweep.configure_owner(args.config_dir)
 except Exception:
     logging.exception("BAZARR cannot mark this run's plugin workers")
@@ -81,12 +99,16 @@ if not restore_from_backup():
 
 
 # change default base_url to ''
-settings.general.base_url = settings.general.base_url.rstrip('/')
+settings.general.base_url = settings.general.base_url.rstrip("/")
 write_config()
 
 # migrate enabled_providers from comma separated string to list
-if isinstance(settings.general.enabled_providers, str) and not settings.general.enabled_providers.startswith('['):
-    settings.general.enabled_providers = str(settings.general.enabled_providers.split(","))
+if isinstance(
+    settings.general.enabled_providers, str
+) and not settings.general.enabled_providers.startswith("["):
+    settings.general.enabled_providers = str(
+        settings.general.enabled_providers.split(",")
+    )
     write_config()
 
 # Read package_info (if exists) to override some settings by package maintainers
@@ -103,48 +125,58 @@ if os.path.isfile(package_info_file):
     try:
         package_info = read_package_info(package_info_file)
         # package author can force a branch to follow
-        if 'branch' in package_info:
-            settings.general.branch = package_info['branch']
+        if "branch" in package_info:
+            settings.general.branch = package_info["branch"]
         # package author can disable update. The setting itself is applied in
         # app.get_args, which runs early enough to gate every consumer; these
         # two are published for anything outside the app that reads them.
-        if package_info.get('updatemethod', '') == 'External':
-            os.environ['BAZARR_UPDATE_ALLOWED'] = '0'
-            os.environ['BAZARR_UPDATE_MESSAGE'] = package_info.get('updatemethodmessage', '')
+        if package_info.get("updatemethod", "") == "External":
+            os.environ["BAZARR_UPDATE_ALLOWED"] = "0"
+            os.environ["BAZARR_UPDATE_MESSAGE"] = package_info.get(
+                "updatemethodmessage", ""
+            )
         # package author can provide version and contact info
-        os.environ['BAZARR_PACKAGE_VERSION'] = package_info.get('packageversion', '')
-        os.environ['BAZARR_PACKAGE_AUTHOR'] = package_info.get('packageauthor', '')
+        os.environ["BAZARR_PACKAGE_VERSION"] = package_info.get("packageversion", "")
+        os.environ["BAZARR_PACKAGE_AUTHOR"] = package_info.get("packageauthor", "")
     except Exception:
         pass
     else:
         write_config()
 
 # Configure dogpile file caching for Subliminal request
-register_cache_backend("subzero.cache.file", "subzero.cache_backends.file", "SZFileBackend")
-subliminal.region.configure('subzero.cache.file', expiration_time=datetime.timedelta(days=30),
-                            arguments={'appname': "sz_cache", 'app_cache_dir': args.config_dir},
-                            replace_existing_backend=True)
+register_cache_backend(
+    "subzero.cache.file", "subzero.cache_backends.file", "SZFileBackend"
+)
+subliminal.region.configure(
+    "subzero.cache.file",
+    expiration_time=datetime.timedelta(days=30),
+    arguments={"appname": "sz_cache", "app_cache_dir": args.config_dir},
+    replace_existing_backend=True,
+)
 subliminal.region.backend.sync()
 
-if not os.path.exists(os.path.join(args.config_dir, 'config', 'releases.txt')):
+if not os.path.exists(os.path.join(args.config_dir, "config", "releases.txt")):
     from app.check_update import check_releases
+
     check_releases(startup=True)
     logging.debug("BAZARR Created releases file")
 
-if not os.path.exists(os.path.join(args.config_dir, 'config', 'announcements.txt')):
+if not os.path.exists(os.path.join(args.config_dir, "config", "announcements.txt")):
     from app.announcements import get_announcements_to_file
+
     get_announcements_to_file(startup=True)
     logging.debug("BAZARR Created announcements file")
 
 # Clean unused settings from config
-settings['general'].pop('throtteled_providers', None)
-settings['general'].pop('update_restart', None)
+settings["general"].pop("throtteled_providers", None)
+settings["general"].pop("update_restart", None)
 write_config()
 
 
 # Register ISO 639-3 languages missing from babelfish's bundled snapshot (e.g. Montenegrin
 # "cnr") before any Language() is constructed below, so providers declaring them resolve.
 from languages.extra import register_extra_languages  # noqa: E402
+
 register_extra_languages()
 
 
@@ -153,14 +185,20 @@ try:
     from provider_hub.state import provider_hub_dir
 
     cleanup_probe_workspaces(provider_hub_dir())
-except (OSError, ValueError):  # pragma: no cover - temporary files must not prevent startup
-    logging.warning("Unable to clear abandoned Provider Hub probe folders", exc_info=True)
+except (
+    OSError,
+    ValueError,
+):  # pragma: no cover - temporary files must not prevent startup
+    logging.warning(
+        "Unable to clear abandoned Provider Hub probe folders", exc_info=True
+    )
 
 try:
     # The translator kind exists only while the translation runtime switch is on. Registered here, ahead of
     # anything that stages or activates a plugin, and not when the kinds package loads, because reading the
     # switch needs the translation modules, which cannot load that early.
     from provider_hub.kinds.translator import register_when_enabled
+
     register_when_enabled()
 except Exception:  # pragma: no cover - a dark feature must not prevent startup
     logging.exception("Unable to register the translator plugin kind on startup")
@@ -183,23 +221,31 @@ def init_binaries():
         rarfile.UNRAR_TOOL = exe
         rarfile.UNAR_TOOL = None
         rarfile.SEVENZIP_TOOL = None
-        rarfile.tool_setup(unrar=True, unar=False, bsdtar=False, sevenzip=False, force=True)
+        rarfile.tool_setup(
+            unrar=True, unar=False, bsdtar=False, sevenzip=False, force=True
+        )
     except (BinaryNotFound, rarfile.RarCannotExec):
         try:
             exe = get_binary("unar")
             rarfile.UNAR_TOOL = exe
             rarfile.UNRAR_TOOL = None
             rarfile.SEVENZIP_TOOL = None
-            rarfile.tool_setup(unrar=False, unar=True, bsdtar=False, sevenzip=False, force=True)
+            rarfile.tool_setup(
+                unrar=False, unar=True, bsdtar=False, sevenzip=False, force=True
+            )
         except (BinaryNotFound, rarfile.RarCannotExec):
             try:
                 exe = get_binary("7z")
                 rarfile.UNRAR_TOOL = None
                 rarfile.UNAR_TOOL = None
                 rarfile.SEVENZIP_TOOL = exe
-                rarfile.tool_setup(unrar=False, unar=False, bsdtar=False, sevenzip=True, force=True)
+                rarfile.tool_setup(
+                    unrar=False, unar=False, bsdtar=False, sevenzip=True, force=True
+                )
             except (BinaryNotFound, rarfile.RarCannotExec):
-                logging.exception("BAZARR requires a rar archive extraction utility (unrar, unar, or 7z) and none could be found.")
+                logging.exception(
+                    "BAZARR requires a rar archive extraction utility (unrar, unar, or 7z) and none could be found."
+                )
                 raise BinaryNotFound
             else:
                 logging.debug("Using 7zip from: %s", exe)
@@ -221,21 +267,28 @@ try:
     # once the migrations are done.
     if getattr(settings.translator, "runtime_v2", False) is True:
         from subtitles.tools.translate.runtime import run_startup_tasks
+
         run_startup_tasks()
 except Exception:  # pragma: no cover - must not prevent startup
-    logging.exception("Unable to register the translator secrets and recover interrupted translations on startup")
+    logging.exception(
+        "Unable to register the translator secrets and recover interrupted translations on startup"
+    )
 try:
     # The dispatcher reaches translator plugins through the worker pool once it is bound to it. Nothing is
     # bound, and nothing here is imported, with the switch off. The binding reads no table, so it does not wait
     # for the migrations.
     if getattr(settings.translator, "runtime_v2", False) is True:
         from subtitles.tools.translate.runtime import worker_binding
+
         worker_binding.bind_when_enabled()
 except Exception:  # pragma: no cover - a dark feature must not prevent startup
-    logging.exception("Unable to bind the translation runtime to its workers on startup")
+    logging.exception(
+        "Unable to bind the translation runtime to its workers on startup"
+    )
 init_binaries()
 path_mappings.update()
 
 # Initialize Plex OAuth configuration
 from app.config import initialize_plex  # noqa: E402
+
 initialize_plex()

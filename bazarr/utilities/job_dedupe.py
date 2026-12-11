@@ -18,5 +18,11 @@ def enqueue_or_existing(job_name, module, func, kwargs, **options):
     so the id is there even when that job finishes a moment later, and the caller
     finds its outcome on it.
     """
-    return jobs_queue.feed_jobs_pending_queue(job_name=job_name, module=module, func=func,
-                                              kwargs=kwargs, return_existing=True, **options)
+    return jobs_queue.feed_jobs_pending_queue(
+        job_name=job_name,
+        module=module,
+        func=func,
+        kwargs=kwargs,
+        return_existing=True,
+        **options,
+    )

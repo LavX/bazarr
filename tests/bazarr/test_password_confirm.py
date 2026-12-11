@@ -30,72 +30,72 @@ from api.system import account
 from app.config import settings
 from utilities.helper import hash_password
 
-API_KEY = 'password-confirm-test-key'
-USERNAME = 'admin'
-PASSWORD = 'hunter2'
+API_KEY = "password-confirm-test-key"
+USERNAME = "admin"
+PASSWORD = "hunter2"
 
 # One hash for the whole module: PBKDF2 with 600k iterations is not cheap, and
 # the settings it protects are re-created for every test.
 PASSWORD_HASH = hash_password(PASSWORD)
 
-CONFIRM_KEY = 'password_confirmed_until'
+CONFIRM_KEY = "password_confirmed_until"
 
-HUB_ADD_SOURCE = 'add-source'
-HUB_DEV_REF = 'dev-ref'
-HUB_INSTALL = 'install'
-HUB_UPLOAD = 'upload'
-HUB_UPDATE = 'update'
+HUB_ADD_SOURCE = "add-source"
+HUB_DEV_REF = "dev-ref"
+HUB_INSTALL = "install"
+HUB_UPLOAD = "upload"
+HUB_UPDATE = "update"
 
 HUB_GATED_ACTIONS = [HUB_ADD_SOURCE, HUB_DEV_REF, HUB_INSTALL, HUB_UPLOAD, HUB_UPDATE]
 
 GATED_SETTINGS_SAVES = [
-    {'settings-general-postprocessing_cmd': '/bin/touch /tmp/confirmed'},
-    {'settings-general-use_postprocessing': 'True'},
-    {'settings-auth-type': 'null'},
-    {'settings-auth-username': 'someone-else'},
-    {'settings-auth-password': 'a-new-password'},
-    {'settings-general-trusted_proxy': '10.9.9.9'},
+    {"settings-general-postprocessing_cmd": "/bin/touch /tmp/confirmed"},
+    {"settings-general-use_postprocessing": "True"},
+    {"settings-auth-type": "null"},
+    {"settings-auth-username": "someone-else"},
+    {"settings-auth-password": "a-new-password"},
+    {"settings-general-trusted_proxy": "10.9.9.9"},
 ]
 
 GATED_SETTINGS_SAVE_CASES = [
-    (f'settings:{key}', payload)
-    for payload in GATED_SETTINGS_SAVES
-    for key in payload
+    (f"settings:{key}", payload) for payload in GATED_SETTINGS_SAVES for key in payload
 ]
 
 # The per-instance override the arr instance endpoints carry. The changing blob
 # differs from the stored override by value and by presence; the unchanged one
 # is the stored blob itself, which is what the edit modal resends on every save.
-STORED_INSTANCE_OVERRIDE = {'general': {'use_postprocessing': False,
-                                        'postprocessing_threshold': 60}}
-CHANGING_INSTANCE_OVERRIDE = {'general': {'use_postprocessing': True,
-                                          'postprocessing_cmd': '/bin/true'}}
-KEYLESS_INSTANCE_OVERRIDE = {'subsync': {'use_subsync': True}}
+STORED_INSTANCE_OVERRIDE = {
+    "general": {"use_postprocessing": False, "postprocessing_threshold": 60}
+}
+CHANGING_INSTANCE_OVERRIDE = {
+    "general": {"use_postprocessing": True, "postprocessing_cmd": "/bin/true"}
+}
+KEYLESS_INSTANCE_OVERRIDE = {"subsync": {"use_subsync": True}}
 
-INSTANCE_POST = 'instance-post'
-INSTANCE_PATCH = 'instance-patch'
+INSTANCE_POST = "instance-post"
+INSTANCE_PATCH = "instance-patch"
 
 
-def _auth(monkeypatch, auth_type='form'):
+def _auth(monkeypatch, auth_type="form"):
     """Point the real settings object at a test account and clear the throttle."""
-    monkeypatch.setitem(settings.auth, 'apikey', API_KEY)
-    monkeypatch.setitem(settings.auth, 'type', auth_type)
-    monkeypatch.setitem(settings.auth, 'username', USERNAME)
-    monkeypatch.setitem(settings.auth, 'password', PASSWORD_HASH)
+    monkeypatch.setitem(settings.auth, "apikey", API_KEY)
+    monkeypatch.setitem(settings.auth, "type", auth_type)
+    monkeypatch.setitem(settings.auth, "username", USERNAME)
+    monkeypatch.setitem(settings.auth, "password", PASSWORD_HASH)
     account._login_attempts.clear()
 
 
 def _client():
     """A Flask app with the real API blueprint, as the server serves it."""
     app = Flask(__name__)
-    app.config['SECRET_KEY'] = 'test-secret-key'
-    app.config['TESTING'] = True
+    app.config["SECRET_KEY"] = "test-secret-key"
+    app.config["TESTING"] = True
     app.register_blueprint(api_bp)
     return app.test_client()
 
 
 def _api_headers():
-    return {'X-API-KEY': API_KEY}
+    return {"X-API-KEY": API_KEY}
 
 
 def _basic_auth():
@@ -105,7 +105,7 @@ def _basic_auth():
 def _prime(client, confirmed=True):
     """Give the client the session a signed-in user holds, confirmed or not."""
     with client.session_transaction() as sess:
-        sess['logged_in'] = True
+        sess["logged_in"] = True
         if confirmed:
             sess[CONFIRM_KEY] = time.time() + 600
 
@@ -117,87 +117,126 @@ def _expire(client):
 
 
 def _login(client, password=PASSWORD):
-    return client.post('/api/system/account',
-                      data={'action': 'login', 'username': USERNAME, 'password': password})
+    return client.post(
+        "/api/system/account",
+        data={"action": "login", "username": USERNAME, "password": password},
+    )
 
 
 def _confirm(client, password=PASSWORD, auth=None):
-    return client.post('/api/system/account/confirm',
-                      data={'username': USERNAME, 'password': password},
-                      headers=_api_headers(), auth=auth)
+    return client.post(
+        "/api/system/account/confirm",
+        data={"username": USERNAME, "password": password},
+        headers=_api_headers(),
+        auth=auth,
+    )
 
 
 def _hub_action(client, name, auth=None):
     if name == HUB_ADD_SOURCE:
-        return client.post('/api/provider-hub/catalog/sources',
-                           json={'name': 'community', 'url': 'https://github.com/owner/repo'},
-                           headers=_api_headers(), auth=auth)
+        return client.post(
+            "/api/provider-hub/catalog/sources",
+            json={"name": "community", "url": "https://github.com/owner/repo"},
+            headers=_api_headers(),
+            auth=auth,
+        )
     if name == HUB_DEV_REF:
-        return client.patch('/api/provider-hub/catalog/sources/community',
-                            json={'dev_ref': 'feat/branch'},
-                            headers=_api_headers(), auth=auth)
+        return client.patch(
+            "/api/provider-hub/catalog/sources/community",
+            json={"dev_ref": "feat/branch"},
+            headers=_api_headers(),
+            auth=auth,
+        )
     if name == HUB_INSTALL:
-        return client.post('/api/provider-hub/installations',
-                           json={'source': 'official', 'provider_id': 'some-provider',
-                                 'version': '1.0.0'},
-                           headers=_api_headers(), auth=auth)
+        return client.post(
+            "/api/provider-hub/installations",
+            json={
+                "source": "official",
+                "provider_id": "some-provider",
+                "version": "1.0.0",
+            },
+            headers=_api_headers(),
+            auth=auth,
+        )
     if name == HUB_UPLOAD:
-        return client.post('/api/provider-hub/installations/local',
-                           data={'file': (io.BytesIO(b'a package'), 'plugin.zip')},
-                           headers=_api_headers(), auth=auth)
+        return client.post(
+            "/api/provider-hub/installations/local",
+            data={"file": (io.BytesIO(b"a package"), "plugin.zip")},
+            headers=_api_headers(),
+            auth=auth,
+        )
     if name == HUB_UPDATE:
-        return client.post('/api/provider-hub/updates/apply',
-                           data={'provider_id': 'some-provider'},
-                           headers=_api_headers(), auth=auth)
+        return client.post(
+            "/api/provider-hub/updates/apply",
+            data={"provider_id": "some-provider"},
+            headers=_api_headers(),
+            auth=auth,
+        )
     raise ValueError(name)
 
 
 def _settings_save(client, payload):
-    return client.post('/api/system/settings', data=payload, headers=_api_headers())
+    return client.post("/api/system/settings", data=payload, headers=_api_headers())
 
 
 def _arr_instance_save(client, verb, subtitle_settings, auth=None):
     """An arr instance create or update carrying a subtitle_settings override."""
     if verb == INSTANCE_POST:
-        return client.post('/api/system/arr-instances',
-                           json={'kind': 'sonarr', 'name': 'A Sonarr',
-                                 'subtitle_settings': subtitle_settings},
-                           headers=_api_headers(), auth=auth)
-    return client.patch('/api/system/arr-instances/42',
-                        json={'subtitle_settings': subtitle_settings},
-                        headers=_api_headers(), auth=auth)
+        return client.post(
+            "/api/system/arr-instances",
+            json={
+                "kind": "sonarr",
+                "name": "A Sonarr",
+                "subtitle_settings": subtitle_settings,
+            },
+            headers=_api_headers(),
+            auth=auth,
+        )
+    return client.patch(
+        "/api/system/arr-instances/42",
+        json={"subtitle_settings": subtitle_settings},
+        headers=_api_headers(),
+        auth=auth,
+    )
 
 
-def _restore(client, filename='bazarr_backup_v1_20260101.zip'):
-    return client.patch('/api/system/backups', data={'filename': filename},
-                        headers=_api_headers())
+def _restore(client, filename="bazarr_backup_v1_20260101.zip"):
+    return client.patch(
+        "/api/system/backups", data={"filename": filename}, headers=_api_headers()
+    )
 
 
 def _assert_confirm_refusal(response):
     assert response.status_code == 403
     body = response.get_json()
-    assert body['code'] == 'confirm_password'
-    assert 'password' in body['message'].lower()
+    assert body["code"] == "confirm_password"
+    assert "password" in body["message"].lower()
 
 
-ALL_GATED_ACTIONS = ([f'hub:{name}' for name in HUB_GATED_ACTIONS]
-                     + [name for name, _ in GATED_SETTINGS_SAVE_CASES]
-                     + ['restore', INSTANCE_POST, INSTANCE_PATCH])
+ALL_GATED_ACTIONS = (
+    [f"hub:{name}" for name in HUB_GATED_ACTIONS]
+    + [name for name, _ in GATED_SETTINGS_SAVE_CASES]
+    + ["restore", INSTANCE_POST, INSTANCE_PATCH]
+)
 
 
 def _gated_action(client, name, auth=None):
     """Run the gated action a review can name, the way the caller would."""
-    kind, _, detail = name.partition(':')
-    if kind == 'hub':
+    kind, _, detail = name.partition(":")
+    if kind == "hub":
         return _hub_action(client, detail, auth=auth)
-    if kind == 'settings':
+    if kind == "settings":
         return _settings_save(client, GATED_SETTINGS_SAVE_CASES_BY_NAME[name])
-    if name == 'restore':
+    if name == "restore":
         return _restore(client)
     if name == INSTANCE_POST:
-        return _arr_instance_save(client, INSTANCE_POST, CHANGING_INSTANCE_OVERRIDE, auth=auth)
+        return _arr_instance_save(
+            client, INSTANCE_POST, CHANGING_INSTANCE_OVERRIDE, auth=auth
+        )
     if name == INSTANCE_PATCH:
-        return _arr_instance_save(client, INSTANCE_PATCH, CHANGING_INSTANCE_OVERRIDE, auth=auth)
+        return _arr_instance_save(
+            client, INSTANCE_PATCH, CHANGING_INSTANCE_OVERRIDE, auth=auth
+        )
     raise ValueError(name)
 
 
@@ -216,30 +255,63 @@ def hub_calls(monkeypatch, tmp_path):
     from provider_hub import service
 
     calls = []
-    monkeypatch.setattr(service, 'add_catalog_source',
-                        lambda name, url, **kwargs: calls.append((HUB_ADD_SOURCE, name)) or {'name': name})
-    monkeypatch.setattr(service, 'update_catalog_source',
-                        lambda name, **kwargs: calls.append((HUB_DEV_REF, name)) or {'id': name})
-    monkeypatch.setattr(service, 'get_catalog_source', lambda name: {'id': name})
-    monkeypatch.setattr(service, 'refresh_catalog', lambda: None)
-    monkeypatch.setattr(service, 'resolve_catalog_install',
-                        lambda source, provider_id, version, manifest=None, catalog_list=None:
-                        {'source': source, 'provider_id': provider_id, 'version': version,
-                         'name': 'Some Provider', 'entry_key': 'key', 'kind': 'subtitle_provider'})
-    monkeypatch.setattr(service, 'install_needs_consent', lambda *args, **kwargs: False)
-    monkeypatch.setattr(hub_jobs, 'queue_install',
-                        lambda source, provider_id, version, name, entry_key=None, catalog_registration=None:
-                        calls.append((HUB_INSTALL, provider_id)) or 'job-install')
-    monkeypatch.setattr(service, 'local_package_uploads_dir', lambda: tmp_path)
-    monkeypatch.setattr(hub_jobs, 'queue_install_local',
-                        lambda package_path, filename=None:
-                        calls.append((HUB_UPLOAD, filename)) or 'job-local')
-    monkeypatch.setattr(service, 'get_provider',
-                        lambda provider_id, redact=True:
-                        {'provider_id': provider_id, 'name': 'Some Provider'})
-    monkeypatch.setattr(hub_jobs, 'queue_update',
-                        lambda provider_id, name:
-                        calls.append((HUB_UPDATE, provider_id)) or 'job-update')
+    monkeypatch.setattr(
+        service,
+        "add_catalog_source",
+        lambda name, url, **kwargs: (
+            calls.append((HUB_ADD_SOURCE, name)) or {"name": name}
+        ),
+    )
+    monkeypatch.setattr(
+        service,
+        "update_catalog_source",
+        lambda name, **kwargs: calls.append((HUB_DEV_REF, name)) or {"id": name},
+    )
+    monkeypatch.setattr(service, "get_catalog_source", lambda name: {"id": name})
+    monkeypatch.setattr(service, "refresh_catalog", lambda: None)
+    monkeypatch.setattr(
+        service,
+        "resolve_catalog_install",
+        lambda source, provider_id, version, manifest=None, catalog_list=None: {
+            "source": source,
+            "provider_id": provider_id,
+            "version": version,
+            "name": "Some Provider",
+            "entry_key": "key",
+            "kind": "subtitle_provider",
+        },
+    )
+    monkeypatch.setattr(service, "install_needs_consent", lambda *args, **kwargs: False)
+    monkeypatch.setattr(
+        hub_jobs,
+        "queue_install",
+        lambda source, provider_id, version, name, entry_key=None, catalog_registration=None: (
+            calls.append((HUB_INSTALL, provider_id)) or "job-install"
+        ),
+    )
+    monkeypatch.setattr(service, "local_package_uploads_dir", lambda: tmp_path)
+    monkeypatch.setattr(
+        hub_jobs,
+        "queue_install_local",
+        lambda package_path, filename=None: (
+            calls.append((HUB_UPLOAD, filename)) or "job-local"
+        ),
+    )
+    monkeypatch.setattr(
+        service,
+        "get_provider",
+        lambda provider_id, redact=True: {
+            "provider_id": provider_id,
+            "name": "Some Provider",
+        },
+    )
+    monkeypatch.setattr(
+        hub_jobs,
+        "queue_update",
+        lambda provider_id, name: (
+            calls.append((HUB_UPDATE, provider_id)) or "job-update"
+        ),
+    )
     return calls
 
 
@@ -249,11 +321,12 @@ def settings_saves(monkeypatch):
     from api.system import settings as settings_api
 
     saves = []
-    monkeypatch.setattr(settings_api, 'validate_metadata_settings', lambda items: None)
-    monkeypatch.setattr(settings_api, 'save_settings',
-                        lambda items: saves.append(dict(items)) or None)
-    monkeypatch.setattr(settings_api, '_write_settings_rows', lambda *args: None)
-    monkeypatch.setattr(settings_api, '_after_settings_rows', lambda *args: True)
+    monkeypatch.setattr(settings_api, "validate_metadata_settings", lambda items: None)
+    monkeypatch.setattr(
+        settings_api, "save_settings", lambda items: saves.append(dict(items)) or None
+    )
+    monkeypatch.setattr(settings_api, "_write_settings_rows", lambda *args: None)
+    monkeypatch.setattr(settings_api, "_after_settings_rows", lambda *args: True)
     return saves
 
 
@@ -263,14 +336,19 @@ def backup_calls(monkeypatch):
     from api.system import backups as backups_api
 
     calls = []
-    monkeypatch.setattr(backups_api, 'get_backup_files', lambda fullpath=True: [])
-    monkeypatch.setattr(backups_api, 'backup_to_zip',
-                        lambda: calls.append('create') or True)
-    monkeypatch.setattr(backups_api, 'prepare_restore',
-                        lambda filename: calls.append(('restore', filename)) or True)
-    monkeypatch.setattr(backups_api, 'schedule_restore_restart',
-                        lambda: calls.append('restart'))
-    monkeypatch.setattr(backups_api, 'delete_backup_file', lambda filename: True)
+    monkeypatch.setattr(backups_api, "get_backup_files", lambda fullpath=True: [])
+    monkeypatch.setattr(
+        backups_api, "backup_to_zip", lambda: calls.append("create") or True
+    )
+    monkeypatch.setattr(
+        backups_api,
+        "prepare_restore",
+        lambda filename: calls.append(("restore", filename)) or True,
+    )
+    monkeypatch.setattr(
+        backups_api, "schedule_restore_restart", lambda: calls.append("restart")
+    )
+    monkeypatch.setattr(backups_api, "delete_backup_file", lambda filename: True)
     return calls
 
 
@@ -293,22 +371,39 @@ def arr_instance_calls(monkeypatch):
         def commit(self):
             _Database.committed += 1
 
-    monkeypatch.setattr(arr_api, 'database', _Database())
-    monkeypatch.setattr(secret_store, 'persist_master_key',
-                        lambda: calls.append('master-key'))
-    monkeypatch.setattr(arr_service, 'get_instance',
-                        lambda session, instance_id:
-                        ({'id': instance_id, 'kind': 'sonarr',
-                          'subtitle_settings': STORED_INSTANCE_OVERRIDE}, 200))
-    monkeypatch.setattr(arr_service, 'create_instance',
-                        lambda session, args:
-                        calls.append(('create', None, args.get('subtitle_settings')))
-                        or ({'id': 1, 'kind': 'sonarr'}, 201))
-    monkeypatch.setattr(arr_service, 'update_instance',
-                        lambda session, instance_id, args:
-                        calls.append(('update', instance_id, args.get('subtitle_settings')))
-                        or ({'id': instance_id, 'kind': 'sonarr'}, 200))
-    monkeypatch.setattr(arr_service, 'refresh_runtime', lambda *args, **kwargs: None)
+    monkeypatch.setattr(arr_api, "database", _Database())
+    monkeypatch.setattr(
+        secret_store, "persist_master_key", lambda: calls.append("master-key")
+    )
+    monkeypatch.setattr(
+        arr_service,
+        "get_instance",
+        lambda session, instance_id: (
+            {
+                "id": instance_id,
+                "kind": "sonarr",
+                "subtitle_settings": STORED_INSTANCE_OVERRIDE,
+            },
+            200,
+        ),
+    )
+    monkeypatch.setattr(
+        arr_service,
+        "create_instance",
+        lambda session, args: (
+            calls.append(("create", None, args.get("subtitle_settings")))
+            or ({"id": 1, "kind": "sonarr"}, 201)
+        ),
+    )
+    monkeypatch.setattr(
+        arr_service,
+        "update_instance",
+        lambda session, instance_id, args: (
+            calls.append(("update", instance_id, args.get("subtitle_settings")))
+            or ({"id": instance_id, "kind": "sonarr"}, 200)
+        ),
+    )
+    monkeypatch.setattr(arr_service, "refresh_runtime", lambda *args, **kwargs: None)
     return calls
 
 
@@ -317,7 +412,7 @@ def arr_instance_calls(monkeypatch):
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize('action', HUB_GATED_ACTIONS)
+@pytest.mark.parametrize("action", HUB_GATED_ACTIONS)
 def test_hub_actions_refuse_the_api_key_alone(action, monkeypatch, hub_calls):
     _auth(monkeypatch)
     client = _client()
@@ -326,8 +421,10 @@ def test_hub_actions_refuse_the_api_key_alone(action, monkeypatch, hub_calls):
     assert hub_calls == []
 
 
-@pytest.mark.parametrize('action', HUB_GATED_ACTIONS)
-def test_hub_actions_refuse_a_signed_in_session_without_a_confirmation(action, monkeypatch, hub_calls):
+@pytest.mark.parametrize("action", HUB_GATED_ACTIONS)
+def test_hub_actions_refuse_a_signed_in_session_without_a_confirmation(
+    action, monkeypatch, hub_calls
+):
     _auth(monkeypatch)
     client = _client()
     _prime(client, confirmed=False)
@@ -336,8 +433,10 @@ def test_hub_actions_refuse_a_signed_in_session_without_a_confirmation(action, m
     assert hub_calls == []
 
 
-@pytest.mark.parametrize('payload', GATED_SETTINGS_SAVES)
-def test_gated_settings_saves_refuse_the_api_key_alone(payload, monkeypatch, settings_saves):
+@pytest.mark.parametrize("payload", GATED_SETTINGS_SAVES)
+def test_gated_settings_saves_refuse_the_api_key_alone(
+    payload, monkeypatch, settings_saves
+):
     _auth(monkeypatch)
     client = _client()
 
@@ -345,15 +444,19 @@ def test_gated_settings_saves_refuse_the_api_key_alone(payload, monkeypatch, set
     assert settings_saves == []
 
 
-def test_a_case_variant_of_a_gated_settings_key_is_refused_too(monkeypatch, settings_saves):
+def test_a_case_variant_of_a_gated_settings_key_is_refused_too(
+    monkeypatch, settings_saves
+):
     _auth(monkeypatch)
     client = _client()
 
-    _assert_confirm_refusal(_settings_save(client, {'SETTINGS-AUTH-TYPE': 'null'}))
+    _assert_confirm_refusal(_settings_save(client, {"SETTINGS-AUTH-TYPE": "null"}))
     assert settings_saves == []
 
 
-def test_gated_settings_saves_refuse_a_signed_in_session_without_a_confirmation(monkeypatch, settings_saves):
+def test_gated_settings_saves_refuse_a_signed_in_session_without_a_confirmation(
+    monkeypatch, settings_saves
+):
     _auth(monkeypatch)
     client = _client()
     _prime(client, confirmed=False)
@@ -370,7 +473,9 @@ def test_the_restore_refuses_the_api_key_alone(monkeypatch, backup_calls):
     assert backup_calls == []
 
 
-def test_the_restore_refuses_a_signed_in_session_without_a_confirmation(monkeypatch, backup_calls):
+def test_the_restore_refuses_a_signed_in_session_without_a_confirmation(
+    monkeypatch, backup_calls
+):
     _auth(monkeypatch)
     client = _client()
     _prime(client, confirmed=False)
@@ -379,29 +484,38 @@ def test_the_restore_refuses_a_signed_in_session_without_a_confirmation(monkeypa
     assert backup_calls == []
 
 
-@pytest.mark.parametrize('verb', [INSTANCE_POST, INSTANCE_PATCH])
-def test_arr_instance_saves_refuse_the_api_key_alone(verb, monkeypatch, arr_instance_calls):
+@pytest.mark.parametrize("verb", [INSTANCE_POST, INSTANCE_PATCH])
+def test_arr_instance_saves_refuse_the_api_key_alone(
+    verb, monkeypatch, arr_instance_calls
+):
     _auth(monkeypatch)
     client = _client()
 
-    _assert_confirm_refusal(_arr_instance_save(client, verb, CHANGING_INSTANCE_OVERRIDE))
+    _assert_confirm_refusal(
+        _arr_instance_save(client, verb, CHANGING_INSTANCE_OVERRIDE)
+    )
     # Refused before the master key is persisted and before the service call.
     assert arr_instance_calls == []
 
 
-@pytest.mark.parametrize('verb', [INSTANCE_POST, INSTANCE_PATCH])
-def test_arr_instance_saves_refuse_a_signed_in_session_without_a_confirmation(verb, monkeypatch,
-                                                                              arr_instance_calls):
+@pytest.mark.parametrize("verb", [INSTANCE_POST, INSTANCE_PATCH])
+def test_arr_instance_saves_refuse_a_signed_in_session_without_a_confirmation(
+    verb, monkeypatch, arr_instance_calls
+):
     _auth(monkeypatch)
     client = _client()
     _prime(client, confirmed=False)
 
-    _assert_confirm_refusal(_arr_instance_save(client, verb, CHANGING_INSTANCE_OVERRIDE))
+    _assert_confirm_refusal(
+        _arr_instance_save(client, verb, CHANGING_INSTANCE_OVERRIDE)
+    )
     assert arr_instance_calls == []
 
 
-@pytest.mark.parametrize('verb', [INSTANCE_POST, INSTANCE_PATCH])
-def test_a_confirmed_session_saves_the_arr_instance_overrides(verb, monkeypatch, arr_instance_calls):
+@pytest.mark.parametrize("verb", [INSTANCE_POST, INSTANCE_PATCH])
+def test_a_confirmed_session_saves_the_arr_instance_overrides(
+    verb, monkeypatch, arr_instance_calls
+):
     _auth(monkeypatch)
     client = _client()
     assert _login(client).status_code == 204
@@ -412,17 +526,18 @@ def test_a_confirmed_session_saves_the_arr_instance_overrides(verb, monkeypatch,
     # The master key is persisted before the service writes, and never after a
     # refusal: see the empty call lists in the refusal tests above. A PATCH
     # that carries no api_key never persists it at all.
-    expected = [('create', None, CHANGING_INSTANCE_OVERRIDE)]
+    expected = [("create", None, CHANGING_INSTANCE_OVERRIDE)]
     if verb == INSTANCE_POST:
-        expected = ['master-key'] + expected
+        expected = ["master-key"] + expected
     else:
-        expected = [('update', 42, CHANGING_INSTANCE_OVERRIDE)]
+        expected = [("update", 42, CHANGING_INSTANCE_OVERRIDE)]
     assert arr_instance_calls == expected
 
 
-@pytest.mark.parametrize('verb', [INSTANCE_POST, INSTANCE_PATCH])
+@pytest.mark.parametrize("verb", [INSTANCE_POST, INSTANCE_PATCH])
 def test_an_override_save_that_changes_no_postprocessing_key_needs_no_confirmation(
-        verb, monkeypatch, arr_instance_calls):
+    verb, monkeypatch, arr_instance_calls
+):
     _auth(monkeypatch)
     client = _client()
     _prime(client, confirmed=False)
@@ -435,13 +550,16 @@ def test_an_override_save_that_changes_no_postprocessing_key_needs_no_confirmati
     if verb == INSTANCE_POST:
         blobs = [KEYLESS_INSTANCE_OVERRIDE]
     else:
-        blobs = [STORED_INSTANCE_OVERRIDE,
-                 {**STORED_INSTANCE_OVERRIDE, 'subsync': {'use_subsync': True}}]
+        blobs = [
+            STORED_INSTANCE_OVERRIDE,
+            {**STORED_INSTANCE_OVERRIDE, "subsync": {"use_subsync": True}},
+        ]
     for blob in blobs:
         response = _arr_instance_save(client, verb, blob)
         assert response.status_code in (200, 201), response.status_code
-    assert [call[0] for call in arr_instance_calls if call != 'master-key'] == \
-        ['create' if verb == INSTANCE_POST else 'update'] * len(blobs)
+    assert [call[0] for call in arr_instance_calls if call != "master-key"] == [
+        "create" if verb == INSTANCE_POST else "update"
+    ] * len(blobs)
 
 
 # The merge replaces the whole stored blob, so leaving a post-processing key
@@ -452,9 +570,10 @@ def test_an_override_save_that_changes_no_postprocessing_key_needs_no_confirmati
 DROPPING_INSTANCE_OVERRIDES = [{}, KEYLESS_INSTANCE_OVERRIDE]
 
 
-@pytest.mark.parametrize('blob', DROPPING_INSTANCE_OVERRIDES)
-def test_a_patch_that_drops_a_stored_postprocessing_key_is_gated(blob, monkeypatch,
-                                                                arr_instance_calls):
+@pytest.mark.parametrize("blob", DROPPING_INSTANCE_OVERRIDES)
+def test_a_patch_that_drops_a_stored_postprocessing_key_is_gated(
+    blob, monkeypatch, arr_instance_calls
+):
     _auth(monkeypatch)
     client = _client()
 
@@ -464,9 +583,10 @@ def test_a_patch_that_drops_a_stored_postprocessing_key_is_gated(blob, monkeypat
     assert arr_instance_calls == []
 
 
-@pytest.mark.parametrize('blob', DROPPING_INSTANCE_OVERRIDES)
-def test_a_confirmed_session_may_drop_a_stored_postprocessing_key(blob, monkeypatch,
-                                                                  arr_instance_calls):
+@pytest.mark.parametrize("blob", DROPPING_INSTANCE_OVERRIDES)
+def test_a_confirmed_session_may_drop_a_stored_postprocessing_key(
+    blob, monkeypatch, arr_instance_calls
+):
     _auth(monkeypatch)
     client = _client()
     assert _login(client).status_code == 204
@@ -474,7 +594,7 @@ def test_a_confirmed_session_may_drop_a_stored_postprocessing_key(blob, monkeypa
 
     response = _arr_instance_save(client, INSTANCE_PATCH, blob)
     assert response.status_code == 200, response.status_code
-    assert arr_instance_calls == [('update', 42, blob)]
+    assert arr_instance_calls == [("update", 42, blob)]
 
 
 # ---------------------------------------------------------------------------
@@ -494,7 +614,9 @@ def test_login_and_confirmation_open_the_hub_actions(monkeypatch, hub_calls):
     assert [call[0] for call in hub_calls] == HUB_GATED_ACTIONS
 
 
-def test_login_and_confirmation_open_the_gated_settings_saves(monkeypatch, settings_saves):
+def test_login_and_confirmation_open_the_gated_settings_saves(
+    monkeypatch, settings_saves
+):
     _auth(monkeypatch)
     client = _client()
     assert _login(client).status_code == 204
@@ -509,7 +631,9 @@ def test_login_and_confirmation_open_the_gated_settings_saves(monkeypatch, setti
             assert saved[key] == [value]
 
 
-def test_a_primed_confirmation_mark_opens_the_gated_endpoints(monkeypatch, hub_calls, settings_saves, backup_calls):
+def test_a_primed_confirmation_mark_opens_the_gated_endpoints(
+    monkeypatch, hub_calls, settings_saves, backup_calls
+):
     """The mark a login plus a confirm leave in the session, applied directly."""
     _auth(monkeypatch)
     client = _client()
@@ -517,7 +641,7 @@ def test_a_primed_confirmation_mark_opens_the_gated_endpoints(monkeypatch, hub_c
 
     assert _settings_save(client, GATED_SETTINGS_SAVES[0]).status_code == 204
     assert _restore(client).status_code == 200
-    assert backup_calls == [('restore', 'bazarr_backup_v1_20260101.zip'), 'restart']
+    assert backup_calls == [("restore", "bazarr_backup_v1_20260101.zip"), "restart"]
 
 
 def test_the_confirmation_window_is_ten_minutes(monkeypatch, hub_calls):
@@ -531,10 +655,10 @@ def test_the_confirmation_window_is_ten_minutes(monkeypatch, hub_calls):
     assert 590 <= remaining <= 600
 
 
-@pytest.mark.parametrize('gate', ALL_GATED_ACTIONS)
-def test_once_the_window_lapses_every_gated_action_asks_again(gate, monkeypatch, hub_calls,
-                                                             settings_saves, backup_calls,
-                                                             arr_instance_calls):
+@pytest.mark.parametrize("gate", ALL_GATED_ACTIONS)
+def test_once_the_window_lapses_every_gated_action_asks_again(
+    gate, monkeypatch, hub_calls, settings_saves, backup_calls, arr_instance_calls
+):
     """The lapsed window refuses each gated action, not just the Hub ones.
 
     The settings save and the restore call the liveness check directly rather
@@ -562,18 +686,22 @@ def test_a_mixed_save_with_one_gated_key_writes_nothing_at_all(monkeypatch):
     from api.system import settings as settings_api
 
     saves, rows = [], []
-    monkeypatch.setattr(settings_api, 'validate_metadata_settings', lambda items: None)
-    monkeypatch.setattr(settings_api, 'save_settings',
-                        lambda items: saves.append(dict(items)))
-    monkeypatch.setattr(settings_api, '_write_settings_rows',
-                        lambda *args: rows.append(args))
-    monkeypatch.setattr(settings_api, '_after_settings_rows', lambda *args: True)
+    monkeypatch.setattr(settings_api, "validate_metadata_settings", lambda items: None)
+    monkeypatch.setattr(
+        settings_api, "save_settings", lambda items: saves.append(dict(items))
+    )
+    monkeypatch.setattr(
+        settings_api, "_write_settings_rows", lambda *args: rows.append(args)
+    )
+    monkeypatch.setattr(settings_api, "_after_settings_rows", lambda *args: True)
 
     # One gated key riding along ordinary keys must refuse the whole save
     # before anything is written: neither the configuration nor the rows.
-    payload = {'settings-general-theme': 'dark',
-               'languages-enabled': 'en',
-               'settings-general-use_postprocessing': 'True'}
+    payload = {
+        "settings-general-theme": "dark",
+        "languages-enabled": "en",
+        "settings-general-use_postprocessing": "True",
+    }
     _assert_confirm_refusal(_settings_save(client, payload))
     assert saves == []
     assert rows == []
@@ -584,7 +712,9 @@ def test_logout_drops_the_confirmation(monkeypatch, hub_calls):
     client = _client()
     assert _login(client).status_code == 204
     assert _confirm(client).status_code == 204
-    assert client.post('/api/system/account', data={'action': 'logout'}).status_code == 204
+    assert (
+        client.post("/api/system/account", data={"action": "logout"}).status_code == 204
+    )
 
     _assert_confirm_refusal(_hub_action(client, HUB_INSTALL))
     assert hub_calls == []
@@ -596,7 +726,7 @@ def test_a_wrong_confirmation_password_is_refused_and_counts(monkeypatch, hub_ca
     assert _login(client).status_code == 204
 
     for _ in range(5):
-        assert _confirm(client, password='wrong').status_code == 403
+        assert _confirm(client, password="wrong").status_code == 403
     # The same address is now locked out, even for the right password.
     assert _confirm(client).status_code == 429
     # Nothing was confirmed, and the gated action still refuses.
@@ -611,7 +741,7 @@ def test_login_failures_share_the_throttle_with_confirmations(monkeypatch):
     client = _client()
 
     for _ in range(5):
-        assert _login(client, password='wrong').status_code == 403
+        assert _login(client, password="wrong").status_code == 403
     assert _confirm(client).status_code == 429
 
 
@@ -630,8 +760,10 @@ def test_confirmation_requires_a_signed_in_session_under_form_login(monkeypatch)
 # ---------------------------------------------------------------------------
 
 
-def test_basic_gated_actions_refuse_valid_credentials_without_a_confirmation(monkeypatch, hub_calls):
-    _auth(monkeypatch, auth_type='basic')
+def test_basic_gated_actions_refuse_valid_credentials_without_a_confirmation(
+    monkeypatch, hub_calls
+):
+    _auth(monkeypatch, auth_type="basic")
     client = _client()
 
     # The credentials alone, with no confirmation in the session.
@@ -642,12 +774,12 @@ def test_basic_gated_actions_refuse_valid_credentials_without_a_confirmation(mon
 
 
 def test_basic_confirmation_needs_valid_credentials_and_the_password(monkeypatch):
-    _auth(monkeypatch, auth_type='basic')
+    _auth(monkeypatch, auth_type="basic")
     client = _client()
 
     assert _confirm(client).status_code == 403
-    assert _confirm(client, auth=(USERNAME, 'wrong')).status_code == 403
-    assert _confirm(client, password='wrong', auth=_basic_auth()).status_code == 403
+    assert _confirm(client, auth=(USERNAME, "wrong")).status_code == 403
+    assert _confirm(client, password="wrong", auth=_basic_auth()).status_code == 403
 
     response = _confirm(client, auth=_basic_auth())
     assert response.status_code == 204
@@ -656,13 +788,13 @@ def test_basic_confirmation_needs_valid_credentials_and_the_password(monkeypatch
 
 
 def test_basic_gated_actions_open_with_the_confirmation(monkeypatch, hub_calls):
-    _auth(monkeypatch, auth_type='basic')
+    _auth(monkeypatch, auth_type="basic")
     client = _client()
     assert _confirm(client, auth=_basic_auth()).status_code == 204
 
     response = _hub_action(client, HUB_INSTALL, auth=_basic_auth())
     assert response.status_code == 202
-    assert hub_calls == [(HUB_INSTALL, 'some-provider')]
+    assert hub_calls == [(HUB_INSTALL, "some-provider")]
 
 
 # ---------------------------------------------------------------------------
@@ -670,8 +802,9 @@ def test_basic_gated_actions_open_with_the_confirmation(monkeypatch, hub_calls):
 # ---------------------------------------------------------------------------
 
 
-def test_login_off_nothing_demands_a_confirmation(monkeypatch, hub_calls, settings_saves,
-                                                  backup_calls, arr_instance_calls):
+def test_login_off_nothing_demands_a_confirmation(
+    monkeypatch, hub_calls, settings_saves, backup_calls, arr_instance_calls
+):
     _auth(monkeypatch, auth_type=None)
     client = _client()
 
@@ -684,14 +817,17 @@ def test_login_off_nothing_demands_a_confirmation(monkeypatch, hub_calls, settin
     assert len(settings_saves) == 1
 
     assert _restore(client).status_code == 200
-    assert backup_calls == [('restore', 'bazarr_backup_v1_20260101.zip'), 'restart']
+    assert backup_calls == [("restore", "bazarr_backup_v1_20260101.zip"), "restart"]
 
     for verb in (INSTANCE_POST, INSTANCE_PATCH):
         response = _arr_instance_save(client, verb, CHANGING_INSTANCE_OVERRIDE)
         assert response.status_code in (200, 201), (verb, response.status_code)
-    assert arr_instance_calls == ['master-key',
-                                  ('create', None, CHANGING_INSTANCE_OVERRIDE),
-                                  ('update', 42, CHANGING_INSTANCE_OVERRIDE)]
+    assert arr_instance_calls == [
+        "master-key",
+        ("create", None, CHANGING_INSTANCE_OVERRIDE),
+        ("update", 42, CHANGING_INSTANCE_OVERRIDE),
+    ]
+
 
 def test_login_off_the_confirm_endpoint_is_not_available(monkeypatch):
     _auth(monkeypatch, auth_type=None)
@@ -705,22 +841,30 @@ def test_login_off_the_confirm_endpoint_is_not_available(monkeypatch):
 # ---------------------------------------------------------------------------
 
 
-def test_ordinary_settings_and_backup_management_stay_open(monkeypatch, settings_saves, backup_calls):
+def test_ordinary_settings_and_backup_management_stay_open(
+    monkeypatch, settings_saves, backup_calls
+):
     _auth(monkeypatch)
     client = _client()
     _prime(client, confirmed=False)
 
     # A settings save that touches none of the gated keys needs no
     # confirmation.
-    assert _settings_save(client, {'settings-general-theme': 'dark'}).status_code == 204
+    assert _settings_save(client, {"settings-general-theme": "dark"}).status_code == 204
     assert len(settings_saves) == 1
 
     # Listing, creating and deleting backups were never code-execution sinks.
-    assert client.get('/api/system/backups', headers=_api_headers()).status_code == 200
-    assert client.post('/api/system/backups', headers=_api_headers()).status_code == 204
-    assert client.delete('/api/system/backups', data={'filename': 'bazarr_backup_v1_20260101.zip'},
-                         headers=_api_headers()).status_code == 204
-    assert backup_calls == ['create']
+    assert client.get("/api/system/backups", headers=_api_headers()).status_code == 200
+    assert client.post("/api/system/backups", headers=_api_headers()).status_code == 204
+    assert (
+        client.delete(
+            "/api/system/backups",
+            data={"filename": "bazarr_backup_v1_20260101.zip"},
+            headers=_api_headers(),
+        ).status_code
+        == 204
+    )
+    assert backup_calls == ["create"]
 
 
 # ---------------------------------------------------------------------------
@@ -728,8 +872,10 @@ def test_ordinary_settings_and_backup_management_stay_open(monkeypatch, settings
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize('auth_type', ['form', 'basic'])
-def test_startup_auto_install_and_boot_activation_run_ungated(monkeypatch, auth_type, tmp_path):
+@pytest.mark.parametrize("auth_type", ["form", "basic"])
+def test_startup_auto_install_and_boot_activation_run_ungated(
+    monkeypatch, auth_type, tmp_path
+):
     """The boot paths do real work, with no request and no user anywhere.
 
     A service-layer gate would break these on every boot; the tests exercise
@@ -746,20 +892,31 @@ def test_startup_auto_install_and_boot_activation_run_ungated(monkeypatch, auth_
     from provider_hub.kinds import subtitle_provider as provider_kind
     from provider_hub.state import load_state, mutate_state
 
-    monkeypatch.setenv('BAZARR_PROVIDER_HUB_STATE', str(tmp_path / 'provider_hub' / 'state.json'))
-    monkeypatch.delenv('BAZARR_DISABLE_PROVIDER_AUTOINSTALL', raising=False)
-    monkeypatch.setitem(settings.general, 'provider_hub_auto_install', True)
-    monkeypatch.setattr(provider_kind, 'bazarr_enabled_providers', lambda: ['stubbed-provider'])
-    monkeypatch.setattr(service, 'refresh_catalog', lambda **kwargs: None)
-    monkeypatch.setattr(service, '_latest_official_catalog_manifest',
-                        lambda state, provider_id: {'id': provider_id, 'name': 'Stubbed'})
+    monkeypatch.setenv(
+        "BAZARR_PROVIDER_HUB_STATE", str(tmp_path / "provider_hub" / "state.json")
+    )
+    monkeypatch.delenv("BAZARR_DISABLE_PROVIDER_AUTOINSTALL", raising=False)
+    monkeypatch.setitem(settings.general, "provider_hub_auto_install", True)
+    monkeypatch.setattr(
+        provider_kind, "bazarr_enabled_providers", lambda: ["stubbed-provider"]
+    )
+    monkeypatch.setattr(service, "refresh_catalog", lambda **kwargs: None)
+    monkeypatch.setattr(
+        service,
+        "_latest_official_catalog_manifest",
+        lambda state, provider_id: {"id": provider_id, "name": "Stubbed"},
+    )
     staged = []
-    monkeypatch.setattr(service, 'stage_install',
-                        lambda manifest, install_timeout=None:
-                        staged.append((manifest, has_request_context())))
+    monkeypatch.setattr(
+        service,
+        "stage_install",
+        lambda manifest, install_timeout=None: staged.append(
+            (manifest, has_request_context())
+        ),
+    )
 
-    assert service.autoinstall_enabled_builtins() == ['stubbed-provider']
-    assert staged == [({'id': 'stubbed-provider', 'name': 'Stubbed'}, False)]
+    assert service.autoinstall_enabled_builtins() == ["stubbed-provider"]
+    assert staged == [({"id": "stubbed-provider", "name": "Stubbed"}, False)]
 
     # The activation half runs the same way: a pending removal is applied and
     # the record of the job it opens is written with no request context either.
@@ -770,21 +927,29 @@ def test_startup_auto_install_and_boot_activation_run_ungated(monkeypatch, auth_
         activated_with_request.append(has_request_context())
         return original_record_job(*args, **kwargs)
 
-    monkeypatch.setattr(service, 'record_job', record_job)
-    mutate_state(lambda state: state['installations'].update(
-        gone={'pending_restart': True, 'state': 'removed', 'name': 'Gone'}))
+    monkeypatch.setattr(service, "record_job", record_job)
+    mutate_state(
+        lambda state: state["installations"].update(
+            gone={"pending_restart": True, "state": "removed", "name": "Gone"}
+        )
+    )
 
     assert service.activate_staged_installations() == []
     assert activated_with_request == [False]
     state = load_state()
-    assert 'gone' not in state['installations']
-    job, = state['jobs']
-    assert (job['action'], job['target_id'], job['state']) == ('uninstall', 'gone', 'completed')
+    assert "gone" not in state["installations"]
+    (job,) = state["jobs"]
+    assert (job["action"], job["target_id"], job["state"]) == (
+        "uninstall",
+        "gone",
+        "completed",
+    )
 
 
-@pytest.mark.parametrize('auth_type', ['form', 'basic'])
-def test_the_restore_that_runs_at_the_next_start_stays_ungated(monkeypatch, auth_type,
-                                                               tmp_path):
+@pytest.mark.parametrize("auth_type", ["form", "basic"])
+def test_the_restore_that_runs_at_the_next_start_stays_ungated(
+    monkeypatch, auth_type, tmp_path
+):
     """The boot restore reads the restore directory directly, no gate in between.
 
     A minimal restore is staged for real: the database step is stubbed at the
@@ -799,40 +964,44 @@ def test_the_restore_that_runs_at_the_next_start_stays_ungated(monkeypatch, auth
     import sys
     import utilities.backup as backup_module
 
-    restore_dir = tmp_path / 'restore'
-    (tmp_path / 'config').mkdir()
-    (tmp_path / 'db').mkdir()
+    restore_dir = tmp_path / "restore"
+    (tmp_path / "config").mkdir()
+    (tmp_path / "db").mkdir()
     restore_dir.mkdir()
-    (restore_dir / 'config.yaml').write_text('general:\n  theme: dark\n')
-    (restore_dir / 'bazarr.db').write_bytes(b'the restored database')
+    (restore_dir / "config.yaml").write_text("general:\n  theme: dark\n")
+    (restore_dir / "bazarr.db").write_bytes(b"the restored database")
 
-    monkeypatch.setattr(backup_module, 'get_restore_path', lambda: str(restore_dir))
-    monkeypatch.setattr(backup_module, 'args',
-                        types.SimpleNamespace(config_dir=str(tmp_path)))
-    monkeypatch.setattr(backup_module, '_postgres_enabled', lambda: False)
+    monkeypatch.setattr(backup_module, "get_restore_path", lambda: str(restore_dir))
+    monkeypatch.setattr(
+        backup_module, "args", types.SimpleNamespace(config_dir=str(tmp_path))
+    )
+    monkeypatch.setattr(backup_module, "_postgres_enabled", lambda: False)
 
     from flask import has_request_context
+
     swaps = []
 
     def fake_restore_database(restore_database_path, dest_database_path):
         swaps.append((restore_database_path, has_request_context()))
         Path(dest_database_path).write_bytes(Path(restore_database_path).read_bytes())
 
-    monkeypatch.setattr(backup_module, '_restore_database', fake_restore_database)
+    monkeypatch.setattr(backup_module, "_restore_database", fake_restore_database)
     restarts = []
-    monkeypatch.setattr(backup_module, 'restart_bazarr', lambda: restarts.append(True))
+    monkeypatch.setattr(backup_module, "restart_bazarr", lambda: restarts.append(True))
     # The boot restore asks the webserver to close first; at boot there is
     # none, which is what the stub stands in for.
-    monkeypatch.setitem(sys.modules, 'app.server', types.SimpleNamespace(webserver=None))
+    monkeypatch.setitem(
+        sys.modules, "app.server", types.SimpleNamespace(webserver=None)
+    )
 
     assert backup_module.restore_from_backup() is True
-    assert swaps == [(str(restore_dir / 'bazarr.db'), False)]
-    assert (tmp_path / 'db' / 'bazarr.db').read_bytes() == b'the restored database'
+    assert swaps == [(str(restore_dir / "bazarr.db"), False)]
+    assert (tmp_path / "db" / "bazarr.db").read_bytes() == b"the restored database"
     import yaml
 
-    restored = yaml.safe_load((tmp_path / 'config' / 'config.yaml').read_text())
-    assert restored['general']['theme'] == 'dark'
-    assert restored['auth']['session_generation'] > 0
+    restored = yaml.safe_load((tmp_path / "config" / "config.yaml").read_text())
+    assert restored["general"]["theme"] == "dark"
+    assert restored["auth"]["session_generation"] > 0
     assert restarts == [True]
     # The staged set is consumed, so the next start does not restore again.
     assert list(restore_dir.iterdir()) == []
@@ -844,80 +1013,105 @@ def test_the_restore_that_runs_at_the_next_start_stays_ungated(monkeypatch, auth
 # double underscores as nesting, so each of these would reach a gated setting
 # (or replace the whole login section) under a name the gate does not know.
 MALFORMED_SETTINGS_KEYS = [
-    'settings- auth-type',
-    'settings-auth -type',
-    'settings-auth\t-type',
-    'settings-auth-type ',
-    'settings-auth__type-x',
-    'settings-auth.type-x',
-    'settings--auth-type',
-    'settings-general- postprocessing_cmd',
-    'settings-general- trusted_proxy',
+    "settings- auth-type",
+    "settings-auth -type",
+    "settings-auth\t-type",
+    "settings-auth-type ",
+    "settings-auth__type-x",
+    "settings-auth.type-x",
+    "settings--auth-type",
+    "settings-general- postprocessing_cmd",
+    "settings-general- trusted_proxy",
 ]
 
 
-@pytest.mark.parametrize('key', MALFORMED_SETTINGS_KEYS)
-@pytest.mark.parametrize('confirmed', [False, True])
-def test_a_malformed_settings_key_is_refused_before_anything_is_saved(key, confirmed, monkeypatch,
-                                                                      settings_saves):
+@pytest.mark.parametrize("key", MALFORMED_SETTINGS_KEYS)
+@pytest.mark.parametrize("confirmed", [False, True])
+def test_a_malformed_settings_key_is_refused_before_anything_is_saved(
+    key, confirmed, monkeypatch, settings_saves
+):
     _auth(monkeypatch)
     client = _client()
     if confirmed:
         _prime(client)
 
-    response = _settings_save(client, {key: 'None'})
+    response = _settings_save(client, {key: "None"})
 
     assert response.status_code == 400
     assert settings_saves == []
-    assert settings.auth.type == 'form'
+    assert settings.auth.type == "form"
     assert settings.auth.password == PASSWORD_HASH
 
 
-@pytest.mark.parametrize('key', ['settings-auth-type-x', 'settings-general-trusted_proxy-x',
-                                 'SETTINGS-GENERAL-TRUSTED_PROXY'])
-def test_a_longer_or_case_variant_key_under_a_gated_setting_is_refused_too(key, monkeypatch, settings_saves):
+@pytest.mark.parametrize(
+    "key",
+    [
+        "settings-auth-type-x",
+        "settings-general-trusted_proxy-x",
+        "SETTINGS-GENERAL-TRUSTED_PROXY",
+    ],
+)
+def test_a_longer_or_case_variant_key_under_a_gated_setting_is_refused_too(
+    key, monkeypatch, settings_saves
+):
     _auth(monkeypatch)
     client = _client()
 
-    _assert_confirm_refusal(_settings_save(client, {key: 'None'}))
+    _assert_confirm_refusal(_settings_save(client, {key: "None"}))
     assert settings_saves == []
 
 
-def test_the_trusted_proxy_is_gated_while_its_neighbours_stay_open(monkeypatch, settings_saves):
+def test_the_trusted_proxy_is_gated_while_its_neighbours_stay_open(
+    monkeypatch, settings_saves
+):
     # The trusted proxy decides whose forwarded address the login throttle
     # counts. The settings next to it on the General page are ordinary saves.
     _auth(monkeypatch)
     client = _client()
     _prime(client, confirmed=False)
 
-    _assert_confirm_refusal(_settings_save(client, {'settings-general-trusted_proxy': '10.9.9.9'}))
+    _assert_confirm_refusal(
+        _settings_save(client, {"settings-general-trusted_proxy": "10.9.9.9"})
+    )
     assert settings_saves == []
-    assert _settings_save(client, {'settings-general-hostname': 'bazarr.example'}).status_code == 204
+    assert (
+        _settings_save(
+            client, {"settings-general-hostname": "bazarr.example"}
+        ).status_code
+        == 204
+    )
     assert len(settings_saves) == 1
 
     _prime(client)
-    assert _settings_save(client, {'settings-general-trusted_proxy': '10.9.9.9'}).status_code == 204
-    assert settings_saves[-1] == {'settings-general-trusted_proxy': ['10.9.9.9']}
+    assert (
+        _settings_save(
+            client, {"settings-general-trusted_proxy": "10.9.9.9"}
+        ).status_code
+        == 204
+    )
+    assert settings_saves[-1] == {"settings-general-trusted_proxy": ["10.9.9.9"]}
 
 
 def test_the_settings_read_never_hands_out_the_password_hash(monkeypatch):
     _auth(monkeypatch)
     client = _client()
 
-    body = client.get('/api/system/settings', headers=_api_headers()).get_json()
+    body = client.get("/api/system/settings", headers=_api_headers()).get_json()
 
-    assert body['auth']['password'] == '***'
-    assert PASSWORD_HASH not in client.get('/api/system/settings', headers=_api_headers()).get_data(as_text=True)
+    assert body["auth"]["password"] == "***"
+    assert PASSWORD_HASH not in client.get(
+        "/api/system/settings", headers=_api_headers()
+    ).get_data(as_text=True)
 
 
 def test_the_settings_read_keeps_an_unset_password_empty(monkeypatch):
     _auth(monkeypatch)
-    monkeypatch.setitem(settings.auth, 'password', '')
+    monkeypatch.setitem(settings.auth, "password", "")
     client = _client()
 
-    body = client.get('/api/system/settings', headers=_api_headers()).get_json()
+    body = client.get("/api/system/settings", headers=_api_headers()).get_json()
 
-    assert body['auth']['password'] == ''
+    assert body["auth"]["password"] == ""
 
 
 @pytest.fixture
@@ -930,13 +1124,17 @@ def real_save(monkeypatch):
         def values(self, **_kwargs):
             return self
 
-    monkeypatch.setattr(config, 'write_config', lambda: True)
-    monkeypatch.setattr(config, 'validate_log_regex', lambda: None)
-    monkeypatch.setitem(sys.modules, 'app.database', types.SimpleNamespace(
-        database=types.SimpleNamespace(execute=lambda statement: None),
-        update=lambda _model: _FakeUpdate(),
-        System=object,
-    ))
+    monkeypatch.setattr(config, "write_config", lambda: True)
+    monkeypatch.setattr(config, "validate_log_regex", lambda: None)
+    monkeypatch.setitem(
+        sys.modules,
+        "app.database",
+        types.SimpleNamespace(
+            database=types.SimpleNamespace(execute=lambda statement: None),
+            update=lambda _model: _FakeUpdate(),
+            System=object,
+        ),
+    )
     return config
 
 
@@ -945,7 +1143,7 @@ def test_saving_the_masked_password_back_keeps_the_stored_one(monkeypatch, real_
     # again, and what it read is the mask, never the hash.
     _auth(monkeypatch)
 
-    real_save.save_settings([('settings-auth-password', ['***'])])
+    real_save.save_settings([("settings-auth-password", ["***"])])
 
     assert settings.auth.password == PASSWORD_HASH
 
@@ -957,25 +1155,27 @@ def test_a_first_password_cannot_be_the_mask(monkeypatch, real_save):
     from dynaconf.validator import ValidationError
 
     _auth(monkeypatch)
-    monkeypatch.setitem(settings.auth, 'password', '')
+    monkeypatch.setitem(settings.auth, "password", "")
 
-    with pytest.raises(ValidationError, match='cannot be'):
-        real_save.save_settings([('settings-general-theme', ['dark']), ('settings-auth-password', ['***'])])
+    with pytest.raises(ValidationError, match="cannot be"):
+        real_save.save_settings(
+            [("settings-general-theme", ["dark"]), ("settings-auth-password", ["***"])]
+        )
 
-    assert settings.auth.password == ''
+    assert settings.auth.password == ""
 
 
 def test_a_four_part_settings_key_under_a_missing_mapping_keeps_its_value(real_save):
     # settings-<section>-<mapping>-<field>: the mapping may not exist yet, and
     # the value written into a fresh one used to vanish.
-    section = 'fourpartsection'
+    section = "fourpartsection"
     try:
-        real_save.save_settings([(f'settings-{section}-fresh-field', ['one'])])
-        assert settings[section]['fresh']['field'] == 'one'
+        real_save.save_settings([(f"settings-{section}-fresh-field", ["one"])])
+        assert settings[section]["fresh"]["field"] == "one"
 
-        real_save.save_settings([(f'settings-{section}-fresh-other', ['two'])])
-        assert settings[section]['fresh']['field'] == 'one'
-        assert settings[section]['fresh']['other'] == 'two'
+        real_save.save_settings([(f"settings-{section}-fresh-other", ["two"])])
+        assert settings[section]["fresh"]["field"] == "one"
+        assert settings[section]["fresh"]["other"] == "two"
     finally:
         settings.unset(section, force=True)
 
@@ -985,24 +1185,33 @@ def test_a_new_password_is_still_hashed_on_save(monkeypatch, real_save):
 
     _auth(monkeypatch)
 
-    real_save.save_settings([('settings-auth-password', ['a-new-password'])])
+    real_save.save_settings([("settings-auth-password", ["a-new-password"])])
 
-    assert settings.auth.password not in (PASSWORD_HASH, 'a-new-password')
+    assert settings.auth.password not in (PASSWORD_HASH, "a-new-password")
     app = Flask(__name__)
-    with app.test_request_context('/'):
+    with app.test_request_context("/"):
         from flask import request
-        assert check_credentials(USERNAME, 'a-new-password', request, log_success=False)
+
+        assert check_credentials(USERNAME, "a-new-password", request, log_success=False)
 
 
-def test_a_confirmation_that_names_no_username_checks_the_configured_account(monkeypatch):
+def test_a_confirmation_that_names_no_username_checks_the_configured_account(
+    monkeypatch,
+):
     _auth(monkeypatch)
     client = _client()
     _prime(client, confirmed=False)
 
-    wrong = client.post('/api/system/account/confirm', data={'username': '', 'password': 'nope'},
-                        headers=_api_headers())
-    right = client.post('/api/system/account/confirm', data={'username': '', 'password': PASSWORD},
-                        headers=_api_headers())
+    wrong = client.post(
+        "/api/system/account/confirm",
+        data={"username": "", "password": "nope"},
+        headers=_api_headers(),
+    )
+    right = client.post(
+        "/api/system/account/confirm",
+        data={"username": "", "password": PASSWORD},
+        headers=_api_headers(),
+    )
 
     assert wrong.status_code == 403
     assert right.status_code == 204
@@ -1010,14 +1219,18 @@ def test_a_confirmation_that_names_no_username_checks_the_configured_account(mon
         assert sess[CONFIRM_KEY] > time.time()
 
 
-@pytest.mark.parametrize('key', ['settings-myplugin-api__key', 'settings-myplugin-__secret_fields'])
-def test_a_double_underscore_below_the_section_is_still_a_valid_settings_key(key, monkeypatch, settings_saves):
+@pytest.mark.parametrize(
+    "key", ["settings-myplugin-api__key", "settings-myplugin-__secret_fields"]
+)
+def test_a_double_underscore_below_the_section_is_still_a_valid_settings_key(
+    key, monkeypatch, settings_saves
+):
     # A plugin's config field may carry a double underscore; only the section
     # goes through the settings library's nesting rules.
     _auth(monkeypatch)
     client = _client()
 
-    response = _settings_save(client, {key: 'value'})
+    response = _settings_save(client, {key: "value"})
 
     assert response.status_code == 204
-    assert settings_saves == [{key: ['value']}]
+    assert settings_saves == [{key: ["value"]}]

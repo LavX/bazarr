@@ -68,17 +68,41 @@ class BootstrapBehavior:
         self.data.mkdir()
 
     def arguments(self):
-        return [str(self.config), str(self.data),
-                str(os.getuid()), str(os.getgid()), str(os.getuid()), str(os.getgid())]
+        return [
+            str(self.config),
+            str(self.data),
+            str(os.getuid()),
+            str(os.getgid()),
+            str(os.getuid()),
+            str(os.getgid()),
+        ]
 
     def run_bootstrap(self, timeout=None):
-        return subprocess.run([sys.executable, "-c", self.script, *self.arguments()],
-                              capture_output=True, text=True, check=False, timeout=timeout)
+        return subprocess.run(
+            [sys.executable, "-c", self.script, *self.arguments()],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=timeout,
+        )
 
     def run_with_fault(self, mode, target):
         log = self.root / "calls.log"
-        result = subprocess.run([sys.executable, "-c", FAULT_HARNESS, self.script, mode, str(target), str(log),
-                                 *self.arguments()], capture_output=True, text=True, check=False)
+        result = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                FAULT_HARNESS,
+                self.script,
+                mode,
+                str(target),
+                str(log),
+                *self.arguments(),
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
         calls = log.read_text().splitlines() if log.exists() else []
         log.unlink(missing_ok=True)
         return result, calls
@@ -90,8 +114,13 @@ class BootstrapBehavior:
         return calls
 
     def state(self):
-        return {path.relative_to(self.root).as_posix(): (path.readlink() if path.is_symlink() else path.read_bytes())
-                for path in sorted((self.root).rglob("*")) if path.is_symlink() or path.is_file()}
+        return {
+            path.relative_to(self.root).as_posix(): (
+                path.readlink() if path.is_symlink() else path.read_bytes()
+            )
+            for path in sorted((self.root).rglob("*"))
+            if path.is_symlink() or path.is_file()
+        }
 
     def assert_complete_install(self):
         key = (self.data / "encryption.key").read_text()
@@ -99,13 +128,27 @@ class BootstrapBehavior:
         key = key.strip()
         config = yaml.safe_load((self.config / "config/config.yaml").read_text())
         self.assertEqual(config["translator"]["openrouter_encryption_key"], key)
-        self.assertEqual(config["translator"]["openrouter_url"], "http://subtitle-translator:8765")
-        self.assertEqual(json.loads((self.config / MARKER).read_text()),
-                         {"version": 1, "key_sha256": hashlib.sha256(key.encode()).hexdigest()})
-        self.assertEqual(sorted(path.name for path in self.config.iterdir()), [MARKER, "config"])
-        self.assertEqual([path.name for path in (self.config / "config").iterdir()], ["config.yaml"])
-        self.assertEqual([path.name for path in self.data.iterdir()], ["encryption.key"])
-        for path in (self.data / "encryption.key", self.config / "config/config.yaml", self.config / MARKER):
+        self.assertEqual(
+            config["translator"]["openrouter_url"], "http://subtitle-translator:8765"
+        )
+        self.assertEqual(
+            json.loads((self.config / MARKER).read_text()),
+            {"version": 1, "key_sha256": hashlib.sha256(key.encode()).hexdigest()},
+        )
+        self.assertEqual(
+            sorted(path.name for path in self.config.iterdir()), [MARKER, "config"]
+        )
+        self.assertEqual(
+            [path.name for path in (self.config / "config").iterdir()], ["config.yaml"]
+        )
+        self.assertEqual(
+            [path.name for path in self.data.iterdir()], ["encryption.key"]
+        )
+        for path in (
+            self.data / "encryption.key",
+            self.config / "config/config.yaml",
+            self.config / MARKER,
+        ):
             self.assertEqual(path.stat().st_mode & 0o777, 0o600, path)
 
     def interrupted_with_key(self):
@@ -131,7 +174,9 @@ class BootstrapBehavior:
     def test_restart_keeps_user_changes_and_original_key(self):
         self.assertEqual(self.run_bootstrap().returncode, 0)
         config_path = self.config / "config/config.yaml"
-        config_path.write_text("translator:\n  openrouter_url: http://custom-translator:8765\n")
+        config_path.write_text(
+            "translator:\n  openrouter_url: http://custom-translator:8765\n"
+        )
         before_config = config_path.read_bytes()
         before_key = (self.data / "encryption.key").read_bytes()
         self.assertEqual(self.run_bootstrap().returncode, 0)
@@ -195,17 +240,27 @@ class BootstrapBehavior:
                     interrupted, _ = self.run_with_fault(mode, target)
                     self.assertEqual(interrupted.returncode, 137, interrupted.stderr)
                     key = self.data / "encryption.key"
-                    written = key.read_bytes() if key.is_file() and len(key.read_bytes()) == 65 else None
+                    written = (
+                        key.read_bytes()
+                        if key.is_file() and len(key.read_bytes()) == 65
+                        else None
+                    )
                     resumed = self.run_bootstrap()
                     self.assertEqual(resumed.returncode, 0, resumed.stderr)
                     self.assert_complete_install()
                     if written is not None:
-                        self.assertEqual(key.read_bytes(), written, "a key already on disk was rotated")
+                        self.assertEqual(
+                            key.read_bytes(),
+                            written,
+                            "a key already on disk was rotated",
+                        )
                     self.assertEqual(self.run_bootstrap().returncode, 0)
 
     def test_ownership_failure_reports_cleanly_and_resumes_after_fix(self):
         calls = self.fresh_install_calls()
-        owner_steps = [index for index, name in enumerate(calls, 1) if name in ("chown", "fchown")]
+        owner_steps = [
+            index for index, name in enumerate(calls, 1) if name in ("chown", "fchown")
+        ]
         self.assertGreaterEqual(len(owner_steps), 3)
         for target in owner_steps:
             with self.subTest(step=target):
@@ -231,8 +286,10 @@ class BootstrapBehavior:
 
     def test_interrupted_setup_with_content_it_did_not_write_is_left_untouched(self):
         written = self.interrupted_with_key()
-        for path, content in ((self.data / "encryption.key", "b" * 64 + "\n"),
-                              (self.config / "config/config.yaml.tmp", "general:\n  port: 7000\n")):
+        for path, content in (
+            (self.data / "encryption.key", "b" * 64 + "\n"),
+            (self.config / "config/config.yaml.tmp", "general:\n  port: 7000\n"),
+        ):
             with self.subTest(path=path.name):
                 path.write_text(content)
                 before = self.state()

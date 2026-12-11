@@ -14,7 +14,15 @@ from utilities.video_analyzer import _title_is_forced, embedded_track_language
 # format) that mark an image-based track. Matched as substrings, exactly as the
 # text extractor has always matched them. knowit names no format for a DVB
 # stream, so the extractor fills it from ffprobe's codec name, dvb_subtitle.
-BITMAP_CODECS = ("pgs", "vobsub", "dvd_subtitle", "dvbsub", "dvb_subtitle", "hdmv_pgs_subtitle", "dvd")
+BITMAP_CODECS = (
+    "pgs",
+    "vobsub",
+    "dvd_subtitle",
+    "dvbsub",
+    "dvb_subtitle",
+    "hdmv_pgs_subtitle",
+    "dvd",
+)
 
 # The bitmap codecs OCR reads. DVB is left out on purpose: broadcast tracks
 # repaint cumulatively and are not supported.
@@ -40,7 +48,7 @@ TEXT_OUTPUT_EXTENSIONS = (".srt",)
 
 
 def bitmap_family(codec):
-    """"pgs", "vobsub" or "dvb" for an image-based codec string, else None."""
+    """ "pgs", "vobsub" or "dvb" for an image-based codec string, else None."""
     codec = (codec or "").lower()
     if not is_bitmap_codec(codec):
         return None
@@ -75,8 +83,17 @@ def is_ocr_codec(codec):
 # How the row's badge names a stored codec; anything else is shown upper-cased.
 # The bitmap aliases are the names ffprobe gives the same formats.
 CODEC_LABELS = {
-    "pgs": "PGS", "hdmv_pgs_subtitle": "PGS", "vobsub": "VobSub", "dvd_subtitle": "VobSub", "dvd": "VobSub",
-    "dvbsub": "DVB", "dvb_subtitle": "DVB", "subrip": "SRT", "ass": "ASS", "ssa": "SSA", "mov text": "MOV Text",
+    "pgs": "PGS",
+    "hdmv_pgs_subtitle": "PGS",
+    "vobsub": "VobSub",
+    "dvd_subtitle": "VobSub",
+    "dvd": "VobSub",
+    "dvbsub": "DVB",
+    "dvb_subtitle": "DVB",
+    "subrip": "SRT",
+    "ass": "ASS",
+    "ssa": "SSA",
+    "mov text": "MOV Text",
 }
 
 
@@ -88,8 +105,16 @@ def codec_label(codec):
     return CODEC_LABELS.get(codec, codec.upper())
 
 
-def select_subtitle_stream(tracks, target_alpha3, *, hi=False, forced=False,
-                           und_default_language=None, accept=None, exact=False):
+def select_subtitle_stream(
+    tracks,
+    target_alpha3,
+    *,
+    hi=False,
+    forced=False,
+    und_default_language=None,
+    accept=None,
+    exact=False,
+):
     """Index of the stream to use among ``tracks``, or None.
 
     ``accept`` filters on the codec string; streams it rejects still count
@@ -106,7 +131,9 @@ def select_subtitle_stream(tracks, target_alpha3, *, hi=False, forced=False,
         language = embedded_track_language(track, und_default_language)
         if language is None or language != target_alpha3:
             continue
-        track_forced = track.get("forced", False) or _title_is_forced(track.get("name", ""))
+        track_forced = track.get("forced", False) or _title_is_forced(
+            track.get("name", "")
+        )
         if track.get("hearing_impaired", False) == hi and track_forced == forced:
             return index
         if fallback is None:

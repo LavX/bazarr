@@ -1,5 +1,6 @@
 # coding=utf-8
 """The environment policy for plugin workers: what is set, what never is."""
+
 import json
 import os
 import sys
@@ -41,13 +42,16 @@ def granted_bundle(tmp_path, monkeypatch):
     monkeypatch.setattr(env_module, "SYSTEM_READ_PATHS", (folder,))
     return BUNDLE
 
+
 KINDS = ("translator", "subtitle_provider", "reranker", "x1")
 
 
 def snapshot(kind, tmp_path, **kwargs):
     kwargs.setdefault("host_env", {"TZ": "Europe/Budapest"})
     kwargs.setdefault("ca_bundle", BUNDLE)
-    return worker_environment(kind, home=tmp_path / "data", tmpdir=tmp_path / "tmp", **kwargs)
+    return worker_environment(
+        kind, home=tmp_path / "data", tmpdir=tmp_path / "tmp", **kwargs
+    )
 
 
 def test_the_environment_is_exactly_the_policy_list_for_each_kind(tmp_path):
@@ -80,7 +84,11 @@ def test_the_host_environment_is_never_inherited(tmp_path, monkeypatch):
     "host",
     [
         {"HTTP_PROXY": "http://user:pw@proxy:3128", "HTTPS_PROXY": "http://proxy:3128"},
-        {"http_proxy": "http://proxy:3128", "https_proxy": "http://proxy:3128", "all_proxy": "socks5://p:1080"},
+        {
+            "http_proxy": "http://proxy:3128",
+            "https_proxy": "http://proxy:3128",
+            "all_proxy": "socks5://p:1080",
+        },
         {"NO_PROXY": "localhost", "no_proxy": "localhost", "FTP_PROXY": "x"},
     ],
 )
@@ -88,11 +96,16 @@ def test_no_proxy_key_is_ever_set_whatever_the_host_has(tmp_path, monkeypatch, h
     for key, value in host.items():
         monkeypatch.setenv(key, value)
     for kind in KINDS:
-        for env in (snapshot(kind, tmp_path, host_env=None), snapshot(kind, tmp_path, host_env=host)):
+        for env in (
+            snapshot(kind, tmp_path, host_env=None),
+            snapshot(kind, tmp_path, host_env=host),
+        ):
             assert [key for key in env if "proxy" in key.lower()] == []
 
 
-@pytest.mark.parametrize("key", ["HTTPS_PROXY", "http_proxy", "ALL_PROXY", "no_proxy", "PIP_PROXY", "Proxy"])
+@pytest.mark.parametrize(
+    "key", ["HTTPS_PROXY", "http_proxy", "ALL_PROXY", "no_proxy", "PIP_PROXY", "Proxy"]
+)
 def test_a_proxy_variable_in_extra_is_refused(tmp_path, key):
     with pytest.raises(PolicyError):
         snapshot("translator", tmp_path, extra={key: "http://proxy:3128"})
@@ -104,17 +117,28 @@ def test_a_proxy_variable_in_extra_is_refused(tmp_path, key):
 def test_a_runtime_spec_refuses_a_proxy_variable_however_it_was_built(tmp_path, key):
     policy = SandboxPolicy.for_interpreter(sys.executable, read_write=[tmp_path])
     with pytest.raises(PolicyError):
-        RuntimeSpec(interpreter=sys.executable, args=(), cwd=str(tmp_path), env={"PATH": "/bin", key: "x"}, policy=policy)
+        RuntimeSpec(
+            interpreter=sys.executable,
+            args=(),
+            cwd=str(tmp_path),
+            env={"PATH": "/bin", key: "x"},
+            policy=policy,
+        )
 
 
-@pytest.mark.parametrize("key", ["HOME", "TMPDIR", "tz", "SSL_CERT_FILE", "PATH", "LANG", "PYTHONNOUSERSITE"])
+@pytest.mark.parametrize(
+    "key", ["HOME", "TMPDIR", "tz", "SSL_CERT_FILE", "PATH", "LANG", "PYTHONNOUSERSITE"]
+)
 def test_extra_cannot_replace_a_name_the_policy_owns(tmp_path, key):
     with pytest.raises(PolicyError):
         snapshot("translator", tmp_path, extra={key: "x"})
 
 
 def test_extra_adds_new_names(tmp_path):
-    assert snapshot("translator", tmp_path, extra={"PLUGIN_MODE": "fast"})["PLUGIN_MODE"] == "fast"
+    assert (
+        snapshot("translator", tmp_path, extra={"PLUGIN_MODE": "fast"})["PLUGIN_MODE"]
+        == "fast"
+    )
 
 
 @pytest.mark.parametrize("missing", ["home", "tmpdir"])
@@ -136,14 +160,26 @@ def test_all_temp_variables_point_at_the_temp_folder(tmp_path):
     assert {env[name] for name in TEMP_VARIABLES} == {str(tmp_path / "tmp")}
 
 
-@pytest.mark.parametrize("value", [None, "", "x" * 65, "Europe/Bud apest", "UTC\nX=1", "UTC\n", "$(id)", "a=b"])
+@pytest.mark.parametrize(
+    "value",
+    [None, "", "x" * 65, "Europe/Bud apest", "UTC\nX=1", "UTC\n", "$(id)", "a=b"],
+)
 def test_a_missing_or_odd_timezone_is_left_out(tmp_path, value):
     host = {} if value is None else {"TZ": value}
     assert "TZ" not in snapshot("translator", tmp_path, host_env=host)
     assert host_timezone(host) is None
 
 
-@pytest.mark.parametrize("value", ["UTC", "Europe/Budapest", "America/Argentina/Buenos_Aires", "EST5EDT,M3.2.0,M11.1.0", "<+03>-3"])
+@pytest.mark.parametrize(
+    "value",
+    [
+        "UTC",
+        "Europe/Budapest",
+        "America/Argentina/Buenos_Aires",
+        "EST5EDT,M3.2.0,M11.1.0",
+        "<+03>-3",
+    ],
+)
 def test_a_zone_name_or_posix_rule_is_passed_through(value):
     assert host_timezone({"TZ": value}) == value
 
@@ -153,11 +189,15 @@ def test_the_timezone_defaults_to_the_process_environment(tmp_path, monkeypatch)
     assert snapshot("translator", tmp_path, host_env=None)["TZ"] == "Asia/Tokyo"
 
 
-def test_the_ca_bundle_is_offered_only_when_a_file_the_profile_grants_exists(tmp_path, monkeypatch):
+def test_the_ca_bundle_is_offered_only_when_a_file_the_profile_grants_exists(
+    tmp_path, monkeypatch
+):
     real = tmp_path / "bundle.crt"
     real.write_text("x")
     monkeypatch.setattr(env_module, "SYSTEM_READ_PATHS", ("/nowhere-granted",))
-    assert find_ca_bundle([str(real)]) is None, "a path the sandbox does not grant is never offered"
+    assert find_ca_bundle([str(real)]) is None, (
+        "a path the sandbox does not grant is never offered"
+    )
     monkeypatch.setattr(env_module, "SYSTEM_READ_PATHS", (str(tmp_path),))
     assert find_ca_bundle([str(real)]) == str(real)
     assert find_ca_bundle([str(tmp_path / "missing.crt")]) is None
@@ -192,7 +232,13 @@ def test_an_explicit_bundle_that_is_granted_is_used(tmp_path):
 def test_a_runtime_spec_keeps_a_read_only_copy_of_its_environment(tmp_path):
     policy = SandboxPolicy.for_interpreter(sys.executable, read_write=[tmp_path])
     source = {"PATH": "/bin"}
-    spec = RuntimeSpec(interpreter=sys.executable, args=(), cwd=str(tmp_path), env=source, policy=policy)
+    spec = RuntimeSpec(
+        interpreter=sys.executable,
+        args=(),
+        cwd=str(tmp_path),
+        env=source,
+        policy=policy,
+    )
     source["HTTPS_PROXY"] = "http://proxy:3128"
     assert "HTTPS_PROXY" not in spec.env, "the spec shares the caller's mapping"
     with pytest.raises(TypeError):
@@ -206,7 +252,13 @@ def test_a_runtime_spec_keeps_a_read_only_copy_of_its_environment(tmp_path):
 def test_a_runtime_spec_refuses_a_malformed_environment(tmp_path, env):
     policy = SandboxPolicy.for_interpreter(sys.executable, read_write=[tmp_path])
     with pytest.raises(PolicyError):
-        RuntimeSpec(interpreter=sys.executable, args=(), cwd=str(tmp_path), env=env, policy=policy)
+        RuntimeSpec(
+            interpreter=sys.executable,
+            args=(),
+            cwd=str(tmp_path),
+            env=env,
+            policy=policy,
+        )
 
 
 def test_without_a_system_bundle_no_ca_variable_is_set(tmp_path, monkeypatch):
@@ -219,7 +271,10 @@ def test_every_default_candidate_is_inside_a_granted_path():
     from provider_hub.sandbox.policy import SYSTEM_READ_PATHS
 
     for path in env_module.CA_BUNDLE_CANDIDATES:
-        assert any(path == base or path.startswith(base.rstrip("/") + "/") for base in SYSTEM_READ_PATHS), path
+        assert any(
+            path == base or path.startswith(base.rstrip("/") + "/")
+            for base in SYSTEM_READ_PATHS
+        ), path
 
 
 def test_a_real_worker_sees_the_policy_environment_and_no_proxy(tmp_path, monkeypatch):
@@ -248,7 +303,11 @@ def test_a_real_worker_sees_the_policy_environment_and_no_proxy(tmp_path, monkey
     finally:
         process.stop(0.5)
     seen = json.loads(out)
-    assert seen["HOME"] == str(data) and seen["TMPDIR"] == str(temp) and seen["TZ"] == "Europe/Budapest"
+    assert (
+        seen["HOME"] == str(data)
+        and seen["TMPDIR"] == str(temp)
+        and seen["TZ"] == "Europe/Budapest"
+    )
     assert seen["SSL_CERT_FILE"] == BUNDLE
     assert [key for key in seen if "proxy" in key.lower()] == []
     assert "PYTHONPATH" not in seen and os.environ.get("HTTPS_PROXY")

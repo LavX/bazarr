@@ -1,4 +1,5 @@
 """Persist worker identities on hosts without the Linux owner sweep."""
+
 from __future__ import annotations
 
 import contextlib
@@ -43,7 +44,13 @@ def _windows_process(pid: int) -> tuple[int | None, bool]:
     filetime = ctypes.POINTER(wintypes.FILETIME)
     kernel.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
     kernel.OpenProcess.restype = wintypes.HANDLE
-    kernel.GetProcessTimes.argtypes = (wintypes.HANDLE, filetime, filetime, filetime, filetime)
+    kernel.GetProcessTimes.argtypes = (
+        wintypes.HANDLE,
+        filetime,
+        filetime,
+        filetime,
+        filetime,
+    )
     kernel.GetProcessTimes.restype = wintypes.BOOL
     kernel.WaitForSingleObject.argtypes = (wintypes.HANDLE, wintypes.DWORD)
     kernel.WaitForSingleObject.restype = wintypes.DWORD
@@ -58,7 +65,9 @@ def _windows_process(pid: int) -> tuple[int | None, bool]:
         raise ctypes.WinError(error)
     try:
         created, exited, system, user = (wintypes.FILETIME() for _ in range(4))
-        if not kernel.GetProcessTimes(handle, *(ctypes.byref(value) for value in (created, exited, system, user))):
+        if not kernel.GetProcessTimes(
+            handle, *(ctypes.byref(value) for value in (created, exited, system, user))
+        ):
             raise ctypes.WinError(ctypes.get_last_error())
         result = kernel.WaitForSingleObject(handle, 0)
         if result not in {0, 0x102}:  # WAIT_OBJECT_0 or WAIT_TIMEOUT
@@ -80,8 +89,12 @@ class _WindowsJob:
     def empty(self):
         try:
             with self._lock:
-                return self._handle is None or not self._api.QueryInformationJobObject(
-                    self._handle, self._api.JobObjectBasicAccountingInformation)["ActiveProcesses"]
+                return (
+                    self._handle is None
+                    or not self._api.QueryInformationJobObject(
+                        self._handle, self._api.JobObjectBasicAccountingInformation
+                    )["ActiveProcesses"]
+                )
         except self._api_error as error:
             raise OSError(str(error)) from error
 
@@ -106,16 +119,26 @@ def _open_windows_job(name, *, create=False):
 
     if not create:
         try:
-            return _WindowsJob(win32job.OpenJobObject(win32job.JOB_OBJECT_QUERY, False, name), win32job, JobError)
+            return _WindowsJob(
+                win32job.OpenJobObject(win32job.JOB_OBJECT_QUERY, False, name),
+                win32job,
+                JobError,
+            )
         except JobError as error:
             if getattr(error, "winerror", None) == 2:  # ERROR_FILE_NOT_FOUND
                 return None
             raise OSError(str(error)) from error
     job = _WindowsJob(win32job.CreateJobObject(None, name), win32job, JobError)
     try:
-        info = win32job.QueryInformationJobObject(job._handle, win32job.JobObjectExtendedLimitInformation)
-        info["BasicLimitInformation"]["LimitFlags"] = win32job.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
-        win32job.SetInformationJobObject(job._handle, win32job.JobObjectExtendedLimitInformation, info)
+        info = win32job.QueryInformationJobObject(
+            job._handle, win32job.JobObjectExtendedLimitInformation
+        )
+        info["BasicLimitInformation"]["LimitFlags"] = (
+            win32job.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        )
+        win32job.SetInformationJobObject(
+            job._handle, win32job.JobObjectExtendedLimitInformation, info
+        )
     except BaseException:
         job.close()
         raise
@@ -148,8 +171,17 @@ def start_worker(create, command, *, group=None):
         job = _open_windows_job(name, create=True)
         try:
             _register(path, host=[pid, created])
-            launcher = [sys.executable, "-I", "-S", "-B", str(Path(__file__).resolve()),
-                        name, str(pid), str(created), *command]
+            launcher = [
+                sys.executable,
+                "-I",
+                "-S",
+                "-B",
+                str(Path(__file__).resolve()),
+                name,
+                str(pid),
+                str(created),
+                *command,
+            ]
             process = create(launcher)
         except BaseException:
             # A launcher still starting cannot enter the plugin after its
@@ -203,7 +235,12 @@ def forget(process) -> None:
 def _still_running(path, record) -> bool:
     if is_windows():
         pid, expected = record["host"]
-        if type(pid) is not int or pid <= 0 or type(expected) is not int or expected <= 0:
+        if (
+            type(pid) is not int
+            or pid <= 0
+            or type(expected) is not int
+            or expected <= 0
+        ):
             return True
         if not re.fullmatch(r"[0-9a-f]{32}", path.stem):
             return True
@@ -212,7 +249,9 @@ def _still_running(path, record) -> bool:
             created, running = _windows_process(pid)
             # A missing name alone says nothing about a host that has not
             # finished closing its handles yet.
-            return (running and created == expected) or (job is not None and not job.empty())
+            return (running and created == expected) or (
+                job is not None and not job.empty()
+            )
         finally:
             if job is not None:
                 job.close()
@@ -297,4 +336,8 @@ def _run_windows_worker(name, pid, expected, command):
 
 
 if __name__ == "__main__":
-    raise SystemExit(_run_windows_worker(sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), sys.argv[4:]))
+    raise SystemExit(
+        _run_windows_worker(
+            sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), sys.argv[4:]
+        )
+    )

@@ -43,7 +43,7 @@ def test_an_event_without_a_profile_is_skipped_not_failed():
     from api.sports import subtitles
 
     source = inspect.getsource(subtitles.SportsEventSubtitlesCombine)
-    skipped = source[source.index("if not operation.profile:"):]
+    skipped = source[source.index("if not operation.profile:") :]
     assert '"status": "skipped"' in skipped.split("200")[0]
 
 
@@ -59,8 +59,9 @@ def test_the_engine_rejects_an_override_for_sports():
     assert unowned.status == "failed" and "captured profile operation" in unowned.error
 
     operation = SimpleNamespace(context=SimpleNamespace(mapped_path=path))
-    override = try_combine_for_video(path, "sports", languages=["en", "hu"], format="srt",
-                                     sports_operation=operation)
+    override = try_combine_for_video(
+        path, "sports", languages=["en", "hu"], format="srt", sports_operation=operation
+    )
     assert override.status == "failed" and "assigned profile rule" in override.error
 
 
@@ -76,14 +77,24 @@ def test_a_published_combine_with_a_failed_follow_up_is_not_reported_clean():
     """
     from subtitles.tools.combine.batch import CombineTally
 
-    tally = CombineTally('events')
-    tally.add('Race 1', {'status': 'built', 'path': '/x.srt', 'reason': '', 'error': 'index refresh failed'})
-    tally.add('Race 2', {'status': 'built', 'path': '/y.srt', 'reason': '', 'error': ''})
+    tally = CombineTally("events")
+    tally.add(
+        "Race 1",
+        {
+            "status": "built",
+            "path": "/x.srt",
+            "reason": "",
+            "error": "index refresh failed",
+        },
+    )
+    tally.add(
+        "Race 2", {"status": "built", "path": "/y.srt", "reason": "", "error": ""}
+    )
 
-    assert tally.summary()['built'] == 2
-    assert tally.summary()['warnings'] == 1
+    assert tally.summary()["built"] == 2
+    assert tally.summary()["warnings"] == 1
     assert tally.failed == 0
-    assert '1 needing attention' in tally.counts()
+    assert "1 needing attention" in tally.counts()
 
 
 def test_the_league_route_queues_one_combine_job():
@@ -93,7 +104,7 @@ def test_the_league_route_queues_one_combine_job():
 
     source = inspect.getsource(subtitles.SportsLeagueSubtitlesCombine)
     assert 'func="combine_league_subtitles"' in source
-    assert 'try_combine_for_video' not in source
+    assert "try_combine_for_video" not in source
 
 
 def test_both_combine_routes_refuse_while_use_sportarr_is_off(monkeypatch):
@@ -112,26 +123,37 @@ def test_both_combine_routes_refuse_while_use_sportarr_is_off(monkeypatch):
 
     def not_found(*args, **kwargs):
         resolved.append(args)
-        raise SportsNotFound('Sports event not found for this owner')
+        raise SportsNotFound("Sports event not found for this owner")
 
-    monkeypatch.setattr(identity, 'resolve_event_in_session', not_found)
-    monkeypatch.setattr(api_mod, '_league_owner', not_found)
-    monkeypatch.setattr(jobs_queue, 'feed_jobs_pending_queue', lambda **kwargs: queued.append(kwargs))
+    monkeypatch.setattr(identity, "resolve_event_in_session", not_found)
+    monkeypatch.setattr(api_mod, "_league_owner", not_found)
+    monkeypatch.setattr(
+        jobs_queue, "feed_jobs_pending_queue", lambda **kwargs: queued.append(kwargs)
+    )
 
     def post(resource, item_id):
         with Flask(__name__).test_request_context(
-                f'/sports/{item_id}/subtitles/combine', method='POST', json={'arr_instance_id': 1}):
+            f"/sports/{item_id}/subtitles/combine",
+            method="POST",
+            json={"arr_instance_id": 1},
+        ):
             return resource.post.__wrapped__(resource(), item_id)
 
-    routes = [(api_mod.SportsEventSubtitlesCombine, 61), (api_mod.SportsLeagueSubtitlesCombine, 51)]
+    routes = [
+        (api_mod.SportsEventSubtitlesCombine, 61),
+        (api_mod.SportsLeagueSubtitlesCombine, 51),
+    ]
 
-    monkeypatch.setattr(settings.general, 'use_sportarr', False)
-    off = ({'message': 'Sportarr is turned off. Turn on Use Sportarr in Settings first.'}, 400)
+    monkeypatch.setattr(settings.general, "use_sportarr", False)
+    off = (
+        {"message": "Sportarr is turned off. Turn on Use Sportarr in Settings first."},
+        400,
+    )
     for resource, item_id in routes:
         assert post(resource, item_id) == off
     assert resolved == [] and queued == []
 
-    monkeypatch.setattr(settings.general, 'use_sportarr', True)
+    monkeypatch.setattr(settings.general, "use_sportarr", True)
     for resource, item_id in routes:
         assert post(resource, item_id)[1] == 404
     assert len(resolved) == 2 and queued == []
@@ -146,30 +168,38 @@ def test_duplicate_league_combine_returns_existing_job_id(monkeypatch):
     from app.config import settings
 
     private_queue = jq_module.JobsQueue()
-    monkeypatch.setattr(jq_module, 'event_stream', lambda **kwargs: None)
-    monkeypatch.setattr(jq_module, 'jobs_queue', private_queue)
-    monkeypatch.setattr(settings.general, 'use_sportarr', True)
-    monkeypatch.setattr(api_mod, '_league_owner', lambda league_id, owner: 1)
+    monkeypatch.setattr(jq_module, "event_stream", lambda **kwargs: None)
+    monkeypatch.setattr(jq_module, "jobs_queue", private_queue)
+    monkeypatch.setattr(settings.general, "use_sportarr", True)
+    monkeypatch.setattr(api_mod, "_league_owner", lambda league_id, owner: 1)
 
     class _FakeResult:
         def scalars(self):
             return SimpleNamespace(all=lambda: [101, 102])
 
         def first(self):
-            return SimpleNamespace(title='Premier League')
+            return SimpleNamespace(title="Premier League")
 
-    monkeypatch.setattr(api_mod, 'database', SimpleNamespace(execute=lambda _stmt: _FakeResult()))
+    monkeypatch.setattr(
+        api_mod, "database", SimpleNamespace(execute=lambda _stmt: _FakeResult())
+    )
 
     resource = api_mod.SportsLeagueSubtitlesCombine()
     app = Flask(__name__)
-    with app.test_request_context('/sports/leagues/51/subtitles/combine', method='POST',
-                                  json={'arr_instance_id': 1}):
+    with app.test_request_context(
+        "/sports/leagues/51/subtitles/combine",
+        method="POST",
+        json={"arr_instance_id": 1},
+    ):
         first_body, first_status = resource.post.__wrapped__(resource, 51)
-    with app.test_request_context('/sports/leagues/51/subtitles/combine', method='POST',
-                                  json={'arr_instance_id': 1}):
+    with app.test_request_context(
+        "/sports/leagues/51/subtitles/combine",
+        method="POST",
+        json={"arr_instance_id": 1},
+    ):
         second_body, second_status = resource.post.__wrapped__(resource, 51)
 
     assert first_status == 202 and second_status == 202
-    assert first_body['job_id'] is not None
-    assert second_body['job_id'] == first_body['job_id']
+    assert first_body["job_id"] is not None
+    assert second_body["job_id"] == first_body["job_id"]
     assert len(private_queue.jobs_pending_queue) == 1

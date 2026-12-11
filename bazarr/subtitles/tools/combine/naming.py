@@ -22,6 +22,7 @@ def external_subtitles_dir(video_path):
     video_dir = os.path.dirname(video_path)
     try:
         from app.config import settings
+
         mode = settings.general.subfolder
         custom = settings.general.subfolder_custom
     except Exception:

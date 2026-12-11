@@ -34,18 +34,18 @@ def _modified(languages, mods, srt=SRT):
 
 def test_remove_hi_strips_song_lyrics_by_default(languages):
     out = _modified(languages, ["remove_HI"])
-    assert "champions" not in out      # music-note lyric line removed (legacy behaviour)
-    assert "door creaks" not in out    # bracketed cue removed
-    assert "JOHN:" not in out          # speaker label removed
-    assert "Hello there" in out        # actual dialogue kept
+    assert "champions" not in out  # music-note lyric line removed (legacy behaviour)
+    assert "door creaks" not in out  # bracketed cue removed
+    assert "JOHN:" not in out  # speaker label removed
+    assert "Hello there" in out  # actual dialogue kept
 
 
 def test_remove_hi_keep_lyrics_preserves_song_lyrics(languages):
     out = _modified(languages, ["remove_HI(keep_lyrics=1)"])
     assert "We are the champions my friend" in out  # lyric line preserved
-    assert "door creaks" not in out                 # non-lyric HI cue still removed
-    assert "JOHN:" not in out                        # speaker label still removed
-    assert "Hello there" in out                      # dialogue still kept
+    assert "door creaks" not in out  # non-lyric HI cue still removed
+    assert "JOHN:" not in out  # speaker label still removed
+    assert "Hello there" in out  # dialogue still kept
 
 
 def test_keep_lyrics_still_drops_bare_music_symbol_lines(languages):
@@ -68,9 +68,9 @@ def test_keep_lyrics_drops_decorated_symbol_only_lines(languages):
     )
     out = _modified(languages, ["remove_HI(keep_lyrics=1)"], srt=srt)
     lines = [line.strip() for line in out.splitlines()]
-    assert "- ♪♪" not in lines              # decorated symbol-only line dropped
-    assert "> ♪ ♪" not in lines             # decorated symbol-only line dropped
-    assert "We are the champions" in out    # real lyric preserved
+    assert "- ♪♪" not in lines  # decorated symbol-only line dropped
+    assert "> ♪ ♪" not in lines  # decorated symbol-only line dropped
+    assert "We are the champions" in out  # real lyric preserved
 
 
 def test_keep_lyrics_preserves_all_music_note_text_lines(languages):
@@ -86,9 +86,9 @@ def test_keep_lyrics_preserves_all_music_note_text_lines(languages):
         "3\n00:00:05,000 --> 00:00:06,000\n♪ We are the champions my friend ♪\n"
     )
     out = _modified(languages, ["remove_HI(keep_lyrics=1)"], srt=srt)
-    assert "HAPPY BIRTHDAY TO YOU" in out               # all-caps lyric kept
+    assert "HAPPY BIRTHDAY TO YOU" in out  # all-caps lyric kept
     assert "I can still hear the music playing" in out  # lyric mentioning music kept
-    assert "We are the champions my friend" in out      # plain lyric kept
+    assert "We are the champions my friend" in out  # plain lyric kept
 
 
 def test_keep_lyrics_leaves_non_music_letterless_lines(languages):
@@ -101,9 +101,9 @@ def test_keep_lyrics_leaves_non_music_letterless_lines(languages):
         "2\n00:00:03,000 --> 00:00:04,000\n♪♪\n"
     )
     out = _modified(languages, ["remove_HI(keep_lyrics=1)"], srt=srt)
-    assert "1939" in out                    # non-music letterless line kept
+    assert "1939" in out  # non-music letterless line kept
     lines = [line.strip() for line in out.splitlines()]
-    assert "♪♪" not in lines                # music symbol-only line still dropped
+    assert "♪♪" not in lines  # music symbol-only line still dropped
 
 
 def test_music_processor_strips_override_tags_for_content_check():
@@ -138,9 +138,9 @@ def test_keep_lyrics_preserves_numeric_music_lines(languages):
         "2\n00:00:03,000 --> 00:00:04,000\n♪♪\n"
     )
     out = _modified(languages, ["remove_HI(keep_lyrics=1)"], srt=srt)
-    assert "1 2 3 4" in out                 # numeric music-note line kept
+    assert "1 2 3 4" in out  # numeric music-note line kept
     lines = [line.strip() for line in out.splitlines()]
-    assert "♪♪" not in lines                # pure decoration still dropped
+    assert "♪♪" not in lines  # pure decoration still dropped
 
 
 def test_keep_lyrics_drops_symbol_line_within_multiline_event(languages):
@@ -151,6 +151,6 @@ def test_keep_lyrics_drops_symbol_line_within_multiline_event(languages):
     """
     srt = "1\n00:00:01,000 --> 00:00:02,000\n♪ We are the champions ♪\n♪♪\n"
     out = _modified(languages, ["remove_HI(keep_lyrics=1)"], srt=srt)
-    assert "We are the champions" in out                # lyric in the multi-line cue kept
+    assert "We are the champions" in out  # lyric in the multi-line cue kept
     lines = [line.strip() for line in out.splitlines()]
-    assert "♪♪" not in lines                            # symbol-only line dropped
+    assert "♪♪" not in lines  # symbol-only line dropped

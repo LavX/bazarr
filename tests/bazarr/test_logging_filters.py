@@ -11,9 +11,18 @@ import yaml
 from dynaconf.validator import ValidationError
 
 from app.config import settings
-from app.logger import (LOGGER_LEVELS, LOGGER_LEVEL_CEILINGS, CoverStreamAborted, ExpiredSocketSessionFilter,
-                        SizeAndTimeRotatingFileHandler, UnwantedWaitressMessageFilter, configure_logging,
-                        empty_log, log_rotation_limits, resolve_logger_levels)
+from app.logger import (
+    LOGGER_LEVELS,
+    LOGGER_LEVEL_CEILINGS,
+    CoverStreamAborted,
+    ExpiredSocketSessionFilter,
+    SizeAndTimeRotatingFileHandler,
+    UnwantedWaitressMessageFilter,
+    configure_logging,
+    empty_log,
+    log_rotation_limits,
+    resolve_logger_levels,
+)
 
 # The modules the names above came from. `from app import logger` is not always the
 # same module in a full run: a test file that imports under a mocked sys.modules and
@@ -24,17 +33,22 @@ logger_module = sys.modules["app.logger"]
 assert logger_module.configure_logging is configure_logging
 assert logger_module.settings is settings
 
+
 def test_true_for_bazarr():
-  record = logging.LogRecord("", logging.INFO, "", 0, "a message from BAZARR for logging", (), None)
-  assert UnwantedWaitressMessageFilter().filter(record)
+    record = logging.LogRecord(
+        "", logging.INFO, "", 0, "a message from BAZARR for logging", (), None
+    )
+    assert UnwantedWaitressMessageFilter().filter(record)
+
 
 def test_false_below_error():
-  record = logging.LogRecord("", logging.INFO, "", 0, "", (), None)
-  assert not UnwantedWaitressMessageFilter().filter(record)
+    record = logging.LogRecord("", logging.INFO, "", 0, "", (), None)
+    assert not UnwantedWaitressMessageFilter().filter(record)
+
 
 def test_true_above_error():
-  record = logging.LogRecord("", logging.CRITICAL, "", 0, "", (), None)
-  assert UnwantedWaitressMessageFilter().filter(record)
+    record = logging.LogRecord("", logging.CRITICAL, "", 0, "", (), None)
+    assert UnwantedWaitressMessageFilter().filter(record)
 
 
 def _serving_error(error):
@@ -43,15 +57,28 @@ def _serving_error(error):
         raise error
     except Exception:
         exc_info = sys.exc_info()
-    return logging.LogRecord("waitress", logging.ERROR, "", 0,
-                             "Exception while serving /images/series/MediaCover/1/poster-500.jpg", (), exc_info)
+    return logging.LogRecord(
+        "waitress",
+        logging.ERROR,
+        "",
+        0,
+        "Exception while serving /images/series/MediaCover/1/poster-500.jpg",
+        (),
+        exc_info,
+    )
 
 
 def test_an_aborted_cover_is_not_logged_as_a_traceback_outside_debug():
-    assert not UnwantedWaitressMessageFilter(debug=False).filter(_serving_error(CoverStreamAborted()))
+    assert not UnwantedWaitressMessageFilter(debug=False).filter(
+        _serving_error(CoverStreamAborted())
+    )
     # Any other failure while serving a cover is still a traceback worth reading.
-    assert UnwantedWaitressMessageFilter(debug=False).filter(_serving_error(ValueError("broken")))
-    assert UnwantedWaitressMessageFilter(debug=True).filter(_serving_error(CoverStreamAborted()))
+    assert UnwantedWaitressMessageFilter(debug=False).filter(
+        _serving_error(ValueError("broken"))
+    )
+    assert UnwantedWaitressMessageFilter(debug=True).filter(
+        _serving_error(CoverStreamAborted())
+    )
 
 
 def test_the_waitress_filter_follows_the_debug_it_was_configured_with(monkeypatch):
@@ -68,13 +95,19 @@ def test_apikey_redaction_covers_apikey_and_bare_key():
     from app.logger import FileHandlerFormatter
 
     fmt = FileHandlerFormatter()
-    assert fmt.formatApikey("GET /api?apikey=SECRET123 done") == "GET /api?apikey=(removed) done"
+    assert (
+        fmt.formatApikey("GET /api?apikey=SECRET123 done")
+        == "GET /api?apikey=(removed) done"
+    )
     # 2Captcha-compatible vendors poll res.php with ?key=<account key>;
     # urllib3 logs that URL at DEBUG, so the bare form must redact too.
-    assert fmt.formatApikey(
-        'GET /res.php?key=SECRETKEY9&action=get HTTP/1.1'
-    ) == 'GET /res.php?key=(removed)&action=get HTTP/1.1'
-    assert fmt.formatApikey("googlekey=PUBLICSITEKEY rest") == "googlekey=(removed) rest"
+    assert (
+        fmt.formatApikey("GET /res.php?key=SECRETKEY9&action=get HTTP/1.1")
+        == "GET /res.php?key=(removed)&action=get HTTP/1.1"
+    )
+    assert (
+        fmt.formatApikey("googlekey=PUBLICSITEKEY rest") == "googlekey=(removed) rest"
+    )
 
 
 def test_tmdb_v3_key_is_redacted_in_a_urllib3_request_line():
@@ -88,9 +121,11 @@ def test_tmdb_v3_key_is_redacted_in_a_urllib3_request_line():
     from app.logger import FileHandlerFormatter
 
     fmt = FileHandlerFormatter()
-    line = ('https://api.themoviedb.org:443 "GET '
-            '/3/search/movie?api_key=431a8708161bcd1f1fbe7536137e61ed&language=en-US&query=dune '
-            'HTTP/1.1" 200 None')
+    line = (
+        'https://api.themoviedb.org:443 "GET '
+        "/3/search/movie?api_key=431a8708161bcd1f1fbe7536137e61ed&language=en-US&query=dune "
+        'HTTP/1.1" 200 None'
+    )
     redacted = fmt.formatApikey(line)
     assert "431a8708161bcd1f1fbe7536137e61ed" not in redacted
     assert "api_key=(removed)" in redacted
@@ -98,59 +133,96 @@ def test_tmdb_v3_key_is_redacted_in_a_urllib3_request_line():
     assert "language=en-US&query=dune" in redacted
     # The same key percent-encoded, which is how it appears once a URL is
     # re-quoted before logging.
-    assert fmt.formatApikey(
-        "GET /3/movie/42?api_key%3D431a8708161bcd1f1fbe7536137e61ed"
-    ) == "GET /3/movie/42?api_key=(removed)"
+    assert (
+        fmt.formatApikey("GET /3/movie/42?api_key%3D431a8708161bcd1f1fbe7536137e61ed")
+        == "GET /3/movie/42?api_key=(removed)"
+    )
 
 
-GEMINI_SHAPED_KEY = (
-    "AIzaSyA-"
-    "fake_key"
-    "-0123456"
-    "789abcde"
-    "fghijkl"
-)
+GEMINI_SHAPED_KEY = "AIzaSyA-fake_key-0123456789abcdefghijkl"
 OPENROUTER_SHAPED_KEY = "sk-or-v1-" + "0123456789abcdef" * 4
 DOTTED_TOKEN = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ4In0.c2lnbmF0dXJlLXZhbHVl"
 
 
 def _eight_character_windows(value):
-    return [value[start:start + 8] for start in range(len(value) - 7)]
+    return [value[start : start + 8] for start in range(len(value) - 7)]
 
 
-@pytest.mark.parametrize("name", ["key", "apikey", "api_key", "apiKey", "token", "api_token", "access_token",
-                                  "X-Plex-Token"])
-@pytest.mark.parametrize("value", [GEMINI_SHAPED_KEY, OPENROUTER_SHAPED_KEY, DOTTED_TOKEN, "abc+def/ghij==",
-                                   "123456:AAH-secret_tail", "user@secret!tail$x*y,z;w(1)#2[3]", "sécret-tail"])
+@pytest.mark.parametrize(
+    "name",
+    [
+        "key",
+        "apikey",
+        "api_key",
+        "apiKey",
+        "token",
+        "api_token",
+        "access_token",
+        "X-Plex-Token",
+    ],
+)
+@pytest.mark.parametrize(
+    "value",
+    [
+        GEMINI_SHAPED_KEY,
+        OPENROUTER_SHAPED_KEY,
+        DOTTED_TOKEN,
+        "abc+def/ghij==",
+        "123456:AAH-secret_tail",
+        "user@secret!tail$x*y,z;w(1)#2[3]",
+        "sécret-tail",
+    ],
+)
 def test_redaction_removes_the_whole_value_up_to_the_next_delimiter(name, value):
     from app.logger import FileHandlerFormatter
 
     fmt = FileHandlerFormatter()
     line = f"GET https://host.example/v1/models?{name}={value}&alt=json HTTP/1.1 '{name}%3D{value}'|done"
     redacted = fmt.formatApikey(line)
-    assert redacted == (f"GET https://host.example/v1/models?{name}=(removed)&alt=json HTTP/1.1 "
-                        f"'{name}=(removed)'|done")
-    assert not [window for window in _eight_character_windows(value) if window in redacted]
+    assert redacted == (
+        f"GET https://host.example/v1/models?{name}=(removed)&alt=json HTTP/1.1 "
+        f"'{name}=(removed)'|done"
+    )
+    assert not [
+        window for window in _eight_character_windows(value) if window in redacted
+    ]
 
 
 def test_redaction_reaches_a_key_inside_a_logged_traceback():
     from app.logger import FileHandlerFormatter
 
     try:
-        raise RuntimeError("400 Client Error: Bad Request for url: "
-                           f"https://host.example/v1beta/models/m:generateContent?key={GEMINI_SHAPED_KEY}")
+        raise RuntimeError(
+            "400 Client Error: Bad Request for url: "
+            f"https://host.example/v1beta/models/m:generateContent?key={GEMINI_SHAPED_KEY}"
+        )
     except RuntimeError:
-        record = logging.LogRecord("root", logging.ERROR, "", 0, "Exception raised while running function",
-                                   (), sys.exc_info())
-    formatted = FileHandlerFormatter('%(levelname)s|%(message)s|').format(record)
+        record = logging.LogRecord(
+            "root",
+            logging.ERROR,
+            "",
+            0,
+            "Exception raised while running function",
+            (),
+            sys.exc_info(),
+        )
+    formatted = FileHandlerFormatter("%(levelname)s|%(message)s|").format(record)
     assert "generateContent?key=(removed)" in formatted
-    assert not [window for window in _eight_character_windows(GEMINI_SHAPED_KEY) if window in formatted]
+    assert not [
+        window
+        for window in _eight_character_windows(GEMINI_SHAPED_KEY)
+        if window in formatted
+    ]
 
 
 @pytest.fixture
 def scrub_registry():
     """The live scrub value set saved, replaced and restored around one test."""
-    from secret_store.scrub import clear_secret_values, register_secret_values, registered_secret_values
+    from secret_store.scrub import (
+        clear_secret_values,
+        register_secret_values,
+        registered_secret_values,
+    )
 
     previous = registered_secret_values()
     clear_secret_values()
@@ -161,9 +233,19 @@ def scrub_registry():
 def test_a_bearer_token_in_a_logged_request_is_masked():
     from app.logger import FileHandlerFormatter
 
-    record = logging.LogRecord("urllib3.connectionpool", logging.DEBUG, "", 0,
-                               "Authorization: Bearer fake-bearer-token-9876", (), None)
-    assert FileHandlerFormatter('%(message)s|').format(record) == "Authorization: Bearer ***|"
+    record = logging.LogRecord(
+        "urllib3.connectionpool",
+        logging.DEBUG,
+        "",
+        0,
+        "Authorization: Bearer fake-bearer-token-9876",
+        (),
+        None,
+    )
+    assert (
+        FileHandlerFormatter("%(message)s|").format(record)
+        == "Authorization: Bearer ***|"
+    )
 
 
 def test_a_registered_credential_is_masked_in_a_formatted_line(scrub_registry):
@@ -171,9 +253,19 @@ def test_a_registered_credential_is_masked_in_a_formatted_line(scrub_registry):
 
     key = "sk-fake-provider-key-0123456789"  # pragma: allowlist secret
     scrub_registry([key])
-    record = logging.LogRecord("subliminal.providers", logging.ERROR, "", 0,
-                               f"login failed with {key}", (), None)
-    assert FileHandlerFormatter('%(levelname)s|%(message)s|').format(record) == "ERROR|login failed with ***|"
+    record = logging.LogRecord(
+        "subliminal.providers",
+        logging.ERROR,
+        "",
+        0,
+        f"login failed with {key}",
+        (),
+        None,
+    )
+    assert (
+        FileHandlerFormatter("%(levelname)s|%(message)s|").format(record)
+        == "ERROR|login failed with ***|"
+    )
 
 
 def test_a_provider_workers_stderr_is_masked_when_the_host_logs_it(scrub_registry):
@@ -183,10 +275,20 @@ def test_a_provider_workers_stderr_is_masked_when_the_host_logs_it(scrub_registr
 
     key = "sk-fake-provider-key-0123456789"  # pragma: allowlist secret
     scrub_registry([key])
-    record = logging.LogRecord("provider_hub.worker", logging.DEBUG, "", 0,
-                               f"provider-worker stderr: provider login failed with key {key}", (), None)
-    formatted = FileHandlerFormatter('%(name)s|%(message)s|').format(record)
-    assert formatted == "provider_hub.worker|provider-worker stderr: provider login failed with key ***|"
+    record = logging.LogRecord(
+        "provider_hub.worker",
+        logging.DEBUG,
+        "",
+        0,
+        f"provider-worker stderr: provider login failed with key {key}",
+        (),
+        None,
+    )
+    formatted = FileHandlerFormatter("%(name)s|%(message)s|").format(record)
+    assert (
+        formatted
+        == "provider_hub.worker|provider-worker stderr: provider login failed with key ***|"
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -201,14 +303,26 @@ def test_a_provider_workers_stderr_is_masked_when_the_host_logs_it(scrub_registr
 # losing. Three of these four needed general.debug to appear at all before the
 # levels below were graded, which is the state a bug report is read in.
 LOAD_BEARING_LINES = [
-    ("", logging.ERROR,
-     "bazarr/subtitles/manual.py: downloaded subtitle is not valid for this file"),
-    ("subliminal_patch", logging.WARNING,
-     "subliminal_patch/core.py: provider is discarded"),
-    ("subliminal_patch", logging.INFO,
-     "subliminal_patch/core.py: terminating provider"),
-    ("", logging.INFO,
-     "bazarr/app/get_providers.py: provider not used until a later time"),
+    (
+        "",
+        logging.ERROR,
+        "bazarr/subtitles/manual.py: downloaded subtitle is not valid for this file",
+    ),
+    (
+        "subliminal_patch",
+        logging.WARNING,
+        "subliminal_patch/core.py: provider is discarded",
+    ),
+    (
+        "subliminal_patch",
+        logging.INFO,
+        "subliminal_patch/core.py: terminating provider",
+    ),
+    (
+        "",
+        logging.INFO,
+        "bazarr/app/get_providers.py: provider not used until a later time",
+    ),
 ]
 
 
@@ -226,13 +340,17 @@ def _configured(monkeypatch, tmp_path, debug):
     applied would change the level every later test logs at.
     """
     # On the module configure_logging reads, which a dotted string need not reach.
-    monkeypatch.setattr(logger_module, "get_log_file_path", lambda: str(tmp_path / "bazarr.log"))
+    monkeypatch.setattr(
+        logger_module, "get_log_file_path", lambda: str(tmp_path / "bazarr.log")
+    )
     # configure_logging replaces the module's file handler too; put it back after.
     monkeypatch.setattr(logger_module, "fh", logger_module.fh)
     root = logging.getLogger()
     saved_handlers, saved_level = list(root.handlers), root.level
     saved_graded = {name: logging.getLogger(name).level for name in LOGGER_LEVELS}
-    saved_filters = {name: list(logging.getLogger(name).filters) for name in FILTERED_LOGGERS}
+    saved_filters = {
+        name: list(logging.getLogger(name).filters) for name in FILTERED_LOGGERS
+    }
     configure_logging(debug)
     installed = logger_module.fh
     try:
@@ -270,10 +388,23 @@ def test_the_level_table_grades_every_configured_logger():
     debug was on, and how the whole of a debug-mode log got its volume.
     """
     assert set(LOGGER_LEVELS) == {
-        "alembic.runtime.migration", "apprise", "apscheduler", "engineio.server",
-        "ffsubsync.aligners", "ffsubsync.ffsubsync", "ffsubsync.speech_transformers",
-        "ffsubsync.subtitle_parser", "ga4mp.ga4mp", "git", "SignalRCoreClient",
-        "socketio.server", "srt", "subliminal", "subliminal_patch", "subzero", "websocket",
+        "alembic.runtime.migration",
+        "apprise",
+        "apscheduler",
+        "engineio.server",
+        "ffsubsync.aligners",
+        "ffsubsync.ffsubsync",
+        "ffsubsync.speech_transformers",
+        "ffsubsync.subtitle_parser",
+        "ga4mp.ga4mp",
+        "git",
+        "SignalRCoreClient",
+        "socketio.server",
+        "srt",
+        "subliminal",
+        "subliminal_patch",
+        "subzero",
+        "websocket",
     }
     for name, levels in LOGGER_LEVELS.items():
         assert len(levels) == 2, f"{name} is graded in one mode only"
@@ -281,7 +412,9 @@ def test_the_level_table_grades_every_configured_logger():
 
 
 @pytest.mark.parametrize("debug", [False, True])
-def test_configure_logging_applies_every_level_in_the_table(monkeypatch, tmp_path, debug):
+def test_configure_logging_applies_every_level_in_the_table(
+    monkeypatch, tmp_path, debug
+):
     expected = resolve_logger_levels(debug)
 
     with _configured(monkeypatch, tmp_path, debug):
@@ -289,12 +422,18 @@ def test_configure_logging_applies_every_level_in_the_table(monkeypatch, tmp_pat
             assert logging.getLogger(name).level == level, name
 
 
-@pytest.mark.parametrize("name,level,emitter", LOAD_BEARING_LINES,
-                         ids=[line[2] for line in LOAD_BEARING_LINES])
-def test_load_bearing_lines_survive_with_debug_off(monkeypatch, tmp_path, name, level, emitter):
+@pytest.mark.parametrize(
+    "name,level,emitter",
+    LOAD_BEARING_LINES,
+    ids=[line[2] for line in LOAD_BEARING_LINES],
+)
+def test_load_bearing_lines_survive_with_debug_off(
+    monkeypatch, tmp_path, name, level, emitter
+):
     with _configured(monkeypatch, tmp_path, debug=False):
         assert logging.getLogger(name).isEnabledFor(level), (
-            f"{emitter} would be missing from a normal install's log")
+            f"{emitter} would be missing from a normal install's log"
+        )
 
 
 def test_third_party_ceiling_holds_with_debug_on(monkeypatch, tmp_path):
@@ -334,7 +473,9 @@ def test_a_normal_install_ignores_verbose_loggers(monkeypatch):
         assert levels[name] == LOGGER_LEVELS[name][0], name
 
 
-def test_a_discarded_provider_is_reported_at_its_call_site_with_debug_off(monkeypatch, tmp_path):
+def test_a_discarded_provider_is_reported_at_its_call_site_with_debug_off(
+    monkeypatch, tmp_path
+):
     """`Provider 'x' is discarded` is the most useful of the lines a filed defect
     was diagnosed from, and it sits in the vendored fork, which used to be silenced
     to CRITICAL in a normal install. Pin the call site rather than only the table,
@@ -347,14 +488,18 @@ def test_a_discarded_provider_is_reported_at_its_call_site_with_debug_off(monkey
         try:
             pool = core.SZProviderPool({"stub"}, {})
             pool.discarded_providers = {"stub"}
-            assert pool.download_subtitle(SimpleNamespace(provider_name="stub")) is False
+            assert (
+                pool.download_subtitle(SimpleNamespace(provider_name="stub")) is False
+            )
         finally:
             logging.getLogger("subliminal_patch").removeHandler(handler)
 
     assert "Provider 'stub' is discarded" in [record.getMessage() for record in records]
 
 
-def test_terminating_a_provider_is_reported_at_its_call_site_with_debug_off(monkeypatch, tmp_path):
+def test_terminating_a_provider_is_reported_at_its_call_site_with_debug_off(
+    monkeypatch, tmp_path
+):
     """The other half of that pair, and the line a WARNING floor would have cost:
     `Terminating provider whisperai` is emitted at INFO, so the fork's floor has to
     admit INFO rather than WARNING for provider lifecycle to be readable.
@@ -377,6 +522,7 @@ def test_terminating_a_provider_is_reported_at_its_call_site_with_debug_off(monk
 # Expected transport noise
 # ---------------------------------------------------------------------------
 
+
 @pytest.fixture
 def real_app(monkeypatch):
     """app.app.create_app, as the server calls it, with the Socket.IO state put back.
@@ -388,7 +534,9 @@ def real_app(monkeypatch):
 
     socketio = app_module.socketio
     for name in ("server", "sockio_mw", "async_mode"):
-        monkeypatch.setattr(socketio, name, getattr(socketio, name, None), raising=False)
+        monkeypatch.setattr(
+            socketio, name, getattr(socketio, name, None), raising=False
+        )
     monkeypatch.setattr(socketio, "server_options", dict(socketio.server_options))
     return app_module.create_app
 
@@ -399,8 +547,9 @@ def _log_text(tmp_path):
 
 
 @pytest.mark.parametrize("debug", [False, True], ids=["normal", "debug"])
-def test_a_poll_for_a_socket_session_the_server_dropped_is_logged_only_in_debug(monkeypatch, tmp_path, real_app,
-                                                                               debug):
+def test_a_poll_for_a_socket_session_the_server_dropped_is_logged_only_in_debug(
+    monkeypatch, tmp_path, real_app, debug
+):
     """engineio logs the first poll for an unknown session at ERROR. A browser tab
     that missed its pings on an overloaded host sends exactly that, so a normal
     install's log must not read it as a fault.
@@ -412,7 +561,11 @@ def test_a_poll_for_a_socket_session_the_server_dropped_is_logged_only_in_debug(
     """
     monkeypatch.setattr(settings.general, "debug", False)
     with _configured(monkeypatch, tmp_path, debug):
-        response = real_app().test_client().get("/api/socket.io/?EIO=4&transport=polling&sid=bogus")
+        response = (
+            real_app()
+            .test_client()
+            .get("/api/socket.io/?EIO=4&transport=polling&sid=bogus")
+        )
         # A real transport fault on the same logger still gets through.
         logging.getLogger("engineio.server").error("post request handler error")
         written = _log_text(tmp_path)
@@ -453,11 +606,15 @@ def _removed_between_check_and_lookup(eio):
     return "gone", "'Session not found' gone"
 
 
-@pytest.mark.parametrize("session", [_closed_but_not_yet_removed, _removed_between_check_and_lookup],
-                         ids=["disconnected", "not-found"])
+@pytest.mark.parametrize(
+    "session",
+    [_closed_but_not_yet_removed, _removed_between_check_and_lookup],
+    ids=["disconnected", "not-found"],
+)
 @pytest.mark.parametrize("debug", [False, True], ids=["normal", "debug"])
-def test_a_poll_for_a_socket_session_the_server_has_closed_is_logged_only_in_debug(monkeypatch, tmp_path, real_app,
-                                                                                  session, debug):
+def test_a_poll_for_a_socket_session_the_server_has_closed_is_logged_only_in_debug(
+    monkeypatch, tmp_path, real_app, session, debug
+):
     """The same late poll reaches engineio's other wording when its session is
     closed but still listed, which is how an overloaded host leaves it, or gone
     by the time it is looked up. engineio logs either once at ERROR, under the
@@ -487,10 +644,16 @@ def test_reconfiguring_logging_does_not_stack_filters(monkeypatch, tmp_path):
             logger_module.fh.close()
             configure_logging(debug)
         logger_module.fh.close()
-        waitress_filters = [f for f in logging.getLogger("waitress").filters
-                            if isinstance(f, UnwantedWaitressMessageFilter)]
-        session_filters = [f for f in logging.getLogger("engineio.server").filters
-                           if isinstance(f, ExpiredSocketSessionFilter)]
+        waitress_filters = [
+            f
+            for f in logging.getLogger("waitress").filters
+            if isinstance(f, UnwantedWaitressMessageFilter)
+        ]
+        session_filters = [
+            f
+            for f in logging.getLogger("engineio.server").filters
+            if isinstance(f, ExpiredSocketSessionFilter)
+        ]
 
     assert len(waitress_filters) == 1
     assert len(session_filters) == 1
@@ -498,7 +661,9 @@ def test_reconfiguring_logging_does_not_stack_filters(monkeypatch, tmp_path):
     assert session_filters[0].debug is True
 
 
-def test_a_filter_from_an_earlier_import_of_the_logger_module_is_replaced(monkeypatch, tmp_path):
+def test_a_filter_from_an_earlier_import_of_the_logger_module_is_replaced(
+    monkeypatch, tmp_path
+):
     """The loggers outlive the module that filtered them. A test that imports the app
     under a mocked sys.modules runs configure_logging with its own copy of this
     module, then drops it, and that copy's filter stays on engineio.server. It is
@@ -507,17 +672,26 @@ def test_a_filter_from_an_earlier_import_of_the_logger_module_is_replaced(monkey
     the debug run is meant to keep."""
     # The same name in the same module, and nothing else in common, which is what
     # a dropped copy of the module leaves behind.
-    stale_class = type(ExpiredSocketSessionFilter.__name__, (logging.Filter,), {
-        "__module__": ExpiredSocketSessionFilter.__module__,
-        "__qualname__": ExpiredSocketSessionFilter.__qualname__,
-        "filter": lambda self, record: False,
-    })
+    stale_class = type(
+        ExpiredSocketSessionFilter.__name__,
+        (logging.Filter,),
+        {
+            "__module__": ExpiredSocketSessionFilter.__module__,
+            "__qualname__": ExpiredSocketSessionFilter.__qualname__,
+            "filter": lambda self, record: False,
+        },
+    )
     session_logger = logging.getLogger("engineio.server")
-    monkeypatch.setattr(session_logger, "filters", [*session_logger.filters, stale_class()])
+    monkeypatch.setattr(
+        session_logger, "filters", [*session_logger.filters, stale_class()]
+    )
 
     with _configured(monkeypatch, tmp_path, debug=True):
-        installed = [type(f) for f in session_logger.filters
-                     if type(f).__qualname__ == ExpiredSocketSessionFilter.__qualname__]
+        installed = [
+            type(f)
+            for f in session_logger.filters
+            if type(f).__qualname__ == ExpiredSocketSessionFilter.__qualname__
+        ]
 
     assert installed == [ExpiredSocketSessionFilter]
 
@@ -541,9 +715,14 @@ class _Clock:
 
 
 def _rotating_handler(tmp_path, clock, max_bytes=200, backup_count=7):
-    handler = SizeAndTimeRotatingFileHandler(str(tmp_path / "bazarr.log"), maxBytes=max_bytes,
-                                             backupCount=backup_count, delay=True, encoding="utf-8",
-                                             utc=True)
+    handler = SizeAndTimeRotatingFileHandler(
+        str(tmp_path / "bazarr.log"),
+        maxBytes=max_bytes,
+        backupCount=backup_count,
+        delay=True,
+        encoding="utf-8",
+        utc=True,
+    )
     handler.clock = clock
     handler.rolloverAt = handler.computeRollover(clock())
     handler.setFormatter(logging.Formatter("%(message)s"))
@@ -553,7 +732,9 @@ def _rotating_handler(tmp_path, clock, max_bytes=200, backup_count=7):
 def _write(handler, number):
     """One record of exactly 100 bytes with its newline, so two fill a 200-byte limit."""
     message = f"record {number}".ljust(99, ".")
-    handler.handle(logging.LogRecord("rotation-test", logging.INFO, __file__, 0, message, (), None))
+    handler.handle(
+        logging.LogRecord("rotation-test", logging.INFO, __file__, 0, message, (), None)
+    )
 
 
 def _records(path):
@@ -615,15 +796,21 @@ def test_midnight_after_size_rolls_takes_the_next_number_for_that_day(tmp_path):
         handler.close()
 
     assert _rolled(handler) == [
-        "bazarr.log.2026-09-25", "bazarr.log.2026-09-25.1", "bazarr.log.2026-09-25.2",
+        "bazarr.log.2026-09-25",
+        "bazarr.log.2026-09-25.1",
+        "bazarr.log.2026-09-25.2",
         "bazarr.log.2026-09-26",
     ]
     assert _records(tmp_path / "bazarr.log.2026-09-25.2") == ["record 4"]
     assert _records(tmp_path / "bazarr.log.2026-09-26") == ["record 5", "record 6"]
     # Reading the rolled files in the order pruning uses, then the live file, is
     # reading the log in the order it was written.
-    written = [record for _, _, path in handler.rolled_files() for record in _records(path)]
-    assert written + _records(tmp_path / "bazarr.log") == [f"record {n}" for n in range(8)]
+    written = [
+        record for _, _, path in handler.rolled_files() for record in _records(path)
+    ]
+    assert written + _records(tmp_path / "bazarr.log") == [
+        f"record {n}" for n in range(8)
+    ]
 
 
 def test_a_day_that_never_reaches_the_limit_keeps_the_name_it_always_had(tmp_path):
@@ -648,10 +835,20 @@ def test_pruning_keeps_the_newest_rolled_files_by_day_and_number(tmp_path):
     mtime after a copy or a restore, so both would keep the wrong files. Names the
     handler could not have written are neither counted nor deleted.
     """
-    ours = ["bazarr.log.2026-09-20", "bazarr.log.2026-09-21", "bazarr.log.2026-09-25",
-            "bazarr.log.2026-09-25.2", "bazarr.log.2026-09-25.9", "bazarr.log.2026-09-25.10"]
-    not_ours = ["bazarr.log.2026-09-01.gz", "bazarr.log.old", "other.log.2026-09-01",
-                "bazarr.log.2026-09-02.0"]
+    ours = [
+        "bazarr.log.2026-09-20",
+        "bazarr.log.2026-09-21",
+        "bazarr.log.2026-09-25",
+        "bazarr.log.2026-09-25.2",
+        "bazarr.log.2026-09-25.9",
+        "bazarr.log.2026-09-25.10",
+    ]
+    not_ours = [
+        "bazarr.log.2026-09-01.gz",
+        "bazarr.log.old",
+        "other.log.2026-09-01",
+        "bazarr.log.2026-09-02.0",
+    ]
     for age, name in enumerate(ours + not_ours):
         path = tmp_path / name
         path.write_text(name + "\n", encoding="utf-8")
@@ -666,7 +863,9 @@ def test_pruning_keeps_the_newest_rolled_files_by_day_and_number(tmp_path):
         handler.close()
 
     assert _rolled(handler) == [
-        "bazarr.log.2026-09-25.9", "bazarr.log.2026-09-25.10", "bazarr.log.2026-09-25.11",
+        "bazarr.log.2026-09-25.9",
+        "bazarr.log.2026-09-25.10",
+        "bazarr.log.2026-09-25.11",
     ]
     assert _records(tmp_path / "bazarr.log.2026-09-25.11") == ["record 0", "record 1"]
     for name in not_ours:
@@ -712,7 +911,9 @@ def test_empty_log_after_a_size_roll_keeps_both_rolled_files(monkeypatch, tmp_pa
     assert "BAZARR Log file emptied" in live
 
 
-def test_emptying_the_log_again_with_nothing_new_keeps_the_real_days(monkeypatch, tmp_path):
+def test_emptying_the_log_again_with_nothing_new_keeps_the_real_days(
+    monkeypatch, tmp_path
+):
     """empty_log() writes a note after it truncates, so the file is never empty
     when the next click comes. Rolling that note each time would push one real
     day out per click; a click after real records still keeps them."""
@@ -725,14 +926,19 @@ def test_emptying_the_log_again_with_nothing_new_keeps_the_real_days(monkeypatch
         record_logger.info("record before the first empty")
         for _ in range(3):
             empty_log()
-        after_clicks = [os.path.basename(path) for _, _, path in logger_module.fh.rolled_files()]
+        after_clicks = [
+            os.path.basename(path) for _, _, path in logger_module.fh.rolled_files()
+        ]
         record_logger.info("record after the clicks")
         empty_log()
         after_records = logger_module.fh.rolled_files()
 
     # The first click rolled the real record; the next two had nothing to keep.
     assert len(after_clicks) == 3
-    assert "bazarr.log.2026-09-21" in after_clicks and "bazarr.log.2026-09-22" in after_clicks
+    assert (
+        "bazarr.log.2026-09-21" in after_clicks
+        and "bazarr.log.2026-09-22" in after_clicks
+    )
     newest = open(after_records[-1][2], encoding="utf-8").read()
     assert "record after the clicks" in newest
 
@@ -775,11 +981,18 @@ def budapest_time():
         time.tzset()
 
 
-def test_a_size_roll_before_the_spring_dst_switch_is_named_for_its_own_day(tmp_path, budapest_time):
+def test_a_size_roll_before_the_spring_dst_switch_is_named_for_its_own_day(
+    tmp_path, budapest_time
+):
     # 2026-03-29 01:30 CET, half an hour before clocks go forward.
     clock = _Clock(1774744200)
-    handler = SizeAndTimeRotatingFileHandler(str(tmp_path / "bazarr.log"), maxBytes=200, backupCount=7,
-                                             delay=True, encoding="utf-8")
+    handler = SizeAndTimeRotatingFileHandler(
+        str(tmp_path / "bazarr.log"),
+        maxBytes=200,
+        backupCount=7,
+        delay=True,
+        encoding="utf-8",
+    )
     handler.clock = clock
     handler.rolloverAt = handler.computeRollover(clock())
     handler.setFormatter(logging.Formatter("%(message)s"))
@@ -792,13 +1005,16 @@ def test_a_size_roll_before_the_spring_dst_switch_is_named_for_its_own_day(tmp_p
     assert _rolled(handler) == ["bazarr.log.2026-03-29"]
 
 
-def test_a_restart_after_the_autumn_dst_switch_names_the_old_file_for_its_day(tmp_path, budapest_time):
+def test_a_restart_after_the_autumn_dst_switch_names_the_old_file_for_its_day(
+    tmp_path, budapest_time
+):
     live = tmp_path / "bazarr.log"
     live.write_text("from a summer day\n", encoding="utf-8")
     # Last written 2026-10-24 12:00 CEST; the restart comes on 2026-11-10 in CET.
     os.utime(live, (1792836000, 1792836000))
-    handler = SizeAndTimeRotatingFileHandler(str(live), maxBytes=10_000, backupCount=7, delay=True,
-                                             encoding="utf-8")
+    handler = SizeAndTimeRotatingFileHandler(
+        str(live), maxBytes=10_000, backupCount=7, delay=True, encoding="utf-8"
+    )
     handler.clock = _Clock(1794297600)
     handler.setFormatter(logging.Formatter("%(message)s"))
     try:
@@ -813,8 +1029,14 @@ def test_a_restart_rolls_an_old_live_file_under_its_own_day(tmp_path):
     live = tmp_path / "bazarr.log"
     live.write_text("from yesterday\n", encoding="utf-8")
     os.utime(live, (DAY - 12 * HOUR, DAY - 12 * HOUR))
-    handler = SizeAndTimeRotatingFileHandler(str(live), maxBytes=10_000, backupCount=7, delay=True,
-                                             encoding="utf-8", utc=True)
+    handler = SizeAndTimeRotatingFileHandler(
+        str(live),
+        maxBytes=10_000,
+        backupCount=7,
+        delay=True,
+        encoding="utf-8",
+        utc=True,
+    )
     handler.clock = _Clock(DAY + 10 * HOUR)
     handler.setFormatter(logging.Formatter("%(message)s"))
     try:
@@ -826,8 +1048,12 @@ def test_a_restart_rolls_an_old_live_file_under_its_own_day(tmp_path):
     assert _records(live) == ["record 0"]
 
 
-@pytest.mark.parametrize("stepped_to", [DAY - 24 * HOUR + 10 * HOUR, 0], ids=["a day back", "to 1970"])
-def test_a_clock_stepping_back_does_not_give_a_size_roll_an_older_day(tmp_path, stepped_to):
+@pytest.mark.parametrize(
+    "stepped_to", [DAY - 24 * HOUR + 10 * HOUR, 0], ids=["a day back", "to 1970"]
+)
+def test_a_clock_stepping_back_does_not_give_a_size_roll_an_older_day(
+    tmp_path, stepped_to
+):
     """A misnamed file sorts oldest, and pruning deletes it first."""
     clock = _Clock(DAY + 10 * HOUR)
     handler = _rotating_handler(tmp_path, clock, backup_count=2)
@@ -868,12 +1094,17 @@ def test_a_failed_roll_keeps_every_record_says_so_once_and_backs_off(tmp_path, c
 
     notices = capsys.readouterr().err.count("could not roll")
     assert notices == 1
-    written = [record for _, _, path in handler.rolled_files() for record in _records(path)]
-    assert written + _records(tmp_path / "bazarr.log") == [f"record {n}" for n in range(12)]
+    written = [
+        record for _, _, path in handler.rolled_files() for record in _records(path)
+    ]
+    assert written + _records(tmp_path / "bazarr.log") == [
+        f"record {n}" for n in range(12)
+    ]
 
 
-def test_a_rolled_file_that_cannot_be_deleted_is_reported_once_and_pruning_goes_on(monkeypatch, tmp_path,
-                                                                                    capsys):
+def test_a_rolled_file_that_cannot_be_deleted_is_reported_once_and_pruning_goes_on(
+    monkeypatch, tmp_path, capsys
+):
     """An old file pruning cannot delete used to be skipped in silence, so the
     folder kept one file more than backup_count for good and nobody knew why."""
     for day in ("2026-09-20", "2026-09-21", "2026-09-22"):
@@ -887,7 +1118,9 @@ def test_a_rolled_file_that_cannot_be_deleted_is_reported_once_and_pruning_goes_
         remove(path)
 
     monkeypatch.setattr(logger_module.os, "remove", refuse_the_oldest)
-    handler = _rotating_handler(tmp_path, _Clock(DAY + 10 * HOUR), max_bytes=1000, backup_count=3)
+    handler = _rotating_handler(
+        tmp_path, _Clock(DAY + 10 * HOUR), max_bytes=1000, backup_count=3
+    )
     handler.setFormatter(logging.Formatter("%(levelname)s %(message)s"))
     live = tmp_path / "bazarr.log"
     try:
@@ -904,7 +1137,10 @@ def test_a_rolled_file_that_cannot_be_deleted_is_reported_once_and_pruning_goes_
     # Both rolls happened, the stuck file is kept, and the second roll still
     # pruned the next oldest.
     assert _rolled(handler) == [
-        "bazarr.log.2026-09-20", "bazarr.log.2026-09-22", "bazarr.log.2026-09-25", "bazarr.log.2026-09-25.1",
+        "bazarr.log.2026-09-20",
+        "bazarr.log.2026-09-22",
+        "bazarr.log.2026-09-25",
+        "bazarr.log.2026-09-25.1",
     ]
     # Once on stderr, and once at the top of the live file that roll started.
     assert capsys.readouterr().err.count("could not delete") == 1
@@ -916,8 +1152,12 @@ def test_a_rolled_file_that_cannot_be_deleted_is_reported_once_and_pruning_goes_
     assert after_second_prune.startswith("INFO record 2")
 
 
-def test_an_unreadable_log_folder_is_reported_once_and_the_roll_still_happens(tmp_path, capsys):
-    handler = _rotating_handler(tmp_path, _Clock(DAY + 10 * HOUR), max_bytes=1000, backup_count=3)
+def test_an_unreadable_log_folder_is_reported_once_and_the_roll_still_happens(
+    tmp_path, capsys
+):
+    handler = _rotating_handler(
+        tmp_path, _Clock(DAY + 10 * HOUR), max_bytes=1000, backup_count=3
+    )
 
     def unreadable():
         raise PermissionError(13, "Permission denied", str(tmp_path))
@@ -931,18 +1171,26 @@ def test_an_unreadable_log_folder_is_reported_once_and_the_roll_still_happens(tm
         handler.close()
 
     assert sorted(os.listdir(tmp_path)) == [
-        "bazarr.log.2026-09-25", "bazarr.log.2026-09-25.1", "bazarr.log.2026-09-25.2",
+        "bazarr.log.2026-09-25",
+        "bazarr.log.2026-09-25.1",
+        "bazarr.log.2026-09-25.2",
     ]
     assert capsys.readouterr().err.count("could not list") == 1
     # The notice went into the file the first failed prune started.
-    assert "could not list" in (tmp_path / "bazarr.log.2026-09-25.1").read_text(encoding="utf-8")
-    assert "could not list" not in (tmp_path / "bazarr.log.2026-09-25.2").read_text(encoding="utf-8")
+    assert "could not list" in (tmp_path / "bazarr.log.2026-09-25.1").read_text(
+        encoding="utf-8"
+    )
+    assert "could not list" not in (tmp_path / "bazarr.log.2026-09-25.2").read_text(
+        encoding="utf-8"
+    )
 
 
 def test_a_prune_failure_that_clears_and_comes_back_is_reported_again(tmp_path, capsys):
     """Once a prune works, the failure it had is over. If the same trouble returns
     later it is news again, and staying quiet about it would hide it for good."""
-    handler = _rotating_handler(tmp_path, _Clock(DAY + 10 * HOUR), max_bytes=1000, backup_count=3)
+    handler = _rotating_handler(
+        tmp_path, _Clock(DAY + 10 * HOUR), max_bytes=1000, backup_count=3
+    )
     listing = handler.getFilesToDelete
     # The first roll cannot list the folder, the second can, the third cannot.
     unreadable_on_roll = iter([True, False, True])
@@ -963,8 +1211,12 @@ def test_a_prune_failure_that_clears_and_comes_back_is_reported_again(tmp_path, 
         handler.close()
 
     assert capsys.readouterr().err.count("could not list") == 2
-    assert "could not list" in (tmp_path / "bazarr.log.2026-09-25.1").read_text(encoding="utf-8")
-    assert "could not list" not in (tmp_path / "bazarr.log.2026-09-25.2").read_text(encoding="utf-8")
+    assert "could not list" in (tmp_path / "bazarr.log.2026-09-25.1").read_text(
+        encoding="utf-8"
+    )
+    assert "could not list" not in (tmp_path / "bazarr.log.2026-09-25.2").read_text(
+        encoding="utf-8"
+    )
     assert "could not list" in (tmp_path / "bazarr.log").read_text(encoding="utf-8")
 
 
@@ -981,7 +1233,9 @@ def test_something_in_the_way_of_a_name_is_stepped_over(tmp_path):
     assert (tmp_path / "bazarr.log.2026-09-25").is_dir()
 
 
-def test_configure_logging_sizes_the_file_handler_from_the_settings(monkeypatch, tmp_path):
+def test_configure_logging_sizes_the_file_handler_from_the_settings(
+    monkeypatch, tmp_path
+):
     monkeypatch.setattr(logger_module.settings.log, "max_file_size_mb", 5)
     monkeypatch.setattr(logger_module.settings.log, "backup_count", 3)
 
@@ -993,18 +1247,22 @@ def test_configure_logging_sizes_the_file_handler_from_the_settings(monkeypatch,
         assert handler.baseFilename == str(tmp_path / "bazarr.log")
 
 
-@pytest.mark.parametrize("key,stored,expected_index,expected", [
-    ("max_file_size_mb", 0, 0, 1 * 1024 * 1024),
-    ("max_file_size_mb", 5000, 0, 1024 * 1024 * 1024),
-    ("max_file_size_mb", "not a number", 0, 32 * 1024 * 1024),
-    ("max_file_size_mb", None, 0, 32 * 1024 * 1024),
-    ("max_file_size_mb", True, 0, 32 * 1024 * 1024),
-    ("backup_count", 0, 1, 1),
-    ("backup_count", 1000, 1, 100),
-    ("backup_count", "7", 1, 7),
-])
-def test_an_unusable_rotation_setting_stays_inside_the_bounds(monkeypatch, key, stored, expected_index,
-                                                              expected):
+@pytest.mark.parametrize(
+    "key,stored,expected_index,expected",
+    [
+        ("max_file_size_mb", 0, 0, 1 * 1024 * 1024),
+        ("max_file_size_mb", 5000, 0, 1024 * 1024 * 1024),
+        ("max_file_size_mb", "not a number", 0, 32 * 1024 * 1024),
+        ("max_file_size_mb", None, 0, 32 * 1024 * 1024),
+        ("max_file_size_mb", True, 0, 32 * 1024 * 1024),
+        ("backup_count", 0, 1, 1),
+        ("backup_count", 1000, 1, 100),
+        ("backup_count", "7", 1, 7),
+    ],
+)
+def test_an_unusable_rotation_setting_stays_inside_the_bounds(
+    monkeypatch, key, stored, expected_index, expected
+):
     """A value only the validator should have seen can still not remove the ceiling."""
     monkeypatch.setattr(logger_module.settings.log, key, stored)
 
@@ -1031,11 +1289,16 @@ def _validated(tmp_path, name, value):
     return loaded
 
 
-@pytest.mark.parametrize("name,default,lowest,highest", [
-    ("log.max_file_size_mb", 32, 1, 1024),
-    ("log.backup_count", 7, 1, 100),
-])
-def test_the_rotation_validators_hold_their_default_and_bounds(tmp_path, name, default, lowest, highest):
+@pytest.mark.parametrize(
+    "name,default,lowest,highest",
+    [
+        ("log.max_file_size_mb", 32, 1, 1024),
+        ("log.backup_count", 7, 1, 100),
+    ],
+)
+def test_the_rotation_validators_hold_their_default_and_bounds(
+    tmp_path, name, default, lowest, highest
+):
     validator = _rotation_validator(name)
     assert validator.default == default
     assert validator.must_exist is True
@@ -1064,9 +1327,13 @@ def test_a_config_written_before_the_rotation_settings_gets_their_defaults(tmp_p
     assert loaded.log.backup_count == 7
 
 
-def test_applying_the_rotation_settings_updates_the_running_handler(monkeypatch, tmp_path):
+def test_applying_the_rotation_settings_updates_the_running_handler(
+    monkeypatch, tmp_path
+):
     """Without this a smaller limit would wait for the next restart to hold."""
-    handler = _rotating_handler(tmp_path, _Clock(DAY), max_bytes=32 * 1024 * 1024, backup_count=7)
+    handler = _rotating_handler(
+        tmp_path, _Clock(DAY), max_bytes=32 * 1024 * 1024, backup_count=7
+    )
     monkeypatch.setattr(logger_module, "fh", handler)
     monkeypatch.setattr(logger_module.settings.log, "max_file_size_mb", 4)
     monkeypatch.setattr(logger_module.settings.log, "backup_count", 2)
@@ -1080,12 +1347,17 @@ def test_applying_the_rotation_settings_updates_the_running_handler(monkeypatch,
     assert handler.backupCount == 2
 
 
-@pytest.mark.parametrize("key,submitted,applies", [
-    ("settings-log-max_file_size_mb", "4", True),
-    ("settings-log-backup_count", "2", True),
-    ("settings-log-ignore_case", "true", False),
-])
-def test_saving_a_rotation_setting_reapplies_the_limits(monkeypatch, key, submitted, applies):
+@pytest.mark.parametrize(
+    "key,submitted,applies",
+    [
+        ("settings-log-max_file_size_mb", "4", True),
+        ("settings-log-backup_count", "2", True),
+        ("settings-log-ignore_case", "true", False),
+    ],
+)
+def test_saving_a_rotation_setting_reapplies_the_limits(
+    monkeypatch, key, submitted, applies
+):
     """save_settings imports the logger when it runs, so patch the module it will get."""
 
     class _Update:
@@ -1095,24 +1367,34 @@ def test_saving_a_rotation_setting_reapplies_the_limits(monkeypatch, key, submit
     live_config = importlib.import_module("app.config")
     live_logger = importlib.import_module("app.logger")
     applied = []
-    monkeypatch.setattr(live_logger, "apply_log_rotation_settings", lambda: applied.append(key))
+    monkeypatch.setattr(
+        live_logger, "apply_log_rotation_settings", lambda: applied.append(key)
+    )
     section_key = key.split("-")[-1]
-    monkeypatch.setattr(live_config.settings.log, section_key, live_config.settings.log[section_key])
+    monkeypatch.setattr(
+        live_config.settings.log, section_key, live_config.settings.log[section_key]
+    )
     monkeypatch.setattr(live_config, "write_config", lambda: True)
     monkeypatch.setattr(live_config, "validate_log_regex", lambda: None)
     monkeypatch.setattr(live_config.settings.validators, "validate", lambda: None)
-    monkeypatch.setitem(sys.modules, "app.database", SimpleNamespace(
-        database=SimpleNamespace(execute=lambda _statement: None),
-        update=lambda _model: _Update(),
-        System=object,
-    ))
+    monkeypatch.setitem(
+        sys.modules,
+        "app.database",
+        SimpleNamespace(
+            database=SimpleNamespace(execute=lambda _statement: None),
+            update=lambda _model: _Update(),
+            System=object,
+        ),
+    )
 
     live_config.save_settings([(key, [submitted])])
 
     assert applied == ([key] if applies else [])
 
 
-def test_the_provider_failure_line_reaches_the_file_redacted_and_on_one_line(monkeypatch, tmp_path):
+def test_the_provider_failure_line_reaches_the_file_redacted_and_on_one_line(
+    monkeypatch, tmp_path
+):
     """The one line a provider failure now writes includes the exception's
     message, which can carry a URL with credentials in it, so it has to pass
     the same redaction as any other record, and stay a single line."""
@@ -1141,7 +1423,8 @@ def test_the_provider_failure_line_reaches_the_file_redacted_and_on_one_line(mon
     root.addHandler(handler)
     try:
         error = DownloadLimitExceeded(
-            "quota reached, details at https://example.invalid/quota?apikey=SECRET123")
+            "quota reached, details at https://example.invalid/quota?apikey=SECRET123"
+        )
         get_providers.provider_throttle("fixture_provider", error, operation="search")
     finally:
         root.removeHandler(handler)
@@ -1154,7 +1437,9 @@ def test_the_provider_failure_line_reaches_the_file_redacted_and_on_one_line(mon
     assert "Not using it" in line
 
 
-def test_a_plugin_class_name_that_is_not_an_identifier_never_reaches_the_line(monkeypatch, tmp_path):
+def test_a_plugin_class_name_that_is_not_an_identifier_never_reaches_the_line(
+    monkeypatch, tmp_path
+):
     """A plugin supplies the remote class name, and the file formatter does
     not escape newlines, so a name carrying one would split the one line
     across two physical lines and let a forged record masquerade as a real
@@ -1185,8 +1470,11 @@ def test_a_plugin_class_name_that_is_not_an_identifier_never_reaches_the_line(mo
     root = _logging.getLogger()
     root.addHandler(handler)
     try:
-        error = WorkerError("plugin fixture failure", remote_class_name="Key\nERROR | forged line",
-                            code="provider")
+        error = WorkerError(
+            "plugin fixture failure",
+            remote_class_name="Key\nERROR | forged line",
+            code="provider",
+        )
         get_providers.provider_throttle("fixture_provider", error, operation="search")
     finally:
         root.removeHandler(handler)

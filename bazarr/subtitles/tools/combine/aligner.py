@@ -6,8 +6,8 @@ from statistics import median
 
 @dataclass(frozen=True)
 class AlignmentMode:
-    kind: str            # "sibling" | "offset" | "overlap"
-    offset_ms: int = 0   # for "offset" only; 0 otherwise
+    kind: str  # "sibling" | "offset" | "overlap"
+    offset_ms: int = 0  # for "offset" only; 0 otherwise
 
 
 _SIBLING_LEN_TOL = 2

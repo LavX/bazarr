@@ -1,4 +1,5 @@
 """The whisper_fallback override column: additive, idempotent, reversible on SQLite and PostgreSQL."""
+
 import ast
 import importlib.util
 import os
@@ -20,7 +21,9 @@ ROOT = Path(__file__).parents[2]
 
 def _migration():
     path = ROOT / "migrations/versions/c7e4a9b1d208_whisper_fallback_override.py"
-    spec = importlib.util.spec_from_file_location("whisper_fallback_override_migration", path)
+    spec = importlib.util.spec_from_file_location(
+        "whisper_fallback_override_migration", path
+    )
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -51,7 +54,11 @@ def _shape(connection):
             for i in inspector.get_indexes(table)
         )
         foreign_keys = sorted(
-            (tuple(f["constrained_columns"]), f["referred_table"], (f.get("options") or {}).get("ondelete"))
+            (
+                tuple(f["constrained_columns"]),
+                f["referred_table"],
+                (f.get("options") or {}).get("ondelete"),
+            )
             for f in inspector.get_foreign_keys(table)
         )
         state[table] = (columns, indexes, foreign_keys)
@@ -132,15 +139,24 @@ def _exercise(connection, reference):
         assert column["nullable"] is True
         assert column["default"] is None
         assert isinstance(column["type"], sa.Boolean)
-        assert connection.execute(sa.text(f"SELECT {COLUMN} FROM {table} WHERE id = 1")).scalar() is None
+        assert (
+            connection.execute(
+                sa.text(f"SELECT {COLUMN} FROM {table} WHERE id = 1")
+            ).scalar()
+            is None
+        )
 
     assert _shape(connection) == reference
 
     for table in TABLES:
         connection.execute(sa.text(f"UPDATE {table} SET {COLUMN} = true WHERE id = 1"))
-        assert connection.execute(sa.text(f"SELECT {COLUMN} FROM {table} WHERE id = 1")).scalar() in (True, 1)
+        assert connection.execute(
+            sa.text(f"SELECT {COLUMN} FROM {table} WHERE id = 1")
+        ).scalar() in (True, 1)
         connection.execute(sa.text(f"UPDATE {table} SET {COLUMN} = false WHERE id = 1"))
-        assert connection.execute(sa.text(f"SELECT {COLUMN} FROM {table} WHERE id = 1")).scalar() in (False, 0)
+        assert connection.execute(
+            sa.text(f"SELECT {COLUMN} FROM {table} WHERE id = 1")
+        ).scalar() in (False, 0)
 
     with Operations.context(context):
         migration.downgrade()
@@ -154,7 +170,9 @@ def _exercise(connection, reference):
     if connection.dialect.name == "sqlite":
         connection.execute(sa.text("PRAGMA foreign_keys = ON"))
     connection.execute(sa.text("DELETE FROM table_shows WHERE id = 1"))
-    assert connection.execute(sa.text("SELECT COUNT(*) FROM table_episodes")).scalar() == 0
+    assert (
+        connection.execute(sa.text("SELECT COUNT(*) FROM table_episodes")).scalar() == 0
+    )
 
 
 @contextmanager
@@ -209,7 +227,9 @@ def test_upgrading_a_current_schema_is_noop(tmp_path):
         _build(connection)
         before = _shape(connection)
         migration = _migration()
-        with Operations.context(MigrationContext.configure(connection, opts={"render_as_batch": True})):
+        with Operations.context(
+            MigrationContext.configure(connection, opts={"render_as_batch": True})
+        ):
             migration.upgrade()
         assert _shape(connection) == before
 
@@ -219,7 +239,11 @@ def test_migration_is_on_single_alembic_head():
     for path in (ROOT / "migrations/versions").glob("*.py"):
         revision, down = None, ()
         for node in ast.parse(path.read_text(encoding="utf-8")).body:
-            if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+            if (
+                isinstance(node, ast.Assign)
+                and len(node.targets) == 1
+                and isinstance(node.targets[0], ast.Name)
+            ):
                 if node.targets[0].id == "revision":
                     revision = ast.literal_eval(node.value)
                 elif node.targets[0].id == "down_revision":
@@ -227,7 +251,9 @@ def test_migration_is_on_single_alembic_head():
                     down = value if isinstance(value, tuple) else (value,)
         if revision:
             parents_of[revision] = tuple(item for item in down if item)
-    heads = set(parents_of) - {parent for parents in parents_of.values() for parent in parents}
+    heads = set(parents_of) - {
+        parent for parents in parents_of.values() for parent in parents
+    }
     assert len(heads) == 1, f"expected a single head, found {sorted(heads)}"
     reachable, pending = set(), [heads.pop()]
     while pending:

@@ -67,7 +67,11 @@ def _max_host_reply_payload_bytes(capability: str) -> int:
 def _host_reply_write_timeout(text_len: int) -> float:
     if text_len <= _MAX_HOST_REPLY_PAYLOAD_BYTES:
         return _HOST_REPLY_WRITE_SECONDS
-    return max(_HOST_REPLY_WRITE_SECONDS, _HOST_REPLY_WRITE_SECONDS + (text_len / (512 * 1024)))
+    return max(
+        _HOST_REPLY_WRITE_SECONDS, _HOST_REPLY_WRITE_SECONDS + (text_len / (512 * 1024))
+    )
+
+
 # What the stdout reader may hold ahead of the request thread, by bytes and by pieces. Past either it
 # stops reading, so the pipe fills and the worker's own writes wait: a worker cannot grow the host's
 # memory by writing while nothing is consuming (during a host call, or between requests). A reply is
@@ -87,7 +91,11 @@ class _BoundedChunks:
     ``alive`` says the process is gone, so a killed worker never leaves a reader thread stuck.
     """
 
-    def __init__(self, max_bytes: int = _STDOUT_QUEUE_MAX_BYTES, max_chunks: int = _STDOUT_QUEUE_MAX_CHUNKS):
+    def __init__(
+        self,
+        max_bytes: int = _STDOUT_QUEUE_MAX_BYTES,
+        max_chunks: int = _STDOUT_QUEUE_MAX_CHUNKS,
+    ):
         self._items: collections.deque = collections.deque()
         self._bytes = 0
         self._max_bytes = max_bytes
@@ -102,8 +110,14 @@ class _BoundedChunks:
     def put(self, item, alive=lambda: True) -> None:
         size = len(item) if isinstance(item, str) else 0
         with self._cond:
-            while size and self._items and (
-                    len(self._items) >= self._max_chunks or self._bytes + size > self._max_bytes):
+            while (
+                size
+                and self._items
+                and (
+                    len(self._items) >= self._max_chunks
+                    or self._bytes + size > self._max_bytes
+                )
+            ):
                 if not alive():
                     return
                 self._cond.wait(0.2)
@@ -148,8 +162,16 @@ class WorkerError(RuntimeError):
     inside the plugin, which distinguishes a real file fault from the
     PermissionError the plugins raise themselves for a refused login."""
 
-    def __init__(self, message, *, remote_class_name=None, code=None, retryable=False,
-                 remote_traceback=None, remote_errno=None):
+    def __init__(
+        self,
+        message,
+        *,
+        remote_class_name=None,
+        code=None,
+        retryable=False,
+        remote_traceback=None,
+        remote_errno=None,
+    ):
         super().__init__(message)
         self.remote_class_name = remote_class_name
         self.code = code
@@ -190,7 +212,11 @@ def _raise_worker_error(payload):
     retryable = payload.get("retryable", False)
     retryable = retryable if isinstance(retryable, bool) else False
     message = payload.get("message")
-    message = message if isinstance(message, str) and message else code or "worker request failed"
+    message = (
+        message
+        if isinstance(message, str) and message
+        else code or "worker request failed"
+    )
     # The worker cannot scrub: its runner deliberately imports no Bazarr
     # module so it can run under a provider venv. The host does it, and both
     # the message and the plugin's traceback are log-bound and API-bound.
@@ -199,14 +225,27 @@ def _raise_worker_error(payload):
     # a reply without them, or a transport failure, is logged as before, with
     # the class and message alone.
     remote_traceback = payload.get("traceback")
-    remote_traceback = remote_traceback if isinstance(remote_traceback, str) and remote_traceback else None
+    remote_traceback = (
+        remote_traceback
+        if isinstance(remote_traceback, str) and remote_traceback
+        else None
+    )
     if remote_traceback is not None:
         remote_traceback = scrub_text(remote_traceback)
     remote_errno = payload.get("errno")
-    remote_errno = (remote_errno if isinstance(remote_errno, int)
-                    and not isinstance(remote_errno, bool) else None)
-    error = WorkerError(message, remote_class_name=remote_name, code=code, retryable=retryable,
-                       remote_traceback=remote_traceback, remote_errno=remote_errno)
+    remote_errno = (
+        remote_errno
+        if isinstance(remote_errno, int) and not isinstance(remote_errno, bool)
+        else None
+    )
+    error = WorkerError(
+        message,
+        remote_class_name=remote_name,
+        code=code,
+        retryable=retryable,
+        remote_traceback=remote_traceback,
+        remote_errno=remote_errno,
+    )
     if code != "provider":
         raise error
 
@@ -236,12 +275,18 @@ def _raise_worker_error(payload):
     # one. The class and message alone lose it at the boundary, and it is what
     # decides how long the backoff keeps the provider out.
     retry_after = payload.get("retry_after")
-    retry_after = (retry_after if isinstance(retry_after, (int, float))
-                   and not isinstance(retry_after, bool)
-                   and 0 < retry_after < float("inf") else None)
+    retry_after = (
+        retry_after
+        if isinstance(retry_after, (int, float))
+        and not isinstance(retry_after, bool)
+        and 0 < retry_after < float("inf")
+        else None
+    )
     if retry_after is not None:
         try:
-            raise exception_type(message, retry_after=min(86400.0, float(retry_after))) from error
+            raise exception_type(
+                message, retry_after=min(86400.0, float(retry_after))
+            ) from error
         except TypeError:
             pass
     raise exception_type(message) from error
@@ -278,14 +323,19 @@ _unreaped_survivors: "set[ProviderWorkerClient]" = set()
 _SIGKILL = getattr(signal, "SIGKILL", None)
 
 
-def live_workers(provider_id: str | None = None, release: str | None = None) -> "list[ProviderWorkerClient]":
+def live_workers(
+    provider_id: str | None = None, release: str | None = None
+) -> "list[ProviderWorkerClient]":
     """The started workers of one plugin, or of one release of it, so a release that is being replaced or
     stopped can be found by its key. A client without a release key matches only a lookup that names none."""
     with _live_clients_lock:
         found = list(_live_clients)
-    return [client for client in found
-            if (provider_id is None or client.provider_id == provider_id)
-            and (release is None or client.release == release)]
+    return [
+        client
+        for client in found
+        if (provider_id is None or client.provider_id == provider_id)
+        and (release is None or client.release == release)
+    ]
 
 
 def reap_idle_workers(idle_seconds: float) -> int:
@@ -399,20 +449,29 @@ def release_when_gone(client, release, label: str, budget: float = 3.0) -> bool:
         if first:
             logger.info(
                 "Provider Hub: the processes of a worker for %s cannot be checked on this platform; "
-                "its environment is kept until the next restart", label,
+                "its environment is kept until the next restart",
+                label,
             )
         return False
-    logger.error("Provider Hub: a temporary worker for %s left processes running; its environment stays in place", label)
+    logger.error(
+        "Provider Hub: a temporary worker for %s left processes running; its environment stays in place",
+        label,
+    )
 
     threading.Thread(
-        target=_wait_until_gone, args=(client, release), name="hub-release-when-gone", daemon=True
+        target=_wait_until_gone,
+        args=(client, release),
+        name="hub-release-when-gone",
+        daemon=True,
     ).start()
     return False
 
 
 # The runner every provider worker starts. A client is a provider worker, and so gets the provider
 # sandbox profile, only when it starts this file from an interpreter of the hub's own.
-_RUNNER_PATH = os.path.abspath(os.path.join(os.path.dirname(__file__), "worker_runner.py"))
+_RUNNER_PATH = os.path.abspath(
+    os.path.join(os.path.dirname(__file__), "worker_runner.py")
+)
 
 _SAFE_KEY = re.compile(r"[^A-Za-z0-9_.-]")
 
@@ -437,7 +496,9 @@ class ProviderLayout:
     config_dir: Path
 
 
-def provider_layout(command, cwd, env, provider_id, *, strict_seed: bool = False) -> ProviderLayout | None:
+def provider_layout(
+    command, cwd, env, provider_id, *, strict_seed: bool = False
+) -> ProviderLayout | None:
     """The layout of a hub provider worker, or None for any other process this client starts.
 
     Only the real runner, started by an interpreter the hub built, with a bundle named in its
@@ -446,7 +507,11 @@ def provider_layout(command, cwd, env, provider_id, *, strict_seed: bool = False
     """
     seeded = False
     try:
-        if not command or len(command) < 2 or os.path.abspath(str(command[-1])) != _RUNNER_PATH:
+        if (
+            not command
+            or len(command) < 2
+            or os.path.abspath(str(command[-1])) != _RUNNER_PATH
+        ):
             return None
         bundle = (env or {}).get("BAZARR_PROVIDER_HUB_BUNDLE") or cwd
         if not bundle:
@@ -463,13 +528,21 @@ def provider_layout(command, cwd, env, provider_id, *, strict_seed: bool = False
         hub_dir = Path(provider_hub_dir())
         if seeded:
             try:
-                manifest = json.loads((env or {}).get("BAZARR_PROVIDER_HUB_MANIFEST", ""))
-                paths = seed.resolve_paths(hub_dir, manifest, bundle, command[0]) if isinstance(manifest, dict) else None
+                manifest = json.loads(
+                    (env or {}).get("BAZARR_PROVIDER_HUB_MANIFEST", "")
+                )
+                paths = (
+                    seed.resolve_paths(hub_dir, manifest, bundle, command[0])
+                    if isinstance(manifest, dict)
+                    else None
+                )
             except (OSError, ValueError, TypeError):
                 paths = None
             if paths is None or (cwd is not None and Path(cwd) != paths[0]):
                 if strict_seed:
-                    raise WorkerError("the seeded provider bundle and interpreter could not be verified")
+                    raise WorkerError(
+                        "the seeded provider bundle and interpreter could not be verified"
+                    )
                 return None
             bundle, interpreter = paths
         else:
@@ -489,8 +562,13 @@ def provider_layout(command, cwd, env, provider_id, *, strict_seed: bool = False
         raise
     except Exception as error:
         if strict_seed and seeded:
-            raise WorkerError("the seeded provider bundle and interpreter could not be verified") from error
-        logger.debug("Provider Hub: could not work out the sandbox layout of a worker", exc_info=True)
+            raise WorkerError(
+                "the seeded provider bundle and interpreter could not be verified"
+            ) from error
+        logger.debug(
+            "Provider Hub: could not work out the sandbox layout of a worker",
+            exc_info=True,
+        )
         return None
 
 
@@ -499,7 +577,11 @@ def _secret_files(config_dir: Path) -> list[Path]:
     files: list[Path] = []
     for folder in ("config", "db"):
         try:
-            files.extend(entry for entry in (config_dir / folder).iterdir() if entry.is_file() or entry.is_symlink())
+            files.extend(
+                entry
+                for entry in (config_dir / folder).iterdir()
+                if entry.is_file() or entry.is_symlink()
+            )
         except OSError:
             continue
     return files
@@ -535,7 +617,14 @@ def _is_provider_runner(command, env) -> bool:
         return False
 
 
-def provider_spec(layout: ProviderLayout, command, cwd, env, *, source_media: SourceMediaFile | None = None):
+def provider_spec(
+    layout: ProviderLayout,
+    command,
+    cwd,
+    env,
+    *,
+    source_media: SourceMediaFile | None = None,
+):
     """The launch specification of one provider worker: the softer provider profile.
 
     Both profiles retain their system, interpreter and bundle access. The ordinary worker also
@@ -546,8 +635,14 @@ def provider_spec(layout: ProviderLayout, command, cwd, env, *, source_media: So
     """
     from .sandbox import capabilities
     from .provider_roots import (
-        backup_folders, binary_folders, media_overlaps_runtime, media_root_folders, own_ports, program_folders,
-        source_file_is_shielded, source_tool_paths,
+        backup_folders,
+        binary_folders,
+        media_overlaps_runtime,
+        media_root_folders,
+        own_ports,
+        program_folders,
+        source_file_is_shielded,
+        source_tool_paths,
     )
     from .runtime.environment import worker_environment
     from .sandbox.policy import (
@@ -560,7 +655,10 @@ def provider_spec(layout: ProviderLayout, command, cwd, env, *, source_media: So
     )
 
     base = layout.hub_dir / "run" / layout.key
-    data, temp = Path((env or {}).get("BAZARR_PLUGIN_DATA_DIR") or base / "data"), base / "tmp"
+    data, temp = (
+        Path((env or {}).get("BAZARR_PLUGIN_DATA_DIR") or base / "data"),
+        base / "tmp",
+    )
     for folder in (base, data, temp):
         if folder.is_symlink() or folder.is_junction():
             raise WorkerError("A worker folder is a link")
@@ -574,17 +672,25 @@ def provider_spec(layout: ProviderLayout, command, cwd, env, *, source_media: So
     source_paths = ()
     tool_paths = ()
     if source_media is None:
-        runtime_paths = (managed_binaries, *provider_tree_grants(
-            [*program_folders(), *binary_folders(), *media_root_folders()], shields))
+        runtime_paths = (
+            managed_binaries,
+            *provider_tree_grants(
+                [*program_folders(), *binary_folders(), *media_root_folders()], shields
+            ),
+        )
     else:
         if source_file_is_shielded(source_media.path, shields, secrets):
             raise PolicyError("the source media file is in a protected location")
         source_paths = (source_media.path,)
         managed = managed_binaries.resolve()
         runtime_paths = ()
-        tool_paths = tuple(tool for tool in source_tool_paths(layout.config_dir)
-                           if not source_file_is_shielded(
-                               tool, backups if tool.is_relative_to(managed) else shields, secrets))
+        tool_paths = tuple(
+            tool
+            for tool in source_tool_paths(layout.config_dir)
+            if not source_file_is_shielded(
+                tool, backups if tool.is_relative_to(managed) else shields, secrets
+            )
+        )
     policy = SandboxPolicy.for_interpreter(
         layout.interpreter,
         read_only=[
@@ -597,7 +703,12 @@ def provider_spec(layout: ProviderLayout, command, cwd, env, *, source_media: So
         execute_files=tool_paths,
         read_write=[data, temp],
         # The folders, and the files in them: a file that is a link into a granted tree is refused too.
-        protected_paths=[layout.config_dir / "config", layout.config_dir / "db", *backups, *secrets],
+        protected_paths=[
+            layout.config_dir / "config",
+            layout.config_dir / "db",
+            *backups,
+            *secrets,
+        ],
         # Bazarr+'s own API answers on these ports (the one the server bound, --port, the setting). Where
         # the kernel has network rules (ABI 4 and above) the worker cannot connect to them; every other
         # TCP connection stays open. MPTCP sockets, which those rules do not cover, are refused by the filter.
@@ -605,15 +716,23 @@ def provider_spec(layout: ProviderLayout, command, cwd, env, *, source_media: So
     )
     if source_media is not None:
         if policy.identities.get(str(source_media.path)) != source_media.identity:
-            raise PolicyError("the source media file changed while preparing its read grant")
+            raise PolicyError(
+                "the source media file changed while preparing its read grant"
+            )
         runtime_grants = (*policy.read_only, *policy.read_write, *policy.execute_files)
         if media_overlaps_runtime(source_media, runtime_grants, policy.identities):
-            raise PolicyError("a configured media library overlaps a provider runtime location")
+            raise PolicyError(
+                "a configured media library overlaps a provider runtime location"
+            )
     environment = worker_environment(
         "subtitle_provider",
         home=data,
         tmpdir=temp,
-        extra={key: value for key, value in (env or {}).items() if key not in {"HOME", "PATH"}},
+        extra={
+            key: value
+            for key, value in (env or {}).items()
+            if key not in {"HOME", "PATH"}
+        },
     )
     # The host's own search path stays: the plugins find ffmpeg and ffprobe through it.
     environment["PATH"] = os.environ.get("PATH") or environment["PATH"]
@@ -657,7 +776,9 @@ class ProviderWorkerClient:
         self.command = command
         self.cwd = str(cwd) if cwd else None
         self.env = env
-        self.provider_id = provider_id if isinstance(provider_id, str) and provider_id else None
+        self.provider_id = (
+            provider_id if isinstance(provider_id, str) and provider_id else None
+        )
         # The release this worker runs, by the content address of its bundle: a release that is replaced or
         # stopped is told apart from the one that replaces it.
         self.release = release if isinstance(release, str) and release else None
@@ -755,7 +876,9 @@ class ProviderWorkerClient:
                 self._kill_tree(spawned, 5.0)
                 raise self._closed_worker_error("worker client is stopped")
         else:
-            self._spawn(env, source_media=source_media)  # Published at launch under _launch_lock.
+            self._spawn(
+                env, source_media=source_media
+            )  # Published at launch under _launch_lock.
         if self._is_launcher(self.process):
             # Every launcher this client started stays on the list until it has confirmed its cleanup:
             # a respawn must not make the previous launcher's descendants forgotten.
@@ -774,7 +897,11 @@ class ProviderWorkerClient:
         process = self.process
         self._stdout_thread = threading.Thread(
             target=self._enqueue_stdout,
-            args=(process, self._stdout_queue, lambda: getattr(client_ref(), "_cut_process", None) is process),
+            args=(
+                process,
+                self._stdout_queue,
+                lambda: getattr(client_ref(), "_cut_process", None) is process,
+            ),
             daemon=True,
         )
         self._stdout_thread.start()
@@ -795,7 +922,9 @@ class ProviderWorkerClient:
             runtime_status.worker_started(provider_id)
         return True
 
-    def _spawn(self, env: dict[str, str], *, source_media: SourceMediaFile | None = None):
+    def _spawn(
+        self, env: dict[str, str], *, source_media: SourceMediaFile | None = None
+    ):
         """Start the worker process: through the provider sandbox when it applies, else directly.
 
         A provider worker is sandboxed unless the user switched that off or the kernel has no Landlock
@@ -810,12 +939,16 @@ class ProviderWorkerClient:
             try:
                 profile = self._sandbox_profile(source_media=source_media)
                 if profile is None:
-                    raise SourceMediaRefused("source media requires the enforcing Provider Hub sandbox")
+                    raise SourceMediaRefused(
+                        "source media requires the enforcing Provider Hub sandbox"
+                    )
                 return profile()
             except (SourceMediaRefused, WorkerCancelled):
                 raise
             except Exception as error:
-                raise SourceMediaRefused(f"the source media ruleset could not be prepared: {error}") from error
+                raise SourceMediaRefused(
+                    f"the source media ruleset could not be prepared: {error}"
+                ) from error
 
         profile = self._sandbox_profile()
         if profile is not None:
@@ -823,15 +956,24 @@ class ProviderWorkerClient:
                 return profile()
             except Exception as error:
                 self._blocked(f"the ruleset could not be prepared: {error}")
-                raise WorkerError(f"the sandbox could not be prepared, so the provider was not started: {error}") from error
+                raise WorkerError(
+                    f"the sandbox could not be prepared, so the provider was not started: {error}"
+                ) from error
         from .sandbox.spawn import OWNER_VARIABLE, _start_plain, owner_marker
 
         if marker := owner_marker():
             env = {**env, OWNER_VARIABLE: marker}
-        options = dict(cwd=self.cwd, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                       stderr=subprocess.PIPE, text=True)
+        options = dict(
+            cwd=self.cwd,
+            env=env,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
         if sys.platform != "linux" and (
-                getattr(self, "provider_id", None) or _is_provider_runner(self.command, env)):
+            getattr(self, "provider_id", None) or _is_provider_runner(self.command, env)
+        ):
             return _start_plain(self.command, **options)
         return subprocess.Popen(self.command, start_new_session=True, **options)
 
@@ -839,7 +981,9 @@ class ProviderWorkerClient:
         """A callable that starts the sandboxed worker, or None when this start is unsandboxed."""
         # Verify image-supplied code before any decision to launch without the sandbox.
         provider_id = getattr(self, "provider_id", None)
-        layout = provider_layout(self.command, self.cwd, self.env, provider_id, strict_seed=True)
+        layout = provider_layout(
+            self.command, self.cwd, self.env, provider_id, strict_seed=True
+        )
         if source_media is None and getattr(self, "_sandbox_failed_open", False):
             return None
         if layout is None:
@@ -856,7 +1000,12 @@ class ProviderWorkerClient:
 
         if not provider_profile_enabled():
             return None
-        from .sandbox import PROVIDER_MIN_ABI, note_provider_unsandboxed, probe_sandbox, spawn_worker
+        from .sandbox import (
+            PROVIDER_MIN_ABI,
+            note_provider_unsandboxed,
+            probe_sandbox,
+            spawn_worker,
+        )
         from .sandbox.spawn import MIN_ENFORCED_ABI
 
         probe = probe_sandbox()
@@ -867,10 +1016,14 @@ class ProviderWorkerClient:
             probe = _probe_again(probe)
         if not probe.enforces(minimum_abi):
             if source_media is not None:
-                raise SourceMediaRefused("source media requires verified Landlock ABI 3 or later")
+                raise SourceMediaRefused(
+                    "source media requires verified Landlock ABI 3 or later"
+                )
             if probe.absent:
                 # The kernel genuinely has no Landlock: nothing can be applied, and the provider runs without it.
-                note_provider_unsandboxed(layout.key, probe.reason or "this host has no Landlock")
+                note_provider_unsandboxed(
+                    layout.key, probe.reason or "this host has no Landlock"
+                )
                 return None
             # The kernel may well enforce, but the host check failed or could not finish (a timeout, a file
             # error, a canary that escaped). Nothing here says the ruleset would hold, so no worker starts.
@@ -906,8 +1059,14 @@ class ProviderWorkerClient:
         return start
 
     def _notice_key(self) -> str:
-        layout = provider_layout(self.command, self.cwd, self.env, getattr(self, "provider_id", None))
-        return layout.key if layout else (getattr(self, "provider_id", None) or "temporary")
+        layout = provider_layout(
+            self.command, self.cwd, self.env, getattr(self, "provider_id", None)
+        )
+        return (
+            layout.key
+            if layout
+            else (getattr(self, "provider_id", None) or "temporary")
+        )
 
     def _fail_open(self, cause: str) -> None:
         """The kernel cannot apply a ruleset at all: this client's workers start without it from now on, and say why."""
@@ -949,18 +1108,26 @@ class ProviderWorkerClient:
             return False
         self._kill_tree(process, 5.0)
         if not allow_fallback:
-            raise SourceMediaRefused(f"the source media ruleset could not be applied: {cause}")
+            raise SourceMediaRefused(
+                f"the source media ruleset could not be applied: {cause}"
+            )
         match = _ERRNO_IN_MESSAGE.search(cause)
         if match and int(match.group(1)) in _KERNEL_CANNOT_APPLY:
             self._fail_open(f"the kernel could not apply the ruleset: {cause}")
             return True
         self._blocked(f"the ruleset could not be applied: {cause}")
-        raise WorkerError(f"the sandbox could not be applied, so the provider was not started: {cause}")
+        raise WorkerError(
+            f"the sandbox could not be applied, so the provider was not started: {cause}"
+        )
 
     def _sandboxed_answer(self, line: str) -> None:
         """A sandboxed worker answered, so its ruleset is in force: any earlier notice for it is out of date."""
         layout = getattr(self, "_sandbox_layout", None)
-        if line and layout is not None and getattr(self.process, "enforcement", None) == "enforced":
+        if (
+            line
+            and layout is not None
+            and getattr(self.process, "enforcement", None) == "enforced"
+        ):
             from .sandbox import clear_provider_notice
 
             clear_provider_notice(layout.key)
@@ -969,19 +1136,30 @@ class ProviderWorkerClient:
         """The launcher's own report that the ruleset could not be applied, when this worker never ran."""
         process = self.process
         report = getattr(process, "launcher_failure", None)
-        if process is None or report is None or not getattr(self, "_sandbox_layout", None):
+        if (
+            process is None
+            or report is None
+            or not getattr(self, "_sandbox_layout", None)
+        ):
             return None
         try:
             failure = report()
         except Exception:
             return None
-        if failure is not None and failure.kind == "sandbox" and failure.message.startswith(_APPLY_FAILURE_PREFIX):
+        if (
+            failure is not None
+            and failure.kind == "sandbox"
+            and failure.message.startswith(_APPLY_FAILURE_PREFIX)
+        ):
             return failure.message
         return None
 
     @staticmethod
-    def _enqueue_stdout(process: subprocess.Popen, stdout_queue: _BoundedChunks,
-                        cancelled: Callable[[], bool] | None = None) -> None:
+    def _enqueue_stdout(
+        process: subprocess.Popen,
+        stdout_queue: _BoundedChunks,
+        cancelled: Callable[[], bool] | None = None,
+    ) -> None:
         stdout = process.stdout
         if stdout is None:
             stdout_queue.put(None)
@@ -1008,7 +1186,10 @@ class ProviderWorkerClient:
                 if isinstance(stdout_queue, _BoundedChunks):
                     # Checked without reaping: collecting the exit status here would free the group id
                     # before the code that ends the worker's descendants has signalled it.
-                    stdout_queue.put(chunk, alive=lambda: not ProviderWorkerClient._has_exited(process))
+                    stdout_queue.put(
+                        chunk,
+                        alive=lambda: not ProviderWorkerClient._has_exited(process),
+                    )
                 else:
                     stdout_queue.put(chunk)
                 if chunk.endswith("\n"):
@@ -1038,8 +1219,12 @@ class ProviderWorkerClient:
         process = getattr(self, "process", None)
         env = getattr(self, "env", None) or {}
         writes_data = getattr(self, "provider_id", None) and (
-            env.get("BAZARR_PLUGIN_DATA_DIR") or _is_provider_runner(getattr(self, "command", ()), env))
-        if (writes_data or activity.is_registered(process)) and not _client_gone(self, 0):
+            env.get("BAZARR_PLUGIN_DATA_DIR")
+            or _is_provider_runner(getattr(self, "command", ()), env)
+        )
+        if (writes_data or activity.is_registered(process)) and not _client_gone(
+            self, 0
+        ):
             self._retain_survivor()
             return False
         with _live_clients_lock:
@@ -1103,7 +1288,10 @@ class ProviderWorkerClient:
         if waitid is None or not isinstance(process, _POPEN):
             return process.poll() is not None
         try:
-            return waitid(os.P_PID, process.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is not None
+            return (
+                waitid(os.P_PID, process.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT)
+                is not None
+            )
         except ChildProcessError:
             return True
 
@@ -1116,7 +1304,9 @@ class ProviderWorkerClient:
         deadline = time.monotonic() + timeout
         while not cls._has_exited(process):
             if time.monotonic() >= deadline:
-                raise subprocess.TimeoutExpired(process.args if hasattr(process, "args") else "worker", timeout)
+                raise subprocess.TimeoutExpired(
+                    process.args if hasattr(process, "args") else "worker", timeout
+                )
             time.sleep(0.01)
 
     @staticmethod
@@ -1139,7 +1329,11 @@ class ProviderWorkerClient:
     def _live_groups(self) -> list[int]:
         """The groups this client started that still have members; the empty ones are forgotten."""
         with _GROUPS_LOCK:
-            groups = [group for group in getattr(self, "_groups", ()) if self._group_alive(group)]
+            groups = [
+                group
+                for group in getattr(self, "_groups", ())
+                if self._group_alive(group)
+            ]
             self._groups = groups
             return groups
 
@@ -1162,8 +1356,10 @@ class ProviderWorkerClient:
             try:
                 if launcher.returncode is None:
                     launcher.poll()
-                said_complete = launcher.returncode is not None and launcher.returncode >= 0 and (
-                    launcher.launcher_cleanup() == "complete"
+                said_complete = (
+                    launcher.returncode is not None
+                    and launcher.returncode >= 0
+                    and (launcher.launcher_cleanup() == "complete")
                 )
             except Exception:
                 said_complete = False
@@ -1184,8 +1380,10 @@ class ProviderWorkerClient:
         members of its job must have exited.
         """
         if activity.is_windows():
-            return self.process is None or (self.process.poll() is not None
-                                            and activity.tree_gone(self.process, ceiling))
+            return self.process is None or (
+                self.process.poll() is not None
+                and activity.tree_gone(self.process, ceiling)
+            )
         deadline = time.monotonic() + ceiling
         while True:
             if not self._live_groups():
@@ -1212,14 +1410,18 @@ class ProviderWorkerClient:
         if activity.is_registered(process):
             process.stop(grace_seconds)
             if process.poll() is None or not activity.tree_gone(process):
-                raise subprocess.TimeoutExpired(getattr(process, "args", "worker"), grace_seconds)
+                raise subprocess.TimeoutExpired(
+                    getattr(process, "args", "worker"), grace_seconds
+                )
             return
         if cls._is_launcher(process):
             # The launcher passes the signal on and ends the whole tree, the detached
             # processes a plugin started included, which a group signal cannot reach.
             process.stop(grace_seconds)
             if process.poll() is None:
-                raise subprocess.TimeoutExpired(getattr(process, "args", "worker"), grace_seconds)
+                raise subprocess.TimeoutExpired(
+                    getattr(process, "args", "worker"), grace_seconds
+                )
             return
         if not cls._signal_group(process, signal.SIGTERM):
             process.terminate()
@@ -1275,8 +1477,10 @@ class ProviderWorkerClient:
         """
         process = self.process
         if process is None or self._has_exited(process):
-            if process is not None and (getattr(process, "returncode", 0) is None
-                                        or activity.is_registered(process)):
+            if process is not None and (
+                getattr(process, "returncode", 0) is None
+                or activity.is_registered(process)
+            ):
                 # Exited but not collected: end what it left running first.
                 self._kill_tree(process, grace_seconds)
             # Nothing to reap. Mirrors stop(): a held survivor whose process
@@ -1303,7 +1507,9 @@ class ProviderWorkerClient:
             # Both attempts left it running. Deregistering now would make it
             # permanently unreapable; keep it listed, and strongly, so a later
             # sweep retries even after the pool drops its own reference.
-            logger.warning("idle provider worker survived termination; keeping it registered")
+            logger.warning(
+                "idle provider worker survived termination; keeping it registered"
+            )
             self._retain_survivor()
             return False
 
@@ -1319,8 +1525,10 @@ class ProviderWorkerClient:
         if latch is not None:
             latch.set()
         if not process or self._has_exited(process):
-            if process is not None and (getattr(process, "returncode", 0) is None
-                                        or activity.is_registered(process)):
+            if process is not None and (
+                getattr(process, "returncode", 0) is None
+                or activity.is_registered(process)
+            ):
                 # Exited but not yet reaped: its group id is still reserved, so
                 # what it left running can be ended before it is collected.
                 self._kill_tree(process, grace_seconds)
@@ -1329,7 +1537,11 @@ class ProviderWorkerClient:
             self._deregister()
             return
         try:
-            self.request("shutdown", {"reason": "app_shutdown", "grace_ms": int(grace_seconds * 1000)}, grace_seconds)
+            self.request(
+                "shutdown",
+                {"reason": "app_shutdown", "grace_ms": int(grace_seconds * 1000)},
+                grace_seconds,
+            )
             self._wait_exit(process, grace_seconds)
             # A clean shutdown ends the worker, not necessarily what it forked;
             # the worker is unreaped, so its group id is still its own.
@@ -1342,7 +1554,9 @@ class ProviderWorkerClient:
             # A failed or refused shutdown does not excuse what the worker
             # forked. Unless it was already collected, end the whole group (a
             # worker that died meanwhile is still a zombie holding its id).
-            if getattr(process, "returncode", 0) is None or activity.is_registered(process):
+            if getattr(process, "returncode", 0) is None or activity.is_registered(
+                process
+            ):
                 self._kill_tree(process, grace_seconds)
 
         # Leave the registry only once this process is confirmed dead AND is
@@ -1443,13 +1657,21 @@ class ProviderWorkerClient:
             # A directly observed worker must still be alive when the cut
             # starts. A live launcher can already be cleaning up an exited
             # child, so its liveness cannot explain the worker's pipe failure.
-            if process is not None and not self._is_launcher(process) and not self._has_exited(process):
+            if (
+                process is not None
+                and not self._is_launcher(process)
+                and not self._has_exited(process)
+            ):
                 self._cut_process = process
             self._kill_worker()
         except Exception:
             if process is not None:
                 self._retain_survivor()
-            logger.warning("Provider Hub: could not kill the worker of %s", self.provider_id, exc_info=True)
+            logger.warning(
+                "Provider Hub: could not kill the worker of %s",
+                self.provider_id,
+                exc_info=True,
+            )
             return
         if process is not None and self._has_exited(process):
             self._deregister()
@@ -1490,7 +1712,9 @@ class ProviderWorkerClient:
         A call frame starts with exactly the head the runner writes, so a reply of any size is told apart
         by its first bytes and never parsed here. A frame outside the bounds ends the worker.
         """
-        if not line.startswith(f'{{"abi":"{WORKER_ABI_VERSION}","id":{json.dumps(request_id)},"call":'):
+        if not line.startswith(
+            f'{{"abi":"{WORKER_ABI_VERSION}","id":{json.dumps(request_id)},"call":'
+        ):
             return None
         if len(line) > _MAX_HOST_CALL_LINE_BYTES:
             self._violation("the frame is too large")
@@ -1501,14 +1725,27 @@ class ProviderWorkerClient:
         call = frame.get("call") if isinstance(frame, dict) else None
         if not isinstance(call, dict):
             self._violation("the call is not an object")
-        call_id, capability, payload = call.get("id"), call.get("capability"), call.get("payload", {})
-        if not isinstance(call_id, str) or not 0 < len(call_id) <= _MAX_HOST_CALL_ID_CHARS:
+        call_id, capability, payload = (
+            call.get("id"),
+            call.get("capability"),
+            call.get("payload", {}),
+        )
+        if (
+            not isinstance(call_id, str)
+            or not 0 < len(call_id) <= _MAX_HOST_CALL_ID_CHARS
+        ):
             self._violation("the call id is missing or too long")
-        if not isinstance(capability, str) or not 0 < len(capability) <= _MAX_HOST_CALL_CAPABILITY_CHARS:
+        if (
+            not isinstance(capability, str)
+            or not 0 < len(capability) <= _MAX_HOST_CALL_CAPABILITY_CHARS
+        ):
             self._violation("the capability is missing or too long")
         if not isinstance(payload, dict):
             self._violation("the payload is not an object")
-        if len(json.dumps(payload, separators=(",", ":"))) > _MAX_HOST_CALL_PAYLOAD_BYTES:
+        if (
+            len(json.dumps(payload, separators=(",", ":")))
+            > _MAX_HOST_CALL_PAYLOAD_BYTES
+        ):
             self._violation("the payload is too large")
         return {"id": call_id, "capability": capability, "payload": payload}
 
@@ -1525,12 +1762,20 @@ class ProviderWorkerClient:
         def write():
             try:
                 for offset in range(0, len(text), _HOST_REPLY_WRITE_CHUNK_CHARS):
-                    if getattr(self, "_closed", False) or getattr(self, "_cut_process", None) is process:
+                    if (
+                        getattr(self, "_closed", False)
+                        or getattr(self, "_cut_process", None) is process
+                    ):
                         break
-                    process.stdin.write(text[offset:offset + _HOST_REPLY_WRITE_CHUNK_CHARS])
+                    process.stdin.write(
+                        text[offset : offset + _HOST_REPLY_WRITE_CHUNK_CHARS]
+                    )
                     process.stdin.flush()
             except BaseException as error:  # reported by the caller
-                cut = isinstance(error, BrokenPipeError) and getattr(self, "_cut_process", None) is process
+                cut = (
+                    isinstance(error, BrokenPipeError)
+                    and getattr(self, "_cut_process", None) is process
+                )
                 failures.append((error, cut))
 
         thread = threading.Thread(target=write, name="provider-host-reply", daemon=True)
@@ -1544,14 +1789,20 @@ class ProviderWorkerClient:
         if failures:
             error, cut = failures[0]
             error_type = WorkerCancelled if cut else WorkerError
-            raise error_type("worker closed while the host answered its call") from error
+            raise error_type(
+                "worker closed while the host answered its call"
+            ) from error
 
     def _answer_host_call(self, call: dict, deadline: float) -> dict:
         """Run one call and shape the outcome. Never raises, and says nothing the plugin may not see."""
         call_id, capability = call["id"], call["capability"]
 
         def failure(code: str, message: str) -> dict:
-            return {"id": call_id, "ok": False, "error": {"code": code, "message": message}}
+            return {
+                "id": call_id,
+                "ok": False,
+                "error": {"code": code, "message": message},
+            }
 
         handler = self._host_calls.get(capability)
         if handler is None:
@@ -1583,10 +1834,17 @@ class ProviderWorkerClient:
             return failure("timeout", "The request ran out of time.")
         error = outcome.get("error")
         if error is not None:
-            code, message = getattr(error, "code", None), getattr(error, "message", None)
+            code, message = (
+                getattr(error, "code", None),
+                getattr(error, "message", None),
+            )
             if isinstance(code, str) and isinstance(message, str):
                 return failure(code, scrub_text(message))
-            logger.warning("A host call from %s failed", self.provider_id or "a worker", exc_info=error)
+            logger.warning(
+                "A host call from %s failed",
+                self.provider_id or "a worker",
+                exc_info=error,
+            )
             return failure("failed", "The host could not do that.")
         result = outcome.get("payload")
         if not isinstance(result, dict):
@@ -1605,7 +1863,9 @@ class ProviderWorkerClient:
     ) -> WorkerResult:
         """Ask the worker to language-pin a member from a host-listed archive."""
         return self.request(
-            "select_archive_member", payload, timeout=30.0 if timeout is None else timeout
+            "select_archive_member",
+            payload,
+            timeout=30.0 if timeout is None else timeout,
         )
 
     def outcome_recorded(self) -> None:
@@ -1674,17 +1934,29 @@ class ProviderWorkerClient:
                     self._kill_tree(process, 5.0)
             ended = _client_gone(self, 0.0)
         except Exception:
-            logger.warning("Provider Hub could not check a source media worker's exit", exc_info=True)
+            logger.warning(
+                "Provider Hub could not check a source media worker's exit",
+                exc_info=True,
+            )
             ended = False
         if not ended:
             self._closed = True
             self._retain_survivor()
-            raise WorkerError("the worker could not be stopped for the source media scope")
+            raise WorkerError(
+                "the worker could not be stopped for the source media scope"
+            )
         self._deregister()
 
-    def request(self, op: str, payload: dict[str, Any] | None = None, timeout: float = 30.0,
-                admit=None, *, source_media: Callable[[], SourceMediaFile | None] | None = None,
-                consume_source_reply=None) -> WorkerResult:
+    def request(
+        self,
+        op: str,
+        payload: dict[str, Any] | None = None,
+        timeout: float = 30.0,
+        admit=None,
+        *,
+        source_media: Callable[[], SourceMediaFile | None] | None = None,
+        consume_source_reply=None,
+    ) -> WorkerResult:
         """Send one request and read its reply.
 
         With ``admit``, a callable answering whether the provider may still be
@@ -1697,15 +1969,24 @@ class ProviderWorkerClient:
         grant ends before the next request gets the lock. A download can consume
         its content and select an archive member on the same worker before that.
         """
-        if (op != "shutdown" and getattr(self, "provider_id", None)
-                and (self.env or {}).get("BAZARR_PLUGIN_DATA_DIR")):
+        if (
+            op != "shutdown"
+            and getattr(self, "provider_id", None)
+            and (self.env or {}).get("BAZARR_PLUGIN_DATA_DIR")
+        ):
             from .datadir import dispatch
 
             with dispatch(self.provider_id):
-                return self._request(op, payload, timeout, admit, source_media, consume_source_reply)
-        return self._request(op, payload, timeout, admit, source_media, consume_source_reply)
+                return self._request(
+                    op, payload, timeout, admit, source_media, consume_source_reply
+                )
+        return self._request(
+            op, payload, timeout, admit, source_media, consume_source_reply
+        )
 
-    def _request(self, op, payload, timeout, admit, source_media, consume_source_reply) -> WorkerResult:
+    def _request(
+        self, op, payload, timeout, admit, source_media, consume_source_reply
+    ) -> WorkerResult:
         if admit is None:
             if op == "health" and getattr(self, "request_deadline", None) is not None:
                 if not self._lock.acquire(timeout=self._request_time_left(op, timeout)):
@@ -1725,11 +2006,15 @@ class ProviderWorkerClient:
                 except WorkerCancelled:
                     raise
                 except Exception as error:
-                    raise SourceMediaRefused("the source file could not be checked for local media access") from error
+                    raise SourceMediaRefused(
+                        "the source file could not be checked for local media access"
+                    ) from error
                 if getattr(self, "_closed", False):
                     raise self._closed_worker_error("worker client is stopped")
                 if authorized is None:
-                    raise SourceMediaRefused("the source file is no longer eligible for local media access")
+                    raise SourceMediaRefused(
+                        "the source file is no longer eligible for local media access"
+                    )
                 # A warm worker has a different ruleset. Retire it before
                 # starting a launcher that can read only this source file.
                 self._end_worker_for_source_scope()
@@ -1739,7 +2024,9 @@ class ProviderWorkerClient:
                 process = self.process
 
                 def select_member(payload, timeout):
-                    return self._request_locked("select_archive_member", payload, timeout, process=process)
+                    return self._request_locked(
+                        "select_archive_member", payload, timeout, process=process
+                    )
 
                 consume_source_reply(result, select_member)
             completed = True
@@ -1751,7 +2038,10 @@ class ProviderWorkerClient:
             except WorkerError:
                 if completed:
                     raise
-                logger.warning("Provider Hub could not clean up a failed source media request", exc_info=True)
+                logger.warning(
+                    "Provider Hub could not clean up a failed source media request",
+                    exc_info=True,
+                )
             finally:
                 self._lock.release()
 
@@ -1764,15 +2054,26 @@ class ProviderWorkerClient:
             raise WorkerError("worker exceeded the probe deadline", code="timeout")
         return remaining
 
-    def _request_locked(self, op, payload, timeout, *, source_media=None, process=None) -> WorkerResult:
+    def _request_locked(
+        self, op, payload, timeout, *, source_media=None, process=None
+    ) -> WorkerResult:
         self._request_time_left(op, timeout)
         if getattr(self, "_closed", False) and op != "shutdown":
-            raise self._closed_worker_error("worker client is stopped", bound_selector=process is not None)
+            raise self._closed_worker_error(
+                "worker client is stopped", bound_selector=process is not None
+            )
         # A bound archive selector may speak only to the worker that downloaded
         # its archive. It cannot launch or fall back to a different process.
-        if process is not None and (self.process is not process or self._has_exited(process)):
-            raise self._closed_worker_error("the source media worker closed before archive selection", bound_selector=True)
-        if op == "shutdown" and not (self.process is not None and not self._has_exited(self.process)):
+        if process is not None and (
+            self.process is not process or self._has_exited(process)
+        ):
+            raise self._closed_worker_error(
+                "the source media worker closed before archive selection",
+                bound_selector=True,
+            )
+        if op == "shutdown" and not (
+            self.process is not None and not self._has_exited(self.process)
+        ):
             raise WorkerError("worker is not running")
         request_id = str(uuid.uuid4())
         message = {
@@ -1783,8 +2084,12 @@ class ProviderWorkerClient:
             "payload": payload or {},
         }
 
-        encoded = json.dumps(message, separators=(",", ":"), default=_json_default) + "\n"
-        launch_options = {"source_media": source_media} if source_media is not None else {}
+        encoded = (
+            json.dumps(message, separators=(",", ":"), default=_json_default) + "\n"
+        )
+        launch_options = (
+            {"source_media": source_media} if source_media is not None else {}
+        )
         fallback = {"allow_fallback": False} if source_media is not None else {}
         # Only an ordinary request may retry if the kernel cannot apply its
         # ruleset. Source media is never sent to an unsandboxed worker.
@@ -1794,34 +2099,65 @@ class ProviderWorkerClient:
             remaining = self._request_time_left(op, timeout)
             if op == "health" and getattr(self, "request_deadline", None) is not None:
                 message["deadline_ms"] = int(remaining * 1000)
-                encoded = json.dumps(message, separators=(",", ":"), default=_json_default) + "\n"
+                encoded = (
+                    json.dumps(message, separators=(",", ":"), default=_json_default)
+                    + "\n"
+                )
             if (source_media is not None or process is not None) and self._closed:
-                raise self._closed_worker_error("worker client is stopped", bound_selector=process is not None)
+                raise self._closed_worker_error(
+                    "worker client is stopped", bound_selector=process is not None
+                )
             provider_id = getattr(self, "provider_id", None)
-            status_generation = runtime_status.generation(provider_id) if provider_id is not None else None
+            status_generation = (
+                runtime_status.generation(provider_id)
+                if provider_id is not None
+                else None
+            )
             status_configuration_generation = (
-                runtime_status.configuration_generation(provider_id) if provider_id is not None else None
+                runtime_status.configuration_generation(provider_id)
+                if provider_id is not None
+                else None
             )
             self.last_used = time.monotonic()
-            if self.process is None or self.process.stdin is None or self.process.stdout is None:
+            if (
+                self.process is None
+                or self.process.stdin is None
+                or self.process.stdout is None
+            ):
                 raise WorkerError("worker process did not start")
             self._request_time_left(op, timeout)
             try:
                 self.process.stdin.write(encoded)
                 self.process.stdin.flush()
             except OSError as error:
-                if isinstance(error, BrokenPipeError) and getattr(self, "_cut_process", None) is self.process:
+                if (
+                    isinstance(error, BrokenPipeError)
+                    and getattr(self, "_cut_process", None) is self.process
+                ):
                     raise WorkerCancelled("worker closed stdin") from error
-                if process is None and attempt == 0 and self._opened_after_apply_failure(**fallback):
+                if (
+                    process is None
+                    and attempt == 0
+                    and self._opened_after_apply_failure(**fallback)
+                ):
                     continue
                 raise
-            self._defer_probe_timeout_stop = op == "health" and getattr(self, "request_deadline", None) is not None
+            self._defer_probe_timeout_stop = (
+                op == "health" and getattr(self, "request_deadline", None) is not None
+            )
             try:
-                line = self._read_reply(request_id, self._request_time_left(op, timeout))
+                line = self._read_reply(
+                    request_id, self._request_time_left(op, timeout)
+                )
             finally:
                 self._defer_probe_timeout_stop = False
             self._request_time_left(op, timeout)
-            if not line and process is None and attempt == 0 and self._opened_after_apply_failure(**fallback):
+            if (
+                not line
+                and process is None
+                and attempt == 0
+                and self._opened_after_apply_failure(**fallback)
+            ):
                 continue
             break
         self._sandboxed_answer(line)
@@ -1863,5 +2199,7 @@ class ProviderWorkerClient:
         )
 
 
-def worker_command(python_exe: str | os.PathLike[str], runner: str | os.PathLike[str]) -> list[str]:
+def worker_command(
+    python_exe: str | os.PathLike[str], runner: str | os.PathLike[str]
+) -> list[str]:
     return [str(python_exe), "-I", "-B", str(Path(runner))]

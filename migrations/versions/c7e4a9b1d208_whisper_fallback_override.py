@@ -23,10 +23,9 @@ def _has_table(table):
 
 def _has_column(table):
     inspector = sa.inspect(op.get_bind())
-    return (
-        table in inspector.get_table_names()
-        and _COLUMN in {column["name"] for column in inspector.get_columns(table)}
-    )
+    return table in inspector.get_table_names() and _COLUMN in {
+        column["name"] for column in inspector.get_columns(table)
+    }
 
 
 def upgrade():

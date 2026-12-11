@@ -14,7 +14,16 @@ from .instances import LIBRARY_KEYS, VALID_KINDS, needs_path_mappings
 from .paths import _media_path, map_media_path
 
 _SERVERS = VALID_KINDS
-_OPERATIONS = {"download", "upload", "delete", "sync", "translate", "combine", "edit", "extract"}
+_OPERATIONS = {
+    "download",
+    "upload",
+    "delete",
+    "sync",
+    "translate",
+    "combine",
+    "edit",
+    "extract",
+}
 # Silo library kinds that can hold each publication. A mixed library holds
 # movies and series together, and it is also where a sports folder lives:
 # Silo has no sports kind. The client reports one canonical kind per row, so
@@ -22,12 +31,38 @@ _OPERATIONS = {"download", "upload", "delete", "sync", "translate", "combine", "
 # root alone.
 _SILO_PUBLICATION_KINDS = {"movie": {"movies", "mixed"}, "episode": {"series", "mixed"}}
 _ERROR_CODES = {
-    "configuration_changed", "connection_disabled", "connection_error", "internal_error", "invalid_response",
-    "invalid_url", "invalid_verify_ssl", "missing_credentials", "unauthorized", "forbidden", "not_found",
-    "request_rejected", "server_error", "redirect_denied", "response_too_large", "timeout", "tls_error",
-    "item_missing", "item_ambiguous", "path_invalid", "mapping_invalid", "mapping_missing", "mapping_ambiguous",
-    "library_missing", "library_invalid", "sidecar_unsupported", "observation_incomplete", "stream_disconnected",
-    "scan_incomplete", "scan_failed", "scan_cancelled", "queue_overflow",
+    "configuration_changed",
+    "connection_disabled",
+    "connection_error",
+    "internal_error",
+    "invalid_response",
+    "invalid_url",
+    "invalid_verify_ssl",
+    "missing_credentials",
+    "unauthorized",
+    "forbidden",
+    "not_found",
+    "request_rejected",
+    "server_error",
+    "redirect_denied",
+    "response_too_large",
+    "timeout",
+    "tls_error",
+    "item_missing",
+    "item_ambiguous",
+    "path_invalid",
+    "mapping_invalid",
+    "mapping_missing",
+    "mapping_ambiguous",
+    "library_missing",
+    "library_invalid",
+    "sidecar_unsupported",
+    "observation_incomplete",
+    "stream_disconnected",
+    "scan_incomplete",
+    "scan_failed",
+    "scan_cancelled",
+    "queue_overflow",
 }
 
 
@@ -39,7 +74,9 @@ class NativeConfiguration:
         self.settings = settings
         self.blocked_kinds = frozenset(blocked_kinds)
         self.snapshots = {snapshot.id: snapshot for snapshot in snapshots}
-        self.masters = {kind: getattr(settings.general, 'use_' + kind) is True for kind in _SERVERS}
+        self.masters = {
+            kind: getattr(settings.general, "use_" + kind) is True for kind in _SERVERS
+        }
 
     def publish(self, snapshot):
         with self.lock:
@@ -47,8 +84,9 @@ class NativeConfiguration:
                 return
             previous = self.snapshots.get(snapshot.id)
             revision = previous.revision + 1 if previous else snapshot.revision
-            self.snapshots[snapshot.id] = replace(snapshot, revision=revision,
-                                                  master_enabled=self.masters[snapshot.kind])
+            self.snapshots[snapshot.id] = replace(
+                snapshot, revision=revision, master_enabled=self.masters[snapshot.kind]
+            )
 
     def delete(self, instance_id):
         from .links import retire_destination
@@ -60,14 +98,17 @@ class NativeConfiguration:
     def publish_masters(self, settings):
         with self.lock:
             for kind in _SERVERS:
-                enabled = getattr(settings.general, 'use_' + kind) is True
+                enabled = getattr(settings.general, "use_" + kind) is True
                 if self.masters[kind] == enabled:
                     continue
                 self.masters[kind] = enabled
                 for instance_id, snapshot in list(self.snapshots.items()):
                     if snapshot.kind == kind:
-                        self.snapshots[instance_id] = replace(snapshot, master_enabled=enabled,
-                                                             revision=snapshot.revision + 1)
+                        self.snapshots[instance_id] = replace(
+                            snapshot,
+                            master_enabled=enabled,
+                            revision=snapshot.revision + 1,
+                        )
 
     def list(self):
         with self.lock:
@@ -77,7 +118,7 @@ class NativeConfiguration:
         with self.lock:
             snapshot = self.snapshots.get(instance_id)
         if snapshot is None:
-            raise MediaServerError('not_found')
+            raise MediaServerError("not_found")
         # The lock may have been held by a settings write. Recheck lookup
         # shutdown before a held row can ask plex.tv.
         if guard is not None:
@@ -116,15 +157,22 @@ class NativeConfiguration:
         without the lock every dispatcher caller shares and publishes the
         released row itself, only when the answer still finds it current.
         """
-        if snapshot.kind != 'plex' or snapshot.sendable or not snapshot.apikey:
+        if snapshot.kind != "plex" or snapshot.sendable or not snapshot.apikey:
             return snapshot
-        section = getattr(self.settings, 'plex', None)
-        token = getattr(section, 'token', '') or ''
-        if (section is None or not isinstance(token, str) or not token
-                or snapshot.apikey != token):
+        section = getattr(self.settings, "plex", None)
+        token = getattr(section, "token", "") or ""
+        if (
+            section is None
+            or not isinstance(token, str)
+            or not token
+            or snapshot.apikey != token
+        ):
             return snapshot
         from .plex_account import account_row_uri
-        listed = account_row_uri(self.settings, snapshot.url, credential=snapshot.apikey)
+
+        listed = account_row_uri(
+            self.settings, snapshot.url, credential=snapshot.apikey
+        )
         if listed is None:
             return snapshot
         return replace(snapshot, url=listed, sendable=True)
@@ -132,9 +180,13 @@ class NativeConfiguration:
     def ensure_current(self, instance_id, revision):
         with self.lock:
             snapshot = self.snapshots.get(instance_id)
-            if (snapshot is None or snapshot.revision != revision or not snapshot.enabled
-                    or not snapshot.sendable):
-                raise MediaServerError('configuration_changed')
+            if (
+                snapshot is None
+                or snapshot.revision != revision
+                or not snapshot.enabled
+                or not snapshot.sendable
+            ):
+                raise MediaServerError("configuration_changed")
 
 
 @dataclass
@@ -221,6 +273,7 @@ def _misses_on(call, codes):
     raising. Translating that lives here, at the adapter boundary, so the
     walk itself never has to know one destination's vocabulary.
     """
+
     def attempt():
         try:
             return call()
@@ -228,6 +281,7 @@ def _misses_on(call, codes):
             if _refusal_code(error) in codes:
                 return None
             raise
+
     return attempt
 
 
@@ -244,7 +298,10 @@ def _relocated(event):
     if event is None:
         return None
     try:
-        video, subtitle = _media_path(event.video_path), _media_path(event.subtitle_path)
+        video, subtitle = (
+            _media_path(event.video_path),
+            _media_path(event.subtitle_path),
+        )
     except MediaServerError:
         return None
     if subtitle.parent == video.parent:
@@ -256,29 +313,43 @@ def _relocated(event):
 
 
 def _metadata(event):
-    source = ({'source_item_id': event.source_item_id, 'source_created_at': event.source_created_at}
-              if event.source_item_id is not None else {})
-    return resolution.media_metadata(event.media_type, event.video_path, event.arr_instance_id, **source)
+    source = (
+        {
+            "source_item_id": event.source_item_id,
+            "source_created_at": event.source_created_at,
+        }
+        if event.source_item_id is not None
+        else {}
+    )
+    return resolution.media_metadata(
+        event.media_type, event.video_path, event.arr_instance_id, **source
+    )
 
 
 def _client(server, snapshot):
     if server == "emby":
         from emby.client import EmbyClient
+
         return EmbyClient(snapshot.url, snapshot.apikey, snapshot.verify_ssl)
     if server == "jellyfin":
         from jellyfin.refresh import JellyfinRefreshClient
+
         return JellyfinRefreshClient(snapshot)
     if server == "plex":
         from plex.refresh import PlexRefreshClient
+
         return PlexRefreshClient(snapshot)
     from silo.client import SiloClient
+
     return SiloClient(snapshot.url, snapshot.apikey, snapshot.verify_ssl)
 
 
 class RefreshDispatcher:
     PENDING_LIMIT = 128
 
-    def __init__(self, configuration, *, client_factory=_client, metadata_factory=_metadata):
+    def __init__(
+        self, configuration, *, client_factory=_client, metadata_factory=_metadata
+    ):
         self.configuration = configuration
         self.client_factory = client_factory
         self.metadata_factory = metadata_factory
@@ -289,10 +360,10 @@ class RefreshDispatcher:
         revision, snapshot, changing = self.configuration.read(server)
         if state.revision != revision:
             state.revision = revision
-            state.state = 'unconfirmed' if state.targets else 'idle'
-            state.error_code = 'configuration_changed' if state.targets else None
+            state.state = "unconfirmed" if state.targets else "idle"
+            state.error_code = "configuration_changed" if state.targets else None
             for target in state.targets.values():
-                target.error_code = 'configuration_changed'
+                target.error_code = "configuration_changed"
         return revision, snapshot, changing
 
     def _server(self, server):
@@ -311,20 +382,35 @@ class RefreshDispatcher:
             return sum(state.worker is not None for state in self.servers.values())
 
     def notify(self, event):
-        media_type = {"series": "episode", "movies": "movie"}.get(event.media_type, event.media_type)
-        if media_type not in {"movie", "episode", "sports"} or event.operation not in _OPERATIONS:
+        media_type = {"series": "episode", "movies": "movie"}.get(
+            event.media_type, event.media_type
+        )
+        if (
+            media_type not in {"movie", "episode", "sports"}
+            or event.operation not in _OPERATIONS
+        ):
             return
-        event = replace(event, media_type=media_type, video_path=str(_media_path(event.video_path)))
-        key = (media_type, _media_path(event.video_path), event.arr_instance_id,
-               event.source_item_id, event.source_created_at)
+        event = replace(
+            event, media_type=media_type, video_path=str(_media_path(event.video_path))
+        )
+        key = (
+            media_type,
+            _media_path(event.video_path),
+            event.arr_instance_id,
+            event.source_item_id,
+            event.source_created_at,
+        )
         with self.condition, self.configuration.lock:
             self._prune_deleted()
             for snapshot in self.configuration.list():
                 server = snapshot.id
                 state = self._server(server)
                 _revision, snapshot, changing = self._connection(server, state)
-                if (not snapshot.enabled or not snapshot.sendable
-                        or not snapshot.refreshes(media_type)):
+                if (
+                    not snapshot.enabled
+                    or not snapshot.sendable
+                    or not snapshot.refreshes(media_type)
+                ):
                     continue
                 # A destination that cannot reach this video is not asked to.
                 # For Emby and Silo that is a path no mapping covers; for
@@ -335,15 +421,21 @@ class RefreshDispatcher:
                     continue
                 try:
                     if needs_path_mappings(snapshot.kind):
-                        map_media_path(event.video_path, snapshot.mappings(),
-                                       require_library=snapshot.kind == 'silo')
+                        map_media_path(
+                            event.video_path,
+                            snapshot.mappings(),
+                            require_library=snapshot.kind == "silo",
+                        )
                 except MediaServerError as error:
-                    if error.code == 'mapping_missing':
+                    if error.code == "mapping_missing":
                         continue
                 unsupported = False
-                if snapshot.kind == 'silo':
+                if snapshot.kind == "silo":
                     try:
-                        unsupported = _media_path(event.subtitle_path).parent != _media_path(event.video_path).parent
+                        unsupported = (
+                            _media_path(event.subtitle_path).parent
+                            != _media_path(event.video_path).parent
+                        )
                     except MediaServerError:
                         # Keep invalid paths for the worker's normal validation.
                         pass
@@ -363,16 +455,25 @@ class RefreshDispatcher:
                 if unsupported:
                     target.unsupported_event = target.unsupported_event or event
                 if changing:
-                    state.state, state.error_code = "unconfirmed", "configuration_changed"
+                    state.state, state.error_code = (
+                        "unconfirmed",
+                        "configuration_changed",
+                    )
                 else:
                     self._start(server, state)
 
     def _start(self, server, state):
-        if state.worker is None and any(target.ready for target in state.targets.values()):
-            state.state, state.error_code = 'pending', None
+        if state.worker is None and any(
+            target.ready for target in state.targets.values()
+        ):
+            state.state, state.error_code = "pending", None
             kind = self.configuration.read(server)[1].kind
-            state.worker = Thread(target=self._run, args=(server, state),
-                                  name=kind + "-subtitle-refresh", daemon=True)
+            state.worker = Thread(
+                target=self._run,
+                args=(server, state),
+                name=kind + "-subtitle-refresh",
+                daemon=True,
+            )
             state.worker.start()
 
     def _refresh(self, instance_id, revision, snapshot, event, coalesce):
@@ -381,6 +482,7 @@ class RefreshDispatcher:
 
         def guard():
             self.configuration.ensure_current(instance_id, revision)
+
         guard()
         if snapshot.configuration_error:
             raise MediaServerError(snapshot.configuration_error)
@@ -389,31 +491,52 @@ class RefreshDispatcher:
         with subtitle_write_locks(event.video_path, event.subtitle_path):
             pass
         guard()
-        mapped = (map_media_path(event.video_path, snapshot.mappings(), require_library=server == "silo")
-                  if needs_path_mappings(server) else None)
+        mapped = (
+            map_media_path(
+                event.video_path, snapshot.mappings(), require_library=server == "silo"
+            )
+            if needs_path_mappings(server)
+            else None
+        )
         if server in LIBRARY_KEYS and not snapshot.libraries(event.media_type):
             # The libraries were emptied after this target was queued.
             raise MediaServerError("library_missing")
-        if server == "silo" and _media_path(event.subtitle_path).parent != _media_path(event.video_path).parent:
+        if (
+            server == "silo"
+            and _media_path(event.subtitle_path).parent
+            != _media_path(event.video_path).parent
+        ):
             raise MediaServerError("sidecar_unsupported")
         with self.client_factory(server, snapshot) as client:
             guard()
             if server == "silo":
                 libraries = client.get_libraries()
-                library = next((row for row in libraries if row["id"].lstrip("0") ==
-                                mapped["library_id"].lstrip("0")), None)
+                library = next(
+                    (
+                        row
+                        for row in libraries
+                        if row["id"].lstrip("0") == mapped["library_id"].lstrip("0")
+                    ),
+                    None,
+                )
                 # A sports root lives in a movie, series or mixed library and a
                 # mixed library holds both video kinds, so the kind it declares
                 # is checked only where one is expected. The library still has
                 # to exist and hold the file.
                 kinds = _SILO_PUBLICATION_KINDS.get(event.media_type)
-                if (library is None
-                        or (kinds is not None and library["type"] not in kinds)
-                        or not any(_media_path(mapped["path"]).is_relative_to(_media_path(root))
-                                   for root in library["paths"])):
+                if (
+                    library is None
+                    or (kinds is not None and library["type"] not in kinds)
+                    or not any(
+                        _media_path(mapped["path"]).is_relative_to(_media_path(root))
+                        for root in library["paths"]
+                    )
+                ):
                     raise MediaServerError("library_invalid")
                 guard()
-            resolved = resolution.walk(self._ladder(client, server, event, mapped, guard, coalesce))
+            resolved = resolution.walk(
+                self._ladder(client, server, event, mapped, guard, coalesce)
+            )
             guard()
             if resolved is None:
                 # Every rung this destination has missed, so it holds no such file.
@@ -440,10 +563,16 @@ class RefreshDispatcher:
             # so a recording scans there exactly as a movie does; routing it to
             # the library instead submitted a recursive scan of a whole, often
             # shared, library for every publication and could never confirm.
-            supported &= ({resolution.PATH, resolution.LIBRARY} if server == "silo"
-                          else {resolution.LIBRARY})
-        metadata = (self.metadata_factory(event)
-                    if supported & {resolution.PROVIDER_ID, resolution.TITLE_YEAR} else None)
+            supported &= (
+                {resolution.PATH, resolution.LIBRARY}
+                if server == "silo"
+                else {resolution.LIBRARY}
+            )
+        metadata = (
+            self.metadata_factory(event)
+            if supported & {resolution.PROVIDER_ID, resolution.TITLE_YEAR}
+            else None
+        )
         if metadata is None:
             supported -= {resolution.PROVIDER_ID, resolution.TITLE_YEAR}
         if server in ("jellyfin", "plex"):
@@ -451,28 +580,61 @@ class RefreshDispatcher:
             # neither is asked for one. Their library rung takes the libraries
             # the user chose on the destination instead.
             available = {
-                resolution.PROVIDER_ID: (lambda: client.refresh_by_provider_id(
-                    event.media_type, metadata, ensure_current=guard), "requested"),
-                resolution.LIBRARY: (lambda: client.refresh_library(
-                    event.media_type, ensure_current=guard, coalesce=coalesce), "requested"),
+                resolution.PROVIDER_ID: (
+                    lambda: client.refresh_by_provider_id(
+                        event.media_type, metadata, ensure_current=guard
+                    ),
+                    "requested",
+                ),
+                resolution.LIBRARY: (
+                    lambda: client.refresh_library(
+                        event.media_type, ensure_current=guard, coalesce=coalesce
+                    ),
+                    "requested",
+                ),
             }
             if server == "jellyfin":
-                available[resolution.TITLE_YEAR] = (lambda: client.refresh_by_title_year(
-                    event.media_type, metadata, ensure_current=guard), "requested")
+                available[resolution.TITLE_YEAR] = (
+                    lambda: client.refresh_by_title_year(
+                        event.media_type, metadata, ensure_current=guard
+                    ),
+                    "requested",
+                )
         elif server == "emby":
             # item_missing is Emby saying it holds no such file, which is a
             # miss; item_ambiguous and every strict acceptance refusal are not,
             # and must not be laundered into a refresh of something broader.
             available = {
-                resolution.PROVIDER_ID: (lambda: client.refresh_by_provider_id(
-                    event.media_type, metadata, ensure_current=guard), "requested"),
-                resolution.TITLE_YEAR: (lambda: client.refresh_by_title_year(
-                    event.media_type, metadata, mapped["path"], ensure_current=guard), "requested"),
-                resolution.PATH: (_misses_on(lambda: client.refresh_item(
-                    event.media_type, mapped["path"], ensure_current=guard), ("item_missing",)), "requested"),
-                resolution.LIBRARY: (lambda: client.refresh_library(
-                    event.media_type, mapped["path"], ensure_current=guard,
-                    coalesce=coalesce), "requested"),
+                resolution.PROVIDER_ID: (
+                    lambda: client.refresh_by_provider_id(
+                        event.media_type, metadata, ensure_current=guard
+                    ),
+                    "requested",
+                ),
+                resolution.TITLE_YEAR: (
+                    lambda: client.refresh_by_title_year(
+                        event.media_type, metadata, mapped["path"], ensure_current=guard
+                    ),
+                    "requested",
+                ),
+                resolution.PATH: (
+                    _misses_on(
+                        lambda: client.refresh_item(
+                            event.media_type, mapped["path"], ensure_current=guard
+                        ),
+                        ("item_missing",),
+                    ),
+                    "requested",
+                ),
+                resolution.LIBRARY: (
+                    lambda: client.refresh_library(
+                        event.media_type,
+                        mapped["path"],
+                        ensure_current=guard,
+                        coalesce=coalesce,
+                    ),
+                    "requested",
+                ),
             }
         else:
             # Silo's file rung decides its own miss and answers with nothing,
@@ -481,13 +643,24 @@ class RefreshDispatcher:
             # handshakes it folds into the same code. A scan that ran and fell
             # short, and every refusal, is a failure and keeps its own code.
             available = {
-                resolution.PATH: (lambda: client.refresh_file(
-                    mapped["library_id"], mapped["path"], ensure_current=guard), "confirmed"),
-                resolution.LIBRARY: (lambda: client.refresh_library(
-                    mapped["library_id"], ensure_current=guard, coalesce=coalesce), "requested"),
+                resolution.PATH: (
+                    lambda: client.refresh_file(
+                        mapped["library_id"], mapped["path"], ensure_current=guard
+                    ),
+                    "confirmed",
+                ),
+                resolution.LIBRARY: (
+                    lambda: client.refresh_library(
+                        mapped["library_id"], ensure_current=guard, coalesce=coalesce
+                    ),
+                    "requested",
+                ),
             }
-        return [(name, *available[name]) for name in resolution.CHAIN
-                if name in supported and name in available]
+        return [
+            (name, *available[name])
+            for name in resolution.CHAIN
+            if name in supported and name in available
+        ]
 
     def _run(self, server, state):
         try:
@@ -504,17 +677,39 @@ class RefreshDispatcher:
                             del self.servers[server]
                         self.condition.notify_all()
                         return
-                    target_pair = next(((key, value) for key, value in state.targets.items() if value.ready), None)
-                    if (target_pair is None or changing or not snapshot.enabled
-                            or not snapshot.sendable):
+                    target_pair = next(
+                        (
+                            (key, value)
+                            for key, value in state.targets.items()
+                            if value.ready
+                        ),
+                        None,
+                    )
+                    if (
+                        target_pair is None
+                        or changing
+                        or not snapshot.enabled
+                        or not snapshot.sendable
+                    ):
                         if state.targets:
-                            state.state = 'unconfirmed'
-                            state.error_code = next((target.error_code for target in state.targets.values()
-                                                     if target.error_code), 'configuration_changed')
-                        if state.targets and (changing or not snapshot.enabled or not snapshot.sendable):
                             state.state = "unconfirmed"
-                            state.error_code = ("configuration_changed" if changing
-                                                else "connection_disabled")
+                            state.error_code = next(
+                                (
+                                    target.error_code
+                                    for target in state.targets.values()
+                                    if target.error_code
+                                ),
+                                "configuration_changed",
+                            )
+                        if state.targets and (
+                            changing or not snapshot.enabled or not snapshot.sendable
+                        ):
+                            state.state = "unconfirmed"
+                            state.error_code = (
+                                "configuration_changed"
+                                if changing
+                                else "connection_disabled"
+                            )
                         state.worker = None
                         self.condition.notify_all()
                         return
@@ -560,7 +755,7 @@ class RefreshDispatcher:
                             # retained unsupported publication without claiming it
                             # was covered by this scan.
                             target.event = target.unsupported_event
-                            result, error_code = 'unconfirmed', 'sidecar_unsupported'
+                            result, error_code = "unconfirmed", "sidecar_unsupported"
                             target.error_code = error_code
                     elif error_code:
                         state.targets[key].error_code = error_code
@@ -572,7 +767,9 @@ class RefreshDispatcher:
 
                 database.remove()
             except Exception:
-                logging.exception("BAZARR failed to release database session after media server refresh")
+                logging.exception(
+                    "BAZARR failed to release database session after media server refresh"
+                )
 
     def status(self, server):
         with self.condition:
@@ -580,15 +777,21 @@ class RefreshDispatcher:
             _revision, snapshot, changing = self._connection(server, state)
             error = state.error_code or snapshot.configuration_error
             status = "unconfirmed" if snapshot.configuration_error else state.state
-            if any(target.unsupported_event is not None for target in state.targets.values()):
-                error = error or 'sidecar_unsupported'
-                if status in {'idle', 'requested', 'confirmed'}:
-                    status = 'unconfirmed'
+            if any(
+                target.unsupported_event is not None
+                for target in state.targets.values()
+            ):
+                error = error or "sidecar_unsupported"
+                if status in {"idle", "requested", "confirmed"}:
+                    status = "unconfirmed"
             if state.targets and (changing or not snapshot.enabled):
                 status = "unconfirmed"
                 error = "configuration_changed" if changing else "connection_disabled"
-            return {"pending": len(state.targets), "state": status,
-                    "error_code": "queue_overflow" if state.dropped else error}
+            return {
+                "pending": len(state.targets),
+                "state": status,
+                "error_code": "queue_overflow" if state.dropped else error,
+            }
 
     def retry(self, server):
         with self.condition:
@@ -632,7 +835,9 @@ class RefreshDispatcher:
     def wait_idle(self, timeout, *, server=None):
         with self.condition:
             states = [self._server(server)] if server else list(self.servers.values())
-            return self.condition.wait_for(lambda: all(state.worker is None for state in states), timeout)
+            return self.condition.wait_for(
+                lambda: all(state.worker is None for state in states), timeout
+            )
 
 
 _singleton_lock = RLock()
@@ -647,16 +852,23 @@ def get_native_configuration():
             from app.config import settings
             from app.database import database, TableMediaServerImports
             from .repository import MediaServerInstanceRepository
-            kinds = [kind for kind in _SERVERS if database.get(TableMediaServerImports, kind) is not None]
+
+            kinds = [
+                kind
+                for kind in _SERVERS
+                if database.get(TableMediaServerImports, kind) is not None
+            ]
             # The account row's sendable check consults plex.tv, and this
             # initialization holds the one lock every dispatcher caller
             # shares: the row is published held instead, and the read path
             # asks plex.tv outside the initialization and releases it once
             # the answer says the credential may be sent.
             snapshots = MediaServerInstanceRepository(database).snapshots(
-                settings, kinds=kinds, hold_account_row=True)
-            _configuration = NativeConfiguration(settings, snapshots=snapshots,
-                                                 blocked_kinds=set(_SERVERS) - set(kinds))
+                settings, kinds=kinds, hold_account_row=True
+            )
+            _configuration = NativeConfiguration(
+                settings, snapshots=snapshots, blocked_kinds=set(_SERVERS) - set(kinds)
+            )
         return _configuration
 
 
@@ -706,7 +918,9 @@ def queued_together():
                     try:
                         dispatcher.notify(event)
                     except Exception:
-                        logging.warning("BAZARR native subtitle refresh could not be queued")
+                        logging.warning(
+                            "BAZARR native subtitle refresh could not be queued"
+                        )
 
 
 def notify_subtitle_mutation(event: SubtitleMutation) -> None:

@@ -26,6 +26,7 @@ def _load_subtitle(path, read_bytes=None):
             text = raw.decode("utf-8")
         except UnicodeDecodeError:
             from charset_normalizer import from_bytes
+
             match = from_bytes(raw).best()
             if not match or not match.encoding:
                 raise
@@ -54,7 +55,8 @@ def compose(primary_path, secondary_paths, format, *, read_bytes=None):
         modes.append(mode)
         logging.info(
             "BAZARR combine alignment: kind=%s offset=%dms",
-            mode.kind, mode.offset_ms,
+            mode.kind,
+            mode.offset_ms,
         )
         aligned_secondaries.append(_align(primary.events, sec.events, mode))
 
@@ -170,9 +172,7 @@ def _emit_ass(primary_events, aligned_secondaries):
         for si, sec_texts in enumerate(aligned_secondaries):
             text = sec_texts[idx].strip().replace("\n", "\\N")
             if text:
-                out.append(
-                    f"Dialogue: 0,{start},{end},{styles[si + 1]},,0,0,0,,{text}"
-                )
+                out.append(f"Dialogue: 0,{start},{end},{styles[si + 1]},,0,0,0,,{text}")
     return ("\n".join(out) + "\n").encode("utf-8")
 
 

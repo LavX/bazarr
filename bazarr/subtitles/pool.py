@@ -36,23 +36,26 @@ def _blacklist(media_type, context=None, source=None):
     if source is not None:
         # A source search neither sees nor feeds the arr or Sportarr blacklists.
         from media_sources.history import get_blacklist_source
+
         return get_blacklist_source(source.kind)
-    if media_type == 'sports':
+    if media_type == "sports":
         from sportarr.subtitles import get_blacklist_sports
+
         return get_blacklist_sports(context)
-    return get_blacklist() if media_type == 'series' else get_blacklist_movie()
+    return get_blacklist() if media_type == "series" else get_blacklist_movie()
 
 
 def _pool_key(media_type, profile_id, context, source=None):
     if source is not None:
         if context is not None:
-            raise ValueError('A source item cannot be combined with a sports context')
-        return f'source_{source.kind}_{profile_id or ""}'
-    if media_type == 'sports':
+            raise ValueError("A source item cannot be combined with a sports context")
+        return f"source_{source.kind}_{profile_id or ''}"
+    if media_type == "sports":
         from sportarr.subtitles import validate_context
+
         validate_context(context)
-        return f'sports_{context.arr_instance_id}_{profile_id or ""}'
-    return f'{media_type}_{profile_id or ""}'
+        return f"sports_{context.arr_instance_id}_{profile_id or ''}"
+    return f"{media_type}_{profile_id or ''}"
 
 
 _pools = {}
@@ -74,7 +77,9 @@ def _update_pool(media_type, profile_id=None, context=None, source=None):
     # Init a new pool if not present
     if pool_key not in _pools:
         logging.debug("BAZARR pool not initialized: %s. Initializing", pool_key)
-        _pools[pool_key] = _init_pool(media_type, profile_id, context=context, source=source)
+        _pools[pool_key] = _init_pool(
+            media_type, profile_id, context=context, source=source
+        )
 
     pool = _pools[pool_key]
     if pool is None:

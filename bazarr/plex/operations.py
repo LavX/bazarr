@@ -11,7 +11,7 @@ from app.config import settings, write_config  # noqa: F401
 from plexapi.server import PlexServer
 
 logger = logging.getLogger(__name__)
-DATETIME_FORMAT = '%Y-%m-%d %H:%M:%S'
+DATETIME_FORMAT = "%Y-%m-%d %H:%M:%S"
 
 # Cache PlexServer instances (and their underlying pooled requests.Session)
 # keyed by (baseurl, token, verify). PlexServer is expensive to construct:
@@ -49,8 +49,8 @@ def _build_pooled_session(verify: bool) -> requests.Session:
         pool_maxsize=50,
         max_retries=0,
     )
-    s.mount('http://', adapter)
-    s.mount('https://', adapter)
+    s.mount("http://", adapter)
+    s.mount("https://", adapter)
     return s
 
 
@@ -125,7 +125,9 @@ class _GuardedSession:
         self._session.close()
 
 
-def plex_guarded_server_for(baseurl: str, token: str, verify: bool, guard, timeout=None) -> PlexServer:
+def plex_guarded_server_for(
+    baseurl: str, token: str, verify: bool, guard, timeout=None
+) -> PlexServer:
     """A PlexServer of its own that runs ``guard`` before each request it sends.
 
     Its first request is the root document the initialiser fetches, so the
@@ -147,7 +149,9 @@ def plex_guarded_server_for(baseurl: str, token: str, verify: bool, guard, timeo
     """
     session = _build_lookup_session(verify=verify)
     try:
-        return PlexServer(baseurl, token, session=_GuardedSession(session, guard), timeout=timeout)
+        return PlexServer(
+            baseurl, token, session=_GuardedSession(session, guard), timeout=timeout
+        )
     except BaseException:
         session.close()
         raise
@@ -171,8 +175,8 @@ def plex_server_identity(baseurl: str, token: str, verify: bool) -> tuple:
     """
     server = plex_server_for(baseurl, token, verify)
     root = server.query(server.key)
-    attrib = getattr(root, 'attrib', None) or {}
-    return attrib.get('friendlyName') or '', attrib.get('version') or ''
+    attrib = getattr(root, "attrib", None) or {}
+    return attrib.get("friendlyName") or "", attrib.get("version") or ""
 
 
 def plex_account_verify_ssl() -> bool:
@@ -189,17 +193,20 @@ def plex_account_verify_ssl() -> bool:
     database error is raised rather than read as off: guessing would switch
     verification off for someone who turned it on.
     """
-    instance_id = settings.plex.get('instance_id', '')
+    instance_id = settings.plex.get("instance_id", "")
     if isinstance(instance_id, str) and instance_id:
         from sqlalchemy import select
         from app.database import TableMediaServerInstances, database
+
         verify = database.execute(
-            select(TableMediaServerInstances.verify_ssl)
-            .where(TableMediaServerInstances.id == instance_id,
-                   TableMediaServerInstances.kind == 'plex')).scalar_one_or_none()
+            select(TableMediaServerInstances.verify_ssl).where(
+                TableMediaServerInstances.id == instance_id,
+                TableMediaServerInstances.kind == "plex",
+            )
+        ).scalar_one_or_none()
         if verify is not None:
             return bool(verify)
-    return settings.plex.get('verify_ssl', False) is True
+    return settings.plex.get("verify_ssl", False) is True
 
 
 def get_plex_server() -> PlexServer:
@@ -232,37 +239,51 @@ def get_plex_server() -> PlexServer:
         # sign-ins and instance saves must not wait on a connection being
         # built.
         from media_servers.plex_account import ACCOUNT_LOCK
+
         with ACCOUNT_LOCK:
-            auth_method = settings.plex.get('auth_method', 'apikey')
+            auth_method = settings.plex.get("auth_method", "apikey")
             verify = plex_account_verify_ssl()
 
-            if auth_method == 'oauth':
-                if not settings.plex.get('token'):
-                    raise ValueError("OAuth token not found. Please re-authenticate with Plex.")
-                baseurl = settings.plex.get('server_url')
+            if auth_method == "oauth":
+                if not settings.plex.get("token"):
+                    raise ValueError(
+                        "OAuth token not found. Please re-authenticate with Plex."
+                    )
+                baseurl = settings.plex.get("server_url")
                 if not baseurl:
-                    raise ValueError("Server URL not configured. Please select a Plex server.")
-                token = settings.plex.get('token')
+                    raise ValueError(
+                        "Server URL not configured. Please select a Plex server."
+                    )
+                token = settings.plex.get("token")
             else:
                 protocol = "https://" if settings.plex.ssl else "http://"
                 baseurl = f"{protocol}{settings.plex.ip}:{settings.plex.port}"
 
-                credential = settings.plex.get('apikey')
+                credential = settings.plex.get("apikey")
                 if not credential:
-                    raise ValueError("API key not configured. Please configure Plex authentication.")
+                    raise ValueError(
+                        "API key not configured. Please configure Plex authentication."
+                    )
 
-        if auth_method == 'oauth':
+        if auth_method == "oauth":
             # The account token goes only to an address plex.tv lists for the
             # signed-in account, and to the URI plex.tv listed for it rather
             # than the stored string on its word. The answer is remembered per
             # credential, so this costs one plex.tv call per start. The
             # credential it verified is the one this connection sends.
             from media_servers.plex_account import verified_server_addresses
+
             addresses, status, credential = verified_server_addresses(settings)
-            if (status != 'ok' or not addresses
-                    or not credential or not credential.strip()):
-                raise ValueError("Plex does not list the saved server address for the "
-                                 "signed-in account. Choose the server again on the Plex card.")
+            if (
+                status != "ok"
+                or not addresses
+                or not credential
+                or not credential.strip()
+            ):
+                raise ValueError(
+                    "Plex does not list the saved server address for the "
+                    "signed-in account. Choose the server again on the Plex card."
+                )
             with ACCOUNT_LOCK:
                 # A sign-in or a sign-out can land while plex.tv was being
                 # asked, so the captured account is confirmed against what is
@@ -271,10 +292,14 @@ def get_plex_server() -> PlexServer:
                 # landing between the ask and the send stops the connection
                 # rather than letting the older account's listing carry its
                 # credential.
-                if (settings.plex.get('auth_method', 'apikey') != 'oauth'
-                        or settings.plex.get('token') != token):
-                    raise ValueError("The Plex account changed while its server address "
-                                     "was being read. Start the connection again.")
+                if (
+                    settings.plex.get("auth_method", "apikey") != "oauth"
+                    or settings.plex.get("token") != token
+                ):
+                    raise ValueError(
+                        "The Plex account changed while its server address "
+                        "was being read. Start the connection again."
+                    )
             baseurl = addresses[0]
 
         return plex_server_for(baseurl, credential, verify)
@@ -305,34 +330,40 @@ def plex_set_movie_added_date_now(movie_metadata) -> None:
     try:
         plex = get_plex_server()
         movie_libraries = settings.plex.movie_library
-        
+
         # Ensure we have a list
         if not isinstance(movie_libraries, list):
             movie_libraries = [movie_libraries] if movie_libraries else []
-        
+
         if not movie_libraries:
             logger.debug("No movie libraries configured in Plex settings")
             return
-        
+
         # Search through all configured movie libraries
         for library_name in movie_libraries:
             if not library_name:  # Skip empty strings
                 continue
-                
+
             try:
                 library = plex.library.section(library_name)
                 video = library.getGuid(guid=movie_metadata.imdbId)
                 update_added_date(video, datetime.now().strftime(DATETIME_FORMAT))
-                logger.debug(f"Updated added date for movie in library '{library_name}'")  # noqa: G004
+                logger.debug(
+                    f"Updated added date for movie in library '{library_name}'"  # noqa: G004
+                )
                 return  # Success - no need to check other libraries
             except Exception as lib_error:
                 # Movie not found in this library, try next one
-                logger.debug(f"Movie not found in library '{library_name}': {lib_error}")  # noqa: G004
+                logger.debug(
+                    f"Movie not found in library '{library_name}': {lib_error}"  # noqa: G004
+                )
                 continue
-        
+
         # If we get here, movie wasn't found in any library
-        logger.warning(f"Movie with IMDB ID {movie_metadata.imdbId} not found in any configured Plex movie library")  # noqa: G004
-        
+        logger.warning(
+            f"Movie with IMDB ID {movie_metadata.imdbId} not found in any configured Plex movie library"  # noqa: G004
+        )
+
     except Exception as e:
         logger.error(f"Error in plex_set_movie_added_date_now: {e}")  # noqa: G004
 
@@ -347,35 +378,41 @@ def plex_set_episode_added_date_now(episode_metadata) -> None:
     try:
         plex = get_plex_server()
         series_libraries = settings.plex.series_library
-        
+
         # Ensure we have a list
         if not isinstance(series_libraries, list):
             series_libraries = [series_libraries] if series_libraries else []
-        
+
         if not series_libraries:
             logger.debug("No series libraries configured in Plex settings")
             return
-        
+
         # Search through all configured series libraries
         for library_name in series_libraries:
             if not library_name:  # Skip empty strings
                 continue
-                
+
             try:
                 library = plex.library.section(library_name)
                 show = library.getGuid(episode_metadata.imdbId)
-                episode = show.episode(season=episode_metadata.season, episode=episode_metadata.episode)
+                episode = show.episode(
+                    season=episode_metadata.season, episode=episode_metadata.episode
+                )
                 update_added_date(episode, datetime.now().strftime(DATETIME_FORMAT))
-                logger.debug(f"Updated added date for episode in library '{library_name}'")  # noqa: G004
+                logger.debug(
+                    f"Updated added date for episode in library '{library_name}'"  # noqa: G004
+                )
                 return  # Success - no need to check other libraries
             except Exception as lib_error:
                 # Show not found in this library, try next one
                 logger.debug(f"Show not found in library '{library_name}': {lib_error}")  # noqa: G004
                 continue
-        
+
         # If we get here, show wasn't found in any library
-        logger.warning(f"Show with IMDB ID {episode_metadata.imdbId} not found in any configured Plex series library")  # noqa: G004
-        
+        logger.warning(
+            f"Show with IMDB ID {episode_metadata.imdbId} not found in any configured Plex series library"  # noqa: G004
+        )
+
     except Exception as e:
         logger.error(f"Error in plex_set_episode_added_date_now: {e}")  # noqa: G004
 
@@ -389,23 +426,27 @@ def plex_update_library(is_movie_library: bool) -> None:
     """
     try:
         plex = get_plex_server()
-        library_names = settings.plex.movie_library if is_movie_library else settings.plex.series_library
-        
+        library_names = (
+            settings.plex.movie_library
+            if is_movie_library
+            else settings.plex.series_library
+        )
+
         # Ensure we have a list
         if not isinstance(library_names, list):
             library_names = [library_names] if library_names else []
-        
+
         if not library_names:
             library_type = "movie" if is_movie_library else "series"
             logger.debug(f"No {library_type} libraries configured in Plex settings")  # noqa: G004
             return
-        
+
         # Update all configured libraries
         updated_count = 0
         for library_name in library_names:
             if not library_name:  # Skip empty strings
                 continue
-                
+
             try:
                 library = plex.library.section(library_name)
                 library.update()
@@ -414,12 +455,12 @@ def plex_update_library(is_movie_library: bool) -> None:
             except Exception as lib_error:
                 logger.error(f"Failed to update library '{library_name}': {lib_error}")  # noqa: G004
                 continue
-        
+
         if updated_count > 0:
             logger.debug(f"Successfully triggered update for {updated_count} libraries")  # noqa: G004
         else:
             logger.warning("Failed to update any Plex libraries")
-            
+
     except Exception as e:
         logger.error(f"Error in plex_update_library: {e}")  # noqa: G004
 
@@ -455,11 +496,15 @@ def plex_update_sports_library() -> None:
                 logger.info(f"Triggered update for sports library: {library_name}")  # noqa: G004
                 updated_count += 1
             except Exception as lib_error:
-                logger.error(f"Failed to update sports library '{library_name}': {lib_error}")  # noqa: G004
+                logger.error(
+                    f"Failed to update sports library '{library_name}': {lib_error}"  # noqa: G004
+                )
                 continue
 
         if updated_count > 0:
-            logger.debug(f"Successfully triggered update for {updated_count} sports libraries")  # noqa: G004
+            logger.debug(
+                f"Successfully triggered update for {updated_count} sports libraries"  # noqa: G004
+            )
         else:
             logger.warning("Failed to update any Plex sports libraries")
 
@@ -467,7 +512,9 @@ def plex_update_sports_library() -> None:
         logger.error(f"Error in plex_update_sports_library: {e}")  # noqa: G004
 
 
-def plex_refresh_item(imdb_id: str, is_movie: bool, season: int = None, episode: int = None) -> None:
+def plex_refresh_item(
+    imdb_id: str, is_movie: bool, season: int = None, episode: int = None
+) -> None:
     """
     Refresh a specific item in Plex instead of scanning the entire library.
     This is much more efficient than a full library scan when subtitles are added.
@@ -480,49 +527,59 @@ def plex_refresh_item(imdb_id: str, is_movie: bool, season: int = None, episode:
     """
     try:
         plex = get_plex_server()
-        library_names = settings.plex.movie_library if is_movie else settings.plex.series_library
-        
+        library_names = (
+            settings.plex.movie_library if is_movie else settings.plex.series_library
+        )
+
         # Ensure we have a list
         if not isinstance(library_names, list):
             library_names = [library_names] if library_names else []
-        
+
         if not library_names:
             library_type = "movie" if is_movie else "series"
             logger.debug(f"No {library_type} libraries configured in Plex settings")  # noqa: G004
             return
-        
+
         # Search through all configured libraries
         for library_name in library_names:
             if not library_name:  # Skip empty strings
                 continue
-                
+
             try:
                 library = plex.library.section(library_name)
-                
+
                 if is_movie:
                     # Refresh specific movie
                     item = library.getGuid(f"imdb://{imdb_id}")
                     item.refresh()
-                    logger.info(f"Refreshed movie in '{library_name}': {item.title} (IMDB: {imdb_id})")  # noqa: G004
+                    logger.info(
+                        f"Refreshed movie in '{library_name}': {item.title} (IMDB: {imdb_id})"  # noqa: G004
+                    )
                     return  # Success - no need to check other libraries
                 else:
                     # Refresh specific episode
                     show = library.getGuid(f"imdb://{imdb_id}")
                     episode_item = show.episode(season=season, episode=episode)
                     episode_item.refresh()
-                    logger.info(f"Refreshed episode in '{library_name}': {show.title} S{season:02d}E{episode:02d} (IMDB: {imdb_id})")  # noqa: G004
+                    logger.info(
+                        f"Refreshed episode in '{library_name}': {show.title} S{season:02d}E{episode:02d} (IMDB: {imdb_id})"  # noqa: G004
+                    )
                     return  # Success - no need to check other libraries
-                    
+
             except Exception as lib_error:
                 # Item not found in this library, try next one
                 logger.debug(f"Item not found in library '{library_name}': {lib_error}")  # noqa: G004
                 continue
-        
+
         # If we get here, item wasn't found in any library - fall back to full update
-        logger.warning(f"Item (IMDB: {imdb_id}) not found in any configured library, falling back to library update")  # noqa: G004
+        logger.warning(
+            f"Item (IMDB: {imdb_id}) not found in any configured library, falling back to library update"  # noqa: G004
+        )
         plex_update_library(is_movie)
-            
+
     except Exception as e:
-        logger.warning(f"Failed to refresh specific item (IMDB: {imdb_id}), falling back to library update: {e}")  # noqa: G004
+        logger.warning(
+            f"Failed to refresh specific item (IMDB: {imdb_id}), falling back to library update: {e}"  # noqa: G004
+        )
         # Fallback to full library update if specific refresh fails
         plex_update_library(is_movie)

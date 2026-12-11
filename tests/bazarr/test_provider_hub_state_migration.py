@@ -1,4 +1,5 @@
 """Moving the Plugin Hub state into the database, and dropping the dead tables."""
+
 import importlib.util
 import json
 import re
@@ -19,8 +20,15 @@ hub_store = engines.hub_store
 VERSIONS = Path(__file__).parents[2] / "migrations" / "versions"
 REVISION = "b6d9f3a1c872"
 PREVIOUS = "a5e2c8d19f73"
-UNUSED = ("provider_hub_catalog_sources", "provider_hub_catalog_entries", "provider_hub_installations",
-          "provider_hub_config", "provider_hub_secrets", "provider_hub_jobs", "provider_hub_install_events")
+UNUSED = (
+    "provider_hub_catalog_sources",
+    "provider_hub_catalog_entries",
+    "provider_hub_installations",
+    "provider_hub_config",
+    "provider_hub_secrets",
+    "provider_hub_jobs",
+    "provider_hub_install_events",
+)
 
 
 def _load(filename, name):
@@ -31,7 +39,10 @@ def _load(filename, name):
 
 
 def _migration(legacy=None):
-    module = _load("b6d9f3a1c872_provider_hub_state_document.py", "provider_hub_state_document_migration")
+    module = _load(
+        "b6d9f3a1c872_provider_hub_state_document.py",
+        "provider_hub_state_document_migration",
+    )
     if legacy is not None:
         module._legacy_path = lambda: str(legacy)
     return module
@@ -52,7 +63,10 @@ def _run(connection, step):
 
 
 def _with_old_tables(connection):
-    _run(connection, _load("f2f74f2d6d0a_provider_hub_v1.py", "provider_hub_v1_migration").upgrade)
+    _run(
+        connection,
+        _load("f2f74f2d6d0a_provider_hub_v1.py", "provider_hub_v1_migration").upgrade,
+    )
     assert set(UNUSED) <= _tables(connection)
 
 
@@ -64,8 +78,12 @@ def test_the_new_revision_is_on_the_one_chain():
         revision = re.search(r"^revision\s*=\s*['\"](\w+)", text, re.M)
         down = re.search(r"^down_revision\s*=\s*(.+)$", text, re.M)
         if revision:
-            parents_of[revision.group(1)] = tuple(re.findall(r"['\"](\w+)['\"]", down.group(1))) if down else ()
-    heads = set(parents_of) - {parent for parents in parents_of.values() for parent in parents}
+            parents_of[revision.group(1)] = (
+                tuple(re.findall(r"['\"](\w+)['\"]", down.group(1))) if down else ()
+            )
+    heads = set(parents_of) - {
+        parent for parents in parents_of.values() for parent in parents
+    }
     assert len(heads) == 1, f"expected a single head, found {sorted(heads)}"
     reachable, pending = set(), [heads.pop()]
     while pending:
@@ -79,7 +97,10 @@ def test_the_new_revision_is_on_the_one_chain():
 
 
 def test_upgrade_imports_state_json_and_drops_the_unused_tables(hub_store, hub_engine):
-    document = {"installations": {"demo": {"provider_id": "demo", "state": "active"}}, "jobs": [{"id": "j"}]}
+    document = {
+        "installations": {"demo": {"provider_id": "demo", "state": "active"}},
+        "jobs": [{"id": "j"}],
+    }
     path = hub_store.legacy_state_path()
     path.parent.mkdir(parents=True)
     path.write_text(json.dumps(document), encoding="utf-8")
@@ -96,6 +117,7 @@ def test_upgrade_imports_state_json_and_drops_the_unused_tables(hub_store, hub_e
     assert path.read_bytes() == before
 
     from provider_hub.state import load_state
+
     state = load_state()
     assert state["installations"]["demo"]["state"] == "active"
     assert state["catalog_sources"]["official"]["official"] is True
@@ -104,16 +126,25 @@ def test_upgrade_imports_state_json_and_drops_the_unused_tables(hub_store, hub_e
 def test_upgrade_is_repeatable_and_never_overwrites_the_row(hub_store, hub_engine):
     path = hub_store.legacy_state_path()
     path.parent.mkdir(parents=True)
-    path.write_text(json.dumps({"installations": {}, "jobs": [{"id": "first"}]}), encoding="utf-8")
+    path.write_text(
+        json.dumps({"installations": {}, "jobs": [{"id": "first"}]}), encoding="utf-8"
+    )
     with hub_engine.connect() as connection:
         _run(connection, _migration(hub_store.legacy_state_path()).upgrade)
-        path.write_text(json.dumps({"installations": {}, "jobs": [{"id": "second"}]}), encoding="utf-8")
+        path.write_text(
+            json.dumps({"installations": {}, "jobs": [{"id": "second"}]}),
+            encoding="utf-8",
+        )
         _run(connection, _migration(hub_store.legacy_state_path()).upgrade)
-    assert json.loads(raw_row(hub_engine)[1]) == {"installations": {}, "jobs": [{"id": "first"}]}
+    assert json.loads(raw_row(hub_engine)[1]) == {
+        "installations": {},
+        "jobs": [{"id": "first"}],
+    }
 
 
 def test_upgrade_after_the_app_created_the_table_is_a_no_op(hub_store, hub_engine):
     from provider_hub.state import load_state, mutate_state
+
     load_state()
     mutate_state(lambda state: state["jobs"].append({"id": "kept"}))
     before = raw_row(hub_engine)
@@ -144,7 +175,9 @@ def test_an_unreadable_state_file_does_not_stop_the_upgrade(hub_store, hub_engin
 
 
 @pytest.mark.parametrize("content", ["[]", "null", '{"jobs": []}'])
-def test_a_state_file_that_is_not_a_state_document_is_not_imported(hub_store, hub_engine, content):
+def test_a_state_file_that_is_not_a_state_document_is_not_imported(
+    hub_store, hub_engine, content
+):
     path = hub_store.legacy_state_path()
     path.parent.mkdir(parents=True)
     path.write_text(content, encoding="utf-8")
@@ -170,17 +203,29 @@ def test_downgrade_drops_the_table_and_keeps_the_file(hub_store, hub_engine):
     assert path.exists()
 
 
-def test_upgrading_again_after_a_downgrade_imports_the_edited_file(hub_store, hub_engine):
+def test_upgrading_again_after_a_downgrade_imports_the_edited_file(
+    hub_store, hub_engine
+):
     """An older build keeps editing state.json; the next upgrade reads it again."""
     path = hub_store.legacy_state_path()
     path.parent.mkdir(parents=True)
-    path.write_text(json.dumps({"installations": {}, "jobs": [{"id": "before"}]}), encoding="utf-8")
+    path.write_text(
+        json.dumps({"installations": {}, "jobs": [{"id": "before"}]}), encoding="utf-8"
+    )
     with hub_engine.connect() as connection:
         _run(connection, _migration(path).upgrade)
-        assert json.loads(raw_row(hub_engine)[1]) == {"installations": {}, "jobs": [{"id": "before"}]}
+        assert json.loads(raw_row(hub_engine)[1]) == {
+            "installations": {},
+            "jobs": [{"id": "before"}],
+        }
         _run(connection, _migration().downgrade)
         assert state_table_exists(hub_engine) is False
-        path.write_text(json.dumps({"installations": {}, "jobs": [{"id": "before"}, {"id": "edited"}]}), encoding="utf-8")
+        path.write_text(
+            json.dumps(
+                {"installations": {}, "jobs": [{"id": "before"}, {"id": "edited"}]}
+            ),
+            encoding="utf-8",
+        )
         _run(connection, _migration(path).upgrade)
     revision, stored, _version = raw_row(hub_engine)
     assert revision == 1
@@ -189,10 +234,17 @@ def test_upgrading_again_after_a_downgrade_imports_the_edited_file(hub_store, hu
 
 def test_create_all_and_the_migration_declare_the_same_table(hub_store, hub_engine):
     from app.database import TableProviderHubState
+
     with hub_engine.connect() as connection:
         _run(connection, _migration(hub_store.legacy_state_path()).upgrade)
-        migrated = {c["name"]: (str(c["type"]), c["nullable"]) for c in sa.inspect(connection).get_columns("provider_hub_state")}
+        migrated = {
+            c["name"]: (str(c["type"]), c["nullable"])
+            for c in sa.inspect(connection).get_columns("provider_hub_state")
+        }
         connection.exec_driver_sql("DROP TABLE provider_hub_state")
         TableProviderHubState.__table__.create(connection)
-        created = {c["name"]: (str(c["type"]), c["nullable"]) for c in sa.inspect(connection).get_columns("provider_hub_state")}
+        created = {
+            c["name"]: (str(c["type"]), c["nullable"])
+            for c in sa.inspect(connection).get_columns("provider_hub_state")
+        }
     assert migrated == created

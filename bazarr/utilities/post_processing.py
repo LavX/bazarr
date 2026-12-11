@@ -10,19 +10,38 @@ import logging
 from app.config import settings
 
 
-_PLACEHOLDER = re.compile(r'{{(\w+)}}')
+_PLACEHOLDER = re.compile(r"{{(\w+)}}")
 # The $ forms a shell used to expand: a command or parameter substitution
 # $(...) ${...} $name, and the special parameters $@ $# $? $$ $! $* $- $0
 # onwards, which arrive as a literal argument without a shell.
-_POSIX_EXPANSION = re.compile(r'\$[({\w@#?$!*-]')
+_POSIX_EXPANSION = re.compile(r"\$[({\w@#?$!*-]")
 _WINDOWS_VARIABLE = re.compile(r'%[^%"\s]+%')
-_POSIX_ASSIGNMENT = re.compile(r'[ \t]*[A-Za-z_]\w*=')
+_POSIX_ASSIGNMENT = re.compile(r"[ \t]*[A-Za-z_]\w*=")
 # nice accepts its adjustment as a bare positional operand, so a number there
 # is data and any other word is the program itself.
-_NUMERIC_OPERAND = re.compile(r'[+-]?[0-9]+(?:\.[0-9]+)?\Z')
+_NUMERIC_OPERAND = re.compile(r"[+-]?[0-9]+(?:\.[0-9]+)?\Z")
 # Programs that run the command given after their own arguments.
-_WRAPPERS = ('nice', 'nohup', 'timeout', 'sudo', 'doas', 'ionice', 'stdbuf', 'setsid', 'xargs', 'flock',
-             'busybox', 'chrt', 'taskset', 'runuser', 'gosu', 'su-exec', 's6-setuidgid', 'watch', 'su')
+_WRAPPERS = (
+    "nice",
+    "nohup",
+    "timeout",
+    "sudo",
+    "doas",
+    "ionice",
+    "stdbuf",
+    "setsid",
+    "xargs",
+    "flock",
+    "busybox",
+    "chrt",
+    "taskset",
+    "runuser",
+    "gosu",
+    "su-exec",
+    "s6-setuidgid",
+    "watch",
+    "su",
+)
 # What each wrapper consumes before the program it runs: the options that take
 # a separate value operand, the positional operands (timeout's duration, gosu's
 # user spec) that come before the wrapped program, and the options that remove
@@ -32,54 +51,138 @@ _WRAPPERS = ('nice', 'nohup', 'timeout', 'sudo', 'doas', 'ionice', 'stdbuf', 'se
 # nice's optional bare adjustment: a number there is data, any other word is
 # the program itself.
 _WRAPPER_SPECS = {
-    'nice': (('-n', '--adjustment'), 'numeric', ()),
-    'nohup': ((), 0, ()),
-    'timeout': (('-k', '--kill-after', '-s', '--signal', '-d', '--duration'), 1, ()),
+    "nice": (("-n", "--adjustment"), "numeric", ()),
+    "nohup": ((), 0, ()),
+    "timeout": (("-k", "--kill-after", "-s", "--signal", "-d", "--duration"), 1, ()),
     # sudo: -S reads the password from standard input, a flag that takes no
     # value, so it stays out of the value options; -h and its --host long
     # name the host the command runs on, so they carry the host behind
     # them.
-    'sudo': (('-u', '--user', '-h', '--host', '-g', '--group',
-              '-p', '--prompt', '-r', '--role', '-t', '--type',
-              '-C', '--close-from', '-D', '--chdir', '-R', '--chroot',
-              '-T', '--command-timeout', '--other-user'), 0, ()),
-    'doas': (('-u', '-a', '-C', '-L'), 0, ()),
+    "sudo": (
+        (
+            "-u",
+            "--user",
+            "-h",
+            "--host",
+            "-g",
+            "--group",
+            "-p",
+            "--prompt",
+            "-r",
+            "--role",
+            "-t",
+            "--type",
+            "-C",
+            "--close-from",
+            "-D",
+            "--chdir",
+            "-R",
+            "--chroot",
+            "-T",
+            "--command-timeout",
+            "--other-user",
+        ),
+        0,
+        (),
+    ),
+    "doas": (("-u", "-a", "-C", "-L"), 0, ()),
     # ionice: -t is the ignore flag and reads nothing; -c and -n take the
     # class and the level.
-    'ionice': (('-c', '--class', '-n', '--classdata'), 0, ()),
-    'stdbuf': (('-o', '--output', '-e', '--error', '-i', '--input'), 0, ()),
-    'setsid': ((), 0, ()),
-    'xargs': (('-I', '-L', '-n', '-P', '-s', '-E', '-a', '--arg-file',
-               '-d', '--delimiter', '--max-args', '--max-chars', '--max-procs',
-               '--process-slot-var'), 0, ()),
-    'flock': (('-w', '--wait', '--timeout', '-W', '-E', '--conflict-exit-code',
-               '-c', '--command'), 1, ()),
-    'busybox': ((), 0, ()),
+    "ionice": (("-c", "--class", "-n", "--classdata"), 0, ()),
+    "stdbuf": (("-o", "--output", "-e", "--error", "-i", "--input"), 0, ()),
+    "setsid": ((), 0, ()),
+    "xargs": (
+        (
+            "-I",
+            "-L",
+            "-n",
+            "-P",
+            "-s",
+            "-E",
+            "-a",
+            "--arg-file",
+            "-d",
+            "--delimiter",
+            "--max-args",
+            "--max-chars",
+            "--max-procs",
+            "--process-slot-var",
+        ),
+        0,
+        (),
+    ),
+    "flock": (
+        (
+            "-w",
+            "--wait",
+            "--timeout",
+            "-W",
+            "-E",
+            "--conflict-exit-code",
+            "-c",
+            "--command",
+        ),
+        1,
+        (),
+    ),
+    "busybox": ((), 0, ()),
     # chrt: the deadline policy reads its runtime, period and deadline from
     # their three options, by their long names and their short letters
     # alike, before the priority operand and the command; the pid mode
     # (-p, --pid) names a process to adjust and never runs one.
-    'chrt': (('-T', '--sched-runtime', '-P', '--sched-period',
-               '-D', '--sched-deadline'), 1, ()),
-    'taskset': (('-c', '--cpu-list'), 1, ('-c', '--cpu-list')),
-    'runuser': (('-u', '--user', '-g', '--group', '-G', '--supp-group',
-                 '-c', '--command', '--session-command', '-s', '--shell',
-                 '-w', '--whitelist-environment'),
-                1, ('-u', '--user')),
-    'gosu': ((), 1, ()),
-    'su-exec': ((), 1, ()),
-    's6-setuidgid': ((), 1, ()),
+    "chrt": (
+        ("-T", "--sched-runtime", "-P", "--sched-period", "-D", "--sched-deadline"),
+        1,
+        (),
+    ),
+    "taskset": (("-c", "--cpu-list"), 1, ("-c", "--cpu-list")),
+    "runuser": (
+        (
+            "-u",
+            "--user",
+            "-g",
+            "--group",
+            "-G",
+            "--supp-group",
+            "-c",
+            "--command",
+            "--session-command",
+            "-s",
+            "--shell",
+            "-w",
+            "--whitelist-environment",
+        ),
+        1,
+        ("-u", "--user"),
+    ),
+    "gosu": ((), 1, ()),
+    "su-exec": ((), 1, ()),
+    "s6-setuidgid": ((), 1, ()),
     # watch: --interval, --equexit and --shotsdir take a value, by their
     # long names and their short letters alike; -e, -x and --exec are
     # flags, so the program sits in the program position behind them.
-    'watch': (('-n', '--interval', '-q', '--equexit',
-               '-s', '--shotsdir'), 0, ()),
+    "watch": (("-n", "--interval", "-q", "--equexit", "-s", "--shotsdir"), 0, ()),
     # su: the text after -c and --command runs through the target account's
     # shell, so a placeholder there is shell code. The wrapper rules refuse
     # one before any fixed program appears, which covers the -c operand with
     # and without -s naming that shell; -s only selects it.
-    'su': (('-c', '--command', '--session-command', '-s', '--shell', '-g', '--group',
-            '-G', '--supp-group', '-w', '--whitelist-environment'), 1, ()),
+    "su": (
+        (
+            "-c",
+            "--command",
+            "--session-command",
+            "-s",
+            "--shell",
+            "-g",
+            "--group",
+            "-G",
+            "--supp-group",
+            "-w",
+            "--whitelist-environment",
+        ),
+        1,
+        (),
+    ),
 }
 # The wrapper options whose value attaches to their own spelling only, the
 # GNU optional-argument form: the installed findutils xargs reads its
@@ -87,43 +190,121 @@ _WRAPPER_SPECS = {
 # their letters (-eXX, -i{}, -l2) and reads no separate argument behind a
 # bare spelling, so a walk resolves them to their names without awaiting one
 # and the program the wrapper runs keeps its position behind them.
-_WRAPPER_OPTIONAL_VALUES = {'xargs': ('-e', '-i', '-l')}
+_WRAPPER_OPTIONAL_VALUES = {"xargs": ("-e", "-i", "-l")}
 # Every shell runs the command text given after -c, so they all go through the
 # same validation as bash: ash covers busybox ash on its own and the shells
 # busybox runs, csh and tcsh are the C shells, and rbash is bash restricted in
 # what it may do, not in how -c command text reaches it.
-_SHELLS = ('sh', 'ash', 'bash', 'rbash', 'dash', 'zsh', 'ksh', 'fish', 'csh', 'tcsh')
+_SHELLS = ("sh", "ash", "bash", "rbash", "dash", "zsh", "ksh", "fish", "csh", "tcsh")
+
 
 # Versioned interpreter names (perl5.38.2, ruby3.4, php8.3, node20) run the
 # same interpreters with the version pinned, so the trailing version is folded
 # off to look up the per-family rules; the typed name itself still runs
 # exactly as given.
 def _interpreter_family(name):
-    return name.rstrip('0123456789.')
+    return name.rstrip("0123456789.")
+
 
 # Commands cmd.exe runs itself. They are not programs an argument list can
 # start, so a template naming one can never run; the ones that copy or move
 # files have executable equivalents to point the user at.
-_WINDOWS_INTERNAL = frozenset((
-    'assoc', 'call', 'cd', 'chdir', 'cls', 'color', 'copy', 'date', 'del', 'dir',
-    'echo', 'endlocal', 'erase', 'exit', 'for', 'ftype', 'goto', 'if', 'md',
-    'mkdir', 'mklink', 'move', 'path', 'pause', 'popd', 'prompt', 'pushd', 'rd',
-    'rem', 'ren', 'rename', 'rmdir', 'set', 'setlocal', 'shift', 'start',
-    'time', 'title', 'type', 'ver', 'verify', 'vol',
-))
+_WINDOWS_INTERNAL = frozenset(
+    (
+        "assoc",
+        "call",
+        "cd",
+        "chdir",
+        "cls",
+        "color",
+        "copy",
+        "date",
+        "del",
+        "dir",
+        "echo",
+        "endlocal",
+        "erase",
+        "exit",
+        "for",
+        "ftype",
+        "goto",
+        "if",
+        "md",
+        "mkdir",
+        "mklink",
+        "move",
+        "path",
+        "pause",
+        "popd",
+        "prompt",
+        "pushd",
+        "rd",
+        "rem",
+        "ren",
+        "rename",
+        "rmdir",
+        "set",
+        "setlocal",
+        "shift",
+        "start",
+        "time",
+        "title",
+        "type",
+        "ver",
+        "verify",
+        "vol",
+    )
+)
 
 # Shell built-ins with no executable of their own on a normal POSIX system. Like
 # the cmd.exe set above they are not programs an argument list can start, so a
 # template naming one can never run; the dot command is the '.' ntpath leaves
 # alone. echo, kill, printf and test keep real executables and stay allowed.
-_POSIX_INTERNAL = frozenset((
-    '.', 'alias', 'bg', 'builtin', 'cd', 'chdir', 'declare', 'dirs', 'disown',
-    'enable', 'eval', 'export', 'fc', 'fg', 'getopts', 'hash', 'help',
-    'history', 'jobs', 'let', 'local', 'logout', 'popd', 'pushd', 'read',
-    'readonly', 'return', 'set', 'shift', 'shopt', 'source', 'suspend',
-    'times', 'trap', 'type', 'typeset', 'ulimit', 'umask', 'unalias', 'unset',
-    'wait',
-))
+_POSIX_INTERNAL = frozenset(
+    (
+        ".",
+        "alias",
+        "bg",
+        "builtin",
+        "cd",
+        "chdir",
+        "declare",
+        "dirs",
+        "disown",
+        "enable",
+        "eval",
+        "export",
+        "fc",
+        "fg",
+        "getopts",
+        "hash",
+        "help",
+        "history",
+        "jobs",
+        "let",
+        "local",
+        "logout",
+        "popd",
+        "pushd",
+        "read",
+        "readonly",
+        "return",
+        "set",
+        "shift",
+        "shopt",
+        "source",
+        "suspend",
+        "times",
+        "trap",
+        "type",
+        "typeset",
+        "ulimit",
+        "umask",
+        "unalias",
+        "unset",
+        "wait",
+    )
+)
 
 # Programs that take their program text as the first positional argument: awk
 # and its relatives, sed and jq. A provider-supplied value in that slot would
@@ -136,43 +317,148 @@ _POSIX_INTERNAL = frozenset((
 # (gawk 5.3, GNU sed 4.9, jq 1.8), so a cluster of them reads the way the
 # tool itself parses it. The -f and -e value options carry the program
 # themselves, so what follows them is input files.
-_AWK_SPEC = ('awk',
-             ('-e', '-E', '-f', '-F', '-i', '-l', '-v', '-W', '--file', '--field-separator',
-              '--assign', '--source', '--exec', '--include', '--load'),
-             (),
-             ('-b', '-c', '-C', '-g', '-h', '-I', '-k', '-M', '-N', '-n', '-O', '-P', '-r', '-s',
-              '-S', '-t', '-V', '--characters-as-bytes', '--traditional', '--copyright',
-              '--gen-pot', '--help', '--trace', '--csv', '--bignum', '--use-lc-numeric',
-              '--non-decimal-data', '--optimize', '--posix', '--re-interval', '--no-optimize',
-              '--sandbox', '--lint-old', '--version'),
-             (),
-             ('-d', '-D', '-L', '-o', '-p'))
-_POSITIONAL_CODE = dict.fromkeys(('awk', 'gawk', 'mawk', 'nawk'), _AWK_SPEC)
-_POSITIONAL_CODE.update({
-    'sed': ('sed',
-            ('-e', '-f', '-l', '--expression', '--file', '--line-length'),
+_AWK_SPEC = (
+    "awk",
+    (
+        "-e",
+        "-E",
+        "-f",
+        "-F",
+        "-i",
+        "-l",
+        "-v",
+        "-W",
+        "--file",
+        "--field-separator",
+        "--assign",
+        "--source",
+        "--exec",
+        "--include",
+        "--load",
+    ),
+    (),
+    (
+        "-b",
+        "-c",
+        "-C",
+        "-g",
+        "-h",
+        "-I",
+        "-k",
+        "-M",
+        "-N",
+        "-n",
+        "-O",
+        "-P",
+        "-r",
+        "-s",
+        "-S",
+        "-t",
+        "-V",
+        "--characters-as-bytes",
+        "--traditional",
+        "--copyright",
+        "--gen-pot",
+        "--help",
+        "--trace",
+        "--csv",
+        "--bignum",
+        "--use-lc-numeric",
+        "--non-decimal-data",
+        "--optimize",
+        "--posix",
+        "--re-interval",
+        "--no-optimize",
+        "--sandbox",
+        "--lint-old",
+        "--version",
+    ),
+    (),
+    ("-d", "-D", "-L", "-o", "-p"),
+)
+_POSITIONAL_CODE = dict.fromkeys(("awk", "gawk", "mawk", "nawk"), _AWK_SPEC)
+_POSITIONAL_CODE.update(
+    {
+        "sed": (
+            "sed",
+            ("-e", "-f", "-l", "--expression", "--file", "--line-length"),
             (),
-            ('-n', '-E', '-r', '-s', '-z', '-u', '-b', '-c', '--debug', '--sandbox',
-             '--follow-symlinks', '--posix', '--quiet', '--silent', '--copy', '--binary',
-             '--regexp-extended', '--separate', '--unbuffered', '--null-data', '--help',
-             '--version'),
+            (
+                "-n",
+                "-E",
+                "-r",
+                "-s",
+                "-z",
+                "-u",
+                "-b",
+                "-c",
+                "--debug",
+                "--sandbox",
+                "--follow-symlinks",
+                "--posix",
+                "--quiet",
+                "--silent",
+                "--copy",
+                "--binary",
+                "--regexp-extended",
+                "--separate",
+                "--unbuffered",
+                "--null-data",
+                "--help",
+                "--version",
+            ),
             (),
-            ('-i',)),
-    'jq': ('jq',
-           ('-f', '-L', '--from-file', '--library-path', '--indent'),
-           ('--arg', '--argjson', '--rawfile', '--slurpfile', '--jsonslurpfile'),
-           ('-e', '-n', '-r', '-R', '-s', '-c', '-j', '-a', '-S', '-C', '-M', '-V', '-h',
-            '--tab', '--stream', '--stream-errors', '--seq', '--slurp', '--raw-input',
-            '--raw-output', '--raw-output0', '--null-input', '--compact-output', '--join-output',
-            '--exit-status', '--sort-keys', '--monochrome-output', '--color-output',
-            '--ascii-output', '--unbuffered', '--version', '--build-configuration', '--help'),
-           ('--args', '--jsonargs'),
-           ()),
-})
+            ("-i",),
+        ),
+        "jq": (
+            "jq",
+            ("-f", "-L", "--from-file", "--library-path", "--indent"),
+            ("--arg", "--argjson", "--rawfile", "--slurpfile", "--jsonslurpfile"),
+            (
+                "-e",
+                "-n",
+                "-r",
+                "-R",
+                "-s",
+                "-c",
+                "-j",
+                "-a",
+                "-S",
+                "-C",
+                "-M",
+                "-V",
+                "-h",
+                "--tab",
+                "--stream",
+                "--stream-errors",
+                "--seq",
+                "--slurp",
+                "--raw-input",
+                "--raw-output",
+                "--raw-output0",
+                "--null-input",
+                "--compact-output",
+                "--join-output",
+                "--exit-status",
+                "--sort-keys",
+                "--monochrome-output",
+                "--color-output",
+                "--ascii-output",
+                "--unbuffered",
+                "--version",
+                "--build-configuration",
+                "--help",
+            ),
+            ("--args", "--jsonargs"),
+            (),
+        ),
+    }
+)
 # The value options that carry the program itself, so a fixed value for one
 # of them supplies the program and what follows them is input files.
-_PROGRAM_TEXT_OPTIONS = frozenset(('-e', '-E', '-f', '--file', '--expression', '--from-file',
-                                  '--source', '--exec'))
+_PROGRAM_TEXT_OPTIONS = frozenset(
+    ("-e", "-E", "-f", "--file", "--expression", "--from-file", "--source", "--exec")
+)
 # One cross-program set of option names whose value or operand the program
 # executes, interprets as code, or resolves as a script or program path:
 # sed's -e/--expression and awk's -f/--file make their value the program,
@@ -195,17 +481,44 @@ _PROGRAM_TEXT_OPTIONS = frozenset(('-e', '-E', '-f', '--file', '--expression', '
 # from subtitle and provider metadata and a program that gives one of these
 # names a plain data meaning cannot be told from one that executes it, so
 # the value is refused for all of them.
-_EXECUTING_OPTION_NAMES = frozenset((
-    'e', 'f', 'exec', 'execdir', 'ok', 'okdir', 'execute', 'expression', 'file',
-    'command', 'cmd', 'script', 'source', 'program', 'prog', 'eval',
-    'checkpoint-action', 'use-compress-program', 'to-command', 'compress-program',
-    'info-script', 'new-volume-script', 'interpreter', 'shell', 'run',
-    'rsync-path', 'rsh', 'rsh-command', 'rmt-command',
-))
+_EXECUTING_OPTION_NAMES = frozenset(
+    (
+        "e",
+        "f",
+        "exec",
+        "execdir",
+        "ok",
+        "okdir",
+        "execute",
+        "expression",
+        "file",
+        "command",
+        "cmd",
+        "script",
+        "source",
+        "program",
+        "prog",
+        "eval",
+        "checkpoint-action",
+        "use-compress-program",
+        "to-command",
+        "compress-program",
+        "info-script",
+        "new-volume-script",
+        "interpreter",
+        "shell",
+        "run",
+        "rsync-path",
+        "rsh",
+        "rsh-command",
+        "rmt-command",
+    )
+)
 # The short carriers are the single-letter names above; a short bundle that
 # contains one of them is a carrier too, the way sed reads -ne as -n and -e.
 _EXECUTING_OPTION_LETTERS = frozenset(
-    name for name in _EXECUTING_OPTION_NAMES if len(name) == 1)
+    name for name in _EXECUTING_OPTION_NAMES if len(name) == 1
+)
 # A few programs document short options the case-blind letter match would
 # misread, so each carries its own arity, matched for the exact letter:
 # each spec is (value-less flags, executing carriers, options whose value
@@ -253,15 +566,119 @@ _EXECUTING_OPTION_LETTERS = frozenset(
 # character, -k's key definition) stay out, because an option-shaped
 # operand never parses as their value.
 _PROGRAM_SHORT_ARITY = {
-    'rsync': (('v', 'q', 'c', 'a', 'r', 'R', 'b', 'u', 'd', 'l', 'L', 'k', 'K', 'H',
-               'p', 'E', 'A', 'X', 'o', 'g', 'D', 't', 'U', 'N', 'O', 'J', 'S', 'n',
-               'W', 'x', 'm', 'I', 'y', 'z', 'C', 'F', '0', 's', '8', 'h', 'P', 'i',
-               '4', '6', 'V'), (), ('T', 'f', 'B', '@', 'M')),
-    'tar': (('A', 'c', 'd', 'r', 't', 'u', 'x', 'G', 'n', 'S', 'k', 'U', 'W', 'O', 'm',
-             'p', 's', 'M', 'B', 'i', 'a', 'j', 'J', 'z', 'Z', 'h', 'P', 'l', 'R', 'v',
-             'w', 'o', '?'), ('I',), ('C', 'T', 'X', 'K', 'g', 'N', 'V', 'H')),
-    'sort': (('b', 'd', 'f', 'g', 'i', 'M', 'h', 'n', 'R', 'r', 'V', 'c', 'C', 'm',
-              's', 'u', 'z'), (), ('o', 'T')),
+    "rsync": (
+        (
+            "v",
+            "q",
+            "c",
+            "a",
+            "r",
+            "R",
+            "b",
+            "u",
+            "d",
+            "l",
+            "L",
+            "k",
+            "K",
+            "H",
+            "p",
+            "E",
+            "A",
+            "X",
+            "o",
+            "g",
+            "D",
+            "t",
+            "U",
+            "N",
+            "O",
+            "J",
+            "S",
+            "n",
+            "W",
+            "x",
+            "m",
+            "I",
+            "y",
+            "z",
+            "C",
+            "F",
+            "0",
+            "s",
+            "8",
+            "h",
+            "P",
+            "i",
+            "4",
+            "6",
+            "V",
+        ),
+        (),
+        ("T", "f", "B", "@", "M"),
+    ),
+    "tar": (
+        (
+            "A",
+            "c",
+            "d",
+            "r",
+            "t",
+            "u",
+            "x",
+            "G",
+            "n",
+            "S",
+            "k",
+            "U",
+            "W",
+            "O",
+            "m",
+            "p",
+            "s",
+            "M",
+            "B",
+            "i",
+            "a",
+            "j",
+            "J",
+            "z",
+            "Z",
+            "h",
+            "P",
+            "l",
+            "R",
+            "v",
+            "w",
+            "o",
+            "?",
+        ),
+        ("I",),
+        ("C", "T", "X", "K", "g", "N", "V", "H"),
+    ),
+    "sort": (
+        (
+            "b",
+            "d",
+            "f",
+            "g",
+            "i",
+            "M",
+            "h",
+            "n",
+            "R",
+            "r",
+            "V",
+            "c",
+            "C",
+            "m",
+            "s",
+            "u",
+            "z",
+        ),
+        (),
+        ("o", "T"),
+    ),
 }
 # Long options a known program documents as value-less flags, held the way
 # the short arity table holds its programs' letters: rsync's --archive, the
@@ -293,57 +710,260 @@ _PROGRAM_SHORT_ARITY = {
 # --check=quiet, --check=silent, the words its -c and -C short letters
 # carry), its optional argument attaching with the separator and never
 # coming from the next argument.
-_PROGRAM_LONG_VALUELESS_NAMES = {'rsync': frozenset((
-    '8-bit-output', 'acls', 'append', 'append-verify', 'archive', 'atimes',
-    'backup', 'blocking-io', 'checksum', 'compress', 'copy-devices',
-    'copy-dirlinks', 'copy-links', 'copy-unsafe-links', 'crtimes',
-    'cvs-exclude', 'daemon', 'del', 'delay-updates', 'delete', 'delete-after',
-    'delete-before', 'delete-delay', 'delete-during', 'delete-excluded',
-    'delete-missing-args', 'detect-moved', 'detect-renamed',
-    'detect-renamed-lax', 'devices', 'dirs', 'drop-D', 'dry-run',
-    'executability', 'existing', 'fake-super', 'force', 'from0', 'fsync',
-    'fuzzy', 'group', 'hard-links', 'help', 'human-readable', 'i-r',
-    'ignore-errors', 'ignore-existing', 'ignore-missing-args',
-    'ignore-non-existing', 'ignore-times', 'inc-recursive', 'inplace',
-    'insecure-links', 'ipv4', 'ipv6', 'itemize-changes', 'keep-dirlinks',
-    'links', 'list-only', 'mkpath', 'munge-links', 'no-D', 'no-W',
-    'no-detach', 'no-i-r', 'no-implied-dirs', 'no-inc-recursive', 'no-motd',
-    'no-whole-file', 'numeric-ids', 'old-args', 'old-d', 'old-dirs',
-    'omit-dir-times', 'omit-link-times', 'one-file-system', 'open-noatime',
-    'owner', 'partial', 'perms', 'preallocate', 'progress',
-    'prune-empty-dirs', 'quiet', 'recursive', 'relative',
-    'remove-source-files', 'safe-links', 'secluded-args', 'size-only',
-    'sparse', 'specials', 'stats', 'super', 'times', 'trust-sender',
-    'update', 'verbose', 'version', 'whole-file', 'write-devices', 'xattrs',
-)), 'tar': frozenset((
-    'absolute-names', 'acls', 'anchored', 'append', 'atime-preserve', 'auto-compress',
-    'backup', 'block-number', 'bzip2', 'catenate', 'check-device', 'check-links', 'checkpoint',
-    'clamp-mtime', 'compare', 'compress', 'concatenate', 'confirmation', 'create',
-    'delay-directory-restore', 'delete', 'dereference', 'diff', 'exclude-backups',
-    'exclude-caches', 'exclude-caches-all', 'exclude-caches-under', 'exclude-vcs',
-    'exclude-vcs-ignores', 'extract', 'force-local', 'full-time', 'get', 'gunzip', 'gzip',
-    'hard-dereference', 'help', 'ignore-case', 'ignore-command-error', 'ignore-failed-read',
-    'ignore-zeros', 'incremental', 'interactive', 'keep-directory-symlink', 'keep-newer-files',
-    'keep-old-files', 'list', 'lzip', 'lzma', 'lzop', 'multi-volume', 'no-acls', 'no-anchored',
-    'no-auto-compress', 'no-check-device', 'no-delay-directory-restore', 'no-ignore-case',
-    'no-ignore-command-error', 'no-null', 'no-overwrite-dir', 'no-recursion', 'no-same-owner',
-    'no-same-permissions', 'no-seek', 'no-selinux', 'no-unquote', 'no-verbatim-files-from',
-    'no-wildcards', 'no-wildcards-match-slash', 'no-xattrs', 'null', 'numeric-owner',
-    'occurrence', 'old-archive', 'one-file-system', 'one-top-level', 'overwrite',
-    'overwrite-dir', 'portability', 'posix', 'preserve-order', 'preserve-permissions',
-    'read-full-records', 'recursion', 'recursive-unlink', 'remove-files', 'restrict',
-    'same-order', 'same-owner', 'same-permissions', 'seek', 'selinux', 'show-defaults',
-    'show-omitted-dirs', 'show-snapshot-field-ranges', 'show-stored-names',
-    'show-transformed-names', 'skip-old-files', 'sparse', 'test-label', 'to-stdout', 'totals',
-    'touch', 'uncompress', 'ungzip', 'unlink-first', 'unquote', 'update', 'usage', 'utc',
-    'verbatim-files-from', 'verbose', 'verify', 'version', 'wildcards',
-    'wildcards-match-slash', 'xattrs', 'xz', 'zstd',
-)), 'sort': frozenset((
-    'check', 'debug', 'dictionary-order', 'general-numeric-sort', 'help',
-    'human-numeric-sort', 'ignore-case', 'ignore-leading-blanks',
-    'ignore-nonprinting', 'merge', 'month-sort', 'numeric-sort', 'random-sort',
-    'reverse', 'stable', 'unique', 'version', 'version-sort', 'zero-terminated',
-))}
+_PROGRAM_LONG_VALUELESS_NAMES = {
+    "rsync": frozenset(
+        (
+            "8-bit-output",
+            "acls",
+            "append",
+            "append-verify",
+            "archive",
+            "atimes",
+            "backup",
+            "blocking-io",
+            "checksum",
+            "compress",
+            "copy-devices",
+            "copy-dirlinks",
+            "copy-links",
+            "copy-unsafe-links",
+            "crtimes",
+            "cvs-exclude",
+            "daemon",
+            "del",
+            "delay-updates",
+            "delete",
+            "delete-after",
+            "delete-before",
+            "delete-delay",
+            "delete-during",
+            "delete-excluded",
+            "delete-missing-args",
+            "detect-moved",
+            "detect-renamed",
+            "detect-renamed-lax",
+            "devices",
+            "dirs",
+            "drop-D",
+            "dry-run",
+            "executability",
+            "existing",
+            "fake-super",
+            "force",
+            "from0",
+            "fsync",
+            "fuzzy",
+            "group",
+            "hard-links",
+            "help",
+            "human-readable",
+            "i-r",
+            "ignore-errors",
+            "ignore-existing",
+            "ignore-missing-args",
+            "ignore-non-existing",
+            "ignore-times",
+            "inc-recursive",
+            "inplace",
+            "insecure-links",
+            "ipv4",
+            "ipv6",
+            "itemize-changes",
+            "keep-dirlinks",
+            "links",
+            "list-only",
+            "mkpath",
+            "munge-links",
+            "no-D",
+            "no-W",
+            "no-detach",
+            "no-i-r",
+            "no-implied-dirs",
+            "no-inc-recursive",
+            "no-motd",
+            "no-whole-file",
+            "numeric-ids",
+            "old-args",
+            "old-d",
+            "old-dirs",
+            "omit-dir-times",
+            "omit-link-times",
+            "one-file-system",
+            "open-noatime",
+            "owner",
+            "partial",
+            "perms",
+            "preallocate",
+            "progress",
+            "prune-empty-dirs",
+            "quiet",
+            "recursive",
+            "relative",
+            "remove-source-files",
+            "safe-links",
+            "secluded-args",
+            "size-only",
+            "sparse",
+            "specials",
+            "stats",
+            "super",
+            "times",
+            "trust-sender",
+            "update",
+            "verbose",
+            "version",
+            "whole-file",
+            "write-devices",
+            "xattrs",
+        )
+    ),
+    "tar": frozenset(
+        (
+            "absolute-names",
+            "acls",
+            "anchored",
+            "append",
+            "atime-preserve",
+            "auto-compress",
+            "backup",
+            "block-number",
+            "bzip2",
+            "catenate",
+            "check-device",
+            "check-links",
+            "checkpoint",
+            "clamp-mtime",
+            "compare",
+            "compress",
+            "concatenate",
+            "confirmation",
+            "create",
+            "delay-directory-restore",
+            "delete",
+            "dereference",
+            "diff",
+            "exclude-backups",
+            "exclude-caches",
+            "exclude-caches-all",
+            "exclude-caches-under",
+            "exclude-vcs",
+            "exclude-vcs-ignores",
+            "extract",
+            "force-local",
+            "full-time",
+            "get",
+            "gunzip",
+            "gzip",
+            "hard-dereference",
+            "help",
+            "ignore-case",
+            "ignore-command-error",
+            "ignore-failed-read",
+            "ignore-zeros",
+            "incremental",
+            "interactive",
+            "keep-directory-symlink",
+            "keep-newer-files",
+            "keep-old-files",
+            "list",
+            "lzip",
+            "lzma",
+            "lzop",
+            "multi-volume",
+            "no-acls",
+            "no-anchored",
+            "no-auto-compress",
+            "no-check-device",
+            "no-delay-directory-restore",
+            "no-ignore-case",
+            "no-ignore-command-error",
+            "no-null",
+            "no-overwrite-dir",
+            "no-recursion",
+            "no-same-owner",
+            "no-same-permissions",
+            "no-seek",
+            "no-selinux",
+            "no-unquote",
+            "no-verbatim-files-from",
+            "no-wildcards",
+            "no-wildcards-match-slash",
+            "no-xattrs",
+            "null",
+            "numeric-owner",
+            "occurrence",
+            "old-archive",
+            "one-file-system",
+            "one-top-level",
+            "overwrite",
+            "overwrite-dir",
+            "portability",
+            "posix",
+            "preserve-order",
+            "preserve-permissions",
+            "read-full-records",
+            "recursion",
+            "recursive-unlink",
+            "remove-files",
+            "restrict",
+            "same-order",
+            "same-owner",
+            "same-permissions",
+            "seek",
+            "selinux",
+            "show-defaults",
+            "show-omitted-dirs",
+            "show-snapshot-field-ranges",
+            "show-stored-names",
+            "show-transformed-names",
+            "skip-old-files",
+            "sparse",
+            "test-label",
+            "to-stdout",
+            "totals",
+            "touch",
+            "uncompress",
+            "ungzip",
+            "unlink-first",
+            "unquote",
+            "update",
+            "usage",
+            "utc",
+            "verbatim-files-from",
+            "verbose",
+            "verify",
+            "version",
+            "wildcards",
+            "wildcards-match-slash",
+            "xattrs",
+            "xz",
+            "zstd",
+        )
+    ),
+    "sort": frozenset(
+        (
+            "check",
+            "debug",
+            "dictionary-order",
+            "general-numeric-sort",
+            "help",
+            "human-numeric-sort",
+            "ignore-case",
+            "ignore-leading-blanks",
+            "ignore-nonprinting",
+            "merge",
+            "month-sort",
+            "numeric-sort",
+            "random-sort",
+            "reverse",
+            "stable",
+            "unique",
+            "version",
+            "version-sort",
+            "zero-terminated",
+        )
+    ),
+}
 # Long options a known program gives a plain data meaning, whose operand is
 # consumed as data the way a carrier's own value is: rsync's pattern and
 # file-list options (--exclude, --include, --exclude-from, --include-from,
@@ -371,41 +991,123 @@ _PROGRAM_LONG_VALUELESS_NAMES = {'rsync': frozenset((
 # --sort's word) stay out, because an option-shaped operand never parses
 # as their value.
 _PROGRAM_DATA_OPERAND_NAMES = {
-    'rsync': ('exclude', 'include', 'exclude-from', 'include-from', 'files-from',
-              'filter', 'suffix', 'temp-dir', 'block-size', 'modify-window',
-              'chmod', 'chown', 'usermap', 'groupmap', 'copy-as', 'confine-root',
-              'backup-dir', 'partial-dir', 'compare-dest', 'copy-dest', 'link-dest',
-              'max-delete', 'max-size', 'min-size', 'max-alloc', 'skip-compress',
-              'checksum-choice', 'cc', 'checksum-seed', 'compress-choice', 'zc',
-              'compress-level', 'zl', 'compress-threads', 'zt', 'bwlimit', 'timeout',
-              'contimeout', 'stop-after', 'stop-at', 'iconv', 'outbuf', 'out-format',
-              'log-file', 'log-file-format', 'info', 'debug', 'stderr', 'address',
-              'port', 'sockopts', 'protocol', 'password-file', 'early-input',
-              'config', 'write-batch', 'only-write-batch', 'read-batch',
-              'remote-option'),
-    'tar': ('label', 'files-from', 'newer', 'after-date', 'newer-mtime',
-            'directory', 'exclude', 'exclude-from', 'exclude-ignore',
-            'exclude-ignore-recursive', 'exclude-tag', 'exclude-tag-all',
-            'exclude-tag-under', 'add-file', 'starting-file', 'listed-incremental',
-            'volno-file', 'index-file', 'mtime', 'transform', 'xform', 'mode',
-            'owner', 'owner-map', 'group', 'group-map', 'sort', 'suffix', 'format',
-            'pax-option', 'hole-detection', 'warning', 'quoting-style',
-            'quote-chars', 'no-quote-chars', 'xattrs-exclude', 'xattrs-include'),
-    'sort': ('output', 'temporary-directory', 'random-source', 'files0-from'),
+    "rsync": (
+        "exclude",
+        "include",
+        "exclude-from",
+        "include-from",
+        "files-from",
+        "filter",
+        "suffix",
+        "temp-dir",
+        "block-size",
+        "modify-window",
+        "chmod",
+        "chown",
+        "usermap",
+        "groupmap",
+        "copy-as",
+        "confine-root",
+        "backup-dir",
+        "partial-dir",
+        "compare-dest",
+        "copy-dest",
+        "link-dest",
+        "max-delete",
+        "max-size",
+        "min-size",
+        "max-alloc",
+        "skip-compress",
+        "checksum-choice",
+        "cc",
+        "checksum-seed",
+        "compress-choice",
+        "zc",
+        "compress-level",
+        "zl",
+        "compress-threads",
+        "zt",
+        "bwlimit",
+        "timeout",
+        "contimeout",
+        "stop-after",
+        "stop-at",
+        "iconv",
+        "outbuf",
+        "out-format",
+        "log-file",
+        "log-file-format",
+        "info",
+        "debug",
+        "stderr",
+        "address",
+        "port",
+        "sockopts",
+        "protocol",
+        "password-file",
+        "early-input",
+        "config",
+        "write-batch",
+        "only-write-batch",
+        "read-batch",
+        "remote-option",
+    ),
+    "tar": (
+        "label",
+        "files-from",
+        "newer",
+        "after-date",
+        "newer-mtime",
+        "directory",
+        "exclude",
+        "exclude-from",
+        "exclude-ignore",
+        "exclude-ignore-recursive",
+        "exclude-tag",
+        "exclude-tag-all",
+        "exclude-tag-under",
+        "add-file",
+        "starting-file",
+        "listed-incremental",
+        "volno-file",
+        "index-file",
+        "mtime",
+        "transform",
+        "xform",
+        "mode",
+        "owner",
+        "owner-map",
+        "group",
+        "group-map",
+        "sort",
+        "suffix",
+        "format",
+        "pax-option",
+        "hole-detection",
+        "warning",
+        "quoting-style",
+        "quote-chars",
+        "no-quote-chars",
+        "xattrs-exclude",
+        "xattrs-include",
+    ),
+    "sort": ("output", "temporary-directory", "random-source", "files0-from"),
 }
 
 
 def _shell_syntax_error(feature):
-    if feature == '\n':
-        feature = 'a line break'
-    elif feature == '#':
+    if feature == "\n":
+        feature = "a line break"
+    elif feature == "#":
         feature = "a '#' comment"
-    elif feature in ('$', '~', '*'):
+    elif feature in ("$", "~", "*"):
         feature = f"'{feature}' expansion"
     elif len(feature) == 1:
         feature = f"'{feature}'"
-    return ValueError(f'Commands run without a shell, so {feature} is not supported. Put pipes, '
-                      f'redirects, && and variables in a script and pass the placeholders to it as arguments')
+    return ValueError(
+        f"Commands run without a shell, so {feature} is not supported. Put pipes, "
+        f"redirects, && and variables in a script and pass the placeholders to it as arguments"
+    )
 
 
 def _reject_shell_syntax(command, windows):
@@ -416,11 +1118,18 @@ def _reject_shell_syntax(command, windows):
         for index, char in enumerate(command):
             if char == '"':
                 quoted = not quoted
-            elif not quoted and char in '|&<>^\n':
+            elif not quoted and char in "|&<>^\n":
                 raise _shell_syntax_error(char)
-            elif not quoted and char in '()' and (
-                    index == 0 or command[index - 1] in ' \t' or
-                    index + 1 >= len(command) or command[index + 1] in ' \t'):
+            elif (
+                not quoted
+                and char in "()"
+                and (
+                    index == 0
+                    or command[index - 1] in " \t"
+                    or index + 1 >= len(command)
+                    or command[index + 1] in " \t"
+                )
+            ):
                 # A grouping parenthesis only worked because cmd.exe read
                 # it; without a shell it names a program '(' instead.
                 raise _shell_syntax_error(char)
@@ -430,19 +1139,21 @@ def _reject_shell_syntax(command, windows):
         return
 
     if _POSIX_ASSIGNMENT.match(command):
-        raise _shell_syntax_error('a leading variable assignment')
-    if '\\\n' in command:
+        raise _shell_syntax_error("a leading variable assignment")
+    if "\\\n" in command:
         # A backslash before a line break used to make the shell join the
         # lines into one word; the direct argument list keeps the line break
         # and the command changes meaning, so the template is refused.
-        raise ValueError('Commands run without a shell, so a backslash before a line break is not '
-                         'supported. The shell joined the lines there and direct execution does '
-                         'not, so write the command as one line')
+        raise ValueError(
+            "Commands run without a shell, so a backslash before a line break is not "
+            "supported. The shell joined the lines there and direct execution does "
+            "not, so write the command as one line"
+        )
     index = 0
     word_start = True
     while index < len(command):
         char = command[index]
-        if char == '\\':
+        if char == "\\":
             index += 2
         elif char == "'":
             end = command.find("'", index + 1)
@@ -451,26 +1162,32 @@ def _reject_shell_syntax(command, windows):
         elif char == '"':
             index += 1
             while index < len(command) and command[index] != '"':
-                if command[index] == '\\':
+                if command[index] == "\\":
                     index += 2
                     continue
-                if command[index] == '`' or _POSIX_EXPANSION.match(command, index):
+                if command[index] == "`" or _POSIX_EXPANSION.match(command, index):
                     raise _shell_syntax_error(command[index])
                 index += 1
             index += 1
-        elif char in '()':
+        elif char in "()":
             # A grouping parenthesis only worked because a shell read it;
             # without one, a word starting with '(' names a program '('.
-            if (char == '(' and word_start) or (char == ')' and (
-                    index + 1 >= len(command) or command[index + 1] in ' \t')):
+            if (char == "(" and word_start) or (
+                char == ")"
+                and (index + 1 >= len(command) or command[index + 1] in " \t")
+            ):
                 raise _shell_syntax_error(char)
             word_start = False
             index += 1
             continue
-        elif char in '|&;<>`\n*?[]' or _POSIX_EXPANSION.match(command, index) or (char in '~#' and word_start):
+        elif (
+            char in "|&;<>`\n*?[]"
+            or _POSIX_EXPANSION.match(command, index)
+            or (char in "~#" and word_start)
+        ):
             raise _shell_syntax_error(char)
         else:
-            word_start = char in ' \t'
+            word_start = char in " \t"
             index += 1
             continue
         word_start = False
@@ -486,7 +1203,7 @@ def _split_command(command, windows=False):
     args = []
     i = 0
     while i < len(command):
-        while i < len(command) and command[i] in ' \t':
+        while i < len(command) and command[i] in " \t":
             i += 1
         if i == len(command):
             break
@@ -494,11 +1211,11 @@ def _split_command(command, windows=False):
         quoted = False
         while i < len(command):
             slashes = 0
-            while i < len(command) and command[i] == '\\':
+            while i < len(command) and command[i] == "\\":
                 slashes += 1
                 i += 1
             if i < len(command) and command[i] == '"':
-                value.append('\\' * (slashes // 2))
+                value.append("\\" * (slashes // 2))
                 if slashes % 2:
                     value.append('"')
                 elif quoted and i + 1 < len(command) and command[i + 1] == '"':
@@ -508,14 +1225,14 @@ def _split_command(command, windows=False):
                     quoted = not quoted
                 i += 1
                 continue
-            value.append('\\' * slashes)
-            if i == len(command) or (command[i] in ' \t' and not quoted):
+            value.append("\\" * slashes)
+            if i == len(command) or (command[i] in " \t" and not quoted):
                 break
             value.append(command[i])
             i += 1
         if quoted:
-            raise ValueError('Unclosed quote in post-processing command')
-        arg = ''.join(value)
+            raise ValueError("Unclosed quote in post-processing command")
+        arg = "".join(value)
         # The old shell template stripped single quotes around a placeholder on Windows too.
         if len(arg) >= 2 and arg[0] == arg[-1] == "'" and _PLACEHOLDER.search(arg):
             arg = arg[1:-1]
@@ -523,9 +1240,17 @@ def _split_command(command, windows=False):
     return args
 
 
-def _validate_interpreter_template(args, *, code_options=(), script_options=(),
-                                   value_options=(), simple_options=(), shell_short_options=False,
-                                   code_texts=None, placeholders_after_code=True):
+def _validate_interpreter_template(
+    args,
+    *,
+    code_options=(),
+    script_options=(),
+    value_options=(),
+    simple_options=(),
+    shell_short_options=False,
+    code_texts=None,
+    placeholders_after_code=True,
+):
     """Allow metadata only after a fixed script/module or static code argument."""
     code_options = {option.lower() for option in code_options}
     code_texts = dict(code_texts or {})
@@ -541,10 +1266,14 @@ def _validate_interpreter_template(args, *, code_options=(), script_options=(),
                 # Perl's -e and -E differ only in case, so match the exact argument first.
                 named = code_texts.get(arg) or code_texts.get(lower)
                 if named:
-                    raise ValueError(f'Pass subtitle metadata as arguments to a fixed script file, '
-                                     f'not {named}')
+                    raise ValueError(
+                        f"Pass subtitle metadata as arguments to a fixed script file, "
+                        f"not {named}"
+                    )
                 # Defensive catch-all: every caller names its code options above.
-                raise ValueError('Pass subtitle metadata as arguments to a fixed script file')
+                raise ValueError(
+                    "Pass subtitle metadata as arguments to a fixed script file"
+                )
             if not placeholders_after_code:
                 # The code text is fixed, but what follows it is not plain
                 # argv for this interpreter: node, perl and ruby keep
@@ -553,47 +1282,68 @@ def _validate_interpreter_template(args, *, code_options=(), script_options=(),
                 # line as command text. A placeholder could then carry
                 # provider-supplied metadata in as an option or into the
                 # command, so metadata may not follow the code text.
-                for later in args[index + 2:]:
+                for later in args[index + 2 :]:
                     if _PLACEHOLDER.search(later):
-                        raise ValueError('Pass subtitle metadata as arguments to a fixed script '
-                                          'file, not after inline code')
+                        raise ValueError(
+                            "Pass subtitle metadata as arguments to a fixed script "
+                            "file, not after inline code"
+                        )
             return
-        if shell_short_options and arg.startswith('-') and not arg.startswith('--') and 'c' in arg[1:]:
+        if (
+            shell_short_options
+            and arg.startswith("-")
+            and not arg.startswith("--")
+            and "c" in arg[1:]
+        ):
             if index + 1 >= len(args) or _PLACEHOLDER.search(args[index + 1]):
-                raise ValueError('Pass subtitle metadata as positional arguments, not sh -c command text')
+                raise ValueError(
+                    "Pass subtitle metadata as positional arguments, not sh -c command text"
+                )
             return
         if lower in script_options:
             if index + 1 >= len(args) or _PLACEHOLDER.search(args[index + 1]):
-                raise ValueError('Post-processing script or module path must be fixed')
+                raise ValueError("Post-processing script or module path must be fixed")
             return
         if lower in value_options:
             if index + 1 >= len(args) or _PLACEHOLDER.search(args[index + 1]):
-                raise ValueError('Post-processing interpreter options must be fixed')
+                raise ValueError("Post-processing interpreter options must be fixed")
             index += 2
             continue
-        attached = next((option for option in value_options
-                         if lower.startswith(option + '=') or
-                         (len(option) == 2 and lower.startswith(option) and len(lower) > 2)), None)
+        attached = next(
+            (
+                option
+                for option in value_options
+                if lower.startswith(option + "=")
+                or (len(option) == 2 and lower.startswith(option) and len(lower) > 2)
+            ),
+            None,
+        )
         if attached is not None:
             if _PLACEHOLDER.search(arg):
-                raise ValueError('Post-processing interpreter options must be fixed')
+                raise ValueError("Post-processing interpreter options must be fixed")
             index += 1
             continue
-        if arg == '--':
+        if arg == "--":
             index += 1
             if index >= len(args) or _PLACEHOLDER.search(args[index]):
-                raise ValueError('Post-processing script path must be fixed')
+                raise ValueError("Post-processing script path must be fixed")
             return
-        if lower in simple_options or (shell_short_options and arg.startswith('-') and
-                                        not arg.startswith('--') and set(arg[1:]) <= set('eufxvnl')):
+        if lower in simple_options or (
+            shell_short_options
+            and arg.startswith("-")
+            and not arg.startswith("--")
+            and set(arg[1:]) <= set("eufxvnl")
+        ):
             index += 1
             continue
-        if arg.startswith('-'):
-            raise ValueError('Use a direct interpreter with fixed script options for post-processing')
+        if arg.startswith("-"):
+            raise ValueError(
+                "Use a direct interpreter with fixed script options for post-processing"
+            )
         if _PLACEHOLDER.search(arg):
-            raise ValueError('Post-processing script path must be fixed')
+            raise ValueError("Post-processing script path must be fixed")
         return
-    raise ValueError('Pass subtitle metadata after a fixed script file')
+    raise ValueError("Pass subtitle metadata after a fixed script file")
 
 
 def _clustered_value_option(arg, values, pairs, simple, optional):
@@ -616,15 +1366,17 @@ def _clustered_value_option(arg, values, pairs, simple, optional):
     short_values = {option[1] for option in (*values, *pairs) if len(option) == 2}
     for position, char in enumerate(arg[1:], 1):
         if char in short_values:
-            return '-' + char, arg[position + 1:] or None, False
+            return "-" + char, arg[position + 1 :] or None, False
         if char in short_optional:
-            return '-' + char, arg[position + 1:], False
+            return "-" + char, arg[position + 1 :], False
         if char not in short_flags:
             return None, None, True
     return None, None, False
 
 
-def _validate_positional_code_template(args, label, values, pairs, simple, flags, optional):
+def _validate_positional_code_template(
+    args, label, values, pairs, simple, flags, optional
+):
     """Refuse a placeholder where the program text itself goes.
 
     awk and its relatives, sed and jq take their program as the first
@@ -644,15 +1396,17 @@ def _validate_positional_code_template(args, label, values, pairs, simple, flags
             continue
         if arg in values or arg in pairs:
             count = 1 if arg in values else 2
-            for operand in args[index + 1:index + 1 + count]:
+            for operand in args[index + 1 : index + 1 + count]:
                 if _PLACEHOLDER.search(operand):
-                    raise ValueError(f'The {label} options must be fixed; pass the placeholders to it '
-                                      f'as file arguments')
+                    raise ValueError(
+                        f"The {label} options must be fixed; pass the placeholders to it "
+                        f"as file arguments"
+                    )
             if arg in _PROGRAM_TEXT_OPTIONS:
                 program_from_options = True
             index += 1 + count
             continue
-        if arg.startswith('-') and len(arg) > 1:
+        if arg.startswith("-") and len(arg) > 1:
             # GNU option parsing also accepts the value attached to its
             # option (-escript, --expression=script, -fscript, -Fsep), and
             # simple flags may share the token in front of it with the
@@ -662,21 +1416,30 @@ def _validate_positional_code_template(args, label, values, pairs, simple, flags
             # program-carrying options, and is refused exactly as the
             # detached operand is; a fixed attached value of those options
             # supplies the program, so the next token never becomes it.
-            if arg.startswith('--'):
-                option = next((candidate for candidate in (*values, *pairs)
-                               if arg.startswith(candidate + '=')), None)
-                attached_value = arg[len(option) + 1:] if option is not None else None
+            if arg.startswith("--"):
+                option = next(
+                    (
+                        candidate
+                        for candidate in (*values, *pairs)
+                        if arg.startswith(candidate + "=")
+                    ),
+                    None,
+                )
+                attached_value = arg[len(option) + 1 :] if option is not None else None
                 unparsed = option is None
             else:
-                option, attached_value, unparsed = _clustered_value_option(arg, values, pairs,
-                                                                            simple, optional)
+                option, attached_value, unparsed = _clustered_value_option(
+                    arg, values, pairs, simple, optional
+                )
             if unparsed and _PLACEHOLDER.search(arg):
                 # The token mixes placeholder metadata with option letters or
                 # names beyond what the installed tools document, so the
                 # metadata may sit in a value position the real parser
                 # understands even though this model does not.
-                raise ValueError(f'The {label} options must be fixed; pass the placeholders to it '
-                                  f'as file arguments')
+                raise ValueError(
+                    f"The {label} options must be fixed; pass the placeholders to it "
+                    f"as file arguments"
+                )
             if option is None:
                 # An option without a placeholder is skipped; a value operand
                 # it takes from the next argument lands in the program
@@ -687,14 +1450,18 @@ def _validate_positional_code_template(args, label, values, pairs, simple, flags
                 # The token ends at the option, so it takes its value operand
                 # from the next argument, exactly like the detached form.
                 count = 1 if option in values else 2
-                for operand in args[index + 1:index + 1 + count]:
+                for operand in args[index + 1 : index + 1 + count]:
                     if _PLACEHOLDER.search(operand):
-                        raise ValueError(f'The {label} options must be fixed; pass the placeholders '
-                                          f'to it as file arguments')
+                        raise ValueError(
+                            f"The {label} options must be fixed; pass the placeholders "
+                            f"to it as file arguments"
+                        )
                 index += count
             elif _PLACEHOLDER.search(arg):
-                raise ValueError(f'The {label} options must be fixed; pass the placeholders to it '
-                                  f'as file arguments')
+                raise ValueError(
+                    f"The {label} options must be fixed; pass the placeholders to it "
+                    f"as file arguments"
+                )
             if option in _PROGRAM_TEXT_OPTIONS:
                 program_from_options = True
             index += 1
@@ -702,17 +1469,25 @@ def _validate_positional_code_template(args, label, values, pairs, simple, flags
         break
     if not program_from_options:
         if index >= len(args) or _PLACEHOLDER.search(args[index]):
-            raise ValueError(f'The {label} program text must be fixed; pass the placeholders to it '
-                             f'as file arguments')
+            raise ValueError(
+                f"The {label} program text must be fixed; pass the placeholders to it "
+                f"as file arguments"
+            )
         index += 1
     previous = None
     for arg in args[index:]:
         if arg in flags:
             positional_only = True
-        elif _PLACEHOLDER.search(arg) and not positional_only and previous is not None \
-                and previous.startswith('-'):
-            raise ValueError(f'The {label} options must be fixed; pass the placeholders to it '
-                             f'as file arguments')
+        elif (
+            _PLACEHOLDER.search(arg)
+            and not positional_only
+            and previous is not None
+            and previous.startswith("-")
+        ):
+            raise ValueError(
+                f"The {label} options must be fixed; pass the placeholders to it "
+                f"as file arguments"
+            )
         previous = arg
 
 
@@ -729,13 +1504,43 @@ def _validate_positional_code_template(args, label, values, pairs, simple, flags
 # installed findutils), so the family joins the table complete; the match
 # is on the lowered token, so the family is held lowercased with the
 # birth-time letter.
-_FIND_DATA_PREDICATES = frozenset((
-    '-name', '-iname', '-lname', '-ilname', '-path', '-ipath', '-wholename',
-    '-iwholename', '-regex', '-iregex', '-user', '-group', '-uid', '-gid',
-    '-perm', '-type', '-xtype', '-links', '-inum', '-size', '-used',
-    '-atime', '-ctime', '-mtime', '-amin', '-cmin', '-mmin', '-newer',
-    '-anewer', '-cnewer', '-fstype', '-context', '-samefile',
-)) | {f'-newer{x}{y}' for x in 'abcm' for y in 'abcmt'}
+_FIND_DATA_PREDICATES = frozenset(
+    (
+        "-name",
+        "-iname",
+        "-lname",
+        "-ilname",
+        "-path",
+        "-ipath",
+        "-wholename",
+        "-iwholename",
+        "-regex",
+        "-iregex",
+        "-user",
+        "-group",
+        "-uid",
+        "-gid",
+        "-perm",
+        "-type",
+        "-xtype",
+        "-links",
+        "-inum",
+        "-size",
+        "-used",
+        "-atime",
+        "-ctime",
+        "-mtime",
+        "-amin",
+        "-cmin",
+        "-mmin",
+        "-newer",
+        "-anewer",
+        "-cnewer",
+        "-fstype",
+        "-context",
+        "-samefile",
+    )
+) | {f"-newer{x}{y}" for x in "abcm" for y in "abcmt"}
 
 # The plain data arguments each of find's data actions reads: -printf's
 # one argument is its format, -fprintf reads the file it prints to
@@ -744,7 +1549,13 @@ _FIND_DATA_PREDICATES = frozenset((
 # those arguments with the action, so an operand that looks like a
 # payload option is the data find reads and never starts a span or a
 # carrier reading of its own.
-_FIND_DATA_ACTION_ARITY = {'-printf': 1, '-fprintf': 2, '-fprint': 1, '-fprint0': 1, '-fls': 1}
+_FIND_DATA_ACTION_ARITY = {
+    "-printf": 1,
+    "-fprintf": 2,
+    "-fprint": 1,
+    "-fprint0": 1,
+    "-fls": 1,
+}
 
 # find's operand-reading options outside the tests and actions:
 # -files0-from reads the file it takes its starting points from and
@@ -759,7 +1570,7 @@ _FIND_DATA_ACTION_ARITY = {'-printf': 1, '-fprintf': 2, '-fprint': 1, '-fprint0'
 # find reads there and find refuses the command before running anything
 # when one stands in, so the walks cannot hide a payload behind their
 # operand either way.
-_FIND_DATA_GLOBAL_OPTIONS = frozenset(('-files0-from', '-regextype'))
+_FIND_DATA_GLOBAL_OPTIONS = frozenset(("-files0-from", "-regextype"))
 
 
 def _find_data_arity(token):
@@ -776,7 +1587,7 @@ def _find_data_arity(token):
     data too; the -D match is case-sensitive, because -d is find's
     value-less -depth spelling and must not consume an operand.
     """
-    if token == '-D':
+    if token == "-D":
         return 1
     lowered = token.lower()
     if lowered in _FIND_DATA_PREDICATES or lowered in _FIND_DATA_GLOBAL_OPTIONS:
@@ -811,7 +1622,7 @@ def _find_payload_spans(args):
         if data_arity is not None:
             index += 1 + data_arity
             continue
-        if args[index].lower() not in ('-exec', '-execdir', '-ok', '-okdir'):
+        if args[index].lower() not in ("-exec", "-execdir", "-ok", "-okdir"):
             index += 1
             continue
         # The {} + batch terminator is the -exec and -execdir form alone:
@@ -819,10 +1630,11 @@ def _find_payload_spans(args):
         # itself rejects the {} + form for them, so a {} + inside their
         # payload is an ordinary argument of the command they prompt for
         # and the span runs on to the ;.
-        batch = args[index].lower() in ('-exec', '-execdir')
+        batch = args[index].lower() in ("-exec", "-execdir")
         end = index + 1
-        while end < len(args) and not (args[end] == ';' or
-                                       (batch and args[end] == '+' and args[end - 1] == '{}')):
+        while end < len(args) and not (
+            args[end] == ";" or (batch and args[end] == "+" and args[end - 1] == "{}")
+        ):
             end += 1
         yield index, end
         index = end + 1
@@ -857,19 +1669,18 @@ def _wrapper_option_names(token, values, optional_values):
     only the argument behind it, and the resolved names keep their
     options' rules, the value the last one reads and the positional
     operand a resolved name removes."""
-    if token.startswith('--'):
-        name, separator, _value = token[2:].partition('=')
-        name = '--' + name.lower()
+    if token.startswith("--"):
+        name, separator, _value = token[2:].partition("=")
+        name = "--" + name.lower()
         if name not in values and len(name) > 2:
-            matches = [candidate for candidate in values
-                       if candidate.startswith(name)]
+            matches = [candidate for candidate in values if candidate.startswith(name)]
             if len(matches) == 1:
                 name = matches[0]
-        return (name,), separator == '' and name in values
+        return (name,), separator == "" and name in values
     body = token[1:]
     names = []
     for index, letter in enumerate(body):
-        name = '-' + letter
+        name = "-" + letter
         names.append(name)
         if name in values:
             return tuple(names), index + 1 == len(body)
@@ -894,23 +1705,23 @@ def _wrapper_child_start(args, runner):
     """
     values, operands, drop_operand_after = _WRAPPER_SPECS[runner]
     optional_values = _WRAPPER_OPTIONAL_VALUES.get(runner, ())
-    operands_left = 1 if operands == 'numeric' else operands
+    operands_left = 1 if operands == "numeric" else operands
     awaiting_value = False
     separator_seen = False
     for index, arg in enumerate(args[1:], 1):
         if awaiting_value:
             awaiting_value = False
             continue
-        if not separator_seen and arg == '--':
+        if not separator_seen and arg == "--":
             separator_seen = True
             continue
-        if not separator_seen and arg.startswith('-'):
+        if not separator_seen and arg.startswith("-"):
             names, awaiting = _wrapper_option_names(arg, values, optional_values)
             if any(name in drop_operand_after for name in names):
                 operands_left = 0
             awaiting_value = awaiting
             continue
-        if operands_left > 0 and (operands != 'numeric' or _NUMERIC_OPERAND.match(arg)):
+        if operands_left > 0 and (operands != "numeric" or _NUMERIC_OPERAND.match(arg)):
             operands_left -= 1
             continue
         return index
@@ -937,10 +1748,12 @@ def _validate_find_template(args, windows):
     payload program keeps whole-operand placeholder arguments, which are
     data to the program it runs."""
     for start, end in _find_payload_spans(args):
-        payload = args[start + 1:end]
+        payload = args[start + 1 : end]
         if payload and _PLACEHOLDER.search(payload[0]):
-            raise ValueError('The command find runs after -exec must be a fixed program; pass the '
-                             'placeholders to it as arguments')
+            raise ValueError(
+                "The command find runs after -exec must be a fixed program; pass the "
+                "placeholders to it as arguments"
+            )
         if payload and any(_PLACEHOLDER.search(arg) for arg in payload[1:]):
             _validate_template(payload, windows=windows)
             _reject_metadata_in_executing_options(payload)
@@ -960,10 +1773,11 @@ def _long_value_less(name, names):
     """
     if name in names or sum(candidate.startswith(name) for candidate in names) == 1:
         return True
-    stripped = name.removeprefix('no-')
-    return stripped != name and (stripped in names or
-                                 sum(candidate.startswith(stripped)
-                                     for candidate in names) == 1)
+    stripped = name.removeprefix("no-")
+    return stripped != name and (
+        stripped in names
+        or sum(candidate.startswith(stripped) for candidate in names) == 1
+    )
 
 
 def _long_data_operand(name, data_names, valueless_names):
@@ -983,8 +1797,11 @@ def _long_data_operand(name, data_names, valueless_names):
         return True
     if name in valueless_names:
         return False
-    matches = [candidate for candidate in (*valueless_names, *data_names)
-               if candidate.startswith(name)]
+    matches = [
+        candidate
+        for candidate in (*valueless_names, *data_names)
+        if candidate.startswith(name)
+    ]
     return len(matches) == 1 and matches[0] in data_names
 
 
@@ -1072,8 +1889,10 @@ def _reject_metadata_in_executing_options(args):
     """
     if not any(_PLACEHOLDER.search(arg) for arg in args):
         return
-    program = _interpreter_family(ntpath.basename(args[0]).lower().removesuffix('.exe'))
-    short_flags, short_carriers, short_data = _PROGRAM_SHORT_ARITY.get(program, ((), (), ()))
+    program = _interpreter_family(ntpath.basename(args[0]).lower().removesuffix(".exe"))
+    short_flags, short_carriers, short_data = _PROGRAM_SHORT_ARITY.get(
+        program, ((), (), ())
+    )
     documented_letters = short_flags + short_carriers + short_data
     data_operand_names = _PROGRAM_DATA_OPERAND_NAMES.get(program, ())
     long_valueless_names = _PROGRAM_LONG_VALUELESS_NAMES.get(program, ())
@@ -1081,7 +1900,7 @@ def _reject_metadata_in_executing_options(args):
     # its own, and the find rules scan every span as the nested argv it is,
     # with the payload program's own options, so this scan consumes the
     # spans instead of reading their interior with find's facts.
-    payload_ends = dict(_find_payload_spans(args)) if program == 'find' else {}
+    payload_ends = dict(_find_payload_spans(args)) if program == "find" else {}
     # A wrapper validated the child argv with the wrapped program's own
     # facts, so this scan consumes the child the same way and never rereads
     # its interior with the wrapper's.
@@ -1126,7 +1945,7 @@ def _reject_metadata_in_executing_options(args):
             # their own, so the scan skips them and whatever follows keeps
             # its own reading.
             continue
-        if arg == '--':
+        if arg == "--":
             previous = args[index - 1] if index > 1 else None
             # A documented value-less flag, and a cluster of documented
             # letters, reads nothing behind it, and a documented value-less
@@ -1136,16 +1955,22 @@ def _reject_metadata_in_executing_options(args):
             # take; an option the arity tables leave undocumented or that
             # resolves to more than one entry keeps the GNU reading below.
             value_less = False
-            if previous is not None and len(previous) > 1 and previous.startswith('-'):
-                if previous.startswith('--'):
-                    value_less = ('=' not in previous
-                                  and _long_value_less(previous[2:].lower(), long_valueless_names))
+            if previous is not None and len(previous) > 1 and previous.startswith("-"):
+                if previous.startswith("--"):
+                    value_less = "=" not in previous and _long_value_less(
+                        previous[2:].lower(), long_valueless_names
+                    )
                 else:
                     value_less = set(previous[1:]) <= set(short_flags)
-            if (not separator_seen and previous is not None and previous.startswith('-')
-                    and not value_less
-                    and (index - 1) not in consumed_positions
-                    and (index - 1) not in glued_operand_positions and '=' not in previous):
+            if (
+                not separator_seen
+                and previous is not None
+                and previous.startswith("-")
+                and not value_less
+                and (index - 1) not in consumed_positions
+                and (index - 1) not in glued_operand_positions
+                and "=" not in previous
+            ):
                 # A bare -- right behind an option that has read no value,
                 # attached or separate, is that option's value by the GNU
                 # convention, so it does not end option parsing and the tokens
@@ -1154,7 +1979,7 @@ def _reject_metadata_in_executing_options(args):
             else:
                 separator_seen = True
             continue
-        if index == 1 and program == 'tar' and not arg.startswith('-'):
+        if index == 1 and program == "tar" and not arg.startswith("-"):
             # GNU tar accepts the old-style syntax too: the first
             # argument, undashed, is a bundle of option letters, and a
             # letter that reads a value takes the argument behind the
@@ -1173,31 +1998,38 @@ def _reject_metadata_in_executing_options(args):
             # their own, so the scan skips them and the arguments behind
             # them keep their reading.
             if _PLACEHOLDER.search(arg):
-                raise ValueError('The name of an option must be fixed; the placeholder '
-                                 'would fill it with subtitle and provider metadata. Pass '
-                                 'the placeholders to the program as plain arguments')
+                raise ValueError(
+                    "The name of an option must be fixed; the placeholder "
+                    "would fill it with subtitle and provider metadata. Pass "
+                    "the placeholders to the program as plain arguments"
+                )
             operand_index = index + 1
             for letter in arg:
                 if letter in short_flags:
                     continue
                 option = None
                 if letter in short_carriers:
-                    option = '-' + letter
-                elif letter.lower() in _EXECUTING_OPTION_LETTERS and letter not in short_data:
-                    option = '-' + letter.lower()
+                    option = "-" + letter
+                elif (
+                    letter.lower() in _EXECUTING_OPTION_LETTERS
+                    and letter not in short_data
+                ):
+                    option = "-" + letter.lower()
                 if operand_index >= len(args):
                     break
                 if option is not None and _PLACEHOLDER.search(args[operand_index]):
-                    raise ValueError(f'The {option} option must be fixed; it can carry '
-                                     f'executable code, and the placeholder would fill it '
-                                     f'with subtitle and provider metadata. Pass the '
-                                     f'placeholders to the program as plain arguments')
+                    raise ValueError(
+                        f"The {option} option must be fixed; it can carry "
+                        f"executable code, and the placeholder would fill it "
+                        f"with subtitle and provider metadata. Pass the "
+                        f"placeholders to the program as plain arguments"
+                    )
                 consumed_positions.add(operand_index)
                 operand_index += 1
             continue
-        if separator_seen or not arg.startswith('-'):
+        if separator_seen or not arg.startswith("-"):
             continue
-        data_arity = _find_data_arity(arg) if program == 'find' else None
+        data_arity = _find_data_arity(arg) if program == "find" else None
         if data_arity is not None:
             # find's data predicates and actions read their operands as
             # plain data (the -name pattern, the -printf format), so the
@@ -1205,12 +2037,14 @@ def _reject_metadata_in_executing_options(args):
             # the span walk uses instead of reading the predicate as a
             # short bundle: the operand is data to find, and a
             # carrier-looking token there stays open.
-            for operand_index in range(index + 1, min(index + 1 + data_arity, len(args))):
+            for operand_index in range(
+                index + 1, min(index + 1 + data_arity, len(args))
+            ):
                 consumed_positions.add(operand_index)
             continue
-        long_option = arg.startswith('--')
+        long_option = arg.startswith("--")
         body = arg[2:] if long_option else arg[1:]
-        name, separator, value = body.partition('=')
+        name, separator, value = body.partition("=")
         lowered = name.lower()
         option = None
         # A documented spelling of the program's own keeps its documented
@@ -1228,22 +2062,27 @@ def _reject_metadata_in_executing_options(args):
         documented_data = False
         documented_flag = False
         if long_option:
-            documented_data = _long_data_operand(lowered, data_operand_names,
-                                                 long_valueless_names)
+            documented_data = _long_data_operand(
+                lowered, data_operand_names, long_valueless_names
+            )
             documented_flag = _long_value_less(lowered, long_valueless_names)
         if lowered in _EXECUTING_OPTION_NAMES and not (
-                (not long_option and name in documented_letters)
-                or documented_data or documented_flag):
-            option = ('--' if long_option else '-') + lowered
+            (not long_option and name in documented_letters)
+            or documented_data
+            or documented_flag
+        ):
+            option = ("--" if long_option else "-") + lowered
             payload = value if separator else None
         elif long_option:
             if _PLACEHOLDER.search(name):
                 # The name is not fixed, so the position it fills cannot be
                 # vouched for as data: the rendering can turn it into a
                 # carrier's attached form.
-                raise ValueError('The name of an option must be fixed; the placeholder would fill '
-                                 'it with subtitle and provider metadata. Pass the placeholders to '
-                                 'the program as plain arguments')
+                raise ValueError(
+                    "The name of an option must be fixed; the placeholder would fill "
+                    "it with subtitle and provider metadata. Pass the placeholders to "
+                    "the program as plain arguments"
+                )
             # A documented reading of the name resolves before the
             # carrier-prefix fallback does, the way GNU option parsing
             # resolves an exact name ahead of a prefix: a documented data
@@ -1279,11 +2118,18 @@ def _reject_metadata_in_executing_options(args):
                 # refused as that carrier. A proper prefix only: a longer
                 # name a carrier's name happens to prefix belongs to some
                 # other tool.
-                carrier = next((candidate for candidate in sorted(_EXECUTING_OPTION_NAMES)
-                                if lowered and len(candidate) > len(lowered)
-                                and candidate.startswith(lowered)), None)
+                carrier = next(
+                    (
+                        candidate
+                        for candidate in sorted(_EXECUTING_OPTION_NAMES)
+                        if lowered
+                        and len(candidate) > len(lowered)
+                        and candidate.startswith(lowered)
+                    ),
+                    None,
+                )
                 if carrier is not None:
-                    option = '--' + carrier
+                    option = "--" + carrier
                     payload = value if separator else None
         else:
             # A short bundle is read the way the option parser reads it: the
@@ -1309,14 +2155,23 @@ def _reject_metadata_in_executing_options(args):
             for position, letter in enumerate(name):
                 if letter in short_flags:
                     continue
-                if letter in short_carriers or (letter.lower() in _EXECUTING_OPTION_LETTERS
-                                               and letter not in short_data):
-                    if any(match.start() <= position for match in _PLACEHOLDER.finditer(name)):
-                        raise ValueError('The name of an option must be fixed; the placeholder '
-                                         'would fill it with subtitle and provider metadata. Pass '
-                                         'the placeholders to the program as plain arguments')
-                    option = '-' + (letter if letter in short_carriers else letter.lower())
-                    payload = body[position + 1:] or None
+                if letter in short_carriers or (
+                    letter.lower() in _EXECUTING_OPTION_LETTERS
+                    and letter not in short_data
+                ):
+                    if any(
+                        match.start() <= position
+                        for match in _PLACEHOLDER.finditer(name)
+                    ):
+                        raise ValueError(
+                            "The name of an option must be fixed; the placeholder "
+                            "would fill it with subtitle and provider metadata. Pass "
+                            "the placeholders to the program as plain arguments"
+                        )
+                    option = "-" + (
+                        letter if letter in short_carriers else letter.lower()
+                    )
+                    payload = body[position + 1 :] or None
                     if payload is not None:
                         # The carrier carries its value glued to its letter
                         # (-essh), so it has already read its value exactly
@@ -1326,11 +2181,16 @@ def _reject_metadata_in_executing_options(args):
                         glued_operand_positions.add(index)
                     break
                 if letter in short_data:
-                    if any(match.start() <= position for match in _PLACEHOLDER.finditer(name)):
-                        raise ValueError('The name of an option must be fixed; the placeholder '
-                                         'would fill it with subtitle and provider metadata. Pass '
-                                         'the placeholders to the program as plain arguments')
-                    if body[position + 1:]:
+                    if any(
+                        match.start() <= position
+                        for match in _PLACEHOLDER.finditer(name)
+                    ):
+                        raise ValueError(
+                            "The name of an option must be fixed; the placeholder "
+                            "would fill it with subtitle and provider metadata. Pass "
+                            "the placeholders to the program as plain arguments"
+                        )
+                    if body[position + 1 :]:
                         glued_operand_positions.add(index)
                     elif index + 1 < len(args):
                         consumed_positions.add(index + 1)
@@ -1352,18 +2212,25 @@ def _reject_metadata_in_executing_options(args):
                     # refused the way a carrier's cluster is; behind the
                     # letter it is the attached value and rides as the data
                     # it is.
-                    if any(match.start() <= position for match in _PLACEHOLDER.finditer(name)):
-                        raise ValueError('The name of an option must be fixed; the placeholder '
-                                         'would fill it with subtitle and provider metadata. Pass '
-                                         'the placeholders to the program as plain arguments')
-                    if body[position + 1:]:
+                    if any(
+                        match.start() <= position
+                        for match in _PLACEHOLDER.finditer(name)
+                    ):
+                        raise ValueError(
+                            "The name of an option must be fixed; the placeholder "
+                            "would fill it with subtitle and provider metadata. Pass "
+                            "the placeholders to the program as plain arguments"
+                        )
+                    if body[position + 1 :]:
                         glued_operand_positions.add(index)
                     break
             else:
                 if _PLACEHOLDER.search(name):
-                    raise ValueError('The name of an option must be fixed; the placeholder would '
-                                     'fill it with subtitle and provider metadata. Pass the '
-                                     'placeholders to the program as plain arguments')
+                    raise ValueError(
+                        "The name of an option must be fixed; the placeholder would "
+                        "fill it with subtitle and provider metadata. Pass the "
+                        "placeholders to the program as plain arguments"
+                    )
         if option is None:
             continue
         if payload is None:
@@ -1375,9 +2242,11 @@ def _reject_metadata_in_executing_options(args):
             # not end option parsing when the scan reaches it.
             consumed_positions.add(index + 1)
         if _PLACEHOLDER.search(payload):
-            raise ValueError(f'The {option} option must be fixed; it can carry executable code, '
-                             f'and the placeholder would fill it with subtitle and provider '
-                             f'metadata. Pass the placeholders to the program as plain arguments')
+            raise ValueError(
+                f"The {option} option must be fixed; it can carry executable code, "
+                f"and the placeholder would fill it with subtitle and provider "
+                f"metadata. Pass the placeholders to the program as plain arguments"
+            )
 
 
 def _reject_watch_shell_metadata(child_argv, exec_mode_seen):
@@ -1388,27 +2257,35 @@ def _reject_watch_shell_metadata(child_argv, exec_mode_seen):
     which hands the command line to execvp directly, so the placeholders
     stay the plain arguments of a fixed program."""
     if not exec_mode_seen and any(_PLACEHOLDER.search(arg) for arg in child_argv):
-        raise ValueError('watch assembles its command line into shell command text without '
-                         '-x or --exec; pass the placeholders with the exec mode, or keep the '
-                         'command free of them')
+        raise ValueError(
+            "watch assembles its command line into shell command text without "
+            "-x or --exec; pass the placeholders with the exec mode, or keep the "
+            "command free of them"
+        )
 
 
 def _validate_template(args, windows):
     if not args or not args[0] or _PLACEHOLDER.search(args[0]):
-        raise ValueError('Post-processing requires a fixed executable path')
+        raise ValueError("Post-processing requires a fixed executable path")
     program = ntpath.basename(args[0]).lower()
-    if windows and program.endswith(('.bat', '.cmd')):
-        raise ValueError('.bat and .cmd files are run through cmd.exe, which is a shell; use an executable, '
-                         'or an interpreter with a script file, for post-processing')
+    if windows and program.endswith((".bat", ".cmd")):
+        raise ValueError(
+            ".bat and .cmd files are run through cmd.exe, which is a shell; use an executable, "
+            "or an interpreter with a script file, for post-processing"
+        )
     if windows and program in _WINDOWS_INTERNAL:
-        raise ValueError(f'Commands run without a shell, so the cmd.exe command "{program}" is not a '
-                         f'program; use an executable or an interpreter with a script file instead')
+        raise ValueError(
+            f'Commands run without a shell, so the cmd.exe command "{program}" is not a '
+            f"program; use an executable or an interpreter with a script file instead"
+        )
     if not windows and program in _POSIX_INTERNAL:
-        raise ValueError(f'Commands run without a shell, so the shell built-in "{program}" is not a '
-                         f'program; run a script directly, or an interpreter with a script file')
+        raise ValueError(
+            f'Commands run without a shell, so the shell built-in "{program}" is not a '
+            f"program; run a script directly, or an interpreter with a script file"
+        )
     if not any(_PLACEHOLDER.search(arg) for arg in args[1:]):
         return
-    runner = _interpreter_family(program.removesuffix('.exe'))
+    runner = _interpreter_family(program.removesuffix(".exe"))
     if runner in _WRAPPERS:
         # Check the program a wrapper runs as if it came first. A placeholder
         # before any fixed program would let subtitle metadata choose what the
@@ -1423,7 +2300,7 @@ def _validate_template(args, windows):
         # child's own options.
         values, operands, drop_operand_after = _WRAPPER_SPECS[runner]
         optional_values = _WRAPPER_OPTIONAL_VALUES.get(runner, ())
-        operands_left = 1 if operands == 'numeric' else operands
+        operands_left = 1 if operands == "numeric" else operands
         fixed_program_seen = False
         child_index = None
         awaiting_value = False
@@ -1434,14 +2311,16 @@ def _validate_template(args, windows):
             arg = args[index]
             if _PLACEHOLDER.search(arg):
                 if not fixed_program_seen:
-                    raise ValueError('A wrapper such as nice or sudo must run a fixed program; pass the '
-                                     'placeholders to that program as arguments')
+                    raise ValueError(
+                        "A wrapper such as nice or sudo must run a fixed program; pass the "
+                        "placeholders to that program as arguments"
+                    )
                 break
             if awaiting_value:
                 awaiting_value = False
                 index += 1
                 continue
-            if not separator_seen and not fixed_program_seen and arg == '--':
+            if not separator_seen and not fixed_program_seen and arg == "--":
                 # A -- the wrapper has not read as a value ends its own
                 # options: the words behind it are the command's, so the
                 # walk reads no option and no mode of its own there, an
@@ -1452,37 +2331,60 @@ def _validate_template(args, windows):
                 separator_seen = True
                 index += 1
                 continue
-            name = _interpreter_family(ntpath.basename(arg).lower().removesuffix('.exe'))
-            if not separator_seen and not fixed_program_seen and arg.startswith('-'):
+            name = _interpreter_family(
+                ntpath.basename(arg).lower().removesuffix(".exe")
+            )
+            if not separator_seen and not fixed_program_seen and arg.startswith("-"):
                 names, awaiting = _wrapper_option_names(arg, values, optional_values)
                 # watch's -x and --exec name the exec mode that hands the
                 # command line to execvp directly, and --ex is the
                 # abbreviation the installed procps accepts; a shorter
                 # prefix stays ambiguous in the real tool.
-                if runner == 'watch' and any(name in ('-x', '--exec', '--ex') for name in names):
+                if runner == "watch" and any(
+                    name in ("-x", "--exec", "--ex") for name in names
+                ):
                     exec_mode_seen = True
                 if any(name in drop_operand_after for name in names):
                     operands_left = 0
                 awaiting_value = awaiting
                 index += 1
                 continue
-            if not fixed_program_seen and operands_left > 0 and (
-                    operands != 'numeric' or _NUMERIC_OPERAND.match(arg)):
+            if (
+                not fixed_program_seen
+                and operands_left > 0
+                and (operands != "numeric" or _NUMERIC_OPERAND.match(arg))
+            ):
                 operands_left -= 1
                 index += 1
                 continue
-            if separator_seen or not arg.startswith('-'):
+            if separator_seen or not arg.startswith("-"):
                 fixed_program_seen = True
                 if child_index is None:
                     child_index = index
             if index == child_index and (
-                    name in _WRAPPERS or name in _SHELLS or name.startswith('python')
-                    or name in ('env', 'command', 'exec', 'cmd', 'powershell', 'pwsh',
-                                'node', 'nodejs', 'perl', 'ruby', 'php')
-                    or name in _POSITIONAL_CODE or name == 'find'):
+                name in _WRAPPERS
+                or name in _SHELLS
+                or name.startswith("python")
+                or name
+                in (
+                    "env",
+                    "command",
+                    "exec",
+                    "cmd",
+                    "powershell",
+                    "pwsh",
+                    "node",
+                    "nodejs",
+                    "perl",
+                    "ruby",
+                    "php",
+                )
+                or name in _POSITIONAL_CODE
+                or name == "find"
+            ):
                 _validate_template(args[index:], windows)
                 _reject_metadata_in_executing_options(args[index:])
-                if runner == 'watch':
+                if runner == "watch":
                     _reject_watch_shell_metadata(args[index:], exec_mode_seen)
                 return
             index += 1
@@ -1493,61 +2395,106 @@ def _validate_template(args, windows):
         # carrier scan with its own separator state.
         if child_index is not None:
             _reject_metadata_in_executing_options(args[child_index:])
-            if runner == 'watch':
+            if runner == "watch":
                 _reject_watch_shell_metadata(args[child_index:], exec_mode_seen)
         return
-    if runner in ('env', 'command', 'exec'):
-        raise ValueError('Pass subtitle metadata to a direct executable or a fixed script file')
-    if runner == 'cmd':
-        raise ValueError('Pass subtitle metadata to a script file, not cmd command text')
-    if runner in ('powershell', 'pwsh'):
-        if any(arg.lower() in ('-command', '-commandwithargs', '-encodedcommand', '-ec', '-c')
-               for arg in args[1:]):
-            raise ValueError('Pass subtitle metadata to a fixed PowerShell script file')
+    if runner in ("env", "command", "exec"):
+        raise ValueError(
+            "Pass subtitle metadata to a direct executable or a fixed script file"
+        )
+    if runner == "cmd":
+        raise ValueError(
+            "Pass subtitle metadata to a script file, not cmd command text"
+        )
+    if runner in ("powershell", "pwsh"):
+        if any(
+            arg.lower()
+            in ("-command", "-commandwithargs", "-encodedcommand", "-ec", "-c")
+            for arg in args[1:]
+        ):
+            raise ValueError("Pass subtitle metadata to a fixed PowerShell script file")
         _validate_interpreter_template(
-            args, code_options=('-command', '-commandwithargs', '-encodedcommand', '-ec', '-c'),
-            script_options=('-file', '-f'), value_options=('-executionpolicy',),
-            simple_options=('-noprofile', '-noninteractive', '-nologo'),
-            placeholders_after_code=False)
+            args,
+            code_options=(
+                "-command",
+                "-commandwithargs",
+                "-encodedcommand",
+                "-ec",
+                "-c",
+            ),
+            script_options=("-file", "-f"),
+            value_options=("-executionpolicy",),
+            simple_options=("-noprofile", "-noninteractive", "-nologo"),
+            placeholders_after_code=False,
+        )
     elif runner in _SHELLS:
         _validate_interpreter_template(
-            args, value_options=('--rcfile', '--init-file', '-o', '-O'),
-            simple_options=('-e', '-u', '-f', '-x', '-v', '-n', '-l'),
-            shell_short_options=True)
-    elif runner.startswith('python'):
+            args,
+            value_options=("--rcfile", "--init-file", "-o", "-O"),
+            simple_options=("-e", "-u", "-f", "-x", "-v", "-n", "-l"),
+            shell_short_options=True,
+        )
+    elif runner.startswith("python"):
         # Everything after python's -c code is plain sys.argv, so metadata
         # can safely follow the code text here.
         _validate_interpreter_template(
-            args, code_options=('-c',), script_options=('-m',),
-            value_options=('-X', '-W', '--check-hash-based-pycs'),
-            simple_options=('-I', '-B', '-E', '-s', '-S', '-u', '-O', '-OO', '-q', '-v'),
-            code_texts={'-c': 'python -c code'})
-    elif runner in ('node', 'nodejs'):
+            args,
+            code_options=("-c",),
+            script_options=("-m",),
+            value_options=("-X", "-W", "--check-hash-based-pycs"),
+            simple_options=(
+                "-I",
+                "-B",
+                "-E",
+                "-s",
+                "-S",
+                "-u",
+                "-O",
+                "-OO",
+                "-q",
+                "-v",
+            ),
+            code_texts={"-c": "python -c code"},
+        )
+    elif runner in ("node", "nodejs"):
         _validate_interpreter_template(
-            args, code_options=('-e', '--eval'),
-            value_options=('-r', '--require', '--import', '--loader', '--conditions'),
-            simple_options=('--no-warnings', '--trace-warnings'),
-            code_texts={'-e': 'node -e code', '--eval': 'node --eval code'},
-            placeholders_after_code=False)
-    elif runner == 'perl':
+            args,
+            code_options=("-e", "--eval"),
+            value_options=("-r", "--require", "--import", "--loader", "--conditions"),
+            simple_options=("--no-warnings", "--trace-warnings"),
+            code_texts={"-e": "node -e code", "--eval": "node --eval code"},
+            placeholders_after_code=False,
+        )
+    elif runner == "perl":
         _validate_interpreter_template(
-            args, code_options=('-e', '-E'), value_options=('-I', '-M', '-m'),
-            simple_options=('-w', '-T'),
-            code_texts={'-e': 'perl -e code', '-E': 'perl -E code'},
-            placeholders_after_code=False)
-    elif runner == 'ruby':
+            args,
+            code_options=("-e", "-E"),
+            value_options=("-I", "-M", "-m"),
+            simple_options=("-w", "-T"),
+            code_texts={"-e": "perl -e code", "-E": "perl -E code"},
+            placeholders_after_code=False,
+        )
+    elif runner == "ruby":
         _validate_interpreter_template(
-            args, code_options=('-e',), value_options=('-I', '-r'), simple_options=('-w',),
-            code_texts={'-e': 'ruby -e code'},
-            placeholders_after_code=False)
-    elif runner == 'php':
+            args,
+            code_options=("-e",),
+            value_options=("-I", "-r"),
+            simple_options=("-w",),
+            code_texts={"-e": "ruby -e code"},
+            placeholders_after_code=False,
+        )
+    elif runner == "php":
         _validate_interpreter_template(
-            args, code_options=('-r',), value_options=('-d', '-c'), simple_options=('-n', '-q'),
-            code_texts={'-r': 'php -r code'},
-            placeholders_after_code=False)
+            args,
+            code_options=("-r",),
+            value_options=("-d", "-c"),
+            simple_options=("-n", "-q"),
+            code_texts={"-r": "php -r code"},
+            placeholders_after_code=False,
+        )
     elif runner in _POSITIONAL_CODE:
         _validate_positional_code_template(args, *_POSITIONAL_CODE[runner])
-    elif runner == 'find':
+    elif runner == "find":
         _validate_find_template(args, windows)
 
 
@@ -1558,7 +2505,7 @@ def parse_postprocessing_command(command, windows=None):
     on a shell, lets subtitle metadata choose what runs, or puts it in an option
     whose value the program executes."""
     if windows is None:
-        windows = os.name == 'nt'
+        windows = os.name == "nt"
     _reject_shell_syntax(command, windows)
     args = _split_command(command, windows=windows)
     _validate_template(args, windows=windows)
@@ -1566,31 +2513,47 @@ def parse_postprocessing_command(command, windows=None):
     return args
 
 
-def pp_replace(pp_command, episode, subtitles, language, language_code2, language_code3, episode_language,
-               episode_language_code2, episode_language_code3, score, subtitle_id, provider, uploader,
-               release_info, series_id, episode_id):
+def pp_replace(
+    pp_command,
+    episode,
+    subtitles,
+    language,
+    language_code2,
+    language_code3,
+    episode_language,
+    episode_language_code2,
+    episode_language_code3,
+    score,
+    subtitle_id,
+    provider,
+    uploader,
+    release_info,
+    series_id,
+    episode_id,
+):
     args = parse_postprocessing_command(pp_command)
     values = {
-        'directory': os.path.dirname(episode),
-        'episode': episode,
-        'episode_name': os.path.splitext(os.path.basename(episode))[0],
-        'subtitles': subtitles,
-        'subtitles_language': language,
-        'subtitles_language_code2': language_code2,
-        'subtitles_language_code3': language_code3,
-        'subtitles_language_code2_dot': str(language_code2).replace(':', '.'),
-        'subtitles_language_code3_dot': str(language_code3).replace(':', '.'),
-        'episode_language': episode_language,
-        'episode_language_code2': episode_language_code2,
-        'episode_language_code3': episode_language_code3,
-        'score': score,
-        'subtitle_id': subtitle_id,
-        'provider': provider,
-        'uploader': uploader,
-        'release_info': release_info,
-        'series_id': series_id,
-        'episode_id': episode_id,
+        "directory": os.path.dirname(episode),
+        "episode": episode,
+        "episode_name": os.path.splitext(os.path.basename(episode))[0],
+        "subtitles": subtitles,
+        "subtitles_language": language,
+        "subtitles_language_code2": language_code2,
+        "subtitles_language_code3": language_code3,
+        "subtitles_language_code2_dot": str(language_code2).replace(":", "."),
+        "subtitles_language_code3_dot": str(language_code3).replace(":", "."),
+        "episode_language": episode_language,
+        "episode_language_code2": episode_language_code2,
+        "episode_language_code3": episode_language_code3,
+        "score": score,
+        "subtitle_id": subtitle_id,
+        "provider": provider,
+        "uploader": uploader,
+        "release_info": release_info,
+        "series_id": series_id,
+        "episode_id": episode_id,
     }
+
     # One substitution pass: values containing placeholders remain literal. A
     # value the caller does not have (a series id on a movie, an uploader or
     # a release the provider never named) arrives as None and becomes an
@@ -1601,15 +2564,20 @@ def pp_replace(pp_command, episode, subtitles, language, language_code2, languag
         if key not in values:
             return match[0]
         value = values[key]
-        return '' if value is None else str(value)
+        return "" if value is None else str(value)
 
     return [_PLACEHOLDER.sub(_argument, arg) for arg in args]
 
 
 def set_chmod(subtitles_path):
     # apply chmod if required
-    chmod = int(settings.general.chmod, 8) if not sys.platform.startswith(
-        'win') and settings.general.chmod_enabled else None
+    chmod = (
+        int(settings.general.chmod, 8)
+        if not sys.platform.startswith("win") and settings.general.chmod_enabled
+        else None
+    )
     if chmod:
-        logging.debug(f"BAZARR setting permission to {chmod} on {subtitles_path} after custom post-processing.")  # noqa: G004
+        logging.debug(
+            f"BAZARR setting permission to {chmod} on {subtitles_path} after custom post-processing."  # noqa: G004
+        )
         os.chmod(subtitles_path, chmod)

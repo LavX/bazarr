@@ -11,6 +11,7 @@ local traffic (that would break the common case) but to stop credentials/secrets
 from leaking to *arbitrary public* hosts and to keep request-controlled file
 paths inside their intended areas.
 """
+
 import hmac
 import os
 from urllib.parse import urlparse
@@ -18,7 +19,14 @@ from urllib.parse import urlparse
 # Mirrors subliminal_patch.core.SUBTITLE_EXTENSIONS (kept local to avoid a heavy
 # import in this widely-imported, dependency-free module).
 SUBTITLE_FILE_EXTENSIONS = (
-    ".srt", ".sub", ".smi", ".txt", ".ssa", ".ass", ".mpl", ".vtt",
+    ".srt",
+    ".sub",
+    ".smi",
+    ".txt",
+    ".ssa",
+    ".ass",
+    ".mpl",
+    ".vtt",
 )
 
 
@@ -50,7 +58,8 @@ def normalized_origin(uri):
     if not uri or not isinstance(uri, str):
         return None
     if any(character in uri for character in ("\\", "@")) or any(
-            ord(character) < 33 or ord(character) == 127 for character in uri):
+        ord(character) < 33 or ord(character) == 127 for character in uri
+    ):
         return None
     try:
         parsed = urlparse(uri if "://" in uri else "https://" + uri)
@@ -69,6 +78,7 @@ def normalized_origin(uri):
     except ValueError:
         return None
     from urllib3.util import parse_url
+
     try:
         library_parsed = parse_url(uri if "://" in uri else "https://" + uri)
         library_host = library_parsed.host
@@ -81,16 +91,18 @@ def normalized_origin(uri):
     # differently, so the brackets come off both sides before the hosts are
     # compared; an address that only matches with them on is still the same
     # server.
-    if (library_host.lower().rstrip(".").strip("[]")
-            != parsed.hostname.lower().rstrip(".").strip("[]")):
+    if library_host.lower().rstrip(".").strip("[]") != parsed.hostname.lower().rstrip(
+        "."
+    ).strip("[]"):
         return None
     if library_port is not None and library_port != port:
         return None
     return parsed.scheme, parsed.hostname.lower().rstrip("."), port
 
 
-def subtitle_path_within_area(subtitle_path, video_path,
-                              subfolder_mode=None, custom_subfolder=None) -> bool:
+def subtitle_path_within_area(
+    subtitle_path, video_path, subfolder_mode=None, custom_subfolder=None
+) -> bool:
     """True if ``subtitle_path`` lives where Bazarr stores subtitles for
     ``video_path``: alongside the video (or a subfolder under it), or under the
     configured absolute custom subtitle folder. Symlinks / ``..`` are resolved

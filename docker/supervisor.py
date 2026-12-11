@@ -36,8 +36,15 @@ import time
 from collections import OrderedDict
 from pathlib import Path
 
-from aiohttp import (ClientConnectorError, ClientSession, ClientTimeout,
-                     ConnectionTimeoutError, TraceConfig, WSMsgType, web)
+from aiohttp import (
+    ClientConnectorError,
+    ClientSession,
+    ClientTimeout,
+    ConnectionTimeoutError,
+    TraceConfig,
+    WSMsgType,
+    web,
+)
 
 APP_DIR = Path(__file__).resolve().parent.parent
 import yaml  # noqa: E402
@@ -46,7 +53,9 @@ import yaml  # noqa: E402
 # same rules. Loaded from the file rather than imported as a package: the
 # supervisor starts before the backend exists and must not import any of it.
 _POLICY_PATH = APP_DIR / "bazarr" / "app" / "host_policy.py"
-_policy_spec = importlib.util.spec_from_file_location("bazarr_host_policy", _POLICY_PATH)
+_policy_spec = importlib.util.spec_from_file_location(
+    "bazarr_host_policy", _POLICY_PATH
+)
 host_policy = importlib.util.module_from_spec(_policy_spec)
 _policy_spec.loader.exec_module(host_policy)
 
@@ -57,6 +66,7 @@ _print = print
 def print(*args, **kwargs):
     kwargs.setdefault("flush", True)
     _print(*args, **kwargs)
+
 
 # ---------------------------------------------------------------------------
 # Configuration
@@ -75,7 +85,9 @@ BACKEND_PORT = None
 # listener leaves BACKEND_PORT set until bazarr.py notices, a few seconds on,
 # and on a shared network namespace another instance can bind the port then.
 BACKEND_TOKEN = None
-DEFAULT_PORT = 6767  # external port users connect to, unless general.port says otherwise
+DEFAULT_PORT = (
+    6767  # external port users connect to, unless general.port says otherwise
+)
 # The port the front listener bound, for the container health check. /tmp is a
 # tmpfs under read_only, and it is private to the container even when the
 # network namespace is shared.
@@ -107,7 +119,13 @@ ACCOUNTING_SUPPRESSED_COUNTS_HEADER = "X-Bazarr-Suppressed-Counts"
 ACCOUNTING_COMPLETED_WINDOWS_HEADER = "X-Bazarr-Completed-Windows"
 
 # Paths that get proxied to the backend
-PROXY_PREFIXES = ("/api/", "/images/", "/test/", "/system/backup/download/", "/bazarr.log")
+PROXY_PREFIXES = (
+    "/api/",
+    "/images/",
+    "/test/",
+    "/system/backup/download/",
+    "/bazarr.log",
+)
 
 # The backend's own request body ceiling (MAX_REQUEST_BODY_SIZE in
 # bazarr/app/app.py). Waitress refuses a declared length at the ceiling, not
@@ -164,13 +182,13 @@ class BackendManager:
 
     # Map log fragments to stage index (only markers that ACTUALLY appear in stdout)
     _STAGE_MARKERS = [
-        ("starting child process", 0),                  # Launching process
-        ("Provider Hub startup auto-install", 1),       # Installing providers
-        ("check_update", 2),                            # Checking for updates
-        ("Scheduler will use this timezone", 3),        # Starting scheduler
-        ("jobs queue started", 4),                      # Starting jobs queue
-        ("waiting for requests on", 5),                 # Starting HTTP server
-        ("SignalR client for", 6),                      # Connecting to Sonarr/Radarr
+        ("starting child process", 0),  # Launching process
+        ("Provider Hub startup auto-install", 1),  # Installing providers
+        ("check_update", 2),  # Checking for updates
+        ("Scheduler will use this timezone", 3),  # Starting scheduler
+        ("jobs queue started", 4),  # Starting jobs queue
+        ("waiting for requests on", 5),  # Starting HTTP server
+        ("SignalR client for", 6),  # Connecting to Sonarr/Radarr
     ]
 
     # bazarr.py prints this each time it starts bazarr/main.py. The first time
@@ -212,10 +230,16 @@ class BackendManager:
                 # backend binds, the backend exits and the next launch picks
                 # another one.
                 self.port = _pick_backend_port()
-                cmd = [sys.executable, bazarr_py, "--port", str(self.port)] + self.bazarr_args
+                cmd = [
+                    sys.executable,
+                    bazarr_py,
+                    "--port",
+                    str(self.port),
+                ] + self.bazarr_args
                 print(f"[supervisor] Starting backend: {' '.join(cmd)}")
                 self.process = await asyncio.create_subprocess_exec(
-                    *cmd, env=env,
+                    *cmd,
+                    env=env,
                     stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.STDOUT,
                 )
@@ -306,7 +330,11 @@ class BackendManager:
         timeout = ClientTimeout(total=2, connect=1)
 
         def launch_is_current():
-            return process is not None and process.returncode is None and self.process is process
+            return (
+                process is not None
+                and process.returncode is None
+                and self.process is process
+            )
 
         while self._should_run and BACKEND_PORT is None:
             if not launch_is_current():
@@ -314,15 +342,20 @@ class BackendManager:
             try:
                 async with ClientSession(timeout=timeout) as session:
                     async with session.get(url) as resp:
-                        if (resp.status < 500 and resp.headers.get(TOKEN_HEADER) == self.token
-                                and launch_is_current()):
+                        if (
+                            resp.status < 500
+                            and resp.headers.get(TOKEN_HEADER) == self.token
+                            and launch_is_current()
+                        ):
                             _set_backend_port(port, self.token)
                             if self.state == self.STATE_STARTING:
                                 self.state = self.STATE_RUNNING
                                 self._stage_index = len(self.STAGES) - 1
                                 print("[supervisor] Backend is ready")
                             else:
-                                print("[supervisor] Backend is ready again after a restart")
+                                print(
+                                    "[supervisor] Backend is ready again after a restart"
+                                )
                             # The backend can take the refused hostnames it
                             # missed while it was unreachable: the delivery
                             # worker is woken, and everything pending is due.
@@ -338,11 +371,15 @@ class BackendManager:
         """Return status dict for the /_supervisor/status endpoint."""
         return {
             "state": self.state,
-            "stage": self.STAGES[self._stage_index] if self._stage_index < len(self.STAGES) else "Ready",
+            "stage": self.STAGES[self._stage_index]
+            if self._stage_index < len(self.STAGES)
+            else "Ready",
             "stage_index": self._stage_index,
             "stage_total": len(self.STAGES),
             "stages": self.STAGES,
-            "pid": self.process.pid if self.process and self.process.returncode is None else None,
+            "pid": self.process.pid
+            if self.process and self.process.returncode is None
+            else None,
             "last_exit_code": self._last_exit_code,
         }
 
@@ -371,7 +408,9 @@ def _backend_starting_response() -> web.Response:
 
 def _body_too_large_response() -> web.Response:
     return web.json_response(
-        {"error": f"Request body is too large: the limit is {MAX_REQUEST_BODY_SIZE // (1024 * 1024)} MiB"},
+        {
+            "error": f"Request body is too large: the limit is {MAX_REQUEST_BODY_SIZE // (1024 * 1024)} MiB"
+        },
         status=413,
     )
 
@@ -414,7 +453,9 @@ def _from_own_backend(headers, token, port) -> bool:
     port is not this instance's backend and is never relayed."""
     if headers is not None and headers.get(TOKEN_HEADER) == token:
         return True
-    print(f"[supervisor] Refused an answer on port {port} that did not come from this instance's backend")
+    print(
+        f"[supervisor] Refused an answer on port {port} that did not come from this instance's backend"
+    )
     return False
 
 
@@ -431,7 +472,10 @@ async def proxy_handler(request: web.Request) -> web.StreamResponse:
     if request.headers.get("Upgrade", "").lower() == "websocket":
         return await _proxy_websocket(request, target_url, token, port)
 
-    if request.content_length is not None and request.content_length >= MAX_REQUEST_BODY_SIZE:
+    if (
+        request.content_length is not None
+        and request.content_length >= MAX_REQUEST_BODY_SIZE
+    ):
         return _body_too_large_response()
     encoding = request.headers.get("Content-Encoding", "")
     decoded = encoding.isascii() and encoding.lower() in DECODED_ENCODINGS
@@ -441,7 +485,11 @@ async def proxy_handler(request: web.Request) -> web.StreamResponse:
     loop = asyncio.get_running_loop()
     response = None
     try:
-        async with asyncio.timeout(None) as deadline, ClientSession(timeout=PROXY_TIMEOUT) as session:
+        async with (
+            asyncio.timeout(None) as deadline,
+            ClientSession(timeout=PROXY_TIMEOUT) as session,
+        ):
+
             def start_answer_deadline():
                 if deadline.when() is None:
                     deadline.reschedule(loop.time() + ANSWER_TIMEOUT)
@@ -457,12 +505,19 @@ async def proxy_handler(request: web.Request) -> web.StreamResponse:
             # it, otherwise re-chunked by the client session itself. Reading it
             # whole went through aiohttp's 1 MiB request limit, so every larger
             # upload was answered as "Backend is starting up".
-            _drop = {"host", "content-length", "transfer-encoding",
-                     "connection", "keep-alive", "expect"}
+            _drop = {
+                "host",
+                "content-length",
+                "transfer-encoding",
+                "connection",
+                "keep-alive",
+                "expect",
+            }
             if decoded:
                 _drop.add("content-encoding")
-            forwarded_headers = {k: v for k, v in request.headers.items()
-                                 if k.lower() not in _drop}
+            forwarded_headers = {
+                k: v for k, v in request.headers.items() if k.lower() not in _drop
+            }
             if length is not None:
                 forwarded_headers["Content-Length"] = str(length)
             # Advertise the CLIENT-facing URL to the backend. Without
@@ -489,8 +544,11 @@ async def proxy_handler(request: web.Request) -> web.StreamResponse:
             if request.remote:
                 forwarded_headers["X-Forwarded-For"] = request.remote
             if request.body_exists:
-                limit = MAX_REQUEST_BODY_SIZE - 1 if length is not None \
+                limit = (
+                    MAX_REQUEST_BODY_SIZE - 1
+                    if length is not None
                     else MAX_REQUEST_BODY_SIZE - STREAM_FRAMING_ALLOWANCE
+                )
                 body = _bounded_body(request.content, limit, start_answer_deadline)
             else:
                 body = b""
@@ -508,9 +566,17 @@ async def proxy_handler(request: web.Request) -> web.StreamResponse:
                     return _backend_starting_response()
                 response = web.StreamResponse(
                     status=resp.status,
-                    headers={k: v for k, v in resp.headers.items()
-                             if k.lower() not in ("transfer-encoding", "content-encoding", "content-length",
-                                                  TOKEN_HEADER.lower())},
+                    headers={
+                        k: v
+                        for k, v in resp.headers.items()
+                        if k.lower()
+                        not in (
+                            "transfer-encoding",
+                            "content-encoding",
+                            "content-length",
+                            TOKEN_HEADER.lower(),
+                        )
+                    },
                 )
                 await response.prepare(request)
                 async for chunk in resp.content.iter_any():
@@ -529,8 +595,9 @@ async def proxy_handler(request: web.Request) -> web.StreamResponse:
         return _backend_starting_response()
 
 
-async def _proxy_websocket(request: web.Request, target_url: str, token: str,
-                           port: int) -> web.StreamResponse:
+async def _proxy_websocket(
+    request: web.Request, target_url: str, token: str, port: int
+) -> web.StreamResponse:
     """Proxy WebSocket connections to the backend.
 
     The backend's handshake has to carry this supervisor's token before the
@@ -582,6 +649,7 @@ async def _proxy_websocket(request: web.Request, target_url: str, token: str,
 # Request-host check
 # ---------------------------------------------------------------------------
 
+
 def _print_refusal_line(text: str) -> None:
     """The supervisor's channel for bounded refusal lines: its own console."""
     print(f"[supervisor] {text}")
@@ -619,7 +687,9 @@ class _HostCheckState:
             with open(self._path, encoding="utf-8") as handle:
                 config = yaml.safe_load(handle) or {}
         except Exception as error:
-            print(f"[supervisor] Could not read config.yaml for the host check: {error}")
+            print(
+                f"[supervisor] Could not read config.yaml for the host check: {error}"
+            )
             return
         general = config.get("general") if isinstance(config, dict) else None
         auth = config.get("auth") if isinstance(config, dict) else None
@@ -702,8 +772,15 @@ class _BaseUrlState:
         return f"/{self._base}" if self._base else "/"
 
 
-def host_check_decision(request_host, remote, forwarded_host, auth_type, trusted_proxy,
-                        allowed_hosts, environ=None):
+def host_check_decision(
+    request_host,
+    remote,
+    forwarded_host,
+    auth_type,
+    trusted_proxy,
+    allowed_hosts,
+    environ=None,
+):
     """(allowed, refused hostnames): the same rule the backend applies.
 
     The forwarded host is believed only from an address in
@@ -723,7 +800,9 @@ def host_check_decision(request_host, remote, forwarded_host, auth_type, trusted
         effective = forwarded_host.split(",")[-1].strip()
     if auth_type in ("form", "basic"):
         return True, []
-    refused = host_policy.refused_hostnames(request_host, effective, allowed_hosts, environ)
+    refused = host_policy.refused_hostnames(
+        request_host, effective, allowed_hosts, environ
+    )
     if not refused:
         return True, []
     return False, [host_policy.effective_host(name) for name in refused]
@@ -737,9 +816,11 @@ def _host_refusal_html(host: str, base: str, also: str | None = None) -> str:
     if also:
         named += f" (and its forwarded hostname {forwarded})"
     action = html.escape(f"{base}/{host_policy.APPROVAL_SEGMENT}")
-    code_note = ("The code is printed to this container's logs (<code>docker logs</code>) "
-                 "and nowhere else; it is replaced after each use and by every restart: "
-                 "use the most recent line.")
+    code_note = (
+        "The code is printed to this container's logs (<code>docker logs</code>) "
+        "and nowhere else; it is replaced after each use and by every restart: "
+        "use the most recent line."
+    )
     if also:
         # Two refused hostnames are two entries, and the composite display
         # string that names the arrival is never one of them: an entry that
@@ -750,19 +831,21 @@ def _host_refusal_html(host: str, base: str, also: str | None = None) -> str:
         # carries the first and a request for the second answers with its
         # own refusal page and code.
         instruction = (
-            f'To answer it, add <code>{shown}</code> and <code>{forwarded}</code> to '
-            '<code>general.allowed_hosts</code> in config.yaml, or set '
-            f'<code>{host_policy.ALLOWED_HOSTS_ENV}={shown},{forwarded}</code> in the '
-            'environment, or enter the one-time approval code below. The code approves one '
-            f'hostname per submission: the form below carries <code>{shown}</code>, and a '
-            f'request for <code>{forwarded}</code> answers with its own refusal page and '
-            f'code. {code_note}')
+            f"To answer it, add <code>{shown}</code> and <code>{forwarded}</code> to "
+            "<code>general.allowed_hosts</code> in config.yaml, or set "
+            f"<code>{host_policy.ALLOWED_HOSTS_ENV}={shown},{forwarded}</code> in the "
+            "environment, or enter the one-time approval code below. The code approves one "
+            f"hostname per submission: the form below carries <code>{shown}</code>, and a "
+            f"request for <code>{forwarded}</code> answers with its own refusal page and "
+            f"code. {code_note}"
+        )
     else:
         instruction = (
-            f'To answer it, add <code>{named}</code> to <code>general.allowed_hosts</code> '
-            'in config.yaml, or set '
-            f'<code>{host_policy.ALLOWED_HOSTS_ENV}</code> in the '
-            f'environment, or enter the one-time approval code below. {code_note}')
+            f"To answer it, add <code>{named}</code> to <code>general.allowed_hosts</code> "
+            "in config.yaml, or set "
+            f"<code>{host_policy.ALLOWED_HOSTS_ENV}</code> in the "
+            f"environment, or enter the one-time approval code below. {code_note}"
+        )
     return f"""<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -789,8 +872,9 @@ recognizes. This one arrived for <code>{named}</code>.</p>
 </html>"""
 
 
-def _host_refusal_response(request: web.Request, host: str, base: str,
-                           also: str | None = None) -> web.Response:
+def _host_refusal_response(
+    request: web.Request, host: str, base: str, also: str | None = None
+) -> web.Response:
     path = request.path
     # The API answers JSON under the base and at the root, which a
     # prefix-stripping proxy leaves it at: the same root path the approval
@@ -802,15 +886,19 @@ def _host_refusal_response(request: web.Request, host: str, base: str,
             "code": host_policy.REFUSED_REASON,
             "host": host,
             "message": "Bazarr+ does not answer requests for hostnames it does not recognize while no "
-                       "login is configured. Allow the hostname under Settings > General > Allowed Hosts, "
-                       f"or set {host_policy.ALLOWED_HOSTS_ENV}, or use the approval code on the "
-                       "refused-host page.",
+            "login is configured. Allow the hostname under Settings > General > Allowed Hosts, "
+            f"or set {host_policy.ALLOWED_HOSTS_ENV}, or use the approval code on the "
+            "refused-host page.",
         }
         if also:
             body["also_refused"] = also
         return web.json_response(body, status=421)
-    return web.Response(status=421, text=_host_refusal_html(host, base, also=also),
-                        content_type="text/html", headers={"Cache-Control": "no-store"})
+    return web.Response(
+        status=421,
+        text=_host_refusal_html(host, base, also=also),
+        content_type="text/html",
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 # How long a report that no backend acknowledged waits before it may be tried
@@ -955,31 +1043,57 @@ class _RefusalReporter:
         self.notice_path = notice_path
         self._now = now
         self._lines = host_policy.BoundedRefusalRecorder(now=now)
-        self._last_report = OrderedDict()  # host -> time of its last acknowledged report
-        self._pending = OrderedDict()  # host -> time of its last attempt (None until tried)
-        self._pending_at = OrderedDict()  # host -> when this console last refused a waiting host
-        self._pending_ids = OrderedDict()  # host -> the stable identity of its waiting notice
-        self._accounted_notices = set()  # identities of notices whose refusal this console counted
+        self._last_report = (
+            OrderedDict()
+        )  # host -> time of its last acknowledged report
+        self._pending = (
+            OrderedDict()
+        )  # host -> time of its last attempt (None until tried)
+        self._pending_at = (
+            OrderedDict()
+        )  # host -> when this console last refused a waiting host
+        self._pending_ids = (
+            OrderedDict()
+        )  # host -> the stable identity of its waiting notice
+        self._accounted_notices = (
+            set()
+        )  # identities of notices whose refusal this console counted
         self._attempted_notices = set()  # identities of notices the worker has taken for a delivery, however their retries read
         self._accounted = OrderedDict()  # host -> time this console last spent its line
         self._recent = OrderedDict()  # host -> time this console last refused it
         self._report_times = []  # times of this hour's acknowledged report deliveries
-        self._last_failure = None  # when the last delivery failed, until an ack or readiness
+        self._last_failure = (
+            None  # when the last delivery failed, until an ack or readiness
+        )
         self._mirrored = None  # the window the last acknowledgement carried back
-        self._mirrored_paid = False  # whether a delivery reached the backend past its hour
-        self._mirrored_owner = False  # whether this console claimed the mirrored window's payment
-        self._mirrored_released = False  # whether a carry returned the mirrored window's claim to the backend
+        self._mirrored_paid = (
+            False  # whether a delivery reached the backend past its hour
+        )
+        self._mirrored_owner = (
+            False  # whether this console claimed the mirrored window's payment
+        )
+        self._mirrored_released = (
+            False  # whether a carry returned the mirrored window's claim to the backend
+        )
         self._orphaned = None  # a released mirror whose counts this console owes, its only remaining record
         self._recovered = None  # the unpaid window ownership a lost console left on the shared record, read back at the start
         self._carried = None  # the window a report has carried, held in flight here
         self._carried_at = None  # when the carry began
         self._carried_sent = False  # whether a delivery for it ever reached the backend
         self._last_ack = None  # when the last acknowledgement of any kind arrived
-        self._in_flight = None  # the hostname whose delivery the worker took, until it resolves
-        self._in_flight_evicted = False  # whether the queue evicted that notice mid-delivery
-        self._in_flight_id = None  # the identity of the notice the in-flight delivery carries
+        self._in_flight = (
+            None  # the hostname whose delivery the worker took, until it resolves
+        )
+        self._in_flight_evicted = (
+            False  # whether the queue evicted that notice mid-delivery
+        )
+        self._in_flight_id = (
+            None  # the identity of the notice the in-flight delivery carries
+        )
         self._ready_generation = 0  # how many fresh backends readiness has sworn in
-        self._delivery_generation = None  # the generation the in-flight delivery was taken in
+        self._delivery_generation = (
+            None  # the generation the in-flight delivery was taken in
+        )
         self._wake = asyncio.Event()  # refusals and readiness wake the worker
         self._drain_task: "asyncio.Task | None" = None
         # The notices the console before this one left unresolved are
@@ -1038,7 +1152,7 @@ class _RefusalReporter:
         ids = []
         seen = []
         for ownership in ownerships:
-            ownership_ids = ownership.get('ids')
+            ownership_ids = ownership.get("ids")
             if not isinstance(ownership_ids, list) or tuple(ownership_ids) in seen:
                 # One claim writes the window's facts under every
                 # identity it covers, so the same ownership reads back
@@ -1046,12 +1160,13 @@ class _RefusalReporter:
                 # stands for joins the rest the one time it is owed.
                 continue
             seen.append(tuple(ownership_ids))
-            ownership_count = ownership.get('count')
+            ownership_count = ownership.get("count")
             if isinstance(ownership_count, (int, float)):
                 count += ownership_count
-            ownership_opened = ownership.get('opened')
-            if (isinstance(ownership_opened, (int, float))
-                    and (opened is None or ownership_opened < opened)):
+            ownership_opened = ownership.get("opened")
+            if isinstance(ownership_opened, (int, float)) and (
+                opened is None or ownership_opened < opened
+            ):
                 opened = ownership_opened
             for window_id in ownership_ids:
                 if window_id and window_id not in ids:
@@ -1116,8 +1231,10 @@ class _RefusalReporter:
         """
         now = self._now()
         self._accounted = OrderedDict(
-            (name, stamp) for name, stamp in self._accounted.items()
-            if now - stamp < host_policy.HOUR_SECONDS)
+            (name, stamp)
+            for name, stamp in self._accounted.items()
+            if now - stamp < host_policy.HOUR_SECONDS
+        )
         if notice_id is not None:
             self._accounted[notice_id] = now
         # The hostname is written after the notice, so the bound the map
@@ -1198,16 +1315,19 @@ class _RefusalReporter:
         report carries it with this console's own recency stamps.
         """
         self._recent = OrderedDict(
-            (name, stamp) for name, stamp in self._recent.items()
-            if now - stamp < host_policy.DAY_SECONDS)
+            (name, stamp)
+            for name, stamp in self._recent.items()
+            if now - stamp < host_policy.DAY_SECONDS
+        )
         if host in self._recent:
             self._recent.move_to_end(host)
         self._recent[host] = now
         while len(self._recent) > host_policy.REFUSED_HOSTS_LIMIT:
             self._recent.popitem(last=False)
 
-    def merge_acknowledged(self, carried, hour_lines, hour_line_ids, hour_hosts, held,
-                           completed):
+    def merge_acknowledged(
+        self, carried, hour_lines, hour_line_ids, hour_hosts, held, completed
+    ):
         """Fold the accounting the backend's acknowledgement carried back.
 
         The line times join this console's hour budget exactly as its own
@@ -1283,9 +1403,12 @@ class _RefusalReporter:
                 self._lines.note(host, line_at=stamp)
         if held is not None and held[2] is not None and held[2] in completed:
             held = None
-        if (self._mirrored is not None and self._mirrored_released
-                and (held is None or held[2] != self._mirrored[2])
-                and not host_policy.completed_windows_record_has(self._mirrored[2])):
+        if (
+            self._mirrored is not None
+            and self._mirrored_released
+            and (held is None or held[2] != self._mirrored[2])
+            and not host_policy.completed_windows_record_has(self._mirrored[2])
+        ):
             # The answer resolves the release: the mirror's claim left with
             # this console's own window in a report, and the window the
             # answer carries back is one the mirror never stood for, or no
@@ -1306,16 +1429,19 @@ class _RefusalReporter:
                 # opened at whichever window opened first, so no count
                 # waits behind another for a place in the line.
                 first = self._orphaned
-                fresh = [(known, released[4][place] if place < len(released[4]) else 0)
-                         for place, known in enumerate(released[3])
-                         if known not in first[3]]
-                self._orphaned = (first[0] + released[0],
-                                  min(first[1], released[1]),
-                                  first[2],
-                                  first[3] + [known for known, _count in fresh],
-                                  first[4] + [count for _known, count in fresh])
-        if (self._mirrored is None or held is None
-                or held[2] != self._mirrored[2]):
+                fresh = [
+                    (known, released[4][place] if place < len(released[4]) else 0)
+                    for place, known in enumerate(released[3])
+                    if known not in first[3]
+                ]
+                self._orphaned = (
+                    first[0] + released[0],
+                    min(first[1], released[1]),
+                    first[2],
+                    first[3] + [known for known, _count in fresh],
+                    first[4] + [count for _known, count in fresh],
+                )
+        if self._mirrored is None or held is None or held[2] != self._mirrored[2]:
             # The acknowledgement replaces the mirror, and a claim taken
             # on the payment of the window the last one carried belongs to
             # nothing here: a fresh copy starts unclaimed, while the same
@@ -1390,9 +1516,12 @@ class _RefusalReporter:
         that still remembers paying it, and the summary already logged
         is never logged a second time.
         """
-        if (self._mirrored is not None and not self._mirrored_paid
-                and not self._mirrored_owner
-                and host_policy.completed_windows_record_has(self._mirrored[2])):
+        if (
+            self._mirrored is not None
+            and not self._mirrored_paid
+            and not self._mirrored_owner
+            and host_policy.completed_windows_record_has(self._mirrored[2])
+        ):
             # The payment of the window this copy stands for is on the
             # shared record, written by the backend that paid it before
             # its answer was built: the copy is marked paid here however
@@ -1403,9 +1532,12 @@ class _RefusalReporter:
             # apart: the claim is the payment this console owes the
             # window, so the copy is never marked paid from it.
             self._mirrored_paid = True
-        if (self._mirrored is not None and self._mirrored_paid
-                and self._now() - self._mirrored[1]
-                >= host_policy.HOUR_SECONDS + host_policy.CARRY_RETENTION_SECONDS):
+        if (
+            self._mirrored is not None
+            and self._mirrored_paid
+            and self._now() - self._mirrored[1]
+            >= host_policy.HOUR_SECONDS + host_policy.CARRY_RETENTION_SECONDS
+        ):
             # The payment's whole envelope, the span that begins at the
             # window's hour, has run past with no arrival to renew the
             # record the payment left behind: no backend remembers paying
@@ -1472,10 +1604,14 @@ class _RefusalReporter:
         """
         now = self._now()
         if self._carried is not None:
-            if (self._carried_sent
-                    and now - self._carried_at >= host_policy.CARRY_RETENTION_SECONDS
-                    and (self._carried[2] is None
-                         or host_policy.completed_windows_record_has(self._carried[2]))):
+            if (
+                self._carried_sent
+                and now - self._carried_at >= host_policy.CARRY_RETENTION_SECONDS
+                and (
+                    self._carried[2] is None
+                    or host_policy.completed_windows_record_has(self._carried[2])
+                )
+            ):
                 # Sent, never resolved, and held past the whole span the
                 # backend remembers the window's ID, with the record of
                 # completed windows proving the one summary it owes was
@@ -1547,8 +1683,10 @@ class _RefusalReporter:
         if carried is None:
             return
         if reached:
-            if (self._delivery_generation != self._ready_generation
-                    and host_policy.completed_windows_record_has(carried[2])):
+            if (
+                self._delivery_generation != self._ready_generation
+                and host_policy.completed_windows_record_has(carried[2])
+            ):
                 # The backend this delivery reached has been swapped for a
                 # fresh one while its answer was unresolved, and the shared
                 # record of completed windows shows the one summary this
@@ -1645,10 +1783,13 @@ class _RefusalReporter:
         now = self._now()
         carried = self._carried
         if carried is not None and now - self._carried_at >= host_policy.HOUR_SECONDS:
-            if self._carried_sent and (self._last_ack is None or self._last_ack < self._carried_at):
-                if (now - self._carried_at >= host_policy.CARRY_RETENTION_SECONDS
-                        and (carried[2] is None
-                             or host_policy.completed_windows_record_has(carried[2]))):
+            if self._carried_sent and (
+                self._last_ack is None or self._last_ack < self._carried_at
+            ):
+                if now - self._carried_at >= host_policy.CARRY_RETENTION_SECONDS and (
+                    carried[2] is None
+                    or host_policy.completed_windows_record_has(carried[2])
+                ):
                     # Sent, never answered, and carried past the whole span
                     # the backend remembers the window's ID, with the record
                     # of completed windows proving the one summary it owes
@@ -1773,13 +1914,19 @@ class _RefusalReporter:
             # leaves with the proof.
             self._orphaned = None
             orphan = None
-        mirror = (self.mirrored_summary()
-                  if (own is not None or self._mirrored_owner
-                      or orphan is not None) else None)
-        if (mirror is not None and mirror[2] is not None
-                and not self._mirrored_owner
-                and host_policy.claim_summary_payment(
-                    mirror[3], now, ownership=(mirror[0], mirror[1]))):
+        mirror = (
+            self.mirrored_summary()
+            if (own is not None or self._mirrored_owner or orphan is not None)
+            else None
+        )
+        if (
+            mirror is not None
+            and mirror[2] is not None
+            and not self._mirrored_owner
+            and host_policy.claim_summary_payment(
+                mirror[3], now, ownership=(mirror[0], mirror[1])
+            )
+        ):
             # The two windows overlap in the hour they count and the one
             # summary the pair owes them is this console's, because this
             # console holds both: the claim on the mirror's identities,
@@ -1824,8 +1971,10 @@ class _RefusalReporter:
             # run: the claim the lost console took already owns the one
             # decision on the window, so the payment completes the
             # identities on the record rather than claiming them again.
-            if (self._recovered is not None
-                    and now - self._recovered[1] >= host_policy.HOUR_SECONDS):
+            if (
+                self._recovered is not None
+                and now - self._recovered[1] >= host_policy.HOUR_SECONDS
+            ):
                 stamp = host_policy.reserve_summary_emission(self._now)
                 if stamp is not None:
                     # The unpaid ownership the shared record held for this
@@ -1848,8 +1997,10 @@ class _RefusalReporter:
                     host_policy.record_completed_windows(debt[3], stamp)
                     return debt[0], debt[1], stamp, debt[2]
             if orphan is not None and self._mirrored_owner and mirror is not None:
-                if (now - mirror[1] < host_policy.HOUR_SECONDS
-                        or now - orphan[1] < host_policy.HOUR_SECONDS):
+                if (
+                    now - mirror[1] < host_policy.HOUR_SECONDS
+                    or now - orphan[1] < host_policy.HOUR_SECONDS
+                ):
                     # One of the two windows the one line joins is still
                     # inside its hour: the line waits, and the worker's
                     # next paced look pays what has come due by then.
@@ -1888,14 +2039,17 @@ class _RefusalReporter:
                 self._mirrored_owner = False
                 self._mirrored_released = False
                 if paid:
-                    return (mirror[0] + orphan[0],
-                            min(mirror[1], orphan[1]), stamp, mirror[2])
+                    return (
+                        mirror[0] + orphan[0],
+                        min(mirror[1], orphan[1]),
+                        stamp,
+                        mirror[2],
+                    )
                 # The claim on the debt met another payment's proof: the
                 # debt's counts are paid elsewhere, and the line pays the
                 # claimed mirror's alone.
                 return mirror[0], mirror[1], stamp, mirror[2]
-            if (orphan is not None
-                    and now - orphan[1] >= host_policy.HOUR_SECONDS):
+            if orphan is not None and now - orphan[1] >= host_policy.HOUR_SECONDS:
                 # The debt's hour has run, so the one summary the debt's
                 # counts owe is this console's to pay: the claim on its
                 # identities and the pair's one emission slot are both
@@ -1965,8 +2119,9 @@ class _RefusalReporter:
                 self._mirrored = None
                 self._mirrored_paid = False
                 self._mirrored_released = False
-            elif (not self._mirrored_owner
-                    and not host_policy.claim_summary_payment(mirror[3], closed)):
+            elif not self._mirrored_owner and not host_policy.claim_summary_payment(
+                mirror[3], closed
+            ):
                 # The backend's own timer claimed the payment of the mirrored
                 # window inside this very decision, so the one summary the
                 # mirror owes is logged there. This console's own window is
@@ -2166,10 +2321,12 @@ class _RefusalReporter:
                 # retry the backend never processed reads them and counts
                 # the refusal nowhere again.
                 self._in_flight_evicted = True
-            elif (BACKEND_PORT is not None
-                    and dropped_id not in self._accounted_notices
-                    and self.line_time(dropped) is None
-                    and not self._lines.first_failure_is_counted(dropped)):
+            elif (
+                BACKEND_PORT is not None
+                and dropped_id not in self._accounted_notices
+                and self.line_time(dropped) is None
+                and not self._lines.first_failure_is_counted(dropped)
+            ):
                 # The evicted notice will never be delivered, so no backend
                 # will count the refusal it carries: while the backend
                 # answers, this console is the pair's only recorder for
@@ -2186,9 +2343,9 @@ class _RefusalReporter:
                 # backend counts its refusal when the report lands, and
                 # the failure names it here when it does not.
                 self._lines.note_unreported()
-            if (dropped_id is not None
-                    and (dropped_id in self._attempted_notices
-                         or _attempt is not None)):
+            if dropped_id is not None and (
+                dropped_id in self._attempted_notices or _attempt is not None
+            ):
                 # The notice is resolved on the record of notices the pair
                 # shares, its lifecycle state written under the lock the
                 # record's updates hold: the facts of its delivery leave
@@ -2274,7 +2431,10 @@ class _RefusalReporter:
         self._prune_reports(now)
         if len(self._report_times) >= REPORTS_PER_HOUR:
             return None
-        if self._last_failure is not None and now - self._last_failure < RETRY_PACE_SECONDS:
+        if (
+            self._last_failure is not None
+            and now - self._last_failure < RETRY_PACE_SECONDS
+        ):
             return None
         for host, last_try in self._pending.items():
             if last_try is None:
@@ -2317,10 +2477,15 @@ class _RefusalReporter:
         now = self._now()
         self._prune_reports(now)
         if len(self._report_times) >= REPORTS_PER_HOUR:
-            return max(MIN_RETRY_WAIT_SECONDS,
-                       self._report_times[0] + host_policy.HOUR_SECONDS - now)
-        waits = [RETRY_PACE_SECONDS - (now - last_try)
-                 for last_try in self._pending.values() if last_try is not None]
+            return max(
+                MIN_RETRY_WAIT_SECONDS,
+                self._report_times[0] + host_policy.HOUR_SECONDS - now,
+            )
+        waits = [
+            RETRY_PACE_SECONDS - (now - last_try)
+            for last_try in self._pending.values()
+            if last_try is not None
+        ]
         wait = min(waits) if waits else RETRY_PACE_SECONDS
         if self._last_failure is not None:
             # A failed delivery holds every attempt back for a pace, so the
@@ -2381,8 +2546,11 @@ class _RefusalReporter:
             # notice no longer and no eviction can reach it.
             host_policy.trim_notice_record(notice_id)
             self._attempted_notices.discard(notice_id)
-        if (notice_id is not None and host in self._pending
-                and self._pending_ids.get(host) != notice_id):
+        if (
+            notice_id is not None
+            and host in self._pending
+            and self._pending_ids.get(host) != notice_id
+        ):
             # The queue holds a fresh notice of this hostname, one the
             # answer never named, because it answered the delivery of a
             # notice the queue evicted while it waited: the fresh notice
@@ -2503,9 +2671,10 @@ class _RefusalReporter:
             self._in_flight = None
             self._in_flight_evicted = False
             self._in_flight_id = None
-        if (notice_id is not None
-                and (notice_id in self._accounted_notices
-                     or host_policy.notice_named_elsewhere(notice_id))):
+        if notice_id is not None and (
+            notice_id in self._accounted_notices
+            or host_policy.notice_named_elsewhere(notice_id)
+        ):
             # The refusal this notice carries is counted already: the
             # backend completed the notice's accounting before the
             # exchange failed and named or merged the refusal there, or
@@ -2541,11 +2710,13 @@ class _RefusalReporter:
                 self._accounted_notices.discard(notice_id)
                 self._attempted_notices.discard(notice_id)
             return
-        if (notice_id is not None
-                and not host_policy.record_notice_accounted(
-                    notice_id, self._now(),
-                    claimant=host_policy.NOTICE_ACCOUNTED_BY_CONSOLE)
-                and host_policy.notice_accounted_has(notice_id)):
+        if (
+            notice_id is not None
+            and not host_policy.record_notice_accounted(
+                notice_id, self._now(), claimant=host_policy.NOTICE_ACCOUNTED_BY_CONSOLE
+            )
+            and host_policy.notice_accounted_has(notice_id)
+        ):
             # The backend's own accounting won the naming while this
             # failure was deciding its line: the late processing of a
             # report the client gave up on has landed on the record under
@@ -2579,8 +2750,12 @@ class _RefusalReporter:
             # folding a line that exists nowhere.
             self._account_line(host, notice_id)
             _print_refusal_line(_refusal_line_text(host))
-        if (not evicted and host in self._pending and notice_id is not None
-                and (counted or self._lines.first_failure_is_counted(host))):
+        if (
+            not evicted
+            and host in self._pending
+            and notice_id is not None
+            and (counted or self._lines.first_failure_is_counted(host))
+        ):
             # The failure named this notice's refusal here, in the line it
             # wrote or in the first failure the hour's cap held back, or an
             # earlier failure of the same notice already did, so the
@@ -2721,9 +2896,14 @@ class _RefusalReporter:
             self._pending[host] = None
         self._last_failure = None
         self._last_report.clear()
-        if (self._mirrored is not None and not self._mirrored_owner
-                and (self._mirrored_paid
-                     or host_policy.completed_windows_record_has(self._mirrored[2]))):
+        if (
+            self._mirrored is not None
+            and not self._mirrored_owner
+            and (
+                self._mirrored_paid
+                or host_policy.completed_windows_record_has(self._mirrored[2])
+            )
+        ):
             # The record of completed windows the two processes share shows
             # this window's summary was paid, and the backend that paid it
             # has just been swapped for one that holds nothing about it: the
@@ -2743,11 +2923,16 @@ class _RefusalReporter:
 
     def _prune_reports(self, now):
         """Drop the hour-old report bookkeeping, by time and nothing else."""
-        self._report_times = [stamp for stamp in self._report_times
-                              if now - stamp < host_policy.HOUR_SECONDS]
+        self._report_times = [
+            stamp
+            for stamp in self._report_times
+            if now - stamp < host_policy.HOUR_SECONDS
+        ]
         self._last_report = OrderedDict(
-            (name, stamp) for name, stamp in self._last_report.items()
-            if now - stamp < host_policy.HOUR_SECONDS)
+            (name, stamp)
+            for name, stamp in self._last_report.items()
+            if now - stamp < host_policy.HOUR_SECONDS
+        )
 
     def wake_event(self):
         """The event refusals and readiness set to wake the worker."""
@@ -2774,18 +2959,23 @@ class _RefusalReporter:
                 await task
             except asyncio.CancelledError:
                 current = asyncio.current_task()
-                if (current is not None and current.cancelling() > 0) or not task.cancelled():
+                if (
+                    current is not None and current.cancelling() > 0
+                ) or not task.cancelled():
                     raise
 
 
 def _refusal_line_text(host: str) -> str:
     """The one shape of this console's per-host refusal line."""
-    return (f"Refused a request for an unrecognized host: {host}. Allow it under "
-            f"general.allowed_hosts in config.yaml, or set {host_policy.ALLOWED_HOSTS_ENV}.")
+    return (
+        f"Refused a request for an unrecognized host: {host}. Allow it under "
+        f"general.allowed_hosts in config.yaml, or set {host_policy.ALLOWED_HOSTS_ENV}."
+    )
 
 
-async def _send_refusal_notice(session: ClientSession, port, token: str, host: str,
-                               reporter: _RefusalReporter) -> None:
+async def _send_refusal_notice(
+    session: ClientSession, port, token: str, host: str, reporter: _RefusalReporter
+) -> None:
     """Report a hostname this listener refused to the backend behind it.
 
     The backend never sees the request, so its health page and its console
@@ -2925,10 +3115,12 @@ async def _send_refusal_notice(session: ClientSession, port, token: str, host: s
     delivered = False
     reached = False
     try:
-        async with session.post(f"http://{BACKEND_HOST}:{port}{reporter.resolved_notice_path()}",
-                                headers={TOKEN_HEADER: token},
-                                data=data,
-                                allow_redirects=False) as response:
+        async with session.post(
+            f"http://{BACKEND_HOST}:{port}{reporter.resolved_notice_path()}",
+            headers={TOKEN_HEADER: token},
+            data=data,
+            allow_redirects=False,
+        ) as response:
             # Entering the context sent the request on an established
             # connection, whatever answer comes back or none at all, so the
             # window this report carried is marked sent on its way back to
@@ -2949,7 +3141,9 @@ async def _send_refusal_notice(session: ClientSession, port, token: str, host: s
                     # bound nor the cooldown is spent by an answer the live
                     # backend never gave.
                     reporter.report_requeued_for_the_fresh_backend(host, notice_id)
-                reporter.merge_acknowledged(carried, *_acknowledged_accounting(response))
+                reporter.merge_acknowledged(
+                    carried, *_acknowledged_accounting(response)
+                )
                 return
     except (ClientConnectorError, ConnectionTimeoutError):
         # No connection ever opened for this request, refused, unreachable,
@@ -3005,17 +3199,27 @@ def _acknowledged_accounting(response):
             times.append(float(stamp))
         except ValueError:
             pass
-    ids = [line_id for line_id in
-           response.headers.get(ACCOUNTING_HOUR_LINES_IDS_HEADER, "").split(",") if line_id]
-    hosts = [name for name in response.headers.get(ACCOUNTING_HOUR_HOSTS_HEADER,
-                                                   "").split(",") if name]
+    ids = [
+        line_id
+        for line_id in response.headers.get(ACCOUNTING_HOUR_LINES_IDS_HEADER, "").split(
+            ","
+        )
+        if line_id
+    ]
+    hosts = [
+        name
+        for name in response.headers.get(ACCOUNTING_HOUR_HOSTS_HEADER, "").split(",")
+        if name
+    ]
     stamps = []
     for stamp in response.headers.get(ACCOUNTING_HOUR_HOST_LINES_HEADER, "").split(","):
         try:
             stamps.append(float(stamp))
         except ValueError:
             stamps.append(None)
-    hour_hosts = [(name, stamp) for name, stamp in zip(hosts, stamps) if stamp is not None]
+    hour_hosts = [
+        (name, stamp) for name, stamp in zip(hosts, stamps) if stamp is not None
+    ]
     count = response.headers.get(ACCOUNTING_SUPPRESSED_HEADER, "")
     try:
         suppressed = int(count) if count else 0
@@ -3027,11 +3231,17 @@ def _acknowledged_accounting(response):
     except ValueError:
         opened = None
     window_id = response.headers.get(ACCOUNTING_SUPPRESSED_ID_HEADER) or None
-    window_ids = [known_id for known_id in
-                  response.headers.get(ACCOUNTING_SUPPRESSED_IDS_HEADER, "").split(",")
-                  if known_id]
+    window_ids = [
+        known_id
+        for known_id in response.headers.get(
+            ACCOUNTING_SUPPRESSED_IDS_HEADER, ""
+        ).split(",")
+        if known_id
+    ]
     window_counts = []
-    for value in response.headers.get(ACCOUNTING_SUPPRESSED_COUNTS_HEADER, "").split(","):
+    for value in response.headers.get(ACCOUNTING_SUPPRESSED_COUNTS_HEADER, "").split(
+        ","
+    ):
         try:
             window_counts.append(int(value))
         except ValueError:
@@ -3041,11 +3251,18 @@ def _acknowledged_accounting(response):
         window_ids, window_counts = [], []
     elif not window_ids or len(window_counts) != len(window_ids):
         window_ids, window_counts = [window_id], []
-    held = ((suppressed, opened, window_id, window_ids, window_counts)
-            if suppressed and opened is not None else None)
-    completed = [window_id for window_id in
-                 response.headers.get(ACCOUNTING_COMPLETED_WINDOWS_HEADER, "").split(",")
-                 if window_id]
+    held = (
+        (suppressed, opened, window_id, window_ids, window_counts)
+        if suppressed and opened is not None
+        else None
+    )
+    completed = [
+        window_id
+        for window_id in response.headers.get(
+            ACCOUNTING_COMPLETED_WINDOWS_HEADER, ""
+        ).split(",")
+        if window_id
+    ]
     return times, ids, hour_hosts, held, completed
 
 
@@ -3149,8 +3366,10 @@ def _print_due_refusal_summary(reporter: _RefusalReporter) -> None:
     summary = reporter.take_summary()
     if summary:
         count, opened, closed, _window_id = summary
-        _print_refusal_line(f"Suppressed {count} host-refusal lines between "
-                            f"{_clock_minutes(opened)} and {_clock_minutes(closed)}.")
+        _print_refusal_line(
+            f"Suppressed {count} host-refusal lines between "
+            f"{_clock_minutes(opened)} and {_clock_minutes(closed)}."
+        )
         host_policy.record_completed_windows(reporter.completed_windows(), closed)
         host_policy.record_summary_emission(closed)
 
@@ -3161,7 +3380,9 @@ def _print_due_refusal_summary_for_active_reporter() -> None:
         _print_due_refusal_summary(_active_reporter)
 
 
-def create_host_check_middleware(config_dir: str, base_state: _BaseUrlState | None = None):
+def create_host_check_middleware(
+    config_dir: str, base_state: _BaseUrlState | None = None
+):
     """The front listener's share of the request-host check.
 
     The backend applies the same policy behind its own listener, but between
@@ -3202,7 +3423,9 @@ def create_host_check_middleware(config_dir: str, base_state: _BaseUrlState | No
     async def host_check_middleware(request: web.Request, handler):
         base_state.refresh()
         prefix = base_state.prefix()
-        approval_paths = {f"/{segment}"} if not prefix else {f"{prefix}/{segment}", f"/{segment}"}
+        approval_paths = (
+            {f"/{segment}"} if not prefix else {f"{prefix}/{segment}", f"/{segment}"}
+        )
         if request.method == "POST" and request.path in approval_paths:
             return await handler(request)
         state.refresh()
@@ -3352,12 +3575,16 @@ def _configured_listen_port(config_dir: str) -> tuple[int, str]:
     if value is None:
         return default
     if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= 65535:
-        print(f"[supervisor] Warning: general.port {value!r} is not a port number, using {DEFAULT_PORT}")
+        print(
+            f"[supervisor] Warning: general.port {value!r} is not a port number, using {DEFAULT_PORT}"
+        )
         return default
     return value, "general.port"
 
 
-def _bind_failure_message(port: int, source: str, config_dir: str, error: OSError) -> str:
+def _bind_failure_message(
+    port: int, source: str, config_dir: str, error: OSError
+) -> str:
     """One line that says which setting chose the port and how to recover.
 
     By the time this prints the UI is unreachable, so this line is the only
@@ -3404,9 +3631,11 @@ def _write_port_file(port: int, path: Path) -> None:
     except Exception as e:
         consequence = ""
         if port != DEFAULT_PORT:
-            consequence = (f" Without it the container health check probes port {DEFAULT_PORT}, not {port},"
-                           " and on a shared network that can be another instance. Under read_only,"
-                           " mount a tmpfs on /tmp.")
+            consequence = (
+                f" Without it the container health check probes port {DEFAULT_PORT}, not {port},"
+                " and on a shared network that can be another instance. Under read_only,"
+                " mount a tmpfs on /tmp."
+            )
         print(f"[supervisor] Warning: could not write {path}: {e}.{consequence}")
 
 
@@ -3424,7 +3653,7 @@ def _get_index_html(config_dir: str) -> str:
     # Replace Jinja templates with actual config values
     content = content.replace("{{baseUrl}}", base_url)
     content = content.replace(
-        '`{{BAZARR_SERVER_INJECT | tojson | safe}}`',
+        "`{{BAZARR_SERVER_INJECT | tojson | safe}}`",
         f"'{inject}'",
     )
     content = content.replace(
@@ -3481,143 +3710,158 @@ def _get_startup_html(status: dict, base_url: str = "/") -> str:
     logo_attr = f' src="{html.escape(logo, quote=True)}"' if logo else ""
 
     return (
-        '<!doctype html>\n'
+        "<!doctype html>\n"
         '<html lang="en">\n'
-        '<head>\n'
+        "<head>\n"
         '<meta charset="utf-8">\n'
         '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
-        '<title>Bazarr+ is starting up</title>\n'
-        '<style>\n'
-        ':root {\n'
-        '  --bg: #121125;\n'
-        '  --text-primary: #f5f5f7;\n'
-        '  --text-tertiary: #8b8b9a;\n'
-        '  --text-disabled: #4a4a59;\n'
-        '  --accent: #f59f00;\n'
-        '  --done: #2f9e44;\n'
-        '  --crashed: #e03131;\n'
-        '}\n'
-        '* { box-sizing: border-box; }\n'
-        'html, body { height: 100%; }\n'
-        'body {\n'
-        '  margin: 0;\n'
-        '  display: grid;\n'
-        '  place-items: center;\n'
-        '  background: var(--bg);\n'
-        '  color: var(--text-primary);\n'
+        "<title>Bazarr+ is starting up</title>\n"
+        "<style>\n"
+        ":root {\n"
+        "  --bg: #121125;\n"
+        "  --text-primary: #f5f5f7;\n"
+        "  --text-tertiary: #8b8b9a;\n"
+        "  --text-disabled: #4a4a59;\n"
+        "  --accent: #f59f00;\n"
+        "  --done: #2f9e44;\n"
+        "  --crashed: #e03131;\n"
+        "}\n"
+        "* { box-sizing: border-box; }\n"
+        "html, body { height: 100%; }\n"
+        "body {\n"
+        "  margin: 0;\n"
+        "  display: grid;\n"
+        "  place-items: center;\n"
+        "  background: var(--bg);\n"
+        "  color: var(--text-primary);\n"
         '  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;\n'
-        '}\n'
-        'main {\n'
-        '  display: flex;\n'
-        '  flex-direction: column;\n'
-        '  align-items: center;\n'
-        '  gap: 1.5rem;\n'
-        '}\n'
-        '.logo { width: 64px; height: 64px; opacity: 0.8; }\n'
-        '.title { font-size: 1.125rem; font-weight: 600; margin: 0; }\n'
-        '.stages { display: flex; flex-direction: column; gap: 4px; min-width: 220px; }\n'
-        '.stage { display: flex; align-items: center; gap: 8px; font-size: 0.75rem; line-height: 1.4; }\n'
-        '.stage svg { width: 14px; height: 14px; flex-shrink: 0; }\n'
+        "}\n"
+        "main {\n"
+        "  display: flex;\n"
+        "  flex-direction: column;\n"
+        "  align-items: center;\n"
+        "  gap: 1.5rem;\n"
+        "}\n"
+        ".logo { width: 64px; height: 64px; opacity: 0.8; }\n"
+        ".title { font-size: 1.125rem; font-weight: 600; margin: 0; }\n"
+        ".stages { display: flex; flex-direction: column; gap: 4px; min-width: 220px; }\n"
+        ".stage { display: flex; align-items: center; gap: 8px; font-size: 0.75rem; line-height: 1.4; }\n"
+        ".stage svg { width: 14px; height: 14px; flex-shrink: 0; }\n"
         '.stage[data-state="done"] svg { color: var(--done); }\n'
         '.stage[data-state="done"] .label { color: var(--text-tertiary); }\n'
         '.stage[data-state="active"] svg { color: var(--accent); }\n'
         '.stage[data-state="active"] .label { color: var(--text-primary); font-weight: 500; }\n'
         '.stage[data-state="pending"] svg { color: var(--text-disabled); }\n'
         '.stage[data-state="pending"] .label { color: var(--text-disabled); }\n'
-        '.spin { transform-origin: 50% 50%; animation: bz-spin 1s linear infinite; }\n'
-        '@keyframes bz-spin { to { transform: rotate(360deg); } }\n'
-        '.loader { width: 22px; height: 22px; border: 2px solid rgba(245, 159, 0, 0.18); border-top-color: var(--accent); border-radius: 50%; animation: bz-spin 0.75s linear infinite; }\n'
-        '.crashed-msg { color: var(--crashed); font-size: 0.875rem; text-align: center; max-width: 320px; }\n'
-        '.crashed .loader { border-color: rgba(224, 49, 49, 0.18); border-top-color: var(--crashed); }\n'
-        '</style>\n'
-        '</head>\n'
-        '<body>\n'
-        '<main>\n'
+        ".spin { transform-origin: 50% 50%; animation: bz-spin 1s linear infinite; }\n"
+        "@keyframes bz-spin { to { transform: rotate(360deg); } }\n"
+        ".loader { width: 22px; height: 22px; border: 2px solid rgba(245, 159, 0, 0.18); border-top-color: var(--accent); border-radius: 50%; animation: bz-spin 0.75s linear infinite; }\n"
+        ".crashed-msg { color: var(--crashed); font-size: 0.875rem; text-align: center; max-width: 320px; }\n"
+        ".crashed .loader { border-color: rgba(224, 49, 49, 0.18); border-top-color: var(--crashed); }\n"
+        "</style>\n"
+        "</head>\n"
+        "<body>\n"
+        "<main>\n"
         f'<img class="logo" alt="Bazarr+"{logo_attr}>\n'
         '<h1 class="title">Bazarr+ is starting up</h1>\n'
         '<div class="stages" id="bz-stages"></div>\n'
         '<div class="loader" id="bz-loader"></div>\n'
-        '</main>\n'
+        "</main>\n"
         '<template id="bz-icon-check"><svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M13.485 4.515a1 1 0 0 1 0 1.414l-6 6a1 1 0 0 1-1.414 0l-3-3a1 1 0 0 1 1.414-1.414L6.778 9.808l5.293-5.293a1 1 0 0 1 1.414 0z"/></svg></template>\n'
         '<template id="bz-icon-spinner"><svg viewBox="0 0 16 16" class="spin" aria-hidden="true"><circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-dasharray="20" stroke-dashoffset="10"/></svg></template>\n'
         '<template id="bz-icon-circle"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="3" fill="currentColor"/></svg></template>\n'
-        '<script>\n'
-        '(function () {\n'
-        f'  var INITIAL = {initial_json};\n'
-        f'  var SSE_URL = {sse_json};\n'
-        '  var iconTpl = {\n'
+        "<script>\n"
+        "(function () {\n"
+        f"  var INITIAL = {initial_json};\n"
+        f"  var SSE_URL = {sse_json};\n"
+        "  var iconTpl = {\n"
         '    done: document.getElementById("bz-icon-check"),\n'
         '    active: document.getElementById("bz-icon-spinner"),\n'
         '    pending: document.getElementById("bz-icon-circle")\n'
-        '  };\n'
-        '  function deriveStages(status) {\n'
-        '    var raw = (status.stages || []).slice();\n'
-        '    if (raw.length === 0) return [];\n'
+        "  };\n"
+        "  function deriveStages(status) {\n"
+        "    var raw = (status.stages || []).slice();\n"
+        "    if (raw.length === 0) return [];\n"
         '    return raw.slice(0, -1).concat(["Loading configuration"]);\n'
-        '  }\n'
-        '  function clearChildren(node) {\n'
-        '    while (node.firstChild) node.removeChild(node.firstChild);\n'
-        '  }\n'
-        '  function render(status) {\n'
-        '    var body = document.body;\n'
+        "  }\n"
+        "  function clearChildren(node) {\n"
+        "    while (node.firstChild) node.removeChild(node.firstChild);\n"
+        "  }\n"
+        "  function render(status) {\n"
+        "    var body = document.body;\n"
         '    var stagesEl = document.getElementById("bz-stages");\n'
-        '    clearChildren(stagesEl);\n'
+        "    clearChildren(stagesEl);\n"
         '    if (status.state === "crashed") {\n'
         '      body.classList.add("crashed");\n'
         '      var msg = document.createElement("div");\n'
         '      msg.className = "crashed-msg";\n'
         '      msg.textContent = "Backend process crashed. Restarting...";\n'
-        '      stagesEl.appendChild(msg);\n'
-        '      return;\n'
-        '    }\n'
+        "      stagesEl.appendChild(msg);\n"
+        "      return;\n"
+        "    }\n"
         '    body.classList.remove("crashed");\n'
-        '    var stages = deriveStages(status);\n'
+        "    var stages = deriveStages(status);\n"
         '    var idx = status.state === "running" ? stages.length - 1 : (status.stage_index == null ? -1 : status.stage_index);\n'
-        '    for (var i = 0; i < stages.length; i++) {\n'
+        "    for (var i = 0; i < stages.length; i++) {\n"
         '      var s = i < idx ? "done" : i === idx ? "active" : "pending";\n'
         '      var row = document.createElement("div");\n'
         '      row.className = "stage";\n'
         '      row.setAttribute("data-state", s);\n'
-        '      var tpl = iconTpl[s];\n'
-        '      if (tpl && tpl.content) row.appendChild(tpl.content.cloneNode(true));\n'
+        "      var tpl = iconTpl[s];\n"
+        "      if (tpl && tpl.content) row.appendChild(tpl.content.cloneNode(true));\n"
         '      var label = document.createElement("span");\n'
         '      label.className = "label";\n'
-        '      label.textContent = stages[i];\n'
-        '      row.appendChild(label);\n'
-        '      stagesEl.appendChild(row);\n'
-        '    }\n'
-        '  }\n'
-        '  render(INITIAL);\n'
-        '  var fallbackTimer = null;\n'
-        '  function scheduleReloadFallback() {\n'
-        '    if (fallbackTimer) return;\n'
-        '    fallbackTimer = setTimeout(function () { window.location.reload(); }, 4000);\n'
-        '  }\n'
-        '  try {\n'
-        '    var es = new EventSource(SSE_URL);\n'
-        '    es.onmessage = function (ev) {\n'
-        '      try {\n'
-        '        var data = JSON.parse(ev.data);\n'
+        "      label.textContent = stages[i];\n"
+        "      row.appendChild(label);\n"
+        "      stagesEl.appendChild(row);\n"
+        "    }\n"
+        "  }\n"
+        "  render(INITIAL);\n"
+        "  var fallbackTimer = null;\n"
+        "  function scheduleReloadFallback() {\n"
+        "    if (fallbackTimer) return;\n"
+        "    fallbackTimer = setTimeout(function () { window.location.reload(); }, 4000);\n"
+        "  }\n"
+        "  try {\n"
+        "    var es = new EventSource(SSE_URL);\n"
+        "    es.onmessage = function (ev) {\n"
+        "      try {\n"
+        "        var data = JSON.parse(ev.data);\n"
         '        if (data.state === "running") { es.close(); window.location.reload(); return; }\n'
-        '        render(data);\n'
-        '      } catch (e) {}\n'
-        '    };\n'
-        '    es.onerror = function () { scheduleReloadFallback(); };\n'
-        '  } catch (e) {\n'
-        '    scheduleReloadFallback();\n'
-        '  }\n'
-        '})();\n'
-        '</script>\n'
-        '</body>\n'
-        '</html>\n'
+        "        render(data);\n"
+        "      } catch (e) {}\n"
+        "    };\n"
+        "    es.onerror = function () { scheduleReloadFallback(); };\n"
+        "  } catch (e) {\n"
+        "    scheduleReloadFallback();\n"
+        "  }\n"
+        "})();\n"
+        "</script>\n"
+        "</body>\n"
+        "</html>\n"
     )
 
 
 STATIC_FILE_EXTENSIONS = {
-    ".js", ".css", ".map", ".json", ".webmanifest",
-    ".png", ".jpg", ".jpeg", ".gif", ".svg", ".ico", ".webp",
-    ".woff", ".woff2", ".ttf", ".eot",
-    ".mp3", ".wav", ".ogg",
+    ".js",
+    ".css",
+    ".map",
+    ".json",
+    ".webmanifest",
+    ".png",
+    ".jpg",
+    ".jpeg",
+    ".gif",
+    ".svg",
+    ".ico",
+    ".webp",
+    ".woff",
+    ".woff2",
+    ".ttf",
+    ".eot",
+    ".mp3",
+    ".wav",
+    ".ogg",
 }
 
 
@@ -3641,8 +3885,11 @@ def _build_static_allowlist(static_root: Path) -> "dict[str, str]":
     return mapping
 
 
-def create_static_handler(config_dir: str, backend: BackendManager | None = None,
-                          base_state: _BaseUrlState | None = None):
+def create_static_handler(
+    config_dir: str,
+    backend: BackendManager | None = None,
+    base_state: _BaseUrlState | None = None,
+):
     static_root = STATIC_DIR.resolve()
     # Trust anchor: enumerated at startup from the filesystem, never from user input.
     # Dict values are the trusted absolute asset paths; dict.get(user_key) yields
@@ -3663,15 +3910,19 @@ def create_static_handler(config_dir: str, backend: BackendManager | None = None
         # The prefix is read live: it can change through the UI while this
         # process lives.
         if base_prefix and path.startswith(base_prefix + "/"):
-            path = path[len(base_prefix) + 1:]
+            path = path[len(base_prefix) + 1 :]
 
         # Dict .get() with a tainted key returns a value sourced from the trusted
         # dict population. No taint flows from `path` into `safe_path`.
         if path and path != "index.html":
             safe_path = ALLOWED_ASSETS.get(path)
             if safe_path is not None:
-                content_type = mimetypes.guess_type(safe_path)[0] or "application/octet-stream"
-                return web.FileResponse(safe_path, headers={"Content-Type": content_type})
+                content_type = (
+                    mimetypes.guess_type(safe_path)[0] or "application/octet-stream"
+                )
+                return web.FileResponse(
+                    safe_path, headers={"Content-Type": content_type}
+                )
 
         # If the request looks like a static file (has a known extension), return 404
         # instead of the SPA fallback. This prevents serving index.html as JavaScript
@@ -3700,6 +3951,7 @@ def create_static_handler(config_dir: str, backend: BackendManager | None = None
             content_type="text/html",
             headers={"Cache-Control": "no-store"},
         )
+
     return static_handler
 
 
@@ -3707,6 +3959,7 @@ def create_supervisor_status_handler(backend: BackendManager):
     async def supervisor_status_handler(request: web.Request) -> web.Response:
         """Return backend process state without proxying."""
         return web.json_response(backend.get_status())
+
     return supervisor_status_handler
 
 
@@ -3741,6 +3994,7 @@ def create_supervisor_sse_handler(backend: BackendManager):
         except (ConnectionResetError, asyncio.CancelledError):
             pass
         return response
+
     return supervisor_sse_handler
 
 
@@ -3792,7 +4046,7 @@ def create_app(config_dir: str, backend: BackendManager) -> web.Application:
         path = request.rel_url.path_safe
         prefix = base_state.prefix()
         if prefix and (path == prefix or path.startswith(prefix + "/")):
-            path = path[len(prefix):] or "/"
+            path = path[len(prefix) :] or "/"
 
         method = request.method
         if method in ("GET", "HEAD"):

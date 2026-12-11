@@ -18,22 +18,24 @@ Asserted here because it is one environment variable in the Dockerfile with
 nothing else referring to it, so it would be removed by a tidy-up without
 anything noticing until someone measured again.
 """
+
 import os
 import re
 
 DOCKERFILE = os.path.join(
     os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
-    'Dockerfile')
+    "Dockerfile",
+)
 
 
 def _env_values():
     """Every KEY=VALUE the Dockerfile sets in an ENV instruction."""
     text = open(DOCKERFILE).read()
     # ENV blocks continue across escaped newlines
-    text = text.replace('\\\n', ' ')
+    text = text.replace("\\\n", " ")
     values = {}
     for line in text.splitlines():
-        if not line.startswith('ENV '):
+        if not line.startswith("ENV "):
             continue
         for key, value in re.findall(r'(\w+)=("[^"]*"|\S+)', line[4:]):
             values[key] = value.strip('"')
@@ -42,10 +44,12 @@ def _env_values():
 
 def test_the_image_caps_the_malloc_arenas():
     values = _env_values()
-    assert 'MALLOC_ARENA_MAX' in values, (
-        'MALLOC_ARENA_MAX is not set in the image. Without it resident memory '
-        'scales with thread count, which cost about 110 MiB when measured.')
-    assert values['MALLOC_ARENA_MAX'].isdigit(), values['MALLOC_ARENA_MAX']
-    assert 1 <= int(values['MALLOC_ARENA_MAX']) <= 4, (
+    assert "MALLOC_ARENA_MAX" in values, (
+        "MALLOC_ARENA_MAX is not set in the image. Without it resident memory "
+        "scales with thread count, which cost about 110 MiB when measured."
+    )
+    assert values["MALLOC_ARENA_MAX"].isdigit(), values["MALLOC_ARENA_MAX"]
+    assert 1 <= int(values["MALLOC_ARENA_MAX"]) <= 4, (
         f"MALLOC_ARENA_MAX is {values['MALLOC_ARENA_MAX']}. Two is the usual "
-        'server setting; much higher gives the saving back.')
+        "server setting; much higher gives the saving back."
+    )

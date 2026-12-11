@@ -86,7 +86,10 @@ def test_python_anticaptcha_uses_pypi_distribution_not_git_source():
     repo_root = Path(__file__).resolve().parents[2]
     requirements = (repo_root / "requirements.txt").read_text()
 
-    assert RUNTIME_REQUIREMENTS["python_anticaptcha"] == ("python-anticaptcha", "==2.0.0")
+    assert RUNTIME_REQUIREMENTS["python_anticaptcha"] == (
+        "python-anticaptcha",
+        "==2.0.0",
+    )
     assert "python-anticaptcha==2.0.0" in requirements
     assert "github.com/morpheus65535/python-anticaptcha" not in requirements
 
@@ -165,7 +168,9 @@ def test_third_party_libs_directory_is_not_part_of_runtime_or_tests():
     ci_lines = (repo_root / ".github" / "workflows" / "ci.yml").read_text().splitlines()
     assert "      - libs/**" not in ci_lines
     assert "\nlibs\n" not in (repo_root / ".github" / "files_to_copy").read_text()
-    assert 'APP_DIR / "libs"' not in (repo_root / "docker" / "supervisor.py").read_text()
+    assert (
+        'APP_DIR / "libs"' not in (repo_root / "docker" / "supervisor.py").read_text()
+    )
     assert "../libs" not in (repo_root / "tests" / "conftest.py").read_text()
     assert '"libs"' not in (repo_root / "tests" / "compat" / "conftest.py").read_text()
     assert "../libs/" not in (repo_root / "bazarr" / "app" / "libs.py").read_text()
@@ -231,7 +236,10 @@ def test_docker_build_forces_setuptools_into_install_prefix():
     repo_root = Path(__file__).resolve().parents[2]
     dockerfile = (repo_root / "Dockerfile").read_text()
 
-    assert 'pip install --prefix=/install --ignore-installed "setuptools>=82.0.1"' in dockerfile
+    assert (
+        'pip install --prefix=/install --ignore-installed "setuptools>=82.0.1"'
+        in dockerfile
+    )
 
 
 def test_startup_requirements_probe_uses_security_patched_dependency_versions():
@@ -265,8 +273,11 @@ def test_startup_declarations_match_installation_requirements():
         installed[canonicalize_name(requirement.name)] = requirement
 
     declarations = {**RUNTIME_REQUIREMENTS, **WINDOWS_RUNTIME_REQUIREMENTS}
-    separate_installs = {distribution for distribution, _ in declarations.values()
-                         if canonicalize_name(distribution) not in installed}
+    separate_installs = {
+        distribution
+        for distribution, _ in declarations.values()
+        if canonicalize_name(distribution) not in installed
+    }
     # signalrcore is installed separately with --no-deps to retain safe msgpack.
     assert separate_installs == {"signalrcore"}
     mismatches = {}
@@ -285,14 +296,24 @@ def test_startup_declarations_match_installation_requirements():
     assert mismatches == {}
 
 
-def test_complete_compliant_runtime_does_not_request_install_or_restart(monkeypatch, tmp_path):
+def test_complete_compliant_runtime_does_not_request_install_or_restart(
+    monkeypatch, tmp_path
+):
     from app import requirements
 
     monkeypatch.setenv("PLEXAPI_CONFIG_PATH", str(tmp_path / "plexapi.ini"))
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
     repairs, restarts = [], []
-    monkeypatch.setattr(requirements, "install_requirements", lambda missing: repairs.append(missing) or True)
-    monkeypatch.setattr(requirements, "restart_after_requirements_install", lambda: restarts.append(True))
+    monkeypatch.setattr(
+        requirements,
+        "install_requirements",
+        lambda missing: repairs.append(missing) or True,
+    )
+    monkeypatch.setattr(
+        requirements,
+        "restart_after_requirements_install",
+        lambda: restarts.append(True),
+    )
 
     assert requirements.missing_runtime_requirements() == []
     assert requirements.ensure_requirements() is False
@@ -300,19 +321,23 @@ def test_complete_compliant_runtime_does_not_request_install_or_restart(monkeypa
     assert repairs == restarts == []
 
 
-@pytest.mark.parametrize("module,distribution,unsupported", [
-    ("alembic", "alembic", "1.18.4"),
-    ("cloudscraper", "cloudscraper", "1.2.72"),
-    ("numpy", "numpy", "2.6.0"),
-    ("PIL", "Pillow", "12.2.0"),
-    ("dateutil", "python-dateutil", "2.9.0rc0"),
-    ("dateutil", "python-dateutil", "2.9.0.dev0"),
-    ("dateutil", "python-dateutil", "2.9.0"),
-    ("dateutil", "python-dateutil", "2.9.0.post1"),
-    ("dateutil", "python-dateutil", "invalid"),
-])
-def test_complete_runtime_repairs_an_unsupported_version_once(monkeypatch, tmp_path,
-                                                             module, distribution, unsupported):
+@pytest.mark.parametrize(
+    "module,distribution,unsupported",
+    [
+        ("alembic", "alembic", "1.18.4"),
+        ("cloudscraper", "cloudscraper", "1.2.72"),
+        ("numpy", "numpy", "2.6.0"),
+        ("PIL", "Pillow", "12.2.0"),
+        ("dateutil", "python-dateutil", "2.9.0rc0"),
+        ("dateutil", "python-dateutil", "2.9.0.dev0"),
+        ("dateutil", "python-dateutil", "2.9.0"),
+        ("dateutil", "python-dateutil", "2.9.0.post1"),
+        ("dateutil", "python-dateutil", "invalid"),
+    ],
+)
+def test_complete_runtime_repairs_an_unsupported_version_once(
+    monkeypatch, tmp_path, module, distribution, unsupported
+):
     from app import requirements
 
     monkeypatch.setenv("PLEXAPI_CONFIG_PATH", str(tmp_path / "plexapi.ini"))
@@ -334,7 +359,11 @@ def test_complete_runtime_repairs_an_unsupported_version_once(monkeypatch, tmp_p
         return True
 
     monkeypatch.setattr(requirements, "install_requirements", install)
-    monkeypatch.setattr(requirements, "restart_after_requirements_install", lambda: restarts.append(True))
+    monkeypatch.setattr(
+        requirements,
+        "restart_after_requirements_install",
+        lambda: restarts.append(True),
+    )
 
     assert requirements.missing_runtime_requirements() == [module]
     assert requirements.ensure_requirements(no_update=True) is False
@@ -351,8 +380,12 @@ def test_startup_requirements_probe_rejects_wrong_pinned_versions(monkeypatch):
     from app import requirements
 
     monkeypatch.setattr(requirements, "RUNTIME_IMPORTS", ("subliminal",))
-    monkeypatch.setattr(requirements, "RUNTIME_REQUIREMENTS", {"subliminal": ("subliminal", "==2.7.1")})
-    monkeypatch.setattr(requirements.importlib, "import_module", lambda module: object())
+    monkeypatch.setattr(
+        requirements, "RUNTIME_REQUIREMENTS", {"subliminal": ("subliminal", "==2.7.1")}
+    )
+    monkeypatch.setattr(
+        requirements.importlib, "import_module", lambda module: object()
+    )
     monkeypatch.setattr(requirements, "_module_origin", lambda module: None)
     monkeypatch.setattr(requirements.metadata, "version", lambda distribution: "2.5.0")
 
@@ -417,7 +450,7 @@ def test_installed_versions_follow_pep440_boundaries(installed, spec, expected):
 @pytest.mark.parametrize("backend", ["packaging", "pip_vendored", "unavailable"])
 def test_version_parser_bootstraps_with_available_production_dependencies(backend):
     repo_root = Path(__file__).resolve().parents[2]
-    script = r'''
+    script = r"""
 import importlib.abc
 import json
 import sys
@@ -452,17 +485,31 @@ else:
     assert parser in sys.modules
     if backend == "pip_vendored":
         assert "packaging" not in sys.modules
-'''
+"""
     result = subprocess.run(
-        [sys.executable, "-B", "-c", "import sys; sys.path.insert(0, "
-         + repr(str(repo_root / "bazarr")) + ");\n" + script, backend, json.dumps(VERSION_BOUNDARIES)],
-        cwd=repo_root, capture_output=True, text=True, check=False,
+        [
+            sys.executable,
+            "-B",
+            "-c",
+            "import sys; sys.path.insert(0, "
+            + repr(str(repo_root / "bazarr"))
+            + ");\n"
+            + script,
+            backend,
+            json.dumps(VERSION_BOUNDARIES),
+        ],
+        cwd=repo_root,
+        capture_output=True,
+        text=True,
+        check=False,
     )
     assert result.returncode == 0, result.stderr
 
 
 @pytest.mark.parametrize("backend", ["packaging", "pip_vendored"])
-def test_parser_import_does_not_hide_unrelated_missing_dependencies(monkeypatch, backend):
+def test_parser_import_does_not_hide_unrelated_missing_dependencies(
+    monkeypatch, backend
+):
     import builtins
     from app.requirements import _satisfies_spec
 
@@ -490,26 +537,36 @@ def test_invalid_requirement_declarations_remain_errors():
         _satisfies_spec("1.0", "not-a-specifier")
 
 
-@pytest.mark.parametrize('installed', ['48.0.0', '49.0.0', '50.0.0', '50.0.1', '50.0.2'])
+@pytest.mark.parametrize(
+    "installed", ["48.0.0", "49.0.0", "50.0.0", "50.0.1", "50.0.2"]
+)
 def test_cryptography_security_floor_repairs_old_installs_once(monkeypatch, installed):
     from app import requirements
 
-    monkeypatch.setattr(requirements, 'RUNTIME_IMPORTS', ('cryptography',))
+    monkeypatch.setattr(requirements, "RUNTIME_IMPORTS", ("cryptography",))
     installed_version = [installed]
-    monkeypatch.setattr(requirements.metadata, 'version', lambda distribution: installed_version[0])
+    monkeypatch.setattr(
+        requirements.metadata, "version", lambda distribution: installed_version[0]
+    )
     repairs, restarts = [], []
 
     def install(missing):
         repairs.append(missing)
-        installed_version[0] = '50.0.2'
+        installed_version[0] = "50.0.2"
         return True
 
-    monkeypatch.setattr(requirements, 'install_requirements', install)
-    monkeypatch.setattr(requirements, 'restart_after_requirements_install', lambda: restarts.append(True))
-    needs_repair = installed in ['48.0.0', '49.0.0', '50.0.0', '50.0.1']
-    assert requirements.missing_runtime_requirements() == (['cryptography'] if needs_repair else [])
+    monkeypatch.setattr(requirements, "install_requirements", install)
+    monkeypatch.setattr(
+        requirements,
+        "restart_after_requirements_install",
+        lambda: restarts.append(True),
+    )
+    needs_repair = installed in ["48.0.0", "49.0.0", "50.0.0", "50.0.1"]
+    assert requirements.missing_runtime_requirements() == (
+        ["cryptography"] if needs_repair else []
+    )
     assert requirements.ensure_requirements() is needs_repair
-    assert repairs == ([['cryptography']] if needs_repair else [])
+    assert repairs == ([["cryptography"]] if needs_repair else [])
     assert restarts == ([True] if needs_repair else [])
     assert requirements.ensure_requirements() is False
     assert len(repairs) == len(restarts) == int(needs_repair)
@@ -521,8 +578,12 @@ def test_startup_requirements_probe_rejects_removed_vendor_origins(monkeypatch):
     repo_root = Path(__file__).resolve().parents[2]
 
     monkeypatch.setattr(requirements, "RUNTIME_IMPORTS", ("subliminal",))
-    monkeypatch.setattr(requirements, "RUNTIME_REQUIREMENTS", {"subliminal": ("subliminal", "==2.7.1")})
-    monkeypatch.setattr(requirements.importlib, "import_module", lambda module: object())
+    monkeypatch.setattr(
+        requirements, "RUNTIME_REQUIREMENTS", {"subliminal": ("subliminal", "==2.7.1")}
+    )
+    monkeypatch.setattr(
+        requirements.importlib, "import_module", lambda module: object()
+    )
     monkeypatch.setattr(
         requirements,
         "_module_origin",
@@ -555,7 +616,9 @@ def test_sonarr_sub_v4_api_compat_paths_are_removed():
     assert "def is_legacy" not in sonarr_info
     assert '"/v3" if not get_sonarr_info.is_legacy() else ""' not in sonarr_info
 
-    sonarr_sync_utils = (repo_root / "bazarr" / "sonarr" / "sync" / "utils.py").read_text()
+    sonarr_sync_utils = (
+        repo_root / "bazarr" / "sonarr" / "sync" / "utils.py"
+    ).read_text()
     assert "languageprofile" not in sonarr_sync_utils
     assert "qualityProfileId" not in sonarr_sync_utils
 
@@ -563,7 +626,9 @@ def test_sonarr_sub_v4_api_compat_paths_are_removed():
     assert "qualityProfileId" not in sonarr_parser
     assert "languageProfileId" not in sonarr_parser
 
-    sonarr_episodes = (repo_root / "bazarr" / "sonarr" / "sync" / "episodes.py").read_text()
+    sonarr_episodes = (
+        repo_root / "bazarr" / "sonarr" / "sync" / "episodes.py"
+    ).read_text()
     assert "Sonarr v3" not in sonarr_episodes
     assert "get_sonarr_info.is_legacy()" not in sonarr_episodes
 
@@ -627,14 +692,19 @@ def _requirement_line(distribution):
     repo_root = Path(__file__).resolve().parents[2]
     for raw_line in (repo_root / "requirements.txt").read_text().splitlines():
         line = raw_line.split("#", 1)[0].strip()
-        if line and canonicalize_name(Requirement(re.split(r"\s+--", line, maxsplit=1)[0]).name) == \
-                canonicalize_name(distribution):
+        if line and canonicalize_name(
+            Requirement(re.split(r"\s+--", line, maxsplit=1)[0]).name
+        ) == canonicalize_name(distribution):
             return line
     return None
 
 
 def test_optional_requirements_match_requirements_txt_and_are_never_probed():
-    from app.requirements import OPTIONAL_RUNTIME_REQUIREMENTS, RUNTIME_IMPORTS, RUNTIME_REQUIREMENTS
+    from app.requirements import (
+        OPTIONAL_RUNTIME_REQUIREMENTS,
+        RUNTIME_IMPORTS,
+        RUNTIME_REQUIREMENTS,
+    )
 
     for module, (distribution, spec) in OPTIONAL_RUNTIME_REQUIREMENTS.items():
         line = _requirement_line(distribution)
@@ -645,21 +715,29 @@ def test_optional_requirements_match_requirements_txt_and_are_never_probed():
         assert module not in RUNTIME_REQUIREMENTS
 
 
-@pytest.mark.parametrize("platform,machine,installs", [
-    ("linux", "x86_64", True),
-    ("linux", "aarch64", True),
-    ("linux", "armv7l", False),
-    ("linux", "i686", False),
-    ("win32", "AMD64", False),
-    ("darwin", "arm64", False),
-    ("freebsd14", "amd64", False),
-])
-def test_tesserocr_marker_limits_it_to_platforms_with_wheels(platform, machine, installs):
+@pytest.mark.parametrize(
+    "platform,machine,installs",
+    [
+        ("linux", "x86_64", True),
+        ("linux", "aarch64", True),
+        ("linux", "armv7l", False),
+        ("linux", "i686", False),
+        ("win32", "AMD64", False),
+        ("darwin", "arm64", False),
+        ("freebsd14", "amd64", False),
+    ],
+)
+def test_tesserocr_marker_limits_it_to_platforms_with_wheels(
+    platform, machine, installs
+):
     line = _requirement_line("tesserocr")
     requirement = Requirement(re.split(r"\s+--", line, maxsplit=1)[0])
 
-    environment = {"sys_platform": platform, "platform_machine": machine,
-                   "platform_release": "6.8.0-45-generic"}
+    environment = {
+        "sys_platform": platform,
+        "platform_machine": machine,
+        "platform_release": "6.8.0-45-generic",
+    }
     assert requirement.marker.evaluate(environment) is installs
     assert "platform_release" not in str(requirement.marker)
     assert line.endswith("--only-binary=tesserocr")
@@ -674,7 +752,9 @@ def test_cysignals_is_held_at_the_release_tesserocr_can_import():
     # and pip would apply the option to the whole file.
     assert "--" not in line
     requirement = Requirement(line)
-    tesserocr = Requirement(re.split(r"\s+--", _requirement_line("tesserocr"), maxsplit=1)[0])
+    tesserocr = Requirement(
+        re.split(r"\s+--", _requirement_line("tesserocr"), maxsplit=1)[0]
+    )
 
     assert "1.12.5" not in requirement.specifier and "1.12.6" in requirement.specifier
     assert str(requirement.marker) == str(tesserocr.marker)
@@ -685,10 +765,17 @@ def test_requirements_split_keeps_optional_lines_apart():
 
     required, optional = split_requirement_lines(
         "Pillow>=12.3.0 --only-binary=Pillow\n# tesserocr is optional\n"
-        'tesserocr==2.11.0; sys_platform == "linux" --only-binary=tesserocr\nsix==1.17.0\n')
+        'tesserocr==2.11.0; sys_platform == "linux" --only-binary=tesserocr\nsix==1.17.0\n'
+    )
 
-    assert optional == ['tesserocr==2.11.0; sys_platform == "linux" --only-binary=tesserocr']
-    assert required == ["Pillow>=12.3.0 --only-binary=Pillow", "# tesserocr is optional", "six==1.17.0"]
+    assert optional == [
+        'tesserocr==2.11.0; sys_platform == "linux" --only-binary=tesserocr'
+    ]
+    assert required == [
+        "Pillow>=12.3.0 --only-binary=Pillow",
+        "# tesserocr is optional",
+        "six==1.17.0",
+    ]
 
 
 def _capture_installs(monkeypatch, requirements, fail_on=()):
@@ -700,9 +787,15 @@ def _capture_installs(monkeypatch, requirements, fail_on=()):
             body = Path(command[command.index("-r") + 1]).read_text()
         calls.append((command, body))
         # Comments, and command[0], the interpreter's path, may contain any name.
-        lines = "\n".join(line for line in body.splitlines() if not line.startswith("#"))
-        if any(marker in lines or marker in " ".join(command[1:]) for marker in fail_on):
-            raise subprocess.CalledProcessError(1, command, output="no wheel for this platform")
+        lines = "\n".join(
+            line for line in body.splitlines() if not line.startswith("#")
+        )
+        if any(
+            marker in lines or marker in " ".join(command[1:]) for marker in fail_on
+        ):
+            raise subprocess.CalledProcessError(
+                1, command, output="no wheel for this platform"
+            )
         return b""
 
     monkeypatch.setattr(requirements.subprocess, "check_output", check_output)
@@ -722,10 +815,17 @@ def test_optional_requirement_failure_does_not_stop_startup(monkeypatch, caplog)
 
     assert exits == []
     required_body = calls[0][1]
-    assert "Pillow" in required_body and "tesserocr==" not in required_body and "cysignals>=" not in required_body
+    assert (
+        "Pillow" in required_body
+        and "tesserocr==" not in required_body
+        and "cysignals>=" not in required_body
+    )
     assert calls[1][0][-1] == "signalrcore==1.0.2"
     # Each optional line on its own, in file order.
-    assert [re.match(r"[\w.-]+", body).group() for _, body in calls[2:]] == ["cysignals", "tesserocr"]
+    assert [re.match(r"[\w.-]+", body).group() for _, body in calls[2:]] == [
+        "cysignals",
+        "tesserocr",
+    ]
     assert "could not install the optional requirement tesserocr==" in caplog.text
     assert "optional requirement cysignals" not in caplog.text
 
@@ -762,34 +862,50 @@ def _numpy_pin_findings(requirements_text, readme_text):
     below 2.4 never installs one: its comment must say it excludes the line, and
     the README must not announce a CPU requirement the pin does not impose.
     """
-    line = next(raw for raw in requirements_text.splitlines() if raw.startswith("numpy"))
+    line = next(
+        raw for raw in requirements_text.splitlines() if raw.startswith("numpy")
+    )
     spec, _, comment = line.partition("#")
     specifier = Requirement(spec.strip()).specifier
     versions = {Version(item.version) for item in specifier}
     probes = {Version(text) for text in _NUMPY_PROBES} | versions
     admits_the_raised_baseline = any(
-        version >= NUMPY_BASELINE_RAISED_AT and specifier.contains(version, prereleases=True)
-        for version in probes)
+        version >= NUMPY_BASELINE_RAISED_AT
+        and specifier.contains(version, prereleases=True)
+        for version in probes
+    )
     findings = []
     if admits_the_raised_baseline:
         if "excludes" in comment:
-            findings.append("the pin admits numpy 2.4 or newer but its comment claims to exclude that line")
+            findings.append(
+                "the pin admits numpy 2.4 or newer but its comment claims to exclude that line"
+            )
         if "x86-64-v2" not in comment:
-            findings.append("the pin admits numpy 2.4 or newer but its comment does not name x86-64-v2")
+            findings.append(
+                "the pin admits numpy 2.4 or newer but its comment does not name x86-64-v2"
+            )
         if "x86-64-v2" not in readme_text:
-            findings.append("the pin admits numpy 2.4 or newer but the README does not name x86-64-v2")
+            findings.append(
+                "the pin admits numpy 2.4 or newer but the README does not name x86-64-v2"
+            )
     else:
         if "excludes" not in comment:
-            findings.append("the pin is capped below numpy 2.4 but its comment does not say it excludes that line")
+            findings.append(
+                "the pin is capped below numpy 2.4 but its comment does not say it excludes that line"
+            )
         if "**CPU requirement:**" in readme_text:
-            findings.append("the pin is capped below numpy 2.4 but the README still announces an x86-64-v2 requirement")
+            findings.append(
+                "the pin is capped below numpy 2.4 but the README still announces an x86-64-v2 requirement"
+            )
     return findings
 
 
 def test_numpy_pin_comment_matches_the_cpu_baseline_it_requires():
     repo_root = Path(__file__).resolve().parents[2]
-    findings = _numpy_pin_findings((repo_root / "requirements.txt").read_text(),
-                                   (repo_root / "README.md").read_text())
+    findings = _numpy_pin_findings(
+        (repo_root / "requirements.txt").read_text(),
+        (repo_root / "README.md").read_text(),
+    )
     assert findings == []
 
 
@@ -797,24 +913,44 @@ _README_V2 = "**CPU requirement:** needs an x86-64-v2 CPU.\n"
 _README_NONE = "Nothing about CPUs here.\n"
 
 
-@pytest.mark.parametrize("pin, comment, readme, expected", [
-    # Today's pin: a floor at 2.5.4.
-    ("numpy>=2.5.4,<2.6.0", "needs an x86-64-v2 CPU", _README_V2, []),
-    # An exact pin at the raised baseline is just as much a requirement.
-    ("numpy==2.5.4", "needs an x86-64-v2 CPU", _README_V2, []),
-    # A floor below 2.4 with no cap still admits 2.4 and newer.
-    ("numpy>=1.26", "needs an x86-64-v2 CPU", _README_V2, []),
-    ("numpy>=1.26", "needs an x86-64-v2 CPU", _README_NONE, ["README"]),
-    ("numpy>=1.26", "any CPU", _README_V2, ["name x86-64-v2"]),
-    ("numpy>=2.5.4", "excludes the v2 line, x86-64-v2", _README_V2, ["claims to exclude"]),
-    ("numpy==2.5.4", "needs an x86-64-v2 CPU", _README_NONE, ["README"]),
-    # Capped below the raised baseline: no requirement to announce.
-    ("numpy>=1.26,<2.4", "excludes 2.4 and newer, which need x86-64-v2", _README_NONE, []),
-    ("numpy==1.26.4", "excludes 2.4 and newer", _README_NONE, []),
-    ("numpy>=1.26,<2.4", "pinned for no stated reason", _README_NONE, ["does not say it excludes"]),
-    ("numpy>=1.26,<2.4", "excludes 2.4 and newer", _README_V2, ["still announces"]),
-])
-def test_numpy_pin_check_reads_the_floor_the_pin_really_imposes(pin, comment, readme, expected):
+@pytest.mark.parametrize(
+    "pin, comment, readme, expected",
+    [
+        # Today's pin: a floor at 2.5.4.
+        ("numpy>=2.5.4,<2.6.0", "needs an x86-64-v2 CPU", _README_V2, []),
+        # An exact pin at the raised baseline is just as much a requirement.
+        ("numpy==2.5.4", "needs an x86-64-v2 CPU", _README_V2, []),
+        # A floor below 2.4 with no cap still admits 2.4 and newer.
+        ("numpy>=1.26", "needs an x86-64-v2 CPU", _README_V2, []),
+        ("numpy>=1.26", "needs an x86-64-v2 CPU", _README_NONE, ["README"]),
+        ("numpy>=1.26", "any CPU", _README_V2, ["name x86-64-v2"]),
+        (
+            "numpy>=2.5.4",
+            "excludes the v2 line, x86-64-v2",
+            _README_V2,
+            ["claims to exclude"],
+        ),
+        ("numpy==2.5.4", "needs an x86-64-v2 CPU", _README_NONE, ["README"]),
+        # Capped below the raised baseline: no requirement to announce.
+        (
+            "numpy>=1.26,<2.4",
+            "excludes 2.4 and newer, which need x86-64-v2",
+            _README_NONE,
+            [],
+        ),
+        ("numpy==1.26.4", "excludes 2.4 and newer", _README_NONE, []),
+        (
+            "numpy>=1.26,<2.4",
+            "pinned for no stated reason",
+            _README_NONE,
+            ["does not say it excludes"],
+        ),
+        ("numpy>=1.26,<2.4", "excludes 2.4 and newer", _README_V2, ["still announces"]),
+    ],
+)
+def test_numpy_pin_check_reads_the_floor_the_pin_really_imposes(
+    pin, comment, readme, expected
+):
     findings = _numpy_pin_findings(f"six==1.0\n{pin}  # {comment}\n", readme)
 
     assert len(findings) == len(expected)

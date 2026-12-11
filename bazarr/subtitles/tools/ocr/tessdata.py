@@ -56,9 +56,15 @@ def official_alpha3(code):
 def pack_name(code):
     """The tessdata_fast pack for a language code. Raises before any download."""
     canonical = official_alpha3(code)
-    name = _PACK_NAMES.get((code or "").strip().lower()) or _PACK_NAMES.get(canonical) or canonical
+    name = (
+        _PACK_NAMES.get((code or "").strip().lower())
+        or _PACK_NAMES.get(canonical)
+        or canonical
+    )
     if not name or name not in TESSDATA_CHECKSUMS:
-        raise LanguagePackError(f"No OCR language pack for {code or 'an unknown language'}")
+        raise LanguagePackError(
+            f"No OCR language pack for {code or 'an unknown language'}"
+        )
     return name
 
 
@@ -109,14 +115,16 @@ def ensure_pack(code, directory, progress=None):
         if written != size or digest.hexdigest() != sha256:
             raise LanguagePackError(
                 f"The OCR language pack downloaded from {url} does not match its checksum and was "
-                f"refused. Download it by hand and place it in {directory}")
+                f"refused. Download it by hand and place it in {directory}"
+            )
         os.replace(partial, target)
     except LanguagePackError:
         raise
     except (requests.RequestException, OSError) as error:
         raise LanguagePackError(
             f"Could not download the OCR language pack {name}.traineddata from {url} ({error}). "
-            f"Download that file and place it in {directory}") from error
+            f"Download that file and place it in {directory}"
+        ) from error
     finally:
         if os.path.exists(partial):
             try:

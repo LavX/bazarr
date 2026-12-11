@@ -8,7 +8,9 @@ from aiohttp.test_utils import TestClient, TestServer, make_mocked_request
 
 
 _SUPERVISOR_PATH = Path(__file__).resolve().parents[2] / "docker" / "supervisor.py"
-_SPEC = importlib.util.spec_from_file_location("bazarr_docker_supervisor", _SUPERVISOR_PATH)
+_SPEC = importlib.util.spec_from_file_location(
+    "bazarr_docker_supervisor", _SUPERVISOR_PATH
+)
 supervisor = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(supervisor)
 
@@ -32,8 +34,11 @@ async def _static_marker(request):
 @pytest.mark.asyncio
 async def test_backup_download_path_is_proxied_to_backend(monkeypatch, tmp_path):
     monkeypatch.setattr(supervisor, "proxy_handler", _proxy_marker)
-    monkeypatch.setattr(supervisor, "create_static_handler",
-                        lambda config_dir, backend=None, base_state=None: _static_marker)
+    monkeypatch.setattr(
+        supervisor,
+        "create_static_handler",
+        lambda config_dir, backend=None, base_state=None: _static_marker,
+    )
 
     app = supervisor.create_app(str(tmp_path), _Backend())
     request = make_mocked_request(
@@ -85,14 +90,20 @@ async def test_spa_routes_are_proxied_when_backend_is_running(monkeypatch, tmp_p
 
 
 @pytest.mark.asyncio
-async def test_spa_routes_do_not_boot_app_while_backend_is_starting(monkeypatch, tmp_path):
+async def test_spa_routes_do_not_boot_app_while_backend_is_starting(
+    monkeypatch, tmp_path
+):
     monkeypatch.setattr(
         supervisor,
         "_get_index_html",
-        lambda config_dir: '<script>window.Bazarr = {"apiKey": ""}</script><script src="/assets/app.js"></script>',
+        lambda config_dir: (
+            '<script>window.Bazarr = {"apiKey": ""}</script><script src="/assets/app.js"></script>'
+        ),
     )
 
-    handler = supervisor.create_static_handler(str(tmp_path), _Backend(state="starting"))
+    handler = supervisor.create_static_handler(
+        str(tmp_path), _Backend(state="starting")
+    )
     request = make_mocked_request("GET", "/system/releases")
 
     response = await handler(request)
@@ -138,7 +149,9 @@ auth:
 
 
 @pytest.mark.asyncio
-async def test_the_proxy_follows_the_current_backend_port_and_hides_the_identity_header(monkeypatch):
+async def test_the_proxy_follows_the_current_backend_port_and_hides_the_identity_header(
+    monkeypatch,
+):
     # The backend port is picked per launch, so the proxy has to read it at
     # request time. The identity header is between the supervisor and its own
     # backend; a browser has no use for it.
@@ -211,9 +224,12 @@ async def test_the_proxy_relays_nothing_until_a_backend_port_is_verified(monkeyp
 # instance can bind the freed port in that window, so each answer has to carry
 # the token too.
 
+
 async def _start_backend(headers):
     async def status(request):
-        return web.json_response({"data": {"bazarr_version": "neighbour"}}, headers=headers)
+        return web.json_response(
+            {"data": {"bazarr_version": "neighbour"}}, headers=headers
+        )
 
     async def socket(request):
         ws = web.WebSocketResponse()
@@ -244,7 +260,11 @@ async def _proxy_client():
 
 _FOREIGN_ANSWERS = [
     pytest.param({}, "mine", id="no-token"),
-    pytest.param({"X-Bazarr-Supervisor-Token": "somebody-elses-token"}, "mine", id="another-token"),
+    pytest.param(
+        {"X-Bazarr-Supervisor-Token": "somebody-elses-token"},
+        "mine",
+        id="another-token",
+    ),
     pytest.param({"X-Bazarr-Supervisor-Token": "mine"}, None, id="no-verified-token"),
 ]
 
@@ -252,7 +272,8 @@ _FOREIGN_ANSWERS = [
 @pytest.mark.asyncio
 @pytest.mark.parametrize("backend_headers, verified_token", _FOREIGN_ANSWERS)
 async def test_the_proxy_refuses_an_answer_that_is_not_from_its_own_backend(
-        monkeypatch, backend_headers, verified_token):
+    monkeypatch, backend_headers, verified_token
+):
     runner, port = await _start_backend(backend_headers)
     monkeypatch.setattr(supervisor, "BACKEND_PORT", port)
     monkeypatch.setattr(supervisor, "BACKEND_TOKEN", verified_token)
@@ -271,7 +292,8 @@ async def test_the_proxy_refuses_an_answer_that_is_not_from_its_own_backend(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("backend_headers, verified_token", _FOREIGN_ANSWERS)
 async def test_the_proxy_refuses_a_websocket_that_is_not_from_its_own_backend(
-        monkeypatch, backend_headers, verified_token):
+    monkeypatch, backend_headers, verified_token
+):
     runner, port = await _start_backend(backend_headers)
     monkeypatch.setattr(supervisor, "BACKEND_PORT", port)
     monkeypatch.setattr(supervisor, "BACKEND_TOKEN", verified_token)
@@ -316,18 +338,26 @@ async def test_the_proxy_relays_a_websocket_from_its_own_backend(monkeypatch):
 # handler, which answered it as "Backend is starting up", and the page hides
 # that answer. So in the image no upload over 1 MiB ever reached the backend.
 
+
 async def _start_body_backend(received, delay=0):
     import asyncio
 
     async def upload(request):
         # Read from the stream: request.read() is what the proxy must not call.
         body = await request.content.read()
-        received.append({"size": len(body), "content_length": request.headers.get("Content-Length"),
-                         "chunked": request.headers.get("Transfer-Encoding"),
-                         "encoding": request.headers.get("Content-Encoding")})
+        received.append(
+            {
+                "size": len(body),
+                "content_length": request.headers.get("Content-Length"),
+                "chunked": request.headers.get("Transfer-Encoding"),
+                "encoding": request.headers.get("Content-Encoding"),
+            }
+        )
         received[-1]["body"] = body
         await asyncio.sleep(delay)
-        return web.json_response({"size": len(body)}, headers={"X-Bazarr-Supervisor-Token": "mine"})
+        return web.json_response(
+            {"size": len(body)}, headers={"X-Bazarr-Supervisor-Token": "mine"}
+        )
 
     async def status(request):
         await asyncio.sleep(delay)
@@ -365,7 +395,9 @@ async def _slow_body(total, seconds, parts=8):
 
 
 @pytest.mark.asyncio
-async def test_a_large_upload_is_streamed_to_the_backend_with_its_length(monkeypatch, tmp_path):
+async def test_a_large_upload_is_streamed_to_the_backend_with_its_length(
+    monkeypatch, tmp_path
+):
     received = []
     runner, port = await _start_body_backend(received)
     monkeypatch.setattr(supervisor, "BACKEND_PORT", port)
@@ -382,8 +414,9 @@ async def test_a_large_upload_is_streamed_to_the_backend_with_its_length(monkeyp
     assert response.status == 200
     assert body == {"size": 3 * 1024 * 1024}
     assert received[0]["body"] == b"x" * (3 * 1024 * 1024)
-    assert {key: received[0][key] for key in ("content_length", "chunked", "encoding")} == {
-        "content_length": str(3 * 1024 * 1024), "chunked": None, "encoding": None}
+    assert {
+        key: received[0][key] for key in ("content_length", "chunked", "encoding")
+    } == {"content_length": str(3 * 1024 * 1024), "chunked": None, "encoding": None}
 
 
 @pytest.mark.asyncio
@@ -395,7 +428,9 @@ async def test_a_chunked_upload_reaches_the_backend_whole(monkeypatch, tmp_path)
     client = await _front_client(tmp_path)
     _never_buffered(monkeypatch)
     try:
-        response = await client.post("/api/upload", data=_slow_body(2 * 1024 * 1024, 0.1))
+        response = await client.post(
+            "/api/upload", data=_slow_body(2 * 1024 * 1024, 0.1)
+        )
         body = await response.json()
     finally:
         await client.close()
@@ -407,7 +442,9 @@ async def test_a_chunked_upload_reaches_the_backend_whole(monkeypatch, tmp_path)
 
 
 @pytest.mark.asyncio
-async def test_a_body_declared_over_the_ceiling_is_refused_without_the_backend(monkeypatch, tmp_path):
+async def test_a_body_declared_over_the_ceiling_is_refused_without_the_backend(
+    monkeypatch, tmp_path
+):
     received = []
     runner, port = await _start_body_backend(received)
     monkeypatch.setattr(supervisor, "BACKEND_PORT", port)
@@ -427,7 +464,9 @@ async def test_a_body_declared_over_the_ceiling_is_refused_without_the_backend(m
 
 
 @pytest.mark.asyncio
-async def test_a_chunked_body_over_the_ceiling_is_refused_before_the_backend_gets_it_all(monkeypatch, tmp_path):
+async def test_a_chunked_body_over_the_ceiling_is_refused_before_the_backend_gets_it_all(
+    monkeypatch, tmp_path
+):
     received = []
     runner, port = await _start_body_backend(received)
     monkeypatch.setattr(supervisor, "BACKEND_PORT", port)
@@ -435,7 +474,9 @@ async def test_a_chunked_body_over_the_ceiling_is_refused_before_the_backend_get
     monkeypatch.setattr(supervisor, "MAX_REQUEST_BODY_SIZE", 1024 * 1024)
     client = await _front_client(tmp_path)
     try:
-        response = await client.post("/api/upload", data=_slow_body(2 * 1024 * 1024, 0.1))
+        response = await client.post(
+            "/api/upload", data=_slow_body(2 * 1024 * 1024, 0.1)
+        )
         body = await response.json()
     finally:
         await client.close()
@@ -526,9 +567,12 @@ def test_the_answer_deadline_is_300_seconds():
 # aiohttp decodes a gzip, deflate, br or zstd body as it reads it, so what the
 # proxy relays is the decoded body. Its declared length is the compressed one.
 
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("encoding", ["gzip", "deflate"])
-async def test_a_compressed_body_reaches_the_backend_whole_and_decoded(monkeypatch, tmp_path, encoding):
+async def test_a_compressed_body_reaches_the_backend_whole_and_decoded(
+    monkeypatch, tmp_path, encoding
+):
     import gzip
     import zlib
 
@@ -541,8 +585,11 @@ async def test_a_compressed_body_reaches_the_backend_whole_and_decoded(monkeypat
     monkeypatch.setattr(supervisor, "BACKEND_TOKEN", "mine")
     client = await _front_client(tmp_path)
     try:
-        response = await client.post("/api/upload", data=packed,
-                                     headers={"Content-Encoding": encoding, "Content-Type": "application/json"})
+        response = await client.post(
+            "/api/upload",
+            data=packed,
+            headers={"Content-Encoding": encoding, "Content-Type": "application/json"},
+        )
     finally:
         await client.close()
         await runner.cleanup()
@@ -556,21 +603,29 @@ async def test_a_compressed_body_reaches_the_backend_whole_and_decoded(monkeypat
 
 
 @pytest.mark.asyncio
-async def test_a_body_in_an_encoding_aiohttp_leaves_alone_is_relayed_as_sent(monkeypatch, tmp_path):
+async def test_a_body_in_an_encoding_aiohttp_leaves_alone_is_relayed_as_sent(
+    monkeypatch, tmp_path
+):
     received = []
     runner, port = await _start_body_backend(received)
     monkeypatch.setattr(supervisor, "BACKEND_PORT", port)
     monkeypatch.setattr(supervisor, "BACKEND_TOKEN", "mine")
     client = await _front_client(tmp_path)
     try:
-        response = await client.post("/api/upload", data=b"x" * 2048, headers={"Content-Encoding": "identity"})
+        response = await client.post(
+            "/api/upload", data=b"x" * 2048, headers={"Content-Encoding": "identity"}
+        )
     finally:
         await client.close()
         await runner.cleanup()
 
     assert response.status == 200
     [seen] = received
-    assert (seen["body"], seen["content_length"], seen["encoding"]) == (b"x" * 2048, "2048", "identity")
+    assert (seen["body"], seen["content_length"], seen["encoding"]) == (
+        b"x" * 2048,
+        "2048",
+        "identity",
+    )
 
 
 # --- the ceiling against waitress itself --------------------------------------
@@ -594,11 +649,22 @@ def waitress_backend(monkeypatch):
     def app(environ, start_response):
         body = environ["wsgi.input"].read()
         received.append(len(body))
-        start_response("200 OK", [("Content-Type", "application/json"), ("X-Bazarr-Supervisor-Token", "mine")])
+        start_response(
+            "200 OK",
+            [
+                ("Content-Type", "application/json"),
+                ("X-Bazarr-Supervisor-Token", "mine"),
+            ],
+        )
         return [json.dumps({"size": len(body)}).encode()]
 
-    server = create_server(app, host="127.0.0.1", port=0, threads=2,
-                           max_request_body_size=_WAITRESS_CEILING)
+    server = create_server(
+        app,
+        host="127.0.0.1",
+        port=0,
+        threads=2,
+        max_request_body_size=_WAITRESS_CEILING,
+    )
     thread = threading.Thread(target=server.run, daemon=True)
     thread.start()
     monkeypatch.setattr(supervisor, "BACKEND_PORT", server.effective_port)
@@ -620,7 +686,9 @@ async def _pieces(total, size):
 
 
 @pytest.mark.asyncio
-async def test_a_body_declared_at_the_ceiling_is_refused_by_the_proxy(waitress_backend, tmp_path):
+async def test_a_body_declared_at_the_ceiling_is_refused_by_the_proxy(
+    waitress_backend, tmp_path
+):
     client = await _front_client(tmp_path)
     try:
         at = await client.post("/api/upload", data=b"x" * _WAITRESS_CEILING)
@@ -635,10 +703,14 @@ async def test_a_body_declared_at_the_ceiling_is_refused_by_the_proxy(waitress_b
 
 
 @pytest.mark.asyncio
-async def test_a_chunked_body_near_the_ceiling_gets_an_answer_the_page_shows(waitress_backend, tmp_path):
+async def test_a_chunked_body_near_the_ceiling_gets_an_answer_the_page_shows(
+    waitress_backend, tmp_path
+):
     client = await _front_client(tmp_path)
     try:
-        near = await client.post("/api/upload", data=_pieces(_WAITRESS_CEILING - 1024, 4096))
+        near = await client.post(
+            "/api/upload", data=_pieces(_WAITRESS_CEILING - 1024, 4096)
+        )
     finally:
         await client.close()
 
@@ -647,7 +719,9 @@ async def test_a_chunked_body_near_the_ceiling_gets_an_answer_the_page_shows(wai
 
 
 @pytest.mark.asyncio
-async def test_a_chunked_body_within_the_streamed_limit_reaches_waitress_whole(waitress_backend, tmp_path):
+async def test_a_chunked_body_within_the_streamed_limit_reaches_waitress_whole(
+    waitress_backend, tmp_path
+):
     size = _WAITRESS_CEILING - supervisor.STREAM_FRAMING_ALLOWANCE
     client = await _front_client(tmp_path)
     try:
@@ -675,7 +749,9 @@ class _Trickle:
 
 
 @pytest.mark.asyncio
-async def test_a_trickled_body_is_relayed_in_chunks_whose_framing_fits_the_allowance(monkeypatch):
+async def test_a_trickled_body_is_relayed_in_chunks_whose_framing_fits_the_allowance(
+    monkeypatch,
+):
     # Every relayed piece becomes one chunk frame for waitress to count. Relayed
     # as it arrived, a body sent 64 bytes at a time would carry more framing
     # than data allowance and be refused by waitress instead.
@@ -683,11 +759,17 @@ async def test_a_trickled_body_is_relayed_in_chunks_whose_framing_fits_the_allow
     limit = _WAITRESS_CEILING - supervisor.STREAM_FRAMING_ALLOWANCE
     finished = []
 
-    relayed = [chunk async for chunk in supervisor._bounded_body(
-        _Trickle([b"x" * 64] * (limit // 64)), limit, lambda: finished.append(True))]
+    relayed = [
+        chunk
+        async for chunk in supervisor._bounded_body(
+            _Trickle([b"x" * 64] * (limit // 64)), limit, lambda: finished.append(True)
+        )
+    ]
 
     assert b"".join(relayed) == b"x" * limit
-    framed = sum(len(f"{len(chunk):x}") + 4 + len(chunk) for chunk in relayed) + len(b"0\r\n\r\n")
+    framed = sum(len(f"{len(chunk):x}") + 4 + len(chunk) for chunk in relayed) + len(
+        b"0\r\n\r\n"
+    )
     assert framed < _WAITRESS_CEILING
     assert finished == [True]
 
@@ -699,8 +781,9 @@ async def test_a_trickled_body_over_its_limit_stops_before_the_excess_is_relayed
     relayed = []
     finished = []
     with pytest.raises(supervisor._BodyTooLarge):
-        async for chunk in supervisor._bounded_body(_Trickle([b"x" * piece] * 10), limit,
-                                                    lambda: finished.append(True)):
+        async for chunk in supervisor._bounded_body(
+            _Trickle([b"x" * piece] * 10), limit, lambda: finished.append(True)
+        ):
             relayed.append(chunk)  # noqa: PERF401
 
     assert sum(len(chunk) for chunk in relayed) == 3 * piece
@@ -708,6 +791,7 @@ async def test_a_trickled_body_over_its_limit_stops_before_the_excess_is_relayed
 
 
 # --- the proxy's own refusal and the answer's deadline ------------------------
+
 
 async def _serve_upload(handler):
     app = web.Application()
@@ -738,10 +822,16 @@ async def test_a_body_declared_at_the_ceiling_is_never_relayed(monkeypatch, tmp_
     client = await _front_client(tmp_path)
     try:
         # Sent in two pieces, so a relay would have begun before the last byte.
-        response = await client.post("/api/upload", headers={"Content-Length": str(ceiling)},
-                                     data=_first_piece_then_trickle(supervisor.RELAY_CHUNK_SIZE,
-                                                                    ceiling - supervisor.RELAY_CHUNK_SIZE,
-                                                                    0.2, parts=1))
+        response = await client.post(
+            "/api/upload",
+            headers={"Content-Length": str(ceiling)},
+            data=_first_piece_then_trickle(
+                supervisor.RELAY_CHUNK_SIZE,
+                ceiling - supervisor.RELAY_CHUNK_SIZE,
+                0.2,
+                parts=1,
+            ),
+        )
         body = await response.json()
     finally:
         await client.close()
@@ -750,7 +840,6 @@ async def test_a_body_declared_at_the_ceiling_is_never_relayed(monkeypatch, tmp_
     assert response.status == 413
     assert "too large" in body["error"]
     assert arrivals == []
-
 
 
 def _answer_then_stall(release):
@@ -780,7 +869,9 @@ async def _first_piece_then_trickle(first, rest, seconds, parts=8):
 
 
 @pytest.mark.asyncio
-async def test_an_answer_before_the_last_byte_starts_the_deadline(monkeypatch, tmp_path):
+async def test_an_answer_before_the_last_byte_starts_the_deadline(
+    monkeypatch, tmp_path
+):
     # Waitress answers a body it refuses before the rest of it arrives. The
     # deadline has to run from that answer: the last byte may be minutes away,
     # and a stalled answer would otherwise hold the request until it came.
@@ -798,8 +889,10 @@ async def test_an_answer_before_the_last_byte_starts_the_deadline(monkeypatch, t
     client = await _front_client(tmp_path)
     try:
         started = time.monotonic()
-        response = await client.post("/api/upload", data=_first_piece_then_trickle(
-            supervisor.RELAY_CHUNK_SIZE, 64 * 1024, 4))
+        response = await client.post(
+            "/api/upload",
+            data=_first_piece_then_trickle(supervisor.RELAY_CHUNK_SIZE, 64 * 1024, 4),
+        )
         with contextlib.suppress(ClientError, asyncio.TimeoutError):
             await asyncio.wait_for(response.read(), 6)
         elapsed = time.monotonic() - started
@@ -848,16 +941,20 @@ async def test_an_answer_cut_short_reaches_the_client_cut_short(monkeypatch, tmp
 # endpoint, the API and image prefixes, and the strip before the static
 # allowlist lookup), so all of it follows the file rather than a startup copy.
 
+
 def _write_base_config(tmp_path, base):
     (tmp_path / "config").mkdir(exist_ok=True)
     config_file = tmp_path / "config" / "config.yaml"
     config_file.write_text(
-        f"general:\n  base_url: {base}\nauth: {{}}\n", encoding="utf-8")
+        f"general:\n  base_url: {base}\nauth: {{}}\n", encoding="utf-8"
+    )
     return config_file
 
 
 @pytest.mark.asyncio
-async def test_a_base_url_change_is_picked_up_by_the_running_listener(monkeypatch, tmp_path):
+async def test_a_base_url_change_is_picked_up_by_the_running_listener(
+    monkeypatch, tmp_path
+):
     # The red shape of this test: with the base frozen at startup, the POST
     # under the new prefix resolved to the GET-only static catch-all's 405
     # and the status endpoint under the new prefix fell through to the proxy.
@@ -866,7 +963,9 @@ async def test_a_base_url_change_is_picked_up_by_the_running_listener(monkeypatc
     app = supervisor.create_app(str(tmp_path), _Backend())
 
     # The UI wrote the new base and the backend restarted under it.
-    config_file.write_text("general:\n  base_url: /newbase\nauth: {}\n", encoding="utf-8")
+    config_file.write_text(
+        "general:\n  base_url: /newbase\nauth: {}\n", encoding="utf-8"
+    )
 
     request = make_mocked_request("POST", "/newbase/api/system/status", app=app)
     match_info = await app.router.resolve(request)
@@ -882,11 +981,15 @@ async def test_a_base_url_change_is_picked_up_by_the_running_listener(monkeypatc
 
 
 @pytest.mark.asyncio
-async def test_the_old_base_stops_answering_after_a_base_url_change(monkeypatch, tmp_path):
+async def test_the_old_base_stops_answering_after_a_base_url_change(
+    monkeypatch, tmp_path
+):
     config_file = _write_base_config(tmp_path, "/bazarr")
     monkeypatch.setattr(supervisor, "proxy_handler", _proxy_marker)
     app = supervisor.create_app(str(tmp_path), _Backend())
-    config_file.write_text("general:\n  base_url: /newbase\nauth: {}\n", encoding="utf-8")
+    config_file.write_text(
+        "general:\n  base_url: /newbase\nauth: {}\n", encoding="utf-8"
+    )
 
     request = make_mocked_request("POST", "/bazarr/api/system/status", app=app)
     match_info = await app.router.resolve(request)
@@ -898,7 +1001,9 @@ async def test_the_old_base_stops_answering_after_a_base_url_change(monkeypatch,
 
 
 @pytest.mark.asyncio
-async def test_a_multi_segment_base_url_serves_its_endpoints_and_prefixes(monkeypatch, tmp_path):
+async def test_a_multi_segment_base_url_serves_its_endpoints_and_prefixes(
+    monkeypatch, tmp_path
+):
     _write_base_config(tmp_path, "/apps/bazarr")
     monkeypatch.setattr(supervisor, "proxy_handler", _proxy_marker)
     app = supervisor.create_app(str(tmp_path), _Backend())
@@ -908,7 +1013,9 @@ async def test_a_multi_segment_base_url_serves_its_endpoints_and_prefixes(monkey
 
     assert (await match_info.handler(request)).text == "proxied"
 
-    status_request = make_mocked_request("GET", "/apps/bazarr/_supervisor/status", app=app)
+    status_request = make_mocked_request(
+        "GET", "/apps/bazarr/_supervisor/status", app=app
+    )
     status_info = await app.router.resolve(status_request)
     status_response = await status_info.handler(status_request)
 
@@ -930,7 +1037,9 @@ async def test_static_assets_follow_a_base_url_change(monkeypatch, tmp_path):
     assert isinstance(before, web.FileResponse)
     assert before.status == 200
 
-    config_file.write_text("general:\n  base_url: /newbase\nauth: {}\n", encoding="utf-8")
+    config_file.write_text(
+        "general:\n  base_url: /newbase\nauth: {}\n", encoding="utf-8"
+    )
 
     after = await handler(make_mocked_request("GET", "/newbase/assets/app.js"))
     assert isinstance(after, web.FileResponse)
@@ -945,7 +1054,9 @@ async def test_the_host_check_follows_a_base_url_change(monkeypatch, tmp_path):
     client = TestClient(TestServer(app))
     await client.start_server()
     try:
-        config_file.write_text("general:\n  base_url: /newbase\nauth: {}\n", encoding="utf-8")
+        config_file.write_text(
+            "general:\n  base_url: /newbase\nauth: {}\n", encoding="utf-8"
+        )
         foreign = {"Host": "attacker.example.com:6767"}
         refused = await client.get("/newbase/", headers=foreign)
         body = await refused.text()
@@ -969,7 +1080,9 @@ async def test_refusal_notices_follow_a_base_url_change(monkeypatch, tmp_path):
 
     assert reporter.resolved_notice_path() == "/bazarr/_supervisor/host_refusal"
 
-    config_file.write_text("general:\n  base_url: /newbase\nauth: {}\n", encoding="utf-8")
+    config_file.write_text(
+        "general:\n  base_url: /newbase\nauth: {}\n", encoding="utf-8"
+    )
 
     assert reporter.resolved_notice_path() == "/newbase/_supervisor/host_refusal"
 
@@ -1005,11 +1118,16 @@ def test_the_base_url_state_keeps_the_last_good_value(tmp_path):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("base_url,request_path", [
-    ("", "/api"),
-    ("/bazarr", "/bazarr/api"),
-])
-async def test_bare_api_path_is_proxied_across_methods_and_base_urls(monkeypatch, tmp_path, base_url, request_path):
+@pytest.mark.parametrize(
+    "base_url,request_path",
+    [
+        ("", "/api"),
+        ("/bazarr", "/bazarr/api"),
+    ],
+)
+async def test_bare_api_path_is_proxied_across_methods_and_base_urls(
+    monkeypatch, tmp_path, base_url, request_path
+):
     _write_base_config(tmp_path, base_url)
     monkeypatch.setattr(supervisor, "proxy_handler", _proxy_marker)
     app = supervisor.create_app(str(tmp_path), _Backend())
@@ -1022,7 +1140,9 @@ async def test_bare_api_path_is_proxied_across_methods_and_base_urls(monkeypatch
 
 
 @pytest.mark.asyncio
-async def test_backend_manager_run_and_read_stdout_propagate_cancelled_error(monkeypatch, tmp_path):
+async def test_backend_manager_run_and_read_stdout_propagate_cancelled_error(
+    monkeypatch, tmp_path
+):
     import asyncio
 
     class _HangingStream:
@@ -1072,7 +1192,9 @@ async def test_backend_manager_run_and_read_stdout_propagate_cancelled_error(mon
 
 
 @pytest.mark.asyncio
-async def test_refusal_reporter_stop_drain_cancellation_semantics(monkeypatch, tmp_path):
+async def test_refusal_reporter_stop_drain_cancellation_semantics(
+    monkeypatch, tmp_path
+):
     import asyncio
 
     reporter = supervisor._RefusalReporter(

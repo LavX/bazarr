@@ -13,8 +13,12 @@ from test_sportarr_kind_migration import migration_engine  # noqa: F401
 from test_sportarr_indexer import indexed_library  # noqa: F401
 
 
-@pytest.mark.parametrize('failure', ['reindex', 'remove', 'guard'])
-def test_sports_deletion_finalizes_only_after_file_removal(indexed_library, monkeypatch, failure):  # noqa: F811
+@pytest.mark.parametrize("failure", ["reindex", "remove", "guard"])
+def test_sports_deletion_finalizes_only_after_file_removal(
+    indexed_library,  # noqa: F811
+    monkeypatch,
+    failure,
+):
     from flask import Flask
     from api.sports import events
     from app.config import settings
@@ -28,54 +32,66 @@ def test_sports_deletion_finalizes_only_after_file_removal(indexed_library, monk
     session, folder = indexed_library
     # The route deletes what the event's own index lists, which is what the UI
     # offers; the fixture indexes nothing on its own.
-    _index(session, 61, [['en:hi', '/sports/event.en.hi.srt', 42]])
-    monkeypatch.setattr(events, 'database', session)
-    monkeypatch.setattr(history, 'database', session)
+    _index(session, 61, [["en:hi", "/sports/event.en.hi.srt", 42]])
+    monkeypatch.setattr(events, "database", session)
+    monkeypatch.setattr(history, "database", session)
     # The route publishes inside sports_manual_operation, which reads the
     # session off this module; left unpatched it keeps whichever session first
     # imported it, which is another test's database.
-    monkeypatch.setattr(sports_subtitles, 'database', session)
-    monkeypatch.setattr(settings.general, 'use_plex', False)
-    monkeypatch.setattr(settings.general, 'use_jellyfin', False)
+    monkeypatch.setattr(sports_subtitles, "database", session)
+    monkeypatch.setattr(settings.general, "use_plex", False)
+    monkeypatch.setattr(settings.general, "use_jellyfin", False)
     emissions, notifications, webhooks = [], [], []
-    monkeypatch.setattr(delete, 'event_stream', lambda **kw: emissions.append(kw))
-    monkeypatch.setattr(publication, 'notify_subtitle_mutation', notifications.append)
-    monkeypatch.setattr(delete, 'call_external_webhook', lambda **kw: webhooks.append(kw))
+    monkeypatch.setattr(delete, "event_stream", lambda **kw: emissions.append(kw))
+    monkeypatch.setattr(publication, "notify_subtitle_mutation", notifications.append)
+    monkeypatch.setattr(
+        delete, "call_external_webhook", lambda **kw: webhooks.append(kw)
+    )
 
     def broken_index(event_id, owner):
         assert (event_id, owner) == (61, 1)
-        raise OSError('fixture reindex unavailable')
+        raise OSError("fixture reindex unavailable")
 
-    monkeypatch.setattr(sports, 'store_subtitles_sports', broken_index)
-    source = folder / '1/event.en.hi.srt'
-    sibling = folder / '2/event.de.forced.srt'
+    monkeypatch.setattr(sports, "store_subtitles_sports", broken_index)
+    source = folder / "1/event.en.hi.srt"
+    sibling = folder / "2/event.de.forced.srt"
     sibling_before = sibling.read_bytes()
-    if failure == 'remove':
+    if failure == "remove":
         source.unlink()
-        monkeypatch.setattr(sports, 'store_subtitles_sports', lambda *a: None)
-    elif failure == 'guard':
+        monkeypatch.setattr(sports, "store_subtitles_sports", lambda *a: None)
+    elif failure == "guard":
+
         def stopped_removal(*args, **kwargs):
-            raise ValueError('fixture stopped before removal')
-        monkeypatch.setattr(delete, '_delete_subtitle_file', stopped_removal)
+            raise ValueError("fixture stopped before removal")
+
+        monkeypatch.setattr(delete, "_delete_subtitle_file", stopped_removal)
 
     with Flask(__name__).test_request_context(
-        '/sports/events/61/subtitles', method='DELETE',
-        json={'arr_instance_id': 1, 'language': 'en', 'hi': True, 'path': '/sports/event.en.hi.srt'},
+        "/sports/events/61/subtitles",
+        method="DELETE",
+        json={
+            "arr_instance_id": 1,
+            "language": "en",
+            "hi": True,
+            "path": "/sports/event.en.hi.srt",
+        },
     ):
-        body, status = events.SportsEventSubtitles.delete.__wrapped__(events.SportsEventSubtitles(), 61)
+        body, status = events.SportsEventSubtitles.delete.__wrapped__(
+            events.SportsEventSubtitles(), 61
+        )
 
     # A refusal raised while the deletion is under way says the event or its
     # recording moved underneath the request, which is a conflict rather than a
     # malformed one: the route answers 409 for all of them.
-    assert status == {'reindex': 204, 'remove': 409, 'guard': 409}[failure], body
-    assert source.exists() is (failure == 'guard')
+    assert status == {"reindex": 204, "remove": 409, "guard": 409}[failure], body
+    assert source.exists() is (failure == "guard")
     assert sibling.read_bytes() == sibling_before
     rows = session.execute(sa.select(TableHistorySports)).scalars().all()
-    if failure == 'reindex':
+    if failure == "reindex":
         assert len(rows) == 1
         assert (rows[0].event_id, rows[0].arr_instance_id, rows[0].action) == (61, 1, 0)
-        assert rows[0].subtitles_path == '/sports/event.en.hi.srt'
-        assert emissions == [{'type': 'sports', 'action': 'update', 'payload': 61}]
+        assert rows[0].subtitles_path == "/sports/event.en.hi.srt"
+        assert emissions == [{"type": "sports", "action": "update", "payload": 61}]
         assert len(notifications) == len(webhooks) == 1
     else:
         assert rows == emissions == notifications == webhooks == []
@@ -113,7 +129,11 @@ def test_paths_resolve_through_the_owning_instance_mapping():
     from subtitles.tools import delete
 
     source = inspect.getsource(delete.delete_subtitles)
-    sports = source[source.index("if media_type == 'sports':"):source.index("elif media_type == 'series':")]
+    sports = source[
+        source.index("if media_type == 'sports':") : source.index(
+            "elif media_type == 'series':"
+        )
+    ]
     assert 'path_replace_instance(p, arr_instance_id, "sports")' in sports
     assert 'path_replace_reverse_instance(p, arr_instance_id, "sports")' in sports
 
@@ -135,7 +155,9 @@ def test_a_failed_removal_records_no_history():
     from subtitles.tools import delete
 
     source = inspect.getsource(delete.delete_subtitles)
-    start = source.index("removed = _delete_subtitle_file(media_path, pr(subtitles_path)")
+    start = source.index(
+        "removed = _delete_subtitle_file(media_path, pr(subtitles_path)"
+    )
     sports = source[start : source.index("sports_history_log(") + 40]
     removed_at = sports.index("if not removed:")
     history_at = sports.index("sports_history_log(")
@@ -170,7 +192,10 @@ def test_sports_delete_publishes_without_a_sportarr_rescan():
     sports = source[start : source.index("if media_type == 'series':", start)]
     assert "notify_rescan" not in sports
     assert "publication_callback(media_type, media_path, 'delete'," in sports
-    assert "arr_instance_id)" in sports.split("publication_callback(media_type, media_path, 'delete',")[1]
+    assert (
+        "arr_instance_id)"
+        in sports.split("publication_callback(media_type, media_path, 'delete',")[1]
+    )
 
 
 def test_the_history_writer_uses_the_result_attributes_not_its_kwargs():
@@ -223,9 +248,11 @@ def test_the_guard_is_the_shared_one():
 def _index(session, event_id, entries):
     from app.database import TableSportsEvents
 
-    session.execute(sa.update(TableSportsEvents)
-                    .where(TableSportsEvents.id == event_id)
-                    .values(subtitles=str(entries)))
+    session.execute(
+        sa.update(TableSportsEvents)
+        .where(TableSportsEvents.id == event_id)
+        .values(subtitles=str(entries))
+    )
     session.commit()
 
 
@@ -245,33 +272,43 @@ def test_a_subtitle_the_event_does_not_own_is_refused(indexed_library, monkeypat
     from sportarr import subtitles as sports_subtitles
 
     session, folder = indexed_library
-    _index(session, 61, [['en:hi', '/sports/event.en.hi.srt', 42]])
-    monkeypatch.setattr(events, 'database', session)
-    monkeypatch.setattr(history, 'database', session)
+    _index(session, 61, [["en:hi", "/sports/event.en.hi.srt", 42]])
+    monkeypatch.setattr(events, "database", session)
+    monkeypatch.setattr(history, "database", session)
     # The route publishes inside sports_manual_operation, which reads the
     # session off this module; left unpatched it keeps whichever session first
     # imported it, which is another test's database.
-    monkeypatch.setattr(sports_subtitles, 'database', session)
-    monkeypatch.setattr(settings.general, 'use_plex', False)
-    monkeypatch.setattr(settings.general, 'use_jellyfin', False)
+    monkeypatch.setattr(sports_subtitles, "database", session)
+    monkeypatch.setattr(settings.general, "use_plex", False)
+    monkeypatch.setattr(settings.general, "use_jellyfin", False)
 
     # Same directory as event 61's own recording, so containment cannot tell
     # them apart. Written here the way a second recording's subtitle would be.
-    neighbour = folder / '1/neighbour.fr.srt'
-    neighbour.write_text('1\n00:00:00,000 --> 00:00:01,000\nAnother event.\n')
+    neighbour = folder / "1/neighbour.fr.srt"
+    neighbour.write_text("1\n00:00:00,000 --> 00:00:01,000\nAnother event.\n")
 
     with Flask(__name__).test_request_context(
-        '/sports/events/61/subtitles', method='DELETE',
-        json={'arr_instance_id': 1, 'language': 'fr', 'path': '/sports/neighbour.fr.srt'},
+        "/sports/events/61/subtitles",
+        method="DELETE",
+        json={
+            "arr_instance_id": 1,
+            "language": "fr",
+            "path": "/sports/neighbour.fr.srt",
+        },
     ):
-        body, status = events.SportsEventSubtitles.delete.__wrapped__(events.SportsEventSubtitles(), 61)
+        body, status = events.SportsEventSubtitles.delete.__wrapped__(
+            events.SportsEventSubtitles(), 61
+        )
 
     assert status == 403, body
     assert neighbour.exists()
     assert session.execute(sa.select(TableHistorySports)).scalars().all() == []
 
 
-def test_the_recording_is_rechecked_under_the_locks_before_the_unlink(indexed_library, monkeypatch):  # noqa: F811
+def test_the_recording_is_rechecked_under_the_locks_before_the_unlink(
+    indexed_library,  # noqa: F811
+    monkeypatch,
+):
     """Ownership was checked, then the file was removed with nothing re-asked.
 
     A reconciliation that reassigns or replaces the recording in that window
@@ -293,15 +330,15 @@ def test_the_recording_is_rechecked_under_the_locks_before_the_unlink(indexed_li
     from subtitles.tools import delete
 
     session, folder = indexed_library
-    _index(session, 61, [['en:hi', '/sports/event.en.hi.srt', 42]])
+    _index(session, 61, [["en:hi", "/sports/event.en.hi.srt", 42]])
     for module in (events, history, sports_subtitles):
-        monkeypatch.setattr(module, 'database', session)
-    monkeypatch.setattr(settings.general, 'use_plex', False)
-    monkeypatch.setattr(settings.general, 'use_jellyfin', False)
-    monkeypatch.setattr(publication, 'notify_subtitle_mutation', lambda *a: None)
-    monkeypatch.setattr(delete, 'event_stream', lambda **kw: None)
-    monkeypatch.setattr(delete, 'call_external_webhook', lambda **kw: None)
-    monkeypatch.setattr(sports, 'store_subtitles_sports', lambda *a, **kw: None)
+        monkeypatch.setattr(module, "database", session)
+    monkeypatch.setattr(settings.general, "use_plex", False)
+    monkeypatch.setattr(settings.general, "use_jellyfin", False)
+    monkeypatch.setattr(publication, "notify_subtitle_mutation", lambda *a: None)
+    monkeypatch.setattr(delete, "event_stream", lambda **kw: None)
+    monkeypatch.setattr(delete, "call_external_webhook", lambda **kw: None)
+    monkeypatch.setattr(sports, "store_subtitles_sports", lambda *a, **kw: None)
 
     held, order = [], []
     real_locks = delete.subtitle_write_locks
@@ -324,32 +361,42 @@ def test_the_recording_is_rechecked_under_the_locks_before_the_unlink(indexed_li
             def watched_validate():
                 # The locks the indexer also takes are held by now, so the
                 # recording cannot be swapped between here and the unlink.
-                assert held, 'the recording was re-checked outside the write locks'
-                order.append('revalidated')
+                assert held, "the recording was re-checked outside the write locks"
+                order.append("revalidated")
                 return validate()
 
             yield context, watched_validate, guard, video
 
-    monkeypatch.setattr(delete, 'subtitle_write_locks', watched_locks)
-    monkeypatch.setattr(sports_subtitles, 'sports_manual_operation', watched_operation)
+    monkeypatch.setattr(delete, "subtitle_write_locks", watched_locks)
+    monkeypatch.setattr(sports_subtitles, "sports_manual_operation", watched_operation)
 
-    subtitle = folder / '1/event.en.hi.srt'
+    subtitle = folder / "1/event.en.hi.srt"
 
     def request():
         with Flask(__name__).test_request_context(
-            '/sports/events/61/subtitles', method='DELETE',
-            json={'arr_instance_id': 1, 'language': 'en', 'hi': True,
-                  'path': '/sports/event.en.hi.srt'},
+            "/sports/events/61/subtitles",
+            method="DELETE",
+            json={
+                "arr_instance_id": 1,
+                "language": "en",
+                "hi": True,
+                "path": "/sports/event.en.hi.srt",
+            },
         ):
-            return events.SportsEventSubtitles.delete.__wrapped__(events.SportsEventSubtitles(), 61)
+            return events.SportsEventSubtitles.delete.__wrapped__(
+                events.SportsEventSubtitles(), 61
+            )
 
     body, status = request()
     assert status == 204, body
-    assert order == ['revalidated']
+    assert order == ["revalidated"]
     assert not subtitle.exists()
 
 
-def test_a_recording_that_moved_mid_request_keeps_its_subtitle(indexed_library, monkeypatch):  # noqa: F811
+def test_a_recording_that_moved_mid_request_keeps_its_subtitle(
+    indexed_library,  # noqa: F811
+    monkeypatch,
+):
     """A refusal raised before the unlink leaves the file and the history alone."""
     from contextlib import contextmanager
 
@@ -361,11 +408,11 @@ def test_a_recording_that_moved_mid_request_keeps_its_subtitle(indexed_library, 
     from sportarr import subtitles as sports_subtitles
 
     session, folder = indexed_library
-    _index(session, 61, [['en:hi', '/sports/event.en.hi.srt', 42]])
+    _index(session, 61, [["en:hi", "/sports/event.en.hi.srt", 42]])
     for module in (events, history, sports_subtitles):
-        monkeypatch.setattr(module, 'database', session)
-    monkeypatch.setattr(settings.general, 'use_plex', False)
-    monkeypatch.setattr(settings.general, 'use_jellyfin', False)
+        monkeypatch.setattr(module, "database", session)
+    monkeypatch.setattr(settings.general, "use_plex", False)
+    monkeypatch.setattr(settings.general, "use_jellyfin", False)
 
     real_operation = sports_subtitles.sports_manual_operation
 
@@ -375,21 +422,28 @@ def test_a_recording_that_moved_mid_request_keeps_its_subtitle(indexed_library, 
             context, _validate, guard, video = operation
 
             def refuse():
-                raise ValueError('Sports file changed. Please try again.')
+                raise ValueError("Sports file changed. Please try again.")
 
             yield context, refuse, guard, video
 
-    monkeypatch.setattr(sports_subtitles, 'sports_manual_operation', refusing_operation)
+    monkeypatch.setattr(sports_subtitles, "sports_manual_operation", refusing_operation)
 
     with Flask(__name__).test_request_context(
-        '/sports/events/61/subtitles', method='DELETE',
-        json={'arr_instance_id': 1, 'language': 'en', 'hi': True,
-              'path': '/sports/event.en.hi.srt'},
+        "/sports/events/61/subtitles",
+        method="DELETE",
+        json={
+            "arr_instance_id": 1,
+            "language": "en",
+            "hi": True,
+            "path": "/sports/event.en.hi.srt",
+        },
     ):
-        body, status = events.SportsEventSubtitles.delete.__wrapped__(events.SportsEventSubtitles(), 61)
+        body, status = events.SportsEventSubtitles.delete.__wrapped__(
+            events.SportsEventSubtitles(), 61
+        )
 
     assert status == 409, body
-    assert (folder / '1/event.en.hi.srt').exists()
+    assert (folder / "1/event.en.hi.srt").exists()
     assert session.execute(sa.select(TableHistorySports)).scalars().all() == []
 
 
@@ -404,16 +458,21 @@ def test_a_malformed_delete_is_still_a_bad_request(indexed_library, monkeypatch)
     from api.sports import events
 
     session, _ = indexed_library
-    monkeypatch.setattr(events, 'database', session)
+    monkeypatch.setattr(events, "database", session)
 
-    for payload in ({'language': 'en', 'path': '/sports/event.en.hi.srt'},
-                    {'arr_instance_id': 0, 'language': 'en', 'path': '/x.srt'},
-                    {'arr_instance_id': 1}):
+    for payload in (
+        {"language": "en", "path": "/sports/event.en.hi.srt"},
+        {"arr_instance_id": 0, "language": "en", "path": "/x.srt"},
+        {"arr_instance_id": 1},
+    ):
         with Flask(__name__).test_request_context(
-            '/sports/events/61/subtitles', method='DELETE', json=payload,
+            "/sports/events/61/subtitles",
+            method="DELETE",
+            json=payload,
         ):
             body, status = events.SportsEventSubtitles.delete.__wrapped__(
-                events.SportsEventSubtitles(), 61)
+                events.SportsEventSubtitles(), 61
+            )
         assert status == 400, (payload, body)
 
 
@@ -429,23 +488,30 @@ def test_a_vanished_recording_is_a_conflict_not_a_crash(indexed_library, monkeyp
     from sportarr import subtitles as sports_subtitles
 
     session, folder = indexed_library
-    _index(session, 61, [['en:hi', '/sports/event.en.hi.srt', 42]])
+    _index(session, 61, [["en:hi", "/sports/event.en.hi.srt", 42]])
     for module in (events, sports_subtitles):
-        monkeypatch.setattr(module, 'database', session)
-    (folder / '1/event.mkv').unlink()
+        monkeypatch.setattr(module, "database", session)
+    (folder / "1/event.mkv").unlink()
 
     with Flask(__name__).test_request_context(
-        '/sports/events/61/subtitles', method='DELETE',
-        json={'arr_instance_id': 1, 'language': 'en', 'hi': True,
-              'path': '/sports/event.en.hi.srt'},
+        "/sports/events/61/subtitles",
+        method="DELETE",
+        json={
+            "arr_instance_id": 1,
+            "language": "en",
+            "hi": True,
+            "path": "/sports/event.en.hi.srt",
+        },
     ):
-        body, status = events.SportsEventSubtitles.delete.__wrapped__(events.SportsEventSubtitles(), 61)
+        body, status = events.SportsEventSubtitles.delete.__wrapped__(
+            events.SportsEventSubtitles(), 61
+        )
 
     assert status == 409, body
-    assert 'sports file' in body['message'].lower()
+    assert "sports file" in body["message"].lower()
     # The reason, without the local path it was raised on.
-    assert 'no such file or directory' in body['message'].lower()
-    assert str(folder) not in body['message']
+    assert "no such file or directory" in body["message"].lower()
+    assert str(folder) not in body["message"]
 
 
 def test_a_deletion_is_refused_while_use_sportarr_is_off(indexed_library, monkeypatch):  # noqa: F811
@@ -460,23 +526,30 @@ def test_a_deletion_is_refused_while_use_sportarr_is_off(indexed_library, monkey
     from sportarr import subtitles as sports_subtitles
 
     session, folder = indexed_library
-    _index(session, 61, [['en:hi', '/sports/event.en.hi.srt', 42]])
-    monkeypatch.setattr(events, 'database', session)
-    monkeypatch.setattr(history, 'database', session)
-    monkeypatch.setattr(sports_subtitles, 'database', session)
-    monkeypatch.setattr(settings.general, 'use_plex', False)
-    monkeypatch.setattr(settings.general, 'use_jellyfin', False)
-    monkeypatch.setattr(settings.general, 'use_sportarr', False)
-    subtitle = folder / '1/event.en.hi.srt'
+    _index(session, 61, [["en:hi", "/sports/event.en.hi.srt", 42]])
+    monkeypatch.setattr(events, "database", session)
+    monkeypatch.setattr(history, "database", session)
+    monkeypatch.setattr(sports_subtitles, "database", session)
+    monkeypatch.setattr(settings.general, "use_plex", False)
+    monkeypatch.setattr(settings.general, "use_jellyfin", False)
+    monkeypatch.setattr(settings.general, "use_sportarr", False)
+    subtitle = folder / "1/event.en.hi.srt"
     assert subtitle.exists()
 
     with Flask(__name__).test_request_context(
-        '/sports/events/61/subtitles', method='DELETE',
-        json={'arr_instance_id': 1, 'language': 'en:hi', 'path': '/sports/event.en.hi.srt'},
+        "/sports/events/61/subtitles",
+        method="DELETE",
+        json={
+            "arr_instance_id": 1,
+            "language": "en:hi",
+            "path": "/sports/event.en.hi.srt",
+        },
     ):
-        body, status = events.SportsEventSubtitles.delete.__wrapped__(events.SportsEventSubtitles(), 61)
+        body, status = events.SportsEventSubtitles.delete.__wrapped__(
+            events.SportsEventSubtitles(), 61
+        )
 
     assert status == 409, body
-    assert 'Sportarr is turned off' in body['message']
+    assert "Sportarr is turned off" in body["message"]
     assert subtitle.exists()
     assert session.execute(sa.select(TableHistorySports)).scalars().all() == []

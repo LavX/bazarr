@@ -24,14 +24,16 @@ def _has_table():
 
 def _has_column():
     inspector = sa.inspect(op.get_bind())
-    return (_TABLE in inspector.get_table_names()
-            and _COLUMN in {column["name"] for column in inspector.get_columns(_TABLE)})
+    return _TABLE in inspector.get_table_names() and _COLUMN in {
+        column["name"] for column in inspector.get_columns(_TABLE)
+    }
 
 
 def _has_index():
     inspector = sa.inspect(op.get_bind())
-    return (_TABLE in inspector.get_table_names()
-            and _INDEX in {index["name"] for index in inspector.get_indexes(_TABLE)})
+    return _TABLE in inspector.get_table_names() and _INDEX in {
+        index["name"] for index in inspector.get_indexes(_TABLE)
+    }
 
 
 def upgrade():
@@ -43,7 +45,9 @@ def upgrade():
     if not _has_column():
         op.add_column(_TABLE, sa.Column(_COLUMN, sa.DateTime(), nullable=True))
     if not _has_index():
-        op.create_index(_INDEX, _TABLE, ["id"], sqlite_where=_PENDING, postgresql_where=_PENDING)
+        op.create_index(
+            _INDEX, _TABLE, ["id"], sqlite_where=_PENDING, postgresql_where=_PENDING
+        )
 
 
 def downgrade():

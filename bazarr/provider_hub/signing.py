@@ -68,6 +68,7 @@ knowledge of field names, encodings and signed statements lives in the
 function ``parse_wire_format``. When the final format is settled, that
 section is the only part of this module that changes.
 """
+
 from __future__ import annotations
 
 import base64
@@ -254,7 +255,9 @@ _MAX_SIGNATURES = 16
 _MAX_FIELD = 256
 _MAX_DETAIL = 300
 _KEY_ID_RE = re.compile(r"[0-9a-f]{16}", re.ASCII)
-_TIMESTAMP_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z", re.ASCII)
+_TIMESTAMP_RE = re.compile(
+    r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z", re.ASCII
+)
 
 
 def key_file_statement(
@@ -277,13 +280,21 @@ def key_file_statement(
         "key_file_version": key_file_version,
         "keys": sorted(
             (
-                {"added": k["added"], "algorithm": k.get("algorithm", _ALGORITHM), "key_id": k["key_id"], "public_key": k["public_key"]}
+                {
+                    "added": k["added"],
+                    "algorithm": k.get("algorithm", _ALGORITHM),
+                    "key_id": k["key_id"],
+                    "public_key": k["public_key"],
+                }
                 for k in keys
             ),
             key=lambda k: k["key_id"],
         ),
         "revocations": sorted(
-            ({"key_id": r["key_id"], "revoked_at": r["revoked_at"]} for r in revocations),
+            (
+                {"key_id": r["key_id"], "revoked_at": r["revoked_at"]}
+                for r in revocations
+            ),
             key=lambda r: (r["key_id"], r["revoked_at"]),
         ),
     }
@@ -294,18 +305,30 @@ def key_file_statement(
 def statement_for(key_file: KeyFile) -> bytes:
     """The statement the root signed for a parsed key file, unknown algorithms included."""
     keys = [
-        {"key_id": k.key_id, "public_key": base64.b64encode(k.public_key).decode("ascii"), "added": k.added}
+        {
+            "key_id": k.key_id,
+            "public_key": base64.b64encode(k.public_key).decode("ascii"),
+            "added": k.added,
+        }
         for k in key_file.keys
     ]
     keys.extend(
-        {"key_id": k.key_id, "algorithm": k.algorithm, "public_key": k.public_key, "added": k.added}
+        {
+            "key_id": k.key_id,
+            "algorithm": k.algorithm,
+            "public_key": k.public_key,
+            "added": k.added,
+        }
         for k in key_file.unknown_keys
     )
     return key_file_statement(
         key_file.root_key_id,
         key_file.version,
         keys,
-        [{"key_id": r.key_id, "revoked_at": r.revoked_at} for r in key_file.revocations],
+        [
+            {"key_id": r.key_id, "revoked_at": r.revoked_at}
+            for r in key_file.revocations
+        ],
     )
 
 
@@ -404,7 +427,9 @@ def _key_id_field(container: Mapping[str, Any], name: str, what: str) -> str:
     return value
 
 
-def _base64_field(container: Mapping[str, Any], name: str, what: str, length: int) -> bytes:
+def _base64_field(
+    container: Mapping[str, Any], name: str, what: str, length: int
+) -> bytes:
     value = _text(container, name, what)
     try:
         raw = base64.b64decode(value, validate=True)
@@ -419,24 +444,34 @@ def _timestamp(value: Any, what: str) -> datetime:
     if not isinstance(value, str) or not _TIMESTAMP_RE.fullmatch(value):
         raise WireFormatError(f"{what} must look like 2026-12-31T00:00:00Z")
     try:
-        return datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+        return datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ").replace(
+            tzinfo=timezone.utc
+        )
     except ValueError as exc:
         raise WireFormatError(f"{what} is not a real date") from exc
 
 
-def _object_list(container: Mapping[str, Any], name: str, what: str, *, required: bool) -> list[Mapping[str, Any]]:
+def _object_list(
+    container: Mapping[str, Any], name: str, what: str, *, required: bool
+) -> list[Mapping[str, Any]]:
     if name not in container:
         if required:
             raise WireFormatError(f"{what} needs {name}")
         return []
     value = container[name]
-    if not isinstance(value, list) or not all(isinstance(item, Mapping) for item in value):
+    if not isinstance(value, list) or not all(
+        isinstance(item, Mapping) for item in value
+    ):
         raise WireFormatError(f"{what} {name} must be a list of objects")
     return value
 
 
 def _is_counter(value: Any) -> bool:
-    return isinstance(value, int) and not isinstance(value, bool) and 1 <= value < _MAX_COUNTER
+    return (
+        isinstance(value, int)
+        and not isinstance(value, bool)
+        and 1 <= value < _MAX_COUNTER
+    )
 
 
 def _parse_key_file(document: Mapping[str, Any]) -> KeyFile:
@@ -452,8 +487,13 @@ def _parse_key_file(document: Mapping[str, Any]) -> KeyFile:
             raise WireFormatError("each signing key needs an algorithm")
         if algorithm != _ALGORITHM:
             # A future algorithm: kept for the signed statement, never used.
-            fields = {name: _text(entry, name, "signing key") for name in ("key_id", "public_key", "added")}
-            if not algorithm.isascii() or any(len(v) > _MAX_FIELD for v in (algorithm, *fields.values())):
+            fields = {
+                name: _text(entry, name, "signing key")
+                for name in ("key_id", "public_key", "added")
+            }
+            if not algorithm.isascii() or any(
+                len(v) > _MAX_FIELD for v in (algorithm, *fields.values())
+            ):
                 raise WireFormatError("a signing key field is too long or not ASCII")
             if fields["key_id"] in seen:
                 raise WireFormatError("a key is listed twice")
@@ -467,12 +507,23 @@ def _parse_key_file(document: Mapping[str, Any]) -> KeyFile:
         if kid in seen:
             raise WireFormatError(f"key {kid} is listed twice")
         seen.add(kid)
-        keys.append(SigningKey(key_id=kid, public_key=public_key, added=_text(entry, "added", "signing key")))
+        keys.append(
+            SigningKey(
+                key_id=kid,
+                public_key=public_key,
+                added=_text(entry, "added", "signing key"),
+            )
+        )
     revocations: list[Revocation] = []
     for entry in _object_list(document, "revocations", "key file", required=False):
         revoked_at = _text(entry, "revoked_at", "revocation")
         _timestamp(revoked_at, "revoked_at")
-        revocations.append(Revocation(key_id=_key_id_field(entry, "key_id", "revocation"), revoked_at=revoked_at))
+        revocations.append(
+            Revocation(
+                key_id=_key_id_field(entry, "key_id", "revocation"),
+                revoked_at=revoked_at,
+            )
+        )
     return KeyFile(
         version=version,
         root_key_id=_key_id_field(document, "root_key_id", "key file"),
@@ -486,12 +537,16 @@ def _parse_key_file(document: Mapping[str, Any]) -> KeyFile:
 def _parse_envelope(document: Mapping[str, Any]) -> tuple[SignatureEntry, ...]:
     version = document.get("schema_version")
     if isinstance(version, bool) or version != _ENVELOPE_SCHEMA_VERSION:
-        raise WireFormatError(f"signature schema_version must be {_ENVELOPE_SCHEMA_VERSION}")
+        raise WireFormatError(
+            f"signature schema_version must be {_ENVELOPE_SCHEMA_VERSION}"
+        )
     entries = _object_list(document, "signatures", "signature envelope", required=True)
     if not entries:
         raise WireFormatError("a signature envelope needs at least one signature")
     if len(entries) > _MAX_SIGNATURES:
-        raise WireFormatError(f"a signature envelope holds at most {_MAX_SIGNATURES} signatures")
+        raise WireFormatError(
+            f"a signature envelope holds at most {_MAX_SIGNATURES} signatures"
+        )
     parsed = []
     listed: set[str] = set()
     for entry in entries:
@@ -504,7 +559,11 @@ def _parse_envelope(document: Mapping[str, Any]) -> tuple[SignatureEntry, ...]:
         if kid in listed:
             raise WireFormatError(f"key {kid} signs the catalog twice")
         listed.add(kid)
-        parsed.append(SignatureEntry(key_id=kid, signature=_base64_field(entry, "signature", "signature", 64)))
+        parsed.append(
+            SignatureEntry(
+                key_id=kid, signature=_base64_field(entry, "signature", "signature", 64)
+            )
+        )
     if not parsed:
         raise WireFormatError("the signature envelope has no ed25519 signature")
     return tuple(parsed)
@@ -579,13 +638,19 @@ def verify_catalog(
             baked=baked,
         )
 
-    if envelope is None or (isinstance(envelope, (bytes, bytearray, str)) and not envelope.strip()):
-        return VerificationResult(Status.UNSIGNED, "the catalog has no signature", host_time=now, baked=baked)
+    if envelope is None or (
+        isinstance(envelope, (bytes, bytearray, str)) and not envelope.strip()
+    ):
+        return VerificationResult(
+            Status.UNSIGNED, "the catalog has no signature", host_time=now, baked=baked
+        )
 
     try:
         wire = parse_wire_format(key_file, envelope, data)
     except WireFormatError as exc:
-        return VerificationResult(Status.MALFORMED, str(exc), host_time=now, baked=baked)
+        return VerificationResult(
+            Status.MALFORMED, str(exc), host_time=now, baked=baked
+        )
 
     metadata = wire.metadata
     key_file_doc = wire.key_file
@@ -597,14 +662,29 @@ def verify_catalog(
     try:
         statement = statement_for(key_file_doc)
     except (ValueError, TypeError, RecursionError) as exc:
-        return early(Status.MALFORMED, f"the key file cannot be serialised: {exc.__class__.__name__}")
+        return early(
+            Status.MALFORMED,
+            f"the key file cannot be serialised: {exc.__class__.__name__}",
+        )
     if root is None or not _ed25519_verify(root, key_file_doc.signature, statement):
-        return early(Status.BAD_SIGNATURE, "the key file is not signed by a trusted root")
-    listed_ids = {k.key_id for k in key_file_doc.keys} | {k.key_id for k in key_file_doc.unknown_keys}
+        return early(
+            Status.BAD_SIGNATURE, "the key file is not signed by a trusted root"
+        )
+    listed_ids = {k.key_id for k in key_file_doc.keys} | {
+        k.key_id for k in key_file_doc.unknown_keys
+    }
     root_publics = {value for value in roots.values() if isinstance(value, bytes)}
-    if listed_ids & set(roots) or any(k.public_key in root_publics for k in key_file_doc.keys):
-        return early(Status.MALFORMED, "a root key is listed as a signing key; root keys never sign catalogs")
-    if stored_key_file_version is not None and key_file_doc.version < stored_key_file_version:
+    if listed_ids & set(roots) or any(
+        k.public_key in root_publics for k in key_file_doc.keys
+    ):
+        return early(
+            Status.MALFORMED,
+            "a root key is listed as a signing key; root keys never sign catalogs",
+        )
+    if (
+        stored_key_file_version is not None
+        and key_file_doc.version < stored_key_file_version
+    ):
         return early(
             Status.KEY_FILE_ROLLBACK,
             f"key file version {key_file_doc.version} is older than the accepted {stored_key_file_version}",
@@ -622,7 +702,9 @@ def verify_catalog(
                 root_key_id=key_file_doc.root_key_id,
                 key_file_version=key_file_doc.version,
             )
-        detail = _bounded("; ".join(problems)) if problems else "no signature checked out"
+        detail = (
+            _bounded("; ".join(problems)) if problems else "no signature checked out"
+        )
         return early(
             Status.BAD_SIGNATURE,
             detail,
@@ -630,7 +712,9 @@ def verify_catalog(
             key_file_version=key_file_doc.version,
         )
 
-    def result(status: Status, detail: str = "", counter: CounterVerdict | None = None) -> VerificationResult:
+    def result(
+        status: Status, detail: str = "", counter: CounterVerdict | None = None
+    ) -> VerificationResult:
         return VerificationResult(
             status,
             detail,
@@ -647,9 +731,18 @@ def verify_catalog(
         )
 
     if metadata.channel != channel:
-        return result(Status.CHANNEL_MISMATCH, f"the catalog is signed for {metadata.channel}, not {channel}")
-    if metadata.expires <= metadata.not_before or metadata.expires - metadata.not_before > MAX_VALIDITY:
-        return result(Status.MALFORMED, "the validity window must be positive and at most 366 days")
+        return result(
+            Status.CHANNEL_MISMATCH,
+            f"the catalog is signed for {metadata.channel}, not {channel}",
+        )
+    if (
+        metadata.expires <= metadata.not_before
+        or metadata.expires - metadata.not_before > MAX_VALIDITY
+    ):
+        return result(
+            Status.MALFORMED,
+            "the validity window must be positive and at most 366 days",
+        )
 
     if baked:
         return result(Status.OK, "baked catalog: signature and chain only")

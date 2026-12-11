@@ -97,7 +97,10 @@ def test_language_detector_handles_clean_tags_and_mislabeled_files(tmp_path):
         verify_source_language=True,
         ffprobe_path="/nonexistent-ffprobe",
     )
-    assert [src.display_name for src in sources] == ["show.s01e01.srt", "show.s01e01.es.srt"]
+    assert [src.display_name for src in sources] == [
+        "show.s01e01.srt",
+        "show.s01e01.es.srt",
+    ]
     assert sources[0].effective_lang == "en"
     assert sources[1].effective_lang == "es"
 
@@ -123,9 +126,24 @@ def test_source_discovery_priority_preferences_and_exclusions(tmp_path, monkeypa
     )
 
     fake_streams = (
-        {"index": 2, "codec_name": "subrip", "tags": {"language": "eng"}, "disposition": {"forced": 0, "hearing_impaired": 0}},
-        {"index": 3, "codec_name": "ass", "tags": {"language": "spa"}, "disposition": {"forced": 0, "hearing_impaired": 0}},
-        {"index": 4, "codec_name": "subrip", "tags": {"language": "eng"}, "disposition": {"forced": 1, "hearing_impaired": 0}},
+        {
+            "index": 2,
+            "codec_name": "subrip",
+            "tags": {"language": "eng"},
+            "disposition": {"forced": 0, "hearing_impaired": 0},
+        },
+        {
+            "index": 3,
+            "codec_name": "ass",
+            "tags": {"language": "spa"},
+            "disposition": {"forced": 0, "hearing_impaired": 0},
+        },
+        {
+            "index": 4,
+            "codec_name": "subrip",
+            "tags": {"language": "eng"},
+            "disposition": {"forced": 1, "hearing_impaired": 0},
+        },
     )
     monkeypatch.setattr(
         "subtitles.tools.translate.provider_support._probe_embedded_streams_cached",
@@ -133,7 +151,9 @@ def test_source_discovery_priority_preferences_and_exclusions(tmp_path, monkeypa
     )
     monkeypatch.setattr(
         "subtitles.tools.translate.provider_support._resolve_binary",
-        lambda name, configured=None: "/usr/bin/ffprobe" if name == "ffprobe" else configured,
+        lambda name, configured=None: (
+            "/usr/bin/ffprobe" if name == "ffprobe" else configured
+        ),
     )
 
     ext_first = discover_translation_sources(
@@ -143,9 +163,16 @@ def test_source_discovery_priority_preferences_and_exclusions(tmp_path, monkeypa
         preferred_source_languages=["es", "en"],
         hi_fallback=False,
     )
-    assert [c.display_name for c in ext_first] == ["Show.S01E02.es.srt", "Show.S01E02.en.srt", ext_first[2].display_name]
+    assert [c.display_name for c in ext_first] == [
+        "Show.S01E02.es.srt",
+        "Show.S01E02.en.srt",
+        ext_first[2].display_name,
+    ]
     assert ext_first[2].kind == "embedded"
-    assert all("forced" not in c.display_name and "combined" not in c.display_name for c in ext_first)
+    assert all(
+        "forced" not in c.display_name and "combined" not in c.display_name
+        for c in ext_first
+    )
     assert all(not c.hi for c in ext_first)
 
     emb_first = discover_translation_sources(
@@ -198,7 +225,9 @@ class _FakeFallbackSub(PatchSubtitle):
         return "subtitlecat:1"
 
 
-def test_priority_waterfall_stops_before_subtitlecat_when_autotranslate_succeeds(tmp_path, monkeypatch):
+def test_priority_waterfall_stops_before_subtitlecat_when_autotranslate_succeeds(
+    tmp_path, monkeypatch
+):
     _clear_probe_cache()
     video_path = tmp_path / "Show.S01E02.mkv"
     video_path.write_bytes(b"video")
@@ -226,7 +255,9 @@ def test_priority_waterfall_stops_before_subtitlecat_when_autotranslate_succeeds
         def download_subtitle(self, subtitle):
             subtitle.content = b"1\n00:00:01,000 --> 00:00:02,000\ncrap\n"
 
-    monkeypatch.setitem(provider_registry._providers, "subtitlecat", _FakeSubtitlecatProvider)
+    monkeypatch.setitem(
+        provider_registry._providers, "subtitlecat", _FakeSubtitlecatProvider
+    )
     monkeypatch.setattr(
         availability,
         "translation_available",
@@ -234,7 +265,10 @@ def test_priority_waterfall_stops_before_subtitlecat_when_autotranslate_succeeds
     )
     monkeypatch.setattr(
         "subtitles.tools.translate.provider_support.translate_candidate_to_bytes",
-        lambda candidate, vid, lang, **kw: (HUNGARIAN_SRT.encode("utf-8"), "Test Engine"),
+        lambda candidate, vid, lang, **kw: (
+            HUNGARIAN_SRT.encode("utf-8"),
+            "Test Engine",
+        ),
     )
 
     pool = SZAsyncProviderPool(
@@ -258,10 +292,14 @@ def test_priority_waterfall_stops_before_subtitlecat_when_autotranslate_succeeds
     assert subs[0].provider_name == "autotranslate"
     assert subs[0].ai_translated is True
     assert subs[0].uploader == "Bazarr+ Auto Translate (Test Engine)"
-    assert listed_calls == [], "subtitlecat must never be queried when autotranslate succeeds"
+    assert listed_calls == [], (
+        "subtitlecat must never be queried when autotranslate succeeds"
+    )
 
 
-def test_priority_waterfall_falls_through_to_subtitlecat_when_no_local_source_or_und_is_target(tmp_path, monkeypatch):
+def test_priority_waterfall_falls_through_to_subtitlecat_when_no_local_source_or_und_is_target(
+    tmp_path, monkeypatch
+):
     _clear_probe_cache()
     video_path = tmp_path / "Show.S01E02.mkv"
     video_path.write_bytes(b"video")
@@ -288,7 +326,9 @@ def test_priority_waterfall_falls_through_to_subtitlecat_when_no_local_source_or
         def download_subtitle(self, subtitle):
             subtitle.content = HUNGARIAN_SRT.encode("utf-8")
 
-    monkeypatch.setitem(provider_registry._providers, "subtitlecat", _FakeSubtitlecatProvider)
+    monkeypatch.setitem(
+        provider_registry._providers, "subtitlecat", _FakeSubtitlecatProvider
+    )
     monkeypatch.setattr(
         availability,
         "translation_available",
@@ -299,11 +339,20 @@ def test_priority_waterfall_falls_through_to_subtitlecat_when_no_local_source_or
     # and waterfall continues to subtitlecat.
     monkeypatch.setattr(
         "subtitles.tools.translate.provider_support._probe_embedded_streams_cached",
-        lambda *args: ({"index": 2, "codec_name": "subrip", "tags": {"language": "und"}, "disposition": {"forced": 0, "hearing_impaired": 0}},),
+        lambda *args: (
+            {
+                "index": 2,
+                "codec_name": "subrip",
+                "tags": {"language": "und"},
+                "disposition": {"forced": 0, "hearing_impaired": 0},
+            },
+        ),
     )
     monkeypatch.setattr(
         "subtitles.tools.translate.provider_support._resolve_binary",
-        lambda name, configured=None: "/usr/bin/ffprobe" if name == "ffprobe" else "/usr/bin/ffmpeg",
+        lambda name, configured=None: (
+            "/usr/bin/ffprobe" if name == "ffprobe" else "/usr/bin/ffmpeg"
+        ),
     )
     extracted_hu = _write_srt(tmp_path / "extracted_und_hu.srt", HUNGARIAN_SRT)
     monkeypatch.setattr(
@@ -341,7 +390,9 @@ def test_priority_waterfall_falls_through_to_subtitlecat_when_no_local_source_or
     monkeypatch.setattr(
         availability,
         "translation_available",
-        lambda *args, **kwargs: availability.TranslationAvailability(False, "No engine"),
+        lambda *args, **kwargs: availability.TranslationAvailability(
+            False, "No engine"
+        ),
     )
     pool2 = SZAsyncProviderPool(
         providers=["autotranslate", "subtitlecat"],
@@ -399,7 +450,10 @@ def test_embedded_post_extraction_language_check(tmp_path, monkeypatch):
     )
     monkeypatch.setattr(
         "subtitles.tools.translate.provider_support._translate_via_runtime",
-        lambda **kwargs: called.append(kwargs["source_lang"]) or (["Szia barátom", "Nézzük meg"], "Mock AI", None),
+        lambda **kwargs: (
+            called.append(kwargs["source_lang"])
+            or (["Szia barátom", "Nézzük meg"], "Mock AI", None)
+        ),
     )
 
     assert (
@@ -435,7 +489,9 @@ def test_embedded_post_extraction_language_check(tmp_path, monkeypatch):
 # --------------------------------------------------------------------------- safety loop guard
 
 
-def test_process_subtitle_does_not_retrigger_auto_translation_for_autotranslate(tmp_path, monkeypatch):
+def test_process_subtitle_does_not_retrigger_auto_translation_for_autotranslate(
+    tmp_path, monkeypatch
+):
     video_path = tmp_path / "Movie.2024.mkv"
     video_path.write_bytes(b"video")
     sub_path = _write_srt(tmp_path / "Movie.2024.hu.srt", HUNGARIAN_SRT)
@@ -461,19 +517,33 @@ def test_process_subtitle_does_not_retrigger_auto_translation_for_autotranslate(
     sub.score = 120
 
     retriggered = []
-    monkeypatch.setattr("subtitles.processing._trigger_auto_translation", lambda *a, **kw: retriggered.append((a, kw)))
+    monkeypatch.setattr(
+        "subtitles.processing._trigger_auto_translation",
+        lambda *a, **kw: retriggered.append((a, kw)),
+    )
     monkeypatch.setattr("subtitles.processing._trigger_combine", lambda *a, **kw: None)
     monkeypatch.setattr("subtitles.processing._defaul_sync_checker", lambda _s: False)
     monkeypatch.setattr("subtitles.processing.event_stream", lambda *a, **kw: None)
     monkeypatch.setattr("subtitles.processing.notify_radarr", lambda *a, **kw: None)
-    monkeypatch.setattr("subtitles.processing.client_for_instance", lambda *a, **kw: None)
-    monkeypatch.setattr("subtitles.processing.call_external_webhook", lambda *a, **kw: None)
-    monkeypatch.setattr("subtitles.processing.plex_set_movie_added_date_now", lambda *a, **kw: None)
-    monkeypatch.setattr("subtitles.processing.path_mappings.path_replace_reverse_instance", lambda p, *a, **kw: p)
+    monkeypatch.setattr(
+        "subtitles.processing.client_for_instance", lambda *a, **kw: None
+    )
+    monkeypatch.setattr(
+        "subtitles.processing.call_external_webhook", lambda *a, **kw: None
+    )
+    monkeypatch.setattr(
+        "subtitles.processing.plex_set_movie_added_date_now", lambda *a, **kw: None
+    )
+    monkeypatch.setattr(
+        "subtitles.processing.path_mappings.path_replace_reverse_instance",
+        lambda p, *a, **kw: p,
+    )
     monkeypatch.setattr(
         "subtitles.processing.database.execute",
         lambda *a, **kw: SimpleNamespace(
-            first=lambda: SimpleNamespace(radarrId=7, tmdbId=10, imdbId="tt1", arr_instance_id=None)
+            first=lambda: SimpleNamespace(
+                radarrId=7, tmdbId=10, imdbId="tt1", arr_instance_id=None
+            )
         ),
     )
     monkeypatch.setattr(
@@ -516,11 +586,15 @@ def test_process_subtitle_does_not_retrigger_auto_translation_for_autotranslate(
     assert retriggered == []
 
 
-def test_serialization_failure_records_publication_failed_and_skips_complete(tmp_path, monkeypatch):
+def test_serialization_failure_records_publication_failed_and_skips_complete(
+    tmp_path, monkeypatch
+):
     from subtitles.tools.translate import provider_support
 
     sub_path = tmp_path / "Movie.2024.en.srt"
-    sub_path.write_text("1\n00:00:01,000 --> 00:00:02,000\nHello world\n", encoding="utf-8")
+    sub_path.write_text(
+        "1\n00:00:01,000 --> 00:00:02,000\nHello world\n", encoding="utf-8"
+    )
     video_path = tmp_path / "Movie.2024.mkv"
     video_path.write_bytes(b"")
     candidate = provider_support.LocalSourceCandidate(
@@ -538,7 +612,9 @@ def test_serialization_failure_records_publication_failed_and_skips_complete(tmp
     )
 
     events = []
-    monkeypatch.setattr("subtitles.tools.translate.availability.runtime_active", lambda: True)
+    monkeypatch.setattr(
+        "subtitles.tools.translate.availability.runtime_active", lambda: True
+    )
     monkeypatch.setattr(
         provider_support,
         "_translate_via_runtime",
@@ -581,7 +657,9 @@ def test_scan_external_candidates_includes_configured_subfolder(tmp_path, monkey
     rel_dir = video_dir / "custom_subs"
     rel_dir.mkdir()
     rel_sub = rel_dir / "Movie.2024.en.srt"
-    rel_sub.write_text("1\n00:00:01,000 --> 00:00:02,000\nRelative subtitle line.\n", encoding="utf-8")
+    rel_sub.write_text(
+        "1\n00:00:01,000 --> 00:00:02,000\nRelative subtitle line.\n", encoding="utf-8"
+    )
 
     monkeypatch.setattr(settings.general, "subfolder", "relative")
     monkeypatch.setattr(settings.general, "subfolder_custom", "custom_subs")
@@ -595,7 +673,9 @@ def test_scan_external_candidates_includes_configured_subfolder(tmp_path, monkey
     abs_dir = tmp_path / "central_subs"
     abs_dir.mkdir()
     abs_sub = abs_dir / "Movie.2024.fr.srt"
-    abs_sub.write_text("1\n00:00:01,000 --> 00:00:02,000\nSous-titre francais.\n", encoding="utf-8")
+    abs_sub.write_text(
+        "1\n00:00:01,000 --> 00:00:02,000\nSous-titre francais.\n", encoding="utf-8"
+    )
 
     monkeypatch.setattr(settings.general, "subfolder", "absolute")
     monkeypatch.setattr(settings.general, "subfolder_custom", str(abs_dir))
@@ -607,7 +687,9 @@ def test_scan_external_candidates_includes_configured_subfolder(tmp_path, monkey
     assert [c.source_path for c in abs_candidates] == [str(abs_sub)]
 
 
-def test_legacy_translation_adapters_dispatch_to_actual_service_methods(tmp_path, monkeypatch):
+def test_legacy_translation_adapters_dispatch_to_actual_service_methods(
+    tmp_path, monkeypatch
+):
     from app.config import settings
     from subtitles.tools.translate import provider_support
 
@@ -630,7 +712,10 @@ def test_legacy_translation_adapters_dispatch_to_actual_service_methods(tmp_path
     class FakeOpenRouter:
         def _submit_and_poll(self, lines_list, bazarr_job_id=None):
             calls.append(("openrouter", list(lines_list), bazarr_job_id))
-            return [{"position": 0, "line": "Szia OR"}, {"position": 1, "line": "Világ OR"}]
+            return [
+                {"position": 0, "line": "Szia OR"},
+                {"position": 1, "line": "Világ OR"},
+            ]
 
     class FakeGoogle:
         def _translate_text(self, text, job_id):
@@ -648,7 +733,9 @@ def test_legacy_translation_adapters_dispatch_to_actual_service_methods(tmp_path
             return 25
 
         def _translate_with_gemini(self, source_text=None):
-            calls.append(("gemini", bool(source_text), self.input_file, self.output_file))
+            calls.append(
+                ("gemini", bool(source_text), self.input_file, self.output_file)
+            )
             with open(self.output_file, "w", encoding="utf-8") as handle:
                 handle.write(
                     "1\n00:00:01,000 --> 00:00:02,000\nSzia Gemini\n\n"
@@ -695,7 +782,10 @@ def test_legacy_translation_adapters_dispatch_to_actual_service_methods(tmp_path
 
     class FakeDispatcher:
         def run(self, spec):
-            res = spec.legacy(SimpleNamespace(translator_type="lingarr", name="Lingarr"), SimpleNamespace())
+            res = spec.legacy(
+                SimpleNamespace(translator_type="lingarr", name="Lingarr"),
+                SimpleNamespace(),
+            )
             runtime_captured["lines"] = res.lines
             return SimpleNamespace(
                 kind="translated",
@@ -705,7 +795,9 @@ def test_legacy_translation_adapters_dispatch_to_actual_service_methods(tmp_path
                 publication_failed=None,
             )
 
-    monkeypatch.setattr("subtitles.tools.translate.runtime.dispatch.Dispatcher", FakeDispatcher)
+    monkeypatch.setattr(
+        "subtitles.tools.translate.runtime.dispatch.Dispatcher", FakeDispatcher
+    )
     candidate = provider_support.LocalSourceCandidate(
         kind="external",
         video_path=str(video_path),
@@ -735,7 +827,9 @@ def test_legacy_translation_adapters_dispatch_to_actual_service_methods(tmp_path
 # --------------------------------------------------------------------------- host.translation.v1 RPC & migration
 
 
-def test_host_translation_handler_availability_discover_and_translate(tmp_path, monkeypatch):
+def test_host_translation_handler_availability_discover_and_translate(
+    tmp_path, monkeypatch
+):
     import base64
     import threading
     import pytest
@@ -746,14 +840,20 @@ def test_host_translation_handler_availability_discover_and_translate(tmp_path, 
     srt_path = _write_srt(tmp_path / "Show.S01E02.en.srt", ENGLISH_SRT)
 
     trust_state = {"trusted": True}
-    monkeypatch.setattr(capabilities, "live_trust", lambda pid: pid == "autotranslate" and trust_state["trusted"])
+    monkeypatch.setattr(
+        capabilities,
+        "live_trust",
+        lambda pid: pid == "autotranslate" and trust_state["trusted"],
+    )
 
     installation = SimpleNamespace(
         provider_id="autotranslate",
         manifest={"host_translation": True},
         trusted=True,
     )
-    handler = capabilities.host_call_handlers(installation)[capabilities.HOST_TRANSLATION]
+    handler = capabilities.host_call_handlers(installation)[
+        capabilities.HOST_TRANSLATION
+    ]
 
     # 1. availability
     monkeypatch.setattr(
@@ -769,7 +869,9 @@ def test_host_translation_handler_availability_discover_and_translate(tmp_path, 
     monkeypatch.setattr(
         availability,
         "translation_available",
-        lambda: availability.TranslationAvailability(False, "No translator is configured"),
+        lambda: availability.TranslationAvailability(
+            False, "No translator is configured"
+        ),
     )
     assert handler({"op": "availability"}, 15.0, threading.Event()) == {
         "available": False,
@@ -879,7 +981,9 @@ def test_host_translation_handler_availability_discover_and_translate(tmp_path, 
     assert exc_info.value.code == "denied"
 
 
-def test_host_translation_handler_rejects_invalid_paths_and_inputs(tmp_path, monkeypatch):
+def test_host_translation_handler_rejects_invalid_paths_and_inputs(
+    tmp_path, monkeypatch
+):
     import threading
     import pytest
     from provider_hub import capabilities
@@ -890,13 +994,22 @@ def test_host_translation_handler_rejects_invalid_paths_and_inputs(tmp_path, mon
         manifest={"requires": ["host.translation.v1"]},
         trusted=True,
     )
-    handler = capabilities.host_call_handlers(installation)[capabilities.HOST_TRANSLATION]
+    handler = capabilities.host_call_handlers(installation)[
+        capabilities.HOST_TRANSLATION
+    ]
 
     existing_video = tmp_path / "movie.mkv"
     existing_video.write_bytes(b"video")
 
     # Missing/nonexistent/directory video_path rejected
-    for bad_path in ("", "/does/not/exist/video.mkv", str(tmp_path), "bad\x00path.mkv", None, 123):
+    for bad_path in (
+        "",
+        "/does/not/exist/video.mkv",
+        str(tmp_path),
+        "bad\x00path.mkv",
+        None,
+        123,
+    ):
         with pytest.raises(capabilities.HostTranslationCallError) as exc_info:
             handler(
                 {

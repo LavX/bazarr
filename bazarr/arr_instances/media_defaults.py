@@ -28,6 +28,7 @@ Precedence, highest first: a Sonarr/Radarr tag matching a language profile's
 ``tag`` (applied by the sync parsers when Series Tag / Movie Tag is enabled),
 then this instance default, then the global default.
 """
+
 import json
 
 MEDIA_DEFAULTS_KEY = "media_defaults"
@@ -39,7 +40,9 @@ def _is_bool(value):
 
 def _is_profile_id(value):
     # bool is an int subclass; a True here would sail through as profile 1.
-    return value is None or (isinstance(value, int) and not isinstance(value, bool) and value > 0)
+    return value is None or (
+        isinstance(value, int) and not isinstance(value, bool) and value > 0
+    )
 
 
 ALLOWED = {
@@ -84,7 +87,8 @@ def validate_media_defaults(blob, known_profile_ids=None):
         profile = cleaned.get("default_profile")
         if profile is None:
             raise ValueError(
-                "media_defaults.default_profile is required when default_enabled is true")
+                "media_defaults.default_profile is required when default_enabled is true"
+            )
         if known_profile_ids is not None and profile not in known_profile_ids:
             raise ValueError(f"language profile {profile} does not exist")
     else:

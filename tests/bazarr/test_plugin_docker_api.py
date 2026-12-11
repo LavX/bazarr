@@ -4,6 +4,7 @@
 No test here (or anywhere in the managed container suite) reaches a real Docker daemon: the fake
 records every request, so the asserts say which calls were made and which never were.
 """
+
 import json
 
 import pytest
@@ -20,7 +21,11 @@ from provider_hub.runtime.docker_api import (
     endpoint_from_env,
     parse_endpoint,
 )
-from provider_hub.runtime.testing.fake_docker import FakeDocker, digest_of, forbid_real_sockets
+from provider_hub.runtime.testing.fake_docker import (
+    FakeDocker,
+    digest_of,
+    forbid_real_sockets,
+)
 
 REPO = "ghcr.io/example/daemon"
 DIGEST = digest_of("index")
@@ -35,8 +40,14 @@ def docker(monkeypatch):
 
 def valid_body(**host_overrides):
     host = {
-        "NetworkMode": "bazarr-plus-net", "Privileged": False, "CapDrop": ["ALL"], "Memory": 1 << 30,
-        "MemorySwap": 1 << 30, "PidsLimit": 512, "PortBindings": {}, "PublishAllPorts": False,
+        "NetworkMode": "bazarr-plus-net",
+        "Privileged": False,
+        "CapDrop": ["ALL"],
+        "Memory": 1 << 30,
+        "MemorySwap": 1 << 30,
+        "PidsLimit": 512,
+        "PortBindings": {},
+        "PublishAllPorts": False,
     }
     host.update(host_overrides)
     return {"Image": f"{REPO}@{DIGEST}", "HostConfig": host}
@@ -45,22 +56,39 @@ def valid_body(**host_overrides):
 # ------------------------------------------------------------------ endpoints
 
 
-@pytest.mark.parametrize("value, expected", [
-    (None, Endpoint("unix", path="/var/run/docker.sock")),
-    ("", Endpoint("unix", path="/var/run/docker.sock")),
-    ("/run/docker.sock", Endpoint("unix", path="/run/docker.sock")),
-    ("unix:///run/user/1000/docker.sock", Endpoint("unix", path="/run/user/1000/docker.sock")),
-    ("tcp://socket-proxy:2375", Endpoint("tcp", host="socket-proxy", port=2375)),
-    ("http://192.0.2.5:2375/", Endpoint("tcp", host="192.0.2.5", port=2375)),
-])
+@pytest.mark.parametrize(
+    "value, expected",
+    [
+        (None, Endpoint("unix", path="/var/run/docker.sock")),
+        ("", Endpoint("unix", path="/var/run/docker.sock")),
+        ("/run/docker.sock", Endpoint("unix", path="/run/docker.sock")),
+        (
+            "unix:///run/user/1000/docker.sock",
+            Endpoint("unix", path="/run/user/1000/docker.sock"),
+        ),
+        ("tcp://socket-proxy:2375", Endpoint("tcp", host="socket-proxy", port=2375)),
+        ("http://192.0.2.5:2375/", Endpoint("tcp", host="192.0.2.5", port=2375)),
+    ],
+)
 def test_endpoints_are_read_from_docker_host_style_values(value, expected):
     assert parse_endpoint(value) == expected
 
 
-@pytest.mark.parametrize("value", [
-    "https://host:2376", "ssh://user@host", "npipe:////./pipe/docker_engine", "tcp://host", "tcp://:2375",
-    "tcp://user:pw@host:2375", "tcp://host:2375/path", "unix://relative/path", "ftp://host:21", "tcp://host:99999",
-])
+@pytest.mark.parametrize(
+    "value",
+    [
+        "https://host:2376",
+        "ssh://user@host",
+        "npipe:////./pipe/docker_engine",
+        "tcp://host",
+        "tcp://:2375",
+        "tcp://user:pw@host:2375",
+        "tcp://host:2375/path",
+        "unix://relative/path",
+        "ftp://host:21",
+        "tcp://host:99999",
+    ],
+)
 def test_other_schemes_and_malformed_addresses_are_refused(value):
     with pytest.raises(DockerRefused):
         parse_endpoint(value)
@@ -71,11 +99,15 @@ def test_with_no_docker_host_and_no_socket_no_endpoint_is_offered(monkeypatch):
 
     assert endpoint_from_env({}) is None
     assert endpoint_from_env({"DOCKER_HOST": "  "}) is None
-    assert endpoint_from_env({"DOCKER_HOST": "tcp://proxy:2375"}) == Endpoint("tcp", host="proxy", port=2375)
+    assert endpoint_from_env({"DOCKER_HOST": "tcp://proxy:2375"}) == Endpoint(
+        "tcp", host="proxy", port=2375
+    )
 
 
 def test_the_default_socket_is_offered_when_it_exists(monkeypatch):
-    monkeypatch.setattr(docker_api.os.path, "exists", lambda path: path == docker_api.DEFAULT_SOCKET)
+    monkeypatch.setattr(
+        docker_api.os.path, "exists", lambda path: path == docker_api.DEFAULT_SOCKET
+    )
 
     assert endpoint_from_env({}) == Endpoint("unix", path=docker_api.DEFAULT_SOCKET)
 
@@ -123,11 +155,16 @@ def test_a_daemon_whose_minimum_is_above_the_ceiling_is_refused_with_the_reason(
     client = docker.client()
     client.ping()
 
-    with pytest.raises(DockerUnavailable, match="needs API 1.50 or newer, and this Bazarr\\+ speaks up to 1.44"):
+    with pytest.raises(
+        DockerUnavailable,
+        match="needs API 1.50 or newer, and this Bazarr\\+ speaks up to 1.44",
+    ):
         client.list_containers()
 
 
-def test_a_daemon_whose_minimum_is_at_or_below_the_ceiling_is_not_refused_for_its_version(docker):
+def test_a_daemon_whose_minimum_is_at_or_below_the_ceiling_is_not_refused_for_its_version(
+    docker,
+):
     docker.api_version = "1.55"
     docker.min_api_version = "1.44"
 
@@ -171,10 +208,19 @@ def test_only_the_allowed_routes_can_be_sent(docker):
     client = docker.client()
     client.ping()
 
-    for method, path in [("GET", "/containers/abc/logs"), ("POST", "/containers/abc/exec"),
-                         ("GET", "/volumes"), ("POST", "/build"), ("GET", "/info"), ("GET", "/version"),
-                         ("POST", "/containers/abc/kill"), ("DELETE", "/images/abc"), ("GET", "/swarm"),
-                         ("POST", "/containers/abc/update"), ("GET", "/containers/abc/archive")]:
+    for method, path in [
+        ("GET", "/containers/abc/logs"),
+        ("POST", "/containers/abc/exec"),
+        ("GET", "/volumes"),
+        ("POST", "/build"),
+        ("GET", "/info"),
+        ("GET", "/version"),
+        ("POST", "/containers/abc/kill"),
+        ("DELETE", "/images/abc"),
+        ("GET", "/swarm"),
+        ("POST", "/containers/abc/update"),
+        ("GET", "/containers/abc/archive"),
+    ]:
         with pytest.raises(DockerRefused, match="not a Docker route"):
             client._call(method, path)
 
@@ -182,12 +228,35 @@ def test_only_the_allowed_routes_can_be_sent(docker):
     assert [r["path"] for r in docker.requests] == ["/_ping"]
 
 
-@pytest.mark.parametrize("name", ["../x", "a/b", "a b", "a?x=1", "", "-x", "x" * 129, "a\nb", "abc\n", None, "a%2Fb"])
-def test_a_name_that_could_add_a_path_segment_is_refused_before_anything_is_sent(docker, name):
+@pytest.mark.parametrize(
+    "name",
+    [
+        "../x",
+        "a/b",
+        "a b",
+        "a?x=1",
+        "",
+        "-x",
+        "x" * 129,
+        "a\nb",
+        "abc\n",
+        None,
+        "a%2Fb",
+    ],
+)
+def test_a_name_that_could_add_a_path_segment_is_refused_before_anything_is_sent(
+    docker, name
+):
     client = docker.client()
 
-    for call in (client.inspect_container, client.remove_container, client.start_container,
-                 client.inspect_network, client.remove_network, lambda n: client.stop_container(n, 1)):
+    for call in (
+        client.inspect_container,
+        client.remove_container,
+        client.start_container,
+        client.inspect_network,
+        client.remove_network,
+        lambda n: client.stop_container(n, 1),
+    ):
         with pytest.raises(DockerRefused):
             call(name)
 
@@ -197,9 +266,14 @@ def test_a_name_that_could_add_a_path_segment_is_refused_before_anything_is_sent
 def test_a_trailing_segment_does_not_slip_through_a_route(docker):
     client = docker.client()
 
-    for method, path in [("GET", "/containers/abc/json/extra"), ("POST", "/containers/abc/start/x"),
-                         ("DELETE", "/containers/abc/json"), ("GET", "/networks/abc/connect"),
-                         ("GET", "/images/abc/json/x"), ("GET", "/containers/json/x")]:
+    for method, path in [
+        ("GET", "/containers/abc/json/extra"),
+        ("POST", "/containers/abc/start/x"),
+        ("DELETE", "/containers/abc/json"),
+        ("GET", "/networks/abc/connect"),
+        ("GET", "/images/abc/json/x"),
+        ("GET", "/containers/json/x"),
+    ]:
         with pytest.raises(DockerRefused):
             client._call(method, path)
 
@@ -209,8 +283,23 @@ def test_a_trailing_segment_does_not_slip_through_a_route(docker):
 def test_the_image_reference_must_be_a_plain_reference(docker):
     client = docker.client()
 
-    for bad in ("Image With Space", "../etc/passwd", "a@sha256:xyz", "x;y", "", "A/B", "a/../b", "a//b", "/a", "a/",
-                "a/b/", "a/./../b", "abc\n", f"abc@{DIGEST}\n", "a" * 400):
+    for bad in (
+        "Image With Space",
+        "../etc/passwd",
+        "a@sha256:xyz",
+        "x;y",
+        "",
+        "A/B",
+        "a/../b",
+        "a//b",
+        "/a",
+        "a/",
+        "a/b/",
+        "a/./../b",
+        "abc\n",
+        f"abc@{DIGEST}\n",
+        "a" * 400,
+    ):
         with pytest.raises(DockerRefused):
             client.inspect_image(bad)
 
@@ -234,30 +323,36 @@ def test_a_conforming_body_passes():
     check_create_body(valid_body())
 
 
-@pytest.mark.parametrize("overrides, text", [
-    ({"Privileged": True}, "privileged"),
-    ({"Binds": ["/:/host"]}, "Binds"),
-    ({"Devices": [{"PathOnHost": "/dev/sda"}]}, "Devices"),
-    ({"CapAdd": ["SYS_ADMIN"]}, "CapAdd"),
-    ({"PidMode": "host"}, "PidMode"),
-    ({"IpcMode": "container:abc"}, "IpcMode"),
-    ({"UsernsMode": "host"}, "UsernsMode"),
-    ({"NetworkMode": "host"}, "named network"),
-    ({"NetworkMode": "bridge"}, "named network"),
-    ({"NetworkMode": "container:abc"}, "named network"),
-    ({"NetworkMode": ""}, "named network"),
-    ({"PortBindings": {"80/tcp": [{"HostPort": "80"}]}}, "ports"),
-    ({"PublishAllPorts": True}, "ports"),
-    ({"SecurityOpt": ["seccomp=unconfined"]}, "security"),
-    ({"SecurityOpt": ["apparmor=unconfined"]}, "security"),
-    ({"Mounts": [{"Type": "bind", "Source": "/", "Target": "/h"}]}, "mounts nothing"),
-    ({"VolumesFrom": ["other"]}, "VolumesFrom"),
-    ({"Memory": 0, "MemorySwap": 0}, "memory limit"),
-    ({"MemorySwap": -1}, "memory limit"),
-    ({"PidsLimit": 0}, "process limit"),
-    ({"Sysctls": {"net.ipv4.ip_forward": "1"}}, "Sysctls"),
-    ({"Runtime": "other"}, "Runtime"),
-])
+@pytest.mark.parametrize(
+    "overrides, text",
+    [
+        ({"Privileged": True}, "privileged"),
+        ({"Binds": ["/:/host"]}, "Binds"),
+        ({"Devices": [{"PathOnHost": "/dev/sda"}]}, "Devices"),
+        ({"CapAdd": ["SYS_ADMIN"]}, "CapAdd"),
+        ({"PidMode": "host"}, "PidMode"),
+        ({"IpcMode": "container:abc"}, "IpcMode"),
+        ({"UsernsMode": "host"}, "UsernsMode"),
+        ({"NetworkMode": "host"}, "named network"),
+        ({"NetworkMode": "bridge"}, "named network"),
+        ({"NetworkMode": "container:abc"}, "named network"),
+        ({"NetworkMode": ""}, "named network"),
+        ({"PortBindings": {"80/tcp": [{"HostPort": "80"}]}}, "ports"),
+        ({"PublishAllPorts": True}, "ports"),
+        ({"SecurityOpt": ["seccomp=unconfined"]}, "security"),
+        ({"SecurityOpt": ["apparmor=unconfined"]}, "security"),
+        (
+            {"Mounts": [{"Type": "bind", "Source": "/", "Target": "/h"}]},
+            "mounts nothing",
+        ),
+        ({"VolumesFrom": ["other"]}, "VolumesFrom"),
+        ({"Memory": 0, "MemorySwap": 0}, "memory limit"),
+        ({"MemorySwap": -1}, "memory limit"),
+        ({"PidsLimit": 0}, "process limit"),
+        ({"Sysctls": {"net.ipv4.ip_forward": "1"}}, "Sysctls"),
+        ({"Runtime": "other"}, "Runtime"),
+    ],
+)
 def test_a_body_that_asks_for_an_escape_or_drops_a_limit_is_refused(overrides, text):
     with pytest.raises(DockerRefused, match=text):
         check_create_body(valid_body(**overrides))
@@ -272,9 +367,15 @@ def test_exposed_ports_and_volumes_are_refused_at_the_top_level_too():
 
 
 def test_tmpfs_mounts_are_the_only_mounts_allowed():
-    check_create_body(valid_body(Mounts=[{"Type": "tmpfs", "Target": "/tmp"}], Tmpfs={"/tmp": "rw,size=64m"}))
+    check_create_body(
+        valid_body(
+            Mounts=[{"Type": "tmpfs", "Target": "/tmp"}], Tmpfs={"/tmp": "rw,size=64m"}
+        )
+    )
     with pytest.raises(DockerRefused):
-        check_create_body(valid_body(Mounts=[{"Type": "volume", "Source": "v", "Target": "/v"}]))
+        check_create_body(
+            valid_body(Mounts=[{"Type": "volume", "Source": "v", "Target": "/v"}])
+        )
 
 
 def test_create_refuses_a_bad_body_before_the_socket(docker):
@@ -302,11 +403,20 @@ def test_a_pull_is_by_digest_only_and_reads_the_progress_to_the_end(docker):
     assert f"{REPO}@{DIGEST}" in docker.images
 
 
-@pytest.mark.parametrize("repository, digest", [
-    (REPO, "latest"), (REPO, "sha256:abc"), (REPO, DIGEST + "\n"), (REPO + ":latest", DIGEST), (f"{REPO}@{DIGEST}", DIGEST),
-    ("UPPER/case", DIGEST),
-])
-def test_a_pull_by_tag_or_with_a_loose_digest_is_refused_without_a_request(docker, repository, digest):
+@pytest.mark.parametrize(
+    "repository, digest",
+    [
+        (REPO, "latest"),
+        (REPO, "sha256:abc"),
+        (REPO, DIGEST + "\n"),
+        (REPO + ":latest", DIGEST),
+        (f"{REPO}@{DIGEST}", DIGEST),
+        ("UPPER/case", DIGEST),
+    ],
+)
+def test_a_pull_by_tag_or_with_a_loose_digest_is_refused_without_a_request(
+    docker, repository, digest
+):
     with pytest.raises(DockerRefused):
         docker.client().pull_image(repository, digest)
 
@@ -328,7 +438,9 @@ def test_a_pull_the_daemon_answers_with_an_error_status_is_raised(docker):
 
 def test_error_text_from_the_daemon_is_scrubbed_and_short(docker):
     secret = "abcdefghijklmnopqrstuvwxyz0123"
-    docker.fail.append((r"GET /containers/json", 500, f"boom Bearer {secret} " + "x" * 1000))
+    docker.fail.append(
+        (r"GET /containers/json", 500, f"boom Bearer {secret} " + "x" * 1000)
+    )
 
     with pytest.raises(DockerApiError) as error:
         docker.client().list_containers()
@@ -359,7 +471,12 @@ def test_a_missing_container_is_not_found_and_removal_of_it_is_quiet(docker):
 
 def test_stop_treats_an_already_stopped_container_as_done(docker):
     docker.add_local_image(REPO, DIGEST)
-    docker.networks["n"] = {"Id": "n", "Name": "bazarr-plus-net", "Labels": {}, "Containers": {}}
+    docker.networks["n"] = {
+        "Id": "n",
+        "Name": "bazarr-plus-net",
+        "Labels": {},
+        "Containers": {},
+    }
     client = docker.client()
     cid, warnings = client.create_container("bazarr-plus-x", valid_body())
 
@@ -377,7 +494,12 @@ def test_an_oversized_answer_is_refused_rather_than_buffered(docker, monkeypatch
     monkeypatch.setattr(docker_api, "MAX_BODY_BYTES", 64)
     docker.add_registry_image(REPO, DIGEST)
     for index in range(10):
-        docker.networks[str(index)] = {"Id": str(index), "Name": f"n{index}", "Labels": {}, "Containers": {}}
+        docker.networks[str(index)] = {
+            "Id": str(index),
+            "Name": f"n{index}",
+            "Labels": {},
+            "Containers": {},
+        }
 
     with pytest.raises(DockerUnavailable, match="more data than expected"):
         docker.client().list_networks()
@@ -415,7 +537,10 @@ def test_label_and_network_filters_travel_as_one_json_query(docker):
 
     query = docker.calls("GET", "/containers/json")[0]["query"]
     assert query["all"] == "1"
-    assert json.loads(query["filters"]) == {"label": ["a=1", "b=2"], "network": ["net1"]}
+    assert json.loads(query["filters"]) == {
+        "label": ["a=1", "b=2"],
+        "network": ["net1"],
+    }
 
 
 def test_a_created_network_is_a_plain_bridge_with_outbound_access_and_labels(docker):
@@ -433,31 +558,38 @@ def test_a_created_network_is_a_plain_bridge_with_outbound_access_and_labels(doc
 # ------------------------------------------------------------------ the stricter body rules
 
 
-@pytest.mark.parametrize("overrides, text", [
-    ({"MaskedPaths": []}, "MaskedPaths"),
-    ({"ReadonlyPaths": []}, "ReadonlyPaths"),
-    ({"SecurityOpt": ["label=disable"]}, "security"),
-    ({"SecurityOpt": ["label:disable"]}, "security"),
-    ({"SecurityOpt": ["seccomp=/profiles/mine.json"]}, "security"),
-    ({"SecurityOpt": ["seccomp:{}"]}, "security"),
-    ({"SecurityOpt": ["apparmor=custom"]}, "security"),
-    ({"SecurityOpt": ["no-new-privileges:false"]}, "new privileges"),
-    ({"SecurityOpt": ["no-new-privileges=false"]}, "new privileges"),
-    ({"IpcMode": "shareable"}, "private or none"),
-    ({"PidsLimit": "512"}, "process limit"),
-    ({"PidsLimit": 5.5}, "process limit"),
-    ({"PidsLimit": True}, "process limit"),
-    ({"PidsLimit": None}, "process limit"),
-])
+@pytest.mark.parametrize(
+    "overrides, text",
+    [
+        ({"MaskedPaths": []}, "MaskedPaths"),
+        ({"ReadonlyPaths": []}, "ReadonlyPaths"),
+        ({"SecurityOpt": ["label=disable"]}, "security"),
+        ({"SecurityOpt": ["label:disable"]}, "security"),
+        ({"SecurityOpt": ["seccomp=/profiles/mine.json"]}, "security"),
+        ({"SecurityOpt": ["seccomp:{}"]}, "security"),
+        ({"SecurityOpt": ["apparmor=custom"]}, "security"),
+        ({"SecurityOpt": ["no-new-privileges:false"]}, "new privileges"),
+        ({"SecurityOpt": ["no-new-privileges=false"]}, "new privileges"),
+        ({"IpcMode": "shareable"}, "private or none"),
+        ({"PidsLimit": "512"}, "process limit"),
+        ({"PidsLimit": 5.5}, "process limit"),
+        ({"PidsLimit": True}, "process limit"),
+        ({"PidsLimit": None}, "process limit"),
+    ],
+)
 def test_the_stricter_body_rules(overrides, text):
     with pytest.raises(DockerRefused, match=text):
         check_create_body(valid_body(**overrides))
 
 
 def test_conforming_security_options_and_ipc_modes_pass():
-    check_create_body(valid_body(SecurityOpt=["no-new-privileges:true"], IpcMode="private"))
+    check_create_body(
+        valid_body(SecurityOpt=["no-new-privileges:true"], IpcMode="private")
+    )
     check_create_body(valid_body(SecurityOpt=["no-new-privileges"], IpcMode="none"))
-    check_create_body(valid_body(MaskedPaths=["/proc/kcore"], ReadonlyPaths=["/proc/sys"]))
+    check_create_body(
+        valid_body(MaskedPaths=["/proc/kcore"], ReadonlyPaths=["/proc/sys"])
+    )
 
 
 def test_a_second_network_in_the_endpoints_is_refused():
@@ -466,7 +598,9 @@ def test_a_second_network_in_the_endpoints_is_refused():
     with pytest.raises(DockerRefused, match="only its one private network"):
         check_create_body(body)
 
-    body["NetworkingConfig"] = {"EndpointsConfig": {"bazarr-plus-net": {"Aliases": ["daemon"]}}}
+    body["NetworkingConfig"] = {
+        "EndpointsConfig": {"bazarr-plus-net": {"Aliases": ["daemon"]}}
+    }
     check_create_body(body)
 
 
@@ -494,12 +628,16 @@ def test_the_guard_refuses_a_tcp_address_that_is_not_a_fake(monkeypatch):
 # ------------------------------------------------------------------ cancelling at any point of a call
 
 
-def test_a_cancel_during_the_wait_for_response_headers_ends_the_pull_within_seconds(docker):
+def test_a_cancel_during_the_wait_for_response_headers_ends_the_pull_within_seconds(
+    docker,
+):
     import threading
     import time
 
     docker.add_registry_image(REPO, DIGEST)
-    docker.header_delay = 30.0  # a slow registry: the daemon says nothing for a long while
+    docker.header_delay = (
+        30.0  # a slow registry: the daemon says nothing for a long while
+    )
     client = docker.client()
     cancel = threading.Event()
     outcome = []
@@ -513,7 +651,10 @@ def test_a_cancel_during_the_wait_for_response_headers_ends_the_pull_within_seco
     thread = threading.Thread(target=pull)
     thread.start()
     deadline = time.monotonic() + 5
-    while not any("/images/create" in path for path in docker.arrivals) and time.monotonic() < deadline:
+    while (
+        not any("/images/create" in path for path in docker.arrivals)
+        and time.monotonic() < deadline
+    ):
         time.sleep(0.01)
     assert any("/images/create" in path for path in docker.arrivals)
     began = time.monotonic()

@@ -16,6 +16,7 @@ The session is passed in by the caller (the sync orchestrators already hold the
 scoped ``database`` session) so these helpers never reach for a global and stay
 trivially testable against an in-memory session.
 """
+
 import logging
 
 from sqlalchemy import select
@@ -68,9 +69,12 @@ def skip_unscoped_sync(session, kind, kind_enabled, what, default_id=_UNRESOLVED
         default_id = default_instance_id(session, kind)
     if default_id is not None:
         return False
-    has_instance = session.execute(
-        select(TableArrInstances.id).where(TableArrInstances.kind == kind).limit(1)
-    ).first() is not None
+    has_instance = (
+        session.execute(
+            select(TableArrInstances.id).where(TableArrInstances.kind == kind).limit(1)
+        ).first()
+        is not None
+    )
     name = kind.capitalize()
     if not has_instance:
         reason = f"there is no {name} instance to own it"
@@ -148,9 +152,12 @@ def sonarr_series_owner(session, sonarr_series_id, arr_instance_id=None):
     mistaken for this instance's parent series.
     """
     stmt = scoped(
-        select(TableShows.arr_instance_id, TableShows.id)
-        .where(TableShows.sonarrSeriesId == sonarr_series_id),
-        TableShows.arr_instance_id, arr_instance_id)
+        select(TableShows.arr_instance_id, TableShows.id).where(
+            TableShows.sonarrSeriesId == sonarr_series_id
+        ),
+        TableShows.arr_instance_id,
+        arr_instance_id,
+    )
     parent = session.execute(stmt).first()
     if parent is None:
         return default_instance_id(session, "sonarr"), None
@@ -181,9 +188,11 @@ def _instance_subtitle_settings(arr_instance_id, session=None):
         return _subtitle_settings_cache[arr_instance_id]
     if session is None:
         from app.database import database
+
         session = database
     from app.database import TableArrInstances
     from .subtitle_settings import read_subtitle_settings
+
     row = session.execute(
         select(TableArrInstances.options).where(TableArrInstances.id == arr_instance_id)
     ).first()
@@ -233,9 +242,11 @@ def _instance_media_defaults(arr_instance_id, session=None):
         return _media_defaults_cache[arr_instance_id]
     if session is None:
         from app.database import database
+
         session = database
     from app.database import TableArrInstances
     from .media_defaults import read_media_defaults
+
     row = session.execute(
         select(TableArrInstances.options).where(TableArrInstances.id == arr_instance_id)
     ).first()
@@ -246,16 +257,24 @@ def _instance_media_defaults(arr_instance_id, session=None):
 
 def _language_profile_exists(profile_id, session=None):
     from app.database import TableLanguagesProfiles
+
     if session is None:
         from app.database import database
+
         session = database
-    return session.execute(
-        select(TableLanguagesProfiles.profileId)
-        .where(TableLanguagesProfiles.profileId == profile_id)
-    ).first() is not None
+    return (
+        session.execute(
+            select(TableLanguagesProfiles.profileId).where(
+                TableLanguagesProfiles.profileId == profile_id
+            )
+        ).first()
+        is not None
+    )
 
 
-def resolve_default_profile(arr_instance_id, global_enabled, global_profile, session=None):
+def resolve_default_profile(
+    arr_instance_id, global_enabled, global_profile, session=None
+):
     """Return the language profile id to stamp on media a sync INSERTS, or None.
 
     ``global_enabled``/``global_profile`` are the raw
@@ -282,13 +301,17 @@ def resolve_default_profile(arr_instance_id, global_enabled, global_profile, ses
         return global_value
 
     has_override, profile = instance_default_profile(
-        _instance_media_defaults(arr_instance_id, session=session))
+        _instance_media_defaults(arr_instance_id, session=session)
+    )
     if not has_override:
         return global_value
     if profile is not None and not _language_profile_exists(profile, session=session):
         logging.warning(
             "BAZARR arr instance %s has a default language profile (%s) that no longer "
-            "exists; falling back to the global default.", arr_instance_id, profile)
+            "exists; falling back to the global default.",
+            arr_instance_id,
+            profile,
+        )
         return global_value
     return profile
 
@@ -318,14 +341,19 @@ def forget_deleted_language_profiles(deleted_profile_ids, session=None):
         from app.config import settings, write_config
         from app.database import TableArrInstances, update
 
-        from .media_defaults import merge_media_defaults_into_options, read_media_defaults
+        from .media_defaults import (
+            merge_media_defaults_into_options,
+            read_media_defaults,
+        )
 
         if session is None:
             from app.database import database
+
             session = database
 
         rows = session.execute(
-            select(TableArrInstances.id, TableArrInstances.options)).all()
+            select(TableArrInstances.id, TableArrInstances.options)
+        ).all()
         for row in rows:
             blob = read_media_defaults(row.options)
             if blob.get("default_profile") not in deleted:
@@ -333,12 +361,15 @@ def forget_deleted_language_profiles(deleted_profile_ids, session=None):
             session.execute(
                 update(TableArrInstances)
                 .values(options=merge_media_defaults_into_options(row.options, {}))
-                .where(TableArrInstances.id == row.id))
+                .where(TableArrInstances.id == row.id)
+            )
             clear_media_defaults_cache(row.id)
             logging.info(
                 "BAZARR arr instance %s defaulted to language profile %s, which was "
                 "deleted; the instance now inherits the global default.",
-                row.id, blob.get("default_profile"))
+                row.id,
+                blob.get("default_profile"),
+            )
 
         changed = False
         for noun in ("serie", "movie"):
@@ -355,12 +386,16 @@ def forget_deleted_language_profiles(deleted_profile_ids, session=None):
             logging.info(
                 "BAZARR the global default %s language profile (%s) was deleted; "
                 "newly synced %ss will not receive one until another is chosen.",
-                noun, configured, noun)
+                noun,
+                configured,
+                noun,
+            )
         if changed:
             write_config()
     except Exception:
         logging.exception(
-            "BAZARR could not clear the references to the deleted language profiles")
+            "BAZARR could not clear the references to the deleted language profiles"
+        )
 
 
 def forget_dangling_language_profile_references(session=None):
@@ -382,10 +417,13 @@ def forget_dangling_language_profile_references(session=None):
 
         if session is None:
             from app.database import database
+
             session = database
 
-        known = {row.profileId for row in session.execute(
-            select(TableLanguagesProfiles.profileId)).all()}
+        known = {
+            row.profileId
+            for row in session.execute(select(TableLanguagesProfiles.profileId)).all()
+        }
 
         dangling = set()
         for row in session.execute(select(TableArrInstances.options)).all():
@@ -405,4 +443,5 @@ def forget_dangling_language_profile_references(session=None):
             forget_deleted_language_profiles(sorted(dangling), session=session)
     except Exception:
         logging.exception(
-            "BAZARR could not reconcile the stored language profile references")
+            "BAZARR could not reconcile the stored language profile references"
+        )

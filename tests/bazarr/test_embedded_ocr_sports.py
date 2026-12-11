@@ -5,6 +5,7 @@ The real sports library fixture under two Sportarr owners, with the first
 owner's recording replaced by the Extract to file fixture (a PGS English
 track), on SQLite and on PostgreSQL when BAZARR_PG_TEST_URL is set.
 """
+
 # ruff: noqa: F811
 import shutil
 from contextlib import contextmanager
@@ -27,9 +28,13 @@ def sports_ocr(sports_extract, fixture_video, monkeypatch):
 
     session, folder, events, published = sports_extract
     shutil.copyfile(fixture_video, folder / "1" / "event.mkv")
-    monkeypatch.setattr(batch, "embedded_subtitle_tracks", lambda path, kind, owner=None: TRACKS)
+    monkeypatch.setattr(
+        batch, "embedded_subtitle_tracks", lambda path, kind, owner=None: TRACKS
+    )
     monkeypatch.setattr(ocr, "database", session)
-    session.execute(sa.update(TableSportsEvents).values(subtitles=str([["en", None, None, "pgs"]])))
+    session.execute(
+        sa.update(TableSportsEvents).values(subtitles=str([["en", None, None, "pgs"]]))
+    )
     session.commit()
     engine = ScriptedEngine(ENGLISH)
     monkeypatch.setattr(ocr, "ocr_engine", lambda: engine)
@@ -42,9 +47,15 @@ def _ocr_rows(session):
 
     session.expire_all()
     return session.execute(
-        sa.select(TableHistorySports.event_id, TableHistorySports.arr_instance_id, TableHistorySports.language,
-                  TableHistorySports.provider, TableHistorySports.video_path, TableHistorySports.subtitles_path)
-        .where(TableHistorySports.action == 8)).all()
+        sa.select(
+            TableHistorySports.event_id,
+            TableHistorySports.arr_instance_id,
+            TableHistorySports.language,
+            TableHistorySports.provider,
+            TableHistorySports.video_path,
+            TableHistorySports.subtitles_path,
+        ).where(TableHistorySports.action == 8)
+    ).all()
 
 
 def test_a_sports_image_track_is_read_into_an_srt_next_to_the_recording(sports_ocr):
@@ -57,9 +68,13 @@ def test_a_sports_image_track_is_read_into_an_srt_next_to_the_recording(sports_o
     assert written == str(folder / "1" / "event.en.srt")
     assert "I don't know." in (folder / "1" / "event.en.srt").read_text()
     assert not (folder / "2" / "event.en.srt").exists()
-    assert _ocr_rows(session) == [(61, 1, "en", "ocr-scripted", "/sports/event.mkv", "/sports/event.en.srt")]
+    assert _ocr_rows(session) == [
+        (61, 1, "en", "ocr-scripted", "/sports/event.mkv", "/sports/event.en.srt")
+    ]
     assert {"type": "sports", "action": "update", "payload": 61} in events
-    assert [(event.media_type, event.operation) for event in published] == [("sports", "extract")]
+    assert [(event.media_type, event.operation) for event in published] == [
+        ("sports", "extract")
+    ]
 
 
 def test_another_owner_cannot_reach_the_event(sports_ocr):
@@ -105,39 +120,67 @@ def _translate_request(session, monkeypatch, **overrides):
     from api.subtitles import subtitles as api_mod
 
     monkeypatch.setattr(api_mod, "database", session)
-    monkeypatch.setattr(api_mod, "translation_available", lambda: SimpleNamespace(available=True, reason=""))
+    monkeypatch.setattr(
+        api_mod,
+        "translation_available",
+        lambda: SimpleNamespace(available=True, reason=""),
+    )
     queued = []
-    monkeypatch.setattr(api_mod, "translate_subtitles_file", lambda **kwargs: queued.append(kwargs))
-    args = {"action": "translate", "language": "hu", "path": "", "type": "sports", "id": 61,
-            "arr_instance_id": 1, "forced": "False", "hi": "False", "from_language": "en",
-            "from_hi": "False", "from_forced": "False", "codec": "pgs"}
+    monkeypatch.setattr(
+        api_mod, "translate_subtitles_file", lambda **kwargs: queued.append(kwargs)
+    )
+    args = {
+        "action": "translate",
+        "language": "hu",
+        "path": "",
+        "type": "sports",
+        "id": 61,
+        "arr_instance_id": 1,
+        "forced": "False",
+        "hi": "False",
+        "from_language": "en",
+        "from_hi": "False",
+        "from_forced": "False",
+        "codec": "pgs",
+    }
     args.update(overrides)
-    stub = SimpleNamespace(patch_request_parser=SimpleNamespace(parse_args=lambda: args))
+    stub = SimpleNamespace(
+        patch_request_parser=SimpleNamespace(parse_args=lambda: args)
+    )
     return api_mod.Subtitles.patch.__wrapped__(stub), queued
 
 
-def test_translating_a_sports_event_from_an_image_track_says_to_read_it_first(sports_ocr, monkeypatch):
+def test_translating_a_sports_event_from_an_image_track_says_to_read_it_first(
+    sports_ocr, monkeypatch
+):
     """A sports translation binds an existing source file; reading one with OCR is a job, so it is refused."""
     session, folder, _events, published, engine = sports_ocr
 
     (body, status), queued = _translate_request(session, monkeypatch)
 
     assert status == 400
-    assert body == ("Translating from an image-based track is not available for sports events. "
-                    "Read the track with OCR to text first, then translate the subtitle it writes.")
+    assert body == (
+        "Translating from an image-based track is not available for sports events. "
+        "Read the track with OCR to text first, then translate the subtitle it writes."
+    )
     assert queued == [] and engine.prepared is None and published == []
     assert not (folder / "1" / "event.en.srt").exists()
 
 
-def test_translating_a_sports_event_from_a_text_track_keeps_extracting_up_front(sports_ocr, monkeypatch):
+def test_translating_a_sports_event_from_a_text_track_keeps_extracting_up_front(
+    sports_ocr, monkeypatch
+):
     """Without an image codec the old path is untouched: it extracts and answers its own failure."""
     from api.subtitles import subtitles as api_mod
 
     session, _folder, _events, _published, engine = sports_ocr
-    monkeypatch.setattr(api_mod, "extract_embedded_subtitle", lambda *args, **kwargs: None)
+    monkeypatch.setattr(
+        api_mod, "extract_embedded_subtitle", lambda *args, **kwargs: None
+    )
 
     (body, status), queued = _translate_request(session, monkeypatch, codec=None)
 
-    assert status == 400 and body.startswith("Could not extract embedded subtitle: codec may be bitmap")
+    assert status == 400 and body.startswith(
+        "Could not extract embedded subtitle: codec may be bitmap"
+    )
     assert queued == [] and engine.prepared is None
-

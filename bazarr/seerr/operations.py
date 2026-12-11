@@ -19,8 +19,20 @@ from .client import SeerrClient
 
 logger = logging.getLogger(__name__)
 
-_STATUS = {1: "unknown", 2: "pending", 3: "processing", 4: "partially_available", 5: "available"}
-_REQUEST_STATUS = {1: "pending", 2: "approved", 3: "declined", 4: "failed", 5: "completed"}
+_STATUS = {
+    1: "unknown",
+    2: "pending",
+    3: "processing",
+    4: "partially_available",
+    5: "available",
+}
+_REQUEST_STATUS = {
+    1: "pending",
+    2: "approved",
+    3: "declined",
+    4: "failed",
+    5: "completed",
+}
 # Failed stays open on purpose: Seerr refuses a new movie request (409) and
 # drops the seasons of a show request while a failed one exists, and offers
 # its own Retry instead. Only declined and completed requests free the title.
@@ -38,20 +50,29 @@ def _flag(public, key, default):
 def capability(public: dict) -> dict:
     """Every field is best effort: Seerr does not validate responses."""
     public = public if isinstance(public, dict) else {}
-    blocklist = any(key in public for key in ("hideBlocklisted", "mediaServerType", "enableSpecialEpisodes"))
+    blocklist = any(
+        key in public
+        for key in ("hideBlocklisted", "mediaServerType", "enableSpecialEpisodes")
+    )
     url = public.get("applicationUrl")
     title = public.get("applicationTitle")
-    return {"blocklist": blocklist,
-            "movie_4k": _flag(public, "movie4kEnabled", False),
-            "series_4k": _flag(public, "series4kEnabled", False),
-            "partial_requests": _flag(public, "partialRequestsEnabled", True),
-            "special_episodes": _flag(public, "enableSpecialEpisodes", False),
-            "application_url": url.strip() if isinstance(url, str) else "",
-            "application_title": title.strip() if isinstance(title, str) else ""}
+    return {
+        "blocklist": blocklist,
+        "movie_4k": _flag(public, "movie4kEnabled", False),
+        "series_4k": _flag(public, "series4kEnabled", False),
+        "partial_requests": _flag(public, "partialRequestsEnabled", True),
+        "special_episodes": _flag(public, "enableSpecialEpisodes", False),
+        "application_url": url.strip() if isinstance(url, str) else "",
+        "application_title": title.strip() if isinstance(title, str) else "",
+    }
 
 
 def link_base(cap: dict) -> str:
-    for candidate in (settings.seerr.external_url, cap.get("application_url"), settings.seerr.url):
+    for candidate in (
+        settings.seerr.external_url,
+        cap.get("application_url"),
+        settings.seerr.url,
+    ):
         if isinstance(candidate, str) and candidate.strip():
             candidate = candidate.strip().rstrip("/")
             if candidate.lower().startswith(("http://", "https://")):
@@ -65,8 +86,12 @@ def user_capabilities(permissions) -> dict:
     def has(*needed):
         return bool(bits & ADMIN) or any(bits & bit for bit in needed)
 
-    return {"can_request_movie": has(REQUEST, REQUEST_MOVIE), "can_request_tv": has(REQUEST, REQUEST_TV),
-            "can_request_4k_movie": has(REQUEST_4K, REQUEST_4K_MOVIE), "can_request_4k_tv": has(REQUEST_4K, REQUEST_4K_TV)}
+    return {
+        "can_request_movie": has(REQUEST, REQUEST_MOVIE),
+        "can_request_tv": has(REQUEST, REQUEST_TV),
+        "can_request_4k_movie": has(REQUEST_4K, REQUEST_4K_MOVIE),
+        "can_request_4k_tv": has(REQUEST_4K, REQUEST_4K_TV),
+    }
 
 
 def _decode_status(code, cap):
@@ -85,18 +110,36 @@ def _requests(media_info):
     for row in rows or []:
         if not isinstance(row, dict) or type(row.get("id")) is not int:
             continue
-        seasons = [s["seasonNumber"] for s in row.get("seasons") or []
-                   if isinstance(s, dict) and type(s.get("seasonNumber")) is int]
-        result.append({"id": row["id"], "status": _REQUEST_STATUS.get(row.get("status"), "pending"),
-                       "is4k": row.get("is4k") is True, "seasons": seasons})
+        seasons = [
+            s["seasonNumber"]
+            for s in row.get("seasons") or []
+            if isinstance(s, dict) and type(s.get("seasonNumber")) is int
+        ]
+        result.append(
+            {
+                "id": row["id"],
+                "status": _REQUEST_STATUS.get(row.get("status"), "pending"),
+                "is4k": row.get("is4k") is True,
+                "seasons": seasons,
+            }
+        )
     return result
 
 
 def normalize_media(media_type, tmdb_id, status, body, cap, base_link) -> dict:
     link = f"{base_link}/{media_type}/{tmdb_id}" if base_link else None
-    result = {"known": False, "status": "unknown", "status_4k": "unknown", "request": None, "seasons": [],
-              "requestable": False, "requestable_4k": False, "partial_requests": cap["partial_requests"],
-              "special_episodes": cap["special_episodes"], "link": link}
+    result = {
+        "known": False,
+        "status": "unknown",
+        "status_4k": "unknown",
+        "request": None,
+        "seasons": [],
+        "requestable": False,
+        "requestable_4k": False,
+        "partial_requests": cap["partial_requests"],
+        "special_episodes": cap["special_episodes"],
+        "link": link,
+    }
     if status != 200 or not isinstance(body, dict):
         raise MediaServerError("upstream_error")
     info = body.get("mediaInfo")
@@ -112,8 +155,12 @@ def normalize_media(media_type, tmdb_id, status, body, cap, base_link) -> dict:
     open_4k = any(r["status"] in _OPEN_REQUEST for r in requests if r["is4k"])
     lane_4k = cap["movie_4k"] if media_type == "movie" else cap["series_4k"]
     if media_type == "movie":
-        result["requestable"] = result["status"] in ("unknown", "deleted") and not open_non_4k
-        result["requestable_4k"] = lane_4k and result["status_4k"] in ("unknown", "deleted") and not open_4k
+        result["requestable"] = (
+            result["status"] in ("unknown", "deleted") and not open_non_4k
+        )
+        result["requestable_4k"] = (
+            lane_4k and result["status_4k"] in ("unknown", "deleted") and not open_4k
+        )
         return result
     # Shows: only blocklisted hides everything; every other state leaves the
     # remaining seasons requestable. Every season Seerr already knows about
@@ -136,7 +183,9 @@ def normalize_media(media_type, tmdb_id, status, body, cap, base_link) -> dict:
             for number in request["seasons"]:
                 if taken.get(number) != "available":
                     taken[number] = "requested"
-    result["seasons"] = [{"number": number, "state": state} for number, state in sorted(taken.items())]
+    result["seasons"] = [
+        {"number": number, "state": state} for number, state in sorted(taken.items())
+    ]
     result["requestable"] = result["status"] != "blocklisted"
     result["requestable_4k"] = lane_4k and result["status_4k"] != "blocklisted"
     return result
@@ -172,7 +221,11 @@ def request_outcome(status, body) -> dict:
 
 def error_code_for(error: MediaServerError) -> str:
     """Map a transport failure to the small vocabulary the API responds with."""
-    return "upstream_error" if error.code in ("upstream_error", "invalid_response", "server_error") else "unreachable"
+    return (
+        "upstream_error"
+        if error.code in ("upstream_error", "invalid_response", "server_error")
+        else "unreachable"
+    )
 
 
 # A hit is stable for an hour; a miss expires far sooner, because a show TMDB
@@ -192,8 +245,16 @@ _CAPABILITY_TTL = 300
 _capability_cache = LockedLRU(maxsize=4)
 # Fields only Seerr's own /settings/public carries. An answer with none of
 # them is not Seerr's, whatever its status code.
-_PUBLIC_MARKERS = ("hideBlocklisted", "mediaServerType", "enableSpecialEpisodes", "movie4kEnabled",
-                   "series4kEnabled", "partialRequestsEnabled", "applicationTitle", "applicationUrl")
+_PUBLIC_MARKERS = (
+    "hideBlocklisted",
+    "mediaServerType",
+    "enableSpecialEpisodes",
+    "movie4kEnabled",
+    "series4kEnabled",
+    "partialRequestsEnabled",
+    "applicationTitle",
+    "applicationUrl",
+)
 
 
 def _server_key():
@@ -232,6 +293,7 @@ def reset_caches() -> None:
 def tmdb_id_for_tvdb(tvdb_id) -> int | None:
     """TMDB id for a show Bazarr knows only by TVDB id, through TMDB's find endpoint."""
     from discover import metadata
+
     if type(tvdb_id) is not int or tvdb_id <= 0:
         return None
     try:
@@ -243,9 +305,15 @@ def tmdb_id_for_tvdb(tvdb_id) -> int | None:
         cached = _find_cache.get(key)
         if cached is not None and cached[0] > time.monotonic():
             return cached[1]
-        raw = metadata._request(config, f"/find/{tvdb_id}", {"external_source": "tvdb_id"})
+        raw = metadata._request(
+            config, f"/find/{tvdb_id}", {"external_source": "tvdb_id"}
+        )
         rows = raw.get("tv_results") if isinstance(raw, dict) else None
-        found = rows[0].get("id") if isinstance(rows, list) and rows and isinstance(rows[0], dict) else None
+        found = (
+            rows[0].get("id")
+            if isinstance(rows, list) and rows and isinstance(rows[0], dict)
+            else None
+        )
         result = found if type(found) is int and found > 0 else None
     except metadata.UpstreamFailure:
         # TMDB itself refused or is in its own cooldown, which that layer has
@@ -259,7 +327,10 @@ def tmdb_id_for_tvdb(tvdb_id) -> int | None:
         # on its own is every TVDB-only show reporting unresolved.
         logger.warning("TMDB find failed for TVDB id %s", tvdb_id, exc_info=True)
         return None
-    _find_cache[key] = (time.monotonic() + (_FIND_TTL if result else _FIND_MISS_TTL), result)
+    _find_cache[key] = (
+        time.monotonic() + (_FIND_TTL if result else _FIND_MISS_TTL),
+        result,
+    )
     return result
 
 
@@ -272,7 +343,11 @@ def get_seerr_client() -> SeerrClient:
 
 def test_connection(url, apikey, verify_ssl) -> dict:
     try:
-        with SeerrClient(url or "", apikey or "", verify_ssl=verify_ssl if verify_ssl is not None else True) as client:
+        with SeerrClient(
+            url or "",
+            apikey or "",
+            verify_ssl=verify_ssl if verify_ssl is not None else True,
+        ) as client:
             version = client.status().get("version")
             cap = capability(client.public_settings())
             status, me = client.me()
@@ -280,13 +355,22 @@ def test_connection(url, apikey, verify_ssl) -> dict:
                 return {"success": False, "error_code": "rejected_key"}
             if status != 200 or not isinstance(me, dict):
                 return {"success": False, "error_code": "connection_failed"}
-            return {"success": True, "version": version if isinstance(version, str) else "",
-                    "blocklist_capable": cap["blocklist"], "application_title": cap["application_title"],
-                    "application_url": cap["application_url"], "movie_4k": cap["movie_4k"],
-                    "series_4k": cap["series_4k"], "partial_requests": cap["partial_requests"],
-                    "special_episodes": cap["special_episodes"],
-                    "acting_user": {"id": me.get("id"), "display_name": me.get("displayName") or "",
-                                    **user_capabilities(me.get("permissions"))}}
+            return {
+                "success": True,
+                "version": version if isinstance(version, str) else "",
+                "blocklist_capable": cap["blocklist"],
+                "application_title": cap["application_title"],
+                "application_url": cap["application_url"],
+                "movie_4k": cap["movie_4k"],
+                "series_4k": cap["series_4k"],
+                "partial_requests": cap["partial_requests"],
+                "special_episodes": cap["special_episodes"],
+                "acting_user": {
+                    "id": me.get("id"),
+                    "display_name": me.get("displayName") or "",
+                    **user_capabilities(me.get("permissions")),
+                },
+            }
     except MediaServerError as error:
         if error.code == "missing_credentials" or error.code == "invalid_url":
             return {"success": False, "error_code": "configuration"}

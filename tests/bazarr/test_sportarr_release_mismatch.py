@@ -12,6 +12,7 @@ import sqlalchemy as sa
 from test_sportarr_events import library as library
 from test_sportarr_kind_migration import migration_engine  # noqa: F401
 
+
 def test_the_sports_search_collects_the_candidates_it_scored():
     """Without the sink there is no evidence of what the providers hold, and
     reading it costs no extra provider request."""
@@ -30,7 +31,9 @@ def test_it_reports_only_when_the_search_found_nothing():
     from sportarr import automatic
 
     source = inspect.getsource(automatic.search_event)
-    assert "if not selected and language is None and upgraded_from_id is None:" in source
+    assert (
+        "if not selected and language is None and upgraded_from_id is None:" in source
+    )
 
 
 def test_an_upgrade_never_reports_a_mismatch():
@@ -53,7 +56,9 @@ def test_a_reporting_failure_never_costs_the_user_a_search():
     source = inspect.getsource(automatic.search_event)
     report_at = source.index("report_release_type_mismatch(")
     following = source[report_at:]
-    assert "except Exception:" in following[: following.index("for subtitle in selected:")]
+    assert (
+        "except Exception:" in following[: following.index("for subtitle in selected:")]
+    )
 
 
 def test_sports_events_are_identified_by_path_not_an_upstream_id():
@@ -94,24 +99,52 @@ def test_the_wanted_endpoint_carries_the_flag():
     from sportarr import workflows
 
     source = inspect.getsource(workflows.list_wanted)
-    assert "flagged_media_ids(session, \"sports\"" in source
+    assert 'flagged_media_ids(session, "sports"' in source
     assert 'row["release_mismatch"]' in source
 
 
-@pytest.mark.parametrize('length, expected', [(1, [2]), (-1, [2, 3]), (1001, [2, 3])])
-def test_the_flag_is_computed_for_the_page_not_the_whole_library(library, monkeypatch, length, expected):
+@pytest.mark.parametrize("length, expected", [(1, [2]), (-1, [2, 3]), (1001, [2, 3])])
+def test_the_flag_is_computed_for_the_page_not_the_whole_library(
+    library, monkeypatch, length, expected
+):
     """wanted_rows can be long; flagging every row would query ids the caller
     never returns."""
-    from app.database import TableLanguagesProfiles, TableSportsEvents, TableSportsLeagues
+    from app.database import (
+        TableLanguagesProfiles,
+        TableSportsEvents,
+        TableSportsLeagues,
+    )
     from sportarr import workflows
     from subtitles import mismatch
 
     session, _ = library
-    session.execute(sa.insert(TableLanguagesProfiles).values(profileId=1, name='English', items='[]'))
-    session.execute(sa.update(TableSportsLeagues).where(TableSportsLeagues.id == 51).values(profileId=1, monitored='True'))
-    session.execute(sa.insert(TableSportsEvents), [dict(id=number, league_id=51, arr_instance_id=1,
-        sportarrEventId=number, file_id=number, path=f'/sports/{number}.mkv', title=str(number),
-        monitored='True', missing_subtitles="['en']") for number in (1, 2, 3)])
+    session.execute(
+        sa.insert(TableLanguagesProfiles).values(
+            profileId=1, name="English", items="[]"
+        )
+    )
+    session.execute(
+        sa.update(TableSportsLeagues)
+        .where(TableSportsLeagues.id == 51)
+        .values(profileId=1, monitored="True")
+    )
+    session.execute(
+        sa.insert(TableSportsEvents),
+        [
+            dict(
+                id=number,
+                league_id=51,
+                arr_instance_id=1,
+                sportarrEventId=number,
+                file_id=number,
+                path=f"/sports/{number}.mkv",
+                title=str(number),
+                monitored="True",
+                missing_subtitles="['en']",
+            )
+            for number in (1, 2, 3)
+        ],
+    )
     calls = []
 
     def flagged(db, media_type, ids):
@@ -119,9 +152,11 @@ def test_the_flag_is_computed_for_the_page_not_the_whole_library(library, monkey
         calls.append((media_type, list(ids)))
         return {2}
 
-    monkeypatch.setattr(mismatch, 'flagged_media_ids', flagged)
+    monkeypatch.setattr(mismatch, "flagged_media_ids", flagged)
     page = workflows.list_wanted(session, 1, start=1, length=length)
-    assert page['total'] == 3
-    assert [row['id'] for row in page['data']] == expected
-    assert calls == [('sports', expected)]
-    assert [row['release_mismatch'] for row in page['data']] == [ident == 2 for ident in expected]
+    assert page["total"] == 3
+    assert [row["id"] for row in page["data"]] == expected
+    assert calls == [("sports", expected)]
+    assert [row["release_mismatch"] for row in page["data"]] == [
+        ident == 2 for ident in expected
+    ]

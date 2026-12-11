@@ -83,7 +83,10 @@ class WebHooksRadarr(Resource):
             instance = ArrInstanceRepository(database).get_by_key("radarr", stable_key)
             if instance is None or not instance.enabled:
                 # Return 200 so Radarr does not flag the webhook unhealthy.
-                logging.warning("Radarr webhook for unknown/disabled instance key %s; ignoring.", stable_key)
+                logging.warning(
+                    "Radarr webhook for unknown/disabled instance key %s; ignoring.",
+                    stable_key,
+                )
                 return "Unknown or disabled instance.", 200
             arr_instance_id = instance.id
 
@@ -112,7 +115,8 @@ class WebHooksRadarr(Resource):
             select(TableMovies.radarrId, TableMovies.path).where(
                 TableMovies.movie_file_id == movie_file_id
             ),
-            TableMovies.arr_instance_id, arr_instance_id,
+            TableMovies.arr_instance_id,
+            arr_instance_id,
         )
 
         movie = database.execute(q).first()
@@ -130,7 +134,11 @@ class WebHooksRadarr(Resource):
             logging.debug(message)
             return message, 200
 
-        store_subtitles_movie(movie.path, path_mappings.path_replace_instance(movie.path, arr_instance_id, 'movie'), arr_instance_id=arr_instance_id)
+        store_subtitles_movie(
+            movie.path,
+            path_mappings.path_replace_instance(movie.path, arr_instance_id, "movie"),
+            arr_instance_id=arr_instance_id,
+        )
         movies_download_subtitles(no=movie.radarrId, arr_instance_id=arr_instance_id)
 
         return "Finished processing subtitles.", 200

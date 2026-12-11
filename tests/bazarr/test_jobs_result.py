@@ -12,7 +12,9 @@ from test_sportarr_workflows import private_queue
 
 
 def _running_job(queue):
-    job_id = queue.feed_jobs_pending_queue("Search", "tests.fake", "work", kwargs={"index": 0})
+    job_id = queue.feed_jobs_pending_queue(
+        "Search", "tests.fake", "work", kwargs={"index": 0}
+    )
     queue.jobs_running_queue.append(queue.jobs_pending_queue.popleft())
     queue.jobs_running_queue[0].status = "running"
     return job_id
@@ -47,8 +49,13 @@ def test_the_result_is_read_with_the_session_and_the_error_of_a_failed_job(monke
     queue.jobs_failed_queue.append(job)
 
     outcome = queue.get_job_result(job_id)
-    assert outcome == {"job_id": job_id, "session": PROCESS_SESSION, "status": "failed",
-                       "error": {"reason": "boom", "message": "It broke."}, "result": None}
+    assert outcome == {
+        "job_id": job_id,
+        "session": PROCESS_SESSION,
+        "status": "failed",
+        "error": {"reason": "boom", "message": "It broke."},
+        "result": None,
+    }
 
 
 def test_an_unknown_or_pending_job_publishes_nothing(monkeypatch):
@@ -71,12 +78,16 @@ def test_the_result_never_reaches_the_listing_or_the_events(monkeypatch):
     events = []
     import app.jobs_queue as module
 
-    monkeypatch.setattr(module, "event_stream", lambda **kwargs: events.append(kwargs["payload"]))
+    monkeypatch.setattr(
+        module, "event_stream", lambda **kwargs: events.append(kwargs["payload"])
+    )
     job_id = _running_job(queue)
     queue.publish_job_result(job_id, [{"subtitle": "abc"}])
     queue.update_job_progress(job_id, 1, 2, "Halfway")
 
-    listed = marshal(queue.list_jobs_from_queue(job_id=job_id), SystemJobs.get_response_model)
+    listed = marshal(
+        queue.list_jobs_from_queue(job_id=job_id), SystemJobs.get_response_model
+    )
     assert "result" not in listed[0]
     assert all("result" not in payload for payload in events)
 
@@ -108,7 +119,10 @@ def test_the_result_route_reads_a_job_and_answers_404_for_a_stranger(monkeypatch
     assert body["status"] == "running"
     assert body["result"] == [{"provider": "x"}]
 
-    assert client.get("/api/system/jobs/result?id=4040", headers=headers).status_code == 404
+    assert (
+        client.get("/api/system/jobs/result?id=4040", headers=headers).status_code
+        == 404
+    )
 
 
 def test_the_queue_sizes_both_histories_by_the_constant(monkeypatch):
@@ -137,7 +151,11 @@ def test_only_the_most_recent_ended_jobs_keep_the_rows_they_published(monkeypatc
 
     queue._trim_results()
 
-    kept = [job.job_id for job in (*queue.jobs_failed_queue, *queue.jobs_completed_queue) if job.result is not None]
+    kept = [
+        job.job_id
+        for job in (*queue.jobs_failed_queue, *queue.jobs_completed_queue)
+        if job.result is not None
+    ]
     assert sorted(kept) == list(range(6, JOB_RESULTS_KEPT + 6))
     # The older jobs are still listed, they only lost their rows.
     listed = {job["job_id"] for job in queue.list_jobs_from_queue()}

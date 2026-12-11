@@ -1,5 +1,6 @@
 # coding=utf-8
 """Unit and HTTP contract tests for ``docker/ai-harness/server.py``."""
+
 from __future__ import annotations
 
 import http.client
@@ -35,7 +36,9 @@ def _write_exec(path: Path, body: str) -> str:
     return str(path)
 
 
-def _http_json(port: int, method: str, path: str, *, body: dict | None = None, bearer: str = "") -> tuple[int, dict]:
+def _http_json(
+    port: int, method: str, path: str, *, body: dict | None = None, bearer: str = ""
+) -> tuple[int, dict]:
     conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
     try:
         headers = {"Connection": "close"}
@@ -63,30 +66,51 @@ def test_claude_invocation_flags_oauth_vs_api_key_and_no_bare(tmp_path):
         captured["cwd"] = cwd
         captured["stdin"] = stdin_text
         captured["mcp_json"] = (cwd / "empty-mcp.json").read_text(encoding="utf-8")
-        return 0, json.dumps({
-            "type": "result",
-            "is_error": False,
-            "result": "Translated line",
-            "usage": {"input_tokens": 11, "output_tokens": 7},
-        }), ""
+        return (
+            0,
+            json.dumps(
+                {
+                    "type": "result",
+                    "is_error": False,
+                    "result": "Translated line",
+                    "usage": {"input_tokens": 11, "output_tokens": 7},
+                }
+            ),
+            "",
+        )
 
-    state = SERVER_MOD.HarnessState(state_dir=tmp_path, claude_bin="/usr/local/bin/claude", runner=fake_runner)
-    state.set_credentials("claude", {"method": "oauth", "token": "sk-ant-oat01-example-secret-token"})
+    state = SERVER_MOD.HarnessState(
+        state_dir=tmp_path, claude_bin="/usr/local/bin/claude", runner=fake_runner
+    )
+    state.set_credentials(
+        "claude", {"method": "oauth", "token": "sk-ant-oat01-example-secret-token"}
+    )
 
-    reply = state.chat_completion({
-        "model": "claude/sonnet",
-        "messages": [
-            {"role": "system", "content": "Translate subtitles."},
-            {"role": "user", "content": "Hello world"},
-        ],
-        "response_format": {
-            "type": "json_schema",
-            "json_schema": {"schema": {"type": "object", "properties": {"lines": {"type": "array"}}}},
-        },
-    })
+    reply = state.chat_completion(
+        {
+            "model": "claude/sonnet",
+            "messages": [
+                {"role": "system", "content": "Translate subtitles."},
+                {"role": "user", "content": "Hello world"},
+            ],
+            "response_format": {
+                "type": "json_schema",
+                "json_schema": {
+                    "schema": {
+                        "type": "object",
+                        "properties": {"lines": {"type": "array"}},
+                    }
+                },
+            },
+        }
+    )
 
     assert reply["choices"][0]["message"]["content"] == "Translated line"
-    assert reply["usage"] == {"prompt_tokens": 11, "completion_tokens": 7, "total_tokens": 18}
+    assert reply["usage"] == {
+        "prompt_tokens": 11,
+        "completion_tokens": 7,
+        "total_tokens": 18,
+    }
 
     argv = captured["argv"]
     assert argv[0] == "/usr/local/bin/claude"
@@ -97,16 +121,26 @@ def test_claude_invocation_flags_oauth_vs_api_key_and_no_bare(tmp_path):
     assert "--no-session-persistence" in argv
     assert "--disable-slash-commands" in argv
     assert "--append-system-prompt" in argv
-    assert "json_schema" in argv[argv.index("--append-system-prompt") + 1] or "JSON Schema" in argv[argv.index("--append-system-prompt") + 1]
+    assert (
+        "json_schema" in argv[argv.index("--append-system-prompt") + 1]
+        or "JSON Schema" in argv[argv.index("--append-system-prompt") + 1]
+    )
     assert json.loads(captured["mcp_json"]) == {"mcpServers": {}}
-    assert captured["env"]["CLAUDE_CODE_OAUTH_TOKEN"] == "sk-ant-oat01-example-secret-token"
+    assert (
+        captured["env"]["CLAUDE_CODE_OAUTH_TOKEN"]
+        == "sk-ant-oat01-example-secret-token"
+    )
     assert "ANTHROPIC_API_KEY" not in captured["env"]
     assert captured["env"]["HOME"] == str(captured["cwd"])
     assert captured["stdin"] == "Hello world"
     assert not captured["cwd"].exists()
 
-    state.set_credentials("claude", {"method": "api_key", "token": "sk-ant-api03-example-key"})
-    state.chat_completion({"model": "claude/haiku", "messages": [{"role": "user", "content": "Hi"}]})
+    state.set_credentials(
+        "claude", {"method": "api_key", "token": "sk-ant-api03-example-key"}
+    )
+    state.chat_completion(
+        {"model": "claude/haiku", "messages": [{"role": "user", "content": "Hi"}]}
+    )
     assert captured["env"]["ANTHROPIC_API_KEY"] == "sk-ant-api03-example-key"
     assert "CLAUDE_CODE_OAUTH_TOKEN" not in captured["env"]
 
@@ -118,7 +152,9 @@ def test_claude_error_status_mapping(tmp_path):
     state = SERVER_MOD.HarnessState(state_dir=tmp_path, runner=fail_auth)
     state.set_credentials("claude", {"method": "oauth", "token": "sk-ant-oat01-bad"})
     with pytest.raises(SERVER_MOD.HarnessHttpError) as exc_info:
-        state.chat_completion({"model": "claude/sonnet", "messages": [{"role": "user", "content": "x"}]})
+        state.chat_completion(
+            {"model": "claude/sonnet", "messages": [{"role": "user", "content": "x"}]}
+        )
     assert exc_info.value.status == 401
 
     def fail_json(argv, *, env, cwd, stdin_text, timeout):
@@ -127,7 +163,9 @@ def test_claude_error_status_mapping(tmp_path):
     state2 = SERVER_MOD.HarnessState(state_dir=tmp_path, runner=fail_json)
     state2.set_credentials("claude", {"method": "api_key", "token": "sk-ant-api03-ok"})
     with pytest.raises(SERVER_MOD.HarnessHttpError) as exc2:
-        state2.chat_completion({"model": "claude/sonnet", "messages": [{"role": "user", "content": "x"}]})
+        state2.chat_completion(
+            {"model": "claude/sonnet", "messages": [{"role": "user", "content": "x"}]}
+        )
     assert exc2.value.status == 502
 
 
@@ -143,25 +181,58 @@ def test_codex_invocation_modes_and_auth_json_permissions(tmp_path):
             captured["auth_mode"] = stat.S_IMODE(auth_file.stat().st_mode)
             captured["auth_json"] = json.loads(auth_file.read_text(encoding="utf-8"))
         schema_flag = argv.index("--output-schema")
-        captured["schema"] = json.loads(Path(argv[schema_flag + 1]).read_text(encoding="utf-8"))
-        captured["config_toml"] = (cwd / ".codex" / "config.toml").read_text(encoding="utf-8")
-        out = "\n".join([
-            json.dumps({"type": "thread.started"}),
-            json.dumps({"type": "item.completed", "item": {"type": "agent_message", "text": '{"ok": true}'}}),
-            json.dumps({"type": "turn.completed", "usage": {"input_tokens": 20, "output_tokens": 5}}),
-        ])
+        captured["schema"] = json.loads(
+            Path(argv[schema_flag + 1]).read_text(encoding="utf-8")
+        )
+        captured["config_toml"] = (cwd / ".codex" / "config.toml").read_text(
+            encoding="utf-8"
+        )
+        out = "\n".join(
+            [
+                json.dumps({"type": "thread.started"}),
+                json.dumps(
+                    {
+                        "type": "item.completed",
+                        "item": {"type": "agent_message", "text": '{"ok": true}'},
+                    }
+                ),
+                json.dumps(
+                    {
+                        "type": "turn.completed",
+                        "usage": {"input_tokens": 20, "output_tokens": 5},
+                    }
+                ),
+            ]
+        )
         return 0, out, ""
 
-    state = SERVER_MOD.HarnessState(state_dir=tmp_path, codex_bin="/usr/local/bin/codex", runner=fake_runner)
-    state.set_credentials("codex", {"method": "device_auth", "auth_json": {"tokens": {"access_token": "tok-123456"}}})
+    state = SERVER_MOD.HarnessState(
+        state_dir=tmp_path, codex_bin="/usr/local/bin/codex", runner=fake_runner
+    )
+    state.set_credentials(
+        "codex",
+        {
+            "method": "device_auth",
+            "auth_json": {"tokens": {"access_token": "tok-123456"}},
+        },
+    )
 
-    reply = state.chat_completion({
-        "model": "codex/gpt-5.4",
-        "messages": [{"role": "user", "content": "Translate"}],
-        "response_format": {"type": "json_schema", "json_schema": {"schema": {"type": "object"}}},
-    })
+    reply = state.chat_completion(
+        {
+            "model": "codex/gpt-5.4",
+            "messages": [{"role": "user", "content": "Translate"}],
+            "response_format": {
+                "type": "json_schema",
+                "json_schema": {"schema": {"type": "object"}},
+            },
+        }
+    )
     assert reply["choices"][0]["message"]["content"] == '{"ok": true}'
-    assert reply["usage"] == {"prompt_tokens": 20, "completion_tokens": 5, "total_tokens": 25}
+    assert reply["usage"] == {
+        "prompt_tokens": 20,
+        "completion_tokens": 5,
+        "total_tokens": 25,
+    }
     argv = captured["argv"]
     assert argv[:2] == ["/usr/local/bin/codex", "exec"]
     assert "--sandbox" in argv and argv[argv.index("--sandbox") + 1] == "read-only"
@@ -173,11 +244,16 @@ def test_codex_invocation_modes_and_auth_json_permissions(tmp_path):
 
     captured.clear()
     state.set_credentials("codex", {"method": "api_key", "token": "sk-codex-12345678"})
-    state.chat_completion({
-        "model": "codex/o4-mini",
-        "messages": [{"role": "user", "content": "Hi"}],
-        "response_format": {"type": "json_schema", "json_schema": {"schema": {"type": "object"}}},
-    })
+    state.chat_completion(
+        {
+            "model": "codex/o4-mini",
+            "messages": [{"role": "user", "content": "Hi"}],
+            "response_format": {
+                "type": "json_schema",
+                "json_schema": {"schema": {"type": "object"}},
+            },
+        }
+    )
     assert captured["env"]["CODEX_API_KEY"] == "sk-codex-12345678"
     assert "auth_json" not in captured
 
@@ -189,32 +265,72 @@ def test_opencode_invocation_permissions_and_log_dir(tmp_path):
         captured["argv"] = list(argv)
         captured["env"] = dict(env)
         captured["stdin"] = stdin_text
-        captured["opencode_json"] = json.loads((cwd / ".config" / "opencode" / "opencode.json").read_text(encoding="utf-8"))
-        captured["log_dir_exists"] = (cwd / ".local" / "share" / "opencode" / "log").is_dir()
-        out = "\n".join([
-            json.dumps({"type": "text", "part": {"text": "Hallo "}}),
-            json.dumps({"type": "text", "part": {"text": "Welt"}}),
-            json.dumps({"type": "step_finish", "part": {"tokens": {"input": 9, "output": 4}}}),
-        ])
+        captured["opencode_json"] = json.loads(
+            (cwd / ".config" / "opencode" / "opencode.json").read_text(encoding="utf-8")
+        )
+        captured["log_dir_exists"] = (
+            cwd / ".local" / "share" / "opencode" / "log"
+        ).is_dir()
+        out = "\n".join(
+            [
+                json.dumps({"type": "text", "part": {"text": "Hallo "}}),
+                json.dumps({"type": "text", "part": {"text": "Welt"}}),
+                json.dumps(
+                    {
+                        "type": "step_finish",
+                        "part": {"tokens": {"input": 9, "output": 4}},
+                    }
+                ),
+            ]
+        )
         return 0, out, ""
 
-    state = SERVER_MOD.HarnessState(state_dir=tmp_path, opencode_bin="/usr/local/bin/opencode", runner=fake_runner)
-    state.set_credentials("opencode", {"method": "go", "mode": "go", "token": "oc-go-secret-key"})
+    state = SERVER_MOD.HarnessState(
+        state_dir=tmp_path, opencode_bin="/usr/local/bin/opencode", runner=fake_runner
+    )
+    state.set_credentials(
+        "opencode", {"method": "go", "mode": "go", "token": "oc-go-secret-key"}
+    )
 
-    reply = state.chat_completion({
-        "model": "opencode/big-pickle",
-        "messages": [{"role": "user", "content": "- Hello?\n- Hello World!"}],
-        "response_format": {
-            "type": "json_schema",
-            "json_schema": {"schema": {"type": "object", "properties": {"lines": {"type": "array"}}}},
-        },
-    })
+    reply = state.chat_completion(
+        {
+            "model": "opencode/big-pickle",
+            "messages": [{"role": "user", "content": "- Hello?\n- Hello World!"}],
+            "response_format": {
+                "type": "json_schema",
+                "json_schema": {
+                    "schema": {
+                        "type": "object",
+                        "properties": {"lines": {"type": "array"}},
+                    }
+                },
+            },
+        }
+    )
     assert reply["choices"][0]["message"]["content"] == "Hallo Welt"
-    assert reply["usage"] == {"prompt_tokens": 9, "completion_tokens": 4, "total_tokens": 13}
-    assert captured["argv"] == ["/usr/local/bin/opencode", "run", "--standalone", "--format", "json", "--model", "opencode/big-pickle"]
-    assert captured["stdin"].startswith("Return only valid JSON matching this JSON Schema:")
+    assert reply["usage"] == {
+        "prompt_tokens": 9,
+        "completion_tokens": 4,
+        "total_tokens": 13,
+    }
+    assert captured["argv"] == [
+        "/usr/local/bin/opencode",
+        "run",
+        "--standalone",
+        "--format",
+        "json",
+        "--model",
+        "opencode/big-pickle",
+    ]
+    assert captured["stdin"].startswith(
+        "Return only valid JSON matching this JSON Schema:"
+    )
     assert "- Hello?\n- Hello World!" in captured["stdin"]
-    assert captured["opencode_json"] == {"permission": {"*": "deny"}, "plugin": [], "mcp": {}}
+    assert captured["opencode_json"] == {
+        "permission": {"*": "deny"},
+        "plugin": [],
+        "mcp": {},
+    }
     assert captured["log_dir_exists"] is True
     assert captured["env"]["OPENCODE_DISABLE_AUTOUPDATE"] == "1"
     assert captured["env"]["OPENCODE_GO_API_KEY"] == "oc-go-secret-key"
@@ -225,12 +341,21 @@ def test_subprocess_timeout_kills_process_group_and_returns_504(tmp_path):
         tmp_path / "slow-cli",
         "import time\ntime.sleep(30)\n",
     )
-    state = SERVER_MOD.HarnessState(state_dir=tmp_path, opencode_bin=slow_bin, request_timeout=0.3)
-    state.set_credentials("opencode", {"method": "zen", "mode": "zen", "token": "oc-zen-key"})
+    state = SERVER_MOD.HarnessState(
+        state_dir=tmp_path, opencode_bin=slow_bin, request_timeout=0.3
+    )
+    state.set_credentials(
+        "opencode", {"method": "zen", "mode": "zen", "token": "oc-zen-key"}
+    )
 
     started = time.monotonic()
     with pytest.raises(SERVER_MOD.HarnessHttpError) as exc_info:
-        state.chat_completion({"model": "opencode/big-pickle", "messages": [{"role": "user", "content": "test"}]})
+        state.chat_completion(
+            {
+                "model": "opencode/big-pickle",
+                "messages": [{"role": "user", "content": "test"}],
+            }
+        )
     assert exc_info.value.status == 504
     assert time.monotonic() - started < 6.0
 
@@ -242,7 +367,13 @@ def test_concurrency_semaphore_returns_429(tmp_path):
     def blocking_runner(argv, *, env, cwd, stdin_text, timeout):
         entered.set()
         release.wait(timeout=5.0)
-        return 0, json.dumps({"result": "ok", "usage": {"input_tokens": 1, "output_tokens": 1}}), ""
+        return (
+            0,
+            json.dumps(
+                {"result": "ok", "usage": {"input_tokens": 1, "output_tokens": 1}}
+            ),
+            "",
+        )
 
     state = SERVER_MOD.HarnessState(
         state_dir=tmp_path,
@@ -255,14 +386,23 @@ def test_concurrency_semaphore_returns_429(tmp_path):
 
     results = []
     t = threading.Thread(
-        target=lambda: results.append(state.chat_completion({"model": "claude/sonnet", "messages": [{"role": "user", "content": "a"}]})),
+        target=lambda: results.append(
+            state.chat_completion(
+                {
+                    "model": "claude/sonnet",
+                    "messages": [{"role": "user", "content": "a"}],
+                }
+            )
+        ),
         daemon=True,
     )
     t.start()
     assert entered.wait(timeout=2.0)
 
     with pytest.raises(SERVER_MOD.HarnessHttpError) as exc_info:
-        state.chat_completion({"model": "claude/sonnet", "messages": [{"role": "user", "content": "b"}]})
+        state.chat_completion(
+            {"model": "claude/sonnet", "messages": [{"role": "user", "content": "b"}]}
+        )
     assert exc_info.value.status == 429
 
     release.set()
@@ -308,7 +448,10 @@ sys.exit(1)
             break
         time.sleep(0.05)
     assert completed is not None
-    assert completed["auth_bundle"] == {"method": "device_auth", "auth_json": {"tokens": {"refresh_token": "rt-secret"}}}
+    assert completed["auth_bundle"] == {
+        "method": "device_auth",
+        "auth_json": {"tokens": {"refresh_token": "rt-secret"}},
+    }
     assert state.auth_status()["harnesses"]["codex"]["authenticated"] is True
 
     # Session is removed once completed and returned.
@@ -317,7 +460,9 @@ sys.exit(1)
     assert exc_info.value.status == 404
 
     # Synchronous device-auth failure cleans up session directory and map immediately.
-    bad_codex = _write_exec(tmp_path / "codex-fail", "import sys; print('boom'); sys.exit(2)\n")
+    bad_codex = _write_exec(
+        tmp_path / "codex-fail", "import sys; print('boom'); sys.exit(2)\n"
+    )
     state_dir2 = tmp_path / "state-fail"
     state2 = SERVER_MOD.HarnessState(state_dir=state_dir2, codex_bin=bad_codex)
     with pytest.raises(SERVER_MOD.HarnessHttpError) as exc2:
@@ -365,16 +510,28 @@ def test_http_server_bearer_auth_models_and_delete(tmp_path):
             bearer="bearer-secret-12345",
         )
         assert status == 200
-        assert body == {"authenticated": True, "method": "oauth", "binary_available": True}
+        assert body == {
+            "authenticated": True,
+            "method": "oauth",
+            "binary_available": True,
+        }
 
-        status, models = _http_json(port, "GET", "/v1/models", bearer="bearer-secret-12345")
+        status, models = _http_json(
+            port, "GET", "/v1/models", bearer="bearer-secret-12345"
+        )
         assert status == 200
         claude_models = [item for item in models["data"] if item["harness"] == "claude"]
-        assert claude_models and all(item["authenticated"] is True for item in claude_models)
+        assert claude_models and all(
+            item["authenticated"] is True for item in claude_models
+        )
 
-        status, cleared = _http_json(port, "DELETE", "/auth/claude", bearer="bearer-secret-12345")
+        status, cleared = _http_json(
+            port, "DELETE", "/auth/claude", bearer="bearer-secret-12345"
+        )
         assert status == 200 and cleared == {"cleared": "claude"}
-        status, auth_after = _http_json(port, "GET", "/auth/status", bearer="bearer-secret-12345")
+        status, auth_after = _http_json(
+            port, "GET", "/auth/status", bearer="bearer-secret-12345"
+        )
         assert auth_after["harnesses"]["claude"]["authenticated"] is False
         assert auth_after["harnesses"]["codex"]["binary_available"] is False
     finally:
@@ -401,7 +558,9 @@ if sys.argv[1:3] == ["auth", "export"]:
 sys.exit(1)
 """,
     )
-    state = SERVER_MOD.HarnessState(state_dir=tmp_path / "state", opencode_bin=opencode_stub)
+    state = SERVER_MOD.HarnessState(
+        state_dir=tmp_path / "state", opencode_bin=opencode_stub
+    )
     started = state.start_interactive_auth("opencode")
     sid = started["session_id"]
     assert started["user_code"] == "RNQD-QMWK"
@@ -416,7 +575,10 @@ sys.exit(1)
             break
         time.sleep(0.05)
     assert completed is not None
-    assert completed["auth_bundle"] == {"method": "device_auth", "auth_export": [{"id": "opencode", "key": "oc-device-key"}]}
+    assert completed["auth_bundle"] == {
+        "method": "device_auth",
+        "auth_export": [{"id": "opencode", "key": "oc-device-key"}],
+    }
 
     # Verify _invoke_opencode imports auth_export and supports free mode + provider subpath models.
     calls = []
@@ -427,16 +589,38 @@ sys.exit(1)
             return 0, "", ""
         return 0, json.dumps({"type": "text", "part": {"text": "done"}}), ""
 
-    state2 = SERVER_MOD.HarnessState(state_dir=tmp_path / "s2", opencode_bin="/usr/local/bin/opencode", runner=fake_runner)
+    state2 = SERVER_MOD.HarnessState(
+        state_dir=tmp_path / "s2",
+        opencode_bin="/usr/local/bin/opencode",
+        runner=fake_runner,
+    )
     state2.set_credentials("opencode", completed["auth_bundle"])
-    res = state2.chat_completion({"model": "opencode/opencode-go/minimax-m2.7", "messages": [{"role": "user", "content": "hi"}]})
+    res = state2.chat_completion(
+        {
+            "model": "opencode/opencode-go/minimax-m2.7",
+            "messages": [{"role": "user", "content": "hi"}],
+        }
+    )
     assert res["choices"][0]["message"]["content"] == "done"
     assert calls[0][0] == ["/usr/local/bin/opencode", "auth", "import", "--standalone"]
-    assert calls[1][0] == ["/usr/local/bin/opencode", "run", "--standalone", "--format", "json", "--model", "opencode-go/minimax-m2.7"]
+    assert calls[1][0] == [
+        "/usr/local/bin/opencode",
+        "run",
+        "--standalone",
+        "--format",
+        "json",
+        "--model",
+        "opencode-go/minimax-m2.7",
+    ]
 
     calls.clear()
     state2.set_credentials("opencode", {"method": "free", "mode": "free"})
-    res2 = state2.chat_completion({"model": "opencode/big-pickle", "messages": [{"role": "user", "content": "hi"}]})
+    res2 = state2.chat_completion(
+        {
+            "model": "opencode/big-pickle",
+            "messages": [{"role": "user", "content": "hi"}],
+        }
+    )
     assert res2["choices"][0]["message"]["content"] == "done"
     assert len(calls) == 1
 
@@ -468,20 +652,29 @@ if sys.argv[1:3] == ["auth", "login"]:
 sys.exit(1)
 """,
     )
-    state = SERVER_MOD.HarnessState(state_dir=tmp_path / "state", claude_bin=claude_stub)
+    state = SERVER_MOD.HarnessState(
+        state_dir=tmp_path / "state", claude_bin=claude_stub
+    )
     started = state.start_interactive_auth("claude")
     assert started["needs_code"] is True
     assert started["status"] == "awaiting_code"
     assert started["verification_url"] == url
 
-    done = state.submit_interactive_code("claude", started["session_id"], "good-code#state")
+    done = state.submit_interactive_code(
+        "claude", started["session_id"], "good-code#state"
+    )
     assert done["status"] == "complete"
     assert done["auth_bundle"]["method"] == "claude_oauth"
-    assert done["auth_bundle"]["credentials_json"]["claudeAiOauth"]["accessToken"] == "acc-12345678"
+    assert (
+        done["auth_bundle"]["credentials_json"]["claudeAiOauth"]["accessToken"]
+        == "acc-12345678"
+    )
 
     # Bad code surfaces the real error line rather than the opening banner.
     bad_start = state.start_interactive_auth("claude")
-    bad_done = state.submit_interactive_code("claude", bad_start["session_id"], "wrong-code")
+    bad_done = state.submit_interactive_code(
+        "claude", bad_start["session_id"], "wrong-code"
+    )
     assert bad_done["status"] == "failed"
     assert "wasn't accepted" in (bad_done["error"] or "")
 
@@ -491,11 +684,29 @@ sys.exit(1)
         cpath = Path(env["CLAUDE_CONFIG_DIR"]) / ".credentials.json"
         captured["mode"] = stat.S_IMODE(cpath.stat().st_mode)
         captured["creds"] = json.loads(cpath.read_text(encoding="utf-8"))
-        return 0, json.dumps({"result": "translated", "usage": {"input_tokens": 2, "output_tokens": 2}}), ""
+        return (
+            0,
+            json.dumps(
+                {
+                    "result": "translated",
+                    "usage": {"input_tokens": 2, "output_tokens": 2},
+                }
+            ),
+            "",
+        )
 
-    state2 = SERVER_MOD.HarnessState(state_dir=tmp_path / "s2", claude_bin="/usr/local/bin/claude", runner=fake_runner)
+    state2 = SERVER_MOD.HarnessState(
+        state_dir=tmp_path / "s2",
+        claude_bin="/usr/local/bin/claude",
+        runner=fake_runner,
+    )
     state2.set_credentials("claude", done["auth_bundle"])
-    reply = state2.chat_completion({"model": "claude/claude-sonnet-5", "messages": [{"role": "user", "content": "hi"}]})
+    reply = state2.chat_completion(
+        {
+            "model": "claude/claude-sonnet-5",
+            "messages": [{"role": "user", "content": "hi"}],
+        }
+    )
     assert reply["choices"][0]["message"]["content"] == "translated"
     assert captured["mode"] == 0o600
     assert captured["creds"]["claudeAiOauth"]["accessToken"] == "acc-12345678"
@@ -503,10 +714,23 @@ sys.exit(1)
 
 def test_error_status_mapping_surfaces_quota_rate_limit_and_model_errors():
     assert SERVER_MOD._error_status_for_detail("Unauthorized: invalid token") == 401
-    assert SERVER_MOD._error_status_for_detail("Free usage limit reached. Subscribe to OpenCode Go.") == 402
-    assert SERVER_MOD._error_status_for_detail("Rate limit exceeded, try again later") == 429
+    assert (
+        SERVER_MOD._error_status_for_detail(
+            "Free usage limit reached. Subscribe to OpenCode Go."
+        )
+        == 402
+    )
+    assert (
+        SERVER_MOD._error_status_for_detail("Rate limit exceeded, try again later")
+        == 429
+    )
     assert SERVER_MOD._error_status_for_detail("Model not found: unknown-model") == 400
-    assert SERVER_MOD._error_status_for_detail("Model unavailable: opencode-go/minimax-m2.7") == 400
+    assert (
+        SERVER_MOD._error_status_for_detail(
+            "Model unavailable: opencode-go/minimax-m2.7"
+        )
+        == 400
+    )
     assert SERVER_MOD._error_status_for_detail("unexpected process crash") == 502
 
 
@@ -521,16 +745,31 @@ def test_list_opencode_models_imports_device_auth_and_maps_ids(tmp_path):
             return 0, "opencode-go/claude-haiku-5-5\nopencode/big-pickle\n", ""
         return 1, "", "unexpected"
 
-    state = SERVER_MOD.HarnessState(state_dir=tmp_path, opencode_bin="/usr/local/bin/opencode", runner=fake_runner)
-    state.set_credentials("opencode", {"method": "device_auth", "auth_export": [{"id": "opencode", "value": {}}]})
+    state = SERVER_MOD.HarnessState(
+        state_dir=tmp_path, opencode_bin="/usr/local/bin/opencode", runner=fake_runner
+    )
+    state.set_credentials(
+        "opencode",
+        {"method": "device_auth", "auth_export": [{"id": "opencode", "value": {}}]},
+    )
     res = state.list_opencode_models()
     assert calls == [
         ["/usr/local/bin/opencode", "auth", "import", "--standalone"],
         ["/usr/local/bin/opencode", "models", "--standalone"],
     ]
     assert res["models"] == [
-        {"id": "opencode/opencode-go/claude-haiku-5-5", "raw_id": "opencode-go/claude-haiku-5-5", "provider": "opencode-go", "model": "claude-haiku-5-5"},
-        {"id": "opencode/big-pickle", "raw_id": "opencode/big-pickle", "provider": "opencode", "model": "big-pickle"},
+        {
+            "id": "opencode/opencode-go/claude-haiku-5-5",
+            "raw_id": "opencode-go/claude-haiku-5-5",
+            "provider": "opencode-go",
+            "model": "claude-haiku-5-5",
+        },
+        {
+            "id": "opencode/big-pickle",
+            "raw_id": "opencode/big-pickle",
+            "provider": "opencode",
+            "model": "big-pickle",
+        },
     ]
 
 
@@ -627,13 +866,20 @@ print(json.dumps({{"type": "text", "part": {{"text": "fast-ok"}}}}))
     srv_thread = threading.Thread(target=server.serve_forever, daemon=True)
     srv_thread.start()
     try:
-        body = json.dumps({"model": "opencode/big-pickle", "messages": [{"role": "user", "content": "hi"}]}).encode("utf-8")
+        body = json.dumps(
+            {
+                "model": "opencode/big-pickle",
+                "messages": [{"role": "user", "content": "hi"}],
+            }
+        ).encode("utf-8")
         req = (
             b"POST /v1/chat/completions HTTP/1.1\r\n"
             b"Host: 127.0.0.1\r\n"
             b"Authorization: Bearer tok-secret\r\n"
             b"Content-Type: application/json\r\n"
-            + f"Content-Length: {len(body)}\r\nConnection: close\r\n\r\n".encode("ascii")
+            + f"Content-Length: {len(body)}\r\nConnection: close\r\n\r\n".encode(
+                "ascii"
+            )
             + body
         )
         sock = socket.create_connection(("127.0.0.1", port), timeout=5.0)
@@ -651,7 +897,9 @@ print(json.dumps({{"type": "text", "part": {{"text": "fast-ok"}}}}))
         assert time.monotonic() - t_close < 2.5
 
         req_dirs_deadline = time.monotonic() + 2.0
-        while time.monotonic() < req_dirs_deadline and list(state_dir.glob("req-opencode-*")):
+        while time.monotonic() < req_dirs_deadline and list(
+            state_dir.glob("req-opencode-*")
+        ):
             time.sleep(0.05)
         assert list(state_dir.glob("req-opencode-*")) == []
 
@@ -660,7 +908,10 @@ print(json.dumps({{"type": "text", "part": {{"text": "fast-ok"}}}}))
             port,
             "POST",
             "/v1/chat/completions",
-            body={"model": "opencode/big-pickle", "messages": [{"role": "user", "content": "hi"}]},
+            body={
+                "model": "opencode/big-pickle",
+                "messages": [{"role": "user", "content": "hi"}],
+            },
             bearer="tok-secret",
         )
         assert status == 200

@@ -43,6 +43,7 @@ one, compared against the device and inode seen at build time.
 Every handled right is masked down to the running kernel's ABI, so a ruleset is
 never rejected for asking for a right the kernel does not know.
 """
+
 from __future__ import annotations
 
 import ctypes
@@ -185,7 +186,9 @@ def _syscall(number: int, *args) -> tuple[int, int]:
     return int(result), ctypes.get_errno()
 
 
-def prctl(option: int, arg2: int = 0, arg3: int = 0, arg4: int = 0, arg5: int = 0) -> int:
+def prctl(
+    option: int, arg2: int = 0, arg3: int = 0, arg4: int = 0, arg5: int = 0
+) -> int:
     libc = _get_libc()
     ctypes.set_errno(0)
     result = libc.prctl(
@@ -332,14 +335,19 @@ def _open_grant(path: str, dev, ino) -> int | None:
             raise LandlockError(errno.ELOOP, "grant is a symlink: %s" % path)
         if dev is not None and ino is not None:
             if (info.st_dev, info.st_ino) != (int(dev), int(ino)):
-                raise LandlockError(errno.ESTALE, "grant changed since the policy was built: %s" % path)
+                raise LandlockError(
+                    errno.ESTALE, "grant changed since the policy was built: %s" % path
+                )
         else:
             try:
                 actual = os.readlink("/proc/self/fd/%d" % fd)
             except OSError:
                 actual = path
             if actual != path and actual != path + " (deleted)":
-                raise LandlockError(errno.ESTALE, "grant is not at its resolved path: %s is %s" % (path, actual))
+                raise LandlockError(
+                    errno.ESTALE,
+                    "grant is not at its resolved path: %s is %s" % (path, actual),
+                )
             if actual != path:
                 raise LandlockError(errno.ESTALE, "grant was deleted: %s" % path)
     except BaseException:
@@ -348,7 +356,14 @@ def _open_grant(path: str, dev, ino) -> int | None:
     return fd
 
 
-def _add_path_rule(ruleset_fd: int, grant: Grant, rights: int, handled_fs: int, *, regular_file: bool = False) -> bool:
+def _add_path_rule(
+    ruleset_fd: int,
+    grant: Grant,
+    rights: int,
+    handled_fs: int,
+    *,
+    regular_file: bool = False,
+) -> bool:
     """Add one path-beneath rule. Returns False when the path does not exist."""
     path, dev, ino = _split_grant(grant)
     fd = _open_grant(path, dev, ino)
@@ -359,12 +374,18 @@ def _add_path_rule(ruleset_fd: int, grant: Grant, rights: int, handled_fs: int, 
         mode = info.st_mode
         if regular_file:
             if not stat_module.S_ISREG(mode):
-                raise LandlockError(errno.EINVAL, "exact-file grant is not a regular file: %s" % path)
+                raise LandlockError(
+                    errno.EINVAL, "exact-file grant is not a regular file: %s" % path
+                )
             if rights & FS_EXECUTE:
                 if not mode & 0o111:
-                    raise LandlockError(errno.EINVAL, "execute-file grant has no execute bit: %s" % path)
+                    raise LandlockError(
+                        errno.EINVAL, "execute-file grant has no execute bit: %s" % path
+                    )
             elif info.st_nlink != 1:
-                raise LandlockError(errno.EINVAL, "read-file grant has more than one link: %s" % path)
+                raise LandlockError(
+                    errno.EINVAL, "read-file grant has more than one link: %s" % path
+                )
         allowed = rights & handled_fs
         if not stat_module.S_ISDIR(mode):
             allowed &= FILE_RIGHTS
@@ -433,7 +454,10 @@ def apply_ruleset(
     """
     abi, reason = probe_abi()
     if abi < max(1, min_abi):
-        raise LandlockError(errno.ENOSYS, "Landlock ABI %d below required %d (%s)" % (abi, min_abi, reason))
+        raise LandlockError(
+            errno.ENOSYS,
+            "Landlock ABI %d below required %d (%s)" % (abi, min_abi, reason),
+        )
     effective = min(abi, abi_cap) if abi_cap else abi
 
     ports = None if connect_ports is None else sorted({int(p) for p in connect_ports})
@@ -461,10 +485,14 @@ def apply_ruleset(
     skipped: list[str] = []
     try:
         skipped.extend(
-            _split_grant(g)[0] for g in read_only if not _add_path_rule(ruleset_fd, g, RIGHTS_READ_ONLY, handled_fs)
+            _split_grant(g)[0]
+            for g in read_only
+            if not _add_path_rule(ruleset_fd, g, RIGHTS_READ_ONLY, handled_fs)
         )
         skipped.extend(
-            _split_grant(g)[0] for g in devices if not _add_path_rule(ruleset_fd, g, RIGHTS_DEVICE, handled_fs)
+            _split_grant(g)[0]
+            for g in devices
+            if not _add_path_rule(ruleset_fd, g, RIGHTS_DEVICE, handled_fs)
         )
         if handled_fs & FS_RESOLVE_UNIX:
             skipped.extend(
@@ -474,13 +502,30 @@ def apply_ruleset(
             )
         for grant in read_write:
             if not _add_path_rule(ruleset_fd, grant, RIGHTS_READ_WRITE, handled_fs):
-                raise LandlockError(errno.ENOENT, "read-write path does not exist: %s" % _split_grant(grant)[0])
+                raise LandlockError(
+                    errno.ENOENT,
+                    "read-write path does not exist: %s" % _split_grant(grant)[0],
+                )
         for grant in read_files:
-            if not _add_path_rule(ruleset_fd, grant, FS_READ_FILE, handled_fs, regular_file=True):
-                raise LandlockError(errno.ENOENT, "read-file path does not exist: %s" % _split_grant(grant)[0])
+            if not _add_path_rule(
+                ruleset_fd, grant, FS_READ_FILE, handled_fs, regular_file=True
+            ):
+                raise LandlockError(
+                    errno.ENOENT,
+                    "read-file path does not exist: %s" % _split_grant(grant)[0],
+                )
         for grant in execute_files:
-            if not _add_path_rule(ruleset_fd, grant, FS_READ_FILE | FS_EXECUTE, handled_fs, regular_file=True):
-                raise LandlockError(errno.ENOENT, "execute-file path does not exist: %s" % _split_grant(grant)[0])
+            if not _add_path_rule(
+                ruleset_fd,
+                grant,
+                FS_READ_FILE | FS_EXECUTE,
+                handled_fs,
+                regular_file=True,
+            ):
+                raise LandlockError(
+                    errno.ENOENT,
+                    "execute-file path does not exist: %s" % _split_grant(grant)[0],
+                )
         if handled_net:
             for port in ports or ():
                 _add_port_rule(ruleset_fd, port)

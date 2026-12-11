@@ -1,5 +1,6 @@
 # coding=utf-8
 """The consent summary an install or update shows, its digest, and the refusal of a request that no longer matches."""
+
 import pytest
 from flask import Flask
 
@@ -22,18 +23,31 @@ def _plugin(plugin_id, version="1.0.0", **fields):
 
 
 def _entry(manifest, source="official"):
-    return {"source": source, "source_name": source, "provider_id": manifest.get("id") or manifest["provider_id"],
-            "name": manifest["name"],
-            "version": manifest["version"], "trusted": source in ("official", "official_plugins"),
-            "manifest": manifest,
-            "catalog_list": "plugins" if manifest["schema_version"] == 2 else "providers"}
+    return {
+        "source": source,
+        "source_name": source,
+        "provider_id": manifest.get("id") or manifest["provider_id"],
+        "name": manifest["name"],
+        "version": manifest["version"],
+        "trusted": source in ("official", "official_plugins"),
+        "manifest": manifest,
+        "catalog_list": "plugins" if manifest["schema_version"] == 2 else "providers",
+    }
 
 
 def _installed(manifest, **fields):
     provider_id = manifest.get("id") or manifest["provider_id"]
-    row = {"provider_id": provider_id, "kind": manifest.get("kind", "subtitle_provider"), "name": manifest["name"],
-           "active_version": manifest["version"], "state": "active", "pending_restart": False,
-           "source_id": "official", "source_bound": True, "manifest": manifest}
+    row = {
+        "provider_id": provider_id,
+        "kind": manifest.get("kind", "subtitle_provider"),
+        "name": manifest["name"],
+        "active_version": manifest["version"],
+        "state": "active",
+        "pending_restart": False,
+        "source_id": "official",
+        "source_bound": True,
+        "manifest": manifest,
+    }
     row.update(fields)
     return {provider_id: row}
 
@@ -49,7 +63,9 @@ def world(tmp_path, monkeypatch, service_kind):
         entries = {}
         for manifest in manifests:
             entry = _entry(manifest, source=source)
-            entries[f"{source}:{entry['catalog_list']}:{entry['provider_id']}:{entry['version']}"] = entry
+            entries[
+                f"{source}:{entry['catalog_list']}:{entry['provider_id']}:{entry['version']}"
+            ] = entry
         default_source = (
             verified_official_source(
                 id="official_plugins",
@@ -60,10 +76,17 @@ def world(tmp_path, monkeypatch, service_kind):
             if source == "official_plugins"
             else verified_official_source(last_checked_at="2026-01-01T00:00:00Z")
         )
-        monkeypatch.setenv("BAZARR_PROVIDER_HUB_STATE", str(write_state(
-            tmp_path / "state.json",
-            catalog_sources=sources or {source: default_source},
-            catalog_entries=entries, installations=installations or {})))
+        monkeypatch.setenv(
+            "BAZARR_PROVIDER_HUB_STATE",
+            str(
+                write_state(
+                    tmp_path / "state.json",
+                    catalog_sources=sources or {source: default_source},
+                    catalog_entries=entries,
+                    installations=installations or {},
+                )
+            ),
+        )
 
     return build
 
@@ -75,10 +98,18 @@ def _summary(plugin_id="addon", version="1.0.0"):
 
 
 def _pair():
-    parent = _plugin("parent", provides=[PARENT_CAPABILITY], permissions=["network"],
-                     endpoints=["https://api.example.org:443"])
-    addon = _plugin("addon", extends={"id": "parent", "capability": PARENT_CAPABILITY},
-                    permissions=["media_read", "network"], endpoints=["https://other.example.org:443"])
+    parent = _plugin(
+        "parent",
+        provides=[PARENT_CAPABILITY],
+        permissions=["network"],
+        endpoints=["https://api.example.org:443"],
+    )
+    addon = _plugin(
+        "addon",
+        extends={"id": "parent", "capability": PARENT_CAPABILITY},
+        permissions=["media_read", "network"],
+        endpoints=["https://other.example.org:443"],
+    )
     return parent, addon
 
 
@@ -91,15 +122,33 @@ def test_the_summary_names_the_plugin_its_closure_and_what_each_asks_for(world):
 
     summary = _summary()
 
-    assert summary["plugin"] == {"id": "addon", "name": "Addon", "version": "1.0.0", "kind": "test_service"}
-    assert [(m["id"], m["reason"]) for m in summary["members"]] == [("parent", "extends"), ("addon", "root")]
-    assert summary["destinations"] == ["https://api.example.org:443", "https://other.example.org:443"]
+    assert summary["plugin"] == {
+        "id": "addon",
+        "name": "Addon",
+        "version": "1.0.0",
+        "kind": "test_service",
+    }
+    assert [(m["id"], m["reason"]) for m in summary["members"]] == [
+        ("parent", "extends"),
+        ("addon", "root"),
+    ]
+    assert summary["destinations"] == [
+        "https://api.example.org:443",
+        "https://other.example.org:443",
+    ]
     # Marks follow the host's sandbox: the network is enforced, a media read is only declared.
-    assert summary["permissions"] == [{"name": "media_read", "mark": "declared"},
-                                      {"name": "network", "mark": "enforced"}]
+    assert summary["permissions"] == [
+        {"name": "media_read", "mark": "declared"},
+        {"name": "network", "mark": "enforced"},
+    ]
     assert summary["members"][1]["source"] == {
-        "id": "official", "name": "Official Bazarr Provider Catalog", "official": True, "trusted": True,
-        "development": False, "signature": None}
+        "id": "official",
+        "name": "Official Bazarr Provider Catalog",
+        "official": True,
+        "trusted": True,
+        "development": False,
+        "signature": None,
+    }
     assert summary["digest"].startswith("sha256:")
     assert summary["external_requirements"] == [] and summary["already_installed"] == []
 
@@ -111,7 +160,9 @@ def test_an_installed_dependency_is_listed_as_already_there_and_not_as_a_member(
     summary = _summary()
 
     assert [m["id"] for m in summary["members"]] == ["addon"]
-    assert summary["already_installed"] == [{"id": "parent", "version": "1.0.0", "capability": PARENT_CAPABILITY}]
+    assert summary["already_installed"] == [
+        {"id": "parent", "version": "1.0.0", "capability": PARENT_CAPABILITY}
+    ]
 
 
 def test_capabilities_no_plugin_supplies_are_listed_for_the_person(world):
@@ -123,7 +174,9 @@ def test_capabilities_no_plugin_supplies_are_listed_for_the_person(world):
 def test_without_an_enforcing_sandbox_every_permission_is_declared(world, monkeypatch):
     parent, addon = _pair()
     world([parent, addon])
-    monkeypatch.setattr("provider_hub.consent.sandbox_status", lambda: {"workers_sandboxed": False})
+    monkeypatch.setattr(
+        "provider_hub.consent.sandbox_status", lambda: {"workers_sandboxed": False}
+    )
 
     assert {item["mark"] for item in _summary()["permissions"]} == {"declared"}
 
@@ -137,7 +190,9 @@ def test_a_binary_a_member_runs_is_listed(monkeypatch):
 
     monkeypatch.setattr(consent, "host_platform", lambda: "linux-x86_64")
     manifest = _plugin("native", **archive_runtime("daemon"))
-    closure = Closure(members=[Member(_entry(manifest), parse_plugin_manifest(manifest), "root")])
+    closure = Closure(
+        members=[Member(_entry(manifest), parse_plugin_manifest(manifest), "root")]
+    )
 
     summary = install_summary(closure, lambda source_id: {"id": source_id})
 
@@ -150,7 +205,9 @@ def test_a_binary_a_member_runs_is_listed(monkeypatch):
     changed = _plugin("native", **archive_runtime("daemon"))
     changed["runtime"]["archives"]["linux-x86_64"]["sha256"] = "b" * 64
     changed_summary = install_summary(
-        Closure(members=[Member(_entry(changed), parse_plugin_manifest(changed), "root")]),
+        Closure(
+            members=[Member(_entry(changed), parse_plugin_manifest(changed), "root")]
+        ),
         lambda source_id: {"id": source_id},
     )
     assert changed_summary["digest"] != summary["digest"]
@@ -163,17 +220,26 @@ def test_the_digest_is_stable_and_ignores_the_sandbox_marks(world, monkeypatch):
     parent, addon = _pair()
     world([parent, addon])
     first = _summary()["digest"]
-    monkeypatch.setattr("provider_hub.consent.sandbox_status", lambda: {"workers_sandboxed": False})
+    monkeypatch.setattr(
+        "provider_hub.consent.sandbox_status", lambda: {"workers_sandboxed": False}
+    )
 
     assert _summary()["digest"] == first
 
 
-@pytest.mark.parametrize("change", [
-    lambda parent, addon: addon.update(permissions=["media_read", "network", "data_dir"]),
-    lambda parent, addon: addon.update(endpoints=["https://elsewhere.example.org:443"]),
-    lambda parent, addon: parent.update(bundle_sha256="c" * 64),
-    lambda parent, addon: addon.update(requires=["host.ffmpeg.v1"]),
-])
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda parent, addon: addon.update(
+            permissions=["media_read", "network", "data_dir"]
+        ),
+        lambda parent, addon: addon.update(
+            endpoints=["https://elsewhere.example.org:443"]
+        ),
+        lambda parent, addon: parent.update(bundle_sha256="c" * 64),
+        lambda parent, addon: addon.update(requires=["host.ffmpeg.v1"]),
+    ],
+)
 def test_the_digest_changes_when_anything_shown_changes(world, change):
     parent, addon = _pair()
     world([parent, addon])
@@ -196,7 +262,9 @@ def test_the_digest_changes_when_a_dependency_gets_installed_in_between(world):
 # --- the install request -------------------------------------------------------------------------
 
 
-def test_an_install_with_a_stale_digest_is_refused_before_anything_is_staged(world, monkeypatch):
+def test_an_install_with_a_stale_digest_is_refused_before_anything_is_staged(
+    world, monkeypatch
+):
     from provider_hub import service
 
     parent, addon = _pair()
@@ -205,14 +273,22 @@ def test_an_install_with_a_stale_digest_is_refused_before_anything_is_staged(wor
     addon["permissions"] = ["media_read", "network", "data_dir"]
     world([parent, addon])
     staged = []
-    monkeypatch.setattr(service, "stage_install", lambda manifest, **kwargs: staged.append(manifest["id"]))
+    monkeypatch.setattr(
+        service,
+        "stage_install",
+        lambda manifest, **kwargs: staged.append(manifest["id"]),
+    )
 
     with pytest.raises(service.ProviderHubConsentError) as error:
-        service.install_catalog_entry("official", "addon", "1.0.0", consent_digest=stale)
+        service.install_catalog_entry(
+            "official", "addon", "1.0.0", consent_digest=stale
+        )
 
     assert error.value.changed and "changed since it was shown" in str(error.value)
     assert staged == []
-    service.install_catalog_entry("official", "addon", "1.0.0", consent_digest=_summary()["digest"])
+    service.install_catalog_entry(
+        "official", "addon", "1.0.0", consent_digest=_summary()["digest"]
+    )
     assert staged == ["parent", "addon"]
 
 
@@ -220,12 +296,21 @@ def test_a_community_entry_produces_an_untrusted_consent_summary(world):
     from provider_hub.service import install_consent
 
     manifest = _plugin("addon")
-    community = {"id": "community", "name": "community", "type": "github", "enabled": True, "trusted": False,
-                 "url": "https://github.com/example/providers/blob/main/catalog.json"}
+    community = {
+        "id": "community",
+        "name": "community",
+        "type": "github",
+        "enabled": True,
+        "trusted": False,
+        "url": "https://github.com/example/providers/blob/main/catalog.json",
+    }
     world([], sources={"community": community})
     from provider_hub.state import load_state, save_state
+
     state = load_state()
-    state["catalog_entries"]["community:plugins:addon:1.0.0"] = _entry(manifest, "community")
+    state["catalog_entries"]["community:plugins:addon:1.0.0"] = _entry(
+        manifest, "community"
+    )
     save_state(state)
 
     summary = install_consent("community", "addon", "1.0.0", catalog_list="plugins")
@@ -247,7 +332,9 @@ def client(monkeypatch, tmp_path, service_kind):
         raise AssertionError("Unexpected network access during consent API tests")
 
     monkeypatch.setattr(requests.Session, "request", no_network)
-    monkeypatch.setattr("app.check_update._fetch_repo_releases", lambda *args, **kwargs: [])
+    monkeypatch.setattr(
+        "app.check_update._fetch_repo_releases", lambda *args, **kwargs: []
+    )
     from api import api_bp
     from app.config import settings
 
@@ -258,24 +345,46 @@ def client(monkeypatch, tmp_path, service_kind):
     return app.test_client()
 
 
-def test_the_consent_endpoint_serves_the_summary_and_the_install_checks_its_digest(client, world, monkeypatch):
+def test_the_consent_endpoint_serves_the_summary_and_the_install_checks_its_digest(
+    client, world, monkeypatch
+):
     from provider_hub import jobs as hub_jobs
 
     parent, addon = _pair()
     world([parent, addon])
     queued = []
-    monkeypatch.setattr(hub_jobs, "_enqueue", lambda label, func, kwargs: queued.append((func, kwargs)) or "job-1")
+    monkeypatch.setattr(
+        hub_jobs,
+        "_enqueue",
+        lambda label, func, kwargs: queued.append((func, kwargs)) or "job-1",
+    )
     body = {"source": "official", "id": "addon", "version": "1.0.0"}
 
-    summary = client.get("/api/plugins/catalog/consent?source=official&id=addon&version=1.0.0", headers=KEYED)
+    summary = client.get(
+        "/api/plugins/catalog/consent?source=official&id=addon&version=1.0.0",
+        headers=KEYED,
+    )
     missing = client.post("/api/plugins/installations", json=body, headers=KEYED)
-    wrong = client.post("/api/plugins/installations", json={**body, "consent": "sha256:" + "0" * 64}, headers=KEYED)
-    accepted = client.post("/api/plugins/installations", json={**body, "consent": summary.json["digest"]},
-                           headers=KEYED)
+    wrong = client.post(
+        "/api/plugins/installations",
+        json={**body, "consent": "sha256:" + "0" * 64},
+        headers=KEYED,
+    )
+    accepted = client.post(
+        "/api/plugins/installations",
+        json={**body, "consent": summary.json["digest"]},
+        headers=KEYED,
+    )
 
-    assert summary.status_code == 200 and [m["id"] for m in summary.json["members"]] == ["parent", "addon"]
-    assert missing.status_code == 400 and "needs your consent" in missing.get_data(as_text=True)
-    assert wrong.status_code == 409 and "changed since it was shown" in wrong.get_data(as_text=True)
+    assert summary.status_code == 200 and [
+        m["id"] for m in summary.json["members"]
+    ] == ["parent", "addon"]
+    assert missing.status_code == 400 and "needs your consent" in missing.get_data(
+        as_text=True
+    )
+    assert wrong.status_code == 409 and "changed since it was shown" in wrong.get_data(
+        as_text=True
+    )
     assert accepted.status_code == 202
     assert [kwargs["consent"] for _func, kwargs in queued] == [summary.json["digest"]]
 
@@ -283,9 +392,14 @@ def test_the_consent_endpoint_serves_the_summary_and_the_install_checks_its_dige
 def test_the_consent_endpoint_refuses_an_entry_that_cannot_be_installed(client, world):
     world([_plugin("addon", extends={"id": "gone", "capability": "gone.v1"})])
 
-    refused = client.get("/api/plugins/catalog/consent?source=official&id=addon&version=1.0.0", headers=KEYED)
+    refused = client.get(
+        "/api/plugins/catalog/consent?source=official&id=addon&version=1.0.0",
+        headers=KEYED,
+    )
 
-    assert refused.status_code == 400 and "extends gone" in refused.get_data(as_text=True)
+    assert refused.status_code == 400 and "extends gone" in refused.get_data(
+        as_text=True
+    )
 
 
 def test_removing_a_plugin_another_depends_on_is_refused_by_the_route(client, world):
@@ -294,17 +408,27 @@ def test_removing_a_plugin_another_depends_on_is_refused_by_the_route(client, wo
 
     refused = client.delete("/api/plugins/installations/parent", headers=KEYED)
 
-    assert refused.status_code == 400 and "addon depends on it" in refused.get_data(as_text=True)
+    assert refused.status_code == 400 and "addon depends on it" in refused.get_data(
+        as_text=True
+    )
 
 
 # --- updates ask again only for what is new ---------------------------------------------------------
 
 
 def _update_world(world, old, new, installed_extra=(), extra_manifests=()):
-    source = "official_plugins" if old.get("kind", "subtitle_provider") != "subtitle_provider" else "official"
+    source = (
+        "official_plugins"
+        if old.get("kind", "subtitle_provider") != "subtitle_provider"
+        else "official"
+    )
     installations = _installed(old, source_id=source)
     for manifest in installed_extra:
-        m_source = "official_plugins" if manifest.get("kind", "subtitle_provider") != "subtitle_provider" else "official"
+        m_source = (
+            "official_plugins"
+            if manifest.get("kind", "subtitle_provider") != "subtitle_provider"
+            else "official"
+        )
         installations.update(_installed(manifest, source_id=m_source))
     world([new, *extra_manifests], installations, source=source)
 
@@ -316,23 +440,69 @@ def _delta():
 
 
 def test_an_update_that_adds_nothing_asks_for_nothing(world):
-    old = _plugin("addon", "1.0.0", permissions=["network"], endpoints=["https://api.example.org:443"])
-    new = _plugin("addon", "1.1.0", permissions=["network"], endpoints=["https://api.example.org:443"],
-                  dependencies={"requirements": [{"name": "newpkg", "version": "1.0", "hashes": ["sha256:" + "a" * 64]}]})
+    old = _plugin(
+        "addon",
+        "1.0.0",
+        permissions=["network"],
+        endpoints=["https://api.example.org:443"],
+    )
+    new = _plugin(
+        "addon",
+        "1.1.0",
+        permissions=["network"],
+        endpoints=["https://api.example.org:443"],
+        dependencies={
+            "requirements": [
+                {"name": "newpkg", "version": "1.0", "hashes": ["sha256:" + "a" * 64]}
+            ]
+        },
+    )
     _update_world(world, old, new)
 
     assert _delta()["needs_consent"] is False
 
 
-@pytest.mark.parametrize("fields,section", [
-    ({"endpoints": ["https://api.example.org:443", "https://new.example.org:443"]}, "destinations"),
-    ({"endpoints": ["https://api.example.org:443"], "permissions": ["network", "media_read"]}, "permissions"),
-    ({"endpoints": ["https://api.example.org:443"], "permissions": ["network"],
-      "settings_version": 1, "settings": {"fields": [{"key": "address", "type": "text", "destination": True}]}},
-     "destination_fields"),
-])
-def test_an_update_that_adds_a_destination_or_a_permission_asks_again(world, fields, section):
-    old = _plugin("addon", "1.0.0", permissions=["network"], endpoints=["https://api.example.org:443"])
+@pytest.mark.parametrize(
+    "fields,section",
+    [
+        (
+            {
+                "endpoints": [
+                    "https://api.example.org:443",
+                    "https://new.example.org:443",
+                ]
+            },
+            "destinations",
+        ),
+        (
+            {
+                "endpoints": ["https://api.example.org:443"],
+                "permissions": ["network", "media_read"],
+            },
+            "permissions",
+        ),
+        (
+            {
+                "endpoints": ["https://api.example.org:443"],
+                "permissions": ["network"],
+                "settings_version": 1,
+                "settings": {
+                    "fields": [{"key": "address", "type": "text", "destination": True}]
+                },
+            },
+            "destination_fields",
+        ),
+    ],
+)
+def test_an_update_that_adds_a_destination_or_a_permission_asks_again(
+    world, fields, section
+):
+    old = _plugin(
+        "addon",
+        "1.0.0",
+        permissions=["network"],
+        endpoints=["https://api.example.org:443"],
+    )
     world_fields = {"permissions": ["network"], **fields}
     new = _plugin("addon", "1.1.0", **world_fields)
     _update_world(world, old, new)
@@ -352,33 +522,64 @@ def test_an_update_that_joins_a_plugin_to_the_closure_asks_again(world):
 
     assert delta["needs_consent"] is True
     # What joins is shown in full, not as a name.
-    assert [(item["id"], item["version"], item["permissions"], item["destinations"], item["binaries"])
-            for item in delta["added"]["plugins"]] == [("helper", "1.0.0", [], [], [])]
+    assert [
+        (
+            item["id"],
+            item["version"],
+            item["permissions"],
+            item["destinations"],
+            item["binaries"],
+        )
+        for item in delta["added"]["plugins"]
+    ] == [("helper", "1.0.0", [], [], [])]
 
 
-def test_an_update_that_needs_consent_is_not_staged_without_its_digest_and_is_with_it(world, monkeypatch):
+def test_an_update_that_needs_consent_is_not_staged_without_its_digest_and_is_with_it(
+    world, monkeypatch
+):
     from provider_hub import service
 
     old = _plugin("addon", "1.0.0")
-    new = _plugin("addon", "1.1.0", permissions=["network"], endpoints=["https://new.example.org:443"])
+    new = _plugin(
+        "addon",
+        "1.1.0",
+        permissions=["network"],
+        endpoints=["https://new.example.org:443"],
+    )
     _update_world(world, old, new)
     staged = []
-    monkeypatch.setattr(service, "stage_install",
-                        lambda manifest, **kwargs: staged.append(manifest["version"]) or {"state": "staged"})
+    monkeypatch.setattr(
+        service,
+        "stage_install",
+        lambda manifest, **kwargs: (
+            staged.append(manifest["version"]) or {"state": "staged"}
+        ),
+    )
 
     refused = service.apply_update("addon")
-    assert staged == [] and refused["last_error"].startswith("This update needs your consent first")
+    assert staged == [] and refused["last_error"].startswith(
+        "This update needs your consent first"
+    )
     assert "https://new.example.org:443" in refused["last_error"]
 
-    service.apply_update("addon", consent_digest=service.update_consent("addon")["digest"])
+    service.apply_update(
+        "addon", consent_digest=service.update_consent("addon")["digest"]
+    )
     assert staged == ["1.1.0"]
 
 
-def test_the_update_check_lists_what_needs_consent_and_the_route_serves_the_delta(client, world, monkeypatch):
+def test_the_update_check_lists_what_needs_consent_and_the_route_serves_the_delta(
+    client, world, monkeypatch
+):
     from provider_hub import service
 
     old = _plugin("addon", "1.0.0")
-    new = _plugin("addon", "1.1.0", permissions=["network"], endpoints=["https://new.example.org:443"])
+    new = _plugin(
+        "addon",
+        "1.1.0",
+        permissions=["network"],
+        endpoints=["https://new.example.org:443"],
+    )
     _update_world(world, old, new)
 
     details = service.check_updates()["details"]
@@ -386,8 +587,12 @@ def test_the_update_check_lists_what_needs_consent_and_the_route_serves_the_delt
 
     assert details["updates_available"] == 1 and details["needs_consent"] == ["addon"]
     assert delta.status_code == 200 and delta.json["added"]["permissions"] == [
-        {"name": "network", "mark": "enforced"}]
-    assert client.get("/api/plugins/updates/consent?id=ghost", headers=KEYED).status_code == 404
+        {"name": "network", "mark": "enforced"}
+    ]
+    assert (
+        client.get("/api/plugins/updates/consent?id=ghost", headers=KEYED).status_code
+        == 404
+    )
 
 
 # --- a closure with a plugin that is not a subtitle provider ----------------------------------------------
@@ -400,43 +605,75 @@ def _subtitle_with_service():
     return helper, subtitle
 
 
-def test_a_provider_that_pulls_in_another_kind_needs_consent_to_install(world, monkeypatch):
+def test_a_provider_that_pulls_in_another_kind_needs_consent_to_install(
+    world, monkeypatch
+):
     from provider_hub import service
 
     helper, subtitle = _subtitle_with_service()
     world([helper, subtitle])
     staged = []
-    monkeypatch.setattr(service, "stage_install", lambda manifest, **kwargs: staged.append(manifest.get("id")))
+    monkeypatch.setattr(
+        service,
+        "stage_install",
+        lambda manifest, **kwargs: staged.append(manifest.get("id")),
+    )
 
     summary = _summary("closuresub")
-    assert [member["kind"] for member in summary["members"]] == ["test_service", "subtitle_provider"]
-    assert service.install_needs_consent("official", "closuresub", "1.0.0", catalog_list="plugins") is True
+    assert [member["kind"] for member in summary["members"]] == [
+        "test_service",
+        "subtitle_provider",
+    ]
+    assert (
+        service.install_needs_consent(
+            "official", "closuresub", "1.0.0", catalog_list="plugins"
+        )
+        is True
+    )
     with pytest.raises(service.ProviderHubConsentError, match="needs your consent"):
-        service.check_install_consent(None, "official", "closuresub", "1.0.0", catalog_list="plugins")
+        service.check_install_consent(
+            None, "official", "closuresub", "1.0.0", catalog_list="plugins"
+        )
     # The install job refuses it as well, however it was queued.
     with pytest.raises(service.ProviderHubConsentError, match="needs your consent"):
         service.install_catalog_entry("official", "closuresub", "1.0.0")
     assert staged == []
-    service.install_catalog_entry("official", "closuresub", "1.0.0", consent_digest=summary["digest"])
+    service.install_catalog_entry(
+        "official", "closuresub", "1.0.0", consent_digest=summary["digest"]
+    )
     assert staged == ["helper", "closuresub"]
 
 
-def test_the_subtitle_hub_route_refuses_a_provider_whose_closure_has_another_kind(client, world, monkeypatch):
+def test_the_subtitle_hub_route_refuses_a_provider_whose_closure_has_another_kind(
+    client, world, monkeypatch
+):
     from provider_hub import jobs as hub_jobs
 
     helper, subtitle = _subtitle_with_service()
     world([helper, subtitle])
     queued = []
-    monkeypatch.setattr(hub_jobs, "_enqueue", lambda label, func, kwargs: queued.append(func) or "job-1")
+    monkeypatch.setattr(
+        hub_jobs, "_enqueue", lambda label, func, kwargs: queued.append(func) or "job-1"
+    )
 
-    refused = client.post("/api/provider-hub/installations",
-                          json={"source": "official", "provider_id": "closuresub", "version": "1.0.0"},
-                          headers=KEYED)
-    over_plugins = client.post("/api/plugins/installations",
-                               json={"source": "official", "id": "closuresub", "version": "1.0.0"}, headers=KEYED)
+    refused = client.post(
+        "/api/provider-hub/installations",
+        json={"source": "official", "provider_id": "closuresub", "version": "1.0.0"},
+        headers=KEYED,
+    )
+    over_plugins = client.post(
+        "/api/plugins/installations",
+        json={"source": "official", "id": "closuresub", "version": "1.0.0"},
+        headers=KEYED,
+    )
 
-    assert refused.status_code == 400 and "subtitle providers only" in refused.get_data(as_text=True)
-    assert over_plugins.status_code == 400 and "needs your consent" in over_plugins.get_data(as_text=True)
+    assert refused.status_code == 400 and "subtitle providers only" in refused.get_data(
+        as_text=True
+    )
+    assert (
+        over_plugins.status_code == 400
+        and "needs your consent" in over_plugins.get_data(as_text=True)
+    )
     assert queued == []
 
 
@@ -446,20 +683,35 @@ def test_a_plain_subtitle_provider_still_installs_without_consent(world, monkeyp
     plain = provider_manifest_v2("plainsub")
     world([plain])
     staged = []
-    monkeypatch.setattr(service, "stage_install", lambda manifest, **kwargs: staged.append(manifest.get("id")))
+    monkeypatch.setattr(
+        service,
+        "stage_install",
+        lambda manifest, **kwargs: staged.append(manifest.get("id")),
+    )
 
-    assert service.install_needs_consent("official", "plainsub", "1.0.0", catalog_list="plugins") is False
+    assert (
+        service.install_needs_consent(
+            "official", "plainsub", "1.0.0", catalog_list="plugins"
+        )
+        is False
+    )
     service.install_catalog_entry("official", "plainsub", "1.0.0")
     assert staged == ["plainsub"]
 
 
-def test_an_empty_closure_is_refused_with_its_reason_and_never_summarised(world, monkeypatch):
+def test_an_empty_closure_is_refused_with_its_reason_and_never_summarised(
+    world, monkeypatch
+):
     from provider_hub import service
     from provider_hub.closure import Closure
     from provider_hub.consent import install_summary
 
     world([_plugin("addon")])
-    monkeypatch.setattr(service, "_closure_of", lambda *args, **kwargs: Closure(unresolved=["nothing resolves"]))
+    monkeypatch.setattr(
+        service,
+        "_closure_of",
+        lambda *args, **kwargs: Closure(unresolved=["nothing resolves"]),
+    )
 
     with pytest.raises(service.ProviderHubInstallError, match="nothing resolves"):
         _summary()
@@ -470,7 +722,9 @@ def test_an_empty_closure_is_refused_with_its_reason_and_never_summarised(world,
 # --- updates stage what the new release needs, and say why a block is a block --------------------------------
 
 
-def test_an_update_stages_the_plugins_the_new_release_needs_before_the_plugin(world, monkeypatch):
+def test_an_update_stages_the_plugins_the_new_release_needs_before_the_plugin(
+    world, monkeypatch
+):
     from provider_hub import service
 
     old = _plugin("addon", "1.0.0")
@@ -478,17 +732,24 @@ def test_an_update_stages_the_plugins_the_new_release_needs_before_the_plugin(wo
     new = _plugin("addon", "1.1.0", requires=["translit.v1"])
     _update_world(world, old, new, extra_manifests=[helper])
     staged = []
-    monkeypatch.setattr(service, "stage_install",
-                        lambda manifest, **kwargs: staged.append(manifest["id"]) or {"state": "staged"})
+    monkeypatch.setattr(
+        service,
+        "stage_install",
+        lambda manifest, **kwargs: staged.append(manifest["id"]) or {"state": "staged"},
+    )
 
     refused = service.apply_update("addon")
     assert staged == [] and "needs your consent" in refused["last_error"]
-    service.apply_update("addon", consent_digest=service.update_consent("addon")["digest"])
+    service.apply_update(
+        "addon", consent_digest=service.update_consent("addon")["digest"]
+    )
 
     assert staged == ["helper", "addon"]
 
 
-def test_an_update_of_a_provider_that_would_pull_in_another_kind_asks_for_consent(world, monkeypatch):
+def test_an_update_of_a_provider_that_would_pull_in_another_kind_asks_for_consent(
+    world, monkeypatch
+):
     from provider_hub import service
 
     helper = _plugin("helper", provides=["translit.v1"])
@@ -497,22 +758,30 @@ def test_an_update_of_a_provider_that_would_pull_in_another_kind_asks_for_consen
     new["requires"] = ["translit.v1"]
     world([new, helper], {**_installed(old, kind="subtitle_provider")})
     staged = []
-    monkeypatch.setattr(service, "stage_install",
-                        lambda manifest, **kwargs: staged.append(manifest["id"]) or {"state": "staged"})
+    monkeypatch.setattr(
+        service,
+        "stage_install",
+        lambda manifest, **kwargs: staged.append(manifest["id"]) or {"state": "staged"},
+    )
 
     refused = service.apply_update("closuresub")
 
     assert staged == [] and "needs your consent" in refused["last_error"]
 
 
-@pytest.mark.parametrize("profile,media_mark", [
-    ({"enabled": True, "state": "enforced"}, "enforced"),
-    ({"enabled": True, "state": "partial"}, "declared"),
-    ({"enabled": True, "state": "pending"}, "declared"),
-    ({"enabled": False, "state": "off"}, "declared"),
-    (None, "declared"),
-])
-def test_the_consent_marks_each_kind_against_its_own_sandbox(world, monkeypatch, profile, media_mark):
+@pytest.mark.parametrize(
+    "profile,media_mark",
+    [
+        ({"enabled": True, "state": "enforced"}, "enforced"),
+        ({"enabled": True, "state": "partial"}, "declared"),
+        ({"enabled": True, "state": "pending"}, "declared"),
+        ({"enabled": False, "state": "off"}, "declared"),
+        (None, "declared"),
+    ],
+)
+def test_the_consent_marks_each_kind_against_its_own_sandbox(
+    world, monkeypatch, profile, media_mark
+):
     from provider_hub import service
 
     helper, subtitle = _subtitle_with_service()
@@ -520,38 +789,70 @@ def test_the_consent_marks_each_kind_against_its_own_sandbox(world, monkeypatch,
     subtitle["permissions"] = ["media_read", "network"]
     old = provider_manifest_v2("closuresub", "0.9.0")
     world([helper, subtitle], _installed(old))
-    monkeypatch.setattr("provider_hub.consent.sandbox_status", lambda: {**SANDBOX, "providers": profile})
-    expected = [{"name": "media_read", "mark": media_mark}, {"name": "network", "mark": "declared"}]
+    monkeypatch.setattr(
+        "provider_hub.consent.sandbox_status", lambda: {**SANDBOX, "providers": profile}
+    )
+    expected = [
+        {"name": "media_read", "mark": media_mark},
+        {"name": "network", "mark": "declared"},
+    ]
 
     summary = _summary("closuresub")
     delta = service.update_consent("closuresub")
 
-    assert summary["members"][0]["permissions"] == [{"name": "network", "mark": "enforced"}]
+    assert summary["members"][0]["permissions"] == [
+        {"name": "network", "mark": "enforced"}
+    ]
     assert summary["members"][1]["permissions"] == expected
     assert summary["permissions"] == expected
     assert delta["added"]["permissions"] == expected
-    assert delta["added"]["plugins"][0]["permissions"] == [{"name": "network", "mark": "enforced"}]
+    assert delta["added"]["plugins"][0]["permissions"] == [
+        {"name": "network", "mark": "enforced"}
+    ]
 
 
-@pytest.mark.parametrize("fields,section", [
-    ({"endpoints": ["https://subtitles.example.org:443"]}, "destinations"),
-    ({"permissions": ["media_read"]}, "permissions"),
-    ({"runtime": {"artifact": "archive", "process": "worker"}, "platforms": ["linux-x86_64"]}, "binaries"),
-])
-def test_a_schema_two_provider_update_asks_again_before_staging(client, world, monkeypatch, fields, section):
+@pytest.mark.parametrize(
+    "fields,section",
+    [
+        ({"endpoints": ["https://subtitles.example.org:443"]}, "destinations"),
+        ({"permissions": ["media_read"]}, "permissions"),
+        (
+            {
+                "runtime": {"artifact": "archive", "process": "worker"},
+                "platforms": ["linux-x86_64"],
+            },
+            "binaries",
+        ),
+    ],
+)
+def test_a_schema_two_provider_update_asks_again_before_staging(
+    client, world, monkeypatch, fields, section
+):
     from provider_hub import jobs, service
     from provider_hub.compatibility import AVAILABLE_RUNTIMES, HostFacts
 
-    monkeypatch.setattr(service, "current_host", lambda: HostFacts(
-        None, "linux-x86_64", AVAILABLE_RUNTIMES | {("archive", "worker")}))
+    monkeypatch.setattr(
+        service,
+        "current_host",
+        lambda: HostFacts(
+            None, "linux-x86_64", AVAILABLE_RUNTIMES | {("archive", "worker")}
+        ),
+    )
     old = provider_manifest_v2("offersub")
     new = provider_manifest_v2("offersub", "1.1.0", **fields)
     _update_world(world, old, new)
     staged = []
     queued = []
-    monkeypatch.setattr(service, "stage_install",
-                        lambda manifest, **kwargs: staged.append(manifest["version"]) or {"state": "staged"})
-    monkeypatch.setattr(jobs, "_enqueue", lambda label, func, kwargs: queued.append(kwargs) or "job-1")
+    monkeypatch.setattr(
+        service,
+        "stage_install",
+        lambda manifest, **kwargs: (
+            staged.append(manifest["version"]) or {"state": "staged"}
+        ),
+    )
+    monkeypatch.setattr(
+        jobs, "_enqueue", lambda label, func, kwargs: queued.append(kwargs) or "job-1"
+    )
 
     details = service.check_updates(kind="subtitle_provider")["details"]
     preview = client.get("/api/plugins/updates/consent?id=offersub", headers=KEYED)
@@ -560,46 +861,75 @@ def test_a_schema_two_provider_update_asks_again_before_staging(client, world, m
     assert preview.status_code == 200 and preview.json["needs_consent"] is True
     assert preview.json["added"][section]
     assert "needs your consent" in service.apply_update("offersub")["last_error"]
-    assert "needs your consent" in service.apply_update("offersub", consent_digest="sha256:" + "0" * 64)["last_error"]
+    assert (
+        "needs your consent"
+        in service.apply_update("offersub", consent_digest="sha256:" + "0" * 64)[
+            "last_error"
+        ]
+    )
     assert staged == []
 
-    accepted = client.post("/api/plugins/updates/apply", json={"id": "offersub", "consent": preview.json["digest"]},
-                           headers=KEYED)
+    accepted = client.post(
+        "/api/plugins/updates/apply",
+        json={"id": "offersub", "consent": preview.json["digest"]},
+        headers=KEYED,
+    )
     assert accepted.status_code == 202
     assert queued[0]["consent"] == preview.json["digest"]
     service.apply_update("offersub", consent_digest=queued[0]["consent"])
     assert staged == ["1.1.0"]
 
 
-@pytest.mark.parametrize("manifest,expected_preview", [(provider_manifest_v1, 404), (provider_manifest_v2, 200)])
+@pytest.mark.parametrize(
+    "manifest,expected_preview",
+    [(provider_manifest_v1, 404), (provider_manifest_v2, 200)],
+)
 def test_a_provider_update_with_no_new_access_still_stages_without_consent(
-    client, world, monkeypatch, manifest, expected_preview,
+    client,
+    world,
+    monkeypatch,
+    manifest,
+    expected_preview,
 ):
     from provider_hub import service
 
     _update_world(world, manifest("offersub"), manifest("offersub", "1.1.0"))
     staged = []
-    monkeypatch.setattr(service, "stage_install",
-                        lambda manifest, **kwargs: staged.append(manifest["version"]) or {"state": "staged"})
+    monkeypatch.setattr(
+        service,
+        "stage_install",
+        lambda manifest, **kwargs: (
+            staged.append(manifest["version"]) or {"state": "staged"}
+        ),
+    )
 
     preview = client.get("/api/plugins/updates/consent?id=offersub", headers=KEYED)
     assert preview.status_code == expected_preview
     if expected_preview == 200:
         assert preview.json["needs_consent"] is False
-    assert service.check_updates(kind="subtitle_provider")["details"]["needs_consent"] == []
+    assert (
+        service.check_updates(kind="subtitle_provider")["details"]["needs_consent"]
+        == []
+    )
     service.apply_update("offersub")
 
     assert staged == ["1.1.0"]
 
 
-def test_a_provider_moving_to_schema_two_asks_for_its_new_permissions(world, monkeypatch):
+def test_a_provider_moving_to_schema_two_asks_for_its_new_permissions(
+    world, monkeypatch
+):
     from provider_hub import service
 
     old = provider_manifest_v1("offersub")
     new = provider_manifest_v2("offersub", "1.1.0", permissions=["network"])
     _update_world(world, old, new)
     staged = []
-    monkeypatch.setattr(service, "stage_install", lambda manifest, **kwargs: staged.append(manifest["version"]))
+    monkeypatch.setattr(
+        service,
+        "stage_install",
+        lambda manifest, **kwargs: staged.append(manifest["version"]),
+    )
 
     delta = service.update_consent("offersub")
     assert delta["needs_consent"] is True
@@ -608,7 +938,9 @@ def test_a_provider_moving_to_schema_two_asks_for_its_new_permissions(world, mon
     assert staged == []
 
 
-def test_an_explicit_provider_replacement_needs_current_consent(client, world, monkeypatch):
+def test_an_explicit_provider_replacement_needs_current_consent(
+    client, world, monkeypatch
+):
     from provider_hub import jobs, service
 
     old = provider_manifest_v2("offersub")
@@ -616,45 +948,79 @@ def test_an_explicit_provider_replacement_needs_current_consent(client, world, m
     _update_world(world, old, new)
     staged = []
     queued = []
-    monkeypatch.setattr(service, "stage_install",
-                        lambda manifest, **kwargs: staged.append(manifest["version"]) or {"state": "staged"})
-    monkeypatch.setattr(jobs, "_enqueue", lambda label, func, kwargs: queued.append(kwargs) or "job-1")
+    monkeypatch.setattr(
+        service,
+        "stage_install",
+        lambda manifest, **kwargs: (
+            staged.append(manifest["version"]) or {"state": "staged"}
+        ),
+    )
+    monkeypatch.setattr(
+        jobs, "_enqueue", lambda label, func, kwargs: queued.append(kwargs) or "job-1"
+    )
     body = {"source": "official", "id": "offersub", "version": "1.1.0"}
     url = "/api/plugins/catalog/consent?source=official&id=offersub&version=1.1.0"
 
     preview = client.get(url, headers=KEYED)
     assert preview.status_code == 200 and preview.json["needs_consent"] is True
     assert preview.json["permissions"] == [{"name": "network", "mark": "declared"}]
-    assert client.post("/api/plugins/installations", json=body, headers=KEYED).status_code == 400
-    legacy = client.post("/api/provider-hub/installations", json={**body, "provider_id": "offersub"}, headers=KEYED)
-    assert legacy.status_code == 400 and "consent is required" in legacy.get_data(as_text=True)
+    assert (
+        client.post("/api/plugins/installations", json=body, headers=KEYED).status_code
+        == 400
+    )
+    legacy = client.post(
+        "/api/provider-hub/installations",
+        json={**body, "provider_id": "offersub"},
+        headers=KEYED,
+    )
+    assert legacy.status_code == 400 and "consent is required" in legacy.get_data(
+        as_text=True
+    )
     assert queued == []
     with pytest.raises(service.ProviderHubConsentError, match="needs your consent"):
         service.install_catalog_entry("official", "offersub", "1.1.0")
     assert staged == []
 
-    approved = client.post("/api/plugins/installations", json={**body, "consent": preview.json["digest"]}, headers=KEYED)
-    assert approved.status_code == 202 and queued[0]["consent"] == preview.json["digest"]
+    approved = client.post(
+        "/api/plugins/installations",
+        json={**body, "consent": preview.json["digest"]},
+        headers=KEYED,
+    )
+    assert (
+        approved.status_code == 202 and queued[0]["consent"] == preview.json["digest"]
+    )
 
     changed = {**new, "endpoints": ["https://subtitles.example.org:443"]}
     _update_world(world, old, changed)
-    with pytest.raises(service.ProviderHubConsentError, match="changed since it was shown"):
-        service.install_catalog_entry("official", "offersub", "1.1.0", consent_digest=queued[0]["consent"])
+    with pytest.raises(
+        service.ProviderHubConsentError, match="changed since it was shown"
+    ):
+        service.install_catalog_entry(
+            "official", "offersub", "1.1.0", consent_digest=queued[0]["consent"]
+        )
     assert staged == []
 
     current = client.get(url, headers=KEYED)
     assert current.json["digest"] != preview.json["digest"]
-    service.install_catalog_entry("official", "offersub", "1.1.0", consent_digest=current.json["digest"])
+    service.install_catalog_entry(
+        "official", "offersub", "1.1.0", consent_digest=current.json["digest"]
+    )
     assert staged == ["1.1.0"]
 
 
-def test_reinstalling_the_same_provider_release_needs_no_new_consent(world, monkeypatch):
+def test_reinstalling_the_same_provider_release_needs_no_new_consent(
+    world, monkeypatch
+):
     from provider_hub import service
 
     manifest = provider_manifest_v2("offersub", permissions=["network"])
     world([manifest], _installed(manifest))
     staged = []
-    monkeypatch.setattr(service, "stage_install", lambda release, **kwargs: staged.append(release["version"]))
+    monkeypatch.setattr(
+        service,
+        "stage_install",
+        lambda release, **kwargs: staged.append(release["version"]),
+    )
 
     assert service.install_needs_consent("official", "offersub", "1.0.0") is False
     service.install_catalog_entry("official", "offersub", "1.0.0")
@@ -667,12 +1033,21 @@ def test_an_update_blocked_by_an_expired_catalog_says_so(world, monkeypatch):
 
     old = _plugin("addon", "1.0.0")
     expired = verified_official_source(
-        id="official_plugins", name="Official Bazarr Plugin Catalog",
+        id="official_plugins",
+        name="Official Bazarr Plugin Catalog",
         url="https://github.com/LavX/bazarr-plugin-catalog/blob/main/catalog.json",
-        last_checked_at="2026-01-01T00:00:00Z", catalog_signature="verified", catalog_channel="main",
-        catalog_signed_version=1, catalog_expires_at="2020-01-01T00:00:00Z")
-    world([_plugin("addon", "1.1.0")], _installed(old, source_id="official_plugins"),
-          sources={"official_plugins": expired}, source="official_plugins")
+        last_checked_at="2026-01-01T00:00:00Z",
+        catalog_signature="verified",
+        catalog_channel="main",
+        catalog_signed_version=1,
+        catalog_expires_at="2020-01-01T00:00:00Z",
+    )
+    world(
+        [_plugin("addon", "1.1.0")],
+        _installed(old, source_id="official_plugins"),
+        sources={"official_plugins": expired},
+        source="official_plugins",
+    )
 
     refused = service.apply_update("addon")
 
@@ -684,8 +1059,12 @@ def test_an_update_blocked_by_an_expired_catalog_says_so(world, monkeypatch):
 
 def _helper_update_world(world):
     old = _plugin("addon", "1.0.0")
-    helper = _plugin("helper", provides=["translit.v1"], permissions=["network"],
-                     endpoints=["https://helper.example.org:443"])
+    helper = _plugin(
+        "helper",
+        provides=["translit.v1"],
+        permissions=["network"],
+        endpoints=["https://helper.example.org:443"],
+    )
     new = _plugin("addon", "1.1.0", requires=["translit.v1"])
     _update_world(world, old, new, extra_manifests=[helper])
     return helper
@@ -696,28 +1075,44 @@ def test_the_update_consent_shows_each_joining_plugin_in_full(world):
 
     [joining] = _delta()["added"]["plugins"]
 
-    assert (joining["id"], joining["version"], joining["kind"]) == ("helper", "1.0.0", "test_service")
+    assert (joining["id"], joining["version"], joining["kind"]) == (
+        "helper",
+        "1.0.0",
+        "test_service",
+    )
     assert joining["permissions"] == [{"name": "network", "mark": "enforced"}]
     assert joining["destinations"] == ["https://helper.example.org:443"]
 
 
-@pytest.mark.parametrize("change", [
-    lambda helper: helper.update(permissions=["network", "media_read"]),
-    lambda helper: helper.update(endpoints=["https://other.example.org:443"]),
-    lambda helper: helper.update(bundle_sha256="c" * 64),
-    lambda helper: helper.update(version="1.0.1"),
-])
-def test_an_update_whose_dependency_changed_after_the_consent_is_not_staged(world, monkeypatch, change):
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda helper: helper.update(permissions=["network", "media_read"]),
+        lambda helper: helper.update(endpoints=["https://other.example.org:443"]),
+        lambda helper: helper.update(bundle_sha256="c" * 64),
+        lambda helper: helper.update(version="1.0.1"),
+    ],
+)
+def test_an_update_whose_dependency_changed_after_the_consent_is_not_staged(
+    world, monkeypatch, change
+):
     from provider_hub import service
 
     helper = _helper_update_world(world)
     digest = service.update_consent("addon")["digest"]
     change(helper)
-    _update_world(world, _plugin("addon", "1.0.0"), _plugin("addon", "1.1.0", requires=["translit.v1"]),
-                  extra_manifests=[helper])
+    _update_world(
+        world,
+        _plugin("addon", "1.0.0"),
+        _plugin("addon", "1.1.0", requires=["translit.v1"]),
+        extra_manifests=[helper],
+    )
     staged = []
-    monkeypatch.setattr(service, "stage_install",
-                        lambda manifest, **kwargs: staged.append(manifest["id"]) or {"state": "staged"})
+    monkeypatch.setattr(
+        service,
+        "stage_install",
+        lambda manifest, **kwargs: staged.append(manifest["id"]) or {"state": "staged"},
+    )
 
     refused = service.apply_update("addon", consent_digest=digest)
 
@@ -747,10 +1142,14 @@ def staging(tmp_path, monkeypatch):
 
     monkeypatch.setattr(service, "_fetch_bundle", fetch)
     monkeypatch.setattr(service, "PluginEnvironment", FakeEnvironment)
-    monkeypatch.setattr(service, "python_executable", lambda env_path: tmp_path / "python")
+    monkeypatch.setattr(
+        service, "python_executable", lambda env_path: tmp_path / "python"
+    )
 
 
-def test_a_failed_install_discards_the_dependencies_it_staged_in_the_same_call(world, staging):
+def test_a_failed_install_discards_the_dependencies_it_staged_in_the_same_call(
+    world, staging
+):
     from provider_hub import service
     from provider_hub.state import load_state
 
@@ -759,14 +1158,18 @@ def test_a_failed_install_discards_the_dependencies_it_staged_in_the_same_call(w
     digest = _summary()["digest"]
 
     with pytest.raises(service.ProviderHubInstallError, match="download failed"):
-        service.install_catalog_entry("official", "addon", "1.0.0", consent_digest=digest)
+        service.install_catalog_entry(
+            "official", "addon", "1.0.0", consent_digest=digest
+        )
 
     installations = load_state()["installations"]
     assert "parent" not in installations
     assert installations["addon"]["state"] == "failed"
 
 
-def test_a_failed_update_discards_the_dependencies_it_staged_in_the_same_call(world, staging):
+def test_a_failed_update_discards_the_dependencies_it_staged_in_the_same_call(
+    world, staging
+):
     from provider_hub import service
     from provider_hub.state import load_state
 
@@ -775,15 +1178,21 @@ def test_a_failed_update_discards_the_dependencies_it_staged_in_the_same_call(wo
     new = _plugin("addon", "1.1.0", requires=["translit.v1"])
     _update_world(world, old, new, extra_manifests=[helper])
 
-    service.apply_update("addon", consent_digest=service.update_consent("addon")["digest"])
+    service.apply_update(
+        "addon", consent_digest=service.update_consent("addon")["digest"]
+    )
 
     installations = load_state()["installations"]
     assert "helper" not in installations
-    assert installations["addon"]["active_version"] == "1.0.0" and installations["addon"]["staged_version"] is None
+    assert (
+        installations["addon"]["active_version"] == "1.0.0"
+        and installations["addon"]["staged_version"] is None
+    )
 
 
 def test_a_second_member_that_fails_takes_the_first_with_it_and_leaves_no_row_of_its_own(
-        world, staging, monkeypatch):
+    world, staging, monkeypatch
+):
     from provider_hub import service
     from provider_hub.state import load_state
 
@@ -802,12 +1211,16 @@ def test_a_second_member_that_fails_takes_the_first_with_it_and_leaves_no_row_of
     monkeypatch.setattr(service, "_fetch_bundle", fetch)
 
     with pytest.raises(service.ProviderHubInstallError, match="parent download failed"):
-        service.install_catalog_entry("official", "addon", "1.0.0", consent_digest=digest)
+        service.install_catalog_entry(
+            "official", "addon", "1.0.0", consent_digest=digest
+        )
 
     assert set(load_state()["installations"]) == set()
 
 
-def test_a_failed_update_discards_a_dependency_even_when_the_active_release_already_needed_it(world, staging):
+def test_a_failed_update_discards_a_dependency_even_when_the_active_release_already_needed_it(
+    world, staging
+):
     from provider_hub import service
     from provider_hub.state import load_state
 
@@ -816,14 +1229,18 @@ def test_a_failed_update_discards_a_dependency_even_when_the_active_release_alre
     new = _plugin("addon", "1.1.0", requires=["translit.v1"])
     _update_world(world, old, new, extra_manifests=[helper])
 
-    service.apply_update("addon", consent_digest=service.update_consent("addon")["digest"])
+    service.apply_update(
+        "addon", consent_digest=service.update_consent("addon")["digest"]
+    )
 
     installations = load_state()["installations"]
     assert "helper" not in installations
     assert installations["addon"]["staged_version"] is None
 
 
-def test_a_failed_install_keeps_a_dependency_another_plugin_adopted_in_the_meantime(world, staging, monkeypatch):
+def test_a_failed_install_keeps_a_dependency_another_plugin_adopted_in_the_meantime(
+    world, staging, monkeypatch
+):
     from provider_hub import service
     from provider_hub.state import load_state, mutate_state
 
@@ -844,15 +1261,22 @@ def test_a_failed_install_keeps_a_dependency_another_plugin_adopted_in_the_meant
     monkeypatch.setattr(service, "_fetch_bundle", fetch)
 
     with pytest.raises(service.ProviderHubInstallError, match="download failed"):
-        service.install_catalog_entry("official", "addon", "1.0.0", consent_digest=digest)
+        service.install_catalog_entry(
+            "official", "addon", "1.0.0", consent_digest=digest
+        )
 
     # The parent had no outside dependent and went; the helper had one and stays. The failed root keeps its
     # failed row, as it always did.
     installations = load_state()["installations"]
-    assert set(installations) == {"helper", "other", "addon"} and installations["addon"]["state"] == "failed"
+    assert (
+        set(installations) == {"helper", "other", "addon"}
+        and installations["addon"]["state"] == "failed"
+    )
 
 
-def test_a_root_that_stays_staged_keeps_its_dependencies(tmp_path, monkeypatch, service_kind):
+def test_a_root_that_stays_staged_keeps_its_dependencies(
+    tmp_path, monkeypatch, service_kind
+):
     from provider_hub import service
     from provider_hub.state import load_state
 
@@ -865,15 +1289,31 @@ def test_a_root_that_stays_staged_keeps_its_dependencies(tmp_path, monkeypatch, 
             (tmp_path / "env" / "bin" / "python").write_text("", encoding="utf-8")
             return tmp_path / "env"
 
-    monkeypatch.setattr(service, "_fetch_bundle", lambda manifest, deadline=None: tmp_path / "bundle")
+    monkeypatch.setattr(
+        service, "_fetch_bundle", lambda manifest, deadline=None: tmp_path / "bundle"
+    )
     monkeypatch.setattr(service, "PluginEnvironment", FakeEnvironment)
-    monkeypatch.setattr(service, "python_executable", lambda env_path: tmp_path / "python")
+    monkeypatch.setattr(
+        service, "python_executable", lambda env_path: tmp_path / "python"
+    )
     parent, addon = _pair()
-    entries = {f"official:plugins:{m['id']}:{m['version']}": _entry(m) for m in (parent, addon)}
-    monkeypatch.setenv("BAZARR_PROVIDER_HUB_STATE", str(write_state(
-        tmp_path / "state.json",
-        catalog_sources={"official": verified_official_source(last_checked_at="2026-01-01T00:00:00Z")},
-        catalog_entries=entries)))
+    entries = {
+        f"official:plugins:{m['id']}:{m['version']}": _entry(m) for m in (parent, addon)
+    }
+    monkeypatch.setenv(
+        "BAZARR_PROVIDER_HUB_STATE",
+        str(
+            write_state(
+                tmp_path / "state.json",
+                catalog_sources={
+                    "official": verified_official_source(
+                        last_checked_at="2026-01-01T00:00:00Z"
+                    )
+                },
+                catalog_entries=entries,
+            )
+        ),
+    )
     digest = _summary()["digest"]
     real = service_kind.on_installed
 
@@ -884,13 +1324,20 @@ def test_a_root_that_stays_staged_keeps_its_dependencies(tmp_path, monkeypatch, 
     monkeypatch.setattr(service_kind, "on_installed", on_installed)
 
     with pytest.raises(service.ProviderHubSettingsError):
-        service.install_catalog_entry("official", "addon", "1.0.0", consent_digest=digest)
+        service.install_catalog_entry(
+            "official", "addon", "1.0.0", consent_digest=digest
+        )
 
     installations = load_state()["installations"]
-    assert set(installations) == {"parent", "addon"} and installations["addon"]["state"] == "staged"
+    assert (
+        set(installations) == {"parent", "addon"}
+        and installations["addon"]["state"] == "staged"
+    )
 
 
-def test_a_failed_install_keeps_an_adopted_intermediate_member_and_what_it_depends_on(world, staging, monkeypatch):
+def test_a_failed_install_keeps_an_adopted_intermediate_member_and_what_it_depends_on(
+    world, staging, monkeypatch
+):
     from provider_hub import service
     from provider_hub.state import load_state, mutate_state
 
@@ -911,13 +1358,17 @@ def test_a_failed_install_keeps_an_adopted_intermediate_member_and_what_it_depen
     monkeypatch.setattr(service, "_fetch_bundle", fetch)
 
     with pytest.raises(service.ProviderHubInstallError, match="download failed"):
-        service.install_catalog_entry("official", "addon", "1.0.0", consent_digest=digest)
+        service.install_catalog_entry(
+            "official", "addon", "1.0.0", consent_digest=digest
+        )
 
     # The parent was adopted, so it stays, and the helper it needs stays with it.
     assert set(load_state()["installations"]) == {"helper", "parent", "other", "addon"}
 
 
-def test_a_member_that_cannot_be_enabled_is_discarded_and_named(world, staging, monkeypatch, service_kind):
+def test_a_member_that_cannot_be_enabled_is_discarded_and_named(
+    world, staging, monkeypatch, service_kind
+):
     from provider_hub import service
     from provider_hub.state import load_state
 
@@ -927,18 +1378,29 @@ def test_a_member_that_cannot_be_enabled_is_discarded_and_named(world, staging, 
     world([helper, parent, addon])
     digest = _summary()["digest"]
     real = service_kind.on_installed
-    monkeypatch.setattr(service_kind, "on_installed",
-                        lambda plugin_id, missing_required=(): False if plugin_id == "parent"
-                        else real(plugin_id, missing_required))
+    monkeypatch.setattr(
+        service_kind,
+        "on_installed",
+        lambda plugin_id, missing_required=(): (
+            False if plugin_id == "parent" else real(plugin_id, missing_required)
+        ),
+    )
 
-    with pytest.raises(service.ProviderHubInstallError, match="Parent, which this install needs, could not be enabled, so nothing was installed"):
-        service.install_catalog_entry("official", "addon", "1.0.0", consent_digest=digest)
+    with pytest.raises(
+        service.ProviderHubInstallError,
+        match="Parent, which this install needs, could not be enabled, so nothing was installed",
+    ):
+        service.install_catalog_entry(
+            "official", "addon", "1.0.0", consent_digest=digest
+        )
 
     # Neither the member that could not be enabled nor the one staged before it is left behind.
     assert load_state()["installations"] == {}
 
 
-def test_a_helper_that_was_only_a_failed_row_is_discarded_with_a_root_that_fails(world, staging, monkeypatch):
+def test_a_helper_that_was_only_a_failed_row_is_discarded_with_a_root_that_fails(
+    world, staging, monkeypatch
+):
     from provider_hub import service
     from provider_hub.state import load_state, mutate_state
 
@@ -946,18 +1408,35 @@ def test_a_helper_that_was_only_a_failed_row_is_discarded_with_a_root_that_fails
     world([parent, addon])
     digest = _summary()["digest"]
     # An earlier attempt to install the parent failed and left a row that records only that.
-    mutate_state(lambda state: state["installations"].update({"parent": {
-        "provider_id": "parent", "kind": "test_service", "name": "Parent", "state": "failed", "active_version": None,
-        "staged_version": None, "last_error": "an earlier download failed", "manifest": parent}}))
+    mutate_state(
+        lambda state: state["installations"].update(
+            {
+                "parent": {
+                    "provider_id": "parent",
+                    "kind": "test_service",
+                    "name": "Parent",
+                    "state": "failed",
+                    "active_version": None,
+                    "staged_version": None,
+                    "last_error": "an earlier download failed",
+                    "manifest": parent,
+                }
+            }
+        )
+    )
 
     with pytest.raises(service.ProviderHubInstallError, match="download failed"):
-        service.install_catalog_entry("official", "addon", "1.0.0", consent_digest=digest)
+        service.install_catalog_entry(
+            "official", "addon", "1.0.0", consent_digest=digest
+        )
 
     installations = load_state()["installations"]
     assert "parent" not in installations and installations["addon"]["state"] == "failed"
 
 
-def test_a_later_member_that_was_never_reached_keeps_its_old_failed_row(world, staging, monkeypatch):
+def test_a_later_member_that_was_never_reached_keeps_its_old_failed_row(
+    world, staging, monkeypatch
+):
     from provider_hub import service
     from provider_hub.state import load_state, mutate_state
 
@@ -966,9 +1445,16 @@ def test_a_later_member_that_was_never_reached_keeps_its_old_failed_row(world, s
     addon = _plugin("addon", extends={"id": "parent", "capability": PARENT_CAPABILITY})
     world([helper, parent, addon])
     digest = _summary()["digest"]
-    old_row = {"provider_id": "parent", "kind": "test_service", "name": "Parent", "state": "failed",
-               "active_version": None, "staged_version": None, "last_error": "an earlier download failed",
-               "manifest": parent}
+    old_row = {
+        "provider_id": "parent",
+        "kind": "test_service",
+        "name": "Parent",
+        "state": "failed",
+        "active_version": None,
+        "staged_version": None,
+        "last_error": "an earlier download failed",
+        "manifest": parent,
+    }
     mutate_state(lambda state: state["installations"].update({"parent": dict(old_row)}))
     real_fetch = service._fetch_bundle
 
@@ -980,21 +1466,27 @@ def test_a_later_member_that_was_never_reached_keeps_its_old_failed_row(world, s
     monkeypatch.setattr(service, "_fetch_bundle", fetch)
 
     with pytest.raises(service.ProviderHubInstallError, match="helper download failed"):
-        service.install_catalog_entry("official", "addon", "1.0.0", consent_digest=digest)
+        service.install_catalog_entry(
+            "official", "addon", "1.0.0", consent_digest=digest
+        )
 
     # The helper failed first, so the parent was never reached and its old record stays as it was.
     installations = load_state()["installations"]
     assert installations["parent"] == old_row and "helper" not in installations
 
 
-def test_a_failed_install_leaves_a_provider_the_person_had_on_switched_on(world, staging, monkeypatch):
+def test_a_failed_install_leaves_a_provider_the_person_had_on_switched_on(
+    world, staging, monkeypatch
+):
     from plugin_platform_helpers import provider_manifest_v2
     from provider_hub.kinds import subtitle_provider
     from provider_hub import service
 
     parent = provider_manifest_v2("subparent")
     parent["provides"] = [PARENT_CAPABILITY]
-    addon = _plugin("addon", extends={"id": "subparent", "capability": PARENT_CAPABILITY})
+    addon = _plugin(
+        "addon", extends={"id": "subparent", "capability": PARENT_CAPABILITY}
+    )
     world([parent, addon])
     digest = _summary()["digest"]
     enabled = ["subparent"]
@@ -1008,27 +1500,35 @@ def test_a_failed_install_leaves_a_provider_the_person_had_on_switched_on(world,
             enabled.remove(provider_id)
         return True
 
-    monkeypatch.setattr(subtitle_provider, "bazarr_enabled_providers", lambda: list(enabled))
+    monkeypatch.setattr(
+        subtitle_provider, "bazarr_enabled_providers", lambda: list(enabled)
+    )
     monkeypatch.setattr(subtitle_provider, "set_bazarr_provider_enabled", set_enabled)
     # The provider's worker check has no bundle to run in this test.
     monkeypatch.setattr(service, "_smoke_validate_worker", lambda *args, **kwargs: None)
 
     with pytest.raises(service.ProviderHubInstallError, match="download failed"):
-        service.install_catalog_entry("official", "addon", "1.0.0", consent_digest=digest)
+        service.install_catalog_entry(
+            "official", "addon", "1.0.0", consent_digest=digest
+        )
 
     # Discarding the provider switched it off, and it was put back: it was on before this install.
     assert ("subparent", False) in calls and calls[-1] == ("subparent", True)
     assert enabled == ["subparent"]
 
 
-def test_a_provider_that_was_off_stays_off_after_a_failed_install(world, staging, monkeypatch):
+def test_a_provider_that_was_off_stays_off_after_a_failed_install(
+    world, staging, monkeypatch
+):
     from plugin_platform_helpers import provider_manifest_v2
     from provider_hub.kinds import subtitle_provider
     from provider_hub import service
 
     parent = provider_manifest_v2("subparent")
     parent["provides"] = [PARENT_CAPABILITY]
-    addon = _plugin("addon", extends={"id": "subparent", "capability": PARENT_CAPABILITY})
+    addon = _plugin(
+        "addon", extends={"id": "subparent", "capability": PARENT_CAPABILITY}
+    )
     world([parent, addon])
     digest = _summary()["digest"]
     enabled = []
@@ -1040,12 +1540,16 @@ def test_a_provider_that_was_off_stays_off_after_a_failed_install(world, staging
             enabled.remove(provider_id)
         return True
 
-    monkeypatch.setattr(subtitle_provider, "bazarr_enabled_providers", lambda: list(enabled))
+    monkeypatch.setattr(
+        subtitle_provider, "bazarr_enabled_providers", lambda: list(enabled)
+    )
     monkeypatch.setattr(subtitle_provider, "set_bazarr_provider_enabled", set_enabled)
     # The provider's worker check has no bundle to run in this test.
     monkeypatch.setattr(service, "_smoke_validate_worker", lambda *args, **kwargs: None)
 
     with pytest.raises(service.ProviderHubInstallError, match="download failed"):
-        service.install_catalog_entry("official", "addon", "1.0.0", consent_digest=digest)
+        service.install_catalog_entry(
+            "official", "addon", "1.0.0", consent_digest=digest
+        )
 
     assert enabled == []

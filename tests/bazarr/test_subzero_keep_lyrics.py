@@ -61,7 +61,9 @@ def seed_instance_settings():
     resolution.clear_subtitle_settings_cache()
 
 
-def test_with_keep_lyrics_instance_override_on_beats_global_off(seed_instance_settings, monkeypatch):
+def test_with_keep_lyrics_instance_override_on_beats_global_off(
+    seed_instance_settings, monkeypatch
+):
     monkeypatch.setattr(settings.general, "subzero_mods_keep_lyrics", False)
     iid = seed_instance_settings({"general": {"subzero_mods_keep_lyrics": True}})
     assert with_keep_lyrics(["remove_HI", "common"], iid) == [
@@ -70,13 +72,17 @@ def test_with_keep_lyrics_instance_override_on_beats_global_off(seed_instance_se
     ]
 
 
-def test_with_keep_lyrics_instance_override_off_beats_global_on(seed_instance_settings, monkeypatch):
+def test_with_keep_lyrics_instance_override_off_beats_global_on(
+    seed_instance_settings, monkeypatch
+):
     monkeypatch.setattr(settings.general, "subzero_mods_keep_lyrics", True)
     iid = seed_instance_settings({"general": {"subzero_mods_keep_lyrics": False}})
     assert with_keep_lyrics(["remove_HI", "common"], iid) == ["remove_HI", "common"]
 
 
-def test_with_keep_lyrics_instance_without_key_falls_back_to_global(seed_instance_settings, monkeypatch):
+def test_with_keep_lyrics_instance_without_key_falls_back_to_global(
+    seed_instance_settings, monkeypatch
+):
     monkeypatch.setattr(settings.general, "subzero_mods_keep_lyrics", True)
     iid = seed_instance_settings({"general": {}})
     assert with_keep_lyrics(["remove_HI"], iid) == ["remove_HI(keep_lyrics=1)"]
@@ -84,19 +90,29 @@ def test_with_keep_lyrics_instance_without_key_falls_back_to_global(seed_instanc
 
 def test_get_subzero_mods_uses_instance_list(seed_instance_settings, monkeypatch):
     monkeypatch.setattr(settings.general, "subzero_mods_keep_lyrics", False)
-    iid = seed_instance_settings({"general": {"subzero_mods": ["remove_HI", "OCR_fixes"]}})
+    iid = seed_instance_settings(
+        {"general": {"subzero_mods": ["remove_HI", "OCR_fixes"]}}
+    )
     assert get_subzero_mods(iid) == ["remove_HI", "OCR_fixes"]
 
 
-def test_get_subzero_mods_instance_list_applies_instance_keep_lyrics(seed_instance_settings):
-    iid = seed_instance_settings({"general": {
-        "subzero_mods": ["remove_HI", "common"],
-        "subzero_mods_keep_lyrics": True,
-    }})
+def test_get_subzero_mods_instance_list_applies_instance_keep_lyrics(
+    seed_instance_settings,
+):
+    iid = seed_instance_settings(
+        {
+            "general": {
+                "subzero_mods": ["remove_HI", "common"],
+                "subzero_mods_keep_lyrics": True,
+            }
+        }
+    )
     assert get_subzero_mods(iid) == ["remove_HI(keep_lyrics=1)", "common"]
 
 
-def test_get_subzero_mods_instance_without_override_uses_global(seed_instance_settings, monkeypatch):
+def test_get_subzero_mods_instance_without_override_uses_global(
+    seed_instance_settings, monkeypatch
+):
     monkeypatch.setattr(settings.general, "subzero_mods", "remove_HI,common")
     monkeypatch.setattr(settings.general, "subzero_mods_keep_lyrics", False)
     iid = seed_instance_settings({"subsync": {"subsync_threshold": 90}})
@@ -176,6 +192,8 @@ def test_subtitles_apply_mods_instance_override_off_beats_global_on(
     assert captured_apply_mods(iid) == ["remove_HI"]
 
 
-def test_subtitles_apply_mods_none_instance_uses_global(captured_apply_mods, monkeypatch):
+def test_subtitles_apply_mods_none_instance_uses_global(
+    captured_apply_mods, monkeypatch
+):
     monkeypatch.setattr(settings.general, "subzero_mods_keep_lyrics", True)
     assert captured_apply_mods(None) == ["remove_HI(keep_lyrics=1)"]

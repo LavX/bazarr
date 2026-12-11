@@ -20,7 +20,8 @@ def package_info_path():
     """
     return os.path.join(
         os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
-        'package_info')
+        "package_info",
+    )
 
 
 def read_package_info(path=None):
@@ -39,13 +40,13 @@ def read_package_info(path=None):
         with open(path) as handle:
             lines = []
             for line in handle.readlines():
-                lines += line.split(r'\n')
+                lines += line.split(r"\n")
     except (OSError, UnicodeDecodeError):
         return {}
     for line in lines:
-        key, sep, value = line.partition('=')
+        key, sep, value = line.partition("=")
         if sep:
-            info[key.lower()] = value.replace('\n', '')
+            info[key.lower()] = value.replace("\n", "")
     return info
 
 
@@ -64,7 +65,9 @@ def updates_are_externally_managed(path=None, info=None):
     """
     if info is None:
         resolved = path or package_info_path()
-        if os.path.isdir(os.path.join(os.path.dirname(os.path.abspath(resolved)), '.git')):
+        if os.path.isdir(
+            os.path.join(os.path.dirname(os.path.abspath(resolved)), ".git")
+        ):
             return False
         info = read_package_info(resolved)
-    return info.get('updatemethod', '') == 'External'
+    return info.get("updatemethod", "") == "External"

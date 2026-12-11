@@ -74,7 +74,11 @@ def test_the_source_score_guard_uses_the_movie_scale():
     assert "settings.translator.min_source_score" in source
 
 
-def test_no_history_row_proceeds_with_the_translation(profile_library, languages_loaded, monkeypatch):  # noqa: F811
+def test_no_history_row_proceeds_with_the_translation(
+    profile_library,  # noqa: F811
+    languages_loaded,
+    monkeypatch,
+):
     """An indexed source without history can be translated at a positive threshold."""
     from app.config import settings
     from app.database import TableHistorySports
@@ -84,7 +88,12 @@ def test_no_history_row_proceeds_with_the_translation(profile_library, languages
     monkeypatch.setattr(settings.translator, "min_source_score", 90)
     assert library.session.execute(sa.select(TableHistorySports.id)).first() is None
 
-    assert profile_hooks.translate_from_existing(library.base.context, "hu", translation_gate=True) is True
+    assert (
+        profile_hooks.translate_from_existing(
+            library.base.context, "hu", translation_gate=True
+        )
+        is True
+    )
 
     (job,) = library.queue.jobs_pending_queue
     assert job.module == "subtitles.tools.translate.main"

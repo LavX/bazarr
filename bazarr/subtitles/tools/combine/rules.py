@@ -47,6 +47,7 @@ def resolve_source_paths(video_path, languages):
         return None
 
     from .naming import external_subtitles_search_dirs
+
     search_dirs = external_subtitles_search_dirs(video_path)
 
     candidates = []
@@ -55,9 +56,13 @@ def resolve_source_paths(video_path, languages):
             # Sorted so a plain-priority tie between two spellings of the
             # same language (.zh-TW and .zht both mean zt) resolves the same
             # way on every run, instead of following directory order.
-            candidates.extend(sorted(glob.glob(
-                os.path.join(glob.escape(d), f"{glob.escape(base)}.*.srt")
-            )))
+            candidates.extend(
+                sorted(
+                    glob.glob(
+                        os.path.join(glob.escape(d), f"{glob.escape(base)}.*.srt")
+                    )
+                )
+            )
 
     # Map of code -> (priority, path). Lower priority wins.
     by_code = {}
@@ -73,9 +78,7 @@ def resolve_source_paths(video_path, languages):
     paths = []
     for code in languages:
         if code not in by_code:
-            logging.debug(
-                "BAZARR combine: missing source %s for %s", code, video_path
-            )
+            logging.debug("BAZARR combine: missing source %s for %s", code, video_path)
             return None
         paths.append(by_code[code][1])
 
@@ -102,7 +105,7 @@ def _extract_code_and_priority(base, path):
     filename = os.path.basename(path)
     if not filename.startswith(base + "."):
         return None
-    rest = filename[len(base) + 1:]
+    rest = filename[len(base) + 1 :]
     parts = rest.rsplit(".", 1)
     if len(parts) != 2 or parts[1] != "srt":
         return None
@@ -193,8 +196,9 @@ def _dotted_custom_aliases():
                 if "." in stripped:
                     aliases.add(stripped)
     except Exception:
-        logging.debug("BAZARR combine: could not read the custom-language aliases",
-                      exc_info=True)
+        logging.debug(
+            "BAZARR combine: could not read the custom-language aliases", exc_info=True
+        )
 
     _dotted_aliases = aliases
     return _dotted_aliases
@@ -255,7 +259,8 @@ def _custom_language_code(tag, modifier=None):
             _custom_language_unavailable = True
             logging.debug(
                 "BAZARR combine: CustomLanguage unavailable, custom-language "
-                "filename tags will not resolve", exc_info=True,
+                "filename tags will not resolve",
+                exc_info=True,
             )
             return None
         _custom_language_cls = CustomLanguage
@@ -267,7 +272,9 @@ def _custom_language_code(tag, modifier=None):
         # Aliases such as 繁體中文 are listed only under forced or HI, so the
         # bare tag finds nothing. The modifier was validated by the caller, so
         # this is still a tag matched in isolation, not a whole filename.
-        custom_code = _custom_language_cls.found_external(f".{tag}.{modifier}.srt", None)
+        custom_code = _custom_language_cls.found_external(
+            f".{tag}.{modifier}.srt", None
+        )
     if not custom_code:
         return None
     code = custom_code.split(":", 1)[0]

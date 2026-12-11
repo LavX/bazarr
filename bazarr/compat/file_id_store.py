@@ -56,7 +56,11 @@ class FileIdStore:
                 self._store.pop(key, None)
                 return None
             expires = now + ttl_seconds if shorten else max(exp, now + ttl_seconds)
-            payload = {**payload, "expires_at": expires} if "expires_at" in payload else payload
+            payload = (
+                {**payload, "expires_at": expires}
+                if "expires_at" in payload
+                else payload
+            )
             self._store[key] = (expires, payload)
             return expires
 

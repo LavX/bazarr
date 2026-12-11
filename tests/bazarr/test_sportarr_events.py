@@ -94,11 +94,16 @@ def remote(monkeypatch, module, data, *, page_size=1000, change=None):
         from urllib.parse import parse_qs, urlsplit
 
         calls.append(path)
-        if path == '/api/events':
+        if path == "/api/events":
             return SimpleNamespace(status_code=200, json=lambda: data)
-        if path.startswith('/api/events/'):
-            found = next((item for item in data if item['id'] == int(path.rsplit('/', 1)[-1])), None)
-            return SimpleNamespace(status_code=200 if found else 404, json=lambda: found)
+        if path.startswith("/api/events/"):
+            found = next(
+                (item for item in data if item["id"] == int(path.rsplit("/", 1)[-1])),
+                None,
+            )
+            return SimpleNamespace(
+                status_code=200 if found else 404, json=lambda: found
+            )
         query = parse_qs(urlsplit(path).query)
         assert query["showAll"] == ["true"]
         page = int(query["page"][0])
@@ -174,35 +179,47 @@ def test_file_identity_swaps_replacements_and_owned_pruning(library, monkeypatch
     assert [row.id for row in rows(session)] == b
 
 
-def test_stable_sync_retains_all_rows_but_searches_only_changed_recordings(library, monkeypatch):
+def test_stable_sync_retains_all_rows_but_searches_only_changed_recordings(
+    library, monkeypatch
+):
     from app.database import TableSportsEvents
 
     session, sync = library
-    monkeypatch.setattr(sync.settings.general, 'parse_embedded_audio_track', False)
+    monkeypatch.setattr(sync.settings.general, "parse_embedded_audio_track", False)
     refreshes = []
-    monkeypatch.setattr(sync, 'refresh_event_files', lambda ids, owner, **kwargs:
-                        refreshes.append((list(ids), owner, kwargs.get('search_event_ids'))))
+    monkeypatch.setattr(
+        sync,
+        "refresh_event_files",
+        lambda ids, owner, **kwargs: refreshes.append(
+            (list(ids), owner, kwargs.get("search_event_ids"))
+        ),
+    )
     data = [event([file(9, 1), file(10, 2)])]
     remote(monkeypatch, sync, data)
     owned = sync.sync_events(51, 1)
     other = sync.sync_events(52, 2)
     assert refreshes == [(owned, 1, owned), (other, 2, other)]
-    session.execute(sa.update(TableSportsEvents).where(TableSportsEvents.id.in_(owned))
-                    .values(missing_subtitles="['en']", failedAttempts="[['en', 2]]"))
+    session.execute(
+        sa.update(TableSportsEvents)
+        .where(TableSportsEvents.id.in_(owned))
+        .values(missing_subtitles="['en']", failedAttempts="[['en', 2]]")
+    )
     session.commit()
     refreshes.clear()
     assert sync.sync_events(51, 1) == owned
     assert refreshes == [(owned, 1, [])]
     assert {row.id for row in rows(session)} == set(owned + other)
-    assert all(row.failedAttempts == "[['en', 2]]" for row in rows(session) if row.id in owned)
+    assert all(
+        row.failedAttempts == "[['en', 2]]" for row in rows(session) if row.id in owned
+    )
 
-    data[0]['files'][0]['quality'] = 'WEBDL-2160p'
-    data[0]['files'].append(file(11, 3))
+    data[0]["files"][0]["quality"] = "WEBDL-2160p"
+    data[0]["files"].append(file(11, 3))
     refreshes.clear()
     changed = sync.sync_events(51, 1)
     assert changed[:2] == owned
     assert refreshes == [(changed, 1, [owned[0], changed[2]])]
-    assert all(row.resolution == '1080p' for row in rows(session) if row.id in other)
+    assert all(row.resolution == "1080p" for row in rows(session) if row.id in other)
 
 
 def test_recording_refresh_searches_only_explicit_changed_ids(monkeypatch):
@@ -211,26 +228,51 @@ def test_recording_refresh_searches_only_explicit_changed_ids(monkeypatch):
     from subtitles.indexer import sports
 
     calls = []
-    monkeypatch.setattr(hash_index, 'refresh_recording_index', lambda owner, ids, **kwargs:
-                        calls.append(('recordings', list(ids), owner)))
-    monkeypatch.setattr(sports, 'refresh_sports_files', lambda ids, owner, **kwargs:
-                        calls.append(('subtitles', list(ids), owner)))
-    monkeypatch.setattr(workflows, 'search_after_sync', lambda session, ids, owner, **kwargs:
-                        calls.append(('search', list(ids), owner)))
+    monkeypatch.setattr(
+        hash_index,
+        "refresh_recording_index",
+        lambda owner, ids, **kwargs: calls.append(("recordings", list(ids), owner)),
+    )
+    monkeypatch.setattr(
+        sports,
+        "refresh_sports_files",
+        lambda ids, owner, **kwargs: calls.append(("subtitles", list(ids), owner)),
+    )
+    monkeypatch.setattr(
+        workflows,
+        "search_after_sync",
+        lambda session, ids, owner, **kwargs: calls.append(
+            ("search", list(ids), owner)
+        ),
+    )
     refresh_event_files([61, 62], 1, search_event_ids=[62])
-    assert calls == [('recordings', [61, 62], 1), ('subtitles', [61, 62], 1), ('search', [62], 1)]
+    assert calls == [
+        ("recordings", [61, 62], 1),
+        ("subtitles", [61, 62], 1),
+        ("search", [62], 1),
+    ]
     calls.clear()
     refresh_event_files([61, 62], 1, search_event_ids=[])
-    assert calls == [('recordings', [61, 62], 1), ('subtitles', [61, 62], 1)]
+    assert calls == [("recordings", [61, 62], 1), ("subtitles", [61, 62], 1)]
 
 
-@pytest.mark.parametrize('enabled', [False, True])
+@pytest.mark.parametrize("enabled", [False, True])
 def test_strm_pointer_support_preserves_owned_sync_rows(library, monkeypatch, enabled):
     session, sync = library
-    monkeypatch.setattr(sync.settings.general, 'enable_strm_support', enabled)
-    remote(monkeypatch, sync, [event([file(9, 1, filePath='/sports/card.STRM', size=80),
-                                    file(10, 2, filePath='/sports/missing.strm', size=80, exists=False),
-                                    file(11, 3, size=80)])])
+    monkeypatch.setattr(sync.settings.general, "enable_strm_support", enabled)
+    remote(
+        monkeypatch,
+        sync,
+        [
+            event(
+                [
+                    file(9, 1, filePath="/sports/card.STRM", size=80),
+                    file(10, 2, filePath="/sports/missing.strm", size=80, exists=False),
+                    file(11, 3, size=80),
+                ]
+            )
+        ],
+    )
     owned = sync.sync_events(51, 1)
     other = sync.sync_events(52, 2)
     assert len(owned) == len(other) == int(enabled)
@@ -238,8 +280,11 @@ def test_strm_pointer_support_preserves_owned_sync_rows(library, monkeypatch, en
     assert sync.sync_events(51, 1) == owned
     assert {row.id for row in rows(session)} == set(owned + other)
     if enabled:
-        assert all(row.path == '/sports/card.STRM' and row.file_size == 80 for row in rows(session))
-        monkeypatch.setattr(sync.settings.general, 'enable_strm_support', False)
+        assert all(
+            row.path == "/sports/card.STRM" and row.file_size == 80
+            for row in rows(session)
+        )
+        monkeypatch.setattr(sync.settings.general, "enable_strm_support", False)
         assert sync.sync_events(51, 1) == []
         assert [row.id for row in rows(session)] == other
 
@@ -958,64 +1003,116 @@ def test_rootfolder_exact_mapping_checks_the_actual_root(library, monkeypatch):
     assert rootfolder.list_rootfolders(session, 1)["data"][0]["mapped_path"] == "/"
 
 
-def test_listing_batches_owned_sync_state_with_bounded_queries(library, monkeypatch, tmp_path):
+def test_listing_batches_owned_sync_state_with_bounded_queries(
+    library, monkeypatch, tmp_path
+):
     from datetime import datetime
     from app.database import TableArrInstances, TableSportsEvents, TableHistorySports
     from app.config import settings
     from sportarr import library as views, sync_status
 
     session, _ = library
-    monkeypatch.setattr(settings.general, 'subfolder', 'current')
-    owner_folder = tmp_path / 'owner'
+    monkeypatch.setattr(settings.general, "subfolder", "current")
+    owner_folder = tmp_path / "owner"
     owner_folder.mkdir()
-    session.execute(sa.update(TableArrInstances).where(TableArrInstances.id == 1).values(
-        path_mappings=json.dumps([['/sports', str(owner_folder)]])))
-    session.execute(sa.insert(TableSportsEvents), [dict(id=i, arr_instance_id=1 if i < 100 else 2,
-        league_id=51 if i < 100 else 52, sportarrEventId=i, file_id=i, path=f'/sports/event-{i}.mkv',
-        title=f'Event {i}', subtitles=str([['en', f'/sports/event-{i}.en.srt'],
-                                         ['fr:hi', f'/sports/event-{i}.fr.hi.srt']])) for i in range(1, 1100)])
+    session.execute(
+        sa.update(TableArrInstances)
+        .where(TableArrInstances.id == 1)
+        .values(path_mappings=json.dumps([["/sports", str(owner_folder)]]))
+    )
+    session.execute(
+        sa.insert(TableSportsEvents),
+        [
+            dict(
+                id=i,
+                arr_instance_id=1 if i < 100 else 2,
+                league_id=51 if i < 100 else 52,
+                sportarrEventId=i,
+                file_id=i,
+                path=f"/sports/event-{i}.mkv",
+                title=f"Event {i}",
+                subtitles=str(
+                    [
+                        ["en", f"/sports/event-{i}.en.srt"],
+                        ["fr:hi", f"/sports/event-{i}.fr.hi.srt"],
+                    ]
+                ),
+            )
+            for i in range(1, 1100)
+        ],
+    )
     for i in range(1, 100):
-        for language in ['en', 'fr.hi']:
-            path = owner_folder / f'event-{i}.{language}.srt'
-            path.write_text('subtitle')
+        for language in ["en", "fr.hi"]:
+            path = owner_folder / f"event-{i}.{language}.srt"
+            path.write_text("subtitle")
             import os
+
             os.utime(path, (100, 100))
-    session.execute(sa.insert(TableHistorySports), [dict(arr_instance_id=owner,
-        league_id=51 if owner == 1 else 52, event_id=event_id, action=5,
-        subtitles_path=path, timestamp=datetime.fromtimestamp(timestamp)) for owner, event_id, path, timestamp in [
-            (1, 1, '/sports/event-1.en.srt', 110),
-            (1, 2, '/sports/event-2.en.srt', 90),
-            (2, 100, '/sports/event-3.en.srt', 110),
-        ]])
+    session.execute(
+        sa.insert(TableHistorySports),
+        [
+            dict(
+                arr_instance_id=owner,
+                league_id=51 if owner == 1 else 52,
+                event_id=event_id,
+                action=5,
+                subtitles_path=path,
+                timestamp=datetime.fromtimestamp(timestamp),
+            )
+            for owner, event_id, path, timestamp in [
+                (1, 1, "/sports/event-1.en.srt", 110),
+                (1, 2, "/sports/event-2.en.srt", 90),
+                (2, 100, "/sports/event-3.en.srt", 110),
+            ]
+        ],
+    )
+
     class CountedQueue(list):
         reads = 0
+
         def __iter__(self):
             self.reads += 1
             return super().__iter__()
-    running = CountedQueue([SimpleNamespace(status='running', job_id=9,
-        kwargs={'arr_instance_id': 1, 'sports_event_id': 1,
-                'srt_path': str(owner_folder / 'event-1.fr.hi.srt')})])
+
+    running = CountedQueue(
+        [
+            SimpleNamespace(
+                status="running",
+                job_id=9,
+                kwargs={
+                    "arr_instance_id": 1,
+                    "sports_event_id": 1,
+                    "srt_path": str(owner_folder / "event-1.fr.hi.srt"),
+                },
+            )
+        ]
+    )
     pending = CountedQueue()
-    monkeypatch.setattr(sync_status, 'jobs_queue', SimpleNamespace(
-        jobs_running_queue=running, jobs_pending_queue=pending))
+    monkeypatch.setattr(
+        sync_status,
+        "jobs_queue",
+        SimpleNamespace(jobs_running_queue=running, jobs_pending_queue=pending),
+    )
     statements = []
+
     def count(conn, cursor, statement, parameters, context, many):
         statements.append(statement)
-    sa.event.listen(session.get_bind(), 'before_cursor_execute', count)
+
+    sa.event.listen(session.get_bind(), "before_cursor_execute", count)
     try:
         result = views.list_events(session, 51, 1, length=-1)
     finally:
-        sa.event.remove(session.get_bind(), 'before_cursor_execute', count)
-    data = {row['id']: row for row in result['data']}
+        sa.event.remove(session.get_bind(), "before_cursor_execute", count)
+    data = {row["id"]: row for row in result["data"]}
     assert len(data) == 99
-    assert data[1]['sync_status']['en']['confirmed'] is True
-    assert data[1]['sync_status']['fr:hi']['jobStatus'] == 'running'
-    assert data[2]['sync_status']['en']['editedAfterSync'] is True
-    assert data[3]['sync_status']['en']['synced'] is False
+    assert data[1]["sync_status"]["en"]["confirmed"] is True
+    assert data[1]["sync_status"]["fr:hi"]["jobStatus"] == "running"
+    assert data[2]["sync_status"]["en"]["editedAfterSync"] is True
+    assert data[3]["sync_status"]["en"]["synced"] is False
     assert (running.reads, pending.reads) == (1, 1)
     assert len(statements) <= 8
     # One batched lookup each for sync status and current manual scores.
-    assert sum('table_history_sports' in statement for statement in statements) == 2
+    assert sum("table_history_sports" in statement for statement in statements) == 2
 
 
 def test_populated_event_listing_attaches_sync_status(library, monkeypatch, tmp_path):
@@ -1028,76 +1125,138 @@ def test_populated_event_listing_attaches_sync_status(library, monkeypatch, tmp_
     from sportarr import library as views, sync_status
 
     session, _ = library
-    monkeypatch.setattr(settings.general, 'subfolder', 'current')
-    monkeypatch.setattr(sync_status, 'jobs_queue', SimpleNamespace(
-        jobs_running_queue=[], jobs_pending_queue=[]))
-    owner_folder = tmp_path / 'owner'
+    monkeypatch.setattr(settings.general, "subfolder", "current")
+    monkeypatch.setattr(
+        sync_status,
+        "jobs_queue",
+        SimpleNamespace(jobs_running_queue=[], jobs_pending_queue=[]),
+    )
+    owner_folder = tmp_path / "owner"
     owner_folder.mkdir()
-    (owner_folder / 'event-1.en.srt').write_text('subtitle')
-    session.execute(sa.update(TableArrInstances).where(TableArrInstances.id == 1).values(
-        path_mappings=json.dumps([['/sports', str(owner_folder)]])))
-    session.execute(sa.insert(TableSportsEvents).values(
-        id=901, arr_instance_id=1, league_id=51, sportarrEventId=901, file_id=901,
-        path='/sports/event-1.mkv', title='Event',
-        subtitles=str([['en', '/sports/event-1.en.srt']])))
+    (owner_folder / "event-1.en.srt").write_text("subtitle")
+    session.execute(
+        sa.update(TableArrInstances)
+        .where(TableArrInstances.id == 1)
+        .values(path_mappings=json.dumps([["/sports", str(owner_folder)]]))
+    )
+    session.execute(
+        sa.insert(TableSportsEvents).values(
+            id=901,
+            arr_instance_id=1,
+            league_id=51,
+            sportarrEventId=901,
+            file_id=901,
+            path="/sports/event-1.mkv",
+            title="Event",
+            subtitles=str([["en", "/sports/event-1.en.srt"]]),
+        )
+    )
 
     listing = views.list_events(session, 51, 1)
-    assert listing['total'] == 1
-    state = listing['data'][0]['sync_status']['en']
-    assert state['synced'] is False
-    assert state['lastSyncTimestamp'] is None
+    assert listing["total"] == 1
+    state = listing["data"][0]["sync_status"]["en"]
+    assert state["synced"] is False
+    assert state["lastSyncTimestamp"] is None
 
     # One column beyond what the query selects today: the event and its path
     # mappings are read by name, so the row's arity is none of this
     # consumer's business.
     rows = session.execute(
-        sa.select(TableSportsEvents, TableSportsLeagues.profileId,
-                  TableArrInstances.path_mappings,
-                  TableSportsLeagues.tags.label('league_tags'),
-                  sa.literal('later').label('column_added_after_the_tags'))
-        .join(TableSportsLeagues, (TableSportsEvents.league_id == TableSportsLeagues.id) &
-              (TableSportsEvents.arr_instance_id == TableSportsLeagues.arr_instance_id))
-        .join(TableArrInstances, TableSportsEvents.arr_instance_id == TableArrInstances.id)
-        .where(TableArrInstances.kind == 'sportarr')).all()
-    data = [{'subtitles': [['en', '/sports/event-1.en.srt']],
-             'mapped_path': str(owner_folder / 'event-1.mkv')}]
+        sa.select(
+            TableSportsEvents,
+            TableSportsLeagues.profileId,
+            TableArrInstances.path_mappings,
+            TableSportsLeagues.tags.label("league_tags"),
+            sa.literal("later").label("column_added_after_the_tags"),
+        )
+        .join(
+            TableSportsLeagues,
+            (TableSportsEvents.league_id == TableSportsLeagues.id)
+            & (TableSportsEvents.arr_instance_id == TableSportsLeagues.arr_instance_id),
+        )
+        .join(
+            TableArrInstances, TableSportsEvents.arr_instance_id == TableArrInstances.id
+        )
+        .where(TableArrInstances.kind == "sportarr")
+    ).all()
+    data = [
+        {
+            "subtitles": [["en", "/sports/event-1.en.srt"]],
+            "mapped_path": str(owner_folder / "event-1.mkv"),
+        }
+    ]
     sync_status.add_sync_status(session, rows, data)
-    assert data[0]['sync_status']['en']['synced'] is False
+    assert data[0]["sync_status"]["en"]["synced"] is False
 
 
-@pytest.mark.parametrize('first', [51, 53])
+@pytest.mark.parametrize("first", [51, 53])
 def test_cross_league_move_preserves_owned_event_history(library, monkeypatch, first):
-    from app.database import TableSportsLeagues, TableHistorySports, TableBlacklistSports
+    from app.database import (
+        TableSportsLeagues,
+        TableHistorySports,
+        TableBlacklistSports,
+    )
 
     session, sync = library
     remote(monkeypatch, sync, [event()])
     original = sync.sync_events(51, 1)[0]
     other_owner = sync.sync_events(52, 2)[0]
-    session.execute(sa.insert(TableSportsLeagues).values(id=53, arr_instance_id=1, sportarrLeagueId=9, title='Destination'))
-    session.execute(sa.insert(TableHistorySports).values(id=900, event_id=original, arr_instance_id=1, league_id=51,
-                                                         artifact='stale proof'))
-    session.execute(sa.insert(TableBlacklistSports).values(event_id=original, arr_instance_id=1, league_id=51))
+    session.execute(
+        sa.insert(TableSportsLeagues).values(
+            id=53, arr_instance_id=1, sportarrLeagueId=9, title="Destination"
+        )
+    )
+    session.execute(
+        sa.insert(TableHistorySports).values(
+            id=900,
+            event_id=original,
+            arr_instance_id=1,
+            league_id=51,
+            artifact="stale proof",
+        )
+    )
+    session.execute(
+        sa.insert(TableBlacklistSports).values(
+            event_id=original, arr_instance_id=1, league_id=51
+        )
+    )
     calls = []
     moved = event(leagueId=9)
+
     def get(path):
         calls.append(path)
-        if path == '/api/events/8':
+        if path == "/api/events/8":
             return SimpleNamespace(status_code=200, json=lambda: moved)
-        if path == '/api/events':
+        if path == "/api/events":
             return SimpleNamespace(status_code=200, json=lambda: [moved])
-        data = [moved] if '/leagues/9/' in path else []
-        return SimpleNamespace(status_code=200, json=lambda: dict(page=1, pageSize=1000, totalRecords=len(data),
-                                                                  totalPages=len(data), records=data))
-    monkeypatch.setattr(sync.ArrClientFactory, 'from_row', lambda *a: SimpleNamespace(get=get))
+        data = [moved] if "/leagues/9/" in path else []
+        return SimpleNamespace(
+            status_code=200,
+            json=lambda: dict(
+                page=1,
+                pageSize=1000,
+                totalRecords=len(data),
+                totalPages=len(data),
+                records=data,
+            ),
+        )
+
+    monkeypatch.setattr(
+        sync.ArrClientFactory, "from_row", lambda *a: SimpleNamespace(get=get)
+    )
     sync.sync_events(first, 1)
     session.expire_all()
     owned = [row for row in rows(session) if row.arr_instance_id == 1]
-    assert [(row.id, row.league_id, row.file_id) for row in owned] == [(original, 53, 9)]
+    assert [(row.id, row.league_id, row.file_id) for row in owned] == [
+        (original, 53, 9)
+    ]
     for table in (TableHistorySports, TableBlacklistSports):
         row = session.execute(sa.select(table)).scalar_one()
         assert (row.event_id, row.league_id, row.arr_instance_id) == (original, 53, 1)
-    assert session.get(TableHistorySports, 900).artifact == 'stale proof'
-    assert [row.id for row in rows(session) if row.arr_instance_id == 2] == [other_owner]
+    assert session.get(TableHistorySports, 900).artifact == "stale proof"
+    assert [row.id for row in rows(session) if row.arr_instance_id == 2] == [
+        other_owner
+    ]
     assert len(calls) <= 3
     calls.clear()
     assert sync.sync_events(53, 1) == [original]
@@ -1112,20 +1271,35 @@ def test_the_event_pass_reports_per_league_progress(library, monkeypatch):
     from app.database import TableSportsLeagues
 
     session, sync = library
-    session.execute(sa.insert(TableSportsLeagues).values(
-        id=53, arr_instance_id=1, sportarrLeagueId=9, title='Second'))
+    session.execute(
+        sa.insert(TableSportsLeagues).values(
+            id=53, arr_instance_id=1, sportarrLeagueId=9, title="Second"
+        )
+    )
     calls = []
-    monkeypatch.setattr(sync.jobs_queue, 'update_job_progress',
-                        lambda job_id, **kwargs: calls.append(kwargs))
+    monkeypatch.setattr(
+        sync.jobs_queue,
+        "update_job_progress",
+        lambda job_id, **kwargs: calls.append(kwargs),
+    )
 
     def get(path):
-        return SimpleNamespace(status_code=200, json=lambda: dict(page=1, pageSize=1000,
-                                                                  totalRecords=0, totalPages=0, records=[]))
-    monkeypatch.setattr(sync.ArrClientFactory, 'from_row', lambda *a: SimpleNamespace(get=get))
+        return SimpleNamespace(
+            status_code=200,
+            json=lambda: dict(
+                page=1, pageSize=1000, totalRecords=0, totalPages=0, records=[]
+            ),
+        )
+
+    monkeypatch.setattr(
+        sync.ArrClientFactory, "from_row", lambda *a: SimpleNamespace(get=get)
+    )
 
     sync.sync_event_leagues([51, 53], 1, job_id=77, complete=True)
-    assert calls == [dict(progress_value=1, progress_message='League'),
-                     dict(progress_value=2, progress_message='Second')]
+    assert calls == [
+        dict(progress_value=1, progress_message="League"),
+        dict(progress_value=2, progress_message="Second"),
+    ]
     calls.clear()
     sync.sync_event_leagues([51, 53], 1, complete=True)
     assert calls == []
@@ -1133,37 +1307,81 @@ def test_the_event_pass_reports_per_league_progress(library, monkeypatch):
 
 def _move_remote(monkeypatch, sync, snapshots, *, failure=None, cancel=None):
     calls = []
+
     def get(path):
         calls.append(path)
-        if cancel is not None and '/leagues/9/' in path:
+        if cancel is not None and "/leagues/9/" in path:
             cancel.set()
-        if failure == 'partial' and '/leagues/7/' in path:
+        if failure == "partial" and "/leagues/7/" in path:
             return SimpleNamespace(status_code=500, json=lambda: {})
-        if path == '/api/events':
+        if path == "/api/events":
             payload = [item for items in snapshots.values() for item in items]
-            if failure == 'owner-contradiction':
+            if failure == "owner-contradiction":
                 payload = []
             return SimpleNamespace(status_code=200, json=lambda: payload)
-        if path.startswith('/api/events/'):
-            upstream = int(path.rsplit('/', 1)[-1])
-            found = next((item for items in snapshots.values() for item in items if item['id'] == upstream), None)
-            if failure == 'locator-contradiction' and upstream == 8:
+        if path.startswith("/api/events/"):
+            upstream = int(path.rsplit("/", 1)[-1])
+            found = next(
+                (
+                    item
+                    for items in snapshots.values()
+                    for item in items
+                    if item["id"] == upstream
+                ),
+                None,
+            )
+            if failure == "locator-contradiction" and upstream == 8:
                 found = event(files=[], hasFile=False, leagueId=9)
-            return SimpleNamespace(status_code=200 if found else 404, json=lambda: found)
-        league = int(path.split('/')[3])
+            return SimpleNamespace(
+                status_code=200 if found else 404, json=lambda: found
+            )
+        league = int(path.split("/")[3])
         data = snapshots[league]
-        return SimpleNamespace(status_code=200, json=lambda: dict(page=1, pageSize=1000, totalRecords=len(data),
-                                                                  totalPages=1 if data else 0, records=data))
-    monkeypatch.setattr(sync.ArrClientFactory, 'from_row', lambda *a: SimpleNamespace(get=get))
+        return SimpleNamespace(
+            status_code=200,
+            json=lambda: dict(
+                page=1,
+                pageSize=1000,
+                totalRecords=len(data),
+                totalPages=1 if data else 0,
+                records=data,
+            ),
+        )
+
+    monkeypatch.setattr(
+        sync.ArrClientFactory, "from_row", lambda *a: SimpleNamespace(get=get)
+    )
     return calls
 
 
-@pytest.mark.parametrize('scenario', ['source', 'destination', 'full', 'swap', 'reassign',
-                                      'partial', 'contradiction', 'empty-source-claim', 'owner-contradiction', 'cancel',
-                                      'cancel-write', 'locator-contradiction'])
-def test_migrated_cross_league_reconciliation_preserves_artifact_proofs(library, monkeypatch, tmp_path, scenario):
+@pytest.mark.parametrize(
+    "scenario",
+    [
+        "source",
+        "destination",
+        "full",
+        "swap",
+        "reassign",
+        "partial",
+        "contradiction",
+        "empty-source-claim",
+        "owner-contradiction",
+        "cancel",
+        "cancel-write",
+        "locator-contradiction",
+    ],
+)
+def test_migrated_cross_league_reconciliation_preserves_artifact_proofs(
+    library, monkeypatch, tmp_path, scenario
+):
     from threading import Event
-    from app.database import TableArrInstances, TableSportsLeagues, TableSportsEvents, TableHistorySports, TableBlacklistSports
+    from app.database import (
+        TableArrInstances,
+        TableSportsLeagues,
+        TableSportsEvents,
+        TableHistorySports,
+        TableBlacklistSports,
+    )
     from app.config import settings
     from sportarr.artifacts import capture_artifact
     from sportarr.identity import resolve_event_in_session
@@ -1172,146 +1390,283 @@ def test_migrated_cross_league_reconciliation_preserves_artifact_proofs(library,
 
     session, sync = library
     engine = session.get_bind()
-    monkeypatch.setattr(settings.general, 'subfolder', 'current')
-    monkeypatch.setattr(settings.general, 'subfolder_custom', '')
-    folder = tmp_path / 'media'
+    monkeypatch.setattr(settings.general, "subfolder", "current")
+    monkeypatch.setattr(settings.general, "subfolder_custom", "")
+    folder = tmp_path / "media"
     folder.mkdir()
     for number in (9, 10):
-        (folder / f'part-{number}.mkv').write_bytes(b'\0' * 131072)
-        (folder / f'part-{number}.en.srt').write_text(f'1\n00:00:00,000 --> 00:00:01,000\nRecording {number}\n')
-    session.execute(sa.update(TableArrInstances).where(TableArrInstances.id == 1).values(
-        path_mappings=json.dumps([['/sports', str(folder)]])))
-    session.execute(sa.insert(TableSportsLeagues).values(id=53, arr_instance_id=1, sportarrLeagueId=9, title='Second'))
+        (folder / f"part-{number}.mkv").write_bytes(b"\0" * 131072)
+        (folder / f"part-{number}.en.srt").write_text(
+            f"1\n00:00:00,000 --> 00:00:01,000\nRecording {number}\n"
+        )
+    session.execute(
+        sa.update(TableArrInstances)
+        .where(TableArrInstances.id == 1)
+        .values(path_mappings=json.dumps([["/sports", str(folder)]]))
+    )
+    session.execute(
+        sa.insert(TableSportsLeagues).values(
+            id=53, arr_instance_id=1, sportarrLeagueId=9, title="Second"
+        )
+    )
     # Construct the real preceding FK schema, then apply the new migration over
     # populated histories, including an upgrade link and invalid artifact proof.
     session.close()
-    _run(engine, 'stamp', 'a6d8f2b9c103')
-    _run(engine, 'downgrade', 'f4a7c9d2e105')
+    _run(engine, "stamp", "a6d8f2b9c103")
+    _run(engine, "downgrade", "f4a7c9d2e105")
     initial = {7: [event()], 9: [event([file(10, eventId=10)], id=10, leagueId=9)]}
     _move_remote(monkeypatch, sync, initial)
     ids = sync.sync_event_leagues([51, 53], 1, complete=True)
     first, second = ids[51][0], ids[53][0]
-    contexts = {local: resolve_event_in_session(session, local, 1) for local in (first, second)}
-    proofs = {local: capture_artifact(context, context.mapped_path.replace('.mkv', '.en.srt'),
-                                     candidate_signature(context, session)) for local, context in contexts.items()}
+    contexts = {
+        local: resolve_event_in_session(session, local, 1) for local in (first, second)
+    }
+    proofs = {
+        local: capture_artifact(
+            context,
+            context.mapped_path.replace(".mkv", ".en.srt"),
+            candidate_signature(context, session),
+        )
+        for local, context in contexts.items()
+    }
     for local in (first, second):
-        session.execute(sa.insert(TableHistorySports).values(id=local, event_id=local, league_id=contexts[local].league_id,
-                                                             arr_instance_id=1, artifact=proofs[local], language='en'))
-        session.execute(sa.insert(TableBlacklistSports).values(event_id=local, league_id=contexts[local].league_id, arr_instance_id=1))
-    session.execute(sa.insert(TableHistorySports).values(id=999, event_id=first, league_id=51, arr_instance_id=1,
-                                                         artifact='invalid proof', upgradedFromId=first))
-    stale_proof = json.dumps(dict(json.loads(proofs[first]), video='0' * 64))
-    session.execute(sa.insert(TableHistorySports).values(id=1000, event_id=first, league_id=51, arr_instance_id=1,
-                                                         artifact=stale_proof))
-    invalid_shapes = ['[]', 'null', '42', '"stale"'] + [
-        json.dumps(dict(json.loads(proofs[first]), **change)) for change in (
-            {'sha256': None}, {'sha256': 'not a digest'}, {'version': True}, {'stat': [True] * 5}, {'path': 42})]
+        session.execute(
+            sa.insert(TableHistorySports).values(
+                id=local,
+                event_id=local,
+                league_id=contexts[local].league_id,
+                arr_instance_id=1,
+                artifact=proofs[local],
+                language="en",
+            )
+        )
+        session.execute(
+            sa.insert(TableBlacklistSports).values(
+                event_id=local, league_id=contexts[local].league_id, arr_instance_id=1
+            )
+        )
+    session.execute(
+        sa.insert(TableHistorySports).values(
+            id=999,
+            event_id=first,
+            league_id=51,
+            arr_instance_id=1,
+            artifact="invalid proof",
+            upgradedFromId=first,
+        )
+    )
+    stale_proof = json.dumps(dict(json.loads(proofs[first]), video="0" * 64))
+    session.execute(
+        sa.insert(TableHistorySports).values(
+            id=1000,
+            event_id=first,
+            league_id=51,
+            arr_instance_id=1,
+            artifact=stale_proof,
+        )
+    )
+    invalid_shapes = ["[]", "null", "42", '"stale"'] + [
+        json.dumps(dict(json.loads(proofs[first]), **change))
+        for change in (
+            {"sha256": None},
+            {"sha256": "not a digest"},
+            {"version": True},
+            {"stat": [True] * 5},
+            {"path": 42},
+        )
+    ]
     for offset, proof in enumerate(invalid_shapes, 1001):
-        session.execute(sa.insert(TableHistorySports).values(id=offset, event_id=first, league_id=51, arr_instance_id=1,
-                                                             artifact=proof))
+        session.execute(
+            sa.insert(TableHistorySports).values(
+                id=offset,
+                event_id=first,
+                league_id=51,
+                arr_instance_id=1,
+                artifact=proof,
+            )
+        )
     session.close()
-    _run(engine, 'upgrade', 'a6d8f2b9c103')
-    before = [(row.id, row.league_id, row.file_id, row.sportarrEventId) for row in rows(session)]
+    _run(engine, "upgrade", "a6d8f2b9c103")
+    before = [
+        (row.id, row.league_id, row.file_id, row.sportarrEventId)
+        for row in rows(session)
+    ]
     destination = event(leagueId=9)
     snapshots = {7: [], 9: [destination, initial[9][0]]}
-    if scenario == 'swap':
+    if scenario == "swap":
         snapshots = {7: [event([file(10, eventId=10)], id=10)], 9: [destination]}
-    if scenario in ('reassign', 'owner-contradiction'):
-        snapshots = {7: [], 9: [event([file(9, eventId=20)], id=20, leagueId=9), initial[9][0]]}
-    if scenario == 'owner-contradiction':
+    if scenario in ("reassign", "owner-contradiction"):
+        snapshots = {
+            7: [],
+            9: [event([file(9, eventId=20)], id=20, leagueId=9), initial[9][0]],
+        }
+    if scenario == "owner-contradiction":
         snapshots[7] = [event([file(11, eventId=30)], id=30)]
-    if scenario == 'empty-source-claim':
+    if scenario == "empty-source-claim":
         snapshots[7] = [event(files=[], hasFile=False)]
-    if scenario == 'contradiction':
+    if scenario == "contradiction":
         snapshots[7] = initial[7]
-    cancelled = Event() if scenario in ('cancel', 'cancel-write') else None
-    calls = _move_remote(monkeypatch, sync, snapshots, failure=scenario,
-                         cancel=cancelled if scenario == 'cancel' else None)
-    if scenario == 'cancel-write':
+    cancelled = Event() if scenario in ("cancel", "cancel-write") else None
+    calls = _move_remote(
+        monkeypatch,
+        sync,
+        snapshots,
+        failure=scenario,
+        cancel=cancelled if scenario == "cancel" else None,
+    )
+    if scenario == "cancel-write":
         rebind = sync._rebind_artifacts
 
         def cancel_after_rebind(*args, **kwargs):
             rebind(*args, **kwargs)
             cancelled.set()
 
-        monkeypatch.setattr(sync, '_rebind_artifacts', cancel_after_rebind)
-    failure = scenario in ('partial', 'contradiction', 'empty-source-claim', 'owner-contradiction', 'cancel',
-                           'cancel-write', 'locator-contradiction')
+        monkeypatch.setattr(sync, "_rebind_artifacts", cancel_after_rebind)
+    failure = scenario in (
+        "partial",
+        "contradiction",
+        "empty-source-claim",
+        "owner-contradiction",
+        "cancel",
+        "cancel-write",
+        "locator-contradiction",
+    )
+
     def run():
-        if scenario in ('full', 'swap'):
+        if scenario in ("full", "swap"):
             return sync.sync_event_leagues([53, 51], 1, complete=True)
-        return sync.sync_events(53 if scenario in ('destination', 'partial', 'contradiction', 'empty-source-claim') else 51, 1, cancel=cancelled)
+        return sync.sync_events(
+            53
+            if scenario
+            in ("destination", "partial", "contradiction", "empty-source-claim")
+            else 51,
+            1,
+            cancel=cancelled,
+        )
+
     if failure:
         with pytest.raises(ValueError):
             run()
-        assert [(row.id, row.league_id, row.file_id, row.sportarrEventId) for row in rows(session)] == before
-        assert session.get(TableHistorySports, first, populate_existing=True).artifact == proofs[first]
-        assert session.get(TableHistorySports, 999, populate_existing=True).artifact == 'invalid proof'
-        assert session.get(TableHistorySports, 1000, populate_existing=True).artifact == stale_proof
+        assert [
+            (row.id, row.league_id, row.file_id, row.sportarrEventId)
+            for row in rows(session)
+        ] == before
+        assert (
+            session.get(TableHistorySports, first, populate_existing=True).artifact
+            == proofs[first]
+        )
+        assert (
+            session.get(TableHistorySports, 999, populate_existing=True).artifact
+            == "invalid proof"
+        )
+        assert (
+            session.get(TableHistorySports, 1000, populate_existing=True).artifact
+            == stale_proof
+        )
         for offset, proof in enumerate(invalid_shapes, 1001):
-            assert session.get(TableHistorySports, offset, populate_existing=True).artifact == proof
-        assert session.execute(sa.select(TableBlacklistSports.league_id).where(
-            TableBlacklistSports.event_id == first)).scalar_one() == 51
+            assert (
+                session.get(TableHistorySports, offset, populate_existing=True).artifact
+                == proof
+            )
+        assert (
+            session.execute(
+                sa.select(TableBlacklistSports.league_id).where(
+                    TableBlacklistSports.event_id == first
+                )
+            ).scalar_one()
+            == 51
+        )
         return
     run()
     session.expire_all()
     assert session.get(TableSportsEvents, first).league_id == 53
-    assert session.get(TableSportsEvents, second).league_id == (51 if scenario == 'swap' else 53)
+    assert session.get(TableSportsEvents, second).league_id == (
+        51 if scenario == "swap" else 53
+    )
     for local in (first, second):
         context = resolve_event_in_session(session, local, 1)
-        current = capture_artifact(context, context.mapped_path.replace('.mkv', '.en.srt'), candidate_signature(context, session))
-        assert session.get(TableHistorySports, local, populate_existing=True).artifact == current
+        current = capture_artifact(
+            context,
+            context.mapped_path.replace(".mkv", ".en.srt"),
+            candidate_signature(context, session),
+        )
+        assert (
+            session.get(TableHistorySports, local, populate_existing=True).artifact
+            == current
+        )
         proof_before, proof_after = json.loads(proofs[local]), json.loads(current)
-        assert {key: value for key, value in proof_before.items() if key != 'video'} == {
-            key: value for key, value in proof_after.items() if key != 'video'}
-    assert session.get(TableHistorySports, 999).artifact == 'invalid proof'
+        assert {
+            key: value for key, value in proof_before.items() if key != "video"
+        } == {key: value for key, value in proof_after.items() if key != "video"}
+    assert session.get(TableHistorySports, 999).artifact == "invalid proof"
     assert session.get(TableHistorySports, 999).upgradedFromId == first
     assert session.get(TableHistorySports, 1000).artifact == stale_proof
     for offset, proof in enumerate(invalid_shapes, 1001):
         assert session.get(TableHistorySports, offset).artifact == proof
-    assert len(calls) <= (4 if scenario == 'reassign' else 3)
+    assert len(calls) <= (4 if scenario == "reassign" else 3)
     calls.clear()
     sync.sync_event_leagues([51, 53], 1, complete=True)
     assert len(calls) == 2
-    assert session.execute(sa.select(sa.func.count()).select_from(TableHistorySports)).scalar_one() == 4 + len(invalid_shapes)
+    assert session.execute(
+        sa.select(sa.func.count()).select_from(TableHistorySports)
+    ).scalar_one() == 4 + len(invalid_shapes)
 
 
-def test_plain_parsed_list_cannot_authorize_destructive_reconciliation(library, monkeypatch):
+def test_plain_parsed_list_cannot_authorize_destructive_reconciliation(
+    library, monkeypatch
+):
     session, sync = library
     remote(monkeypatch, sync, [event()])
     original = sync.sync_events(51, 1)
-    monkeypatch.setattr(sync, 'read_events', lambda *args, **kwargs: [])
-    with pytest.raises(ValueError, match='complete Sportarr event snapshot'):
+    monkeypatch.setattr(sync, "read_events", lambda *args, **kwargs: [])
+    with pytest.raises(ValueError, match="complete Sportarr event snapshot"):
         sync.sync_events(51, 1)
     assert [row.id for row in rows(session)] == original
 
 
-@pytest.mark.parametrize('phase', ['hash', 'publish'])
-def test_recording_index_races_do_not_starve_later_files(library, monkeypatch, tmp_path, phase):
+@pytest.mark.parametrize("phase", ["hash", "publish"])
+def test_recording_index_races_do_not_starve_later_files(
+    library, monkeypatch, tmp_path, phase
+):
     from app.database import TableArrInstances, TableSportsEvents, TableSportsFileIndex
     from sportarr import hash_index
 
     session, _ = library
-    folder = tmp_path / 'media'
+    folder = tmp_path / "media"
     folder.mkdir()
     for number in (1, 2):
-        (folder / f'file-{number}.mkv').write_bytes(b'\0' * 131072)
-        session.execute(sa.insert(TableSportsEvents).values(id=number, arr_instance_id=1, league_id=51,
-            sportarrEventId=number, file_id=number, path=f'/sports/file-{number}.mkv', title='Recording'))
-    session.execute(sa.update(TableArrInstances).where(TableArrInstances.id == 1).values(
-        path_mappings=json.dumps([['/sports', str(folder)]])))
-    original_hash, original_revalidate = hash_index.recording_hash, hash_index.revalidate
+        (folder / f"file-{number}.mkv").write_bytes(b"\0" * 131072)
+        session.execute(
+            sa.insert(TableSportsEvents).values(
+                id=number,
+                arr_instance_id=1,
+                league_id=51,
+                sportarrEventId=number,
+                file_id=number,
+                path=f"/sports/file-{number}.mkv",
+                title="Recording",
+            )
+        )
+    session.execute(
+        sa.update(TableArrInstances)
+        .where(TableArrInstances.id == 1)
+        .values(path_mappings=json.dumps([["/sports", str(folder)]]))
+    )
+    original_hash, original_revalidate = (
+        hash_index.recording_hash,
+        hash_index.revalidate,
+    )
     calls, pending = [], []
 
     def grow(path):
-        with open(path, 'ab') as stream:
-            stream.write(b'\0')
+        with open(path, "ab") as stream:
+            stream.write(b"\0")
 
     def changing(path, stamp, cancel=None):
         result = original_hash(path, stamp, cancel)
         calls.append(path)
-        if path.endswith('file-1.mkv'):
-            if phase == 'hash':
+        if path.endswith("file-1.mkv"):
+            if phase == "hash":
                 grow(path)
             else:
                 pending.append(path)
@@ -1323,31 +1678,49 @@ def test_recording_index_races_do_not_starve_later_files(library, monkeypatch, t
             grow(pending.pop())
         return owner
 
-    monkeypatch.setattr(hash_index, 'recording_hash', changing)
-    monkeypatch.setattr(hash_index, 'revalidate', changing_before_publish)
+    monkeypatch.setattr(hash_index, "recording_hash", changing)
+    monkeypatch.setattr(hash_index, "revalidate", changing_before_publish)
     for _ in range(2):
         start = len(calls)
         hash_index.refresh_recording_index(1, session=session)
-        assert sum(path.endswith('file-1.mkv') for path in calls[start:]) == 2
+        assert sum(path.endswith("file-1.mkv") for path in calls[start:]) == 2
         assert session.get(TableSportsFileIndex, 1, populate_existing=True) is None
-        assert session.get(TableSportsFileIndex, 2, populate_existing=True).moviehash is not None
-    assert sum(path.endswith('file-2.mkv') for path in calls) == 1
-    monkeypatch.setattr(hash_index, 'recording_hash', original_hash)
+        assert (
+            session.get(TableSportsFileIndex, 2, populate_existing=True).moviehash
+            is not None
+        )
+    assert sum(path.endswith("file-2.mkv") for path in calls) == 1
+    monkeypatch.setattr(hash_index, "recording_hash", original_hash)
     hash_index.refresh_recording_index(1, session=session)
-    assert session.get(TableSportsFileIndex, 1, populate_existing=True).moviehash is not None
+    assert (
+        session.get(TableSportsFileIndex, 1, populate_existing=True).moviehash
+        is not None
+    )
 
 
 def _recordings(session, tmp_path, count):
     from app.database import TableArrInstances, TableSportsEvents
 
-    folder = tmp_path / 'media'
+    folder = tmp_path / "media"
     folder.mkdir()
     for number in range(1, count + 1):
-        (folder / f'file-{number}.mkv').write_bytes(bytes([number]) + b'\0' * 131071)
-        session.execute(sa.insert(TableSportsEvents).values(id=number, arr_instance_id=1, league_id=51,
-            sportarrEventId=number, file_id=number, path=f'/sports/file-{number}.mkv', title='Recording'))
-    session.execute(sa.update(TableArrInstances).where(TableArrInstances.id == 1).values(
-        path_mappings=json.dumps([['/sports', str(folder)]])))
+        (folder / f"file-{number}.mkv").write_bytes(bytes([number]) + b"\0" * 131071)
+        session.execute(
+            sa.insert(TableSportsEvents).values(
+                id=number,
+                arr_instance_id=1,
+                league_id=51,
+                sportarrEventId=number,
+                file_id=number,
+                path=f"/sports/file-{number}.mkv",
+                title="Recording",
+            )
+        )
+    session.execute(
+        sa.update(TableArrInstances)
+        .where(TableArrInstances.id == 1)
+        .values(path_mappings=json.dumps([["/sports", str(folder)]]))
+    )
 
 
 def _queued_sync(owner, order):
@@ -1360,7 +1733,7 @@ def _queued_sync(owner, order):
         started.set()
         try:
             with owner_sync_lock(owner, timeout=5):
-                order.append('sync')
+                order.append("sync")
         except Exception as exc:
             errors.append(exc)
 
@@ -1376,7 +1749,10 @@ def _until_queued(owner, seconds=2):
     from sportarr import connection
 
     deadline = time.monotonic() + seconds
-    while not getattr(connection, '_waiting', {}).get(owner) and time.monotonic() < deadline:
+    while (
+        not getattr(connection, "_waiting", {}).get(owner)
+        and time.monotonic() < deadline
+    ):
         time.sleep(0.01)
 
 
@@ -1389,7 +1765,9 @@ def _watchdog(seconds=10):
     return cancel, timer
 
 
-def test_a_scheduled_index_steps_aside_for_a_waiting_sync_and_resumes(library, monkeypatch, tmp_path):
+def test_a_scheduled_index_steps_aside_for_a_waiting_sync_and_resumes(
+    library, monkeypatch, tmp_path
+):
     """A startup sync waited behind the recording index for up to half an hour.
 
     The scheduled index held the owner lock across its whole scan, so a sync
@@ -1403,7 +1781,7 @@ def test_a_scheduled_index_steps_aside_for_a_waiting_sync_and_resumes(library, m
 
     session, _ = library
     _recordings(session, tmp_path, 3)
-    monkeypatch.setattr(settings.general, 'use_sportarr', True)
+    monkeypatch.setattr(settings.general, "use_sportarr", True)
     original = hash_index.recording_hash
     order = []
     sync, started, errors = _queued_sync(1, order)
@@ -1425,18 +1803,20 @@ def test_a_scheduled_index_steps_aside_for_a_waiting_sync_and_resumes(library, m
     lock, queued_on_entry = hash_index.owner_sync_lock, []
 
     def entering(owner, *args, **kwargs):
-        queued_on_entry.append(bool(getattr(connection, '_waiting', {}).get(owner)))
+        queued_on_entry.append(bool(getattr(connection, "_waiting", {}).get(owner)))
         return lock(owner, *args, **kwargs)
 
-    monkeypatch.setattr(hash_index, 'recording_hash', hashing)
-    monkeypatch.setattr(hash_index, 'refresh_recording', counting)
-    monkeypatch.setattr(hash_index, 'owner_sync_lock', entering)
+    monkeypatch.setattr(hash_index, "recording_hash", hashing)
+    monkeypatch.setattr(hash_index, "refresh_recording", counting)
+    monkeypatch.setattr(hash_index, "owner_sync_lock", entering)
     cancel, timer = _watchdog()
-    hash_index.refresh_recording_index(1, session=session, cancel=cancel, scheduled=True)
+    hash_index.refresh_recording_index(
+        1, session=session, cancel=cancel, scheduled=True
+    )
     timer.cancel()
     sync.join(10)
     assert not errors
-    assert order == ['file-1.mkv', 'sync', 'file-2.mkv', 'file-3.mkv']
+    assert order == ["file-1.mkv", "sync", "file-2.mkv", "file-3.mkv"]
     # The scan resumes after the recording it finished, not from the start.
     assert refreshed == [1, 2, 3]
     # It takes the lock back once, after the sync has it. Grabbing it while the
@@ -1444,10 +1824,15 @@ def test_a_scheduled_index_steps_aside_for_a_waiting_sync_and_resumes(library, m
     # over, until the sync happened to win the race.
     assert queued_on_entry == [False, False]
     for number in (1, 2, 3):
-        assert session.get(TableSportsFileIndex, number, populate_existing=True).moviehash is not None
+        assert (
+            session.get(TableSportsFileIndex, number, populate_existing=True).moviehash
+            is not None
+        )
 
 
-def test_a_scheduled_index_waiting_behind_a_sync_does_not_count_as_one(library, monkeypatch, tmp_path):
+def test_a_scheduled_index_waiting_behind_a_sync_does_not_count_as_one(
+    library, monkeypatch, tmp_path
+):
     """Syncs step ahead of the index, never the other way round."""
     from app.config import settings
     from app.database import TableSportsFileIndex
@@ -1456,7 +1841,7 @@ def test_a_scheduled_index_waiting_behind_a_sync_does_not_count_as_one(library, 
 
     session, _ = library
     _recordings(session, tmp_path, 1)
-    monkeypatch.setattr(settings.general, 'use_sportarr', True)
+    monkeypatch.setattr(settings.general, "use_sportarr", True)
     errors, seen = [], []
 
     def index():
@@ -1475,10 +1860,15 @@ def test_a_scheduled_index_waiting_behind_a_sync_does_not_count_as_one(library, 
     worker.join(10)
     assert not errors
     assert seen and not any(seen)
-    assert session.get(TableSportsFileIndex, 1, populate_existing=True).moviehash is not None
+    assert (
+        session.get(TableSportsFileIndex, 1, populate_existing=True).moviehash
+        is not None
+    )
 
 
-def test_the_index_a_sync_runs_for_its_own_events_does_not_step_aside(library, monkeypatch, tmp_path):
+def test_the_index_a_sync_runs_for_its_own_events_does_not_step_aside(
+    library, monkeypatch, tmp_path
+):
     """Only the scheduled scan yields.
 
     The index a sync runs for the events it just wrote takes the owner lock
@@ -1499,17 +1889,20 @@ def test_the_index_a_sync_runs_for_its_own_events_does_not_step_aside(library, m
         order.append(os.path.basename(path))
         return original(path, stamp, cancel)
 
-    monkeypatch.setattr(hash_index, 'recording_hash', hashing)
+    monkeypatch.setattr(hash_index, "recording_hash", hashing)
     with owner_sync_lock(1):
         sync.start()
         deadline = time.monotonic() + 5
         while not sync_waiting(1):
-            assert time.monotonic() < deadline, 'the second sync never queued'
+            assert time.monotonic() < deadline, "the second sync never queued"
             time.sleep(0.01)
         hash_index.refresh_recording_index(1, [1, 2, 3], session=session)
-        order.append('indexed')
+        order.append("indexed")
     sync.join(10)
     assert not errors
-    assert order == ['file-1.mkv', 'file-2.mkv', 'file-3.mkv', 'indexed', 'sync']
+    assert order == ["file-1.mkv", "file-2.mkv", "file-3.mkv", "indexed", "sync"]
     for number in (1, 2, 3):
-        assert session.get(TableSportsFileIndex, number, populate_existing=True).moviehash is not None
+        assert (
+            session.get(TableSportsFileIndex, number, populate_existing=True).moviehash
+            is not None
+        )

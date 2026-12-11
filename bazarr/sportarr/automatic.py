@@ -44,20 +44,30 @@ def eligibility(session, context):
     instance = validate_context(context, session)
     event = session.get(TableSportsEvents, context.event_id, populate_existing=True)
     league = session.get(TableSportsLeagues, context.league_id, populate_existing=True)
-    reason = eligibility_reason(event.monitored, league.monitored, league.tags, league.sport,
-                                bool(context.profile_id), get_sports_settings(instance))
+    reason = eligibility_reason(
+        event.monitored,
+        league.monitored,
+        league.tags,
+        league.sport,
+        bool(context.profile_id),
+        get_sports_settings(instance),
+    )
     if reason or get_profiles_list(context.profile_id):
         return reason
     return "No language profile is assigned"
 
 
-def eligibility_reason(event_monitored, league_monitored, tags, sport, has_profile, options):
+def eligibility_reason(
+    event_monitored, league_monitored, tags, sport, has_profile, options
+):
     """Shared eligibility rules for owned searches and the set-based badge read."""
     if options["only_monitored"] and (
         event_monitored != "True" or league_monitored != "True"
     ):
         return "Event or league is not monitored"
-    if set(str(tag) for tag in ast.literal_eval(tags or "[]")) & set(options["excluded_tags"]):
+    if set(str(tag) for tag in ast.literal_eval(tags or "[]")) & set(
+        options["excluded_tags"]
+    ):
         return "League has an excluded tag"
     if sport in options["excluded_sports"]:
         return "Sport is excluded"
@@ -66,7 +76,16 @@ def eligibility_reason(event_monitored, league_monitored, tags, sport, has_profi
     return None
 
 
-def _provider_result(video, languages, pool, minimum, profile, cancel, candidate_sink=None, fallback_allowed=None):
+def _provider_result(
+    video,
+    languages,
+    pool,
+    minimum,
+    profile,
+    cancel,
+    candidate_sink=None,
+    fallback_allowed=None,
+):
     # A private pool keeps a cancelled search from changing a later search's state.
     # Set here for the same reason subtitles/download.py:38 and manual.py:165
     # set it: subliminal reads it out of the environment at download time. The
@@ -193,7 +212,11 @@ def search_event(
         threshold = max(threshold, minimum_score)
     row = database.get(TableSportsEvents, event_id, populate_existing=True)
     profile = get_profiles_list(context.profile_id)
-    wanted = upgraded_from_id is None and previous_artifact is None and replacement_state is None
+    wanted = (
+        upgraded_from_id is None
+        and previous_artifact is None
+        and replacement_state is None
+    )
     if wanted:
         store_subtitles_sports(event_id, arr_instance_id, cancel=cancel)
         row = database.get(TableSportsEvents, event_id, populate_existing=True)
@@ -244,8 +267,9 @@ def search_event(
                 from sportarr.profile_hooks import translate_from_existing
 
                 try:
-                    if translate_from_existing(context, code, cancel=cancel,
-                                               translation_gate=translation_gate):
+                    if translate_from_existing(
+                        context, code, cancel=cancel, translation_gate=translation_gate
+                    ):
                         downloads += 1
                         continue
                 except JobCancelled:
@@ -253,7 +277,8 @@ def search_event(
                 except Exception:
                     logging.exception(
                         "BAZARR sports auto-translate failed for %s, falling back to "
-                        "a provider search", code,
+                        "a provider search",
+                        code,
                     )
             language_set = _get_language_obj(
                 [
@@ -297,13 +322,18 @@ def search_event(
             )
             params = inspect.signature(_provider_result).parameters
             supports_fallback = "fallback_allowed" in params or any(
-                param.kind == inspect.Parameter.VAR_KEYWORD
-                for param in params.values()
+                param.kind == inspect.Parameter.VAR_KEYWORD for param in params.values()
             )
             extra = {"fallback_allowed": fallback_allowed} if supports_fallback else {}
             selected = _provider_result(
-                video, language_set, pool, threshold, profile, cancel,
-                candidate_sink=candidate_sink, **extra,
+                video,
+                language_set,
+                pool,
+                threshold,
+                profile,
+                cancel,
+                candidate_sink=candidate_sink,
+                **extra,
             )
             if not selected and language is None and upgraded_from_id is None:
                 # Series and movies report this from generate_subtitles, which the
@@ -315,19 +345,26 @@ def search_event(
 
                 try:
                     report_release_type_mismatch(
-                        video, "sports", code, candidate_sink, int(threshold),
+                        video,
+                        "sports",
+                        code,
+                        candidate_sink,
+                        int(threshold),
                         arr_instance_id=context.arr_instance_id,
                     )
                 except Exception:
                     # A report must never cost the user a search.
                     logging.exception(
                         "BAZARR Error checking for a release type mismatch for "
-                        "sports event %s", context.event_id,
+                        "sports event %s",
+                        context.event_id,
                     )
             for subtitle in selected:
                 candidate = bind_candidate(context, subtitle, signature)
                 if eligibility(database, context):
-                    raise ValueError("Sports search eligibility changed before publication")
+                    raise ValueError(
+                        "Sports search eligibility changed before publication"
+                    )
                 audio = get_audio_profile_languages(row.audio_language)
                 from sportarr.artifacts import ReplacementDestinationChanged
 
@@ -389,9 +426,18 @@ def search_event(
         # of letting the cancellation drop this event from the job's result.
         if not downloads:
             raise
-        message = f"Downloaded {downloads} sports subtitle(s) before the search was stopped"
-        logging.info("%s for sports event %s, owner %s", message, event_id, arr_instance_id)
-        return {"status": "downloaded", "message": message, "downloads": downloads, "cancelled": True}
+        message = (
+            f"Downloaded {downloads} sports subtitle(s) before the search was stopped"
+        )
+        logging.info(
+            "%s for sports event %s, owner %s", message, event_id, arr_instance_id
+        )
+        return {
+            "status": "downloaded",
+            "message": message,
+            "downloads": downloads,
+            "cancelled": True,
+        }
     message = (
         f"Downloaded {downloads} sports subtitle(s)"
         if downloads

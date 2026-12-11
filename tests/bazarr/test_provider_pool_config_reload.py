@@ -42,7 +42,9 @@ def registered(monkeypatch):
 
 
 def _pool_with_initialized_provider(registered):
-    pool = SZProviderPool(providers=["fake"], provider_configs={"fake": {"token": "old"}})
+    pool = SZProviderPool(
+        providers=["fake"], provider_configs={"fake": {"token": "old"}}
+    )
     first = pool["fake"]
     assert first.initialized
     return pool, first
@@ -62,7 +64,9 @@ def test_a_config_change_terminates_the_provider_it_replaces(registered):
 
 
 def test_a_provider_that_was_never_initialized_is_not_terminated(registered):
-    pool = SZProviderPool(providers=["fake"], provider_configs={"fake": {"token": "old"}})
+    pool = SZProviderPool(
+        providers=["fake"], provider_configs={"fake": {"token": "old"}}
+    )
 
     pool.provider_configs.update({"fake": {"token": "new"}})
 
@@ -79,7 +83,9 @@ def test_an_unchanged_config_leaves_the_running_provider_alone(registered):
     assert pool["fake"] is first
 
 
-def test_a_failed_replacement_leaves_nothing_installed_and_is_retried(registered, monkeypatch):
+def test_a_failed_replacement_leaves_nothing_installed_and_is_retried(
+    registered, monkeypatch
+):
     """The stale-config instance goes either way. Leaving it installed would
     keep serving the configuration the user just changed, and the pool
     re-initializes on next access, so a provider that is merely unreachable
@@ -122,24 +128,33 @@ def test_the_replacement_is_built_after_the_old_one_is_torn_down(registered, tmp
             super().terminate()
 
     provider_registry.register("fake", _OwnsSharedState)
-    pool = SZProviderPool(providers=["fake"], provider_configs={"fake": {"token": "old"}})
+    pool = SZProviderPool(
+        providers=["fake"], provider_configs={"fake": {"token": "old"}}
+    )
     assert pool["fake"].initialized
 
     pool.provider_configs.update({"fake": {"token": "new"}})
 
-    assert shared.is_dir(), "the replacement's shared state was destroyed by the teardown that followed it"
+    assert shared.is_dir(), (
+        "the replacement's shared state was destroyed by the teardown that followed it"
+    )
 
 
-def test_a_teardown_failure_does_not_throttle_the_healthy_replacement(registered, monkeypatch):
+def test_a_teardown_failure_does_not_throttle_the_healthy_replacement(
+    registered, monkeypatch
+):
     """throttle_callback takes the provider name out of the rotation for the
     throttle interval. The instance being discarded misbehaving on the way out
     is no reason to do that to the one that just started cleanly."""
+
     class _BadTerminate(_FakeProvider):
         def terminate(self):
             raise RuntimeError("teardown blew up")
 
     monkeypatch.setitem(provider_registry, "fake", _BadTerminate)
-    pool = SZProviderPool(providers=["fake"], provider_configs={"fake": {"token": "old"}})
+    pool = SZProviderPool(
+        providers=["fake"], provider_configs={"fake": {"token": "old"}}
+    )
     assert pool["fake"].initialized
     throttled = []
     pool.throttle_callback = lambda name, error: throttled.append(name)

@@ -24,10 +24,12 @@ def test_global_when_no_instance(monkeypatch):
     monkeypatch.setattr(settings.subsync, "use_subsync_threshold", True)
     monkeypatch.setattr(settings.subsync, "subsync_threshold", 96)
     monkeypatch.setattr(settings.subsync, "max_offset_seconds", 60)
-    use_subsync, use_th, th, engines, max_off = _resolve_subsync_overrides(None, True, None, None)
+    use_subsync, use_th, th, engines, max_off = _resolve_subsync_overrides(
+        None, True, None, None
+    )
     assert use_subsync is True and use_th is True and th == 96
-    assert engines is None          # None => downstream global fallback preserved
-    assert max_off == "60"          # coerced to string like the legacy default
+    assert engines is None  # None => downstream global fallback preserved
+    assert max_off == "60"  # coerced to string like the legacy default
 
 
 def test_instance_use_subsync_override(seed_instance_settings, monkeypatch):
@@ -38,10 +40,16 @@ def test_instance_use_subsync_override(seed_instance_settings, monkeypatch):
 
 
 def test_series_vs_movie_threshold(seed_instance_settings):
-    iid = seed_instance_settings({"subsync": {
-        "use_subsync_threshold": True, "subsync_threshold": 70,
-        "use_subsync_movie_threshold": True, "subsync_movie_threshold": 40,
-    }})
+    iid = seed_instance_settings(
+        {
+            "subsync": {
+                "use_subsync_threshold": True,
+                "subsync_threshold": 70,
+                "use_subsync_movie_threshold": True,
+                "subsync_movie_threshold": 40,
+            }
+        }
+    )
     _, use_th_s, th_s, _, _ = _resolve_subsync_overrides(iid, True, None, None)
     _, use_th_m, th_m, _, _ = _resolve_subsync_overrides(iid, False, None, None)
     assert (use_th_s, th_s) == (True, 70)
@@ -55,7 +63,9 @@ def test_explicit_engines_win_over_instance(seed_instance_settings):
 
 
 def test_instance_engines_used_when_caller_passes_none(seed_instance_settings):
-    iid = seed_instance_settings({"subsync": {"enabled_engines": ["alass", "ffsubsync"]}})
+    iid = seed_instance_settings(
+        {"subsync": {"enabled_engines": ["alass", "ffsubsync"]}}
+    )
     _, _, _, engines, _ = _resolve_subsync_overrides(iid, True, None, None)
     assert engines == ["alass", "ffsubsync"]
 

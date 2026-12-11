@@ -24,21 +24,48 @@ def sports_event(schema_session, monkeypatch, tmp_path):
     library.mkdir()
     (library / "race.mkv").write_bytes(b"video")
 
-    schema_session.add(TableArrInstances(id=42, kind='sportarr', stable_key='sportarr-1',
-                                         name='Sportarr', enabled=1, port=1867, api_key='k'))
-    schema_session.add(TableSportsLeagues(id=51, arr_instance_id=42, sportarrLeagueId=7,
-                                          title='Formula 1', path='/remote/sports'))
+    schema_session.add(
+        TableArrInstances(
+            id=42,
+            kind="sportarr",
+            stable_key="sportarr-1",
+            name="Sportarr",
+            enabled=1,
+            port=1867,
+            api_key="k",
+        )
+    )
+    schema_session.add(
+        TableSportsLeagues(
+            id=51,
+            arr_instance_id=42,
+            sportarrLeagueId=7,
+            title="Formula 1",
+            path="/remote/sports",
+        )
+    )
     schema_session.flush()
-    schema_session.add(TableSportsEvents(
-        id=61, arr_instance_id=42, league_id=51, sportarrEventId=9, file_id=71,
-        path='/remote/sports/race.mkv', title='Italian Grand Prix', file_size=5,
-        subtitles="[['hu', '/remote/sports/race.hu.srt']]",
-    ))
+    schema_session.add(
+        TableSportsEvents(
+            id=61,
+            arr_instance_id=42,
+            league_id=51,
+            sportarrEventId=9,
+            file_id=71,
+            path="/remote/sports/race.mkv",
+            title="Italian Grand Prix",
+            file_size=5,
+            subtitles="[['hu', '/remote/sports/race.hu.srt']]",
+        )
+    )
     schema_session.commit()
 
-    monkeypatch.setattr(editor, 'database', schema_session)
-    monkeypatch.setattr(path_mappings, '_sports_instance_mapping',
-                        lambda _id: [['/remote/sports', str(library)]])
+    monkeypatch.setattr(editor, "database", schema_session)
+    monkeypatch.setattr(
+        path_mappings,
+        "_sports_instance_mapping",
+        lambda _id: [["/remote/sports", str(library)]],
+    )
     return library
 
 
@@ -51,13 +78,15 @@ def test_the_media_type_list_is_defined_once():
 
     source = inspect.getsource(editor)
     assert source.count("('episode', 'movie')") == 0
-    assert 'sports' in editor.MEDIA_TYPES
+    assert "sports" in editor.MEDIA_TYPES
 
 
 def test_the_event_video_resolves_through_the_owning_instance(sports_event):
     from api.editor.editor import _resolve_video_path
 
-    assert _resolve_video_path('sports', 61, arr_instance_id=42) == str(sports_event / "race.mkv")
+    assert _resolve_video_path("sports", 61, arr_instance_id=42) == str(
+        sports_event / "race.mkv"
+    )
 
 
 def test_the_owner_is_read_off_the_row_when_the_caller_omits_it(sports_event):
@@ -65,30 +94,33 @@ def test_the_owner_is_read_off_the_row_when_the_caller_omits_it(sports_event):
     unscoped request must not silently return an unmapped remote path."""
     from api.editor.editor import _resolve_video_path
 
-    assert _resolve_video_path('sports', 61) == str(sports_event / "race.mkv")
+    assert _resolve_video_path("sports", 61) == str(sports_event / "race.mkv")
 
 
 def test_another_owner_cannot_open_the_event(sports_event):
     from api.editor.editor import _resolve_video_path
 
-    assert _resolve_video_path('sports', 61, arr_instance_id=43) == ('Sports event not found', 404)
+    assert _resolve_video_path("sports", 61, arr_instance_id=43) == (
+        "Sports event not found",
+        404,
+    )
 
 
 def test_an_unknown_media_type_is_still_rejected(sports_event):
     from api.editor.editor import MEDIA_TYPE_ERROR, _resolve_video_path
 
-    assert _resolve_video_path('podcast', 61) == (MEDIA_TYPE_ERROR, 400)
+    assert _resolve_video_path("podcast", 61) == (MEDIA_TYPE_ERROR, 400)
 
 
 def test_the_editor_lists_the_events_subtitles(sports_event, monkeypatch):
     from api.editor import editor
 
     class _Request:
-        args = {'mediaType': 'sports', 'mediaId': '61', 'arr_instance_id': '42'}
+        args = {"mediaType": "sports", "mediaId": "61", "arr_instance_id": "42"}
 
-    monkeypatch.setattr(editor, 'request', _Request())
+    monkeypatch.setattr(editor, "request", _Request())
     result = editor.EditorSubtitles.get.__wrapped__(editor.EditorSubtitles())
-    assert [entry['language'] for entry in result['subtitles']] == ['hu']
+    assert [entry["language"] for entry in result["subtitles"]] == ["hu"]
 
 
 def test_the_content_routes_do_not_shadow_the_indexer():
@@ -113,10 +145,13 @@ def test_a_promoted_sync_is_recorded_in_the_sports_history():
     from api.subtitles import content
 
     source = inspect.getsource(content._log_promoted_sync_history)
-    sports = source[source.index("elif media_type == 'sports':"):]
+    sports = source[source.index("elif media_type == 'sports':") :]
     # Action 5 is "subtitles synced", the same code the episode and movie
     # branches log, and keyed on the local event id like every sports table.
-    assert "sports_history_log(5, metadata.get('episodeId', media_id), arr_instance_id, result)" in sports
+    assert (
+        "sports_history_log(5, metadata.get('episodeId', media_id), arr_instance_id, result)"
+        in sports
+    )
 
 
 def test_saving_reindexes_the_event():
@@ -125,7 +160,10 @@ def test_saving_reindexes_the_event():
     from api.subtitles import content
 
     source = inspect.getsource(content._refresh_media_subtitles)
-    assert "store_subtitles_sports(metadata.get('episodeId', media_id), arr_instance_id)" in source
+    assert (
+        "store_subtitles_sports(metadata.get('episodeId', media_id), arr_instance_id)"
+        in source
+    )
     assert "event_stream(type='sports'" in source
 
 
@@ -136,17 +174,22 @@ def test_a_created_subtitle_keeps_the_videos_own_filename():
     for episodes and movies as much as for sports."""
     from api.subtitles.content import _subtitle_filename
 
-    assert _subtitle_filename(
-        'Formula 1 - S2026E71 - Italian Grand Prix - Race', 'en', '.srt',
-    ) == 'Formula 1 - S2026E71 - Italian Grand Prix - Race.en.srt'
+    assert (
+        _subtitle_filename(
+            "Formula 1 - S2026E71 - Italian Grand Prix - Race",
+            "en",
+            ".srt",
+        )
+        == "Formula 1 - S2026E71 - Italian Grand Prix - Race.en.srt"
+    )
 
 
 def test_the_language_half_is_still_sanitised():
     from api.subtitles.content import _subtitle_filename
 
-    name = _subtitle_filename('Race', '../../etc/passwd', '.srt')
-    assert '/' not in name
-    assert '..' not in name.split('.')
+    name = _subtitle_filename("Race", "../../etc/passwd", ".srt")
+    assert "/" not in name
+    assert ".." not in name.split(".")
 
 
 @pytest.fixture
@@ -155,60 +198,84 @@ def embedded_translate(sports_event, schema_session, monkeypatch, tmp_path):
     from api.subtitles import subtitles as api_mod
     from sportarr import profile_hooks
 
-    monkeypatch.setattr(api_mod, 'database', schema_session)
-    monkeypatch.setattr(api_mod, 'alpha3_from_alpha2',
-                        lambda code: 'hun' if code == 'hu' else None)
+    monkeypatch.setattr(api_mod, "database", schema_session)
+    monkeypatch.setattr(
+        api_mod, "alpha3_from_alpha2", lambda code: "hun" if code == "hu" else None
+    )
 
-    extracted = tmp_path / 'race.hu.srt'
-    extracted.write_text('1\n')
+    extracted = tmp_path / "race.hu.srt"
+    extracted.write_text("1\n")
 
-    recorded = {'operation': object()}
+    recorded = {"operation": object()}
 
-    def _extract(video_path, language_code2, media_type, hi=False, forced=False,
-                 arr_instance_id=None):
-        recorded['extracted'] = {
-            'video_path': video_path, 'language_code2': language_code2,
-            'media_type': media_type, 'arr_instance_id': arr_instance_id,
+    def _extract(
+        video_path,
+        language_code2,
+        media_type,
+        hi=False,
+        forced=False,
+        arr_instance_id=None,
+    ):
+        recorded["extracted"] = {
+            "video_path": video_path,
+            "language_code2": language_code2,
+            "media_type": media_type,
+            "arr_instance_id": arr_instance_id,
         }
         return str(extracted)
 
-    monkeypatch.setattr(api_mod, 'extract_embedded_subtitle', _extract)
-    monkeypatch.setattr(api_mod, 'translate_subtitles_file',
-                        lambda **kwargs: recorded.update(translated=kwargs))
+    monkeypatch.setattr(api_mod, "extract_embedded_subtitle", _extract)
+    monkeypatch.setattr(
+        api_mod,
+        "translate_subtitles_file",
+        lambda **kwargs: recorded.update(translated=kwargs),
+    )
     # The translation itself is not what this exercises; binding an operation
     # would need a profile the fixture has not got.
-    monkeypatch.setattr(profile_hooks, 'manual_translation_operation',
-                        lambda *a, **k: recorded['operation'])
+    monkeypatch.setattr(
+        profile_hooks,
+        "manual_translation_operation",
+        lambda *a, **k: recorded["operation"],
+    )
 
     def _call(**overrides):
         args = {
-            'action': 'translate', 'language': 'en', 'path': '', 'type': 'sports',
-            'id': 61, 'arr_instance_id': 42, 'from_language': 'hu',
-            'forced': 'False', 'hi': 'False',
+            "action": "translate",
+            "language": "en",
+            "path": "",
+            "type": "sports",
+            "id": 61,
+            "arr_instance_id": 42,
+            "from_language": "hu",
+            "forced": "False",
+            "hi": "False",
         }
         args.update(overrides)
         stub_self = SimpleNamespace(
-            patch_request_parser=SimpleNamespace(parse_args=lambda: args))
+            patch_request_parser=SimpleNamespace(parse_args=lambda: args)
+        )
         return api_mod.Subtitles.patch.__wrapped__(stub_self)
 
     return _call, recorded
 
 
-def test_an_embedded_sports_translate_resolves_the_event_video(embedded_translate, sports_event):
+def test_an_embedded_sports_translate_resolves_the_event_video(
+    embedded_translate, sports_event
+):
     """The embedded branch special-cased episode and sent everything else to the
     Radarr lookup, so a sports event whose only source track is embedded was
     answered with "Movie not found"."""
     call, recorded = embedded_translate
 
     assert call() == ("", 204)
-    assert recorded['extracted']['video_path'] == str(sports_event / "race.mkv")
-    assert recorded['extracted']['media_type'] == 'sports'
-    assert recorded['extracted']['arr_instance_id'] == 42
-    assert recorded['translated']['video_path'] == str(sports_event / "race.mkv")
-    assert recorded['translated']['media_type'] == 'sports'
-    assert recorded['translated']['metadata'] is None
-    assert recorded['translated']['radarr_id'] is None
-    assert recorded['translated']['sonarr_episode_id'] is None
+    assert recorded["extracted"]["video_path"] == str(sports_event / "race.mkv")
+    assert recorded["extracted"]["media_type"] == "sports"
+    assert recorded["extracted"]["arr_instance_id"] == 42
+    assert recorded["translated"]["video_path"] == str(sports_event / "race.mkv")
+    assert recorded["translated"]["media_type"] == "sports"
+    assert recorded["translated"]["metadata"] is None
+    assert recorded["translated"]["radarr_id"] is None
+    assert recorded["translated"]["sonarr_episode_id"] is None
 
 
 def test_the_embedded_branch_reads_the_owner_off_the_row(embedded_translate):
@@ -217,7 +284,7 @@ def test_the_embedded_branch_reads_the_owner_off_the_row(embedded_translate):
     call, recorded = embedded_translate
 
     assert call(arr_instance_id=None) == ("", 204)
-    assert recorded['extracted']['arr_instance_id'] == 42
+    assert recorded["extracted"]["arr_instance_id"] == 42
 
 
 def test_an_unknown_sports_event_is_not_reported_as_a_missing_movie(embedded_translate):
@@ -226,42 +293,55 @@ def test_an_unknown_sports_event_is_not_reported_as_a_missing_movie(embedded_tra
     assert call(id=999) == ("Sports event not found", 404)
 
 
-def test_extraction_resolves_the_sports_event_row(sports_event, schema_session, monkeypatch):
+def test_extraction_resolves_the_sports_event_row(
+    sports_event, schema_session, monkeypatch
+):
     """extract_embedded_subtitle repeated the episode-or-movie split, so even a
     collected sports item ran the movie lookup, found no row and returned None."""
     from subtitles.tools.translate import batch
 
-    monkeypatch.setattr(batch, 'database', schema_session)
+    monkeypatch.setattr(batch, "database", schema_session)
     # alpha3_from_alpha2 reads a table the app fills at startup.
-    monkeypatch.setattr(batch, 'alpha3_from_alpha2', lambda code: 'hun')
+    monkeypatch.setattr(batch, "alpha3_from_alpha2", lambda code: "hun")
     calls = []
 
     def _metadata(*args, **kwargs):
         calls.append((args, kwargs))
         return None
 
-    monkeypatch.setattr(batch, 'parse_video_metadata', _metadata)
+    monkeypatch.setattr(batch, "parse_video_metadata", _metadata)
 
-    assert batch.extract_embedded_subtitle(
-        str(sports_event / "race.mkv"), 'hu', 'sports', arr_instance_id=42) is None
+    assert (
+        batch.extract_embedded_subtitle(
+            str(sports_event / "race.mkv"), "hu", "sports", arr_instance_id=42
+        )
+        is None
+    )
 
-    assert calls, 'the sports arm must resolve the event row before probing it'
+    assert calls, "the sports arm must resolve the event row before probing it"
     (video_path, file_size), kwargs = calls[0]
     assert video_path == str(sports_event / "race.mkv")
     assert file_size == 5
-    assert kwargs['sports_event_id'] == 61
-    assert kwargs['arr_instance_id'] == 42
+    assert kwargs["sports_event_id"] == 61
+    assert kwargs["arr_instance_id"] == 42
 
 
-def test_another_owner_cannot_extract_the_event(sports_event, schema_session, monkeypatch):
+def test_another_owner_cannot_extract_the_event(
+    sports_event, schema_session, monkeypatch
+):
     from subtitles.tools.translate import batch
 
-    monkeypatch.setattr(batch, 'database', schema_session)
-    monkeypatch.setattr(batch, 'alpha3_from_alpha2', lambda code: 'hun')
+    monkeypatch.setattr(batch, "database", schema_session)
+    monkeypatch.setattr(batch, "alpha3_from_alpha2", lambda code: "hun")
     calls = []
-    monkeypatch.setattr(batch, 'parse_video_metadata',
-                        lambda *a, **k: calls.append(a) or None)
+    monkeypatch.setattr(
+        batch, "parse_video_metadata", lambda *a, **k: calls.append(a) or None
+    )
 
-    assert batch.extract_embedded_subtitle(
-        str(sports_event / "race.mkv"), 'hu', 'sports', arr_instance_id=43) is None
+    assert (
+        batch.extract_embedded_subtitle(
+            str(sports_event / "race.mkv"), "hu", "sports", arr_instance_id=43
+        )
+        is None
+    )
     assert calls == []

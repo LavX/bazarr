@@ -5,65 +5,67 @@ from __future__ import annotations
 # replace ("shadow"). Shadowing a built-in is otherwise rejected; only entries from
 # a trusted/official catalog source whose id is on this list may take over a built-in
 # provider. Untrusted catalogs can never replace a built-in regardless of id.
-MIGRATED_BUILT_IN_PROVIDER_IDS = frozenset({
-    "addic7ed",
-    "animekalesi",
-    "animesubinfo",
-    "animetosho",
-    "assrt",
-    "autotranslate",
-    "avistaz",
-    "betaseries",
-    "bsplayer",
-    "cinemaz",
-    "embeddedsubtitles",
-    "gestdown",
-    "greeksubs",
-    "greeksubtitles",
-    "hdbits",
-    "jimaku",
-    "karagarga",
-    "ktuvit",
-    "legendasdivx",
-    "legendasnet",
-    "napiprojekt",
-    "napisy24",
-    "nekur",
-    "opensubtitles",
-    "opensubtitlescom",
-    "pipocas",
-    "prijevodionline",
-    "regielive",
-    "shooter",
-    "soustitreseu",
-    "subclub",
-    "subdl",
-    "subf2m",
-    "subs4free",
-    "subs4series",
-    "subsarr",
-    "subsource",
-    "subsro",
-    "subssabbz",
-    "subsunacs",
-    "subsynchro",
-    "subtis",
-    "subtitrarinoi",
-    "subtitriid",
-    "subtitulamostv",
-    "subx",
-    "supersubtitles",
-    "titlovi",
-    "titrari",
-    "titulky",
-    "turkcealtyaziorg",
-    "tvsubtitles",
-    "whisperai",
-    "wizdom",
-    "yavkanet",
-    "yifysubtitles",
-    "zimuku",
-})
+MIGRATED_BUILT_IN_PROVIDER_IDS = frozenset(
+    {
+        "addic7ed",
+        "animekalesi",
+        "animesubinfo",
+        "animetosho",
+        "assrt",
+        "autotranslate",
+        "avistaz",
+        "betaseries",
+        "bsplayer",
+        "cinemaz",
+        "embeddedsubtitles",
+        "gestdown",
+        "greeksubs",
+        "greeksubtitles",
+        "hdbits",
+        "jimaku",
+        "karagarga",
+        "ktuvit",
+        "legendasdivx",
+        "legendasnet",
+        "napiprojekt",
+        "napisy24",
+        "nekur",
+        "opensubtitles",
+        "opensubtitlescom",
+        "pipocas",
+        "prijevodionline",
+        "regielive",
+        "shooter",
+        "soustitreseu",
+        "subclub",
+        "subdl",
+        "subf2m",
+        "subs4free",
+        "subs4series",
+        "subsarr",
+        "subsource",
+        "subsro",
+        "subssabbz",
+        "subsunacs",
+        "subsynchro",
+        "subtis",
+        "subtitrarinoi",
+        "subtitriid",
+        "subtitulamostv",
+        "subx",
+        "supersubtitles",
+        "titlovi",
+        "titrari",
+        "titulky",
+        "turkcealtyaziorg",
+        "tvsubtitles",
+        "whisperai",
+        "wizdom",
+        "yavkanet",
+        "yifysubtitles",
+        "zimuku",
+    }
+)
 
 
 # Built-in provider ids whose module has been deleted. Deleting it drops the id
@@ -78,112 +80,120 @@ MIGRATED_BUILT_IN_PROVIDER_IDS = frozenset({
 # This is a separate set from the migration allowlist above and stays separate:
 # migration carries its own auto-install and rename semantics for a built-in that
 # a catalog entry takes over, while this one only keeps a dead id spoken for.
-RETIRED_BUILT_IN_PROVIDER_IDS = frozenset({
-    "argenteamdump",
-    "hosszupuska",
-    "podnapisi",
-    "subdivx",
-    "subscene",
-    "subscene_cloudscraper",
-    "subscenter",
-    "tusubtitulo",
-    "xsubs",
-})
+RETIRED_BUILT_IN_PROVIDER_IDS = frozenset(
+    {
+        "argenteamdump",
+        "hosszupuska",
+        "podnapisi",
+        "subdivx",
+        "subscene",
+        "subscene_cloudscraper",
+        "subscenter",
+        "tusubtitulo",
+        "xsubs",
+    }
+)
 
 
 # Provider ids the official catalog publishes, as of this release. Only the
 # official catalog may install or update them. The ids of the official source's
 # last trusted refresh are added at run time; this snapshot keeps them reserved
 # before that first refresh and after an id leaves the catalog.
-OFFICIAL_CATALOG_PROVIDER_IDS = frozenset({
-    "addic7ed",
-    "animekalesi",
-    "animesubinfo",
-    "animetosho",
-    "animetosho_xyz",
-    "assrt",
-    "autotranslate",
-    "avistaz",
-    "betaseries",
-    "bollynook",
-    "bsplayer",
-    "cinemaz",
-    "embeddedsubtitles",
-    "fansubs",
-    "gestdown",
-    "greeksubs",
-    "greeksubtitles",
-    "hdbits",
-    "isubtitles",
-    "jimaku",
-    "karagarga",
-    "kitsunekko",
-    "ktuvit",
-    "legendasdivx",
-    "legendasnet",
-    "moviesubtitles",
-    "my_subs",
-    "napiprojekt",
-    "napisy24",
-    "nekur",
-    "opensubtitles",
-    "opensubtitlescom",
-    "pipocas",
-    "prijevodionline",
-    "regielive",
-    "shooter",
-    "smokehub",
-    "soustitreseu",
-    "sub_scene",
-    "subcentral",
-    "subclub",
-    "subdl",
-    "subf2m",
-    "subhd",
-    "subs4free",
-    "subs4series",
-    "subsarr",
-    "subsource",
-    "subsro",
-    "subssabbz",
-    "subsunacs",
-    "subsynchro",
-    "subtis",
-    "subtitlecat",
-    "subtitlestar",
-    "subtitrarinoi",
-    "subtitriid",
-    "subtitulamostv",
-    "subx",
-    "supersubtitles",
-    "titlovi",
-    "titrari",
-    "titulky",
-    "tsukihime",
-    "turkcealtyaziorg",
-    "tvsubtitles",
-    "whisperai",
-    "wizdom",
-    "yavkanet",
-    "yifysubtitles",
-    "zimuku",
-})
+OFFICIAL_CATALOG_PROVIDER_IDS = frozenset(
+    {
+        "addic7ed",
+        "animekalesi",
+        "animesubinfo",
+        "animetosho",
+        "animetosho_xyz",
+        "assrt",
+        "autotranslate",
+        "avistaz",
+        "betaseries",
+        "bollynook",
+        "bsplayer",
+        "cinemaz",
+        "embeddedsubtitles",
+        "fansubs",
+        "gestdown",
+        "greeksubs",
+        "greeksubtitles",
+        "hdbits",
+        "isubtitles",
+        "jimaku",
+        "karagarga",
+        "kitsunekko",
+        "ktuvit",
+        "legendasdivx",
+        "legendasnet",
+        "moviesubtitles",
+        "my_subs",
+        "napiprojekt",
+        "napisy24",
+        "nekur",
+        "opensubtitles",
+        "opensubtitlescom",
+        "pipocas",
+        "prijevodionline",
+        "regielive",
+        "shooter",
+        "smokehub",
+        "soustitreseu",
+        "sub_scene",
+        "subcentral",
+        "subclub",
+        "subdl",
+        "subf2m",
+        "subhd",
+        "subs4free",
+        "subs4series",
+        "subsarr",
+        "subsource",
+        "subsro",
+        "subssabbz",
+        "subsunacs",
+        "subsynchro",
+        "subtis",
+        "subtitlecat",
+        "subtitlestar",
+        "subtitrarinoi",
+        "subtitriid",
+        "subtitulamostv",
+        "subx",
+        "supersubtitles",
+        "titlovi",
+        "titrari",
+        "titulky",
+        "tsukihime",
+        "turkcealtyaziorg",
+        "tvsubtitles",
+        "whisperai",
+        "wizdom",
+        "yavkanet",
+        "yifysubtitles",
+        "zimuku",
+    }
+)
 
 
 # Official non-provider plugin ids shipped by Bazarr+ or its official catalog.
-OFFICIAL_CATALOG_PLUGIN_IDS = frozenset({
-    "ai_translator",
-    "google_translate",
-    "flaresolverr",
-    "flaresolverr_native",
-    "ai_harness",
-})
+OFFICIAL_CATALOG_PLUGIN_IDS = frozenset(
+    {
+        "ai_translator",
+        "google_translate",
+        "flaresolverr",
+        "flaresolverr_native",
+        "ai_harness",
+    }
+)
 
 
 # Built-in non-provider integration ids that no plugin source may impersonate.
-RESERVED_BUILT_IN_PLUGIN_IDS = frozenset({
-    "lingarr",
-})
+RESERVED_BUILT_IN_PLUGIN_IDS = frozenset(
+    {
+        "lingarr",
+    }
+)
 
 
 # Both sets are shadowable, by a trusted source only. Catalog plugins are the
@@ -239,8 +249,10 @@ def migrate_autotranslate_settings(state: dict, settings_obj=None) -> bool:
     if settings_obj is None:
         from app.config import settings as settings_obj
 
-    section = settings_obj.get("autotranslate") if hasattr(settings_obj, "get") else getattr(
-        settings_obj, "autotranslate", None
+    section = (
+        settings_obj.get("autotranslate")
+        if hasattr(settings_obj, "get")
+        else getattr(settings_obj, "autotranslate", None)
     )
     if section is None:
         return False
@@ -253,9 +265,15 @@ def migrate_autotranslate_settings(state: dict, settings_obj=None) -> bool:
         return default if val is None else val
 
     desired = {
-        "source_priority": str(read_field("source_priority", "external_first") or "external_first"),
-        "preferred_source_languages": _csv_from_setting(read_field("preferred_source_languages", ["en"])),
-        "allow_any_source_language": bool(read_field("allow_any_source_language", True)),
+        "source_priority": str(
+            read_field("source_priority", "external_first") or "external_first"
+        ),
+        "preferred_source_languages": _csv_from_setting(
+            read_field("preferred_source_languages", ["en"])
+        ),
+        "allow_any_source_language": bool(
+            read_field("allow_any_source_language", True)
+        ),
         "verify_source_language": bool(read_field("verify_source_language", True)),
         "hi_fallback": bool(read_field("hi_fallback", True)),
         "included_codecs": _csv_from_setting(read_field("included_codecs", [])),

@@ -17,7 +17,8 @@ class TestValidateCombineRule:
     def test_accepts_three_language_rule(self):
         items = [{"language": "en"}, {"language": "hu"}, {"language": "zh"}]
         validate_combine_rule(
-            {"languages": ["en", "hu", "zh"], "format": "ass"}, items,
+            {"languages": ["en", "hu", "zh"], "format": "ass"},
+            items,
         )
 
     def test_rejects_single_language(self):
@@ -29,21 +30,24 @@ class TestValidateCombineRule:
         items = [{"language": x} for x in ["en", "hu", "zh", "de"]]
         with pytest.raises(CombineRuleError, match="2 to 3"):
             validate_combine_rule(
-                {"languages": ["en", "hu", "zh", "de"], "format": "srt"}, items,
+                {"languages": ["en", "hu", "zh", "de"], "format": "srt"},
+                items,
             )
 
     def test_rejects_unknown_language(self):
         items = [{"language": "en"}, {"language": "hu"}]
         with pytest.raises(CombineRuleError, match="not in profile items"):
             validate_combine_rule(
-                {"languages": ["en", "de"], "format": "srt"}, items,
+                {"languages": ["en", "de"], "format": "srt"},
+                items,
             )
 
     def test_rejects_unknown_format(self):
         items = [{"language": "en"}, {"language": "hu"}]
         with pytest.raises(CombineRuleError, match="format"):
             validate_combine_rule(
-                {"languages": ["en", "hu"], "format": "vtt"}, items,
+                {"languages": ["en", "hu"], "format": "vtt"},
+                items,
             )
 
 
@@ -52,17 +56,21 @@ class TestGetCombineRule:
         assert get_combine_rule({"items": []}) is None
 
     def test_returns_rule_when_present(self):
-        rule = get_combine_rule({
-            "items": [{"language": "en"}, {"language": "hu"}],
-            "combine": {"languages": ["en", "hu"], "format": "srt"},
-        })
+        rule = get_combine_rule(
+            {
+                "items": [{"language": "en"}, {"language": "hu"}],
+                "combine": {"languages": ["en", "hu"], "format": "srt"},
+            }
+        )
         assert rule == {"languages": ["en", "hu"], "format": "srt"}
 
     def test_skips_invalid_rule_silently(self):
-        rule = get_combine_rule({
-            "items": [{"language": "en"}],
-            "combine": {"languages": ["en", "hu"], "format": "srt"},
-        })
+        rule = get_combine_rule(
+            {
+                "items": [{"language": "en"}],
+                "combine": {"languages": ["en", "hu"], "format": "srt"},
+            }
+        )
         assert rule is None
 
 
@@ -76,10 +84,15 @@ class TestGetProfileCutoffWithCombineColumn:
         from app.database import get_profile_cutoff
 
         profile = {
-            "profileId": 1, "name": "p", "cutoff": 65535,
+            "profileId": 1,
+            "name": "p",
+            "cutoff": 65535,
             "items": [{"id": 1, "language": "en"}],
-            "mustContain": [], "mustNotContain": [], "originalFormat": None,
-            "tag": None, "combine": {"languages": ["en", "hu"], "format": "srt"},
+            "mustContain": [],
+            "mustNotContain": [],
+            "originalFormat": None,
+            "tag": None,
+            "combine": {"languages": ["en", "hu"], "format": "srt"},
         }
         with patch("app.database.update_profile_id_list", return_value=[profile]):
             result = get_profile_cutoff(1)

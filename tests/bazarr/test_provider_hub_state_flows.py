@@ -3,6 +3,7 @@
 The rest of the Hub tests point the state at a plain file. These run the same
 flows with the file override off, so what they read back is the stored row.
 """
+
 import json
 import os
 import subprocess
@@ -33,6 +34,7 @@ def _legacy_catalog_host(monkeypatch):
     # never asks for the signed files; the signed feed and the shipped root are covered in
     # test_provider_hub_signed_feed.py and test_provider_hub_signing.py.
     from provider_hub import signing_roots
+
     monkeypatch.setattr(signing_roots, "SIGNING_ROOTS", {})
 
 
@@ -41,6 +43,7 @@ def hub(hub_store, hub_engine, tmp_path, monkeypatch):
     """The database state with the hub directory and state.json under tmp_path."""
     from provider_hub import state
     from secret_store import registry
+
     copy = tmp_path / "provider_hub" / "state.json"
     monkeypatch.setattr(state, "state_file", lambda: copy)
     saved = set(registry.plugin_secret_paths())
@@ -54,6 +57,7 @@ def hub(hub_store, hub_engine, tmp_path, monkeypatch):
 
 def _seed(installations):
     from provider_hub.state import load_state, save_state
+
     state = load_state()
     state["installations"].update(installations)
     save_state(state)
@@ -66,17 +70,27 @@ def _stored(engine):
 def _whole():
     """The state as the callers see it: the stored document with the releases put back into its rows."""
     from provider_hub.state import load_state_strict
+
     return load_state_strict()
 
 
-def test_a_local_install_is_stored_and_registers_its_secret_paths(hub, tmp_path, monkeypatch):
+def test_a_local_install_is_stored_and_registers_its_secret_paths(
+    hub, tmp_path, monkeypatch
+):
     from provider_hub.service import stage_install_local
     from provider_hub.state import load_state
     from secret_store import registry
+
     content = b"class LocalProvider: pass\n"
-    manifest = _manifest(provider_id="locallyinstalled", name="Locally Installed",
-                         provider_content=content, dependencies={"requirements": []})
-    package = _provider_zip(manifest, {"provider.py": content}, prefix="locallyinstalled/")
+    manifest = _manifest(
+        provider_id="locallyinstalled",
+        name="Locally Installed",
+        provider_content=content,
+        dependencies={"requirements": []},
+    )
+    package = _provider_zip(
+        manifest, {"provider.py": content}, prefix="locallyinstalled/"
+    )
     _patch_local_install_env(monkeypatch, tmp_path)
 
     installation = stage_install_local(package)
@@ -89,7 +103,9 @@ def test_a_local_install_is_stored_and_registers_its_secret_paths(hub, tmp_path,
     assert registry.is_plugin_secret("locallyinstalled.api_key")
     assert load_state()["installations"]["locallyinstalled"]["trusted"] is False
     # The file copy the next start reads before the database is open.
-    copy = json.loads((tmp_path / "provider_hub" / "state.json").read_text(encoding="utf-8"))
+    copy = json.loads(
+        (tmp_path / "provider_hub" / "state.json").read_text(encoding="utf-8")
+    )
     assert copy == _whole()
     assert any(job["action"] == "install" for job in stored["jobs"])
 
@@ -97,18 +113,45 @@ def test_a_local_install_is_stored_and_registers_its_secret_paths(hub, tmp_path,
 def test_a_staged_install_activates_on_restart(hub, tmp_path, monkeypatch):
     from provider_hub.service import activate_staged_installations
     from provider_hub.state import load_state
+
     provider_id = "stagehub"
-    staged_path = tmp_path / "provider_hub" / "bundles" / provider_id / "1.1.0" / ("b" * 40)
-    staged_python = tmp_path / "provider_hub" / "envs" / provider_id / "1.1.0" / "test" / "bin" / "python"
-    _seed({provider_id: {
-        "provider_id": provider_id, "name": "Stage Hub Provider", "active_version": "1.0.0",
-        "staged_version": "1.1.0", "active_path": "/old/bundle", "python_path": "/old/python",
-        "staged_path": str(staged_path), "staged_python_path": str(staged_python),
-        "state": "staged", "pending_restart": True,
-        "manifest": _manifest(provider_id=provider_id, version="1.1.0"),
-    }})
-    monkeypatch.setattr("provider_hub.service.verify_bundle_tree", lambda manifest, root: None)
-    monkeypatch.setattr("provider_hub.service._smoke_validate_worker", lambda manifest, bundle_path, python_path: None)
+    staged_path = (
+        tmp_path / "provider_hub" / "bundles" / provider_id / "1.1.0" / ("b" * 40)
+    )
+    staged_python = (
+        tmp_path
+        / "provider_hub"
+        / "envs"
+        / provider_id
+        / "1.1.0"
+        / "test"
+        / "bin"
+        / "python"
+    )
+    _seed(
+        {
+            provider_id: {
+                "provider_id": provider_id,
+                "name": "Stage Hub Provider",
+                "active_version": "1.0.0",
+                "staged_version": "1.1.0",
+                "active_path": "/old/bundle",
+                "python_path": "/old/python",
+                "staged_path": str(staged_path),
+                "staged_python_path": str(staged_python),
+                "state": "staged",
+                "pending_restart": True,
+                "manifest": _manifest(provider_id=provider_id, version="1.1.0"),
+            }
+        }
+    )
+    monkeypatch.setattr(
+        "provider_hub.service.verify_bundle_tree", lambda manifest, root: None
+    )
+    monkeypatch.setattr(
+        "provider_hub.service._smoke_validate_worker",
+        lambda manifest, bundle_path, python_path: None,
+    )
     before = raw_row(hub)[0]
 
     assert activate_staged_installations() == [provider_id]
@@ -118,24 +161,43 @@ def test_a_staged_install_activates_on_restart(hub, tmp_path, monkeypatch):
     assert installation["active_version"] == "1.1.0"
     assert installation["staged_path"] is None
     assert raw_row(hub)[0] > before
-    assert any(job.get("action") == "activate" and job.get("state") == "completed"
-               for job in _stored(hub)["jobs"])
+    assert any(
+        job.get("action") == "activate" and job.get("state") == "completed"
+        for job in _stored(hub)["jobs"]
+    )
 
 
 def _installed_example(monkeypatch):
-    monkeypatch.setattr("provider_hub.kinds.subtitle_provider.set_bazarr_provider_enabled",
-                        lambda provider_id, enabled: True)
-    monkeypatch.setattr("provider_hub.service.verify_bundle_tree", lambda manifest, root: None)
-    _seed({"examplehub": {
-        "provider_id": "examplehub", "name": "Example", "active_version": "1.0.0",
-        "state": "active", "pending_restart": False, "enabled": True,
-        "manifest": {"provider_id": "examplehub", "version": "1.0.0"},
-    }})
+    monkeypatch.setattr(
+        "provider_hub.kinds.subtitle_provider.set_bazarr_provider_enabled",
+        lambda provider_id, enabled: True,
+    )
+    monkeypatch.setattr(
+        "provider_hub.service.verify_bundle_tree", lambda manifest, root: None
+    )
+    _seed(
+        {
+            "examplehub": {
+                "provider_id": "examplehub",
+                "name": "Example",
+                "active_version": "1.0.0",
+                "state": "active",
+                "pending_restart": False,
+                "enabled": True,
+                "manifest": {"provider_id": "examplehub", "version": "1.0.0"},
+            }
+        }
+    )
 
 
 def test_an_uninstall_stages_the_removal_and_the_restart_finishes_it_when_the_release_cannot_be_stopped(
-        hub, monkeypatch):
-    from provider_hub.service import activate_staged_installations, list_jobs, remove_installation
+    hub, monkeypatch
+):
+    from provider_hub.service import (
+        activate_staged_installations,
+        list_jobs,
+        remove_installation,
+    )
     from provider_hub.state import load_state
 
     def cannot_stop(*args, **kwargs):
@@ -153,13 +215,17 @@ def test_an_uninstall_stages_the_removal_and_the_restart_finishes_it_when_the_re
     assert "examplehub" not in _stored(hub)["installations"]
 
 
-def test_an_uninstall_of_a_provider_finishes_without_a_restart_and_takes_its_releases_with_it(hub, monkeypatch):
+def test_an_uninstall_of_a_provider_finishes_without_a_restart_and_takes_its_releases_with_it(
+    hub, monkeypatch
+):
     from provider_hub import detach, state_store
     from provider_hub.service import list_jobs, remove_installation
     from provider_hub.state import load_state
 
     _installed_example(monkeypatch)
-    assert [item.version for item in state_store.list_releases("examplehub", bind=hub)] == ["1.0.0"]
+    assert [
+        item.version for item in state_store.list_releases("examplehub", bind=hub)
+    ] == ["1.0.0"]
 
     assert remove_installation("examplehub") is True
 
@@ -175,7 +241,9 @@ def test_a_catalog_refresh_with_a_stubbed_fetch_records_its_summary(hub, monkeyp
 
     def fake_get(url, timeout, **_kwargs):
         if url.endswith("/info/refs?service=git-upload-pack"):
-            return _AdvertisementResponse(_git_advertisement([("f" * 40, "refs/heads/main")]))
+            return _AdvertisementResponse(
+                _git_advertisement([("f" * 40, "refs/heads/main")])
+            )
         return _FakeResponse({"providers": []})
 
     monkeypatch.setattr("provider_hub.service.requests.get", fake_get)
@@ -200,12 +268,22 @@ def test_an_enable_toggle_that_registers_paths_commits_once(hub, monkeypatch):
         registry._persist_plugin_secret_paths({"examplehub.token"})
         return True
 
-    monkeypatch.setattr("provider_hub.kinds.subtitle_provider.set_bazarr_provider_enabled", enable_and_register)
-    _seed({"examplehub": {
-        "provider_id": "examplehub", "name": "Example", "active_version": "1.0.0",
-        "state": "active", "pending_restart": False,
-        "manifest": _manifest(provider_id="examplehub"),
-    }})
+    monkeypatch.setattr(
+        "provider_hub.kinds.subtitle_provider.set_bazarr_provider_enabled",
+        enable_and_register,
+    )
+    _seed(
+        {
+            "examplehub": {
+                "provider_id": "examplehub",
+                "name": "Example",
+                "active_version": "1.0.0",
+                "state": "active",
+                "pending_restart": False,
+                "manifest": _manifest(provider_id="examplehub"),
+            }
+        }
+    )
     before = raw_row(hub)[0]
 
     update_provider("examplehub", enabled=True)
@@ -227,11 +305,21 @@ def test_a_refused_toggle_puts_the_row_back(hub, monkeypatch):
         registry._persist_plugin_secret_paths({"examplehub.token"})
         return False
 
-    monkeypatch.setattr("provider_hub.kinds.subtitle_provider.set_bazarr_provider_enabled", refuse)
-    _seed({"examplehub": {
-        "provider_id": "examplehub", "name": "Example", "active_version": "1.0.0",
-        "state": "active", "pending_restart": False, "manifest": _manifest(provider_id="examplehub"),
-    }})
+    monkeypatch.setattr(
+        "provider_hub.kinds.subtitle_provider.set_bazarr_provider_enabled", refuse
+    )
+    _seed(
+        {
+            "examplehub": {
+                "provider_id": "examplehub",
+                "name": "Example",
+                "active_version": "1.0.0",
+                "state": "active",
+                "pending_restart": False,
+                "manifest": _manifest(provider_id="examplehub"),
+            }
+        }
+    )
 
     with pytest.raises(ProviderHubSettingsError):
         update_provider("examplehub", enabled=True)
@@ -244,13 +332,23 @@ def test_a_refused_toggle_puts_the_row_back(hub, monkeypatch):
 
 def test_the_decrypt_block_cache_follows_database_writes(hub):
     from provider_hub import service
+
     first = service._block_cache_key()
-    _seed({"examplehub": {"provider_id": "examplehub", "state": "active", "active_version": "1.0.0",
-                          "pending_restart": False, "manifest": _manifest(provider_id="examplehub")}})
+    _seed(
+        {
+            "examplehub": {
+                "provider_id": "examplehub",
+                "state": "active",
+                "active_version": "1.0.0",
+                "pending_restart": False,
+                "manifest": _manifest(provider_id="examplehub"),
+            }
+        }
+    )
     assert service._block_cache_key() != first
 
 
-_BOOT_CHILD = '''\
+_BOOT_CHILD = """\
 import json
 import os
 import sys
@@ -267,7 +365,7 @@ print("RESULT " + json.dumps({
     "installation": state.load_state()["installations"]["bootplugin"],
     "paths": state.load_state()["plugin_secret_paths"],
 }))
-'''
+"""
 
 
 @pytest.mark.parametrize("backend", ["sqlite", "postgresql"])
@@ -289,30 +387,69 @@ def test_the_boot_reads_the_copy_then_moves_to_the_database(backend, tmp_path):
         admin = sa.create_engine(url, isolation_level="AUTOCOMMIT")
         with admin.connect() as connection:
             connection.exec_driver_sql(f'CREATE SCHEMA "{schema}"')
-        env.update({"POSTGRES_ENABLED": "true", "POSTGRES_URL": url,
-                    "PGOPTIONS": f"-csearch_path={schema}"})
+        env.update(
+            {
+                "POSTGRES_ENABLED": "true",
+                "POSTGRES_URL": url,
+                "PGOPTIONS": f"-csearch_path={schema}",
+            }
+        )
     config_dir = tmp_path / "config"
     (config_dir / "provider_hub").mkdir(parents=True)
     manifest = _manifest(provider_id="bootplugin")
-    (config_dir / "provider_hub" / "state.json").write_text(json.dumps({"installations": {"bootplugin": {
-        "provider_id": "bootplugin", "name": "Boot Plugin", "active_version": "1.0.0", "state": "active",
-        "pending_restart": False, "manifest": manifest, "config": {"api_key": "plaintext-credential"},
-    }}}), encoding="utf-8")
+    (config_dir / "provider_hub" / "state.json").write_text(
+        json.dumps(
+            {
+                "installations": {
+                    "bootplugin": {
+                        "provider_id": "bootplugin",
+                        "name": "Boot Plugin",
+                        "active_version": "1.0.0",
+                        "state": "active",
+                        "pending_restart": False,
+                        "manifest": manifest,
+                        "config": {"api_key": "plaintext-credential"},
+                    }
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
     script = tmp_path / "boot_child.py"
     script.write_text(_BOOT_CHILD, encoding="utf-8")
-    env.update({"BAZARR_REPO_ROOT": os.path.realpath(os.path.join(os.path.dirname(__file__), "..", "..")),
-                "BAZARR_CONFIG_DIR": str(config_dir), "SZ_USER_AGENT": "test", "BAZARR_VERSION": "test"})
+    env.update(
+        {
+            "BAZARR_REPO_ROOT": os.path.realpath(
+                os.path.join(os.path.dirname(__file__), "..", "..")
+            ),
+            "BAZARR_CONFIG_DIR": str(config_dir),
+            "SZ_USER_AGENT": "test",
+            "BAZARR_VERSION": "test",
+        }
+    )
     env.pop("BAZARR_PROVIDER_HUB_STATE", None)
     try:
-        proc = subprocess.run([sys.executable, str(script), "-c", str(config_dir)], env=env,
-                              capture_output=True, text=True, timeout=300)
-        assert proc.returncode == 0, f"child crashed\nstdout:\n{proc.stdout}\nstderr:\n{proc.stderr}"
-        result = json.loads(next(line for line in proc.stdout.splitlines()
-                                 if line.startswith("RESULT "))[len("RESULT "):])
+        proc = subprocess.run(
+            [sys.executable, str(script), "-c", str(config_dir)],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=300,
+        )
+        assert proc.returncode == 0, (
+            f"child crashed\nstdout:\n{proc.stdout}\nstderr:\n{proc.stderr}"
+        )
+        result = json.loads(
+            next(
+                line for line in proc.stdout.splitlines() if line.startswith("RESULT ")
+            )[len("RESULT ") :]
+        )
         assert result["held"] is False
         assert "bootplugin.api_key" in result["paths"]
         stored = result["installation"]["config"]["api_key"]
-        assert stored.startswith("enc:v1:") and "plaintext-credential" not in json.dumps(result)
+        assert stored.startswith(
+            "enc:v1:"
+        ) and "plaintext-credential" not in json.dumps(result)
         copy = (config_dir / "provider_hub" / "state.json").read_text(encoding="utf-8")
         assert "plaintext-credential" not in copy
     finally:
@@ -322,11 +459,14 @@ def test_the_boot_reads_the_copy_then_moves_to_the_database(backend, tmp_path):
             admin.dispose()
 
 
-_BOOT_CHILD_CORRUPT = _BOOT_CHILD.split("print(")[0] + '''print("RESULT " + json.dumps({
+_BOOT_CHILD_CORRUPT = (
+    _BOOT_CHILD.split("print(")[0]
+    + """print("RESULT " + json.dumps({
     "held": state.database_held(),
     "copies": [path.name for path in state.corrupt_copies()],
 }))
-'''
+"""
+)
 
 
 @pytest.mark.parametrize("backend", ["sqlite", "postgresql"])
@@ -349,23 +489,46 @@ def test_a_corrupt_state_file_does_not_stop_the_boot(backend, content, tmp_path)
         admin = sa.create_engine(url, isolation_level="AUTOCOMMIT")
         with admin.connect() as connection:
             connection.exec_driver_sql(f'CREATE SCHEMA "{schema}"')
-        env.update({"POSTGRES_ENABLED": "true", "POSTGRES_URL": url,
-                    "PGOPTIONS": f"-csearch_path={schema}"})
+        env.update(
+            {
+                "POSTGRES_ENABLED": "true",
+                "POSTGRES_URL": url,
+                "PGOPTIONS": f"-csearch_path={schema}",
+            }
+        )
     config_dir = tmp_path / "config"
     (config_dir / "provider_hub").mkdir(parents=True)
     state_file = config_dir / "provider_hub" / "state.json"
     state_file.write_text(content, encoding="utf-8")
     script = tmp_path / "boot_child.py"
     script.write_text(_BOOT_CHILD_CORRUPT, encoding="utf-8")
-    env.update({"BAZARR_REPO_ROOT": os.path.realpath(os.path.join(os.path.dirname(__file__), "..", "..")),
-                "BAZARR_CONFIG_DIR": str(config_dir), "SZ_USER_AGENT": "test", "BAZARR_VERSION": "test"})
+    env.update(
+        {
+            "BAZARR_REPO_ROOT": os.path.realpath(
+                os.path.join(os.path.dirname(__file__), "..", "..")
+            ),
+            "BAZARR_CONFIG_DIR": str(config_dir),
+            "SZ_USER_AGENT": "test",
+            "BAZARR_VERSION": "test",
+        }
+    )
     env.pop("BAZARR_PROVIDER_HUB_STATE", None)
     try:
-        proc = subprocess.run([sys.executable, str(script), "-c", str(config_dir)], env=env,
-                              capture_output=True, text=True, timeout=300)
-        assert proc.returncode == 0, f"the boot stopped\nstdout:\n{proc.stdout}\nstderr:\n{proc.stderr}"
-        result = json.loads(next(line for line in proc.stdout.splitlines()
-                                 if line.startswith("RESULT "))[len("RESULT "):])
+        proc = subprocess.run(
+            [sys.executable, str(script), "-c", str(config_dir)],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=300,
+        )
+        assert proc.returncode == 0, (
+            f"the boot stopped\nstdout:\n{proc.stdout}\nstderr:\n{proc.stderr}"
+        )
+        result = json.loads(
+            next(
+                line for line in proc.stdout.splitlines() if line.startswith("RESULT ")
+            )[len("RESULT ") :]
+        )
         assert result["held"] is False
         assert len(result["copies"]) == 1 and result["copies"][0].endswith(".corrupt")
         assert state_file.read_text(encoding="utf-8") == content
@@ -377,11 +540,17 @@ def test_a_corrupt_state_file_does_not_stop_the_boot(backend, content, tmp_path)
 
 
 def _plaintext_installation(provider_id="credhub"):
-    return {provider_id: {
-        "provider_id": provider_id, "name": "Cred Hub", "active_version": "1.0.0", "state": "active",
-        "pending_restart": False, "manifest": _manifest(provider_id=provider_id),
-        "config": {"api_key": "plaintext-credential"},
-    }}
+    return {
+        provider_id: {
+            "provider_id": provider_id,
+            "name": "Cred Hub",
+            "active_version": "1.0.0",
+            "state": "active",
+            "pending_restart": False,
+            "manifest": _manifest(provider_id=provider_id),
+            "config": {"api_key": "plaintext-credential"},
+        }
+    }
 
 
 @pytest.fixture
@@ -395,9 +564,15 @@ def _copy_text(tmp_path):
     return (tmp_path / "provider_hub" / "state.json").read_text(encoding="utf-8")
 
 
-def test_a_credential_migration_fails_when_the_file_copy_cannot_be_rewritten(migration_env, tmp_path, monkeypatch):
+def test_a_credential_migration_fails_when_the_file_copy_cannot_be_rewritten(
+    migration_env, tmp_path, monkeypatch
+):
     from provider_hub import state
-    from secret_store.registry import HubSecretMigrationError, migrate_installation_config_secrets
+    from secret_store.registry import (
+        HubSecretMigrationError,
+        migrate_installation_config_secrets,
+    )
+
     _seed(_plaintext_installation())
     assert "plaintext-credential" in _copy_text(tmp_path)
 
@@ -409,16 +584,28 @@ def test_a_credential_migration_fails_when_the_file_copy_cannot_be_rewritten(mig
         migrate_installation_config_secrets()
 
     # The database was encrypted; the file still holds the plaintext.
-    assert _stored(migration_env)["installations"]["credhub"]["config"]["api_key"].startswith("enc:v1:")
+    assert _stored(migration_env)["installations"]["credhub"]["config"][
+        "api_key"
+    ].startswith("enc:v1:")
     assert "plaintext-credential" in _copy_text(tmp_path)
 
 
-def test_the_next_credential_migration_sanitizes_a_file_the_database_has_outgrown(migration_env, tmp_path, monkeypatch):
+def test_the_next_credential_migration_sanitizes_a_file_the_database_has_outgrown(
+    migration_env, tmp_path, monkeypatch
+):
     from provider_hub import state
-    from secret_store.registry import HubSecretMigrationError, migrate_installation_config_secrets
+    from secret_store.registry import (
+        HubSecretMigrationError,
+        migrate_installation_config_secrets,
+    )
+
     _seed(_plaintext_installation())
     real = state.write_state_file
-    monkeypatch.setattr(state, "write_state_file", lambda data, current: (_ for _ in ()).throw(OSError("full")))
+    monkeypatch.setattr(
+        state,
+        "write_state_file",
+        lambda data, current: (_ for _ in ()).throw(OSError("full")),
+    )
     with pytest.raises(HubSecretMigrationError):
         migrate_installation_config_secrets()
     monkeypatch.setattr(state, "write_state_file", real)
@@ -430,8 +617,11 @@ def test_the_next_credential_migration_sanitizes_a_file_the_database_has_outgrow
     assert json.loads(_copy_text(tmp_path)) == _whole()
 
 
-def test_a_successful_credential_migration_leaves_no_plaintext_in_either_place(migration_env, tmp_path):
+def test_a_successful_credential_migration_leaves_no_plaintext_in_either_place(
+    migration_env, tmp_path
+):
     from secret_store.registry import migrate_installation_config_secrets
+
     _seed(_plaintext_installation())
     migrate_installation_config_secrets()
     assert "plaintext-credential" not in raw_row(migration_env)[1]

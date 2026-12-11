@@ -76,15 +76,41 @@ def list_records(
 ):
     limit = validate_page(start, length)
     table, query = records_query(
-        session, kind, arr_instance_id=arr_instance_id, event_id=event_id, league_id=league_id, language=language,
-        provider=provider, action=action, include_embedded=include_embedded, owner_filter=owner_filter)
-    total = session.execute(select(func.count()).select_from(query.subquery())).scalar_one()
-    page = query.order_by(table.timestamp.desc(), table.id.desc()).offset(start).limit(limit)
+        session,
+        kind,
+        arr_instance_id=arr_instance_id,
+        event_id=event_id,
+        league_id=league_id,
+        language=language,
+        provider=provider,
+        action=action,
+        include_embedded=include_embedded,
+        owner_filter=owner_filter,
+    )
+    total = session.execute(
+        select(func.count()).select_from(query.subquery())
+    ).scalar_one()
+    page = (
+        query.order_by(table.timestamp.desc(), table.id.desc())
+        .offset(start)
+        .limit(limit)
+    )
     return {"data": serialize_records_page(session, kind, page), "total": total}
 
 
-def records_query(session, kind, *, arr_instance_id=None, event_id=None, league_id=None, language=None,
-                  provider=None, action=None, include_embedded=False, owner_filter=None):
+def records_query(
+    session,
+    kind,
+    *,
+    arr_instance_id=None,
+    event_id=None,
+    league_id=None,
+    language=None,
+    provider=None,
+    action=None,
+    include_embedded=False,
+    owner_filter=None,
+):
     table = TableHistorySports if kind == "history" else TableBlacklistSports
     query = (
         select(
@@ -149,13 +175,16 @@ def serialize_records_page(session, kind, query):
         if kind == "history":
             item["ai_translated"] = row.ai_translated is True
         format_activity(item, row.timestamp)
-        data.append(item | {
-            "title": title,
-            "season": season,
-            "episode": episode,
-            "partNumber": part_number or None,
-            "partName": part_name,
-        })
+        data.append(
+            item
+            | {
+                "title": title,
+                "season": season,
+                "episode": episode,
+                "partNumber": part_number or None,
+                "partName": part_name,
+            }
+        )
     if kind == "history":
         _mark_history_flags(session, data)
     return data
@@ -179,17 +208,22 @@ def _mark_history_flags(session, data):
         excluded = {
             (row.provider or "", row.subs_id or "", row.arr_instance_id)
             for row in session.execute(
-                select(TableBlacklistSports.provider, TableBlacklistSports.subs_id,
-                       TableBlacklistSports.arr_instance_id)
-                .where(TableBlacklistSports.arr_instance_id.in_(list(owners)))
+                select(
+                    TableBlacklistSports.provider,
+                    TableBlacklistSports.subs_id,
+                    TableBlacklistSports.arr_instance_id,
+                ).where(TableBlacklistSports.arr_instance_id.in_(list(owners)))
             )
         }
-    upgradable = upgradable_history_ids(session, [item["id"] for item in data if item.get("id")])
+    upgradable = upgradable_history_ids(
+        session, [item["id"] for item in data if item.get("id")]
+    )
     for item in data:
         item["blacklisted"] = (
-            (item.get("provider") or "", item.get("subs_id") or "",
-             item.get("arr_instance_id")) in excluded
-        )
+            item.get("provider") or "",
+            item.get("subs_id") or "",
+            item.get("arr_instance_id"),
+        ) in excluded
         item["upgradable"] = item.get("id") in upgradable
 
 
@@ -242,17 +276,25 @@ def blacklist_log_sports(context, provider, subs_id, language):
                 current = resolve_event_in_session(session, event_id, arr_instance_id)
                 if current.league_id != league_id:
                     raise ValueError("Sports event league changed before exclusion")
-                exists = session.execute(select(TableBlacklistSports.id).where(
-                    TableBlacklistSports.arr_instance_id == arr_instance_id,
-                    TableBlacklistSports.provider == provider,
-                    TableBlacklistSports.subs_id == subs_id,
-                )).first()
+                exists = session.execute(
+                    select(TableBlacklistSports.id).where(
+                        TableBlacklistSports.arr_instance_id == arr_instance_id,
+                        TableBlacklistSports.provider == provider,
+                        TableBlacklistSports.subs_id == subs_id,
+                    )
+                ).first()
                 if exists:
                     return
-                session.execute(insert(TableBlacklistSports).values(
-                    event_id=event_id, league_id=league_id, arr_instance_id=arr_instance_id,
-                    language=language, provider=provider, subs_id=subs_id,
-                ))
+                session.execute(
+                    insert(TableBlacklistSports).values(
+                        event_id=event_id,
+                        league_id=league_id,
+                        arr_instance_id=arr_instance_id,
+                        language=language,
+                        provider=provider,
+                        subs_id=subs_id,
+                    )
+                )
             break
         except OperationalError as exc:
             # A PostgreSQL SERIALIZABLE snapshot may predate the competing

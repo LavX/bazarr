@@ -89,7 +89,9 @@ def link_problem(path: str, target: str) -> str:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    parser.add_argument("--base", help="compare the working tree with this ref's merge base")
+    parser.add_argument(
+        "--base", help="compare the working tree with this ref's merge base"
+    )
     args = parser.parse_args()
 
     if args.base:
@@ -126,7 +128,9 @@ def main() -> int:
         for number, text in added_lines(base, head, path):
             for dash, name in DASHES.items():
                 if dash in text:
-                    problems.append(f"{path}:{number}: adds an {name}: {text.strip()[:120]}")
+                    problems.append(
+                        f"{path}:{number}: adds an {name}: {text.strip()[:120]}"
+                    )
             if path.endswith(".md"):
                 for target in LINK.findall(text):
                     problem = link_problem(path, target)

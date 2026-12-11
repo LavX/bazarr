@@ -44,8 +44,8 @@ def _announcements_session() -> requests.Session:
                         status_forcelist=(502, 503, 504),
                     ),
                 )
-                s.mount('http://', adapter)
-                s.mount('https://', adapter)
+                s.mount("http://", adapter)
+                s.mount("https://", adapter)
                 _session = s
     return _session
 
@@ -64,51 +64,64 @@ def _announcements_session() -> requests.Session:
 
 
 def parse_announcement_dict(announcement_dict):
-    announcement_dict['timestamp'] = pretty_date(announcement_dict['timestamp'])
-    announcement_dict['link'] = announcement_dict.get('link', '')
-    announcement_dict['dismissible'] = announcement_dict.get('dismissible', True)
-    announcement_dict['enabled'] = announcement_dict.get('enabled', True)
-    announcement_dict['hash'] = hashlib.sha256(announcement_dict['text'].encode('UTF8')).hexdigest()
+    announcement_dict["timestamp"] = pretty_date(announcement_dict["timestamp"])
+    announcement_dict["link"] = announcement_dict.get("link", "")
+    announcement_dict["dismissible"] = announcement_dict.get("dismissible", True)
+    announcement_dict["enabled"] = announcement_dict.get("enabled", True)
+    announcement_dict["hash"] = hashlib.sha256(
+        announcement_dict["text"].encode("UTF8")
+    ).hexdigest()
 
     return announcement_dict
 
 
 def get_announcements_to_file(job_id=None, startup=False, wait_for_completion=False):
     if not startup and not job_id:
-        jobs_queue.add_job_from_function("Updating Announcements File", is_progress=False,
-                                         wait_for_completion=wait_for_completion)
+        jobs_queue.add_job_from_function(
+            "Updating Announcements File",
+            is_progress=False,
+            wait_for_completion=wait_for_completion,
+        )
         return
 
     try:
         r = _announcements_session().get(
             url="https://cdn.jsdelivr.net/gh/LavX/bazarr-binaries@master/announcements.json",
-            timeout=30
+            timeout=30,
         )
         r.raise_for_status()
     except Exception:
         try:
-            logging.exception("Error trying to get announcements from jsdelivr.net, falling back to Github.")
+            logging.exception(
+                "Error trying to get announcements from jsdelivr.net, falling back to Github."
+            )
             r = _announcements_session().get(
                 url="https://raw.githubusercontent.com/LavX/bazarr-binaries/refs/heads/master/announcements.json",
-                timeout=30
+                timeout=30,
             )
             r.raise_for_status()
         except Exception:
             logging.exception("Error trying to get announcements from Github.")
             return
-    with open(os.path.join(args.config_dir, 'config', 'announcements.json'), 'wb') as f:
+    with open(os.path.join(args.config_dir, "config", "announcements.json"), "wb") as f:
         f.write(r.content)
     if not startup:
-        jobs_queue.update_job_name(job_id=job_id, new_job_name="Updated Announcements File")
+        jobs_queue.update_job_name(
+            job_id=job_id, new_job_name="Updated Announcements File"
+        )
 
 
 def get_online_announcements():
     try:
-        with open(os.path.join(args.config_dir, 'config', 'announcements.json'), 'r', encoding='utf-8') as f:
+        with open(
+            os.path.join(args.config_dir, "config", "announcements.json"),
+            "r",
+            encoding="utf-8",
+        ) as f:
             data = json.load(f)
     except (OSError, ValueError):
         return []
-    entries = data.get('data') if isinstance(data, dict) else None
+    entries = data.get("data") if isinstance(data, dict) else None
     if not isinstance(entries, list):
         return []
     # The file is stored as it was downloaded, so an entry with no text that can
@@ -117,20 +130,23 @@ def get_online_announcements():
     # epoch is past year 9999) and shows an empty timestamp as now.
     online = []
     for announcement in entries:
-        if not isinstance(announcement, dict) or not isinstance(announcement.get('text'), str) \
-                or 'timestamp' not in announcement:
+        if (
+            not isinstance(announcement, dict)
+            or not isinstance(announcement.get("text"), str)
+            or "timestamp" not in announcement
+        ):
             continue
-        timestamp = announcement['timestamp']
+        timestamp = announcement["timestamp"]
         if timestamp and type(timestamp) is not int:
             continue
         try:
-            announcement['text'].encode('UTF8')
+            announcement["text"].encode("UTF8")
             if timestamp:
                 datetime.fromtimestamp(timestamp)
         except (OverflowError, OSError, ValueError):
             continue
-        announcement.setdefault('enabled', True)
-        announcement.setdefault('dismissible', True)
+        announcement.setdefault("enabled", True)
+        announcement.setdefault("dismissible", True)
         online.append(announcement)
 
     return online
@@ -150,29 +166,39 @@ def get_local_announcements():
 
 def get_all_announcements():
     # get announcements that haven't been dismissed yet
-    announcements = [x for x in get_online_announcements() + get_local_announcements() if
-                     x['enabled'] and (not x['dismissible'] or not
-                     database.execute(
-                         select(TableAnnouncements)
-                         .where(TableAnnouncements.hash ==
-                                hashlib.sha256(x['text'].encode('UTF8')).hexdigest()))
-                                       .first())]
+    announcements = [
+        x
+        for x in get_online_announcements() + get_local_announcements()
+        if x["enabled"]
+        and (
+            not x["dismissible"]
+            or not database.execute(
+                select(TableAnnouncements).where(
+                    TableAnnouncements.hash
+                    == hashlib.sha256(x["text"].encode("UTF8")).hexdigest()
+                )
+            ).first()
+        )
+    ]
 
     # sort on the integer timestamp before parse_announcement_dict replaces it
     # with the relative-age text, which does not sort newest-first; an empty
     # timestamp sorts as current, matching the now age pretty_date gives it
     now = int(datetime.now().timestamp())
-    announcements = sorted(announcements, key=lambda x: x['timestamp'] or now, reverse=True)
+    announcements = sorted(
+        announcements, key=lambda x: x["timestamp"] or now, reverse=True
+    )
 
     return [parse_announcement_dict(x) for x in announcements]
 
 
 def mark_announcement_as_dismissed(hashed_announcement):
-    text = [x['text'] for x in get_all_announcements() if x['hash'] == hashed_announcement]
+    text = [
+        x["text"] for x in get_all_announcements() if x["hash"] == hashed_announcement
+    ]
     if text:
         database.execute(
             insert(TableAnnouncements)
-            .values(hash=hashed_announcement,
-                    timestamp=datetime.now(),
-                    text=text[0])
-            .on_conflict_do_nothing())
+            .values(hash=hashed_announcement, timestamp=datetime.now(), text=text[0])
+            .on_conflict_do_nothing()
+        )

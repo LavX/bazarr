@@ -17,8 +17,11 @@ def provider_hub_check_updates(job_id=None, wait_for_completion=False):
     shows in the Jobs list and a failure reaches the drawer with its reason.
     """
     if not job_id:
-        return jobs_queue.add_job_from_function("Checking Provider Hub updates", is_progress=False,
-                                                wait_for_completion=wait_for_completion)
+        return jobs_queue.add_job_from_function(
+            "Checking Provider Hub updates",
+            is_progress=False,
+            wait_for_completion=wait_for_completion,
+        )
 
     refresh_failure = None
     try:
@@ -27,7 +30,9 @@ def provider_hub_check_updates(job_id=None, wait_for_completion=False):
         # carries on, so the check still runs against what the others offered.
         failed = failed_catalog_sources()
         if failed:
-            refresh_failure = f"Could not refresh the provider catalog from {', '.join(failed)}"
+            refresh_failure = (
+                f"Could not refresh the provider catalog from {', '.join(failed)}"
+            )
     except Exception as error:
         logging.exception("Provider Hub catalog refresh failed")
         refresh_failure = f"Could not refresh the provider catalog: {reason_of(error)}"
@@ -35,7 +40,10 @@ def provider_hub_check_updates(job_id=None, wait_for_completion=False):
         outcome = check_updates()
     except Exception as error:
         logging.exception("Provider Hub update check failed")
-        raise JobFailed(f"Could not check provider updates: {reason_of(error)}", reason="update_check_failed") from error
+        raise JobFailed(
+            f"Could not check provider updates: {reason_of(error)}",
+            reason="update_check_failed",
+        ) from error
     try:
         # Scheduled, so never at boot: drops environments nothing references.
         cleanup_plugin_environments()
@@ -45,13 +53,25 @@ def provider_hub_check_updates(job_id=None, wait_for_completion=False):
     kept = corrupt_copies()
     if kept:
         # Cleanup stays off until an operator has looked at the damaged state.
-        logging.error("Provider Hub environment cleanup is paused: a damaged state document was kept at %s", kept[-1])
-        paused = f"Environment cleanup is paused: a damaged state copy is kept at {kept[-1]}"
+        logging.error(
+            "Provider Hub environment cleanup is paused: a damaged state document was kept at %s",
+            kept[-1],
+        )
+        paused = (
+            f"Environment cleanup is paused: a damaged state copy is kept at {kept[-1]}"
+        )
     if refresh_failure:
-        logging.warning("Provider Hub update check failed: reason=catalog_refresh_failed: %s", refresh_failure)
+        logging.warning(
+            "Provider Hub update check failed: reason=catalog_refresh_failed: %s",
+            refresh_failure,
+        )
         raise JobFailed(refresh_failure, reason="catalog_refresh_failed")
     # One message, so the paused notice is not overwritten by the check's own.
-    message = " ".join(part for part in ((outcome or {}).get("message"), paused) if part)
+    message = " ".join(
+        part for part in ((outcome or {}).get("message"), paused) if part
+    )
     if message:
-        jobs_queue.update_job_progress(job_id=job_id, progress_message=message, allow_cancelled=True)
+        jobs_queue.update_job_progress(
+            job_id=job_id, progress_message=message, allow_cancelled=True
+        )
     return outcome

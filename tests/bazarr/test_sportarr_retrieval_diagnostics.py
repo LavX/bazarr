@@ -32,7 +32,9 @@ KNOWN_REASONS = (
 )
 SPORTS_FALLBACK_REASON = "Could not download sports subtitle"
 
-SEARCH_FALLBACK = "Could not search this sports file. Check its accessibility and providers."
+SEARCH_FALLBACK = (
+    "Could not search this sports file. Check its accessibility and providers."
+)
 DOWNLOAD_FALLBACK = (
     "Subtitle was not published. Check the file and provider before trying again."
 )
@@ -83,17 +85,25 @@ def download_job(monkeypatch):
     from sportarr import manual_jobs
     from sportarr import subtitles as sports_subtitles
 
-    monkeypatch.setattr(manual_jobs, "database", SimpleNamespace(get=lambda *a, **k: SimpleNamespace(title="Match")))
+    monkeypatch.setattr(
+        manual_jobs,
+        "database",
+        SimpleNamespace(get=lambda *a, **k: SimpleNamespace(title="Match")),
+    )
     monkeypatch.setattr(manual_jobs, "event_stream", lambda **kwargs: None)
     monkeypatch.setattr(jobs_queue, "update_job_name", lambda **kwargs: True)
     progress = []
-    monkeypatch.setattr(jobs_queue, "update_job_progress",
-                        lambda **kwargs: progress.append(kwargs.get("progress_message")) or True)
+    monkeypatch.setattr(
+        jobs_queue,
+        "update_job_progress",
+        lambda **kwargs: progress.append(kwargs.get("progress_message")) or True,
+    )
 
     def run(download):
         monkeypatch.setattr(sports_subtitles, "manual_download_sports", download)
         return manual_jobs.sports_manually_download_subtitle(
-            61, {"subtitle": "cached"}, 1, job_id=9)
+            61, {"subtitle": "cached"}, 1, job_id=9
+        )
 
     run.progress = progress
     return run
@@ -108,28 +118,45 @@ def queued(monkeypatch):
     from api.sports import subtitles as api_mod
 
     calls = _Calls()
-    monkeypatch.setattr(api_mod, "resolve_event_in_session", lambda *args, **kwargs: None)
-    monkeypatch.setattr(api_mod, "sports_manually_download_subtitle",
-                        lambda *args: calls.append(args) or 5)
+    monkeypatch.setattr(
+        api_mod, "resolve_event_in_session", lambda *args, **kwargs: None
+    )
+    monkeypatch.setattr(
+        api_mod,
+        "sports_manually_download_subtitle",
+        lambda *args: calls.append(args) or 5,
+    )
     searches = []
-    monkeypatch.setattr(api_mod, "queue_sports_search", lambda *args: searches.append(args) or 8)
+    monkeypatch.setattr(
+        api_mod, "queue_sports_search", lambda *args: searches.append(args) or 8
+    )
     # The language table is the database's; the 400 branches below pass the
     # real check through inputs it rejects before any lookup.
     real_check = api_mod.requested_search_language
-    monkeypatch.setattr(api_mod, "requested_search_language",
-                        lambda language, hi=False, forced=False: (
-                            None if language == "en" and hi is False and forced is False
-                            else real_check(language, hi, forced)))
+    monkeypatch.setattr(
+        api_mod,
+        "requested_search_language",
+        lambda language, hi=False, forced=False: (
+            None
+            if language == "en" and hi is False and forced is False
+            else real_check(language, hi, forced)
+        ),
+    )
     calls.searches = searches
     return calls
 
 
 def test_the_download_route_queues_a_job_and_answers_at_once(queued):
-    assert download(arr_instance_id=1, candidate={"subtitle": "cached"}) == ({"job_id": 5}, 202)
+    assert download(arr_instance_id=1, candidate={"subtitle": "cached"}) == (
+        {"job_id": 5},
+        202,
+    )
     assert queued == [(61, {"subtitle": "cached"}, 1)]
 
 
-def test_manual_search_download_and_upload_refuse_while_use_sportarr_is_off(monkeypatch, queued):
+def test_manual_search_download_and_upload_refuse_while_use_sportarr_is_off(
+    monkeypatch, queued
+):
     """Turning the switch off leaves the instance row enabled, so a stale tab
     could still search providers, queue a download or publish an upload."""
     from io import BytesIO
@@ -142,25 +169,43 @@ def test_manual_search_download_and_upload_refuse_while_use_sportarr_is_off(monk
     from subtitles import upload
 
     uploaded = []
-    monkeypatch.setattr(upload, "manual_upload_subtitle", lambda **kwargs: uploaded.append(kwargs))
+    monkeypatch.setattr(
+        upload, "manual_upload_subtitle", lambda **kwargs: uploaded.append(kwargs)
+    )
     monkeypatch.setattr(settings.general, "use_sportarr", False)
-    off = ({"message": "Sportarr is turned off. Turn on Use Sportarr in Settings first."}, 400)
+    off = (
+        {"message": "Sportarr is turned off. Turn on Use Sportarr in Settings first."},
+        400,
+    )
 
     assert search(arr_instance_id=1, language="en") == off
     assert download(arr_instance_id=1, candidate={"subtitle": "cached"}) == off
     resource = api_mod.SportsEventSubtitleUpload
     with Flask(__name__).test_request_context(
-        "/sports/events/61/subtitles/upload", method="POST",
-        data={"arr_instance_id": "1", "language": "en",
-              "file": (BytesIO(b"1\n00:00:00,000 --> 00:00:01,000\nHello\n"), "event.en.srt")},
+        "/sports/events/61/subtitles/upload",
+        method="POST",
+        data={
+            "arr_instance_id": "1",
+            "language": "en",
+            "file": (
+                BytesIO(b"1\n00:00:00,000 --> 00:00:01,000\nHello\n"),
+                "event.en.srt",
+            ),
+        },
     ):
         assert resource.post.__wrapped__(resource(), 61) == off
     assert queued.searches == [] and queued == [] and uploaded == []
 
     monkeypatch.setattr(settings.general, "use_sportarr", True)
-    assert search(arr_instance_id=1, language="en") == ({"job_id": 8, "session": PROCESS_SESSION}, 202)
+    assert search(arr_instance_id=1, language="en") == (
+        {"job_id": 8, "session": PROCESS_SESSION},
+        202,
+    )
     assert queued.searches == [(61, "en", False, False, 1)]
-    assert download(arr_instance_id=1, candidate={"subtitle": "cached"}) == ({"job_id": 5}, 202)
+    assert download(arr_instance_id=1, candidate={"subtitle": "cached"}) == (
+        {"job_id": 5},
+        202,
+    )
 
 
 @pytest.mark.parametrize("reason", KNOWN_REASONS + (SPORTS_FALLBACK_REASON,))
@@ -188,8 +233,11 @@ def search_job(monkeypatch):
     monkeypatch.setattr(manual_jobs.activity, "register", lambda *args, **kwargs: None)
     monkeypatch.setattr(jobs_queue, "update_job_progress", lambda **kwargs: True)
     published = []
-    monkeypatch.setattr(jobs_queue, "publish_job_result",
-                        lambda job_id, result: published.append(result) or True)
+    monkeypatch.setattr(
+        jobs_queue,
+        "publish_job_result",
+        lambda job_id, result: published.append(result) or True,
+    )
 
     def run(searching):
         monkeypatch.setattr(sports_subtitles, "manual_search_sports", searching)
@@ -212,7 +260,9 @@ def test_the_search_job_repeats_the_reason_it_was_given(search_job):
     assert search_job.published == []
 
 
-def test_a_reasonless_failure_still_says_something(monkeypatch, download_job, search_job):
+def test_a_reasonless_failure_still_says_something(
+    monkeypatch, download_job, search_job
+):
     """An argument-less OSError from anywhere below must not fail the job with
     a blank reason, which would leave the user with a failure and nothing to
     read."""
@@ -239,22 +289,37 @@ def test_the_not_found_and_malformed_branches_are_unchanged(monkeypatch, queued)
 
     # The search route answers these before queueing anything, as the download does.
     monkeypatch.setattr(api_mod, "resolve_event_in_session", missing)
-    assert search(arr_instance_id=1, language="en") == ({"message": "Sports event not found for this owner"}, 404)
-    monkeypatch.setattr(api_mod, "resolve_event_in_session", lambda *args, **kwargs: None)
+    assert search(arr_instance_id=1, language="en") == (
+        {"message": "Sports event not found for this owner"},
+        404,
+    )
+    monkeypatch.setattr(
+        api_mod, "resolve_event_in_session", lambda *args, **kwargs: None
+    )
     assert search(arr_instance_id=1, language="nonsense") == (
-        {"message": "A valid subtitle language and boolean variants are required"}, 400)
+        {"message": "A valid subtitle language and boolean variants are required"},
+        400,
+    )
     assert search(arr_instance_id=1, language="eng", hi="yes") == (
-        {"message": "A valid subtitle language and boolean variants are required"}, 400)
+        {"message": "A valid subtitle language and boolean variants are required"},
+        400,
+    )
 
     # The download route answers these before queueing anything.
     monkeypatch.setattr(api_mod, "resolve_event_in_session", missing)
     assert download(arr_instance_id=1, candidate={"subtitle": "cached"}) == (
-        {"message": "Sports event not found for this owner"}, 404)
+        {"message": "Sports event not found for this owner"},
+        404,
+    )
     monkeypatch.setattr(api_mod, "resolve_event_in_session", malformed)
     assert download(arr_instance_id=1, candidate={"subtitle": "cached"}) == (
-        {"message": "A valid subtitle language and boolean variants are required"}, 400)
+        {"message": "A valid subtitle language and boolean variants are required"},
+        400,
+    )
     assert download(arr_instance_id=1, candidate={"subtitle": 3}) == (
-        {"message": "A cached subtitle result is required"}, 400)
+        {"message": "A cached subtitle result is required"},
+        400,
+    )
     assert download(candidate={"subtitle": "cached"})[1] == 400
     assert queued == []
 
@@ -270,8 +335,9 @@ def test_a_published_download_is_not_reported_as_a_failure(monkeypatch, download
         raise RuntimeError("event vanished after publication")
 
     monkeypatch.setattr(library, "get_event", gone)
-    assert download_job(lambda *args, **kwargs: SimpleNamespace(publication=publication)) == {
-        "event": None, "publication": publication}
+    assert download_job(
+        lambda *args, **kwargs: SimpleNamespace(publication=publication)
+    ) == {"event": None, "publication": publication}
 
 
 def _module_tree(relative_path):
@@ -280,9 +346,12 @@ def _module_tree(relative_path):
 
 def _functions(tree, names):
     found = {node.name for node in ast.walk(tree) if isinstance(node, ast.FunctionDef)}
-    assert names <= found, f"the producers of the surfaced sentence are gone: {names - found}"
+    assert names <= found, (
+        f"the producers of the surfaced sentence are gone: {names - found}"
+    )
     return [
-        node for node in ast.walk(tree)
+        node
+        for node in ast.walk(tree)
         if isinstance(node, ast.FunctionDef) and node.name in names
     ]
 
@@ -299,13 +368,19 @@ def test_the_reasons_manual_py_returns_stay_bare_literals():
                 continue
             if isinstance(node.value, ast.JoinedStr):
                 interpolated.append(f"{function.name}:{node.lineno}")
-            elif isinstance(node.value, ast.Constant) and isinstance(node.value.value, str):
+            elif isinstance(node.value, ast.Constant) and isinstance(
+                node.value.value, str
+            ):
                 returned.add(node.value.value)
 
-    assert interpolated == [], f"a returned f-string would be surfaced verbatim: {interpolated}"
+    assert interpolated == [], (
+        f"a returned f-string would be surfaced verbatim: {interpolated}"
+    )
     assert returned, "no reason was collected, so the producers were renamed"
     unrecorded = returned - set(KNOWN_REASONS)
-    assert unrecorded == set(), f"a reason reached the caller without being recorded: {unrecorded}"
+    assert unrecorded == set(), (
+        f"a reason reached the caller without being recorded: {unrecorded}"
+    )
 
 
 def test_the_sports_layer_attaches_a_reason_without_interpolating_it():
@@ -316,7 +391,8 @@ def test_the_sports_layer_attaches_a_reason_without_interpolating_it():
     raises = []
     for function in _functions(_module_tree("bazarr/sportarr/subtitles.py"), producers):
         raises += [
-            node for node in ast.walk(function)
+            node
+            for node in ast.walk(function)
             if isinstance(node, ast.Raise)
             and isinstance(node.exc, ast.Call)
             and getattr(node.exc.func, "id", None) == "OSError"
@@ -336,7 +412,9 @@ def test_the_sports_layer_attaches_a_reason_without_interpolating_it():
 # the route repeats only the sentences the sports layer raises on purpose, and
 # the operating system's sentence for any other errno.
 SECRET_PATH = "/srv/private/Formula.1.2026.R14.mkv"
-INDEX_FALLBACK = "Could not index this sports file. Check its accessibility and try again."
+INDEX_FALLBACK = (
+    "Could not index this sports file. Check its accessibility and try again."
+)
 READ_FALLBACK = "Could not read this sports file. Path mapping or accessibility issue?"
 
 
@@ -353,7 +431,9 @@ def _index(monkeypatch, error):
     with Flask(__name__).test_request_context(
         "/sports/events/61/subtitles", method="POST", json={"arr_instance_id": 1}
     ):
-        return events.SportsEventSubtitles.post.__wrapped__(events.SportsEventSubtitles(), 61)
+        return events.SportsEventSubtitles.post.__wrapped__(
+            events.SportsEventSubtitles(), 61
+        )
 
 
 def _delete(monkeypatch, error):
@@ -367,16 +447,24 @@ def _delete(monkeypatch, error):
 
     monkeypatch.setattr(sports_subtitles, "sports_manual_operation", fails)
     with Flask(__name__).test_request_context(
-        "/sports/events/61/subtitles", method="DELETE",
+        "/sports/events/61/subtitles",
+        method="DELETE",
         json={"arr_instance_id": 1, "language": "en", "path": "/sports/event.en.srt"},
     ):
-        return events.SportsEventSubtitles.delete.__wrapped__(events.SportsEventSubtitles(), 61)
+        return events.SportsEventSubtitles.delete.__wrapped__(
+            events.SportsEventSubtitles(), 61
+        )
 
 
-@pytest.mark.parametrize("reason", sorted({
-    "Could not analyze sports video",
-    "Invalid sports analysis result",
-}))
+@pytest.mark.parametrize(
+    "reason",
+    sorted(
+        {
+            "Could not analyze sports video",
+            "Invalid sports analysis result",
+        }
+    ),
+)
 def test_the_index_route_repeats_the_reason_it_was_given(monkeypatch, reason):
     assert _index(monkeypatch, OSError(reason)) == ({"message": reason}, 409)
 
@@ -384,14 +472,29 @@ def test_the_index_route_repeats_the_reason_it_was_given(monkeypatch, reason):
 def test_the_index_route_says_the_analysis_timed_out(monkeypatch):
     # TimeoutError is an OSError, and the analysis raises it with a sentence.
     assert _index(monkeypatch, TimeoutError("Sports video analysis timed out")) == (
-        {"message": "Sports video analysis timed out"}, 409)
+        {"message": "Sports video analysis timed out"},
+        409,
+    )
 
 
-@pytest.mark.parametrize("call,lead,advice", [
-    (_index, "Could not index this sports file", "Check its accessibility and try again."),
-    (_delete, "Could not read this sports file", "Path mapping or accessibility issue?"),
-])
-def test_a_filesystem_error_gives_its_reason_without_its_path(monkeypatch, call, lead, advice):
+@pytest.mark.parametrize(
+    "call,lead,advice",
+    [
+        (
+            _index,
+            "Could not index this sports file",
+            "Check its accessibility and try again.",
+        ),
+        (
+            _delete,
+            "Could not read this sports file",
+            "Path mapping or accessibility issue?",
+        ),
+    ],
+)
+def test_a_filesystem_error_gives_its_reason_without_its_path(
+    monkeypatch, call, lead, advice
+):
     import errno
     import os
 
@@ -402,11 +505,16 @@ def test_a_filesystem_error_gives_its_reason_without_its_path(monkeypatch, call,
     assert SECRET_PATH not in body["message"]
 
 
-@pytest.mark.parametrize("call,fallback", [(_index, INDEX_FALLBACK), (_delete, READ_FALLBACK)])
+@pytest.mark.parametrize(
+    "call,fallback", [(_index, INDEX_FALLBACK), (_delete, READ_FALLBACK)]
+)
 def test_an_unrecorded_sentence_is_not_repeated(monkeypatch, call, fallback):
     """Only the recorded sentences are repeated. An OSError raised with any
     other text, a path included, answers the constant."""
-    assert call(monkeypatch, OSError(f"cannot open {SECRET_PATH}")) == ({"message": fallback}, 409)
+    assert call(monkeypatch, OSError(f"cannot open {SECRET_PATH}")) == (
+        {"message": fallback},
+        409,
+    )
     assert call(monkeypatch, OSError()) == ({"message": fallback}, 409)
 
 
@@ -423,8 +531,12 @@ def test_the_recorded_file_reasons_are_the_ones_the_indexer_raises():
     ):
         for function in _functions(_module_tree(relative_path), names):
             for node in ast.walk(function):
-                if not (isinstance(node, ast.Raise) and isinstance(node.exc, ast.Call)
-                        and getattr(node.exc.func, "id", None) in ("OSError", "TimeoutError")):
+                if not (
+                    isinstance(node, ast.Raise)
+                    and isinstance(node.exc, ast.Call)
+                    and getattr(node.exc.func, "id", None)
+                    in ("OSError", "TimeoutError")
+                ):
                     continue
                 for arg in node.exc.args:
                     if isinstance(arg, ast.JoinedStr):
@@ -432,5 +544,7 @@ def test_the_recorded_file_reasons_are_the_ones_the_indexer_raises():
                     elif isinstance(arg, ast.Constant) and isinstance(arg.value, str):
                         raised.add(arg.value)
 
-    assert interpolated == [], f"an interpolated reason would reach the 409 body: {interpolated}"
+    assert interpolated == [], (
+        f"an interpolated reason would reach the 409 body: {interpolated}"
+    )
     assert raised == set(KNOWN_FILE_REASONS)

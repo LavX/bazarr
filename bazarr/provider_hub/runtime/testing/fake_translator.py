@@ -98,16 +98,21 @@ def _report(request, secrets, connection_id):
     if not path:
         return
     body = {key: value for key, value in request.items() if key != "secrets"}
-    line = json.dumps({"request": body, "secrets": dict(secrets), "connection": connection_id}, sort_keys=True)
+    line = json.dumps(
+        {"request": body, "secrets": dict(secrets), "connection": connection_id},
+        sort_keys=True,
+    )
     with _REPORT_LOCK, open(path, "a", encoding="utf-8") as handle:
         handle.write(line + "\n")
 
 
 def _fail(failure):
     raise worker_channel.OperationError(
-        failure.get("code", "internal"), failure.get("message", "failed"),
+        failure.get("code", "internal"),
+        failure.get("message", "failed"),
         retryable=failure.get("code") in ("rate_limited", "dependency_unavailable"),
-        retry_after=failure.get("retry_after"))
+        retry_after=failure.get("retry_after"),
+    )
 
 
 def _call(operation, name, params, *, cancellable=True):
@@ -133,7 +138,11 @@ def _translate(operation):
     connection_id = str(connection.get("id", "-"))
     outcome, attempt = _outcome(connection_id)
     _report(request, operation.secrets, connection_id)
-    model = outcome.get("model") or (connection.get("settings") or {}).get("model") or "fake-model"
+    model = (
+        outcome.get("model")
+        or (connection.get("settings") or {}).get("model")
+        or "fake-model"
+    )
     target = (request.get("target") or {}).get("code", "xx")
     lines = request.get("lines") or []
     batch = max(1, int(outcome.get("batch", 2)))
@@ -147,7 +156,9 @@ def _translate(operation):
 
     if outcome.get("blocked"):
         operation.sandbox_blocked(outcome.get("target", "203.0.113.9:1234"), errno=13)
-        raise worker_channel.OperationError("sandbox_blocked", "connect refused by the sandbox")
+        raise worker_channel.OperationError(
+            "sandbox_blocked", "connect refused by the sandbox"
+        )
     ignoring = False
     if outcome.get("late_success"):
         operation.cancelled.wait(60)
@@ -166,28 +177,56 @@ def _translate(operation):
     for start in range(0, len(pending), batch):
         if not ignoring:
             operation.check_cancelled()
-        chunk = pending[start:start + batch]
+        chunk = pending[start : start + batch]
         if outcome.get("delay"):
             time.sleep(float(outcome["delay"]))
-        hold = _call(operation, "reserve", {"amount": reserve, "model": model}, cancellable=not ignoring).get("hold")
+        hold = _call(
+            operation,
+            "reserve",
+            {"amount": reserve, "model": model},
+            cancellable=not ignoring,
+        ).get("hold")
         if outcome.get("die_after") == "reserve":
             os._exit(9)
         holds.append(hold)
-        produced = {line["position"]: "[%s] %s" % (target, line["text"]) for line in chunk}
+        produced = {
+            line["position"]: "[%s] %s" % (target, line["text"]) for line in chunk
+        }
         texts.update(produced)
-        _call(operation, "checkpoint", {"data": {
-            "model": model, "lines": {str(position): text for position, text in produced.items()}}},
-            cancellable=False)
+        _call(
+            operation,
+            "checkpoint",
+            {
+                "data": {
+                    "model": model,
+                    "lines": {
+                        str(position): text for position, text in produced.items()
+                    },
+                }
+            },
+            cancellable=False,
+        )
         if not outcome.get("noreport"):
-            _call(operation, "usage", {"tokens": tokens, "cost": cost, "model": model, "reservations": [hold]},
-                  cancellable=False)
+            _call(
+                operation,
+                "usage",
+                {
+                    "tokens": tokens,
+                    "cost": cost,
+                    "model": model,
+                    "reservations": [hold],
+                },
+                cancellable=False,
+            )
         batches += 1
         if outcome.get("stubborn_after_usage"):
             while True:
                 time.sleep(0.05)
-        operation.progress(fraction=min(1.0, (len(done) + len(texts)) / max(1, len(lines))),
-                           message="translated %d" % (len(done) + len(texts)),
-                           data={"done": len(done) + len(texts), "total": len(lines)})
+        operation.progress(
+            fraction=min(1.0, (len(done) + len(texts)) / max(1, len(lines))),
+            message="translated %d" % (len(done) + len(texts)),
+            data={"done": len(done) + len(texts), "total": len(lines)},
+        )
         if outcome.get("die_after") == "batch:%d" % batches:
             os._exit(9)
         if outcome.get("fail") and batches == fail_at:
@@ -205,7 +244,10 @@ def _translate(operation):
     missing = [int(position) for position in outcome.get("partial", [])]
     for position in missing:
         result_lines.pop(position, None)
-    entries = [{"position": position, "text": text} for position, text in sorted(result_lines.items())]
+    entries = [
+        {"position": position, "text": text}
+        for position, text in sorted(result_lines.items())
+    ]
     corrupt = outcome.get("corrupt")
     if corrupt == "bad_tag" and entries:
         entries[0]["text"] = entries[0]["text"] + "<script>x</script>"
@@ -213,23 +255,38 @@ def _translate(operation):
         entries[0]["text"] = entries[0]["text"] + "\x01"
     elif corrupt == "drop" and entries:
         entries.pop()
-    return {"lines": entries, "status": "partial" if missing else "complete", "missing": missing,
-            "backend": connection.get("type", ""), "connection": connection_id, "model": model,
-            "tokens": tokens * batches, "cost": cost * batches, "batches": [], "attempt": attempt}
+    return {
+        "lines": entries,
+        "status": "partial" if missing else "complete",
+        "missing": missing,
+        "backend": connection.get("type", ""),
+        "connection": connection_id,
+        "model": model,
+        "tokens": tokens * batches,
+        "cost": cost * batches,
+        "batches": [],
+        "attempt": attempt,
+    }
 
 
 def _handle(operation):
     if operation.op != "translate":
-        raise worker_channel.OperationError("unknown_op", "no operation named %s" % operation.op)
+        raise worker_channel.OperationError(
+            "unknown_op", "no operation named %s" % operation.op
+        )
     return _translate(operation)
 
 
 def main():
     _STATE["config"] = json.loads(os.environ.get(ENV_NAME) or "{}")
     channel = worker_channel.WorkerChannel(
-        _handle, kinds=[{"kind": "translator", "major": 1, "minor": 0}], max_in_flight=int(
-            _STATE["config"].get("max_in_flight", frames.DEFAULT_MAX_IN_FLIGHT)),
-        worker={"name": "fake-translator", "version": "0"})
+        _handle,
+        kinds=[{"kind": "translator", "major": 1, "minor": 0}],
+        max_in_flight=int(
+            _STATE["config"].get("max_in_flight", frames.DEFAULT_MAX_IN_FLIGHT)
+        ),
+        worker={"name": "fake-translator", "version": "0"},
+    )
     return channel.run()
 
 

@@ -54,6 +54,7 @@ Known limits, for the box checks and the slice that wires this in:
   of any HTTP proxy setting, and must not log the URL; the token is registered with the credential scrubber so a
   log line that carries it is masked.
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -176,19 +177,36 @@ class FrontSpec:
     def __post_init__(self):
         if not PLUGIN_ID_RE.fullmatch(str(self.plugin_id)):
             raise ValueError("plugin_id is not a plugin id")
-        if isinstance(self.upstream_port, bool) or not isinstance(self.upstream_port, int) \
-                or not 1 <= self.upstream_port <= 65535:
+        if (
+            isinstance(self.upstream_port, bool)
+            or not isinstance(self.upstream_port, int)
+            or not 1 <= self.upstream_port <= 65535
+        ):
             raise ValueError("upstream_port must be a TCP port")
-        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.-]{0,252}", str(self.upstream_host)):
+        if not re.fullmatch(
+            r"[A-Za-z0-9][A-Za-z0-9.-]{0,252}", str(self.upstream_host)
+        ):
             raise ValueError("upstream_host is not a host name")
-        if not 16 * MIB <= self.memory_bytes <= 2048 * MIB or not 16 <= self.pids_limit <= 1024:
+        if (
+            not 16 * MIB <= self.memory_bytes <= 2048 * MIB
+            or not 16 <= self.pids_limit <= 1024
+        ):
             raise ValueError("a limit is out of range")
-        if not 1 <= self.max_body_bytes <= 64 * MIB or not 1 <= self.max_response_bytes <= 256 * MIB:
+        if (
+            not 1 <= self.max_body_bytes <= 64 * MIB
+            or not 1 <= self.max_response_bytes <= 256 * MIB
+        ):
             raise ValueError("a size cap is out of range")
-        if not 1 <= self.upstream_timeout <= 900 or not 1 <= self.start_timeout <= 900 \
-                or not 0 <= self.stop_timeout <= 120:
+        if (
+            not 1 <= self.upstream_timeout <= 900
+            or not 1 <= self.start_timeout <= 900
+            or not 0 <= self.stop_timeout <= 120
+        ):
             raise ValueError("a timeout is out of range")
-        if self.route_profile not in (front_server.ROUTE_PROFILE_FLARESOLVERR, front_server.ROUTE_PROFILE_AI_HARNESS):
+        if self.route_profile not in (
+            front_server.ROUTE_PROFILE_FLARESOLVERR,
+            front_server.ROUTE_PROFILE_AI_HARNESS,
+        ):
             raise ValueError("route_profile is invalid")
 
     @classmethod
@@ -278,18 +296,30 @@ class FrontRuntime:
 
     answers_prove_health = False
 
-    def __init__(self, spec: FrontSpec, *, client: DockerClient, owner_id: str,
-                 host_check: Callable[[DockerClient], HostCheck] | None = None,
-                 connect: Callable[[str, int, float], Any] | None = None,
-                 poll_interval: float = 5.0, ready_interval: float = 0.5, clock=time.monotonic,
-                 sleep=time.sleep):
+    def __init__(
+        self,
+        spec: FrontSpec,
+        *,
+        client: DockerClient,
+        owner_id: str,
+        host_check: Callable[[DockerClient], HostCheck] | None = None,
+        connect: Callable[[str, int, float], Any] | None = None,
+        poll_interval: float = 5.0,
+        ready_interval: float = 0.5,
+        clock=time.monotonic,
+        sleep=time.sleep,
+    ):
         if not OWNER_ID_RE.fullmatch(str(owner_id)):
             raise ValueError("owner_id must be an install id")
         self.spec = spec
         self.owner_id = owner_id
         self._client = client
         self._host_check = host_check or self._default_host_check
-        self._connect = connect or (lambda host, port, timeout: http.client.HTTPConnection(host, port, timeout=timeout))
+        self._connect = connect or (
+            lambda host, port, timeout: http.client.HTTPConnection(
+                host, port, timeout=timeout
+            )
+        )
         self._poll = poll_interval
         self._ready_interval = ready_interval
         self._clock = clock
@@ -317,15 +347,20 @@ class FrontRuntime:
         self._resolved: _FrontContainer | None = None
         self._failures = 0
         self.last_error: str | None = None
-        self.names = (front_container_name(owner_id, spec.plugin_id), front_network_name(owner_id, spec.plugin_id),
-                      network_name(owner_id, spec.plugin_id))
+        self.names = (
+            front_container_name(owner_id, spec.plugin_id),
+            front_network_name(owner_id, spec.plugin_id),
+            network_name(owner_id, spec.plugin_id),
+        )
 
     # -------------------------------------------------------------- state
 
     @property
     def alive(self) -> bool:
         with self._lock:
-            return self._ready and self._healthy and not self._closing and not self._gone
+            return (
+                self._ready and self._healthy and not self._closing and not self._gone
+            )
 
     @property
     def container_id(self) -> str | None:
@@ -348,8 +383,12 @@ class FrontRuntime:
                 state = "unhealthy"
             else:
                 state = "starting"
-            return {"state": state, "container": (self._container_id or "")[:12], "leases": len(self._book),
-                    "error": self.last_error}
+            return {
+                "state": state,
+                "container": (self._container_id or "")[:12],
+                "leases": len(self._book),
+                "error": self.last_error,
+            }
 
     def address(self) -> tuple[str, int]:
         """The front's address on network A, for Bazarr+ and its workers: ``(ip, port)``."""
@@ -401,7 +440,9 @@ class FrontRuntime:
         with self._lock:
             if self._book.pop(lease_id, None) is None:
                 return
-            serving = bool(self._container_id and self._ip and self._secret and not self._gone)
+            serving = bool(
+                self._container_id and self._ip and self._secret and not self._gone
+            )
         settled = True
         if serving:
             settled = False
@@ -414,7 +455,9 @@ class FrontRuntime:
                     self._sleep(0.2 * attempt)
             if not settled:
                 # A token that cannot be taken back is a hole: the front goes away instead.
-                self.last_error = "the front could not be told that a lease ended, so it was stopped"
+                self.last_error = (
+                    "the front could not be told that a lease ended, so it was stopped"
+                )
                 logger.warning("%s: %s", self.spec.plugin_id, self.last_error)
                 settled = self._ensure_removed()
         if settled and token is not None:
@@ -432,14 +475,24 @@ class FrontRuntime:
             self._sleep(0.2 * (attempt + 1))
         try:
             if self._net_a_id and self._self_id:
-                self._client.disconnect_network(self._net_a_id, self._self_id, force=True)
+                self._client.disconnect_network(
+                    self._net_a_id, self._self_id, force=True
+                )
         except Exception as error:
-            logger.warning("%s: cutting the front off failed (%s)", self.spec.plugin_id, type(error).__name__)
-        self.last_error = "the front could not be told that a lease ended, and could not be removed"
+            logger.warning(
+                "%s: cutting the front off failed (%s)",
+                self.spec.plugin_id,
+                type(error).__name__,
+            )
+        self.last_error = (
+            "the front could not be told that a lease ended, and could not be removed"
+        )
         logger.error("%s: %s", self.spec.plugin_id, self.last_error)
         return False
 
-    def _admin(self, method: str, payload: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    def _admin(
+        self, method: str, payload: Mapping[str, Any] | None = None
+    ) -> dict[str, Any]:
         with self._lock:
             ip, secret = self._ip, self._secret
         if not ip or not secret:
@@ -454,11 +507,15 @@ class FrontRuntime:
             if payload is not None:
                 body = json.dumps(payload).encode("ascii")
                 headers["Content-Type"] = "application/json"
-            connection.request(method, front_server.ADMIN_PATH, body=body, headers=headers)
+            connection.request(
+                method, front_server.ADMIN_PATH, body=body, headers=headers
+            )
             response = connection.getresponse()
             raw = response.read(MAX_ADMIN_REPLY)
             if response.status != 200:
-                raise FrontError("the front refused the request (HTTP %d)" % response.status)
+                raise FrontError(
+                    "the front refused the request (HTTP %d)" % response.status
+                )
             data = json.loads(raw)
             if not isinstance(data, dict):
                 raise ValueError("unexpected reply")
@@ -466,7 +523,9 @@ class FrontRuntime:
         except FrontError:
             raise
         except (OSError, http.client.HTTPException, ValueError) as error:
-            raise FrontError("the front cannot be reached (%s)" % type(error).__name__) from None
+            raise FrontError(
+                "the front cannot be reached (%s)" % type(error).__name__
+            ) from None
         finally:
             if connection is not None:
                 try:
@@ -487,10 +546,15 @@ class FrontRuntime:
         """Push the held set again if the front's own copy differs (it was restarted in place)."""
         with self._lock:
             held = sorted(self._book.values())
-        expected = hashlib.sha256(b"".join(bytes.fromhex(item) for item in held)).hexdigest()
+        expected = hashlib.sha256(
+            b"".join(bytes.fromhex(item) for item in held)
+        ).hexdigest()
         reply = self._admin("GET")
         if reply.get("count") != len(held) or reply.get("fingerprint") != expected:
-            logger.info("%s: the front's lease set differed, so it is pushed again", self.spec.plugin_id)
+            logger.info(
+                "%s: the front's lease set differed, so it is pushed again",
+                self.spec.plugin_id,
+            )
             self._push()
 
     # -------------------------------------------------------------- start
@@ -498,23 +562,33 @@ class FrontRuntime:
     def _default_host_check(self, client: DockerClient) -> HostCheck:
         from ..compatibility import running_in_container
 
-        return check_daemon_host(client, in_container=running_in_container(), container_id=own_container_id())
+        return check_daemon_host(
+            client, in_container=running_in_container(), container_id=own_container_id()
+        )
 
     def start(self) -> dict[str, Any]:
         monitor = self._monitor
-        if self._closing and monitor is not None and monitor is not threading.current_thread():
+        if (
+            self._closing
+            and monitor is not None
+            and monitor is not threading.current_thread()
+        ):
             # Outside the lock: the monitor takes it on its way out.
             monitor.join(timeout=2.0)
         with self._lock:
             if self._started and not self._closing:
                 raise RuntimeError("the front already started")
-            leftover = self._closing and self._container_id is not None and not self._gone
+            leftover = (
+                self._closing and self._container_id is not None and not self._gone
+            )
         if leftover:
             # The front of the last run may still be there, and a lease of it still valid: keep every handle to it
             # (address, secret, id) until it is confirmed gone, and say no to a new one until then.
             self._teardown(0)
             if not self._gone:
-                raise FrontError("the previous front could not be removed, so it is kept and no new one is started")
+                raise FrontError(
+                    "the previous front could not be removed, so it is kept and no new one is started"
+                )
         with self._lock:
             if self._closing:
                 self._reset_for_restart()
@@ -528,8 +602,9 @@ class FrontRuntime:
             self._ready = True
             self._healthy = True
             self._ip = self._address_from(info)
-        self._monitor = threading.Thread(target=self._watch, name="front-monitor-" + self.spec.plugin_id,
-                                         daemon=True)
+        self._monitor = threading.Thread(
+            target=self._watch, name="front-monitor-" + self.spec.plugin_id, daemon=True
+        )
         self._monitor.start()
         return {"container": (self._container_id or "")[:12], "network": self.names[1]}
 
@@ -554,15 +629,21 @@ class FrontRuntime:
         try:
             check = self._host_check(client)
             if not check.available or not check.container_id:
-                raise OciUnavailable(check.reason or "managed containers are not available here")
+                raise OciUnavailable(
+                    check.reason or "managed containers are not available here"
+                )
             _negotiate(client)
             self._self_id = check.container_id
             self._image_id = self._local_image(check.image_id)
             self._check_cancelled()
-            common = dict(owner_id=self.owner_id, plugin_id=spec.plugin_id, self_id=self._self_id)
+            common = dict(
+                owner_id=self.owner_id, plugin_id=spec.plugin_id, self_id=self._self_id
+            )
             self._net_b_id = ensure_private_network(client, self.names[2], **common)
             audit_network_members(client, self._net_b_id, **common)
-            self._net_a_id = ensure_private_network(client, self.names[1], internal=True, **common)
+            self._net_a_id = ensure_private_network(
+                client, self.names[1], internal=True, **common
+            )
             audit_network_members(client, self._net_a_id, allow_self=True, **common)
             self._audit_front_network()
             self._subnet = self._subnet_of(self._net_a_id)
@@ -581,16 +662,25 @@ class FrontRuntime:
         except DockerCancelled as error:
             raise OciError("the start was cancelled") from error
         except DockerApiError as error:
-            raise OciError("the Docker daemon refused the request: " + error.message[:160]) from error
+            raise OciError(
+                "the Docker daemon refused the request: " + error.message[:160]
+            ) from error
 
     def _audit_front_network(self) -> None:
         """Network A holds Bazarr+ and this plugin's front, and nothing else, not even another managed container."""
-        for member in self._client.list_containers(network=self._net_a_id, include_stopped=True):
+        for member in self._client.list_containers(
+            network=self._net_a_id, include_stopped=True
+        ):
             labels = member.get("Labels") or {}
             if str(member.get("Id") or "") == self._self_id:
                 continue
-            if not (_ours(labels, self.owner_id, self.spec.plugin_id) and labels.get(ROLE_LABEL) == ROLE_FRONT):
-                raise OciError("a container other than Bazarr+ and the front is attached to the front network")
+            if not (
+                _ours(labels, self.owner_id, self.spec.plugin_id)
+                and labels.get(ROLE_LABEL) == ROLE_FRONT
+            ):
+                raise OciError(
+                    "a container other than Bazarr+ and the front is attached to the front network"
+                )
 
     def _local_image(self, image_id: str | None) -> str:
         """Bazarr+'s own image, by id. It must already be on the host: the front is never pulled."""
@@ -599,17 +689,20 @@ class FrontRuntime:
         try:
             info = self._client.inspect_image(image_id)
         except DockerNotFound as error:
-            raise OciError("the image Bazarr+ runs from is not on the Docker host, and the front is never pulled") \
-                from error
+            raise OciError(
+                "the image Bazarr+ runs from is not on the Docker host, and the front is never pulled"
+            ) from error
         if info.get("Id") != image_id:
             raise OciError("the Docker daemon answered for another image")
         return image_id
 
     def _subnet_of(self, network_id: str) -> ipaddress.IPv4Network:
         info = self._client.inspect_network(network_id)
-        for entry in ((info.get("IPAM") or {}).get("Config") or ()):
+        for entry in (info.get("IPAM") or {}).get("Config") or ():
             try:
-                found = ipaddress.ip_network(str(entry.get("Subnet") or ""), strict=False)
+                found = ipaddress.ip_network(
+                    str(entry.get("Subnet") or ""), strict=False
+                )
             except ValueError:
                 continue
             if found.version == 4:
@@ -621,7 +714,8 @@ class FrontRuntime:
         spec = self.spec
         env = {
             front_server.ENV_ADMIN_SHA256: _digest_hex(secret),
-            front_server.ENV_UPSTREAM: "%s:%d" % (spec.upstream_host, spec.upstream_port),
+            front_server.ENV_UPSTREAM: "%s:%d"
+            % (spec.upstream_host, spec.upstream_port),
             front_server.ENV_PORT: str(FRONT_PORT),
             front_server.ENV_ADMIN_PORT: str(FRONT_ADMIN_PORT),
             front_server.ENV_ALLOW_NET: str(self._subnet),
@@ -632,16 +726,39 @@ class FrontRuntime:
         if spec.route_profile != front_server.ROUTE_PROFILE_FLARESOLVERR:
             env[front_server.ENV_ROUTE_PROFILE] = spec.route_profile
         resolved = _FrontContainer(
-            plugin_id=spec.plugin_id, reference=self._image_id or "", env=env, memory_bytes=spec.memory_bytes,
-            pids_limit=spec.pids_limit, stop_timeout=spec.stop_timeout,
-            health=HealthSpec(test=("python3", "-I", "-c",
-                                    "import socket;[socket.create_connection(('127.0.0.1',p),3).close() for p in (%d,%d)]"
-                                    % (FRONT_PORT, FRONT_ADMIN_PORT)),
-                              interval=5.0, timeout=4.0, retries=3, start_period=3.0))
+            plugin_id=spec.plugin_id,
+            reference=self._image_id or "",
+            env=env,
+            memory_bytes=spec.memory_bytes,
+            pids_limit=spec.pids_limit,
+            stop_timeout=spec.stop_timeout,
+            health=HealthSpec(
+                test=(
+                    "python3",
+                    "-I",
+                    "-c",
+                    "import socket;[socket.create_connection(('127.0.0.1',p),3).close() for p in (%d,%d)]"
+                    % (FRONT_PORT, FRONT_ADMIN_PORT),
+                ),
+                interval=5.0,
+                timeout=4.0,
+                retries=3,
+                start_period=3.0,
+            ),
+        )
         self._resolved = resolved
-        body = container_config(resolved, owner_id=self.owner_id, role=ROLE_FRONT, network=self.names[1],
-                                creator=self._self_id, network_id=self._net_a_id, aliases=(),
-                                entrypoint=FRONT_ENTRYPOINT, cmd=(), extra_tmpfs=_CONFIG_MOUNT)
+        body = container_config(
+            resolved,
+            owner_id=self.owner_id,
+            role=ROLE_FRONT,
+            network=self.names[1],
+            creator=self._self_id,
+            network_id=self._net_a_id,
+            aliases=(),
+            entrypoint=FRONT_ENTRYPOINT,
+            cmd=(),
+            extra_tmpfs=_CONFIG_MOUNT,
+        )
         identity, warnings = self._client.create_container(self.names[0], body)
         with self._lock:
             self._container_id = identity
@@ -653,10 +770,21 @@ class FrontRuntime:
     def _audit_container(self) -> None:
         info = self._client.inspect_container(self._container_id)
         resolved = self._resolved
-        problem = _audit(info, resolved, self.owner_id, self.names[1], self._net_a_id, self._image_id,
-                         self._self_id, self._swap_unlimited, role=ROLE_FRONT) or _audit_front(info, resolved)
+        problem = _audit(
+            info,
+            resolved,
+            self.owner_id,
+            self.names[1],
+            self._net_a_id,
+            self._image_id,
+            self._self_id,
+            self._swap_unlimited,
+            role=ROLE_FRONT,
+        ) or _audit_front(info, resolved)
         if problem:
-            raise OciError("the front Docker built does not match what was asked: " + problem)
+            raise OciError(
+                "the front Docker built does not match what was asked: " + problem
+            )
 
     def _attach_self(self) -> None:
         """Connect Bazarr+'s own container to network A, so it and its workers can reach the front."""
@@ -688,7 +816,10 @@ class FrontRuntime:
             if health == "unhealthy":
                 raise OciError("the front reported itself unhealthy while it started")
             if self._clock() >= deadline:
-                raise OciError("the front did not become healthy in %d seconds" % self.spec.start_timeout)
+                raise OciError(
+                    "the front did not become healthy in %d seconds"
+                    % self.spec.start_timeout
+                )
             self._sleep(self._ready_interval)
 
     def _check_attached(self, info: Mapping[str, Any]) -> None:
@@ -696,12 +827,17 @@ class FrontRuntime:
         attached = (info.get("NetworkSettings") or {}).get("Networks") or {}
         if set(attached) != {self.names[1], self.names[2]}:
             raise OciError("the started front is on the wrong networks")
-        for name, wanted in ((self.names[1], self._net_a_id), (self.names[2], self._net_b_id)):
+        for name, wanted in (
+            (self.names[1], self._net_a_id),
+            (self.names[2], self._net_b_id),
+        ):
             if (attached.get(name) or {}).get("NetworkID") != wanted:
                 raise OciError("the started front is on a network with the wrong id")
 
     def _address_from(self, info: Mapping[str, Any]) -> str:
-        entry = ((info.get("NetworkSettings") or {}).get("Networks") or {}).get(self.names[1]) or {}
+        entry = ((info.get("NetworkSettings") or {}).get("Networks") or {}).get(
+            self.names[1]
+        ) or {}
         try:
             ip = ipaddress.ip_address(str(entry.get("IPAddress") or ""))
         except ValueError as error:
@@ -753,7 +889,9 @@ class FrontRuntime:
                 self._ip = ip
                 self._failures = 0
                 self._healthy = docker_ok
-                self.last_error = None if docker_ok else "the front reported itself unhealthy"
+                self.last_error = (
+                    None if docker_ok else "the front reported itself unhealthy"
+                )
 
     def _miss(self, reason: str) -> None:
         """One missed answer is not a death; three in a row are."""
@@ -786,7 +924,11 @@ class FrontRuntime:
         try:
             gone = self._remove_all(grace)
         except Exception as error:
-            logger.warning("%s: removing the front failed (%s)", self.spec.plugin_id, type(error).__name__)
+            logger.warning(
+                "%s: removing the front failed (%s)",
+                self.spec.plugin_id,
+                type(error).__name__,
+            )
             gone = False
         with self._lock:
             self._gone = gone
@@ -801,14 +943,25 @@ class FrontRuntime:
         container = self._container_id
         gone = True
         if container is not None:
-            gone, refusal = remove_if_ours(self._client, container, owner_id=self.owner_id,
-                                           plugin_id=self.spec.plugin_id, self_id=self._self_id, grace=grace,
-                                           sleep=self._sleep)
+            gone, refusal = remove_if_ours(
+                self._client,
+                container,
+                owner_id=self.owner_id,
+                plugin_id=self.spec.plugin_id,
+                self_id=self._self_id,
+                grace=grace,
+                sleep=self._sleep,
+            )
             if refusal:
                 self.last_error = refusal
         if gone and self._net_a_id is not None:
-            gone = remove_private_network(self._client, self._net_a_id, owner_id=self.owner_id,
-                                          plugin_id=self.spec.plugin_id, self_id=self._self_id)
+            gone = remove_private_network(
+                self._client,
+                self._net_a_id,
+                owner_id=self.owner_id,
+                plugin_id=self.spec.plugin_id,
+                self_id=self._self_id,
+            )
         return gone
 
 
@@ -816,7 +969,10 @@ def _attached(client: DockerClient, network: str | None, container: str | None) 
     if not network or not container:
         return False
     members = client.inspect_network(network).get("Containers") or {}
-    return any(str(key).startswith(container) or container.startswith(str(key)) for key in members)
+    return any(
+        str(key).startswith(container) or container.startswith(str(key))
+        for key in members
+    )
 
 
 def _audit_front(info: Mapping[str, Any], resolved: _FrontContainer) -> str | None:
@@ -833,9 +989,14 @@ def _audit_front(info: Mapping[str, Any], resolved: _FrontContainer) -> str | No
     if any("%s=%s" % pair not in have for pair in resolved.env.items()):
         return "its environment differs"
     tmpfs = host.get("Tmpfs") or {}
-    if set(tmpfs) != set(_CONFIG_MOUNT) or not str(tmpfs.get("/config", "")).startswith("ro,"):
+    if set(tmpfs) != set(_CONFIG_MOUNT) or not str(tmpfs.get("/config", "")).startswith(
+        "ro,"
+    ):
         return "its mounts differ"
     mounts = info.get("Mounts") or ()
-    if any(mount.get("Type") != "tmpfs" or mount.get("Destination") != "/config" for mount in mounts):
+    if any(
+        mount.get("Type") != "tmpfs" or mount.get("Destination") != "/config"
+        for mount in mounts
+    ):
         return "it has a mount besides the empty /config"
     return None

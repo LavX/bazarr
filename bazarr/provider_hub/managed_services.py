@@ -1,5 +1,6 @@
 # coding=utf-8
 """Managed OCI and native archive service plugins: boot cleanup, on-demand leases, idle stop, and uninstall cleanup."""
+
 from __future__ import annotations
 
 import atexit
@@ -45,14 +46,18 @@ def _ensure_pool() -> WorkerPool:
     global _POOL, _ATEXIT_REGISTERED
     with _LOCK:
         if _POOL is None:
-            _POOL = WorkerPool(PoolLimits(), config_dir=getattr(args, "config_dir", None))
+            _POOL = WorkerPool(
+                PoolLimits(), config_dir=getattr(args, "config_dir", None)
+            )
         if not _ATEXIT_REGISTERED:
             atexit.register(stop_all_managed_services)
             _ATEXIT_REGISTERED = True
         return _POOL
 
 
-def _docker_client_factory(environ: Mapping[str, str] | None = None) -> Callable[[], DockerClient]:
+def _docker_client_factory(
+    environ: Mapping[str, str] | None = None,
+) -> Callable[[], DockerClient]:
     def factory() -> DockerClient:
         env = os.environ if environ is None else environ
         endpoint = endpoint_from_env(env)
@@ -65,21 +70,38 @@ def _docker_client_factory(environ: Mapping[str, str] | None = None) -> Callable
 
 def build_service_spec(plugin: PluginManifest) -> oci.ContainerSpec:
     """Build the validated container specification for an ``(oci, daemon)`` service plugin."""
-    if plugin.artifact != OCI or plugin.process != "daemon" or not plugin.oci_image or not plugin.oci_index_digest:
+    if (
+        plugin.artifact != OCI
+        or plugin.process != "daemon"
+        or not plugin.oci_image
+        or not plugin.oci_index_digest
+    ):
         raise ValueError("the manifest does not declare an (oci, daemon) runtime")
     if _AI_HARNESS_CAPABILITY in plugin.provides or plugin.plugin_id == "ai_harness":
-        return oci.ai_harness_spec(plugin.plugin_id, plugin.oci_image, plugin.oci_index_digest)
-    if _FLARESOLVERR_CAPABILITY in plugin.provides or plugin.plugin_id == "flaresolverr":
-        return oci.flaresolverr_spec(plugin.plugin_id, plugin.oci_image, plugin.oci_index_digest)
+        return oci.ai_harness_spec(
+            plugin.plugin_id, plugin.oci_image, plugin.oci_index_digest
+        )
+    if (
+        _FLARESOLVERR_CAPABILITY in plugin.provides
+        or plugin.plugin_id == "flaresolverr"
+    ):
+        return oci.flaresolverr_spec(
+            plugin.plugin_id, plugin.oci_image, plugin.oci_index_digest
+        )
     raise ValueError(f"unsupported managed OCI service {plugin.plugin_id!r}")
 
 
-def build_archive_service_spec(plugin: PluginManifest, plat: str | None = None) -> archive_daemon.NativeDaemonSpec:
+def build_archive_service_spec(
+    plugin: PluginManifest, plat: str | None = None
+) -> archive_daemon.NativeDaemonSpec:
     """Build the validated native daemon specification for an ``(archive, daemon)`` service plugin."""
     if plugin.artifact != ARCHIVE or plugin.process != "daemon":
         raise ValueError("the manifest does not declare an (archive, daemon) runtime")
     resolved_plat = plat or host_platform()
-    if _FLARESOLVERR_CAPABILITY in plugin.provides or plugin.plugin_id == "flaresolverr_native":
+    if (
+        _FLARESOLVERR_CAPABILITY in plugin.provides
+        or plugin.plugin_id == "flaresolverr_native"
+    ):
         return archive_daemon.flaresolverr_native_spec(plugin, resolved_plat)
     raise ValueError(f"unsupported managed archive service {plugin.plugin_id!r}")
 
@@ -164,7 +186,11 @@ class _ManagedFrontService:
             self._cancel_idle_timer()
             if self._stopped or self._idle_timeout is None or self._idle_timeout <= 0:
                 return
-            if self._opening > 0 or self._active_leases > 0 or leases.open_count(service_id=self.plugin_id) > 0:
+            if (
+                self._opening > 0
+                or self._active_leases > 0
+                or leases.open_count(service_id=self.plugin_id) > 0
+            ):
                 return
             timer = threading.Timer(self._idle_timeout, self._stop_if_idle)
             timer.daemon = True
@@ -179,7 +205,11 @@ class _ManagedFrontService:
                 self._idle_timer = None
                 if self._stopped:
                     return
-                if self._opening > 0 or self._active_leases > 0 or leases.open_count(service_id=self.plugin_id) > 0:
+                if (
+                    self._opening > 0
+                    or self._active_leases > 0
+                    or leases.open_count(service_id=self.plugin_id) > 0
+                ):
                     return
                 front = self._front
                 self._front = None
@@ -187,11 +217,19 @@ class _ManagedFrontService:
                 try:
                     front.close(grace=0)
                 except Exception as error:
-                    logger.warning("Closing idle front for %s failed (%s)", self.plugin_id, type(error).__name__)
+                    logger.warning(
+                        "Closing idle front for %s failed (%s)",
+                        self.plugin_id,
+                        type(error).__name__,
+                    )
             try:
                 self._pool.stop(self._pool_key)
             except Exception as error:
-                logger.warning("Stopping idle daemon for %s failed (%s)", self.plugin_id, type(error).__name__)
+                logger.warning(
+                    "Stopping idle daemon for %s failed (%s)",
+                    self.plugin_id,
+                    type(error).__name__,
+                )
         finally:
             self._start_lock.release()
 
@@ -265,13 +303,21 @@ class _ManagedFrontService:
             try:
                 front.close(grace=0)
             except Exception as error:
-                logger.warning("Closing front for %s failed (%s)", self.plugin_id, type(error).__name__)
+                logger.warning(
+                    "Closing front for %s failed (%s)",
+                    self.plugin_id,
+                    type(error).__name__,
+                )
         try:
             self._pool.unregister(self._pool_key)
         except (UnknownWorker, PoolClosed):
             pass
         except Exception as error:
-            logger.warning("Unregistering daemon worker for %s failed (%s)", self.plugin_id, type(error).__name__)
+            logger.warning(
+                "Unregistering daemon worker for %s failed (%s)",
+                self.plugin_id,
+                type(error).__name__,
+            )
 
 
 class ManagedOciService(_ManagedFrontService):
@@ -312,14 +358,23 @@ class ManagedOciService(_ManagedFrontService):
         )
 
     def _default_front_factory(self) -> FrontRuntime:
-        is_harness = _AI_HARNESS_CAPABILITY in self.capabilities or self.plugin_id == "ai_harness"
+        is_harness = (
+            _AI_HARNESS_CAPABILITY in self.capabilities
+            or self.plugin_id == "ai_harness"
+        )
         front_spec = FrontSpec.for_daemon(
             self.spec,
             route_profile=(
-                front_server.ROUTE_PROFILE_AI_HARNESS if is_harness else front_server.ROUTE_PROFILE_FLARESOLVERR
+                front_server.ROUTE_PROFILE_AI_HARNESS
+                if is_harness
+                else front_server.ROUTE_PROFILE_FLARESOLVERR
             ),
-            max_body_bytes=(4 * 1024 * 1024) if is_harness else front_server.DEFAULT_MAX_BODY,
-            upstream_timeout=300.0 if is_harness else front_server.DEFAULT_UPSTREAM_TIMEOUT,
+            max_body_bytes=(4 * 1024 * 1024)
+            if is_harness
+            else front_server.DEFAULT_MAX_BODY,
+            upstream_timeout=300.0
+            if is_harness
+            else front_server.DEFAULT_UPSTREAM_TIMEOUT,
         )
         return FrontRuntime(
             front_spec,
@@ -335,7 +390,11 @@ class ManagedOciService(_ManagedFrontService):
                 if self._stopped:
                     raise RuntimeError(f"service {self.plugin_id} is stopped")
                 self._cancel_idle_timer()
-                stale_front = self._front if (self._front is not None and not self._front.alive) else None
+                stale_front = (
+                    self._front
+                    if (self._front is not None and not self._front.alive)
+                    else None
+                )
                 if stale_front is not None:
                     self._front = None
             if stale_front is not None:
@@ -365,7 +424,9 @@ class ManagedOciService(_ManagedFrontService):
                         front.close(grace=0)
                     except Exception:
                         pass
-                    raise RuntimeError(f"service {self.plugin_id} was stopped during startup")
+                    raise RuntimeError(
+                        f"service {self.plugin_id} was stopped during startup"
+                    )
                 self._front = front
                 return front
 
@@ -386,14 +447,17 @@ class ManagedArchiveService(_ManagedFrontService):
         poll_interval: float = 5.0,
         which: Callable[[str], str | None] = shutil.which,
         platform_name: str | None = None,
-        front_factory: Callable[[str, int], archive_daemon.LocalFrontRuntime] | None = None,
+        front_factory: Callable[[str, int], archive_daemon.LocalFrontRuntime]
+        | None = None,
     ) -> None:
         super().__init__(plugin_id, capabilities, pool=pool, idle_timeout=idle_timeout)
         self.spec = spec
         self._root_dir = Path(root_dir)
         self._environ = os.environ if environ is None else environ
         self._front_factory = front_factory or (
-            lambda host, port: archive_daemon.LocalFrontRuntime(host, port, route_suffix=self.spec.route_suffix)
+            lambda host, port: archive_daemon.LocalFrontRuntime(
+                host, port, route_suffix=self.spec.route_suffix
+            )
         )
 
         self._pool.register(
@@ -411,7 +475,9 @@ class ManagedArchiveService(_ManagedFrontService):
 
     def _ensure_started(self) -> archive_daemon.LocalFrontRuntime:
         with self._start_lock:
-            result = self._pool.run(self._pool_key, "endpoint", timeout=self.spec.start_timeout)
+            result = self._pool.run(
+                self._pool_key, "endpoint", timeout=self.spec.start_timeout
+            )
             payload = result.result if hasattr(result, "result") else result
             host = str((payload or {}).get("host") or "127.0.0.1")
             port = int((payload or {})["port"])
@@ -420,7 +486,11 @@ class ManagedArchiveService(_ManagedFrontService):
                     raise RuntimeError(f"service {self.plugin_id} is stopped")
                 self._cancel_idle_timer()
                 existing = self._front
-                if existing is not None and existing.alive and existing.upstream == (host, port):
+                if (
+                    existing is not None
+                    and existing.alive
+                    and existing.upstream == (host, port)
+                ):
                     return existing
                 self._front = None
             if existing is not None:
@@ -443,7 +513,9 @@ class ManagedArchiveService(_ManagedFrontService):
                         front.close(grace=0)
                     except Exception:
                         pass
-                    raise RuntimeError(f"service {self.plugin_id} was stopped during startup")
+                    raise RuntimeError(
+                        f"service {self.plugin_id} was stopped during startup"
+                    )
                 self._front = front
                 return front
 
@@ -512,20 +584,28 @@ def register_active_service(
     if plugin is None:
         return False
     if plugin.plugin_id != plugin_id:
-        raise ValueError(f"manifest plugin id {plugin.plugin_id!r} does not match {plugin_id!r}")
+        raise ValueError(
+            f"manifest plugin id {plugin.plugin_id!r} does not match {plugin_id!r}"
+        )
 
     env = os.environ if environ is None else environ
     resolved_pool = pool or _ensure_pool()
 
     if plugin.artifact == ARCHIVE:
-        inside_container = running_in_container() if in_container is None else bool(in_container)
+        inside_container = (
+            running_in_container() if in_container is None else bool(in_container)
+        )
         if inside_container:
             return False
         plat = archive_platform or host_platform()
         if plugin.archive_for(plat) is None:
             return False
         spec = build_archive_service_spec(plugin, plat=plat)
-        timeout = archive_daemon.DEFAULT_IDLE_TIMEOUT if idle_timeout is None else idle_timeout
+        timeout = (
+            archive_daemon.DEFAULT_IDLE_TIMEOUT
+            if idle_timeout is None
+            else idle_timeout
+        )
         hub_root = provider_hub_dir()
         _swap_registered_service(
             plugin_id,
@@ -545,7 +625,9 @@ def register_active_service(
         )
         return True
 
-    probe_factory = (lambda _ep: client_factory()) if client_factory is not None else None
+    probe_factory = (
+        (lambda _ep: client_factory()) if client_factory is not None else None
+    )
     check = (
         oci.offer_status(environ=env, client_factory=probe_factory)
         if host_check is None
@@ -588,15 +670,21 @@ def start_managed_services(
 ) -> list[str]:
     """At boot: sweep orphan managed containers (when Docker is active) and register active managed services."""
     env = os.environ if environ is None else environ
-    probe_factory = (lambda _ep: client_factory()) if client_factory is not None else None
-    check = oci.offer_status(environ=env, in_container=in_container, client_factory=probe_factory)
+    probe_factory = (
+        (lambda _ep: client_factory()) if client_factory is not None else None
+    )
+    check = oci.offer_status(
+        environ=env, in_container=in_container, client_factory=probe_factory
+    )
 
     resolved_factory = None
     owner_id = None
     if check.available and check.container_id:
         resolved_factory = client_factory or _docker_client_factory(env)
         owner_id = oci.load_owner_id(_owner_id_path())
-        report = oci.cleanup_orphans(resolved_factory(), owner_id, self_id=check.container_id)
+        report = oci.cleanup_orphans(
+            resolved_factory(), owner_id, self_id=check.container_id
+        )
         if report.containers or report.networks or report.errors:
             logger.info(
                 "Managed OCI boot sweep: removed %d orphan container(s) and %d network(s) (errors=%d)",
@@ -637,7 +725,11 @@ def start_managed_services(
             ):
                 started.append(plugin_id)
         except Exception as error:
-            logger.warning("Could not register managed service %s (%s)", plugin_id, type(error).__name__)
+            logger.warning(
+                "Could not register managed service %s (%s)",
+                plugin_id,
+                type(error).__name__,
+            )
     return started
 
 
@@ -663,14 +755,18 @@ def remove_managed_service(
         logger.warning("Managed archive removal warning for %s: %s", plugin_id, error)
 
     env = os.environ if environ is None else environ
-    probe_factory = (lambda _ep: client_factory()) if client_factory is not None else None
+    probe_factory = (
+        (lambda _ep: client_factory()) if client_factory is not None else None
+    )
     check = oci.offer_status(environ=env, client_factory=probe_factory)
     if not check.available or not check.container_id:
         return None
 
     resolved_factory = client_factory or _docker_client_factory(env)
     owner_id = oci.load_owner_id(_owner_id_path())
-    report = oci.remove_plugin(resolved_factory(), owner_id, plugin_id, self_id=check.container_id)
+    report = oci.remove_plugin(
+        resolved_factory(), owner_id, plugin_id, self_id=check.container_id
+    )
     for err in report.errors:
         logger.warning("Managed OCI removal warning for %s: %s", plugin_id, err)
     return report

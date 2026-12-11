@@ -42,27 +42,37 @@ def test_global_when_no_instance(monkeypatch):
 def test_instance_override_series(seed_instance_settings, monkeypatch):
     monkeypatch.setattr(settings.general, "use_postprocessing", False)
     monkeypatch.setattr(settings.general, "postprocessing_cmd", "/global.sh")
-    iid = seed_instance_settings({"general": {
-        "use_postprocessing": True,
-        "postprocessing_cmd": "/instance.sh",
-        "use_postprocessing_threshold": True,
-        "postprocessing_threshold": 60,
-    }})
+    iid = seed_instance_settings(
+        {
+            "general": {
+                "use_postprocessing": True,
+                "postprocessing_cmd": "/instance.sh",
+                "use_postprocessing_threshold": True,
+                "postprocessing_threshold": 60,
+            }
+        }
+    )
     assert _postprocessing_config("series", iid) == (True, "/instance.sh", True, 60)
 
 
 def test_instance_movie_uses_movie_threshold(seed_instance_settings, monkeypatch):
     monkeypatch.setattr(settings.general, "use_postprocessing", True)
     monkeypatch.setattr(settings.general, "postprocessing_cmd", "/global.sh")
-    iid = seed_instance_settings({"general": {
-        "use_postprocessing_threshold_movie": True,
-        "postprocessing_threshold_movie": 45,
-    }})
+    iid = seed_instance_settings(
+        {
+            "general": {
+                "use_postprocessing_threshold_movie": True,
+                "postprocessing_threshold_movie": 45,
+            }
+        }
+    )
     use_pp, cmd, use_th, th = _postprocessing_config("movie", iid)
     assert use_th is True and th == 45
 
 
-def test_instance_without_threshold_override_falls_back_to_global(seed_instance_settings, monkeypatch):
+def test_instance_without_threshold_override_falls_back_to_global(
+    seed_instance_settings, monkeypatch
+):
     monkeypatch.setattr(settings.general, "use_postprocessing_threshold", True)
     monkeypatch.setattr(settings.general, "postprocessing_threshold", 75)
     iid = seed_instance_settings({"general": {"use_postprocessing": True}})
@@ -82,28 +92,60 @@ def test_threshold_coerced_to_int(seed_instance_settings, monkeypatch):
 # metadata is inserted, and run without a shell.
 
 
-def render(command, *, episode='/media/a show.mkv', subtitles='/media/a show.en.srt',
-           language='English', episode_language='English', provider='provider',
-           release_info='release', series_id=12, episode_id=34):
+def render(
+    command,
+    *,
+    episode="/media/a show.mkv",
+    subtitles="/media/a show.en.srt",
+    language="English",
+    episode_language="English",
+    provider="provider",
+    release_info="release",
+    series_id=12,
+    episode_id=34,
+):
     return pp_replace(
-        command, episode, subtitles, language, 'en', 'eng', episode_language,
-        'en', 'eng', 91, 'subtitle-id', provider, 'uploader', release_info,
-        series_id, episode_id,
+        command,
+        episode,
+        subtitles,
+        language,
+        "en",
+        "eng",
+        episode_language,
+        "en",
+        "eng",
+        91,
+        "subtitle-id",
+        provider,
+        "uploader",
+        release_info,
+        series_id,
+        episode_id,
     )
 
 
 def test_posix_template_preserves_quoted_program_and_inline_arguments():
-    assert render('"/opt/my tools/process" --input={{episode}} '
-                  '"prefix {{subtitles}} suffix" --score={{score}}') == [
-        '/opt/my tools/process', '--input=/media/a show.mkv',
-        'prefix /media/a show.en.srt suffix', '--score=91',
+    assert render(
+        '"/opt/my tools/process" --input={{episode}} '
+        '"prefix {{subtitles}} suffix" --score={{score}}'
+    ) == [
+        "/opt/my tools/process",
+        "--input=/media/a show.mkv",
+        "prefix /media/a show.en.srt suffix",
+        "--score=91",
     ]
 
 
 def test_empty_values_and_explicit_empty_argument_keep_their_positions():
-    assert render('process "{{provider}}" "" --audio={{episode_language}}',
-                  provider='', episode_language='') == [
-        'process', '', '', '--audio=',
+    assert render(
+        'process "{{provider}}" "" --audio={{episode_language}}',
+        provider="",
+        episode_language="",
+    ) == [
+        "process",
+        "",
+        "",
+        "--audio=",
     ]
 
 
@@ -111,164 +153,235 @@ def test_values_the_caller_does_not_have_become_empty_arguments():
     """A series id on a movie, or an uploader or a release the provider never named,
     arrives as None. It becomes an empty argument, not the string 'None' a script
     would take for real metadata."""
-    assert render('process --series={{series_id}} --release={{release_info}} "{{subtitles}}"',
-                  series_id=None, release_info=None) == [
-        'process', '--series=', '--release=', '/media/a show.en.srt',
+    assert render(
+        'process --series={{series_id}} --release={{release_info}} "{{subtitles}}"',
+        series_id=None,
+        release_info=None,
+    ) == [
+        "process",
+        "--series=",
+        "--release=",
+        "/media/a show.en.srt",
     ]
 
 
 def test_unknown_placeholders_remain_literal_and_values_are_not_expanded_again():
-    assert render('process {{unknown}} --release={{release_info}} {{episode}}',
-                  release_info='{{episode}}') == [
-        'process', '{{unknown}}', '--release={{episode}}', '/media/a show.mkv',
+    assert render(
+        "process {{unknown}} --release={{release_info}} {{episode}}",
+        release_info="{{episode}}",
+    ) == [
+        "process",
+        "{{unknown}}",
+        "--release={{episode}}",
+        "/media/a show.mkv",
     ]
 
 
-@pytest.mark.parametrize('payload', [
-    '; touch /tmp/never', '$(touch /tmp/never)', '`touch /tmp/never`',
-    '& calc.exe', '| tee /tmp/never', '"; echo escaped', "it's", 'line one\nline two',
-    '{{episode}}; $(id)', r'C:\Media\literal\name',
-])
+@pytest.mark.parametrize(
+    "payload",
+    [
+        "; touch /tmp/never",
+        "$(touch /tmp/never)",
+        "`touch /tmp/never`",
+        "& calc.exe",
+        "| tee /tmp/never",
+        '"; echo escaped',
+        "it's",
+        "line one\nline two",
+        "{{episode}}; $(id)",
+        r"C:\Media\literal\name",
+    ],
+)
 def test_untrusted_metadata_stays_in_one_argument(payload):
-    assert render('process --release={{release_info}}', release_info=payload) == [
-        'process', '--release=' + payload,
+    assert render("process --release={{release_info}}", release_info=payload) == [
+        "process",
+        "--release=" + payload,
     ]
 
 
 def test_argv_reaches_a_real_child_unchanged(tmp_path):
-    helper_dir = tmp_path / 'scripts with spaces'
+    helper_dir = tmp_path / "scripts with spaces"
     helper_dir.mkdir()
-    helper = helper_dir / 'capture.py'
-    output = tmp_path / 'arguments.json'
+    helper = helper_dir / "capture.py"
+    output = tmp_path / "arguments.json"
     helper.write_text(
-        'import json, sys\n'
+        "import json, sys\n"
         'with open(sys.argv[1], "w", encoding="utf-8") as f:\n'
-        '    json.dump(sys.argv[2:], f)\n',
-        encoding='utf-8',
+        "    json.dump(sys.argv[2:], f)\n",
+        encoding="utf-8",
     )
-    marker = tmp_path / 'never'
-    payload = (f'literal; touch {marker} $(touch {marker}) `touch {marker}` & | '
-               f'"double" \'single\'\nsecond line {{{{episode}}}}')
-    episode = str(tmp_path / 'a show.mkv')
-    command = ' '.join(shlex.quote(part) for part in
-                       (sys.executable, str(helper), str(output)))
+    marker = tmp_path / "never"
+    payload = (
+        f"literal; touch {marker} $(touch {marker}) `touch {marker}` & | "
+        f"\"double\" 'single'\nsecond line {{{{episode}}}}"
+    )
+    episode = str(tmp_path / "a show.mkv")
+    command = " ".join(
+        shlex.quote(part) for part in (sys.executable, str(helper), str(output))
+    )
     # An empty placeholder still produces an argument, so two empty values
     # reach the child as argv ["", ""], unlike the old shell string.
-    argv = render(command + ' --input={{episode}} "{{release_info}}" "Name: {{release_info}}" '
-                         '"{{series_id}}" "{{episode_id}}"',
-                  episode=episode, release_info=payload, series_id='', episode_id='')
+    argv = render(
+        command + ' --input={{episode}} "{{release_info}}" "Name: {{release_info}}" '
+        '"{{series_id}}" "{{episode_id}}"',
+        episode=episode,
+        release_info=payload,
+        series_id="",
+        episode_id="",
+    )
 
     _postprocessing_locked(argv, episode)
 
-    assert json.loads(output.read_text(encoding='utf-8')) == [
-        '--input=' + episode, payload, 'Name: ' + payload, '', '',
+    assert json.loads(output.read_text(encoding="utf-8")) == [
+        "--input=" + episode,
+        payload,
+        "Name: " + payload,
+        "",
+        "",
     ]
     assert not marker.exists()
 
 
-@pytest.mark.parametrize('source, expected', [
-    (r'"C:\Program Files\Python\python.exe" "C:\Media\My Show\episode.mkv"',
-     [r'C:\Program Files\Python\python.exe', r'C:\Media\My Show\episode.mkv']),
-    (r'process "\\Server\share\my dir\sub.srt"',
-     ['process', r'\\Server\share\my dir\sub.srt']),
-    (r'process "C:\Media\my dir\\"',
-     ['process', 'C:\\Media\\my dir\\']),
-    (r'process "say \"hello\""', ['process', 'say "hello"']),
-    (r'process ""', ['process', '']),
-    (r'C:\tools\process.exe "a | b" {{subtitles}}',
-     [r'C:\tools\process.exe', 'a | b', '{{subtitles}}']),
-    # cmd.exe never treated single quotes as quoting, but a single-quoted placeholder used to work.
-    (r"C:\tools\process.exe '{{subtitles}}' '{{directory}}\{{episode_name}}.srt' 'literal'",
-     [r'C:\tools\process.exe', '{{subtitles}}', r'{{directory}}\{{episode_name}}.srt', "'literal'"]),
-])
-def test_windows_template_parser_uses_windows_quote_and_backslash_rules(source, expected):
+@pytest.mark.parametrize(
+    "source, expected",
+    [
+        (
+            r'"C:\Program Files\Python\python.exe" "C:\Media\My Show\episode.mkv"',
+            [r"C:\Program Files\Python\python.exe", r"C:\Media\My Show\episode.mkv"],
+        ),
+        (
+            r'process "\\Server\share\my dir\sub.srt"',
+            ["process", r"\\Server\share\my dir\sub.srt"],
+        ),
+        (r'process "C:\Media\my dir\\"', ["process", "C:\\Media\\my dir\\"]),
+        (r'process "say \"hello\""', ["process", 'say "hello"']),
+        (r'process ""', ["process", ""]),
+        (
+            r'C:\tools\process.exe "a | b" {{subtitles}}',
+            [r"C:\tools\process.exe", "a | b", "{{subtitles}}"],
+        ),
+        # cmd.exe never treated single quotes as quoting, but a single-quoted placeholder used to work.
+        (
+            r"C:\tools\process.exe '{{subtitles}}' '{{directory}}\{{episode_name}}.srt' 'literal'",
+            [
+                r"C:\tools\process.exe",
+                "{{subtitles}}",
+                r"{{directory}}\{{episode_name}}.srt",
+                "'literal'",
+            ],
+        ),
+    ],
+)
+def test_windows_template_parser_uses_windows_quote_and_backslash_rules(
+    source, expected
+):
     assert parse_postprocessing_command(source, windows=True) == expected
 
 
 def test_windows_parser_roundtrips_python_windows_argv_serialization():
     from utilities.post_processing import _split_command
-    expected = [r'C:\Program Files\python.exe', '\\\\Server\\media share\\',
-                'quote " inside', '', 'C:\\trailing\\']
+
+    expected = [
+        r"C:\Program Files\python.exe",
+        "\\\\Server\\media share\\",
+        'quote " inside',
+        "",
+        "C:\\trailing\\",
+    ]
     assert _split_command(subprocess.list2cmdline(expected), windows=True) == expected
 
 
 def test_windows_template_inserts_metadata_without_cmd_quoting():
-    with mock.patch('utilities.post_processing.os.name', 'nt'):
-        assert render(r'"C:\Program Files\tool.exe" "{{release_info}}" {{episode}}',
-                      episode=r'C:\Media\My Show\a.mkv', release_info='a&calc') == [
-            r'C:\Program Files\tool.exe', 'a&calc', r'C:\Media\My Show\a.mkv',
+    with mock.patch("utilities.post_processing.os.name", "nt"):
+        assert render(
+            r'"C:\Program Files\tool.exe" "{{release_info}}" {{episode}}',
+            episode=r"C:\Media\My Show\a.mkv",
+            release_info="a&calc",
+        ) == [
+            r"C:\Program Files\tool.exe",
+            "a&calc",
+            r"C:\Media\My Show\a.mkv",
         ]
 
 
-@pytest.mark.parametrize('command', [
-    'process {{subtitles}} | tee /tmp/log',
-    'process {{subtitles}} && other',
-    'process {{subtitles}} || other',
-    'process {{subtitles}}; other',
-    'process {{subtitles}} > /tmp/log',
-    'process {{subtitles}} 2>&1',
-    'process < /tmp/input {{subtitles}}',
-    'process {{subtitles}} &',
-    'process $HOME/{{subtitles}}',
-    'process "${HOME}/{{subtitles}}"',
-    'process "$(id)" {{subtitles}}',
-    'process `id` {{subtitles}}',
-    '~/process {{subtitles}}',
-    'process {{subtitles}}\nother',
-    'process {{subtitles}}\\\ncontinue',
-    'chmod 644 {{directory}}/*.srt',
-    'LANG=C /opt/process {{subtitles}}',
-    '/opt/process {{subtitles}} # note',
-    '(process "{{subtitles}}")',
-    '( process "{{subtitles}}" )',
-    '/opt/process "$@" {{subtitles}}',
-    '/opt/process {{directory}}/subtitle?.srt',
-    '/opt/process [abc].srt {{subtitles}}',
-])
+@pytest.mark.parametrize(
+    "command",
+    [
+        "process {{subtitles}} | tee /tmp/log",
+        "process {{subtitles}} && other",
+        "process {{subtitles}} || other",
+        "process {{subtitles}}; other",
+        "process {{subtitles}} > /tmp/log",
+        "process {{subtitles}} 2>&1",
+        "process < /tmp/input {{subtitles}}",
+        "process {{subtitles}} &",
+        "process $HOME/{{subtitles}}",
+        'process "${HOME}/{{subtitles}}"',
+        'process "$(id)" {{subtitles}}',
+        "process `id` {{subtitles}}",
+        "~/process {{subtitles}}",
+        "process {{subtitles}}\nother",
+        "process {{subtitles}}\\\ncontinue",
+        "chmod 644 {{directory}}/*.srt",
+        "LANG=C /opt/process {{subtitles}}",
+        "/opt/process {{subtitles}} # note",
+        '(process "{{subtitles}}")',
+        '( process "{{subtitles}}" )',
+        '/opt/process "$@" {{subtitles}}',
+        "/opt/process {{directory}}/subtitle?.srt",
+        "/opt/process [abc].srt {{subtitles}}",
+    ],
+)
 def test_posix_shell_syntax_is_refused(command):
-    with pytest.raises(ValueError, match='without a shell'):
+    with pytest.raises(ValueError, match="without a shell"):
         parse_postprocessing_command(command, windows=False)
 
 
-@pytest.mark.parametrize('command', [
-    r'C:\tools\process.exe {{subtitles}} | more',
-    r'C:\tools\process.exe {{subtitles}} && other',
-    r'C:\tools\process.exe {{subtitles}} > C:\log.txt',
-    r'C:\tools\process.exe {{subtitles}} ^& other',
-    r'C:\tools\process.exe "%TEMP%\x" {{subtitles}}',
-    r'(C:\tools\process.exe "{{subtitles}}")',
-])
+@pytest.mark.parametrize(
+    "command",
+    [
+        r"C:\tools\process.exe {{subtitles}} | more",
+        r"C:\tools\process.exe {{subtitles}} && other",
+        r"C:\tools\process.exe {{subtitles}} > C:\log.txt",
+        r"C:\tools\process.exe {{subtitles}} ^& other",
+        r'C:\tools\process.exe "%TEMP%\x" {{subtitles}}',
+        r'(C:\tools\process.exe "{{subtitles}}")',
+    ],
+)
 def test_windows_cmd_syntax_is_refused(command):
-    with pytest.raises(ValueError, match='without a shell'):
+    with pytest.raises(ValueError, match="without a shell"):
         parse_postprocessing_command(command, windows=True)
 
 
 # Every refusal class is named in the message a stored bad template raises,
 # which is the text the health issue and the save-time rejection carry.
-@pytest.mark.parametrize('command, windows, named', [
-    ('process {{subtitles}} | tee /tmp/log', False, 'pipes'),
-    ('process {{subtitles}} && other', False, '&&'),
-    ('process $HOME/{{subtitles}}', False, 'variables'),
-    ('sh -c "echo {{release_info}}"', False, 'sh -c'),
-    ('python -c "print({{release_info}})"', False, 'python -c'),
-    ('nice {{subtitles}}', False, 'nice or sudo'),
-    ('process.bat "{{subtitles}}"', True, '.bat and .cmd'),
-    (r'C:\tools\process.exe {{subtitles}} | more', True, 'pipes'),
-    (r'C:\tools\process.exe "%TEMP%\x" {{subtitles}}', True, '%TEMP%'),
-    ('node -e "console.log({{release_info}})"', False, 'node -e'),
-    ('node --eval "console.log({{release_info}})"', False, 'node --eval'),
-    ('nodejs -e "console.log({{release_info}})"', False, 'node -e'),
-    ('perl -e "print {{release_info}}"', False, 'perl -e'),
-    ('perl -E "say {{release_info}}"', False, 'perl -E'),
-    ('ruby -e "puts {{release_info}}"', False, 'ruby -e'),
-    ('php -r "echo {{release_info}};"', False, 'php -r'),
-    ('ash -c "echo {{release_info}}"', False, 'sh -c'),
-    ('tcsh -c "echo {{release_info}}"', False, 'sh -c'),
-    ('(process "{{subtitles}}")', False, "'('"),
-    ('/opt/process "$@" {{subtitles}}', False, "'$'"),
-    ('/opt/process {{directory}}/subtitle?.srt', False, "'?'"),
-    ('process {{subtitles}}\\\ncontinue', False, 'joined the lines'),
-])
+@pytest.mark.parametrize(
+    "command, windows, named",
+    [
+        ("process {{subtitles}} | tee /tmp/log", False, "pipes"),
+        ("process {{subtitles}} && other", False, "&&"),
+        ("process $HOME/{{subtitles}}", False, "variables"),
+        ('sh -c "echo {{release_info}}"', False, "sh -c"),
+        ('python -c "print({{release_info}})"', False, "python -c"),
+        ("nice {{subtitles}}", False, "nice or sudo"),
+        ('process.bat "{{subtitles}}"', True, ".bat and .cmd"),
+        (r"C:\tools\process.exe {{subtitles}} | more", True, "pipes"),
+        (r'C:\tools\process.exe "%TEMP%\x" {{subtitles}}', True, "%TEMP%"),
+        ('node -e "console.log({{release_info}})"', False, "node -e"),
+        ('node --eval "console.log({{release_info}})"', False, "node --eval"),
+        ('nodejs -e "console.log({{release_info}})"', False, "node -e"),
+        ('perl -e "print {{release_info}}"', False, "perl -e"),
+        ('perl -E "say {{release_info}}"', False, "perl -E"),
+        ('ruby -e "puts {{release_info}}"', False, "ruby -e"),
+        ('php -r "echo {{release_info}};"', False, "php -r"),
+        ('ash -c "echo {{release_info}}"', False, "sh -c"),
+        ('tcsh -c "echo {{release_info}}"', False, "sh -c"),
+        ('(process "{{subtitles}}")', False, "'('"),
+        ('/opt/process "$@" {{subtitles}}', False, "'$'"),
+        ("/opt/process {{directory}}/subtitle?.srt", False, "'?'"),
+        ("process {{subtitles}}\\\ncontinue", False, "joined the lines"),
+    ],
+)
 def test_every_refusal_class_is_named_in_the_message(command, windows, named):
     with pytest.raises(ValueError, match=re.escape(named)):
         parse_postprocessing_command(command, windows=windows)
@@ -276,16 +389,30 @@ def test_every_refusal_class_is_named_in_the_message(command, windows, named):
 
 def test_quoted_or_escaped_shell_characters_stay_literal():
     assert parse_postprocessing_command(
-        'process "a | b" \'c && $d\' e\\;f "~" "{{subtitles}}" "*.srt" a#b --lang=C', windows=False) == [
-        'process', 'a | b', 'c && $d', 'e;f', '~', '{{subtitles}}', '*.srt', 'a#b', '--lang=C',
+        'process "a | b" \'c && $d\' e\\;f "~" "{{subtitles}}" "*.srt" a#b --lang=C',
+        windows=False,
+    ) == [
+        "process",
+        "a | b",
+        "c && $d",
+        "e;f",
+        "~",
+        "{{subtitles}}",
+        "*.srt",
+        "a#b",
+        "--lang=C",
     ]
 
 
 def test_parentheses_inside_a_word_stay_literal():
     """An unquoted parenthesis at a word edge is the grouping syntax a shell used
     to read; one inside a word is just a character, the way it was when quoted."""
-    assert parse_postprocessing_command('process a(b).srt "{{subtitles}}"', windows=False) == [
-        'process', 'a(b).srt', '{{subtitles}}',
+    assert parse_postprocessing_command(
+        'process a(b).srt "{{subtitles}}"', windows=False
+    ) == [
+        "process",
+        "a(b).srt",
+        "{{subtitles}}",
     ]
 
 
@@ -296,112 +423,131 @@ def test_metadata_may_not_follow_interpreter_inline_code():
     interpreter option: metadata goes to a script file for them. python's -c
     code leaves plain sys.argv behind, and a shell's remaining arguments are
     positional parameters, so those two keep receiving metadata after the code."""
-    with pytest.raises(ValueError, match='after inline code'):
+    with pytest.raises(ValueError, match="after inline code"):
         render('node -e "console.log(\'safe\')" "{{subtitles}}"')
-    with pytest.raises(ValueError, match='after inline code'):
-        render('perl -e "print \'safe\';" {{release_info}}')
-    with pytest.raises(ValueError, match='after inline code'):
-        render('ruby -e "puts \'safe\'" {{subtitles}}')
-    with pytest.raises(ValueError, match='after inline code'):
-        render('php -r "echo \'safe\';" {{episode}}')
+    with pytest.raises(ValueError, match="after inline code"):
+        render("perl -e \"print 'safe';\" {{release_info}}")
+    with pytest.raises(ValueError, match="after inline code"):
+        render("ruby -e \"puts 'safe'\" {{subtitles}}")
+    with pytest.raises(ValueError, match="after inline code"):
+        render("php -r \"echo 'safe';\" {{episode}}")
     assert render('python -c "print(\'safe\')" "{{subtitles}}"') == [
-        'python', '-c', "print('safe')", '/media/a show.en.srt',
+        "python",
+        "-c",
+        "print('safe')",
+        "/media/a show.en.srt",
     ]
     assert render('sh -c \'printf "%s" "$1"\' process "{{subtitles}}"') == [
-        'sh', '-c', 'printf "%s" "$1"', 'process', '/media/a show.en.srt',
+        "sh",
+        "-c",
+        'printf "%s" "$1"',
+        "process",
+        "/media/a show.en.srt",
     ]
 
 
 def test_metadata_cannot_select_the_executable():
     with pytest.raises(ValueError):
-        render('{{provider}} {{episode}}', provider='/bin/sh')
+        render("{{provider}} {{episode}}", provider="/bin/sh")
 
 
-@pytest.mark.parametrize('program', ['process.cmd', 'process.bat', 'PROCESS.CMD'])
+@pytest.mark.parametrize("program", ["process.cmd", "process.bat", "PROCESS.CMD"])
 def test_windows_batch_templates_are_rejected(program):
-    with mock.patch('utilities.post_processing.os.name', 'nt'):
+    with mock.patch("utilities.post_processing.os.name", "nt"):
         with pytest.raises(ValueError):
-            render(program + ' "{{release_info}}"', release_info='& calc.exe')
+            render(program + ' "{{release_info}}"', release_info="& calc.exe")
 
 
-@pytest.mark.parametrize('program', ['copy', 'move', 'del', 'COPY'])
+@pytest.mark.parametrize("program", ["copy", "move", "del", "COPY"])
 def test_windows_cmd_builtin_commands_are_rejected(program):
     """cmd.exe runs copy, move and del itself; they are not programs an argument
     list can start, so a template naming one can never run and is refused at
     save, whether or not it carries metadata. A real executable such as
     robocopy still runs."""
-    with mock.patch('utilities.post_processing.os.name', 'nt'):
-        with pytest.raises(ValueError, match='cmd.exe command'):
-            render(program + ' /Y "{{release_info}}" D:\\archive', release_info='& calc.exe')
+    with mock.patch("utilities.post_processing.os.name", "nt"):
+        with pytest.raises(ValueError, match="cmd.exe command"):
+            render(
+                program + ' /Y "{{release_info}}" D:\\archive',
+                release_info="& calc.exe",
+            )
 
 
 def test_a_windows_executable_that_copies_is_still_accepted():
-    with mock.patch('utilities.post_processing.os.name', 'nt'):
-        assert render('robocopy "{{release_info}}" D:\\archive', release_info='a & b') == [
-            'robocopy', 'a & b', 'D:\\archive']
+    with mock.patch("utilities.post_processing.os.name", "nt"):
+        assert render(
+            'robocopy "{{release_info}}" D:\\archive', release_info="a & b"
+        ) == ["robocopy", "a & b", "D:\\archive"]
 
 
-@pytest.mark.parametrize('command', [
-    'source /opt/postprocess.sh {{subtitles}}',
-    'export LANG=C {{subtitles}}',
-    'ulimit -n 4096 {{subtitles}}',
-    'eval {{release_info}}',
-])
+@pytest.mark.parametrize(
+    "command",
+    [
+        "source /opt/postprocess.sh {{subtitles}}",
+        "export LANG=C {{subtitles}}",
+        "ulimit -n 4096 {{subtitles}}",
+        "eval {{release_info}}",
+    ],
+)
 def test_posix_shell_builtins_are_not_programs(command):
     """The shell built-ins with no executable of their own can never start an
     argument list, so naming one can only be a leftover from shell days. echo,
     kill, printf and test keep real executables and stay allowed."""
-    with pytest.raises(ValueError, match='shell built-in'):
+    with pytest.raises(ValueError, match="shell built-in"):
         parse_postprocessing_command(command, windows=False)
 
 
-@pytest.mark.parametrize('command', [
-    'awk "{{release_info}}" /tmp/input',
-    'sed "{{release_info}}" /tmp/in',
-    'sed -n "{{release_info}}" /tmp/in',
-    'jq "{{release_info}}" /tmp/in.json',
-    "awk 'BEGIN{}' -v {{score}} /tmp/in",
-    # GNU option parsing accepts the value attached to its option
-    # (-escript, --expression=script, -fscript, -Fsep), and that attached
-    # value is program text for the program-carrying options, so metadata
-    # embedded there would become executed code.
-    'sed -e{{release_info}} /tmp/input',
-    'sed --expression={{release_info}} /tmp/input',
-    'sed -f{{release_info}} /tmp/in',
-    'sed --file={{release_info}} /tmp/in',
-    'gawk -e{{release_info}} /tmp/input',
-    'awk --source={{release_info}} /tmp/input',
-    'awk -vx={{release_info}} /tmp/input',
-    'jq -f{{release_info}} /tmp/in.json',
-    'jq --from-file={{release_info}} /tmp/in.json',
-    # A simple flag may share the same token with the value option behind
-    # it, and the value attached after the flag is program text the same
-    # way: the flags are consumed and the remainder belongs to the option.
-    'sed -ne{{release_info}} /tmp/in',
-    'sed -nEe{{release_info}} /tmp/in',
-    'sed -rne{{release_info}} /tmp/in',
-    'awk -Oe{{release_info}} /tmp/in',
-    # An option letter or long name the validator cannot model must not
-    # carry metadata either: the placeholder may be the value of an option
-    # the real parser understands, and the option itself may be optional
-    # attached value (sed -i) or a flag of the tool (sed -b, gawk -b).
-    'sed -ae{{release_info}} /tmp/in',
-    'sed -be{{release_info}} /tmp/in',
-    'sed -ie{{release_info}} /tmp/in',
-    'gawk -be{{release_info}} /tmp/in',
-    'jq -re{{release_info}} /tmp/in',
-])
+@pytest.mark.parametrize(
+    "command",
+    [
+        'awk "{{release_info}}" /tmp/input',
+        'sed "{{release_info}}" /tmp/in',
+        'sed -n "{{release_info}}" /tmp/in',
+        'jq "{{release_info}}" /tmp/in.json',
+        "awk 'BEGIN{}' -v {{score}} /tmp/in",
+        # GNU option parsing accepts the value attached to its option
+        # (-escript, --expression=script, -fscript, -Fsep), and that attached
+        # value is program text for the program-carrying options, so metadata
+        # embedded there would become executed code.
+        "sed -e{{release_info}} /tmp/input",
+        "sed --expression={{release_info}} /tmp/input",
+        "sed -f{{release_info}} /tmp/in",
+        "sed --file={{release_info}} /tmp/in",
+        "gawk -e{{release_info}} /tmp/input",
+        "awk --source={{release_info}} /tmp/input",
+        "awk -vx={{release_info}} /tmp/input",
+        "jq -f{{release_info}} /tmp/in.json",
+        "jq --from-file={{release_info}} /tmp/in.json",
+        # A simple flag may share the same token with the value option behind
+        # it, and the value attached after the flag is program text the same
+        # way: the flags are consumed and the remainder belongs to the option.
+        "sed -ne{{release_info}} /tmp/in",
+        "sed -nEe{{release_info}} /tmp/in",
+        "sed -rne{{release_info}} /tmp/in",
+        "awk -Oe{{release_info}} /tmp/in",
+        # An option letter or long name the validator cannot model must not
+        # carry metadata either: the placeholder may be the value of an option
+        # the real parser understands, and the option itself may be optional
+        # attached value (sed -i) or a flag of the tool (sed -b, gawk -b).
+        "sed -ae{{release_info}} /tmp/in",
+        "sed -be{{release_info}} /tmp/in",
+        "sed -ie{{release_info}} /tmp/in",
+        "gawk -be{{release_info}} /tmp/in",
+        "jq -re{{release_info}} /tmp/in",
+    ],
+)
 def test_positional_code_program_text_must_be_fixed(command):
     """awk and its relatives, sed and jq take their program text as the first
     positional argument, so a placeholder there hands provider-supplied
     metadata to the program as executable code (awk's system() runs commands)."""
-    with pytest.raises(ValueError, match='must be fixed'):
+    with pytest.raises(ValueError, match="must be fixed"):
         parse_postprocessing_command(command, windows=False)
 
 
 def test_find_exec_must_run_a_fixed_program():
-    with pytest.raises(ValueError, match='after -exec must be a fixed program'):
-        parse_postprocessing_command('find /media -exec {{provider}} \\;', windows=False)
+    with pytest.raises(ValueError, match="after -exec must be a fixed program"):
+        parse_postprocessing_command(
+            "find /media -exec {{provider}} \\;", windows=False
+        )
 
 
 # The payload after find's -exec is a nested command's own argv, so its
@@ -416,16 +562,19 @@ def test_find_exec_must_run_a_fixed_program():
 # the {} + form for them, so the + right behind an -ok payload is an
 # ordinary payload argument too and the interior behind it keeps its
 # refusal.
-@pytest.mark.parametrize('command', [
-    'find /media -exec env {{provider}} \\;',
-    'find /media -exec sh -c "{{provider}}" \\;',
-    'find /media -exec sh -c{{provider}} \\;',
-    'find /media -exec /opt/fixer --expression {{provider}} \\;',
-    'find /media -exec find /tmp -exec sh -c "{{provider}}" \\; \\;',
-    'find /media -exec env -u + sh -c "{{provider}}" \\;',
-    'find /media -ok tar -cf out.tar {} + -I {{provider}} \\;',
-    'find /media -okdir tar -cf out.tar {} + -I {{provider}} \\;',
-])
+@pytest.mark.parametrize(
+    "command",
+    [
+        "find /media -exec env {{provider}} \\;",
+        'find /media -exec sh -c "{{provider}}" \\;',
+        "find /media -exec sh -c{{provider}} \\;",
+        "find /media -exec /opt/fixer --expression {{provider}} \\;",
+        'find /media -exec find /tmp -exec sh -c "{{provider}}" \\; \\;',
+        'find /media -exec env -u + sh -c "{{provider}}" \\;',
+        "find /media -ok tar -cf out.tar {} + -I {{provider}} \\;",
+        "find /media -okdir tar -cf out.tar {} + -I {{provider}} \\;",
+    ],
+)
 def test_find_exec_payload_interior_stays_fixed(command):
     with pytest.raises(ValueError):
         parse_postprocessing_command(command, windows=False)
@@ -434,13 +583,30 @@ def test_find_exec_payload_interior_stays_fixed(command):
 def test_find_exec_payload_keeps_receiving_whole_operands():
     """A fixed payload program with whole-operand placeholder arguments is
     data to the program it names, and so stays open at every depth."""
-    assert render('find /media -exec /scripts/fix.sh {{episode}} \\;') == [
-        'find', '/media', '-exec', '/scripts/fix.sh', '/media/a show.mkv', ';',
+    assert render("find /media -exec /scripts/fix.sh {{episode}} \\;") == [
+        "find",
+        "/media",
+        "-exec",
+        "/scripts/fix.sh",
+        "/media/a show.mkv",
+        ";",
     ]
-    assert render('find /media -exec find /tmp -name \'*.srt\' -exec /scripts/fix.sh '
-                  '{{subtitles}} \\; \\;') == [
-        'find', '/media', '-exec', 'find', '/tmp', '-name', '*.srt', '-exec',
-        '/scripts/fix.sh', '/media/a show.en.srt', ';', ';',
+    assert render(
+        "find /media -exec find /tmp -name '*.srt' -exec /scripts/fix.sh "
+        "{{subtitles}} \\; \\;"
+    ) == [
+        "find",
+        "/media",
+        "-exec",
+        "find",
+        "/tmp",
+        "-name",
+        "*.srt",
+        "-exec",
+        "/scripts/fix.sh",
+        "/media/a show.en.srt",
+        ";",
+        ";",
     ]
 
 
@@ -453,19 +619,80 @@ def test_find_exec_payload_keeps_receiving_whole_operands():
 # already read the payload with its own program's facts, so the interior
 # keeps that reading instead of find's, at the top level and inside the
 # nesting the module supports.
-@pytest.mark.parametrize('command, expected', [
-    ('find /media -prune -exec sort -f "{{subtitles}}" \\;',
-     ['find', '/media', '-prune', '-exec', 'sort', '-f', '/media/a show.en.srt', ';']),
-    ('find /media -prune -execdir sort -f "{{subtitles}}" \\;',
-     ['find', '/media', '-prune', '-execdir', 'sort', '-f', '/media/a show.en.srt', ';']),
-    ('find /media -prune -ok sort -f "{{subtitles}}" \\;',
-     ['find', '/media', '-prune', '-ok', 'sort', '-f', '/media/a show.en.srt', ';']),
-    ('find /media -prune -okdir sort -f "{{subtitles}}" \\;',
-     ['find', '/media', '-prune', '-okdir', 'sort', '-f', '/media/a show.en.srt', ';']),
-    ('find /media -exec find /tmp -prune -exec sort -f "{{subtitles}}" \\; \\;',
-     ['find', '/media', '-exec', 'find', '/tmp', '-prune', '-exec', 'sort', '-f',
-      '/media/a show.en.srt', ';', ';']),
-])
+@pytest.mark.parametrize(
+    "command, expected",
+    [
+        (
+            'find /media -prune -exec sort -f "{{subtitles}}" \\;',
+            [
+                "find",
+                "/media",
+                "-prune",
+                "-exec",
+                "sort",
+                "-f",
+                "/media/a show.en.srt",
+                ";",
+            ],
+        ),
+        (
+            'find /media -prune -execdir sort -f "{{subtitles}}" \\;',
+            [
+                "find",
+                "/media",
+                "-prune",
+                "-execdir",
+                "sort",
+                "-f",
+                "/media/a show.en.srt",
+                ";",
+            ],
+        ),
+        (
+            'find /media -prune -ok sort -f "{{subtitles}}" \\;',
+            [
+                "find",
+                "/media",
+                "-prune",
+                "-ok",
+                "sort",
+                "-f",
+                "/media/a show.en.srt",
+                ";",
+            ],
+        ),
+        (
+            'find /media -prune -okdir sort -f "{{subtitles}}" \\;',
+            [
+                "find",
+                "/media",
+                "-prune",
+                "-okdir",
+                "sort",
+                "-f",
+                "/media/a show.en.srt",
+                ";",
+            ],
+        ),
+        (
+            'find /media -exec find /tmp -prune -exec sort -f "{{subtitles}}" \\; \\;',
+            [
+                "find",
+                "/media",
+                "-exec",
+                "find",
+                "/tmp",
+                "-prune",
+                "-exec",
+                "sort",
+                "-f",
+                "/media/a show.en.srt",
+                ";",
+                ";",
+            ],
+        ),
+    ],
+)
 def test_consumed_payload_option_still_consumes_its_span(command, expected):
     assert render(command) == expected
 
@@ -475,17 +702,20 @@ def test_consumed_payload_option_still_consumes_its_span(command, expected):
 # the span the payload really runs starts at the next payload option, and
 # the shell payload behind it is refused, at the top level and inside the
 # nesting the module supports.
-@pytest.mark.parametrize('command', [
-    'find /media -name -exec -exec sh -c "{{provider}}" \\;',
-    # -samefile reads one filename operand and the -newerXY tests one
-    # reference operand, the same single data argument the other predicates
-    # read, so the operand that looks like a payload option never starts
-    # the span either.
-    'find /media -samefile -exec -exec sh -c "{{provider}}" \\;',
-    'find /media -newermt -exec -exec sh -c "{{provider}}" \\;',
-    'find /media -exec find /media -name -exec -exec sh -c "{{provider}}" \\; \\;',
-    'find /media -exec find /tmp -samefile -exec -exec sh -c "{{provider}}" \\; \\;',
-])
+@pytest.mark.parametrize(
+    "command",
+    [
+        'find /media -name -exec -exec sh -c "{{provider}}" \\;',
+        # -samefile reads one filename operand and the -newerXY tests one
+        # reference operand, the same single data argument the other predicates
+        # read, so the operand that looks like a payload option never starts
+        # the span either.
+        'find /media -samefile -exec -exec sh -c "{{provider}}" \\;',
+        'find /media -newermt -exec -exec sh -c "{{provider}}" \\;',
+        'find /media -exec find /media -name -exec -exec sh -c "{{provider}}" \\; \\;',
+        'find /media -exec find /tmp -samefile -exec -exec sh -c "{{provider}}" \\; \\;',
+    ],
+)
 def test_find_predicate_data_operand_does_not_start_an_execution_span(command):
     with pytest.raises(ValueError):
         parse_postprocessing_command(command, windows=False)
@@ -497,12 +727,15 @@ def test_find_predicate_data_operand_does_not_start_an_execution_span(command):
 # the span the payload really runs starts at the next payload option, and
 # the shell payload behind it is refused, at the top level and inside the
 # nesting the module supports.
-@pytest.mark.parametrize('command', [
-    'find /media -printf -exec -exec sh -c "{{provider}}" \\;',
-    'find /media -fprintf /tmp/log -exec -exec sh -c "{{provider}}" \\;',
-    'find /media -exec find /tmp -printf -exec -exec sh -c "{{provider}}" \\; \\;',
-    'find /media -exec find /tmp -fprintf /tmp/log -exec -exec sh -c "{{provider}}" \\; \\;',
-])
+@pytest.mark.parametrize(
+    "command",
+    [
+        'find /media -printf -exec -exec sh -c "{{provider}}" \\;',
+        'find /media -fprintf /tmp/log -exec -exec sh -c "{{provider}}" \\;',
+        'find /media -exec find /tmp -printf -exec -exec sh -c "{{provider}}" \\; \\;',
+        'find /media -exec find /tmp -fprintf /tmp/log -exec -exec sh -c "{{provider}}" \\; \\;',
+    ],
+)
 def test_find_data_action_operands_do_not_start_an_execution_span(command):
     with pytest.raises(ValueError):
         parse_postprocessing_command(command, windows=False)
@@ -515,14 +748,17 @@ def test_find_data_action_operands_do_not_start_an_execution_span(command):
 # really runs starts at the next payload option, and the shell payload
 # behind it is refused, at the top level and inside the nesting the
 # module supports.
-@pytest.mark.parametrize('command', [
-    'find /media -fprint -exec -exec sh -c "{{provider}}" \\;',
-    'find /media -fprint0 -exec -exec sh -c "{{provider}}" \\;',
-    'find /media -fls -exec -exec sh -c "{{provider}}" \\;',
-    'find /media -exec find /tmp -fprint -exec -exec sh -c "{{provider}}" \\; \\;',
-    'find /media -exec find /tmp -fprint0 -exec -exec sh -c "{{provider}}" \\; \\;',
-    'find /media -exec find /tmp -fls -exec -exec sh -c "{{provider}}" \\; \\;',
-])
+@pytest.mark.parametrize(
+    "command",
+    [
+        'find /media -fprint -exec -exec sh -c "{{provider}}" \\;',
+        'find /media -fprint0 -exec -exec sh -c "{{provider}}" \\;',
+        'find /media -fls -exec -exec sh -c "{{provider}}" \\;',
+        'find /media -exec find /tmp -fprint -exec -exec sh -c "{{provider}}" \\; \\;',
+        'find /media -exec find /tmp -fprint0 -exec -exec sh -c "{{provider}}" \\; \\;',
+        'find /media -exec find /tmp -fls -exec -exec sh -c "{{provider}}" \\; \\;',
+    ],
+)
 def test_find_output_action_operands_do_not_start_an_execution_span(command):
     with pytest.raises(ValueError):
         parse_postprocessing_command(command, windows=False)
@@ -538,13 +774,16 @@ def test_find_output_action_operands_do_not_start_an_execution_span(command):
 # -D's debug-flag operand), and the span the payload really runs starts
 # at the payload option behind it, at the top level and inside the
 # nesting the module supports.
-@pytest.mark.parametrize('command', [
-    'find -files0-from -exec -exec sh -c "{{provider}}" \\;',
-    'find -regextype -exec -exec sh -c "{{provider}}" \\;',
-    'find -D -exec /media -exec sh -c "{{provider}}" \\;',
-    'find /media -exec find -files0-from -exec -exec sh -c "{{provider}}" \\; \\;',
-    'find /media -exec find -regextype -exec -exec sh -c "{{provider}}" \\; \\;',
-])
+@pytest.mark.parametrize(
+    "command",
+    [
+        'find -files0-from -exec -exec sh -c "{{provider}}" \\;',
+        'find -regextype -exec -exec sh -c "{{provider}}" \\;',
+        'find -D -exec /media -exec sh -c "{{provider}}" \\;',
+        'find /media -exec find -files0-from -exec -exec sh -c "{{provider}}" \\; \\;',
+        'find /media -exec find -regextype -exec -exec sh -c "{{provider}}" \\; \\;',
+    ],
+)
 def test_find_global_data_option_operands_do_not_start_an_execution_span(command):
     with pytest.raises(ValueError):
         parse_postprocessing_command(command, windows=False)
@@ -555,45 +794,100 @@ def test_find_global_data_option_operands_do_not_start_an_execution_span(command
 # the operand with its token by the same arity the span walk uses instead
 # of reading the predicate as a short bundle, at the top level and inside
 # the nesting the module supports.
-@pytest.mark.parametrize('command, expected', [
-    ('find /media -name "{{episode_name}}" -print',
-     ['find', '/media', '-name', 'a show', '-print']),
-    ('find /media -printf "{{episode_name}}" -print',
-     ['find', '/media', '-printf', 'a show', '-print']),
-    ('find /media -exec find /tmp -name "{{episode_name}}" -print \\;',
-     ['find', '/media', '-exec', 'find', '/tmp', '-name', 'a show', '-print', ';']),
-    ('find /media -exec find /tmp -printf "{{episode_name}}" -print \\;',
-     ['find', '/media', '-exec', 'find', '/tmp', '-printf', 'a show', '-print', ';']),
-])
+@pytest.mark.parametrize(
+    "command, expected",
+    [
+        (
+            'find /media -name "{{episode_name}}" -print',
+            ["find", "/media", "-name", "a show", "-print"],
+        ),
+        (
+            'find /media -printf "{{episode_name}}" -print',
+            ["find", "/media", "-printf", "a show", "-print"],
+        ),
+        (
+            'find /media -exec find /tmp -name "{{episode_name}}" -print \\;',
+            [
+                "find",
+                "/media",
+                "-exec",
+                "find",
+                "/tmp",
+                "-name",
+                "a show",
+                "-print",
+                ";",
+            ],
+        ),
+        (
+            'find /media -exec find /tmp -printf "{{episode_name}}" -print \\;',
+            [
+                "find",
+                "/media",
+                "-exec",
+                "find",
+                "/tmp",
+                "-printf",
+                "a show",
+                "-print",
+                ";",
+            ],
+        ),
+    ],
+)
 def test_find_data_operands_stay_open(command, expected):
     assert render(command) == expected
 
 
-@pytest.mark.parametrize('command, expected', [
-    ("awk '/plain/ {print}' {{subtitles}}",
-     ['awk', '/plain/ {print}', '/media/a show.en.srt']),
-    ("sed 's/a/b/' {{subtitles}}", ['sed', 's/a/b/', '/media/a show.en.srt']),
-    ('jq .fixed {{subtitles}}', ['jq', '.fixed', '/media/a show.en.srt']),
-    ('find /media -name \'*.srt\' -exec /opt/fix.sh {{subtitles}} \\;',
-     ['find', '/media', '-name', '*.srt', '-exec', '/opt/fix.sh', '/media/a show.en.srt', ';']),
-    # The same program forms attached to their option: the attached value is
-    # fixed program text, so the placeholders behind it are input files.
-    ("sed -e's/a/b/' {{subtitles}}", ['sed', '-es/a/b/', '/media/a show.en.srt']),
-    ('sed --expression=s/a/b/ {{subtitles}}',
-     ['sed', '--expression=s/a/b/', '/media/a show.en.srt']),
-    ('sed -f/opt/scripts/fix.sed {{subtitles}}',
-     ['sed', '-f/opt/scripts/fix.sed', '/media/a show.en.srt']),
-    # Flags in front of the program option keep the same GNU reading: the
-    # attached value behind them is the fixed program, the placeholders are
-    # input files.
-    ("sed -ne's/a/b/' {{subtitles}}", ['sed', "-nes/a/b/", '/media/a show.en.srt']),
-    ("gawk -be'BEGIN{print 1}' {{subtitles}}",
-     ['gawk', '-beBEGIN{print 1}', '/media/a show.en.srt']),
-    # An optional attached value (sed -i[SUFFIX]) is the option's value too,
-    # and the fixed script keeps its place behind it.
-    ("sed -i.bak 's/a/b/' {{subtitles}}",
-     ['sed', '-i.bak', 's/a/b/', '/media/a show.en.srt']),
-])
+@pytest.mark.parametrize(
+    "command, expected",
+    [
+        (
+            "awk '/plain/ {print}' {{subtitles}}",
+            ["awk", "/plain/ {print}", "/media/a show.en.srt"],
+        ),
+        ("sed 's/a/b/' {{subtitles}}", ["sed", "s/a/b/", "/media/a show.en.srt"]),
+        ("jq .fixed {{subtitles}}", ["jq", ".fixed", "/media/a show.en.srt"]),
+        (
+            "find /media -name '*.srt' -exec /opt/fix.sh {{subtitles}} \\;",
+            [
+                "find",
+                "/media",
+                "-name",
+                "*.srt",
+                "-exec",
+                "/opt/fix.sh",
+                "/media/a show.en.srt",
+                ";",
+            ],
+        ),
+        # The same program forms attached to their option: the attached value is
+        # fixed program text, so the placeholders behind it are input files.
+        ("sed -e's/a/b/' {{subtitles}}", ["sed", "-es/a/b/", "/media/a show.en.srt"]),
+        (
+            "sed --expression=s/a/b/ {{subtitles}}",
+            ["sed", "--expression=s/a/b/", "/media/a show.en.srt"],
+        ),
+        (
+            "sed -f/opt/scripts/fix.sed {{subtitles}}",
+            ["sed", "-f/opt/scripts/fix.sed", "/media/a show.en.srt"],
+        ),
+        # Flags in front of the program option keep the same GNU reading: the
+        # attached value behind them is the fixed program, the placeholders are
+        # input files.
+        ("sed -ne's/a/b/' {{subtitles}}", ["sed", "-nes/a/b/", "/media/a show.en.srt"]),
+        (
+            "gawk -be'BEGIN{print 1}' {{subtitles}}",
+            ["gawk", "-beBEGIN{print 1}", "/media/a show.en.srt"],
+        ),
+        # An optional attached value (sed -i[SUFFIX]) is the option's value too,
+        # and the fixed script keeps its place behind it.
+        (
+            "sed -i.bak 's/a/b/' {{subtitles}}",
+            ["sed", "-i.bak", "s/a/b/", "/media/a show.en.srt"],
+        ),
+    ],
+)
 def test_positional_code_programs_can_receive_file_data(command, expected):
     """After the fixed program text a placeholder is file or positional data,
     the way it is for a plain script."""
@@ -604,26 +898,32 @@ def test_positional_code_programs_can_receive_file_data(command, expected):
 # every program alike, not only the ones the per-family rules model. The
 # attached value slips past those rules once the fixed program text is in
 # place, so the cross-program grammar is what catches it.
-@pytest.mark.parametrize('command', [
-    'sed "s/a/b/" --expression={{release_info}} /tmp/in',
-    'sed "s/a/b/" -e{{release_info}} /tmp/in',
-    'gawk "BEGIN{}" -f{{release_info}} /tmp/in',
-    "awk 'BEGIN{}' --source={{release_info}} /tmp/in",
-    # The separate operand keeps the refusal the per-family rules give it.
-    'sed "s/a/b/" --expression {{release_info}} /tmp/in',
-    'sed "s/a/b/" -e {{release_info}} /tmp/in',
-])
+@pytest.mark.parametrize(
+    "command",
+    [
+        'sed "s/a/b/" --expression={{release_info}} /tmp/in',
+        'sed "s/a/b/" -e{{release_info}} /tmp/in',
+        'gawk "BEGIN{}" -f{{release_info}} /tmp/in',
+        "awk 'BEGIN{}' --source={{release_info}} /tmp/in",
+        # The separate operand keeps the refusal the per-family rules give it.
+        'sed "s/a/b/" --expression {{release_info}} /tmp/in',
+        'sed "s/a/b/" -e {{release_info}} /tmp/in',
+    ],
+)
 def test_script_option_values_stay_fixed(command):
-    with pytest.raises(ValueError, match='must be fixed'):
+    with pytest.raises(ValueError, match="must be fixed"):
         parse_postprocessing_command(command, windows=False)
 
 
-@pytest.mark.parametrize('command', [
-    'tar --checkpoint-action=exec={{release_info}} -cf out.tar /media',
-    'tar --checkpoint-action exec={{release_info}} -cf out.tar /media',
-])
+@pytest.mark.parametrize(
+    "command",
+    [
+        "tar --checkpoint-action=exec={{release_info}} -cf out.tar /media",
+        "tar --checkpoint-action exec={{release_info}} -cf out.tar /media",
+    ],
+)
 def test_command_option_values_stay_fixed(command):
-    with pytest.raises(ValueError, match='can carry executable code'):
+    with pytest.raises(ValueError, match="can carry executable code"):
         parse_postprocessing_command(command, windows=False)
 
 
@@ -643,32 +943,35 @@ def test_command_option_values_stay_fixed(command):
 # arguments behind the bundle in order (cfI out.tar prog is -c -f
 # out.tar -I prog), so the block's I operand is refused the way the
 # dashed -I's value is.
-@pytest.mark.parametrize('command', [
-    'tar --to-command={{release_info}} -xf /tmp/archive.tar',
-    'tar --to-command {{release_info}} -xf /tmp/archive.tar',
-    'tar --to-comm={{release_info}} -xf /tmp/archive.tar',
-    'find /media -exec tar --to-command={{release_info}} -xf /tmp/archive.tar \\;',
-    'tar -I {{release_info}} -cf out.tar /media',
-    'tar -I{{release_info}} -cf out.tar /media',
-    'find /media -exec tar -I {{release_info}} -cf out.tar /media \\;',
-    'nice tar -I {{release_info}} -cf out.tar /media',
-    'tar cfI out.tar {{provider}} /media',
-    'sort --compress-program={{release_info}} -o /tmp/out /tmp/in',
-    'sort --compress-program {{release_info}} -o /tmp/out /tmp/in',
-    'sort --compress-prog={{release_info}} -o /tmp/out /tmp/in',
-    'find /media -exec sort --compress-program={{release_info}} -o /tmp/out /tmp/in \\;',
-    'nice sort --compress-program={{release_info}} -o /tmp/out /tmp/in',
-    'tar --info-script={{release_info}} -cf out.tar /media',
-    'tar --info-script {{release_info}} -cf out.tar /media',
-    'tar --new-volume-script={{release_info}} -cf out.tar /media',
-    'tar --new-volume-script {{release_info}} -cf out.tar /media',
-    'tar --info-scr={{release_info}} -cf out.tar /media',
-    'find /media -exec tar --info-script={{release_info}} -cf out.tar /media \\;',
-    'tar --rsh-command={{provider}} -cf host:/tmp/archive.tar /media',
-    'tar --rmt-command={{provider}} -cf host:/tmp/archive.tar /media',
-])
+@pytest.mark.parametrize(
+    "command",
+    [
+        "tar --to-command={{release_info}} -xf /tmp/archive.tar",
+        "tar --to-command {{release_info}} -xf /tmp/archive.tar",
+        "tar --to-comm={{release_info}} -xf /tmp/archive.tar",
+        "find /media -exec tar --to-command={{release_info}} -xf /tmp/archive.tar \\;",
+        "tar -I {{release_info}} -cf out.tar /media",
+        "tar -I{{release_info}} -cf out.tar /media",
+        "find /media -exec tar -I {{release_info}} -cf out.tar /media \\;",
+        "nice tar -I {{release_info}} -cf out.tar /media",
+        "tar cfI out.tar {{provider}} /media",
+        "sort --compress-program={{release_info}} -o /tmp/out /tmp/in",
+        "sort --compress-program {{release_info}} -o /tmp/out /tmp/in",
+        "sort --compress-prog={{release_info}} -o /tmp/out /tmp/in",
+        "find /media -exec sort --compress-program={{release_info}} -o /tmp/out /tmp/in \\;",
+        "nice sort --compress-program={{release_info}} -o /tmp/out /tmp/in",
+        "tar --info-script={{release_info}} -cf out.tar /media",
+        "tar --info-script {{release_info}} -cf out.tar /media",
+        "tar --new-volume-script={{release_info}} -cf out.tar /media",
+        "tar --new-volume-script {{release_info}} -cf out.tar /media",
+        "tar --info-scr={{release_info}} -cf out.tar /media",
+        "find /media -exec tar --info-script={{release_info}} -cf out.tar /media \\;",
+        "tar --rsh-command={{provider}} -cf host:/tmp/archive.tar /media",
+        "tar --rmt-command={{provider}} -cf host:/tmp/archive.tar /media",
+    ],
+)
 def test_program_running_option_values_stay_fixed(command):
-    with pytest.raises(ValueError, match='can carry executable code'):
+    with pytest.raises(ValueError, match="can carry executable code"):
         render(command)
 
 
@@ -677,15 +980,18 @@ def test_program_running_option_values_stay_fixed(command):
 # is remote code; the attached and the separate-value forms are refused
 # alike, and -e, rsync's short spelling of --rsh, is covered by the generic
 # carrier letter.
-@pytest.mark.parametrize('command', [
-    'rsync --rsync-path={{release_info}} -a src dest',
-    'rsync --rsync-path {{release_info}} -a src dest',
-    'rsync --rsh={{release_info}} -a src dest',
-    'rsync --rsh {{release_info}} -a src dest',
-    'rsync -e {{release_info}} -a src dest',
-])
+@pytest.mark.parametrize(
+    "command",
+    [
+        "rsync --rsync-path={{release_info}} -a src dest",
+        "rsync --rsync-path {{release_info}} -a src dest",
+        "rsync --rsh={{release_info}} -a src dest",
+        "rsync --rsh {{release_info}} -a src dest",
+        "rsync -e {{release_info}} -a src dest",
+    ],
+)
 def test_remote_execution_carrier_values_stay_fixed(command):
-    with pytest.raises(ValueError, match='can carry executable code'):
+    with pytest.raises(ValueError, match="can carry executable code"):
         parse_postprocessing_command(command, windows=False)
 
 
@@ -699,21 +1005,24 @@ def test_remote_execution_carrier_values_stay_fixed(command):
 # the documented letter resolves ahead of the cross-program reading, alone
 # and in a cluster of documented letters (-bf), and the compression
 # program behind it keeps its refusal.
-@pytest.mark.parametrize('command', [
-    'rsync -E --rsh {{release_info}} -a src host:dest',
-    'find /media -exec rsync -E --rsh {{release_info}} -a src host:dest \\;',
-    'nice rsync -E --rsh {{release_info}} -a src host:dest',
-    'rsync -E --suffix -- --rsh={{release_info}} -a src host:dest',
-    'find /media -exec rsync -E --suffix -- --rsh={{release_info}} -a src host:dest \\;',
-    'rsync -F --suffix -- --rsync-path={{release_info}} -a src host:dest',
-    'find /media -exec rsync -F --suffix -- --rsync-path={{release_info}} -a src host:dest \\;',
-    'sort -f --compress-program {{provider}} /tmp/in',
-    'sort -bf --compress-program {{provider}} /tmp/in',
-    'find /media -exec sort -f --compress-program {{provider}} /tmp/in \\;',
-    'nice sort -f --compress-program {{provider}} /tmp/in',
-])
+@pytest.mark.parametrize(
+    "command",
+    [
+        "rsync -E --rsh {{release_info}} -a src host:dest",
+        "find /media -exec rsync -E --rsh {{release_info}} -a src host:dest \\;",
+        "nice rsync -E --rsh {{release_info}} -a src host:dest",
+        "rsync -E --suffix -- --rsh={{release_info}} -a src host:dest",
+        "find /media -exec rsync -E --suffix -- --rsh={{release_info}} -a src host:dest \\;",
+        "rsync -F --suffix -- --rsync-path={{release_info}} -a src host:dest",
+        "find /media -exec rsync -F --suffix -- --rsync-path={{release_info}} -a src host:dest \\;",
+        "sort -f --compress-program {{provider}} /tmp/in",
+        "sort -bf --compress-program {{provider}} /tmp/in",
+        "find /media -exec sort -f --compress-program {{provider}} /tmp/in \\;",
+        "nice sort -f --compress-program {{provider}} /tmp/in",
+    ],
+)
 def test_documented_flag_letters_do_not_hide_carriers(command):
-    with pytest.raises(ValueError, match='can carry executable code'):
+    with pytest.raises(ValueError, match="can carry executable code"):
         render(command)
 
 
@@ -726,13 +1035,16 @@ def test_documented_flag_letters_do_not_hide_carriers(command):
 # joins them: the check flag is not --checkpoint-action the name prefixes,
 # and its optional argument attaches with the separator and never comes
 # from the next argument, so the compression program behind it stays live.
-@pytest.mark.parametrize('command', [
-    'tar --checkpoint --checkpoint-action exec={{provider}} -cf out.tar /media',
-    'tar --compress --checkpoint-action exec={{provider}} -cf out.tar /media',
-    'sort --check --compress-program {{provider}} /tmp/in',
-])
+@pytest.mark.parametrize(
+    "command",
+    [
+        "tar --checkpoint --checkpoint-action exec={{provider}} -cf out.tar /media",
+        "tar --compress --checkpoint-action exec={{provider}} -cf out.tar /media",
+        "sort --check --compress-program {{provider}} /tmp/in",
+    ],
+)
 def test_documented_value_less_long_flags_do_not_hide_carriers(command):
-    with pytest.raises(ValueError, match='can carry executable code'):
+    with pytest.raises(ValueError, match="can carry executable code"):
         render(command)
 
 
@@ -744,14 +1056,22 @@ def test_documented_value_less_long_flags_do_not_hide_carriers(command):
 # argument, so its attached value is data the way every attached value of
 # a value-less flag is.
 def test_documented_value_less_flags_leave_the_next_element_open():
-    assert render('sort -f {{subtitles}} /tmp/in') == [
-        'sort', '-f', '/media/a show.en.srt', '/tmp/in',
+    assert render("sort -f {{subtitles}} /tmp/in") == [
+        "sort",
+        "-f",
+        "/media/a show.en.srt",
+        "/tmp/in",
     ]
-    assert render('sort --check {{subtitles}} /tmp/in') == [
-        'sort', '--check', '/media/a show.en.srt', '/tmp/in',
+    assert render("sort --check {{subtitles}} /tmp/in") == [
+        "sort",
+        "--check",
+        "/media/a show.en.srt",
+        "/tmp/in",
     ]
-    assert render('sort --check={{provider}} /tmp/in') == [
-        'sort', '--check=provider', '/tmp/in',
+    assert render("sort --check={{provider}} /tmp/in") == [
+        "sort",
+        "--check=provider",
+        "/tmp/in",
     ]
 
 
@@ -764,15 +1084,18 @@ def test_documented_value_less_flags_leave_the_next_element_open():
 # it keeps its temporary files in, data however the name is spelled, so
 # the first --compress-program is that filename or directory and the
 # compression program sort runs behind it keeps its refusal too.
-@pytest.mark.parametrize('command', [
-    'rsync -T --rsh --rsh {{provider}} src host:dest',
-    'find /media -exec rsync -T --rsh --rsh {{provider}} src host:dest \\;',
-    'rsync -M --rsh --rsh {{provider}} src host:dest',
-    'sort -o --compress-program --compress-program {{provider}} /media/input',
-    'sort -T --compress-program --compress-program {{provider}} /media/input',
-])
+@pytest.mark.parametrize(
+    "command",
+    [
+        "rsync -T --rsh --rsh {{provider}} src host:dest",
+        "find /media -exec rsync -T --rsh --rsh {{provider}} src host:dest \\;",
+        "rsync -M --rsh --rsh {{provider}} src host:dest",
+        "sort -o --compress-program --compress-program {{provider}} /media/input",
+        "sort -T --compress-program --compress-program {{provider}} /media/input",
+    ],
+)
 def test_documented_data_option_letters_do_not_hide_carriers(command):
-    with pytest.raises(ValueError, match='can carry executable code'):
+    with pytest.raises(ValueError, match="can carry executable code"):
         render(command)
 
 
@@ -784,20 +1107,38 @@ def test_documented_data_option_letters_do_not_hide_carriers(command):
 # forwards to the remote side and the filename sort writes its output to,
 # so a placeholder there rides in as data too.
 def test_documented_data_option_letter_operands_stay_open():
-    assert render('rsync -T=/tmp src {{subtitles}} host:dest') == [
-        'rsync', '-T=/tmp', 'src', '/media/a show.en.srt', 'host:dest',
+    assert render("rsync -T=/tmp src {{subtitles}} host:dest") == [
+        "rsync",
+        "-T=/tmp",
+        "src",
+        "/media/a show.en.srt",
+        "host:dest",
     ]
-    assert render('rsync -T{{directory}} src host:dest') == [
-        'rsync', '-T/media', 'src', 'host:dest',
+    assert render("rsync -T{{directory}} src host:dest") == [
+        "rsync",
+        "-T/media",
+        "src",
+        "host:dest",
     ]
-    assert render('rsync -M {{provider}} -a src host:dest') == [
-        'rsync', '-M', 'provider', '-a', 'src', 'host:dest',
+    assert render("rsync -M {{provider}} -a src host:dest") == [
+        "rsync",
+        "-M",
+        "provider",
+        "-a",
+        "src",
+        "host:dest",
     ]
-    assert render('sort -o {{subtitles}} /tmp/in') == [
-        'sort', '-o', '/media/a show.en.srt', '/tmp/in',
+    assert render("sort -o {{subtitles}} /tmp/in") == [
+        "sort",
+        "-o",
+        "/media/a show.en.srt",
+        "/tmp/in",
     ]
-    assert render('sort -T {{subtitles}} /tmp/in') == [
-        'sort', '-T', '/media/a show.en.srt', '/tmp/in',
+    assert render("sort -T {{subtitles}} /tmp/in") == [
+        "sort",
+        "-T",
+        "/media/a show.en.srt",
+        "/tmp/in",
     ]
 
 
@@ -816,28 +1157,31 @@ def test_documented_data_option_letter_operands_stay_open():
 # --files0-from the file of the input names, each a path however it is
 # spelled, so the first --compress-program is that path and the
 # compression program behind it stays live.
-@pytest.mark.parametrize('command', [
-    'rsync --exclude --rsh --rsh {{provider}} src host:dest',
-    'find /media -exec rsync --exclude --rsh --rsh {{provider}} src host:dest \\;',
-    'tar --checkpoint=1 -cf out.tar --files-from --checkpoint-action '
-    '--checkpoint-action exec={{provider}} /media',
-    'find /media -exec tar --checkpoint=1 -cf out.tar --files-from '
-    '--checkpoint-action --checkpoint-action exec={{provider}} /media \\;',
-    'tar --checkpoint=1 -cf out.tar -T --checkpoint-action '
-    '--checkpoint-action exec={{provider}} /media',
-    'tar --directory --checkpoint-action --checkpoint-action exec={{provider}} -cf out.tar /media',
-    'find /media -exec tar --directory --checkpoint-action '
-    '--checkpoint-action exec={{provider}} -cf out.tar /media \\;',
-    'rsync --suffix --rsh --rsh {{provider}} src host:dest',
-    'find /media -exec rsync --suffix --rsh --rsh {{provider}} src host:dest \\;',
-    'rsync --remote-option --rsh --rsh {{provider}} src host:dest',
-    'sort --output --compress-program --compress-program {{provider}} /media/input',
-    'sort --temporary-directory --compress-program --compress-program {{provider}} /media/input',
-    'sort --random-source --compress-program --compress-program {{provider}} /media/input',
-    'sort --files0-from --compress-program --compress-program {{provider}} /media/input',
-])
+@pytest.mark.parametrize(
+    "command",
+    [
+        "rsync --exclude --rsh --rsh {{provider}} src host:dest",
+        "find /media -exec rsync --exclude --rsh --rsh {{provider}} src host:dest \\;",
+        "tar --checkpoint=1 -cf out.tar --files-from --checkpoint-action "
+        "--checkpoint-action exec={{provider}} /media",
+        "find /media -exec tar --checkpoint=1 -cf out.tar --files-from "
+        "--checkpoint-action --checkpoint-action exec={{provider}} /media \\;",
+        "tar --checkpoint=1 -cf out.tar -T --checkpoint-action "
+        "--checkpoint-action exec={{provider}} /media",
+        "tar --directory --checkpoint-action --checkpoint-action exec={{provider}} -cf out.tar /media",
+        "find /media -exec tar --directory --checkpoint-action "
+        "--checkpoint-action exec={{provider}} -cf out.tar /media \\;",
+        "rsync --suffix --rsh --rsh {{provider}} src host:dest",
+        "find /media -exec rsync --suffix --rsh --rsh {{provider}} src host:dest \\;",
+        "rsync --remote-option --rsh --rsh {{provider}} src host:dest",
+        "sort --output --compress-program --compress-program {{provider}} /media/input",
+        "sort --temporary-directory --compress-program --compress-program {{provider}} /media/input",
+        "sort --random-source --compress-program --compress-program {{provider}} /media/input",
+        "sort --files0-from --compress-program --compress-program {{provider}} /media/input",
+    ],
+)
 def test_documented_data_option_operands_do_not_hide_carriers(command):
-    with pytest.raises(ValueError, match='can carry executable code'):
+    with pytest.raises(ValueError, match="can carry executable code"):
         render(command)
 
 
@@ -849,12 +1193,15 @@ def test_documented_data_option_operands_do_not_hide_carriers(command):
 # ambiguous prefix leaves the operand unconsumed, because more than one
 # documented data option of the installed GNU tar starts with --own
 # (--owner, --owner-map), so the carrier behind it keeps its reading.
-@pytest.mark.parametrize('command', [
-    'tar --files-f --checkpoint-action --checkpoint-action exec={{provider}} -cf out.tar /media',
-    'tar --own --checkpoint-action exec={{provider}} -cf out.tar /media',
-])
+@pytest.mark.parametrize(
+    "command",
+    [
+        "tar --files-f --checkpoint-action --checkpoint-action exec={{provider}} -cf out.tar /media",
+        "tar --own --checkpoint-action exec={{provider}} -cf out.tar /media",
+    ],
+)
 def test_abbreviated_data_option_operands_do_not_hide_carriers(command):
-    with pytest.raises(ValueError, match='can carry executable code'):
+    with pytest.raises(ValueError, match="can carry executable code"):
         render(command)
 
 
@@ -866,35 +1213,75 @@ def test_abbreviated_data_option_operands_do_not_hide_carriers(command):
 # its --temporary-directory, --random-source and --files0-from paths as
 # data the same way.
 def test_documented_data_option_operand_values_stay_open():
-    assert render('rsync --exclude={{episode_name}} -a src host:dest') == [
-        'rsync', '--exclude=a show', '-a', 'src', 'host:dest',
+    assert render("rsync --exclude={{episode_name}} -a src host:dest") == [
+        "rsync",
+        "--exclude=a show",
+        "-a",
+        "src",
+        "host:dest",
     ]
-    assert render('rsync --exclude {{provider}} -a src host:dest') == [
-        'rsync', '--exclude', 'provider', '-a', 'src', 'host:dest',
+    assert render("rsync --exclude {{provider}} -a src host:dest") == [
+        "rsync",
+        "--exclude",
+        "provider",
+        "-a",
+        "src",
+        "host:dest",
     ]
-    assert render('rsync --files-from {{subtitles}} -a src host:dest') == [
-        'rsync', '--files-from', '/media/a show.en.srt', '-a', 'src', 'host:dest',
+    assert render("rsync --files-from {{subtitles}} -a src host:dest") == [
+        "rsync",
+        "--files-from",
+        "/media/a show.en.srt",
+        "-a",
+        "src",
+        "host:dest",
     ]
-    assert render('rsync --remote-option {{provider}} -a src host:dest') == [
-        'rsync', '--remote-option', 'provider', '-a', 'src', 'host:dest',
+    assert render("rsync --remote-option {{provider}} -a src host:dest") == [
+        "rsync",
+        "--remote-option",
+        "provider",
+        "-a",
+        "src",
+        "host:dest",
     ]
-    assert render('rsync -f {{provider}} -a src host:dest') == [
-        'rsync', '-f', 'provider', '-a', 'src', 'host:dest',
+    assert render("rsync -f {{provider}} -a src host:dest") == [
+        "rsync",
+        "-f",
+        "provider",
+        "-a",
+        "src",
+        "host:dest",
     ]
-    assert render('tar -cf out.tar -T{{subtitles}} /media') == [
-        'tar', '-cf', 'out.tar', '-T/media/a show.en.srt', '/media',
+    assert render("tar -cf out.tar -T{{subtitles}} /media") == [
+        "tar",
+        "-cf",
+        "out.tar",
+        "-T/media/a show.en.srt",
+        "/media",
     ]
-    assert render('sort --output {{subtitles}} /tmp/in') == [
-        'sort', '--output', '/media/a show.en.srt', '/tmp/in',
+    assert render("sort --output {{subtitles}} /tmp/in") == [
+        "sort",
+        "--output",
+        "/media/a show.en.srt",
+        "/tmp/in",
     ]
-    assert render('sort --temporary-directory {{subtitles}} /tmp/in') == [
-        'sort', '--temporary-directory', '/media/a show.en.srt', '/tmp/in',
+    assert render("sort --temporary-directory {{subtitles}} /tmp/in") == [
+        "sort",
+        "--temporary-directory",
+        "/media/a show.en.srt",
+        "/tmp/in",
     ]
-    assert render('sort --random-source {{provider}} /tmp/in') == [
-        'sort', '--random-source', 'provider', '/tmp/in',
+    assert render("sort --random-source {{provider}} /tmp/in") == [
+        "sort",
+        "--random-source",
+        "provider",
+        "/tmp/in",
     ]
-    assert render('sort --files0-from {{subtitles}} /tmp/in') == [
-        'sort', '--files0-from', '/media/a show.en.srt', '/tmp/in',
+    assert render("sort --files0-from {{subtitles}} /tmp/in") == [
+        "sort",
+        "--files0-from",
+        "/media/a show.en.srt",
+        "/tmp/in",
     ]
 
 
@@ -903,12 +1290,19 @@ def test_documented_data_option_operand_values_stay_open():
 # --info is its verbosity flag list, not --info-script, and tar's --so is
 # its --sort abbreviated, not --source, so the value each reads stays the
 # data the program documents.
-@pytest.mark.parametrize('command, expected', [
-    ('rsync --info={{release_info}} src host:dest',
-     ['rsync', '--info=release', 'src', 'host:dest']),
-    ('tar --so={{release_info}} -cf out.tar /media',
-     ['tar', '--so=release', '-cf', 'out.tar', '/media']),
-])
+@pytest.mark.parametrize(
+    "command, expected",
+    [
+        (
+            "rsync --info={{release_info}} src host:dest",
+            ["rsync", "--info=release", "src", "host:dest"],
+        ),
+        (
+            "tar --so={{release_info}} -cf out.tar /media",
+            ["tar", "--so=release", "-cf", "out.tar", "/media"],
+        ),
+    ],
+)
 def test_documented_data_option_names_beat_carrier_prefixes(command, expected):
     assert render(command) == expected
 
@@ -916,12 +1310,15 @@ def test_documented_data_option_names_beat_carrier_prefixes(command, expected):
 # The operand an execution-capable option keeps reading as its payload is
 # the executed value too, for a tool outside the tables as much as for the
 # awk script file or the find -exec command the shape comes from.
-@pytest.mark.parametrize('command', [
-    '/opt/fixer -f {{release_info}} /media/input',
-    '/opt/fixer -exec {{release_info}} \\;',
-])
+@pytest.mark.parametrize(
+    "command",
+    [
+        "/opt/fixer -f {{release_info}} /media/input",
+        "/opt/fixer -exec {{release_info}} \\;",
+    ],
+)
 def test_executing_option_payloads_stay_fixed(command):
-    with pytest.raises(ValueError, match='can carry executable code'):
+    with pytest.raises(ValueError, match="can carry executable code"):
         parse_postprocessing_command(command, windows=False)
 
 
@@ -930,14 +1327,17 @@ def test_executing_option_payloads_stay_fixed(command):
 # (-ne={{...}}, where sed's -e receives the script ={{...}}), so the
 # placeholder rides the value with the separator as without it, and the
 # plain attached forms stay covered beside the equals forms.
-@pytest.mark.parametrize('command', [
-    '/opt/fixer -ne={{release_info}} /media/input',
-    '/opt/fixer -nf={{episode}} /media/input',
-    '/opt/fixer -ne{{release_info}} /media/input',
-    '/opt/fixer -nf{{episode}} /media/input',
-])
+@pytest.mark.parametrize(
+    "command",
+    [
+        "/opt/fixer -ne={{release_info}} /media/input",
+        "/opt/fixer -nf={{episode}} /media/input",
+        "/opt/fixer -ne{{release_info}} /media/input",
+        "/opt/fixer -nf{{episode}} /media/input",
+    ],
+)
 def test_short_cluster_carrier_values_stay_fixed_with_or_without_equals(command):
-    with pytest.raises(ValueError, match='can carry executable code'):
+    with pytest.raises(ValueError, match="can carry executable code"):
         parse_postprocessing_command(command, windows=False)
 
 
@@ -947,14 +1347,17 @@ def test_short_cluster_carrier_values_stay_fixed_with_or_without_equals(command)
 # option parsing also accepts unambiguous prefixes of long option names, so
 # a proper prefix of a carrier name is refused as the carrier a GNU parser
 # could resolve it to, with its value attached and as a separate operand.
-@pytest.mark.parametrize('command', [
-    '"/opt/my tools/process" --file={{episode}} "prefix {{subtitles}} suffix"',
-    'python /opt/scripts/capture.py --file={{episode}} "{{release_info}}"',
-    '/opt/fixer --checkpoint-act=exec={{release_info}} /media/input',
-    '/opt/fixer --checkpoint-act exec={{release_info}} /media/input',
-])
+@pytest.mark.parametrize(
+    "command",
+    [
+        '"/opt/my tools/process" --file={{episode}} "prefix {{subtitles}} suffix"',
+        'python /opt/scripts/capture.py --file={{episode}} "{{release_info}}"',
+        "/opt/fixer --checkpoint-act=exec={{release_info}} /media/input",
+        "/opt/fixer --checkpoint-act exec={{release_info}} /media/input",
+    ],
+)
 def test_carrier_named_options_refuse_placeholders_for_custom_tools_too(command):
-    with pytest.raises(ValueError, match='can carry executable code'):
+    with pytest.raises(ValueError, match="can carry executable code"):
         render(command)
 
 
@@ -963,15 +1366,18 @@ def test_carrier_named_options_refuse_placeholders_for_custom_tools_too(command)
 # form, so the position it fills cannot be vouched for as data. In a short
 # bundle the cluster is read positionally, so a placeholder at or in front
 # of the carrier letter is part of the names, behind it the value's.
-@pytest.mark.parametrize('command', [
-    '/opt/fixer --{{release_info}} /media/input',
-    '/opt/fixer --check{{release_info}} /media/input',
-    '/opt/fixer -{{release_info}} /media/input',
-    '/opt/fixer -{{provider}} {{release_info}}',
-    '/opt/fixer -{{provider}}e /media/input',
-])
+@pytest.mark.parametrize(
+    "command",
+    [
+        "/opt/fixer --{{release_info}} /media/input",
+        "/opt/fixer --check{{release_info}} /media/input",
+        "/opt/fixer -{{release_info}} /media/input",
+        "/opt/fixer -{{provider}} {{release_info}}",
+        "/opt/fixer -{{provider}}e /media/input",
+    ],
+)
 def test_option_names_containing_placeholders_stay_fixed(command):
-    with pytest.raises(ValueError, match='must be fixed'):
+    with pytest.raises(ValueError, match="must be fixed"):
         parse_postprocessing_command(command, windows=False)
 
 
@@ -979,27 +1385,40 @@ def test_data_operands_after_a_separator_stay_open():
     """An unconsumed -- ends option parsing for its command's argv, at the
     top level and inside a find payload, so the tokens after it are data
     operands; the same shapes without the terminator keep their refusal."""
-    assert render('/opt/fixer -- --expression={{release_info}}') == [
-        '/opt/fixer', '--', '--expression=release',
+    assert render("/opt/fixer -- --expression={{release_info}}") == [
+        "/opt/fixer",
+        "--",
+        "--expression=release",
     ]
-    assert render('find /media -exec /opt/fixer -- --expression={{release_info}} \\;') == [
-        'find', '/media', '-exec', '/opt/fixer', '--', '--expression=release', ';',
+    assert render(
+        "find /media -exec /opt/fixer -- --expression={{release_info}} \\;"
+    ) == [
+        "find",
+        "/media",
+        "-exec",
+        "/opt/fixer",
+        "--",
+        "--expression=release",
+        ";",
     ]
-    with pytest.raises(ValueError, match='can carry executable code'):
-        render('/opt/fixer --expression={{release_info}}')
-    with pytest.raises(ValueError, match='can carry executable code'):
-        render('find /media -exec /opt/fixer --expression={{release_info}} \\;')
+    with pytest.raises(ValueError, match="can carry executable code"):
+        render("/opt/fixer --expression={{release_info}}")
+    with pytest.raises(ValueError, match="can carry executable code"):
+        render("find /media -exec /opt/fixer --expression={{release_info}} \\;")
 
 
 # A -- a carrier read as its separate value was consumed, so it does not end
 # option parsing: the options after it stay options, and a placeholder reaches
 # the carrier behind them, at the top level and inside a find payload.
-@pytest.mark.parametrize('command', [
-    'rsync --rsync-path -- --rsh={{release_info}} -a src host:dest',
-    'find /media -exec rsync --rsync-path -- --rsh={{release_info}} -a src host:dest \\;',
-])
+@pytest.mark.parametrize(
+    "command",
+    [
+        "rsync --rsync-path -- --rsh={{release_info}} -a src host:dest",
+        "find /media -exec rsync --rsync-path -- --rsh={{release_info}} -a src host:dest \\;",
+    ],
+)
 def test_separator_consumed_as_carrier_value_keeps_option_parsing(command):
-    with pytest.raises(ValueError, match='can carry executable code'):
+    with pytest.raises(ValueError, match="can carry executable code"):
         render(command)
 
 
@@ -1007,15 +1426,18 @@ def test_separator_consumed_as_carrier_value_keeps_option_parsing(command):
 # value yet is that option's separate value, so it does not end option
 # parsing and a placeholder still reaches the carrier behind it, at the top
 # level and inside a find payload.
-@pytest.mark.parametrize('command', [
-    'rsync --suffix -- --rsh={{release_info}} -a src host:dest',
-    'find /media -exec rsync --suffix -- --rsh={{release_info}} -a src host:dest \\;',
-    'tar --label -- --checkpoint=1 --checkpoint-action=exec={{release_info}} -cf out.tar /media',
-    'find /media -exec tar --label -- --checkpoint=1 '
-    '--checkpoint-action=exec={{release_info}} -cf out.tar /media \\;',
-])
+@pytest.mark.parametrize(
+    "command",
+    [
+        "rsync --suffix -- --rsh={{release_info}} -a src host:dest",
+        "find /media -exec rsync --suffix -- --rsh={{release_info}} -a src host:dest \\;",
+        "tar --label -- --checkpoint=1 --checkpoint-action=exec={{release_info}} -cf out.tar /media",
+        "find /media -exec tar --label -- --checkpoint=1 "
+        "--checkpoint-action=exec={{release_info}} -cf out.tar /media \\;",
+    ],
+)
 def test_separator_consumed_as_data_option_value_keeps_option_parsing(command):
-    with pytest.raises(ValueError, match='can carry executable code'):
+    with pytest.raises(ValueError, match="can carry executable code"):
         render(command)
 
 
@@ -1025,17 +1447,29 @@ def test_separator_consumed_as_data_option_value_keeps_option_parsing(command):
 # after the program or after a data operand ends parsing, and an option
 # with an attached value does not take a following -- as its own.
 def test_separator_behind_carrier_value_ends_option_parsing():
-    assert render('/opt/fixer --exec --file -- --expression={{release_info}}') == [
-        '/opt/fixer', '--exec', '--file', '--', '--expression=release',
+    assert render("/opt/fixer --exec --file -- --expression={{release_info}}") == [
+        "/opt/fixer",
+        "--exec",
+        "--file",
+        "--",
+        "--expression=release",
     ]
-    assert render('/opt/fixer --label=x -- --expression={{release_info}}') == [
-        '/opt/fixer', '--label=x', '--', '--expression=release',
+    assert render("/opt/fixer --label=x -- --expression={{release_info}}") == [
+        "/opt/fixer",
+        "--label=x",
+        "--",
+        "--expression=release",
     ]
-    assert render('/opt/fixer operand -- --expression={{release_info}}') == [
-        '/opt/fixer', 'operand', '--', '--expression=release',
+    assert render("/opt/fixer operand -- --expression={{release_info}}") == [
+        "/opt/fixer",
+        "operand",
+        "--",
+        "--expression=release",
     ]
-    assert render('/opt/fixer -- --expression={{release_info}}') == [
-        '/opt/fixer', '--', '--expression=release',
+    assert render("/opt/fixer -- --expression={{release_info}}") == [
+        "/opt/fixer",
+        "--",
+        "--expression=release",
     ]
 
 
@@ -1044,13 +1478,30 @@ def test_separator_behind_carrier_value_ends_option_parsing():
 # next element as the literal archive label, and a placeholder there is
 # metadata in the label, at the top level and inside a find payload.
 def test_documented_data_option_operands_stay_open():
-    assert render('tar --label --expression={{release_info}} -cf /tmp/archive.tar /tmp/input') == [
-        'tar', '--label', '--expression=release', '-cf', '/tmp/archive.tar', '/tmp/input',
+    assert render(
+        "tar --label --expression={{release_info}} -cf /tmp/archive.tar /tmp/input"
+    ) == [
+        "tar",
+        "--label",
+        "--expression=release",
+        "-cf",
+        "/tmp/archive.tar",
+        "/tmp/input",
     ]
-    assert render('find /media -exec tar --label --expression={{release_info}} '
-                  '-cf /tmp/archive.tar /tmp/input \\;') == [
-        'find', '/media', '-exec', 'tar', '--label', '--expression=release',
-        '-cf', '/tmp/archive.tar', '/tmp/input', ';',
+    assert render(
+        "find /media -exec tar --label --expression={{release_info}} "
+        "-cf /tmp/archive.tar /tmp/input \\;"
+    ) == [
+        "find",
+        "/media",
+        "-exec",
+        "tar",
+        "--label",
+        "--expression=release",
+        "-cf",
+        "/tmp/archive.tar",
+        "/tmp/input",
+        ";",
     ]
 
 
@@ -1060,13 +1511,30 @@ def test_documented_data_option_operands_stay_open():
 # action behind it a data operand, at the top level and inside a find
 # payload.
 def test_glued_data_option_value_keeps_the_separator():
-    assert render('tar -cf out.tar -C/media -- --checkpoint-action=exec={{release_info}}') == [
-        'tar', '-cf', 'out.tar', '-C/media', '--', '--checkpoint-action=exec=release',
+    assert render(
+        "tar -cf out.tar -C/media -- --checkpoint-action=exec={{release_info}}"
+    ) == [
+        "tar",
+        "-cf",
+        "out.tar",
+        "-C/media",
+        "--",
+        "--checkpoint-action=exec=release",
     ]
-    assert render('find /media -exec tar -cf out.tar -C/media '
-                  '-- --checkpoint-action=exec={{release_info}} \\;') == [
-        'find', '/media', '-exec', 'tar', '-cf', 'out.tar', '-C/media', '--',
-        '--checkpoint-action=exec=release', ';',
+    assert render(
+        "find /media -exec tar -cf out.tar -C/media "
+        "-- --checkpoint-action=exec={{release_info}} \\;"
+    ) == [
+        "find",
+        "/media",
+        "-exec",
+        "tar",
+        "-cf",
+        "out.tar",
+        "-C/media",
+        "--",
+        "--checkpoint-action=exec=release",
+        ";",
     ]
 
 
@@ -1075,12 +1543,30 @@ def test_glued_data_option_value_keeps_the_separator():
 # exactly as an equals-attached long option has, so the bare -- behind the
 # token is the separator and the carrier-looking token behind it a data
 # operand, at the top level and inside a find payload.
-@pytest.mark.parametrize('command, expected', [
-    ('rsync -essh -- --rsh={{release_info}} src host:dest',
-     ['rsync', '-essh', '--', '--rsh=release', 'src', 'host:dest']),
-    ('find /media -exec rsync -essh -- --rsh={{release_info}} src host:dest \\;',
-     ['find', '/media', '-exec', 'rsync', '-essh', '--', '--rsh=release', 'src', 'host:dest', ';']),
-])
+@pytest.mark.parametrize(
+    "command, expected",
+    [
+        (
+            "rsync -essh -- --rsh={{release_info}} src host:dest",
+            ["rsync", "-essh", "--", "--rsh=release", "src", "host:dest"],
+        ),
+        (
+            "find /media -exec rsync -essh -- --rsh={{release_info}} src host:dest \\;",
+            [
+                "find",
+                "/media",
+                "-exec",
+                "rsync",
+                "-essh",
+                "--",
+                "--rsh=release",
+                "src",
+                "host:dest",
+                ";",
+            ],
+        ),
+    ],
+)
 def test_glued_carrier_value_keeps_the_separator(command, expected):
     assert render(command) == expected
 
@@ -1091,17 +1577,40 @@ def test_glued_carrier_value_keeps_the_separator(command, expected):
 # reading and the carrier-looking token behind it a data operand, at the
 # top level and inside a find payload.
 def test_separator_behind_a_documented_value_less_flag_stays_the_separator():
-    assert render('rsync -E -- --rsh={{release_info}} src host:dest') == [
-        'rsync', '-E', '--', '--rsh=release', 'src', 'host:dest',
+    assert render("rsync -E -- --rsh={{release_info}} src host:dest") == [
+        "rsync",
+        "-E",
+        "--",
+        "--rsh=release",
+        "src",
+        "host:dest",
     ]
-    assert render('find /media -exec rsync -E -- --rsh={{release_info}} src host:dest \\;') == [
-        'find', '/media', '-exec', 'rsync', '-E', '--', '--rsh=release', 'src', 'host:dest', ';',
+    assert render(
+        "find /media -exec rsync -E -- --rsh={{release_info}} src host:dest \\;"
+    ) == [
+        "find",
+        "/media",
+        "-exec",
+        "rsync",
+        "-E",
+        "--",
+        "--rsh=release",
+        "src",
+        "host:dest",
+        ";",
     ]
-    assert render('tar -v -- --checkpoint-action=exec={{provider}}') == [
-        'tar', '-v', '--', '--checkpoint-action=exec=provider',
+    assert render("tar -v -- --checkpoint-action=exec={{provider}}") == [
+        "tar",
+        "-v",
+        "--",
+        "--checkpoint-action=exec=provider",
     ]
-    assert render('sort -f -- --compress-program={{provider}} /tmp/in') == [
-        'sort', '-f', '--', '--compress-program=provider', '/tmp/in',
+    assert render("sort -f -- --compress-program={{provider}} /tmp/in") == [
+        "sort",
+        "-f",
+        "--",
+        "--compress-program=provider",
+        "/tmp/in",
     ]
 
 
@@ -1110,18 +1619,53 @@ def test_separator_behind_a_documented_value_less_flag_stays_the_separator():
 # -- behind one is the separator and the carrier-looking token behind it
 # a data operand, at the top level and inside a find payload. sort's -bf
 # cluster keeps the same reading.
-@pytest.mark.parametrize('command, expected', [
-    ('rsync -a -- --rsh={{release_info}} src host:dest',
-     ['rsync', '-a', '--', '--rsh=release', 'src', 'host:dest']),
-    ('rsync -av -- --rsh={{release_info}} src host:dest',
-     ['rsync', '-av', '--', '--rsh=release', 'src', 'host:dest']),
-    ('find /media -exec rsync -a -- --rsh={{release_info}} src host:dest \\;',
-     ['find', '/media', '-exec', 'rsync', '-a', '--', '--rsh=release', 'src', 'host:dest', ';']),
-    ('find /media -exec rsync -av -- --rsh={{release_info}} src host:dest \\;',
-     ['find', '/media', '-exec', 'rsync', '-av', '--', '--rsh=release', 'src', 'host:dest', ';']),
-    ('sort -bf -- --compress-program={{provider}} /tmp/in',
-     ['sort', '-bf', '--', '--compress-program=provider', '/tmp/in']),
-])
+@pytest.mark.parametrize(
+    "command, expected",
+    [
+        (
+            "rsync -a -- --rsh={{release_info}} src host:dest",
+            ["rsync", "-a", "--", "--rsh=release", "src", "host:dest"],
+        ),
+        (
+            "rsync -av -- --rsh={{release_info}} src host:dest",
+            ["rsync", "-av", "--", "--rsh=release", "src", "host:dest"],
+        ),
+        (
+            "find /media -exec rsync -a -- --rsh={{release_info}} src host:dest \\;",
+            [
+                "find",
+                "/media",
+                "-exec",
+                "rsync",
+                "-a",
+                "--",
+                "--rsh=release",
+                "src",
+                "host:dest",
+                ";",
+            ],
+        ),
+        (
+            "find /media -exec rsync -av -- --rsh={{release_info}} src host:dest \\;",
+            [
+                "find",
+                "/media",
+                "-exec",
+                "rsync",
+                "-av",
+                "--",
+                "--rsh=release",
+                "src",
+                "host:dest",
+                ";",
+            ],
+        ),
+        (
+            "sort -bf -- --compress-program={{provider}} /tmp/in",
+            ["sort", "-bf", "--", "--compress-program=provider", "/tmp/in"],
+        ),
+    ],
+)
 def test_documented_flag_clusters_keep_the_separator(command, expected):
     assert render(command) == expected
 
@@ -1132,30 +1676,69 @@ def test_documented_flag_clusters_keep_the_separator(command, expected):
 # the bare -- right behind one is the separator and the carrier-looking
 # token behind it a data operand, at the top level and inside a find
 # payload.
-@pytest.mark.parametrize('command, expected', [
-    ('rsync --archive -- --rsh={{release_info}} src host:dest',
-     ['rsync', '--archive', '--', '--rsh=release', 'src', 'host:dest']),
-    ('find /media -exec rsync --archive -- --rsh={{release_info}} src host:dest \\;',
-     ['find', '/media', '-exec', 'rsync', '--archive', '--', '--rsh=release',
-      'src', 'host:dest', ';']),
-    ('rsync --copy-links -- --rsh={{release_info}} src host:dest',
-     ['rsync', '--copy-links', '--', '--rsh=release', 'src', 'host:dest']),
-    ('tar --verbose -- --checkpoint-action=exec={{provider}}',
-     ['tar', '--verbose', '--', '--checkpoint-action=exec=provider']),
-    ('sort --stable -- --compress-program={{provider}} /tmp/in',
-     ['sort', '--stable', '--', '--compress-program=provider', '/tmp/in']),
-    # rsync negates its options with --no- and GNU option parsing accepts
-    # unambiguous abbreviations, so the value-less reading holds behind a
-    # supported negation and behind an abbreviation only one entry of the
-    # value-less set matches, at the top level and inside a find payload.
-    ('rsync --no-archive -- --rsh={{release_info}} src host:dest',
-     ['rsync', '--no-archive', '--', '--rsh=release', 'src', 'host:dest']),
-    ('rsync --arch -- --rsh={{release_info}} src host:dest',
-     ['rsync', '--arch', '--', '--rsh=release', 'src', 'host:dest']),
-    ('find /media -exec rsync --no-archive -- --rsh={{release_info}} src host:dest \\;',
-     ['find', '/media', '-exec', 'rsync', '--no-archive', '--', '--rsh=release',
-      'src', 'host:dest', ';']),
-])
+@pytest.mark.parametrize(
+    "command, expected",
+    [
+        (
+            "rsync --archive -- --rsh={{release_info}} src host:dest",
+            ["rsync", "--archive", "--", "--rsh=release", "src", "host:dest"],
+        ),
+        (
+            "find /media -exec rsync --archive -- --rsh={{release_info}} src host:dest \\;",
+            [
+                "find",
+                "/media",
+                "-exec",
+                "rsync",
+                "--archive",
+                "--",
+                "--rsh=release",
+                "src",
+                "host:dest",
+                ";",
+            ],
+        ),
+        (
+            "rsync --copy-links -- --rsh={{release_info}} src host:dest",
+            ["rsync", "--copy-links", "--", "--rsh=release", "src", "host:dest"],
+        ),
+        (
+            "tar --verbose -- --checkpoint-action=exec={{provider}}",
+            ["tar", "--verbose", "--", "--checkpoint-action=exec=provider"],
+        ),
+        (
+            "sort --stable -- --compress-program={{provider}} /tmp/in",
+            ["sort", "--stable", "--", "--compress-program=provider", "/tmp/in"],
+        ),
+        # rsync negates its options with --no- and GNU option parsing accepts
+        # unambiguous abbreviations, so the value-less reading holds behind a
+        # supported negation and behind an abbreviation only one entry of the
+        # value-less set matches, at the top level and inside a find payload.
+        (
+            "rsync --no-archive -- --rsh={{release_info}} src host:dest",
+            ["rsync", "--no-archive", "--", "--rsh=release", "src", "host:dest"],
+        ),
+        (
+            "rsync --arch -- --rsh={{release_info}} src host:dest",
+            ["rsync", "--arch", "--", "--rsh=release", "src", "host:dest"],
+        ),
+        (
+            "find /media -exec rsync --no-archive -- --rsh={{release_info}} src host:dest \\;",
+            [
+                "find",
+                "/media",
+                "-exec",
+                "rsync",
+                "--no-archive",
+                "--",
+                "--rsh=release",
+                "src",
+                "host:dest",
+                ";",
+            ],
+        ),
+    ],
+)
 def test_documented_value_less_long_flags_keep_the_separator(command, expected):
     assert render(command) == expected
 
@@ -1167,22 +1750,25 @@ def test_documented_value_less_long_flags_keep_the_separator(command, expected):
 # genuinely ambiguous abbreviation keeps the reading too: more than one
 # documented value-less flag of the installed rsync starts with --a.
 def test_undocumented_value_less_long_options_keep_the_gnu_convention_reading():
-    with pytest.raises(ValueError, match='can carry executable code'):
-        render('rsync --nonsense -- --rsh={{release_info}} src host:dest')
-    with pytest.raises(ValueError, match='can carry executable code'):
-        render('rsync --a -- --rsh={{release_info}} src host:dest')
+    with pytest.raises(ValueError, match="can carry executable code"):
+        render("rsync --nonsense -- --rsh={{release_info}} src host:dest")
+    with pytest.raises(ValueError, match="can carry executable code"):
+        render("rsync --a -- --rsh={{release_info}} src host:dest")
 
 
 # A wrapper consumes its own -- as the end of its options, so the program it
 # wraps begins after it without a separator of its own: the child's executable
 # options keep their refusal, at the top level and inside a find payload.
-@pytest.mark.parametrize('command', [
-    'nice -- tar --checkpoint=1 --checkpoint-action=exec={{release_info}} -cf out.tar /media',
-    'find /media -exec nice -- tar --checkpoint=1 --checkpoint-action=exec={{release_info}} '
-    '-cf out.tar \\;',
-])
+@pytest.mark.parametrize(
+    "command",
+    [
+        "nice -- tar --checkpoint=1 --checkpoint-action=exec={{release_info}} -cf out.tar /media",
+        "find /media -exec nice -- tar --checkpoint=1 --checkpoint-action=exec={{release_info}} "
+        "-cf out.tar \\;",
+    ],
+)
 def test_wrapper_separator_does_not_hide_child_options(command):
-    with pytest.raises(ValueError, match='can carry executable code'):
+    with pytest.raises(ValueError, match="can carry executable code"):
         render(command)
 
 
@@ -1197,14 +1783,17 @@ def test_wrapper_separator_does_not_hide_child_options(command):
 # the positional operand and drew the boundary one word late, out.tar in
 # the program position, where tar's -I carrier never resolves and the
 # program it runs behind the wrapper kept its placeholder.
-@pytest.mark.parametrize('command', [
-    'taskset -c0 tar -cf out.tar -I {{provider}} /media',
-    'taskset --cpu-list=0 tar -cf out.tar -I {{provider}} /media',
-    'runuser -unobody tar -cf out.tar -I {{provider}} /media',
-    'runuser --user=nobody tar -cf out.tar -I {{provider}} /media',
-])
+@pytest.mark.parametrize(
+    "command",
+    [
+        "taskset -c0 tar -cf out.tar -I {{provider}} /media",
+        "taskset --cpu-list=0 tar -cf out.tar -I {{provider}} /media",
+        "runuser -unobody tar -cf out.tar -I {{provider}} /media",
+        "runuser --user=nobody tar -cf out.tar -I {{provider}} /media",
+    ],
+)
 def test_attached_wrapper_option_values_do_not_hide_the_child(command):
-    with pytest.raises(ValueError, match='can carry executable code'):
+    with pytest.raises(ValueError, match="can carry executable code"):
         render(command)
 
 
@@ -1226,16 +1815,19 @@ def test_attached_wrapper_option_values_do_not_hide_the_child(command):
 # tools reject are not rowed: taskset reads its cpu list only as a
 # separate argument, and the real runuser refuses -l together with -u as
 # mutually exclusive, so neither hides a child a real tool runs.
-@pytest.mark.parametrize('command', [
-    'runuser -punobody tar -cf out.tar -I {{provider}} /media',
-    'runuser -munobody tar -cf out.tar -I {{provider}} /media',
-    'sudo -Ep prompt tar -cf out.tar -I {{provider}} /media',
-    'flock -nw 5 /tmp/lock tar -cf out.tar -I {{provider}} /media',
-    'watch -cn 5 tar -cf out.tar -I {{provider}} /media',
-    'xargs -rn 5 tar -cf out.tar -I {{provider}} /media',
-])
+@pytest.mark.parametrize(
+    "command",
+    [
+        "runuser -punobody tar -cf out.tar -I {{provider}} /media",
+        "runuser -munobody tar -cf out.tar -I {{provider}} /media",
+        "sudo -Ep prompt tar -cf out.tar -I {{provider}} /media",
+        "flock -nw 5 /tmp/lock tar -cf out.tar -I {{provider}} /media",
+        "watch -cn 5 tar -cf out.tar -I {{provider}} /media",
+        "xargs -rn 5 tar -cf out.tar -I {{provider}} /media",
+    ],
+)
 def test_clustered_wrapper_options_do_not_hide_the_child(command):
-    with pytest.raises(ValueError, match='can carry executable code'):
+    with pytest.raises(ValueError, match="can carry executable code"):
         render(command)
 
 
@@ -1252,17 +1844,20 @@ def test_clustered_wrapper_options_do_not_hide_the_child(command):
 # position (the installed findutils names the separate form unreal: -l 2
 # makes 2 the command it runs). Behind every one of the misreadings the
 # child's -I carrier went unchecked.
-@pytest.mark.parametrize('command', [
-    'xargs -P 2 tar -cf out.tar -I {{provider}} /media',
-    'sudo -C 5 tar -cf out.tar -I {{provider}} /media',
-    'sudo -D /tmp tar -cf out.tar -I {{provider}} /media',
-    'ionice -t tar -cf out.tar -I {{provider}} /media',
-    'xargs -i tar -cf out.tar -I {{provider}} /media',
-    'xargs -l tar -cf out.tar -I {{provider}} /media',
-    'xargs -e tar -cf out.tar -I {{provider}} /media',
-])
+@pytest.mark.parametrize(
+    "command",
+    [
+        "xargs -P 2 tar -cf out.tar -I {{provider}} /media",
+        "sudo -C 5 tar -cf out.tar -I {{provider}} /media",
+        "sudo -D /tmp tar -cf out.tar -I {{provider}} /media",
+        "ionice -t tar -cf out.tar -I {{provider}} /media",
+        "xargs -i tar -cf out.tar -I {{provider}} /media",
+        "xargs -l tar -cf out.tar -I {{provider}} /media",
+        "xargs -e tar -cf out.tar -I {{provider}} /media",
+    ],
+)
 def test_wrapper_option_arity_does_not_hide_the_child(command):
-    with pytest.raises(ValueError, match='can carry executable code'):
+    with pytest.raises(ValueError, match="can carry executable code"):
         render(command)
 
 
@@ -1280,31 +1875,34 @@ def test_wrapper_option_arity_does_not_hide_the_child(command):
 # deadline parameters, each carrying its value so the child program keeps
 # its position behind it. The last two rows hold the same boundary inside
 # a find payload and behind a second wrapper.
-@pytest.mark.parametrize('command', [
-    'sudo -h host tar -cf out.tar -I {{provider}} /media',
-    'sudo --user nobody tar -cf out.tar -I {{provider}} /media',
-    'xargs --max-procs 2 tar -cf out.tar -I {{provider}} /media',
-    'sudo --host host tar -cf out.tar -I {{provider}} /media',
-    'sudo --close-from 5 tar -cf out.tar -I {{provider}} /media',
-    'sudo --chdir /tmp tar -cf out.tar -I {{provider}} /media',
-    'sudo --other-user nobody tar -cf out.tar -I {{provider}} /media',
-    'ionice --class 3 tar -cf out.tar -I {{provider}} /media',
-    'stdbuf --output 1M tar -cf out.tar -I {{provider}} /media',
-    'xargs --max-args 2 tar -cf out.tar -I {{provider}} /media',
-    'xargs --max-chars 4096 tar -cf out.tar -I {{provider}} /media',
-    'xargs --process-slot-var SLOT tar -cf out.tar -I {{provider}} /media',
-    'flock --timeout 5 /tmp/lock tar -cf out.tar -I {{provider}} /media',
-    'runuser --shell /bin/sh nobody tar -cf out.tar -I {{provider}} /media',
-    'runuser --whitelist-environment FOO nobody tar -cf out.tar -I {{provider}} /media',
-    'watch --equexit 5 tar -cf out.tar -I {{provider}} /media',
-    'watch --shotsdir /tmp/shots tar -cf out.tar -I {{provider}} /media',
-    'chrt -d --sched-runtime 1e5 --sched-period 2e5 --sched-deadline 3e5 0 tar -cf '
-    'out.tar -I {{provider}} /media',
-    'find /media -exec sudo --user nobody tar -cf out.tar -I {{provider}} \\;',
-    'nice -n5 xargs --max-procs 2 tar -cf out.tar -I {{provider}} /media',
-])
+@pytest.mark.parametrize(
+    "command",
+    [
+        "sudo -h host tar -cf out.tar -I {{provider}} /media",
+        "sudo --user nobody tar -cf out.tar -I {{provider}} /media",
+        "xargs --max-procs 2 tar -cf out.tar -I {{provider}} /media",
+        "sudo --host host tar -cf out.tar -I {{provider}} /media",
+        "sudo --close-from 5 tar -cf out.tar -I {{provider}} /media",
+        "sudo --chdir /tmp tar -cf out.tar -I {{provider}} /media",
+        "sudo --other-user nobody tar -cf out.tar -I {{provider}} /media",
+        "ionice --class 3 tar -cf out.tar -I {{provider}} /media",
+        "stdbuf --output 1M tar -cf out.tar -I {{provider}} /media",
+        "xargs --max-args 2 tar -cf out.tar -I {{provider}} /media",
+        "xargs --max-chars 4096 tar -cf out.tar -I {{provider}} /media",
+        "xargs --process-slot-var SLOT tar -cf out.tar -I {{provider}} /media",
+        "flock --timeout 5 /tmp/lock tar -cf out.tar -I {{provider}} /media",
+        "runuser --shell /bin/sh nobody tar -cf out.tar -I {{provider}} /media",
+        "runuser --whitelist-environment FOO nobody tar -cf out.tar -I {{provider}} /media",
+        "watch --equexit 5 tar -cf out.tar -I {{provider}} /media",
+        "watch --shotsdir /tmp/shots tar -cf out.tar -I {{provider}} /media",
+        "chrt -d --sched-runtime 1e5 --sched-period 2e5 --sched-deadline 3e5 0 tar -cf "
+        "out.tar -I {{provider}} /media",
+        "find /media -exec sudo --user nobody tar -cf out.tar -I {{provider}} \\;",
+        "nice -n5 xargs --max-procs 2 tar -cf out.tar -I {{provider}} /media",
+    ],
+)
 def test_long_wrapper_option_values_do_not_hide_the_child(command):
-    with pytest.raises(ValueError, match='can carry executable code'):
+    with pytest.raises(ValueError, match="can carry executable code"):
         render(command)
 
 
@@ -1323,27 +1921,30 @@ def test_long_wrapper_option_values_do_not_hide_the_child(command):
 # prefix does. The rows hold the two named inputs, the short twins, one
 # abbreviation per wrapper the tables name, and the last two hold the
 # same boundary inside a find payload and behind a second wrapper.
-@pytest.mark.parametrize('command', [
-    'runuser -u nobody -w FOO tar -cf out.tar -I {{provider}} /media',
-    'watch -x -q 5 tar -cf out.tar -I {{provider}} /media',
-    'runuser -s /bin/sh nobody tar -cf out.tar -I {{provider}} /media',
-    'watch -s /tmp/shots tar -cf out.tar -I {{provider}} /media',
-    'watch -xq 5 tar -cf out.tar -I {{provider}} /media',
-    'xargs --max-pr 2 tar -cf out.tar -I {{provider}} /media',
-    'sudo --use nobody tar -cf out.tar -I {{provider}} /media',
-    'flock --time 5 /tmp/lock tar -cf out.tar -I {{provider}} /media',
-    'runuser --whitelist FOO nobody tar -cf out.tar -I {{provider}} /media',
-    'watch --eq 5 tar -cf out.tar -I {{provider}} /media',
-    'stdbuf --out 1M tar -cf out.tar -I {{provider}} /media',
-    'chrt -d --sched-r 1e5 0 tar -cf out.tar -I {{provider}} /media',
-    'timeout --kill 5 1 tar -cf out.tar -I {{provider}} /media',
-    'ionice --classd 3 tar -cf out.tar -I {{provider}} /media',
-    'su --whitelist FOO nobody tar -cf out.tar -I {{provider}} /media',
-    'find /media -exec runuser -u nobody -w FOO tar -cf out.tar -I {{provider}} \\;',
-    'nice -n5 xargs --max-pr 2 tar -cf out.tar -I {{provider}} /media',
-])
+@pytest.mark.parametrize(
+    "command",
+    [
+        "runuser -u nobody -w FOO tar -cf out.tar -I {{provider}} /media",
+        "watch -x -q 5 tar -cf out.tar -I {{provider}} /media",
+        "runuser -s /bin/sh nobody tar -cf out.tar -I {{provider}} /media",
+        "watch -s /tmp/shots tar -cf out.tar -I {{provider}} /media",
+        "watch -xq 5 tar -cf out.tar -I {{provider}} /media",
+        "xargs --max-pr 2 tar -cf out.tar -I {{provider}} /media",
+        "sudo --use nobody tar -cf out.tar -I {{provider}} /media",
+        "flock --time 5 /tmp/lock tar -cf out.tar -I {{provider}} /media",
+        "runuser --whitelist FOO nobody tar -cf out.tar -I {{provider}} /media",
+        "watch --eq 5 tar -cf out.tar -I {{provider}} /media",
+        "stdbuf --out 1M tar -cf out.tar -I {{provider}} /media",
+        "chrt -d --sched-r 1e5 0 tar -cf out.tar -I {{provider}} /media",
+        "timeout --kill 5 1 tar -cf out.tar -I {{provider}} /media",
+        "ionice --classd 3 tar -cf out.tar -I {{provider}} /media",
+        "su --whitelist FOO nobody tar -cf out.tar -I {{provider}} /media",
+        "find /media -exec runuser -u nobody -w FOO tar -cf out.tar -I {{provider}} \\;",
+        "nice -n5 xargs --max-pr 2 tar -cf out.tar -I {{provider}} /media",
+    ],
+)
 def test_wrapper_short_and_abbreviated_options_do_not_hide_the_child(command):
-    with pytest.raises(ValueError, match='can carry executable code'):
+    with pytest.raises(ValueError, match="can carry executable code"):
         render(command)
 
 
@@ -1361,13 +1962,16 @@ def test_wrapper_short_and_abbreviated_options_do_not_hide_the_child(command):
 # abbreviation), so the named input is a template the installed tool never
 # runs, and the refusal still holds the model's reading: --executability
 # is the flag --exec abbreviates for a GNU parser that does.
-@pytest.mark.parametrize('command', [
-    'rsync --exec --rsh {{provider}} src host:dest',
-    'rsync --exec --rsync-path {{provider}} src host:dest',
-    'find /media -exec rsync --exec --rsh {{provider}} src host:dest \\;',
-])
+@pytest.mark.parametrize(
+    "command",
+    [
+        "rsync --exec --rsh {{provider}} src host:dest",
+        "rsync --exec --rsync-path {{provider}} src host:dest",
+        "find /media -exec rsync --exec --rsh {{provider}} src host:dest \\;",
+    ],
+)
 def test_documented_long_reading_precedes_the_generic_carrier_match(command):
-    with pytest.raises(ValueError, match='can carry executable code'):
+    with pytest.raises(ValueError, match="can carry executable code"):
         render(command)
 
 
@@ -1379,14 +1983,17 @@ def test_documented_long_reading_precedes_the_generic_carrier_match(command):
 # program. The wrapper walk now requires the exec mode when the command
 # watch runs carries a placeholder, at the top level, inside a find payload
 # and behind a second wrapper.
-@pytest.mark.parametrize('command', [
-    'watch -n 5 /opt/pp.sh "{{provider}}"',
-    'watch /opt/pp.sh "{{provider}}"',
-    'find /media -exec watch -n 5 /opt/pp.sh "{{provider}}" \\;',
-    'nice -n5 watch -n 5 /opt/pp.sh "{{provider}}"',
-])
+@pytest.mark.parametrize(
+    "command",
+    [
+        'watch -n 5 /opt/pp.sh "{{provider}}"',
+        'watch /opt/pp.sh "{{provider}}"',
+        'find /media -exec watch -n 5 /opt/pp.sh "{{provider}}" \\;',
+        'nice -n5 watch -n 5 /opt/pp.sh "{{provider}}"',
+    ],
+)
 def test_watch_shell_assembly_with_placeholders_requires_exec_mode(command):
-    with pytest.raises(ValueError, match='shell command text'):
+    with pytest.raises(ValueError, match="shell command text"):
         render(command)
 
 
@@ -1406,15 +2013,18 @@ def test_watch_shell_assembly_with_placeholders_requires_exec_mode(command):
 # rows hold the mode spellings that changed a verdict: the named input,
 # its long and abbreviated spellings, the separator behind real options,
 # and the same boundary inside a find payload.
-@pytest.mark.parametrize('command', [
-    'watch -- -x /opt/pp.sh "{{provider}}"',
-    'watch -- --exec /opt/pp.sh "{{provider}}"',
-    'watch -- --ex /opt/pp.sh "{{provider}}"',
-    'watch -n 5 -- -x /opt/pp.sh "{{provider}}"',
-    'find /media -exec watch -- -x /opt/pp.sh "{{provider}}" \\;',
-])
+@pytest.mark.parametrize(
+    "command",
+    [
+        'watch -- -x /opt/pp.sh "{{provider}}"',
+        'watch -- --exec /opt/pp.sh "{{provider}}"',
+        'watch -- --ex /opt/pp.sh "{{provider}}"',
+        'watch -n 5 -- -x /opt/pp.sh "{{provider}}"',
+        'find /media -exec watch -- -x /opt/pp.sh "{{provider}}" \\;',
+    ],
+)
 def test_wrapper_separator_words_are_not_wrapper_options(command):
-    with pytest.raises(ValueError, match='shell command text'):
+    with pytest.raises(ValueError, match="shell command text"):
         render(command)
 
 
@@ -1432,12 +2042,15 @@ def test_wrapper_separator_words_are_not_wrapper_options(command):
 # runtime argument), so the letters sit beside their longs in the table.
 # Regression rows cover the named input at the top level and the same
 # boundary inside a find payload.
-@pytest.mark.parametrize('command', [
-    'chrt -d -T 1000000 -P 2000000 -D 2000000 0 tar -cf out.tar -I {{provider}} /media',
-    'find /media -exec chrt -d -T 1000000 -P 2000000 -D 2000000 0 tar -cf out.tar -I {{provider}} /media \\;',
-])
+@pytest.mark.parametrize(
+    "command",
+    [
+        "chrt -d -T 1000000 -P 2000000 -D 2000000 0 tar -cf out.tar -I {{provider}} /media",
+        "find /media -exec chrt -d -T 1000000 -P 2000000 -D 2000000 0 tar -cf out.tar -I {{provider}} /media \\;",
+    ],
+)
 def test_chrt_deadline_shorts_do_not_hide_the_child(command):
-    with pytest.raises(ValueError, match='can carry executable code'):
+    with pytest.raises(ValueError, match="can carry executable code"):
         render(command)
 
 
@@ -1460,21 +2073,50 @@ def test_chrt_deadline_shorts_do_not_hide_the_child(command):
 # the token is the separator it is and the words behind it keep their
 # filename readings, at the top level and inside a find payload.
 def test_attached_short_operands_keep_the_separator_behind_them():
-    assert render('sort -S1M -- --compress-program={{provider}} /media') == [
-        'sort', '-S1M', '--', '--compress-program=provider', '/media',
+    assert render("sort -S1M -- --compress-program={{provider}} /media") == [
+        "sort",
+        "-S1M",
+        "--",
+        "--compress-program=provider",
+        "/media",
     ]
-    assert render('sort -t: -- --compress-program={{provider}} /media') == [
-        'sort', '-t:', '--', '--compress-program=provider', '/media',
+    assert render("sort -t: -- --compress-program={{provider}} /media") == [
+        "sort",
+        "-t:",
+        "--",
+        "--compress-program=provider",
+        "/media",
     ]
-    assert render('sort -k2 -- --compress-program={{provider}} /media') == [
-        'sort', '-k2', '--', '--compress-program=provider', '/media',
+    assert render("sort -k2 -- --compress-program={{provider}} /media") == [
+        "sort",
+        "-k2",
+        "--",
+        "--compress-program=provider",
+        "/media",
     ]
-    assert render('tar -b20 -- --checkpoint-action=exec={{release_info}} -cf out.tar /media') == [
-        'tar', '-b20', '--', '--checkpoint-action=exec=release', '-cf', 'out.tar', '/media',
+    assert render(
+        "tar -b20 -- --checkpoint-action=exec={{release_info}} -cf out.tar /media"
+    ) == [
+        "tar",
+        "-b20",
+        "--",
+        "--checkpoint-action=exec=release",
+        "-cf",
+        "out.tar",
+        "/media",
     ]
-    assert render('find /media -exec sort -S1M -- --compress-program={{provider}} /media \\;') == [
-        'find', '/media', '-exec', 'sort', '-S1M', '--', '--compress-program=provider', '/media',
-        ';',
+    assert render(
+        "find /media -exec sort -S1M -- --compress-program={{provider}} /media \\;"
+    ) == [
+        "find",
+        "/media",
+        "-exec",
+        "sort",
+        "-S1M",
+        "--",
+        "--compress-program=provider",
+        "/media",
+        ";",
     ]
 
 
@@ -1487,19 +2129,50 @@ def test_attached_short_operands_keep_the_separator_behind_them():
 # cross-program rules and its value consumption covers the child program
 # token, at the top level and inside a find payload.
 def test_wrapper_child_keeps_its_own_program_facts():
-    assert render('nice tar --label --expression={{release_info}} -cf /tmp/archive.tar /tmp/input') == [
-        'nice', 'tar', '--label', '--expression=release', '-cf', '/tmp/archive.tar', '/tmp/input',
+    assert render(
+        "nice tar --label --expression={{release_info}} -cf /tmp/archive.tar /tmp/input"
+    ) == [
+        "nice",
+        "tar",
+        "--label",
+        "--expression=release",
+        "-cf",
+        "/tmp/archive.tar",
+        "/tmp/input",
     ]
-    assert render('find /media -exec nice tar --label --expression={{release_info}} '
-                  '-cf /tmp/archive.tar /tmp/input \\;') == [
-        'find', '/media', '-exec', 'nice', 'tar', '--label', '--expression=release',
-        '-cf', '/tmp/archive.tar', '/tmp/input', ';',
+    assert render(
+        "find /media -exec nice tar --label --expression={{release_info}} "
+        "-cf /tmp/archive.tar /tmp/input \\;"
+    ) == [
+        "find",
+        "/media",
+        "-exec",
+        "nice",
+        "tar",
+        "--label",
+        "--expression=release",
+        "-cf",
+        "/tmp/archive.tar",
+        "/tmp/input",
+        ";",
     ]
     assert render('watch --exec sort -f "{{subtitles}}"') == [
-        'watch', '--exec', 'sort', '-f', '/media/a show.en.srt',
+        "watch",
+        "--exec",
+        "sort",
+        "-f",
+        "/media/a show.en.srt",
     ]
     assert render('find /media -exec watch --exec sort -f "{{subtitles}}" \\;') == [
-        'find', '/media', '-exec', 'watch', '--exec', 'sort', '-f', '/media/a show.en.srt', ';',
+        "find",
+        "/media",
+        "-exec",
+        "watch",
+        "--exec",
+        "sort",
+        "-f",
+        "/media/a show.en.srt",
+        ";",
     ]
 
 
@@ -1509,155 +2182,206 @@ def test_wrapper_child_keeps_its_own_program_facts():
 # never a program the wrapper runs, so the validation stays with the real
 # child and its transport option keeps its refusal, at the top level and
 # inside a find payload.
-@pytest.mark.parametrize('command', [
-    'nice rsync nice tar -C --rsh={{provider}} src host:dest',
-    'find /media -exec nice rsync nice tar -C --rsh={{provider}} src host:dest \\;',
-])
+@pytest.mark.parametrize(
+    "command",
+    [
+        "nice rsync nice tar -C --rsh={{provider}} src host:dest",
+        "find /media -exec nice rsync nice tar -C --rsh={{provider}} src host:dest \\;",
+    ],
+)
 def test_wrapper_child_operands_are_not_programs(command):
-    with pytest.raises(ValueError, match='can carry executable code'):
+    with pytest.raises(ValueError, match="can carry executable code"):
         render(command)
 
 
 def test_plain_data_option_values_stay_open():
-    assert render('/opt/fixer --audio={{episode_language}} --series={{series_id}} "{{release_info}}"') == [
-        '/opt/fixer', '--audio=English', '--series=12', 'release',
+    assert render(
+        '/opt/fixer --audio={{episode_language}} --series={{series_id}} "{{release_info}}"'
+    ) == [
+        "/opt/fixer",
+        "--audio=English",
+        "--series=12",
+        "release",
     ]
     # A carrier option with a fixed value keeps running too; only the
     # placeholder in its value is refused.
     assert render('tar --checkpoint-action=exec=/opt/fixed.sh "{{episode}}"') == [
-        'tar', '--checkpoint-action=exec=/opt/fixed.sh', '/media/a show.mkv',
+        "tar",
+        "--checkpoint-action=exec=/opt/fixed.sh",
+        "/media/a show.mkv",
     ]
 
 
-@pytest.mark.parametrize('command', [
-    'sh -c "echo {{release_info}}"',
-    'bash -c "echo {{release_info}}"',
-    'ash -c "echo {{release_info}}"',
-    'csh -c "echo {{release_info}}"',
-    'tcsh -c "echo {{release_info}}"',
-    'busybox ash -c "echo {{release_info}}"',
-    'rbash -c "echo {{release_info}}"',
-    'cmd /c "echo {{release_info}}"',
-])
+@pytest.mark.parametrize(
+    "command",
+    [
+        'sh -c "echo {{release_info}}"',
+        'bash -c "echo {{release_info}}"',
+        'ash -c "echo {{release_info}}"',
+        'csh -c "echo {{release_info}}"',
+        'tcsh -c "echo {{release_info}}"',
+        'busybox ash -c "echo {{release_info}}"',
+        'rbash -c "echo {{release_info}}"',
+        'cmd /c "echo {{release_info}}"',
+    ],
+)
 def test_placeholders_inside_shell_program_text_are_rejected(command):
     with pytest.raises(ValueError):
-        render(command, release_info='; touch /tmp/never')
+        render(command, release_info="; touch /tmp/never")
 
 
 def test_static_shell_program_can_receive_metadata_as_positional_argument():
-    assert render('sh -c \'printf "%s" "$1" | tee /tmp/log\' -- "{{release_info}}"',
-                  release_info='; $(id)') == [
-        'sh', '-c', 'printf "%s" "$1" | tee /tmp/log', '--', '; $(id)',
+    assert render(
+        'sh -c \'printf "%s" "$1" | tee /tmp/log\' -- "{{release_info}}"',
+        release_info="; $(id)",
+    ) == [
+        "sh",
+        "-c",
+        'printf "%s" "$1" | tee /tmp/log',
+        "--",
+        "; $(id)",
     ]
 
 
-@pytest.mark.parametrize('template', [
-    'env sh -c "echo {{release_info}}"',
-    '/usr/bin/env bash -c "echo {{release_info}}"',
-    'command sh -c "echo {{release_info}}"',
-    'exec sh -c "echo {{release_info}}"',
-    'python -c "print({{release_info}})"',
-    'node --eval "console.log({{release_info}})"',
-    'nodejs -e "console.log({{release_info}})"',
-    'python -X dev -c "print({{release_info}})"',
-    'node --require preload -e "console.log({{release_info}})"',
-    'perl -I lib -e "print {{release_info}}"',
-    'ruby -I lib -e "puts {{release_info}}"',
-    'python -m {{provider}}',
-    'powershell -EncodedCommand {{release_info}}',
-    'bash --rcfile /fixed/rc -c "echo {{release_info}}"',
-    'sh -o vi -c "echo {{release_info}}"',
-    'python -X dev {{provider}}',
-    'node --require fixed-module {{provider}}',
-    'powershell -File {{provider}} {{release_info}}',
-    'perl5.38.2 -e "print {{release_info}}"',
-    'ruby3.4 -e "puts {{release_info}}"',
-    'php8.3 -r "echo {{release_info}};"',
-    'node20 -e "console.log({{release_info}})"',
-    'sudo ruby3.4 -e "puts {{release_info}}"',
-    'nice sh -c "echo {{release_info}}"',
-    'timeout 60 bash -c "echo {{release_info}}"',
-    '/usr/bin/nohup python3 -c "print({{release_info}})"',
-    'busybox sh -c "echo {{release_info}}"',
-    'nice -n 10 env sh -c "echo {{release_info}}"',
-    'nice {{subtitles}}',
-    'sudo {{subtitles}}',
-    'busybox {{subtitles}}',
-    'xargs {{subtitles}}',
-    'nice -n {{score}} /opt/scripts/postprocess.sh "{{subtitles}}"',
-    # A wrapper's option values and positional operands are data it consumes,
-    # not the program it runs, so a placeholder may not hide among them and
-    # then take the program position.
-    'sudo -u nobody {{release_info}} {{subtitles}}',
-    'timeout 60 {{provider}}',
-    'nice -n 10 {{provider}}',
-    'flock /tmp/lock {{provider}}',
-    'taskset 0x1 {{provider}}',
-    'gosu nobody {{provider}}',
-    'watch -n 5 {{provider}}',
-    'sudo awk "{{release_info}}" /tmp/input',
-    # su runs the text after -c through the target account's shell, so
-    # provider-supplied metadata there is shell code, not data.
-    'su nobody -s /bin/sh -c "echo {{release_info}}"',
-    'su root -c {{release_info}}',
-    'su -c "echo {{release_info}}"',
-    "su nobody -c'echo {{release_info}}'",
-])
+@pytest.mark.parametrize(
+    "template",
+    [
+        'env sh -c "echo {{release_info}}"',
+        '/usr/bin/env bash -c "echo {{release_info}}"',
+        'command sh -c "echo {{release_info}}"',
+        'exec sh -c "echo {{release_info}}"',
+        'python -c "print({{release_info}})"',
+        'node --eval "console.log({{release_info}})"',
+        'nodejs -e "console.log({{release_info}})"',
+        'python -X dev -c "print({{release_info}})"',
+        'node --require preload -e "console.log({{release_info}})"',
+        'perl -I lib -e "print {{release_info}}"',
+        'ruby -I lib -e "puts {{release_info}}"',
+        "python -m {{provider}}",
+        "powershell -EncodedCommand {{release_info}}",
+        'bash --rcfile /fixed/rc -c "echo {{release_info}}"',
+        'sh -o vi -c "echo {{release_info}}"',
+        "python -X dev {{provider}}",
+        "node --require fixed-module {{provider}}",
+        "powershell -File {{provider}} {{release_info}}",
+        'perl5.38.2 -e "print {{release_info}}"',
+        'ruby3.4 -e "puts {{release_info}}"',
+        'php8.3 -r "echo {{release_info}};"',
+        'node20 -e "console.log({{release_info}})"',
+        'sudo ruby3.4 -e "puts {{release_info}}"',
+        'nice sh -c "echo {{release_info}}"',
+        'timeout 60 bash -c "echo {{release_info}}"',
+        '/usr/bin/nohup python3 -c "print({{release_info}})"',
+        'busybox sh -c "echo {{release_info}}"',
+        'nice -n 10 env sh -c "echo {{release_info}}"',
+        "nice {{subtitles}}",
+        "sudo {{subtitles}}",
+        "busybox {{subtitles}}",
+        "xargs {{subtitles}}",
+        'nice -n {{score}} /opt/scripts/postprocess.sh "{{subtitles}}"',
+        # A wrapper's option values and positional operands are data it consumes,
+        # not the program it runs, so a placeholder may not hide among them and
+        # then take the program position.
+        "sudo -u nobody {{release_info}} {{subtitles}}",
+        "timeout 60 {{provider}}",
+        "nice -n 10 {{provider}}",
+        "flock /tmp/lock {{provider}}",
+        "taskset 0x1 {{provider}}",
+        "gosu nobody {{provider}}",
+        "watch -n 5 {{provider}}",
+        'sudo awk "{{release_info}}" /tmp/input',
+        # su runs the text after -c through the target account's shell, so
+        # provider-supplied metadata there is shell code, not data.
+        'su nobody -s /bin/sh -c "echo {{release_info}}"',
+        "su root -c {{release_info}}",
+        'su -c "echo {{release_info}}"',
+        "su nobody -c'echo {{release_info}}'",
+    ],
+)
 def test_dynamic_code_wrappers_and_interpreters_are_rejected(template):
     with pytest.raises(ValueError):
-        render(template, release_info='; touch /tmp/never')
+        render(template, release_info="; touch /tmp/never")
 
 
 def test_fixed_interpreter_script_after_option_operand_can_receive_data():
-    assert render('python -X dev /opt/scripts/postprocess.py "{{release_info}}"',
-                  release_info='; $(id)') == [
-        'python', '-X', 'dev', '/opt/scripts/postprocess.py', '; $(id)',
+    assert render(
+        'python -X dev /opt/scripts/postprocess.py "{{release_info}}"',
+        release_info="; $(id)",
+    ) == [
+        "python",
+        "-X",
+        "dev",
+        "/opt/scripts/postprocess.py",
+        "; $(id)",
     ]
 
 
-@pytest.mark.parametrize('template, expected', [
-    ('nice -n 10 /opt/scripts/postprocess.sh "{{release_info}}"',
-     ['nice', '-n', '10', '/opt/scripts/postprocess.sh', '; $(id)']),
-    ('timeout 60 python3 /opt/scripts/postprocess.py "{{release_info}}"',
-     ['timeout', '60', 'python3', '/opt/scripts/postprocess.py', '; $(id)']),
-    ('perl5.38.2 /opt/scripts/postprocess.pl "{{release_info}}"',
-     ['perl5.38.2', '/opt/scripts/postprocess.pl', '; $(id)']),
-    # The operands sudo, taskset and watch consume before the program are not
-    # the program, so the fixed program still sits in the program position.
-    ('sudo -u nobody /opt/pp.sh "{{subtitles}}"',
-     ['sudo', '-u', 'nobody', '/opt/pp.sh', '/media/a show.en.srt']),
-    ('taskset -c 0-3 /opt/pp.sh "{{subtitles}}"',
-     ['taskset', '-c', '0-3', '/opt/pp.sh', '/media/a show.en.srt']),
-    ('taskset 0x1 /opt/pp.sh "{{subtitles}}"',
-     ['taskset', '0x1', '/opt/pp.sh', '/media/a show.en.srt']),
-    ('watch -x -n 5 /opt/pp.sh "{{subtitles}}"',
-     ['watch', '-x', '-n', '5', '/opt/pp.sh', '/media/a show.en.srt']),
-    # -x and --exec are watch flags, not options taking a value: the fixed
-    # program still sits in the program position behind them.
-    ('watch -x /opt/pp.sh "{{subtitles}}"',
-     ['watch', '-x', '/opt/pp.sh', '/media/a show.en.srt']),
-    # su without -c runs the fixed program as the named user, with no shell
-    # command text in the template.
-    ('su nobody /opt/pp.sh "{{subtitles}}"',
-     ['su', 'nobody', '/opt/pp.sh', '/media/a show.en.srt']),
-])
+@pytest.mark.parametrize(
+    "template, expected",
+    [
+        (
+            'nice -n 10 /opt/scripts/postprocess.sh "{{release_info}}"',
+            ["nice", "-n", "10", "/opt/scripts/postprocess.sh", "; $(id)"],
+        ),
+        (
+            'timeout 60 python3 /opt/scripts/postprocess.py "{{release_info}}"',
+            ["timeout", "60", "python3", "/opt/scripts/postprocess.py", "; $(id)"],
+        ),
+        (
+            'perl5.38.2 /opt/scripts/postprocess.pl "{{release_info}}"',
+            ["perl5.38.2", "/opt/scripts/postprocess.pl", "; $(id)"],
+        ),
+        # The operands sudo, taskset and watch consume before the program are not
+        # the program, so the fixed program still sits in the program position.
+        (
+            'sudo -u nobody /opt/pp.sh "{{subtitles}}"',
+            ["sudo", "-u", "nobody", "/opt/pp.sh", "/media/a show.en.srt"],
+        ),
+        (
+            'taskset -c 0-3 /opt/pp.sh "{{subtitles}}"',
+            ["taskset", "-c", "0-3", "/opt/pp.sh", "/media/a show.en.srt"],
+        ),
+        (
+            'taskset 0x1 /opt/pp.sh "{{subtitles}}"',
+            ["taskset", "0x1", "/opt/pp.sh", "/media/a show.en.srt"],
+        ),
+        (
+            'watch -x -n 5 /opt/pp.sh "{{subtitles}}"',
+            ["watch", "-x", "-n", "5", "/opt/pp.sh", "/media/a show.en.srt"],
+        ),
+        # -x and --exec are watch flags, not options taking a value: the fixed
+        # program still sits in the program position behind them.
+        (
+            'watch -x /opt/pp.sh "{{subtitles}}"',
+            ["watch", "-x", "/opt/pp.sh", "/media/a show.en.srt"],
+        ),
+        # su without -c runs the fixed program as the named user, with no shell
+        # command text in the template.
+        (
+            'su nobody /opt/pp.sh "{{subtitles}}"',
+            ["su", "nobody", "/opt/pp.sh", "/media/a show.en.srt"],
+        ),
+    ],
+)
 def test_wrapped_fixed_program_can_receive_data(template, expected):
-    assert render(template, release_info='; $(id)') == expected
+    assert render(template, release_info="; $(id)") == expected
 
 
 def test_raw_command_string_is_not_passed_to_popen():
-    with mock.patch('subtitles.post_processing.subprocess.Popen') as popen:
-        _postprocessing_locked('process --unsafe', '/media/a show.mkv')
+    with mock.patch("subtitles.post_processing.subprocess.Popen") as popen:
+        _postprocessing_locked("process --unsafe", "/media/a show.mkv")
     popen.assert_not_called()
 
 
 def test_expanded_argv_is_passed_to_popen_without_shell():
     child = mock.MagicMock()
-    child.communicate.return_value = ('', '')
-    with mock.patch('subtitles.post_processing.subprocess.Popen', return_value=child) as popen:
-        _postprocessing_locked(['process', '--name=a & b'], '/media/a show.mkv')
-    assert popen.call_args.args[0] == ['process', '--name=a & b']
-    assert popen.call_args.kwargs['shell'] is False
+    child.communicate.return_value = ("", "")
+    with mock.patch(
+        "subtitles.post_processing.subprocess.Popen", return_value=child
+    ) as popen:
+        _postprocessing_locked(["process", "--name=a & b"], "/media/a show.mkv")
+    assert popen.call_args.args[0] == ["process", "--name=a & b"]
+    assert popen.call_args.kwargs["shell"] is False
 
 
 class _FakeUpdate:
@@ -1686,56 +2410,97 @@ def settings_save(monkeypatch):
         def all(self):
             return rows
 
-    monkeypatch.setattr(config, 'write_config', lambda: saved.append(
-        (config.settings.general.use_postprocessing, config.settings.general.postprocessing_cmd)) or True)
-    monkeypatch.setattr(config, 'validate_log_regex', lambda: None)
-    monkeypatch.setitem(sys.modules, 'app.database', SimpleNamespace(
-        database=SimpleNamespace(execute=lambda _statement: _FakeRows()),
-        update=lambda _model: _FakeUpdate(), System=object,
-        select=lambda *columns: _FakeSelect(),
-        TableArrInstances=SimpleNamespace(name='name', options='options', enabled='enabled'),
-    ))
-    monkeypatch.setattr(settings.general, 'use_postprocessing', True)
-    monkeypatch.setattr(settings.general, 'postprocessing_cmd', '/scripts/pp.sh {{subtitles}}')
+    monkeypatch.setattr(
+        config,
+        "write_config",
+        lambda: (
+            saved.append(
+                (
+                    config.settings.general.use_postprocessing,
+                    config.settings.general.postprocessing_cmd,
+                )
+            )
+            or True
+        ),
+    )
+    monkeypatch.setattr(config, "validate_log_regex", lambda: None)
+    monkeypatch.setitem(
+        sys.modules,
+        "app.database",
+        SimpleNamespace(
+            database=SimpleNamespace(execute=lambda _statement: _FakeRows()),
+            update=lambda _model: _FakeUpdate(),
+            System=object,
+            select=lambda *columns: _FakeSelect(),
+            TableArrInstances=SimpleNamespace(
+                name="name", options="options", enabled="enabled"
+            ),
+        ),
+    )
+    monkeypatch.setattr(settings.general, "use_postprocessing", True)
+    monkeypatch.setattr(
+        settings.general, "postprocessing_cmd", "/scripts/pp.sh {{subtitles}}"
+    )
     return config, saved, rows
 
 
-@pytest.mark.parametrize('items', [
-    [('settings-general-postprocessing_cmd', ['/scripts/pp.sh {{subtitles}} | tee /tmp/log'])],
-    [('settings-general-use_postprocessing', ['true']),
-     ('settings-general-postprocessing_cmd', ['/scripts/pp.sh {{subtitles}} && other'])],
-])
+@pytest.mark.parametrize(
+    "items",
+    [
+        [
+            (
+                "settings-general-postprocessing_cmd",
+                ["/scripts/pp.sh {{subtitles}} | tee /tmp/log"],
+            )
+        ],
+        [
+            ("settings-general-use_postprocessing", ["true"]),
+            (
+                "settings-general-postprocessing_cmd",
+                ["/scripts/pp.sh {{subtitles}} && other"],
+            ),
+        ],
+    ],
+)
 def test_saving_a_shell_command_is_refused_with_a_clear_message(settings_save, items):
     config, saved, _ = settings_save
 
-    with pytest.raises(ValidationError, match='without a shell'):
+    with pytest.raises(ValidationError, match="without a shell"):
         config.save_settings(items)
 
     assert saved == []
-    assert settings.general.postprocessing_cmd == '/scripts/pp.sh {{subtitles}}'
+    assert settings.general.postprocessing_cmd == "/scripts/pp.sh {{subtitles}}"
 
 
-def test_turning_post_processing_on_checks_the_stored_command(settings_save, monkeypatch):
+def test_turning_post_processing_on_checks_the_stored_command(
+    settings_save, monkeypatch
+):
     config, saved, _ = settings_save
-    monkeypatch.setattr(settings.general, 'use_postprocessing', False)
-    monkeypatch.setattr(settings.general, 'postprocessing_cmd', '/scripts/pp.sh {{subtitles}} > /tmp/log')
+    monkeypatch.setattr(settings.general, "use_postprocessing", False)
+    monkeypatch.setattr(
+        settings.general,
+        "postprocessing_cmd",
+        "/scripts/pp.sh {{subtitles}} > /tmp/log",
+    )
 
-    with pytest.raises(ValidationError, match='without a shell'):
-        config.save_settings([('settings-general-use_postprocessing', ['true'])])
+    with pytest.raises(ValidationError, match="without a shell"):
+        config.save_settings([("settings-general-use_postprocessing", ["true"])])
 
     assert saved == []
     assert settings.general.use_postprocessing is False
 
 
-def test_turning_post_processing_on_with_a_blank_stored_command_is_refused(settings_save, monkeypatch):
+def test_turning_post_processing_on_with_a_blank_stored_command_is_refused(
+    settings_save, monkeypatch
+):
     """A blank stored command cannot run, so turning the toggle on has to name
     it rather than switch post-processing on to nothing."""
     config, saved, _ = settings_save
-    monkeypatch.setattr(settings.general, 'use_postprocessing', False)
-    monkeypatch.setattr(settings.general, 'postprocessing_cmd', '')
+    monkeypatch.setattr(settings.general, "use_postprocessing", False)
+    monkeypatch.setattr(settings.general, "postprocessing_cmd", "")
 
-    with pytest.raises(ValidationError, match='fixed executable path'):
-        config.save_settings([('settings-general-use_postprocessing', ['true'])])
+    with pytest.raises(ValidationError, match="fixed executable path"):
+        config.save_settings([("settings-general-use_postprocessing", ["true"])])
 
     assert saved == []
 
@@ -1745,70 +2510,138 @@ def test_turning_post_processing_on_checks_the_stored_instance_commands(settings
     the moment the global switch is turned on, so that save validates each
     stored own command instead of letting a broken one out of dormancy."""
     config, saved, rows = settings_save
-    rows.append(SimpleNamespace(
-        name='Anime',
-        options=json.dumps({'subtitle_settings': {'general': {'postprocessing_cmd': '/pp.sh {{subtitles}} | tee'}}})))
+    rows.append(
+        SimpleNamespace(
+            name="Anime",
+            options=json.dumps(
+                {
+                    "subtitle_settings": {
+                        "general": {"postprocessing_cmd": "/pp.sh {{subtitles}} | tee"}
+                    }
+                }
+            ),
+        )
+    )
 
-    with pytest.raises(ValidationError, match='Post-processing command for Anime'):
-        config.save_settings([('settings-general-use_postprocessing', ['true'])])
+    with pytest.raises(ValidationError, match="Post-processing command for Anime"):
+        config.save_settings([("settings-general-use_postprocessing", ["true"])])
 
     assert saved == []
 
 
-def test_enabling_post_processing_with_a_command_still_checks_the_stored_instance_commands(settings_save):
+def test_enabling_post_processing_with_a_command_still_checks_the_stored_instance_commands(
+    settings_save,
+):
     """The stored instance commands become effective with the global switch
     whether or not the same request also sets a global command, so the toggle
     in the request decides the instance checks, not the absence of a command.
     An instance command that only ran shell-free while the global toggle was
     off must not slip into an enabled configuration behind a valid new one."""
     config, saved, rows = settings_save
-    rows.append(SimpleNamespace(
-        name='Anime',
-        options=json.dumps({'subtitle_settings': {'general': {'postprocessing_cmd': '/pp.sh {{subtitles}} | tee'}}})))
+    rows.append(
+        SimpleNamespace(
+            name="Anime",
+            options=json.dumps(
+                {
+                    "subtitle_settings": {
+                        "general": {"postprocessing_cmd": "/pp.sh {{subtitles}} | tee"}
+                    }
+                }
+            ),
+        )
+    )
 
-    with pytest.raises(ValidationError, match='Post-processing command for Anime'):
-        config.save_settings([('settings-general-use_postprocessing', ['true']),
-                              ('settings-general-postprocessing_cmd', ['/scripts/pp.sh "{{subtitles}}"'])])
+    with pytest.raises(ValidationError, match="Post-processing command for Anime"):
+        config.save_settings(
+            [
+                ("settings-general-use_postprocessing", ["true"]),
+                (
+                    "settings-general-postprocessing_cmd",
+                    ['/scripts/pp.sh "{{subtitles}}"'],
+                ),
+            ]
+        )
 
     assert saved == []
 
 
-def test_turning_post_processing_on_accepts_valid_stored_instance_commands(settings_save):
+def test_turning_post_processing_on_accepts_valid_stored_instance_commands(
+    settings_save,
+):
     config, saved, rows = settings_save
-    rows.append(SimpleNamespace(
-        name='Anime',
-        options=json.dumps({'subtitle_settings': {'general': {'postprocessing_cmd': '/pp.sh "{{subtitles}}"'}}})))
+    rows.append(
+        SimpleNamespace(
+            name="Anime",
+            options=json.dumps(
+                {
+                    "subtitle_settings": {
+                        "general": {"postprocessing_cmd": '/pp.sh "{{subtitles}}"'}
+                    }
+                }
+            ),
+        )
+    )
 
-    config.save_settings([('settings-general-use_postprocessing', ['true'])])
+    config.save_settings([("settings-general-use_postprocessing", ["true"])])
 
     assert len(saved) == 1
 
 
-def test_a_submitted_command_is_checked_even_when_post_processing_is_off(settings_save, monkeypatch):
+def test_a_submitted_command_is_checked_even_when_post_processing_is_off(
+    settings_save, monkeypatch
+):
     """An enabled instance can inherit the global command while the global
     toggle is off, and a command that cannot run should not be stored at all,
     so a save that sets the command is refused whatever the toggle says."""
     config, saved, _ = settings_save
-    monkeypatch.setattr(settings.general, 'use_postprocessing', False)
+    monkeypatch.setattr(settings.general, "use_postprocessing", False)
 
-    with pytest.raises(ValidationError, match='without a shell'):
-        config.save_settings([('settings-general-postprocessing_cmd',
-                               ['/scripts/pp.sh {{subtitles}} | tee /tmp/log'])])
+    with pytest.raises(ValidationError, match="without a shell"):
+        config.save_settings(
+            [
+                (
+                    "settings-general-postprocessing_cmd",
+                    ["/scripts/pp.sh {{subtitles}} | tee /tmp/log"],
+                )
+            ]
+        )
 
     assert saved == []
     assert settings.general.use_postprocessing is False
 
 
-@pytest.mark.parametrize('items, expected', [
-    # A stored command from before the rule never blocks unrelated saves or switching it off.
-    ([('settings-general-page_size', ['50'])], (True, '/scripts/pp.sh {{subtitles}} | tee /tmp/log')),
-    ([('settings-general-use_postprocessing', ['false'])], (False, '/scripts/pp.sh {{subtitles}} | tee /tmp/log')),
-    ([('settings-general-postprocessing_cmd', ['/scripts/pp.sh "{{subtitles}}" "a | b"'])],
-     (True, '/scripts/pp.sh "{{subtitles}}" "a | b"')),
-])
-def test_valid_or_unrelated_saves_are_accepted(settings_save, monkeypatch, items, expected):
+@pytest.mark.parametrize(
+    "items, expected",
+    [
+        # A stored command from before the rule never blocks unrelated saves or switching it off.
+        (
+            [("settings-general-page_size", ["50"])],
+            (True, "/scripts/pp.sh {{subtitles}} | tee /tmp/log"),
+        ),
+        (
+            [("settings-general-use_postprocessing", ["false"])],
+            (False, "/scripts/pp.sh {{subtitles}} | tee /tmp/log"),
+        ),
+        (
+            [
+                (
+                    "settings-general-postprocessing_cmd",
+                    ['/scripts/pp.sh "{{subtitles}}" "a | b"'],
+                )
+            ],
+            (True, '/scripts/pp.sh "{{subtitles}}" "a | b"'),
+        ),
+    ],
+)
+def test_valid_or_unrelated_saves_are_accepted(
+    settings_save, monkeypatch, items, expected
+):
     config, saved, _ = settings_save
-    monkeypatch.setattr(settings.general, 'postprocessing_cmd', '/scripts/pp.sh {{subtitles}} | tee /tmp/log')
+    monkeypatch.setattr(
+        settings.general,
+        "postprocessing_cmd",
+        "/scripts/pp.sh {{subtitles}} | tee /tmp/log",
+    )
 
     config.save_settings(items)
 
@@ -1818,14 +2651,27 @@ def test_valid_or_unrelated_saves_are_accepted(settings_save, monkeypatch, items
 def test_instance_override_with_shell_syntax_is_refused():
     from arr_instances.subtitle_settings import validate_subtitle_settings
 
-    with pytest.raises(ValueError, match='without a shell'):
-        validate_subtitle_settings({'general': {'use_postprocessing': True,
-                                                'postprocessing_cmd': '/pp.sh {{subtitles}} | tee'}})
-    assert validate_subtitle_settings({'general': {'postprocessing_cmd': '/pp.sh "{{subtitles}}"'}}) == {
-        'general': {'postprocessing_cmd': '/pp.sh "{{subtitles}}"'}}
+    with pytest.raises(ValueError, match="without a shell"):
+        validate_subtitle_settings(
+            {
+                "general": {
+                    "use_postprocessing": True,
+                    "postprocessing_cmd": "/pp.sh {{subtitles}} | tee",
+                }
+            }
+        )
+    assert validate_subtitle_settings(
+        {"general": {"postprocessing_cmd": '/pp.sh "{{subtitles}}"'}}
+    ) == {"general": {"postprocessing_cmd": '/pp.sh "{{subtitles}}"'}}
     # A disabled override does not run, so its stored command is left alone.
-    validate_subtitle_settings({'general': {'use_postprocessing': False,
-                                            'postprocessing_cmd': '/pp.sh {{subtitles}} | tee'}})
+    validate_subtitle_settings(
+        {
+            "general": {
+                "use_postprocessing": False,
+                "postprocessing_cmd": "/pp.sh {{subtitles}} | tee",
+            }
+        }
+    )
 
 
 def test_stored_shell_commands_are_health_issues(migration_engine, monkeypatch):  # noqa: F811
@@ -1834,35 +2680,91 @@ def test_stored_shell_commands_are_health_issues(migration_engine, monkeypatch):
     from utilities import health
 
     Base.metadata.create_all(migration_engine)
-    blob = lambda general: json.dumps({'subtitle_settings': {'general': general}})  # noqa: E731
+    blob = lambda general: json.dumps({"subtitle_settings": {"general": general}})  # noqa: E731
     with sessionmaker(bind=migration_engine)() as session:
-        session.add_all([
-            TableArrInstances(id=1, kind='sonarr', stable_key='a', name='Anime', port=1, enabled=1,
-                              options=blob({'postprocessing_cmd': '/pp.sh {{subtitles}} && x'})),
-            TableArrInstances(id=2, kind='radarr', stable_key='b', name='Off', port=1, enabled=1,
-                              options=blob({'use_postprocessing': False,
-                                            'postprocessing_cmd': '/pp.sh {{subtitles}} | x'})),
-            TableArrInstances(id=3, kind='radarr', stable_key='c', name='Disabled', port=1, enabled=0,
-                              options=blob({'postprocessing_cmd': '/pp.sh {{subtitles}} | x'})),
-            TableArrInstances(id=4, kind='radarr', stable_key='d', name='Fine', port=1, enabled=1,
-                              options=blob({'postprocessing_cmd': '/pp.sh "{{subtitles}}"'})),
-            TableArrInstances(id=5, kind='radarr', stable_key='e', name='Inherits', port=1, enabled=1),
-            TableArrInstances(id=6, kind='sonarr', stable_key='f', name='Same', port=1, enabled=1,
-                              options=blob({'postprocessing_cmd': '/pp.sh {{subtitles}} && x'})),
-        ])
+        session.add_all(
+            [
+                TableArrInstances(
+                    id=1,
+                    kind="sonarr",
+                    stable_key="a",
+                    name="Anime",
+                    port=1,
+                    enabled=1,
+                    options=blob({"postprocessing_cmd": "/pp.sh {{subtitles}} && x"}),
+                ),
+                TableArrInstances(
+                    id=2,
+                    kind="radarr",
+                    stable_key="b",
+                    name="Off",
+                    port=1,
+                    enabled=1,
+                    options=blob(
+                        {
+                            "use_postprocessing": False,
+                            "postprocessing_cmd": "/pp.sh {{subtitles}} | x",
+                        }
+                    ),
+                ),
+                TableArrInstances(
+                    id=3,
+                    kind="radarr",
+                    stable_key="c",
+                    name="Disabled",
+                    port=1,
+                    enabled=0,
+                    options=blob({"postprocessing_cmd": "/pp.sh {{subtitles}} | x"}),
+                ),
+                TableArrInstances(
+                    id=4,
+                    kind="radarr",
+                    stable_key="d",
+                    name="Fine",
+                    port=1,
+                    enabled=1,
+                    options=blob({"postprocessing_cmd": '/pp.sh "{{subtitles}}"'}),
+                ),
+                TableArrInstances(
+                    id=5,
+                    kind="radarr",
+                    stable_key="e",
+                    name="Inherits",
+                    port=1,
+                    enabled=1,
+                ),
+                TableArrInstances(
+                    id=6,
+                    kind="sonarr",
+                    stable_key="f",
+                    name="Same",
+                    port=1,
+                    enabled=1,
+                    options=blob({"postprocessing_cmd": "/pp.sh {{subtitles}} && x"}),
+                ),
+            ]
+        )
         session.commit()
-        monkeypatch.setattr(health, 'database', session)
-        for switch in ('use_sonarr', 'use_radarr', 'use_sportarr'):
+        monkeypatch.setattr(health, "database", session)
+        for switch in ("use_sonarr", "use_radarr", "use_sportarr"):
             monkeypatch.setattr(settings.general, switch, False)
-        monkeypatch.setattr(settings.general, 'use_postprocessing', True)
-        monkeypatch.setattr(settings.general, 'postprocessing_cmd', '/pp.sh {{subtitles}} > /tmp/log')
+        monkeypatch.setattr(settings.general, "use_postprocessing", True)
+        monkeypatch.setattr(
+            settings.general, "postprocessing_cmd", "/pp.sh {{subtitles}} > /tmp/log"
+        )
 
-        issues = [item for item in health.get_health_issues() if 'Post-processing' in item['object']]
+        issues = [
+            item
+            for item in health.get_health_issues()
+            if "Post-processing" in item["object"]
+        ]
 
-    assert [item['object'] for item in issues] == [
-        'Post-processing command', 'Post-processing command for Anime',
-        'Post-processing command for Same']
-    assert all('without a shell' in item['issue'] for item in issues)
+    assert [item["object"] for item in issues] == [
+        "Post-processing command",
+        "Post-processing command for Anime",
+        "Post-processing command for Same",
+    ]
+    assert all("without a shell" in item["issue"] for item in issues)
 
 
 def test_blank_enabled_commands_are_health_issues(migration_engine, monkeypatch):  # noqa: F811
@@ -1871,30 +2773,67 @@ def test_blank_enabled_commands_are_health_issues(migration_engine, monkeypatch)
     from utilities import health
 
     Base.metadata.create_all(migration_engine)
-    blob = lambda general: json.dumps({'subtitle_settings': {'general': general}})  # noqa: E731
+    blob = lambda general: json.dumps({"subtitle_settings": {"general": general}})  # noqa: E731
     with sessionmaker(bind=migration_engine)() as session:
-        session.add_all([
-            TableArrInstances(id=1, kind='sonarr', stable_key='a', name='Own blank', port=1, enabled=1,
-                              options=blob({'use_postprocessing': True, 'postprocessing_cmd': '  '})),
-            TableArrInstances(id=2, kind='radarr', stable_key='b', name='Off blank', port=1, enabled=1,
-                              options=blob({'use_postprocessing': False, 'postprocessing_cmd': ''})),
-            TableArrInstances(id=3, kind='radarr', stable_key='c', name='Inherits blank', port=1, enabled=1,
-                              options=blob({'use_postprocessing': True})),
-        ])
+        session.add_all(
+            [
+                TableArrInstances(
+                    id=1,
+                    kind="sonarr",
+                    stable_key="a",
+                    name="Own blank",
+                    port=1,
+                    enabled=1,
+                    options=blob(
+                        {"use_postprocessing": True, "postprocessing_cmd": "  "}
+                    ),
+                ),
+                TableArrInstances(
+                    id=2,
+                    kind="radarr",
+                    stable_key="b",
+                    name="Off blank",
+                    port=1,
+                    enabled=1,
+                    options=blob(
+                        {"use_postprocessing": False, "postprocessing_cmd": ""}
+                    ),
+                ),
+                TableArrInstances(
+                    id=3,
+                    kind="radarr",
+                    stable_key="c",
+                    name="Inherits blank",
+                    port=1,
+                    enabled=1,
+                    options=blob({"use_postprocessing": True}),
+                ),
+            ]
+        )
         session.commit()
-        monkeypatch.setattr(health, 'database', session)
-        for switch in ('use_sonarr', 'use_radarr', 'use_sportarr'):
+        monkeypatch.setattr(health, "database", session)
+        for switch in ("use_sonarr", "use_radarr", "use_sportarr"):
             monkeypatch.setattr(settings.general, switch, False)
-        monkeypatch.setattr(settings.general, 'use_postprocessing', True)
-        monkeypatch.setattr(settings.general, 'postprocessing_cmd', '')
+        monkeypatch.setattr(settings.general, "use_postprocessing", True)
+        monkeypatch.setattr(settings.general, "postprocessing_cmd", "")
 
-        issues = [item for item in health.get_health_issues() if 'Post-processing' in item['object']]
+        issues = [
+            item
+            for item in health.get_health_issues()
+            if "Post-processing" in item["object"]
+        ]
 
     # The instance inheriting the blank global command is already named by the
     # global line, and one line is enough for it.
     assert issues == [
-        {'object': 'Post-processing command', 'issue': 'Post-processing is on with no command'},
-        {'object': 'Post-processing command for Own blank', 'issue': 'Post-processing is on with no command'},
+        {
+            "object": "Post-processing command",
+            "issue": "Post-processing is on with no command",
+        },
+        {
+            "object": "Post-processing command for Own blank",
+            "issue": "Post-processing is on with no command",
+        },
     ]
 
 
@@ -1902,10 +2841,10 @@ def test_interpreter_family_stays_linear_on_pathological_50k_input():
     import time
     from utilities.post_processing import _interpreter_family
 
-    assert _interpreter_family('python3.14') == 'python'
-    assert _interpreter_family('perl5.38.2') == 'perl'
+    assert _interpreter_family("python3.14") == "python"
+    assert _interpreter_family("perl5.38.2") == "perl"
 
-    payload = ('0.' * 25000) + 'a'
+    payload = ("0." * 25000) + "a"
     start = time.perf_counter()
     assert _interpreter_family(payload) == payload
     assert (time.perf_counter() - start) * 1000 < 50.0

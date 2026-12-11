@@ -89,8 +89,9 @@ def launcher_script(python, shim):
     Both paths are quoted: /bin/sh splits on whitespace, and an install path
     with a space in it is ordinary rather than exotic.
     """
-    return "#!/bin/sh\nexec {python} {shim} \"$@\"\n".format(
-        python=shlex.quote(python), shim=shlex.quote(shim),
+    return '#!/bin/sh\nexec {python} {shim} "$@"\n'.format(
+        python=shlex.quote(python),
+        shim=shlex.quote(shim),
     )
 
 
@@ -144,8 +145,9 @@ def _claim(directory):
     """
     import fcntl
 
-    fd = os.open(os.path.join(directory, LAUNCHER_CLAIM_NAME),
-                 os.O_CREAT | os.O_RDWR, 0o600)
+    fd = os.open(
+        os.path.join(directory, LAUNCHER_CLAIM_NAME), os.O_CREAT | os.O_RDWR, 0o600
+    )
     try:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
@@ -307,8 +309,9 @@ def ensure_launcher():
         for parent in _writable_directories():
             directory = staging = None
             try:
-                staging = tempfile.mkdtemp(prefix=LAUNCHER_STAGING_PREFIX,
-                                           dir=_ensure(parent))
+                staging = tempfile.mkdtemp(
+                    prefix=LAUNCHER_STAGING_PREFIX, dir=_ensure(parent)
+                )
                 # Claim it, THEN give it a name the sweep looks at. A directory
                 # created directly under LAUNCHER_PREFIX is visible to another
                 # process's sweep before this one can hold it, and the rename is
@@ -316,11 +319,17 @@ def ensure_launcher():
                 _LAUNCHER_CLAIM_FD = _claim(staging)
                 directory = os.path.join(
                     parent,
-                    LAUNCHER_PREFIX + os.path.basename(staging)[len(LAUNCHER_STAGING_PREFIX):])
+                    LAUNCHER_PREFIX
+                    + os.path.basename(staging)[len(LAUNCHER_STAGING_PREFIX) :],
+                )
                 os.rename(staging, directory)
                 _LAUNCHER_PATH = _install_launcher(directory, content)
             except Exception:
-                logger.debug("Could not install the alass ffprobe shim in %s", parent, exc_info=True)
+                logger.debug(
+                    "Could not install the alass ffprobe shim in %s",
+                    parent,
+                    exc_info=True,
+                )
                 # Nothing remembers the failure, so every sync retries this. Each
                 # retry leaving its private directory behind would leak inodes.
                 _release_claim()

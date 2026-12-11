@@ -7,12 +7,21 @@ from types import SimpleNamespace
 import pytest
 import requests
 from provider_hub.worker import WorkerError
-from subliminal.exceptions import (AuthenticationError, ConfigurationError, DownloadLimitExceeded,
-                                  ServiceUnavailable)
+from subliminal.exceptions import (
+    AuthenticationError,
+    ConfigurationError,
+    DownloadLimitExceeded,
+    ServiceUnavailable,
+)
 from subliminal_patch import core as patch_core
 from subliminal_patch.core import Language
-from subliminal_patch.exceptions import (APIThrottled, ForbiddenError, IPAddressBlocked, SearchLimitReached,
-                                         TooManyRequests)
+from subliminal_patch.exceptions import (
+    APIThrottled,
+    ForbiddenError,
+    IPAddressBlocked,
+    SearchLimitReached,
+    TooManyRequests,
+)
 
 from app import get_providers
 
@@ -182,7 +191,9 @@ def test_native_subtitle_pool_uses_provider_language_hook(monkeypatch):
             captured.update(kwargs)
 
     monkeypatch.setattr(subtitle_pool, "provider_pool", lambda: CapturingPool)
-    monkeypatch.setattr(subtitle_pool, "get_providers_sorted", lambda: ["opensubtitlescom"])
+    monkeypatch.setattr(
+        subtitle_pool, "get_providers_sorted", lambda: ["opensubtitlescom"]
+    )
     monkeypatch.setattr(subtitle_pool, "get_providers_auth", lambda: {})
     monkeypatch.setattr(subtitle_pool, "get_blacklist", lambda: [])
     monkeypatch.setattr(subtitle_pool, "get_blacklist_movie", lambda: [])
@@ -234,7 +245,10 @@ class TestProviderIsUsable:
     def test_disabled_provider_becomes_usable_when_reenabled(self, monkeypatch):
         monkeypatch.setattr(get_providers.settings.general, "enabled_providers", [])
         monkeypatch.setattr(
-            get_providers.settings.general, "disabled_providers", ["podnapisi"], raising=False
+            get_providers.settings.general,
+            "disabled_providers",
+            ["podnapisi"],
+            raising=False,
         )
         monkeypatch.setattr(get_providers, "tp", {})
 
@@ -293,19 +307,24 @@ class TestProviderIsUsable:
         )
         until = datetime.datetime.now() + datetime.timedelta(hours=1)
         monkeypatch.setattr(
-            get_providers, "tp", {"opensubtitlescom": ("WorkerError", until, "5 minutes")}
+            get_providers,
+            "tp",
+            {"opensubtitlescom": ("WorkerError", until, "5 minutes")},
         )
         # The hub registration gate is once per process, and the provider-hub tests
         # in this same pytest process need it still unconsumed so their state file is
         # read when they set it. This test is about the level of the throttle line.
-        monkeypatch.setattr(get_providers, "_ensure_provider_hub_registered", lambda: None)
+        monkeypatch.setattr(
+            get_providers, "_ensure_provider_hub_registered", lambda: None
+        )
 
         with caplog.at_level(logging.INFO):
             # None, not [], is how an empty provider list comes back.
             assert get_providers.get_providers() is None
 
         record = next(
-            record for record in caplog.records
+            record
+            for record in caplog.records
             if "Not using opensubtitlescom" in record.getMessage()
         )
         assert record.levelno == logging.INFO
@@ -370,7 +389,8 @@ class TestProviderHubSettingsOverlay:
             get_providers.get_providers_auth()
 
         reports = [
-            record for record in caplog.records
+            record
+            for record in caplog.records
             if "Refusing to read the plex settings section" in record.getMessage()
         ]
         assert len(reports) == 1
@@ -386,7 +406,9 @@ class TestProviderHubSettingsOverlay:
 
         assert auth["overlayhub"]["apikey"] == "typed-into-the-settings-card"
 
-    def test_an_empty_section_collection_is_not_laid_into_the_worker_config(self, monkeypatch):
+    def test_an_empty_section_collection_is_not_laid_into_the_worker_config(
+        self, monkeypatch
+    ):
         # An empty list or dict at a declared field is an absent value, not
         # a supplied one: laying it over the stored config would hand the
         # plugin the empty collection in place of its configured value.
@@ -431,7 +453,8 @@ def test_concurrent_recorders_do_not_race_on_the_staging_file(monkeypatch, tmp_p
     def record(index):
         try:
             get_providers.set_throttled_providers(
-                {f"provider_{index}": ("APIThrottled", until, "10 minutes")})
+                {f"provider_{index}": ("APIThrottled", until, "10 minutes")}
+            )
         except Exception as error:
             # Catching everything is the point: none must escape.
             failures.append(error)
@@ -446,7 +469,9 @@ def test_concurrent_recorders_do_not_race_on_the_staging_file(monkeypatch, tmp_p
     assert (tmp_path / "config" / "throttled_providers.dat").exists()
 
 
-def test_recording_a_throttle_never_walks_a_table_another_thread_is_resizing(monkeypatch, tmp_path):
+def test_recording_a_throttle_never_walks_a_table_another_thread_is_resizing(
+    monkeypatch, tmp_path
+):
     """The staging file is only half of it. provider_throttle hands the shared
     table straight to the writer, so a second recorder adding its own provider
     mid-serialization raises "dictionary changed size during iteration", and
@@ -483,7 +508,9 @@ def test_recording_a_throttle_never_walks_a_table_another_thread_is_resizing(mon
     assert set(get_providers.tp) == set(names)
 
 
-def test_a_fresh_backoff_recorded_mid_sweep_is_not_released_by_the_stale_read(monkeypatch, tmp_path):
+def test_a_fresh_backoff_recorded_mid_sweep_is_not_released_by_the_stale_read(
+    monkeypatch, tmp_path
+):
     """get_providers() reads the table, finds an entry expired, then removes
     it. A provider future recording a fresh backoff between those two steps had
     its deadline deleted on the strength of the one it replaced, and the
@@ -496,7 +523,9 @@ def test_a_fresh_backoff_recorded_mid_sweep_is_not_released_by_the_stale_read(mo
     name = "sweep_racer"
     expired = datetime.datetime.now() - datetime.timedelta(minutes=1)
     fresh = datetime.datetime.now() + datetime.timedelta(minutes=30)
-    monkeypatch.setattr(get_providers, "tp", {name: ("APIThrottled", expired, "10 minutes")})
+    monkeypatch.setattr(
+        get_providers, "tp", {name: ("APIThrottled", expired, "10 minutes")}
+    )
     monkeypatch.setattr(get_providers.settings.general, "enabled_providers", [name])
     monkeypatch.setattr(get_providers.provider_registry, "names", lambda: [name])
     monkeypatch.setattr(get_providers, "_ensure_provider_hub_registered", lambda: None)
@@ -537,18 +566,28 @@ def test_a_provider_asking_for_longer_than_its_class_gets_it(monkeypatch, tmp_pa
     monkeypatch.setattr(get_providers, "tp", {})
     monkeypatch.setattr(get_providers, "throttle_count", {})
     monkeypatch.setattr(get_providers, "event_stream", lambda *args, **kwargs: None)
-    monkeypatch.setattr(get_providers.settings.general, "enabled_providers", ["patient_provider"])
-    monkeypatch.setattr(get_providers.provider_registry, "names", lambda: ["patient_provider"])
+    monkeypatch.setattr(
+        get_providers.settings.general, "enabled_providers", ["patient_provider"]
+    )
+    monkeypatch.setattr(
+        get_providers.provider_registry, "names", lambda: ["patient_provider"]
+    )
 
-    get_providers.provider_throttle("patient_provider", APIThrottled(retry_after=3600), wait=False)
+    get_providers.provider_throttle(
+        "patient_provider", APIThrottled(retry_after=3600), wait=False
+    )
 
     _reason, until, description = get_providers.tp["patient_provider"]
     remaining = (until - datetime.datetime.now()).total_seconds()
-    assert 3400 < remaining < 3700, "the class duration undercut what the provider asked for"
+    assert 3400 < remaining < 3700, (
+        "the class duration undercut what the provider asked for"
+    )
     assert description == "60 minutes"
 
 
-def test_a_short_retry_after_does_not_undercut_the_class_duration(monkeypatch, tmp_path):
+def test_a_short_retry_after_does_not_undercut_the_class_duration(
+    monkeypatch, tmp_path
+):
     """The longer of the two, not the header unconditionally."""
     import datetime
     from subliminal_patch.exceptions import APIThrottled
@@ -558,10 +597,16 @@ def test_a_short_retry_after_does_not_undercut_the_class_duration(monkeypatch, t
     monkeypatch.setattr(get_providers, "tp", {})
     monkeypatch.setattr(get_providers, "throttle_count", {})
     monkeypatch.setattr(get_providers, "event_stream", lambda *args, **kwargs: None)
-    monkeypatch.setattr(get_providers.settings.general, "enabled_providers", ["hasty_provider"])
-    monkeypatch.setattr(get_providers.provider_registry, "names", lambda: ["hasty_provider"])
+    monkeypatch.setattr(
+        get_providers.settings.general, "enabled_providers", ["hasty_provider"]
+    )
+    monkeypatch.setattr(
+        get_providers.provider_registry, "names", lambda: ["hasty_provider"]
+    )
 
-    get_providers.provider_throttle("hasty_provider", APIThrottled(retry_after=5), wait=False)
+    get_providers.provider_throttle(
+        "hasty_provider", APIThrottled(retry_after=5), wait=False
+    )
 
     _reason, until, description = get_providers.tp["hasty_provider"]
     remaining = (until - datetime.datetime.now()).total_seconds()
@@ -581,15 +626,25 @@ def test_the_later_of_two_concurrent_deadlines_is_the_one_kept(monkeypatch, tmp_
     monkeypatch.setattr(get_providers, "tp", {})
     monkeypatch.setattr(get_providers, "throttle_count", {})
     monkeypatch.setattr(get_providers, "event_stream", lambda *args, **kwargs: None)
-    monkeypatch.setattr(get_providers.settings.general, "enabled_providers", ["two_at_once"])
-    monkeypatch.setattr(get_providers.provider_registry, "names", lambda: ["two_at_once"])
+    monkeypatch.setattr(
+        get_providers.settings.general, "enabled_providers", ["two_at_once"]
+    )
+    monkeypatch.setattr(
+        get_providers.provider_registry, "names", lambda: ["two_at_once"]
+    )
 
-    get_providers.provider_throttle("two_at_once", APIThrottled(retry_after=3600), wait=False)
-    get_providers.provider_throttle("two_at_once", APIThrottled("slow down"), wait=False)
+    get_providers.provider_throttle(
+        "two_at_once", APIThrottled(retry_after=3600), wait=False
+    )
+    get_providers.provider_throttle(
+        "two_at_once", APIThrottled("slow down"), wait=False
+    )
 
     _reason, until, description = get_providers.tp["two_at_once"]
     remaining = (until - datetime.datetime.now()).total_seconds()
-    assert 3400 < remaining < 3700, "a shorter concurrent record replaced the longer one"
+    assert 3400 < remaining < 3700, (
+        "a shorter concurrent record replaced the longer one"
+    )
     assert description == "60 minutes"
 
 
@@ -623,48 +678,197 @@ def _throttle_test_state(monkeypatch, tmp_path, name="fixture_provider"):
 _COUNT_GATED_REASONS = {"TooManyRequests", "ServiceUnavailable", "APIThrottled"}
 
 
-@pytest.mark.parametrize("error,words,description,seconds,reason", [
-    (DownloadLimitExceeded("fixture quota"), "download quota reached", "3 hours", 3 * 3600,
-     "DownloadLimitExceeded"),
-    (TooManyRequests("fixture rate"), "rate limited", "1 hour", 3600, "TooManyRequests"),
-    (APIThrottled("fixture throttle"), "rate limited", "10 minutes", 600, "APIThrottled"),
-    (ServiceUnavailable("fixture outage"), "service unavailable", "20 minutes", 1200, "ServiceUnavailable"),
-    (AuthenticationError("fixture auth"), "authentication failed", "12 hours", 12 * 3600, "AuthenticationError"),
-    (ConfigurationError("fixture config"), "configuration invalid", "12 hours", 12 * 3600, "ConfigurationError"),
-    (requests.exceptions.Timeout("fixture timeout"), "timed out", "1 hour", 3600, "Timeout"),
-    (socket.timeout("fixture socket timeout"), "timed out", "1 hour", 3600, "TimeoutError"),
-    (requests.exceptions.ConnectionError("fixture connection"), "connection failure", "10 minutes", 600,
-     "ConnectionError"),
-    (ForbiddenError("fixture refused"), "request refused by the provider", "10 minutes", 600, "ForbiddenError"),
-    (IPAddressBlocked("fixture blocked address"), "address blocked by the provider", "10 minutes", 600,
-     "IPAddressBlocked"),
-    (SearchLimitReached("fixture search limit"), "search limit reached", "10 minutes", 600, "SearchLimitReached"),
-    (WorkerError("fixture plugin quota", remote_class_name="DownloadLimitExceeded", code="provider"),
-     "download quota reached", "10 minutes", 600, "WorkerError"),
-    (WorkerError("fixture refused login", remote_class_name="PermissionError", code="provider"),
-     "access refused by the provider", "10 minutes", 600, "WorkerError"),
-    (WorkerError("fixture blocked", remote_class_name="IPAddressBlocked", code="provider"),
-     "address blocked by the provider", "10 minutes", 600, "WorkerError"),
-    (WorkerError("fixture search limit", remote_class_name="SearchLimitReached", code="provider"),
-     "search limit reached", "10 minutes", 600, "WorkerError"),
-    (WorkerError("fixture blocked by cloudflare", remote_class_name="CloudflareBlockedError", code="provider"),
-     "automated access blocked", "10 minutes", 600, "WorkerError"),
-    (WorkerError("fixture plugin timeout", remote_class_name="TimeoutError", code="provider"),
-     "timed out", "10 minutes", 600, "WorkerError"),
-    (WorkerError("fixture unreachable", remote_class_name="URLError", code="provider"),
-     "connection failure", "10 minutes", 600, "WorkerError"),
-    (WorkerError("fixture deadline", code="timeout"), "timed out", "1 hour", 3600, "Timeout"),
-    (WorkerError("fixture worker connection", remote_class_name="ConnectionError", code="provider"),
-     "connection failure", "10 minutes", 600, "ConnectionError"),
-])
+@pytest.mark.parametrize(
+    "error,words,description,seconds,reason",
+    [
+        (
+            DownloadLimitExceeded("fixture quota"),
+            "download quota reached",
+            "3 hours",
+            3 * 3600,
+            "DownloadLimitExceeded",
+        ),
+        (
+            TooManyRequests("fixture rate"),
+            "rate limited",
+            "1 hour",
+            3600,
+            "TooManyRequests",
+        ),
+        (
+            APIThrottled("fixture throttle"),
+            "rate limited",
+            "10 minutes",
+            600,
+            "APIThrottled",
+        ),
+        (
+            ServiceUnavailable("fixture outage"),
+            "service unavailable",
+            "20 minutes",
+            1200,
+            "ServiceUnavailable",
+        ),
+        (
+            AuthenticationError("fixture auth"),
+            "authentication failed",
+            "12 hours",
+            12 * 3600,
+            "AuthenticationError",
+        ),
+        (
+            ConfigurationError("fixture config"),
+            "configuration invalid",
+            "12 hours",
+            12 * 3600,
+            "ConfigurationError",
+        ),
+        (
+            requests.exceptions.Timeout("fixture timeout"),
+            "timed out",
+            "1 hour",
+            3600,
+            "Timeout",
+        ),
+        (
+            socket.timeout("fixture socket timeout"),
+            "timed out",
+            "1 hour",
+            3600,
+            "TimeoutError",
+        ),
+        (
+            requests.exceptions.ConnectionError("fixture connection"),
+            "connection failure",
+            "10 minutes",
+            600,
+            "ConnectionError",
+        ),
+        (
+            ForbiddenError("fixture refused"),
+            "request refused by the provider",
+            "10 minutes",
+            600,
+            "ForbiddenError",
+        ),
+        (
+            IPAddressBlocked("fixture blocked address"),
+            "address blocked by the provider",
+            "10 minutes",
+            600,
+            "IPAddressBlocked",
+        ),
+        (
+            SearchLimitReached("fixture search limit"),
+            "search limit reached",
+            "10 minutes",
+            600,
+            "SearchLimitReached",
+        ),
+        (
+            WorkerError(
+                "fixture plugin quota",
+                remote_class_name="DownloadLimitExceeded",
+                code="provider",
+            ),
+            "download quota reached",
+            "10 minutes",
+            600,
+            "WorkerError",
+        ),
+        (
+            WorkerError(
+                "fixture refused login",
+                remote_class_name="PermissionError",
+                code="provider",
+            ),
+            "access refused by the provider",
+            "10 minutes",
+            600,
+            "WorkerError",
+        ),
+        (
+            WorkerError(
+                "fixture blocked", remote_class_name="IPAddressBlocked", code="provider"
+            ),
+            "address blocked by the provider",
+            "10 minutes",
+            600,
+            "WorkerError",
+        ),
+        (
+            WorkerError(
+                "fixture search limit",
+                remote_class_name="SearchLimitReached",
+                code="provider",
+            ),
+            "search limit reached",
+            "10 minutes",
+            600,
+            "WorkerError",
+        ),
+        (
+            WorkerError(
+                "fixture blocked by cloudflare",
+                remote_class_name="CloudflareBlockedError",
+                code="provider",
+            ),
+            "automated access blocked",
+            "10 minutes",
+            600,
+            "WorkerError",
+        ),
+        (
+            WorkerError(
+                "fixture plugin timeout",
+                remote_class_name="TimeoutError",
+                code="provider",
+            ),
+            "timed out",
+            "10 minutes",
+            600,
+            "WorkerError",
+        ),
+        (
+            WorkerError(
+                "fixture unreachable", remote_class_name="URLError", code="provider"
+            ),
+            "connection failure",
+            "10 minutes",
+            600,
+            "WorkerError",
+        ),
+        (
+            WorkerError("fixture deadline", code="timeout"),
+            "timed out",
+            "1 hour",
+            3600,
+            "Timeout",
+        ),
+        (
+            WorkerError(
+                "fixture worker connection",
+                remote_class_name="ConnectionError",
+                code="provider",
+            ),
+            "connection failure",
+            "10 minutes",
+            600,
+            "ConnectionError",
+        ),
+    ],
+)
 def test_an_expected_failure_writes_one_line_and_the_unchanged_backoff(
-        monkeypatch, tmp_path, caplog, error, words, description, seconds, reason):
+    monkeypatch, tmp_path, caplog, error, words, description, seconds, reason
+):
     name = _throttle_test_state(monkeypatch, tmp_path)
     if reason in _COUNT_GATED_REASONS:
         # Counted classes record only on their fifth failure in two minutes;
         # stand on the fourth so the row exercises the recording path.
         get_providers.throttle_count[name] = {
-            "count": 4, "time": datetime.datetime.now() + datetime.timedelta(seconds=120)}
+            "count": 4,
+            "time": datetime.datetime.now() + datetime.timedelta(seconds=120),
+        }
 
     before = datetime.datetime.now()
     with caplog.at_level(logging.WARNING):
@@ -675,9 +879,13 @@ def test_an_expected_failure_writes_one_line_and_the_unchanged_backoff(
     assert stored_reason == reason
     assert stored_description == description
     expected_delay = datetime.timedelta(seconds=seconds)
-    assert before + expected_delay <= until <= after + expected_delay, "the backoff moved"
+    assert before + expected_delay <= until <= after + expected_delay, (
+        "the backoff moved"
+    )
 
-    warnings = [record for record in caplog.records if record.levelno == logging.WARNING]
+    warnings = [
+        record for record in caplog.records if record.levelno == logging.WARNING
+    ]
     assert len(warnings) == 1, "an expected failure wrote more than its one line"
     record = warnings[0]
     assert record.exc_info is None
@@ -688,14 +896,23 @@ def test_an_expected_failure_writes_one_line_and_the_unchanged_backoff(
     assert until.strftime("%y/%m/%d %H:%M") in message
 
 
-@pytest.mark.parametrize("error,words,class_name", [
-    (TooManyRequests("fixture rate"), "rate limited", "TooManyRequests"),
-    (ServiceUnavailable("fixture outage"), "service unavailable", "ServiceUnavailable"),
-    (APIThrottled("fixture throttle"), "rate limited", "APIThrottled"),
-], ids=["rate_limit", "service_unavailable", "api_throttle"])
+@pytest.mark.parametrize(
+    "error,words,class_name",
+    [
+        (TooManyRequests("fixture rate"), "rate limited", "TooManyRequests"),
+        (
+            ServiceUnavailable("fixture outage"),
+            "service unavailable",
+            "ServiceUnavailable",
+        ),
+        (APIThrottled("fixture throttle"), "rate limited", "APIThrottled"),
+    ],
+    ids=["rate_limit", "service_unavailable", "api_throttle"],
+)
 @pytest.mark.parametrize("operation", ["search", "download"])
-def test_a_count_gated_failure_writes_one_line_and_no_backoff(monkeypatch, tmp_path, caplog, operation, error,
-                                                               words, class_name):
+def test_a_count_gated_failure_writes_one_line_and_no_backoff(
+    monkeypatch, tmp_path, caplog, operation, error, words, class_name
+):
     """While the gate has not tripped, the one line says the reason in words
     with its class, the attempt count and that the pool leaves the provider
     out until its next refresh; the wait itself is the gate's timing and does
@@ -704,10 +921,14 @@ def test_a_count_gated_failure_writes_one_line_and_no_backoff(monkeypatch, tmp_p
     monkeypatch.setattr(get_providers.time, "sleep", lambda seconds: None)
 
     with caplog.at_level(logging.WARNING):
-        assert get_providers.provider_throttle(name, error, operation=operation) is False
+        assert (
+            get_providers.provider_throttle(name, error, operation=operation) is False
+        )
 
     assert name not in get_providers.tp
-    warnings = [record for record in caplog.records if record.levelno == logging.WARNING]
+    warnings = [
+        record for record in caplog.records if record.levelno == logging.WARNING
+    ]
     assert len(warnings) == 1
     message = warnings[0].getMessage()
     assert f"Provider {name} {operation} failed: {words} ({class_name})" in message
@@ -716,16 +937,32 @@ def test_a_count_gated_failure_writes_one_line_and_no_backoff(monkeypatch, tmp_p
     assert "next refresh" in message
 
 
-def test_a_worker_connection_failure_earns_the_providers_own_connection_backoff(monkeypatch, tmp_path):
+def test_a_worker_connection_failure_earns_the_providers_own_connection_backoff(
+    monkeypatch, tmp_path
+):
     """A plugin worker's ConnectionError reaches the table as a WorkerError
     carrying the remote class name. It has to read the same per-provider
     duration the same failure raised in process would, not the generic one."""
     name = _throttle_test_state(monkeypatch, tmp_path)
-    monkeypatch.setattr(get_providers, "provider_throttle_map", lambda: {
-        "default": {},
-        name: {requests.exceptions.ConnectionError: (datetime.timedelta(minutes=5), "5 minutes")}})
+    monkeypatch.setattr(
+        get_providers,
+        "provider_throttle_map",
+        lambda: {
+            "default": {},
+            name: {
+                requests.exceptions.ConnectionError: (
+                    datetime.timedelta(minutes=5),
+                    "5 minutes",
+                )
+            },
+        },
+    )
 
-    error = WorkerError("fixture worker connection", remote_class_name="ConnectionError", code="provider")
+    error = WorkerError(
+        "fixture worker connection",
+        remote_class_name="ConnectionError",
+        code="provider",
+    )
     assert get_providers.provider_throttle(name, error) is True
 
     reason, _until, description = get_providers.tp[name]
@@ -736,11 +973,14 @@ def _legacy_entry(reason):
     return (reason, datetime.datetime.now() + datetime.timedelta(hours=12), "12 hours")
 
 
-def test_correcting_credentials_clears_a_throttle_stored_under_an_auth_subclass(monkeypatch, tmp_path):
+def test_correcting_credentials_clears_a_throttle_stored_under_an_auth_subclass(
+    monkeypatch, tmp_path
+):
     """A throttle is stored under the concrete class name, so a provider that
     raised a subclass of AuthenticationError sits in the table under that
     name. The credential reset has to match the hierarchy, not three literals,
     and an entry written by an older build must be matched the same way."""
+
     class _FixtureUnauthorized(AuthenticationError):
         pass
 
@@ -757,29 +997,36 @@ def test_correcting_credentials_clears_a_throttle_stored_under_an_auth_subclass(
         assert name not in get_providers.tp
 
 
-def test_the_bulk_credential_reset_drops_auth_subclasses_and_keeps_the_rest(monkeypatch, tmp_path):
+def test_the_bulk_credential_reset_drops_auth_subclasses_and_keeps_the_rest(
+    monkeypatch, tmp_path
+):
     _throttle_test_state(monkeypatch, tmp_path)
     names = ["subclassed", "base", "paid", "rate", "unknown"]
     monkeypatch.setattr(get_providers.settings.general, "enabled_providers", names)
     monkeypatch.setattr(get_providers.provider_registry, "names", lambda: names)
-    get_providers.tp.update({
-        "subclassed": _legacy_entry("Unauthorized"),
-        "base": _legacy_entry("AuthenticationError"),
-        "paid": _legacy_entry("PaymentRequired"),
-        "rate": _legacy_entry("TooManyRequests"),
-        "unknown": _legacy_entry("SomethingElseEntirely"),
-    })
+    get_providers.tp.update(
+        {
+            "subclassed": _legacy_entry("Unauthorized"),
+            "base": _legacy_entry("AuthenticationError"),
+            "paid": _legacy_entry("PaymentRequired"),
+            "rate": _legacy_entry("TooManyRequests"),
+            "unknown": _legacy_entry("SomethingElseEntirely"),
+        }
+    )
 
     get_providers.reset_throttled_providers(only_auth_or_conf_error=True)
 
     assert sorted(get_providers.tp) == ["rate", "unknown"]
 
 
-def test_a_throttle_file_from_an_older_build_still_reads_after_the_reset_change(monkeypatch, tmp_path):
+def test_a_throttle_file_from_an_older_build_still_reads_after_the_reset_change(
+    monkeypatch, tmp_path
+):
     name = _throttle_test_state(monkeypatch, tmp_path)
     until = datetime.datetime.now() + datetime.timedelta(hours=12)
     (tmp_path / "config" / "throttled_providers.dat").write_text(
-        '{"%s": ["Unauthorized", "%s", "12 hours"]}' % (name, until.isoformat()))
+        '{"%s": ["Unauthorized", "%s", "12 hours"]}' % (name, until.isoformat())
+    )
 
     loaded = get_providers.get_throttled_providers()
 
@@ -788,34 +1035,60 @@ def test_a_throttle_file_from_an_older_build_still_reads_after_the_reset_change(
     assert get_providers.reset_throttled_provider(name) is True
 
 
-def test_a_no_wait_rate_limit_writes_the_throttling_line_only(monkeypatch, tmp_path, caplog):
+def test_a_no_wait_rate_limit_writes_the_throttling_line_only(
+    monkeypatch, tmp_path, caplog
+):
     """The compat pool never retries, so it records at once. The count line
     drops below the default filter: the recorded-backoff line follows it."""
     name = _throttle_test_state(monkeypatch, tmp_path)
 
     with caplog.at_level(logging.DEBUG):
-        assert get_providers.provider_throttle(name, TooManyRequests("fixture rate"), wait=False) is True
+        assert (
+            get_providers.provider_throttle(
+                name, TooManyRequests("fixture rate"), wait=False
+            )
+            is True
+        )
 
-    counted = [record for record in caplog.records if "recorded without waiting" in record.getMessage()]
+    counted = [
+        record
+        for record in caplog.records
+        if "recorded without waiting" in record.getMessage()
+    ]
     assert len(counted) == 1
     assert counted[0].levelno == logging.DEBUG
-    warnings = [record for record in caplog.records if record.levelno == logging.WARNING]
+    warnings = [
+        record for record in caplog.records if record.levelno == logging.WARNING
+    ]
     assert len(warnings) == 1
     assert "Not using it for 1 hour" in warnings[0].getMessage()
 
 
-def test_an_unannounced_backoff_waits_for_the_download_to_say_it(monkeypatch, tmp_path, caplog):
+def test_an_unannounced_backoff_waits_for_the_download_to_say_it(
+    monkeypatch, tmp_path, caplog
+):
     """A download's attempts all pass announce=False, so their recording stays
     below the default filter; the one line comes once the download stops."""
     name = _throttle_test_state(monkeypatch, tmp_path)
 
     with caplog.at_level(logging.DEBUG):
-        assert get_providers.provider_throttle(name, DownloadLimitExceeded("fixture quota"),
-                                               operation="download", announce=False) is True
+        assert (
+            get_providers.provider_throttle(
+                name,
+                DownloadLimitExceeded("fixture quota"),
+                operation="download",
+                announce=False,
+            )
+            is True
+        )
 
     assert name in get_providers.tp
-    assert [record for record in caplog.records if record.levelno >= logging.WARNING] == []
-    throttling = [record for record in caplog.records if "Throttling" in record.getMessage()]
+    assert [
+        record for record in caplog.records if record.levelno >= logging.WARNING
+    ] == []
+    throttling = [
+        record for record in caplog.records if "Throttling" in record.getMessage()
+    ]
     assert len(throttling) == 1
     assert throttling[0].levelno == logging.DEBUG
 
@@ -827,36 +1100,66 @@ def test_nothing_recorded_returns_false(monkeypatch, tmp_path):
     name = _throttle_test_state(monkeypatch, tmp_path)
     monkeypatch.setattr(get_providers.time, "sleep", lambda seconds: None)
     # The count gate.
-    assert get_providers.provider_throttle(name, TooManyRequests("fixture rate")) is False
+    assert (
+        get_providers.provider_throttle(name, TooManyRequests("fixture rate")) is False
+    )
     # A blacklist demand.
     blacklisted = []
-    monkeypatch.setattr(get_providers, "blacklist_log_movie",
-                        lambda *args, **kwargs: blacklisted.append(args))
+    monkeypatch.setattr(
+        get_providers,
+        "blacklist_log_movie",
+        lambda *args, **kwargs: blacklisted.append(args),
+    )
     error = get_providers.MustGetBlacklisted("fixture-id", "movie")
-    ids = {"radarrId": 7, "sonarrSeriesId": None, "sonarrEpisodeId": None, "arr_instance_id": None}
-    assert get_providers.provider_throttle(name, error, ids=ids, language=Language("eng")) is False
+    ids = {
+        "radarrId": 7,
+        "sonarrSeriesId": None,
+        "sonarrEpisodeId": None,
+        "arr_instance_id": None,
+    }
+    assert (
+        get_providers.provider_throttle(name, error, ids=ids, language=Language("eng"))
+        is False
+    )
     assert blacklisted == [(7, name, "fixture-id", "en")]
     # A pickle cache reset. The region's backend is a memoized property that
     # raises while unconfigured, so stand the whole backend in; an instance
     # __dict__ entry shadows it and reading the property is what raises.
-    monkeypatch.setitem(get_providers.subliminal_cache_region.__dict__, "backend",
-                         SimpleNamespace(all_filenames=[]))
-    assert get_providers.provider_throttle(name, ValueError("unsupported pickle protocol 5")) is False
+    monkeypatch.setitem(
+        get_providers.subliminal_cache_region.__dict__,
+        "backend",
+        SimpleNamespace(all_filenames=[]),
+    )
+    assert (
+        get_providers.provider_throttle(
+            name, ValueError("unsupported pickle protocol 5")
+        )
+        is False
+    )
     assert get_providers.tp == {}
 
 
-def test_the_announce_names_the_deadline_actually_in_force(monkeypatch, tmp_path, caplog):
+def test_the_announce_names_the_deadline_actually_in_force(
+    monkeypatch, tmp_path, caplog
+):
     """A download announces once, after its retries, reading the entry the
     last attempt left: the deadline the pool will actually enforce."""
     name = _throttle_test_state(monkeypatch, tmp_path)
     error = DownloadLimitExceeded("fixture quota")
-    assert get_providers.provider_throttle(name, error, operation="download", announce=False) is True
+    assert (
+        get_providers.provider_throttle(
+            name, error, operation="download", announce=False
+        )
+        is True
+    )
     _reason, until, description = get_providers.tp[name]
 
     with caplog.at_level(logging.WARNING):
         get_providers.announce_provider_throttle(name, error, operation="download")
 
-    warnings = [record for record in caplog.records if record.levelno == logging.WARNING]
+    warnings = [
+        record for record in caplog.records if record.levelno == logging.WARNING
+    ]
     assert len(warnings) == 1
     record = warnings[0]
     assert record.exc_info is None
@@ -867,11 +1170,21 @@ def test_the_announce_names_the_deadline_actually_in_force(monkeypatch, tmp_path
     assert until.strftime("%y/%m/%d %H:%M") in message
 
 
-@pytest.mark.parametrize("entry", [
-    None,
-    ("DownloadLimitExceeded", datetime.datetime.now() - datetime.timedelta(minutes=1), "3 hours"),
-], ids=["no_entry", "expired_entry"])
-def test_the_announce_writes_nothing_without_a_live_entry(monkeypatch, tmp_path, caplog, entry):
+@pytest.mark.parametrize(
+    "entry",
+    [
+        None,
+        (
+            "DownloadLimitExceeded",
+            datetime.datetime.now() - datetime.timedelta(minutes=1),
+            "3 hours",
+        ),
+    ],
+    ids=["no_entry", "expired_entry"],
+)
+def test_the_announce_writes_nothing_without_a_live_entry(
+    monkeypatch, tmp_path, caplog, entry
+):
     """A download that recorded nothing announces nothing, and an expired
     entry names no deadline in force."""
     name = _throttle_test_state(monkeypatch, tmp_path)
@@ -879,17 +1192,25 @@ def test_the_announce_writes_nothing_without_a_live_entry(monkeypatch, tmp_path,
         get_providers.tp[name] = entry
 
     with caplog.at_level(logging.WARNING):
-        get_providers.announce_provider_throttle(name, DownloadLimitExceeded("fixture quota"),
-                                                 operation="download")
+        get_providers.announce_provider_throttle(
+            name, DownloadLimitExceeded("fixture quota"), operation="download"
+        )
 
-    assert [record for record in caplog.records if record.levelno >= logging.WARNING] == []
+    assert [
+        record for record in caplog.records if record.levelno >= logging.WARNING
+    ] == []
 
 
 _CONNECTION_ERROR = requests.exceptions.ConnectionError("fixture connection")
 
 
-def _download_pool(monkeypatch, throttle_callback, throttle_announce, failures=patch_core.DOWNLOAD_TRIES,
-                   error=_CONNECTION_ERROR):
+def _download_pool(
+    monkeypatch,
+    throttle_callback,
+    throttle_announce,
+    failures=patch_core.DOWNLOAD_TRIES,
+    error=_CONNECTION_ERROR,
+):
     """A real pool over a fake registry, downloading from a provider that
     fails with `error` on its first `failures` attempts and succeeds after
     them."""
@@ -918,9 +1239,12 @@ def _download_pool(monkeypatch, throttle_callback, throttle_announce, failures=p
                 raise error
 
     monkeypatch.setattr(patch_core, "provider_registry", {"fixture_provider": Provider})
-    pool = patch_core.SZProviderPool(["fixture_provider"], {},
-                                     throttle_callback=throttle_callback,
-                                     throttle_announce=throttle_announce)
+    pool = patch_core.SZProviderPool(
+        ["fixture_provider"],
+        {},
+        throttle_callback=throttle_callback,
+        throttle_announce=throttle_announce,
+    )
     return pool, attempts
 
 
@@ -960,12 +1284,17 @@ class _DownloadedSubtitle:
         pass
 
 
-@pytest.mark.parametrize("error,words,description", [
-    (_CONNECTION_ERROR, "connection failure", "10 minutes"),
-    (requests.exceptions.Timeout("fixture timeout"), "timed out", "1 hour"),
-], ids=["connection_error", "requests_timeout"])
-def test_a_retried_download_writes_one_line_after_the_last_attempt(monkeypatch, tmp_path, caplog, error, words,
-                                                                   description):
+@pytest.mark.parametrize(
+    "error,words,description",
+    [
+        (_CONNECTION_ERROR, "connection failure", "10 minutes"),
+        (requests.exceptions.Timeout("fixture timeout"), "timed out", "1 hour"),
+    ],
+    ids=["connection_error", "requests_timeout"],
+)
+def test_a_retried_download_writes_one_line_after_the_last_attempt(
+    monkeypatch, tmp_path, caplog, error, words, description
+):
     """Every attempt still records its backoff, so the entry after the last
     one is the deadline in force; the one line comes after the retries and
     names it, not the first attempt's. The clock moves several minutes per
@@ -982,21 +1311,30 @@ def test_a_retried_download_writes_one_line_after_the_last_attempt(monkeypatch, 
         deadlines.append(get_providers.tp[provider][1])
         return recorded
 
-    pool, attempts = _download_pool(monkeypatch, recording_throttle, get_providers.announce_provider_throttle,
-                                    error=error)
+    pool, attempts = _download_pool(
+        monkeypatch,
+        recording_throttle,
+        get_providers.announce_provider_throttle,
+        error=error,
+    )
 
     with caplog.at_level(logging.INFO):
         assert pool.download_subtitle(_DownloadedSubtitle()) is False
 
-    assert len(attempts) == patch_core.DOWNLOAD_TRIES, "the retryable error did not keep its retries"
+    assert len(attempts) == patch_core.DOWNLOAD_TRIES, (
+        "the retryable error did not keep its retries"
+    )
     assert len(deadlines) == patch_core.DOWNLOAD_TRIES
     first, last = deadlines[0], deadlines[-1]
     assert last > first, "the retries left no time between attempts"
-    assert last.strftime("%y/%m/%d %H:%M") != first.strftime("%y/%m/%d %H:%M"), \
+    assert last.strftime("%y/%m/%d %H:%M") != first.strftime("%y/%m/%d %H:%M"), (
         "the stubbed clock did not move the retries across a minute boundary"
+    )
     stored_until = get_providers.tp[name][1]
     assert stored_until == last
-    warnings = [record for record in caplog.records if record.levelno == logging.WARNING]
+    warnings = [
+        record for record in caplog.records if record.levelno == logging.WARNING
+    ]
     assert len(warnings) == 1, "a retried download wrote more than its one line"
     record = warnings[0]
     assert record.exc_info is None
@@ -1004,14 +1342,17 @@ def test_a_retried_download_writes_one_line_after_the_last_attempt(monkeypatch, 
     assert f"Provider {name} download failed: {words}" in message
     assert f"Not using it for {description}" in message
     assert last.strftime("%y/%m/%d %H:%M") in message
-    assert first.strftime("%y/%m/%d %H:%M") not in message, "the line named a deadline no longer in force"
+    assert first.strftime("%y/%m/%d %H:%M") not in message, (
+        "the line named a deadline no longer in force"
+    )
     # The one line already says the provider is out; the discard line stays
     # below the default filter.
     assert "Maximum retries" not in caplog.text
 
 
 def test_a_connection_failure_then_a_count_gated_rate_limit_writes_each_failure_its_own_line(
-        monkeypatch, tmp_path, caplog):
+    monkeypatch, tmp_path, caplog
+):
     """The mixed sequence writes two WARNING lines, and both belong there:
     the count gate's, for the rate limit it declined to record a backoff for,
     and the download's one announce, for the backoff the connection failure
@@ -1041,18 +1382,29 @@ def test_a_connection_failure_then_a_count_gated_rate_limit_writes_each_failure_
 
         def download_subtitle(self, subtitle):
             attempts.append(subtitle)
-            raise _CONNECTION_ERROR if len(attempts) == 1 else TooManyRequests("fixture rate")
+            raise (
+                _CONNECTION_ERROR
+                if len(attempts) == 1
+                else TooManyRequests("fixture rate")
+            )
 
     monkeypatch.setattr(patch_core, "provider_registry", {"fixture_provider": Provider})
-    pool = patch_core.SZProviderPool(["fixture_provider"], {},
-                                     throttle_callback=get_providers.provider_throttle,
-                                     throttle_announce=get_providers.announce_provider_throttle)
+    pool = patch_core.SZProviderPool(
+        ["fixture_provider"],
+        {},
+        throttle_callback=get_providers.provider_throttle,
+        throttle_announce=get_providers.announce_provider_throttle,
+    )
 
     with caplog.at_level(logging.WARNING):
         assert pool.download_subtitle(_DownloadedSubtitle()) is False
 
     assert len(attempts) == 2, "the second failure should have ended the retries"
-    warnings = [record.getMessage() for record in caplog.records if record.levelno == logging.WARNING]
+    warnings = [
+        record.getMessage()
+        for record in caplog.records
+        if record.levelno == logging.WARNING
+    ]
     assert len(warnings) == 2
     gate_line, announce_line = warnings
     assert "rate limited (TooManyRequests)" in gate_line
@@ -1064,19 +1416,27 @@ def test_a_connection_failure_then_a_count_gated_rate_limit_writes_each_failure_
     assert until.strftime("%y/%m/%d %H:%M") in announce_line
 
 
-def test_a_download_that_recovers_still_writes_the_line_once(monkeypatch, tmp_path, caplog):
+def test_a_download_that_recovers_still_writes_the_line_once(
+    monkeypatch, tmp_path, caplog
+):
     """A retry that succeeds leaves the failed attempt's backoff standing, so
     the line is written with that deadline, once."""
     name = _throttle_test_state(monkeypatch, tmp_path)
-    pool, attempts = _download_pool(monkeypatch, get_providers.provider_throttle,
-                                    get_providers.announce_provider_throttle, failures=1)
+    pool, attempts = _download_pool(
+        monkeypatch,
+        get_providers.provider_throttle,
+        get_providers.announce_provider_throttle,
+        failures=1,
+    )
 
     with caplog.at_level(logging.INFO):
         assert pool.download_subtitle(_DownloadedSubtitle()) is True
 
     assert len(attempts) == 2
     stored_until = get_providers.tp[name][1]
-    warnings = [record for record in caplog.records if record.levelno == logging.WARNING]
+    warnings = [
+        record for record in caplog.records if record.levelno == logging.WARNING
+    ]
     assert len(warnings) == 1
     assert stored_until.strftime("%y/%m/%d %H:%M") in warnings[0].getMessage()
 
@@ -1084,12 +1444,14 @@ def test_a_download_that_recovers_still_writes_the_line_once(monkeypatch, tmp_pa
 def test_traceback_re_stays_linear_on_pathological_50k_input():
     import time
 
-    payload = 'File "' + ("providers/" * 6000) + 'no_quote_end'
+    payload = 'File "' + ("providers/" * 6000) + "no_quote_end"
     start = time.perf_counter()
     assert get_providers._TRACEBACK_RE.findall(payload) == []
     assert (time.perf_counter() - start) * 1000 < 50.0
 
-    sample = 'File "/app/custom_libs/subliminal_patch/providers/autotranslate.py", line 42'
+    sample = (
+        'File "/app/custom_libs/subliminal_patch/providers/autotranslate.py", line 42'
+    )
     assert get_providers._TRACEBACK_RE.findall(sample) == [
         ("/app/custom_libs/subliminal_patch/providers/autotranslate.py", "42")
     ]

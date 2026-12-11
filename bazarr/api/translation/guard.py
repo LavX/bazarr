@@ -12,6 +12,7 @@ Every route of every namespace in this package uses it:
     @authenticate
     def get(self): ...
 """
+
 from functools import wraps
 
 from werkzeug.exceptions import NotFound
@@ -19,6 +20,7 @@ from werkzeug.exceptions import NotFound
 
 def runtime_v2_only(method):
     """Answer 404 unless the translation runtime is on."""
+
     @wraps(method)
     def wrapper(*args, **kwargs):
         # Looked up on every request, and imported here, so the package is not loaded by a switched-off boot.

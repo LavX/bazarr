@@ -37,10 +37,13 @@ def test_the_queued_function_accepts_the_injected_job_id():
 
     from sportarr.sync.events import sync_one_league
 
-    assert 'job_id' in inspect.signature(sync_one_league).parameters
-    assert 'job_id' not in inspect.signature(
-        __import__('sportarr.sync.events', fromlist=['sync_events']).sync_events
-    ).parameters
+    assert "job_id" in inspect.signature(sync_one_league).parameters
+    assert (
+        "job_id"
+        not in inspect.signature(
+            __import__("sportarr.sync.events", fromlist=["sync_events"]).sync_events
+        ).parameters
+    )
 
 
 def test_the_route_queues_the_wrapper_not_the_bare_sync():
@@ -58,8 +61,8 @@ def test_the_job_table_names_a_module_per_function():
     dispatched to the wrong module."""
     from api.sports.leagues import _JOBS
 
-    assert _JOBS['sync_one_league'] == ('Sync league events', 'sportarr.sync.events')
-    assert _JOBS['update_sports_for_instance'][1] == 'sportarr.sync.leagues'
+    assert _JOBS["sync_one_league"] == ("Sync league events", "sportarr.sync.events")
+    assert _JOBS["update_sports_for_instance"][1] == "sportarr.sync.leagues"
 
 
 def test_a_queued_sports_job_names_the_backend_run_that_owns_it():
@@ -76,6 +79,9 @@ def test_a_queued_sports_job_names_the_backend_run_that_owns_it():
 def test_a_sports_request_that_queued_nothing_names_no_run():
     from api.sports import leagues, workflows
 
-    for body, status in (workflows._queued(False), leagues._queued(False, "Sync queued")):
+    for body, status in (
+        workflows._queued(False),
+        leagues._queued(False, "Sync queued"),
+    ):
         assert status == 200
         assert body["job_id"] is None and "session" not in body

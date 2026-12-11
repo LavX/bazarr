@@ -11,9 +11,17 @@ from .scans import refresh_file, refresh_library
 
 # Silo anchors a content id on the first provider tag it holds, in a frozen
 # precedence per type. Series ids from Bazarr carry no tmdb, so tvdb and imdb.
-_ANCHORS = {"movie": ("tmdb", "imdb"), "series": ("tvdb", "imdb"), "episode": ("tvdb", "imdb")}
+_ANCHORS = {
+    "movie": ("tmdb", "imdb"),
+    "series": ("tvdb", "imdb"),
+    "episode": ("tvdb", "imdb"),
+}
 # Only ids that cannot change the shape of a content id or its URL path.
-_ID_SHAPES = {"tmdb": re.compile(r"[0-9]+"), "tvdb": re.compile(r"[0-9]+"), "imdb": re.compile(r"tt[0-9]+")}
+_ID_SHAPES = {
+    "tmdb": re.compile(r"[0-9]+"),
+    "tvdb": re.compile(r"[0-9]+"),
+    "imdb": re.compile(r"tt[0-9]+"),
+}
 # Silo stores a library's kind as free text and classifies it in one package
 # (internal/librarykind): Go's strings.TrimSpace, then strings.ToLower. Python
 # is not a drop-in for either. strip() also trims U+001C to U+001F, which Go
@@ -33,8 +41,12 @@ _GO_SPACE = (
 # together, and since Silo has no sports kind, a Sports folder is a mixed
 # library too.
 _LIBRARY_KINDS = {
-    "movie": "movies", "movies": "movies",
-    "series": "series", "show": "series", "tv": "series", "tvshows": "series",
+    "movie": "movies",
+    "movies": "movies",
+    "series": "series",
+    "show": "series",
+    "tv": "series",
+    "tvshows": "series",
     "mixed": "mixed",
 }
 
@@ -76,12 +88,26 @@ class SiloClient:
     # and library, so the path is the first rung Silo can actually climb.
     REFRESH_STEPS = (resolution.PATH, resolution.LIBRARY)
 
-    def __init__(self, url: str, apikey: str, verify_ssl: bool = True, *,
-                 guard: Callable[[], None] | None = None):
-        if not isinstance(apikey, str) or not apikey.strip() or any(ord(char) < 32 for char in apikey):
+    def __init__(
+        self,
+        url: str,
+        apikey: str,
+        verify_ssl: bool = True,
+        *,
+        guard: Callable[[], None] | None = None,
+    ):
+        if (
+            not isinstance(apikey, str)
+            or not apikey.strip()
+            or any(ord(char) < 32 for char in apikey)
+        ):
             raise MediaServerError("missing_credentials")
-        self.http = MediaServerHTTP(url, verify_ssl=verify_ssl, headers={"Authorization": f"Bearer {apikey}"},
-                                    guard=guard)
+        self.http = MediaServerHTTP(
+            url,
+            verify_ssl=verify_ssl,
+            headers={"Authorization": f"Bearer {apikey}"},
+            guard=guard,
+        )
 
     def close(self):
         self.http.close()
@@ -94,12 +120,22 @@ class SiloClient:
 
     def test_connection(self) -> dict:
         info = self.http.request_json("GET", "/api/v1/health")
-        if (not isinstance(info, dict) or info.get("status") != "ok"
-                or any(not isinstance(info.get(key), str) or not info[key] for key in ("server_id", "server_name"))):
+        if (
+            not isinstance(info, dict)
+            or info.get("status") != "ok"
+            or any(
+                not isinstance(info.get(key), str) or not info[key]
+                for key in ("server_id", "server_name")
+            )
+        ):
             raise MediaServerError("invalid_response")
         # Health is public. Only the admin-only native libraries endpoint proves authentication.
         self.get_libraries()
-        return {"success": True, "server_id": info["server_id"], "server_name": info["server_name"]}
+        return {
+            "success": True,
+            "server_id": info["server_id"],
+            "server_name": info["server_name"],
+        }
 
     def get_libraries(self) -> list[dict]:
         rows = self.http.request_json("GET", "/api/v1/libraries")
@@ -107,38 +143,80 @@ class SiloClient:
             raise MediaServerError("invalid_response")
         result, seen = [], set()
         for row in rows:
-            if (not isinstance(row, dict) or type(row.get("id")) is not int or row["id"] <= 0
-                    or row["id"] in seen or not isinstance(row.get("name"), str) or not row["name"]
-                    or not isinstance(row.get("type"), str) or not isinstance(row.get("paths"), list)
-                    or any(not isinstance(path, str) or not path for path in row["paths"])
-                    or type(row.get("enabled")) is not bool):
+            if (
+                not isinstance(row, dict)
+                or type(row.get("id")) is not int
+                or row["id"] <= 0
+                or row["id"] in seen
+                or not isinstance(row.get("name"), str)
+                or not row["name"]
+                or not isinstance(row.get("type"), str)
+                or not isinstance(row.get("paths"), list)
+                or any(not isinstance(path, str) or not path for path in row["paths"])
+                or type(row.get("enabled")) is not bool
+            ):
                 raise MediaServerError("invalid_response")
             seen.add(row["id"])
             kind = _library_kind(row["type"])
             if row["enabled"] and kind:
-                result.append({"id": str(row["id"]), "name": row["name"], "type": kind, "paths": row["paths"]})
+                result.append(
+                    {
+                        "id": str(row["id"]),
+                        "name": row["name"],
+                        "type": kind,
+                        "paths": row["paths"],
+                    }
+                )
         return result
 
-    def refresh_file(self, library_id: str, video_path: str, *, timeout: float = 90.0,
-                     ensure_current: Callable[[], None] | None = None) -> dict | None:
-        return refresh_file(self.http, library_id, video_path, timeout=timeout, ensure_current=ensure_current)
+    def refresh_file(
+        self,
+        library_id: str,
+        video_path: str,
+        *,
+        timeout: float = 90.0,
+        ensure_current: Callable[[], None] | None = None,
+    ) -> dict | None:
+        return refresh_file(
+            self.http,
+            library_id,
+            video_path,
+            timeout=timeout,
+            ensure_current=ensure_current,
+        )
 
-    def refresh_library(self, library_id: str, *,
-                        ensure_current: Callable[[], None] | None = None,
-                        coalesce: Callable[[str], bool] | None = None) -> dict:
-        return refresh_library(self.http, library_id, ensure_current=ensure_current, coalesce=coalesce)
+    def refresh_library(
+        self,
+        library_id: str,
+        *,
+        ensure_current: Callable[[], None] | None = None,
+        coalesce: Callable[[str], bool] | None = None,
+    ) -> dict:
+        return refresh_library(
+            self.http, library_id, ensure_current=ensure_current, coalesce=coalesce
+        )
 
     def catalog_item_exists(self, content_id: str) -> bool:
-        status, _body = self.http.request_result("GET", f"/api/v1/catalog/items/{content_id}")
+        status, _body = self.http.request_result(
+            "GET", f"/api/v1/catalog/items/{content_id}"
+        )
         if status == 200:
             return True
         if status == 404:
             return False
-        raise MediaServerError({401: "unauthorized", 403: "forbidden"}.get(
-            status, "server_error" if status >= 500 else "request_rejected"))
+        raise MediaServerError(
+            {401: "unauthorized", 403: "forbidden"}.get(
+                status, "server_error" if status >= 500 else "request_rejected"
+            )
+        )
 
-    def locate(self, media_type: str, metadata, *,
-               ensure_current: Callable[[], None] | None = None) -> str | None:
+    def locate(
+        self,
+        media_type: str,
+        metadata,
+        *,
+        ensure_current: Callable[[], None] | None = None,
+    ) -> str | None:
         """The native content id of the item a library row names, confirmed.
 
         Content ids are natural keys, so every candidate can be built without a
@@ -152,13 +230,19 @@ class SiloClient:
             raise MediaServerError("internal_error")
         if not metadata.locatable(media_type):
             return None
-        values = {"tmdb": metadata.tmdb_id, "tvdb": metadata.tvdb_id, "imdb": metadata.imdb_id}
+        values = {
+            "tmdb": metadata.tmdb_id,
+            "tvdb": metadata.tvdb_id,
+            "imdb": metadata.imdb_id,
+        }
         for provider in anchors:
             value = values[provider]
             if value in (None, "") or not _ID_SHAPES[provider].fullmatch(str(value)):
                 continue
             if media_type == "episode":
-                content_id = f"episode-{provider}-{value}-{metadata.season}-{metadata.episode}"
+                content_id = (
+                    f"episode-{provider}-{value}-{metadata.season}-{metadata.episode}"
+                )
             else:
                 content_id = f"{media_type}-{provider}-{value}"
             if ensure_current:

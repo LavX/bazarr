@@ -19,7 +19,8 @@ from subliminal_patch.exceptions import SubtitleCandidateRejected
 def mock_pool():
     pool = MagicMock()
     pool.list_subtitles_prioritized.side_effect = (
-        lambda *args, report_stop=False, **kwargs: ([], None) if report_stop else [])
+        lambda *args, report_stop=False, **kwargs: ([], None) if report_stop else []
+    )
     pool.list_subtitles.return_value = []
     pool.download_best_subtitles.return_value = []
     return pool
@@ -130,8 +131,14 @@ class _Candidate:
     hearing_impaired_verifiable = False
     release_info = None
 
-    def __init__(self, provider_name, sub_id, language=ENG, outcome="ok",
-                 matches=("series", "year", "season", "episode")):
+    def __init__(
+        self,
+        provider_name,
+        sub_id,
+        language=ENG,
+        outcome="ok",
+        matches=("series", "year", "season", "episode"),
+    ):
         self.provider_name = provider_name
         self.id = sub_id
         self.language = language
@@ -160,13 +167,24 @@ class _Waterfall:
         self.listed = []
         self.downloads = []
         self.throttled = []
-        self.provider_languages = set(provider_languages) if provider_languages else {ENG, FRA}
-        monkeypatch.setattr(core, "provider_registry",
-                            {name: self._provider_class(name) for name in listings})
-        monkeypatch.setattr("subliminal_patch.core_persistent.check_video", lambda *args, **kwargs: True)
+        self.provider_languages = (
+            set(provider_languages) if provider_languages else {ENG, FRA}
+        )
+        monkeypatch.setattr(
+            core,
+            "provider_registry",
+            {name: self._provider_class(name) for name in listings},
+        )
+        monkeypatch.setattr(
+            "subliminal_patch.core_persistent.check_video", lambda *args, **kwargs: True
+        )
         self.pool = core.SZProviderPool(
-            list(listings), {},
-            throttle_callback=lambda name, error, **context: self.throttled.append(name))
+            list(listings),
+            {},
+            throttle_callback=lambda name, error, **context: self.throttled.append(
+                name
+            ),
+        )
 
     def _provider_class(self, name):
         fake = self
@@ -205,21 +223,33 @@ class _Waterfall:
 
     def search(self, languages=(ENG,), **kwargs):
         video = core.Episode("/m/Show.S01E01.mkv", "Show", 1, 1)
-        found = download_best_subtitles({video}, set(languages), self.pool, min_score=1, **kwargs)
+        found = download_best_subtitles(
+            {video}, set(languages), self.pool, min_score=1, **kwargs
+        )
         return sorted(subtitle.id for subtitle in found[video])
 
 
 def _messages(caplog, text):
-    return [record.getMessage() for record in caplog.records if text in record.getMessage()]
+    return [
+        record.getMessage() for record in caplog.records if text in record.getMessage()
+    ]
 
 
 @pytest.mark.parametrize("failure", ["quota", "rejected", "invalid"])
-def test_the_search_moves_on_when_the_provider_that_satisfied_it_cannot_deliver(monkeypatch, caplog, failure):
-    fake = _Waterfall(monkeypatch, {
-        "a": [_Candidate("a", "a1", outcome=failure), _Candidate("a", "a2", outcome=failure),
-              _Candidate("a", "a3", outcome=failure)],
-        "b": [_Candidate("b", "b1")],
-    })
+def test_the_search_moves_on_when_the_provider_that_satisfied_it_cannot_deliver(
+    monkeypatch, caplog, failure
+):
+    fake = _Waterfall(
+        monkeypatch,
+        {
+            "a": [
+                _Candidate("a", "a1", outcome=failure),
+                _Candidate("a", "a2", outcome=failure),
+                _Candidate("a", "a3", outcome=failure),
+            ],
+            "b": [_Candidate("b", "b1")],
+        },
+    )
     sink = []
 
     with caplog.at_level(logging.INFO):
@@ -234,34 +264,53 @@ def test_the_search_moves_on_when_the_provider_that_satisfied_it_cannot_deliver(
         assert fake.throttled == ["a"]
         assert "a" in fake.pool.discarded_providers
         assert fake.downloads == ["a1", "b1"]
-        assert not [r for r in caplog.records if r.levelno >= logging.WARNING and "is discarded" in r.getMessage()]
+        assert not [
+            r
+            for r in caplog.records
+            if r.levelno >= logging.WARNING and "is discarded" in r.getMessage()
+        ]
         assert len(_messages(caplog, "remaining candidates of provider")) == 1
     else:
         assert fake.downloads == ["a1", "a2", "a3", "b1"]
 
 
-def test_candidates_of_a_provider_another_search_discarded_are_skipped_quietly(monkeypatch, caplog):
-    fake = _Waterfall(monkeypatch, {
-        "a": [_Candidate("a", "a1"), _Candidate("a", "a2")],
-        "b": [_Candidate("b", "b1")],
-    }, on_list={"a": lambda: fake.pool.discarded_providers.add("a")})
+def test_candidates_of_a_provider_another_search_discarded_are_skipped_quietly(
+    monkeypatch, caplog
+):
+    fake = _Waterfall(
+        monkeypatch,
+        {
+            "a": [_Candidate("a", "a1"), _Candidate("a", "a2")],
+            "b": [_Candidate("b", "b1")],
+        },
+        on_list={"a": lambda: fake.pool.discarded_providers.add("a")},
+    )
 
     with caplog.at_level(logging.INFO):
         assert fake.search() == ["b1"]
 
     assert fake.downloads == ["b1"]
-    assert not [r for r in caplog.records if r.levelno >= logging.WARNING and "is discarded" in r.getMessage()]
+    assert not [
+        r
+        for r in caplog.records
+        if r.levelno >= logging.WARNING and "is discarded" in r.getMessage()
+    ]
     assert len(_messages(caplog, "remaining candidates of provider")) == 1
 
 
 def test_two_searches_move_on_when_one_spends_the_quota_the_other_listed(monkeypatch):
-    fake = _Waterfall(monkeypatch, {
-        "a": [_Candidate("a", "a1", outcome="quota")],
-        "b": [_Candidate("b", "b1")],
-    })
+    fake = _Waterfall(
+        monkeypatch,
+        {
+            "a": [_Candidate("a", "a1", outcome="quota")],
+            "b": [_Candidate("b", "b1")],
+        },
+    )
     listed_a = threading.Barrier(2, timeout=5)
     first_moved_on = threading.Event()
-    fake.on_list["b"] = lambda: threading.current_thread().name == "first" and first_moved_on.set()
+    fake.on_list["b"] = lambda: (
+        threading.current_thread().name == "first" and first_moved_on.set()
+    )
     held = set()
     download_round = fake.pool.download_best_subtitles
 
@@ -286,7 +335,10 @@ def test_two_searches_move_on_when_one_spends_the_quota_the_other_listed(monkeyp
         except Exception as error:
             results[threading.current_thread().name] = error
 
-    threads = [threading.Thread(target=search, name=name, daemon=True) for name in ("first", "second")]
+    threads = [
+        threading.Thread(target=search, name=name, daemon=True)
+        for name in ("first", "second")
+    ]
     for thread in threads:
         thread.start()
     for thread in threads:
@@ -299,29 +351,45 @@ def test_two_searches_move_on_when_one_spends_the_quota_the_other_listed(monkeyp
 
 
 def test_a_provider_that_delivers_still_ends_the_search(monkeypatch):
-    fake = _Waterfall(monkeypatch, {"a": [_Candidate("a", "a1")], "b": [_Candidate("b", "b1")]})
+    fake = _Waterfall(
+        monkeypatch, {"a": [_Candidate("a", "a1")], "b": [_Candidate("b", "b1")]}
+    )
 
     assert fake.search() == ["a1"]
     assert fake.listed == [("a", ["eng"])]
 
 
 def test_the_search_ends_once_every_provider_was_asked(monkeypatch):
-    fake = _Waterfall(monkeypatch, {
-        "a": [_Candidate("a", "a1", outcome="quota")],
-        "b": [_Candidate("b", "b1", outcome="quota")],
-    })
+    fake = _Waterfall(
+        monkeypatch,
+        {
+            "a": [_Candidate("a", "a1", outcome="quota")],
+            "b": [_Candidate("b", "b1", outcome="quota")],
+        },
+    )
 
     assert fake.search() == []
     assert fake.listed == [("a", ["eng"]), ("b", ["eng"])]
     assert fake.throttled == ["a", "b"]
 
 
-@pytest.mark.parametrize("b_outcome, expected", [("ok", ["a-eng", "b-fra"]), ("quota", ["a-eng"])])
+@pytest.mark.parametrize(
+    "b_outcome, expected", [("ok", ["a-eng", "b-fra"]), ("quota", ["a-eng"])]
+)
 def test_only_the_missing_language_is_searched_again(monkeypatch, b_outcome, expected):
-    fake = _Waterfall(monkeypatch, {
-        "a": [_Candidate("a", "a-eng", ENG), _Candidate("a", "a-fra", FRA, outcome="rejected")],
-        "b": [_Candidate("b", "b-eng", ENG), _Candidate("b", "b-fra", FRA, outcome=b_outcome)],
-    })
+    fake = _Waterfall(
+        monkeypatch,
+        {
+            "a": [
+                _Candidate("a", "a-eng", ENG),
+                _Candidate("a", "a-fra", FRA, outcome="rejected"),
+            ],
+            "b": [
+                _Candidate("b", "b-eng", ENG),
+                _Candidate("b", "b-fra", FRA, outcome=b_outcome),
+            ],
+        },
+    )
 
     assert fake.search(languages=(ENG, FRA)) == expected
     assert fake.listed == [("a", ["eng", "fra"]), ("b", ["fra"])]
@@ -334,27 +402,42 @@ def test_the_second_variant_of_a_language_is_searched_when_the_first_lands(monke
     code, or the search would stop for both variants as soon as one landed and
     the other would never be tried again."""
     eng_gb = core.Language("eng", country="GB")
-    fake = _Waterfall(monkeypatch, {
-        "a": [_Candidate("a", "a-eng", ENG), _Candidate("a", "a-eng-gb", eng_gb, outcome="quota")],
-        "b": [_Candidate("b", "b-eng-gb", eng_gb)],
-    }, provider_languages={ENG, eng_gb})
+    fake = _Waterfall(
+        monkeypatch,
+        {
+            "a": [
+                _Candidate("a", "a-eng", ENG),
+                _Candidate("a", "a-eng-gb", eng_gb, outcome="quota"),
+            ],
+            "b": [_Candidate("b", "b-eng-gb", eng_gb)],
+        },
+        provider_languages={ENG, eng_gb},
+    )
 
     assert fake.search(languages=(ENG, eng_gb)) == ["a-eng", "b-eng-gb"]
     assert fake.listed == [("a", ["eng", "eng"]), ("b", ["eng"])]
 
 
-@pytest.mark.parametrize("b_outcome, expected, downloads", [
-    ("ok", ["b1"], ["a1", "b1"]),
-    ("quota", ["w1"], ["a1", "b1", "w1"]),
-])
-def test_whisper_runs_only_after_the_whole_waterfall(monkeypatch, b_outcome, expected, downloads):
+@pytest.mark.parametrize(
+    "b_outcome, expected, downloads",
+    [
+        ("ok", ["b1"], ["a1", "b1"]),
+        ("quota", ["w1"], ["a1", "b1", "w1"]),
+    ],
+)
+def test_whisper_runs_only_after_the_whole_waterfall(
+    monkeypatch, b_outcome, expected, downloads
+):
     # Listed first, but a candidate that names no episode satisfies nothing.
     whisper = _Candidate("whisperai", "w1", matches=("series", "year"))
-    fake = _Waterfall(monkeypatch, {
-        "whisperai": [whisper],
-        "a": [_Candidate("a", "a1", outcome="quota")],
-        "b": [_Candidate("b", "b1", outcome=b_outcome)],
-    })
+    fake = _Waterfall(
+        monkeypatch,
+        {
+            "whisperai": [whisper],
+            "a": [_Candidate("a", "a1", outcome="quota")],
+            "b": [_Candidate("b", "b1", outcome=b_outcome)],
+        },
+    )
 
     assert fake.search(fallback_allowed=True) == expected
     assert fake.downloads == downloads
@@ -366,11 +449,14 @@ def test_whisper_stays_out_of_the_later_rounds(monkeypatch):
     even when it sits after that provider in the order, so its transcription
     cost is never reached mid-waterfall."""
     whisper = _Candidate("whisperai", "w1", matches=("series", "year"))
-    fake = _Waterfall(monkeypatch, {
-        "a": [_Candidate("a", "a1", outcome="quota")],
-        "whisperai": [whisper],
-        "b": [_Candidate("b", "b1", outcome="quota")],
-    })
+    fake = _Waterfall(
+        monkeypatch,
+        {
+            "a": [_Candidate("a", "a1", outcome="quota")],
+            "whisperai": [whisper],
+            "b": [_Candidate("b", "b1", outcome="quota")],
+        },
+    )
 
     assert fake.search(fallback_allowed=False) == []
     # Round one lists the first provider only; the second round lists b, not
@@ -385,11 +471,14 @@ def test_a_whisper_a_round_already_asked_is_not_consulted_again(monkeypatch):
     reached the rounds' listings, but asking it again in the fallback would
     break the every-provider-asked-at-most-once promise, so the fallback
     leaves it out."""
-    fake = _Waterfall(monkeypatch, {
-        "whisperai": [],
-        "a": [_Candidate("a", "a1", outcome="quota")],
-        "b": [_Candidate("b", "b1", outcome="quota")],
-    })
+    fake = _Waterfall(
+        monkeypatch,
+        {
+            "whisperai": [],
+            "a": [_Candidate("a", "a1", outcome="quota")],
+            "b": [_Candidate("b", "b1", outcome="quota")],
+        },
+    )
 
     assert fake.search(fallback_allowed=True) == []
     # Round one asks the whisper provider, which lists nothing, then a; the
@@ -404,11 +493,14 @@ def test_the_final_fallback_still_consults_a_whisper_the_rounds_skipped(monkeypa
     fallback only through the rounds' listings, so a whisper the rounds never
     listed is listed once, for the fallback."""
     whisper = _Candidate("whisperai", "w1", matches=("series", "year"))
-    fake = _Waterfall(monkeypatch, {
-        "a": [_Candidate("a", "a1", outcome="quota")],
-        "whisperai": [whisper],
-        "b": [_Candidate("b", "b1", outcome="quota")],
-    })
+    fake = _Waterfall(
+        monkeypatch,
+        {
+            "a": [_Candidate("a", "a1", outcome="quota")],
+            "whisperai": [whisper],
+            "b": [_Candidate("b", "b1", outcome="quota")],
+        },
+    )
 
     assert fake.search(fallback_allowed=True) == ["w1"]
     # The rounds list a then b; whisper is listed once, for the fallback.
@@ -418,11 +510,14 @@ def test_the_final_fallback_still_consults_a_whisper_the_rounds_skipped(monkeypa
 
 def test_the_whisper_download_is_flagged_in_the_sink(monkeypatch):
     whisper = _Candidate("whisperai", "w1", matches=("series", "year"))
-    fake = _Waterfall(monkeypatch, {
-        "whisperai": [whisper],
-        "a": [_Candidate("a", "a1", outcome="quota")],
-        "b": [_Candidate("b", "b1", outcome="quota")],
-    })
+    fake = _Waterfall(
+        monkeypatch,
+        {
+            "whisperai": [whisper],
+            "a": [_Candidate("a", "a1", outcome="quota")],
+            "b": [_Candidate("b", "b1", outcome="quota")],
+        },
+    )
     sink = []
 
     assert fake.search(fallback_allowed=True, candidate_sink=sink) == ["w1"]
@@ -437,18 +532,35 @@ def test_the_whisper_download_is_flagged_in_the_sink(monkeypatch):
 
 
 def test_one_skip_line_per_provider_per_round_not_per_attempt(monkeypatch, caplog):
-    fake = _Waterfall(monkeypatch, {
-        "a": [_Candidate("a", "a1", outcome="quota"), _Candidate("a", "a2", outcome="quota")],
-        "b": [_Candidate("b", "b1", outcome="quota"), _Candidate("b", "b2", outcome="quota")],
-        "c": [_Candidate("c", "c1")],
-    })
+    fake = _Waterfall(
+        monkeypatch,
+        {
+            "a": [
+                _Candidate("a", "a1", outcome="quota"),
+                _Candidate("a", "a2", outcome="quota"),
+            ],
+            "b": [
+                _Candidate("b", "b1", outcome="quota"),
+                _Candidate("b", "b2", outcome="quota"),
+            ],
+            "c": [_Candidate("c", "c1")],
+        },
+    )
 
     with caplog.at_level(logging.INFO):
         assert fake.search() == ["c1"]
 
     assert fake.downloads == ["a1", "b1", "c1"]
-    assert not [r for r in caplog.records if r.levelno >= logging.WARNING and "is discarded" in r.getMessage()]
-    skipped = [r.getMessage() for r in caplog.records if "remaining candidates of provider" in r.getMessage()]
+    assert not [
+        r
+        for r in caplog.records
+        if r.levelno >= logging.WARNING and "is discarded" in r.getMessage()
+    ]
+    skipped = [
+        r.getMessage()
+        for r in caplog.records
+        if "remaining candidates of provider" in r.getMessage()
+    ]
     assert len(skipped) == 2
     assert any("'a'" in message for message in skipped)
     assert any("'b'" in message for message in skipped)
@@ -456,10 +568,13 @@ def test_one_skip_line_per_provider_per_round_not_per_attempt(monkeypatch, caplo
 
 
 def test_the_provider_order_is_captured_once_per_search(monkeypatch):
-    fake = _Waterfall(monkeypatch, {
-        "a": [_Candidate("a", "a1", outcome="quota")],
-        "b": [_Candidate("b", "b1")],
-    })
+    fake = _Waterfall(
+        monkeypatch,
+        {
+            "a": [_Candidate("a", "a1", outcome="quota")],
+            "b": [_Candidate("b", "b1")],
+        },
+    )
 
     def a_new_provider_arrived():
         # A settings save while round one is downloading must neither make
@@ -473,13 +588,18 @@ def test_the_provider_order_is_captured_once_per_search(monkeypatch):
 
 
 def test_a_sports_search_runs_the_waterfall_too(monkeypatch):
-    fake = _Waterfall(monkeypatch, {
-        "a": [_Candidate("a", "a1", outcome="quota")],
-        "b": [_Candidate("b", "b1")],
-    })
+    fake = _Waterfall(
+        monkeypatch,
+        {
+            "a": [_Candidate("a", "a1", outcome="quota")],
+            "b": [_Candidate("b", "b1")],
+        },
+    )
     contexts = []
-    fake.pool.throttle_callback = (
-        lambda name, error, **context: (fake.throttled.append(name), contexts.append(context)))
+    fake.pool.throttle_callback = lambda name, error, **context: (
+        fake.throttled.append(name),
+        contexts.append(context),
+    )
 
     video = core.Episode("/m/Match.S01E01.mkv", "Match", 1, 1)
     video.sports_context = {"stage": "group"}

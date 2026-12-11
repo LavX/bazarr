@@ -119,6 +119,7 @@ def library(compat_db, tmp_path, monkeypatch):
         )
     )
     from sportarr.hash_index import refresh_recording_index
+
     for owner in (101, 202):
         refresh_recording_index(owner, session=database)
 
@@ -265,6 +266,7 @@ def test_hash_filename_and_duplicate_ordering(library, query, expected, matched)
 def test_true_hash_outranks_exact_filename(library):
     (library.root / "101/Alpha.Final.2026.mkv").write_bytes(b"\x01" + b"\0" * 131071)
     from sportarr.hash_index import refresh_recording_index
+
     refresh_recording_index(101, session=library.db)
     _, token = key(allowed_providers=["local"])
     response = search(library, token, moviehash=OTHER_HASH, query="Zulu.Final.2026.mkv")
@@ -504,7 +506,10 @@ def test_signed_sports_link_revalidates_current_owner_and_file(library, change):
         )
     elif change == "owner":
         from app.database import TableSportsFileIndex
-        library.db.execute(delete(TableSportsFileIndex).where(TableSportsFileIndex.event_id == 2021))
+
+        library.db.execute(
+            delete(TableSportsFileIndex).where(TableSportsFileIndex.event_id == 2021)
+        )
         library.db.execute(
             delete(TableHistorySports).where(TableHistorySports.event_id == 2021)
         )
@@ -605,8 +610,12 @@ def test_replaced_video_cannot_reuse_stale_hash(library):
         replacement.write_bytes(b"\x01" + b"\0" * 131071)
         os.utime(replacement, ns=(before.st_atime_ns, before.st_mtime_ns))
         replacement.replace(video)
-    assert search(library, token, moviehash=HASH, moviehash_match="only").status_code == 503
+    assert (
+        search(library, token, moviehash=HASH, moviehash_match="only").status_code
+        == 503
+    )
     from sportarr.hash_index import refresh_recording_index
+
     for owner in (101, 202):
         refresh_recording_index(owner, session=library.db)
     assert entries(search(library, token, moviehash=HASH, moviehash_match="only")) == []
@@ -636,6 +645,7 @@ def test_equal_hashes_within_owner_use_stable_local_event_id(library):
         )
     )
     from sportarr.hash_index import refresh_recording_index
+
     refresh_recording_index(202, session=library.db)
     response = search(library, token, moviehash=HASH)
     assert (
@@ -688,13 +698,16 @@ def test_native_signed_payload_bytes_remain_unchanged(monkeypatch):
     assert raw[:-33] == b'{"exp":2000000300,"fid":42,"t":"s"}'
 
 
-def test_hash_match_cannot_survive_replacement_before_context_resolution(library, monkeypatch):
+def test_hash_match_cannot_survive_replacement_before_context_resolution(
+    library, monkeypatch
+):
     from compat import sports
     from sportarr import identity
     from sportarr.hash_index import SportsIndexPending
 
     original = identity.resolve_event_in_session
     changed = False
+
     def replace_before_resolution(*args, **kwargs):
         nonlocal changed
         result = original(*args, **kwargs)
@@ -703,26 +716,39 @@ def test_hash_match_cannot_survive_replacement_before_context_resolution(library
             with open(result.mapped_path, "r+b") as stream:
                 stream.write(b"\x01")
         return result
+
     monkeypatch.setattr(identity, "resolve_event_in_session", replace_before_resolution)
     with pytest.raises(SportsIndexPending):
         sports.resolve_for_request(None, None, None, "movie", None, HASH, "only")
 
 
-@pytest.mark.parametrize("failure", ["unreadable", "stat-race", "unindexed-unavailable"])
-def test_unavailable_neighbor_does_not_hide_healthy_sports_match(library, monkeypatch, failure):
+@pytest.mark.parametrize(
+    "failure", ["unreadable", "stat-race", "unindexed-unavailable"]
+)
+def test_unavailable_neighbor_does_not_hide_healthy_sports_match(
+    library, monkeypatch, failure
+):
     from compat import sports, meter
     from sportarr.hash_index import refresh_recording_index
+
     neighbor = library.root / "101/Alpha.Final.2026.mkv"
     original = os.stat
+
     def unavailable(path, *args, **kwargs):
         if str(path) == str(neighbor):
             raise OSError("Fixture neighbor is unavailable")
         return original(path, *args, **kwargs)
+
     monkeypatch.setattr(sports.os, "stat", unavailable)
     if failure != "stat-race":
         if failure == "unindexed-unavailable":
             from app.database import delete, TableSportsFileIndex
-            library.db.execute(delete(TableSportsFileIndex).where(TableSportsFileIndex.event_id == 1011))
+
+            library.db.execute(
+                delete(TableSportsFileIndex).where(
+                    TableSportsFileIndex.event_id == 1011
+                )
+            )
         refresh_recording_index(101, session=library.db)
 
     kid, token = key(allowed_providers=["local"])
@@ -979,177 +1005,264 @@ def test_hub_with_many_unrelated_windows_subtitle_records(library):
     assert_stream(library, link(download(library, token, fid)))
 
 
-def test_cold_index_fails_before_fanout_then_survives_restart_without_recording_reads(library, monkeypatch):
+def test_cold_index_fails_before_fanout_then_survives_restart_without_recording_reads(
+    library, monkeypatch
+):
     from app.database import delete, TableSportsFileIndex
     from compat import service, sports, cache
     from sportarr import hash_index
 
     library.db.execute(delete(TableSportsFileIndex))
-    monkeypatch.setattr(service, '_do_fanout', lambda *a, **k: pytest.fail('Cold index entered provider fanout'))
-    _, token = key(allowed_providers=['local'])
+    monkeypatch.setattr(
+        service,
+        "_do_fanout",
+        lambda *a, **k: pytest.fail("Cold index entered provider fanout"),
+    )
+    _, token = key(allowed_providers=["local"])
     assert search(library, token, moviehash=HASH).status_code == 503
     with pytest.raises(hash_index.SportsIndexPending):
-        sports.resolve_for_request(None, None, None, 'movie', None, HASH)
+        sports.resolve_for_request(None, None, None, "movie", None, HASH)
     for owner in (101, 202):
         hash_index.refresh_recording_index(owner, session=library.db)
     # New ORM identity map and empty response cache model a restarted request
     # worker. Re-indexing must reuse persisted physical fingerprints as well.
     library.db.remove()
     cache.invalidate_all()
-    monkeypatch.setattr(hash_index, 'recording_hash', lambda *a, **k: pytest.fail('Restart rehashed an unchanged recording'))
+    monkeypatch.setattr(
+        hash_index,
+        "recording_hash",
+        lambda *a, **k: pytest.fail("Restart rehashed an unchanged recording"),
+    )
     for owner in (101, 202):
         hash_index.refresh_recording_index(owner, session=library.db)
-    assert sports.resolve_for_request(None, None, None, 'movie', None, HASH).context.event_id == 2021
+    assert (
+        sports.resolve_for_request(
+            None, None, None, "movie", None, HASH
+        ).context.event_id
+        == 2021
+    )
 
 
-def test_hash_selection_bounds_recording_io_above_previous_lru_capacity(library, monkeypatch, record_property):
+def test_hash_selection_bounds_recording_io_above_previous_lru_capacity(
+    library, monkeypatch, record_property
+):
     import sqlalchemy as sa
     import builtins
     from app.database import TableSportsEvents, TableSportsFileIndex, TableArrInstances
     from compat import sports
     from sportarr import hash_index
 
-    folder = library.root / '101'
+    folder = library.root / "101"
     event_rows, index_rows = [], []
     owner = library.db.get(TableArrInstances, 101)
     fingerprint = hash_index.connection_fingerprint(owner)
     # Real distinct sparse files, with known size-plus-first-word hash values.
     # Seed the persisted index exactly as a prior background scan would leave it.
     for number in range(5200):
-        name = f'unrelated-{number}.mkv'
+        name = f"unrelated-{number}.mkv"
         path = folder / name
-        with path.open('wb') as stream:
-            stream.write((number+100).to_bytes(8, 'little'))
+        with path.open("wb") as stream:
+            stream.write((number + 100).to_bytes(8, "little"))
             stream.truncate(131072)
         event_id = 10000 + number
-        event_rows.append(dict(id=event_id, arr_instance_id=101, league_id=101, sportarrEventId=event_id,
-                               file_id=event_id, path='/recordings/'+name, title=name))
-        index_rows.append(dict(event_id=event_id, arr_instance_id=101, file_id=event_id,
-                               original_path='/recordings/'+name, scene_name=None, connection=fingerprint,
-                               original_name=name, mapped_name=name, release_name='', physical_path=str(path),
-                               stamp=json.dumps(hash_index.file_stat(path.stat())), moviehash=f'{131072+number+100:016x}'))
+        event_rows.append(
+            dict(
+                id=event_id,
+                arr_instance_id=101,
+                league_id=101,
+                sportarrEventId=event_id,
+                file_id=event_id,
+                path="/recordings/" + name,
+                title=name,
+            )
+        )
+        index_rows.append(
+            dict(
+                event_id=event_id,
+                arr_instance_id=101,
+                file_id=event_id,
+                original_path="/recordings/" + name,
+                scene_name=None,
+                connection=fingerprint,
+                original_name=name,
+                mapped_name=name,
+                release_name="",
+                physical_path=str(path),
+                stamp=json.dumps(hash_index.file_stat(path.stat())),
+                moviehash=f"{131072 + number + 100:016x}",
+            )
+        )
     library.db.execute(sa.insert(TableSportsEvents), event_rows)
     library.db.execute(sa.insert(TableSportsFileIndex), index_rows)
-    counts = {'stat': 0, 'recording_read': 0, 'sql': 0}
+    counts = {"stat": 0, "recording_read": 0, "sql": 0}
     original_stat = os.stat
     original_open = os.open
     original_builtin_open = builtins.open
+
     def stat_call(*args, **kwargs):
-        counts['stat'] += 1
+        counts["stat"] += 1
         return original_stat(*args, **kwargs)
+
     def open_call(path, *args, **kwargs):
-        if str(path).endswith('.mkv'):
-            counts['recording_read'] += 1
+        if str(path).endswith(".mkv"):
+            counts["recording_read"] += 1
         return original_open(path, *args, **kwargs)
+
     def builtin_open(path, *args, **kwargs):
         if str(path).endswith(".mkv"):
             counts["recording_read"] += 1
         return original_builtin_open(path, *args, **kwargs)
+
     def sql_call(*args):
-        counts['sql'] += 1
-    monkeypatch.setattr(os, 'stat', stat_call)
-    monkeypatch.setattr(os, 'open', open_call)
-    monkeypatch.setattr(builtins, 'open', builtin_open)
-    monkeypatch.setattr(hash_index, 'recording_hash', lambda *a, **k: pytest.fail('Request hashed recording'))
-    sa.event.listen(library.db.get_bind(), 'before_cursor_execute', sql_call)
+        counts["sql"] += 1
+
+    monkeypatch.setattr(os, "stat", stat_call)
+    monkeypatch.setattr(os, "open", open_call)
+    monkeypatch.setattr(builtins, "open", builtin_open)
+    monkeypatch.setattr(
+        hash_index,
+        "recording_hash",
+        lambda *a, **k: pytest.fail("Request hashed recording"),
+    )
+    sa.event.listen(library.db.get_bind(), "before_cursor_execute", sql_call)
     try:
         for _ in range(4):
-            for query in ('Zulu.Final.2026.mkv', None):
-                match = sports.resolve_for_request(None, None, None, 'movie', query, HASH)
+            for query in ("Zulu.Final.2026.mkv", None):
+                match = sports.resolve_for_request(
+                    None, None, None, "movie", query, HASH
+                )
                 assert match.context.event_id == 2021
     finally:
-        sa.event.remove(library.db.get_bind(), 'before_cursor_execute', sql_call)
-    record_property('lookup_metrics_5202_recordings_8_requests', json.dumps(counts))
-    assert counts['recording_read'] == 0
-    assert counts['stat'] < 600, counts
-    assert counts['sql'] < 500, counts
+        sa.event.remove(library.db.get_bind(), "before_cursor_execute", sql_call)
+    record_property("lookup_metrics_5202_recordings_8_requests", json.dumps(counts))
+    assert counts["recording_read"] == 0
+    assert counts["stat"] < 600, counts
+    assert counts["sql"] < 500, counts
 
     # Thousands of colliding Unicode-normalized release names still select a
     # single stable row, and a stale higher-priority row cannot silently lose.
-    scene = 'De\u0301rby.mkv'
-    library.db.execute(sa.update(TableSportsEvents).where(TableSportsEvents.id >= 10000).values(sceneName=scene))
-    library.db.execute(sa.update(TableSportsFileIndex).where(TableSportsFileIndex.event_id >= 10000).values(
-        scene_name=scene, release_name=hash_index.basename(scene)))
-    counts['stat'] = 0
-    match = sports.resolve_for_request(None, None, None, 'movie', 'DÉRBY.MKV', None)
+    scene = "De\u0301rby.mkv"
+    library.db.execute(
+        sa.update(TableSportsEvents)
+        .where(TableSportsEvents.id >= 10000)
+        .values(sceneName=scene)
+    )
+    library.db.execute(
+        sa.update(TableSportsFileIndex)
+        .where(TableSportsFileIndex.event_id >= 10000)
+        .values(scene_name=scene, release_name=hash_index.basename(scene))
+    )
+    counts["stat"] = 0
+    match = sports.resolve_for_request(None, None, None, "movie", "DÉRBY.MKV", None)
     assert match.context.event_id == 10000
-    assert counts['stat'] < 30
+    assert counts["stat"] < 30
     saved = library.db.get(TableSportsFileIndex, 10000)
-    saved = {column.name: getattr(saved, column.name) for column in TableSportsFileIndex.__table__.columns}
-    library.db.execute(sa.delete(TableSportsFileIndex).where(TableSportsFileIndex.event_id == 10000))
-    counts['stat'] = 0
+    saved = {
+        column.name: getattr(saved, column.name)
+        for column in TableSportsFileIndex.__table__.columns
+    }
+    library.db.execute(
+        sa.delete(TableSportsFileIndex).where(TableSportsFileIndex.event_id == 10000)
+    )
+    counts["stat"] = 0
     with pytest.raises(hash_index.SportsIndexPending):
-        sports.resolve_for_request(None, None, None, 'movie', 'DÉRBY.MKV', None)
-    assert counts['stat'] == 0
+        sports.resolve_for_request(None, None, None, "movie", "DÉRBY.MKV", None)
+    assert counts["stat"] == 0
     library.db.execute(sa.insert(TableSportsFileIndex).values(**saved))
-    (folder / 'unrelated-0.mkv').unlink()
-    counts['stat'] = 0
+    (folder / "unrelated-0.mkv").unlink()
+    counts["stat"] = 0
     with pytest.raises(hash_index.SportsIndexPending):
-        sports.resolve_for_request(None, None, None, 'movie', 'DÉRBY.MKV', None)
-    assert counts['stat'] <= 1
+        sports.resolve_for_request(None, None, None, "movie", "DÉRBY.MKV", None)
+    assert counts["stat"] <= 1
     hash_index.refresh_recording(10000, 101, session=library.db)
-    match = sports.resolve_for_request(None, None, None, 'movie', 'DÉRBY.MKV', None)
+    match = sports.resolve_for_request(None, None, None, "movie", "DÉRBY.MKV", None)
     assert match.context.event_id == 10001
 
 
-def test_background_hash_revalidates_mapping_and_file_before_publish(library, monkeypatch):
+def test_background_hash_revalidates_mapping_and_file_before_publish(
+    library, monkeypatch
+):
     from app.database import TableSportsFileIndex, TableArrInstances, update
     from sportarr import hash_index
 
-    video = library.root / '101/Alpha.Final.2026.mkv'
-    video.write_bytes(b'\x01' + b'\0' * 131071)
+    video = library.root / "101/Alpha.Final.2026.mkv"
+    video.write_bytes(b"\x01" + b"\0" * 131071)
     before = library.db.get(TableSportsFileIndex, 1011).moviehash
     original = hash_index.recording_hash
+
     def changed(path, stamp, cancel=None):
         value = original(path, stamp, cancel)
-        library.db.execute(update(TableArrInstances).where(TableArrInstances.id == 101).values(path_mappings='[]'))
+        library.db.execute(
+            update(TableArrInstances)
+            .where(TableArrInstances.id == 101)
+            .values(path_mappings="[]")
+        )
         return value
-    monkeypatch.setattr(hash_index, 'recording_hash', changed)
-    with pytest.raises(ValueError, match='connection changed'):
+
+    monkeypatch.setattr(hash_index, "recording_hash", changed)
+    with pytest.raises(ValueError, match="connection changed"):
         hash_index.refresh_recording(1011, 101, session=library.db)
-    assert library.db.get(TableSportsFileIndex, 1011, populate_existing=True).moviehash == before
+    assert (
+        library.db.get(TableSportsFileIndex, 1011, populate_existing=True).moviehash
+        == before
+    )
 
 
-def test_master_off_hash_only_hub_becomes_ready_after_local_background_maintenance(library, monkeypatch):
+def test_master_off_hash_only_hub_becomes_ready_after_local_background_maintenance(
+    library, monkeypatch
+):
     from app.config import settings
     from app.database import delete, TableSportsFileIndex
     from apscheduler.schedulers.background import BackgroundScheduler
     from sportarr.scheduler import configure_sports_jobs
 
-    monkeypatch.setattr(settings.general, 'use_sportarr', False)
-    monkeypatch.setattr(settings.compat_endpoint, 'enabled', True)
-    monkeypatch.setattr(settings.compat_endpoint, 'serve_local_subs', True)
+    monkeypatch.setattr(settings.general, "use_sportarr", False)
+    monkeypatch.setattr(settings.compat_endpoint, "enabled", True)
+    monkeypatch.setattr(settings.compat_endpoint, "serve_local_subs", True)
     library.db.execute(delete(TableSportsFileIndex))
-    _, token = key(allowed_providers=['local'])
+    _, token = key(allowed_providers=["local"])
     assert search(library, token, moviehash=HASH).status_code == 503
     scheduler = BackgroundScheduler()
     configure_sports_jobs(scheduler, library.db)
     jobs = scheduler.get_jobs()
-    assert {job.id for job in jobs} == {'refresh_recording_index_101', 'refresh_recording_index_202'}
+    assert {job.id for job in jobs} == {
+        "refresh_recording_index_101",
+        "refresh_recording_index_202",
+    }
     for job in jobs:
         job.func(**job.kwargs, session=library.db)
-    assert_stream(library, link(download(library, token, file_id(search(library, token, moviehash=HASH)))))
+    assert_stream(
+        library,
+        link(download(library, token, file_id(search(library, token, moviehash=HASH)))),
+    )
 
 
-def test_disabling_local_serving_cancels_background_hash_before_publication(library, monkeypatch):
+def test_disabling_local_serving_cancels_background_hash_before_publication(
+    library, monkeypatch
+):
     from app.config import settings
     from app.database import TableSportsFileIndex
     from sportarr import hash_index
 
-    monkeypatch.setattr(settings.general, 'use_sportarr', False)
-    monkeypatch.setattr(settings.compat_endpoint, 'enabled', True)
-    monkeypatch.setattr(settings.compat_endpoint, 'serve_local_subs', True)
-    video = library.root / '101/Alpha.Final.2026.mkv'
-    video.write_bytes(b'\x01' + b'\0' * 131071)
+    monkeypatch.setattr(settings.general, "use_sportarr", False)
+    monkeypatch.setattr(settings.compat_endpoint, "enabled", True)
+    monkeypatch.setattr(settings.compat_endpoint, "serve_local_subs", True)
+    video = library.root / "101/Alpha.Final.2026.mkv"
+    video.write_bytes(b"\x01" + b"\0" * 131071)
     original = hash_index.recording_hash
+
     def disable(path, stamp, cancel=None):
         value = original(path, stamp, cancel)
-        monkeypatch.setattr(settings.compat_endpoint, 'serve_local_subs', False)
+        monkeypatch.setattr(settings.compat_endpoint, "serve_local_subs", False)
         return value
-    monkeypatch.setattr(hash_index, 'recording_hash', disable)
-    with pytest.raises(ValueError, match='stopped'):
+
+    monkeypatch.setattr(hash_index, "recording_hash", disable)
+    with pytest.raises(ValueError, match="stopped"):
         hash_index.refresh_recording_index(101, session=library.db, scheduled=True)
-    assert library.db.get(TableSportsFileIndex, 1011, populate_existing=True).moviehash == HASH
+    assert (
+        library.db.get(TableSportsFileIndex, 1011, populate_existing=True).moviehash
+        == HASH
+    )
 
 
 def test_recording_races_keep_hub_pending_until_a_stable_scan(library, monkeypatch):
@@ -1157,14 +1270,23 @@ def test_recording_races_keep_hub_pending_until_a_stable_scan(library, monkeypat
     from sportarr import hash_index
     from compat import service
 
-    _, token = key(allowed_providers=['local'])
+    _, token = key(allowed_providers=["local"])
     assert search(library, token, moviehash=HASH).status_code == 200
-    early = library.root / '101/Alpha.Final.2026.mkv'
-    early.write_bytes(b'\x01' + b'\0' * 131071)
-    later = library.root / '101/Later.mkv'
-    later.write_bytes(b'\x02' + b'\0' * 131071)
-    library.db.execute(insert(TableSportsEvents).values(id=1012, arr_instance_id=101, league_id=101,
-        sportarrEventId=52, file_id=78, path='/recordings/Later.mkv', title='Later'))
+    early = library.root / "101/Alpha.Final.2026.mkv"
+    early.write_bytes(b"\x01" + b"\0" * 131071)
+    later = library.root / "101/Later.mkv"
+    later.write_bytes(b"\x02" + b"\0" * 131071)
+    library.db.execute(
+        insert(TableSportsEvents).values(
+            id=1012,
+            arr_instance_id=101,
+            league_id=101,
+            sportarrEventId=52,
+            file_id=78,
+            path="/recordings/Later.mkv",
+            title="Later",
+        )
+    )
     original = hash_index.recording_hash
     calls = []
 
@@ -1172,40 +1294,64 @@ def test_recording_races_keep_hub_pending_until_a_stable_scan(library, monkeypat
         result = original(path, stamp, cancel)
         calls.append(path)
         if path == str(early):
-            with open(path, 'ab') as stream:
-                stream.write(b'\0')
+            with open(path, "ab") as stream:
+                stream.write(b"\0")
         return result
 
-    monkeypatch.setattr(hash_index, 'recording_hash', changing)
-    monkeypatch.setattr(service, '_do_fanout', lambda *args, **kwargs: pytest.fail('Unknown hash index reached provider fanout'))
+    monkeypatch.setattr(hash_index, "recording_hash", changing)
+    monkeypatch.setattr(
+        service,
+        "_do_fanout",
+        lambda *args, **kwargs: pytest.fail(
+            "Unknown hash index reached provider fanout"
+        ),
+    )
     for _ in range(2):
         start = len(calls)
         hash_index.refresh_recording_index(101, session=library.db)
         assert calls[start:].count(str(early)) == 2
-        assert library.db.get(TableSportsFileIndex, 1011, populate_existing=True) is None
-        assert library.db.get(TableSportsFileIndex, 1012, populate_existing=True).moviehash is not None
+        assert (
+            library.db.get(TableSportsFileIndex, 1011, populate_existing=True) is None
+        )
+        assert (
+            library.db.get(TableSportsFileIndex, 1012, populate_existing=True).moviehash
+            is not None
+        )
         response = search(library, token, moviehash=HASH)
         assert response.status_code == 503
-        assert response.headers['X-Reason'] == 'upstream'
-    monkeypatch.setattr(hash_index, 'recording_hash', original)
+        assert response.headers["X-Reason"] == "upstream"
+    monkeypatch.setattr(hash_index, "recording_hash", original)
     hash_index.refresh_recording_index(101, session=library.db)
-    assert library.db.get(TableSportsFileIndex, 1011, populate_existing=True).moviehash is not None
+    assert (
+        library.db.get(TableSportsFileIndex, 1011, populate_existing=True).moviehash
+        is not None
+    )
     response = search(library, token, moviehash=HASH)
     assert_stream(library, link(download(library, token, file_id(response))))
 
 
-@pytest.mark.parametrize('scheduled', [False, True], ids=['after-sync', 'scheduled'])
-@pytest.mark.parametrize('failure', ['connection', 'mapping', 'disabled', 'metadata', 'reassigned', 'cancel'])
-def test_recording_races_do_not_hide_owner_or_cancellation_failures(library, monkeypatch, failure, scheduled):
+@pytest.mark.parametrize("scheduled", [False, True], ids=["after-sync", "scheduled"])
+@pytest.mark.parametrize(
+    "failure", ["connection", "mapping", "disabled", "metadata", "reassigned", "cancel"]
+)
+def test_recording_races_do_not_hide_owner_or_cancellation_failures(
+    library, monkeypatch, failure, scheduled
+):
     from threading import Event
     from app.config import settings
-    from app.database import delete, update, TableArrInstances, TableSportsEvents, TableSportsFileIndex
+    from app.database import (
+        delete,
+        update,
+        TableArrInstances,
+        TableSportsEvents,
+        TableSportsFileIndex,
+    )
     from sportarr import hash_index
 
     # The scheduled scan checks that local serving is still on before each step.
-    monkeypatch.setattr(settings.compat_endpoint, 'enabled', True)
-    early = library.root / '101/Alpha.Final.2026.mkv'
-    early.write_bytes(b'\x01' + b'\0' * 131071)
+    monkeypatch.setattr(settings.compat_endpoint, "enabled", True)
+    early = library.root / "101/Alpha.Final.2026.mkv"
+    early.write_bytes(b"\x01" + b"\0" * 131071)
     original = hash_index.recording_hash
     cancel = Event()
     calls = []
@@ -1213,31 +1359,59 @@ def test_recording_races_do_not_hide_owner_or_cancellation_failures(library, mon
     def changing(path, stamp, signal=None):
         result = original(path, stamp, signal)
         calls.append(path)
-        with open(path, 'ab') as stream:
-            stream.write(b'\0')
-        if failure in ('connection', 'mapping', 'disabled'):
-            values = {'connection': {'port': 1868}, 'mapping': {'path_mappings': '[]'}, 'disabled': {'enabled': 0}}[failure]
-            library.db.execute(update(TableArrInstances).where(TableArrInstances.id == 101).values(**values))
-        elif failure == 'metadata':
-            library.db.execute(update(TableSportsEvents).where(TableSportsEvents.id == 1011).values(file_id=88))
-        elif failure == 'reassigned':
-            library.db.execute(delete(TableSportsFileIndex).where(TableSportsFileIndex.event_id == 1011))
-            library.db.execute(update(TableSportsEvents).where(TableSportsEvents.id == 1011).values(
-                arr_instance_id=202, league_id=202, sportarrEventId=52, file_id=88))
+        with open(path, "ab") as stream:
+            stream.write(b"\0")
+        if failure in ("connection", "mapping", "disabled"):
+            values = {
+                "connection": {"port": 1868},
+                "mapping": {"path_mappings": "[]"},
+                "disabled": {"enabled": 0},
+            }[failure]
+            library.db.execute(
+                update(TableArrInstances)
+                .where(TableArrInstances.id == 101)
+                .values(**values)
+            )
+        elif failure == "metadata":
+            library.db.execute(
+                update(TableSportsEvents)
+                .where(TableSportsEvents.id == 1011)
+                .values(file_id=88)
+            )
+        elif failure == "reassigned":
+            library.db.execute(
+                delete(TableSportsFileIndex).where(
+                    TableSportsFileIndex.event_id == 1011
+                )
+            )
+            library.db.execute(
+                update(TableSportsEvents)
+                .where(TableSportsEvents.id == 1011)
+                .values(
+                    arr_instance_id=202, league_id=202, sportarrEventId=52, file_id=88
+                )
+            )
         else:
             cancel.set()
         return result
 
-    monkeypatch.setattr(hash_index, 'recording_hash', changing)
+    monkeypatch.setattr(hash_index, "recording_hash", changing)
     with pytest.raises(ValueError):
-        hash_index.refresh_recording_index(101, session=library.db, cancel=cancel, scheduled=scheduled)
+        hash_index.refresh_recording_index(
+            101, session=library.db, cancel=cancel, scheduled=scheduled
+        )
     assert len(calls) == 1
     indexed = library.db.get(TableSportsFileIndex, 1011, populate_existing=True)
-    assert indexed is None if failure == 'reassigned' else indexed.moviehash == HASH
-    assert library.db.get(TableSportsFileIndex, 2021, populate_existing=True).moviehash == HASH
+    assert indexed is None if failure == "reassigned" else indexed.moviehash == HASH
+    assert (
+        library.db.get(TableSportsFileIndex, 2021, populate_existing=True).moviehash
+        == HASH
+    )
 
 
-def test_an_owner_disabled_while_the_index_stepped_aside_still_stops_it(library, monkeypatch):
+def test_an_owner_disabled_while_the_index_stepped_aside_still_stops_it(
+    library, monkeypatch
+):
     """The scheduled index lets a waiting sync through between recordings.
 
     It resumes under the same checks it started with: a sync that disables the
@@ -1247,16 +1421,31 @@ def test_an_owner_disabled_while_the_index_stepped_aside_still_stops_it(library,
     import threading
     import time
     from app.config import settings
-    from app.database import insert, update, TableArrInstances, TableSportsEvents, TableSportsFileIndex
+    from app.database import (
+        insert,
+        update,
+        TableArrInstances,
+        TableSportsEvents,
+        TableSportsFileIndex,
+    )
     from sportarr import connection, hash_index
     from sportarr.connection import owner_sync_lock
 
-    monkeypatch.setattr(settings.compat_endpoint, 'enabled', True)
-    early = library.root / '101/Alpha.Final.2026.mkv'
-    early.write_bytes(b'\x01' + b'\0' * 131071)
-    (library.root / '101/Later.mkv').write_bytes(b'\x02' + b'\0' * 131071)
-    library.db.execute(insert(TableSportsEvents).values(id=1012, arr_instance_id=101, league_id=101,
-        sportarrEventId=52, file_id=78, path='/recordings/Later.mkv', title='Later'))
+    monkeypatch.setattr(settings.compat_endpoint, "enabled", True)
+    early = library.root / "101/Alpha.Final.2026.mkv"
+    early.write_bytes(b"\x01" + b"\0" * 131071)
+    (library.root / "101/Later.mkv").write_bytes(b"\x02" + b"\0" * 131071)
+    library.db.execute(
+        insert(TableSportsEvents).values(
+            id=1012,
+            arr_instance_id=101,
+            league_id=101,
+            sportarrEventId=52,
+            file_id=78,
+            path="/recordings/Later.mkv",
+            title="Later",
+        )
+    )
     original = hash_index.recording_hash
     calls, started, errors = [], threading.Event(), []
 
@@ -1264,7 +1453,11 @@ def test_an_owner_disabled_while_the_index_stepped_aside_still_stops_it(library,
         started.set()
         try:
             with owner_sync_lock(101, timeout=5):
-                library.db.execute(update(TableArrInstances).where(TableArrInstances.id == 101).values(enabled=0))
+                library.db.execute(
+                    update(TableArrInstances)
+                    .where(TableArrInstances.id == 101)
+                    .values(enabled=0)
+                )
         except Exception as exc:
             errors.append(exc)
         finally:
@@ -1281,21 +1474,29 @@ def test_an_owner_disabled_while_the_index_stepped_aside_still_stops_it(library,
             # waiter counts the wait runs out, inside the sync's 5 s timeout,
             # and the scan never stops for it.
             deadline = time.monotonic() + 2
-            while not getattr(connection, '_waiting', {}).get(101) and time.monotonic() < deadline:
+            while (
+                not getattr(connection, "_waiting", {}).get(101)
+                and time.monotonic() < deadline
+            ):
                 time.sleep(0.01)
         return original(path, stamp, cancel)
 
-    monkeypatch.setattr(hash_index, 'recording_hash', hashing)
+    monkeypatch.setattr(hash_index, "recording_hash", hashing)
     # A stuck scan is cancelled, which fails the match below instead of hanging.
     watchdog = threading.Event()
     timer = threading.Timer(10, watchdog.set)
     timer.daemon = True
     timer.start()
-    with pytest.raises(ValueError, match='Enabled Sportarr instance not found'):
-        hash_index.refresh_recording_index(101, session=library.db, cancel=watchdog, scheduled=True)
+    with pytest.raises(ValueError, match="Enabled Sportarr instance not found"):
+        hash_index.refresh_recording_index(
+            101, session=library.db, cancel=watchdog, scheduled=True
+        )
     timer.cancel()
     sync.join(10)
     assert not errors
-    assert calls == ['Alpha.Final.2026.mkv']
-    assert library.db.get(TableSportsFileIndex, 1011, populate_existing=True).moviehash == OTHER_HASH
+    assert calls == ["Alpha.Final.2026.mkv"]
+    assert (
+        library.db.get(TableSportsFileIndex, 1011, populate_existing=True).moviehash
+        == OTHER_HASH
+    )
     assert library.db.get(TableSportsFileIndex, 1012, populate_existing=True) is None

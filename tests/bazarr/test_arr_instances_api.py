@@ -7,18 +7,20 @@ lives in arr_instances.service and returns (body, status_code) tuples. The
 thin Flask resources in bazarr/api/system/arr_instances.py just parse the
 request, call these, and commit.
 """
+
 import pytest
 
 from test_media_server_http import http_fixture as http_fixture
 
-pytestmark = pytest.mark.usefixtures('scheduler_runtime')
+pytestmark = pytest.mark.usefixtures("scheduler_runtime")
 
 
 def test_create_returns_201_and_never_echoes_api_key(schema_session):
     from arr_instances import service
 
     body, status = service.create_instance(
-        schema_session, {"kind": "sonarr", "name": "Main", "api_key": "super-secret"})
+        schema_session, {"kind": "sonarr", "name": "Main", "api_key": "super-secret"}
+    )
 
     assert status == 201
     assert "api_key" not in body
@@ -32,7 +34,8 @@ def test_create_invalid_kind_returns_400(schema_session):
     from arr_instances import service
 
     body, status = service.create_instance(
-        schema_session, {"kind": "plex", "name": "Nope", "api_key": "k"})
+        schema_session, {"kind": "plex", "name": "Nope", "api_key": "k"}
+    )
     assert status == 400
     assert body["error"] == "invalid"
 
@@ -40,8 +43,12 @@ def test_create_invalid_kind_returns_400(schema_session):
 def test_list_returns_safe_dicts(schema_session):
     from arr_instances import service
 
-    service.create_instance(schema_session, {"kind": "sonarr", "name": "Main", "api_key": "k"})
-    service.create_instance(schema_session, {"kind": "radarr", "name": "Films", "api_key": "k"})
+    service.create_instance(
+        schema_session, {"kind": "sonarr", "name": "Main", "api_key": "k"}
+    )
+    service.create_instance(
+        schema_session, {"kind": "radarr", "name": "Films", "api_key": "k"}
+    )
 
     body, status = service.list_instances(schema_session)
     assert status == 200
@@ -60,15 +67,21 @@ def test_update_preserves_key_and_returns_200(schema_session):
     from arr_instances import service
 
     created, _ = service.create_instance(
-        schema_session, {"kind": "sonarr", "name": "Main", "api_key": "orig"})
+        schema_session, {"kind": "sonarr", "name": "Main", "api_key": "orig"}
+    )
     body, status = service.update_instance(
-        schema_session, created["id"], {"name": "Renamed"})
+        schema_session, created["id"], {"name": "Renamed"}
+    )
 
     assert status == 200
     assert body["name"] == "Renamed"
     # key preserved through an update that omitted it
     from arr_instances.repository import ArrInstanceRepository
-    assert ArrInstanceRepository(schema_session).get_decrypted_api_key(created["id"]) == "orig"
+
+    assert (
+        ArrInstanceRepository(schema_session).get_decrypted_api_key(created["id"])
+        == "orig"
+    )
 
 
 def test_update_missing_returns_404(schema_session):
@@ -82,7 +95,8 @@ def test_delete_returns_204(schema_session):
     from arr_instances import service
 
     created, _ = service.create_instance(
-        schema_session, {"kind": "sonarr", "name": "Main", "api_key": "k"})
+        schema_session, {"kind": "sonarr", "name": "Main", "api_key": "k"}
+    )
     body, status = service.delete_instance(schema_session, created["id"])
     assert status == 204
 
@@ -94,9 +108,16 @@ def test_delete_with_owned_rows_returns_409(schema_session):
     from arr_instances import service
 
     created, _ = service.create_instance(
-        schema_session, {"kind": "sonarr", "name": "Main", "api_key": "k"})
-    schema_session.execute(insert(TableShows).values(
-        sonarrSeriesId=1, path="/tv/show", title="Show", arr_instance_id=created["id"]))
+        schema_session, {"kind": "sonarr", "name": "Main", "api_key": "k"}
+    )
+    schema_session.execute(
+        insert(TableShows).values(
+            sonarrSeriesId=1,
+            path="/tv/show",
+            title="Show",
+            arr_instance_id=created["id"],
+        )
+    )
 
     body, status = service.delete_instance(schema_session, created["id"])
     assert status == 409
@@ -105,19 +126,27 @@ def test_delete_with_owned_rows_returns_409(schema_session):
     # together with that library is possible, so the dialog can offer it.
     assert body["message"] == "cannot delete an instance that still owns rows"
     assert body["can_remove_library"] is True
-    assert body["library"] == {"series": 1, "episodes": 0, "movies": 0, "history": 0,
-                               "blacklist": 0, "root_folders": 0}
+    assert body["library"] == {
+        "series": 1,
+        "episodes": 0,
+        "movies": 0,
+        "history": 0,
+        "blacklist": 0,
+        "root_folders": 0,
+    }
     assert body["last_of_kind"] is True
 
 
 # ------------------------------------------------------ validation + conflicts
+
 
 def test_create_rejects_invalid_port(schema_session):
     from arr_instances import service
 
     for bad in (0, 70000, -1):
         body, status = service.create_instance(
-            schema_session, {"kind": "sonarr", "name": "X", "port": bad})
+            schema_session, {"kind": "sonarr", "name": "X", "port": bad}
+        )
         assert status == 400, bad
         assert body["error"] == "invalid"
 
@@ -126,7 +155,8 @@ def test_create_rejects_nonpositive_http_timeout(schema_session):
     from arr_instances import service
 
     body, status = service.create_instance(
-        schema_session, {"kind": "sonarr", "name": "X", "http_timeout": 0})
+        schema_session, {"kind": "sonarr", "name": "X", "http_timeout": 0}
+    )
     assert status == 400
     assert body["error"] == "invalid"
 
@@ -135,15 +165,18 @@ def test_update_rejects_invalid_port(schema_session):
     from arr_instances import service
 
     created, _ = service.create_instance(
-        schema_session, {"kind": "sonarr", "name": "X", "api_key": "k"})
-    body, status = service.update_instance(
-        schema_session, created["id"], {"port": 0})
+        schema_session, {"kind": "sonarr", "name": "X", "api_key": "k"}
+    )
+    body, status = service.update_instance(schema_session, created["id"], {"port": 0})
     assert status == 400
 
 
 # ---------------------------------- scalar config mirroring (#276 onboarding)
 
-def test_create_default_mirrors_connection_into_scalar_config(schema_session, monkeypatch):
+
+def test_create_default_mirrors_connection_into_scalar_config(
+    schema_session, monkeypatch
+):
     """A default instance created via the API (onboarding wizard / Connections
     page) must mirror its host/port/key into the scalar settings.<kind>.* config.
 
@@ -161,8 +194,14 @@ def test_create_default_mirrors_connection_into_scalar_config(schema_session, mo
     try:
         created, status = service.create_instance(
             schema_session,
-            {"kind": "sonarr", "name": "Main", "ip": "10.9.8.7", "port": 9999,
-             "api_key": "real-key", "is_default": True},
+            {
+                "kind": "sonarr",
+                "name": "Main",
+                "ip": "10.9.8.7",
+                "port": 9999,
+                "api_key": "real-key",
+                "is_default": True,
+            },
         )
         assert status == 201
 
@@ -204,8 +243,13 @@ def _mirror_default_with_timeout(schema_session, kind, timeout):
 
     _, status = service.create_instance(
         schema_session,
-        {"kind": kind, "name": "Main", "api_key": "k", "http_timeout": timeout,
-         "is_default": True},
+        {
+            "kind": kind,
+            "name": "Main",
+            "api_key": "k",
+            "http_timeout": timeout,
+            "is_default": True,
+        },
     )
     assert status == 201
     service.mirror_scalar_config_from_default(schema_session, kind)
@@ -217,7 +261,10 @@ def scalar_snapshot():
     from app.config import settings
 
     fields = ("ip", "port", "base_url", "ssl", "verify_ssl", "http_timeout", "apikey")
-    saved = {kind: {f: getattr(settings, kind)[f] for f in fields} for kind in ("sonarr", "radarr")}
+    saved = {
+        kind: {f: getattr(settings, kind)[f] for f in fields}
+        for kind in ("sonarr", "radarr")
+    }
     trusted_proxy = settings.general.trusted_proxy
     yield
     for kind, values in saved.items():
@@ -228,7 +275,8 @@ def scalar_snapshot():
 
 @pytest.mark.parametrize("kind", ["sonarr", "radarr"])
 def test_default_instance_timeout_of_30_does_not_block_settings_save(
-        schema_session, monkeypatch, scalar_snapshot, kind):
+    schema_session, monkeypatch, scalar_snapshot, kind
+):
     """The instance API accepts any timeout from 1 s. The mirror copies it into
     the scalar config, whose validator used to allow only 60, 120, 180, 240,
     300 or 600, so every save through /api/system/settings then failed with 406.
@@ -262,7 +310,8 @@ def test_default_instance_timeout_of_30_does_not_block_settings_save(
 
 @pytest.mark.parametrize("kind", ["sonarr", "radarr"])
 def test_default_instance_timeout_of_30_survives_restart(
-        schema_session, monkeypatch, scalar_snapshot, kind):
+    schema_session, monkeypatch, scalar_snapshot, kind
+):
     """Startup validates the config before the mirror runs. The old rule reset
     30 to 60 and the mirror then wrote 30 straight back, so a restart never
     cleared the lockout. Now the value passes and the mirror has nothing to do.
@@ -271,7 +320,9 @@ def test_default_instance_timeout_of_30_survives_restart(
     from arr_instances import service
 
     writes = []
-    monkeypatch.setattr(app_config, "write_config", lambda **_kwargs: writes.append(True) or True)
+    monkeypatch.setattr(
+        app_config, "write_config", lambda **_kwargs: writes.append(True) or True
+    )
 
     _mirror_default_with_timeout(schema_session, kind, 30)
     writes.clear()
@@ -296,6 +347,7 @@ def test_test_connection_rejects_invalid_port():
 # Python counts True as the integer 1, so every check above let it through: as a
 # one second timeout, or as port 1.
 
+
 @pytest.mark.parametrize("kind", ["sonarr", "radarr"])
 @pytest.mark.parametrize("value", [True, False])
 def test_the_scalar_timeout_refuses_a_boolean(kind, value):
@@ -304,7 +356,9 @@ def test_the_scalar_timeout_refuses_a_boolean(kind, value):
 
     from app import config as app_config
 
-    validator = next(v for v in app_config.validators if v.names == (f"{kind}.http_timeout",))
+    validator = next(
+        v for v in app_config.validators if v.names == (f"{kind}.http_timeout",)
+    )
 
     with pytest.raises(ValidationError):
         validator.validate(Dynaconf(**{kind.upper(): {"http_timeout": value}}))
@@ -312,7 +366,9 @@ def test_the_scalar_timeout_refuses_a_boolean(kind, value):
 
 
 @pytest.mark.parametrize("kind", ["sonarr", "radarr"])
-def test_a_settings_save_of_a_true_timeout_is_refused(monkeypatch, scalar_snapshot, kind):
+def test_a_settings_save_of_a_true_timeout_is_refused(
+    monkeypatch, scalar_snapshot, kind
+):
     """The settings form sends 'true' as text, and a save turns that into True."""
     import sys
     from types import SimpleNamespace
@@ -322,12 +378,20 @@ def test_a_settings_save_of_a_true_timeout_is_refused(monkeypatch, scalar_snapsh
     from app import config as app_config
 
     writes = []
-    monkeypatch.setattr(app_config, "write_config", lambda **_kwargs: writes.append(True) or True)
+    monkeypatch.setattr(
+        app_config, "write_config", lambda **_kwargs: writes.append(True) or True
+    )
     monkeypatch.setattr(app_config, "validate_log_regex", lambda: None)
     monkeypatch.setattr(app_config, "restore_persisted_settings", lambda: None)
-    monkeypatch.setitem(sys.modules, "app.database", SimpleNamespace(
-        database=SimpleNamespace(execute=lambda statement: None),
-        update=lambda _model: _FakeUpdate(), System=object))
+    monkeypatch.setitem(
+        sys.modules,
+        "app.database",
+        SimpleNamespace(
+            database=SimpleNamespace(execute=lambda statement: None),
+            update=lambda _model: _FakeUpdate(),
+            System=object,
+        ),
+    )
     setattr(getattr(app_config.settings, kind), "http_timeout", 60)
 
     with pytest.raises(ValidationError):
@@ -341,19 +405,30 @@ def test_the_instance_service_refuses_a_boolean(schema_session, field):
     from arr_instances import service
 
     created, _ = service.create_instance(
-        schema_session, {"kind": "sonarr", "name": "Main", "api_key": "k"})
+        schema_session, {"kind": "sonarr", "name": "Main", "api_key": "k"}
+    )
 
     for body, status in (
-            service.create_instance(schema_session, {"kind": "sonarr", "name": "X", field: True}),
-            service.update_instance(schema_session, created["id"], {field: True}),
-            service.test_connection({"kind": "sonarr", field: True}),
-            service.test_connection_for_instance(schema_session, created["id"], {field: True})):
+        service.create_instance(
+            schema_session, {"kind": "sonarr", "name": "X", field: True}
+        ),
+        service.update_instance(schema_session, created["id"], {field: True}),
+        service.test_connection({"kind": "sonarr", field: True}),
+        service.test_connection_for_instance(
+            schema_session, created["id"], {field: True}
+        ),
+    ):
         assert status == 400
         assert body["error"] == "invalid"
     assert service.get_instance(schema_session, created["id"])[0][field] != 1
 
 
-_INSTANCE_PARSERS = ("_create_parser", "_update_parser", "_test_parser", "_test_by_id_parser")
+_INSTANCE_PARSERS = (
+    "_create_parser",
+    "_update_parser",
+    "_test_parser",
+    "_test_by_id_parser",
+)
 
 
 @pytest.mark.parametrize("parser", _INSTANCE_PARSERS)
@@ -373,7 +448,9 @@ def test_the_instance_api_refuses_a_boolean_or_a_fraction(parser, field, value):
 
 
 @pytest.mark.parametrize("parser", _INSTANCE_PARSERS)
-@pytest.mark.parametrize("value, expected", [(30, 30), ("30", 30), (30.0, 30), (None, None)])
+@pytest.mark.parametrize(
+    "value, expected", [(30, 30), ("30", 30), (30.0, 30), (None, None)]
+)
 def test_the_instance_api_still_reads_a_whole_number(parser, value, expected):
     from flask import Flask
 
@@ -400,7 +477,8 @@ def test_create_maps_integrity_error_to_409(schema_session, monkeypatch):
 
     monkeypatch.setattr(ArrInstanceRepository, "create", boom)
     body, status = service.create_instance(
-        schema_session, {"kind": "sonarr", "name": "Dup", "api_key": "k"})
+        schema_session, {"kind": "sonarr", "name": "Dup", "api_key": "k"}
+    )
 
     assert status == 409
     assert body["error"] == "conflict"
@@ -431,8 +509,9 @@ class _RecordingRepo:
         return list(self._by_kind.get(kind, []))
 
 
-def _make_scheduler_with_recorder(monkeypatch, instances_by_kind,
-                                   use_sonarr=True, use_radarr=True):
+def _make_scheduler_with_recorder(
+    monkeypatch, instances_by_kind, use_sonarr=True, use_radarr=True
+):
     """Build a Scheduler whose aps_scheduler.add_job is a recording mock and
     whose ArrInstanceRepository returns the given enabled instances. Returns
     (scheduler, add_job_mock)."""
@@ -443,8 +522,9 @@ def _make_scheduler_with_recorder(monkeypatch, instances_by_kind,
     fake_aps = MagicMock()
     fake_aps.get_jobs.return_value = []
     monkeypatch.setattr(sched_module, "BackgroundScheduler", lambda *a, **k: fake_aps)
-    monkeypatch.setattr(sched_module, "ArrInstanceRepository",
-                        _RecordingRepo(instances_by_kind))
+    monkeypatch.setattr(
+        sched_module, "ArrInstanceRepository", _RecordingRepo(instances_by_kind)
+    )
     monkeypatch.setattr(sched_module.settings.general, "use_sonarr", use_sonarr)
     monkeypatch.setattr(sched_module.settings.general, "use_radarr", use_radarr)
 
@@ -468,7 +548,8 @@ def test_f2_single_sonarr_instance_uses_per_instance_job(monkeypatch):
 
     inst = _types.SimpleNamespace(id=7, name="Sonarr")
     sched, aps = _make_scheduler_with_recorder(
-        monkeypatch, {"sonarr": [inst], "radarr": []}, use_radarr=False)
+        monkeypatch, {"sonarr": [inst], "radarr": []}, use_radarr=False
+    )
 
     sched._Scheduler__sonarr_update_task()
 
@@ -488,7 +569,8 @@ def test_f2_single_radarr_instance_uses_per_instance_job(monkeypatch):
 
     inst = _types.SimpleNamespace(id=3, name="Radarr")
     sched, aps = _make_scheduler_with_recorder(
-        monkeypatch, {"sonarr": [], "radarr": [inst]}, use_sonarr=False)
+        monkeypatch, {"sonarr": [], "radarr": [inst]}, use_sonarr=False
+    )
 
     sched._Scheduler__radarr_update_task()
 
@@ -502,10 +584,13 @@ def test_f2_single_radarr_instance_uses_per_instance_job(monkeypatch):
 
 
 def test_f2_multiple_sonarr_instances_register_one_job_each(monkeypatch):
-    insts = [_types.SimpleNamespace(id=7, name="Sonarr"),
-             _types.SimpleNamespace(id=8, name="4k Sonarr")]
+    insts = [
+        _types.SimpleNamespace(id=7, name="Sonarr"),
+        _types.SimpleNamespace(id=8, name="4k Sonarr"),
+    ]
     sched, aps = _make_scheduler_with_recorder(
-        monkeypatch, {"sonarr": insts, "radarr": []}, use_radarr=False)
+        monkeypatch, {"sonarr": insts, "radarr": []}, use_radarr=False
+    )
 
     sched._Scheduler__sonarr_update_task()
 
@@ -515,7 +600,8 @@ def test_f2_multiple_sonarr_instances_register_one_job_each(monkeypatch):
 
 def test_f2_zero_sonarr_instances_registers_no_sync_job(monkeypatch):
     sched, aps = _make_scheduler_with_recorder(
-        monkeypatch, {"sonarr": [], "radarr": []}, use_radarr=False)
+        monkeypatch, {"sonarr": [], "radarr": []}, use_radarr=False
+    )
 
     sched._Scheduler__sonarr_update_task()
 
@@ -525,7 +611,8 @@ def test_f2_zero_sonarr_instances_registers_no_sync_job(monkeypatch):
 
 def test_f2_zero_radarr_instances_registers_no_sync_job(monkeypatch):
     sched, aps = _make_scheduler_with_recorder(
-        monkeypatch, {"sonarr": [], "radarr": []}, use_sonarr=False)
+        monkeypatch, {"sonarr": [], "radarr": []}, use_sonarr=False
+    )
 
     sched._Scheduler__radarr_update_task()
 
@@ -554,11 +641,16 @@ def _patch_runtime(monkeypatch):
         restart_radarr=MagicMock(),
         event_stream=MagicMock(),
     )
-    monkeypatch.setattr(sched_module.scheduler, "update_configurable_tasks", rec.update_tasks)
-    monkeypatch.setattr(sched_module.scheduler.aps_scheduler, "remove_job", rec.remove_job)
+    monkeypatch.setattr(
+        sched_module.scheduler, "update_configurable_tasks", rec.update_tasks
+    )
+    monkeypatch.setattr(
+        sched_module.scheduler.aps_scheduler, "remove_job", rec.remove_job
+    )
     monkeypatch.setattr(sc, "restart_sonarr_signalr", rec.restart_sonarr)
     monkeypatch.setattr(sc, "restart_radarr_signalr", rec.restart_radarr)
     from arr_instances import service as svc
+
     monkeypatch.setattr(svc, "event_stream", rec.event_stream)
     return rec
 
@@ -591,7 +683,8 @@ def test_f5_create_triggers_refresh(schema_session, monkeypatch):
 
     rec = _patch_runtime(monkeypatch)
     body, status = service.create_instance(
-        schema_session, {"kind": "sonarr", "name": "Main", "api_key": "k"})
+        schema_session, {"kind": "sonarr", "name": "Main", "api_key": "k"}
+    )
     assert status == 201
     # Mirror the Flask handler: refresh after the commit.
     service.refresh_runtime(body["kind"], instance_id=body["id"])
@@ -605,10 +698,12 @@ def test_f5_update_triggers_refresh(schema_session, monkeypatch):
     from arr_instances import service
 
     created, _ = service.create_instance(
-        schema_session, {"kind": "radarr", "name": "Films", "api_key": "k"})
+        schema_session, {"kind": "radarr", "name": "Films", "api_key": "k"}
+    )
     rec = _patch_runtime(monkeypatch)
     body, status = service.update_instance(
-        schema_session, created["id"], {"name": "Renamed"})
+        schema_session, created["id"], {"name": "Renamed"}
+    )
     assert status == 200
     service.refresh_runtime(body["kind"], instance_id=body["id"])
 
@@ -667,13 +762,20 @@ def test_f5_signalr_failure_does_not_propagate(monkeypatch):
 
 # ------------------------------------------------- deleting with the synced library
 
+
 def _owned_show(session, owner):
     from sqlalchemy import insert
 
     from app.database import TableShows
 
-    session.execute(insert(TableShows).values(
-        sonarrSeriesId=1, path=f"/tv/show-{owner}", title="Show", arr_instance_id=owner))
+    session.execute(
+        insert(TableShows).values(
+            sonarrSeriesId=1,
+            path=f"/tv/show-{owner}",
+            title="Show",
+            arr_instance_id=owner,
+        )
+    )
 
 
 def test_delete_with_remove_library_returns_204_and_removes_the_rows(schema_session):
@@ -684,18 +786,25 @@ def test_delete_with_remove_library_returns_204_and_removes_the_rows(schema_sess
     from arr_instances.repository import ArrInstanceRepository
 
     kept, _ = service.create_instance(
-        schema_session, {"kind": "sonarr", "name": "Kept", "api_key": "k", "port": 1})
+        schema_session, {"kind": "sonarr", "name": "Kept", "api_key": "k", "port": 1}
+    )
     gone, _ = service.create_instance(
-        schema_session, {"kind": "sonarr", "name": "Gone", "api_key": "k", "port": 2})
+        schema_session, {"kind": "sonarr", "name": "Gone", "api_key": "k", "port": 2}
+    )
     _owned_show(schema_session, kept["id"])
     _owned_show(schema_session, gone["id"])
 
-    body, status = service.delete_instance(schema_session, gone["id"], remove_library=True)
+    body, status = service.delete_instance(
+        schema_session, gone["id"], remove_library=True
+    )
 
     assert (body, status) == ("", 204)
     assert ArrInstanceRepository(schema_session).get(gone["id"]) is None
-    owners = schema_session.execute(select(TableShows.arr_instance_id, func.count())
-                                    .group_by(TableShows.arr_instance_id)).all()
+    owners = schema_session.execute(
+        select(TableShows.arr_instance_id, func.count()).group_by(
+            TableShows.arr_instance_id
+        )
+    ).all()
     assert [tuple(row) for row in owners] == [(kept["id"], 1)]
 
 
@@ -714,18 +823,25 @@ def test_a_sportarr_delete_never_waits_on_the_job_queue(schema_session, monkeypa
 
     monkeypatch.setattr(jobs_queue, "_queue_lock", Untouchable())
     created, _ = service.create_instance(
-        schema_session, {"kind": "sportarr", "name": "Sports", "api_key": "k"})
-    assert service.delete_instance(schema_session, created["id"], remove_library=True) == ("", 204)
+        schema_session, {"kind": "sportarr", "name": "Sports", "api_key": "k"}
+    )
+    assert service.delete_instance(
+        schema_session, created["id"], remove_library=True
+    ) == ("", 204)
     assert service.delete_instance(schema_session, 999, remove_library=True)[1] == 404
 
 
-@pytest.mark.parametrize("kind,module,func", [
-    ("sonarr", "sonarr.sync.series", "update_series"),
-    ("radarr", "radarr.sync.movies", "update_movies"),
-])
+@pytest.mark.parametrize(
+    "kind,module,func",
+    [
+        ("sonarr", "sonarr.sync.series", "update_series"),
+        ("radarr", "radarr.sync.movies", "update_movies"),
+    ],
+)
 @pytest.mark.parametrize("is_default", [True, False])
 def test_a_whole_kind_sync_holds_up_every_instance_of_its_kind(
-        schema_session, monkeypatch, kind, module, func, is_default):
+    schema_session, monkeypatch, kind, module, func, is_default
+):
     """The legacy whole-kind sync carries no instance id. It writes to the
     default it resolved when it started, which need not be the default now,
     so it holds up every instance of its kind, and none of the other kind."""
@@ -738,28 +854,56 @@ def test_a_whole_kind_sync_holds_up_every_instance_of_its_kind(
     from arr_instances import service
 
     first, _ = service.create_instance(
-        schema_session, {"kind": kind, "name": "First", "api_key": "k", "port": 1})
+        schema_session, {"kind": kind, "name": "First", "api_key": "k", "port": 1}
+    )
     second, _ = service.create_instance(
-        schema_session, {"kind": kind, "name": "Second", "api_key": "k", "port": 2})
+        schema_session, {"kind": kind, "name": "Second", "api_key": "k", "port": 2}
+    )
     target = first if is_default else second
     assert target["is_default"] is is_default
     if kind == "sonarr":
         _owned_show(schema_session, target["id"])
     else:
-        schema_session.execute(insert(TableMovies).values(
-            radarrId=1, tmdbId="1", path="/m.mkv", title="M", arr_instance_id=target["id"]))
-    other_module, other_func = (("radarr.sync.movies", "update_movies") if kind == "sonarr"
-                                else ("sonarr.sync.series", "update_series"))
-    other_kind_sync = Job(job_id=900003, job_name="Syncing", module=other_module,
-                          func=other_func, kwargs={"job_id": None, "arr_instance_id": None})
-    job = Job(job_id=900002, job_name="Syncing", module=module, func=func,
-              kwargs={"job_id": None, "wait_for_completion": False, "arr_instance_id": None,
-                      "arr_client": None})
+        schema_session.execute(
+            insert(TableMovies).values(
+                radarrId=1,
+                tmdbId="1",
+                path="/m.mkv",
+                title="M",
+                arr_instance_id=target["id"],
+            )
+        )
+    other_module, other_func = (
+        ("radarr.sync.movies", "update_movies")
+        if kind == "sonarr"
+        else ("sonarr.sync.series", "update_series")
+    )
+    other_kind_sync = Job(
+        job_id=900003,
+        job_name="Syncing",
+        module=other_module,
+        func=other_func,
+        kwargs={"job_id": None, "arr_instance_id": None},
+    )
+    job = Job(
+        job_id=900002,
+        job_name="Syncing",
+        module=module,
+        func=func,
+        kwargs={
+            "job_id": None,
+            "wait_for_completion": False,
+            "arr_instance_id": None,
+            "arr_client": None,
+        },
+    )
     job.status = "running"
     monkeypatch.setattr(jobs_queue, "jobs_pending_queue", deque([other_kind_sync]))
     monkeypatch.setattr(jobs_queue, "jobs_running_queue", deque([job]))
 
-    body, status = service.delete_instance(schema_session, target["id"], remove_library=True)
+    body, status = service.delete_instance(
+        schema_session, target["id"], remove_library=True
+    )
 
     assert status == 409
     assert body["error"] == "sync_in_progress"
@@ -768,12 +912,14 @@ def test_a_whole_kind_sync_holds_up_every_instance_of_its_kind(
     # not hold this instance up.
     monkeypatch.setattr(jobs_queue, "jobs_running_queue", deque())
     assert service.delete_instance(
-        schema_session, target["id"], remove_library=True) == ("", 204)
+        schema_session, target["id"], remove_library=True
+    ) == ("", 204)
 
 
 @pytest.mark.parametrize("kind", ["sonarr", "radarr"])
 def test_the_last_instance_switch_off_goes_through_the_settings_save(
-        schema_session, monkeypatch, scalar_snapshot, kind):
+    schema_session, monkeypatch, scalar_snapshot, kind
+):
     from types import SimpleNamespace
 
     from app import config as app_config
@@ -782,13 +928,19 @@ def test_the_last_instance_switch_off_goes_through_the_settings_save(
     from arr_instances import service
 
     writes, app_events = [], []
-    monkeypatch.setattr(app_config, "write_config", lambda **_kwargs: writes.append(True) or True)
+    monkeypatch.setattr(
+        app_config, "write_config", lambda **_kwargs: writes.append(True) or True
+    )
     monkeypatch.setattr(app_config, "validate_log_regex", lambda: None)
-    monkeypatch.setattr(event_handler, "event_stream", lambda **event: app_events.append(event))
+    monkeypatch.setattr(
+        event_handler, "event_stream", lambda **event: app_events.append(event)
+    )
     rec = _patch_runtime(monkeypatch)
     monkeypatch.setattr(app_config.settings.general, f"use_{kind}", True)
 
-    created, _ = service.create_instance(schema_session, {"kind": kind, "name": "Only", "api_key": "k"})
+    created, _ = service.create_instance(
+        schema_session, {"kind": kind, "name": "Only", "api_key": "k"}
+    )
     # Still has an instance: nothing to switch off.
     assert service.switch_off_kind_without_instances(schema_session, kind) is False
     assert writes == [] and getattr(app_config.settings.general, f"use_{kind}") is True
@@ -796,7 +948,9 @@ def test_the_last_instance_switch_off_goes_through_the_settings_save(
     assert service.delete_instance(schema_session, created["id"]) == ("", 204)
     # The save marks the install configured through the application database.
     statements = []
-    monkeypatch.setattr(app_database, "database", SimpleNamespace(execute=statements.append))
+    monkeypatch.setattr(
+        app_database, "database", SimpleNamespace(execute=statements.append)
+    )
     assert service.switch_off_kind_without_instances(schema_session, kind) is True
     assert len(statements) == 1
 
@@ -813,13 +967,17 @@ def test_the_last_instance_switch_off_goes_through_the_settings_save(
     assert writes == [True]
 
 
-def test_sportarr_is_never_switched_off_by_an_instance_delete(schema_session, monkeypatch):
+def test_sportarr_is_never_switched_off_by_an_instance_delete(
+    schema_session, monkeypatch
+):
     from app import config as app_config
     from arr_instances import service
 
     monkeypatch.setattr(app_config, "save_settings", lambda items: pytest.fail("saved"))
     monkeypatch.setattr(app_config.settings.general, "use_sportarr", True)
-    assert service.switch_off_kind_without_instances(schema_session, "sportarr") is False
+    assert (
+        service.switch_off_kind_without_instances(schema_session, "sportarr") is False
+    )
     assert app_config.settings.general.use_sportarr is True
 
 
@@ -837,16 +995,28 @@ class _Probe:
     def __call__(self, url, **kwargs):
         self.calls.append((url, (kwargs.get("headers") or {}).get("X-Api-Key")))
         from types import SimpleNamespace
-        return SimpleNamespace(status_code=200,
-                               json=lambda: {"version": "4.0.0.0", "appName": "Sonarr"})
+
+        return SimpleNamespace(
+            status_code=200, json=lambda: {"version": "4.0.0.0", "appName": "Sonarr"}
+        )
 
 
 def _instance_with_key(session, **connection):
     from arr_instances import service
 
     created, _ = service.create_instance(
-        session, dict({"kind": "sonarr", "name": "Main", "api_key": "stored",
-                       "ip": "10.0.0.2", "port": 8989}, **connection))
+        session,
+        dict(
+            {
+                "kind": "sonarr",
+                "name": "Main",
+                "api_key": "stored",
+                "ip": "10.0.0.2",
+                "port": 8989,
+            },
+            **connection,
+        ),
+    )
     return created
 
 
@@ -856,7 +1026,8 @@ def test_a_by_id_test_refuses_a_moved_address_without_the_key(schema_session):
     created = _instance_with_key(schema_session)
     probe = _Probe()
     body, status = service.test_connection_for_instance(
-        schema_session, created["id"], {"ip": "10.0.0.9"}, http_get=probe)
+        schema_session, created["id"], {"ip": "10.0.0.9"}, http_get=probe
+    )
 
     assert status == 200
     assert body["ok"] is False
@@ -870,11 +1041,16 @@ def test_a_by_id_test_refuses_turning_verification_off_without_the_key(schema_se
 
     created = _instance_with_key(schema_session, verify_ssl=True)
     probe = _Probe()
-    for args in ({"verify_ssl": False}, {"ssl": True}, {"port": 9090},
-                 {"base_url": "/sonarr"}):
+    for args in (
+        {"verify_ssl": False},
+        {"ssl": True},
+        {"port": 9090},
+        {"base_url": "/sonarr"},
+    ):
         probe.calls.clear()
         body, status = service.test_connection_for_instance(
-            schema_session, created["id"], args, http_get=probe)
+            schema_session, created["id"], args, http_get=probe
+        )
         assert status == 200, args
         assert body["error"] == "reenter_key", args
         assert probe.calls == [], args
@@ -888,7 +1064,8 @@ def test_a_by_id_test_allows_turning_verification_back_on(schema_session):
     created = _instance_with_key(schema_session, verify_ssl=False)
     probe = _Probe()
     body, status = service.test_connection_for_instance(
-        schema_session, created["id"], {"verify_ssl": True}, http_get=probe)
+        schema_session, created["id"], {"verify_ssl": True}, http_get=probe
+    )
 
     assert status == 200
     assert body["ok"] is True
@@ -902,17 +1079,20 @@ def test_a_by_id_test_compares_the_values_the_writer_would_use(schema_session):
     created = _instance_with_key(schema_session)
     probe = _Probe()
     body, status = service.test_connection_for_instance(
-        schema_session, created["id"], {"port": "8989"}, http_get=probe)
+        schema_session, created["id"], {"port": "8989"}, http_get=probe
+    )
 
     assert status == 200
     assert body["ok"] is True
     assert probe.calls == [("http://10.0.0.2:8989/api/v3/system/status", "stored")]
 
 
-@pytest.mark.parametrize("stored,submitted", [("/sonarr/", "/sonarr"),
-                                              ("/sonarr", "/sonarr/")])
-def test_equivalent_base_url_spellings_are_not_a_destination_change(schema_session,
-                                                                    stored, submitted):
+@pytest.mark.parametrize(
+    "stored,submitted", [("/sonarr/", "/sonarr"), ("/sonarr", "/sonarr/")]
+)
+def test_equivalent_base_url_spellings_are_not_a_destination_change(
+    schema_session, stored, submitted
+):
     """The client builds the request URL with the leading slash added and the
     trailing one dropped, and the edit form normalizes the same way, so a
     stored '/sonarr/' and a submitted '/sonarr' reach the same endpoint: the
@@ -926,32 +1106,47 @@ def test_equivalent_base_url_spellings_are_not_a_destination_change(schema_sessi
     created = _instance_with_key(schema_session, base_url=stored)
     probe = _Probe()
     body, status = service.test_connection_for_instance(
-        schema_session, created["id"], {"base_url": submitted}, http_get=probe)
+        schema_session, created["id"], {"base_url": submitted}, http_get=probe
+    )
 
     assert status == 200
     assert body["ok"] is True, body
-    assert probe.calls == [("http://10.0.0.2:8989/sonarr/api/v3/system/status", "stored")]
+    assert probe.calls == [
+        ("http://10.0.0.2:8989/sonarr/api/v3/system/status", "stored")
+    ]
 
-    updated, status = service.update_instance(schema_session, created["id"],
-                                              {"base_url": submitted})
+    updated, status = service.update_instance(
+        schema_session, created["id"], {"base_url": submitted}
+    )
     assert status == 200, updated
     assert updated["api_key_set"] is True, "the stored key was kept for the same path"
 
 
-@pytest.mark.parametrize("stored,submitted", [("/sonarr/", "/sonarr"),
-                                              ("/sonarr", "/sonarr/")])
+@pytest.mark.parametrize(
+    "stored,submitted", [("/sonarr/", "/sonarr"), ("/sonarr", "/sonarr/")]
+)
 def test_the_edit_routes_save_keeps_the_key_for_equivalent_base_url_spellings(
-        arr_instance_api, stored, submitted):
+    arr_instance_api, stored, submitted
+):
     """The PATCH the edit form sends for a kept key, on the route that
     carries it: a trailing slash the client drops is not a destination move,
     so the save lands and the stored key stays stored."""
     created = arr_instance_api.post(
-        ARR_ROOT, json={"kind": "sonarr", "name": "Main", "api_key": "stored",
-                        "ip": "10.0.0.2", "port": 8989, "base_url": stored},
-        headers=ARR_HEADERS).json
+        ARR_ROOT,
+        json={
+            "kind": "sonarr",
+            "name": "Main",
+            "api_key": "stored",
+            "ip": "10.0.0.2",
+            "port": 8989,
+            "base_url": stored,
+        },
+        headers=ARR_HEADERS,
+    ).json
 
-    response = arr_instance_api.patch(f"{ARR_ROOT}/{created['id']}",
-                                      json={"base_url": submitted}, headers=ARR_HEADERS)
+    response = arr_instance_api.patch(
+        f"{ARR_ROOT}/{created['id']}", json={"base_url": submitted}, headers=ARR_HEADERS
+    )
 
     assert response.status_code == 200, response.json
     assert response.json["base_url"] == submitted
@@ -964,10 +1159,17 @@ def test_a_by_id_test_still_probes_the_stored_connection(schema_session):
     created = _instance_with_key(schema_session)
     probe = _Probe()
     body, status = service.test_connection_for_instance(
-        schema_session, created["id"],
-        {"ip": "10.0.0.2", "port": 8989, "ssl": False, "verify_ssl": False,
-         "http_timeout": 30},
-        http_get=probe)
+        schema_session,
+        created["id"],
+        {
+            "ip": "10.0.0.2",
+            "port": 8989,
+            "ssl": False,
+            "verify_ssl": False,
+            "http_timeout": 30,
+        },
+        http_get=probe,
+    )
 
     assert status == 200
     assert body["ok"] is True and body["version"] == "4.0.0.0"
@@ -978,10 +1180,12 @@ def test_a_by_id_test_without_a_stored_key_probes_freely(schema_session):
     from arr_instances import service
 
     created, _ = service.create_instance(
-        schema_session, {"kind": "sonarr", "name": "Bare", "ip": "10.0.0.2"})
+        schema_session, {"kind": "sonarr", "name": "Bare", "ip": "10.0.0.2"}
+    )
     probe = _Probe()
     body, status = service.test_connection_for_instance(
-        schema_session, created["id"], {"ip": "10.0.0.9"}, http_get=probe)
+        schema_session, created["id"], {"ip": "10.0.0.9"}, http_get=probe
+    )
 
     assert status == 200
     assert body["ok"] is True
@@ -993,7 +1197,8 @@ def test_a_save_refuses_a_moved_address_without_the_key(schema_session):
 
     created = _instance_with_key(schema_session)
     body, status = service.update_instance(
-        schema_session, created["id"], {"ip": "10.0.0.9"})
+        schema_session, created["id"], {"ip": "10.0.0.9"}
+    )
 
     assert status == 400
     assert body["error"] == "reenter_key"
@@ -1007,7 +1212,8 @@ def test_a_save_refuses_turning_verification_off_without_the_key(schema_session)
 
     created = _instance_with_key(schema_session, verify_ssl=True)
     body, status = service.update_instance(
-        schema_session, created["id"], {"verify_ssl": False})
+        schema_session, created["id"], {"verify_ssl": False}
+    )
 
     assert status == 400
     assert body["error"] == "reenter_key"
@@ -1021,12 +1227,17 @@ def test_a_save_allows_turning_verification_back_on(schema_session):
 
     created = _instance_with_key(schema_session, verify_ssl=False)
     body, status = service.update_instance(
-        schema_session, created["id"], {"verify_ssl": True})
+        schema_session, created["id"], {"verify_ssl": True}
+    )
 
     assert status == 200
     assert body["verify_ssl"] is True
     from arr_instances.repository import ArrInstanceRepository
-    assert ArrInstanceRepository(schema_session).get_decrypted_api_key(created["id"]) == "stored"
+
+    assert (
+        ArrInstanceRepository(schema_session).get_decrypted_api_key(created["id"])
+        == "stored"
+    )
 
 
 def test_a_save_with_an_empty_typed_key_still_refuses_the_move(schema_session):
@@ -1035,7 +1246,8 @@ def test_a_save_with_an_empty_typed_key_still_refuses_the_move(schema_session):
 
     created = _instance_with_key(schema_session)
     body, status = service.update_instance(
-        schema_session, created["id"], {"ip": "10.0.0.9", "api_key": ""})
+        schema_session, created["id"], {"ip": "10.0.0.9", "api_key": ""}
+    )
 
     assert status == 400
     assert body["error"] == "reenter_key"
@@ -1049,11 +1261,15 @@ def test_a_save_with_the_key_typed_again_moves_the_instance(schema_session):
 
     created = _instance_with_key(schema_session)
     body, status = service.update_instance(
-        schema_session, created["id"], {"ip": "10.0.0.9", "api_key": "again"})
+        schema_session, created["id"], {"ip": "10.0.0.9", "api_key": "again"}
+    )
 
     assert status == 200
     assert body["ip"] == "10.0.0.9"
-    assert ArrInstanceRepository(schema_session).get_decrypted_api_key(created["id"]) == "again"
+    assert (
+        ArrInstanceRepository(schema_session).get_decrypted_api_key(created["id"])
+        == "again"
+    )
 
 
 def test_a_save_that_clears_the_key_may_move_the_instance(schema_session):
@@ -1061,7 +1277,8 @@ def test_a_save_that_clears_the_key_may_move_the_instance(schema_session):
 
     created = _instance_with_key(schema_session)
     body, status = service.update_instance(
-        schema_session, created["id"], {"ip": "10.0.0.9", "clear_api_key": True})
+        schema_session, created["id"], {"ip": "10.0.0.9", "clear_api_key": True}
+    )
 
     assert status == 200
     assert body["ip"] == "10.0.0.9"
@@ -1072,9 +1289,11 @@ def test_a_save_without_a_stored_key_moves_freely(schema_session):
     from arr_instances import service
 
     created, _ = service.create_instance(
-        schema_session, {"kind": "sonarr", "name": "Bare"})
+        schema_session, {"kind": "sonarr", "name": "Bare"}
+    )
     body, status = service.update_instance(
-        schema_session, created["id"], {"ip": "10.0.0.9", "verify_ssl": True})
+        schema_session, created["id"], {"ip": "10.0.0.9", "verify_ssl": True}
+    )
     assert status == 200
     assert body["ip"] == "10.0.0.9" and body["verify_ssl"] is True
 
@@ -1084,15 +1303,19 @@ def test_a_save_of_the_stored_address_is_not_a_move(schema_session):
 
     created = _instance_with_key(schema_session)
     body, status = service.update_instance(
-        schema_session, created["id"],
-        {"ip": "10.0.0.2", "port": 8989, "http_timeout": 90})
+        schema_session,
+        created["id"],
+        {"ip": "10.0.0.2", "port": 8989, "http_timeout": 90},
+    )
 
     assert status == 200
     assert body["http_timeout"] == 90
     assert body["ip"] == "10.0.0.2"
 
 
-def test_a_by_id_test_with_an_empty_base_url_override_keeps_the_saved_prefix(schema_session):
+def test_a_by_id_test_with_an_empty_base_url_override_keeps_the_saved_prefix(
+    schema_session,
+):
     """The probe's client keeps the saved prefix when its base_url override is
     empty, and the comparison uses that same fallback: an empty submission is
     the saved connection, not a move to the root, so the stored key probes the
@@ -1103,11 +1326,14 @@ def test_a_by_id_test_with_an_empty_base_url_override_keeps_the_saved_prefix(sch
     created = _instance_with_key(schema_session, base_url="/sonarr")
     probe = _Probe()
     body, status = service.test_connection_for_instance(
-        schema_session, created["id"], {"base_url": ""}, http_get=probe)
+        schema_session, created["id"], {"base_url": ""}, http_get=probe
+    )
 
     assert status == 200
     assert body["ok"] is True, body
-    assert probe.calls == [("http://10.0.0.2:8989/sonarr/api/v3/system/status", "stored")]
+    assert probe.calls == [
+        ("http://10.0.0.2:8989/sonarr/api/v3/system/status", "stored")
+    ]
 
 
 # ---------------------- the same rule through the HTTP routes the modal uses
@@ -1149,7 +1375,9 @@ def recorded_clients(monkeypatch):
 
         def from_params(self, **kwargs):
             calls.append(kwargs)
-            return SimpleNamespace(test_connection=lambda: {"ok": True, "version": "4.0.0.0"})
+            return SimpleNamespace(
+                test_connection=lambda: {"ok": True, "version": "4.0.0.0"}
+            )
 
     monkeypatch.setattr(client_module, "ArrClientFactory", _RecordingFactory)
     return calls
@@ -1157,8 +1385,16 @@ def recorded_clients(monkeypatch):
 
 def _saved_with_key(arr_instance_api):
     created = arr_instance_api.post(
-        ARR_ROOT, json={"kind": "sonarr", "name": "Main", "api_key": "stored",
-                        "ip": "10.0.0.2", "port": 8989}, headers=ARR_HEADERS)
+        ARR_ROOT,
+        json={
+            "kind": "sonarr",
+            "name": "Main",
+            "api_key": "stored",
+            "ip": "10.0.0.2",
+            "port": 8989,
+        },
+        headers=ARR_HEADERS,
+    )
     assert created.status_code == 201, created.json
     return created.json
 
@@ -1167,7 +1403,9 @@ def test_the_update_route_refuses_a_moved_address_and_keeps_the_row(arr_instance
     created = _saved_with_key(arr_instance_api)
     path = f"{ARR_ROOT}/{created['id']}"
 
-    response = arr_instance_api.patch(path, json={"ip": "10.0.0.9"}, headers=ARR_HEADERS)
+    response = arr_instance_api.patch(
+        path, json={"ip": "10.0.0.9"}, headers=ARR_HEADERS
+    )
 
     assert response.status_code == 400
     assert response.json["error"] == "reenter_key"
@@ -1176,12 +1414,14 @@ def test_the_update_route_refuses_a_moved_address_and_keeps_the_row(arr_instance
     assert saved["ip"] == "10.0.0.2" and saved["api_key_set"] is True
 
 
-def test_the_by_id_test_route_refuses_a_moved_address_with_no_probe(arr_instance_api,
-                                                                    recorded_clients):
+def test_the_by_id_test_route_refuses_a_moved_address_with_no_probe(
+    arr_instance_api, recorded_clients
+):
     created = _saved_with_key(arr_instance_api)
 
-    response = arr_instance_api.post(f"{ARR_ROOT}/{created['id']}/test",
-                                     json={"ip": "10.0.0.9"}, headers=ARR_HEADERS)
+    response = arr_instance_api.post(
+        f"{ARR_ROOT}/{created['id']}/test", json={"ip": "10.0.0.9"}, headers=ARR_HEADERS
+    )
 
     assert response.status_code == 200
     assert response.json["ok"] is False
@@ -1189,13 +1429,16 @@ def test_the_by_id_test_route_refuses_a_moved_address_with_no_probe(arr_instance
     assert recorded_clients == [], "the stored key never reached the new address"
 
 
-def test_the_by_id_test_route_still_probes_the_stored_connection(arr_instance_api,
-                                                                 recorded_clients):
+def test_the_by_id_test_route_still_probes_the_stored_connection(
+    arr_instance_api, recorded_clients
+):
     created = _saved_with_key(arr_instance_api)
 
-    response = arr_instance_api.post(f"{ARR_ROOT}/{created['id']}/test",
-                                     json={"ip": "10.0.0.2", "port": 8989},
-                                     headers=ARR_HEADERS)
+    response = arr_instance_api.post(
+        f"{ARR_ROOT}/{created['id']}/test",
+        json={"ip": "10.0.0.2", "port": 8989},
+        headers=ARR_HEADERS,
+    )
 
     assert response.status_code == 200
     assert response.json["ok"] is True
@@ -1205,20 +1448,29 @@ def test_the_by_id_test_route_still_probes_the_stored_connection(arr_instance_ap
 
 
 def test_a_moved_address_saves_and_tests_with_the_key_typed_again(
-        arr_instance_api, recorded_clients):
+    arr_instance_api, recorded_clients
+):
     """The edit modal's Replace mode: the typed key travels with the typed
     address, through the same routes the modal calls."""
     created = _saved_with_key(arr_instance_api)
     path = f"{ARR_ROOT}/{created['id']}"
 
-    tested = arr_instance_api.post(f"{ARR_ROOT}/test",
-                                   json={"kind": "sonarr", "ip": "10.0.0.9", "port": 8989,
-                                         "api_key": "typed-again"}, headers=ARR_HEADERS)
+    tested = arr_instance_api.post(
+        f"{ARR_ROOT}/test",
+        json={
+            "kind": "sonarr",
+            "ip": "10.0.0.9",
+            "port": 8989,
+            "api_key": "typed-again",
+        },
+        headers=ARR_HEADERS,
+    )
     assert tested.status_code == 200 and tested.json["ok"] is True
     assert recorded_clients[-1]["api_key"] == "typed-again"
 
-    saved = arr_instance_api.patch(path, json={"ip": "10.0.0.9", "api_key": "typed-again"},
-                                   headers=ARR_HEADERS)
+    saved = arr_instance_api.patch(
+        path, json={"ip": "10.0.0.9", "api_key": "typed-again"}, headers=ARR_HEADERS
+    )
     assert saved.status_code == 200, saved.json
     assert saved.json["ip"] == "10.0.0.9" and saved.json["api_key_set"] is True
     listed = arr_instance_api.get(path, headers=ARR_HEADERS).json
@@ -1226,7 +1478,8 @@ def test_a_moved_address_saves_and_tests_with_the_key_typed_again(
 
 
 def test_a_save_that_paused_before_its_write_keeps_the_key_a_later_save_stored(
-        arr_instance_api, schema_session, monkeypatch):
+    arr_instance_api, schema_session, monkeypatch
+):
     """The check and the write share the boundary the settings save commits
     under, and the row is re-read inside it: a second save storing the key
     inside the first save's check-to-write window is seen by the first save's
@@ -1236,8 +1489,10 @@ def test_a_save_that_paused_before_its_write_keeps_the_key_a_later_save_stored(
     from arr_instances import repository, service
 
     created = arr_instance_api.post(
-        ARR_ROOT, json={"kind": "sonarr", "name": "Bare", "ip": "10.0.0.2", "port": 8989},
-        headers=ARR_HEADERS).json
+        ARR_ROOT,
+        json={"kind": "sonarr", "name": "Bare", "ip": "10.0.0.2", "port": 8989},
+        headers=ARR_HEADERS,
+    ).json
     assert created["api_key_set"] is False
     path = f"{ARR_ROOT}/{created['id']}"
     landed = []
@@ -1272,20 +1527,27 @@ def test_a_save_that_paused_before_its_write_keeps_the_key_a_later_save_stored(
         land_the_key()
         return real_update(self, instance_id, **fields)
 
-    monkeypatch.setattr(repository.ArrInstanceRepository, "update", update_with_a_late_key)
+    monkeypatch.setattr(
+        repository.ArrInstanceRepository, "update", update_with_a_late_key
+    )
 
-    response = arr_instance_api.patch(path, json={"ip": "10.0.0.9"}, headers=ARR_HEADERS)
+    response = arr_instance_api.patch(
+        path, json={"ip": "10.0.0.9"}, headers=ARR_HEADERS
+    )
 
     assert response.status_code == 400, response.json
     assert response.json["error"] == "reenter_key"
     assert response.json["message"] == REENTER_KEY
     saved = arr_instance_api.get(path, headers=ARR_HEADERS).json
-    assert saved["ip"] == "10.0.0.2", 'the move the second save\'s key enabled never landed'
-    assert saved["api_key_set"] is True, 'the key the second save stored is kept'
+    assert saved["ip"] == "10.0.0.2", (
+        "the move the second save's key enabled never landed"
+    )
+    assert saved["api_key_set"] is True, "the key the second save stored is kept"
 
 
-def test_a_scalar_settings_save_needs_the_default_instances_key_again(schema_session,
-                                                                       monkeypatch):
+def test_a_scalar_settings_save_needs_the_default_instances_key_again(
+    schema_session, monkeypatch
+):
     """The scalar connection settings mirror the kind's default instance, its
     key included, and the paths that still read them send that mirrored key to
     the address they build. A save that moves one of them is refused unless it
@@ -1296,8 +1558,15 @@ def test_a_scalar_settings_save_needs_the_default_instances_key_again(schema_ses
     from arr_instances.repository import ArrInstanceRepository
 
     created, _ = service.create_instance(
-        schema_session, {"kind": "sonarr", "name": "Main", "api_key": "stored",
-                         "ip": "10.0.0.2", "port": 8989})
+        schema_session,
+        {
+            "kind": "sonarr",
+            "name": "Main",
+            "api_key": "stored",
+            "ip": "10.0.0.2",
+            "port": 8989,
+        },
+    )
     monkeypatch.setattr(app_config.settings.general, "use_sonarr", True)
     # What the default instance's mirror carries onto the scalar settings in
     # production: the stored key the rule protects. Without it there is no
@@ -1306,8 +1575,11 @@ def test_a_scalar_settings_save_needs_the_default_instances_key_again(schema_ses
     # The writer is stubbed out, so no runtime restart or outbound call can
     # follow from a save, and the refusal is all this test observes.
     saved = []
-    monkeypatch.setattr(app_config, "_save_settings_with_native",
-                        lambda items, **_kwargs: saved.append(items))
+    monkeypatch.setattr(
+        app_config,
+        "_save_settings_with_native",
+        lambda items, **_kwargs: saved.append(items),
+    )
 
     with pytest.raises(Exception) as refusal:
         app_config.save_settings([("settings-sonarr-ip", ["moved.example"])])
@@ -1315,8 +1587,12 @@ def test_a_scalar_settings_save_needs_the_default_instances_key_again(schema_ses
     assert saved == [], "the refused save reached no writer"
 
     # The key typed again is all the move needs.
-    app_config.save_settings([("settings-sonarr-ip", ["moved.example"]),
-                              ("settings-sonarr-apikey", ["typed-again"])])
+    app_config.save_settings(
+        [
+            ("settings-sonarr-ip", ["moved.example"]),
+            ("settings-sonarr-apikey", ["typed-again"]),
+        ]
+    )
     assert saved, "the save with the key typed again was not refused"
 
     row = ArrInstanceRepository(schema_session).get(created["id"])
@@ -1326,7 +1602,8 @@ def test_a_scalar_settings_save_needs_the_default_instances_key_again(schema_ses
 
 @pytest.mark.parametrize("clear", [[""], ["null"]])
 def test_a_scalar_settings_save_with_no_retained_key_moves_the_address(
-        schema_session, monkeypatch, clear):
+    schema_session, monkeypatch, clear
+):
     """The scalar guard protects the key the scalar settings still carry: a
     save that clears the stored key moves the address with it, because after
     the save there is no key left for the moved address to send, and with no
@@ -1336,16 +1613,27 @@ def test_a_scalar_settings_save_with_no_retained_key_moves_the_address(
     from arr_instances import service
 
     created, _ = service.create_instance(
-        schema_session, {"kind": "sonarr", "name": "Main", "api_key": "stored",
-                         "ip": "10.0.0.2", "port": 8989})
+        schema_session,
+        {
+            "kind": "sonarr",
+            "name": "Main",
+            "api_key": "stored",
+            "ip": "10.0.0.2",
+            "port": 8989,
+        },
+    )
     monkeypatch.setattr(app_config.settings.general, "use_sonarr", True)
     monkeypatch.setattr(app_settings.sonarr, "apikey", "stored-key")
     saved = []
-    monkeypatch.setattr(app_config, "_save_settings_with_native",
-                        lambda items, **_kwargs: saved.append(items))
+    monkeypatch.setattr(
+        app_config,
+        "_save_settings_with_native",
+        lambda items, **_kwargs: saved.append(items),
+    )
 
-    app_config.save_settings([("settings-sonarr-ip", ["moved.example"]),
-                              ("settings-sonarr-apikey", clear)])
+    app_config.save_settings(
+        [("settings-sonarr-ip", ["moved.example"]), ("settings-sonarr-apikey", clear)]
+    )
     assert saved, "a move that clears the stored key was not refused"
 
     monkeypatch.setattr(app_settings.sonarr, "apikey", "")
@@ -1356,11 +1644,14 @@ def test_a_scalar_settings_save_with_no_retained_key_moves_the_address(
 _DEFAULTS = {"ssl": False, "ip": "127.0.0.1", "port": 8989, "base_url": "/"}
 
 
-@pytest.mark.parametrize("field,stored", [("ssl", True), ("ip", "10.0.0.2"),
-                                          ("port", 8990), ("base_url", "/tv")])
+@pytest.mark.parametrize(
+    "field,stored",
+    [("ssl", True), ("ip", "10.0.0.2"), ("port", 8990), ("base_url", "/tv")],
+)
 @pytest.mark.parametrize("spelling", ["null", "None", "undefined"])
 def test_a_scalar_settings_save_clearing_a_destination_field_still_moves_the_address(
-        schema_session, monkeypatch, field, stored, spelling):
+    schema_session, monkeypatch, field, stored, spelling
+):
     """An empty spelling clears the stored value, and the cleared field falls
     back to the default the client applies, so the effective destination moves
     from the stored address to the default one while the mirrored key stays
@@ -1371,14 +1662,24 @@ def test_a_scalar_settings_save_clearing_a_destination_field_still_moves_the_add
     from arr_instances import service
 
     service.create_instance(
-        schema_session, {"kind": "sonarr", "name": "Main", "api_key": "stored",
-                         "ip": "10.0.0.2", "port": 8989})
+        schema_session,
+        {
+            "kind": "sonarr",
+            "name": "Main",
+            "api_key": "stored",
+            "ip": "10.0.0.2",
+            "port": 8989,
+        },
+    )
     monkeypatch.setattr(app_config.settings.general, "use_sonarr", True)
     monkeypatch.setattr(app_settings.sonarr, "apikey", "stored")
     monkeypatch.setattr(app_settings.sonarr, field, stored)
     saved = []
-    monkeypatch.setattr(app_config, "_save_settings_with_native",
-                        lambda items, **_kwargs: saved.append(items))
+    monkeypatch.setattr(
+        app_config,
+        "_save_settings_with_native",
+        lambda items, **_kwargs: saved.append(items),
+    )
 
     with pytest.raises(Exception) as refusal:
         app_config.save_settings([(f"settings-sonarr-{field}", [spelling])])
@@ -1411,9 +1712,14 @@ def arr_settings_api(schema_session, monkeypatch):
     saved = []
     monkeypatch.setitem(app_config.settings.auth, "apikey", "synthetic-bazarr-key")
     monkeypatch.setattr(app_database, "database", schema_session)
-    monkeypatch.setattr(app_config, "_save_settings_with_native",
-                        lambda items, **_kwargs: saved.append(items))
-    monkeypatch.setattr(settings_endpoint, "event_stream", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(
+        app_config,
+        "_save_settings_with_native",
+        lambda items, **_kwargs: saved.append(items),
+    )
+    monkeypatch.setattr(
+        settings_endpoint, "event_stream", lambda *_args, **_kwargs: None
+    )
     app = Flask(__name__)
     app.register_blueprint(api_bp)
     return app.test_client(), saved
@@ -1422,7 +1728,8 @@ def arr_settings_api(schema_session, monkeypatch):
 @pytest.mark.parametrize("kind", ["sonarr", "radarr"])
 @pytest.mark.parametrize("spelling", ["null", "None", "undefined"])
 def test_a_settings_route_clear_of_a_moved_destination_field_is_refused_with_persistence_kept(
-        arr_settings_api, monkeypatch, kind, spelling):
+    arr_settings_api, monkeypatch, kind, spelling
+):
     """The scalar clear the guard refuses, proven through the route: the
     empty spelling arrives as a form value, the route parses it the way the
     writer does, and the clear that would move the stored key to the default
@@ -1436,12 +1743,16 @@ def test_a_settings_route_clear_of_a_moved_destination_field_is_refused_with_per
     monkeypatch.setattr(section, "apikey", "stored-key")
     monkeypatch.setattr(section, "ip", "10.0.0.2")
 
-    response = client.post("/api/system/settings",
-                           data={f"settings-{kind}-ip": spelling},
-                           headers={"X-API-KEY": "synthetic-bazarr-key"})
+    response = client.post(
+        "/api/system/settings",
+        data={f"settings-{kind}-ip": spelling},
+        headers={"X-API-KEY": "synthetic-bazarr-key"},
+    )
 
     assert response.status_code == 406
-    assert "Re-enter the key to use a different address" in response.get_data(as_text=True)
+    assert "Re-enter the key to use a different address" in response.get_data(
+        as_text=True
+    )
     assert saved == [], "the refused save reached no writer"
     assert section.get("ip") == "10.0.0.2", "the refused save changed nothing"
     assert section.get("apikey") == "stored-key", "the stored key is untouched"
@@ -1449,7 +1760,8 @@ def test_a_settings_route_clear_of_a_moved_destination_field_is_refused_with_per
 
 @pytest.mark.parametrize("kind", ["sonarr", "radarr"])
 def test_a_settings_route_clear_of_a_field_already_at_its_default_saves(
-        arr_settings_api, monkeypatch, kind):
+    arr_settings_api, monkeypatch, kind
+):
     """A field already sitting at the default a clear falls back to moves
     nothing, so the route saves it: the clear arrives through the same form
     parsing, the guard reads the validator's own default, and the save
@@ -1462,9 +1774,11 @@ def test_a_settings_route_clear_of_a_field_already_at_its_default_saves(
     monkeypatch.setattr(section, "apikey", "stored-key")
     monkeypatch.setattr(section, "ip", "127.0.0.1")
 
-    response = client.post("/api/system/settings",
-                           data={f"settings-{kind}-ip": "null"},
-                           headers={"X-API-KEY": "synthetic-bazarr-key"})
+    response = client.post(
+        "/api/system/settings",
+        data={f"settings-{kind}-ip": "null"},
+        headers={"X-API-KEY": "synthetic-bazarr-key"},
+    )
 
     assert response.status_code == 204
     assert saved, "the clear that moved nothing was refused"
@@ -1473,7 +1787,8 @@ def test_a_settings_route_clear_of_a_field_already_at_its_default_saves(
 @pytest.mark.parametrize("section", ["plex", "sonarr", "radarr"])
 @pytest.mark.parametrize("spelling", ["null", "None", "undefined", "0"])
 def test_turning_certificate_verification_off_by_an_unwritten_spelling_still_needs_the_key(
-        monkeypatch, section, spelling):
+    monkeypatch, section, spelling
+):
     """verify_ssl spelled the way the writer maps to empty, or to zero, is the
     same off switch as 'false': the settings rules read the value the writer
     would store, not the truthy string the request submitted, so the stored key
@@ -1486,11 +1801,15 @@ def test_turning_certificate_verification_off_by_an_unwritten_spelling_still_nee
         monkeypatch.setattr(sect, "auth_method", "apikey")
     monkeypatch.setattr(sect, "apikey", "stored-key")
     monkeypatch.setattr(sect, "verify_ssl", True)
-    assert app_config._plex_writer_value("verify_ssl", [spelling]) is not True, \
+    assert app_config._plex_writer_value("verify_ssl", [spelling]) is not True, (
         "the value the writer would store is not on"
+    )
     saved = []
-    monkeypatch.setattr(app_config, "_save_settings_with_native",
-                        lambda items, **_kwargs: saved.append(items))
+    monkeypatch.setattr(
+        app_config,
+        "_save_settings_with_native",
+        lambda items, **_kwargs: saved.append(items),
+    )
 
     with pytest.raises(Exception) as refusal:
         app_config.save_settings([(f"settings-{section}-verify_ssl", [spelling])])
@@ -1501,7 +1820,9 @@ def test_turning_certificate_verification_off_by_an_unwritten_spelling_still_nee
 
 
 @pytest.mark.parametrize("kind", ["sonarr", "radarr", "sportarr"])
-def test_every_arr_session_refuses_to_follow_a_redirect_with_the_key(kind, http_fixture):
+def test_every_arr_session_refuses_to_follow_a_redirect_with_the_key(
+    kind, http_fixture
+):
     """The shared per-kind sessions carry the instance's API key, so a server
     that answers with a redirect is not the instance the key belongs to: the
     next hop is never contacted, on a GET or a POST."""
@@ -1510,8 +1831,11 @@ def test_every_arr_session_refuses_to_follow_a_redirect_with_the_key(kind, http_
     from sonarr.http_session import sonarr_session
     from sportarr.http_session import sportarr_session
 
-    sessions = {"sonarr": sonarr_session, "radarr": radarr_session,
-                "sportarr": sportarr_session}
+    sessions = {
+        "sonarr": sonarr_session,
+        "radarr": radarr_session,
+        "sportarr": sportarr_session,
+    }
     target, target_records = http_fixture([])
     redirect = [(302, b"", {"Location": target + "/stolen"})]
     redirector, first_records = http_fixture([*redirect, *redirect])
@@ -1521,13 +1845,16 @@ def test_every_arr_session_refuses_to_follow_a_redirect_with_the_key(kind, http_
     # A refusal is either a raised redirect cap or the redirect handed back
     # unanswered; both leave the second origin untouched.
     try:
-        response = session.get(url, headers={"X-Api-Key": "arr-key"}, timeout=5, verify=False)
+        response = session.get(
+            url, headers={"X-Api-Key": "arr-key"}, timeout=5, verify=False
+        )
         assert response.history == []
     except requests.exceptions.TooManyRedirects:
         pass
     try:
-        response = session.post(url, json={}, headers={"X-Api-Key": "arr-key"},
-                                timeout=5, verify=False)
+        response = session.post(
+            url, json={}, headers={"X-Api-Key": "arr-key"}, timeout=5, verify=False
+        )
         assert response.history == []
     except requests.exceptions.TooManyRedirects:
         pass
@@ -1536,41 +1863,59 @@ def test_every_arr_session_refuses_to_follow_a_redirect_with_the_key(kind, http_
     assert len(first_records) == 2, "each request was answered by the first origin only"
 
 
-@pytest.mark.parametrize('kind', ['sonarr', 'radarr', 'sportarr'])
+@pytest.mark.parametrize("kind", ["sonarr", "radarr", "sportarr"])
 def test_a_short_key_saves_on_create_and_update(schema_session, kind):
     # The scrub layer masks a short credential as a whole token, so it is not refused.
     from arr_instances import service
     from arr_instances.repository import ArrInstanceRepository
 
-    created, status = service.create_instance(schema_session, {"kind": kind, "name": "Main", "api_key": "abc"})
+    created, status = service.create_instance(
+        schema_session, {"kind": kind, "name": "Main", "api_key": "abc"}
+    )
     assert status == 201
     repo = ArrInstanceRepository(schema_session)
     assert repo.get_decrypted_api_key(created["id"]) == "abc"
 
-    _, status = service.update_instance(schema_session, created["id"], {"api_key": "abd"})
+    _, status = service.update_instance(
+        schema_session, created["id"], {"api_key": "abd"}
+    )
     assert status == 200
     assert repo.get_decrypted_api_key(created["id"]) == "abd"
 
 
-@pytest.mark.parametrize('operation', ['create', 'update'])
+@pytest.mark.parametrize("operation", ["create", "update"])
 def test_the_mask_text_never_replaces_an_arr_key(schema_session, operation):
     from arr_instances import service
     from arr_instances.repository import ArrInstanceRepository
 
-    created, _ = service.create_instance(schema_session, {"kind": "sonarr", "name": "Main", "api_key": "original-key"})
-    if operation == 'create':
-        body, status = service.create_instance(schema_session, {"kind": "radarr", "name": "Films", "api_key": "***"})
+    created, _ = service.create_instance(
+        schema_session, {"kind": "sonarr", "name": "Main", "api_key": "original-key"}
+    )
+    if operation == "create":
+        body, status = service.create_instance(
+            schema_session, {"kind": "radarr", "name": "Films", "api_key": "***"}
+        )
     else:
-        body, status = service.update_instance(schema_session, created["id"], {"api_key": "***"})
+        body, status = service.update_instance(
+            schema_session, created["id"], {"api_key": "***"}
+        )
 
     assert status == 400
-    assert body["message"].startswith("sonarr.api_key cannot be ***" if operation == 'update'
-                                      else "radarr.api_key cannot be ***")
-    assert ArrInstanceRepository(schema_session).get_decrypted_api_key(created["id"]) == "original-key"
+    assert body["message"].startswith(
+        "sonarr.api_key cannot be ***"
+        if operation == "update"
+        else "radarr.api_key cannot be ***"
+    )
+    assert (
+        ArrInstanceRepository(schema_session).get_decrypted_api_key(created["id"])
+        == "original-key"
+    )
     assert len(service.list_instances(schema_session)[0]) == 1
 
 
-def test_a_stored_mask_text_key_saves_unchanged_and_a_name_only_save_keeps_the_key(schema_session):
+def test_a_stored_mask_text_key_saves_unchanged_and_a_name_only_save_keeps_the_key(
+    schema_session,
+):
     from arr_instances import service
     from arr_instances.repository import ArrInstanceRepository
 
@@ -1578,13 +1923,19 @@ def test_a_stored_mask_text_key_saves_unchanged_and_a_name_only_save_keeps_the_k
     row = repo.create("sonarr", "Main", api_key="***")
 
     assert service.update_instance(schema_session, row.id, {"api_key": "***"})[1] == 200
-    assert service.update_instance(schema_session, row.id, {"name": "Renamed"})[1] == 200
+    assert (
+        service.update_instance(schema_session, row.id, {"name": "Renamed"})[1] == 200
+    )
     assert repo.get_decrypted_api_key(row.id) == "***"
 
 
 @pytest.fixture
 def clean_scrub_registry():
-    from secret_store.scrub import clear_secret_values, register_secret_values, registered_secret_values
+    from secret_store.scrub import (
+        clear_secret_values,
+        register_secret_values,
+        registered_secret_values,
+    )
 
     previous = registered_secret_values()
     clear_secret_values()
@@ -1593,28 +1944,42 @@ def clean_scrub_registry():
     register_secret_values(previous)
 
 
-@pytest.mark.parametrize('kind', ['sonarr', 'radarr', 'sportarr'])
-def test_a_short_key_saved_with_an_instance_is_masked_in_text(arr_instance_api, clean_scrub_registry, kind):
+@pytest.mark.parametrize("kind", ["sonarr", "radarr", "sportarr"])
+def test_a_short_key_saved_with_an_instance_is_masked_in_text(
+    arr_instance_api, clean_scrub_registry, kind
+):
     # Only the default Sonarr and Radarr keys are mirrored into the settings, so the database
     # is where the scrub layer learns the rest, including the second instance of a kind. The
     # route registers them once the write is committed.
     from secret_store.scrub import scrub_text
 
-    first = arr_instance_api.post(ARR_ROOT, json={"kind": kind, "name": "First", "api_key": "abc"},
-                                  headers=ARR_HEADERS)
-    second = arr_instance_api.post(ARR_ROOT, json={"kind": kind, "name": "Second", "api_key": "xyz"},
-                                   headers=ARR_HEADERS)
+    first = arr_instance_api.post(
+        ARR_ROOT,
+        json={"kind": kind, "name": "First", "api_key": "abc"},
+        headers=ARR_HEADERS,
+    )
+    second = arr_instance_api.post(
+        ARR_ROOT,
+        json={"kind": kind, "name": "Second", "api_key": "xyz"},
+        headers=ARR_HEADERS,
+    )
     assert first.status_code == second.status_code == 201
 
-    assert scrub_text("apikey=abc and key: xyz, but not abcd") == "apikey=*** and key: ***, but not abcd"
+    assert (
+        scrub_text("apikey=abc and key: xyz, but not abcd")
+        == "apikey=*** and key: ***, but not abcd"
+    )
 
-    changed = arr_instance_api.patch(f"{ARR_ROOT}/{second.json['id']}", json={"api_key": "uvw"},
-                                     headers=ARR_HEADERS)
+    changed = arr_instance_api.patch(
+        f"{ARR_ROOT}/{second.json['id']}", json={"api_key": "uvw"}, headers=ARR_HEADERS
+    )
     assert changed.status_code == 200
     assert scrub_text("key=uvw") == "key=***"
 
 
-def test_the_instance_keys_in_the_database_are_registered_at_boot(schema_session, clean_scrub_registry):
+def test_the_instance_keys_in_the_database_are_registered_at_boot(
+    schema_session, clean_scrub_registry
+):
     from arr_instances.repository import ArrInstanceRepository
     from secret_store.scrub import refresh_database_secret_values, scrub_text
 

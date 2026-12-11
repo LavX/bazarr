@@ -59,7 +59,9 @@ def test_declared_timeout_clamped_to_cap(monkeypatch):
     # before the margin is added, so the host wall is cap + margin. Defensive
     # only: the setting validator and plugin manifests already bound configured
     # values to the cap, so a value this high should not reach here in practice.
-    provider = HubProxyProvider(endpoint="http://x", transcription_timeout_seconds=90000)
+    provider = HubProxyProvider(
+        endpoint="http://x", transcription_timeout_seconds=90000
+    )
     assert provider._request_timeout() == registry._MAX_WORKER_REQUEST_TIMEOUT + 30.0
 
 
@@ -67,7 +69,9 @@ def test_margin_preserved_at_the_cap(monkeypatch):
     _pin_global(monkeypatch, 120)
     # Exactly at the manifest maximum, the +30 host margin must not be swallowed
     # by the cap (regression guard: host deadline > worker's own timeout).
-    provider = HubProxyProvider(endpoint="http://x", transcription_timeout_seconds=86400)
+    provider = HubProxyProvider(
+        endpoint="http://x", transcription_timeout_seconds=86400
+    )
     assert provider._request_timeout() == 86430.0
 
 
@@ -116,8 +120,10 @@ def test_global_worker_timeout_reads_setting(monkeypatch):
 def test_global_worker_timeout_falls_back(monkeypatch, bad_value):
     # Missing, zero, negative, and non-numeric all fall back to the default via
     # _coerce_timeout; the docstring promises this for "missing/invalid".
-    general = SimpleNamespace() if bad_value is None else SimpleNamespace(
-        provider_hub_worker_timeout=bad_value
+    general = (
+        SimpleNamespace()
+        if bad_value is None
+        else SimpleNamespace(provider_hub_worker_timeout=bad_value)
     )
     monkeypatch.setattr(
         "app.config.settings",
@@ -168,7 +174,13 @@ class _FakeProcess:
 
     def answer(self, ok=True):
         message = self.pending.pop(0)
-        reply = {"abi": WORKER_ABI_VERSION, "id": message["id"], "ok": ok, "payload": {}, "events": []}
+        reply = {
+            "abi": WORKER_ABI_VERSION,
+            "id": message["id"],
+            "ok": ok,
+            "payload": {},
+            "events": [],
+        }
         if not ok:
             reply["error"] = {"code": "timeout", "message": "fixture failure"}
         self.client._stdout_queue.put(json.dumps(reply) + "\n")
@@ -187,7 +199,9 @@ class _Call(threading.Thread):
 
     def run(self):
         try:
-            self.result = self.client.request(self.op, {}, timeout=self.timeout, admit=self.admit)
+            self.result = self.client.request(
+                self.op, {}, timeout=self.timeout, admit=self.admit
+            )
         except Exception as error:
             self.error = error
         finally:
@@ -199,7 +213,9 @@ class _Call(threading.Thread):
 @pytest.fixture
 def gated(monkeypatch):
     spawned = []
-    monkeypatch.setattr(worker_mod.subprocess, "Popen", lambda *args, **kwargs: spawned.append(args))
+    monkeypatch.setattr(
+        worker_mod.subprocess, "Popen", lambda *args, **kwargs: spawned.append(args)
+    )
     monkeypatch.setattr(worker_mod.os, "killpg", lambda pgid, sig: None)
     client = ProviderWorkerClient(["unused"])
     process = _FakeProcess(client)
@@ -210,8 +226,14 @@ def gated(monkeypatch):
         admitted.append(threading.current_thread().name)
         return allowed[0]
 
-    return SimpleNamespace(client=client, process=process, admit=admit, admitted=admitted,
-                           allowed=allowed, spawned=spawned)
+    return SimpleNamespace(
+        client=client,
+        process=process,
+        admit=admit,
+        admitted=admitted,
+        allowed=allowed,
+        spawned=spawned,
+    )
 
 
 def _until(condition):
@@ -359,7 +381,9 @@ def test_probe_startup_and_dispatch_spend_the_reply_budget(gated, monkeypatch):
 
 
 @pytest.mark.parametrize("late_phase", ["start", "dispatch", "reply", "validation"])
-def test_probe_cannot_succeed_after_its_transport_deadline(gated, monkeypatch, late_phase):
+def test_probe_cannot_succeed_after_its_transport_deadline(
+    gated, monkeypatch, late_phase
+):
     now = [100.0]
     monkeypatch.setattr(worker_mod, "time", SimpleNamespace(monotonic=lambda: now[0]))
     gated.client.request_deadline = 106.0
@@ -412,8 +436,12 @@ def test_probe_shutdown_still_runs_after_the_transport_deadline(gated, monkeypat
     assert gated.process.written == ["shutdown"]
 
 
-@pytest.mark.parametrize("operation, expected_kills", [("health", []), ("search", [True])])
-def test_only_probe_read_timeout_leaves_shutdown_to_its_owner(gated, monkeypatch, operation, expected_kills):
+@pytest.mark.parametrize(
+    "operation, expected_kills", [("health", []), ("search", [True])]
+)
+def test_only_probe_read_timeout_leaves_shutdown_to_its_owner(
+    gated, monkeypatch, operation, expected_kills
+):
     now = [100.0]
     monkeypatch.setattr(worker_mod, "time", SimpleNamespace(monotonic=lambda: now[0]))
     gated.client.request_deadline = 106.0
@@ -482,7 +510,9 @@ def test_a_request_queued_when_a_rebuild_retires_the_client_is_refused(gated):
 
     def queued():
         try:
-            provider.download_subtitle(SimpleNamespace(provider_payload={}, language=core.Language("eng")))
+            provider.download_subtitle(
+                SimpleNamespace(provider_payload={}, language=core.Language("eng"))
+            )
         except Exception as error:
             errors.append(error)
 
@@ -516,12 +546,17 @@ def test_stop_if_idle_leaves_a_client_that_was_just_used_open(gated):
     gated.client.outcome_recorded()
 
 
-@pytest.mark.parametrize("worker_error, pool_error", [
-    (RequestNotAdmitted, "ProviderExcludedWhileQueuedError"),
-    (WorkerBusy, "ProviderBusyError"),
-])
+@pytest.mark.parametrize(
+    "worker_error, pool_error",
+    [
+        (RequestNotAdmitted, "ProviderExcludedWhileQueuedError"),
+        (WorkerBusy, "ProviderBusyError"),
+    ],
+)
 @pytest.mark.parametrize("operation", ["search", "download"])
-def test_the_proxy_turns_a_refused_turn_into_the_pool_errors(worker_error, pool_error, operation):
+def test_the_proxy_turns_a_refused_turn_into_the_pool_errors(
+    worker_error, pool_error, operation
+):
     from subliminal_patch import core
 
     def refuse(*args, **kwargs):
@@ -533,4 +568,6 @@ def test_the_proxy_turns_a_refused_turn_into_the_pool_errors(worker_error, pool_
         if operation == "search":
             provider.list_subtitles(SimpleNamespace(), set())
         else:
-            provider.download_subtitle(SimpleNamespace(provider_payload={}, language=core.Language("eng")))
+            provider.download_subtitle(
+                SimpleNamespace(provider_payload={}, language=core.Language("eng"))
+            )

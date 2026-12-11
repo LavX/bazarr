@@ -6,6 +6,7 @@ library proxy. Instead it shows TMDB trending backdrops (public catalog art,
 never the user's library), like Overseerr/Jellyseerr. The TMDB key stays
 server-side; the browser only ever receives public image.tmdb.org URLs.
 """
+
 from types import SimpleNamespace
 
 import pytest

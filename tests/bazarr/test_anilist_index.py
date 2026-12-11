@@ -11,6 +11,7 @@ Only two fields of each entry are ever consulted, so the cache should hold the
 lookup rather than the corpus. A dict keyed by the two id types is a fraction of
 the size, survives the same round trip, and turns the scan into a hash lookup.
 """
+
 import logging
 from types import SimpleNamespace
 
@@ -19,8 +20,14 @@ import requests
 
 
 ANIME_LIST = [
-    {"anidb_id": 1, "imdb_id": "tt0001", "anilist_id": 101, "title": "First",
-     "mal_id": 9001, "themoviedb_id": 5001},
+    {
+        "anidb_id": 1,
+        "imdb_id": "tt0001",
+        "anilist_id": 101,
+        "title": "First",
+        "mal_id": 9001,
+        "themoviedb_id": 5001,
+    },
     {"anidb_id": 2, "anilist_id": 102, "title": "No imdb", "mal_id": 9002},
     {"imdb_id": "tt0003", "anilist_id": 103, "title": "No anidb"},
     {"anidb_id": 4, "imdb_id": "tt0004", "title": "No anilist id at all"},
@@ -54,13 +61,15 @@ def test_an_entry_without_an_anilist_id_still_claims_its_key():
 def test_a_later_duplicate_cannot_displace_an_id_less_first_entry():
     from subtitles.refiners.anilist import build_series_index
 
-    index = build_series_index([
-        {"anidb_id": 42, "title": "First, no anilist id"},
-        {"anidb_id": 42, "anilist_id": 999, "title": "Later duplicate"},
-    ])
+    index = build_series_index(
+        [
+            {"anidb_id": 42, "title": "First, no anilist id"},
+            {"anidb_id": 42, "anilist_id": 999, "title": "Later duplicate"},
+        ]
+    )
 
     assert index["anidb_id"]["42"] is None, (
-        'the later duplicate answered for a key the first entry already claimed'
+        "the later duplicate answered for a key the first entry already claimed"
     )
 
 
@@ -80,7 +89,7 @@ def test_the_first_entry_wins_as_it_did_before():
 
     index = build_series_index(ANIME_LIST)
 
-    assert index["anidb_id"]["1"] == 101, 'a later duplicate overwrote the first match'
+    assert index["anidb_id"]["1"] == 101, "a later duplicate overwrote the first match"
 
 
 def test_the_index_keeps_only_what_is_looked_up():
@@ -93,23 +102,30 @@ def test_the_index_keeps_only_what_is_looked_up():
     flattened = repr(index)
     for noise in ("title", "mal_id", "themoviedb_id", "9001", "5001"):
         assert noise not in flattened, (
-            f'{noise!r} survived into the cached index; only the two id maps '
-            'should be cached')
+            f"{noise!r} survived into the cached index; only the two id maps "
+            "should be cached"
+        )
 
 
-@pytest.mark.parametrize("candidate,value,expected", [
-    ("series_anidb_id", 1, 101),
-    ("series_anidb_id", "2", 102),
-    ("imdb_id", "tt0003", 103),
-    ("series_anidb_id", 4, None),      # present, but carries no AniList id
-    ("imdb_id", "tt9999", None),       # not in the list at all
-])
+@pytest.mark.parametrize(
+    "candidate,value,expected",
+    [
+        ("series_anidb_id", 1, 101),
+        ("series_anidb_id", "2", 102),
+        ("imdb_id", "tt0003", 103),
+        ("series_anidb_id", 4, None),  # present, but carries no AniList id
+        ("imdb_id", "tt9999", None),  # not in the list at all
+    ],
+)
 def test_lookup_matches_the_old_behaviour(monkeypatch, candidate, value, expected):
     from subtitles.refiners import anilist
 
     client = anilist.AniListClient.__new__(anilist.AniListClient)
-    monkeypatch.setattr(anilist.AniListClient, 'get_series_index',
-                        lambda self: anilist.build_series_index(ANIME_LIST))
+    monkeypatch.setattr(
+        anilist.AniListClient,
+        "get_series_index",
+        lambda self: anilist.build_series_index(ANIME_LIST),
+    )
 
     assert client.get_series_id(candidate, value) == expected
 
@@ -121,6 +137,7 @@ def test_lookup_matches_the_old_behaviour(monkeypatch, candidate, value, expecte
 # AnimeTosho and AnimeTosho.xyz read the AniDB episode id, and Jimaku searches by
 # AniList id first.
 
+
 def _enabled(*providers, api_client=""):
     return SimpleNamespace(
         general=SimpleNamespace(enabled_providers=list(providers)),
@@ -128,15 +145,20 @@ def _enabled(*providers, api_client=""):
     )
 
 
-@pytest.mark.parametrize("provider,expected", [
-    ("jimaku", True),
-    ("tsukihime", True),
-    ("animetosho", False),
-    ("animetosho_xyz", False),
-    ("unrelated", False),
-])
+@pytest.mark.parametrize(
+    "provider,expected",
+    [
+        ("jimaku", True),
+        ("tsukihime", True),
+        ("animetosho", False),
+        ("animetosho_xyz", False),
+        ("unrelated", False),
+    ],
+)
 @pytest.mark.parametrize("kind", ["episode", "movie"])
-def test_anilist_refinement_runs_for_providers_that_read_the_anilist_id(monkeypatch, provider, expected, kind):
+def test_anilist_refinement_runs_for_providers_that_read_the_anilist_id(
+    monkeypatch, provider, expected, kind
+):
     from subliminal import Episode, Movie
     from subtitles.refiners import anilist
 
@@ -153,14 +175,19 @@ def test_anilist_refinement_runs_for_providers_that_read_the_anilist_id(monkeypa
     assert calls == ([video] if expected else [])
 
 
-@pytest.mark.parametrize("provider,expected", [
-    ("animetosho", True),
-    ("animetosho_xyz", True),
-    ("jimaku", True),
-    ("tsukihime", True),
-    ("unrelated", False),
-])
-def test_anidb_refinement_runs_for_providers_that_read_anidb_ids(monkeypatch, provider, expected):
+@pytest.mark.parametrize(
+    "provider,expected",
+    [
+        ("animetosho", True),
+        ("animetosho_xyz", True),
+        ("jimaku", True),
+        ("tsukihime", True),
+        ("unrelated", False),
+    ],
+)
+def test_anidb_refinement_runs_for_providers_that_read_anidb_ids(
+    monkeypatch, provider, expected
+):
     from subliminal import Episode
     from subtitles.refiners import anidb
 
@@ -185,18 +212,24 @@ class _AniDBClientWithoutCredentials:
         return 17495, episode, 0
 
     def get_episode_ids(self, series_id, episode_no):
-        raise AssertionError("the AniDB API must not be called without client credentials")
+        raise AssertionError(
+            "the AniDB API must not be called without client credentials"
+        )
 
 
-@pytest.mark.parametrize("provider,needs_api", [
-    ("animetosho", True),
-    ("animetosho_xyz", True),
-    ("tsukihime", True),
-    ("jimaku", False),
-])
+@pytest.mark.parametrize(
+    "provider,needs_api",
+    [
+        ("animetosho", True),
+        ("animetosho_xyz", True),
+        ("tsukihime", True),
+        ("jimaku", False),
+    ],
+)
 @pytest.mark.filterwarnings("error::DeprecationWarning")
 def test_missing_anidb_api_credentials_are_reported_for_providers_that_need_episode_ids(
-        monkeypatch, caplog, provider, needs_api):
+    monkeypatch, caplog, provider, needs_api
+):
     """Without AniDB API client credentials the refiner still finds the series
     but cannot resolve the episode id, so a provider that searches by episode id
     returns nothing. That has to be said in the log, naming the provider."""
@@ -213,8 +246,11 @@ def test_missing_anidb_api_credentials_are_reported_for_providers_that_need_epis
     assert video.series_anidb_id == 17495
     assert video.series_anidb_episode_no == 12
     assert video.series_anidb_episode_id is None
-    warnings = [record.getMessage() for record in caplog.records
-                if record.name == anidb.logger.name and record.levelno == logging.WARNING]
+    warnings = [
+        record.getMessage()
+        for record in caplog.records
+        if record.name == anidb.logger.name and record.levelno == logging.WARNING
+    ]
     if needs_api:
         assert len(warnings) == 1 and provider in warnings[0]
     else:
@@ -229,11 +265,16 @@ def test_every_provider_that_needs_the_anidb_api_is_also_refined():
     assert anidb.providers_requiring_anidb_api <= anidb.refined_providers
 
 
-@pytest.mark.parametrize("episode_ids,expected", [
-    ((17495, 277518), 277518),
-    ((17495, None), None),
-])
-def test_the_anidb_episode_id_reaches_the_worker_payload_as_a_single_id(monkeypatch, episode_ids, expected):
+@pytest.mark.parametrize(
+    "episode_ids,expected",
+    [
+        ((17495, 277518), 277518),
+        ((17495, None), None),
+    ],
+)
+def test_the_anidb_episode_id_reaches_the_worker_payload_as_a_single_id(
+    monkeypatch, episode_ids, expected
+):
     """The AniDB client answers with the series id and the episode id together.
     Only the episode id belongs on the video. Storing the pair sends a two item
     list to workers, and one that puts the value straight into a query string
@@ -272,17 +313,28 @@ def _anidb_client_failing_in(method, error):
 
 
 ANIDB_FAILURES = [
-    pytest.param("get_show_information", requests.exceptions.ConnectTimeout("anime-list.xml timed out"), None,
-                 id="mapping-download-timeout"),
-    pytest.param("get_episode_ids", requests.exceptions.HTTPError("AniDB API Client error"), 17495,
-                 id="api-client-rejected"),
-    pytest.param("get_episode_ids", ValueError(), 17495, id="api-answer-without-episodes"),
+    pytest.param(
+        "get_show_information",
+        requests.exceptions.ConnectTimeout("anime-list.xml timed out"),
+        None,
+        id="mapping-download-timeout",
+    ),
+    pytest.param(
+        "get_episode_ids",
+        requests.exceptions.HTTPError("AniDB API Client error"),
+        17495,
+        id="api-client-rejected",
+    ),
+    pytest.param(
+        "get_episode_ids", ValueError(), 17495, id="api-answer-without-episodes"
+    ),
 ]
 
 
 @pytest.mark.parametrize("method,error,series_id", ANIDB_FAILURES)
 def test_a_failed_anidb_lookup_leaves_the_episode_unrefined_instead_of_raising(
-        monkeypatch, caplog, method, error, series_id):
+    monkeypatch, caplog, method, error, series_id
+):
     """AniDB refinement is optional metadata for a few anime providers. When a
     lookup fails the episode goes on without the ids it could not get, and the
     failure is logged, instead of the exception escaping into the search. A
@@ -300,8 +352,11 @@ def test_a_failed_anidb_lookup_leaves_the_episode_unrefined_instead_of_raising(
 
     assert video.series_anidb_id == series_id
     assert video.series_anidb_episode_id is None
-    warnings = [record for record in caplog.records
-                if record.name == anidb.logger.name and record.levelno == logging.WARNING]
+    warnings = [
+        record
+        for record in caplog.records
+        if record.name == anidb.logger.name and record.levelno == logging.WARNING
+    ]
     assert len(warnings) == 1 and "Example" in warnings[0].getMessage()
 
 
@@ -311,7 +366,9 @@ class _AniListClientFailing:
 
 
 @pytest.mark.parametrize("kind", ["episode", "movie"])
-def test_a_failed_anilist_lookup_leaves_the_video_unrefined_instead_of_raising(monkeypatch, caplog, kind):
+def test_a_failed_anilist_lookup_leaves_the_video_unrefined_instead_of_raising(
+    monkeypatch, caplog, kind
+):
     from subliminal import Episode, Movie
     from subtitles.refiners import anilist
 
@@ -326,8 +383,11 @@ def test_a_failed_anilist_lookup_leaves_the_video_unrefined_instead_of_raising(m
         anilist.refine_from_anilist(video.name, video)
 
     assert video.anilist_id is None
-    warnings = [record for record in caplog.records
-                if record.name == anilist.logger.name and record.levelno == logging.WARNING]
+    warnings = [
+        record
+        for record in caplog.records
+        if record.name == anilist.logger.name and record.levelno == logging.WARNING
+    ]
     assert len(warnings) == 1 and video.name in warnings[0].getMessage()
 
 
@@ -342,11 +402,16 @@ def test_a_failed_anime_lookup_does_not_skip_the_search(monkeypatch):
     video = Episode("/media/anime.mkv", "Example", 1, 12, series_tvdb_id=101)
     failure = requests.exceptions.ConnectTimeout("anime-list.xml timed out")
     monkeypatch.setattr(utils, "parse_video", lambda *args, **kwargs: video)
-    monkeypatch.setattr(utils, "registered_refiners",
-                        {"anidb": anidb.refine_from_anidb, "anilist": anilist.refine_from_anilist})
+    monkeypatch.setattr(
+        utils,
+        "registered_refiners",
+        {"anidb": anidb.refine_from_anidb, "anilist": anilist.refine_from_anilist},
+    )
     monkeypatch.setattr(anidb, "settings", _enabled("tsukihime", "opensubtitlescom"))
     monkeypatch.setattr(anilist, "settings", _enabled("tsukihime", "opensubtitlescom"))
-    monkeypatch.setattr(anidb, "AniDBClient", _anidb_client_failing_in("get_show_information", failure))
+    monkeypatch.setattr(
+        anidb, "AniDBClient", _anidb_client_failing_in("get_show_information", failure)
+    )
 
     assert utils.get_video(video.name, "Example", "None", media_type="series") is video
 
@@ -369,5 +434,8 @@ def test_a_movie_without_an_imdb_id_is_not_logged_as_an_error(monkeypatch, caplo
         anilist.refine_from_anilist(video.name, video)
 
     assert video.anilist_id is None
-    assert [record for record in caplog.records
-            if record.name == anilist.logger.name and record.levelno >= logging.WARNING] == []
+    assert [
+        record
+        for record in caplog.records
+        if record.name == anilist.logger.name and record.levelno >= logging.WARNING
+    ] == []

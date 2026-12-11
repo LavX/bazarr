@@ -9,6 +9,7 @@ old directory now holds.
 This module only plans: it reads nothing but the stats it is given and writes nothing. The scanner applies the
 plan in one transaction, before any item is written, and only when the root guard holds.
 """
+
 import errno
 import os
 from collections import namedtuple
@@ -19,25 +20,31 @@ from .identity import unsigned
 
 #: ``status`` is ``'dir'`` (a readable directory), ``'absent'`` (stat says it is not there) or ``'unreadable'``
 #: (any other failure: a permission error, a stale handle).
-DirState = namedtuple('DirState', 'status dev ino')
+DirState = namedtuple("DirState", "status dev ino")
 
-_NOTE = "absorbed {titles}; their identity, profile and monitored settings were not carried"
+_NOTE = (
+    "absorbed {titles}; their identity, profile and monitored settings were not carried"
+)
 
 
 def stat_directory(path):
     try:
         info = os.stat(path)
     except OSError as error:
-        return DirState('absent' if error.errno in (errno.ENOENT, errno.ENOTDIR) else 'unreadable', None, None)
+        return DirState(
+            "absent" if error.errno in (errno.ENOENT, errno.ENOTDIR) else "unreadable",
+            None,
+            None,
+        )
     except ValueError:
-        return DirState('absent', None, None)
+        return DirState("absent", None, None)
     if not S_ISDIR(info.st_mode):
-        return DirState('absent', None, None)
-    return DirState('dir', unsigned(info.st_dev), unsigned(info.st_ino))
+        return DirState("absent", None, None)
+    return DirState("dir", unsigned(info.st_dev), unsigned(info.st_ino))
 
 
 def temporary_key(group_id):
-    return f'pending:{group_id}'
+    return f"pending:{group_id}"
 
 
 @dataclass
@@ -66,7 +73,9 @@ class GroupPlan:
         return not (self.stay or self.move or self.gone or self.notes)
 
 
-def plan_groups(groups, held_dirs, new_content, dir_state, *, dev_changed=False, protected=()):
+def plan_groups(
+    groups, held_dirs, new_content, dir_state, *, dev_changed=False, protected=()
+):
     """Decide each group's fate.
 
     ``groups``: the library's group rows. ``held_dirs``: group id -> the directory of each of its held items.
@@ -84,19 +93,19 @@ def plan_groups(groups, held_dirs, new_content, dir_state, *, dev_changed=False,
     claims = {}  # directory -> [(group id, 'stay' | 'move')]
     undecided = []
     for group in ordered:
-        if group.id in protected or state(group.group_key).status == 'unreadable':
+        if group.id in protected or state(group.group_key).status == "unreadable":
             plan.untouched.add(group.id)
-            claims.setdefault(group.group_key, []).append((group.id, 'stay'))
+            claims.setdefault(group.group_key, []).append((group.id, "stay"))
             continue
         dirs = held_dirs.get(group.id, [])
         if group.group_key in dirs:
             # 1. Stays: a held item is still under its own key path.
-            claims.setdefault(group.group_key, []).append((group.id, 'stay'))
+            claims.setdefault(group.group_key, []).append((group.id, "stay"))
         elif dirs:
             distinct = set(dirs)
             if len(distinct) == 1:
                 # 2. Moves: every held item is in one other directory. A rename, whatever the old path holds.
-                claims.setdefault(next(iter(distinct)), []).append((group.id, 'move'))
+                claims.setdefault(next(iter(distinct)), []).append((group.id, "move"))
             else:
                 # 4. Scattered over several other directories with none left at home: gone.
                 plan.gone.add(group.id)
@@ -110,21 +119,31 @@ def plan_groups(groups, held_dirs, new_content, dir_state, *, dev_changed=False,
         # 2 targets, and that is either untouched or holds nothing new.
         current = state(group.group_key)
         gains = new_content.get(group.group_key, 0) > 0
-        untouched_dir = (current.status == 'dir' and group.dir_ino is not None and group.dir_ino == current.ino
-                         and (dev_changed or group.dir_dev == current.dev))
-        if current.status == 'dir' and group.group_key not in targeted and (untouched_dir or not gains):
-            claims.setdefault(group.group_key, []).append((group.id, 'stay'))
+        untouched_dir = (
+            current.status == "dir"
+            and group.dir_ino is not None
+            and group.dir_ino == current.ino
+            and (dev_changed or group.dir_dev == current.dev)
+        )
+        if (
+            current.status == "dir"
+            and group.group_key not in targeted
+            and (untouched_dir or not gains)
+        ):
+            claims.setdefault(group.group_key, []).append((group.id, "stay"))
             stay_three.add(group.id)
-            if gains and group.identity_source != 'user':
+            if gains and group.identity_source != "user":
                 plan.reidentify.add(group.id)
         else:
             plan.gone.add(group.id)
 
     by_id = {group.id: group for group in ordered}
     for directory, claimed in sorted(claims.items()):
-        stayers = [group_id for group_id, how in claimed if how == 'stay']
-        movers = sorted((group_id for group_id, how in claimed if how == 'move'),
-                        key=lambda group_id: (-held_dirs[group_id].count(directory), group_id))
+        stayers = [group_id for group_id, how in claimed if how == "stay"]
+        movers = sorted(
+            (group_id for group_id, how in claimed if how == "move"),
+            key=lambda group_id: (-held_dirs[group_id].count(directory), group_id),
+        )
         if stayers:
             # A group staying on its own path always keeps it.
             winner, losers, moves = stayers[0], movers, False
@@ -135,17 +154,20 @@ def plan_groups(groups, held_dirs, new_content, dir_state, *, dev_changed=False,
         if moves:
             plan.move[winner] = directory
             state(directory)
-            if by_id[winner].identity_source != 'user':
+            if by_id[winner].identity_source != "user":
                 plan.reidentify.add(winner)
         elif winner not in plan.untouched:
             plan.stay[winner] = state(directory)
         plan.gone.update(losers)
         if losers:
-            named = ', '.join(by_id[loser].title for loser in sorted(losers))
+            named = ", ".join(by_id[loser].title for loser in sorted(losers))
             plan.notes[winner] = _NOTE.format(titles=named)
             plan.log.append(
                 f"Media source groups: {by_id[winner].title} (group {winner}) holds {directory} and absorbed "
-                + ', '.join(f"{by_id[loser].title} (group {loser})" for loser in sorted(losers)))
+                + ", ".join(
+                    f"{by_id[loser].title} (group {loser})" for loser in sorted(losers)
+                )
+            )
     return plan
 
 
@@ -156,7 +178,11 @@ def apply_plan(plan, connection, update_group, identity_values):
     for group_id in sorted(set(plan.move) | plan.gone):
         update_group(group_id, connection, group_key=temporary_key(group_id))
     for group_id, directory in sorted(plan.move.items()):
-        values = dict(group_key=directory, dir_dev=plan.states[directory].dev, dir_ino=plan.states[directory].ino)
+        values = dict(
+            group_key=directory,
+            dir_dev=plan.states[directory].dev,
+            dir_ino=plan.states[directory].ino,
+        )
         values.update(identity_values.get(group_id, {}))
         update_group(group_id, connection, **values)
     for group_id, current in sorted(plan.stay.items()):

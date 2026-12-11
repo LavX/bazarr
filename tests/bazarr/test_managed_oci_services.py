@@ -1,5 +1,6 @@
 # coding=utf-8
 """Managed OCI service runtime wiring (H3): boot sweep, on-demand leases, idle shutdown, and uninstall."""
+
 import http.client
 import math
 import os
@@ -14,7 +15,11 @@ from provider_hub import capabilities, endpoints, leases, managed_services, stat
 from provider_hub.kinds import SERVICE, get_kind
 from provider_hub.runtime import front as front_server
 from provider_hub.runtime import oci as oci_module
-from provider_hub.runtime.front_runtime import FRONT_ADMIN_PORT, front_container_name, front_network_name
+from provider_hub.runtime.front_runtime import (
+    FRONT_ADMIN_PORT,
+    front_container_name,
+    front_network_name,
+)
 from provider_hub.runtime.oci import (
     MANAGED_LABEL,
     OWNER_LABEL,
@@ -24,7 +29,11 @@ from provider_hub.runtime.oci import (
     network_name,
 )
 from provider_hub.runtime.pool import PoolLimits, WorkerPool
-from provider_hub.runtime.testing.fake_docker import FakeDocker, digest_of, forbid_real_sockets
+from provider_hub.runtime.testing.fake_docker import (
+    FakeDocker,
+    digest_of,
+    forbid_real_sockets,
+)
 
 OWNER = "0123456789abcdef"
 PLUGIN = "flaresolverr"
@@ -72,7 +81,14 @@ def _oci_manifest(*, plugin_id=PLUGIN, provides=("flaresolverr.v1",)):
 
 
 def _host_ok(_client=None):
-    return HostCheck(True, None, container_id=SELF_ID, image_id=SELF_IMAGE, networks=("bridge",), api_version="1.44")
+    return HostCheck(
+        True,
+        None,
+        container_id=SELF_ID,
+        image_id=SELF_IMAGE,
+        networks=("bridge",),
+        api_version="1.44",
+    )
 
 
 def _wait_for(predicate, timeout=10.0):
@@ -109,7 +125,13 @@ def fake_docker(monkeypatch):
         fake.add_image_by_id(SELF_IMAGE)
 
         # Serve a lightweight loopback front admin/proxy bound from the created front container env.
-        state_box = {"server": None, "admin": None, "admin_port": None, "proxy_port": None, "cid": None}
+        state_box = {
+            "server": None,
+            "admin": None,
+            "admin_port": None,
+            "proxy_port": None,
+            "cid": None,
+        }
 
         def stop_servers():
             for key in ("server", "admin"):
@@ -130,8 +152,12 @@ def fake_docker(monkeypatch):
             env[front_server.ENV_ADMIN_PORT] = "0"
             env.pop(front_server.ENV_ALLOW_NET, None)
             cfg = front_server.FrontConfig.from_env(env)
-            proxy = front_server.FrontServer(("127.0.0.1", 0), cfg, role=front_server.ROLE_PROXY)
-            admin = front_server.FrontServer(("127.0.0.1", 0), cfg, proxy.leases, role=front_server.ROLE_ADMIN)
+            proxy = front_server.FrontServer(
+                ("127.0.0.1", 0), cfg, role=front_server.ROLE_PROXY
+            )
+            admin = front_server.FrontServer(
+                ("127.0.0.1", 0), cfg, proxy.leases, role=front_server.ROLE_ADMIN
+            )
             state_box.update(
                 server=proxy,
                 admin=admin,
@@ -140,12 +166,18 @@ def fake_docker(monkeypatch):
                 cid=rec["Id"],
             )
             for srv in (proxy, admin):
-                threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
+                threading.Thread(
+                    target=srv.serve_forever,
+                    kwargs={"poll_interval": 0.05},
+                    daemon=True,
+                ).start()
 
         def connect(host, port, timeout):
             assert port == FRONT_ADMIN_PORT
             ensure_servers()
-            return http.client.HTTPConnection("127.0.0.1", state_box["admin_port"], timeout=timeout)
+            return http.client.HTTPConnection(
+                "127.0.0.1", state_box["admin_port"], timeout=timeout
+            )
 
         orig_front = managed_services.FrontRuntime
 
@@ -169,7 +201,9 @@ def test_start_managed_services_skips_when_disabled(monkeypatch, tmp_path):
     assert managed_services.start_managed_services(environ={}) == []
 
 
-def test_boot_cleans_orphans_and_registers_active_service(monkeypatch, fake_docker, tmp_path):
+def test_boot_cleans_orphans_and_registers_active_service(
+    monkeypatch, fake_docker, tmp_path
+):
     client = fake_docker.client()
     client.pull_image(REPO, DIGEST)
     orphan_net = client.create_network(
@@ -201,7 +235,9 @@ def test_boot_cleans_orphans_and_registers_active_service(monkeypatch, fake_dock
         "trusted": True,
         "manifest": manifest,
     }
-    monkeypatch.setattr(managed_services, "load_state", lambda: {"installations": {PLUGIN: row}})
+    monkeypatch.setattr(
+        managed_services, "load_state", lambda: {"installations": {PLUGIN: row}}
+    )
     monkeypatch.setattr(oci_module, "offer_status", lambda **_kw: _host_ok())
 
     pool = WorkerPool(PoolLimits(), config_dir=tmp_path)
@@ -221,10 +257,16 @@ def test_boot_cleans_orphans_and_registers_active_service(monkeypatch, fake_dock
         pool.close()
 
 
-def test_on_demand_lease_starts_daemon_and_front_revokes_and_idle_stops(monkeypatch, fake_docker, tmp_path):
+def test_on_demand_lease_starts_daemon_and_front_revokes_and_idle_stops(
+    monkeypatch, fake_docker, tmp_path
+):
     (tmp_path / "oci_owner_id").write_text(OWNER + "\n", encoding="ascii")
     manifest = _oci_manifest()
-    consumer = {"provider_id": "alpha", "trusted": True, "manifest": {"id": "alpha", "requires": ["flaresolverr.v1"]}}
+    consumer = {
+        "provider_id": "alpha",
+        "trusted": True,
+        "manifest": {"id": "alpha", "requires": ["flaresolverr.v1"]},
+    }
     service_row = {
         "provider_id": PLUGIN,
         "kind": "service",
@@ -257,7 +299,9 @@ def test_on_demand_lease_starts_daemon_and_front_revokes_and_idle_stops(monkeypa
     assert fake_docker.container_named(FRONT_NAME) is None
 
     # First lease brings up daemon + front on demand and resolves via capabilities.
-    lease = capabilities.open_lease("flaresolverr.v1", consumer, settings={}, owner="alpha#1")
+    lease = capabilities.open_lease(
+        "flaresolverr.v1", consumer, settings={}, owner="alpha#1"
+    )
     assert lease is not None and not lease.external
     url = lease.url()
     assert f"/l/{lease._front.token}/v1" in url
@@ -266,14 +310,28 @@ def test_on_demand_lease_starts_daemon_and_front_revokes_and_idle_stops(monkeypa
 
     # Front accepts active lease token and rejects unknown token cleanly (upstream 502 confirms auth passed).
     parsed = urllib.parse.urlsplit(url)
-    conn = http.client.HTTPConnection("127.0.0.1", fake_docker._front_state["proxy_port"], timeout=5)
+    conn = http.client.HTTPConnection(
+        "127.0.0.1", fake_docker._front_state["proxy_port"], timeout=5
+    )
     try:
-        conn.request("POST", parsed.path, b'{"cmd":"request.get"}', {"Content-Type": "application/json", "Content-Length": "21"})
+        conn.request(
+            "POST",
+            parsed.path,
+            b'{"cmd":"request.get"}',
+            {"Content-Type": "application/json", "Content-Length": "21"},
+        )
         resp = conn.getresponse()
         resp.read()
-        assert resp.status == 502  # passed front token verification; no live daemon on FakeDocker alias
+        assert (
+            resp.status == 502
+        )  # passed front token verification; no live daemon on FakeDocker alias
 
-        conn.request("POST", "/l/bad-token/v1", b'{"cmd":"request.get"}', {"Content-Type": "application/json", "Content-Length": "21"})
+        conn.request(
+            "POST",
+            "/l/bad-token/v1",
+            b'{"cmd":"request.get"}',
+            {"Content-Type": "application/json", "Content-Length": "21"},
+        )
         bad = conn.getresponse()
         bad.read()
         assert bad.status == 401
@@ -282,12 +340,21 @@ def test_on_demand_lease_starts_daemon_and_front_revokes_and_idle_stops(monkeypa
 
     # Closing lease revokes token immediately, then triggers idle stop of front + daemon.
     lease.close()
-    conn = http.client.HTTPConnection("127.0.0.1", fake_docker._front_state["proxy_port"], timeout=5)
+    conn = http.client.HTTPConnection(
+        "127.0.0.1", fake_docker._front_state["proxy_port"], timeout=5
+    )
     try:
-        conn.request("POST", parsed.path, b'{"cmd":"request.get"}', {"Content-Type": "application/json", "Content-Length": "21"})
+        conn.request(
+            "POST",
+            parsed.path,
+            b'{"cmd":"request.get"}',
+            {"Content-Type": "application/json", "Content-Length": "21"},
+        )
         revoked = conn.getresponse()
         revoked.read()
-        assert revoked.status in (401,)  # before idle timer fires, front rejects revoked token
+        assert revoked.status in (
+            401,
+        )  # before idle timer fires, front rejects revoked token
     except OSError:
         pass
     finally:
@@ -302,7 +369,9 @@ def test_on_demand_lease_starts_daemon_and_front_revokes_and_idle_stops(monkeypa
     )
 
     # Next lease restarts both transparently!
-    lease2 = capabilities.open_lease("flaresolverr.v1", consumer, settings={}, owner="alpha#2")
+    lease2 = capabilities.open_lease(
+        "flaresolverr.v1", consumer, settings={}, owner="alpha#2"
+    )
     assert lease2 is not None
     assert fake_docker.container_named(container_name(OWNER, PLUGIN)) is not None
     assert fake_docker.container_named(FRONT_NAME) is not None
@@ -311,14 +380,18 @@ def test_on_demand_lease_starts_daemon_and_front_revokes_and_idle_stops(monkeypa
     ext = capabilities.open_lease(
         "flaresolverr.v1",
         consumer,
-        settings={"endpoints": {endpoints.FLARESOLVERR_SETTING_KEY: "http://external:8191"}},
+        settings={
+            "endpoints": {endpoints.FLARESOLVERR_SETTING_KEY: "http://external:8191"}
+        },
         owner="alpha#3",
     )
     assert ext is not None and ext.external is True
     ext.close()
 
     # Uninstall hook removes containers AND networks A & B cleanly.
-    report = managed_services.remove_managed_service(PLUGIN, client_factory=fake_docker.client)
+    report = managed_services.remove_managed_service(
+        PLUGIN, client_factory=fake_docker.client
+    )
     assert report is not None and not report.errors
     assert fake_docker.container_named(container_name(OWNER, PLUGIN)) is None
     assert fake_docker.container_named(FRONT_NAME) is None
@@ -338,7 +411,9 @@ def test_service_kind_smoke_test_and_hooks(monkeypatch, tmp_path):
     validated_good = kind.validate_manifest(good, True)
     kind.smoke_test(validated_good, tmp_path, None)
 
-    monkeypatch.setattr(oci_module, "offer_status", lambda **_kw: HostCheck(False, "off"))
+    monkeypatch.setattr(
+        oci_module, "offer_status", lambda **_kw: HostCheck(False, "off")
+    )
     assert kind.on_activated(PLUGIN, None, good) is None
     assert kind.after_removed(PLUGIN, keep_data=False) is True
 
@@ -353,7 +428,9 @@ def test_default_docker_client_factory_reads_docker_host(monkeypatch):
         managed_services._docker_client_factory({})()
 
 
-def test_reregister_and_ready_and_idle_timeout_and_concurrent_cold_start(monkeypatch, fake_docker, tmp_path):
+def test_reregister_and_ready_and_idle_timeout_and_concurrent_cold_start(
+    monkeypatch, fake_docker, tmp_path
+):
     (tmp_path / "oci_owner_id").write_text(OWNER + "\n", encoding="ascii")
     manifest = _oci_manifest()
     pool = WorkerPool(PoolLimits(), config_dir=tmp_path)
@@ -413,7 +490,9 @@ def test_reregister_and_ready_and_idle_timeout_and_concurrent_cold_start(monkeyp
             def close(self, grace=0):
                 self.alive = False
 
-        monkeypatch.setattr(pool, "run", lambda *_a, **_kw: {"host": "127.0.0.1", "port": 8191})
+        monkeypatch.setattr(
+            pool, "run", lambda *_a, **_kw: {"host": "127.0.0.1", "port": 8191}
+        )
 
         def _make_front():
             front = _FakeFront()

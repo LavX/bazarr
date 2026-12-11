@@ -40,10 +40,16 @@ def test_movie_history_filters_by_local_movie_id(schema_session, monkeypatch):
     from api.movies import history
 
     monkeypatch.setattr(history, "database", schema_session)
-    monkeypatch.setattr(history, "get_upgradable_movies_subtitles", lambda history_id_list: {})
-    monkeypatch.setattr(history, "_language_still_desired", lambda language, profile_id: True)
+    monkeypatch.setattr(
+        history, "get_upgradable_movies_subtitles", lambda history_id_list: {}
+    )
+    monkeypatch.setattr(
+        history, "_language_still_desired", lambda language, profile_id: True
+    )
     monkeypatch.setattr(history, "pretty_date", lambda value: "pretty")
-    monkeypatch.setattr(utils, "language_from_alpha2", lambda value: {"en": "English"}[value])
+    monkeypatch.setattr(
+        utils, "language_from_alpha2", lambda value: {"en": "English"}[value]
+    )
     monkeypatch.setattr(utils, "alpha3_from_alpha2", lambda value: {"en": "eng"}[value])
 
     movie_a, history_a = _history_item(100, 2, 1, "alpha")

@@ -22,8 +22,12 @@ import shutil
 
 import pytest
 
-_FIXTURE = os.path.join(os.path.dirname(os.path.dirname(__file__)),
-                        "subliminal_patch", "data", "archive_2.rar")
+_FIXTURE = os.path.join(
+    os.path.dirname(os.path.dirname(__file__)),
+    "subliminal_patch",
+    "data",
+    "archive_2.rar",
+)
 
 
 @pytest.mark.skipif(not os.path.isfile(_FIXTURE), reason="RAR fixture is not present")
@@ -70,7 +74,11 @@ def test_the_dockerfile_installs_a_tool_that_can_decompress_rar():
 
 
 def _dockerfile_lines():
-    return (pathlib.Path(__file__).resolve().parents[2] / "Dockerfile").read_text().splitlines()
+    return (
+        (pathlib.Path(__file__).resolve().parents[2] / "Dockerfile")
+        .read_text()
+        .splitlines()
+    )
 
 
 def _packages_in_stage(stage, lines=None):
@@ -82,7 +90,7 @@ def _packages_in_stage(stage, lines=None):
     """
     wanted = []
     in_stage = False
-    for line in (lines if lines is not None else _dockerfile_lines()):
+    for line in lines if lines is not None else _dockerfile_lines():
         stripped = line.strip()
         if stripped.upper().startswith("FROM "):
             in_stage = stripped.rstrip().lower().endswith(f" as {stage}")

@@ -6,6 +6,7 @@ Rows indexed before that hold ``[language, None, None]`` until they are
 indexed again, so both shapes live side by side in one library, and each
 reader below has to give the same answer for either one.
 """
+
 import pytest
 
 LEGACY = "[['en', None, None], ['fr', '/m/Movie.fr.srt', 12]]"
@@ -31,10 +32,13 @@ def test_sports_missing_accepts_both_shapes(languages, monkeypatch):
     from subtitles.indexer.sports import _missing
 
     monkeypatch.setattr(settings.general, "use_embedded_subs", True)
-    profile = {"cutoff": None, "items": [
-        {"id": 1, "language": "en", "forced": "False", "hi": "False"},
-        {"id": 2, "language": "de", "forced": "False", "hi": "False"},
-    ]}
+    profile = {
+        "cutoff": None,
+        "items": [
+            {"id": 1, "language": "en", "forced": "False", "hi": "False"},
+            {"id": 2, "language": "de", "forced": "False", "hi": "False"},
+        ],
+    }
 
     for raw in (LEGACY, CURRENT):
         assert _missing(1, ast.literal_eval(raw), "[]", "[]", profile=profile) == ["de"]
@@ -50,9 +54,13 @@ def test_postprocess_emits_codec_for_both_shapes(languages, monkeypatch):
     current = utils.postprocess({"radarrId": 1, "subtitles": CURRENT})["subtitles"]
 
     assert [(s["code2"], s["path"], s["codec"]) for s in legacy] == [
-        ("en", None, None), ("fr", "/m/Movie.fr.srt", None)]
+        ("en", None, None),
+        ("fr", "/m/Movie.fr.srt", None),
+    ]
     assert [(s["code2"], s["path"], s["codec"]) for s in current] == [
-        ("en", None, "pgs"), ("fr", "/m/Movie.fr.srt", None)]
+        ("en", None, "pgs"),
+        ("fr", "/m/Movie.fr.srt", None),
+    ]
     assert [s["file_size"] for s in current] == [None, 12]
 
 
@@ -77,12 +85,24 @@ def test_path_only_readers_ignore_the_trailing_codec(raw):
     from compat.local_subs import _parse_subtitles_blob
     from sportarr.library import parse_stored_list
     from subtitles.mass_operations import _parse_subtitles_column
-    from subtitles.wanted.utils import _find_existing_subtitle_path, _provider_file_on_disk
+    from subtitles.wanted.utils import (
+        _find_existing_subtitle_path,
+        _provider_file_on_disk,
+    )
 
     assert _parse_subtitles_column(raw) == [("fr", "/m/Movie.fr.srt")]
-    assert _parse_subtitles_column(raw, include_embedded=True) == [("en", None), ("fr", "/m/Movie.fr.srt")]
+    assert _parse_subtitles_column(raw, include_embedded=True) == [
+        ("en", None),
+        ("fr", "/m/Movie.fr.srt"),
+    ]
     assert iter_external_subtitles(raw) == [("fr", "/m/Movie.fr.srt")]
     assert _find_existing_subtitle_path(raw, "en") is None
     assert _provider_file_on_disk(raw, "en", None) is False
-    assert [item[:2] for item in _parse_subtitles_blob(raw)] == [["en", None], ["fr", "/m/Movie.fr.srt"]]
-    assert [item[:2] for item in parse_stored_list(raw)] == [["en", None], ["fr", "/m/Movie.fr.srt"]]
+    assert [item[:2] for item in _parse_subtitles_blob(raw)] == [
+        ["en", None],
+        ["fr", "/m/Movie.fr.srt"],
+    ]
+    assert [item[:2] for item in parse_stored_list(raw)] == [
+        ["en", None],
+        ["fr", "/m/Movie.fr.srt"],
+    ]

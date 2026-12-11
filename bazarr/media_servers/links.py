@@ -28,18 +28,18 @@ from .resolution import media_metadata_for
 
 logger = logging.getLogger(__name__)
 
-KIND_NAMES = {'emby': 'Emby', 'jellyfin': 'Jellyfin', 'plex': 'Plex', 'silo': 'Silo'}
-MEDIA_TYPES = ('movie', 'series', 'episode', 'sports')
+KIND_NAMES = {"emby": "Emby", "jellyfin": "Jellyfin", "plex": "Plex", "silo": "Silo"}
+MEDIA_TYPES = ("movie", "series", "episode", "sports")
 CACHE_SECONDS = 900
 # Per request to the server, where the client lets it be set.
 HTTP_TIMEOUT = (3, 4)
 # The longest one lookup runs, from when it starts, whatever its client does.
 # Plex may ask its agent online, so its lookups get longer.
-BUDGETS = {'emby': 8, 'jellyfin': 8, 'silo': 8, 'plex': 15}
+BUDGETS = {"emby": 8, "jellyfin": 8, "silo": 8, "plex": 15}
 # Per request on the Plex server a lookup builds of its own. Waiting on the
 # agent may take the whole budget, so a read may too, but no longer: plexapi's
 # own default is 30 s, and a worker held past its budget holds its lane.
-PLEX_HTTP_TIMEOUT = (HTTP_TIMEOUT[0], BUDGETS['plex'])
+PLEX_HTTP_TIMEOUT = (HTTP_TIMEOUT[0], BUDGETS["plex"])
 # Whether a kind can pin a sports recording to one item of its own. A
 # recording has no identifiers, so it is found by its file: Emby by the mapped
 # path, Jellyfin by the file name. Silo's native API has no path lookup, and a
@@ -49,15 +49,17 @@ PLEX_HTTP_TIMEOUT = (HTTP_TIMEOUT[0], BUDGETS['plex'])
 # picks out an item of its own there. A kind that cannot pin a recording is
 # not offered for sports at all, rather than drawn as a row that can only
 # ever answer "Not found".
-PINS_RECORDINGS = {'emby': True, 'jellyfin': True, 'plex': False, 'silo': False}
+PINS_RECORDINGS = {"emby": True, "jellyfin": True, "plex": False, "silo": False}
 # Lookups in flight per destination. A lookup past its budget keeps its worker
 # until the server lets go, so every destination has workers of its own: a
 # server that hangs then holds only its own rows, never another server's.
 SLOTS = 2
 
 links_region = make_region(key_mangler=lambda key: key).configure(
-    'dogpile.cache.memory', arguments={'cache_dict': LockedLRU(maxsize=2048)},
-    expiration_time=CACHE_SECONDS)
+    "dogpile.cache.memory",
+    arguments={"cache_dict": LockedLRU(maxsize=2048)},
+    expiration_time=CACHE_SECONDS,
+)
 
 
 class _Lane:
@@ -65,7 +67,9 @@ class _Lane:
 
     def __init__(self, revision):
         self.revision = revision
-        self.pool = ThreadPoolExecutor(max_workers=SLOTS, thread_name_prefix='media-server-link')
+        self.pool = ThreadPoolExecutor(
+            max_workers=SLOTS, thread_name_prefix="media-server-link"
+        )
         self.lock = Lock()
         self.overdue = 0
 
@@ -93,7 +97,7 @@ class _DestinationLanes:
 
     def ensure_open(self):
         if self.closed.is_set():
-            raise MediaServerError('configuration_changed')
+            raise MediaServerError("configuration_changed")
 
     def close(self):
         self.closed.set()
@@ -158,12 +162,26 @@ def destinations(native):
     waiting rather than refused, and only a lookup has the budget to ask.
     The lookup reads the row again first, as a refresh does, see ``_current``.
     """
-    usable = [snapshot for snapshot in native.list()
-              if snapshot.enabled and not snapshot.configuration_error]
+    usable = [
+        snapshot
+        for snapshot in native.list()
+        if snapshot.enabled and not snapshot.configuration_error
+    ]
     counts = Counter(snapshot.kind for snapshot in usable)
-    usable.sort(key=lambda snapshot: (VALID_KINDS.index(snapshot.kind), snapshot.name.lower(), snapshot.id))
-    return [(snapshot, snapshot.name if counts[snapshot.kind] > 1 else KIND_NAMES[snapshot.kind])
-            for snapshot in usable]
+    usable.sort(
+        key=lambda snapshot: (
+            VALID_KINDS.index(snapshot.kind),
+            snapshot.name.lower(),
+            snapshot.id,
+        )
+    )
+    return [
+        (
+            snapshot,
+            snapshot.name if counts[snapshot.kind] > 1 else KIND_NAMES[snapshot.kind],
+        )
+        for snapshot in usable
+    ]
 
 
 def candidates(row, media_type, native):
@@ -176,15 +194,19 @@ def candidates(row, media_type, native):
     A recording is offered only on the kinds that pin one by its file, see
     ``PINS_RECORDINGS``, so one whose path could not be mapped is on none.
     """
-    if media_type == 'sports' and row.video_path is None:
+    if media_type == "sports" and row.video_path is None:
         return []
-    source_instance_id = getattr(row, 'source_instance_id', None)
-    source_external_id = getattr(row, 'source_external_id', None)
+    source_instance_id = getattr(row, "source_instance_id", None)
+    source_external_id = getattr(row, "source_external_id", None)
     targets = []
     for snapshot, display_name in destinations(native):
-        if media_type == 'sports' and not PINS_RECORDINGS[snapshot.kind]:
+        if media_type == "sports" and not PINS_RECORDINGS[snapshot.kind]:
             continue
-        direct = bool(source_instance_id and source_external_id and snapshot.id == source_instance_id)
+        direct = bool(
+            source_instance_id
+            and source_external_id
+            and snapshot.id == source_instance_id
+        )
         mapped = None
         if snapshot.kind in LIBRARY_KEYS:
             if not direct and not snapshot.libraries(media_type):
@@ -202,36 +224,46 @@ def _mapped_path(snapshot, row):
     if row.video_path is None:
         return None
     try:
-        return map_media_path(row.video_path, snapshot.mappings(),
-                              require_library=snapshot.kind == 'silo')['path']
+        return map_media_path(
+            row.video_path, snapshot.mappings(), require_library=snapshot.kind == "silo"
+        )["path"]
     except MediaServerError:
         return None
 
 
 def _shown(snapshot, display_name):
-    return {'instance_id': snapshot.id, 'kind': snapshot.kind, 'display_name': display_name}
+    return {
+        "instance_id": snapshot.id,
+        "kind": snapshot.kind,
+        "display_name": display_name,
+    }
 
 
 def destination_rows(native=None):
-    return [_shown(snapshot, display_name) for snapshot, display_name in destinations(native or _native())]
+    return [
+        _shown(snapshot, display_name)
+        for snapshot, display_name in destinations(native or _native())
+    ]
 
 
 def _metadata(media_type, local_id, origin):
-    if origin == 'arr':
+    if origin == "arr":
         return media_metadata_for(media_type, local_id)
     return media_metadata_for(media_type, local_id, origin=origin)
 
 
-def candidate_rows(media_type, local_id, native=None, origin='arr'):
+def candidate_rows(media_type, local_id, native=None, origin="arr"):
     """The rows a menu draws for one library row, or None when there is no such row."""
     row = _metadata(media_type, local_id, origin)
     if row is None:
         return None
-    return [_shown(target.snapshot, target.display_name)
-            for target in candidates(row, media_type, native or _native())]
+    return [
+        _shown(target.snapshot, target.display_name)
+        for target in candidates(row, media_type, native or _native())
+    ]
 
 
-def resolve(instance_id, media_type, local_id, native=None, origin='arr'):
+def resolve(instance_id, media_type, local_id, native=None, origin="arr"):
     """One destination's answer for one row, or None when there is no such row.
 
     ``resolved`` carries the URL. ``not_found`` is a server that answered and
@@ -245,30 +277,39 @@ def resolve(instance_id, media_type, local_id, native=None, origin='arr'):
         return None
     native = native or _native()
     with native.lock:
-        target = next((target for target in candidates(row, media_type, native)
-                       if target.snapshot.id == instance_id), None)
+        target = next(
+            (
+                target
+                for target in candidates(row, media_type, native)
+                if target.snapshot.id == instance_id
+            ),
+            None,
+        )
         if target is None:
-            return {'instance_id': instance_id, 'state': 'not_found', 'url': None}
+            return {"instance_id": instance_id, "state": "not_found", "url": None}
         destination, lane = _lane(target.snapshot)
     if destination is None:
         return _unreachable(instance_id)
     target = replace(target, cache_scope=destination.cache_scope)
     # The file the answer depends on. Jellyfin maps no path, but it finds a
     # recording by its file name, so a replaced recording is asked again.
-    path = target.mapped_path or (row.video_path if media_type == 'sports' else None)
-    key = f'{instance_id}:{target.cache_scope}:{target.snapshot.revision}:{origin}:{media_type}:{local_id}:{path}'
+    path = target.mapped_path or (row.video_path if media_type == "sports" else None)
+    key = f"{instance_id}:{target.cache_scope}:{target.snapshot.revision}:{origin}:{media_type}:{local_id}:{path}"
     answer = links_region.get_or_create(
-        key, lambda: _answer(target, media_type, row, native, destination, lane),
-        should_cache_fn=lambda answer: answer['state'] != 'unreachable')
+        key,
+        lambda: _answer(target, media_type, row, native, destination, lane),
+        should_cache_fn=lambda answer: answer["state"] != "unreachable",
+    )
     return _unreachable(instance_id) if destination.closed.is_set() else answer
 
 
 def _unreachable(instance_id):
-    return {'instance_id': instance_id, 'state': 'unreachable', 'url': None}
+    return {"instance_id": instance_id, "state": "unreachable", "url": None}
 
 
 def _native():
     from .dispatcher import get_native_configuration
+
     return get_native_configuration()
 
 
@@ -283,13 +324,15 @@ def _current(native, instance_id, destination):
     landing after the read stops the lookup at its next request.
     """
     destination.ensure_open()
-    revision, snapshot, _changing = native.read(instance_id, guard=destination.ensure_open)
+    revision, snapshot, _changing = native.read(
+        instance_id, guard=destination.ensure_open
+    )
     if not snapshot.enabled:
-        raise MediaServerError('connection_disabled')
+        raise MediaServerError("connection_disabled")
     if snapshot.configuration_error:
         raise MediaServerError(snapshot.configuration_error)
     if not snapshot.sendable:
-        raise MediaServerError('server_not_listed')
+        raise MediaServerError("server_not_listed")
 
     def guard():
         destination.ensure_open()
@@ -309,8 +352,10 @@ def _answer(target, media_type, row, native, destination, lane):
             # Every worker this destination has is still waiting on a server
             # that already missed its budget. The row would only queue behind
             # them, so it is answered now, and asked again the next time.
-            logger.debug('BAZARR media server link lookup skipped: a %s destination is not answering',
-                         snapshot.kind)
+            logger.debug(
+                "BAZARR media server link lookup skipped: a %s destination is not answering",
+                snapshot.kind,
+            )
             return answer
     started = Event()
 
@@ -325,11 +370,19 @@ def _answer(target, media_type, row, native, destination, lane):
         # it. The guard holds the lookup to that row, so a path mapped from
         # the one the menu read would be asked of the server as it is now.
         mapped = _mapped_path(current, row)
-        direct = bool(getattr(row, 'source_instance_id', None) == current.id and getattr(row, 'source_external_id', None))
+        direct = bool(
+            getattr(row, "source_instance_id", None) == current.id
+            and getattr(row, "source_external_id", None)
+        )
         if mapped is None and not direct:
             # The row as read no longer holds this file.
             return None
-        return _lookup(replace(target, snapshot=current, mapped_path=mapped), media_type, row, guard)
+        return _lookup(
+            replace(target, snapshot=current, mapped_path=mapped),
+            media_type,
+            row,
+            guard,
+        )
 
     try:
         future = lane.pool.submit(run)
@@ -344,7 +397,10 @@ def _answer(target, media_type, row, native, destination, lane):
     # a worker, behind this destination's other rows only, is bounded by one
     # budget as well, after which a lookup that never started is withdrawn.
     if not started.wait(budget) and future.cancel():
-        logger.debug('BAZARR media server link lookup never started on a busy %s destination', snapshot.kind)
+        logger.debug(
+            "BAZARR media server link lookup never started on a busy %s destination",
+            snapshot.kind,
+        )
         return answer
     try:
         url = future.result(timeout=budget)
@@ -353,23 +409,29 @@ def _answer(target, media_type, row, native, destination, lane):
             lane.overdue += 1
         # Counted until the server lets go of the worker.
         future.add_done_callback(lane.settle)
-        logger.debug('BAZARR media server link lookup timed out on a %s destination', snapshot.kind)
+        logger.debug(
+            "BAZARR media server link lookup timed out on a %s destination",
+            snapshot.kind,
+        )
         return answer
     except Exception as error:
-        logger.debug('BAZARR media server link lookup failed on a %s destination: %s',
-                     snapshot.kind, getattr(error, 'code', None) or type(error).__name__)
+        logger.debug(
+            "BAZARR media server link lookup failed on a %s destination: %s",
+            snapshot.kind,
+            getattr(error, "code", None) or type(error).__name__,
+        )
         return answer
     if destination.closed.is_set():
         return answer
     if url is None:
-        answer['state'] = 'not_found'
+        answer["state"] = "not_found"
     else:
-        answer.update(state='resolved', url=url)
+        answer.update(state="resolved", url=url)
     return answer
 
 
 def _browser_base(snapshot):
-    return (snapshot.external_url or snapshot.url).rstrip('/')
+    return (snapshot.external_url or snapshot.url).rstrip("/")
 
 
 def emby_url(base, item_id, server_id):
@@ -388,7 +450,11 @@ def silo_url(base, content_id):
 
 def plex_web_base(snapshot):
     """Local Plex Web when a browser URL is saved, otherwise the hosted app."""
-    return f'{snapshot.external_url.rstrip("/")}/web/index.html' if snapshot.external_url else None
+    return (
+        f"{snapshot.external_url.rstrip('/')}/web/index.html"
+        if snapshot.external_url
+        else None
+    )
 
 
 def _emby_server_id(snapshot, client, ensure_current, cache_scope=0):
@@ -399,10 +465,14 @@ def _emby_server_id(snapshot, client, ensure_current, cache_scope=0):
     which time the row may have changed, so a guard run before waiting
     proves nothing.
     """
+
     def create():
         ensure_current()
         return client.server_id()
-    return links_region.get_or_create(f'emby-server-id:{snapshot.id}:{cache_scope}:{snapshot.revision}', create)
+
+    return links_region.get_or_create(
+        f"emby-server-id:{snapshot.id}:{cache_scope}:{snapshot.revision}", create
+    )
 
 
 def _lookup(target, media_type, row, ensure_current):
@@ -415,35 +485,68 @@ def _lookup(target, media_type, row, ensure_current):
     refresh's do stay as well.
     """
     snapshot = target.snapshot
-    direct_id = (getattr(row, 'source_external_id', None)
-                 if getattr(row, 'source_instance_id', None) == snapshot.id else None)
-    if snapshot.kind == 'emby':
+    direct_id = (
+        getattr(row, "source_external_id", None)
+        if getattr(row, "source_instance_id", None) == snapshot.id
+        else None
+    )
+    if snapshot.kind == "emby":
         from emby.client import EmbyClient
-        with EmbyClient(snapshot.url, snapshot.apikey, snapshot.verify_ssl, guard=ensure_current) as client:
+
+        with EmbyClient(
+            snapshot.url, snapshot.apikey, snapshot.verify_ssl, guard=ensure_current
+        ) as client:
             client.http.timeout = HTTP_TIMEOUT
-            item_id = direct_id or client.locate(media_type, row.metadata, target.mapped_path,
-                                                 ensure_current=ensure_current)
+            item_id = direct_id or client.locate(
+                media_type,
+                row.metadata,
+                target.mapped_path,
+                ensure_current=ensure_current,
+            )
             if item_id is None:
                 return None
             ensure_current()
-            server_id = _emby_server_id(snapshot, client, ensure_current, target.cache_scope)
+            server_id = _emby_server_id(
+                snapshot, client, ensure_current, target.cache_scope
+            )
             return emby_url(_browser_base(snapshot), item_id, server_id)
-    if snapshot.kind == 'jellyfin':
+    if snapshot.kind == "jellyfin":
         if direct_id:
             return jellyfin_url(_browser_base(snapshot), direct_id)
         from jellyfin.refresh import JellyfinRefreshClient
+
         with JellyfinRefreshClient(snapshot, guard=ensure_current) as client:
             client.client.timeout = HTTP_TIMEOUT
-            item_id = client.locate(media_type, row.metadata, row.video_path, ensure_current=ensure_current)
-            return None if item_id is None else jellyfin_url(_browser_base(snapshot), item_id)
-    if snapshot.kind == 'plex':
+            item_id = client.locate(
+                media_type, row.metadata, row.video_path, ensure_current=ensure_current
+            )
+            return (
+                None
+                if item_id is None
+                else jellyfin_url(_browser_base(snapshot), item_id)
+            )
+    if snapshot.kind == "plex":
         from plex.refresh import PlexRefreshClient
+
         with PlexRefreshClient(snapshot) as client:
             client.timeout = PLEX_HTTP_TIMEOUT
-            item = client.locate(media_type, row.metadata, ensure_current=ensure_current)
-            return None if item is None else item.getWebURL(base=plex_web_base(snapshot))
+            item = client.locate(
+                media_type, row.metadata, ensure_current=ensure_current
+            )
+            return (
+                None if item is None else item.getWebURL(base=plex_web_base(snapshot))
+            )
     from silo.client import SiloClient
-    with SiloClient(snapshot.url, snapshot.apikey, snapshot.verify_ssl, guard=ensure_current) as client:
+
+    with SiloClient(
+        snapshot.url, snapshot.apikey, snapshot.verify_ssl, guard=ensure_current
+    ) as client:
         client.http.timeout = HTTP_TIMEOUT
-        content_id = client.locate(media_type, row.metadata, ensure_current=ensure_current)
-        return None if content_id is None else silo_url(_browser_base(snapshot), content_id)
+        content_id = client.locate(
+            media_type, row.metadata, ensure_current=ensure_current
+        )
+        return (
+            None
+            if content_id is None
+            else silo_url(_browser_base(snapshot), content_id)
+        )

@@ -16,4 +16,4 @@ def in_chunks(values, size=MAX_IN_CLAUSE):
     """Yield ``values`` in slices small enough for a single IN clause."""
     values = list(values)
     for start in range(0, len(values), size):
-        yield values[start:start + size]
+        yield values[start : start + size]

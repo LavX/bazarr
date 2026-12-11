@@ -64,7 +64,9 @@ def wait_for_app(base: str, process: subprocess.Popen, log: Path) -> None:
         except (urllib.error.URLError, OSError):
             pass
         time.sleep(2)
-    raise SystemExit(f"the backend did not start within {BOOT_TIMEOUT_SECONDS}s; see {log}")
+    raise SystemExit(
+        f"the backend did not start within {BOOT_TIMEOUT_SECONDS}s; see {log}"
+    )
 
 
 def main() -> int:

@@ -13,6 +13,7 @@ Skips when BAZARR_PG_TEST_URL is unset and the docker-compose/dev container
 on 55432 does not answer. With the variable set, as CI sets it, an unreachable
 server or a missing driver fails instead, so the lane cannot go quietly green.
 """
+
 import importlib.util
 import os
 
@@ -20,12 +21,17 @@ import pytest
 import sqlalchemy as sa
 
 _PG_URL = os.environ.get(
-    "BAZARR_PG_TEST_URL",
-    "postgresql+psycopg2://postgres:test@127.0.0.1:55432/bazarr")
+    "BAZARR_PG_TEST_URL", "postgresql+psycopg2://postgres:test@127.0.0.1:55432/bazarr"
+)
 
 _MIGRATION_PATH = os.path.join(
-    os.path.dirname(__file__), "..", "..", "migrations", "versions",
-    "e7f4c9d80abc_arr_local_id_pk_cutover.py")
+    os.path.dirname(__file__),
+    "..",
+    "..",
+    "migrations",
+    "versions",
+    "e7f4c9d80abc_arr_local_id_pk_cutover.py",
+)
 
 
 def _load_migration():
@@ -43,7 +49,9 @@ def _pg_engine():
         return eng
     except Exception as exc:  # driver missing or server unreachable
         if os.environ.get("BAZARR_PG_TEST_URL"):
-            pytest.fail(f"BAZARR_PG_TEST_URL is set, but PostgreSQL is not usable: {exc}")
+            pytest.fail(
+                f"BAZARR_PG_TEST_URL is set, but PostgreSQL is not usable: {exc}"
+            )
         pytest.skip(f"Postgres not reachable at the default URL: {exc}")
 
 
@@ -62,33 +70,33 @@ def pg_bind():
 # children FK to parents on upstream ids, history/blacklist already have an id
 # PK. Mirrors what an existing single-instance Postgres install looks like.
 _PRECUTOVER_DDL = [
-    'CREATE TABLE arr_instances (id serial PRIMARY KEY, kind text, stable_key text, '
-    'name text, enabled int DEFAULT 1, is_default int DEFAULT 0)',
+    "CREATE TABLE arr_instances (id serial PRIMARY KEY, kind text, stable_key text, "
+    "name text, enabled int DEFAULT 1, is_default int DEFAULT 0)",
     'CREATE TABLE table_languages_profiles ("profileId" int PRIMARY KEY, name text)',
     'CREATE TABLE table_shows ("sonarrSeriesId" int CONSTRAINT shows_pk PRIMARY KEY, '
-    'id int, arr_instance_id int, path text CONSTRAINT shows_path_uq UNIQUE, '
+    "id int, arr_instance_id int, path text CONSTRAINT shows_path_uq UNIQUE, "
     '"tmdbId" text, "profileId" int)',
     'CREATE TABLE table_episodes ("sonarrEpisodeId" int CONSTRAINT eps_pk PRIMARY KEY, '
     'id int, arr_instance_id int, series_id int, "sonarrSeriesId" int, episode_file_id int, '
     'CONSTRAINT eps_fk FOREIGN KEY ("sonarrSeriesId") REFERENCES table_shows("sonarrSeriesId") ON DELETE CASCADE)',
     'CREATE TABLE table_movies ("radarrId" int CONSTRAINT mov_pk PRIMARY KEY, '
     'id int, arr_instance_id int, path text, "tmdbId" text, "profileId" int)',
-    'CREATE TABLE table_shows_rootfolder (id int CONSTRAINT srf_pk PRIMARY KEY, '
-    'local_rootfolder_id int, upstream_rootfolder_id int, arr_instance_id int, path text, '
-    'accessible int, error text)',
-    'CREATE TABLE table_movies_rootfolder (id int CONSTRAINT mrf_pk PRIMARY KEY, '
-    'local_rootfolder_id int, upstream_rootfolder_id int, arr_instance_id int, path text, '
-    'accessible int, error text)',
-    'CREATE TABLE table_history (id serial PRIMARY KEY, arr_instance_id int, '
+    "CREATE TABLE table_shows_rootfolder (id int CONSTRAINT srf_pk PRIMARY KEY, "
+    "local_rootfolder_id int, upstream_rootfolder_id int, arr_instance_id int, path text, "
+    "accessible int, error text)",
+    "CREATE TABLE table_movies_rootfolder (id int CONSTRAINT mrf_pk PRIMARY KEY, "
+    "local_rootfolder_id int, upstream_rootfolder_id int, arr_instance_id int, path text, "
+    "accessible int, error text)",
+    "CREATE TABLE table_history (id serial PRIMARY KEY, arr_instance_id int, "
     '"sonarrSeriesId" int, "sonarrEpisodeId" int, series_id int, episode_id int, '
     '"upgradedFromId" int, video_path text, language text, "timestamp" int, action int, subs_id text)',
-    'CREATE TABLE table_history_movie (id serial PRIMARY KEY, arr_instance_id int, '
+    "CREATE TABLE table_history_movie (id serial PRIMARY KEY, arr_instance_id int, "
     '"radarrId" int, movie_id int, "upgradedFromId" int, video_path text, language text, '
     '"timestamp" int, action int, subs_id text)',
-    'CREATE TABLE table_blacklist (id serial PRIMARY KEY, arr_instance_id int, '
-    'sonarr_series_id int, sonarr_episode_id int, series_id int, episode_id int, subs_id text)',
-    'CREATE TABLE table_blacklist_movie (id serial PRIMARY KEY, arr_instance_id int, '
-    'radarr_id int, movie_id int, subs_id text)',
+    "CREATE TABLE table_blacklist (id serial PRIMARY KEY, arr_instance_id int, "
+    "sonarr_series_id int, sonarr_episode_id int, series_id int, episode_id int, subs_id text)",
+    "CREATE TABLE table_blacklist_movie (id serial PRIMARY KEY, arr_instance_id int, "
+    "radarr_id int, movie_id int, subs_id text)",
 ]
 
 
@@ -97,7 +105,7 @@ def _seed_precutover(bind, full_instances=False):
     # real upgrade() -> _bootstrap_and_stamp -> repo.list, which selects every
     # column, works); the default builds a minimal arr_instances for the
     # direct-helper tests.
-    for ddl in (_PRECUTOVER_DDL[1:] if full_instances else _PRECUTOVER_DDL):
+    for ddl in _PRECUTOVER_DDL[1:] if full_instances else _PRECUTOVER_DDL:
         bind.execute(sa.text(ddl))
     if full_instances:
         # Build the FULL arr_instances schema via raw SQL (matching the ORM /
@@ -106,59 +114,118 @@ def _seed_precutover(bind, full_instances=False):
         # listener that would fire PRAGMA on the flask_migrate Postgres connection
         # opened below. upgrade()'s own app.config import happens AFTER that
         # connection is established, so it is harmless.
-        bind.execute(sa.text(
-            "CREATE TABLE arr_instances ("
-            " id serial PRIMARY KEY, kind text NOT NULL, stable_key text NOT NULL,"
-            " name text NOT NULL, enabled int NOT NULL DEFAULT 1, is_default int NOT NULL DEFAULT 0,"
-            " ip text NOT NULL DEFAULT '127.0.0.1', port int NOT NULL, base_url text NOT NULL DEFAULT '/',"
-            " ssl int NOT NULL DEFAULT 0, verify_ssl int NOT NULL DEFAULT 0, http_timeout int NOT NULL DEFAULT 60,"
-            " api_key text NOT NULL DEFAULT '', options text, path_mappings text, schedule text,"
-            " status text, last_error text, last_sync_at timestamp,"
-            " created_at timestamp NOT NULL, updated_at timestamp NOT NULL)"))
-        bind.execute(sa.text(
-            "INSERT INTO arr_instances (id,kind,stable_key,name,enabled,is_default,ip,port,"
-            "base_url,ssl,verify_ssl,http_timeout,api_key,created_at,updated_at) VALUES "
-            "(1,'sonarr','sonarr','Sonarr',1,1,'127.0.0.1',8989,'/',0,0,60,'',now(),now()),"
-            "(2,'radarr','radarr','Radarr',1,1,'127.0.0.1',7878,'/',0,0,60,'',now(),now())"))
+        bind.execute(
+            sa.text(
+                "CREATE TABLE arr_instances ("
+                " id serial PRIMARY KEY, kind text NOT NULL, stable_key text NOT NULL,"
+                " name text NOT NULL, enabled int NOT NULL DEFAULT 1, is_default int NOT NULL DEFAULT 0,"
+                " ip text NOT NULL DEFAULT '127.0.0.1', port int NOT NULL, base_url text NOT NULL DEFAULT '/',"
+                " ssl int NOT NULL DEFAULT 0, verify_ssl int NOT NULL DEFAULT 0, http_timeout int NOT NULL DEFAULT 60,"
+                " api_key text NOT NULL DEFAULT '', options text, path_mappings text, schedule text,"
+                " status text, last_error text, last_sync_at timestamp,"
+                " created_at timestamp NOT NULL, updated_at timestamp NOT NULL)"
+            )
+        )
+        bind.execute(
+            sa.text(
+                "INSERT INTO arr_instances (id,kind,stable_key,name,enabled,is_default,ip,port,"
+                "base_url,ssl,verify_ssl,http_timeout,api_key,created_at,updated_at) VALUES "
+                "(1,'sonarr','sonarr','Sonarr',1,1,'127.0.0.1',8989,'/',0,0,60,'',now(),now()),"
+                "(2,'radarr','radarr','Radarr',1,1,'127.0.0.1',7878,'/',0,0,60,'',now(),now())"
+            )
+        )
     else:
-        bind.execute(sa.text("INSERT INTO arr_instances (id,kind,stable_key,name,is_default) "
-                             "VALUES (1,'sonarr','sonarr','Sonarr',1),(2,'radarr','radarr','Radarr',1)"))
-    bind.execute(sa.text('INSERT INTO table_languages_profiles ("profileId",name) VALUES (1,\'English\')'))
+        bind.execute(
+            sa.text(
+                "INSERT INTO arr_instances (id,kind,stable_key,name,is_default) "
+                "VALUES (1,'sonarr','sonarr','Sonarr',1),(2,'radarr','radarr','Radarr',1)"
+            )
+        )
+    bind.execute(
+        sa.text(
+            "INSERT INTO table_languages_profiles (\"profileId\",name) VALUES (1,'English')"
+        )
+    )
     # single-instance data, owner stamped, local ids NULL (pre-backfill)
-    bind.execute(sa.text('INSERT INTO table_shows ("sonarrSeriesId",arr_instance_id,path,"tmdbId","profileId") '
-                         "VALUES (10,1,'/tv/a','100',1),(11,1,'/tv/b','101',1)"))
-    bind.execute(sa.text('INSERT INTO table_episodes ("sonarrEpisodeId",arr_instance_id,"sonarrSeriesId",episode_file_id) '
-                         "VALUES (500,1,10,9001),(501,1,11,9002)"))
-    bind.execute(sa.text('INSERT INTO table_movies ("radarrId",arr_instance_id,path,"tmdbId","profileId") '
-                         "VALUES (20,2,'/mov/a.mkv','200',1)"))
-    bind.execute(sa.text("INSERT INTO table_shows_rootfolder (id,arr_instance_id,path) VALUES (1,1,'/tv')"))
-    bind.execute(sa.text("INSERT INTO table_movies_rootfolder (id,arr_instance_id,path) VALUES (1,2,'/mov')"))
-    bind.execute(sa.text('INSERT INTO table_history (arr_instance_id,"sonarrSeriesId","sonarrEpisodeId",video_path,language,"timestamp",action,subs_id) '
-                         "VALUES (1,10,500,'/tv/a/ep','en',123,1,'h1')"))
-    bind.execute(sa.text("INSERT INTO table_blacklist (arr_instance_id,sonarr_series_id,sonarr_episode_id,subs_id) "
-                         "VALUES (1,10,500,'b1')"))
+    bind.execute(
+        sa.text(
+            'INSERT INTO table_shows ("sonarrSeriesId",arr_instance_id,path,"tmdbId","profileId") '
+            "VALUES (10,1,'/tv/a','100',1),(11,1,'/tv/b','101',1)"
+        )
+    )
+    bind.execute(
+        sa.text(
+            'INSERT INTO table_episodes ("sonarrEpisodeId",arr_instance_id,"sonarrSeriesId",episode_file_id) '
+            "VALUES (500,1,10,9001),(501,1,11,9002)"
+        )
+    )
+    bind.execute(
+        sa.text(
+            'INSERT INTO table_movies ("radarrId",arr_instance_id,path,"tmdbId","profileId") '
+            "VALUES (20,2,'/mov/a.mkv','200',1)"
+        )
+    )
+    bind.execute(
+        sa.text(
+            "INSERT INTO table_shows_rootfolder (id,arr_instance_id,path) VALUES (1,1,'/tv')"
+        )
+    )
+    bind.execute(
+        sa.text(
+            "INSERT INTO table_movies_rootfolder (id,arr_instance_id,path) VALUES (1,2,'/mov')"
+        )
+    )
+    bind.execute(
+        sa.text(
+            'INSERT INTO table_history (arr_instance_id,"sonarrSeriesId","sonarrEpisodeId",video_path,language,"timestamp",action,subs_id) '
+            "VALUES (1,10,500,'/tv/a/ep','en',123,1,'h1')"
+        )
+    )
+    bind.execute(
+        sa.text(
+            "INSERT INTO table_blacklist (arr_instance_id,sonarr_series_id,sonarr_episode_id,subs_id) "
+            "VALUES (1,10,500,'b1')"
+        )
+    )
 
 
-_OWNED = ('table_shows', 'table_episodes', 'table_movies', 'table_shows_rootfolder',
-          'table_movies_rootfolder', 'table_history', 'table_history_movie',
-          'table_blacklist', 'table_blacklist_movie')
+_OWNED = (
+    "table_shows",
+    "table_episodes",
+    "table_movies",
+    "table_shows_rootfolder",
+    "table_movies_rootfolder",
+    "table_history",
+    "table_history_movie",
+    "table_blacklist",
+    "table_blacklist_movie",
+)
 
 
 def _run_pg_cutover(bind):
     mod = _load_migration()
     mod._backfill_local_ids(bind)
     mod._validate_pre_rebuild(bind)
-    pre = {t: bind.execute(sa.text(f'SELECT COUNT(*) FROM "{t}"')).scalar() for t in _OWNED}
+    pre = {
+        t: bind.execute(sa.text(f'SELECT COUNT(*) FROM "{t}"')).scalar() for t in _OWNED
+    }
     mod._rebuild_all_postgres(bind)
     mod._validate_post_rebuild(bind, pre)
     return pre
 
 
 def _pk_columns(bind, table):
-    return bind.execute(sa.text(
-        "SELECT a.attname FROM pg_index i JOIN pg_attribute a "
-        "ON a.attrelid=i.indrelid AND a.attnum = ANY(i.indkey) "
-        f"WHERE i.indrelid='{table}'::regclass AND i.indisprimary")).scalars().all()
+    return (
+        bind.execute(
+            sa.text(
+                "SELECT a.attname FROM pg_index i JOIN pg_attribute a "
+                "ON a.attrelid=i.indrelid AND a.attnum = ANY(i.indkey) "
+                f"WHERE i.indrelid='{table}'::regclass AND i.indisprimary"
+            )
+        )
+        .scalars()
+        .all()
+    )
 
 
 def test_pg_cutover_flips_pks_and_preserves_rows(pg_bind):
@@ -173,9 +240,16 @@ def test_pg_cutover_flips_pks_and_preserves_rows(pg_bind):
         assert _pk_columns(bind, "table_shows_rootfolder") == ["local_rootfolder_id"]
         # row parity across every owned table
         for t in _OWNED:
-            assert bind.execute(sa.text(f'SELECT COUNT(*) FROM "{t}"')).scalar() == pre[t]
+            assert (
+                bind.execute(sa.text(f'SELECT COUNT(*) FROM "{t}"')).scalar() == pre[t]
+            )
         # local id == upstream id for the migrated single instance
-        assert bind.execute(sa.text('SELECT id FROM table_shows WHERE "sonarrSeriesId"=10')).scalar() == 10
+        assert (
+            bind.execute(
+                sa.text('SELECT id FROM table_shows WHERE "sonarrSeriesId"=10')
+            ).scalar()
+            == 10
+        )
 
 
 def test_pg_cutover_allows_colliding_upstream_id_across_instances(pg_bind):
@@ -185,17 +259,31 @@ def test_pg_cutover_allows_colliding_upstream_id_across_instances(pg_bind):
         _run_pg_cutover(bind)
     # a second instance can now reuse sonarrSeriesId=10; local id autoincrements
     with pg_bind.begin() as bind:
-        bind.execute(sa.text("INSERT INTO arr_instances (id,kind,stable_key,name) VALUES (8,'sonarr','sonarr-2','4K')"))
-        bind.execute(sa.text('INSERT INTO table_shows (id,"sonarrSeriesId",arr_instance_id,path) '
-                             "VALUES (DEFAULT,10,8,'/tv4k/a')"))
+        bind.execute(
+            sa.text(
+                "INSERT INTO arr_instances (id,kind,stable_key,name) VALUES (8,'sonarr','sonarr-2','4K')"
+            )
+        )
+        bind.execute(
+            sa.text(
+                'INSERT INTO table_shows (id,"sonarrSeriesId",arr_instance_id,path) '
+                "VALUES (DEFAULT,10,8,'/tv4k/a')"
+            )
+        )
     with pg_bind.connect() as bind:
-        new_id = bind.execute(sa.text("SELECT id FROM table_shows WHERE arr_instance_id=8")).scalar()
+        new_id = bind.execute(
+            sa.text("SELECT id FROM table_shows WHERE arr_instance_id=8")
+        ).scalar()
         assert new_id > 11  # autoincremented past the migrated ids
     # but a true duplicate (same instance + upstream id) is still rejected
     with pytest.raises(sa.exc.IntegrityError):
         with pg_bind.begin() as bind:
-            bind.execute(sa.text('INSERT INTO table_shows (id,"sonarrSeriesId",arr_instance_id,path) '
-                                 "VALUES (DEFAULT,10,8,'/tv4k/dup')"))
+            bind.execute(
+                sa.text(
+                    'INSERT INTO table_shows (id,"sonarrSeriesId",arr_instance_id,path) '
+                    "VALUES (DEFAULT,10,8,'/tv4k/dup')"
+                )
+            )
 
 
 def test_pg_cutover_repoints_fk_to_local_pk_with_cascade(pg_bind):
@@ -207,7 +295,12 @@ def test_pg_cutover_repoints_fk_to_local_pk_with_cascade(pg_bind):
     with pg_bind.begin() as bind:
         bind.execute(sa.text("DELETE FROM table_shows WHERE id=10"))
     with pg_bind.connect() as bind:
-        assert bind.execute(sa.text("SELECT COUNT(*) FROM table_episodes WHERE series_id=10")).scalar() == 0
+        assert (
+            bind.execute(
+                sa.text("SELECT COUNT(*) FROM table_episodes WHERE series_id=10")
+            ).scalar()
+            == 0
+        )
 
 
 def test_pg_cutover_is_idempotent_via_already_cut_over_guard(pg_bind):
@@ -258,10 +351,16 @@ def test_pg_full_upgrade_entrypoint_runs_bootstrap_and_dialect_branch(pg_bind):
         assert _pk_columns(bind, "table_shows") == ["id"]
         assert _pk_columns(bind, "table_movies") == ["id"]
         # _bootstrap_and_stamp + _validate_owners left no NULL owners
-        for t in ("table_shows", "table_episodes", "table_movies",
-                  "table_history", "table_blacklist"):
-            nulls = bind.execute(sa.text(
-                f"SELECT COUNT(*) FROM {t} WHERE arr_instance_id IS NULL")).scalar()
+        for t in (
+            "table_shows",
+            "table_episodes",
+            "table_movies",
+            "table_history",
+            "table_blacklist",
+        ):
+            nulls = bind.execute(
+                sa.text(f"SELECT COUNT(*) FROM {t} WHERE arr_instance_id IS NULL")
+            ).scalar()
             assert nulls == 0, f"{t} has unstamped rows after upgrade()"
         # alembic recorded the cutover revision
         rev = bind.execute(sa.text("SELECT version_num FROM alembic_version")).scalar()

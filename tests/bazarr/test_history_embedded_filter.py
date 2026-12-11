@@ -74,11 +74,13 @@ def _series_fixture(schema_session):
             timestamp=datetime(2026, 8, 29, 12, 0, history_id),
         )
 
-    schema_session.add_all([
-        history_row(1, 1, "downloaded"),
-        history_row(2, EMBEDDED_ACTION, "embedded detected"),
-        history_row(3, EMBEDDED_ACTION, "embedded detected again"),
-    ])
+    schema_session.add_all(
+        [
+            history_row(1, 1, "downloaded"),
+            history_row(2, EMBEDDED_ACTION, "embedded detected"),
+            history_row(3, EMBEDDED_ACTION, "embedded detected again"),
+        ]
+    )
     schema_session.flush()
 
 
@@ -116,16 +118,19 @@ def _movie_fixture(schema_session):
             timestamp=datetime(2026, 8, 29, 12, 0, history_id),
         )
 
-    schema_session.add_all([
-        history_row(1, 1, "downloaded"),
-        history_row(2, EMBEDDED_ACTION, "embedded detected"),
-    ])
+    schema_session.add_all(
+        [
+            history_row(1, 1, "downloaded"),
+            history_row(2, EMBEDDED_ACTION, "embedded detected"),
+        ]
+    )
     schema_session.flush()
 
 
 @pytest.mark.parametrize("include_embedded", [False, True])
 def test_series_history_filter_scopes_rows_and_total(
-        schema_session, monkeypatch, include_embedded):
+    schema_session, monkeypatch, include_embedded
+):
     _extended_series_fixture(schema_session)
     _patch_episode_endpoint(monkeypatch, schema_session)
 
@@ -153,10 +158,12 @@ def _patch_episode_endpoint(monkeypatch, schema_session):
     from api.episodes import history
 
     monkeypatch.setattr(history, "database", schema_session)
-    monkeypatch.setattr(history, "get_upgradable_episode_subtitles",
-                        lambda history_id_list: {})
-    monkeypatch.setattr(history, "_language_still_desired",
-                        lambda language, profile_id: True)
+    monkeypatch.setattr(
+        history, "get_upgradable_episode_subtitles", lambda history_id_list: {}
+    )
+    monkeypatch.setattr(
+        history, "_language_still_desired", lambda language, profile_id: True
+    )
     monkeypatch.setattr(history, "pretty_date", lambda value: "pretty")
     monkeypatch.setattr(utils, "language_from_alpha2", lambda value: "English")
     monkeypatch.setattr(utils, "alpha3_from_alpha2", lambda value: "eng")
@@ -167,10 +174,12 @@ def _patch_movie_endpoint(monkeypatch, schema_session):
     from api.movies import history
 
     monkeypatch.setattr(history, "database", schema_session)
-    monkeypatch.setattr(history, "get_upgradable_movies_subtitles",
-                        lambda history_id_list: {})
-    monkeypatch.setattr(history, "_language_still_desired",
-                        lambda language, profile_id: True)
+    monkeypatch.setattr(
+        history, "get_upgradable_movies_subtitles", lambda history_id_list: {}
+    )
+    monkeypatch.setattr(
+        history, "_language_still_desired", lambda language, profile_id: True
+    )
     monkeypatch.setattr(history, "pretty_date", lambda value: "pretty")
     monkeypatch.setattr(utils, "language_from_alpha2", lambda value: "English")
     monkeypatch.setattr(utils, "alpha3_from_alpha2", lambda value: "eng")
@@ -230,41 +239,84 @@ def _extended_series_fixture(schema_session):
     from app.database import TableEpisodes, TableHistory, TableShows
 
     _series_fixture(schema_session)
-    schema_session.add(TableShows(
-        id=2, sonarrSeriesId=20, arr_instance_id=2, title="other show",
-        path="/tv/other", profileId=None, tags="[]", seriesType="standard",
-    ))
+    schema_session.add(
+        TableShows(
+            id=2,
+            sonarrSeriesId=20,
+            arr_instance_id=2,
+            title="other show",
+            path="/tv/other",
+            profileId=None,
+            tags="[]",
+            seriesType="standard",
+        )
+    )
     schema_session.flush()
-    schema_session.add_all([
-        TableEpisodes(
-            id=2, series_id=1, sonarrSeriesId=10, sonarrEpisodeId=101,
-            arr_instance_id=1, title="second episode", path="/tv/alpha/s01e02.mkv",
-            season=1, episode=2, subtitles="[]", monitored="True",
-        ),
-        TableEpisodes(
-            id=3, series_id=2, sonarrSeriesId=20, sonarrEpisodeId=200,
-            arr_instance_id=2, title="other pilot", path="/tv/other/s01e01.mkv",
-            season=1, episode=1, subtitles="[]", monitored="True",
-        ),
-    ])
+    schema_session.add_all(
+        [
+            TableEpisodes(
+                id=2,
+                series_id=1,
+                sonarrSeriesId=10,
+                sonarrEpisodeId=101,
+                arr_instance_id=1,
+                title="second episode",
+                path="/tv/alpha/s01e02.mkv",
+                season=1,
+                episode=2,
+                subtitles="[]",
+                monitored="True",
+            ),
+            TableEpisodes(
+                id=3,
+                series_id=2,
+                sonarrSeriesId=20,
+                sonarrEpisodeId=200,
+                arr_instance_id=2,
+                title="other pilot",
+                path="/tv/other/s01e01.mkv",
+                season=1,
+                episode=1,
+                subtitles="[]",
+                monitored="True",
+            ),
+        ]
+    )
     schema_session.flush()
-    schema_session.add_all([
-        TableHistory(
-            id=4, series_id=1, episode_id=2, sonarrSeriesId=10, sonarrEpisodeId=101,
-            arr_instance_id=1, action=1, language="en", description="second download",
-            timestamp=datetime(2026, 8, 29, 12, 0, 4),
-        ),
-        TableHistory(
-            id=5, series_id=2, episode_id=3, sonarrSeriesId=20, sonarrEpisodeId=200,
-            arr_instance_id=2, action=1, language="en", description="other download",
-            timestamp=datetime(2026, 8, 29, 12, 0, 5),
-        ),
-    ])
+    schema_session.add_all(
+        [
+            TableHistory(
+                id=4,
+                series_id=1,
+                episode_id=2,
+                sonarrSeriesId=10,
+                sonarrEpisodeId=101,
+                arr_instance_id=1,
+                action=1,
+                language="en",
+                description="second download",
+                timestamp=datetime(2026, 8, 29, 12, 0, 4),
+            ),
+            TableHistory(
+                id=5,
+                series_id=2,
+                episode_id=3,
+                sonarrSeriesId=20,
+                sonarrEpisodeId=200,
+                arr_instance_id=2,
+                action=1,
+                language="en",
+                description="other download",
+                timestamp=datetime(2026, 8, 29, 12, 0, 5),
+            ),
+        ]
+    )
     schema_session.flush()
 
 
 def test_episode_history_legacy_seriesid_spelling_is_not_a_filter(
-        schema_session, monkeypatch):
+    schema_session, monkeypatch
+):
     """The legacy seriesid spelling filtered on the per-instance
     sonarrSeriesId, which two Sonarr instances can share, and no caller sends
     it. It is not an accepted filter, so a request that still carries it
@@ -281,7 +333,8 @@ def test_episode_history_legacy_seriesid_spelling_is_not_a_filter(
 
 
 def test_episode_history_can_skip_the_upgradable_computation(
-        schema_session, monkeypatch):
+    schema_session, monkeypatch
+):
     """The upgradable computation aggregates the whole history table, and the
     series detail page reads only score, provider and matches. A request that
     opts out does not pay for the scan and gets upgradable False on every row."""
@@ -310,7 +363,8 @@ def test_episode_history_can_skip_the_upgradable_computation(
     assert [item["upgradable"] for item in default["data"]] == [True]
 
     skipped = _get_episode_history(
-        "?series_id=1&include_embedded=false&length=-1&include_upgradable=false")
+        "?series_id=1&include_embedded=false&length=-1&include_upgradable=false"
+    )
     assert calls == [[1]]
     assert still_desired_calls == [("en", None)]
     assert skipped["total"] == default["total"]
@@ -341,7 +395,9 @@ def test_movie_history_includes_embedded_on_request(schema_session, monkeypatch)
 
 
 @pytest.mark.parametrize("media_type", ["movie", "episode"])
-def test_history_exposes_event_identity_and_precise_timestamp(media_type, schema_session, monkeypatch):
+def test_history_exposes_event_identity_and_precise_timestamp(
+    media_type, schema_session, monkeypatch
+):
     from app.database import TableHistory, TableHistoryMovie, select
 
     if media_type == "movie":
@@ -364,18 +420,29 @@ def test_history_exposes_event_identity_and_precise_timestamp(media_type, schema
     result = get_history("?id=1&length=-1&include_embedded=true")
 
     assert [item["history_id"] for item in result["data"]] == sorted(
-        [row.id for row in rows], reverse=True)
+        [row.id for row in rows], reverse=True
+    )
     assert {item["id"] for item in result["data"]} == {1}
-    assert [item["ai_translated"] for item in result["data"] if item["action"] == 1] == [True]
-    assert all(item["ai_translated"] is False for item in result["data"] if item["action"] == 7)
-    assert {item["timestamp_iso"] for item in result["data"]} == {"2026-09-13T12:00:00.123456"}
+    assert [
+        item["ai_translated"] for item in result["data"] if item["action"] == 1
+    ] == [True]
+    assert all(
+        item["ai_translated"] is False for item in result["data"] if item["action"] == 7
+    )
+    assert {item["timestamp_iso"] for item in result["data"]} == {
+        "2026-09-13T12:00:00.123456"
+    }
     assert {item["timestamp"] for item in result["data"]} == {"pretty"}
-    assert {item["parsed_timestamp"] for item in result["data"]} == {timestamp.strftime("%x %X")}
+    assert {item["parsed_timestamp"] for item in result["data"]} == {
+        timestamp.strftime("%x %X")
+    }
     assert len(schema_session.execute(select(model)).scalars().all()) == result["total"]
 
 
 @pytest.mark.parametrize("media_type", ["movie", "episode"])
-def test_history_pagination_orders_timestamp_ties_by_event_id(media_type, schema_session, monkeypatch):
+def test_history_pagination_orders_timestamp_ties_by_event_id(
+    media_type, schema_session, monkeypatch
+):
     from app.database import TableHistory, TableHistoryMovie, select
 
     if media_type == "movie":
@@ -392,38 +459,74 @@ def test_history_pagination_orders_timestamp_ties_by_event_id(media_type, schema
         row.timestamp = datetime(2026, 9, 13, 12, 0)
     schema_session.flush()
 
-    pages = [get_history(f"?id=1&start={index}&length=1&include_embedded=true")
-             for index in range(len(rows))]
+    pages = [
+        get_history(f"?id=1&start={index}&length=1&include_embedded=true")
+        for index in range(len(rows))
+    ]
 
-    assert [page["data"][0]["action"] for page in pages] == [row.action for row in sorted(
-        rows, key=lambda row: row.id, reverse=True)]
+    assert [page["data"][0]["action"] for page in pages] == [
+        row.action for row in sorted(rows, key=lambda row: row.id, reverse=True)
+    ]
     assert {page["total"] for page in pages} == {len(rows)}
 
 
-def test_a_zero_score_with_a_scale_is_formatted_as_a_percentage(schema_session, monkeypatch):
+def test_a_zero_score_with_a_scale_is_formatted_as_a_percentage(
+    schema_session, monkeypatch
+):
     """A manual score of 0 is stored as 0 out of the full scale. A falsy check
     skipped it, so the detail pages showed the old score or none."""
     from app.database import TableHistory, TableHistoryMovie, TableMovies
 
     _series_fixture(schema_session)
-    schema_session.add(TableHistory(
-        id=9, series_id=1, episode_id=1, sonarrSeriesId=10, sonarrEpisodeId=100,
-        arr_instance_id=1, action=9, language="en", description="pinned",
-        score=0, score_out_of=360, subtitles_path="/tv/alpha/s01e01.en.srt",
-        timestamp=datetime(2026, 8, 29, 13, 0, 0),
-    ))
-    schema_session.add(TableMovies(
-        id=1, radarrId=1, arr_instance_id=1, title="alpha movie", path="/movies/alpha.mkv",
-        tmdbId="1", profileId=None, tags="[]", monitored="True", subtitles="[]",
-        missing_subtitles="[]",
-    ))
+    schema_session.add(
+        TableHistory(
+            id=9,
+            series_id=1,
+            episode_id=1,
+            sonarrSeriesId=10,
+            sonarrEpisodeId=100,
+            arr_instance_id=1,
+            action=9,
+            language="en",
+            description="pinned",
+            score=0,
+            score_out_of=360,
+            subtitles_path="/tv/alpha/s01e01.en.srt",
+            timestamp=datetime(2026, 8, 29, 13, 0, 0),
+        )
+    )
+    schema_session.add(
+        TableMovies(
+            id=1,
+            radarrId=1,
+            arr_instance_id=1,
+            title="alpha movie",
+            path="/movies/alpha.mkv",
+            tmdbId="1",
+            profileId=None,
+            tags="[]",
+            monitored="True",
+            subtitles="[]",
+            missing_subtitles="[]",
+        )
+    )
     schema_session.flush()
-    schema_session.add(TableHistoryMovie(
-        id=1, movie_id=1, radarrId=1, arr_instance_id=1, action=9, language="en",
-        description="pinned", score=0, score_out_of=180,
-        subtitles_path="/movies/alpha.en.srt", video_path="/movies/alpha.mkv",
-        timestamp=datetime(2026, 8, 29, 13, 0, 0),
-    ))
+    schema_session.add(
+        TableHistoryMovie(
+            id=1,
+            movie_id=1,
+            radarrId=1,
+            arr_instance_id=1,
+            action=9,
+            language="en",
+            description="pinned",
+            score=0,
+            score_out_of=180,
+            subtitles_path="/movies/alpha.en.srt",
+            video_path="/movies/alpha.mkv",
+            timestamp=datetime(2026, 8, 29, 13, 0, 0),
+        )
+    )
     schema_session.flush()
     _patch_episode_endpoint(monkeypatch, schema_session)
     _patch_movie_endpoint(monkeypatch, schema_session)
@@ -431,5 +534,7 @@ def test_a_zero_score_with_a_scale_is_formatted_as_a_percentage(schema_session, 
     episode = _get_episode_history("?episodeid=100")
     movie = _get_movie_history("?id=1")
 
-    assert [item["score"] for item in episode["data"] if item["action"] == 9] == ["0.0%"]
+    assert [item["score"] for item in episode["data"] if item["action"] == 9] == [
+        "0.0%"
+    ]
     assert [item["score"] for item in movie["data"]] == ["0.0%"]

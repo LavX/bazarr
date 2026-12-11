@@ -8,8 +8,15 @@ import sys
 from flask_restx import Resource, Namespace, reqparse, fields, marshal
 from sqlalchemy.exc import OperationalError
 
-from app.database import (TableArrInstances, TableShows, TableEpisodes, TableMovies, TableSportsEvents,
-                          database, select)
+from app.database import (
+    TableArrInstances,
+    TableShows,
+    TableEpisodes,
+    TableMovies,
+    TableSportsEvents,
+    database,
+    select,
+)
 from sportarr.subtitles import sports_manual_operation
 from arr_instances.resolution import scoped
 from languages.get_languages import alpha3_from_alpha2
@@ -55,7 +62,9 @@ class Subtitles(Resource):
     get_request_parser.add_argument(
         "sportsEventId", type=int, required=False, help="Local sports event id"
     )
-    get_request_parser.add_argument("sourceItemId", type=int, help="Local media source item id")
+    get_request_parser.add_argument(
+        "sourceItemId", type=int, help="Local media source item id"
+    )
     get_request_parser.add_argument(
         "arr_instance_id",
         type=int,
@@ -118,7 +127,11 @@ class Subtitles(Resource):
         arr_instance_id = args.get("arr_instance_id")
         source_id = args.get("sourceItemId")
         if source_id is not None:
-            from media_sources.subtitle_tools import SourceToolError, indexed_sidecar, tool_item
+            from media_sources.subtitle_tools import (
+                SourceToolError,
+                indexed_sidecar,
+                tool_item,
+            )
 
             if any(value is not None for value in (episodeId, movieId, sportsEventId)):
                 return "Source and Arr media identifiers cannot be combined", 400
@@ -127,7 +140,9 @@ class Subtitles(Resource):
                 subtitle = indexed_sidecar(source, item, path=subtitlesPath)
             except SourceToolError as error:
                 return str(error), error.status
-            result = subtitles_sync_references(subtitles_path=subtitle.path, source_item=(source, item))
+            result = subtitles_sync_references(
+                subtitles_path=subtitle.path, source_item=(source, item)
+            )
             return marshal(result, self.get_response_model, envelope="data")
 
         result = subtitles_sync_references(
@@ -175,12 +190,16 @@ class Subtitles(Resource):
         help='Forced flag of the embedded source track from ["True", "False"]',
     )
     patch_request_parser.add_argument(
-        "type", type=str, required=True,
-        help='Media type from ["episode", "movie", "sports", "source"]'
+        "type",
+        type=str,
+        required=True,
+        help='Media type from ["episode", "movie", "sports", "source"]',
     )
     patch_request_parser.add_argument(
-        "id", type=int, required=True,
-        help="Upstream episode or movie ID, local sports event ID, or source item ID"
+        "id",
+        type=int,
+        required=True,
+        help="Upstream episode or movie ID, local sports event ID, or source item ID",
     )
     patch_request_parser.add_argument(
         "arr_instance_id",
@@ -262,23 +281,39 @@ class Subtitles(Resource):
     # Its own name: models register by name and the last wins, and series and
     # movies answer with {job_id, session} under theirs. Not every answer here
     # carries a session or a path, so neither is required.
-    patch_job_model = api_ns_subtitles.model('SubtitleJobQueued', {
-        **job_queued_model,
-        'session': fields.String(description='The backend run that owns the job, which job ids restart with. '
-                                             'Sent by the translate, extract and OCR answers; the sync and '
-                                             'subtitle mod answers carry the job id alone.'),
-        'path': fields.String(description='Embedded track extraction or OCR only: the file the job will write.'),
-    })
+    patch_job_model = api_ns_subtitles.model(
+        "SubtitleJobQueued",
+        {
+            **job_queued_model,
+            "session": fields.String(
+                description="The backend run that owns the job, which job ids restart with. "
+                "Sent by the translate, extract and OCR answers; the sync and "
+                "subtitle mod answers carry the job id alone."
+            ),
+            "path": fields.String(
+                description="Embedded track extraction or OCR only: the file the job will write."
+            ),
+        },
+    )
 
     @authenticate
     @api_ns_subtitles.doc(parser=patch_request_parser)
     @api_ns_subtitles.response(204, "Movie or sports sync/translation accepted")
-    @api_ns_subtitles.response(202, "Episode sync, translate or subtitle mod, or an embedded track tool, queued as a job", patch_job_model)
+    @api_ns_subtitles.response(
+        202,
+        "Episode sync, translate or subtitle mod, or an embedded track tool, queued as a job",
+        patch_job_model,
+    )
     @api_ns_subtitles.response(401, "Not Authenticated")
-    @api_ns_subtitles.response(400, "Generated sync output files cannot be synchronized again")
+    @api_ns_subtitles.response(
+        400, "Generated sync output files cannot be synchronized again"
+    )
     @api_ns_subtitles.response(404, "Episode/movie not found")
     @api_ns_subtitles.response(409, "Unable to edit subtitles file. Check logs.")
-    @api_ns_subtitles.response(415, "The embedded track is image-based and the tool needs text, or OCR cannot read it")
+    @api_ns_subtitles.response(
+        415,
+        "The embedded track is image-based and the tool needs text, or OCR cannot read it",
+    )
     @api_ns_subtitles.response(500, "Subtitles file not found. Path mapping issue?")
     @api_ns_subtitles.response(501, "OCR is not available on this installation")
     def patch(self):
@@ -297,7 +332,11 @@ class Subtitles(Resource):
                 pin = pin_value(args.get("connection_id"), args.get("engine_id"))
             except ValueError as exc:
                 return str(exc), 400
-            availability = translation_available(pin=pin) if pin is not None else translation_available()
+            availability = (
+                translation_available(pin=pin)
+                if pin is not None
+                else translation_available()
+            )
             if not availability.available:
                 return availability.reason, 409
 
@@ -313,18 +352,25 @@ class Subtitles(Resource):
         if action == "extract" and subtitles_path:
             return "Extract to file works on an embedded track, which has no path.", 400
         if action == "ocr" and subtitles_path:
-            return "OCR to text works on an embedded image-based track, which has no path.", 400
+            return (
+                "OCR to text works on an embedded image-based track, which has no path.",
+                400,
+            )
         if media_type == "source" and not subtitles_path and action != "translate":
-            return _embedded_track_action(action, args, language, hi, forced, media_type, id,
-                                          arr_instance_id)
+            return _embedded_track_action(
+                action, args, language, hi, forced, media_type, id, arr_instance_id
+            )
         if media_type == "source":
-            return _source_subtitle_action(args, subtitles_path, language, hi, forced, pin)
+            return _source_subtitle_action(
+                args, subtitles_path, language, hi, forced, pin
+            )
 
         # Embedded track (empty path), anything but translate: Extract to file,
         # OCR to text, or a tool that runs on the extracted file next to the video.
         if not subtitles_path and action != "translate":
-            return _embedded_track_action(action, args, language, hi, forced, media_type, id,
-                                          arr_instance_id)
+            return _embedded_track_action(
+                action, args, language, hi, forced, media_type, id, arr_instance_id
+            )
 
         # Embedded track: path is absent/empty, the subtitle comes out of the
         # video container into {config_dir}/extracted_subs/.
@@ -365,18 +411,21 @@ class Subtitles(Resource):
             # Resolve the video path from the DB using the media ID
             if media_type == "sports":
                 sports_stmt = scoped(
-                    select(
-                        TableSportsEvents.path, TableSportsEvents.arr_instance_id
-                    )
+                    select(TableSportsEvents.path, TableSportsEvents.arr_instance_id)
                     # Joined to an ENABLED sportarr owner: the mapping below
                     # has no global fallback and raises for a disabled one,
                     # which left this handler answering 500 where the row is
                     # simply not reachable. Defaulting the owner id is not
                     # enough on its own.
-                    .join(TableArrInstances, TableSportsEvents.arr_instance_id == TableArrInstances.id)
-                    .where(TableSportsEvents.id == id,
-                           TableArrInstances.kind == 'sportarr',
-                           TableArrInstances.enabled == 1),
+                    .join(
+                        TableArrInstances,
+                        TableSportsEvents.arr_instance_id == TableArrInstances.id,
+                    )
+                    .where(
+                        TableSportsEvents.id == id,
+                        TableArrInstances.kind == "sportarr",
+                        TableArrInstances.enabled == 1,
+                    ),
                     TableSportsEvents.arr_instance_id,
                     arr_instance_id,
                 )
@@ -393,7 +442,8 @@ class Subtitles(Resource):
                 # path_replace_reverse_instance, and the two only round-trip
                 # when the same mapping made both.
                 embedded_video_path = path_mappings.path_replace_instance(
-                    sports_meta.path, arr_instance_id, 'sports')
+                    sports_meta.path, arr_instance_id, "sports"
+                )
             elif media_type == "episode":
                 ep_stmt = scoped(
                     select(TableEpisodes.path).where(
@@ -464,13 +514,22 @@ class Subtitles(Resource):
                     if not ocr_available():
                         return UNAVAILABLE, 501
                     refusal = _refuse_unreadable_ocr_source(
-                        media_type, id, arr_instance_id, from_language_arg, source_hi, source_forced,
-                        source_codec)
+                        media_type,
+                        id,
+                        arr_instance_id,
+                        from_language_arg,
+                        source_hi,
+                        source_forced,
+                        source_codec,
+                    )
                     if refusal:
                         return refusal
 
-        if media_type != "sports" and embedded_source is None and (
-                not subtitles_path or not os.path.exists(subtitles_path)):
+        if (
+            media_type != "sports"
+            and embedded_source is None
+            and (not subtitles_path or not os.path.exists(subtitles_path))
+        ):
             return "Subtitles file not found. Path mapping issue?", 500
 
         if action == "sync" and is_sync_engine_output(subtitles_path):
@@ -490,10 +549,15 @@ class Subtitles(Resource):
                 # Same enabled-owner join as the sync lookup above, and for the
                 # same reason: the sports path mapping refuses a disabled owner
                 # by raising, which surfaces as a 500 rather than a 404.
-                .join(TableArrInstances, TableSportsEvents.arr_instance_id == TableArrInstances.id)
-                .where(TableSportsEvents.id == id,
-                       TableArrInstances.kind == 'sportarr',
-                       TableArrInstances.enabled == 1),
+                .join(
+                    TableArrInstances,
+                    TableSportsEvents.arr_instance_id == TableArrInstances.id,
+                )
+                .where(
+                    TableSportsEvents.id == id,
+                    TableArrInstances.kind == "sportarr",
+                    TableArrInstances.enabled == 1,
+                ),
                 TableSportsEvents.arr_instance_id,
                 arr_instance_id,
             )
@@ -515,10 +579,12 @@ class Subtitles(Resource):
             arr_instance_id = arr_instance_id or metadata.arr_instance_id
 
             video_path = path_mappings.path_replace_instance(
-                metadata.path, arr_instance_id, 'sports')
+                metadata.path, arr_instance_id, "sports"
+            )
             if user_supplied_path:
                 subtitles_path = path_mappings.path_replace_instance(
-                    subtitles_path, arr_instance_id, 'sports')
+                    subtitles_path, arr_instance_id, "sports"
+                )
         elif media_type == "episode":
             metadata_stmt = scoped(
                 select(
@@ -546,7 +612,8 @@ class Subtitles(Resource):
             # instance that owns the media, and a global mapping here points at
             # another instance's library whenever the two differ.
             video_path = path_mappings.path_replace_instance(
-                metadata.path, arr_instance_id, 'episode')
+                metadata.path, arr_instance_id, "episode"
+            )
         else:
             metadata_stmt = scoped(
                 select(
@@ -564,7 +631,8 @@ class Subtitles(Resource):
                 return "Movie not found", 404
 
             video_path = path_mappings.path_replace_instance(
-                metadata.path, arr_instance_id, 'movie')
+                metadata.path, arr_instance_id, "movie"
+            )
 
         # Path-traversal containment (#GHSA): a user-supplied subtitle path must
         # stay where Bazarr stores subtitles for this video (alongside it / a
@@ -582,8 +650,11 @@ class Subtitles(Resource):
         if media_type == "sports":
             if user_supplied_path:
                 indexed_paths = {
-                    os.path.realpath(path_mappings.path_replace_instance(
-                        entry[1], arr_instance_id, 'sports'))
+                    os.path.realpath(
+                        path_mappings.path_replace_instance(
+                            entry[1], arr_instance_id, "sports"
+                        )
+                    )
                     for entry in get_array_from(metadata.subtitles)
                     if len(entry) >= 2 and entry[1]
                 }
@@ -597,8 +668,12 @@ class Subtitles(Resource):
 
                 def postprocess_callback():
                     return postprocess_subtitles(
-                        subtitles_path, video_path, media_type, metadata, id,
-                        arr_instance_id=arr_instance_id
+                        subtitles_path,
+                        video_path,
+                        media_type,
+                        metadata,
+                        id,
+                        arr_instance_id=arr_instance_id,
                     )
 
                 # Sports publishes under an owned boundary that pins the file
@@ -606,10 +681,17 @@ class Subtitles(Resource):
                 # replaced the recording cannot write over the new file.
                 sports_op = (
                     sports_manual_operation(id, arr_instance_id)
-                    if media_type == "sports" else nullcontext((None, None, None, None))
+                    if media_type == "sports"
+                    else nullcontext((None, None, None, None))
                 )
-                with sports_op as (sports_context, sports_validate,
-                                   sports_guard, sports_path):
+                with (
+                    sports_op as (
+                        sports_context,
+                        sports_validate,
+                        sports_guard,
+                        sports_path,
+                    )
+                ):
                     if media_type == "sports":
                         video_path = sports_path
                     job_id = sync_subtitles(
@@ -644,7 +726,9 @@ class Subtitles(Resource):
                         force_sync=True,
                         # Sports finalizes the verified output paths inside sync,
                         # including partial results from a cancelled engine run.
-                        callback=postprocess_callback if media_type != "sports" else None,
+                        callback=postprocess_callback
+                        if media_type != "sports"
+                        else None,
                         # Thread the owning instance (#156) so the subsync
                         # original-language lookup reads the exact owner, not the
                         # default-preferred instance on an upstream-id collision.
@@ -698,15 +782,24 @@ class Subtitles(Resource):
                     from sportarr.profile_hooks import manual_translation_operation
 
                     sports_operation = manual_translation_operation(
-                        id, arr_instance_id, subtitles_path, dest_language,
-                        from_language=from_language, forced=forced, hi=hi,
+                        id,
+                        arr_instance_id,
+                        subtitles_path,
+                        dest_language,
+                        from_language=from_language,
+                        forced=forced,
+                        hi=hi,
                     )
                 # A translation that reads an image track with OCR is one of
                 # the OCR jobs: one at a time, and the check and the queueing
                 # are one step, as for OCR to text and the mass OCR.
                 reads_with_ocr = embedded_source is not None and ocr_source
                 if reads_with_ocr:
-                    from subtitles.tools.embedded_ocr import BUSY, ocr_job_waiting_or_running, ocr_queue_lock
+                    from subtitles.tools.embedded_ocr import (
+                        BUSY,
+                        ocr_job_waiting_or_running,
+                        ocr_queue_lock,
+                    )
 
                     queue_lock = ocr_queue_lock()
                 else:
@@ -715,8 +808,15 @@ class Subtitles(Resource):
                     if reads_with_ocr and ocr_job_waiting_or_running():
                         return BUSY, 409
                     # A manual pick is recorded on the job first, and the request below joins it.
-                    pin_translation(video_path, subtitles_path, dest_language, forced, hi, embedded_source,
-                                    pin)
+                    pin_translation(
+                        video_path,
+                        subtitles_path,
+                        dest_language,
+                        forced,
+                        hi,
+                        embedded_source,
+                        pin,
+                    )
                     job_id = translate_subtitles_file(
                         video_path=video_path,
                         source_srt_file=subtitles_path,
@@ -765,48 +865,87 @@ class Subtitles(Resource):
 
 
 def _source_subtitle_action(args, subtitles_path, language, hi, forced, pin):
-    from media_sources.subtitle_tools import SourceSubtitleTool, SourceToolError, indexed_sidecar, tool_item
+    from media_sources.subtitle_tools import (
+        SourceSubtitleTool,
+        SourceToolError,
+        indexed_sidecar,
+        tool_item,
+    )
     from subtitles.tools.translate.core.translator_utils import SourceTranslationChanged
 
-    action = args['action']
-    if not subtitles_path or action in ('extract', 'ocr'):
-        return 'Source subtitle tools require an indexed external subtitle.', 400
+    action = args["action"]
+    if not subtitles_path or action in ("extract", "ocr"):
+        return "Source subtitle tools require an indexed external subtitle.", 400
     try:
-        source, item = tool_item(args['id'], args['arr_instance_id'])
+        source, item = tool_item(args["id"], args["arr_instance_id"])
         subtitle = indexed_sidecar(source, item, path=subtitles_path)
-        if action == 'translate':
-            from_language = args['from_language'] or subtitle.language.split(':', 1)[0]
-            if any(not code or len(code) != 2 or not alpha3_from_alpha2(code) for code in (from_language, language)):
-                return 'Source and target languages must be valid alpha2 codes.', 400
+        if action == "translate":
+            from_language = args["from_language"] or subtitle.language.split(":", 1)[0]
+            if any(
+                not code or len(code) != 2 or not alpha3_from_alpha2(code)
+                for code in (from_language, language)
+            ):
+                return "Source and target languages must be valid alpha2 codes.", 400
             source_tool = SourceSubtitleTool.capture(source, subtitle)
             job_id = translate_subtitles_file(
-                video_path=source.path, source_srt_file=subtitle.path, from_lang=from_language, to_lang=language,
-                forced=forced, hi=hi, media_type='episode' if source.kind == 'episode' else 'movies',
-                sonarr_series_id=None, sonarr_episode_id=None, radarr_id=None, metadata=None, source=source,
-                source_tool=source_tool, source_pin=pin,
+                video_path=source.path,
+                source_srt_file=subtitle.path,
+                from_lang=from_language,
+                to_lang=language,
+                forced=forced,
+                hi=hi,
+                media_type="episode" if source.kind == "episode" else "movies",
+                sonarr_series_id=None,
+                sonarr_episode_id=None,
+                radarr_id=None,
+                metadata=None,
+                source=source,
+                source_tool=source_tool,
+                source_pin=pin,
             )
             return queued_job_response(job_id or None), 202
 
-        if action == 'sync':
-            source_tool, reference = SourceSubtitleTool.capture_sync(source, item, subtitle, args['reference'])
-            code, *flags = subtitle.language.split(':')
+        if action == "sync":
+            source_tool, reference = SourceSubtitleTool.capture_sync(
+                source, item, subtitle, args["reference"]
+            )
+            code, *flags = subtitle.language.split(":")
             job_id = sync_subtitles(
-                video_path=source.path, srt_path=subtitle.path, srt_lang=code,
-                hi=any(flag.lower() == 'hi' for flag in flags), forced='forced' in flags,
-                percent_score=0, reference=reference,
-                max_offset_seconds=args['max_offset_seconds'] if args['max_offset_seconds'] not in empty_values else None,
-                no_fix_framerate=args['no_fix_framerate'] == 'True', gss=args['gss'] == 'True',
-                output_mode=args['output_mode'] if args['output_mode'] not in empty_values else None,
-                enabled_engines=args['enabled_engines'] if args['enabled_engines'] not in empty_values else None,
-                force_sync=True, return_job_id=True, source=source,
+                video_path=source.path,
+                srt_path=subtitle.path,
+                srt_lang=code,
+                hi=any(flag.lower() == "hi" for flag in flags),
+                forced="forced" in flags,
+                percent_score=0,
+                reference=reference,
+                max_offset_seconds=args["max_offset_seconds"]
+                if args["max_offset_seconds"] not in empty_values
+                else None,
+                no_fix_framerate=args["no_fix_framerate"] == "True",
+                gss=args["gss"] == "True",
+                output_mode=args["output_mode"]
+                if args["output_mode"] not in empty_values
+                else None,
+                enabled_engines=args["enabled_engines"]
+                if args["enabled_engines"] not in empty_values
+                else None,
+                force_sync=True,
+                return_job_id=True,
+                source=source,
                 source_tool=source_tool,
             )
             return queued_job_response(job_id or None), 202
 
         job_id = apply_subtitle_mods(
-            language=subtitle.language.split(':', 1)[0], subtitle_path=subtitle.path, mods=[action],
-            video_path=source.path, media_type='source', media_id=source.item_id, never_replace=True,
-            require_within_area=True, source_tool=SourceSubtitleTool.capture(source, subtitle),
+            language=subtitle.language.split(":", 1)[0],
+            subtitle_path=subtitle.path,
+            mods=[action],
+            video_path=source.path,
+            media_type="source",
+            media_id=source.item_id,
+            never_replace=True,
+            require_within_area=True,
+            source_tool=SourceSubtitleTool.capture(source, subtitle),
         )
         return queued_job_response(job_id or None), 202
     except SourceToolError as error:
@@ -815,7 +954,9 @@ def _source_subtitle_action(args, subtitles_path, language, hi, forced, pin):
         return str(error), 409
 
 
-def _embedded_track_action(action, args, language, hi, forced, media_type, media_id, arr_instance_id):
+def _embedded_track_action(
+    action, args, language, hi, forced, media_type, media_id, arr_instance_id
+):
     """Queue Extract to file, or a tool that first extracts, for one embedded track.
 
     Answers before anything is copied out of the video: 404 for an unknown
@@ -825,26 +966,43 @@ def _embedded_track_action(action, args, language, hi, forced, media_type, media
     with no stored codec may read the video's cached probe to tell which file
     that is.
     """
-    from subtitles.tools.embedded_extract import (ExtractionError, embedded_tool_allowed,
-                                                  extract_embedded_track, output_paths, resolve_track,
-                                                  run_tool_on_embedded_track, taken_output, tool_output_paths)
-    from subtitles.tools.embedded_streams import OUTPUT_EXTENSIONS, bitmap_family, output_extensions
+    from subtitles.tools.embedded_extract import (
+        ExtractionError,
+        embedded_tool_allowed,
+        extract_embedded_track,
+        output_paths,
+        resolve_track,
+        run_tool_on_embedded_track,
+        taken_output,
+        tool_output_paths,
+    )
+    from subtitles.tools.embedded_streams import (
+        OUTPUT_EXTENSIONS,
+        bitmap_family,
+        output_extensions,
+    )
     from subtitles.tools.translate.batch import embedded_track_family
 
     if media_type not in ("movie", "episode", "sports", "source"):
         return "Invalid media type", 400
     if action == "ocr":
-        return _embedded_ocr_action(args, language, hi, forced, media_type, media_id, arr_instance_id)
+        return _embedded_ocr_action(
+            args, language, hi, forced, media_type, media_id, arr_instance_id
+        )
     if action != "extract" and not embedded_tool_allowed(action):
         return f"{action} cannot run on an embedded track.", 400
     if not language or len(language) != 2 or not alpha3_from_alpha2(language):
         return "language must be a valid alpha2 language code", 400
     codec = (args.get("codec") or "").strip().lower() or None
     if action != "extract" and bitmap_family(codec):
-        return ("This embedded track is image-based, and the tools need text. Extract to file copies "
-                "it out as it is, for players."), 415
+        return (
+            "This embedded track is image-based, and the tools need text. Extract to file copies "
+            "it out as it is, for players."
+        ), 415
     try:
-        track = resolve_track(media_type, media_id, arr_instance_id, language, hi, forced)
+        track = resolve_track(
+            media_type, media_id, arr_instance_id, language, hi, forced
+        )
     except ExtractionError as error:
         return str(error), error.status
     # The file the extraction writes comes first. In single-language mode the
@@ -860,37 +1018,68 @@ def _embedded_track_action(action, args, language, hi, forced, media_type, media
         # file it writes, so the answer matches what lands (a DVB track is a
         # .mks even though its row looks like text). This reads the cached
         # probe of the video and may run ffprobe when there is none.
-        family = embedded_track_family(track.video_path, language, media_type, hi, forced,
-                                       track.arr_instance_id)
+        family = embedded_track_family(
+            track.video_path, language, media_type, hi, forced, track.arr_instance_id
+        )
         extensions = OUTPUT_EXTENSIONS.get(family) or output_extensions(None)
     destinations = output_paths(track.video_path, language, hi, forced, extensions)
     clash = taken_output(track, extensions, tool_output_paths(track, action))
     if clash:
-        advice = ("Delete it first to extract this track again." if action == "extract"
-                  else "Use the tool on that file's row instead.")
-        return f"A subtitle file named {os.path.basename(clash)} already exists. {advice}", 409
+        advice = (
+            "Delete it first to extract this track again."
+            if action == "extract"
+            else "Use the tool on that file's row instead."
+        )
+        return (
+            f"A subtitle file named {os.path.basename(clash)} already exists. {advice}",
+            409,
+        )
     label = f"{track.title}, {track.label}" if track.title else track.label
     if action == "extract":
-        job_id = extract_embedded_track(media_type, media_id, track.arr_instance_id, language, hi, forced,
-                                        codec=codec, label=label)
+        job_id = extract_embedded_track(
+            media_type,
+            media_id,
+            track.arr_instance_id,
+            language,
+            hi,
+            forced,
+            codec=codec,
+            label=label,
+        )
     else:
         job_id = run_tool_on_embedded_track(
-            action, media_type, media_id, track.arr_instance_id, language, hi, forced,
+            action,
+            media_type,
+            media_id,
+            track.arr_instance_id,
+            language,
+            hi,
+            forced,
             options={
-                "reference": args.get("reference") if args.get("reference") not in empty_values else None,
+                "reference": args.get("reference")
+                if args.get("reference") not in empty_values
+                else None,
                 "max_offset_seconds": args.get("max_offset_seconds")
-                if args.get("max_offset_seconds") not in empty_values else None,
+                if args.get("max_offset_seconds") not in empty_values
+                else None,
                 "no_fix_framerate": args.get("no_fix_framerate") == "True",
                 "gss": args.get("gss") == "True",
-                "output_mode": args.get("output_mode") if args.get("output_mode") not in empty_values else None,
+                "output_mode": args.get("output_mode")
+                if args.get("output_mode") not in empty_values
+                else None,
                 "enabled_engines": args.get("enabled_engines")
-                if args.get("enabled_engines") not in empty_values else None,
+                if args.get("enabled_engines") not in empty_values
+                else None,
             },
-            label=label, codec=codec)
+            label=label,
+            codec=codec,
+        )
     return {**queued_job_response(job_id or None), "path": destinations[0]}, 202
 
 
-def _refuse_unreadable_ocr_source(media_type, media_id, arr_instance_id, language, hi, forced, codec):
+def _refuse_unreadable_ocr_source(
+    media_type, media_id, arr_instance_id, language, hi, forced, codec
+):
     """The (message, status) a translation from an image track is refused with, or None.
 
     The same early checks as OCR to text: 404 for an unknown row or a track the
@@ -898,23 +1087,33 @@ def _refuse_unreadable_ocr_source(media_type, media_id, arr_instance_id, languag
     or VobSub, 409 when the SRT the OCR would write is already there. Without
     them these only surface as a failed job.
     """
-    from subtitles.tools.embedded_extract import ExtractionError, resolve_track, taken_output
+    from subtitles.tools.embedded_extract import (
+        ExtractionError,
+        resolve_track,
+        taken_output,
+    )
     from subtitles.tools.embedded_ocr import ocr_codec
     from subtitles.tools.embedded_streams import TEXT_OUTPUT_EXTENSIONS
 
     try:
-        track = resolve_track(media_type, media_id, arr_instance_id, language, hi, forced)
+        track = resolve_track(
+            media_type, media_id, arr_instance_id, language, hi, forced
+        )
         ocr_codec(track, codec)
     except ExtractionError as error:
         return str(error), error.status
     clash = taken_output(track, TEXT_OUTPUT_EXTENSIONS)
     if clash:
-        return (f"A subtitle file named {os.path.basename(clash)} already exists. Delete it first to read this "
-                f"track with OCR."), 409
+        return (
+            f"A subtitle file named {os.path.basename(clash)} already exists. Delete it first to read this "
+            f"track with OCR."
+        ), 409
     return None
 
 
-def _embedded_ocr_action(args, language, hi, forced, media_type, media_id, arr_instance_id):
+def _embedded_ocr_action(
+    args, language, hi, forced, media_type, media_id, arr_instance_id
+):
     """Queue OCR to text for one embedded image-based track.
 
     Answers before anything is read: 501 when OCR cannot run here, 404 for an
@@ -923,9 +1122,19 @@ def _embedded_ocr_action(args, language, hi, forced, media_type, media_id, arr_i
     SRT it would write is already there or another OCR job is queued or
     running, then 202 with the job id and the file the job will write.
     """
-    from subtitles.tools.embedded_extract import ExtractionError, output_paths, resolve_track, taken_output
-    from subtitles.tools.embedded_ocr import (BUSY, ocr_codec, ocr_embedded_track, ocr_job_waiting_or_running,
-                                              ocr_queue_lock)
+    from subtitles.tools.embedded_extract import (
+        ExtractionError,
+        output_paths,
+        resolve_track,
+        taken_output,
+    )
+    from subtitles.tools.embedded_ocr import (
+        BUSY,
+        ocr_codec,
+        ocr_embedded_track,
+        ocr_job_waiting_or_running,
+        ocr_queue_lock,
+    )
     from subtitles.tools.embedded_streams import TEXT_OUTPUT_EXTENSIONS
     from subtitles.tools.ocr.tesseract import UNAVAILABLE, ocr_available
 
@@ -934,18 +1143,24 @@ def _embedded_ocr_action(args, language, hi, forced, media_type, media_id, arr_i
     if not ocr_available():
         return UNAVAILABLE, 501
     try:
-        track = resolve_track(media_type, media_id, arr_instance_id, language, hi, forced)
+        track = resolve_track(
+            media_type, media_id, arr_instance_id, language, hi, forced
+        )
         codec = ocr_codec(track, args.get("codec"))
     except ExtractionError as error:
         return str(error), error.status
-    destinations = output_paths(track.video_path, language, hi, forced, TEXT_OUTPUT_EXTENSIONS)
+    destinations = output_paths(
+        track.video_path, language, hi, forced, TEXT_OUTPUT_EXTENSIONS
+    )
     # The language-less name a download takes in single-language mode counts
     # too, and the file next to the video when a subfolder is set: neither is
     # ever replaced.
     clash = taken_output(track, TEXT_OUTPUT_EXTENSIONS)
     if clash:
-        return (f"A subtitle file named {os.path.basename(clash)} already exists. Delete it first to read this "
-                f"track with OCR."), 409
+        return (
+            f"A subtitle file named {os.path.basename(clash)} already exists. Delete it first to read this "
+            f"track with OCR."
+        ), 409
     # One OCR job at a time: a second one would sit in a running slot of the
     # jobs queue for the whole first run. The check and the queueing are one
     # step, so two requests cannot both find the queue empty.
@@ -953,8 +1168,16 @@ def _embedded_ocr_action(args, language, hi, forced, media_type, media_id, arr_i
         if ocr_job_waiting_or_running():
             return BUSY, 409
         label = f"{track.title}, {track.label}" if track.title else track.label
-        job_id = ocr_embedded_track(media_type, media_id, track.arr_instance_id, language, hi, forced,
-                                    codec=codec, label=label)
+        job_id = ocr_embedded_track(
+            media_type,
+            media_id,
+            track.arr_instance_id,
+            language,
+            hi,
+            forced,
+            codec=codec,
+            label=label,
+        )
     return {**queued_job_response(job_id or None), "path": destinations[0]}, 202
 
 
@@ -973,7 +1196,10 @@ _score_override_integer.__schema__ = {"type": "integer"}
 class SubtitleScoreOverride(Resource):
     post_request_parser = reqparse.RequestParser()
     post_request_parser.add_argument(
-        "subtitlesPath", type=str, required=True, help="Listed external subtitle file path"
+        "subtitlesPath",
+        type=str,
+        required=True,
+        help="Listed external subtitle file path",
     )
     post_request_parser.add_argument(
         "radarrMovieId", type=int, required=False, help="Radarr Movie ID"
@@ -982,10 +1208,16 @@ class SubtitleScoreOverride(Resource):
         "sonarrEpisodeId", type=int, required=False, help="Sonarr Episode ID"
     )
     post_request_parser.add_argument(
-        "sportsEventId", type=_score_override_integer, required=False, help="Local sports event id"
+        "sportsEventId",
+        type=_score_override_integer,
+        required=False,
+        help="Local sports event id",
     )
     post_request_parser.add_argument(
-        "score", type=_score_override_integer, required=True, help="Manual score, a percentage from 0 to 100"
+        "score",
+        type=_score_override_integer,
+        required=True,
+        help="Manual score, a percentage from 0 to 100",
     )
     post_request_parser.add_argument(
         "arr_instance_id",
@@ -997,8 +1229,11 @@ class SubtitleScoreOverride(Resource):
     @authenticate
     @api_ns_subtitles.doc(parser=post_request_parser)
     @api_ns_subtitles.response(204, "Score set")
-    @api_ns_subtitles.response(400, "Give exactly one media ID, a non-empty "
-                                    "subtitlesPath, and a score from 0 to 100")
+    @api_ns_subtitles.response(
+        400,
+        "Give exactly one media ID, a non-empty "
+        "subtitlesPath, and a score from 0 to 100",
+    )
     @api_ns_subtitles.response(401, "Not Authenticated")
     @api_ns_subtitles.response(404, "Media not found, or the path is not listed for it")
     @api_ns_subtitles.response(409, "The sports event changed. Please retry.")
@@ -1012,7 +1247,10 @@ class SubtitleScoreOverride(Resource):
         subtitles_path = args.get("subtitlesPath")
         arr_instance_id = args.get("arr_instance_id")
         if sum(id_ is not None for id_ in (movie_id, episode_id, sports_event_id)) != 1:
-            return "Give exactly one of radarrMovieId, sonarrEpisodeId or sportsEventId.", 400
+            return (
+                "Give exactly one of radarrMovieId, sonarrEpisodeId or sportsEventId.",
+                400,
+            )
         # reqparse accepts null and empty values for a required argument, and an
         # empty path would match an embedded track's listing, so refuse it here.
         if not subtitles_path:
@@ -1026,36 +1264,58 @@ class SubtitleScoreOverride(Resource):
 
             try:
                 require_sports_enabled()
-                set_score_override(database, "sports", sports_event_id, subtitles_path, score,
-                                   arr_instance_id=arr_instance_id)
+                set_score_override(
+                    database,
+                    "sports",
+                    sports_event_id,
+                    subtitles_path,
+                    score,
+                    arr_instance_id=arr_instance_id,
+                )
             except (SportsNotFound, LookupError) as exc:
                 return str(exc), 404
             except ValueError as exc:
                 return str(exc), 400
             except OperationalError as exc:
-                if error_sqlstate(exc) not in ('40001', '40P01'):
+                if error_sqlstate(exc) not in ("40001", "40P01"):
                     raise
                 return "The sports event changed. Please retry.", 409
-            return '', 204
+            return "", 204
 
-        media, item_id = ("movie", movie_id) if movie_id is not None else ("episode", episode_id)
+        media, item_id = (
+            ("movie", movie_id) if movie_id is not None else ("episode", episode_id)
+        )
         # The tables show a path through the global path mappings, while the
         # stored listing and the history rows keep the arr's own path. Take the
         # path as sent first, then its reverse through the same global mapping
         # the tables forward with, then the instance's own mapping, and use the
         # first one the item lists.
-        reverse_global = (path_mappings.path_replace_reverse_movie if media == "movie"
-                          else path_mappings.path_replace_reverse)
+        reverse_global = (
+            path_mappings.path_replace_reverse_movie
+            if media == "movie"
+            else path_mappings.path_replace_reverse
+        )
         candidates = []
-        for candidate in (subtitles_path, reverse_global(subtitles_path),
-                          path_mappings.path_replace_reverse_instance(subtitles_path, arr_instance_id, media)):
+        for candidate in (
+            subtitles_path,
+            reverse_global(subtitles_path),
+            path_mappings.path_replace_reverse_instance(
+                subtitles_path, arr_instance_id, media
+            ),
+        ):
             if candidate not in candidates:
                 candidates.append(candidate)
         error = None
         for candidate in candidates:
             try:
-                set_score_override(database, media, item_id, candidate, score,
-                                   arr_instance_id=arr_instance_id)
+                set_score_override(
+                    database,
+                    media,
+                    item_id,
+                    candidate,
+                    score,
+                    arr_instance_id=arr_instance_id,
+                )
                 break
             except LookupError as lookup_error:
                 return str(lookup_error), 404
@@ -1063,13 +1323,21 @@ class SubtitleScoreOverride(Resource):
                 error = value_error
         else:
             return str(error), 404
-        return '', 204
+        return "", 204
 
 
-def postprocess_subtitles(subtitles_path, video_path, media_type, metadata, id, arr_instance_id=None,
-                          source=None, reindex=True):
-    if media_type == 'source' and source is None:
-        raise ValueError('A source subtitle requires its media item context')
+def postprocess_subtitles(
+    subtitles_path,
+    video_path,
+    media_type,
+    metadata,
+    id,
+    arr_instance_id=None,
+    source=None,
+    reindex=True,
+):
+    if media_type == "source" and source is None:
+        raise ValueError("A source subtitle requires its media item context")
     # apply chmod if required
     chmod = (
         int(settings.general.chmod, 8)
@@ -1100,7 +1368,8 @@ def postprocess_subtitles(subtitles_path, video_path, media_type, metadata, id, 
         else:
             logging.warning(
                 "BAZARR refusing to chmod a subtitle outside the video's subtitle folder: %s",
-                subtitles_path)
+                subtitles_path,
+            )
 
     if source is not None:
         from media_sources.indexer import index_and_notify_item
@@ -1115,22 +1384,35 @@ def postprocess_subtitles(subtitles_path, video_path, media_type, metadata, id, 
         try:
             store_subtitles_sports(id, arr_instance_id)
         except Exception:
-            logging.exception('BAZARR could not reindex sports event %s after a subtitle action', id)
+            logging.exception(
+                "BAZARR could not reindex sports event %s after a subtitle action", id
+            )
         event_stream(type="sports", payload=id)
         return
 
     if media_type == "episode":
-        store_subtitles(path_mappings.path_replace_reverse_instance(video_path, arr_instance_id, 'episode'), video_path, arr_instance_id=arr_instance_id)
+        store_subtitles(
+            path_mappings.path_replace_reverse_instance(
+                video_path, arr_instance_id, "episode"
+            ),
+            video_path,
+            arr_instance_id=arr_instance_id,
+        )
         event_stream(type="series", payload=metadata.sonarrSeriesId)
         # Emit the LOCAL episode id (#156): `id` is the upstream sonarrEpisodeId
         # (not unique across instances), but the frontend caches episode detail
         # by local id. Resolve it scoped to the owning instance.
         from utilities.media_ids import local_episode_id
+
         event_stream(type="episode", payload=local_episode_id(id, arr_instance_id))
     else:
         store_subtitles_movie(
-            path_mappings.path_replace_reverse_instance(video_path, arr_instance_id, 'movie'), video_path
-        , arr_instance_id=arr_instance_id)
+            path_mappings.path_replace_reverse_instance(
+                video_path, arr_instance_id, "movie"
+            ),
+            video_path,
+            arr_instance_id=arr_instance_id,
+        )
         event_stream(type="movie", payload=id)
 
 

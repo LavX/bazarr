@@ -39,9 +39,17 @@ class CustomLanguage:
     _word_compound_affixes = ()
     _extensions = (".pt-br", ".pob", ".pb")
     _extensions_forced = (".pt-br.forced", ".pob.forced", ".pb.forced")
-    _extensions_hi = (".pt-br.hi", ".pob.hi", ".pb.hi",
-                      ".pt-br.cc", ".pob.cc", ".pb.cc",
-                      ".pt-br.sdh", ".pob.sdh", ".pb.sdh")
+    _extensions_hi = (
+        ".pt-br.hi",
+        ".pob.hi",
+        ".pb.hi",
+        ".pt-br.cc",
+        ".pob.cc",
+        ".pb.cc",
+        ".pt-br.sdh",
+        ".pob.sdh",
+        ".pb.sdh",
+    )
 
     def subzero_language(self):
         return Language(self.official_alpha3, self.iso)
@@ -67,17 +75,16 @@ class CustomLanguage:
         for sub in cls.__subclasses__():
             try:
                 database.execute(
-                    insert(table)
-                    .values(code3=sub.alpha3,
-                            code2=sub.alpha2,
-                            name=sub.name,
-                            enabled=0))
+                    insert(table).values(
+                        code3=sub.alpha3, code2=sub.alpha2, name=sub.name, enabled=0
+                    )
+                )
             except IntegrityError:
                 database.execute(
                     update(table)
-                    .values(code2=sub.alpha2,
-                            name=sub.name)
-                    .where(table.code3 == sub.alpha3))
+                    .values(code2=sub.alpha2, name=sub.name)
+                    .where(table.code3 == sub.alpha3)
+                )
 
     @classmethod
     def found_external(cls, subtitle, subtitle_path):
@@ -117,12 +124,16 @@ class CustomLanguage:
         for token in self._possible_matches:
             if token in self._word_only_matches:
                 if words is None:
-                    words = set(re.split(r'[^a-z0-9]+', name))
+                    words = set(re.split(r"[^a-z0-9]+", name))
                 if token in words:
                     return True
-                affixes = '|'.join(re.escape(affix) for affix in self._word_compound_affixes)
-                affix_group = f'(?:{affixes})?' if affixes else ''
-                compound = re.compile(f'{affix_group}{re.escape(token)}{affix_group}[0-9]*')
+                affixes = "|".join(
+                    re.escape(affix) for affix in self._word_compound_affixes
+                )
+                affix_group = f"(?:{affixes})?" if affixes else ""
+                compound = re.compile(
+                    f"{affix_group}{re.escape(token)}{affix_group}[0-9]*"
+                )
                 if any(compound.fullmatch(word) for word in words):
                     return True
             elif token in name:
@@ -156,9 +167,17 @@ class Portuguese(CustomLanguage):
     _possible_matches = ("pt-pt", "por", "pt")
     _extensions = (".pt-pt", ".por", ".pt")
     _extensions_forced = (".pt-pt.forced", ".por.forced", ".pt.forced")
-    _extensions_hi = (".pt-pt.hi", ".por.hi", ".pt.hi",
-                      ".pt-pt.cc", ".por.cc", ".pt.cc",
-                      ".pt-pt.sdh", ".por.sdh", ".pt.sdh")
+    _extensions_hi = (
+        ".pt-pt.hi",
+        ".por.hi",
+        ".pt.hi",
+        ".pt-pt.cc",
+        ".por.cc",
+        ".pt.cc",
+        ".pt-pt.sdh",
+        ".por.sdh",
+        ".pt.sdh",
+    )
 
     def subzero_language(self):
         return Language(self.official_alpha3)
@@ -187,8 +206,19 @@ class ChineseTraditional(CustomLanguage):
     # this matcher is a plain substring test with no disambiguation step, so
     # only unambiguous tokens qualify.
     _possible_matches = (
-        "zh-tw", "zh-hant", "zhhant", "zht", "hant", "big5", "cht", "tc",
-        "traditional", "taiwan", "繁體", "繁体", "正體",
+        "zh-tw",
+        "zh-hant",
+        "zhhant",
+        "zht",
+        "hant",
+        "big5",
+        "cht",
+        "tc",
+        "traditional",
+        "taiwan",
+        "繁體",
+        "繁体",
+        "正體",
     )
     # "tc" is the one two-letter token here, and a substring test would make
     # "Dutch" Traditional Chinese. "hant", "cht" and "traditional" sit inside
@@ -200,29 +230,97 @@ class ChineseTraditional(CustomLanguage):
     # written as one word; "Merchant1" and "Nontraditional1" are not them.
     _word_compound_affixes = ("chinese",)
     _extensions = (
-        ".cht", ".tc", ".zh-tw", ".zht", ".zh-hant", ".zhhant", ".zh_hant", ".hant", ".big5", ".traditional",
+        ".cht",
+        ".tc",
+        ".zh-tw",
+        ".zht",
+        ".zh-hant",
+        ".zhhant",
+        ".zh_hant",
+        ".hant",
+        ".big5",
+        ".traditional",
     )
     _extensions_forced = (
-        ".cht.forced", ".tc.forced", ".zht.forced", "hant.forced", ".big5.forced", "繁體中文.forced", "雙語.forced",
+        ".cht.forced",
+        ".tc.forced",
+        ".zht.forced",
+        "hant.forced",
+        ".big5.forced",
+        "繁體中文.forced",
+        "雙語.forced",
         ".zh-tw.forced",
     )
     _extensions_hi = (
-        ".cht.hi", ".tc.hi", ".zht.hi", "hant.hi", ".big5.hi", "繁體中文.hi", "雙語.hi", ".zh-tw.hi",
-        ".cht.cc", ".tc.cc", ".zht.cc", "hant.cc", ".big5.cc", "繁體中文.cc", "雙語.cc", ".zh-tw.cc",
-        ".cht.sdh", ".tc.sdh", ".zht.sdh", "hant.sdh", ".big5.sdh", "繁體中文.sdh", "雙語.sdh", ".zh-tw.sdh",
+        ".cht.hi",
+        ".tc.hi",
+        ".zht.hi",
+        "hant.hi",
+        ".big5.hi",
+        "繁體中文.hi",
+        "雙語.hi",
+        ".zh-tw.hi",
+        ".cht.cc",
+        ".tc.cc",
+        ".zht.cc",
+        "hant.cc",
+        ".big5.cc",
+        "繁體中文.cc",
+        "雙語.cc",
+        ".zh-tw.cc",
+        ".cht.sdh",
+        ".tc.sdh",
+        ".zht.sdh",
+        "hant.sdh",
+        ".big5.sdh",
+        "繁體中文.sdh",
+        "雙語.sdh",
+        ".zh-tw.sdh",
     )
     _extensions_fuzzy = ("繁", "雙語")
     _extensions_disamb_fuzzy = ("简", "双语")
     _extensions_disamb = (
-        ".chs", ".sc", ".zhs", ".zh-hans", ".hans", ".zh_hans", ".zhhans", ".gb", ".simplified",
+        ".chs",
+        ".sc",
+        ".zhs",
+        ".zh-hans",
+        ".hans",
+        ".zh_hans",
+        ".zhhans",
+        ".gb",
+        ".simplified",
     )
     _extensions_disamb_forced = (
-        ".chs.forced", ".sc.forced", ".zhs.forced", "hans.forced", ".gb.forced", "简体中文.forced", "双语.forced",
+        ".chs.forced",
+        ".sc.forced",
+        ".zhs.forced",
+        "hans.forced",
+        ".gb.forced",
+        "简体中文.forced",
+        "双语.forced",
     )
     _extensions_disamb_hi = (
-        ".chs.hi", ".sc.hi", ".zhs.hi", "hans.hi", ".gb.hi", "简体中文.hi", "双语.hi",
-        ".chs.cc", ".sc.cc", ".zhs.cc", "hans.cc", ".gb.cc", "简体中文.cc", "双语.cc",
-        ".chs.sdh", ".sc.sdh", ".zhs.sdh", "hans.sdh", ".gb.sdh", "简体中文.sdh", "双语.sdh",
+        ".chs.hi",
+        ".sc.hi",
+        ".zhs.hi",
+        "hans.hi",
+        ".gb.hi",
+        "简体中文.hi",
+        "双语.hi",
+        ".chs.cc",
+        ".sc.cc",
+        ".zhs.cc",
+        "hans.cc",
+        ".gb.cc",
+        "简体中文.cc",
+        "双语.cc",
+        ".chs.sdh",
+        ".sc.sdh",
+        ".zhs.sdh",
+        "hans.sdh",
+        ".gb.sdh",
+        "简体中文.sdh",
+        "双语.sdh",
     )
 
     @classmethod
@@ -278,15 +376,58 @@ class LatinAmericanSpanish(CustomLanguage):
     # exists for the region and no subzero language can carry it as a basename.
     regional_tag = "es-419"
     _possible_matches = (
-        "es-la", "spa-la", "spl", "mx", "latin", "mexic", "argent", "latam",
+        "es-la",
+        "spa-la",
+        "spl",
+        "mx",
+        "latin",
+        "mexic",
+        "argent",
+        "latam",
     )
-    _extensions = (".es-la", ".spl", ".spa-la", ".ea", ".es-mx", ".lat", ".es.ar", ".es-419")
+    _extensions = (
+        ".es-la",
+        ".spl",
+        ".spa-la",
+        ".ea",
+        ".es-mx",
+        ".lat",
+        ".es.ar",
+        ".es-419",
+    )
     _extensions_forced = (
-        ".es-la.forced", ".spl.forced", ".spa-la.forced", ".ea.forced", ".es-mx.forced", ".lat.forced", ".es.ar.forced",
+        ".es-la.forced",
+        ".spl.forced",
+        ".spa-la.forced",
+        ".ea.forced",
+        ".es-mx.forced",
+        ".lat.forced",
+        ".es.ar.forced",
         ".es-419.forced",
     )
     _extensions_hi = (
-        ".es-la.hi", ".spl.hi", ".spa-la.hi", ".ea.hi", ".es-mx.hi", ".lat.hi", ".es.ar.hi", ".es-419.hi",
-        ".es-la.cc", ".spl.cc", ".spa-la.cc", ".ea.cc", ".es-mx.cc", ".lat.cc", ".es.ar.cc", ".es-419.cc",
-        ".es-la.sdh", ".spl.sdh", ".spa-la.sdh", ".ea.sdh", ".es-mx.sdh", ".lat.sdh", ".es.ar.sdh", ".es-419.sdh",
+        ".es-la.hi",
+        ".spl.hi",
+        ".spa-la.hi",
+        ".ea.hi",
+        ".es-mx.hi",
+        ".lat.hi",
+        ".es.ar.hi",
+        ".es-419.hi",
+        ".es-la.cc",
+        ".spl.cc",
+        ".spa-la.cc",
+        ".ea.cc",
+        ".es-mx.cc",
+        ".lat.cc",
+        ".es.ar.cc",
+        ".es-419.cc",
+        ".es-la.sdh",
+        ".spl.sdh",
+        ".spa-la.sdh",
+        ".ea.sdh",
+        ".es-mx.sdh",
+        ".lat.sdh",
+        ".es.ar.sdh",
+        ".es-419.sdh",
     )

@@ -18,38 +18,39 @@ Purely additive and nullable. No FK, NOT NULL, or backfill here. Each add is
 guarded, so it no-ops on fresh installs that already have the columns from
 create_all().
 """
+
 from alembic import op
 import sqlalchemy as sa
 
 
-revision = 'd9a3b7c1e240'
-down_revision = 'c8f2e1a4b560'
+revision = "d9a3b7c1e240"
+down_revision = "c8f2e1a4b560"
 branch_labels = None
 depends_on = None
 
 
 _ADDITIONS = [
-    ('table_history', 'arr_instance_id'),
-    ('table_history', 'series_id'),
-    ('table_history', 'episode_id'),
-    ('table_history_movie', 'arr_instance_id'),
-    ('table_history_movie', 'movie_id'),
-    ('table_blacklist', 'arr_instance_id'),
-    ('table_blacklist', 'series_id'),
-    ('table_blacklist', 'episode_id'),
-    ('table_blacklist_movie', 'arr_instance_id'),
-    ('table_blacklist_movie', 'movie_id'),
-    ('table_shows_rootfolder', 'arr_instance_id'),
-    ('table_shows_rootfolder', 'upstream_rootfolder_id'),
-    ('table_shows_rootfolder', 'local_rootfolder_id'),
-    ('table_movies_rootfolder', 'arr_instance_id'),
-    ('table_movies_rootfolder', 'upstream_rootfolder_id'),
-    ('table_movies_rootfolder', 'local_rootfolder_id'),
+    ("table_history", "arr_instance_id"),
+    ("table_history", "series_id"),
+    ("table_history", "episode_id"),
+    ("table_history_movie", "arr_instance_id"),
+    ("table_history_movie", "movie_id"),
+    ("table_blacklist", "arr_instance_id"),
+    ("table_blacklist", "series_id"),
+    ("table_blacklist", "episode_id"),
+    ("table_blacklist_movie", "arr_instance_id"),
+    ("table_blacklist_movie", "movie_id"),
+    ("table_shows_rootfolder", "arr_instance_id"),
+    ("table_shows_rootfolder", "upstream_rootfolder_id"),
+    ("table_shows_rootfolder", "local_rootfolder_id"),
+    ("table_movies_rootfolder", "arr_instance_id"),
+    ("table_movies_rootfolder", "upstream_rootfolder_id"),
+    ("table_movies_rootfolder", "local_rootfolder_id"),
 ]
 
 
 def _columns(insp, table):
-    return {c['name'] for c in insp.get_columns(table)}
+    return {c["name"] for c in insp.get_columns(table)}
 
 
 def upgrade():

@@ -17,8 +17,9 @@ _TABLE = "media_server_instances"
 
 def _has_external_url():
     inspector = sa.inspect(op.get_bind())
-    return (_TABLE in inspector.get_table_names()
-            and "external_url" in {column["name"] for column in inspector.get_columns(_TABLE)})
+    return _TABLE in inspector.get_table_names() and "external_url" in {
+        column["name"] for column in inspector.get_columns(_TABLE)
+    }
 
 
 def upgrade():

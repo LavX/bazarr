@@ -35,13 +35,43 @@ from secret_store.registry import SECRET_DESCRIPTOR_KEY as SECRET_DESCRIPTORS_KE
 from secret_store.scrub import mask_credential_refusal, scrub_job_secrets, scrub_text
 
 from .manifest import ManifestValidationError, manifest_provider_id, validate_manifest
-from .kinds import (ATTACH_LIVE, ATTACH_ON_RESTART, DETACH_LIVE, SERVICE, SUBTITLE_PROVIDER, TRANSLATOR,
-                    UnknownKindError, catalog_kind_of, get_kind, kind_for_api, kind_of, known_kinds)
+from .kinds import (
+    ATTACH_LIVE,
+    ATTACH_ON_RESTART,
+    DETACH_LIVE,
+    SERVICE,
+    SUBTITLE_PROVIDER,
+    TRANSLATOR,
+    UnknownKindError,
+    catalog_kind_of,
+    get_kind,
+    kind_for_api,
+    kind_of,
+    known_kinds,
+)
 from .kinds import subtitle_provider as provider_kind
-from . import catalog_feed, closure, consent, datadir, detach, dev_source, floor, release_settings, releases, revocation, secret_paths, seed
+from . import (
+    catalog_feed,
+    closure,
+    consent,
+    datadir,
+    detach,
+    dev_source,
+    floor,
+    release_settings,
+    releases,
+    revocation,
+    secret_paths,
+    seed,
+)
 from .bundle import bundle_sha256, verify_bundle_tree
 from .compatibility import (
-    CATALOG_LIST_PLUGINS, CATALOG_LIST_PROVIDERS, HostFacts, current_host, entry_compatibility, refusal_text,
+    CATALOG_LIST_PLUGINS,
+    CATALOG_LIST_PROVIDERS,
+    HostFacts,
+    current_host,
+    entry_compatibility,
+    refusal_text,
     select_entry,
 )
 from .migration import (
@@ -79,10 +109,26 @@ from .state import (
 from . import env_registry, transport
 from .bundled_wheels import declared_wheels
 from .venv import (
-    _ENV_LOCK, _pin, PluginEnvironment, environment_fingerprint, hold_environment, is_pinned, path_key,
-    pin_scope, python_executable, release_pins, validated_bundle_path, validated_interpreter,
+    _ENV_LOCK,
+    _pin,
+    PluginEnvironment,
+    environment_fingerprint,
+    hold_environment,
+    is_pinned,
+    path_key,
+    pin_scope,
+    python_executable,
+    release_pins,
+    validated_bundle_path,
+    validated_interpreter,
 )
-from .worker import ProviderWorkerClient, WorkerBusy, WorkerError, release_when_gone, worker_command
+from .worker import (
+    ProviderWorkerClient,
+    WorkerBusy,
+    WorkerError,
+    release_when_gone,
+    worker_command,
+)
 
 
 class CatalogSourceError(ValueError):
@@ -113,7 +159,9 @@ class ProviderHubSettingsError(RuntimeError):
     """Raised when Bazarr's enabled_providers could not be saved for a Provider Hub action."""
 
 
-ENABLED_PROVIDERS_NOT_SAVED = "the enabled providers list could not be saved to the configuration file"
+ENABLED_PROVIDERS_NOT_SAVED = (
+    "the enabled providers list could not be saved to the configuration file"
+)
 
 
 SECRET_PLACEHOLDER = "********"
@@ -127,28 +175,33 @@ _JOB_LOG_LIMIT = 200
 JOB_TIME_LIMIT_SECONDS = 2 * 60 * 60
 # Which run of Bazarr+ wrote a job row, so a row left open by a process that is gone can be told from a live one.
 _PROCESS_SESSION = uuid.uuid4().hex
-_DEFER_LIVE_ACTIVATION: contextvars.ContextVar[bool] = contextvars.ContextVar("_DEFER_LIVE_ACTIVATION", default=False)
+_DEFER_LIVE_ACTIVATION: contextvars.ContextVar[bool] = contextvars.ContextVar(
+    "_DEFER_LIVE_ACTIVATION", default=False
+)
 JOB_STOPPED_MESSAGE = "Bazarr+ stopped before this finished."
 JOB_TIMED_OUT_MESSAGE = "This did not finish in time and was given up on."
-PLUGIN_MANIFEST_UNREADABLE_REASON = "This plugin manifest could not be read, so it was not stored."
-PLUGIN_KIND_CONFLICT_REASON = (
-    "Another plugin in this catalog claims this id with a different kind, so this claim was not stored."
+PLUGIN_MANIFEST_UNREADABLE_REASON = (
+    "This plugin manifest could not be read, so it was not stored."
 )
-PLUGIN_VERSION_REPEATED_REASON = (
-    "This version is listed more than once in this catalog, so none of its copies was stored."
+PLUGIN_KIND_CONFLICT_REASON = "Another plugin in this catalog claims this id with a different kind, so this claim was not stored."
+PLUGIN_VERSION_REPEATED_REASON = "This version is listed more than once in this catalog, so none of its copies was stored."
+PLUGIN_KIND_UNKNOWN_REASON = (
+    "The kind of this plugin is not defined by Bazarr+, so it was not stored."
 )
-PLUGIN_KIND_UNKNOWN_REASON = "The kind of this plugin is not defined by Bazarr+, so it was not stored."
-PLUGIN_KIND_REFUSED_REASON = "The kind of this plugin refused its manifest, so it was not stored."
-PLUGIN_KIND_MISMATCH_REASON = (
-    "The kind this plugin declares does not match the kind its kind_api belongs to, so it was not stored."
+PLUGIN_KIND_REFUSED_REASON = (
+    "The kind of this plugin refused its manifest, so it was not stored."
 )
-PLUGIN_IN_PROVIDERS_LIST_REASON = (
-    "A schema 2 manifest belongs in the plugins list, so it was not stored from the providers list."
-)
+PLUGIN_KIND_MISMATCH_REASON = "The kind this plugin declares does not match the kind its kind_api belongs to, so it was not stored."
+PLUGIN_IN_PROVIDERS_LIST_REASON = "A schema 2 manifest belongs in the plugins list, so it was not stored from the providers list."
 
 
 def utcnow_iso() -> str:
-    return datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+    return (
+        datetime.now(timezone.utc)
+        .replace(microsecond=0)
+        .isoformat()
+        .replace("+00:00", "Z")
+    )
 
 
 def _persist_job(job: dict[str, Any], state: dict[str, Any] | None = None) -> None:
@@ -295,16 +348,16 @@ def _validate_dev_ref(dev_ref):
     if not trimmed:
         return None
     if not _DEV_REF_RE.match(trimmed):
-        raise CatalogSourceError(
-            "dev_ref contains characters not allowed in a git ref"
-        )
+        raise CatalogSourceError("dev_ref contains characters not allowed in a git ref")
     return trimmed
 
 
 def _validate_github_catalog_url(url: str) -> str:
     parsed = urlparse(url)
     if parsed.scheme != "https" or parsed.netloc.lower() != "github.com":
-        raise CatalogSourceError("Provider Hub V1 only supports GitHub.com HTTPS catalog sources")
+        raise CatalogSourceError(
+            "Provider Hub V1 only supports GitHub.com HTTPS catalog sources"
+        )
     parts = [part for part in parsed.path.split("/") if part]
     if len(parts) < 5 or parts[2] not in ("blob", "raw"):
         raise CatalogSourceError("Catalog source must be a GitHub file URL")
@@ -379,18 +432,25 @@ def _fetch_git_ref_advertisement(owner: str, repo: str) -> bytes:
             _retain_streamed_error_body(response)
             raise
         headers = getattr(response, "headers", None) or {}
-        media_type = str(headers.get("Content-Type", "")).split(";", 1)[0].strip().lower()
+        media_type = (
+            str(headers.get("Content-Type", "")).split(";", 1)[0].strip().lower()
+        )
         if media_type != _GIT_ADVERTISEMENT_CONTENT_TYPE:
             raise CatalogSourceError("GitHub did not return a git ref advertisement")
         content_length = str(headers.get("Content-Length", "")).strip()
-        if content_length.isdigit() and int(content_length) > _GIT_ADVERTISEMENT_MAX_BYTES:
+        if (
+            content_length.isdigit()
+            and int(content_length) > _GIT_ADVERTISEMENT_MAX_BYTES
+        ):
             raise CatalogSourceError("GitHub's ref advertisement is too large to read")
         chunks: list[bytes] = []
         total = 0
         for chunk in response.iter_content(chunk_size=_GIT_ADVERTISEMENT_CHUNK_BYTES):
             total += len(chunk)
             if total > _GIT_ADVERTISEMENT_MAX_BYTES:
-                raise CatalogSourceError("GitHub's ref advertisement is too large to read")
+                raise CatalogSourceError(
+                    "GitHub's ref advertisement is too large to read"
+                )
             chunks.append(chunk)
         return b"".join(chunks)
     finally:
@@ -430,7 +490,7 @@ def _parse_git_ref_advertisement(body: bytes, peel_tags: bool = True) -> dict[st
     while offset < len(body):
         if len(body) - offset < 4:
             raise CatalogSourceError("GitHub sent a truncated ref advertisement")
-        prefix = body[offset:offset + 4]
+        prefix = body[offset : offset + 4]
         if not _PKT_LINE_PREFIX_RE.match(prefix):
             raise CatalogSourceError("GitHub sent a malformed ref advertisement")
         length = int(prefix, 16)
@@ -446,7 +506,7 @@ def _parse_git_ref_advertisement(body: bytes, peel_tags: bool = True) -> dict[st
             raise CatalogSourceError("GitHub sent a malformed ref advertisement")
         if offset + length - 4 > len(body):
             raise CatalogSourceError("GitHub sent a truncated ref advertisement")
-        line = body[offset:offset + length - 4].rstrip(b"\n")
+        line = body[offset : offset + length - 4].rstrip(b"\n")
         offset += length - 4
         if empty_repository:
             # The empty-repository marker must be the only ref line.
@@ -466,12 +526,19 @@ def _parse_git_ref_advertisement(body: bytes, peel_tags: bool = True) -> dict[st
             sha_text = sha.decode("ascii")
             name_text = name.decode("utf-8")
         except UnicodeDecodeError:
-            raise CatalogSourceError("GitHub sent a malformed ref advertisement") from None
+            raise CatalogSourceError(
+                "GitHub sent a malformed ref advertisement"
+            ) from None
         if not _is_commit_sha(sha_text) or not name_text:
             raise CatalogSourceError("GitHub sent a malformed ref advertisement")
         if name_text.endswith("^{}"):
-            if (sha_text == "0" * 40 and name_text == "capabilities^{}"
-                    and previous_name is None and not refs and not peeled):
+            if (
+                sha_text == "0" * 40
+                and name_text == "capabilities^{}"
+                and previous_name is None
+                and not refs
+                and not peeled
+            ):
                 # git's documented advertisement of a repository with no
                 # refs: one line, the all-zero sha and the capabilities
                 # peel. No branch is advertised, so the resolver reports the
@@ -480,19 +547,27 @@ def _parse_git_ref_advertisement(body: bytes, peel_tags: bool = True) -> dict[st
                 continue
             # The peeled commit of the annotated tag on the line before it.
             target = name_text[:-3]
-            if (previous_name != target or not target.startswith("refs/tags/")
-                    or target not in refs):
+            if (
+                previous_name != target
+                or not target.startswith("refs/tags/")
+                or target not in refs
+            ):
                 raise CatalogSourceError("GitHub sent a malformed ref advertisement")
             if target in peeled and peeled[target] != sha_text.lower():
                 raise CatalogSourceError(
-                    f"GitHub advertised '{target}' peeled at two different commits")
+                    f"GitHub advertised '{target}' peeled at two different commits"
+                )
             peeled[target] = sha_text.lower()
             continue
         previous_name = name_text
-        if not (name_text.startswith("refs/heads/") or name_text.startswith("refs/tags/")):
+        if not (
+            name_text.startswith("refs/heads/") or name_text.startswith("refs/tags/")
+        ):
             continue
         if name_text in refs and refs[name_text] != sha_text.lower():
-            raise CatalogSourceError(f"GitHub advertised '{name_text}' at two different commits")
+            raise CatalogSourceError(
+                f"GitHub advertised '{name_text}' at two different commits"
+            )
         refs[name_text] = sha_text.lower()
     if stage != "terminated":
         raise CatalogSourceError("GitHub sent a truncated ref advertisement")
@@ -519,7 +594,9 @@ def _resolve_github_ref(
 
 
 def _fetch_github_catalog(
-    url: str, override_ref: str | None = None, unchanged_commit: str | None = None,
+    url: str,
+    override_ref: str | None = None,
+    unchanged_commit: str | None = None,
     advertisement_sink=None,
 ) -> tuple[dict[str, Any] | None, str]:
     """The catalog ``url`` serves and the commit it was resolved to. The
@@ -531,9 +608,14 @@ def _fetch_github_catalog(
     owner, repo, ref, path = _parse_github_file_url(url)
     if override_ref:
         ref = override_ref
-    commit = _resolve_github_ref(owner, repo, ref, advertisement_sink=advertisement_sink)
-    if (unchanged_commit is not None and commit == unchanged_commit.lower()
-            and not _is_commit_sha(ref)):
+    commit = _resolve_github_ref(
+        owner, repo, ref, advertisement_sink=advertisement_sink
+    )
+    if (
+        unchanged_commit is not None
+        and commit == unchanged_commit.lower()
+        and not _is_commit_sha(ref)
+    ):
         # The skip is the ADVERTISED sha equaling the stored commit. A 40-hex
         # ref resolves through the short-circuit without an advertisement, so
         # a source pinned to a commit still fetches raw, and a deleted,
@@ -550,7 +632,9 @@ def _fetch_github_catalog(
 
 def _fetch_raw_file(owner: str, repo: str, commit: str, path: str) -> bytes | None:
     """One file of the catalog repository at ``commit``, or None when the commit has no such file."""
-    response = requests.get(f"https://raw.githubusercontent.com/{owner}/{repo}/{commit}/{path}", timeout=30)
+    response = requests.get(
+        f"https://raw.githubusercontent.com/{owner}/{repo}/{commit}/{path}", timeout=30
+    )
     if response.status_code == 404:
         return None
     response.raise_for_status()
@@ -560,6 +644,7 @@ def _fetch_raw_file(owner: str, repo: str, commit: str, path: str) -> bytes | No
 def _fallback_setting_on() -> bool:
     """Whether the user lets the official catalog be read from its mirror when GitHub refuses."""
     from app.config import settings
+
     return bool(getattr(settings.general, "provider_hub_allow_fallback", True))
 
 
@@ -567,7 +652,9 @@ def _iso_from_epoch(moment: float | None) -> str | None:
     if moment is None:
         return None
     try:
-        return datetime.fromtimestamp(moment, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        return datetime.fromtimestamp(moment, timezone.utc).strftime(
+            "%Y-%m-%dT%H:%M:%SZ"
+        )
     except (ValueError, TypeError, OverflowError, OSError):
         return None
 
@@ -591,8 +678,12 @@ class _Served:
         if self.failure is not None:
             return
         self.failure = {
-            "surface": surface, "origin": origin, "kind": failure.kind.value, "status": failure.status,
-            "at": utcnow_iso(), "retry_at": _iso_from_epoch(failure.retry_at),
+            "surface": surface,
+            "origin": origin,
+            "kind": failure.kind.value,
+            "status": failure.status,
+            "at": utcnow_iso(),
+            "retry_at": _iso_from_epoch(failure.retry_at),
         }
 
     def note_origin(self, origin: str) -> None:
@@ -617,7 +708,9 @@ def _note_served(source: dict[str, Any], served: "_Served | None") -> None:
         source["mirror_pointer"] = served.pointer
 
 
-def _mirror_allowed_for(source: dict[str, Any], owner: str, repo: str, ref: str) -> bool:
+def _mirror_allowed_for(
+    source: dict[str, Any], owner: str, repo: str, ref: str
+) -> bool:
     """Whether an official source may read the catalog from its mirror.
 
     Only an official source on the default branch qualifies, with the user's setting on. A source on a
@@ -626,9 +719,11 @@ def _mirror_allowed_for(source: dict[str, Any], owner: str, repo: str, ref: str)
     """
     source_id = source.get("id")
     return (
-        not source.get("dev_ref") and ref == "main"
+        not source.get("dev_ref")
+        and ref == "main"
         and f"{owner}/{repo}".lower() in transport.OFFICIAL_MIRRORS
-        and catalog_feed.signed_feed_enabled(source_id) and _fallback_setting_on()
+        and catalog_feed.signed_feed_enabled(source_id)
+        and _fallback_setting_on()
     )
 
 
@@ -638,11 +733,19 @@ def _primary_has_no_file(error: BaseException, route: "transport.JobRoute") -> b
     A 404 from the mirror, or from a primary that was skipped, says nothing about the repository:
     the route is on the mirror by then, and the file is not known to be missing.
     """
-    return route.sticky is None and transport.classify_failure(error).kind is transport.FailureKind.NOT_FOUND
+    return (
+        route.sticky is None
+        and transport.classify_failure(error).kind is transport.FailureKind.NOT_FOUND
+    )
 
 
 def _fetch_catalog_file(
-    owner: str, repo: str, commit: str, channel: str, path: str, route: "transport.JobRoute | None",
+    owner: str,
+    repo: str,
+    commit: str,
+    channel: str,
+    path: str,
+    route: "transport.JobRoute | None",
     served: "_Served | None",
 ) -> bytes | None:
     """One file of the signed feed at ``commit``, or None when the primary origin says it does not exist."""
@@ -652,13 +755,25 @@ def _fetch_catalog_file(
     key = transport.FetchKey(full_repo, channel, commit, path)
     try:
         result = transport.fetch_with_fallback(
-            transport.origins_for(full_repo), key, surface=transport.SURFACE_CATALOG, official=True,
-            allow_fallback=True, route=route, observer=served.observe if served is not None else None)
+            transport.origins_for(full_repo),
+            key,
+            surface=transport.SURFACE_CATALOG,
+            official=True,
+            allow_fallback=True,
+            route=route,
+            observer=served.observe if served is not None else None,
+        )
     except Exception as error:
         if _primary_has_no_file(error, route):
             return None
-        if served is not None and isinstance(error, transport.NoOriginAvailable) and error.failure is not None:
-            served.observe(transport.RAW_ORIGIN, transport.SURFACE_CATALOG, error.failure)
+        if (
+            served is not None
+            and isinstance(error, transport.NoOriginAvailable)
+            and error.failure is not None
+        ):
+            served.observe(
+                transport.RAW_ORIGIN, transport.SURFACE_CATALOG, error.failure
+            )
         raise
     if served is not None:
         served.note_origin(result.origin)
@@ -666,7 +781,11 @@ def _fetch_catalog_file(
 
 
 def _fetch_signed_feed(
-    owner: str, repo: str, commit: str, channel: str, route: "transport.JobRoute | None" = None,
+    owner: str,
+    repo: str,
+    commit: str,
+    channel: str,
+    route: "transport.JobRoute | None" = None,
     served: "_Served | None" = None,
 ):
     """The signed files of ``channel`` at ``commit``, or None when the commit has no signed catalog.
@@ -675,16 +794,31 @@ def _fetch_signed_feed(
     absence of a signed catalog is only ever the primary's 404.
     """
     body = _fetch_catalog_file(
-        owner, repo, commit, channel, catalog_feed.SIGNED_CATALOG_PATH.format(channel=channel), route, served)
+        owner,
+        repo,
+        commit,
+        channel,
+        catalog_feed.SIGNED_CATALOG_PATH.format(channel=channel),
+        route,
+        served,
+    )
     if body is None:
         return None
     try:
         return catalog_feed.FetchedFeed(
             catalog=body,
             envelope=_fetch_catalog_file(
-                owner, repo, commit, channel, catalog_feed.SIGNED_ENVELOPE_PATH.format(channel=channel), route,
-                served),
-            key_file=_fetch_catalog_file(owner, repo, commit, channel, catalog_feed.KEY_FILE_PATH, route, served),
+                owner,
+                repo,
+                commit,
+                channel,
+                catalog_feed.SIGNED_ENVELOPE_PATH.format(channel=channel),
+                route,
+                served,
+            ),
+            key_file=_fetch_catalog_file(
+                owner, repo, commit, channel, catalog_feed.KEY_FILE_PATH, route, served
+            ),
         )
     except Exception as error:
         # The signed catalog itself was served, so this commit is signed: whatever else it needs and
@@ -694,7 +828,11 @@ def _fetch_signed_feed(
 
 
 def _head_from_mirror(
-    source: dict[str, Any], repo: str, channel: str, advertisement_error: BaseException, served: "_Served | None",
+    source: dict[str, Any],
+    repo: str,
+    channel: str,
+    advertisement_error: BaseException,
+    served: "_Served | None",
 ) -> "transport.MirrorPointer":
     """The channel head the mirror names, for a refresh whose ref advertisement failed.
 
@@ -703,7 +841,11 @@ def _head_from_mirror(
     failure of GitHub is the one raised, so it is the one shown.
     """
     if served is not None:
-        served.observe("github", transport.SURFACE_POINTER, transport.classify_failure(advertisement_error))
+        served.observe(
+            "github",
+            transport.SURFACE_POINTER,
+            transport.classify_failure(advertisement_error),
+        )
     try:
         pointer = transport.fetch_pointer(
             channel,
@@ -712,15 +854,20 @@ def _head_from_mirror(
         )
         stored = source.get("resolved_commit")
         accepted = source.get("mirror_pointer")
-        accepted_at = accepted.get("published_at") if isinstance(accepted, dict) else None
+        accepted_at = (
+            accepted.get("published_at") if isinstance(accepted, dict) else None
+        )
         transport.check_pointer_advance(
-            pointer, stored if isinstance(stored, str) and stored else None,
-            accepted_at if isinstance(accepted_at, str) else None)
+            pointer,
+            stored if isinstance(stored, str) and stored else None,
+            accepted_at if isinstance(accepted_at, str) else None,
+        )
     except transport.TransportError as refusal:
         if refusal.kind is transport.FailureKind.INTEGRITY:
             raise CatalogSourceError(
                 f"GitHub did not answer, and the mirror was not used: {refusal}. "
-                "Your cached catalog is unchanged.") from refusal
+                "Your cached catalog is unchanged."
+            ) from refusal
         raise advertisement_error from refusal
     except Exception as mirror_error:
         raise advertisement_error from mirror_error
@@ -728,8 +875,12 @@ def _head_from_mirror(
 
 
 def _fetch_official_catalog(
-    source: dict[str, Any], state: dict[str, Any], ancestry, unchanged_commit: str | None = None,
-    advertisement_sink=None, served: "_Served | None" = None,
+    source: dict[str, Any],
+    state: dict[str, Any],
+    ancestry,
+    unchanged_commit: str | None = None,
+    advertisement_sink=None,
+    served: "_Served | None" = None,
 ):
     """The official catalog, read through the signature check.
 
@@ -750,21 +901,33 @@ def _fetch_official_catalog(
         # catalog, so the fork's catalog.json is read as it is. Pointing the official source at it is the
         # operator's choice, made in the host's environment, so it vouches for the plugins list too.
         payload, head = _fetch_github_catalog(
-            source["url"], override_ref=source.get("dev_ref"), unchanged_commit=unchanged_commit,
+            source["url"],
+            override_ref=source.get("dev_ref"),
+            unchanged_commit=unchanged_commit,
             advertisement_sink=advertisement_sink,
         )
         return payload, head, None
     channel = catalog_feed.feed_channel(source.get("dev_ref"))
-    host_latched = any(catalog_feed.stored_record(state, name, source_id).latched
-                       for name in (catalog_feed.CHANNEL_MAIN, catalog_feed.CHANNEL_BETA))
-    if channel is not None and not catalog_feed.signed_feed_enabled(source_id) and host_latched:
+    host_latched = any(
+        catalog_feed.stored_record(state, name, source_id).latched
+        for name in (catalog_feed.CHANNEL_MAIN, catalog_feed.CHANNEL_BETA)
+    )
+    if (
+        channel is not None
+        and not catalog_feed.signed_feed_enabled(source_id)
+        and host_latched
+    ):
         # A downgrade: this host accepted a signed catalog, and this release cannot verify one. The
         # legacy catalog is not a substitute, so say why and what to do instead of reading it.
         raise catalog_feed.FeedRefused(
-            catalog_feed.Status.UNSIGNED, catalog_feed.NO_ROOT_REASON.format(channel=channel))
+            catalog_feed.Status.UNSIGNED,
+            catalog_feed.NO_ROOT_REASON.format(channel=channel),
+        )
     if channel is None or not catalog_feed.signed_feed_enabled(source_id):
         payload, head = _fetch_github_catalog(
-            source["url"], override_ref=source.get("dev_ref"), unchanged_commit=unchanged_commit,
+            source["url"],
+            override_ref=source.get("dev_ref"),
+            unchanged_commit=unchanged_commit,
             advertisement_sink=advertisement_sink,
         )
         if payload is not None:
@@ -777,13 +940,19 @@ def _fetch_official_catalog(
     route = transport.JobRoute() if mirror else None
     pointer = None
     try:
-        head = _resolve_github_ref(owner, repo, ref, advertisement_sink=advertisement_sink)
+        head = _resolve_github_ref(
+            owner, repo, ref, advertisement_sink=advertisement_sink
+        )
     except Exception as error:
         if not mirror or not transport.classify_failure(error).trigger:
             raise
         pointer = _head_from_mirror(source, full_repo, channel, error, served)
         head = pointer.commit
-    if unchanged_commit is not None and head == unchanged_commit.lower() and not _is_commit_sha(ref):
+    if (
+        unchanged_commit is not None
+        and head == unchanged_commit.lower()
+        and not _is_commit_sha(ref)
+    ):
         if served is not None and mirror:
             # Nothing was read, so where the held catalog came from is unchanged.
             served.unchanged = True
@@ -793,28 +962,38 @@ def _fetch_official_catalog(
     try:
         fetched = _fetch_signed_feed(owner, repo, head, channel, route, served)
     except (requests.exceptions.RequestException, transport.TransportError) as error:
-        if stored.latched or host_latched or pointer is not None or getattr(error, "signed_body_read", False):
+        if (
+            stored.latched
+            or host_latched
+            or pointer is not None
+            or getattr(error, "signed_body_read", False)
+        ):
             raise
         # Nothing has ever been accepted as signed here, so a signed file that cannot be read is
         # the same as one that is not there: the legacy catalog, as before a root was embedded.
         logging.getLogger(__name__).info(
-            "The signed catalog could not be read (%s); reading the legacy catalog instead.", error)
+            "The signed catalog could not be read (%s); reading the legacy catalog instead.",
+            error,
+        )
         if served is not None:
             served.signed_unreadable = True
         fetched = None
     feed = catalog_feed.verify_fetched(
         fetched,
         channel=channel,
-        stored=stored, now=catalog_feed.current_time(),
+        stored=stored,
+        now=catalog_feed.current_time(),
         source_id=source_id,
-        host_build_time=catalog_feed.build_time(), host_latched=host_latched,
+        host_build_time=catalog_feed.build_time(),
+        host_latched=host_latched,
     )
     if feed is None:
         if pointer is not None:
             # The commit was named by the mirror, so nothing anchors an unsigned catalog at it.
             raise CatalogSourceError(
                 "GitHub did not answer, and the mirror's catalog has no signed file, so it was not used. "
-                "Your cached catalog is unchanged.")
+                "Your cached catalog is unchanged."
+            )
         # No signed file at this commit and the channel has never latched: the legacy catalog.
         payload, _same = _fetch_github_catalog(source["url"], override_ref=head)
         payload.pop("plugins", None)
@@ -827,7 +1006,8 @@ def _fetch_official_catalog(
             raise catalog_feed.FeedRefused(
                 catalog_feed.Status.MALFORMED,
                 "The signed catalog names a commit that is not on the official catalog's main or beta.",
-                key_file_version=feed.result.key_file_version)
+                key_file_version=feed.result.key_file_version,
+            )
     try:
         revocation.parse(feed.catalog.get(revocation.FIELD_NAME))
     except revocation.RevocationFormatError as error:
@@ -836,13 +1016,16 @@ def _fetch_official_catalog(
         raise catalog_feed.FeedRefused(
             catalog_feed.Status.MALFORMED,
             f"The signed catalog's revocation list could not be read ({error}).",
-            key_file_version=feed.result.key_file_version) from error
+            key_file_version=feed.result.key_file_version,
+        ) from error
     if served is not None:
         served.pointer = _pointer_record(pointer, source)
     return feed.catalog, head, feed
 
 
-def _pointer_record(pointer: "transport.MirrorPointer | None", source: dict[str, Any]) -> dict[str, str] | None:
+def _pointer_record(
+    pointer: "transport.MirrorPointer | None", source: dict[str, Any]
+) -> dict[str, str] | None:
     """What to remember of the mirror pointer a refresh relied on: the commit and when it was published.
 
     The stamp is a high-water mark: a pointer for the stored commit with an older stamp never lowers it,
@@ -853,7 +1036,11 @@ def _pointer_record(pointer: "transport.MirrorPointer | None", source: dict[str,
     if pointer is None:
         return held
     held_at = held.get("published_at") if held else None
-    stamp = max(pointer.published_at, held_at) if isinstance(held_at, str) else pointer.published_at
+    stamp = (
+        max(pointer.published_at, held_at)
+        if isinstance(held_at, str)
+        else pointer.published_at
+    )
     return {"commit": pointer.commit, "published_at": stamp}
 
 
@@ -861,7 +1048,11 @@ def _pointer_record(pointer: "transport.MirrorPointer | None", source: dict[str,
 # repository, or on a commit that is an ancestor of one of them.
 _TRUSTED_BRANCHES = ("main", "beta")
 # The reasons a refresh records when it trusts the official source.
-_TRUST_REASONS = ("default branch", "beta", *(f"ancestor of {branch}" for branch in _TRUSTED_BRANCHES))
+_TRUST_REASONS = (
+    "default branch",
+    "beta",
+    *(f"ancestor of {branch}" for branch in _TRUSTED_BRANCHES),
+)
 
 
 class _NoAnswer(Exception):
@@ -899,8 +1090,10 @@ def _github_api(path: str) -> Any:
 
 
 def _is_commit_sha(value: Any) -> bool:
-    return isinstance(value, str) and len(value) == 40 and all(
-        char in "0123456789abcdefABCDEF" for char in value
+    return (
+        isinstance(value, str)
+        and len(value) == 40
+        and all(char in "0123456789abcdefABCDEF" for char in value)
     )
 
 
@@ -938,7 +1131,10 @@ class _OfficialAncestry:
     def note_advertisement(self, owner: str, repo: str, refs: dict[str, str]) -> None:
         """Keep a successfully parsed advertisement of this official catalog
         repository for this refresh."""
-        if f"{owner}/{repo}".casefold() == self._repo.casefold() and not self._heads_read:
+        if (
+            f"{owner}/{repo}".casefold() == self._repo.casefold()
+            and not self._heads_read
+        ):
             self._noted_refs = refs
 
     def _read_heads(self) -> None:
@@ -949,7 +1145,9 @@ class _OfficialAncestry:
         if refs is None:
             try:
                 owner, repo = self._repo.split("/", 1)
-                refs = _parse_git_ref_advertisement(_fetch_git_ref_advertisement(owner, repo))
+                refs = _parse_git_ref_advertisement(
+                    _fetch_git_ref_advertisement(owner, repo)
+                )
             except requests.exceptions.HTTPError as error:
                 status = getattr(getattr(error, "response", None), "status_code", None)
                 if status in (401, 404):
@@ -970,8 +1168,16 @@ class _OfficialAncestry:
         if set(heads) != set(_TRUSTED_BRANCHES):
             self._heads_failure = "could not verify: GitHub did not list main and beta"
             return
-        previous = self._cache.get("heads") if isinstance(self._cache.get("heads"), dict) else {}
-        answers = self._cache.get("answers") if isinstance(self._cache.get("answers"), dict) else {}
+        previous = (
+            self._cache.get("heads")
+            if isinstance(self._cache.get("heads"), dict)
+            else {}
+        )
+        answers = (
+            self._cache.get("answers")
+            if isinstance(self._cache.get("answers"), dict)
+            else {}
+        )
         for branch in _TRUSTED_BRANCHES:
             old, new = previous.get(branch), heads.get(branch)
             if old == new:
@@ -986,7 +1192,9 @@ class _OfficialAncestry:
                 if not (fast_forward and commit_answers.get(branch) is True):
                     commit_answers.pop(branch, None)
         self._cache["heads"] = heads
-        self._cache["answers"] = {commit: value for commit, value in answers.items() if value}
+        self._cache["answers"] = {
+            commit: value for commit, value in answers.items() if value
+        }
 
     def check(self, commit: Any) -> tuple[bool | None, str]:
         """(True, reason), (False, reason), or (None, why it could not be asked)."""
@@ -1026,12 +1234,17 @@ class _OfficialAncestry:
             self.check(commit)
 
 
-def _official_active_commit(state: dict[str, Any], provider_id: str, row: dict[str, Any]) -> str | None:
+def _official_active_commit(
+    state: dict[str, Any], provider_id: str, row: dict[str, Any]
+) -> str | None:
     """The catalog commit of the active release in this state snapshot."""
     release = getattr(state, "active_releases", {}).get(provider_id)
-    if (release is None or release.get("origin") != "catalog"
-            or release.get("source_id") != OFFICIAL_CATALOG_SOURCE_ID
-            or release.get("version") != row.get("active_version")):
+    if (
+        release is None
+        or release.get("origin") != "catalog"
+        or release.get("source_id") != OFFICIAL_CATALOG_SOURCE_ID
+        or release.get("version") != row.get("active_version")
+    ):
         return None
     manifest = row.get("manifest")
     origin = manifest.get("source") if isinstance(manifest, dict) else None
@@ -1048,7 +1261,10 @@ def _has_confirmed_official_ancestry(state: dict[str, Any], commit: str) -> bool
     cache = state.get("trust_cache") or {}
     heads = cache.get("heads") or {}
     answers = (cache.get("answers") or {}).get(commit) or {}
-    return any(_is_commit_sha(heads.get(branch)) and answers.get(branch) is True for branch in _TRUSTED_BRANCHES)
+    return any(
+        _is_commit_sha(heads.get(branch)) and answers.get(branch) is True
+        for branch in _TRUSTED_BRANCHES
+    )
 
 
 def _catalog_source_error_message(error: Exception) -> str:
@@ -1066,12 +1282,18 @@ def _catalog_source_error_message(error: Exception) -> str:
                     reset = datetime.fromtimestamp(failure.retry_at, timezone.utc)
                 except (ValueError, TypeError, OverflowError, OSError):
                     reset = None
-            recovery = (f"Retry after {reset:%Y-%m-%d %H:%M:%S} UTC."
-                        if reset is not None else "GitHub did not provide a reset time. Retry later.")
+            recovery = (
+                f"Retry after {reset:%Y-%m-%d %H:%M:%S} UTC."
+                if reset is not None
+                else "GitHub did not provide a reset time. Retry later."
+            )
             return f"GitHub temporarily limited catalog requests. {recovery} Your cached catalog is unchanged."
         if failure.kind is transport.FailureKind.FORBIDDEN:
             return "GitHub denied access to this catalog source. Check the repository URL and access permissions."
-        if failure.kind in (transport.FailureKind.UNAUTHORIZED, transport.FailureKind.NOT_FOUND):
+        if failure.kind in (
+            transport.FailureKind.UNAUTHORIZED,
+            transport.FailureKind.NOT_FOUND,
+        ):
             # github.com answers an anonymous request for a missing or private
             # repository with 401, so it means the same as a 404 here.
             return "GitHub does not have this catalog source. Check the repository URL and that its catalog file exists."
@@ -1081,10 +1303,14 @@ def _catalog_source_error_message(error: Exception) -> str:
     return str(error)
 
 
-def _discard_source_entries(state: dict[str, Any], source_id: str, source_name: str) -> None:
+def _discard_source_entries(
+    state: dict[str, Any], source_id: str, source_name: str
+) -> None:
     entries = state.setdefault("catalog_entries", {})
     for key, entry in list(entries.items()):
-        if isinstance(entry, dict) and (entry.get("source") == source_id or entry.get("source_name") == source_name):
+        if isinstance(entry, dict) and (
+            entry.get("source") == source_id or entry.get("source_name") == source_name
+        ):
             del entries[key]
 
 
@@ -1094,9 +1320,15 @@ def _detach_catalog_installations(state: dict[str, Any], source_id: str) -> None
         if not isinstance(installation, dict):
             continue
         active = _release_slots(state, plugin_id).get(releases.ACTIVE)
-        if active is not None and (active.source_id, active.origin) == (source_id, "catalog"):
+        if active is not None and (active.source_id, active.origin) == (
+            source_id,
+            "catalog",
+        ):
             installation["trust_note"] = _SOURCE_REMOVED_NOTE
-        if installation.get("source_bound") and installation.get("source_id") == source_id:
+        if (
+            installation.get("source_bound")
+            and installation.get("source_id") == source_id
+        ):
             installation["source_id"] = None
             if not _active_release_owned(state, installation, active):
                 installation["trust_note"] = _SOURCE_REMOVED_NOTE
@@ -1107,7 +1339,10 @@ def _detach_catalog_installations(state: dict[str, Any], source_id: str) -> None
 
 @datadir.serialized
 def add_catalog_source(
-    name: str, url: str, trusted: bool = False, dev_ref: str | None = None,
+    name: str,
+    url: str,
+    trusted: bool = False,
+    dev_ref: str | None = None,
     scope: str = CATALOG_SCOPE_PROVIDERS,
 ) -> dict[str, Any]:
     with record_job(
@@ -1122,7 +1357,9 @@ def add_catalog_source(
         if not name:
             raise CatalogSourceError("Catalog source name is required")
         if scope not in CATALOG_SCOPES:
-            raise CatalogSourceError("Catalog source scope must be 'providers' or 'plugins'")
+            raise CatalogSourceError(
+                "Catalog source scope must be 'providers' or 'plugins'"
+            )
         url = _validate_github_catalog_url(url)
         if spoofs_official_catalog_source(name):
             raise CatalogSourceError("The official catalog source name is reserved")
@@ -1148,7 +1385,9 @@ def add_catalog_source(
             sources = state.setdefault("catalog_sources", {})
             existing = sources.get(name)
             if isinstance(existing, dict) and (
-                existing.get("url"), existing.get("dev_ref"), existing.get("scope", CATALOG_SCOPE_PROVIDERS)
+                existing.get("url"),
+                existing.get("dev_ref"),
+                existing.get("scope", CATALOG_SCOPE_PROVIDERS),
             ) == (url, dev_ref_value, scope):
                 return dict(existing)
             # Entries belong to the previous registration until the replacement is refreshed.
@@ -1164,7 +1403,12 @@ def add_catalog_source(
             source_id=name,
             source_name=name,
             message=f"Added catalog source '{name}'",
-            details={"url": url, "trusted": is_official, "dev_ref": dev_ref_value, "scope": scope},
+            details={
+                "url": url,
+                "trusted": is_official,
+                "dev_ref": dev_ref_value,
+                "scope": scope,
+            },
         )
         return source
 
@@ -1185,7 +1429,11 @@ def remove_catalog_source(name: str) -> bool:
             sources = state.setdefault("catalog_sources", {})
             if name not in sources:
                 return False, name
-            removed_name = sources[name].get("name", name) if isinstance(sources[name], dict) else name
+            removed_name = (
+                sources[name].get("name", name)
+                if isinstance(sources[name], dict)
+                else name
+            )
             del sources[name]
             # Drop catalog_entries that came from this source. Without this purge
             # the marketplace keeps offering stale entries and update checks may
@@ -1238,7 +1486,9 @@ def update_catalog_source(name: str, dev_ref=_UNSET) -> dict[str, Any] | None:
         target_id=name,
         target_name=name,
     ) as job:
-        validated_dev_ref = _validate_dev_ref(dev_ref) if dev_ref is not _UNSET else _UNSET
+        validated_dev_ref = (
+            _validate_dev_ref(dev_ref) if dev_ref is not _UNSET else _UNSET
+        )
         binding_revision = uuid.uuid4().hex
 
         def update_source(state: dict[str, Any]) -> tuple[dict[str, Any] | None, Any]:
@@ -1278,27 +1528,37 @@ def get_catalog_source(name: str) -> dict[str, Any] | None:
     return source
 
 
-def _catalog_needs_auto_refresh(state: dict[str, Any], scope: str | None = None) -> bool:
+def _catalog_needs_auto_refresh(
+    state: dict[str, Any], scope: str | None = None
+) -> bool:
     for source in (state.get("catalog_sources") or {}).values():
         if not isinstance(source, dict):
             continue
-        if scope in CATALOG_SCOPES and source.get("scope", CATALOG_SCOPE_PROVIDERS) != scope:
+        if (
+            scope in CATALOG_SCOPES
+            and source.get("scope", CATALOG_SCOPE_PROVIDERS) != scope
+        ):
             continue
-        if (source.get("enabled", True)
-                and source.get("last_checked_at") is None
-                and source.get("last_attempted_at") is None):
+        if (
+            source.get("enabled", True)
+            and source.get("last_checked_at") is None
+            and source.get("last_attempted_at") is None
+        ):
             return True
     return False
 
 
-def list_catalog(auto_refresh: bool = False, scope: str | None = None) -> dict[str, Any]:
+def list_catalog(
+    auto_refresh: bool = False, scope: str | None = None
+) -> dict[str, Any]:
     state = load_state()
     if auto_refresh and _catalog_needs_auto_refresh(state, scope=scope):
         scoped_ids = (
             {
                 sid
                 for sid, src in (state.get("catalog_sources") or {}).items()
-                if isinstance(src, dict) and src.get("scope", CATALOG_SCOPE_PROVIDERS) == scope
+                if isinstance(src, dict)
+                and src.get("scope", CATALOG_SCOPE_PROVIDERS) == scope
             }
             if scope in CATALOG_SCOPES
             else None
@@ -1318,7 +1578,8 @@ def list_catalog(auto_refresh: bool = False, scope: str | None = None) -> dict[s
         {
             sid
             for sid, src in sources.items()
-            if isinstance(src, dict) and src.get("scope", CATALOG_SCOPE_PROVIDERS) == scope
+            if isinstance(src, dict)
+            and src.get("scope", CATALOG_SCOPE_PROVIDERS) == scope
         }
         if scope in CATALOG_SCOPES
         else None
@@ -1327,26 +1588,49 @@ def list_catalog(auto_refresh: bool = False, scope: str | None = None) -> dict[s
     for entry in (state.get("catalog_entries") or {}).values():
         if isinstance(entry, dict):
             entry_source_id = entry.get("source")
-            if entry_source_id in unsigned_official_floors and entry.get("catalog_list") == CATALOG_LIST_PLUGINS:
+            if (
+                entry_source_id in unsigned_official_floors
+                and entry.get("catalog_list") == CATALOG_LIST_PLUGINS
+            ):
                 continue
-            if allowed_source_ids is not None and entry_source_id not in allowed_source_ids:
+            if (
+                allowed_source_ids is not None
+                and entry_source_id not in allowed_source_ids
+            ):
                 continue
             # Named from the source record as it is now. Marked when its source
             # may not install it, or when this Bazarr+ cannot run it.
             source = catalog_source_for_entry(sources, entry)
-            entry = {**entry, "source_name": source.get("name") or entry_source_id,
-                     "development_source": dev_source.is_dev_source(entry_source_id, source)}
-            refusal = (_install_refusal(state, entry_source_id, entry.get("provider_id"),
-                                        catalog_kind_of(entry), entry.get("version"), entry.get("name"))
-                       or _host_refusal(entry, host)
-                       or _closure_refusal(state, entry, host))
+            entry = {
+                **entry,
+                "source_name": source.get("name") or entry_source_id,
+                "development_source": dev_source.is_dev_source(entry_source_id, source),
+            }
+            refusal = (
+                _install_refusal(
+                    state,
+                    entry_source_id,
+                    entry.get("provider_id"),
+                    catalog_kind_of(entry),
+                    entry.get("version"),
+                    entry.get("name"),
+                )
+                or _host_refusal(entry, host)
+                or _closure_refusal(state, entry, host)
+            )
             if refusal:
                 entry["blocked_reason"] = refusal
         entries.append(entry)
     return {
         "sources": [
-            {**source, "development_source": dev_source.is_dev_source(source.get("id"), source)}
-            if isinstance(source, dict) else source
+            {
+                **source,
+                "development_source": dev_source.is_dev_source(
+                    source.get("id"), source
+                ),
+            }
+            if isinstance(source, dict)
+            else source
             for sid, source in (state.get("catalog_sources") or {}).items()
             if allowed_source_ids is None or sid in allowed_source_ids
         ],
@@ -1357,12 +1641,15 @@ def list_catalog(auto_refresh: bool = False, scope: str | None = None) -> dict[s
 def _stored_manifest_entries(state: dict[str, Any]) -> list[dict[str, Any]]:
     """The stored catalog entries whose manifest is an object."""
     return [
-        entry for entry in (state.get("catalog_entries") or {}).values()
+        entry
+        for entry in (state.get("catalog_entries") or {}).values()
         if isinstance(entry, dict) and isinstance(entry.get("manifest"), dict)
     ]
 
 
-def _latest_official_catalog_manifest(state: dict[str, Any], provider_id: str) -> dict[str, Any] | None:
+def _latest_official_catalog_manifest(
+    state: dict[str, Any], provider_id: str
+) -> dict[str, Any] | None:
     """Latest manifest for ``provider_id`` from the OFFICIAL (trusted) catalog source."""
     host = current_host()
 
@@ -1375,7 +1662,11 @@ def _latest_official_catalog_manifest(state: dict[str, Any], provider_id: str) -
         return bool(entry.get("trusted", False)) and _host_refusal(entry, host) is None
 
     entry = select_entry(
-        _stored_manifest_entries(state), provider_id, usable=usable, source_id=OFFICIAL_CATALOG_SOURCE_ID)
+        _stored_manifest_entries(state),
+        provider_id,
+        usable=usable,
+        source_id=OFFICIAL_CATALOG_SOURCE_ID,
+    )
     return entry["manifest"] if entry else None
 
 
@@ -1383,7 +1674,13 @@ def _startup_enabled_providers() -> list[str]:
     from app.config import settings
 
     disabled = set(getattr(settings.general, "disabled_providers", None) or [])
-    return list(dict.fromkeys(item for item in provider_kind.bazarr_enabled_providers() if item not in disabled))
+    return list(
+        dict.fromkeys(
+            item
+            for item in provider_kind.bazarr_enabled_providers()
+            if item not in disabled
+        )
+    )
 
 
 def stage_enabled_providers_from_seed() -> list[str]:
@@ -1410,42 +1707,73 @@ def stage_enabled_providers_from_seed() -> list[str]:
             continue
         existing = (state.get("installations") or {}).get(provider_id)
         if existing is not None and (
-            not isinstance(existing, dict) or kind_of(existing) != SUBTITLE_PROVIDER
+            not isinstance(existing, dict)
+            or kind_of(existing) != SUBTITLE_PROVIDER
             or existing.get("state") not in ("active", "failed")
-            or existing.get("pending_restart") or not existing.get("trusted")
-            or existing.get("source_id") != source_id or existing.get("origin") != "catalog"
+            or existing.get("pending_restart")
+            or not existing.get("trusted")
+            or existing.get("source_id") != source_id
+            or existing.get("origin") != "catalog"
         ):
             continue
         active = _release_slots(state, provider_id).get(releases.ACTIVE)
-        if isinstance(state, releases.StateDocument) and existing and existing.get("active_version"):
+        if (
+            isinstance(state, releases.StateDocument)
+            and existing
+            and existing.get("active_version")
+        ):
             if not _active_release_owned(state, existing, active):
                 continue
         kept = (state.get("kept_data") or {}).get(provider_id)
-        if kept is not None and not _owned_kept_data(state, kept, source_id, SUBTITLE_PROVIDER, "catalog"):
+        if kept is not None and not _owned_kept_data(
+            state, kept, source_id, SUBTITLE_PROVIDER, "catalog"
+        ):
             continue
 
         config = _running_release_candidate(existing, kind)
-        if (config is not None and _seed_rollback_held(existing, active, _PROVIDER_SEED_ROLLBACK)
-                and _saved_runtime_verifies(existing, config)):
+        if (
+            config is not None
+            and _seed_rollback_held(existing, active, _PROVIDER_SEED_ROLLBACK)
+            and _saved_runtime_verifies(existing, config)
+        ):
             continue
-        chosen = seed.select_release(provider_hub_dir(), provider_id, config_candidate=config, require_signed=True)
+        chosen = seed.select_release(
+            provider_hub_dir(),
+            provider_id,
+            config_candidate=config,
+            require_signed=True,
+        )
         if chosen is None or not chosen.seeded:
             continue
         paths = str(chosen.bundle), str(chosen.interpreter)
-        if (config is not None and config[1:] == paths
-                and config[0].bundle_sha256 == chosen.manifest.bundle_sha256):
+        if (
+            config is not None
+            and config[1:] == paths
+            and config[0].bundle_sha256 == chosen.manifest.bundle_sha256
+        ):
             continue
         try:
             validated = kind.validate_manifest(chosen.manifest.raw, trusted=True)
             _stage_validated(
-                validated, True, "catalog", source_id, None,
-                catalog_list=CATALOG_LIST_PROVIDERS, ready_release=chosen,
-                expected_registration=registration, expected_installation=existing,
-                defer_active_data_copy=True, enable_on_install=False, signed_seed=True,
+                validated,
+                True,
+                "catalog",
+                source_id,
+                None,
+                catalog_list=CATALOG_LIST_PROVIDERS,
+                ready_release=chosen,
+                expected_registration=registration,
+                expected_installation=existing,
+                defer_active_data_copy=True,
+                enable_on_install=False,
+                signed_seed=True,
             )
         except (ProviderHubInstallError, ManifestValidationError) as error:
-            logging.getLogger(__name__).warning("Could not stage the seeded provider %s: %s",
-                                                provider_id, refusal_text(error))
+            logging.getLogger(__name__).warning(
+                "Could not stage the seeded provider %s: %s",
+                provider_id,
+                refusal_text(error),
+            )
         else:
             staged.append(provider_id)
     return staged
@@ -1462,6 +1790,7 @@ def autoinstall_enabled_builtins() -> list[str]:
     never raises, never enables/disables/uninstalls anything.
     """
     import logging
+
     logger = logging.getLogger(__name__)
     if seed.startup_disabled():
         return []
@@ -1470,11 +1799,16 @@ def autoinstall_enabled_builtins() -> list[str]:
     # startup is automatic only when the user enables it. Manual Marketplace install/replace
     # is unaffected, and turning this off never uninstalls already-active plugins.
     from app.config import settings
+
     if not getattr(settings.general, "provider_hub_auto_install", False):
-        logger.debug("Provider Hub startup auto-install disabled (opt-in off); skipping")
+        logger.debug(
+            "Provider Hub startup auto-install disabled (opt-in off); skipping"
+        )
         return []
 
-    logger.info("Provider Hub startup auto-install: reconciling enabled providers against the official catalog")
+    logger.info(
+        "Provider Hub startup auto-install: reconciling enabled providers against the official catalog"
+    )
 
     try:
         state = load_state()
@@ -1488,7 +1822,9 @@ def autoinstall_enabled_builtins() -> list[str]:
         }
         enabled = _startup_enabled_providers()
     except Exception:
-        logger.exception("Provider Hub startup auto-install: could not load state; skipping")
+        logger.exception(
+            "Provider Hub startup auto-install: could not load state; skipping"
+        )
         return []
 
     candidates = [provider_id for provider_id in enabled if provider_id not in existing]
@@ -1508,7 +1844,9 @@ def autoinstall_enabled_builtins() -> list[str]:
         refresh_catalog(source_ids={OFFICIAL_CATALOG_SOURCE_ID})
         state = load_state()
     except Exception:
-        logger.exception("Provider Hub startup auto-install: catalog refresh failed; using cached catalog")
+        logger.exception(
+            "Provider Hub startup auto-install: catalog refresh failed; using cached catalog"
+        )
 
     budget_seconds = 180.0
     started = time.monotonic()
@@ -1532,16 +1870,25 @@ def autoinstall_enabled_builtins() -> list[str]:
                 # built-in keeps serving until the next start.
                 stage_install(manifest, install_timeout=remaining)
                 staged.append(provider_id)
-                logger.info("Provider Hub startup auto-install: staged %s from the official catalog", provider_id)
+                logger.info(
+                    "Provider Hub startup auto-install: staged %s from the official catalog",
+                    provider_id,
+                )
             except Exception:
-                logger.exception("Provider Hub startup auto-install: failed to stage %s; keeping built-in", provider_id)
+                logger.exception(
+                    "Provider Hub startup auto-install: failed to stage %s; keeping built-in",
+                    provider_id,
+                )
     finally:
         _DEFER_LIVE_ACTIVATION.reset(defer_token)
     return staged
 
 
 def _set_official_trust(
-    source: dict[str, Any], commit: str, previous_commit: Any, ancestry: _OfficialAncestry
+    source: dict[str, Any],
+    commit: str,
+    previous_commit: Any,
+    ancestry: _OfficialAncestry,
 ) -> None:
     """Trust the official source only on main or beta, or a commit on either."""
     ref = source.get("dev_ref") or "main"
@@ -1554,7 +1901,11 @@ def _set_official_trust(
             # No answer keeps the verdict a refresh already gave this same
             # commit, so a commit without an earlier yes stays untrusted.
             earlier = source.get("trust_reason")
-            trusted = bool(source.get("trusted")) and previous_commit == commit and earlier in _TRUST_REASONS
+            trusted = (
+                bool(source.get("trusted"))
+                and previous_commit == commit
+                and earlier in _TRUST_REASONS
+            )
             if trusted:
                 reason = earlier
     source["trusted"] = trusted
@@ -1569,13 +1920,13 @@ _FOREIGN_REPO_NOTE = (
     "No longer trusted: its code does not come from the official catalog repository. "
     "Reinstall it from the official catalog to trust it again."
 )
-_SHADOWS_BUILT_IN_NOTE = (
-    " It replaces a built-in provider, so it leaves provider searches at the next restart."
-)
+_SHADOWS_BUILT_IN_NOTE = " It replaces a built-in provider, so it leaves provider searches at the next restart."
 
 
 def _commit_demotion_note(reason: str) -> str:
-    where = "unknown to GitHub" if reason == "unknown commit" else "outside main and beta"
+    where = (
+        "unknown to GitHub" if reason == "unknown commit" else "outside main and beta"
+    )
     return (
         f"No longer trusted: the official catalog commit it was installed from is {where}. "
         "It is trusted again once that commit is on main or beta, or when it is "
@@ -1583,7 +1934,9 @@ def _commit_demotion_note(reason: str) -> str:
     )
 
 
-def _demote_installation(row: dict[str, Any], note: str, shadows: bool, for_commit: bool) -> None:
+def _demote_installation(
+    row: dict[str, Any], note: str, shadows: bool, for_commit: bool
+) -> None:
     row["trusted"] = False
     row["source_id"] = None
     row["source_bound"] = True
@@ -1591,7 +1944,9 @@ def _demote_installation(row: dict[str, Any], note: str, shadows: bool, for_comm
     row["trust_note"] = note + (_SHADOWS_BUILT_IN_NOTE if shadows else "")
 
 
-def _bind_by_evidence(row: dict[str, Any], manifest: Any, origin: dict[str, Any], state: dict[str, Any]) -> None:
+def _bind_by_evidence(
+    row: dict[str, Any], manifest: Any, origin: dict[str, Any], state: dict[str, Any]
+) -> None:
     """Bind an untrusted install to the community source its code came from.
 
     The evidence is its manifest equalling an entry that source holds, or its
@@ -1603,13 +1958,19 @@ def _bind_by_evidence(row: dict[str, Any], manifest: Any, origin: dict[str, Any]
     manifest = manifest if isinstance(manifest, dict) else {}
     bound = None
     for entry in (state.get("catalog_entries") or {}).values():
-        if not isinstance(entry, dict) or is_official_catalog_source(entry.get("source")):
+        if not isinstance(entry, dict) or is_official_catalog_source(
+            entry.get("source")
+        ):
             continue
-        if entry.get("source") not in sources or not isinstance(entry.get("manifest"), dict):
+        if entry.get("source") not in sources or not isinstance(
+            entry.get("manifest"), dict
+        ):
             continue
-        if (entry.get("provider_id") == manifest_provider_id(manifest)
-                and entry.get("version") == manifest.get("version")
-                and _trust_manifest(entry["manifest"]) == _trust_manifest(manifest)):
+        if (
+            entry.get("provider_id") == manifest_provider_id(manifest)
+            and entry.get("version") == manifest.get("version")
+            and _trust_manifest(entry["manifest"]) == _trust_manifest(manifest)
+        ):
             bound = entry["source"]
             break
     unanswered = False
@@ -1619,7 +1980,8 @@ def _bind_by_evidence(row: dict[str, Any], manifest: Any, origin: dict[str, Any]
             continue
         resolved = source.get("resolved_commit")
         if origin.get("catalog_url") != source.get("url") or not (
-                _is_commit_sha(resolved) and _is_commit_sha(commit)):
+            _is_commit_sha(resolved) and _is_commit_sha(commit)
+        ):
             continue
         if resolved.lower() == commit.lower():
             bound = key
@@ -1637,7 +1999,11 @@ def _bind_by_evidence(row: dict[str, Any], manifest: Any, origin: dict[str, Any]
     if bound:
         row.update(source_bound=True, source_id=bound, trust_note=None)
     elif not unanswered:
-        row.update(source_bound=True, source_id=None, trust_note=releases.UNKNOWN_CATALOG_SOURCE_NOTE)
+        row.update(
+            source_bound=True,
+            source_id=None,
+            trust_note=releases.UNKNOWN_CATALOG_SOURCE_NOTE,
+        )
 
 
 def _ancestry_for(ancestry: Any, source_id: str) -> "_OfficialAncestry":
@@ -1657,7 +2023,9 @@ def _recheck_installed_trust(state: dict[str, Any], ancestry: Any) -> None:
     """
     built_in_ids = None
 
-    def target_source_and_repo(row: dict[str, Any], origin: dict[str, Any]) -> tuple[str, str]:
+    def target_source_and_repo(
+        row: dict[str, Any], origin: dict[str, Any]
+    ) -> tuple[str, str]:
         row_source = row.get("source_id")
         if is_official_catalog_source(row_source):
             return row_source, official_catalog_repo_for(row_source)
@@ -1689,7 +2057,10 @@ def _recheck_installed_trust(state: dict[str, Any], ancestry: Any) -> None:
         shadows = str(provider_id) in built_in_ids
         origin_repo = origin.get("repo")
         # Legacy RC plugin installs carry repo == OFFICIAL_CATALOG_REPO until updated from official_plugins.
-        if origin_repo == OFFICIAL_CATALOG_REPO and target_sid == OFFICIAL_PLUGIN_CATALOG_SOURCE_ID:
+        if (
+            origin_repo == OFFICIAL_CATALOG_REPO
+            and target_sid == OFFICIAL_PLUGIN_CATALOG_SOURCE_ID
+        ):
             check_ancestry = _ancestry_for(ancestry, OFFICIAL_CATALOG_SOURCE_ID)
         elif origin_repo == expected_repo:
             check_ancestry = _ancestry_for(ancestry, target_sid)
@@ -1701,10 +2072,16 @@ def _recheck_installed_trust(state: dict[str, Any], ancestry: Any) -> None:
         if verdict is None:
             return
         if verdict and row.get("demoted_commit"):
-            row.update(trusted=True, source_id=target_sid,
-                       demoted_commit=False, trust_note=None)
+            row.update(
+                trusted=True,
+                source_id=target_sid,
+                demoted_commit=False,
+                trust_note=None,
+            )
         elif not verdict and row.get("trusted"):
-            _demote_installation(row, _commit_demotion_note(reason), shadows, for_commit=True)
+            _demote_installation(
+                row, _commit_demotion_note(reason), shadows, for_commit=True
+            )
 
     for provider_id, row in (state.get("installations") or {}).items():
         if not isinstance(row, dict):
@@ -1713,40 +2090,62 @@ def _recheck_installed_trust(state: dict[str, Any], ancestry: Any) -> None:
         active = row.get("manifest")
         recheck(provider_id, row, staged if isinstance(staged, dict) else active)
         previous = row.get("previous_source")
-        if (isinstance(staged, dict) and isinstance(previous, dict)
-                and (previous.get("trusted") or previous.get("demoted_commit"))):
+        if (
+            isinstance(staged, dict)
+            and isinstance(previous, dict)
+            and (previous.get("trusted") or previous.get("demoted_commit"))
+        ):
             recheck(provider_id, previous, active)
         elif isinstance(staged, dict) and not isinstance(previous, dict):
             release = _release_slots(state, provider_id).get(releases.ACTIVE)
             origin = active.get("source") if isinstance(active, dict) else None
             rel_sid = release.source_id if release is not None else None
             origin_repo = origin.get("repo") if isinstance(origin, dict) else None
-            if (_active_release_owned(state, row, release)
-                    and release is not None and is_official_catalog_source(rel_sid)
-                    and release.origin == "catalog"
-                    and isinstance(origin, dict) and origin.get("trusted") is True
-                    and origin_repo in (
-                        official_catalog_repo_for(rel_sid),
-                        OFFICIAL_CATALOG_REPO if rel_sid == OFFICIAL_PLUGIN_CATALOG_SOURCE_ID else official_catalog_repo_for(rel_sid),
-                    )):
+            if (
+                _active_release_owned(state, row, release)
+                and release is not None
+                and is_official_catalog_source(rel_sid)
+                and release.origin == "catalog"
+                and isinstance(origin, dict)
+                and origin.get("trusted") is True
+                and origin_repo
+                in (
+                    official_catalog_repo_for(rel_sid),
+                    OFFICIAL_CATALOG_REPO
+                    if rel_sid == OFFICIAL_PLUGIN_CATALOG_SOURCE_ID
+                    else official_catalog_repo_for(rel_sid),
+                )
+            ):
                 check_sid = (
                     OFFICIAL_CATALOG_SOURCE_ID
                     if origin_repo == OFFICIAL_CATALOG_REPO
                     else rel_sid
                 )
-                verdict, reason = _ancestry_for(ancestry, check_sid).check(origin.get("commit"))
+                verdict, reason = _ancestry_for(ancestry, check_sid).check(
+                    origin.get("commit")
+                )
                 if verdict is not None:
-                    previous = {"source_id": rel_sid, "origin": "catalog",
-                                "source_bound": True, "trusted": verdict}
+                    previous = {
+                        "source_id": rel_sid,
+                        "origin": "catalog",
+                        "source_bound": True,
+                        "trusted": verdict,
+                    }
                     if not verdict:
                         if built_in_ids is None:
                             built_in_ids = _built_in_provider_ids()
-                        _demote_installation(previous, _commit_demotion_note(reason),
-                                             str(provider_id) in built_in_ids, for_commit=True)
+                        _demote_installation(
+                            previous,
+                            _commit_demotion_note(reason),
+                            str(provider_id) in built_in_ids,
+                            for_commit=True,
+                        )
                     row["previous_source"] = previous
 
 
-def _normalize_catalog_manifest(manifest: dict[str, Any], source: dict[str, Any], commit: str) -> dict[str, Any]:
+def _normalize_catalog_manifest(
+    manifest: dict[str, Any], source: dict[str, Any], commit: str
+) -> dict[str, Any]:
     normalized = dict(manifest)
     manifest_source = dict(normalized.get("source") or {})
     manifest_source.setdefault("type", "github")
@@ -1760,7 +2159,9 @@ def _normalize_catalog_manifest(manifest: dict[str, Any], source: dict[str, Any]
     return normalized
 
 
-def _rejected_plugin(source: dict[str, Any], manifest: dict[str, Any], reason: str) -> dict[str, Any]:
+def _rejected_plugin(
+    source: dict[str, Any], manifest: dict[str, Any], reason: str
+) -> dict[str, Any]:
     """The job-details record of a plugin manifest the refresh did not store."""
     provider_id = manifest.get("id")
     version = manifest.get("version")
@@ -1772,21 +2173,28 @@ def _rejected_plugin(source: dict[str, Any], manifest: dict[str, Any], reason: s
     }
 
 
-def _hold_unsigned_ref_to_the_latch(state: dict[str, Any], source: dict[str, Any]) -> None:
+def _hold_unsigned_ref_to_the_latch(
+    state: dict[str, Any], source: dict[str, Any]
+) -> None:
     """Once a signed channel has latched, a ref that reads no signed channel is not trusted."""
     source_id = source.get("id") or OFFICIAL_CATALOG_SOURCE_ID
     if official_catalog_is_fork_for(source_id):
         return
     if catalog_feed.feed_channel(source.get("dev_ref")) is not None:
         return
-    if any(catalog_feed.stored_record(state, channel, source_id).latched
-           for channel in (catalog_feed.CHANNEL_MAIN, catalog_feed.CHANNEL_BETA)):
+    if any(
+        catalog_feed.stored_record(state, channel, source_id).latched
+        for channel in (catalog_feed.CHANNEL_MAIN, catalog_feed.CHANNEL_BETA)
+    ):
         source["trusted"] = False
         source["trust_reason"] = "unsigned ref on a host that requires signed catalogs"
 
 
 def _note_catalog_signature(
-    state: dict[str, Any], source: dict[str, Any], feed, accepted: dict[str, catalog_feed.ChannelRecord],
+    state: dict[str, Any],
+    source: dict[str, Any],
+    feed,
+    accepted: dict[str, catalog_feed.ChannelRecord],
     revocation_lists: dict[str, revocation.ChannelList] | None = None,
 ) -> None:
     """Record on the official source and in the state document what its signature check came to."""
@@ -1809,12 +2217,19 @@ def _note_catalog_signature(
     source["catalog_signed_commit"] = feed.source_commit
     entries = revocation.parse(feed.catalog.get(revocation.FIELD_NAME))
     source[revocation.RECORD_KEY] = revocation.to_record(
-        source.get(revocation.RECORD_KEY), feed.channel, feed.result.signed_version, entries)
+        source.get(revocation.RECORD_KEY),
+        feed.channel,
+        feed.result.signed_version,
+        entries,
+    )
     if revocation_lists is not None:
-        revocation_lists[feed.channel] = revocation.ChannelList(feed.result.signed_version, entries)
+        revocation_lists[feed.channel] = revocation.ChannelList(
+            feed.result.signed_version, entries
+        )
     if feed.may_advance_state:
         accepted[feed.channel] = catalog_feed.record_accepted(
-            state, feed, catalog_feed.current_time(), source_id=source_id)
+            state, feed, catalog_feed.current_time(), source_id=source_id
+        )
         catalog_feed.clear_refusal(state, feed.channel, source_id=source_id)
 
 
@@ -1844,10 +2259,14 @@ def _persist_transport() -> None:
     except Exception:
         # What the transport learnt is kept in memory too, so a failed write costs a restart's memory only.
         logging.getLogger(__name__).warning(
-            "The Provider Hub could not store what it learnt about its catalog origins", exc_info=True)
+            "The Provider Hub could not store what it learnt about its catalog origins",
+            exc_info=True,
+        )
 
 
-def _entry_matches_official_repo(entry: dict[str, Any], expected_repo: str = OFFICIAL_CATALOG_REPO) -> bool:
+def _entry_matches_official_repo(
+    entry: dict[str, Any], expected_repo: str = OFFICIAL_CATALOG_REPO
+) -> bool:
     """True unless a stored entry already names a different source repository than ``expected_repo``."""
     manifest = entry.get("manifest")
     if not isinstance(manifest, dict):
@@ -1859,7 +2278,9 @@ def _entry_matches_official_repo(entry: dict[str, Any], expected_repo: str = OFF
     return not isinstance(repo, str) or repo == expected_repo
 
 
-def refresh_catalog(source_ids: set[str] | None = None, checkpoint=None) -> dict[str, Any]:
+def refresh_catalog(
+    source_ids: set[str] | None = None, checkpoint=None
+) -> dict[str, Any]:
     """Refresh catalog sources. When ``source_ids`` is given, only those source ids
     are fetched (e.g. the startup migration refreshes only the official sources so an
     unrelated slow/broken third-party source can't delay boot); otherwise all are.
@@ -1869,6 +2290,7 @@ def refresh_catalog(source_ids: set[str] | None = None, checkpoint=None) -> dict
     write, so a stop leaves the catalog exactly as it was.
     """
     with record_job("refresh_catalog", target_kind="system") as job:
+
         def refresh(state: dict[str, Any]) -> dict[str, Any]:
             now = utcnow_iso()
             entries = state.setdefault("catalog_entries", {})
@@ -1878,8 +2300,12 @@ def refresh_catalog(source_ids: set[str] | None = None, checkpoint=None) -> dict
             sources_count = 0
             failed_sources: list[str] = []
             rejected_plugins: list[dict[str, Any]] = []
-            accepted_feeds_by_source: dict[str, dict[str, catalog_feed.ChannelRecord]] = {}
-            revocation_lists_by_source: dict[str, dict[str, revocation.ChannelList]] = {}
+            accepted_feeds_by_source: dict[
+                str, dict[str, catalog_feed.ChannelRecord]
+            ] = {}
+            revocation_lists_by_source: dict[
+                str, dict[str, revocation.ChannelList]
+            ] = {}
             ancestries = {
                 sid: _OfficialAncestry(state, official_catalog_repo_for(sid))
                 for sid in OFFICIAL_CATALOG_SOURCE_IDS
@@ -1897,7 +2323,9 @@ def refresh_catalog(source_ids: set[str] | None = None, checkpoint=None) -> dict
                 if source_ids is not None and source.get("id") not in source_ids:
                     continue
                 if checkpoint is not None:
-                    checkpoint(f"Fetching {source.get('name') or source.get('id') or 'a catalog source'}")
+                    checkpoint(
+                        f"Fetching {source.get('name') or source.get('id') or 'a catalog source'}"
+                    )
                 sources_count += 1
                 source["last_attempted_at"] = now
                 previous_commit = source.get("resolved_commit")
@@ -1905,26 +2333,44 @@ def refresh_catalog(source_ids: set[str] | None = None, checkpoint=None) -> dict
                 is_official = is_official_catalog_source(source_key)
                 skip_commit = None
                 stored_entries = [
-                    entry for entry in entries.values()
+                    entry
+                    for entry in entries.values()
                     if isinstance(entry, dict) and entry.get("source") == source_id
                 ]
-                if isinstance(previous_commit, str) and stored_entries and all(
-                    "catalog_list" in entry for entry in stored_entries
+                if (
+                    isinstance(previous_commit, str)
+                    and stored_entries
+                    and all("catalog_list" in entry for entry in stored_entries)
                 ):
                     if not is_official:
                         if not dev_source.is_dev_source(source_key, source):
                             skip_commit = previous_commit
-                    elif (not source.get("dev_ref") and source.get("trusted") is True
-                          and all(_entry_matches_official_repo(entry, official_catalog_repo_for(source_key))
-                                  for entry in stored_entries)
-                          and (official_catalog_is_fork_for(source_key)
-                               or not catalog_feed.signed_feed_enabled(source_key)
-                               or (
-                                   source.get("catalog_signature")
-                                   and not source.get("signed_feed_retry")
-                                   and not _revocations_stale(state, (catalog_feed.CHANNEL_MAIN,), source_id=source_key)
-                                   and source.get("catalog_channel") == catalog_feed.CHANNEL_MAIN
-                                   and catalog_feed.supply_refusal(state, source) is None))):
+                    elif (
+                        not source.get("dev_ref")
+                        and source.get("trusted") is True
+                        and all(
+                            _entry_matches_official_repo(
+                                entry, official_catalog_repo_for(source_key)
+                            )
+                            for entry in stored_entries
+                        )
+                        and (
+                            official_catalog_is_fork_for(source_key)
+                            or not catalog_feed.signed_feed_enabled(source_key)
+                            or (
+                                source.get("catalog_signature")
+                                and not source.get("signed_feed_retry")
+                                and not _revocations_stale(
+                                    state,
+                                    (catalog_feed.CHANNEL_MAIN,),
+                                    source_id=source_key,
+                                )
+                                and source.get("catalog_channel")
+                                == catalog_feed.CHANNEL_MAIN
+                                and catalog_feed.supply_refusal(state, source) is None
+                            )
+                        )
+                    ):
                         try:
                             url_ref = _parse_github_file_url(source["url"])[2]
                         except CatalogSourceError:
@@ -1938,12 +2384,17 @@ def refresh_catalog(source_ids: set[str] | None = None, checkpoint=None) -> dict
                 try:
                     if is_official:
                         catalog, commit, feed = _fetch_official_catalog(
-                            source, state, source_ancestry, unchanged_commit=skip_commit,
-                            advertisement_sink=note_advertisement, served=served,
+                            source,
+                            state,
+                            source_ancestry,
+                            unchanged_commit=skip_commit,
+                            advertisement_sink=note_advertisement,
+                            served=served,
                         )
                     else:
                         catalog, commit = _fetch_github_catalog(
-                            source["url"], override_ref=source.get("dev_ref"),
+                            source["url"],
+                            override_ref=source.get("dev_ref"),
                             unchanged_commit=skip_commit,
                             advertisement_sink=note_advertisement,
                         )
@@ -1957,19 +2408,33 @@ def refresh_catalog(source_ids: set[str] | None = None, checkpoint=None) -> dict
                     if served is not None and served.failure is not None:
                         source["last_failure"] = served.failure
                     if is_official and isinstance(error, catalog_feed.FeedRefused):
-                        refused_channel = catalog_feed.feed_channel(source.get("dev_ref"))
+                        refused_channel = catalog_feed.feed_channel(
+                            source.get("dev_ref")
+                        )
                         if refused_channel is not None:
                             mirrored = catalog_feed.record_refusal(
-                                state, refused_channel, error, catalog_feed.current_time(), source_id=source_key)
+                                state,
+                                refused_channel,
+                                error,
+                                catalog_feed.current_time(),
+                                source_id=source_key,
+                            )
                             if mirrored is not None:
-                                source_feeds = accepted_feeds_by_source.setdefault(source_key, {})
+                                source_feeds = accepted_feeds_by_source.setdefault(
+                                    source_key, {}
+                                )
                                 source_feeds[refused_channel] = catalog_feed._larger(
-                                    source_feeds.get(refused_channel), mirrored)
-                    source["last_error"] = refusal_text(_catalog_source_error_message(error))
+                                    source_feeds.get(refused_channel), mirrored
+                                )
+                    source["last_error"] = refusal_text(
+                        _catalog_source_error_message(error)
+                    )
                     failed_sources.append(source.get("name") or source.get("id") or "?")
                     seeded = (
                         floor.seed_candidate(source, entries)
-                        if (is_official and not official_catalog_is_fork_for(source_key))
+                        if (
+                            is_official and not official_catalog_is_fork_for(source_key)
+                        )
                         else None
                     )
                     if seeded is None:
@@ -1978,9 +2443,12 @@ def refresh_catalog(source_ids: set[str] | None = None, checkpoint=None) -> dict
                     from_floor = True
                 if catalog is None:
                     if is_official:
-                        _set_official_trust(source, commit, previous_commit, source_ancestry)
+                        _set_official_trust(
+                            source, commit, previous_commit, source_ancestry
+                        )
                     entries_count += sum(
-                        1 for entry in entries.values()
+                        1
+                        for entry in entries.values()
                         if isinstance(entry, dict) and entry.get("source") == source_id
                     )
                     continue
@@ -1991,10 +2459,14 @@ def refresh_catalog(source_ids: set[str] | None = None, checkpoint=None) -> dict
                     if from_floor:
                         floor.trust_source(source)
                     else:
-                        _set_official_trust(source, commit, previous_commit, source_ancestry)
+                        _set_official_trust(
+                            source, commit, previous_commit, source_ancestry
+                        )
                         _hold_unsigned_ref_to_the_latch(state, source)
                         _note_catalog_signature(
-                            state, source, feed,
+                            state,
+                            source,
+                            feed,
                             accepted_feeds_by_source.setdefault(source_key, {}),
                             revocation_lists_by_source.setdefault(source_key, {}),
                         )
@@ -2007,18 +2479,27 @@ def refresh_catalog(source_ids: set[str] | None = None, checkpoint=None) -> dict
                 for item in catalog.get("providers", []):
                     if not isinstance(item, dict):
                         continue
-                    manifest = item.get("manifest") if isinstance(item.get("manifest"), dict) else item
+                    manifest = (
+                        item.get("manifest")
+                        if isinstance(item.get("manifest"), dict)
+                        else item
+                    )
                     if not isinstance(manifest, dict):
                         continue
-                    manifest = _normalize_catalog_manifest(manifest, source, entry_commit)
+                    manifest = _normalize_catalog_manifest(
+                        manifest, source, entry_commit
+                    )
                     provider_id = manifest_provider_id(manifest)
                     version = manifest.get("version") or item.get("version")
                     if not provider_id or not version:
                         continue
                     # A schema 2 manifest is a plugin, so it is listed in the plugins list only.
                     if manifest.get("schema_version") == 2:
-                        rejected_plugins.append(_rejected_plugin(
-                            source, manifest, PLUGIN_IN_PROVIDERS_LIST_REASON))
+                        rejected_plugins.append(
+                            _rejected_plugin(
+                                source, manifest, PLUGIN_IN_PROVIDERS_LIST_REASON
+                            )
+                        )
                         continue
                     key = f"{source['name']}:{CATALOG_LIST_PROVIDERS}:{provider_id}:{version}"
                     source_id = source.get("id") or source["name"]
@@ -2035,7 +2516,9 @@ def refresh_catalog(source_ids: set[str] | None = None, checkpoint=None) -> dict
                     }
                     refreshed_entry_keys.add(key)
                     entries_count += 1
-                    claimed_kinds.setdefault(provider_id, set()).add(catalog_kind_of(entries[key]))
+                    claimed_kinds.setdefault(provider_id, set()).add(
+                        catalog_kind_of(entries[key])
+                    )
                     if is_official:
                         published_ids.add(str(provider_id))
                 plugins = catalog.get("plugins")
@@ -2043,19 +2526,29 @@ def refresh_catalog(source_ids: set[str] | None = None, checkpoint=None) -> dict
                 for item in plugins if isinstance(plugins, list) else []:
                     if not isinstance(item, dict):
                         continue
-                    manifest = item.get("manifest") if isinstance(item.get("manifest"), dict) else item
+                    manifest = (
+                        item.get("manifest")
+                        if isinstance(item.get("manifest"), dict)
+                        else item
+                    )
                     if not isinstance(manifest, dict):
                         continue
                     try:
-                        manifest = _normalize_catalog_manifest(manifest, source, entry_commit)
+                        manifest = _normalize_catalog_manifest(
+                            manifest, source, entry_commit
+                        )
                         parsed = parse_plugin_manifest(manifest)
                     except ManifestValidationError as error:
-                        rejected_plugins.append(_rejected_plugin(
-                            source, manifest, refusal_text(error)))
+                        rejected_plugins.append(
+                            _rejected_plugin(source, manifest, refusal_text(error))
+                        )
                         continue
                     except Exception:
-                        rejected_plugins.append(_rejected_plugin(
-                            source, manifest, PLUGIN_MANIFEST_UNREADABLE_REASON))
+                        rejected_plugins.append(
+                            _rejected_plugin(
+                                source, manifest, PLUGIN_MANIFEST_UNREADABLE_REASON
+                            )
+                        )
                         continue
                     if parsed.schema_version != 2:
                         continue
@@ -2067,43 +2560,73 @@ def refresh_catalog(source_ids: set[str] | None = None, checkpoint=None) -> dict
                     # plugin still reserves its id and counts toward the kind conflict rule.
                     kind = kind_for_api(parsed.kind_api)
                     if kind is None:
-                        rejected_plugins.append(_rejected_plugin(
-                            source, manifest, PLUGIN_KIND_UNKNOWN_REASON))
+                        rejected_plugins.append(
+                            _rejected_plugin(
+                                source, manifest, PLUGIN_KIND_UNKNOWN_REASON
+                            )
+                        )
                         continue
                     if kind.name != parsed.kind:
-                        rejected_plugins.append(_rejected_plugin(
-                            source, manifest, PLUGIN_KIND_MISMATCH_REASON))
+                        rejected_plugins.append(
+                            _rejected_plugin(
+                                source, manifest, PLUGIN_KIND_MISMATCH_REASON
+                            )
+                        )
                         continue
-                    if kind.name != SUBTITLE_PROVIDER and is_official and source.get("trusted") is not True:
-                        rejected_plugins.append(_rejected_plugin(
-                            source, manifest, NEW_KIND_OFFICIAL_ONLY_REASON))
+                    if (
+                        kind.name != SUBTITLE_PROVIDER
+                        and is_official
+                        and source.get("trusted") is not True
+                    ):
+                        rejected_plugins.append(
+                            _rejected_plugin(
+                                source, manifest, NEW_KIND_OFFICIAL_ONLY_REASON
+                            )
+                        )
                         continue
                     try:
-                        kind.validate_manifest(manifest, trusted=bool(source.get("trusted", False)))
+                        kind.validate_manifest(
+                            manifest, trusted=bool(source.get("trusted", False))
+                        )
                     except ManifestValidationError:
-                        rejected_plugins.append(_rejected_plugin(
-                            source, manifest, PLUGIN_KIND_REFUSED_REASON))
+                        rejected_plugins.append(
+                            _rejected_plugin(
+                                source, manifest, PLUGIN_KIND_REFUSED_REASON
+                            )
+                        )
                         continue
-                    plugin_claims.append({
-                        "manifest": manifest,
-                        "provider_id": provider_id,
-                        "version": manifest.get("version"),
-                    })
+                    plugin_claims.append(
+                        {
+                            "manifest": manifest,
+                            "provider_id": provider_id,
+                            "version": manifest.get("version"),
+                        }
+                    )
                 # One id names one plugin of one kind. When the two lists claim an id with
                 # different kinds, every plugin claim for that id is rejected.
                 accepted = []
                 for claim in plugin_claims:
                     if len(claimed_kinds[claim["provider_id"]]) > 1:
-                        rejected_plugins.append(_rejected_plugin(
-                            source, claim["manifest"], PLUGIN_KIND_CONFLICT_REASON))
+                        rejected_plugins.append(
+                            _rejected_plugin(
+                                source, claim["manifest"], PLUGIN_KIND_CONFLICT_REASON
+                            )
+                        )
                     else:
                         accepted.append(claim)
-                listed = Counter((claim["provider_id"], claim["version"]) for claim in accepted)
+                listed = Counter(
+                    (claim["provider_id"], claim["version"]) for claim in accepted
+                )
                 for claim in accepted:
                     provider_id, version = claim["provider_id"], claim["version"]
                     if listed[(provider_id, version)] > 1:
-                        rejected_plugins.append(_rejected_plugin(
-                            source, claim["manifest"], PLUGIN_VERSION_REPEATED_REASON))
+                        rejected_plugins.append(
+                            _rejected_plugin(
+                                source,
+                                claim["manifest"],
+                                PLUGIN_VERSION_REPEATED_REASON,
+                            )
+                        )
                         continue
                     key = f"{source['name']}:{CATALOG_LIST_PLUGINS}:{provider_id}:{version}"
                     entries[key] = {
@@ -2120,7 +2643,9 @@ def refresh_catalog(source_ids: set[str] | None = None, checkpoint=None) -> dict
                     refreshed_entry_keys.add(key)
                     entries_count += 1
                 if from_floor:
-                    floor.mark_seeded(source, entries, refreshed_entry_keys, commit, now)
+                    floor.mark_seeded(
+                        source, entries, refreshed_entry_keys, commit, now
+                    )
                 if is_official and source["trusted"]:
                     source["provider_ids"] = sorted(published_ids)
             for key, entry in list(entries.items()):
@@ -2129,9 +2654,13 @@ def refresh_catalog(source_ids: set[str] | None = None, checkpoint=None) -> dict
                 if entry.get("source") in refreshed_sources:
                     if key not in refreshed_entry_keys:
                         del entries[key]
-            if source_ids is None or bool(OFFICIAL_CATALOG_SOURCE_IDS & set(source_ids)):
+            if source_ids is None or bool(
+                OFFICIAL_CATALOG_SOURCE_IDS & set(source_ids)
+            ):
                 _recheck_installed_trust(state, ancestries)
-                _hold_revoked_installations(state, ancestries.get(OFFICIAL_CATALOG_SOURCE_ID))
+                _hold_revoked_installations(
+                    state, ancestries.get(OFFICIAL_CATALOG_SOURCE_ID)
+                )
             if _fallback_setting_on():
                 _store_transport(state)
             ok_sources = sources_count - len(failed_sources)
@@ -2142,8 +2671,16 @@ def refresh_catalog(source_ids: set[str] | None = None, checkpoint=None) -> dict
                 "sources_ok": ok_sources,
                 "failed_sources": failed_sources,
                 "rejected_plugins": rejected_plugins,
-                "accepted_feeds": {sid: feeds for sid, feeds in accepted_feeds_by_source.items() if feeds},
-                "revocation_lists": {sid: rlists for sid, rlists in revocation_lists_by_source.items() if rlists},
+                "accepted_feeds": {
+                    sid: feeds
+                    for sid, feeds in accepted_feeds_by_source.items()
+                    if feeds
+                },
+                "revocation_lists": {
+                    sid: rlists
+                    for sid, rlists in revocation_lists_by_source.items()
+                    if rlists
+                },
             }
 
         # The fetches above run inside this mutation, so a lost race must not
@@ -2154,15 +2691,21 @@ def refresh_catalog(source_ids: set[str] | None = None, checkpoint=None) -> dict
 
             revoke_untrusted_host_calls()
         except Exception:
-            logging.getLogger(__name__).exception("Provider Hub: could not revoke host capabilities after the refresh")
+            logging.getLogger(__name__).exception(
+                "Provider Hub: could not revoke host capabilities after the refresh"
+            )
         try:
             enforce_revocations_live()
         except Exception:
-            logging.getLogger(__name__).exception("Provider Hub: could not stop the releases the refresh revoked")
+            logging.getLogger(__name__).exception(
+                "Provider Hub: could not stop the releases the refresh revoked"
+            )
             try:
                 ask_restart_for_unstopped()
             except Exception:
-                logging.getLogger(__name__).exception("Provider Hub: could not ask for the restart that stops them")
+                logging.getLogger(__name__).exception(
+                    "Provider Hub: could not ask for the restart that stops them"
+                )
         for sid, feeds in result["accepted_feeds"].items():
             catalog_feed.write_counter_file(feeds, source_id=sid)
         for sid, rlists in result["revocation_lists"].items():
@@ -2206,10 +2749,13 @@ def _manifest_secret_fields(installation: dict[str, Any]) -> set[str]:
     if not isinstance(manifest, dict):
         return set()
     from secret_store.registry import manifest_secret_fields
+
     return manifest_secret_fields(manifest)
 
 
-def _retained_secret_fields(provider_id: Any, state: dict[str, Any] | None = None) -> set[str]:
+def _retained_secret_fields(
+    provider_id: Any, state: dict[str, Any] | None = None
+) -> set[str]:
     """Fields the persisted registry still calls secrets for this provider,
     on top of the current manifest's own.
 
@@ -2229,15 +2775,18 @@ def _retained_secret_fields(provider_id: Any, state: dict[str, Any] | None = Non
     prefix = f"{provider_id}."
     try:
         from secret_store.registry import plugin_secret_paths
+
         for path in plugin_secret_paths():
-            if path.startswith(prefix) and "." not in path[len(prefix):]:
-                fields.add(path[len(prefix):])
+            if path.startswith(prefix) and "." not in path[len(prefix) :]:
+                fields.add(path[len(prefix) :])
     except Exception:
         logging.getLogger(__name__).exception(
-            "Unable to read the registered plugin secret paths for %s", provider_id)
+            "Unable to read the registered plugin secret paths for %s", provider_id
+        )
     try:
         if state is None:
             from .state import load_state
+
             state = load_state()
         # The persisted set is read through the shared persisted-path
         # validator, the same one the boot loader uses: a malformed value
@@ -2245,12 +2794,14 @@ def _retained_secret_fields(provider_id: Any, state: dict[str, Any] | None = Non
         # retained coverage of the valid entries, and an entry that never
         # matched the persisted path shapes never reaches a field name.
         from secret_store.registry import _valid_persisted_paths
+
         for path in _valid_persisted_paths(state.get("plugin_secret_paths")):
-            if path.startswith(prefix) and "." not in path[len(prefix):]:
-                fields.add(path[len(prefix):])
+            if path.startswith(prefix) and "." not in path[len(prefix) :]:
+                fields.add(path[len(prefix) :])
     except Exception:
         logging.getLogger(__name__).exception(
-            "Unable to read the persisted plugin secret paths for %s", provider_id)
+            "Unable to read the persisted plugin secret paths for %s", provider_id
+        )
     return fields
 
 
@@ -2262,6 +2813,7 @@ def _encrypt_secret_value(value: Any) -> Any:
         return value
     from secret_store import encrypt_secret
     from secret_store.crypto import persist_master_key
+
     # The master key is durable before any ciphertext is committed. Without
     # this the runtime update path could store ciphertext under a key that
     # exists only in memory, and a failing settings write would leave a
@@ -2282,6 +2834,7 @@ def _decrypt_secret_value(value: Any) -> Any:
     if not isinstance(value, str) or not value:
         return value
     from secret_store import decrypt_secret
+
     return decrypt_secret(value)
 
 
@@ -2301,7 +2854,9 @@ def _plugin_secret_paths(provider_id, *manifests) -> set[str]:
     return paths
 
 
-def _persist_plugin_secret_paths(state: dict[str, Any], provider: dict[str, Any]) -> set[str]:
+def _persist_plugin_secret_paths(
+    state: dict[str, Any], provider: dict[str, Any]
+) -> set[str]:
     """Add the plugin's secret paths to the persisted set in `state` and
     register them in the live secret store.
 
@@ -2313,7 +2868,8 @@ def _persist_plugin_secret_paths(state: dict[str, Any], provider: dict[str, Any]
     if not provider_id:
         return set()
     paths = _plugin_secret_paths(
-        provider_id, provider.get("manifest"), provider.get("staged_manifest"))
+        provider_id, provider.get("manifest"), provider.get("staged_manifest")
+    )
     if not paths:
         return set()
     # The persisted set is read through the shared persisted-path
@@ -2323,14 +2879,17 @@ def _persist_plugin_secret_paths(state: dict[str, Any], provider: dict[str, Any]
     # registration nor ride along, and the write repairs the set to the
     # valid union.
     from secret_store.registry import _valid_persisted_paths
+
     known = _valid_persisted_paths(state.get("plugin_secret_paths"))
     state["plugin_secret_paths"] = sorted(known | paths)
     try:
         from secret_store.registry import register_plugin_secret_paths
+
         register_plugin_secret_paths(paths)
     except Exception:
         logging.getLogger(__name__).exception(
-            "Unable to register the plugin secret paths for %s", provider_id)
+            "Unable to register the plugin secret paths for %s", provider_id
+        )
     return paths
 
 
@@ -2346,6 +2905,7 @@ def _secret_descriptor(stored_value: Any) -> dict[str, Any]:
         descriptor["decrypt_failed"] = True
         return descriptor
     from secret_store.migration import LAST_FOUR_MIN_LENGTH
+
     if isinstance(plaintext, str) and len(plaintext) >= LAST_FOUR_MIN_LENGTH:
         descriptor["last_four"] = plaintext[-4:]
     return descriptor
@@ -2358,7 +2918,9 @@ def _capability_report(installation: dict[str, Any]) -> list[dict[str, Any]]:
 
         return binding_report(installation)
     except Exception:
-        logging.getLogger(__name__).exception("Unable to report the capabilities of %s", installation.get("provider_id"))
+        logging.getLogger(__name__).exception(
+            "Unable to report the capabilities of %s", installation.get("provider_id")
+        )
         return []
 
 
@@ -2414,7 +2976,9 @@ def _redact_installation(installation: dict[str, Any]) -> dict[str, Any]:
     # The current manifest's secret fields plus every field the persisted
     # registry still calls a secret: a value retained after a schema change
     # stays redacted instead of becoming visible again.
-    secret_fields = _manifest_secret_fields(redacted) | _retained_secret_fields(provider_id)
+    secret_fields = _manifest_secret_fields(redacted) | _retained_secret_fields(
+        provider_id
+    )
     redacted_config = dict(config)
     descriptors = {}
     for field in sorted(secret_fields):
@@ -2435,8 +2999,9 @@ def _redact_installation(installation: dict[str, Any]) -> dict[str, Any]:
     return redacted
 
 
-def _effective_installation_config(installation: dict[str, Any],
-                                    state: dict[str, Any] | None = None) -> tuple[dict[str, Any], set[str]]:
+def _effective_installation_config(
+    installation: dict[str, Any], state: dict[str, Any] | None = None
+) -> tuple[dict[str, Any], set[str]]:
     """The decrypted config for the worker, plus the set of secret fields
     whose stored value would not decrypt.
 
@@ -2461,6 +3026,7 @@ def _effective_installation_config(installation: dict[str, Any],
     if not isinstance(active_manifest, dict):
         active_manifest = {}
     from secret_store.registry import manifest_secret_fields
+
     secret_fields = manifest_secret_fields(active_manifest) | retained
     effective = provider_kind.visible_hub_config(config, active_manifest, retained)
     undecryptable = set()
@@ -2481,12 +3047,15 @@ def _restore_after_refused_update(provider_id: str, changes, restore) -> None:
     try:
         left = restore(changes)
     except Exception:
-        logging.getLogger(__name__).exception("Provider Hub: could not put %s back after a refused update", provider_id)
+        logging.getLogger(__name__).exception(
+            "Provider Hub: could not put %s back after a refused update", provider_id
+        )
         return
     if left:
         logging.getLogger(__name__).warning(
             "Provider Hub: %s changed again after a refused update, so %s was left as the newer write set it",
-            provider_id, ", ".join(sorted(left)),
+            provider_id,
+            ", ".join(sorted(left)),
         )
 
 
@@ -2501,12 +3070,19 @@ def note_switched_providers(switched_on: set[str], switched_off: set[str]) -> No
 
     def apply(state: dict[str, Any]) -> None:
         for provider_id, row in (state.get("installations") or {}).items():
-            if not isinstance(row, dict) or not row.get("blocked") or not row.get("blocked_reason"):
+            if (
+                not isinstance(row, dict)
+                or not row.get("blocked")
+                or not row.get("blocked_reason")
+            ):
                 continue
             if provider_id in switched_on:
                 row["last_error"] = _held_error(state, str(provider_id), row)
-            elif (provider_id in switched_off and row.get("last_error") == row["blocked_reason"]
-                  and not row.get("revoked")):
+            elif (
+                provider_id in switched_off
+                and row.get("last_error") == row["blocked_reason"]
+                and not row.get("revoked")
+            ):
                 # A revoked release keeps saying why, switched on or off.
                 row["last_error"] = None
 
@@ -2523,14 +3099,23 @@ def _held_error(state: dict[str, Any], provider_id: str, row: dict[str, Any]) ->
     whose safe update is staged, that the update takes over at the next restart."""
     found = None
     if row.get("revoked") and row.get("staged_version"):
-        found = revocation.lookup(_revocations(state), provider_id, row.get("active_version"))
+        found = revocation.lookup(
+            _revocations(state), provider_id, row.get("active_version")
+        )
     if found is None:
         return row.get("blocked_reason")
-    return _revocation_text(revocation.held_back, found, row.get("name") or provider_id,
-                            row.get("active_version"), revocation.STAGED)
+    return _revocation_text(
+        revocation.held_back,
+        found,
+        row.get("name") or provider_id,
+        row.get("active_version"),
+        revocation.STAGED,
+    )
 
 
-def revoked_switch_on_refusal(provider_id: str, state: dict[str, Any] | None = None) -> str | None:
+def revoked_switch_on_refusal(
+    provider_id: str, state: dict[str, Any] | None = None
+) -> str | None:
     """Why a plugin cannot be switched on: the official catalog revoked the release it would run, or None.
 
     A revoked plugin whose staged update is not revoked may be switched on only once the boot has held the
@@ -2540,7 +3125,11 @@ def revoked_switch_on_refusal(provider_id: str, state: dict[str, Any] | None = N
     """
     state = state if state is not None else load_state()
     row = (state.get("installations") or {}).get(provider_id)
-    if not isinstance(row, dict) or not row.get("active_version") or row.get("state") == "removed":
+    if (
+        not isinstance(row, dict)
+        or not row.get("active_version")
+        or row.get("state") == "removed"
+    ):
         return None
     revocations = _revocations(state)
     found = revocation.lookup(revocations, provider_id, row.get("active_version"))
@@ -2551,11 +3140,21 @@ def revoked_switch_on_refusal(provider_id: str, state: dict[str, Any] | None = N
     if staged and revocation.lookup(revocations, provider_id, staged) is None:
         if _held_for_revocation(row):
             return None
-        return _revocation_text(revocation.held_back, found, name, row.get("active_version"), revocation.STAGED)
-    return _revocation_text(revocation.refusal, found, name, row.get("active_version"), "switched on")
+        return _revocation_text(
+            revocation.held_back,
+            found,
+            name,
+            row.get("active_version"),
+            revocation.STAGED,
+        )
+    return _revocation_text(
+        revocation.refusal, found, name, row.get("active_version"), "switched on"
+    )
 
 
-def update_provider(provider_id: str, enabled: bool | None = None, config: dict[str, Any] | None = None) -> dict[str, Any] | None:
+def update_provider(
+    provider_id: str, enabled: bool | None = None, config: dict[str, Any] | None = None
+) -> dict[str, Any] | None:
     if config is not None:
         if not isinstance(config, dict):
             raise ValueError("config must be an object")
@@ -2577,8 +3176,9 @@ def update_provider(provider_id: str, enabled: bool | None = None, config: dict[
             name = (rows.get(provider_id) or {}).get("name") or provider_id
             raise ValueError(switch_on_refusal(name, needs))
 
-    def _encrypt_provider_config(provider: dict[str, Any],
-                                  config: dict[str, Any]) -> dict[str, Any]:
+    def _encrypt_provider_config(
+        provider: dict[str, Any], config: dict[str, Any]
+    ) -> dict[str, Any]:
         """The submitted config with its secrets encrypted, computed before
         anything persists. A credential that cannot be encrypted raises, and
         no part of the request survives it: not the configuration, and not
@@ -2612,15 +3212,23 @@ def update_provider(provider_id: str, enabled: bool | None = None, config: dict[
         next update either, and a non-string scalar the alias holds moves
         as the typed text it stands for, never verbatim."""
         from secret_store.migration import _coerced_secret_text
-        from secret_store.registry import (_manifest_field_names,
-                                           manifest_boolean_secret_paths)
+        from secret_store.registry import (
+            _manifest_field_names,
+            manifest_boolean_secret_paths,
+        )
 
-        secret_fields = _manifest_secret_fields(provider) | _retained_secret_fields(provider_id)
+        secret_fields = _manifest_secret_fields(provider) | _retained_secret_fields(
+            provider_id
+        )
         declared_fields = set()
         for manifest in (provider.get("manifest"), provider.get("staged_manifest")):
             if isinstance(manifest, dict):
-                declared_fields |= {str(field).lower() for field in _manifest_field_names(manifest)}
-        next_config = dict(provider.get("config") if isinstance(provider.get("config"), dict) else {})
+                declared_fields |= {
+                    str(field).lower() for field in _manifest_field_names(manifest)
+                }
+        next_config = dict(
+            provider.get("config") if isinstance(provider.get("config"), dict) else {}
+        )
         # The stored case variants of a credential key resolve the same
         # way the submitted ones do: the value at the canonical name is
         # the one the canonical writer exposes, so an alias beside it
@@ -2638,8 +3246,10 @@ def update_provider(provider_id: str, enabled: bool | None = None, config: dict[
                 continue
             try:
                 stored_value = next_config.pop(stored_key)
-                if (isinstance(stored_value, bool)
-                        and f"{provider_id}.{canonical}" in manifest_boolean_secret_paths()):
+                if (
+                    isinstance(stored_value, bool)
+                    and f"{provider_id}.{canonical}" in manifest_boolean_secret_paths()
+                ):
                     # A stored toggle under a mixed-case alias keeps its
                     # value: the manifest declares the field boolean, and
                     # stringifying its False would hand the plugin the
@@ -2652,7 +3262,8 @@ def update_provider(provider_id: str, enabled: bool | None = None, config: dict[
                     # submitted credential, so the canonical secret name
                     # never holds plaintext after a write.
                     next_config[canonical] = _encrypt_secret_value(
-                        _coerced_secret_text(stored_value))
+                        _coerced_secret_text(stored_value)
+                    )
                 else:
                     next_config[canonical] = _encrypt_secret_value(stored_value)
             except Exception as error:
@@ -2686,7 +3297,8 @@ def update_provider(provider_id: str, enabled: bool | None = None, config: dict[
                 except Exception:
                     stored_value = None
                 refusal = mask_credential_refusal(
-                    f"{provider_id}.{key}", value, stored_value or None)
+                    f"{provider_id}.{key}", value, stored_value or None
+                )
                 if refusal:
                     raise ValueError(f"{refusal}; the configuration was not saved.")
                 try:
@@ -2705,7 +3317,9 @@ def update_provider(provider_id: str, enabled: bool | None = None, config: dict[
                 next_config[key] = value
         return next_config
 
-    def update_installation(state: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]] | None:
+    def update_installation(
+        state: dict[str, Any],
+    ) -> tuple[dict[str, Any], dict[str, Any]] | None:
         # A pure change to the document: a lost race reruns it, so it must not
         # touch Bazarr's own settings or anything else outside the state. The
         # enabled toggle's settings write happens after the commit, below.
@@ -2715,7 +3329,9 @@ def update_provider(provider_id: str, enabled: bool | None = None, config: dict[
 
         # Encrypt and validate before anything is written, so a refused
         # configuration refuses the whole update.
-        next_config = _encrypt_provider_config(provider, config) if config is not None else None
+        next_config = (
+            _encrypt_provider_config(provider, config) if config is not None else None
+        )
 
         previous: dict[str, Any] = {}
 
@@ -2729,8 +3345,12 @@ def update_provider(provider_id: str, enabled: bool | None = None, config: dict[
             if enabled and provider.get("blocked") and provider.get("blocked_reason"):
                 remember("last_error")
                 provider["last_error"] = _held_error(state, provider_id, provider)
-            elif not enabled and provider.get("blocked") and not provider.get("revoked") and provider.get(
-                    "last_error") == provider.get("blocked_reason"):
+            elif (
+                not enabled
+                and provider.get("blocked")
+                and not provider.get("revoked")
+                and provider.get("last_error") == provider.get("blocked_reason")
+            ):
                 remember("last_error")
                 provider["last_error"] = None
 
@@ -2760,7 +3380,9 @@ def update_provider(provider_id: str, enabled: bool | None = None, config: dict[
         previous, written = changes
         left: list[str] = []
 
-        def put_back(container: dict[str, Any], key: str, before: Any, after: Any, name: str) -> None:
+        def put_back(
+            container: dict[str, Any], key: str, before: Any, after: Any, name: str
+        ) -> None:
             if before is after or before == after:
                 return  # this update did not change it
             if container.get(key, _ABSENT) != after:
@@ -2779,14 +3401,22 @@ def update_provider(provider_id: str, enabled: bool | None = None, config: dict[
                 if key != "config":
                     put_back(row, key, previous[key], written[key], key)
             if "config" in previous:
-                before = previous["config"] if isinstance(previous["config"], dict) else {}
+                before = (
+                    previous["config"] if isinstance(previous["config"], dict) else {}
+                )
                 after = written["config"] if isinstance(written["config"], dict) else {}
                 current = row.get("config")
                 if not isinstance(current, dict):
                     left.append("config")
                     return
                 for name in sorted(set(before) | set(after)):
-                    put_back(current, name, before.get(name, _ABSENT), after.get(name, _ABSENT), f"config.{name}")
+                    put_back(
+                        current,
+                        name,
+                        before.get(name, _ABSENT),
+                        after.get(name, _ABSENT),
+                        f"config.{name}",
+                    )
 
         mutate_state(restore)
         return left
@@ -2796,6 +3426,7 @@ def update_provider(provider_id: str, enabled: bool | None = None, config: dict[
     # order would let a config save and an enable toggle wait on each other's
     # locks.
     from .state import state_write_lock
+
     with state_write_lock():
         if config is None:
             outcome = mutate_state(update_installation)
@@ -2836,12 +3467,14 @@ def update_provider(provider_id: str, enabled: bool | None = None, config: dict[
         get_kind(kind_of(provider)).on_config_saved(provider_id)
     if config is not None or enabled is not None:
         from . import runtime_status
+
         runtime_status.clear(provider_id)
     if config is not None:
         # The save just stored a credential (encrypted) and registered its
         # path, so the scrub set is rebuilt now: whatever prints the value
         # next, in this process, prints the mask.
         from secret_store.scrub import refresh_secret_values
+
         refresh_secret_values()
     return _redact_installation(provider)
 
@@ -2856,17 +3489,24 @@ def _stop_serving(provider_id: str, row: dict[str, Any]) -> None:
     try:
         workers = detach.snapshot_workers(provider_id)
         drains = detach.detach(provider_id, kind_of(row), withdraw=False)
-        detach.when_drained(drains, lambda: detach.stop_stragglers(workers), name=provider_id)
+        detach.when_drained(
+            drains, lambda: detach.stop_stragglers(workers), name=provider_id
+        )
     except Exception:
-        logging.getLogger(__name__).exception("Provider Hub: could not release the pools of %s after it was switched "
-                                              "off", provider_id)
+        logging.getLogger(__name__).exception(
+            "Provider Hub: could not release the pools of %s after it was switched off",
+            provider_id,
+        )
 
 
 def runtime_provider_configs() -> dict[str, dict[str, Any]]:
     state = load_state()
     configs = {}
     for provider_id, installation in (state.get("installations") or {}).items():
-        if not isinstance(installation, dict) or kind_of(installation) != SUBTITLE_PROVIDER:
+        if (
+            not isinstance(installation, dict)
+            or kind_of(installation) != SUBTITLE_PROVIDER
+        ):
             continue
         # The active provider class is keyed off ``active_version`` and stays
         # registered until restart, even while an update or removal is staged.
@@ -2879,8 +3519,14 @@ def runtime_provider_configs() -> dict[str, dict[str, Any]]:
         # to the class that took its id back (a built-in a plugin had replaced). The registry is what says whose
         # class holds the id: a row that still names a release (a revocation lifted without a restart, an install
         # over a removal) is not enough.
-        if (installation.get("blocked") or release_settings.provider_restore_pending(installation)
-                or (installation.get("state") == "removed" and not installation.get("pending_restart"))):
+        if (
+            installation.get("blocked")
+            or release_settings.provider_restore_pending(installation)
+            or (
+                installation.get("state") == "removed"
+                and not installation.get("pending_restart")
+            )
+        ):
             continue
         from .registry import is_plugin_class
 
@@ -2913,6 +3559,7 @@ def _settings_section_supplies(provider_id: str, field: str) -> bool:
     the block agrees with what the worker would actually receive."""
     try:
         from app.config import settings
+
         section = settings.get(str(provider_id), {}) if hasattr(settings, "get") else {}
         if not hasattr(section, "get"):
             return False
@@ -2921,8 +3568,9 @@ def _settings_section_supplies(provider_id: str, field: str) -> bool:
         return False
 
 
-def _unsatisfied_secret_fields(provider_id: str, installation: dict[str, Any],
-                               state: dict[str, Any] | None = None) -> set[str]:
+def _unsatisfied_secret_fields(
+    provider_id: str, installation: dict[str, Any], state: dict[str, Any] | None = None
+) -> set[str]:
     """The installation's secret fields whose stored value will not
     decrypt and whose settings section supplies no live value either:
     exactly the ones that leave the provider without a credential."""
@@ -2969,8 +3617,11 @@ def missing_required_fields(installation: dict[str, Any]) -> list[str]:
         # The runtime applies a schema default only when the key is absent, so
         # a field the user saved empty does not fall back to its default.
         declared = properties.get(field)
-        if (field not in config and isinstance(declared, dict)
-                and declared.get("default") not in (None, "", [], {})):
+        if (
+            field not in config
+            and isinstance(declared, dict)
+            and declared.get("default") not in (None, "", [], {})
+        ):
             continue
         if _settings_section_supplies(provider_id, field):
             continue
@@ -2991,6 +3642,7 @@ _BLOCK_CACHE: dict[str, Any] = {"key": None, "state": None}
 def _block_cache_key() -> tuple:
     """The identity of state.json as this process sees it right now."""
     from .state import state_file, state_version
+
     try:
         path = state_file()
         stat = path.stat()
@@ -3017,9 +3669,9 @@ def _decrypt_block_state(cache_key: tuple) -> dict[str, Any]:
         return _BLOCK_CACHE["state"]
     state = load_state()
     block: dict[str, Any] = {
-        "declared": {},      # provider_id -> fields the active manifest declares
-        "starved": {},       # provider_id -> declared fields with no working stored value
-        "working": {},       # provider_id -> secret fields with a working stored value
+        "declared": {},  # provider_id -> fields the active manifest declares
+        "starved": {},  # provider_id -> declared fields with no working stored value
+        "working": {},  # provider_id -> secret fields with a working stored value
         "restoring": set(),  # provider ids whose previous settings have not been applied
     }
     for provider_id, installation in (state.get("installations") or {}).items():
@@ -3034,11 +3686,14 @@ def _decrypt_block_state(cache_key: tuple) -> dict[str, Any]:
         if not isinstance(active_manifest, dict):
             active_manifest = {}
         from secret_store.registry import _manifest_field_names, manifest_secret_fields
+
         block["declared"][key] = _manifest_field_names(active_manifest)
         effective, undecryptable = _effective_installation_config(installation, state)
         block["starved"][key] = set(undecryptable)
         working = set()
-        for field in manifest_secret_fields(active_manifest) | _retained_secret_fields(key, state):
+        for field in manifest_secret_fields(active_manifest) | _retained_secret_fields(
+            key, state
+        ):
             value = effective.get(field)
             if value not in (None, "") and field not in undecryptable:
                 working.add(field)
@@ -3093,7 +3748,9 @@ def runtime_blocked_provider_ids() -> set[str]:
     return decrypt_blocked_provider_ids() | block["restoring"]
 
 
-def list_installations(redact: bool = True, *, kind: str | None = None) -> list[dict[str, Any]]:
+def list_installations(
+    redact: bool = True, *, kind: str | None = None
+) -> list[dict[str, Any]]:
     """Installations of one kind, or of every kind when ``kind`` is None."""
     from . import runtime_status
 
@@ -3109,7 +3766,9 @@ def list_installations(redact: bool = True, *, kind: str | None = None) -> list[
         if kind_of(provider) not in known_kinds():
             logging.getLogger(__name__).warning(
                 "Skipping installation %s: kind %s is not defined by this build",
-                provider.get("provider_id"), kind_of(provider))
+                provider.get("provider_id"),
+                kind_of(provider),
+            )
             continue
         item = dict(_with_origin(provider, state))
         status = runtime_status.get(item.get("provider_id"))
@@ -3130,6 +3789,7 @@ def dismiss_review_notice(provider_id: str) -> bool:
     what it may do. Dismissing it clears the flag on the record itself, so it stays dismissed from any browser.
     False when there is no such installation.
     """
+
     def clear(state: dict[str, Any]) -> bool:
         provider = (state.get("installations") or {}).get(provider_id)
         if not isinstance(provider, dict):
@@ -3154,7 +3814,9 @@ def get_provider(provider_id: str, redact: bool = True) -> dict[str, Any] | None
     return _redact_installation(provider) if redact else provider
 
 
-def _record_provider_last_error(provider_id: str, message: str | None, python_path: str | None = None) -> None:
+def _record_provider_last_error(
+    provider_id: str, message: str | None, python_path: str | None = None
+) -> None:
     # The message is an exception's text, which for a worker failure is the
     # plugin's own words: it is stored in state, shown by the API and read
     # by the next boot, so it is masked and cut at this one write.
@@ -3184,17 +3846,32 @@ def _remove_bundle_runtime_artifacts(bundle_path: Path) -> None:
         shutil.rmtree(cache_dir, ignore_errors=True)
 
 
-def _blocked_connection_result(provider_id: str, provider: dict[str, Any], job) -> dict[str, Any]:
+def _blocked_connection_result(
+    provider_id: str, provider: dict[str, Any], job
+) -> dict[str, Any]:
     """The answer for a plugin that was not started because what it relies on is not running."""
-    message = provider.get("blocked_reason") or provider.get("last_error") or (
-        "This plugin was not started because what it relies on is not running.")
+    message = (
+        provider.get("blocked_reason")
+        or provider.get("last_error")
+        or ("This plugin was not started because what it relies on is not running.")
+    )
     job.data["state"] = "failed"
     job.update(error=message, message=message, details={"status": "blocked"})
-    return {"provider_id": provider_id, "ok": False, "status": "blocked", "message": message}
+    return {
+        "provider_id": provider_id,
+        "ok": False,
+        "status": "blocked",
+        "message": message,
+    }
 
 
-def _request_connection_health(client, provider_id: str, bundle_path: Path, deadline: float,
-                               probe_files: contextlib.ExitStack):
+def _request_connection_health(
+    client,
+    provider_id: str,
+    bundle_path: Path,
+    deadline: float,
+    probe_files: contextlib.ExitStack,
+):
     """Bound the caller's wait while the temporary client owns its cleanup."""
     _snapshot_time_left(deadline)
     with _PROBE_COPIES_LOCK:
@@ -3212,12 +3889,19 @@ def _request_connection_health(client, provider_id: str, bundle_path: Path, dead
         try:
             with contextlib.ExitStack() as cleanup:
                 cleanup.callback(forget_probe)
-                cleanup.callback(release_when_gone, client, resources.close,
-                                 f"the connection test of {provider_id}", budget=0)
+                cleanup.callback(
+                    release_when_gone,
+                    client,
+                    resources.close,
+                    f"the connection test of {provider_id}",
+                    budget=0,
+                )
                 cleanup.callback(_remove_bundle_runtime_artifacts, bundle_path)
                 cleanup.callback(client.stop)
                 client.request_deadline = deadline
-                result = client.request("health", {}, timeout=_snapshot_time_left(deadline))
+                result = client.request(
+                    "health", {}, timeout=_snapshot_time_left(deadline)
+                )
         except BaseException as error:
             completed.set_exception(error)
         else:
@@ -3226,7 +3910,9 @@ def _request_connection_health(client, provider_id: str, bundle_path: Path, dead
     # Process creation can be uninterruptible. A timed-out caller leaves the
     # request thread in charge of stopping the worker and releasing its files.
     try:
-        threading.Thread(target=run, name="plugin-connection-probe", daemon=True).start()
+        threading.Thread(
+            target=run, name="plugin-connection-probe", daemon=True
+        ).start()
     except RuntimeError as error:
         try:
             resources.close()
@@ -3244,12 +3930,15 @@ def test_provider_connection(provider_id: str) -> dict[str, Any] | None:
 
     target_name = provider.get("name") or provider_id
 
-    with record_job(
-        "test_connection",
-        target_kind="provider",
-        target_id=provider_id,
-        target_name=target_name,
-    ) as job, contextlib.ExitStack() as probe_files:
+    with (
+        record_job(
+            "test_connection",
+            target_kind="provider",
+            target_id=provider_id,
+            target_name=target_name,
+        ) as job,
+        contextlib.ExitStack() as probe_files,
+    ):
         if provider.get("pending_restart") or provider.get("state") != "active":
             job.update(
                 message="Restart Bazarr+ before testing this staged plugin",
@@ -3262,9 +3951,13 @@ def test_provider_connection(provider_id: str) -> dict[str, Any] | None:
                 "message": "Restart Bazarr+ before testing this staged plugin",
             }
         if release_settings.provider_restore_pending(provider):
-            return _blocked_connection_result(provider_id, {
-                "blocked_reason": "The previous provider settings have not finished restoring",
-            }, job)
+            return _blocked_connection_result(
+                provider_id,
+                {
+                    "blocked_reason": "The previous provider settings have not finished restoring",
+                },
+                job,
+            )
         if provider.get("blocked"):
             return _blocked_connection_result(provider_id, provider, job)
 
@@ -3280,7 +3973,9 @@ def test_provider_connection(provider_id: str) -> dict[str, Any] | None:
                 active_path = provider.get("active_path")
                 python_path = provider.get("python_path")
                 if python_path:
-                    probe_files.callback(hold_environment(env_registry.env_dir_of(python_path)))
+                    probe_files.callback(
+                        hold_environment(env_registry.env_dir_of(python_path))
+                    )
 
             if not isinstance(manifest_data, dict):
                 raise ProviderHubInstallError("active manifest is missing")
@@ -3301,20 +3996,35 @@ def test_provider_connection(provider_id: str) -> dict[str, Any] | None:
             if refusal:
                 raise ProviderHubInstallError(refusal)
             root = provider_hub_dir()
-            runtime = seed.resolve_paths(root, manifest.raw, active_path, python_path,
-                                         require_signed=provider.get(releases.ACTIVE_SIGNED_SEED) is True)
+            runtime = seed.resolve_paths(
+                root,
+                manifest.raw,
+                active_path,
+                python_path,
+                require_signed=provider.get(releases.ACTIVE_SIGNED_SEED) is True,
+            )
             if runtime is None:
-                if seed.is_runtime_path(active_path) or seed.is_runtime_path(python_path):
+                if seed.is_runtime_path(active_path) or seed.is_runtime_path(
+                    python_path
+                ):
                     env_registry.mark_needs_repair(provider_id, python_path)
-                    raise ProviderHubInstallError("the active bundle and Python environment could not be verified")
+                    raise ProviderHubInstallError(
+                        "the active bundle and Python environment could not be verified"
+                    )
                 if validated_interpreter(root, python_path) is None:
-                    raise ProviderHubInstallError("provider Python path is not one of the hub's environments")
+                    raise ProviderHubInstallError(
+                        "provider Python path is not one of the hub's environments"
+                    )
                 env_registry.mark_needs_repair(provider_id, python_path)
-                raise ProviderHubInstallError("active bundle path is not one of the hub's bundles")
+                raise ProviderHubInstallError(
+                    "active bundle path is not one of the hub's bundles"
+                )
             bundle_path, interpreter = runtime
             _verify_bundle_for_run(manifest, bundle_path)
 
-            data = _probe_release_data(provider_id, provider, probe_files, deadline=deadline)
+            data = _probe_release_data(
+                provider_id, provider, probe_files, deadline=deadline
+            )
             timeout = _snapshot_time_left(deadline)
             # A late data snapshot leaves too little time to judge worker health.
             if data is not None and timeout < PROBE_TIMEOUT / 2:
@@ -3326,15 +4036,27 @@ def test_provider_connection(provider_id: str) -> dict[str, Any] | None:
                 env={
                     "BAZARR_PROVIDER_HUB_BUNDLE": str(bundle_path),
                     "BAZARR_PROVIDER_HUB_MANIFEST": json.dumps(manifest.raw),
-                    **({"BAZARR_PLUGIN_DATA_DIR": str(data)} if data is not None else {}),
+                    **(
+                        {"BAZARR_PLUGIN_DATA_DIR": str(data)}
+                        if data is not None
+                        else {}
+                    ),
                 },
             )
             try:
-                result = _request_connection_health(client, provider_id, bundle_path, deadline, probe_files)
+                result = _request_connection_health(
+                    client, provider_id, bundle_path, deadline, probe_files
+                )
                 _snapshot_time_left(deadline)
             except Exception as error:
-                if (time.monotonic() >= deadline or isinstance(error, (datadir.SnapshotBusy, WorkerBusy, TimeoutError))
-                        or isinstance(error, WorkerError) and error.code == "timeout"):
+                if (
+                    time.monotonic() >= deadline
+                    or isinstance(
+                        error, (datadir.SnapshotBusy, WorkerBusy, TimeoutError)
+                    )
+                    or isinstance(error, WorkerError)
+                    and error.code == "timeout"
+                ):
                     raise datadir.SnapshotBusy(_PLUGIN_BUSY) from error
                 # The worker could not start or answer here, which is what a
                 # missing, stale or foreign environment looks like.
@@ -3377,6 +4099,7 @@ def _built_in_provider_ids() -> set[str]:
     provider_ids = set(provider_registry.names())
     try:
         from .registry import _REGISTERED_PROVIDER_HUB_IDS
+
         provider_ids = provider_ids - _REGISTERED_PROVIDER_HUB_IDS
     except Exception:
         pass
@@ -3392,9 +4115,15 @@ def _manifest_provider_id(manifest: dict[str, Any]) -> str:
 
 
 PLUGIN_KIND_NOT_INSTALLED_REASON = "This Bazarr+ does not install this kind of plugin."
-NEW_KIND_OFFICIAL_ONLY_REASON = "Only the official catalog can install this kind of plugin."
-LOCAL_PACKAGE_KIND_REASON = "A local subtitle provider package can only contain a subtitle provider."
-RESERVED_BUILT_IN_PLUGIN_ID_REASON = "This plugin id is reserved for a built-in Bazarr+ integration."
+NEW_KIND_OFFICIAL_ONLY_REASON = (
+    "Only the official catalog can install this kind of plugin."
+)
+LOCAL_PACKAGE_KIND_REASON = (
+    "A local subtitle provider package can only contain a subtitle provider."
+)
+RESERVED_BUILT_IN_PLUGIN_ID_REASON = (
+    "This plugin id is reserved for a built-in Bazarr+ integration."
+)
 
 
 def _kind_for_manifest(manifest: Any):
@@ -3415,7 +4144,9 @@ def _kind_for_manifest(manifest: Any):
     return kind
 
 
-def _validation_built_in_provider_ids(manifest: dict[str, Any], trusted: bool) -> set[str]:
+def _validation_built_in_provider_ids(
+    manifest: dict[str, Any], trusted: bool
+) -> set[str]:
     return validation_built_in_provider_ids(
         _manifest_provider_id(manifest),
         _built_in_provider_ids(),
@@ -3455,7 +4186,8 @@ def _deadline_request_timeout(deadline: float | None, default: float = 30.0) -> 
 # The channel an install may read its bundle from the mirror for, set while the install of an official
 # source's entry runs. None for every other install, which reads GitHub only.
 _BUNDLE_MIRROR_CHANNEL: contextvars.ContextVar[str | None] = contextvars.ContextVar(
-    "provider_hub_bundle_mirror_channel", default=None)
+    "provider_hub_bundle_mirror_channel", default=None
+)
 
 
 # The largest single bundle file read through the origins. The old fetch had no limit, and no file of the
@@ -3472,13 +4204,20 @@ def _bundle_mirror_channel(state: dict[str, Any], source_id: str | None) -> str 
     if not is_official_catalog_source(source_id) or not _fallback_setting_on():
         return None
     source = (state.get("catalog_sources") or {}).get(source_id)
-    if not isinstance(source, dict) or source.get("dev_ref") or source.get("official") is False:
+    if (
+        not isinstance(source, dict)
+        or source.get("dev_ref")
+        or source.get("official") is False
+    ):
         return None
     return catalog_feed.CHANNEL_MAIN
 
 
 def _fetch_github_bundle_file(
-    manifest, relative_path: str, deadline: float | None = None, route: "transport.JobRoute | None" = None,
+    manifest,
+    relative_path: str,
+    deadline: float | None = None,
+    route: "transport.JobRoute | None" = None,
 ) -> bytes:
     bundled = floor.bundle_file(manifest, relative_path)
     if bundled is not None:
@@ -3488,12 +4227,21 @@ def _fetch_github_bundle_file(
     repo_name = str(manifest.source_repo)
     key = transport.FetchKey(repo_name, channel or "", manifest.source_commit, raw_path)
     # A file whose path the origins cannot address is read from GitHub the old way, mirror or not.
-    if (channel is not None and repo_name.lower() in transport.OFFICIAL_MIRRORS
-            and transport.key_is_addressable(key)):
+    if (
+        channel is not None
+        and repo_name.lower() in transport.OFFICIAL_MIRRORS
+        and transport.key_is_addressable(key)
+    ):
         content = transport.fetch_with_fallback(
-            transport.origins_for(repo_name), key, surface=transport.SURFACE_BUNDLE, official=True,
-            allow_fallback=True, route=route if route is not None else transport.JobRoute(),
-            timeout=_deadline_request_timeout(deadline), max_bytes=_BUNDLE_FILE_MAX_BYTES).content
+            transport.origins_for(repo_name),
+            key,
+            surface=transport.SURFACE_BUNDLE,
+            official=True,
+            allow_fallback=True,
+            route=route if route is not None else transport.JobRoute(),
+            timeout=_deadline_request_timeout(deadline),
+            max_bytes=_BUNDLE_FILE_MAX_BYTES,
+        ).content
     else:
         response = requests.get(
             _github_raw_url(manifest, relative_path),
@@ -3502,7 +4250,9 @@ def _fetch_github_bundle_file(
         response.raise_for_status()
         content = response.content
     if not isinstance(content, bytes):
-        raise ProviderHubInstallError(f"GitHub returned invalid content for {relative_path}")
+        raise ProviderHubInstallError(
+            f"GitHub returned invalid content for {relative_path}"
+        )
     return content
 
 
@@ -3521,16 +4271,24 @@ def _fetch_bundle(manifest, deadline: float | None = None) -> Path:
         return target
 
     target.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix=".stage-", dir=str(target.parent)) as tmp_dir:
+    with tempfile.TemporaryDirectory(
+        prefix=".stage-", dir=str(target.parent)
+    ) as tmp_dir:
         tmp_path = Path(tmp_dir)
         # One install is one job: it moves to the mirror at most once, whichever file meets the failure.
-        route = transport.JobRoute() if _BUNDLE_MIRROR_CHANNEL.get() is not None else None
+        route = (
+            transport.JobRoute() if _BUNDLE_MIRROR_CHANNEL.get() is not None else None
+        )
         for relative_path in manifest.files:
             destination = tmp_path / relative_path
             destination.parent.mkdir(parents=True, exist_ok=True)
             fetched = (
-                _fetch_github_bundle_file(manifest, relative_path, deadline=deadline) if route is None
-                else _fetch_github_bundle_file(manifest, relative_path, deadline=deadline, route=route))
+                _fetch_github_bundle_file(manifest, relative_path, deadline=deadline)
+                if route is None
+                else _fetch_github_bundle_file(
+                    manifest, relative_path, deadline=deadline, route=route
+                )
+            )
             destination.write_bytes(fetched)
 
         _write_manifest_file(manifest, tmp_path)
@@ -3546,7 +4304,9 @@ def _fetch_bundle(manifest, deadline: float | None = None) -> Path:
 def _cached_bundle(manifest, _deadline: float | None = None) -> Path:
     target = validated_bundle_path(provider_hub_dir(), _bundle_path_for(manifest))
     if target is None or not target.is_dir():
-        raise ProviderHubInstallError("The verified release bundle is not cached locally.")
+        raise ProviderHubInstallError(
+            "The verified release bundle is not cached locally."
+        )
     _remove_bundle_runtime_artifacts(target)
     verify_bundle_tree(manifest, target)
     return target
@@ -3590,7 +4350,9 @@ def _safe_extract_zip(package: bytes | str | Path, dest: Path) -> None:
     try:
         archive = zipfile.ZipFile(source)
     except zipfile.BadZipFile as error:
-        raise ProviderHubInstallError("uploaded package is not a valid .zip archive") from error
+        raise ProviderHubInstallError(
+            "uploaded package is not a valid .zip archive"
+        ) from error
     except OSError as error:
         raise ProviderHubInstallError("uploaded package could not be read") from error
     with archive:
@@ -3599,7 +4361,10 @@ def _safe_extract_zip(package: bytes | str | Path, dest: Path) -> None:
         # cannot fill the disk or stall the install.
         if len(infos) > _LOCAL_PACKAGE_MAX_MEMBERS:
             raise ProviderHubInstallError("package contains too many files")
-        if sum(max(0, info.file_size) for info in infos) > _LOCAL_PACKAGE_MAX_TOTAL_BYTES:
+        if (
+            sum(max(0, info.file_size) for info in infos)
+            > _LOCAL_PACKAGE_MAX_TOTAL_BYTES
+        ):
             raise ProviderHubInstallError("package is too large")
         for member in infos:
             name = member.filename
@@ -3641,7 +4406,9 @@ def _find_local_manifest(extracted: Path) -> tuple[dict[str, Any], Path]:
         key=lambda path: (len(path.parts), manifest_names.index(path.name)),
     )
     if not candidates:
-        raise ProviderHubInstallError("package must contain a plugin.json or provider.json manifest")
+        raise ProviderHubInstallError(
+            "package must contain a plugin.json or provider.json manifest"
+        )
     manifest_file = candidates[0]
     same_dir = [path for path in candidates if path.parent == manifest_file.parent]
     if len(same_dir) > 1:
@@ -3649,7 +4416,9 @@ def _find_local_manifest(extracted: Path) -> tuple[dict[str, Any], Path]:
     try:
         manifest = json.loads(manifest_file.read_text(encoding="utf-8"))
     except (OSError, ValueError) as error:
-        raise ProviderHubInstallError(f"invalid manifest in package: {error}") from error
+        raise ProviderHubInstallError(
+            f"invalid manifest in package: {error}"
+        ) from error
     if not isinstance(manifest, dict):
         raise ProviderHubInstallError("package manifest must be a JSON object")
     return manifest, manifest_file.parent
@@ -3664,12 +4433,16 @@ def _stage_local_bundle(validated, source_dir: Path) -> Path:
         return target
 
     target.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix=".stage-", dir=str(target.parent)) as tmp_dir:
+    with tempfile.TemporaryDirectory(
+        prefix=".stage-", dir=str(target.parent)
+    ) as tmp_dir:
         tmp_path = Path(tmp_dir)
         for relative_path in validated.files:
             source_file = source_dir / relative_path
             if not source_file.is_file():
-                raise ProviderHubInstallError(f"package is missing declared file: {relative_path}")
+                raise ProviderHubInstallError(
+                    f"package is missing declared file: {relative_path}"
+                )
             destination = tmp_path / relative_path
             destination.parent.mkdir(parents=True, exist_ok=True)
             destination.write_bytes(source_file.read_bytes())
@@ -3714,17 +4487,22 @@ def _catalog_binding(
             continue
         if source_id is not None and entry.get("source") != source_id:
             continue
-        entry_manifest = entry.get("manifest") if isinstance(entry.get("manifest"), dict) else {}
+        entry_manifest = (
+            entry.get("manifest") if isinstance(entry.get("manifest"), dict) else {}
+        )
         if _trust_manifest(entry_manifest) != _trust_manifest(manifest):
             continue
-        trusted = bool(catalog_source_for_entry(sources, entry).get("trusted", False)) and bool(
-            entry.get("trusted", False))
+        trusted = bool(
+            catalog_source_for_entry(sources, entry).get("trusted", False)
+        ) and bool(entry.get("trusted", False))
         if binding is None or (trusted and not binding[1]):
             binding = (entry.get("source"), trusted)
     return binding or (None, False)
 
 
-def _manifest_catalog_list(manifest: dict[str, Any], state: dict[str, Any], source_id: str | None) -> str:
+def _manifest_catalog_list(
+    manifest: dict[str, Any], state: dict[str, Any], source_id: str | None
+) -> str:
     """The catalog list the entry ``manifest`` equals is stored under.
 
     A manifest no entry holds installs untrusted with no source and gets no updates,
@@ -3732,12 +4510,20 @@ def _manifest_catalog_list(manifest: dict[str, Any], state: dict[str, Any], sour
     """
     provider_id = manifest_provider_id(manifest)
     for entry in (state.get("catalog_entries") or {}).values():
-        if (isinstance(entry, dict) and isinstance(entry.get("manifest"), dict)
-                and entry.get("provider_id") == provider_id and entry.get("version") == manifest.get("version")
-                and (source_id is None or entry.get("source") == source_id)
-                and _trust_manifest(entry["manifest"]) == _trust_manifest(manifest)):
+        if (
+            isinstance(entry, dict)
+            and isinstance(entry.get("manifest"), dict)
+            and entry.get("provider_id") == provider_id
+            and entry.get("version") == manifest.get("version")
+            and (source_id is None or entry.get("source") == source_id)
+            and _trust_manifest(entry["manifest"]) == _trust_manifest(manifest)
+        ):
             return entry.get("catalog_list") or CATALOG_LIST_PROVIDERS
-    return CATALOG_LIST_PLUGINS if manifest.get("schema_version") == 2 else CATALOG_LIST_PROVIDERS
+    return (
+        CATALOG_LIST_PLUGINS
+        if manifest.get("schema_version") == 2
+        else CATALOG_LIST_PROVIDERS
+    )
 
 
 RESERVED_ID_REASON = (
@@ -3765,10 +4551,16 @@ def _reserved_provider_ids(state: dict[str, Any]) -> set[str]:
     )
 
 
-def _supply_refusal(state: dict[str, Any], source_id: str = OFFICIAL_CATALOG_SOURCE_ID) -> str | None:
+def _supply_refusal(
+    state: dict[str, Any], source_id: str = OFFICIAL_CATALOG_SOURCE_ID
+) -> str | None:
     """Why nothing installs from ``source_id``'s cached catalog right now, or None."""
     official = (state.get("catalog_sources") or {}).get(source_id)
-    return catalog_feed.supply_refusal(state, official) if isinstance(official, dict) else None
+    return (
+        catalog_feed.supply_refusal(state, official)
+        if isinstance(official, dict)
+        else None
+    )
 
 
 def _source_may_carry_new_kinds(state: dict[str, Any], source_id: str | None) -> bool:
@@ -3807,12 +4599,16 @@ def _revocations_stale(
     for channel in channels:
         accepted = catalog_feed.stored_record(state, channel, source_id).signed_version
         held = lists.get(channel)
-        if accepted is not None and (held is None or (held.signed_version or 0) < accepted):
+        if accepted is not None and (
+            held is None or (held.signed_version or 0) < accepted
+        ):
             stale.append(channel)
     return stale
 
 
-def _revocation_text(build, found: revocation.Revocation, name: Any, version: Any, *extra: Any) -> str:
+def _revocation_text(
+    build, found: revocation.Revocation, name: Any, version: Any, *extra: Any
+) -> str:
     """A revocation text with the reason masked of anything that looks like a credential, within the message limit."""
     if found.reason:
         found = revocation.with_reason(found, scrub_text(found.reason))
@@ -3820,7 +4616,11 @@ def _revocation_text(build, found: revocation.Revocation, name: Any, version: An
 
 
 def _revocation_refusal(
-    state: dict[str, Any], provider_id: Any, version: Any = None, name: Any = None, action: str = "installed",
+    state: dict[str, Any],
+    provider_id: Any,
+    version: Any = None,
+    name: Any = None,
+    action: str = "installed",
 ) -> str | None:
     """Why the official catalog's revocation list keeps ``version`` of ``provider_id`` from being ``action``, or None.
 
@@ -3831,12 +4631,18 @@ def _revocation_refusal(
     found = revocation.lookup(_revocations(state), provider_id, version)
     if found is None:
         return None
-    return _revocation_text(revocation.refusal, found, name or provider_id, version, action)
+    return _revocation_text(
+        revocation.refusal, found, name or provider_id, version, action
+    )
 
 
 def _install_refusal(
-    state: dict[str, Any], source_id: str | None, provider_id: Any, kind: str = SUBTITLE_PROVIDER,
-    version: Any = None, name: Any = None,
+    state: dict[str, Any],
+    source_id: str | None,
+    provider_id: Any,
+    kind: str = SUBTITLE_PROVIDER,
+    version: Any = None,
+    name: Any = None,
 ) -> str | None:
     revoked = _revocation_refusal(state, provider_id, version, name)
     if revoked:
@@ -3845,7 +4651,9 @@ def _install_refusal(
         return RESERVED_BUILT_IN_PLUGIN_ID_REASON
     if kind != SUBTITLE_PROVIDER and not _source_may_carry_new_kinds(state, source_id):
         return NEW_KIND_OFFICIAL_ONLY_REASON
-    if not is_official_catalog_source(source_id) and str(provider_id) in _reserved_provider_ids(state):
+    if not is_official_catalog_source(source_id) and str(
+        provider_id
+    ) in _reserved_provider_ids(state):
         return RESERVED_ID_REASON
     if is_official_catalog_source(source_id):
         source = (state.get("catalog_sources") or {}).get(source_id) or {}
@@ -3868,13 +4676,20 @@ def _entry_usable(state: dict[str, Any], host: HostFacts):
     can run it and its kind accepts its manifest. The rule a dependency is chosen by, as the plugin is."""
 
     def usable(entry: dict[str, Any]) -> bool:
-        if _install_refusal(state, entry.get("source"), entry.get("provider_id"), catalog_kind_of(entry),
-                            entry.get("version")):
+        if _install_refusal(
+            state,
+            entry.get("source"),
+            entry.get("provider_id"),
+            catalog_kind_of(entry),
+            entry.get("version"),
+        ):
             return False
         if _host_refusal(entry, host) is not None:
             return False
         try:
-            get_kind(catalog_kind_of(entry)).validate_manifest(entry["manifest"], bool(entry.get("trusted", False)))
+            get_kind(catalog_kind_of(entry)).validate_manifest(
+                entry["manifest"], bool(entry.get("trusted", False))
+            )
         except Exception:
             return False
         return True
@@ -3882,12 +4697,16 @@ def _entry_usable(state: dict[str, Any], host: HostFacts):
     return usable
 
 
-def _closure_of(state: dict[str, Any], entry: dict[str, Any], host: HostFacts | None = None):
+def _closure_of(
+    state: dict[str, Any], entry: dict[str, Any], host: HostFacts | None = None
+):
     host = host or current_host()
     return closure.resolve_closure(state, entry, _entry_usable(state, host))
 
 
-def _closure_refusal(state: dict[str, Any], entry: dict[str, Any], host: HostFacts | None = None) -> str | None:
+def _closure_refusal(
+    state: dict[str, Any], entry: dict[str, Any], host: HostFacts | None = None
+) -> str | None:
     """Why the dependencies of ``entry`` do not resolve here, or None when they do or it has none."""
     if not closure.has_needs(entry.get("manifest")):
         return None
@@ -3919,8 +4738,14 @@ def _verify_bundle_for_run(manifest, bundle_path: Path) -> None:
     verify_bundle_tree(manifest, bundle_path)
 
 
-def _smoke_validate_worker(manifest, bundle_path: Path, python_path: Path, timeout: float = 10.0,
-                           *, data_dir: Path | None = None) -> None:
+def _smoke_validate_worker(
+    manifest,
+    bundle_path: Path,
+    python_path: Path,
+    timeout: float = 10.0,
+    *,
+    data_dir: Path | None = None,
+) -> None:
     _verify_bundle_for_run(manifest, bundle_path)
     runner = Path(__file__).with_name("worker_runner.py")
     # The environment is held for as long as the worker may run, which can be
@@ -3934,7 +4759,11 @@ def _smoke_validate_worker(manifest, bundle_path: Path, python_path: Path, timeo
             env={
                 "BAZARR_PROVIDER_HUB_BUNDLE": str(bundle_path),
                 "BAZARR_PROVIDER_HUB_MANIFEST": json.dumps(manifest.raw),
-                **({"BAZARR_PLUGIN_DATA_DIR": str(data_dir)} if data_dir is not None else {}),
+                **(
+                    {"BAZARR_PLUGIN_DATA_DIR": str(data_dir)}
+                    if data_dir is not None
+                    else {}
+                ),
             },
         )
         client.request("health", {}, timeout=timeout)
@@ -3955,7 +4784,8 @@ def _smoke_validate_worker(manifest, bundle_path: Path, python_path: Path, timeo
                 finally:
                     if data_dir is not None and not stopped:
                         raise datadir.ProbeWorkerUnconfirmed(
-                            "The health check could not stop every process using plugin data")
+                            "The health check could not stop every process using plugin data"
+                        )
 
 
 def _catalog_list_field(catalog_list: str | None) -> dict[str, str]:
@@ -3978,7 +4808,11 @@ def _installed_catalog_list(installation: dict[str, Any]) -> str:
     for key in ("manifest", "staged_manifest"):
         manifest = installation.get(key)
         if isinstance(manifest, dict):
-            return CATALOG_LIST_PLUGINS if manifest.get("schema_version") == 2 else CATALOG_LIST_PROVIDERS
+            return (
+                CATALOG_LIST_PLUGINS
+                if manifest.get("schema_version") == 2
+                else CATALOG_LIST_PROVIDERS
+            )
     return CATALOG_LIST_PROVIDERS
 
 
@@ -3999,8 +4833,9 @@ def _abandon_staged_catalog_list(installation: dict[str, Any]) -> None:
         installation.pop("catalog_list", None)
 
 
-def _abandon_staged_release(state: dict[str, Any], plugin_id: str,
-                            installation: dict[str, Any], message: str) -> None:
+def _abandon_staged_release(
+    state: dict[str, Any], plugin_id: str, installation: dict[str, Any], message: str
+) -> None:
     """Drop a staged release that will not activate and record why. The active release, if any, stays."""
     installation["last_error"] = message
     installation.pop(releases.STAGED_ROLLBACK, None)
@@ -4010,7 +4845,9 @@ def _abandon_staged_release(state: dict[str, Any], plugin_id: str,
     installation["staged_path"] = None
     installation["staged_python_path"] = None
     installation["staged_manifest"] = None
-    if installation.pop("migration_install", None) is not None and not installation.get("active_version"):
+    if installation.pop("migration_install", None) is not None and not installation.get(
+        "active_version"
+    ):
         installation.pop("review_pending", None)
     installation.pop("staged_supplied_by", None)
     installation.pop(releases.STAGED_SIGNED_SEED, None)
@@ -4022,21 +4859,39 @@ def _abandon_staged_release(state: dict[str, Any], plugin_id: str,
     installation[releases.FAIL_STAGED] = message
 
 
-def _drop_revoked_staged(state: dict[str, Any], revocations: tuple[revocation.Revocation, ...]) -> bool:
+def _drop_revoked_staged(
+    state: dict[str, Any], revocations: tuple[revocation.Revocation, ...]
+) -> bool:
     """Drop each staged release the revocation list names, so it never activates."""
     changed = False
     for plugin_id, row in state["installations"].items():
-        if not isinstance(row, dict) or row.get("state") != "staged" or not row.get("staged_version"):
+        if (
+            not isinstance(row, dict)
+            or row.get("state") != "staged"
+            or not row.get("staged_version")
+        ):
             continue
         found = revocation.lookup(revocations, plugin_id, row.get("staged_version"))
         if found is not None:
-            _abandon_staged_release(state, plugin_id, row, _revocation_text(
-                revocation.refusal, found, row.get("name") or plugin_id, row["staged_version"], "installed"))
+            _abandon_staged_release(
+                state,
+                plugin_id,
+                row,
+                _revocation_text(
+                    revocation.refusal,
+                    found,
+                    row.get("name") or plugin_id,
+                    row["staged_version"],
+                    "installed",
+                ),
+            )
             changed = True
     return changed
 
 
-def _hold_revoked_installations(state: dict[str, Any], ancestry: _OfficialAncestry | None = None) -> None:
+def _hold_revoked_installations(
+    state: dict[str, Any], ancestry: _OfficialAncestry | None = None
+) -> None:
     """After a refresh: mark each installed release the list now revokes, release one it no longer does, and
     drop a staged release it names. Nothing else about the installations is judged here, and nothing is stopped
     here: a release of a kind that cannot stop live keeps running, with its settings and its place in the
@@ -4058,16 +4913,30 @@ def _hold_revoked_installations(state: dict[str, Any], ancestry: _OfficialAncest
 
 
 def _clear_staged_data(installation) -> None:
-    for key in ("staged_data_key", "staged_data_fingerprint", "staged_data_from_active",
-                "staged_data_rollback", "data_activation_waiting"):
+    for key in (
+        "staged_data_key",
+        "staged_data_fingerprint",
+        "staged_data_from_active",
+        "staged_data_rollback",
+        "data_activation_waiting",
+    ):
         installation.pop(key, None)
 
 
 def _owned_kept_data(state, entry, source_id, kind, origin) -> bool:
-    return (isinstance(entry, dict) and entry.get("source_id") == source_id and entry.get("kind") == kind
-            and releases.matches_catalog_registration(state, source_id, entry.get("catalog_registration"))
-            and (entry.get("origin") == origin == "local" if source_id is None
-                 else (entry.get("origin") or origin) == origin))
+    return (
+        isinstance(entry, dict)
+        and entry.get("source_id") == source_id
+        and entry.get("kind") == kind
+        and releases.matches_catalog_registration(
+            state, source_id, entry.get("catalog_registration")
+        )
+        and (
+            entry.get("origin") == origin == "local"
+            if source_id is None
+            else (entry.get("origin") or origin) == origin
+        )
+    )
 
 
 def _release_slots(state, plugin_id) -> dict[str, releases.SlotIdentity]:
@@ -4101,28 +4970,52 @@ def _same_release_owner(
 ) -> bool:
     if release is None:
         return False
-    release_source_id = release.source_id if effective_source_id is _UNSET else effective_source_id
+    release_source_id = (
+        release.source_id if effective_source_id is _UNSET else effective_source_id
+    )
     if (release_source_id, release.origin) != (source_id, origin):
         return False
     if origin == "local":
         return True
-    return (origin == "catalog" and isinstance((state.get("catalog_sources") or {}).get(source_id), dict)
-            and release.catalog_registration == releases.catalog_registration(state, release_source_id))
+    return (
+        origin == "catalog"
+        and isinstance((state.get("catalog_sources") or {}).get(source_id), dict)
+        and release.catalog_registration
+        == releases.catalog_registration(state, release_source_id)
+    )
 
 
-def _rollback_owner_recorded(release: releases.SlotIdentity | releases.Release | None) -> bool:
+def _rollback_owner_recorded(
+    release: releases.SlotIdentity | releases.Release | None,
+) -> bool:
     # An old community release with only a source name may belong to a deleted registration.
-    return (release is not None and (release.origin == "local" or is_official_catalog_source(release.source_id)
-                                    or release.catalog_registration is not None))
+    return release is not None and (
+        release.origin == "local"
+        or is_official_catalog_source(release.source_id)
+        or release.catalog_registration is not None
+    )
 
 
 def _active_release_owned(state, row, release: releases.SlotIdentity | None) -> bool:
-    return (release is not None and _same_release_owner(state, release, release.source_id, release.origin)
-            and (release.origin == "local" or release.catalog_registration is not None
-                 or row.get("trust_note") != _SOURCE_REMOVED_NOTE))
+    return (
+        release is not None
+        and _same_release_owner(state, release, release.source_id, release.origin)
+        and (
+            release.origin == "local"
+            or release.catalog_registration is not None
+            or row.get("trust_note") != _SOURCE_REMOVED_NOTE
+        )
+    )
 
 
-_INSTALLATION_SOURCE_FIELDS = ("source_id", "origin", "source_bound", "trusted", "trust_note", "demoted_commit")
+_INSTALLATION_SOURCE_FIELDS = (
+    "source_id",
+    "origin",
+    "source_bound",
+    "trusted",
+    "trust_note",
+    "demoted_commit",
+)
 
 
 def _installation_source(row: dict[str, Any]) -> dict[str, Any]:
@@ -4138,19 +5031,31 @@ def _restore_active_source(state, plugin_id, row) -> None:
     if active is None and not isinstance(state, releases.StateDocument):
         return
     if not _active_release_owned(state, row, active):
-        removed = (row.get("trust_note") == _SOURCE_REMOVED_NOTE
-                   or (active is not None and active.catalog_registration is not None))
+        removed = row.get("trust_note") == _SOURCE_REMOVED_NOTE or (
+            active is not None and active.catalog_registration is not None
+        )
         note = _SOURCE_REMOVED_NOTE if removed else releases.UNKNOWN_CATALOG_SOURCE_NOTE
-        row.update(source_id=None, origin="catalog", source_bound=True, trusted=False, trust_note=note)
+        row.update(
+            source_id=None,
+            origin="catalog",
+            source_bound=True,
+            trusted=False,
+            trust_note=note,
+        )
         row.pop("demoted_commit", None)
         return
     owner = active.source_id, active.origin
     row.pop("demoted_commit", None)
     row.pop("trust_note", None)
     if isinstance(previous, dict) and (
-            (previous.get("source_id"), previous.get("origin")) == owner or (
-                is_official_catalog_source(active.source_id) and previous.get("source_id") is None
-                and previous.get("trust_note") and previous.get("source_bound"))):
+        (previous.get("source_id"), previous.get("origin")) == owner
+        or (
+            is_official_catalog_source(active.source_id)
+            and previous.get("source_id") is None
+            and previous.get("trust_note")
+            and previous.get("source_bound")
+        )
+    ):
         row.update(_installation_source(previous))
         row["trusted"] = bool(previous.get("trusted"))
     else:
@@ -4166,13 +5071,22 @@ def _active_data_path(plugin_id: str, row) -> Path | None:
     root = provider_hub_dir()
     if key:
         return datadir.release_path(root, plugin_id, key)
-    return datadir.legacy_path(root, plugin_id, row.get("manifest")) if row.get("active_version") else None
+    return (
+        datadir.legacy_path(root, plugin_id, row.get("manifest"))
+        if row.get("active_version")
+        else None
+    )
 
 
-def _stage_data_source(state, plugin_id, row, source_id, kind, origin, manifest) -> tuple[Path | None, bool]:
+def _stage_data_source(
+    state, plugin_id, row, source_id, kind, origin, manifest
+) -> tuple[Path | None, bool]:
     active_release = _release_slots(state, plugin_id).get(releases.ACTIVE)
-    if (_active_release_owned(state, row, active_release) and not row.get("delete_release_data")
-            and (active_release.source_id, active_release.origin) == (source_id, origin)):
+    if (
+        _active_release_owned(state, row, active_release)
+        and not row.get("delete_release_data")
+        and (active_release.source_id, active_release.origin) == (source_id, origin)
+    ):
         active = _active_data_path(plugin_id, row)
         if active is not None:
             return active, True
@@ -4202,10 +5116,18 @@ def _staged_installation(
         # list the active version came from is kept so a failed activation can
         # put it back. Staging over a staged update keeps the first one.
         restaged = existing.get("pending_restart") and existing.get("state") == "staged"
-        previous_list = existing.get("previous_catalog_list") if restaged else existing.get("catalog_list")
+        previous_list = (
+            existing.get("previous_catalog_list")
+            if restaged
+            else existing.get("catalog_list")
+        )
         if previous_list:
             previous = {"previous_catalog_list": previous_list}
-        previous_source = existing.get("previous_source") if restaged else _installation_source(existing)
+        previous_source = (
+            existing.get("previous_source")
+            if restaged
+            else _installation_source(existing)
+        )
         if previous_source:
             previous["previous_source"] = previous_source
     return {
@@ -4217,18 +5139,44 @@ def _staged_installation(
         "active_version": existing.get("active_version"),
         "staged_version": validated.version,
         "active_path": existing.get("active_path"),
-        **({"active_data_key": existing["active_data_key"]} if existing.get("active_data_key") else {}),
+        **(
+            {"active_data_key": existing["active_data_key"]}
+            if existing.get("active_data_key")
+            else {}
+        ),
         **{
             field: existing[field]
             for field in _TRANSLATOR_SEED_ROLLBACK_FIELDS.values()
             if existing.get(field)
         },
-        **({_PROVIDER_SEED_ROLLBACK: existing[_PROVIDER_SEED_ROLLBACK]} if existing.get(_PROVIDER_SEED_ROLLBACK) else {}),
-        **({_PENDING_ROLLBACK_HOOK: existing[_PENDING_ROLLBACK_HOOK]} if _PENDING_ROLLBACK_HOOK in existing else {}),
-        **({release_settings.RETAINED: existing[release_settings.RETAINED]} if release_settings.RETAINED in existing else {}),
-        **({releases.ACTIVE_SIGNED_SEED: True} if existing.get(releases.ACTIVE_SIGNED_SEED) is True else {}),
-        **({"delete_release_data": True} if existing.get("delete_release_data") else {}),
-        **({"data_worker_cleanup_pending": True} if existing.get("data_worker_cleanup_pending") else {}),
+        **(
+            {_PROVIDER_SEED_ROLLBACK: existing[_PROVIDER_SEED_ROLLBACK]}
+            if existing.get(_PROVIDER_SEED_ROLLBACK)
+            else {}
+        ),
+        **(
+            {_PENDING_ROLLBACK_HOOK: existing[_PENDING_ROLLBACK_HOOK]}
+            if _PENDING_ROLLBACK_HOOK in existing
+            else {}
+        ),
+        **(
+            {release_settings.RETAINED: existing[release_settings.RETAINED]}
+            if release_settings.RETAINED in existing
+            else {}
+        ),
+        **(
+            {releases.ACTIVE_SIGNED_SEED: True}
+            if existing.get(releases.ACTIVE_SIGNED_SEED) is True
+            else {}
+        ),
+        **(
+            {"delete_release_data": True} if existing.get("delete_release_data") else {}
+        ),
+        **(
+            {"data_worker_cleanup_pending": True}
+            if existing.get("data_worker_cleanup_pending")
+            else {}
+        ),
         "python_path": existing.get("python_path"),
         "staged_path": str(bundle_path),
         "staged_python_path": str(staged_python_path),
@@ -4242,19 +5190,47 @@ def _staged_installation(
         "origin": origin,
         "source_id": source_id,
         "source_bound": True,
-        **({"trust_note": _SOURCE_REMOVED_NOTE} if existing.get("trust_note") == _SOURCE_REMOVED_NOTE else {}),
-        "manifest": existing.get("manifest") if existing.get("active_version") else validated.raw,
+        **(
+            {"trust_note": _SOURCE_REMOVED_NOTE}
+            if existing.get("trust_note") == _SOURCE_REMOVED_NOTE
+            else {}
+        ),
+        "manifest": existing.get("manifest")
+        if existing.get("active_version")
+        else validated.raw,
         "enabled": existing.get("enabled", True),
         "config": existing.get("config", {}),
-        **({"review_pending": True} if existing.get("active_version") and existing.get("review_pending") else {}),
+        **(
+            {"review_pending": True}
+            if existing.get("active_version") and existing.get("review_pending")
+            else {}
+        ),
         # What the running release was met by, and whether it was held back, stay with it until the update
         # takes over.
-        **({"supplied_by": existing["supplied_by"]} if existing.get("supplied_by") else {}),
-        **({"blocked": True, "blocked_reason": existing.get("blocked_reason"),
-            **({"blocked_cause": existing["blocked_cause"]} if existing.get("blocked_cause") else {})}
-           if existing.get("blocked") else {}),
+        **(
+            {"supplied_by": existing["supplied_by"]}
+            if existing.get("supplied_by")
+            else {}
+        ),
+        **(
+            {
+                "blocked": True,
+                "blocked_reason": existing.get("blocked_reason"),
+                **(
+                    {"blocked_cause": existing["blocked_cause"]}
+                    if existing.get("blocked_cause")
+                    else {}
+                ),
+            }
+            if existing.get("blocked")
+            else {}
+        ),
         # A release the catalog revoked stays revoked, and is no supplier, until the update takes over.
-        **({"revoked": True, "revoked_reason": existing.get("revoked_reason")} if existing.get("revoked") else {}),
+        **(
+            {"revoked": True, "revoked_reason": existing.get("revoked_reason")}
+            if existing.get("revoked")
+            else {}
+        ),
     }
 
 
@@ -4270,9 +5246,12 @@ def _failed_installation(
 ):
     existing = existing if isinstance(existing, dict) else {}
     message = refusal_text(error)
-    if (state is not None and existing.get("state") == "staged"
-            and isinstance(existing.get("staged_manifest"), dict)
-            and closure.broken_by(state, validated.provider_id, None)):
+    if (
+        state is not None
+        and existing.get("state") == "staged"
+        and isinstance(existing.get("staged_manifest"), dict)
+        and closure.broken_by(state, validated.provider_id, None)
+    ):
         # The staged release, whether it updates an active one or is a first install still waiting for the
         # restart, is what another plugin will rely on after it, so a restage that failed does not take it
         # away.
@@ -4328,14 +5307,21 @@ def _failed_installation(
 
 
 def _refuse_a_release_that_breaks_dependents(
-    state: dict[str, Any], provider_id: str, version: str | None, manifest: dict[str, Any],
+    state: dict[str, Any],
+    provider_id: str,
+    version: str | None,
+    manifest: dict[str, Any],
 ) -> None:
     """Refuse a release of an installed plugin that drops a capability something installed or staged relies on."""
     row = (state.get("installations") or {}).get(provider_id)
-    if isinstance(row, dict) and (row.get("active_version") or row.get("staged_version")):
+    if isinstance(row, dict) and (
+        row.get("active_version") or row.get("staged_version")
+    ):
         broken = closure.broken_by(state, provider_id, manifest)
         if broken:
-            raise ProviderHubInstallError(closure.breaks_text(provider_id, version, broken))
+            raise ProviderHubInstallError(
+                closure.breaks_text(provider_id, version, broken)
+            )
 
 
 def _bundled_wheels_argument(validated, bundle_path: Path) -> dict[str, Path]:
@@ -4350,10 +5336,17 @@ _ANY_INSTALLATION = object()
 
 
 def _check_catalog_registration(state, source_id, expected):
-    if (expected is not _UNSET and source_id is not None
-            and (source_id not in (state.get("catalog_sources") or {})
-                 or releases.catalog_registration(state, source_id) != expected)):
-        raise CatalogRegistrationChanged("the catalog registration changed while the release was being prepared")
+    if (
+        expected is not _UNSET
+        and source_id is not None
+        and (
+            source_id not in (state.get("catalog_sources") or {})
+            or releases.catalog_registration(state, source_id) != expected
+        )
+    ):
+        raise CatalogRegistrationChanged(
+            "the catalog registration changed while the release was being prepared"
+        )
 
 
 def _running_release_candidate(installation, kind):
@@ -4361,7 +5354,9 @@ def _running_release_candidate(installation, kind):
         return None
     raw = installation.get("manifest")
     paths = installation.get("active_path"), installation.get("python_path")
-    if not isinstance(raw, dict) or not all(isinstance(path, str) and path for path in paths):
+    if not isinstance(raw, dict) or not all(
+        isinstance(path, str) and path for path in paths
+    ):
         return None
     try:
         manifest = _validate_kind_manifest(
@@ -4380,9 +5375,19 @@ def _saved_runtime_verifies(row, candidate) -> bool:
         return False
     manifest, bundle, interpreter = candidate
     try:
-        paths = seed.resolve_paths(provider_hub_dir(), manifest.raw, bundle, interpreter,
-                                   require_signed=row.get(releases.ACTIVE_SIGNED_SEED) is True)
-        if paths is None or not paths[0].is_dir() or not paths[1].is_file() or not os.access(paths[1], os.X_OK):
+        paths = seed.resolve_paths(
+            provider_hub_dir(),
+            manifest.raw,
+            bundle,
+            interpreter,
+            require_signed=row.get(releases.ACTIVE_SIGNED_SEED) is True,
+        )
+        if (
+            paths is None
+            or not paths[0].is_dir()
+            or not paths[1].is_file()
+            or not os.access(paths[1], os.X_OK)
+        ):
             return False
         verify_bundle_tree(manifest, paths[0])
     except (OSError, ValueError):
@@ -4437,17 +5442,32 @@ def _stage_validated(
     data_fingerprint = None
     data_from_active = False
     data_deferred = False
-    with datadir.release_lock if validated.kind == TRANSLATOR else contextlib.nullcontext():
+    with (
+        datadir.release_lock
+        if validated.kind == TRANSLATOR
+        else contextlib.nullcontext()
+    ):
         state = load_state()
         current = (state.get("installations") or {}).get(validated.provider_id)
         if _translator_removed(current) and validated.kind == TRANSLATOR:
             _check_catalog_registration(state, source_id, expected_registration)
-            if expected_installation is not _ANY_INSTALLATION and current != expected_installation:
-                raise ProviderHubInstallError(f"{validated.provider_id} changed while the seed was being chosen")
-            ready, previous_stopped = _boot_data_workers_ready(validated.provider_id, current)
+            if (
+                expected_installation is not _ANY_INSTALLATION
+                and current != expected_installation
+            ):
+                raise ProviderHubInstallError(
+                    f"{validated.provider_id} changed while the seed was being chosen"
+                )
+            ready, previous_stopped = _boot_data_workers_ready(
+                validated.provider_id, current
+            )
             # Finish the old owner's removal before preparing the new release's worker data.
-            if not ready or not _drop_removed_row(validated.provider_id, previous_stopped=previous_stopped):
-                raise ProviderHubInstallError("The translator removal is still being cleaned up. Retry the install.")
+            if not ready or not _drop_removed_row(
+                validated.provider_id, previous_stopped=previous_stopped
+            ):
+                raise ProviderHubInstallError(
+                    "The translator removal is still being cleaned up. Retry the install."
+                )
             state = load_state()
             if expected_installation is not _ANY_INSTALLATION:
                 expected_installation = None
@@ -4458,18 +5478,30 @@ def _stage_validated(
             stage_guard(state)
         current = (state.get("installations") or {}).get(validated.provider_id)
         if _translator_removed(current):
-            raise ProviderHubInstallError("The translator removal is still being cleaned up. Retry the install.")
+            raise ProviderHubInstallError(
+                "The translator removal is still being cleaned up. Retry the install."
+            )
 
     check_catalog(state)
     # Every route that installs or updates ends here, a local package included, so a revoked release is
     # refused whichever way it was asked for.
     revoked = _revocation_refusal(
-        state, validated.provider_id, validated.version, validated.raw.get("name"), "installed")
+        state,
+        validated.provider_id,
+        validated.version,
+        validated.raw.get("name"),
+        "installed",
+    )
     if revoked:
         raise ProviderHubInstallError(revoked)
     existing = (state.get("installations") or {}).get(validated.provider_id)
-    if expected_installation is not _ANY_INSTALLATION and existing != expected_installation:
-        raise ProviderHubInstallError(f"{validated.provider_id} changed while the seed was being chosen")
+    if (
+        expected_installation is not _ANY_INSTALLATION
+        and existing != expected_installation
+    ):
+        raise ProviderHubInstallError(
+            f"{validated.provider_id} changed while the seed was being chosen"
+        )
     if isinstance(existing, dict) and kind_of(existing) != validated.kind:
         # An installation's kind never changes: the id already belongs to a
         # plugin of another kind, and replacing it would hand that plugin's
@@ -4485,41 +5517,67 @@ def _stage_validated(
     # A plugin removed in this run keeps its active release until the restart, so installing it again before then
     # reads as an update. It is a fresh install for everything that follows a removal: whose data it may take, and
     # what the kind makes ready.
-    is_fresh = not is_update or (isinstance(existing, dict) and existing.get("state") == "removed")
+    is_fresh = not is_update or (
+        isinstance(existing, dict) and existing.get("state") == "removed"
+    )
     action = "stage_update" if is_update else "install"
 
-    with record_job(
-        action,
-        target_kind="provider",
-        target_id=validated.provider_id,
-        target_name=validated.raw.get("name") or validated.provider_id,
-        from_version=existing_version,
-        to_version=validated.version,
-        details={"catalog_url": catalog_url, "trusted": source_trusted, "origin": origin},
-    ) as job, pin_scope():
+    with (
+        record_job(
+            action,
+            target_kind="provider",
+            target_id=validated.provider_id,
+            target_name=validated.raw.get("name") or validated.provider_id,
+            from_version=existing_version,
+            to_version=validated.version,
+            details={
+                "catalog_url": catalog_url,
+                "trusted": source_trusted,
+                "origin": origin,
+            },
+        ) as job,
+        pin_scope(),
+    ):
         try:
-            deadline = None if install_timeout is None else time.monotonic() + max(0.0, install_timeout)
+            deadline = (
+                None
+                if install_timeout is None
+                else time.monotonic() + max(0.0, install_timeout)
+            )
 
             def time_left() -> float:
                 if deadline is None:
                     return float("inf")
                 left = deadline - time.monotonic()
                 if left <= 0:
-                    raise ProviderHubInstallError(f"install for {validated.provider_id} exceeded its time budget")
+                    raise ProviderHubInstallError(
+                        f"install for {validated.provider_id} exceeded its time budget"
+                    )
                 return left
 
             root = provider_hub_dir()
             if ready_release is not None:
                 step("Checking the prepared release")
-                paths = seed.resolve_paths(root, validated.raw, ready_release.bundle, ready_release.interpreter,
-                                           require_signed=signed_seed)
+                paths = seed.resolve_paths(
+                    root,
+                    validated.raw,
+                    ready_release.bundle,
+                    ready_release.interpreter,
+                    require_signed=signed_seed,
+                )
                 if paths is None:
-                    raise ProviderHubInstallError("the prepared release could not be verified")
+                    raise ProviderHubInstallError(
+                        "the prepared release could not be verified"
+                    )
                 bundle_path, staged_python_path = paths
                 if not ready_release.seeded:
                     env_path = staged_python_path.parent.parent
             else:
-                step("Checking the cached bundle" if migration_install is not None else "Downloading the provider")
+                step(
+                    "Checking the cached bundle"
+                    if migration_install is not None
+                    else "Downloading the provider"
+                )
                 _pin(_bundle_path_for(validated))
                 bundle_path = bundle_stager(validated, deadline)
                 if migration_install is None:
@@ -4532,34 +5590,70 @@ def _stage_validated(
                 step("Preparing the plugin's data")
                 if defer_active_data_copy:
                     _, data_from_active = _stage_data_source(
-                        state, validated.provider_id, existing or {}, source_id, validated.kind, origin, validated.raw)
+                        state,
+                        validated.provider_id,
+                        existing or {},
+                        source_id,
+                        validated.kind,
+                        origin,
+                        validated.raw,
+                    )
                     data_deferred = data_from_active
                 # The stage keeps its identity even when the data copy must wait until activation.
                 data_key = uuid.uuid4().hex
-            workspace = datadir.smoke_workspace(root) if has_data and not data_deferred else contextlib.nullcontext()
+            workspace = (
+                datadir.smoke_workspace(root)
+                if has_data and not data_deferred
+                else contextlib.nullcontext()
+            )
             with workspace as probe_data:
                 if probe_data is not None:
-                    snapshot_deadline = time.monotonic() + min(datadir.QUIESCE_TIMEOUT, time_left())
+                    snapshot_deadline = time.monotonic() + min(
+                        datadir.QUIESCE_TIMEOUT, time_left()
+                    )
                     data_fingerprint, data_from_active = _copy_staged_release_data(
-                        validated, state, source_id, origin, probe_data, snapshot_deadline, check_catalog)
+                        validated,
+                        state,
+                        source_id,
+                        origin,
+                        probe_data,
+                        snapshot_deadline,
+                        check_catalog,
+                    )
                 if ready_release is None:
                     step("Installing the provider's dependencies")
                     install_remaining = None if deadline is None else time_left()
-                    offline = {"cache_only": True} if migration_install is not None else {}
+                    offline = (
+                        {"cache_only": True} if migration_install is not None else {}
+                    )
                     env_path = PluginEnvironment(root).install(
-                        validated, timeout=install_remaining, **offline,
-                        **_bundled_wheels_argument(validated, bundle_path))
+                        validated,
+                        timeout=install_remaining,
+                        **offline,
+                        **_bundled_wheels_argument(validated, bundle_path),
+                    )
                     staged.append(env_path)
                     staged_python_path = python_executable(env_path)
                 if not data_deferred:
                     step("Checking that the provider starts")
                     smoke_timeout = None if deadline is None else min(10.0, time_left())
-                    scratch = (datadir.smoke_workspace(root) if migration_install is not None and probe_data is None
-                               else contextlib.nullcontext(probe_data))
+                    scratch = (
+                        datadir.smoke_workspace(root)
+                        if migration_install is not None and probe_data is None
+                        else contextlib.nullcontext(probe_data)
+                    )
                     with scratch as smoke_data:
                         get_kind(validated.kind).smoke_test(
-                            validated, bundle_path, staged_python_path, timeout=smoke_timeout,
-                            **({"data_dir": smoke_data} if smoke_data is not None else {}))
+                            validated,
+                            bundle_path,
+                            staged_python_path,
+                            timeout=smoke_timeout,
+                            **(
+                                {"data_dir": smoke_data}
+                                if smoke_data is not None
+                                else {}
+                            ),
+                        )
                 step("Recording the installation")
                 if probe_data is not None:
                     target = datadir.release_path(root, validated.provider_id, data_key)
@@ -4582,14 +5676,26 @@ def _stage_validated(
             if isinstance(error, datadir.SnapshotRefused):
                 raise ProviderHubInstallError(str(error)) from error
 
-            def record_failed_install(state: dict[str, Any]) -> tuple[Any, dict[str, Any]]:
+            def record_failed_install(
+                state: dict[str, Any],
+            ) -> tuple[Any, dict[str, Any]]:
                 check_catalog(state)
                 installations = state.setdefault("installations", {})
                 current = installations.get(validated.provider_id)
-                if expected_installation is not _ANY_INSTALLATION and current != expected_installation:
+                if (
+                    expected_installation is not _ANY_INSTALLATION
+                    and current != expected_installation
+                ):
                     return None, dict(current or {})
                 installation = _failed_installation(
-                    validated, current, install_error, source_trusted, origin, source_id, catalog_list, state
+                    validated,
+                    current,
+                    install_error,
+                    source_trusted,
+                    origin,
+                    source_id,
+                    catalog_list,
+                    state,
                 )
                 installations[validated.provider_id] = installation
                 return current, dict(installation)
@@ -4597,7 +5703,9 @@ def _stage_validated(
             with datadir.release_lock:
                 _require_release_available(validated.provider_id)
                 previous, failed = mutate_state(record_failed_install)
-                _discard_superseded_data(validated.provider_id, previous, failed.get("staged_data_key"))
+                _discard_superseded_data(
+                    validated.provider_id, previous, failed.get("staged_data_key")
+                )
             raise ProviderHubInstallError(str(install_error)) from install_error
 
         before_staging: dict[str, Any] = {}
@@ -4607,24 +5715,43 @@ def _stage_validated(
             installations = state.setdefault("installations", {})
             # What the row was before this write, to put back if the install is refused after it.
             before_staging.clear()
-            before_staging["row"] = copy.deepcopy(installations.get(validated.provider_id))
+            before_staging["row"] = copy.deepcopy(
+                installations.get(validated.provider_id)
+            )
             current = installations.get(validated.provider_id)
-            if expected_installation is not _ANY_INSTALLATION and current != expected_installation:
-                raise ProviderHubInstallError(f"{validated.provider_id} changed while the seed was being checked")
-            if is_fresh and isinstance(current, dict) and current.get("state") == "removed":
+            if (
+                expected_installation is not _ANY_INSTALLATION
+                and current != expected_installation
+            ):
+                raise ProviderHubInstallError(
+                    f"{validated.provider_id} changed while the seed was being checked"
+                )
+            if (
+                is_fresh
+                and isinstance(current, dict)
+                and current.get("state") == "removed"
+            ):
                 # The row of a plugin removed in this run still carries its saved settings and keys. They go to the
                 # same plugin from the same source and to nobody else, so a package from another source, or an
                 # upload over a catalog install, starts with none, before anything is copied from the row.
-                active = _release_slots(state, validated.provider_id).get(releases.ACTIVE)
-                same_owner = (_active_release_owned(state, current, active)
-                              and (active.source_id, active.origin) == (source_id, origin))
+                active = _release_slots(state, validated.provider_id).get(
+                    releases.ACTIVE
+                )
+                same_owner = _active_release_owned(state, current, active) and (
+                    active.source_id,
+                    active.origin,
+                ) == (source_id, origin)
                 if active is None and not isinstance(state, releases.StateDocument):
-                    same_owner = (current.get("source_id") == source_id
-                                  and (current.get("origin") or origin) == origin
-                                  and current.get("trust_note") != _SOURCE_REMOVED_NOTE)
+                    same_owner = (
+                        current.get("source_id") == source_id
+                        and (current.get("origin") or origin) == origin
+                        and current.get("trust_note") != _SOURCE_REMOVED_NOTE
+                    )
                 if not same_owner:
                     current = {**current, "config": {}, "delete_release_data": True}
-            _refuse_a_release_that_breaks_dependents(state, validated.provider_id, validated.version, validated.raw)
+            _refuse_a_release_that_breaks_dependents(
+                state, validated.provider_id, validated.version, validated.raw
+            )
             installation = _staged_installation(
                 validated,
                 current,
@@ -4644,17 +5771,25 @@ def _stage_validated(
                 installation["staged_data_from_active"] = data_from_active
                 if not data_deferred:
                     installation["staged_data_fingerprint"] = data_fingerprint
-            plugin = parse_plugin_manifest(validated.raw) if validated.raw.get("schema_version") == 2 else None
+            plugin = (
+                parse_plugin_manifest(validated.raw)
+                if validated.raw.get("schema_version") == 2
+                else None
+            )
             if plugin is not None:
                 # Which installed plugin supplies each capability it needs, kept with the release.
-                installation["staged_supplied_by"] = closure.supplier_map(state, plugin, validated.provider_id)
+                installation["staged_supplied_by"] = closure.supplier_map(
+                    state, plugin, validated.provider_id
+                )
             installations[validated.provider_id] = installation
             if isinstance(state, releases.StateDocument):
                 state.staging_install = validated.provider_id
             # The environment passed the worker check, so it is now the one
             # recorded for this dependency set (a no-op when it already is).
             if env_path is not None:
-                env_registry.register_environment(state, environment_fingerprint(validated), env_path)
+                env_registry.register_environment(
+                    state, environment_fingerprint(validated), env_path
+                )
             # The plugin's secret paths join the persisted set now, so a
             # credential configured through the settings card is encrypted
             # at rest from the first save and stays covered after removal.
@@ -4671,7 +5806,9 @@ def _stage_validated(
                         installation = mutate_state(record_staged_install)
                 if is_fresh:
                     try:
-                        claim_kept_data(validated.provider_id, source_id, validated.kind, origin)
+                        claim_kept_data(
+                            validated.provider_id, source_id, validated.kind, origin
+                        )
                     except ProviderHubInstallError:
                         _undo_staging(validated.provider_id, before_staging.get("row"))
                         raise
@@ -4687,12 +5824,26 @@ def _stage_validated(
         if is_fresh:
             # The saved settings may have come back with the kept data, so the row is read again before the
             # required fields are judged.
-            installation = dict((load_state().get("installations") or {}).get(validated.provider_id) or installation)
+            installation = dict(
+                (load_state().get("installations") or {}).get(validated.provider_id)
+                or installation
+            )
         with datadir.release_lock:
-            _discard_superseded_data(validated.provider_id, before_staging.get("row"), data_key)
-        missing_required = missing_required_fields(installation) if is_fresh and enable_on_install else []
-        if is_fresh and enable_on_install and not get_kind(validated.kind).on_installed(
-                validated.provider_id, missing_required=missing_required):
+            _discard_superseded_data(
+                validated.provider_id, before_staging.get("row"), data_key
+            )
+        missing_required = (
+            missing_required_fields(installation)
+            if is_fresh and enable_on_install
+            else []
+        )
+        if (
+            is_fresh
+            and enable_on_install
+            and not get_kind(validated.kind).on_installed(
+                validated.provider_id, missing_required=missing_required
+            )
+        ):
             # First install: opt the provider into Bazarr's enabled_providers so
             # the new plugin is search-eligible without a separate UI toggle.
             # When that cannot be saved the install is staged but disabled,
@@ -4702,14 +5853,22 @@ def _stage_validated(
                 "Enable it once the configuration can be written"
             )
         required_suffix = ""
-        if (validated.kind == SUBTITLE_PROVIDER and missing_required
-                and not get_kind(validated.kind).is_enabled(installation)):
+        if (
+            validated.kind == SUBTITLE_PROVIDER
+            and missing_required
+            and not get_kind(validated.kind).is_enabled(installation)
+        ):
             required_suffix = (
                 ". It is not enabled yet because it still needs its required settings: "
                 "add it under Enabled search providers and fill them in"
             )
-        if (activate_live and not _DEFER_LIVE_ACTIVATION.get() and not signed_seed
-                and migration_install is None and get_kind(validated.kind).attach_policy == ATTACH_LIVE):
+        if (
+            activate_live
+            and not _DEFER_LIVE_ACTIVATION.get()
+            and not signed_seed
+            and migration_install is None
+            and get_kind(validated.kind).attach_policy == ATTACH_LIVE
+        ):
             activation = activate_release(
                 validated.provider_id,
                 _expected_staged={
@@ -4722,14 +5881,18 @@ def _stage_validated(
             )
             if activation.outcome == ACTIVATION_FAILED:
                 raise ProviderHubInstallError(activation.error or "Activation failed")
-            latest = (load_state().get("installations") or {}).get(validated.provider_id)
+            latest = (load_state().get("installations") or {}).get(
+                validated.provider_id
+            )
             if isinstance(latest, dict):
                 installation = dict(latest)
             if activation.outcome == ACTIVATED:
                 if is_update:
                     message = f"Updated {existing_version} -> {validated.version} and activated"
                 else:
-                    message = f"Installed and activated v{validated.version}{required_suffix}"
+                    message = (
+                        f"Installed and activated v{validated.version}{required_suffix}"
+                    )
             elif activation.outcome == ACTIVATION_WAITING:
                 fallback = activation.error or "restart Bazarr+ to activate"
                 if is_update:
@@ -4739,7 +5902,8 @@ def _stage_validated(
             else:
                 message = (
                     f"Staged update {existing_version} -> {validated.version}"
-                    if is_update else f"Staged install of v{validated.version}{required_suffix}"
+                    if is_update
+                    else f"Staged install of v{validated.version}{required_suffix}"
                 )
             job.update(message=message)
             return _redact_installation(installation)
@@ -4758,18 +5922,25 @@ def _discard_superseded_data(plugin_id: str, previous, keep_key: str | None) -> 
     if not isinstance(previous, dict):
         return
     old_key = previous.get("staged_data_key")
-    if (old_key and old_key not in (keep_key, previous.get("active_data_key"))
-            and not previous.get("staged_data_rollback")):
+    if (
+        old_key
+        and old_key not in (keep_key, previous.get("active_data_key"))
+        and not previous.get("staged_data_rollback")
+    ):
         try:
             datadir.remove(datadir.release_path(provider_hub_dir(), plugin_id, old_key))
         except (OSError, datadir.DataFolderError):
-            logging.getLogger(__name__).warning("Could not clear superseded staged data for %s",
-                                                plugin_id, exc_info=True)
+            logging.getLogger(__name__).warning(
+                "Could not clear superseded staged data for %s",
+                plugin_id,
+                exc_info=True,
+            )
 
 
 def _undo_staging(provider_id: str, previous: Any) -> None:
     """Put the installation row back as it was before an install staged over it, or take the new row out when
     there was none."""
+
     def restore(state: dict[str, Any]) -> None:
         installations = state.setdefault("installations", {})
         if isinstance(previous, dict):
@@ -4793,16 +5964,23 @@ def _discard_stopped_install(paths) -> None:
             state = load_state_strict()
             env_registry.validate_inventory(state)
         except Exception:
-            logging.getLogger(__name__).warning("Could not read the current plugin releases for cleanup", exc_info=True)
+            logging.getLogger(__name__).warning(
+                "Could not read the current plugin releases for cleanup", exc_info=True
+            )
             return
         in_use = env_registry.referenced_env_paths(state)
         in_use.update(
             path_key(row[key])
-            for row in (state.get("installations") or {}).values() if isinstance(row, dict)
-            for key in ("active_path", "staged_path") if isinstance(row.get(key), str) and row[key]
+            for row in (state.get("installations") or {}).values()
+            if isinstance(row, dict)
+            for key in ("active_path", "staged_path")
+            if isinstance(row.get(key), str) and row[key]
         )
-        in_use.update(path_key(release["bundle_path"]) for release in getattr(state, "retained_releases", ())
-                      if release.get("bundle_path"))
+        in_use.update(
+            path_key(release["bundle_path"])
+            for release in getattr(state, "retained_releases", ())
+            if release.get("bundle_path")
+        )
         for path in paths:
             if path_key(path) in in_use or is_pinned(path):
                 continue
@@ -4813,9 +5991,16 @@ def _discard_stopped_install(paths) -> None:
 
 
 def stage_install(
-    manifest: dict[str, Any], install_timeout: float | None = None, checkpoint=None,
-    source_id: str | None = None, catalog_list: str | None = None, *, expected_registration: Any = _UNSET,
-    stage_guard=None, migration_install: dict | None = None, activate_live: bool = True,
+    manifest: dict[str, Any],
+    install_timeout: float | None = None,
+    checkpoint=None,
+    source_id: str | None = None,
+    catalog_list: str | None = None,
+    *,
+    expected_registration: Any = _UNSET,
+    stage_guard=None,
+    migration_install: dict | None = None,
+    activate_live: bool = True,
 ) -> dict[str, Any]:
     """Install ``manifest``, bound to the catalog entry Bazarr+ holds for it.
 
@@ -4837,30 +6022,60 @@ def stage_install(
     # The entry's own kind validates it: a translator is not a subtitle provider.
     kind = _kind_for_manifest(manifest)
     validated = kind.validate_manifest(manifest, source_trusted)
-    refusal = (_install_refusal(state, source_id, validated.provider_id, kind.name, validated.version,
-                                validated.raw.get("name"))
-               or _host_refusal({"manifest": manifest}, current_host()))
+    refusal = _install_refusal(
+        state,
+        source_id,
+        validated.provider_id,
+        kind.name,
+        validated.version,
+        validated.raw.get("name"),
+    ) or _host_refusal({"manifest": manifest}, current_host())
     if refusal:
         raise ProviderHubInstallError(refusal)
-    _refuse_a_release_that_breaks_dependents(state, validated.provider_id, validated.version, validated.raw)
+    _refuse_a_release_that_breaks_dependents(
+        state, validated.provider_id, validated.version, validated.raw
+    )
     origin = "catalog"
-    manifest_source = validated.raw.get("source") if isinstance(validated.raw, dict) else None
-    catalog_url = manifest_source.get("catalog_url") if isinstance(manifest_source, dict) else None
+    manifest_source = (
+        validated.raw.get("source") if isinstance(validated.raw, dict) else None
+    )
+    catalog_url = (
+        manifest_source.get("catalog_url")
+        if isinstance(manifest_source, dict)
+        else None
+    )
     ready_release = None
     source = (state.get("catalog_sources") or {}).get(source_id)
-    official = source_trusted and is_official_catalog_source(source_id) and isinstance(source, dict)
-    if (official and catalog_list == CATALOG_LIST_PLUGINS and source.get("catalog_status") == floor.CATALOG_STATUS_BUNDLED
-            and floor.signed_context(source) is None):
+    official = (
+        source_trusted
+        and is_official_catalog_source(source_id)
+        and isinstance(source, dict)
+    )
+    if (
+        official
+        and catalog_list == CATALOG_LIST_PLUGINS
+        and source.get("catalog_status") == floor.CATALOG_STATUS_BUNDLED
+        and floor.signed_context(source) is None
+    ):
         raise ProviderHubInstallError("the bundled plugin catalog no longer verifies")
     if official and not source.get("dev_ref"):
         existing = (state.get("installations") or {}).get(validated.provider_id)
         config_candidate = None
-        if isinstance(existing, dict) and existing.get("source_id") == source_id and kind_of(existing) == kind.name:
+        if (
+            isinstance(existing, dict)
+            and existing.get("source_id") == source_id
+            and kind_of(existing) == kind.name
+        ):
             config_candidate = _running_release_candidate(existing, kind)
         ready_release = seed.select_release(
-            provider_hub_dir(), validated.provider_id, config_candidate=config_candidate, requested=validated.raw,
+            provider_hub_dir(),
+            validated.provider_id,
+            config_candidate=config_candidate,
+            requested=validated.raw,
         )
-    mirror_channel = _bundle_mirror_channel(state, source_id) if migration_install is None else None
+    mirror_channel = (
+        _bundle_mirror_channel(state, source_id) if migration_install is None else None
+    )
     token = _BUNDLE_MIRROR_CHANNEL.set(mirror_channel)
     try:
         if mirror_channel is not None:
@@ -4892,27 +6107,42 @@ def _activate_seeded_translator(plugin_id: str) -> bool:
     rollback_field = _TRANSLATOR_SEED_ROLLBACK_FIELDS[plugin_id]
     kind = get_kind(TRANSLATOR)
     state = load_state_strict()
-    official = (state.get("catalog_sources") or {}).get(OFFICIAL_PLUGIN_CATALOG_SOURCE_ID) or {}
+    official = (state.get("catalog_sources") or {}).get(
+        OFFICIAL_PLUGIN_CATALOG_SOURCE_ID
+    ) or {}
     if official.get("dev_ref") or official.get("enabled") is False:
         return False
     existing = (state.get("installations") or {}).get(plugin_id)
     if isinstance(existing, dict) and (
-        existing.get("state") in ("staged", "removed") or not kind.is_enabled(existing)
-        or kind_of(existing) != TRANSLATOR or existing.get("source_id") != OFFICIAL_PLUGIN_CATALOG_SOURCE_ID
-        or not existing.get("trusted") or (existing.get("origin") or "catalog") != "catalog"
+        existing.get("state") in ("staged", "removed")
+        or not kind.is_enabled(existing)
+        or kind_of(existing) != TRANSLATOR
+        or existing.get("source_id") != OFFICIAL_PLUGIN_CATALOG_SOURCE_ID
+        or not existing.get("trusted")
+        or (existing.get("origin") or "catalog") != "catalog"
     ):
         return False
 
     config = _running_release_candidate(existing, kind)
-    if config is not None and _seed_rollback_held(existing, _release_slots(state, plugin_id).get(releases.ACTIVE),
-                                                  rollback_field):
+    if config is not None and _seed_rollback_held(
+        existing, _release_slots(state, plugin_id).get(releases.ACTIVE), rollback_field
+    ):
         # Reverify the exact restored release, whether it lives in config or in the image.
         restored = seed.select_release(
-            provider_hub_dir(), plugin_id, config_candidate=config, requested=config[0].raw,
-            usable=lambda release: not _revocation_refusal(
-                state, plugin_id, release.manifest.version, release.manifest.name),
+            provider_hub_dir(),
+            plugin_id,
+            config_candidate=config,
+            requested=config[0].raw,
+            usable=lambda release: (
+                not _revocation_refusal(
+                    state, plugin_id, release.manifest.version, release.manifest.name
+                )
+            ),
         )
-        if restored is not None and (str(restored.bundle), str(restored.interpreter)) == config[1:]:
+        if (
+            restored is not None
+            and (str(restored.bundle), str(restored.interpreter)) == config[1:]
+        ):
             return True
 
     def usable(release: seed.Release) -> bool:
@@ -4922,22 +6152,39 @@ def _activate_seeded_translator(plugin_id: str) -> bool:
         if not release.seeded:
             return True
         entry = {"source": OFFICIAL_PLUGIN_CATALOG_SOURCE_ID, "manifest": manifest.raw}
-        needs = _closure_of(state, entry) if closure.has_needs(manifest.raw) else closure.Closure()
-        if not needs.resolved or any(member.plugin_id != plugin_id for member in needs.members):
+        needs = (
+            _closure_of(state, entry)
+            if closure.has_needs(manifest.raw)
+            else closure.Closure()
+        )
+        if not needs.resolved or any(
+            member.plugin_id != plugin_id for member in needs.members
+        ):
             return False
         if config is None:
             return True
         delta = consent.update_delta(state, config[0].raw, entry, needs)
         return not delta["needs_consent"]
 
-    chosen = seed.select_release(provider_hub_dir(), plugin_id, config_candidate=config, usable=usable)
+    chosen = seed.select_release(
+        provider_hub_dir(), plugin_id, config_candidate=config, usable=usable
+    )
     if chosen is None:
         return False
-    if not chosen.seeded or (config is not None and (str(chosen.bundle), str(chosen.interpreter)) == config[1:]):
+    if not chosen.seeded or (
+        config is not None
+        and (str(chosen.bundle), str(chosen.interpreter)) == config[1:]
+    ):
         return True
     _stage_validated(
-        chosen.manifest, True, "catalog", OFFICIAL_PLUGIN_CATALOG_SOURCE_ID, None,
-        catalog_list=CATALOG_LIST_PLUGINS, ready_release=chosen, expected_installation=existing,
+        chosen.manifest,
+        True,
+        "catalog",
+        OFFICIAL_PLUGIN_CATALOG_SOURCE_ID,
+        None,
+        catalog_list=CATALOG_LIST_PLUGINS,
+        ready_release=chosen,
+        expected_installation=existing,
         defer_active_data_copy=True,
     )
     with datadir.release_lock:
@@ -4965,8 +6212,14 @@ def activate_ai_translator_seed() -> bool:
 
 
 def _find_catalog_entry(
-    state: dict[str, Any], source_id: Any, provider_id: Any, version: Any, *,
-    entry_key: Any = None, catalog_list: Any = None, manifest: Any = None,
+    state: dict[str, Any],
+    source_id: Any,
+    provider_id: Any,
+    version: Any,
+    *,
+    entry_key: Any = None,
+    catalog_list: Any = None,
+    manifest: Any = None,
 ) -> tuple[str, dict[str, Any]] | None:
     """The stored key and entry a request names, or None when the source lists none.
 
@@ -4980,31 +6233,49 @@ def _find_catalog_entry(
     preferred = catalog_list or CATALOG_LIST_PROVIDERS
     best: tuple[int, str, dict[str, Any]] | None = None
     for key, entry in (state.get("catalog_entries") or {}).items():
-        if not (isinstance(entry, dict) and entry.get("source") == source_id
-                and entry.get("provider_id") == provider_id and entry.get("version") == version
-                and isinstance(entry.get("manifest"), dict)):
+        if not (
+            isinstance(entry, dict)
+            and entry.get("source") == source_id
+            and entry.get("provider_id") == provider_id
+            and entry.get("version") == version
+            and isinstance(entry.get("manifest"), dict)
+        ):
             continue
         if entry_key is not None and key != entry_key:
             continue
         if wanted is not None and _trust_manifest(entry["manifest"]) != wanted:
             continue
         # Entries stored before the plugins list existed carry no catalog_list and came from providers.
-        rank = 0 if entry.get("catalog_list", CATALOG_LIST_PROVIDERS) == preferred else 1
+        rank = (
+            0 if entry.get("catalog_list", CATALOG_LIST_PROVIDERS) == preferred else 1
+        )
         if best is None or rank < best[0]:
             best = (rank, key, entry)
     return (best[1], best[2]) if best else None
 
 
 def _held_catalog_entry(
-    state: dict[str, Any], source_id: Any, provider_id: Any, version: Any, entry_key: Any = None,
+    state: dict[str, Any],
+    source_id: Any,
+    provider_id: Any,
+    version: Any,
+    entry_key: Any = None,
 ) -> dict[str, Any] | None:
-    found = _find_catalog_entry(state, source_id, provider_id, version, entry_key=entry_key)
+    found = _find_catalog_entry(
+        state, source_id, provider_id, version, entry_key=entry_key
+    )
     return found[1] if found else None
 
 
 def _requested_entry(
-    state: dict[str, Any], source_id: Any, provider_id: Any, version: Any, manifest: Any = None,
-    *, entry_key: Any = None, catalog_list: Any = None,
+    state: dict[str, Any],
+    source_id: Any,
+    provider_id: Any,
+    version: Any,
+    manifest: Any = None,
+    *,
+    entry_key: Any = None,
+    catalog_list: Any = None,
 ) -> tuple[str, dict[str, Any]]:
     """The key and entry an install request names, or ProviderHubInstallError."""
     if manifest is not None:
@@ -5016,25 +6287,46 @@ def _requested_entry(
                 "the manifest matches no catalog entry; install it by source, provider_id and version"
             )
         provider_id, version = manifest_provider_id(manifest), manifest.get("version")
-    elif not all(isinstance(value, str) and value for value in (source_id, provider_id, version)):
+    elif not all(
+        isinstance(value, str) and value for value in (source_id, provider_id, version)
+    ):
         raise ProviderHubInstallError("source, provider_id and version are required")
-    found = _find_catalog_entry(state, source_id, provider_id, version,
-                                entry_key=entry_key, catalog_list=catalog_list, manifest=manifest)
+    found = _find_catalog_entry(
+        state,
+        source_id,
+        provider_id,
+        version,
+        entry_key=entry_key,
+        catalog_list=catalog_list,
+        manifest=manifest,
+    )
     if found is None:
         raise ProviderHubInstallError(
             f"{source_id} does not list {provider_id} {version}; refresh the catalog and try again"
         )
     key, entry = found
-    refusal = (_install_refusal(state, source_id, provider_id, catalog_kind_of(entry), version, entry.get("name"))
-               or _host_refusal(entry, current_host())
-               or _closure_refusal(state, entry))
+    refusal = (
+        _install_refusal(
+            state,
+            source_id,
+            provider_id,
+            catalog_kind_of(entry),
+            version,
+            entry.get("name"),
+        )
+        or _host_refusal(entry, current_host())
+        or _closure_refusal(state, entry)
+    )
     if refusal:
         raise ProviderHubInstallError(refusal)
     return key, entry
 
 
 def resolve_catalog_install(
-    source_id: Any = None, provider_id: Any = None, version: Any = None, manifest: Any = None,
+    source_id: Any = None,
+    provider_id: Any = None,
+    version: Any = None,
+    manifest: Any = None,
     catalog_list: Any = None,
 ) -> dict[str, Any]:
     """The catalog entry an install request names, as ``{source, provider_id,
@@ -5047,7 +6339,9 @@ def resolve_catalog_install(
     install that follows reads the entry that was checked here.
     """
     state = load_state()
-    key, entry = _requested_entry(state, source_id, provider_id, version, manifest, catalog_list=catalog_list)
+    key, entry = _requested_entry(
+        state, source_id, provider_id, version, manifest, catalog_list=catalog_list
+    )
     return {
         "source": entry["source"],
         "catalog_registration": releases.catalog_registration(state, entry["source"]),
@@ -5079,10 +6373,10 @@ def _source_description(state: dict[str, Any]):
     return describe
 
 
-CONSENT_MISSING_REASON = "This kind of plugin needs your consent before it is installed."
-CONSENT_CHANGED_REASON = (
-    "What this install would add has changed since it was shown to you. Review it again before you agree."
+CONSENT_MISSING_REASON = (
+    "This kind of plugin needs your consent before it is installed."
 )
+CONSENT_CHANGED_REASON = "What this install would add has changed since it was shown to you. Review it again before you agree."
 
 
 class _StagedMembers(list):
@@ -5101,14 +6395,18 @@ class _StagedMembers(list):
             if member.reason == "root":
                 continue
             try:
-                if get_kind(member.plugin.kind).is_enabled({"provider_id": member.plugin_id}):
+                if get_kind(member.plugin.kind).is_enabled(
+                    {"provider_id": member.plugin_id}
+                ):
                     found[member.plugin_id] = member.plugin.kind
             except Exception:
                 continue
         return found
 
 
-def _stage_closure_members(resolved, source_id: str, checkpoint=None, *, expected_registration: Any = _UNSET) -> list[str]:
+def _stage_closure_members(
+    resolved, source_id: str, checkpoint=None, *, expected_registration: Any = _UNSET
+) -> list[str]:
     """Stage the plugins a closure adds, dependencies first, before the plugin that needs them.
 
     Returns the ids of the rows this call wrote, which is what to discard if the plugin they were staged
@@ -5116,11 +6414,16 @@ def _stage_closure_members(resolved, source_id: str, checkpoint=None, *, expecte
     that raises after recording its row is not left behind. When a member fails, the rows written before it
     in this call are discarded and the failure goes on.
     """
+
     def installed_ids() -> set[str]:
         # A row that only records an earlier failure is not an installation: a plugin this call installs over
         # one is new, and is discarded with the rest when the plugin being installed fails.
-        return {str(pid) for pid, row in (load_state().get("installations") or {}).items()
-                if isinstance(row, dict) and (row.get("active_version") or row.get("staged_version"))}
+        return {
+            str(pid)
+            for pid, row in (load_state().get("installations") or {}).items()
+            if isinstance(row, dict)
+            and (row.get("active_version") or row.get("staged_version"))
+        }
 
     before = installed_ids()
     # Only members this call has started to stage can have a row it wrote: a later member it never reached keeps
@@ -5131,10 +6434,16 @@ def _stage_closure_members(resolved, source_id: str, checkpoint=None, *, expecte
     def written() -> "_StagedMembers":
         rows = load_state().get("installations") or {}
         return _StagedMembers(
-            [member.plugin_id for member in resolved.members
-             if member.reason != "root" and member.plugin_id in attempted and member.plugin_id not in before
-             and member.plugin_id in rows],
-            was_enabled)
+            [
+                member.plugin_id
+                for member in resolved.members
+                if member.reason != "root"
+                and member.plugin_id in attempted
+                and member.plugin_id not in before
+                and member.plugin_id in rows
+            ],
+            was_enabled,
+        )
 
     current = None
     try:
@@ -5144,19 +6453,28 @@ def _stage_closure_members(resolved, source_id: str, checkpoint=None, *, expecte
             current = member
             attempted.add(member.plugin_id)
             stage_install(
-                member.entry["manifest"], checkpoint=checkpoint, source_id=source_id,
+                member.entry["manifest"],
+                checkpoint=checkpoint,
+                source_id=source_id,
                 catalog_list=member.entry.get("catalog_list", CATALOG_LIST_PROVIDERS),
                 activate_live=False,
-                **({"expected_registration": expected_registration} if expected_registration is not _UNSET else {}),
+                **(
+                    {"expected_registration": expected_registration}
+                    if expected_registration is not _UNSET
+                    else {}
+                ),
             )
     except Exception as error:
-        _discard_staged_members(written(), resolved.members[-1].plugin_id if resolved.members else None)
+        _discard_staged_members(
+            written(), resolved.members[-1].plugin_id if resolved.members else None
+        )
         if isinstance(error, ProviderHubSettingsError) and current is not None:
             # The member was staged and could not be enabled. It is discarded with the rest, and the
             # failure names it, because the plugin being installed was never staged.
             raise ProviderHubInstallError(
                 f"{current.plugin.name}, which this install needs, could not be enabled, so nothing was "
-                f"installed: {ENABLED_PROVIDERS_NOT_SAVED}") from error
+                f"installed: {ENABLED_PROVIDERS_NOT_SAVED}"
+            ) from error
         raise
     return written()
 
@@ -5170,15 +6488,23 @@ def _activate_closure_live(member_ids: list[str], root_id: str) -> dict[str, Any
                 continue
             if get_kind(kind_of(row)).attach_policy != ATTACH_LIVE:
                 continue
-            activation = activate_release(member_id, _already_smoke_tested=True, _record_job=False)
+            activation = activate_release(
+                member_id, _already_smoke_tested=True, _record_job=False
+            )
             if activation.outcome == ACTIVATION_FAILED:
-                raise ProviderHubInstallError(activation.error or f"Activation failed for {member_id}")
+                raise ProviderHubInstallError(
+                    activation.error or f"Activation failed for {member_id}"
+                )
         root_row = (load_state().get("installations") or {}).get(root_id)
         if isinstance(root_row, dict) and root_row.get("state") == "staged":
             if get_kind(kind_of(root_row)).attach_policy == ATTACH_LIVE:
-                activation = activate_release(root_id, _already_smoke_tested=True, _record_job=False)
+                activation = activate_release(
+                    root_id, _already_smoke_tested=True, _record_job=False
+                )
                 if activation.outcome == ACTIVATION_FAILED:
-                    raise ProviderHubInstallError(activation.error or f"Activation failed for {root_id}")
+                    raise ProviderHubInstallError(
+                        activation.error or f"Activation failed for {root_id}"
+                    )
     latest = (load_state().get("installations") or {}).get(root_id)
     return _redact_installation(latest) if isinstance(latest, dict) else {}
 
@@ -5197,23 +6523,34 @@ def _discard_staged_members(plugin_ids: list[str], root_id: str | None = None) -
         try:
             # A rollback: whatever an earlier removal kept of this plugin stays exactly as it was, whether or not this
             # install got as far as taking it over.
-            removed = remove_installation(plugin_id, ignoring_dependents=frozenset(own), keep_data=False, rollback=True)
+            removed = remove_installation(
+                plugin_id,
+                ignoring_dependents=frozenset(own),
+                keep_data=False,
+                rollback=True,
+            )
             if removed and plugin_id in was_enabled:
                 # The person had it on before this install, and removing it switched it off.
-                get_kind(was_enabled[plugin_id]).set_enabled({"provider_id": plugin_id}, True)
+                get_kind(was_enabled[plugin_id]).set_enabled(
+                    {"provider_id": plugin_id}, True
+                )
         except Exception:
             # It stays, so it is no longer part of the failed closure: whatever it depends on is still
             # needed, and the next member is judged with it counted as a dependent.
             own.discard(plugin_id)
             logging.getLogger(__name__).exception(
-                "Could not discard %s, which was staged for a plugin that failed to install", plugin_id)
+                "Could not discard %s, which was staged for a plugin that failed to install",
+                plugin_id,
+            )
 
 
 def _install_closure(state: dict[str, Any], entry: dict[str, Any]):
     """The closure an install of ``entry`` acts on, or ProviderHubInstallError when it has no plugin to install."""
     resolved = _closure_of(state, entry)
     if not resolved.resolved or not resolved.members:
-        raise ProviderHubInstallError(resolved.refusal or "The plugins this one needs could not be resolved.")
+        raise ProviderHubInstallError(
+            resolved.refusal or "The plugins this one needs could not be resolved."
+        )
     return resolved
 
 
@@ -5222,64 +6559,117 @@ def _closure_needs_consent(resolved) -> bool:
     return any(member.plugin.kind != SUBTITLE_PROVIDER for member in resolved.members)
 
 
-def _provider_replacement_delta(state: dict[str, Any], entry: dict[str, Any], resolved: closure.Closure):
+def _provider_replacement_delta(
+    state: dict[str, Any], entry: dict[str, Any], resolved: closure.Closure
+):
     """An explicit catalog install can also replace a provider release that is already installed."""
     if catalog_kind_of(entry) != SUBTITLE_PROVIDER:
         return None
     provider = (state.get("installations") or {}).get(entry["provider_id"])
-    if (not isinstance(provider, dict) or kind_of(provider) != SUBTITLE_PROVIDER
-            or provider.get("state") == "removed"
-            or not (provider.get("active_version") or provider.get("staged_version"))):
+    if (
+        not isinstance(provider, dict)
+        or kind_of(provider) != SUBTITLE_PROVIDER
+        or provider.get("state") == "removed"
+        or not (provider.get("active_version") or provider.get("staged_version"))
+    ):
         return None
     delta = _update_delta(state, provider, entry, resolved)
     return delta if delta and delta["needs_consent"] else None
 
 
-def _catalog_install_summary(state: dict[str, Any], entry: dict[str, Any], resolved: closure.Closure,
-                             *, marks: bool = False) -> dict[str, Any]:
+def _catalog_install_summary(
+    state: dict[str, Any],
+    entry: dict[str, Any],
+    resolved: closure.Closure,
+    *,
+    marks: bool = False,
+) -> dict[str, Any]:
     summary = consent.install_summary(
-        resolved, _source_description(state), consent.sandbox_status() if marks else None)
+        resolved,
+        _source_description(state),
+        consent.sandbox_status() if marks else None,
+    )
     delta = _provider_replacement_delta(state, entry, resolved)
     if delta:
         summary["needs_consent"] = True
-        summary["digest"] = consent.digest_of({"install": summary["digest"], "update": delta["digest"]})
+        summary["digest"] = consent.digest_of(
+            {"install": summary["digest"], "update": delta["digest"]}
+        )
     return summary
 
 
 def install_consent(
-    source_id: Any, provider_id: Any, version: Any, entry_key: Any = None, catalog_list: Any = None,
+    source_id: Any,
+    provider_id: Any,
+    version: Any,
+    entry_key: Any = None,
+    catalog_list: Any = None,
 ) -> dict[str, Any]:
     """The consent summary of installing the entry a request names, or ProviderHubInstallError with the
     reason it cannot be installed. It describes the plugin and its whole dependency closure and carries
     the digest an install request sends back."""
     state = load_state()
     _key, entry = _requested_entry(
-        state, source_id, provider_id, version, entry_key=entry_key, catalog_list=catalog_list)
-    return _catalog_install_summary(state, entry, _install_closure(state, entry), marks=True)
+        state,
+        source_id,
+        provider_id,
+        version,
+        entry_key=entry_key,
+        catalog_list=catalog_list,
+    )
+    return _catalog_install_summary(
+        state, entry, _install_closure(state, entry), marks=True
+    )
 
 
 def install_needs_consent(
-    source_id: Any, provider_id: Any, version: Any, entry_key: Any = None, catalog_list: Any = None,
+    source_id: Any,
+    provider_id: Any,
+    version: Any,
+    entry_key: Any = None,
+    catalog_list: Any = None,
 ) -> bool:
     """Whether installing the entry a request names, with its closure, asks for consent."""
     state = load_state()
     _key, entry = _requested_entry(
-        state, source_id, provider_id, version, entry_key=entry_key, catalog_list=catalog_list)
-    resolved = (closure.Closure() if catalog_kind_of(entry) == SUBTITLE_PROVIDER
-                and not closure.has_needs(entry.get("manifest")) else _install_closure(state, entry))
-    return _closure_needs_consent(resolved) or _provider_replacement_delta(state, entry, resolved) is not None
+        state,
+        source_id,
+        provider_id,
+        version,
+        entry_key=entry_key,
+        catalog_list=catalog_list,
+    )
+    resolved = (
+        closure.Closure()
+        if catalog_kind_of(entry) == SUBTITLE_PROVIDER
+        and not closure.has_needs(entry.get("manifest"))
+        else _install_closure(state, entry)
+    )
+    return (
+        _closure_needs_consent(resolved)
+        or _provider_replacement_delta(state, entry, resolved) is not None
+    )
 
 
 def check_install_consent(
-    digest: Any, source_id: Any, provider_id: Any, version: Any, entry_key: Any = None, catalog_list: Any = None,
+    digest: Any,
+    source_id: Any,
+    provider_id: Any,
+    version: Any,
+    entry_key: Any = None,
+    catalog_list: Any = None,
 ) -> dict[str, Any]:
     """Check the summary digest before installing a different kind or expanding a provider's access.
 
     A digest sent for any other install must match too. Returns the summary it checked.
     """
-    summary = install_consent(source_id, provider_id, version, entry_key=entry_key, catalog_list=catalog_list)
+    summary = install_consent(
+        source_id, provider_id, version, entry_key=entry_key, catalog_list=catalog_list
+    )
     if digest is None or digest == "":
-        if summary.get("needs_consent") or any(member["kind"] != SUBTITLE_PROVIDER for member in summary["members"]):
+        if summary.get("needs_consent") or any(
+            member["kind"] != SUBTITLE_PROVIDER for member in summary["members"]
+        ):
             raise ProviderHubConsentError(CONSENT_MISSING_REASON)
         return summary
     if digest != summary["digest"]:
@@ -5288,9 +6678,17 @@ def check_install_consent(
 
 
 def install_catalog_entry(
-    source_id: str, provider_id: str, version: str, checkpoint=None, entry_key: str | None = None,
-    consent_digest: str | None = None, *, expected_registration: Any = _UNSET,
-    install_timeout: float | None = None, stage_guard=None, migration_install: dict | None = None,
+    source_id: str,
+    provider_id: str,
+    version: str,
+    checkpoint=None,
+    entry_key: str | None = None,
+    consent_digest: str | None = None,
+    *,
+    expected_registration: Any = _UNSET,
+    install_timeout: float | None = None,
+    stage_guard=None,
+    migration_install: dict | None = None,
 ) -> dict[str, Any]:
     """Install the entry ``source_id`` lists for ``provider_id`` at ``version``.
 
@@ -5303,35 +6701,63 @@ def install_catalog_entry(
     if stage_guard is not None:
         stage_guard(state)
     registration = releases.catalog_registration(state, source_id)
-    registration_kwargs = {"expected_registration": registration} if registration is not None else {}
-    _key, entry = _requested_entry(state, source_id, provider_id, version, entry_key=entry_key)
+    registration_kwargs = (
+        {"expected_registration": registration} if registration is not None else {}
+    )
+    _key, entry = _requested_entry(
+        state, source_id, provider_id, version, entry_key=entry_key
+    )
     resolved = None
-    if closure.has_needs(entry.get("manifest")) or catalog_kind_of(entry) != SUBTITLE_PROVIDER:
+    if (
+        closure.has_needs(entry.get("manifest"))
+        or catalog_kind_of(entry) != SUBTITLE_PROVIDER
+    ):
         resolved = _install_closure(state, entry)
     if consent_digest is not None:
         # The set may have changed since the request was accepted, so the job checks it again.
-        shown = _catalog_install_summary(state, entry, resolved or _install_closure(state, entry))
+        shown = _catalog_install_summary(
+            state, entry, resolved or _install_closure(state, entry)
+        )
         if shown["digest"] != consent_digest:
             raise ProviderHubConsentError(CONSENT_CHANGED_REASON, changed=True)
     else:
         candidate = resolved or closure.Closure()
-        if _closure_needs_consent(candidate) or _provider_replacement_delta(state, entry, candidate):
+        if _closure_needs_consent(candidate) or _provider_replacement_delta(
+            state, entry, candidate
+        ):
             raise ProviderHubConsentError(CONSENT_MISSING_REASON)
     if stage_guard is not None:
         # A guarded first-boot install is for one release, without staging a dependency first.
         if resolved is None or len(resolved.members) != 1:
-            raise ProviderHubInstallError("This migration needs a standalone plugin release")
-        registration_kwargs.update(stage_guard=stage_guard, install_timeout=install_timeout,
-                                   migration_install=migration_install)
+            raise ProviderHubInstallError(
+                "This migration needs a standalone plugin release"
+            )
+        registration_kwargs.update(
+            stage_guard=stage_guard,
+            install_timeout=install_timeout,
+            migration_install=migration_install,
+        )
     # The plugins it extends or needs are installed first, from the same source, by the same rules.
-    members = (_stage_closure_members(
-        resolved, source_id, checkpoint,
-        **({"expected_registration": registration} if registration is not None else {}),
-    ) if resolved is not None and stage_guard is None else [])
+    members = (
+        _stage_closure_members(
+            resolved,
+            source_id,
+            checkpoint,
+            **(
+                {"expected_registration": registration}
+                if registration is not None
+                else {}
+            ),
+        )
+        if resolved is not None and stage_guard is None
+        else []
+    )
     try:
         # An entry stored before the plugins list existed carries no list and came from providers.
         staged_row = stage_install(
-            entry["manifest"], checkpoint=checkpoint, source_id=source_id,
+            entry["manifest"],
+            checkpoint=checkpoint,
+            source_id=source_id,
             catalog_list=entry.get("catalog_list", CATALOG_LIST_PROVIDERS),
             activate_live=not members,
             **registration_kwargs,
@@ -5373,10 +6799,14 @@ def _normalize_local_manifest(manifest: dict[str, Any]) -> dict[str, Any]:
     return normalized
 
 
-def _validate_kind_manifest(kind, manifest: dict[str, Any], trusted: bool, *, allow_local_source: bool = False):
+def _validate_kind_manifest(
+    kind, manifest: dict[str, Any], trusted: bool, *, allow_local_source: bool = False
+):
     sig = inspect.signature(kind.validate_manifest)
     if "allow_local_source" in sig.parameters:
-        return kind.validate_manifest(manifest, trusted, allow_local_source=allow_local_source)
+        return kind.validate_manifest(
+            manifest, trusted, allow_local_source=allow_local_source
+        )
     return kind.validate_manifest(manifest, trusted)
 
 
@@ -5385,13 +6815,19 @@ def _verify_local_payload_files(validated, bundle_root: Path) -> None:
     for relative_path, expected_sha256 in validated.files.items():
         file_path = bundle_root / relative_path
         if file_path.is_symlink():
-            raise ProviderHubInstallError(f"symlink not allowed in package: {relative_path}")
+            raise ProviderHubInstallError(
+                f"symlink not allowed in package: {relative_path}"
+            )
         try:
             resolved_file = file_path.resolve(strict=True)
         except OSError as error:
-            raise ProviderHubInstallError(f"package is missing declared file: {relative_path}") from error
+            raise ProviderHubInstallError(
+                f"package is missing declared file: {relative_path}"
+            ) from error
         if resolved_root not in resolved_file.parents or not resolved_file.is_file():
-            raise ProviderHubInstallError(f"package is missing declared file: {relative_path}")
+            raise ProviderHubInstallError(
+                f"package is missing declared file: {relative_path}"
+            )
         actual = sha256(resolved_file.read_bytes()).hexdigest()
         if actual != expected_sha256:
             raise ProviderHubInstallError(f"SHA256 mismatch for {relative_path}")
@@ -5400,7 +6836,11 @@ def _verify_local_payload_files(validated, bundle_root: Path) -> None:
 
 
 def _local_entry(validated) -> dict[str, Any]:
-    catalog_list = CATALOG_LIST_PLUGINS if validated.schema_version == 2 else CATALOG_LIST_PROVIDERS
+    catalog_list = (
+        CATALOG_LIST_PLUGINS
+        if validated.schema_version == 2
+        else CATALOG_LIST_PROVIDERS
+    )
     return {
         "source": None,
         "provider_id": validated.provider_id,
@@ -5424,7 +6864,9 @@ def _inspect_local_package_dir(
     if not allow_non_provider and kind.name != SUBTITLE_PROVIDER:
         raise ProviderHubInstallError(LOCAL_PACKAGE_KIND_REASON)
     try:
-        validated = _validate_kind_manifest(kind, manifest, False, allow_local_source=True)
+        validated = _validate_kind_manifest(
+            kind, manifest, False, allow_local_source=True
+        )
     except ManifestValidationError:
         if kind.name != SUBTITLE_PROVIDER and manifest.get("schema_version") != 2:
             raise
@@ -5434,7 +6876,12 @@ def _inspect_local_package_dir(
     if validated.provider_id in _reserved_provider_ids(state):
         raise ProviderHubInstallError(RESERVED_ID_REASON)
     revoked = _revocation_refusal(
-        state, validated.provider_id, validated.version, validated.raw.get("name"), "installed")
+        state,
+        validated.provider_id,
+        validated.version,
+        validated.raw.get("name"),
+        "installed",
+    )
     if revoked:
         raise ProviderHubInstallError(revoked)
     refusal = _host_refusal({"manifest": validated.raw}, current_host())
@@ -5444,7 +6891,9 @@ def _inspect_local_package_dir(
     entry = _local_entry(validated)
     resolved = _closure_of(state, entry)
     if not resolved.resolved or not resolved.members:
-        raise ProviderHubInstallError(resolved.refusal or "The plugins this one needs could not be resolved.")
+        raise ProviderHubInstallError(
+            resolved.refusal or "The plugins this one needs could not be resolved."
+        )
     return validated, bundle_root, kind, entry, resolved
 
 
@@ -5467,15 +6916,25 @@ def _open_local_package(package: bytes | str | Path):
         shutil.rmtree(work_dir, ignore_errors=True)
 
 
-def _local_install_summary(state: dict[str, Any], entry: dict[str, Any], resolved: closure.Closure,
-                           *, marks: bool = False) -> dict[str, Any]:
+def _local_install_summary(
+    state: dict[str, Any],
+    entry: dict[str, Any],
+    resolved: closure.Closure,
+    *,
+    marks: bool = False,
+) -> dict[str, Any]:
     summary = consent.install_summary(
-        resolved, _local_source_description(state), consent.sandbox_status() if marks else None)
+        resolved,
+        _local_source_description(state),
+        consent.sandbox_status() if marks else None,
+    )
     delta = _provider_replacement_delta(state, entry, resolved)
     if delta or _closure_needs_consent(resolved):
         summary["needs_consent"] = True
     if delta:
-        summary["digest"] = consent.digest_of({"install": summary["digest"], "update": delta["digest"]})
+        summary["digest"] = consent.digest_of(
+            {"install": summary["digest"], "update": delta["digest"]}
+        )
     return summary
 
 
@@ -5484,15 +6943,20 @@ def local_install_consent(package: bytes | str | Path) -> dict[str, Any]:
     state = load_state()
     with _open_local_package(package) as work_dir:
         _validated, _bundle_root, _kind, entry, resolved = _inspect_local_package_dir(
-            work_dir, state, allow_non_provider=True)
+            work_dir, state, allow_non_provider=True
+        )
         return _local_install_summary(state, entry, resolved, marks=True)
 
 
-def check_local_install_consent(digest: Any, package: bytes | str | Path) -> dict[str, Any]:
+def check_local_install_consent(
+    digest: Any, package: bytes | str | Path
+) -> dict[str, Any]:
     """Validate consent for an uploaded local .zip package before queuing installation."""
     summary = local_install_consent(package)
     if digest is None or digest == "":
-        if summary.get("needs_consent") or any(member["kind"] != SUBTITLE_PROVIDER for member in summary["members"]):
+        if summary.get("needs_consent") or any(
+            member["kind"] != SUBTITLE_PROVIDER for member in summary["members"]
+        ):
             raise ProviderHubConsentError(CONSENT_MISSING_REASON)
         return summary
     if digest != summary["digest"]:
@@ -5520,7 +6984,8 @@ def stage_install_local(
     state = load_state()
     with _open_local_package(package) as work_dir:
         validated, bundle_root, _kind, entry, resolved = _inspect_local_package_dir(
-            work_dir, state, allow_non_provider=allow_non_provider)
+            work_dir, state, allow_non_provider=allow_non_provider
+        )
         summary = _local_install_summary(state, entry, resolved)
         if consent_digest is not None:
             if summary["digest"] != consent_digest:
@@ -5533,7 +6998,9 @@ def stage_install_local(
             origin="local",
             source_id=None,
             catalog_list=entry["catalog_list"],
-            bundle_stager=lambda candidate, deadline=None: _stage_local_bundle(candidate, bundle_root),
+            bundle_stager=lambda candidate, deadline=None: _stage_local_bundle(
+                candidate, bundle_root
+            ),
             checkpoint=checkpoint,
             activate_live=activate_live,
         )
@@ -5546,7 +7013,9 @@ BLOCKED_BY_NEEDS = "needs"
 def _held_for_revocation(row: dict[str, Any]) -> bool:
     """Whether the boot has held this row back because its release is revoked. Judged on the hold's own cause,
     never on the text it shows."""
-    return bool(row.get("blocked")) and row.get("blocked_cause") == BLOCKED_BY_REVOCATION
+    return (
+        bool(row.get("blocked")) and row.get("blocked_cause") == BLOCKED_BY_REVOCATION
+    )
 
 
 def _detaches_live(row: Any) -> bool:
@@ -5558,7 +7027,9 @@ def _detaches_live(row: Any) -> bool:
 
 
 def _revoked_reasons(
-    installations: dict[str, Any], revocations: tuple[revocation.Revocation, ...], boot: bool,
+    installations: dict[str, Any],
+    revocations: tuple[revocation.Revocation, ...],
+    boot: bool,
     stopped: bool = False,
 ) -> dict[str, str]:
     """For each installation whose active release the revocation list names, what it shows.
@@ -5573,7 +7044,11 @@ def _revoked_reasons(
     """
     reasons = {}
     for plugin_id, row in installations.items():
-        if not isinstance(row, dict) or not row.get("active_version") or row.get("state") == "removed":
+        if (
+            not isinstance(row, dict)
+            or not row.get("active_version")
+            or row.get("state") == "removed"
+        ):
             continue
         found = revocation.lookup(revocations, plugin_id, row.get("active_version"))
         if found is None:
@@ -5585,7 +7060,9 @@ def _revoked_reasons(
         elif row.get("detach_failed"):
             # It could not be stopped live: it still runs, whatever else the row says.
             state = revocation.RUNNING
-        elif _detaches_live(row) and (stopped or row.get("revoked_stopped") or not row.get("blocked")):
+        elif _detaches_live(row) and (
+            stopped or row.get("revoked_stopped") or not row.get("blocked")
+        ):
             state = revocation.STOPPED
         elif row.get("blocked"):
             # A row the boot held back for anything is not running, so it gets the held text.
@@ -5593,11 +7070,18 @@ def _revoked_reasons(
         else:
             state = revocation.RUNNING
         reasons[str(plugin_id)] = _revocation_text(
-            revocation.held_back, found, row.get("name") or plugin_id, row.get("active_version"), state)
+            revocation.held_back,
+            found,
+            row.get("name") or plugin_id,
+            row.get("active_version"),
+            state,
+        )
     return reasons
 
 
-def _mark_revoked_installations(installations: dict[str, Any], revocations: tuple[revocation.Revocation, ...]) -> bool:
+def _mark_revoked_installations(
+    installations: dict[str, Any], revocations: tuple[revocation.Revocation, ...]
+) -> bool:
     """The refresh's part of the revocation: mark the revoked, release the lifted, hold nothing back.
 
     A revoked release is still running when this runs, so it is neither held back nor taken from the registry and
@@ -5625,8 +7109,13 @@ def _mark_revoked_installations(installations: dict[str, Any], revocations: tupl
                 row["revoked_reason"] = reason
                 row["last_error"] = reason
                 changed = True
-            if (row.get("state") == "active" and not row.get("pending_restart") and not row.get("staged_version")
-                    and not row.get("blocked") and not _detaches_live(row)):
+            if (
+                row.get("state") == "active"
+                and not row.get("pending_restart")
+                and not row.get("staged_version")
+                and not row.get("blocked")
+                and not _detaches_live(row)
+            ):
                 # A kind that stops a release while Bazarr+ runs needs no restart for this: the release is
                 # stopped right after the refresh commits (``enforce_revocations_live``), and the cue is raised
                 # only if that fails.
@@ -5652,8 +7141,13 @@ def _mark_revoked_installations(installations: dict[str, Any], revocations: tupl
     return changed
 
 
-def _apply_unmet_needs(installations: dict[str, Any], revocations: tuple[revocation.Revocation, ...] = (),
-                       *, live: bool = False, again: frozenset[str] = frozenset()) -> bool:
+def _apply_unmet_needs(
+    installations: dict[str, Any],
+    revocations: tuple[revocation.Revocation, ...] = (),
+    *,
+    live: bool = False,
+    again: frozenset[str] = frozenset(),
+) -> bool:
     """Hold back each plugin that must not run, and release the others. This is the boot check.
 
     With ``live`` it is the same check made while Bazarr+ runs, for the kinds that stop a release live (see
@@ -5672,16 +7166,24 @@ def _apply_unmet_needs(installations: dict[str, Any], revocations: tuple[revocat
     changed = False
     if live:
         # The text of a release that is being stopped, not of one that will not start.
-        revoked = {plugin_id: reason for plugin_id, reason in _revoked_reasons(
-            installations, revocations, boot=False, stopped=True).items()
+        revoked = {
+            plugin_id: reason
+            for plugin_id, reason in _revoked_reasons(
+                installations, revocations, boot=False, stopped=True
+            ).items()
             if _detaches_live(installations.get(plugin_id))
-            and (plugin_id in again or not installations[plugin_id].get("blocked"))}
+            and (plugin_id in again or not installations[plugin_id].get("blocked"))
+        }
     else:
         revoked = _revoked_reasons(installations, revocations, boot=True)
     for plugin_id, row in installations.items():
         if not isinstance(row, dict):
             continue
-        if live and str(plugin_id) not in revoked and not (str(plugin_id) in again and row.get("blocked")):
+        if (
+            live
+            and str(plugin_id) not in revoked
+            and not (str(plugin_id) in again and row.get("blocked"))
+        ):
             # (A row whose stop is tried again is judged only while it is still held back: one whose revocation was
             # lifted meanwhile is unblocked and keeps the restart cue the lift raised.)
             continue
@@ -5692,7 +7194,9 @@ def _apply_unmet_needs(installations: dict[str, Any], revocations: tuple[revocat
             if not row.get("revoked"):
                 row["revoked"] = True
                 changed = True
-                logging.getLogger(__name__).warning("Provider Hub: %s", revoked[str(plugin_id)])
+                logging.getLogger(__name__).warning(
+                    "Provider Hub: %s", revoked[str(plugin_id)]
+                )
             if row.get("revoked_reason") != revoked[str(plugin_id)]:
                 row["revoked_reason"] = revoked[str(plugin_id)]
                 changed = True
@@ -5717,22 +7221,37 @@ def _apply_unmet_needs(installations: dict[str, Any], revocations: tuple[revocat
         # Only what relies on a revoked plugin is held here: judged against the same rows with the revocation
         # taken off, so a plugin that already lacked what it needs (a supplier flagged for repair) is the boot's
         # to hold, and is not stopped by a refresh.
-        lifted = {plugin_id: ({key: value for key, value in row.items() if key != "revoked"}
-                              if plugin_id in revoked and isinstance(row, dict) else row)
-                  for plugin_id, row in installations.items()}
+        lifted = {
+            plugin_id: (
+                {key: value for key, value in row.items() if key != "revoked"}
+                if plugin_id in revoked and isinstance(row, dict)
+                else row
+            )
+            for plugin_id, row in installations.items()
+        }
         already = closure.unmet_needs(lifted)
-        unmet = {plugin_id: needs for plugin_id, needs in unmet.items() if plugin_id not in already}
+        unmet = {
+            plugin_id: needs
+            for plugin_id, needs in unmet.items()
+            if plugin_id not in already
+        }
     for plugin_id, row in installations.items():
         if not isinstance(row, dict):
             continue
         if plugin_id in revoked:
             reason, always, cause = revoked[plugin_id], True, BLOCKED_BY_REVOCATION
-        elif live and (not _detaches_live(row) or row.get("blocked") or not row.get("active_version")
-                       or row.get("state") == "removed"):
+        elif live and (
+            not _detaches_live(row)
+            or row.get("blocked")
+            or not row.get("active_version")
+            or row.get("state") == "removed"
+        ):
             continue
         elif plugin_id in unmet:
-            reason = (f"It needs {', '.join(unmet[plugin_id])}, which is not running, so it was not started. "
-                      "Once that is running again, restart Bazarr+.")
+            reason = (
+                f"It needs {', '.join(unmet[plugin_id])}, which is not running, so it was not started. "
+                "Once that is running again, restart Bazarr+."
+            )
             always, cause = False, BLOCKED_BY_NEEDS
         else:
             reason, always, cause = None, False, None
@@ -5778,17 +7297,33 @@ def enforce_revocations_live() -> list[str]:
     again by the next refresh. A release whose stop failed is tried again the same way. The restart cue is raised
     only for a release that could not be stopped. Returns the ids that were stopped.
     """
+
     def apply(state: dict[str, Any]) -> list[tuple[str, str, Any]]:
         installations = state.setdefault("installations", {})
-        before = {str(pid) for pid, row in installations.items() if isinstance(row, dict) and row.get("blocked")}
+        before = {
+            str(pid)
+            for pid, row in installations.items()
+            if isinstance(row, dict) and row.get("blocked")
+        }
         # A stop that failed, or never got started, is tried again: the row is judged as one still to be stopped.
-        retry = {str(pid) for pid, row in installations.items() if isinstance(row, dict) and (
-            row.pop("detach_failed", None) or row.get("detach_pending"))}
-        _apply_unmet_needs(installations, _revocations(state), live=True, again=frozenset(retry))
-        found = [(str(pid), kind_of(row), (row.get("manifest") or {}).get("bundle_sha256"))
-                 for pid, row in installations.items()
-                 if isinstance(row, dict) and row.get("blocked") and (str(pid) not in before or str(pid) in retry)
-                 and row.get("active_version") and row.get("state") != "removed"]
+        retry = {
+            str(pid)
+            for pid, row in installations.items()
+            if isinstance(row, dict)
+            and (row.pop("detach_failed", None) or row.get("detach_pending"))
+        }
+        _apply_unmet_needs(
+            installations, _revocations(state), live=True, again=frozenset(retry)
+        )
+        found = [
+            (str(pid), kind_of(row), (row.get("manifest") or {}).get("bundle_sha256"))
+            for pid, row in installations.items()
+            if isinstance(row, dict)
+            and row.get("blocked")
+            and (str(pid) not in before or str(pid) in retry)
+            and row.get("active_version")
+            and row.get("state") != "removed"
+        ]
         for pid, _kind, _key in found:
             installations[pid]["detach_pending"] = True
         return found
@@ -5799,13 +7334,20 @@ def enforce_revocations_live() -> list[str]:
     for plugin_id, kind_name, release_key in newly:
         try:
             workers = detach.snapshot_workers(plugin_id, release_key)
-            drains = detach.detach(plugin_id, kind_name, withdraw=True, grace=detach.REVOKE_GRACE_SECONDS)
-            detach.when_drained(drains, lambda workers=workers: detach.stop_stragglers(workers, cut=True),
-                                name=plugin_id)
+            drains = detach.detach(
+                plugin_id, kind_name, withdraw=True, grace=detach.REVOKE_GRACE_SECONDS
+            )
+            detach.when_drained(
+                drains,
+                lambda workers=workers: detach.stop_stragglers(workers, cut=True),
+                name=plugin_id,
+            )
             stopped.append(plugin_id)
         except Exception:
-            logging.getLogger(__name__).exception("Provider Hub: could not stop %s live; it stops at the next restart",
-                                                  plugin_id)
+            logging.getLogger(__name__).exception(
+                "Provider Hub: could not stop %s live; it stops at the next restart",
+                plugin_id,
+            )
             failed.append(plugin_id)
     if stopped:
         _clear_detach_pending(stopped)
@@ -5816,6 +7358,7 @@ def enforce_revocations_live() -> list[str]:
 
 def _clear_detach_pending(plugin_ids: list[str]) -> None:
     """The stop of these releases has been started: they no longer wait for one."""
+
     def apply(state: dict[str, Any]) -> None:
         for plugin_id in plugin_ids:
             row = (state.get("installations") or {}).get(plugin_id)
@@ -5826,8 +7369,11 @@ def _clear_detach_pending(plugin_ids: list[str]) -> None:
         mutate_state(apply)
     except Exception:
         # Left marked, the next refresh stops it again, which an instance that is already gone makes harmless.
-        logging.getLogger(__name__).warning("Provider Hub: could not clear the stop mark of %s", ", ".join(plugin_ids),
-                                            exc_info=True)
+        logging.getLogger(__name__).warning(
+            "Provider Hub: could not clear the stop mark of %s",
+            ", ".join(plugin_ids),
+            exc_info=True,
+        )
 
 
 def ask_restart_for_unstopped() -> list[str]:
@@ -5836,10 +7382,17 @@ def ask_restart_for_unstopped() -> list[str]:
     cue and the words of a release that still runs. Returns their ids."""
     state = load_state()
     revocations = _revocations(state)
-    ids = [str(plugin_id) for plugin_id, row in (state.get("installations") or {}).items()
-           if isinstance(row, dict) and row.get("state") == "active" and row.get("active_version")
-           and (row.get("detach_pending") or not row.get("blocked")) and _detaches_live(row)
-           and revocation.lookup(revocations, plugin_id, row.get("active_version")) is not None]
+    ids = [
+        str(plugin_id)
+        for plugin_id, row in (state.get("installations") or {}).items()
+        if isinstance(row, dict)
+        and row.get("state") == "active"
+        and row.get("active_version")
+        and (row.get("detach_pending") or not row.get("blocked"))
+        and _detaches_live(row)
+        and revocation.lookup(revocations, plugin_id, row.get("active_version"))
+        is not None
+    ]
     if ids:
         _ask_restart_to_stop(ids)
     return ids
@@ -5848,6 +7401,7 @@ def ask_restart_for_unstopped() -> list[str]:
 def _ask_restart_to_stop(plugin_ids: list[str]) -> None:
     """A release could not be stopped while Bazarr+ runs: it says so, and asks for the restart that holds it back.
     The row is marked (``detach_failed``) so the next refresh tries to stop it again and does not clear the cue."""
+
     def apply(state: dict[str, Any]) -> None:
         revocations = _revocations(state)
         for plugin_id in plugin_ids:
@@ -5859,8 +7413,13 @@ def _ask_restart_to_stop(plugin_ids: list[str]) -> None:
             row.pop("revoked_stopped", None)
             found = revocation.lookup(revocations, plugin_id, row.get("active_version"))
             if found is not None and not row.get("staged_version"):
-                running = _revocation_text(revocation.held_back, found, row.get("name") or plugin_id,
-                                           row.get("active_version"), revocation.RUNNING)
+                running = _revocation_text(
+                    revocation.held_back,
+                    found,
+                    row.get("name") or plugin_id,
+                    row.get("active_version"),
+                    revocation.RUNNING,
+                )
                 stopped_text = row.get("revoked_reason")
                 row["revoked_reason"] = running
                 for field in ("blocked_reason", "last_error"):
@@ -5877,18 +7436,28 @@ def enforce_activation_needs() -> bool:
 
     A supplier whose environment is missing or damaged does not run, and that is only known once the
     environments have been reconciled, which is after activation. Returns whether any row changed."""
+
     def apply(state: dict[str, Any]) -> bool:
         sources = state.get("catalog_sources") or {}
         for sid in OFFICIAL_CATALOG_SOURCE_IDS:
             official = sources.get(sid)
-            read = catalog_feed.feed_channel(official.get("dev_ref")) if isinstance(official, dict) else None
+            read = (
+                catalog_feed.feed_channel(official.get("dev_ref"))
+                if isinstance(official, dict)
+                else None
+            )
             stale = _revocations_stale(state, (read,) if read else (), source_id=sid)
             if stale and isinstance(official, dict):
                 logging.getLogger(__name__).warning(
                     "Provider Hub: the revocation list this host holds for %s (%s) is older than the catalog it last "
-                    "accepted, so it is kept and the catalog is read again at the next refresh", sid, ", ".join(stale))
+                    "accepted, so it is kept and the catalog is read again at the next refresh",
+                    sid,
+                    ", ".join(stale),
+                )
                 official["signed_feed_retry"] = True
-        return _apply_unmet_needs(state.setdefault("installations", {}), _revocations(state))
+        return _apply_unmet_needs(
+            state.setdefault("installations", {}), _revocations(state)
+        )
 
     return bool(mutate_state(apply))
 
@@ -5902,8 +7471,13 @@ def _enforce_kept_data_ownership() -> None:
     for provider_id, row in list((state.get("installations") or {}).items()):
         entry = kept.get(provider_id)
         # Only a first install: an update of a plugin that is running has no kept data to take over.
-        if (not isinstance(row, dict) or not isinstance(entry, dict) or row.get("state") != "staged"
-                or not row.get("pending_restart") or row.get("active_version")):
+        if (
+            not isinstance(row, dict)
+            or not isinstance(entry, dict)
+            or row.get("state") != "staged"
+            or not row.get("pending_restart")
+            or row.get("active_version")
+        ):
             continue
         origin = row.get("origin") or "catalog"
         if _owned_kept_data(state, entry, row.get("source_id"), kind_of(row), origin):
@@ -5911,13 +7485,19 @@ def _enforce_kept_data_ownership() -> None:
         try:
             claim_kept_data(provider_id, row.get("source_id"), kind_of(row), origin)
         except Exception as error:
-            logging.getLogger(__name__).warning("Not activating %s: %s", provider_id, error)
+            logging.getLogger(__name__).warning(
+                "Not activating %s: %s", provider_id, error
+            )
             reason = refusal_text(error)
 
-            def refuse(state: dict[str, Any], provider_id=provider_id, reason=reason) -> None:
+            def refuse(
+                state: dict[str, Any], provider_id=provider_id, reason=reason
+            ) -> None:
                 current = (state.get("installations") or {}).get(provider_id)
                 if isinstance(current, dict):
-                    current.update(state="failed", pending_restart=False, last_error=reason)
+                    current.update(
+                        state="failed", pending_restart=False, last_error=reason
+                    )
 
             mutate_state(refuse)
 
@@ -5953,7 +7533,12 @@ class Activation:
 
 
 def _verified_staged_release(
-    provider_id: str, installation: dict[str, Any], revocations, *, data_path=None, skip_smoke_test: bool = False,
+    provider_id: str,
+    installation: dict[str, Any],
+    revocations,
+    *,
+    data_path=None,
+    skip_smoke_test: bool = False,
 ):
     """The manifest of the staged release once it has been checked, or the reason it cannot activate (raised).
 
@@ -5965,17 +7550,28 @@ def _verified_staged_release(
     found = revocation.lookup(revocations, provider_id, target_version)
     if found is not None:
         # Revoked since it was staged: it does not become the active release.
-        raise ProviderHubInstallError(_revocation_text(
-            revocation.refusal, found, target_name, target_version, "installed"))
+        raise ProviderHubInstallError(
+            _revocation_text(
+                revocation.refusal, found, target_name, target_version, "installed"
+            )
+        )
     trusted = bool(installation.get("trusted", False))
     allow_local = installation.get("origin") == "local"
     # The kind validates its own manifests: a translator is not a subtitle provider.
     kind = get_kind(kind_of(installation))
     manifest = _validate_kind_manifest(
-        kind, installation.get("manifest") or {}, trusted, allow_local_source=allow_local)
+        kind,
+        installation.get("manifest") or {},
+        trusted,
+        allow_local_source=allow_local,
+    )
     if isinstance(installation.get("staged_manifest"), dict):
         manifest = _validate_kind_manifest(
-            kind, installation.get("staged_manifest"), trusted, allow_local_source=allow_local)
+            kind,
+            installation.get("staged_manifest"),
+            trusted,
+            allow_local_source=allow_local,
+        )
     staged_path = installation.get("staged_path")
     staged_python_path = installation.get("staged_python_path")
     if not staged_path or not staged_python_path:
@@ -5984,19 +7580,36 @@ def _verified_staged_release(
     if refusal:
         raise ProviderHubInstallError(refusal)
     root = provider_hub_dir()
-    runtime = seed.resolve_paths(root, manifest.raw, staged_path, staged_python_path,
-                                 require_signed=installation.get(releases.STAGED_SIGNED_SEED) is True)
+    runtime = seed.resolve_paths(
+        root,
+        manifest.raw,
+        staged_path,
+        staged_python_path,
+        require_signed=installation.get(releases.STAGED_SIGNED_SEED) is True,
+    )
     if runtime is None:
-        if seed.is_runtime_path(staged_path) or seed.is_runtime_path(staged_python_path):
-            raise ProviderHubInstallError("the staged bundle and Python environment could not be verified")
+        if seed.is_runtime_path(staged_path) or seed.is_runtime_path(
+            staged_python_path
+        ):
+            raise ProviderHubInstallError(
+                "the staged bundle and Python environment could not be verified"
+            )
         if validated_interpreter(root, staged_python_path) is None:
-            raise ProviderHubInstallError("staged python path is not one of the hub's environments")
-        raise ProviderHubInstallError("staged bundle path is not one of the hub's bundles")
+            raise ProviderHubInstallError(
+                "staged python path is not one of the hub's environments"
+            )
+        raise ProviderHubInstallError(
+            "staged bundle path is not one of the hub's bundles"
+        )
     staged_bundle_path, staged_interpreter = runtime
     _verify_bundle_for_run(manifest, staged_bundle_path)
     if not skip_smoke_test:
-        kind.smoke_test(manifest, staged_bundle_path, staged_interpreter,
-                        **({"data_dir": data_path} if data_path is not None else {}))
+        kind.smoke_test(
+            manifest,
+            staged_bundle_path,
+            staged_interpreter,
+            **({"data_dir": data_path} if data_path is not None else {}),
+        )
     return manifest
 
 
@@ -6004,21 +7617,46 @@ def _archive_active_manifest(provider_id: str, manifest: dict) -> None:
     try:
         secret_paths.archive_manifest(provider_hub_dir(), provider_id, manifest)
     except OSError:
-        logging.getLogger(__name__).warning("Could not retain the active manifest of %s", provider_id, exc_info=True)
+        logging.getLogger(__name__).warning(
+            "Could not retain the active manifest of %s", provider_id, exc_info=True
+        )
 
 
 def _same_staged_release(row: Any, expected: dict[str, Any]) -> bool:
-    return (isinstance(row, dict) and row.get("state") == "staged" and row.get("pending_restart")
-            and all(row.get(key) == expected.get(key) for key in (
-                "staged_version", "staged_path", "staged_python_path", "staged_manifest", "staged_data_key",
-                "staged_supplied_by", "staged_data_rollback", releases.STAGED_ROLLBACK, releases.STAGED_SIGNED_SEED,
-                "kind", "source_id", "origin", "catalog_list", "trusted", "migration_install")))
+    return (
+        isinstance(row, dict)
+        and row.get("state") == "staged"
+        and row.get("pending_restart")
+        and all(
+            row.get(key) == expected.get(key)
+            for key in (
+                "staged_version",
+                "staged_path",
+                "staged_python_path",
+                "staged_manifest",
+                "staged_data_key",
+                "staged_supplied_by",
+                "staged_data_rollback",
+                releases.STAGED_ROLLBACK,
+                releases.STAGED_SIGNED_SEED,
+                "kind",
+                "source_id",
+                "origin",
+                "catalog_list",
+                "trusted",
+                "migration_install",
+            )
+        )
+    )
 
 
 def _staged_catalog_changed(state, row, stage) -> bool:
     source_id = row.get("source_id")
-    return (stage is not None and (stage.source_id is not None or source_id is not None)
-            and not _same_release_owner(state, stage, source_id, row.get("origin")))
+    return (
+        stage is not None
+        and (stage.source_id is not None or source_id is not None)
+        and not _same_release_owner(state, stage, source_id, row.get("origin"))
+    )
 
 
 class _NoopJob:
@@ -6036,17 +7674,29 @@ class _NoopJob:
         return None
 
 
-def _fail_staged_activation(provider_id, installation, stage, job, message, error) -> bool:
+def _fail_staged_activation(
+    provider_id, installation, stage, job, message, error
+) -> bool:
     """Record the failure and drop the stage in the same state write."""
     persist_job = not isinstance(job, _NoopJob)
     now = utcnow_iso()
-    failed = dict(job.data, state="failed", error=error, message=f"Activation failed: {error}",
-                  completed_at=now, updated_at=now, duration_ms=int((time.perf_counter() - job.started_perf) * 1000))
+    failed = dict(
+        job.data,
+        state="failed",
+        error=error,
+        message=f"Activation failed: {error}",
+        completed_at=now,
+        updated_at=now,
+        duration_ms=int((time.perf_counter() - job.started_perf) * 1000),
+    )
 
     def drop(state: dict[str, Any]) -> bool:
         row = (state.get("installations") or {}).get(provider_id)
         slots = _release_slots(state, provider_id)
-        if not _same_staged_release(row, installation) or slots.get(releases.STAGED) != stage:
+        if (
+            not _same_staged_release(row, installation)
+            or slots.get(releases.STAGED) != stage
+        ):
             return False
         _abandon_staged_release(state, provider_id, row, message)
         if persist_job:
@@ -6060,30 +7710,41 @@ def _fail_staged_activation(provider_id, installation, stage, job, message, erro
 
 
 def _keyless_stage_owner(
-    state: dict[str, Any], row: dict[str, Any], stage: releases.SlotIdentity | None,
+    state: dict[str, Any],
+    row: dict[str, Any],
+    stage: releases.SlotIdentity | None,
 ) -> tuple[str | None, str | None]:
     """Return a catalog rebind or a refusal if a keyless stage has ambiguous ownership."""
     source_id = row.get("source_id")
     origin = row.get("origin")
     source = (state.get("catalog_sources") or {}).get(source_id)
     unknown = None, "the staged release's catalog binding cannot be verified"
-    if origin == "catalog" and (not row.get("source_bound") or not isinstance(source, dict)):
+    if origin == "catalog" and (
+        not row.get("source_bound") or not isinstance(source, dict)
+    ):
         return unknown
     if stage is None or _same_release_owner(state, stage, source_id, origin):
         return None, None
     if origin != stage.origin or origin != "catalog":
         return None, "the staged release has conflicting origins"
     recorded_owner = _same_release_owner(state, stage, stage.source_id, stage.origin)
-    legacy_restage = (stage.catalog_registration == releases.LEGACY_RESTAGED_REGISTRATION
-                      and releases.legacy_restage_sources_current(state, stage.source_id, source_id))
+    legacy_restage = (
+        stage.catalog_registration == releases.LEGACY_RESTAGED_REGISTRATION
+        and releases.legacy_restage_sources_current(state, stage.source_id, source_id)
+    )
     if stage.source_id == source_id or not (recorded_owner or legacy_restage):
         return unknown
 
     manifest = row["staged_manifest"]
     if stage.bundle_digest != manifest.get("bundle_sha256"):
         return unknown
-    found = _find_catalog_entry(state, source_id, manifest_provider_id(manifest), row["staged_version"],
-                                catalog_list=_installed_catalog_list(row))
+    found = _find_catalog_entry(
+        state,
+        source_id,
+        manifest_provider_id(manifest),
+        row["staged_version"],
+        catalog_list=_installed_catalog_list(row),
+    )
     if found is None:
         return unknown
     _, entry = found
@@ -6096,7 +7757,11 @@ def _keyless_stage_owner(
         staged = kind.validate_manifest(manifest, trusted)
     except ValueError:
         return unknown
-    return (source_id, None) if _trust_manifest(published.raw) == _trust_manifest(staged.raw) else unknown
+    return (
+        (source_id, None)
+        if _trust_manifest(published.raw) == _trust_manifest(staged.raw)
+        else unknown
+    )
 
 
 def _verify_restaged_bundle(installation: dict[str, Any]) -> None:
@@ -6109,12 +7774,16 @@ def _verify_restaged_bundle(installation: dict[str, Any]) -> None:
     )
     path = validated_bundle_path(provider_hub_dir(), installation.get("staged_path"))
     if path is None or path != _bundle_path_for(manifest).resolve():
-        raise ProviderHubInstallError("the staged bundle path does not match its manifest")
+        raise ProviderHubInstallError(
+            "the staged bundle path does not match its manifest"
+        )
     _verify_bundle_for_run(manifest, path)
 
 
 def _reserve_staged_data_key(
-    provider_id: str, installation: dict[str, Any], snapshot: dict[str, Any],
+    provider_id: str,
+    installation: dict[str, Any],
+    snapshot: dict[str, Any],
 ) -> tuple[dict[str, Any] | None, str | None]:
     """Give a stage from before per-release data a stable key before activation can copy or run it."""
     key = uuid.uuid4().hex
@@ -6132,12 +7801,22 @@ def _reserve_staged_data_key(
 
     def reserve(state):
         row = (state.get("installations") or {}).get(provider_id)
-        if (not _same_staged_release(row, installation)
-                or _release_slots(state, provider_id) != slots
-                or any(row.get(field) != installation.get(field) for field in (
-                    "installed_at", "source_bound",
-                    "active_version", "active_path", "active_data_key", "manifest"))
-                or _keyless_stage_owner(state, row, stage) != owner):
+        if (
+            not _same_staged_release(row, installation)
+            or _release_slots(state, provider_id) != slots
+            or any(
+                row.get(field) != installation.get(field)
+                for field in (
+                    "installed_at",
+                    "source_bound",
+                    "active_version",
+                    "active_path",
+                    "active_data_key",
+                    "manifest",
+                )
+            )
+            or _keyless_stage_owner(state, row, stage) != owner
+        ):
             return None, None
         if refusal is not None:
             return None, refusal
@@ -6149,13 +7828,18 @@ def _reserve_staged_data_key(
     return mutate_state(reserve)
 
 
-def _wait_for_data_activation(provider_id: str, installation, *, previous_run: bool = False) -> str:
+def _wait_for_data_activation(
+    provider_id: str, installation, *, previous_run: bool = False
+) -> str:
     message = "The plugin is still busy; the update will be tried again later."
 
     def note_retry(state):
         row = (state.get("installations") or {}).get(provider_id)
-        if (isinstance(row, dict) and row.get("staged_version") == installation.get("staged_version")
-                and row.get("staged_data_key") == installation.get("staged_data_key")):
+        if (
+            isinstance(row, dict)
+            and row.get("staged_version") == installation.get("staged_version")
+            and row.get("staged_data_key") == installation.get("staged_data_key")
+        ):
             row["data_activation_waiting"] = True
             if previous_run:
                 row["data_worker_cleanup_pending"] = True
@@ -6165,17 +7849,26 @@ def _wait_for_data_activation(provider_id: str, installation, *, previous_run: b
     return message
 
 
-def _prepare_activation_data(plugin_id, row, active_data, same_owner, testing: Path) -> tuple[str | None, Path | None]:
+def _prepare_activation_data(
+    plugin_id, row, active_data, same_owner, testing: Path
+) -> tuple[str | None, Path | None]:
     manifest = row.get("staged_manifest")
     root = provider_hub_dir()
     recorded_key = row.get("staged_data_key")
     if row.get("staged_data_rollback"):
         if not same_owner:
-            raise datadir.DataFolderError("The previous release data owner could not be verified")
-        previous = (datadir.release_path(root, plugin_id, recorded_key) if recorded_key
-                    else datadir.legacy_path(root, plugin_id, manifest))
+            raise datadir.DataFolderError(
+                "The previous release data owner could not be verified"
+            )
+        previous = (
+            datadir.release_path(root, plugin_id, recorded_key)
+            if recorded_key
+            else datadir.legacy_path(root, plugin_id, manifest)
+        )
         if previous is None:
-            raise datadir.DataFolderError("The previous release data folder was never recorded")
+            raise datadir.DataFolderError(
+                "The previous release data folder was never recorded"
+            )
         # A failed smoke test must leave the previous release usable on a later attempt.
         if datadir.copy_folder(previous, testing) is None:
             raise datadir.DataFolderError("The previous release data folder is missing")
@@ -6185,11 +7878,21 @@ def _prepare_activation_data(plugin_id, row, active_data, same_owner, testing: P
     if path.is_symlink() or path.is_junction():
         raise datadir.DataFolderError("The staged release data folder is unsafe")
     carry_active = same_owner and not row.get("delete_release_data")
-    if (not path.exists() or "staged_data_fingerprint" not in row
-            or (row.get("staged_data_from_active") and not carry_active)):
+    if (
+        not path.exists()
+        or "staged_data_fingerprint" not in row
+        or (row.get("staged_data_from_active") and not carry_active)
+    ):
         # A deferred seed or an older stage has no fingerprint. Its registered owner still controls the copy.
-        source = active_data if carry_active and row.get("staged_data_from_active", True) else None
-    elif row.get("staged_data_from_active") and datadir.fingerprint(active_data) != row["staged_data_fingerprint"]:
+        source = (
+            active_data
+            if carry_active and row.get("staged_data_from_active", True)
+            else None
+        )
+    elif (
+        row.get("staged_data_from_active")
+        and datadir.fingerprint(active_data) != row["staged_data_fingerprint"]
+    ):
         source = active_data
     else:
         source = path
@@ -6200,7 +7903,11 @@ def _prepare_activation_data(plugin_id, row, active_data, same_owner, testing: P
 
 @datadir.serialized
 def activate_release(
-    provider_id: str, *, at_boot: bool = False, _expected_staged=None, _already_smoke_tested: bool = False,
+    provider_id: str,
+    *,
+    at_boot: bool = False,
+    _expected_staged=None,
+    _already_smoke_tested: bool = False,
     _record_job: bool = True,
 ) -> Activation:
     """The one way a staged release becomes the active one, at boot and while Bazarr+ runs.
@@ -6217,16 +7924,30 @@ def activate_release(
     """
     state = load_state()
     installation = (state.get("installations") or {}).get(provider_id)
-    if (not isinstance(installation, dict) or installation.get("state") != "staged"
-            or not installation.get("pending_restart")
-            or (_expected_staged is not None
-                and any(installation.get(key) != value for key, value in _expected_staged.items()))):
+    if (
+        not isinstance(installation, dict)
+        or installation.get("state") != "staged"
+        or not installation.get("pending_restart")
+        or (
+            _expected_staged is not None
+            and any(
+                installation.get(key) != value
+                for key, value in _expected_staged.items()
+            )
+        )
+    ):
         return Activation(provider_id, ACTIVATION_SKIPPED)
     previous_version = installation.get("active_version")
     previous_manifest = installation.get("manifest") if previous_version else None
     target_version = installation.get("staged_version")
     if _probe_copy_in_progress(provider_id):
-        return Activation(provider_id, ACTIVATION_WAITING, target_version, previous_version, _PLUGIN_BUSY)
+        return Activation(
+            provider_id,
+            ACTIVATION_WAITING,
+            target_version,
+            previous_version,
+            _PLUGIN_BUSY,
+        )
     target_name = installation.get("name") or provider_id
     try:
         live = get_kind(kind_of(installation)).attach_policy == ATTACH_LIVE
@@ -6235,49 +7956,89 @@ def activate_release(
     rollback = installation.get(releases.STAGED_ROLLBACK) is not None
     refusal = _staged_rollback_refusal(state, provider_id, installation)
     if not at_boot and not live and refusal is None:
-        return Activation(provider_id, ACTIVATION_WAITING, target_version, previous_version)
+        return Activation(
+            provider_id, ACTIVATION_WAITING, target_version, previous_version
+        )
     if installation.get(releases.STAGED_SIGNED_SEED) is True:
         if not rollback and provider_id not in _startup_enabled_providers():
-            return Activation(provider_id, ACTIVATION_WAITING, target_version, previous_version,
-                              "Catalog-default activation is waiting for the provider to be enabled")
+            return Activation(
+                provider_id,
+                ACTIVATION_WAITING,
+                target_version,
+                previous_version,
+                "Catalog-default activation is waiting for the provider to be enabled",
+            )
         if seed.startup_disabled() or seed.signed_provider_ids() is None:
-            return Activation(provider_id, ACTIVATION_WAITING, target_version, previous_version,
-                              "Catalog-default activation is waiting for the verified image catalog")
-    if (not at_boot and installation.get("data_worker_cleanup_pending")
-            and _has_removable_data(provider_id, installation) and not _previous_workers_stopped()):
+            return Activation(
+                provider_id,
+                ACTIVATION_WAITING,
+                target_version,
+                previous_version,
+                "Catalog-default activation is waiting for the verified image catalog",
+            )
+    if (
+        not at_boot
+        and installation.get("data_worker_cleanup_pending")
+        and _has_removable_data(provider_id, installation)
+        and not _previous_workers_stopped()
+    ):
         message = _wait_for_data_activation(provider_id, installation)
-        return Activation(provider_id, ACTIVATION_WAITING, target_version, previous_version, message)
+        return Activation(
+            provider_id, ACTIVATION_WAITING, target_version, previous_version, message
+        )
     slots = _release_slots(state, provider_id)
     staged_release = slots.get(releases.STAGED)
     active_release = slots.get(releases.ACTIVE)
-    staged_owner = (staged_release.source_id, staged_release.origin) if staged_release is not None else (None, None)
-    if (refusal is None and datadir.declared(installation.get("staged_manifest"))
-            and not installation.get("staged_data_key") and not installation.get("staged_data_rollback")):
+    staged_owner = (
+        (staged_release.source_id, staged_release.origin)
+        if staged_release is not None
+        else (None, None)
+    )
+    if (
+        refusal is None
+        and datadir.declared(installation.get("staged_manifest"))
+        and not installation.get("staged_data_key")
+        and not installation.get("staged_data_rollback")
+    ):
         reserved, refusal = _reserve_staged_data_key(provider_id, installation, state)
         if reserved is None and refusal is None:
-            return Activation(provider_id, ACTIVATION_SKIPPED, target_version, previous_version)
+            return Activation(
+                provider_id, ACTIVATION_SKIPPED, target_version, previous_version
+            )
         if reserved is not None:
             installation = reserved
             state = load_state()
-            if not _same_staged_release((state.get("installations") or {}).get(provider_id), installation):
-                return Activation(provider_id, ACTIVATION_SKIPPED, target_version, previous_version)
+            if not _same_staged_release(
+                (state.get("installations") or {}).get(provider_id), installation
+            ):
+                return Activation(
+                    provider_id, ACTIVATION_SKIPPED, target_version, previous_version
+                )
             slots = _release_slots(state, provider_id)
             staged_release = slots.get(releases.STAGED)
             active_release = slots.get(releases.ACTIVE)
             staged_owner = (reserved.get("source_id"), reserved.get("origin"))
-    elif refusal is None and (_staged_catalog_changed(state, installation, staged_release)
-                              or (installation.get("staged_data_rollback")
-                                  and not _rollback_owner_recorded(staged_release))):
+    elif refusal is None and (
+        _staged_catalog_changed(state, installation, staged_release)
+        or (
+            installation.get("staged_data_rollback")
+            and not _rollback_owner_recorded(staged_release)
+        )
+    ):
         refusal = "the staged release's catalog binding cannot be verified"
 
     migration_install = installation.get("migration_install")
     if migration_install is not None:
         from subtitles.tools.translate.runtime.cached_install import (
-            apply_activation, authorized_stage, promote_with_settings,
+            apply_activation,
+            authorized_stage,
+            promote_with_settings,
         )
 
         if not authorized_stage(state, installation):
-            refusal = "the cached translator release or its migration authorization changed"
+            refusal = (
+                "the cached translator release or its migration authorization changed"
+            )
 
     job_ctx = (
         record_job(
@@ -6288,29 +8049,47 @@ def activate_release(
             from_version=previous_version,
             to_version=target_version,
         )
-        if _record_job else _NoopJob()
+        if _record_job
+        else _NoopJob()
     )
     with job_ctx as job, contextlib.ExitStack() as activation_files:
+
         def refused_rollback(message):
             job.data["state"] = "failed"
             job.update(error=message, message=message)
             outcome = ACTIVATION_FAILED if at_boot else ACTIVATION_SKIPPED
-            return Activation(provider_id, outcome, target_version, previous_version, message)
+            return Activation(
+                provider_id, outcome, target_version, previous_version, message
+            )
 
         if refusal is not None:
             if rollback:
                 if not at_boot:
                     return refused_rollback(refusal)
                 refusal += "; the staged rollback was discarded"
-            if _fail_staged_activation(provider_id, installation, staged_release, job, refusal, refusal):
-                return Activation(provider_id, ACTIVATION_FAILED, target_version, previous_version, refusal)
-            return Activation(provider_id, ACTIVATION_SKIPPED, target_version, previous_version)
+            if _fail_staged_activation(
+                provider_id, installation, staged_release, job, refusal, refusal
+            ):
+                return Activation(
+                    provider_id,
+                    ACTIVATION_FAILED,
+                    target_version,
+                    previous_version,
+                    refusal,
+                )
+            return Activation(
+                provider_id, ACTIVATION_SKIPPED, target_version, previous_version
+            )
 
         def activation_attention(manifest):
             try:
-                return get_kind(kind_of(installation)).on_activated(provider_id, previous_manifest, manifest.raw)
+                return get_kind(kind_of(installation)).on_activated(
+                    provider_id, previous_manifest, manifest.raw
+                )
             except Exception:
-                logging.getLogger(__name__).exception("The kind's activation step failed for %s", provider_id)
+                logging.getLogger(__name__).exception(
+                    "The kind's activation step failed for %s", provider_id
+                )
                 return _ACTIVATION_HOOK_ERROR
 
         try:
@@ -6318,98 +8097,195 @@ def activate_release(
             if active_data is not None and not at_boot:
                 kind = get_kind(kind_of(installation))
                 ready = activation_files.enter_context(
-                    datadir.quiesced(provider_id, kind.settle_data, datadir.QUIESCE_TIMEOUT))
+                    datadir.quiesced(
+                        provider_id, kind.settle_data, datadir.QUIESCE_TIMEOUT
+                    )
+                )
                 if not ready:
                     message = _wait_for_data_activation(provider_id, installation)
                     job.update(message=message)
-                    return Activation(provider_id, ACTIVATION_WAITING, target_version, previous_version, message)
-            same_owner = (_active_release_owned(state, installation, active_release)
-                          and (active_release.source_id, active_release.origin) == staged_owner)
+                    return Activation(
+                        provider_id,
+                        ACTIVATION_WAITING,
+                        target_version,
+                        previous_version,
+                        message,
+                    )
+            same_owner = (
+                _active_release_owned(state, installation, active_release)
+                and (active_release.source_id, active_release.origin) == staged_owner
+            )
             root = provider_hub_dir()
             has_data = datadir.declared(installation.get("staged_manifest"))
-            workspace = (datadir.smoke_workspace(root) if has_data or migration_install is not None
-                         else contextlib.nullcontext())
+            workspace = (
+                datadir.smoke_workspace(root)
+                if has_data or migration_install is not None
+                else contextlib.nullcontext()
+            )
             with workspace as probe_data:
-                data_key, target = (None, None) if not has_data else _prepare_activation_data(
-                    provider_id, installation, active_data, same_owner, probe_data)
+                data_key, target = (
+                    (None, None)
+                    if not has_data
+                    else _prepare_activation_data(
+                        provider_id, installation, active_data, same_owner, probe_data
+                    )
+                )
                 verify_kwargs: dict[str, Any] = {}
                 if probe_data is not None:
                     verify_kwargs["data_path"] = probe_data
                 if _already_smoke_tested and not has_data and active_data is None:
                     verify_kwargs["skip_smoke_test"] = True
-                manifest = _verified_staged_release(provider_id, installation, _revocations(state), **verify_kwargs)
+                manifest = _verified_staged_release(
+                    provider_id, installation, _revocations(state), **verify_kwargs
+                )
                 if target is not None:
                     # The saved stage stays available if this process exits before the promotion commits.
                     datadir.publish_activation_data(root, probe_data, target)
-            prior_settings = release_settings.record_for(installation, staged_release) if rollback else None
+            prior_settings = (
+                release_settings.record_for(installation, staged_release)
+                if rollback
+                else None
+            )
             restored = release_settings.read(prior_settings)
             provider_section = None
             provider_settings_copy = None
             if same_owner and kind_of(installation) == SUBTITLE_PROVIDER:
                 provider_section = release_settings.provider_section(provider_id)
                 if rollback:
-                    plan = release_settings.provider_restore_plan(state, provider_id, installation, manifest.raw,
-                                                                 restored, section=provider_section)
-                    approved = installation[releases.STAGED_ROLLBACK].get("provider_destination_digest")
-                    if approved != _rollback_hash(plan["changed"]) and (approved is not None or plan["changed"]):
-                        raise ProviderHubInstallError("The provider address changed after the rollback was approved")
+                    plan = release_settings.provider_restore_plan(
+                        state,
+                        provider_id,
+                        installation,
+                        manifest.raw,
+                        restored,
+                        section=provider_section,
+                    )
+                    approved = installation[releases.STAGED_ROLLBACK].get(
+                        "provider_destination_digest"
+                    )
+                    if approved != _rollback_hash(plan["changed"]) and (
+                        approved is not None or plan["changed"]
+                    ):
+                        raise ProviderHubInstallError(
+                            "The provider address changed after the rollback was approved"
+                        )
                     if plan["fields"]:
                         provider_settings_copy = release_settings.seal(plan)
             translator_owners = {}
             retained_owner_settings = None
-            translator_update = kind_of(installation) == TRANSLATOR and isinstance(previous_manifest, dict)
+            translator_update = kind_of(installation) == TRANSLATOR and isinstance(
+                previous_manifest, dict
+            )
             if translator_update and same_owner:
                 from .kinds.translator import _store
-                from subtitles.tools.translate.runtime.plugin_update import capture_release_settings
+                from subtitles.tools.translate.runtime.plugin_update import (
+                    capture_release_settings,
+                )
 
-                translator_owners = capture_release_settings(_store(), provider_id, previous_manifest, manifest.raw)
+                translator_owners = capture_release_settings(
+                    _store(), provider_id, previous_manifest, manifest.raw
+                )
                 if rollback and translator_owners:
-                    retained_owner_settings = release_settings.seal({
-                        "owners": restored.get("owners", {}),
-                        "revisions": {key: owner["revision"] for key, owner in translator_owners.items()},
-                    })
-            outgoing_settings = (release_settings.capture(state, provider_id, installation, active_release,
-                                                           translator_owners, section=provider_section)
-                                 if same_owner else None)
-            reconcile_after_commit = migration_install is None and (rollback or translator_update)
+                    retained_owner_settings = release_settings.seal(
+                        {
+                            "owners": restored.get("owners", {}),
+                            "revisions": {
+                                key: owner["revision"]
+                                for key, owner in translator_owners.items()
+                            },
+                        }
+                    )
+            outgoing_settings = (
+                release_settings.capture(
+                    state,
+                    provider_id,
+                    installation,
+                    active_release,
+                    translator_owners,
+                    section=provider_section,
+                )
+                if same_owner
+                else None
+            )
+            reconcile_after_commit = migration_install is None and (
+                rollback or translator_update
+            )
             post_commit_service_hook = (
-                migration_install is None and not reconcile_after_commit and kind_of(installation) == SERVICE
+                migration_install is None
+                and not reconcile_after_commit
+                and kind_of(installation) == SERVICE
             )
             attention = (
-                None if reconcile_after_commit or post_commit_service_hook or migration_install is not None
+                None
+                if reconcile_after_commit
+                or post_commit_service_hook
+                or migration_install is not None
                 else activation_attention(manifest)
             )
         except Exception as error:
             message = refusal_text(error)
             if _fail_staged_activation(
-                    provider_id, installation, staged_release, job, message, str(error) or error.__class__.__name__):
-                return Activation(provider_id, ACTIVATION_FAILED, target_version, previous_version, message)
+                provider_id,
+                installation,
+                staged_release,
+                job,
+                message,
+                str(error) or error.__class__.__name__,
+            ):
+                return Activation(
+                    provider_id,
+                    ACTIVATION_FAILED,
+                    target_version,
+                    previous_version,
+                    message,
+                )
             if rollback:
                 job.data["state"] = "failed"
                 job.update(error=message, message=message)
-                return Activation(provider_id, ACTIVATION_FAILED, target_version, previous_version, message)
-            return Activation(provider_id, ACTIVATION_SKIPPED, target_version, previous_version)
+                return Activation(
+                    provider_id,
+                    ACTIVATION_FAILED,
+                    target_version,
+                    previous_version,
+                    message,
+                )
+            return Activation(
+                provider_id, ACTIVATION_SKIPPED, target_version, previous_version
+            )
 
         cross_owner_promotion = False
 
         def promote(state: dict[str, Any], store=None) -> tuple[bool, str | None]:
             row = (state.get("installations") or {}).get(provider_id)
-            if (rollback and isinstance(row, dict) and row.get("state") == "staged"
-                    and all(row.get(key) == installation.get(key) for key in _ROLLBACK_STAGED_FIELDS)
-                    and _release_slots(state, provider_id).get(releases.STAGED) == staged_release
-                    and (reason := _staged_rollback_refusal(state, provider_id, row))):
+            if (
+                rollback
+                and isinstance(row, dict)
+                and row.get("state") == "staged"
+                and all(
+                    row.get(key) == installation.get(key)
+                    for key in _ROLLBACK_STAGED_FIELDS
+                )
+                and _release_slots(state, provider_id).get(releases.STAGED)
+                == staged_release
+                and (reason := _staged_rollback_refusal(state, provider_id, row))
+            ):
                 if at_boot:
                     reason += "; the staged rollback was discarded"
                     _abandon_staged_release(state, provider_id, row, reason)
                 return False, reason
-            if (not _same_staged_release(row, installation)
-                    or _release_slots(state, provider_id) != slots
-                    or _staged_catalog_changed(state, row, staged_release)
-                    or revocation.lookup(_revocations(state), provider_id, target_version) is not None):
+            if (
+                not _same_staged_release(row, installation)
+                or _release_slots(state, provider_id) != slots
+                or _staged_catalog_changed(state, row, staged_release)
+                or revocation.lookup(_revocations(state), provider_id, target_version)
+                is not None
+            ):
                 # Replaced, removed, revoked or finished by someone else while it was being checked: theirs
                 # stands, and a revoked release is dropped by the next refresh.
                 return False, None
-            if outgoing_settings is not None and row.get("config") != installation.get("config"):
+            if outgoing_settings is not None and row.get("config") != installation.get(
+                "config"
+            ):
                 # A refused rollback must not remain queued for the next boot.
                 if rollback:
                     _abandon_staged_release(state, provider_id, row, _ROLLBACK_CHANGED)
@@ -6436,7 +8312,9 @@ def activate_release(
             row["staged_python_path"] = None
             row["staged_manifest"] = None
             if rollback:
-                row[releases.PROMOTE_ROLLBACK] = row.pop(releases.STAGED_ROLLBACK)["release_id"]
+                row[releases.PROMOTE_ROLLBACK] = row.pop(releases.STAGED_ROLLBACK)[
+                    "release_id"
+                ]
             row.pop(releases.ACTIVE_SIGNED_SEED, None)
             if row.pop(releases.STAGED_SIGNED_SEED, None) is True:
                 row[releases.ACTIVE_SIGNED_SEED] = True
@@ -6467,35 +8345,59 @@ def activate_release(
             row["manifest"] = manifest.raw
             row["supplied_by"] = row.pop("staged_supplied_by", None) or {}
             row["state"] = "active"
-            if row.get("trust_note") == _SOURCE_REMOVED_NOTE and row.get("source_id") is not None:
+            if (
+                row.get("trust_note") == _SOURCE_REMOVED_NOTE
+                and row.get("source_id") is not None
+            ):
                 row.pop("trust_note")
             row["pending_restart"] = False
             row["last_error"] = None
             row.pop("needs_repair", None)
             row["activated_at"] = utcnow_iso()
             if reconcile_after_commit:
-                hook_identity = _activation_identity(row, staged_release,
-                                                     file_backed=not isinstance(state, releases.StateDocument))
-                row[_PENDING_ROLLBACK_HOOK] = {"identity": hook_identity, "previous_manifest": previous_manifest}
+                hook_identity = _activation_identity(
+                    row,
+                    staged_release,
+                    file_backed=not isinstance(state, releases.StateDocument),
+                )
+                row[_PENDING_ROLLBACK_HOOK] = {
+                    "identity": hook_identity,
+                    "previous_manifest": previous_manifest,
+                }
                 if retained_owner_settings is not None:
-                    row[_PENDING_ROLLBACK_HOOK]["settings_copy"] = retained_owner_settings
+                    row[_PENDING_ROLLBACK_HOOK]["settings_copy"] = (
+                        retained_owner_settings
+                    )
                 if provider_settings_copy is not None:
-                    row[_PENDING_ROLLBACK_HOOK]["provider_settings_copy"] = provider_settings_copy
+                    row[_PENDING_ROLLBACK_HOOK]["provider_settings_copy"] = (
+                        provider_settings_copy
+                    )
             else:
                 row.pop(_PENDING_ROLLBACK_HOOK, None)
             rollback_field = _TRANSLATOR_SEED_ROLLBACK_FIELDS.get(provider_id)
             if rollback_field:
                 if rollback:
-                    row[rollback_field] = _rollback_artifact_identity(row, staged_release)
+                    row[rollback_field] = _rollback_artifact_identity(
+                        row, staged_release
+                    )
                 else:
                     row.pop(rollback_field, None)
             if kind_of(row) == SUBTITLE_PROVIDER:
                 if rollback:
-                    row[_PROVIDER_SEED_ROLLBACK] = _rollback_artifact_identity(row, staged_release)
+                    row[_PROVIDER_SEED_ROLLBACK] = _rollback_artifact_identity(
+                        row, staged_release
+                    )
                 else:
                     row.pop(_PROVIDER_SEED_ROLLBACK, None)
-            if (isinstance(state, releases.StateDocument) and staged_release is not None
-                    and (not same_owner or staged_release.catalog_registration != active_release.catalog_registration)):
+            if (
+                isinstance(state, releases.StateDocument)
+                and staged_release is not None
+                and (
+                    not same_owner
+                    or staged_release.catalog_registration
+                    != active_release.catalog_registration
+                )
+            ):
                 # Matching files can belong to another registration or predate registration records.
                 state.promoting_stage = provider_id
             if settings_attention:
@@ -6514,25 +8416,46 @@ def activate_release(
                 return refused_rollback(refusal)
         else:
             try:
-                promoted = promote_with_settings(lambda state, store: promote(state, store)[0])
+                promoted = promote_with_settings(
+                    lambda state, store: promote(state, store)[0]
+                )
             except ProviderHubInstallError as error:
                 message = refusal_text(error)
-                if _fail_staged_activation(provider_id, installation, staged_release, job, message, message):
-                    return Activation(provider_id, ACTIVATION_FAILED, target_version, previous_version, message)
+                if _fail_staged_activation(
+                    provider_id, installation, staged_release, job, message, message
+                ):
+                    return Activation(
+                        provider_id,
+                        ACTIVATION_FAILED,
+                        target_version,
+                        previous_version,
+                        message,
+                    )
                 promoted = False
         if not promoted:
-            job.update(message=f"Activation of '{target_name}' v{target_version} skipped: it changed meanwhile")
-            return Activation(provider_id, ACTIVATION_SKIPPED, target_version, previous_version)
+            job.update(
+                message=f"Activation of '{target_name}' v{target_version} skipped: it changed meanwhile"
+            )
+            return Activation(
+                provider_id, ACTIVATION_SKIPPED, target_version, previous_version
+            )
         if installation.get("delete_release_data"):
             try:
                 if active_data is not None:
                     datadir.remove(active_data)
                 if kind_of(installation) in {SUBTITLE_PROVIDER, TRANSLATOR}:
-                    datadir.remove(datadir.legacy_data_path(provider_hub_dir(), provider_id))
+                    datadir.remove(
+                        datadir.legacy_data_path(provider_hub_dir(), provider_id)
+                    )
             except (OSError, datadir.DataFolderError):
-                logging.getLogger(__name__).warning("Could not delete the removed data of %s", provider_id,
-                                                    exc_info=True)
-        if (installation.get("delete_release_data") or cross_owner_promotion) and kind_of(installation) == TRANSLATOR:
+                logging.getLogger(__name__).warning(
+                    "Could not delete the removed data of %s",
+                    provider_id,
+                    exc_info=True,
+                )
+        if (
+            installation.get("delete_release_data") or cross_owner_promotion
+        ) and kind_of(installation) == TRANSLATOR:
             translator_kind = get_kind(TRANSLATOR)
             translator_kind.after_removed(provider_id, keep_data=False)
             translator_kind.on_installed(provider_id)
@@ -6540,7 +8463,9 @@ def activate_release(
             _archive_active_manifest(provider_id, previous_manifest)
         _archive_active_manifest(provider_id, manifest.raw)
         if reconcile_after_commit:
-            _finish_rollback_activation(load_state_strict(), provider_id, just_promoted=True)
+            _finish_rollback_activation(
+                load_state_strict(), provider_id, just_promoted=True
+            )
         if post_commit_service_hook and installation.get("enabled", True):
             service_attention = activation_attention(manifest)
             if service_attention:
@@ -6548,43 +8473,78 @@ def activate_release(
 
                 def note_service_attention(state: dict[str, Any]) -> None:
                     row = (state.get("installations") or {}).get(provider_id)
-                    if isinstance(row, dict) and row.get("active_version") == target_version and not row.get("last_error"):
+                    if (
+                        isinstance(row, dict)
+                        and row.get("active_version") == target_version
+                        and not row.get("last_error")
+                    ):
                         row["last_error"] = attention_text
 
                 mutate_state(note_service_attention)
         if rollback:
-            job.update(message=f"Activated rollback {previous_version} -> {target_version}")
+            job.update(
+                message=f"Activated rollback {previous_version} -> {target_version}"
+            )
         elif previous_version:
-            job.update(message=f"Activated update {previous_version} -> {target_version}")
+            job.update(
+                message=f"Activated update {previous_version} -> {target_version}"
+            )
         else:
             job.update(message=f"Activated plugin '{target_name}' v{target_version}")
         draining = bool(previous_version and not at_boot and active_data is None)
         if not at_boot:
             try:
                 get_kind(kind_of(installation)).on_attached_live(
-                    provider_id, previous_manifest, manifest.raw, draining=draining,
+                    provider_id,
+                    previous_manifest,
+                    manifest.raw,
+                    draining=draining,
                 )
             except Exception:
-                logging.getLogger(__name__).exception("The kind's live attachment step failed for %s", provider_id)
-        drained = (_drain_replaced_release(provider_id, kind_of(installation), previous_manifest, previous_version)
-                   if draining else None)
-        return Activation(provider_id, ACTIVATED, target_version, previous_version, draining=draining, drained=drained)
+                logging.getLogger(__name__).exception(
+                    "The kind's live attachment step failed for %s", provider_id
+                )
+        drained = (
+            _drain_replaced_release(
+                provider_id, kind_of(installation), previous_manifest, previous_version
+            )
+            if draining
+            else None
+        )
+        return Activation(
+            provider_id,
+            ACTIVATED,
+            target_version,
+            previous_version,
+            draining=draining,
+            drained=drained,
+        )
 
 
-def _drain_replaced_release(provider_id: str, kind_name: str, previous_manifest: Any, previous_version: Any):
+def _drain_replaced_release(
+    provider_id: str, kind_name: str, previous_manifest: Any, previous_version: Any
+):
     """A live activation replaced a release that may still be serving calls: for a kind that stops a release while
     Bazarr+ runs, its pools let go of it, its workers end once their calls are done, and it retires. Returns the
     thread that does the last of that, or None when the kind cannot (the release stays draining) or the detach
     failed (the next start retires it)."""
     if not detach.detaches_live(kind_name):
         return None
-    release_key = previous_manifest.get("bundle_sha256") if isinstance(previous_manifest, dict) else None
+    release_key = (
+        previous_manifest.get("bundle_sha256")
+        if isinstance(previous_manifest, dict)
+        else None
+    )
     try:
         workers = detach.snapshot_workers(provider_id, release_key)
-        drains = detach.detach(provider_id, kind_name, withdraw=False, release_key=release_key)
+        drains = detach.detach(
+            provider_id, kind_name, withdraw=False, release_key=release_key
+        )
     except Exception:
         logging.getLogger(__name__).exception(
-            "Provider Hub: could not release the pools of the replaced %s; it retires at the next start", provider_id)
+            "Provider Hub: could not release the pools of the replaced %s; it retires at the next start",
+            provider_id,
+        )
         return None
 
     def retire() -> None:
@@ -6603,6 +8563,7 @@ def retire_release(plugin_id: str, version: str | None = None) -> int:
     tables (the file backend a few tools use).
     """
     from .state import _uses_file
+
     if _uses_file(None):
         return 0
     from . import state_store
@@ -6614,7 +8575,9 @@ def retire_release(plugin_id: str, version: str | None = None) -> int:
     return moved
 
 
-def _rollback_needs_refusal(state: dict[str, Any], plugin: Any, provider_id: str, name: str, target) -> str | None:
+def _rollback_needs_refusal(
+    state: dict[str, Any], plugin: Any, provider_id: str, name: str, target
+) -> str | None:
     """Why the previous release cannot come back for want of what it relies on, or None.
 
     The capabilities it once had a supplier for must be supplied by a plugin that runs after the next restart and
@@ -6623,11 +8586,16 @@ def _rollback_needs_refusal(state: dict[str, Any], plugin: Any, provider_id: str
     if plugin is None:
         return None
     row = (state.get("installations") or {}).get(provider_id) or {}
-    missing = closure.unsupplied_needs(state, plugin, provider_id, target.supplied_by, row.get("source_id"))
+    missing = closure.unsupplied_needs(
+        state, plugin, provider_id, target.supplied_by, row.get("source_id")
+    )
     if not missing:
         bindings = closure.supplier_map(state, plugin, provider_id)
-        missing = sorted(capability for capability in (target.supplied_by or {})
-                         if capability in plugin.requires and capability not in bindings)
+        missing = sorted(
+            capability
+            for capability in (target.supplied_by or {})
+            if capability in plugin.requires and capability not in bindings
+        )
     if missing:
         return f"{name} v{target.version} needs {', '.join(missing)}, which is not running, so it is not restored"
     return None
@@ -6635,17 +8603,37 @@ def _rollback_needs_refusal(state: dict[str, Any], plugin: Any, provider_id: str
 
 def _previous_release(provider_id: str):
     from .state import _uses_file
+
     if _uses_file(None):
         return None
     from . import state_store
+
     previous = state_store.list_releases(provider_id, states=(releases.RETIRED,))
-    return max(previous, key=lambda release: (release.ended_seq or 0, release.id)) if previous else None
+    return (
+        max(previous, key=lambda release: (release.ended_seq or 0, release.id))
+        if previous
+        else None
+    )
 
 
-_ROLLBACK_ACTIVE_FIELDS = ("active_version", "active_path", "python_path", "manifest", "kind", "active_data_key")
-_ROLLBACK_STAGED_FIELDS = (releases.STAGED_ROLLBACK, "staged_version", "staged_path",
-                           "staged_python_path", "staged_manifest", "staged_data_key", "staged_data_rollback",
-                           releases.STAGED_SIGNED_SEED)
+_ROLLBACK_ACTIVE_FIELDS = (
+    "active_version",
+    "active_path",
+    "python_path",
+    "manifest",
+    "kind",
+    "active_data_key",
+)
+_ROLLBACK_STAGED_FIELDS = (
+    releases.STAGED_ROLLBACK,
+    "staged_version",
+    "staged_path",
+    "staged_python_path",
+    "staged_manifest",
+    "staged_data_key",
+    "staged_data_rollback",
+    releases.STAGED_SIGNED_SEED,
+)
 _ROLLBACK_CHANGED = "The previous release changed; review the rollback again"
 _PENDING_ROLLBACK_HOOK = release_settings.PENDING_HOOK
 _PROVIDER_SEED_ROLLBACK = "provider_seed_rollback"
@@ -6653,11 +8641,15 @@ _TRANSLATOR_SEED_ROLLBACK_FIELDS = {
     seed.GOOGLE_PLUGIN_ID: "google_seed_rollback",
     seed.AI_TRANSLATOR_PLUGIN_ID: "ai_translator_seed_rollback",
 }
-_ACTIVATION_HOOK_ERROR = "Its saved settings could not be brought up to date with this version."
+_ACTIVATION_HOOK_ERROR = (
+    "Its saved settings could not be brought up to date with this version."
+)
 
 
 def _rollback_hash(value: Any) -> str:
-    return sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    return sha256(
+        json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
+    ).hexdigest()
 
 
 def _rollback_release_identity(
@@ -6667,44 +8659,101 @@ def _rollback_release_identity(
     effective_source_id: Any = _UNSET,
 ) -> str:
     # Registration can fill in env_key when the retained row becomes staged.
-    identity = (release.plugin_id, release.id, release.created_at, release.ended_seq,
-                release.version, release.bundle_path, release.bundle_digest, release.python_path)
+    identity = (
+        release.plugin_id,
+        release.id,
+        release.created_at,
+        release.ended_seq,
+        release.version,
+        release.bundle_path,
+        release.bundle_digest,
+        release.python_path,
+    )
     if legacy_env is not _UNSET:
         identity += (legacy_env,)
     if release.signed_seed:
         identity += (releases.STAGED_SIGNED_SEED,)
-    source_id = release.source_id if effective_source_id is _UNSET else effective_source_id
-    return _rollback_hash((*identity, source_id, release.origin,
-                           release.catalog_registration, release.data_key))
+    source_id = (
+        release.source_id if effective_source_id is _UNSET else effective_source_id
+    )
+    return _rollback_hash(
+        (
+            *identity,
+            source_id,
+            release.origin,
+            release.catalog_registration,
+            release.data_key,
+        )
+    )
 
 
-def _rollback_artifact_identity(row, slot: releases.SlotIdentity | None, *, file_backed=False) -> str | None:
+def _rollback_artifact_identity(
+    row, slot: releases.SlotIdentity | None, *, file_backed=False
+) -> str | None:
     active = [row.get(key) for key in _ROLLBACK_ACTIVE_FIELDS if key != "python_path"]
     if slot is None:
-        return _rollback_hash(("file", row.get("activated_at"), active)) if file_backed else None
+        return (
+            _rollback_hash(("file", row.get("activated_at"), active))
+            if file_backed
+            else None
+        )
     # Repair can repoint the interpreter without replacing the release or its data.
-    return _rollback_hash((slot.id, slot.created_at, slot.source_id, slot.origin, slot.catalog_registration,
-                           slot.bundle_digest, row.get("activated_at"), active))
+    return _rollback_hash(
+        (
+            slot.id,
+            slot.created_at,
+            slot.source_id,
+            slot.origin,
+            slot.catalog_registration,
+            slot.bundle_digest,
+            row.get("activated_at"),
+            active,
+        )
+    )
 
 
-def _activation_identity(row, slot: releases.SlotIdentity | None, *, file_backed=False) -> str | None:
+def _activation_identity(
+    row, slot: releases.SlotIdentity | None, *, file_backed=False
+) -> str | None:
     if slot is None:
         return _rollback_artifact_identity(row, slot, file_backed=file_backed)
     # A reinstall can reuse an equivalent active release row. Bind to the activated artifact and registration.
     active = [row.get(key) for key in _ROLLBACK_ACTIVE_FIELDS if key != "python_path"]
-    return _rollback_hash(("activation", slot.source_id, slot.origin, slot.catalog_registration, slot.bundle_digest,
-                           row.get("activated_at"), row.get(releases.ACTIVE_SIGNED_SEED) is True, active))
+    return _rollback_hash(
+        (
+            "activation",
+            slot.source_id,
+            slot.origin,
+            slot.catalog_registration,
+            slot.bundle_digest,
+            row.get("activated_at"),
+            row.get(releases.ACTIVE_SIGNED_SEED) is True,
+            active,
+        )
+    )
 
 
 def _seed_rollback_held(row, slot: releases.SlotIdentity | None, field: str) -> bool:
     marker = row.get(field)
-    return bool(slot is not None and marker and (
-        marker == _rollback_artifact_identity(row, slot)
-        or (field == "google_seed_rollback"
-            and marker == _rollback_hash(tuple(row.get(key) for key in _ROLLBACK_ACTIVE_FIELDS)))))
+    return bool(
+        slot is not None
+        and marker
+        and (
+            marker == _rollback_artifact_identity(row, slot)
+            or (
+                field == "google_seed_rollback"
+                and marker
+                == _rollback_hash(
+                    tuple(row.get(key) for key in _ROLLBACK_ACTIVE_FIELDS)
+                )
+            )
+        )
+    )
 
 
-def _finish_rollback_activation(state, provider_id: str, *, just_promoted=False) -> None:
+def _finish_rollback_activation(
+    state, provider_id: str, *, just_promoted=False
+) -> None:
     def pending_row(document):
         row = (document.get("installations") or {}).get(provider_id)
         if not isinstance(row, dict) or row.get("state") == "removed":
@@ -6715,9 +8764,14 @@ def _finish_rollback_activation(state, provider_id: str, *, just_promoted=False)
         slot = _release_slots(document, provider_id).get(releases.ACTIVE)
         file_backed = not isinstance(document, releases.StateDocument)
         identity = _activation_identity(row, slot, file_backed=file_backed)
-        if identity and (marker.get("identity") == identity
-                         or (slot is not None and marker.get("identity") == _rollback_artifact_identity(row, slot))
-                         or (file_backed and marker.get("identity") is None)):
+        if identity and (
+            marker.get("identity") == identity
+            or (
+                slot is not None
+                and marker.get("identity") == _rollback_artifact_identity(row, slot)
+            )
+            or (file_backed and marker.get("identity") is None)
+        ):
             return row
         return None
 
@@ -6733,23 +8787,44 @@ def _finish_rollback_activation(state, provider_id: str, *, just_promoted=False)
         legacy_identity = _activation_identity(row, None, file_backed=True)
     try:
         if marker.get("provider_settings_copy") is not None:
-            plan = release_settings.unseal(marker["provider_settings_copy"], field="provider_settings_copy")
-            release_settings.restore_provider_section(provider_id, plan, row.get("config") or {}, row["manifest"],
-                                                      just_promoted=just_promoted)
+            plan = release_settings.unseal(
+                marker["provider_settings_copy"], field="provider_settings_copy"
+            )
+            release_settings.restore_provider_section(
+                provider_id,
+                plan,
+                row.get("config") or {},
+                row["manifest"],
+                just_promoted=just_promoted,
+            )
         if marker.get("settings_copy") is not None:
             from .kinds.translator import _store
-            from subtitles.tools.translate.runtime.plugin_update import restore_release_settings
+            from subtitles.tools.translate.runtime.plugin_update import (
+                restore_release_settings,
+            )
 
-            settings_copy = release_settings.unseal(marker["settings_copy"], field="settings_copy")
-            restore_release_settings(_store(), provider_id, marker.get("previous_manifest"), row["manifest"],
-                                     settings_copy["owners"], settings_copy["revisions"])
+            settings_copy = release_settings.unseal(
+                marker["settings_copy"], field="settings_copy"
+            )
+            restore_release_settings(
+                _store(),
+                provider_id,
+                marker.get("previous_manifest"),
+                row["manifest"],
+                settings_copy["owners"],
+                settings_copy["revisions"],
+            )
         attention = (
             None
             if kind_of(row) == SERVICE and not row.get("enabled", True)
-            else get_kind(kind_of(row)).on_activated(provider_id, marker.get("previous_manifest"), row["manifest"])
+            else get_kind(kind_of(row)).on_activated(
+                provider_id, marker.get("previous_manifest"), row["manifest"]
+            )
         )
     except Exception:
-        logging.getLogger(__name__).exception("The kind's rollback activation step failed for %s", provider_id)
+        logging.getLogger(__name__).exception(
+            "The kind's rollback activation step failed for %s", provider_id
+        )
         attention = _ACTIVATION_HOOK_ERROR
         completed = False
     else:
@@ -6759,7 +8834,10 @@ def _finish_rollback_activation(state, provider_id: str, *, just_promoted=False)
         current = pending_row(document)
         if current is None or current[_PENDING_ROLLBACK_HOOK] != marker:
             return
-        if legacy_identity is not None and _activation_identity(current, None, file_backed=True) != legacy_identity:
+        if (
+            legacy_identity is not None
+            and _activation_identity(current, None, file_backed=True) != legacy_identity
+        ):
             return
         if completed:
             current.pop(_PENDING_ROLLBACK_HOOK)
@@ -6779,38 +8857,87 @@ def resume_rollback_activations() -> None:
         try:
             _finish_rollback_activation(state, provider_id)
         except Exception:
-            logging.getLogger(__name__).exception("Could not resume rollback activation for %s", provider_id)
+            logging.getLogger(__name__).exception(
+                "Could not resume rollback activation for %s", provider_id
+            )
 
 
-def _rollback_active_identity(state, provider_id, row, *, source_id_override: Any = _UNSET) -> str:
+def _rollback_active_identity(
+    state, provider_id, row, *, source_id_override: Any = _UNSET
+) -> str:
     slot = _release_slots(state, provider_id).get(releases.ACTIVE)
     if slot is not None:
-        slot_source = slot.source_id if source_id_override is _UNSET else source_id_override
-        slot_identity = (slot.id, slot.created_at, slot_source, slot.origin, slot.catalog_registration)
+        slot_source = (
+            slot.source_id if source_id_override is _UNSET else source_id_override
+        )
+        slot_identity = (
+            slot.id,
+            slot.created_at,
+            slot_source,
+            slot.origin,
+            slot.catalog_registration,
+        )
     else:
         slot_identity = None
-    return _rollback_hash((
-        [row.get(key) for key in _ROLLBACK_ACTIVE_FIELDS],
-        slot_identity,
-    ))
+    return _rollback_hash(
+        (
+            [row.get(key) for key in _ROLLBACK_ACTIVE_FIELDS],
+            slot_identity,
+        )
+    )
 
 
 def _rollback_source_binding(state: dict[str, Any], row: dict[str, Any]) -> str:
     source_id = row.get("source_id")
-    source = (state.get("catalog_sources") or {}).get(source_id) if isinstance(source_id, str) else None
-    registration = ([source.get(key) for key in ("type", "url", "dev_ref", "binding_revision", "enabled", "trusted")]
-                    if isinstance(source, dict) else None)
-    return _rollback_hash((source_id, row.get("origin"), row.get("source_bound"), row.get("trusted"),
-                           _installed_catalog_list(row), releases.catalog_registration(state, source_id), registration))
+    source = (
+        (state.get("catalog_sources") or {}).get(source_id)
+        if isinstance(source_id, str)
+        else None
+    )
+    registration = (
+        [
+            source.get(key)
+            for key in (
+                "type",
+                "url",
+                "dev_ref",
+                "binding_revision",
+                "enabled",
+                "trusted",
+            )
+        ]
+        if isinstance(source, dict)
+        else None
+    )
+    return _rollback_hash(
+        (
+            source_id,
+            row.get("origin"),
+            row.get("source_bound"),
+            row.get("trusted"),
+            _installed_catalog_list(row),
+            releases.catalog_registration(state, source_id),
+            registration,
+        )
+    )
 
 
 def _rollback_owned(state, provider_id, row, target) -> bool:
     active = _release_slots(state, provider_id).get(releases.ACTIVE)
     target_source_id = _effective_release_source_id(row, target)
-    return (_active_release_owned(state, row, active) and _rollback_owner_recorded(target)
-            and _same_release_owner(
-                state, target, active.source_id, active.origin, effective_source_id=target_source_id)
-            and (target_source_id, target.origin) == (row.get("source_id"), row.get("origin")))
+    return (
+        _active_release_owned(state, row, active)
+        and _rollback_owner_recorded(target)
+        and _same_release_owner(
+            state,
+            target,
+            active.source_id,
+            active.origin,
+            effective_source_id=target_source_id,
+        )
+        and (target_source_id, target.origin)
+        == (row.get("source_id"), row.get("origin"))
+    )
 
 
 def retained_settings_manifest(provider_id: str) -> dict[str, Any] | None:
@@ -6819,7 +8946,10 @@ def retained_settings_manifest(provider_id: str) -> dict[str, Any] | None:
     row = (state.get("installations") or {}).get(provider_id)
     if not isinstance(row, dict) or row.get("state") == "removed":
         return None
-    if row.get(releases.STAGED_ROLLBACK) and _staged_rollback_refusal(state, provider_id, row) is None:
+    if (
+        row.get(releases.STAGED_ROLLBACK)
+        and _staged_rollback_refusal(state, provider_id, row) is None
+    ):
         return row.get("staged_manifest")
     target = _previous_release(provider_id)
     if target is not None and _rollback_owned(state, provider_id, row, target):
@@ -6827,11 +8957,23 @@ def retained_settings_manifest(provider_id: str) -> dict[str, Any] | None:
     return None
 
 
-def _rollback_confirmation(state: dict[str, Any], row: dict[str, Any], target: releases.Release, *,
-                           legacy_env=_UNSET, legacy_source=_UNSET) -> str:
-    effective_source = _effective_release_source_id(row, target) if legacy_source is _UNSET else legacy_source
+def _rollback_confirmation(
+    state: dict[str, Any],
+    row: dict[str, Any],
+    target: releases.Release,
+    *,
+    legacy_env=_UNSET,
+    legacy_source=_UNSET,
+) -> str:
+    effective_source = (
+        _effective_release_source_id(row, target)
+        if legacy_source is _UNSET
+        else legacy_source
+    )
     facts = (
-        _rollback_release_identity(target, legacy_env=legacy_env, effective_source_id=effective_source),
+        _rollback_release_identity(
+            target, legacy_env=legacy_env, effective_source_id=effective_source
+        ),
         target.manifest,
         _rollback_source_binding(state, row),
     )
@@ -6841,7 +8983,9 @@ def _rollback_confirmation(state: dict[str, Any], row: dict[str, Any], target: r
     return _rollback_hash(facts)
 
 
-def _staged_rollback_refusal(state: dict[str, Any], provider_id: str, row: dict[str, Any]) -> str | None:
+def _staged_rollback_refusal(
+    state: dict[str, Any], provider_id: str, row: dict[str, Any]
+) -> str | None:
     binding = row.get(releases.STAGED_ROLLBACK)
     if binding is None:
         return None
@@ -6861,24 +9005,49 @@ def _staged_rollback_refusal(state: dict[str, Any], provider_id: str, row: dict[
             kind_of(row) != SUBTITLE_PROVIDER
             and row.get("origin") != "local"
             and row.get("source_id") == OFFICIAL_PLUGIN_CATALOG_SOURCE_ID
-            and isinstance((state.get("catalog_sources") or {}).get(OFFICIAL_CATALOG_SOURCE_ID), dict)
+            and isinstance(
+                (state.get("catalog_sources") or {}).get(OFFICIAL_CATALOG_SOURCE_ID),
+                dict,
+            )
         )
         legacy_row = {**row, "source_id": OFFICIAL_CATALOG_SOURCE_ID}
-        if not pre_split_eligible or binding.get("source_binding") != _rollback_source_binding(state, legacy_row):
+        if not pre_split_eligible or binding.get(
+            "source_binding"
+        ) != _rollback_source_binding(state, legacy_row):
             return "The catalog source binding changed"
         check_row = legacy_row
         check_source_override = OFFICIAL_CATALOG_SOURCE_ID
         check_legacy_source = OFFICIAL_CATALOG_SOURCE_ID
-    if _rollback_active_identity(state, provider_id, row, source_id_override=check_source_override) != binding.get("active_identity"):
+    if _rollback_active_identity(
+        state, provider_id, row, source_id_override=check_source_override
+    ) != binding.get("active_identity"):
         return "The previous release changed"
     # A rollback queued by an older build can have been confirmed before env_key or source split.
     valid_confirmations = {
-        _rollback_confirmation(state, check_row, target, legacy_source=check_legacy_source),
-        _rollback_confirmation(state, check_row, target, legacy_env=target.env_key, legacy_source=check_legacy_source),
-        _rollback_confirmation(state, check_row, target, legacy_env=None, legacy_source=check_legacy_source),
+        _rollback_confirmation(
+            state, check_row, target, legacy_source=check_legacy_source
+        ),
+        _rollback_confirmation(
+            state,
+            check_row,
+            target,
+            legacy_env=target.env_key,
+            legacy_source=check_legacy_source,
+        ),
+        _rollback_confirmation(
+            state, check_row, target, legacy_env=None, legacy_source=check_legacy_source
+        ),
     }
-    if check_legacy_source is _UNSET and kind_of(row) != SUBTITLE_PROVIDER and target.source_id == OFFICIAL_PLUGIN_CATALOG_SOURCE_ID:
-        valid_confirmations.add(_rollback_confirmation(state, row, target, legacy_source=OFFICIAL_CATALOG_SOURCE_ID))
+    if (
+        check_legacy_source is _UNSET
+        and kind_of(row) != SUBTITLE_PROVIDER
+        and target.source_id == OFFICIAL_PLUGIN_CATALOG_SOURCE_ID
+    ):
+        valid_confirmations.add(
+            _rollback_confirmation(
+                state, row, target, legacy_source=OFFICIAL_CATALOG_SOURCE_ID
+            )
+        )
     if confirmed not in valid_confirmations:
         return "The previous release changed"
     if not _rollback_owned(state, provider_id, row, target):
@@ -6891,14 +9060,19 @@ def _provider_rollback_plan(state, provider_id, row, target, settings_copy=_UNSE
         return None
     try:
         if settings_copy is _UNSET:
-            settings_copy = release_settings.read(release_settings.record_for(row, target))
-        return release_settings.provider_restore_plan(state, provider_id, row, target.manifest, settings_copy)
+            settings_copy = release_settings.read(
+                release_settings.record_for(row, target)
+            )
+        return release_settings.provider_restore_plan(
+            state, provider_id, row, target.manifest, settings_copy
+        )
     except ValueError as error:
         raise ProviderHubInstallError(str(error)) from None
 
 
-def rollback_consent(provider_id: str, *, _state=None, _row=None, _target=None,
-                     _provider_plan=_UNSET) -> dict[str, Any] | None:
+def rollback_consent(
+    provider_id: str, *, _state=None, _row=None, _target=None, _provider_plan=_UNSET
+) -> dict[str, Any] | None:
     """What going back to the previous release adds to what the active release is allowed, or None.
 
     Uses the retained manifest and settings rather than relying on the catalog to list the old release.
@@ -6906,35 +9080,67 @@ def rollback_consent(provider_id: str, *, _state=None, _row=None, _target=None,
     result is what ``rollback_release`` takes as ``consent_digest``.
     """
     state = _state if _state is not None else load_state()
-    row = _row if _row is not None else (state.get("installations") or {}).get(provider_id)
+    row = (
+        _row
+        if _row is not None
+        else (state.get("installations") or {}).get(provider_id)
+    )
     target = _target if _target is not None else _previous_release(provider_id)
     if not isinstance(row, dict) or target is None or target.manifest is None:
         return None
     settings_copy = release_settings.read(release_settings.record_for(row, target))
     provider = kind_of(row) == SUBTITLE_PROVIDER
     ordinary_provider = provider and not closure.has_needs(target.manifest)
-    delta = None if ordinary_provider else consent.update_delta(
-        state, row.get("manifest"), {"manifest": target.manifest}, closure.Closure())
+    delta = (
+        None
+        if ordinary_provider
+        else consent.update_delta(
+            state, row.get("manifest"), {"manifest": target.manifest}, closure.Closure()
+        )
+    )
     if provider:
-        plan = (_provider_rollback_plan(state, provider_id, row, target, settings_copy)
-                if _provider_plan is _UNSET else _provider_plan)
+        plan = (
+            _provider_rollback_plan(state, provider_id, row, target, settings_copy)
+            if _provider_plan is _UNSET
+            else _provider_plan
+        )
         changed = plan["changed"]
         if not changed:
             return delta
         if delta is None:
-            delta = {"plugin": {"id": provider_id, "name": row.get("name") or provider_id,
-                                "from_version": row.get("active_version"), "to_version": target.version,
-                                "kind": SUBTITLE_PROVIDER},
-                     "added": {key: [] for key in ("destinations", "destination_fields", "permissions",
-                                                   "binaries", "plugins")},
-                     "digest": _rollback_confirmation(state, row, target)}
+            delta = {
+                "plugin": {
+                    "id": provider_id,
+                    "name": row.get("name") or provider_id,
+                    "from_version": row.get("active_version"),
+                    "to_version": target.version,
+                    "kind": SUBTITLE_PROVIDER,
+                },
+                "added": {
+                    key: []
+                    for key in (
+                        "destinations",
+                        "destination_fields",
+                        "permissions",
+                        "binaries",
+                        "plugins",
+                    )
+                },
+                "digest": _rollback_confirmation(state, row, target),
+            }
         restored = [address for addresses in changed.values() for address in addresses]
-        delta["added"]["destination_fields"] = sorted(set(delta["added"]["destination_fields"]) | set(changed))
+        delta["added"]["destination_fields"] = sorted(
+            set(delta["added"]["destination_fields"]) | set(changed)
+        )
     elif settings_copy and kind_of(row) == TRANSLATOR:
         from .kinds.translator import _store
-        from subtitles.tools.translate.runtime.plugin_update import rollback_settings_destinations
+        from subtitles.tools.translate.runtime.plugin_update import (
+            rollback_settings_destinations,
+        )
 
-        restored = rollback_settings_destinations(_store(), provider_id, target.manifest, settings_copy.get("owners", {}))
+        restored = rollback_settings_destinations(
+            _store(), provider_id, target.manifest, settings_copy.get("owners", {})
+        )
         if not restored:
             return delta
     else:
@@ -6944,7 +9150,12 @@ def rollback_consent(provider_id: str, *, _state=None, _row=None, _target=None,
     for address in restored:
         try:
             parsed = urlparse(address)
-            if parsed.scheme in {"http", "https"} and parsed.hostname and not parsed.username and not parsed.password:
+            if (
+                parsed.scheme in {"http", "https"}
+                and parsed.hostname
+                and not parsed.username
+                and not parsed.password
+            ):
                 origins.add(f"{parsed.scheme}://{parsed.netloc}")
         except ValueError:
             continue
@@ -6957,29 +9168,47 @@ def rollback_consent(provider_id: str, *, _state=None, _row=None, _target=None,
 def _checked_rollback_target(state, provider_id, target, *, verify_files=True):
     """The existing rollback guards, shared by its read preview and its writer."""
     row = (state.get("installations") or {}).get(provider_id)
-    if not isinstance(row, dict) or not row.get("active_version") or row.get("state") == "removed":
+    if (
+        not isinstance(row, dict)
+        or not row.get("active_version")
+        or row.get("state") == "removed"
+    ):
         raise ProviderHubInstallError(f"{provider_id} is not installed")
     if release_settings.provider_restore_pending(row):
-        raise ProviderHubInstallError("The previous provider settings have not finished restoring")
+        raise ProviderHubInstallError(
+            "The previous provider settings have not finished restoring"
+        )
     if row.get("staged_version"):
         if row.get(releases.STAGED_ROLLBACK):
             status = "waiting for restart" if needs_restart(row) else "in progress"
             raise ProviderHubInstallError(f"{provider_id} has a rollback {status}")
-        raise ProviderHubInstallError(f"{provider_id} has an update waiting; restart Bazarr+ to finish it")
+        raise ProviderHubInstallError(
+            f"{provider_id} has an update waiting; restart Bazarr+ to finish it"
+        )
     if target is None:
-        raise ProviderHubInstallError(f"{provider_id} has no previous release to go back to")
+        raise ProviderHubInstallError(
+            f"{provider_id} has no previous release to go back to"
+        )
     name = row.get("name") or provider_id
     if not _rollback_owner_recorded(target):
         raise ProviderHubInstallError(
-            f"The catalog registration for {name} v{target.version} could not be verified, so it is not restored")
+            f"The catalog registration for {name} v{target.version} could not be verified, so it is not restored"
+        )
     if not _rollback_owned(state, provider_id, row, target):
         raise ProviderHubInstallError(
-            f"{name} v{target.version} was installed from another source than {name} is now, so it is not restored")
+            f"{name} v{target.version} was installed from another source than {name} is now, so it is not restored"
+        )
     found = revocation.lookup(_revocations(state), provider_id, target.version)
     if found is not None:
-        raise ProviderHubInstallError(_revocation_text(revocation.refusal, found, name, target.version, "installed"))
+        raise ProviderHubInstallError(
+            _revocation_text(
+                revocation.refusal, found, name, target.version, "installed"
+            )
+        )
     if target.manifest is None or not target.bundle_path or not target.python_path:
-        raise ProviderHubInstallError(f"{name} v{target.version} is no longer on disk, so it cannot be restored")
+        raise ProviderHubInstallError(
+            f"{name} v{target.version} is no longer on disk, so it cannot be restored"
+        )
     # What activation checks again later, checked now, so a release that cannot come back is refused before
     # anything changes.
     try:
@@ -6988,27 +9217,40 @@ def _checked_rollback_target(state, provider_id, target, *, verify_files=True):
             kind,
             target.manifest,
             bool(row.get("trusted", False)),
-            allow_local_source=(getattr(target, "origin", None) == "local" or row.get("origin") == "local"),
+            allow_local_source=(
+                getattr(target, "origin", None) == "local"
+                or row.get("origin") == "local"
+            ),
         )
         if target.bundle_digest and manifest.bundle_sha256 != target.bundle_digest:
             raise ProviderHubInstallError("bundle digest changed")
         if verify_files:
-            runtime = seed.resolve_paths(provider_hub_dir(), manifest.raw, target.bundle_path, target.python_path,
-                                         require_signed=target.signed_seed)
+            runtime = seed.resolve_paths(
+                provider_hub_dir(),
+                manifest.raw,
+                target.bundle_path,
+                target.python_path,
+                require_signed=target.signed_seed,
+            )
             if runtime is None or not runtime[0].is_dir() or not runtime[1].exists():
                 raise ProviderHubInstallError("not on disk")
             verify_bundle_tree(manifest, runtime[0])
     except Exception as error:
         raise ProviderHubInstallError(
             f"{name} v{target.version} is no longer on disk, or no longer matches what it was, "
-            f"so it cannot be restored ({refusal_text(error)})") from error
+            f"so it cannot be restored ({refusal_text(error)})"
+        ) from error
     if verify_files:
         try:
             snapshot = release_settings.read(release_settings.record_for(row, target))
             _provider_rollback_plan(state, provider_id, row, target, snapshot)
         except ValueError as error:
             raise ProviderHubInstallError(str(error)) from None
-    plugin = parse_plugin_manifest(target.manifest) if target.manifest.get("schema_version") == 2 else None
+    plugin = (
+        parse_plugin_manifest(target.manifest)
+        if target.manifest.get("schema_version") == 2
+        else None
+    )
     # An early answer. The check that counts runs again inside the write that stages the release.
     refusal = _rollback_needs_refusal(state, plugin, provider_id, name, target)
     if refusal:
@@ -7016,7 +9258,9 @@ def _checked_rollback_target(state, provider_id, target, *, verify_files=True):
     return row, plugin
 
 
-def rollback_preview(provider_id: str, *, state=None, verify_files=True, include_consent=True) -> dict[str, Any]:
+def rollback_preview(
+    provider_id: str, *, state=None, verify_files=True, include_consent=True
+) -> dict[str, Any]:
     """The server-selected previous version and why it cannot return, without changing anything.
 
     Listings skip file hashing and consent calculation. Opening the preview and submitting the rollback both
@@ -7024,30 +9268,49 @@ def rollback_preview(provider_id: str, *, state=None, verify_files=True, include
     """
     state = state if state is not None else load_state()
     target = _previous_release(provider_id)
-    result = {"previous_version": target.version if target is not None else None, "blocked_reason": None}
+    result = {
+        "previous_version": target.version if target is not None else None,
+        "blocked_reason": None,
+    }
     if include_consent:
         row = (state.get("installations") or {}).get(provider_id)
         result["consent"] = None
-        result["restores_settings"] = bool(isinstance(row, dict) and release_settings.record_for(row, target))
-        result["confirmation_identity"] = (_rollback_confirmation(state, row, target)
-                                           if isinstance(row, dict) and target is not None else None)
+        result["restores_settings"] = bool(
+            isinstance(row, dict) and release_settings.record_for(row, target)
+        )
+        result["confirmation_identity"] = (
+            _rollback_confirmation(state, row, target)
+            if isinstance(row, dict) and target is not None
+            else None
+        )
     try:
-        row, _plugin = _checked_rollback_target(state, provider_id, target, verify_files=verify_files)
-        _refuse_a_release_that_breaks_dependents(state, provider_id, target.version, target.manifest)
+        row, _plugin = _checked_rollback_target(
+            state, provider_id, target, verify_files=verify_files
+        )
+        _refuse_a_release_that_breaks_dependents(
+            state, provider_id, target.version, target.manifest
+        )
     except ProviderHubInstallError as error:
         result["blocked_reason"] = refusal_text(error)
     else:
         if include_consent:
             try:
-                result["consent"] = rollback_consent(provider_id, _state=state, _row=row, _target=target)
+                result["consent"] = rollback_consent(
+                    provider_id, _state=state, _row=row, _target=target
+                )
             except ProviderHubInstallError as error:
                 result["blocked_reason"] = refusal_text(error)
     return result
 
 
 @datadir.serialized
-def rollback_release(provider_id: str, consent_digest: str | None = None, *, expected_version: str | None = None,
-                     confirmation_identity: str | None = None) -> Activation:
+def rollback_release(
+    provider_id: str,
+    consent_digest: str | None = None,
+    *,
+    expected_version: str | None = None,
+    confirmation_identity: str | None = None,
+) -> Activation:
     """Go back to the release this plugin ran before its active one.
 
     The previous release is checked against what it was (its files are on disk and match its manifest, it comes
@@ -7064,28 +9327,57 @@ def rollback_release(provider_id: str, consent_digest: str | None = None, *, exp
     target = _previous_release(provider_id)
     row = (state.get("installations") or {}).get(provider_id)
     if expected_version is not None or confirmation_identity is not None:
-        if (not isinstance(row, dict) or target is None or target.version != expected_version
-                or confirmation_identity != _rollback_confirmation(state, row, target)):
+        if (
+            not isinstance(row, dict)
+            or target is None
+            or target.version != expected_version
+            or confirmation_identity != _rollback_confirmation(state, row, target)
+        ):
             raise ProviderHubConsentError(_ROLLBACK_CHANGED, changed=True)
     row, plugin = _checked_rollback_target(state, provider_id, target)
     name = row.get("name") or provider_id
 
     def matches_retained(document):
-        latest = max((release for release in getattr(document, "retained_releases", ())
-                      if release.get("plugin_id") == provider_id and release.get("state") == releases.RETIRED),
-                     key=lambda release: (release.get("ended_seq") or 0, release["id"]), default=None)
-        return latest is not None and _rollback_release_identity(releases.release_of(latest)) == release_identity
+        latest = max(
+            (
+                release
+                for release in getattr(document, "retained_releases", ())
+                if release.get("plugin_id") == provider_id
+                and release.get("state") == releases.RETIRED
+            ),
+            key=lambda release: (release.get("ended_seq") or 0, release["id"]),
+            default=None,
+        )
+        return (
+            latest is not None
+            and _rollback_release_identity(releases.release_of(latest))
+            == release_identity
+        )
 
     release_identity = _rollback_release_identity(target)
     if not matches_retained(state):
         raise ProviderHubConsentError(_ROLLBACK_CHANGED, changed=True)
     provider_plan = _provider_rollback_plan(state, provider_id, row, target)
     # Compute once so the acknowledged digest and the persisted approved destinations describe the same plan.
-    delta = (rollback_consent(provider_id, _state=state, _row=row, _target=target, _provider_plan=provider_plan)
-             if provider_plan is not None else rollback_consent(provider_id, _state=state, _row=row, _target=target))
-    if (expected_version is not None and consent_digest is not None
-            and (delta is None or consent_digest != delta["digest"])):
-        raise ProviderHubConsentError("The rollback consent changed; review the rollback again", changed=True)
+    delta = (
+        rollback_consent(
+            provider_id,
+            _state=state,
+            _row=row,
+            _target=target,
+            _provider_plan=provider_plan,
+        )
+        if provider_plan is not None
+        else rollback_consent(provider_id, _state=state, _row=row, _target=target)
+    )
+    if (
+        expected_version is not None
+        and consent_digest is not None
+        and (delta is None or consent_digest != delta["digest"])
+    ):
+        raise ProviderHubConsentError(
+            "The rollback consent changed; review the rollback again", changed=True
+        )
     if delta and delta["needs_consent"] and consent_digest != delta["digest"]:
         raise ProviderHubConsentError(consent.delta_text(delta))
 
@@ -7096,25 +9388,40 @@ def rollback_release(provider_id: str, consent_digest: str | None = None, *, exp
         "active_identity": _rollback_active_identity(state, provider_id, row),
     }
     if provider_plan is not None:
-        binding["provider_destination_digest"] = _rollback_hash(provider_plan["changed"])
-    staged_identity = {releases.STAGED_ROLLBACK: binding, "staged_version": target.version,
-                       "staged_path": target.bundle_path, "staged_python_path": target.python_path,
-                       "staged_manifest": target.manifest, "staged_data_key": target.data_key,
-                       "staged_data_rollback": datadir.declared(target.manifest),
-                       releases.STAGED_SIGNED_SEED: True if target.signed_seed else None}
+        binding["provider_destination_digest"] = _rollback_hash(
+            provider_plan["changed"]
+        )
+    staged_identity = {
+        releases.STAGED_ROLLBACK: binding,
+        "staged_version": target.version,
+        "staged_path": target.bundle_path,
+        "staged_python_path": target.python_path,
+        "staged_manifest": target.manifest,
+        "staged_data_key": target.data_key,
+        "staged_data_rollback": datadir.declared(target.manifest),
+        releases.STAGED_SIGNED_SEED: True if target.signed_seed else None,
+    }
 
     def stage(state: dict[str, Any]) -> bool:
         current = (state.get("installations") or {}).get(provider_id)
-        if (not isinstance(current, dict)
-                or _rollback_active_identity(state, provider_id, current) != binding["active_identity"]
-                or _rollback_source_binding(state, current) != binding["source_binding"]
-                or not _rollback_owned(state, provider_id, current, target)
-                or not matches_retained(state)
-                or (provider_plan is not None and current.get("config") != row.get("config"))
-                or current.get("staged_version") or current.get("state") == "removed"):
+        if (
+            not isinstance(current, dict)
+            or _rollback_active_identity(state, provider_id, current)
+            != binding["active_identity"]
+            or _rollback_source_binding(state, current) != binding["source_binding"]
+            or not _rollback_owned(state, provider_id, current, target)
+            or not matches_retained(state)
+            or (
+                provider_plan is not None and current.get("config") != row.get("config")
+            )
+            or current.get("staged_version")
+            or current.get("state") == "removed"
+        ):
             return False
         # The rule every staging is held to: a plugin that relies on what the active release supplies refuses it.
-        _refuse_a_release_that_breaks_dependents(state, provider_id, target.version, target.manifest)
+        _refuse_a_release_that_breaks_dependents(
+            state, provider_id, target.version, target.manifest
+        )
         # What the release relies on has to be supplied by what runs after the restart, judged on the state this
         # write commits to, so a supplier changed since the early check still refuses it.
         refusal = _rollback_needs_refusal(state, plugin, provider_id, name, target)
@@ -7123,24 +9430,36 @@ def rollback_release(provider_id: str, consent_digest: str | None = None, *, exp
         current["previous_source"] = _installation_source(current)
         if current.get("catalog_list"):
             current["previous_catalog_list"] = current["catalog_list"]
-        current.update(staged_identity, state="staged", pending_restart=True, last_error=None)
+        current.update(
+            staged_identity, state="staged", pending_restart=True, last_error=None
+        )
         if plugin is not None:
-            current["staged_supplied_by"] = closure.supplier_map(state, plugin, provider_id)
+            current["staged_supplied_by"] = closure.supplier_map(
+                state, plugin, provider_id
+            )
         return True
 
     if not mutate_state(stage):
-        raise ProviderHubConsentError(f"{provider_id} changed while it was being rolled back", changed=True)
+        raise ProviderHubConsentError(
+            f"{provider_id} changed while it was being rolled back", changed=True
+        )
     return activate_release(provider_id, _expected_staged=staged_identity)
 
 
 def _translator_removed(row) -> bool:
-    return isinstance(row, dict) and row.get("state") == "removed" and kind_of(row) == TRANSLATOR
+    return (
+        isinstance(row, dict)
+        and row.get("state") == "removed"
+        and kind_of(row) == TRANSLATOR
+    )
 
 
 def _translator_removal_pending(row) -> bool:
     # Older writers had no completion marker. Even an ambiguous removal needs its data protected
     # and its selection settled before the Hub can forget about it.
-    return _translator_removed(row) and row.get("translator_cleanup_pending") is not False
+    return (
+        _translator_removed(row) and row.get("translator_cleanup_pending") is not False
+    )
 
 
 def _translator_cleanup_enabled() -> bool:
@@ -7150,15 +9469,19 @@ def _translator_cleanup_enabled() -> bool:
 
 
 def _boot_data_workers_ready(
-        provider_id: str, installation: dict[str, Any], previous_stopped: bool | None = None,
+    provider_id: str,
+    installation: dict[str, Any],
+    previous_stopped: bool | None = None,
 ) -> tuple[bool, bool | None]:
     removal = installation.get("state") == "removed"
     translator_removal = _translator_removed(installation)
     if translator_removal and not _translator_cleanup_enabled():
         return False, previous_stopped
     has_previous_data = (
-        translator_removal or installation.get("data_worker_cleanup_pending")
-        or installation.get("data_activation_waiting") or installation.get("staged_data_rollback")
+        translator_removal
+        or installation.get("data_worker_cleanup_pending")
+        or installation.get("data_activation_waiting")
+        or installation.get("staged_data_rollback")
         or (not removal and _active_data_path(provider_id, installation) is not None)
     )
     if not has_previous_data or not _has_removable_data(provider_id, installation):
@@ -7168,11 +9491,15 @@ def _boot_data_workers_ready(
 
     if previous_stopped is None:
         previous_stopped = _previous_workers_stopped()
-    if previous_stopped and all(_client_gone(client, 0) for client in detach.snapshot_workers(provider_id)):
+    if previous_stopped and all(
+        _client_gone(client, 0) for client in detach.snapshot_workers(provider_id)
+    ):
         return True, previous_stopped
 
     logging.getLogger(__name__).warning(
-        "Keeping %s data in place until its previous workers are confirmed stopped", provider_id)
+        "Keeping %s data in place until its previous workers are confirmed stopped",
+        provider_id,
+    )
     if not removal:
         _wait_for_data_activation(provider_id, installation, previous_run=True)
     return False, previous_stopped
@@ -7205,38 +9532,50 @@ def activate_staged_installations() -> list[str]:
     try:
         close_stale_jobs()
     except Exception:
-        logging.getLogger(__name__).warning("Could not close the job rows an earlier run left open", exc_info=True)
+        logging.getLogger(__name__).warning(
+            "Could not close the job rows an earlier run left open", exc_info=True
+        )
     try:
         _enforce_kept_data_ownership()
     except Exception:
-        logging.getLogger(__name__).warning("Could not check who owns the data kept for staged plugins",
-                                            exc_info=True)
+        logging.getLogger(__name__).warning(
+            "Could not check who owns the data kept for staged plugins", exc_info=True
+        )
     try:
         _note_orphan_releases()
     except Exception:
-        logging.getLogger(__name__).warning("Could not look for release records without an installation",
-                                            exc_info=True)
+        logging.getLogger(__name__).warning(
+            "Could not look for release records without an installation", exc_info=True
+        )
     try:
         _retire_stale_draining()
     except Exception:
-        logging.getLogger(__name__).warning("Could not retire the releases an earlier run left draining",
-                                            exc_info=True)
+        logging.getLogger(__name__).warning(
+            "Could not retire the releases an earlier run left draining", exc_info=True
+        )
     state = load_state()
     activated = []
     previous_stopped = None
     try:
-        for provider_id, installation in list((state.get("installations") or {}).items()):
+        for provider_id, installation in list(
+            (state.get("installations") or {}).items()
+        ):
             if not isinstance(installation, dict):
                 continue
             removal = installation.get("state") == "removed"
-            if not removal and (not installation.get("pending_restart") or installation.get("state") != "staged"):
+            if not removal and (
+                not installation.get("pending_restart")
+                or installation.get("state") != "staged"
+            ):
                 continue
             if not removal and installation.get("migration_install") is not None:
                 # Its migration receipt, demand and retry window are reconciled later in application startup.
                 continue
             # One plugin that cannot be handled never keeps the others from starting.
             try:
-                ready, previous_stopped = _boot_data_workers_ready(provider_id, installation, previous_stopped)
+                ready, previous_stopped = _boot_data_workers_ready(
+                    provider_id, installation, previous_stopped
+                )
                 if not ready:
                     continue
                 if removal:
@@ -7245,14 +9584,19 @@ def activate_staged_installations() -> list[str]:
                 elif activate_release(provider_id, at_boot=True).activated:
                     activated.append(provider_id)
             except Exception:
-                logging.getLogger(__name__).exception("Could not activate or remove %s at startup", provider_id)
+                logging.getLogger(__name__).exception(
+                    "Could not activate or remove %s at startup", provider_id
+                )
     finally:
         # What actually activated is known now. A plugin whose active release relies on one that is not
         # running does not start, and says why.
         probe = load_state()
         if _apply_unmet_needs(probe.get("installations") or {}, _revocations(probe)):
+
             def hold(state: dict[str, Any]) -> None:
-                _apply_unmet_needs(state.setdefault("installations", {}), _revocations(state))
+                _apply_unmet_needs(
+                    state.setdefault("installations", {}), _revocations(state)
+                )
 
             mutate_state(hold)
     try:
@@ -7260,7 +9604,9 @@ def activate_staged_installations() -> list[str]:
 
         datadir.cleanup(provider_hub_dir(), load_state_strict())
     except (OSError, ValueError):
-        logging.getLogger(__name__).warning("Could not clean unused plugin data folders", exc_info=True)
+        logging.getLogger(__name__).warning(
+            "Could not clean unused plugin data folders", exc_info=True
+        )
     return activated
 
 
@@ -7268,6 +9614,7 @@ def _note_orphan_releases() -> None:
     """Say so when the tables hold releases of plugins the document does not list. They are never deleted
     silently: a plugin listed again is matched to them, and ``state_store.discard_orphan_releases`` ends them."""
     from .state import _uses_file
+
     if _uses_file(None):
         return
     from . import state_store
@@ -7276,14 +9623,18 @@ def _note_orphan_releases() -> None:
     if orphans:
         logging.getLogger(__name__).warning(
             "Provider Hub: the release records of %s have no installation in the state document. They and their "
-            "files are kept; an administrator ends them with state_store.discard_orphan_releases", ", ".join(orphans))
+            "files are kept; an administrator ends them with state_store.discard_orphan_releases",
+            ", ".join(orphans),
+        )
 
 
 def _retire_stale_draining() -> None:
     """A release left draining by the last run has no worker now: it is the previous release."""
     from .state import _uses_file
+
     if not _uses_file(None):
         from . import state_store
+
         state_store.retire_draining()
 
 
@@ -7306,8 +9657,10 @@ def _snapshot_lock(deadline: float, lock=datadir.release_lock):
 
 
 def _same_data_release(current, expected, slot: str) -> bool:
-    return all(current.get(f"{slot}_{field}") == expected.get(f"{slot}_{field}")
-               for field in ("version", "path", "data_key"))
+    return all(
+        current.get(f"{slot}_{field}") == expected.get(f"{slot}_{field}")
+        for field in ("version", "path", "data_key")
+    )
 
 
 def _probe_copy_in_progress(plugin_id: str) -> bool:
@@ -7335,9 +9688,12 @@ def _reserve_probe_copy(plugin_id: str):
 
 
 @contextlib.contextmanager
-def _release_data_source(plugin_id: str, kind: str, deadline: float, select_source, *, probe: bool = False):
+def _release_data_source(
+    plugin_id: str, kind: str, deadline: float, select_source, *, probe: bool = False
+):
     """Keep the selected source stable while it is copied."""
     with contextlib.ExitStack() as held:
+
         def hold_source():
             if probe:
                 held.enter_context(_reserve_probe_copy(plugin_id))
@@ -7357,14 +9713,21 @@ def _release_data_source(plugin_id: str, kind: str, deadline: float, select_sour
             previous_stopped = _previous_workers_stopped(deadline=deadline)
             remaining = _snapshot_time_left(deadline)
             if not previous_stopped:
-                raise datadir.SnapshotRefused("Could not confirm the previous plugin workers stopped.")
-            settled = held.enter_context(datadir.quiesced(
-                plugin_id, get_kind(kind).settle_data, remaining, bounded=True))
+                raise datadir.SnapshotRefused(
+                    "Could not confirm the previous plugin workers stopped."
+                )
+            settled = held.enter_context(
+                datadir.quiesced(
+                    plugin_id, get_kind(kind).settle_data, remaining, bounded=True
+                )
+            )
             if not settled:
                 raise datadir.SnapshotBusy("The active plugin data is busy. Try again.")
             with _snapshot_lock(deadline):
                 if select_source() != (source, active):
-                    raise datadir.SnapshotRefused("The plugin release changed. Try again.")
+                    raise datadir.SnapshotRefused(
+                        "The plugin release changed. Try again."
+                    )
                 if _probe_copy_in_progress(plugin_id):
                     raise datadir.SnapshotBusy(_PLUGIN_BUSY)
                 hold_source()
@@ -7372,37 +9735,69 @@ def _release_data_source(plugin_id: str, kind: str, deadline: float, select_sour
         yield source, active
 
 
-def _copy_staged_release_data(validated, expected_state, source_id, origin, target: Path,
-                              deadline: float, check_catalog):
+def _copy_staged_release_data(
+    validated,
+    expected_state,
+    source_id,
+    origin,
+    target: Path,
+    deadline: float,
+    check_catalog,
+):
     plugin_id = validated.provider_id
     expected = (expected_state.get("installations") or {}).get(plugin_id) or {}
     expected_slot = _release_slots(expected_state, plugin_id).get(releases.ACTIVE)
     expected_source = _stage_data_source(
-        expected_state, plugin_id, expected, source_id, validated.kind, origin, validated.raw)
+        expected_state,
+        plugin_id,
+        expected,
+        source_id,
+        validated.kind,
+        origin,
+        validated.raw,
+    )
 
     def select_source():
         state = load_state()
         current = (state.get("installations") or {}).get(plugin_id) or {}
         check_catalog(state)
-        source = _stage_data_source(state, plugin_id, current, source_id, validated.kind, origin, validated.raw)
-        if (not _same_data_release(current, expected, "active")
-                or _release_slots(state, plugin_id).get(releases.ACTIVE) != expected_slot
-                or source != expected_source):
+        source = _stage_data_source(
+            state, plugin_id, current, source_id, validated.kind, origin, validated.raw
+        )
+        if (
+            not _same_data_release(current, expected, "active")
+            or _release_slots(state, plugin_id).get(releases.ACTIVE) != expected_slot
+            or source != expected_source
+        ):
             raise datadir.SnapshotRefused("The plugin release changed. Try again.")
         return source
 
-    with _release_data_source(plugin_id, validated.kind, deadline, select_source) as (source, active):
+    with _release_data_source(plugin_id, validated.kind, deadline, select_source) as (
+        source,
+        active,
+    ):
         return datadir.copy_folder(source, target), active
+
 
 def _same_probe_release(current, expected, slot: str) -> bool:
     python_key = "staged_python_path" if slot == "staged" else "python_path"
-    return (isinstance(current, dict) and current.get("state") != "removed" and not current.get("revoked")
-            and _same_data_release(current, expected, slot) and current.get(python_key) == expected.get(python_key)
-            and current.get("blocked") == expected.get("blocked"))
+    return (
+        isinstance(current, dict)
+        and current.get("state") != "removed"
+        and not current.get("revoked")
+        and _same_data_release(current, expected, slot)
+        and current.get(python_key) == expected.get(python_key)
+        and current.get("blocked") == expected.get("blocked")
+    )
 
 
 def _probe_release_data(
-    plugin_id: str, row, files: contextlib.ExitStack, *, staged: bool = False, deadline: float
+    plugin_id: str,
+    row,
+    files: contextlib.ExitStack,
+    *,
+    staged: bool = False,
+    deadline: float,
 ) -> Path | None:
     """Copy the release data and register its explicit cleanup with the probe owner."""
     manifest = row.get("staged_manifest" if staged else "manifest")
@@ -7422,14 +9817,20 @@ def _probe_release_data(
         if current_slot != expected_slot or not _same_probe_release(current, row, slot):
             raise datadir.SnapshotRefused("The plugin release changed. Try again.")
         key = current.get(f"{slot}_data_key")
-        source = (datadir.release_path(root, plugin_id, key) if key
-                  else datadir.legacy_path(root, plugin_id, manifest))
+        source = (
+            datadir.release_path(root, plugin_id, key)
+            if key
+            else datadir.legacy_path(root, plugin_id, manifest)
+        )
         # Older slots can share the same legacy folder.
-        return source, source is not None and (not staged or source == _active_data_path(plugin_id, current))
+        return source, source is not None and (
+            not staged or source == _active_data_path(plugin_id, current)
+        )
 
     try:
-        with _release_data_source(plugin_id, kind_of(row), deadline, select_source, probe=True) as (
-                source, active):
+        with _release_data_source(
+            plugin_id, kind_of(row), deadline, select_source, probe=True
+        ) as (source, active):
             with contextlib.ExitStack() as copy_files:
                 # A later release removal can delete the plugin's data root.
                 temporary = datadir.probe_workspace(root)
@@ -7437,14 +9838,18 @@ def _probe_release_data(
                 target = temporary / "data"
                 datadir.copy_folder(source, target, probe_deadline=deadline)
                 if select_source() != (source, active):
-                    raise datadir.SnapshotRefused("The plugin release changed. Try again.")
+                    raise datadir.SnapshotRefused(
+                        "The plugin release changed. Try again."
+                    )
                 _snapshot_time_left(deadline)
                 files.enter_context(copy_files.pop_all())
     except datadir.SnapshotRefused:
         raise
     except (OSError, datadir.DataFolderError):
         # A filesystem error can contain names from the plugin's private data.
-        raise datadir.SnapshotRefused("Could not copy the plugin data for the check.") from None
+        raise datadir.SnapshotRefused(
+            "Could not copy the plugin data for the check."
+        ) from None
     # The probe uses its own folder. Live dispatch can resume before it starts.
     return target
 
@@ -7457,7 +9862,11 @@ def reconcile_plugin_environments() -> dict[str, list[str]]:
     """
 
     def validate(row: dict[str, Any], staged: bool):
-        raw = row.get("staged_manifest") if staged and isinstance(row.get("staged_manifest"), dict) else row.get("manifest")
+        raw = (
+            row.get("staged_manifest")
+            if staged and isinstance(row.get("staged_manifest"), dict)
+            else row.get("manifest")
+        )
         # Each kind validates its own manifests; the subtitle provider kind delegates to the provider validator.
         return _validate_kind_manifest(
             get_kind(kind_of(row)),
@@ -7466,20 +9875,40 @@ def reconcile_plugin_environments() -> dict[str, list[str]]:
             allow_local_source=(row.get("origin") == "local"),
         )
 
-    def probe_data(validated, bundle_path: Path, python_path: Path, row, staged: bool) -> None:
+    def probe_data(
+        validated, bundle_path: Path, python_path: Path, row, staged: bool
+    ) -> None:
         refusal = seed.runtime_refusal(validated.raw)
         if refusal:
             raise ProviderHubInstallError(refusal)
         deadline = time.monotonic() + PROBE_TIMEOUT
-        with contextlib.ExitStack() as probe_files, datadir.keep_unconfirmed_probe_files(probe_files):
-            folder = _probe_release_data(validated.provider_id, row, probe_files, staged=staged, deadline=deadline)
+        with (
+            contextlib.ExitStack() as probe_files,
+            datadir.keep_unconfirmed_probe_files(probe_files),
+        ):
+            folder = _probe_release_data(
+                validated.provider_id,
+                row,
+                probe_files,
+                staged=staged,
+                deadline=deadline,
+            )
             get_kind(kind_of(validated)).smoke_test(
-                validated, bundle_path, python_path,
-                **({"data_dir": folder, "timeout": _snapshot_time_left(deadline)} if folder is not None else {}))
+                validated,
+                bundle_path,
+                python_path,
+                **(
+                    {"data_dir": folder, "timeout": _snapshot_time_left(deadline)}
+                    if folder is not None
+                    else {}
+                ),
+            )
 
     try:
         return env_registry.reconcile_environments(
-            validate=validate, probe_data=probe_data, verify_bundle=_verify_bundle_for_run
+            validate=validate,
+            probe_data=probe_data,
+            verify_bundle=_verify_bundle_for_run,
         )
     finally:
         # The startup updater can restart before the background sweep starts.
@@ -7504,11 +9933,22 @@ def clear_resolved_compatibility_failures() -> list[str]:
         for pid, row in list(installations.items()):
             if not isinstance(row, dict):
                 continue
-            if row.get("state") != "failed" or row.get("active_version") or row.get("pending_restart"):
+            if (
+                row.get("state") != "failed"
+                or row.get("active_version")
+                or row.get("pending_restart")
+            ):
                 continue
             if not str(row.get("last_error") or "").startswith("needs Bazarr+ "):
                 continue
-            if select_entry(entries, pid, usable=lambda entry: entry_compatibility(entry, host)[0]) is not None:
+            if (
+                select_entry(
+                    entries,
+                    pid,
+                    usable=lambda entry: entry_compatibility(entry, host)[0],
+                )
+                is not None
+            ):
                 installations.pop(pid, None)
                 cleared.append(pid)
         return cleared
@@ -7516,7 +9956,9 @@ def clear_resolved_compatibility_failures() -> list[str]:
     return mutate_state(clean)
 
 
-def repair_installation_environment(provider_id: str, checkpoint=None) -> dict[str, Any]:
+def repair_installation_environment(
+    provider_id: str, checkpoint=None
+) -> dict[str, Any]:
     """Rebuild an active installation's environment into a new directory; see ``_repair_environment``.
 
     The environment the installation runs from now is held for the whole repair,
@@ -7527,7 +9969,11 @@ def repair_installation_environment(provider_id: str, checkpoint=None) -> dict[s
     with _snapshot_lock(deadline, _ENV_LOCK):
         row = (load_state().get("installations") or {}).get(provider_id)
         old_python = row.get("python_path") if isinstance(row, dict) else None
-        release = hold_environment(env_registry.env_dir_of(old_python)) if old_python else None
+        release = (
+            hold_environment(env_registry.env_dir_of(old_python))
+            if old_python
+            else None
+        )
     try:
         return _repair_environment(provider_id, row, deadline, checkpoint)
     finally:
@@ -7535,7 +9981,9 @@ def repair_installation_environment(provider_id: str, checkpoint=None) -> dict[s
             release()
 
 
-def _repair_environment(provider_id: str, row, deadline: float, checkpoint=None) -> dict[str, Any]:
+def _repair_environment(
+    provider_id: str, row, deadline: float, checkpoint=None
+) -> dict[str, Any]:
     """Rebuild an active installation's environment into a new directory.
 
     The old directory is left alone, because other plugins may share it. The new
@@ -7549,22 +9997,30 @@ def _repair_environment(provider_id: str, row, deadline: float, checkpoint=None)
     if row.get("revoked"):
         # The check after a rebuild starts the plugin, and a revoked release is not run for that or anything else.
         raise ProviderHubInstallError(
-            row.get("revoked_reason") or f"{provider_id} was revoked by the official catalog, so it is not repaired")
+            row.get("revoked_reason")
+            or f"{provider_id} was revoked by the official catalog, so it is not repaired"
+        )
     active_path = row.get("active_path")
     manifest_data = row.get("manifest")
     if not active_path or not isinstance(manifest_data, dict):
         raise ProviderHubInstallError(f"{provider_id} has no bundle to repair")
     bundle_path = validated_bundle_path(provider_hub_dir(), active_path)
     if bundle_path is None:
-        raise ProviderHubInstallError(f"{provider_id} has a bundle path outside the hub's bundles; nothing was changed")
+        raise ProviderHubInstallError(
+            f"{provider_id} has a bundle path outside the hub's bundles; nothing was changed"
+        )
     name = row.get("name") or provider_id
-    with record_job(
-        "repair",
-        target_kind="provider",
-        target_id=provider_id,
-        target_name=name,
-        from_version=row.get("active_version"),
-    ) as job, pin_scope(), contextlib.ExitStack() as probe_files:
+    with (
+        record_job(
+            "repair",
+            target_kind="provider",
+            target_id=provider_id,
+            target_name=name,
+            from_version=row.get("active_version"),
+        ) as job,
+        pin_scope(),
+        contextlib.ExitStack() as probe_files,
+    ):
         env_path = None
         try:
             kind = get_kind(kind_of(row))
@@ -7583,16 +10039,25 @@ def _repair_environment(provider_id: str, row, deadline: float, checkpoint=None)
             step("Rebuilding the plugin's dependencies")
             data = _probe_release_data(provider_id, row, probe_files, deadline=deadline)
             env_path = PluginEnvironment(provider_hub_dir()).install(
-                validated, rebuild=True, **_bundled_wheels_argument(validated, bundle_path))
+                validated,
+                rebuild=True,
+                **_bundled_wheels_argument(validated, bundle_path),
+            )
             python_path = python_executable(env_path)
             step("Checking that the plugin starts")
             with _snapshot_lock(time.monotonic() + PROBE_TIMEOUT):
                 current = (load_state().get("installations") or {}).get(provider_id)
                 if not _same_probe_release(current, row, "active"):
-                    raise datadir.SnapshotRefused("The plugin release changed. Try again.")
+                    raise datadir.SnapshotRefused(
+                        "The plugin release changed. Try again."
+                    )
             with datadir.keep_unconfirmed_probe_files(probe_files):
-                kind.smoke_test(validated, bundle_path, python_path,
-                                **({"data_dir": data} if data is not None else {}))
+                kind.smoke_test(
+                    validated,
+                    bundle_path,
+                    python_path,
+                    **({"data_dir": data} if data is not None else {}),
+                )
             # A stop pressed during the check ends the repair here, before the
             # installation is pointed at the new environment.
             step("Recording the repair")
@@ -7619,7 +10084,9 @@ def _repair_environment(provider_id: str, row, deadline: float, checkpoint=None)
             if current.pop("needs_repair", None):
                 # A plugin held back at boot keeps saying why.
                 current["last_error"] = closure.held_back_error(current)
-            env_registry.register_environment(state, environment_fingerprint(validated), env_path)
+            env_registry.register_environment(
+                state, environment_fingerprint(validated), env_path
+            )
             return dict(current)
 
         try:
@@ -7635,21 +10102,32 @@ def _repair_environment(provider_id: str, row, deadline: float, checkpoint=None)
             env_registry.discard_if_unused(provider_hub_dir(), env_path)
             raise
         if repaired is None:
-            raise ProviderHubInstallError(f"{provider_id} was removed while it was being repaired")
+            raise ProviderHubInstallError(
+                f"{provider_id} was removed while it was being repaired"
+            )
         if repaired == {}:
             release_pins()
             env_registry.discard_if_unused(provider_hub_dir(), env_path)
-            raise ProviderHubInstallError(f"{provider_id} changed while it was being repaired")
+            raise ProviderHubInstallError(
+                f"{provider_id} changed while it was being repaired"
+            )
         if kind_of(repaired) == SUBTITLE_PROVIDER:
             # Only a subtitle provider has a registered class and pooled workers to refresh.
             try:
                 from .registry import register_active_provider_classes
 
                 register_active_provider_classes(
-                    [item for item in running_installations(kind=None) if item.provider_id == provider_id]
+                    [
+                        item
+                        for item in running_installations(kind=None)
+                        if item.provider_id == provider_id
+                    ]
                 )
             except Exception:
-                logging.getLogger(__name__).exception("Provider Hub: could not re-register %s after its repair", provider_id)
+                logging.getLogger(__name__).exception(
+                    "Provider Hub: could not re-register %s after its repair",
+                    provider_id,
+                )
             try:
                 # Pools keep the instance, and the worker, they built before the
                 # repair. They drop it now; it drains, and the old environment
@@ -7660,7 +10138,8 @@ def _repair_environment(provider_id: str, row, deadline: float, checkpoint=None)
             except Exception:
                 logging.getLogger(__name__).exception(
                     "Provider Hub: could not retire the workers of %s after its repair; "
-                    "its previous environment is kept in place", provider_id,
+                    "its previous environment is kept in place",
+                    provider_id,
                 )
                 old_python = row.get("python_path")
                 if old_python:
@@ -7681,22 +10160,34 @@ def dependents_refusal_text(provider_id: str, names: list[str], action: str) -> 
     return closure.dependents_text(provider_id, names, action)
 
 
-def installed_dependents(provider_id: str, *, enabled_only: bool = False,
-                         state: dict[str, Any] | None = None) -> list[str]:
+def installed_dependents(
+    provider_id: str, *, enabled_only: bool = False, state: dict[str, Any] | None = None
+) -> list[str]:
     """The ids of the installed plugins that depend on ``provider_id``: the one answer the refusal to remove or
     switch it off and the listing both give. With ``enabled_only``, plugins that are switched off do not count."""
-    return closure.dependents(state if state is not None else load_state(), provider_id, enabled_only=enabled_only)
+    return closure.dependents(
+        state if state is not None else load_state(),
+        provider_id,
+        enabled_only=enabled_only,
+    )
 
 
-def dependent_refusal(provider_id: str, action: str, *, enabled_only: bool = False) -> str | None:
+def dependent_refusal(
+    provider_id: str, action: str, *, enabled_only: bool = False
+) -> str | None:
     """Why ``provider_id`` cannot be removed or switched off while others depend on it, or None."""
     names = installed_dependents(provider_id, enabled_only=enabled_only)
     return closure.dependents_text(provider_id, names, action) if names else None
 
 
 @datadir.serialized
-def remove_installation(provider_id: str, *, ignoring_dependents: frozenset[str] = frozenset(),
-                        keep_data: bool = True, rollback: bool = False) -> bool:
+def remove_installation(
+    provider_id: str,
+    *,
+    ignoring_dependents: frozenset[str] = frozenset(),
+    keep_data: bool = True,
+    rollback: bool = False,
+) -> bool:
     """Stage the removal of an installation, or remove it at once when it was never active.
 
     A kind that stops a release while Bazarr+ runs finishes the removal without a restart: the row is marked
@@ -7718,17 +10209,24 @@ def remove_installation(provider_id: str, *, ignoring_dependents: frozenset[str]
     installations = state.setdefault("installations", {})
     if provider_id not in installations:
         return False
-    names = [name for name in closure.dependents(state, provider_id) if name not in ignoring_dependents]
+    names = [
+        name
+        for name in closure.dependents(state, provider_id)
+        if name not in ignoring_dependents
+    ]
     if names:
-        raise ProviderHubInstallError(closure.dependents_text(provider_id, names, "removed"))
+        raise ProviderHubInstallError(
+            closure.dependents_text(provider_id, names, "removed")
+        )
     item = installations[provider_id]
-    target_name = (
-        item.get("name") if isinstance(item, dict) else None
-    ) or provider_id
+    target_name = (item.get("name") if isinstance(item, dict) else None) or provider_id
     active_version = item.get("active_version") if isinstance(item, dict) else None
     if rollback:
-        keep_data = (keep_data or bool((state.get("kept_data") or {}).get(provider_id))
-                     or (isinstance(item, dict) and kind_of(item) == SUBTITLE_PROVIDER))
+        keep_data = (
+            keep_data
+            or bool((state.get("kept_data") or {}).get(provider_id))
+            or (isinstance(item, dict) and kind_of(item) == SUBTITLE_PROVIDER)
+        )
 
     with record_job(
         "uninstall",
@@ -7758,13 +10256,24 @@ def remove_installation(provider_id: str, *, ignoring_dependents: frozenset[str]
                 return "missing"
             # Checked against the document this write commits to, so a dependent installed since the
             # early check above still blocks the removal.
-            names = [name for name in closure.dependents(state, provider_id) if name not in ignoring_dependents]
+            names = [
+                name
+                for name in closure.dependents(state, provider_id)
+                if name not in ignoring_dependents
+            ]
             if names:
-                raise ProviderHubInstallError(closure.dependents_text(provider_id, names, "removed"))
+                raise ProviderHubInstallError(
+                    closure.dependents_text(provider_id, names, "removed")
+                )
             kept = (state.get("kept_data") or {}).get(provider_id)
             if not rollback:
                 _record_kept_data(state, provider_id, item, kind_hooks, keep_data)
-            if rollback and isinstance(kept, dict) and not kept.get("config") and item.get("config"):
+            if (
+                rollback
+                and isinstance(kept, dict)
+                and not kept.get("config")
+                and item.get("config")
+            ):
                 # An install that took the kept settings over put them on this row and cleared the record's copy.
                 # The row is going, so they go back to the record, as they were.
                 kept["config"] = copy.deepcopy(item["config"])
@@ -7788,7 +10297,9 @@ def remove_installation(provider_id: str, *, ignoring_dependents: frozenset[str]
                     item["translator_removal_rollback"] = True
                 else:
                     item.pop("translator_removal_rollback", None)
-                    state.setdefault(TRANSLATOR_MIGRATION_SUPPRESSED, {})[provider_id] = True
+                    state.setdefault(TRANSLATOR_MIGRATION_SUPPRESSED, {})[
+                        provider_id
+                    ] = True
             item["staged_version"] = None
             item["staged_path"] = None
             item["staged_python_path"] = None
@@ -7816,6 +10327,7 @@ def remove_installation(provider_id: str, *, ignoring_dependents: frozenset[str]
             job.update(message=f"Plugin '{target_name}' not found")
             return False
         from . import runtime_status
+
         runtime_status.clear(provider_id)
         try:
             if translator_removal:
@@ -7823,10 +10335,14 @@ def remove_installation(provider_id: str, *, ignoring_dependents: frozenset[str]
             else:
                 kind_hooks.after_removed(provider_id, keep_data=keep_data)
         except Exception:
-            logging.getLogger(__name__).exception("Cleanup after the removal of %s failed", provider_id)
+            logging.getLogger(__name__).exception(
+                "Cleanup after the removal of %s failed", provider_id
+            )
             if translator_removal:
                 _defer_removal(provider_id)
-                job.update(message=f"Staged removal of '{target_name}' (restart Bazarr+ to finalize)")
+                job.update(
+                    message=f"Staged removal of '{target_name}' (restart Bazarr+ to finalize)"
+                )
                 return True
         if result == "removed_pending":
             if translator_removal:
@@ -7838,7 +10354,9 @@ def remove_installation(provider_id: str, *, ignoring_dependents: frozenset[str]
         if live_removal and _detach_removed(provider_id, kind_of(item)):
             job.update(message=f"Removed plugin '{target_name}'")
             return True
-        job.update(message=f"Staged removal of '{target_name}' (restart Bazarr+ to finalize)")
+        job.update(
+            message=f"Staged removal of '{target_name}' (restart Bazarr+ to finalize)"
+        )
         return True
 
 
@@ -7848,10 +10366,14 @@ def _detach_removed(provider_id: str, kind_name: str) -> bool:
     finishes the removal, as it did before releases could be stopped live."""
     try:
         workers = detach.snapshot_workers(provider_id)
-        drains = detach.detach(provider_id, kind_name, withdraw=True, grace=detach.REMOVE_GRACE_SECONDS)
+        drains = detach.detach(
+            provider_id, kind_name, withdraw=True, grace=detach.REMOVE_GRACE_SECONDS
+        )
     except Exception:
         logging.getLogger(__name__).exception(
-            "Provider Hub: could not stop %s live; its removal finishes at the next restart", provider_id)
+            "Provider Hub: could not stop %s live; its removal finishes at the next restart",
+            provider_id,
+        )
 
         _defer_removal(provider_id)
         return False
@@ -7865,23 +10387,35 @@ def _detach_removed(provider_id: str, kind_name: str) -> bool:
             row = (load_state().get("installations") or {}).get(provider_id)
             if not isinstance(row, dict) or row.get("state") != "removed":
                 return
-            clients = list({id(client): client for client in (*workers, *detach.snapshot_workers(provider_id))}.values())
+            clients = list(
+                {
+                    id(client): client
+                    for client in (*workers, *detach.snapshot_workers(provider_id))
+                }.values()
+            )
             detach.stop_stragglers(clients, cut=True)
             try:
-                if _has_removable_data(provider_id, row) and not all(_client_gone(client, 0) for client in clients):
+                if _has_removable_data(provider_id, row) and not all(
+                    _client_gone(client, 0) for client in clients
+                ):
                     _defer_removal(provider_id)
                     return
                 removed = _drop_removed_row(provider_id)
             except (OSError, datadir.DataFolderError):
-                logging.getLogger(__name__).warning("Could not finish the removal of %s", provider_id, exc_info=True)
+                logging.getLogger(__name__).warning(
+                    "Could not finish the removal of %s", provider_id, exc_info=True
+                )
                 _defer_removal(provider_id)
                 return
             if removed:
                 try:
                     get_kind(kind_name).removal_finished(provider_id)
                 except Exception:
-                    logging.getLogger(__name__).warning("Provider Hub: the step after removing %s failed", provider_id,
-                                                        exc_info=True)
+                    logging.getLogger(__name__).warning(
+                        "Provider Hub: the step after removing %s failed",
+                        provider_id,
+                        exc_info=True,
+                    )
 
     detach.when_drained(drains, finish, name=provider_id)
     return True
@@ -7897,9 +10431,13 @@ def _defer_removal(provider_id: str) -> None:
 
     mutate_state(mark)
 
+
 def _has_removable_data(provider_id: str, installation) -> bool:
     root = provider_hub_dir()
-    if installation.get("active_data_key") or datadir.plugin_root(root, provider_id).exists():
+    if (
+        installation.get("active_data_key")
+        or datadir.plugin_root(root, provider_id).exists()
+    ):
         return True
     kind = kind_of(installation)
     if kind not in {SUBTITLE_PROVIDER, TRANSLATOR}:
@@ -7919,8 +10457,11 @@ def _settle_release_data(provider_id: str, installation, keep_data: bool) -> Non
     root = provider_hub_dir()
     folder = datadir.plugin_root(root, provider_id)
     kind = kind_of(installation)
-    legacy = (datadir.legacy_data_path(root, provider_id)
-              if kind in {SUBTITLE_PROVIDER, TRANSLATOR} else None)
+    legacy = (
+        datadir.legacy_data_path(root, provider_id)
+        if kind in {SUBTITLE_PROVIDER, TRANSLATOR}
+        else None
+    )
     if not keep_data:
         datadir.remove(folder)
         if legacy is not None:
@@ -7930,7 +10471,11 @@ def _settle_release_data(provider_id: str, installation, keep_data: bool) -> Non
         return
     # Legacy workers find their HOME at the same path on reinstall, including
     # packages that predate the data_dir permission.
-    active = _active_data_path(provider_id, installation) if installation.get("active_data_key") else None
+    active = (
+        _active_data_path(provider_id, installation)
+        if installation.get("active_data_key")
+        else None
+    )
     kept = folder / "kept"
     if installation.get("active_version") and active is not None:
         if active.is_dir() and not active.is_symlink() and not active.is_junction():
@@ -7939,7 +10484,12 @@ def _settle_release_data(provider_id: str, installation, keep_data: bool) -> Non
             active.rename(kept)
         # On retry a missing active path can mean the rename already ran.
         # The older HOME may still need cleaning, but must not displace kept.
-        if kept.is_dir() and not kept.is_symlink() and not kept.is_junction() and legacy is not None:
+        if (
+            kept.is_dir()
+            and not kept.is_symlink()
+            and not kept.is_junction()
+            and legacy is not None
+        ):
             datadir.remove(legacy)
     elif installation.get("active_version") and legacy is not None and legacy.is_dir():
         datadir.remove(kept)
@@ -7956,10 +10506,17 @@ def _finish_translator_removal(provider_id: str) -> None:
     if not _translator_removal_pending(row):
         return
     if not _translator_cleanup_enabled():
-        raise ProviderHubSettingsError(f"Translator cleanup is disabled for {provider_id}")
+        raise ProviderHubSettingsError(
+            f"Translator cleanup is disabled for {provider_id}"
+        )
     # On development the old writer could commit the removed row before recording any data choice.
     # Only an explicit delete indicator authorizes deleting translator data during recovery.
-    if get_kind(TRANSLATOR).after_removed(provider_id, keep_data=row.get("delete_release_data") is not True) is False:
+    if (
+        get_kind(TRANSLATOR).after_removed(
+            provider_id, keep_data=row.get("delete_release_data") is not True
+        )
+        is False
+    ):
         raise ProviderHubSettingsError(f"Could not finish the removal of {provider_id}")
 
     def settled(state: dict[str, Any]) -> None:
@@ -7971,7 +10528,9 @@ def _finish_translator_removal(provider_id: str) -> None:
 
 
 @datadir.serialized
-def _drop_removed_row(provider_id: str, *, previous_stopped: bool | None = None) -> bool:
+def _drop_removed_row(
+    provider_id: str, *, previous_stopped: bool | None = None
+) -> bool:
     """Delete the row of a removed plugin, and with it its releases. A row that is not marked removed any more (it
     was installed again meanwhile) stays."""
     _require_release_available(provider_id)
@@ -7986,16 +10545,25 @@ def _drop_removed_row(provider_id: str, *, previous_stopped: bool | None = None)
             if _translator_removed(row):
                 if not row.get("translator_removal_rollback"):
                     # Older writers recorded removal only in the installation row.
-                    state.setdefault(TRANSLATOR_MIGRATION_SUPPRESSED, {})[provider_id] = True
+                    state.setdefault(TRANSLATOR_MIGRATION_SUPPRESSED, {})[
+                        provider_id
+                    ] = True
                 kept = state.setdefault("kept_data", {})
                 if row.get("delete_release_data") is True:
                     kept.pop(provider_id, None)
-                elif _translator_kept_owner_unknown(row) and not row.get("translator_removal_rollback"):
+                elif _translator_kept_owner_unknown(row) and not row.get(
+                    "translator_removal_rollback"
+                ):
                     # An older writer could save the selected source without a binding.
                     kept[provider_id] = {"kind": TRANSLATOR}
                 elif not isinstance(kept.get(provider_id), dict):
-                    if _release_slots(state, provider_id).get(releases.ACTIVE) is not None:
-                        _record_kept_data(state, provider_id, row, get_kind(TRANSLATOR), True)
+                    if (
+                        _release_slots(state, provider_id).get(releases.ACTIVE)
+                        is not None
+                    ):
+                        _record_kept_data(
+                            state, provider_id, row, get_kind(TRANSLATOR), True
+                        )
                     # Retained data with no recorded owner must go through claim_kept_data too.
                     if not isinstance(kept.get(provider_id), dict):
                         kept[provider_id] = {"kind": TRANSLATOR}
@@ -8005,7 +10573,9 @@ def _drop_removed_row(provider_id: str, *, previous_stopped: bool | None = None)
 
     workers_idle = contextlib.nullcontext(True)
     if translator_removal:
-        from subtitles.tools.translate.runtime.worker_binding import removal_workers_idle
+        from subtitles.tools.translate.runtime.worker_binding import (
+            removal_workers_idle,
+        )
 
         # A live reinstall can reach here before the detach callback. Fence admissions for this ID
         # and check the existing pool without stopping its workers or waiting out the detach grace.
@@ -8014,7 +10584,9 @@ def _drop_removed_row(provider_id: str, *, previous_stopped: bool | None = None)
         if not idle:
             _defer_removal(provider_id)
             return False
-        if (translator_removal or row.get("data_worker_cleanup_pending")) and _has_removable_data(provider_id, row):
+        if (
+            translator_removal or row.get("data_worker_cleanup_pending")
+        ) and _has_removable_data(provider_id, row):
             if previous_stopped is None:
                 previous_stopped = _previous_workers_stopped()
             if not previous_stopped:
@@ -8030,12 +10602,19 @@ def _drop_removed_row(provider_id: str, *, previous_stopped: bool | None = None)
 
 
 def _translator_kept_owner_unknown(row) -> bool:
-    return (kind_of(row) == TRANSLATOR and row.get("origin") != "local"
-            and (row.get("source_bound", True) is not True
-                 or (row.get("source_id") is None and not row.get("staged_version"))))
+    return (
+        kind_of(row) == TRANSLATOR
+        and row.get("origin") != "local"
+        and (
+            row.get("source_bound", True) is not True
+            or (row.get("source_id") is None and not row.get("staged_version"))
+        )
+    )
 
 
-def _record_kept_data(state, provider_id: str, row, kind_hooks, keep_data: bool) -> None:
+def _record_kept_data(
+    state, provider_id: str, row, kind_hooks, keep_data: bool
+) -> None:
     """Remember whose data was kept, so only the same plugin from the same source finds it again.
 
     The kept data belongs to a plugin id, a source and a kind. A later install of the same id from another source,
@@ -8051,30 +10630,49 @@ def _record_kept_data(state, provider_id: str, row, kind_hooks, keep_data: bool)
         config = row.get("config")
         registration = None
         if active is not None:
-            source_id = active.source_id if _active_release_owned(state, row, active) else None
+            source_id = (
+                active.source_id if _active_release_owned(state, row, active) else None
+            )
             origin = active.origin
-            registration = active.catalog_registration if source_id is not None else None
-        elif (not isinstance(state, releases.StateDocument) and row.get("active_version")
-                and not row.get("active_data_key") and not datadir.declared(row.get("manifest"))):
+            registration = (
+                active.catalog_registration if source_id is not None else None
+            )
+        elif (
+            not isinstance(state, releases.StateDocument)
+            and row.get("active_version")
+            and not row.get("active_data_key")
+            and not datadir.declared(row.get("manifest"))
+        ):
             # File-backed tooling can still keep settings when there is no release data folder.
             source_id, origin = row.get("source_id"), row.get("origin")
             registration = releases.catalog_registration(state, source_id)
         else:
             kept = (state.get("kept_data") or {}).get(provider_id)
-            if (config and _owned_kept_data(state, kept, row.get("source_id"), kind_of(row), row.get("origin"))
-                    and not kept.get("config")):
+            if (
+                config
+                and _owned_kept_data(
+                    state, kept, row.get("source_id"), kind_of(row), row.get("origin")
+                )
+                and not kept.get("config")
+            ):
                 kept["config"] = copy.deepcopy(config)
             return
         state.setdefault("kept_data", {})[provider_id] = {
-            "source_id": source_id, "origin": origin, "kind": kind_of(row),
+            "source_id": source_id,
+            "origin": origin,
+            "kind": kind_of(row),
             **({"catalog_registration": registration} if registration else {}),
-            "config": copy.deepcopy(config) if isinstance(config, dict) and config else None,
+            "config": copy.deepcopy(config)
+            if isinstance(config, dict) and config
+            else None,
         }
     else:
         (state.get("kept_data") or {}).pop(provider_id, None)
 
 
-def claim_kept_data(provider_id: str, source_id: str | None, kind: str, origin: str | None = None) -> bool:
+def claim_kept_data(
+    provider_id: str, source_id: str | None, kind: str, origin: str | None = None
+) -> bool:
     """A first install, or a reinstall of a plugin removed in this run, has staged its row. Data kept by an earlier
     removal is handed over only when it is the same plugin from the same source and of the same kind, with its
     saved settings put back; otherwise it is discarded, so a different package under the same id never inherits
@@ -8094,7 +10692,12 @@ def claim_kept_data(provider_id: str, source_id: str | None, kind: str, origin: 
 
         def hand_over(state: dict[str, Any]) -> None:
             row = (state.get("installations") or {}).get(provider_id)
-            if isinstance(config, dict) and config and isinstance(row, dict) and not row.get("config"):
+            if (
+                isinstance(config, dict)
+                and config
+                and isinstance(row, dict)
+                and not row.get("config")
+            ):
                 row["config"] = copy.deepcopy(config)
             kept = (state.get("kept_data") or {}).get(provider_id)
             if isinstance(kept, dict):
@@ -8109,12 +10712,16 @@ def claim_kept_data(provider_id: str, source_id: str | None, kind: str, origin: 
         root = provider_hub_dir()
         datadir.remove(datadir.plugin_root(root, provider_id) / "kept")
         row = (state.get("installations") or {}).get(provider_id) or {}
-        if old_kind in {SUBTITLE_PROVIDER, TRANSLATOR} and not row.get("active_version"):
+        if old_kind in {SUBTITLE_PROVIDER, TRANSLATOR} and not row.get(
+            "active_version"
+        ):
             datadir.remove(datadir.legacy_data_path(root, provider_id))
     except Exception as error:
         # The data stays, with its record, and the install is refused: going on would hand it to a package it
         # was not kept for.
-        logging.getLogger(__name__).warning("Could not discard the kept data of %s", provider_id, exc_info=True)
+        logging.getLogger(__name__).warning(
+            "Could not discard the kept data of %s", provider_id, exc_info=True
+        )
         raise ProviderHubInstallError(
             f"{provider_id} was removed earlier with its data kept, and that data belongs to another source. "
             "It could not be cleared, so nothing was installed."
@@ -8133,8 +10740,11 @@ def check_updates(*, kind: str | None = None) -> dict[str, Any]:
         job_id = job.data["id"]
         state = load_state()
         for plugin_id, row in (state.get("installations") or {}).items():
-            if (isinstance(row, dict) and row.get("data_activation_waiting")
-                    and (kind is None or kind_of(row) == kind)):
+            if (
+                isinstance(row, dict)
+                and row.get("data_activation_waiting")
+                and (kind is None or kind_of(row) == kind)
+            ):
                 activate_release(plugin_id)
         state = load_state()
         available = 0
@@ -8154,13 +10764,24 @@ def check_updates(*, kind: str | None = None) -> dict[str, Any]:
                 continue
             catalog_list = _installed_catalog_list(installation)
             update = _latest_catalog_update(
-                state, provider_id, active_version, _bound_source_id(installation), catalog_list,
+                state,
+                provider_id,
+                active_version,
+                _bound_source_id(installation),
+                catalog_list,
                 installed_kind=kind_of(installation),
             )
-            latest_version = update[0]["manifest"].get("version") if update is not None else None
+            latest_version = (
+                update[0]["manifest"].get("version") if update is not None else None
+            )
             refusal = _refused_update_reason(
-                state, provider_id, latest_version or active_version, _bound_source_id(installation), catalog_list,
-                installed_kind=kind_of(installation))
+                state,
+                provider_id,
+                latest_version or active_version,
+                _bound_source_id(installation),
+                catalog_list,
+                installed_kind=kind_of(installation),
+            )
             if refusal:
                 refusals.append(f"{installation.get('name') or provider_id}: {refusal}")
             if update is None or not latest_version:
@@ -8183,8 +10804,11 @@ def check_updates(*, kind: str | None = None) -> dict[str, Any]:
             message = f"{message} (newer version not offered for {'; '.join(refusals)})"
         job.update(
             message=message,
-            details={"updates_available": available, "providers": provider_summaries,
-                     "needs_consent": needs_consent},
+            details={
+                "updates_available": available,
+                "providers": provider_summaries,
+                "needs_consent": needs_consent,
+            },
         )
     persisted = get_job(job_id) if job_id else None
     return persisted or {}
@@ -8206,15 +10830,21 @@ def _offerable_as_update(entry: dict[str, Any], installed_kind: str) -> bool:
 
 
 def _latest_catalog_update(
-    state: dict[str, Any], provider_id: str, active_version: Any, source_id: str | None,
-    catalog_list: str | None = None, installed_kind: str = SUBTITLE_PROVIDER,
+    state: dict[str, Any],
+    provider_id: str,
+    active_version: Any,
+    source_id: str | None,
+    catalog_list: str | None = None,
+    installed_kind: str = SUBTITLE_PROVIDER,
 ) -> tuple[dict[str, Any], closure.Closure] | None:
     """The newest admissible update entry and the dependency closure that qualified it.
 
     An install updates only from its bound source and prefers the catalog list it came from.
     Keep the selected closure for consent and staging, since service bindings can change at any time.
     """
-    if source_id is None or _install_refusal(state, source_id, provider_id, installed_kind):
+    if source_id is None or _install_refusal(
+        state, source_id, provider_id, installed_kind
+    ):
         return None
     host = current_host()
     resolved_entries: dict[int, closure.Closure] = {}
@@ -8227,28 +10857,48 @@ def _latest_catalog_update(
             return False
         manifest = entry["manifest"]
         try:
-            get_kind(catalog_kind_of(entry)).validate_manifest(manifest, bool(entry.get("trusted", False)))
+            get_kind(catalog_kind_of(entry)).validate_manifest(
+                manifest, bool(entry.get("trusted", False))
+            )
         except ValueError:
             return False
-        if entry.get("origin") == ORIGIN_BUNDLED or _host_refusal(entry, host) is not None:
+        if (
+            entry.get("origin") == ORIGIN_BUNDLED
+            or _host_refusal(entry, host) is not None
+        ):
             return False
-        resolved = _closure_of(state, entry, host) if closure.has_needs(manifest) else closure.Closure()
+        resolved = (
+            _closure_of(state, entry, host)
+            if closure.has_needs(manifest)
+            else closure.Closure()
+        )
         if not resolved.resolved or closure.broken_by(state, provider_id, manifest):
             return False
         resolved_entries[id(entry)] = resolved
         return True
 
     entry = select_entry(
-        _stored_manifest_entries(state), provider_id,
-        usable=usable, source_id=source_id, above_version=active_version, catalog_list=catalog_list)
+        _stored_manifest_entries(state),
+        provider_id,
+        usable=usable,
+        source_id=source_id,
+        above_version=active_version,
+        catalog_list=catalog_list,
+    )
     return (entry, resolved_entries[id(entry)]) if entry is not None else None
 
 
 def _latest_catalog_manifest(
-    state: dict[str, Any], provider_id: str, active_version: Any, source_id: str | None,
-    catalog_list: str | None = None, installed_kind: str = SUBTITLE_PROVIDER,
+    state: dict[str, Any],
+    provider_id: str,
+    active_version: Any,
+    source_id: str | None,
+    catalog_list: str | None = None,
+    installed_kind: str = SUBTITLE_PROVIDER,
 ) -> dict[str, Any] | None:
-    update = _latest_catalog_update(state, provider_id, active_version, source_id, catalog_list, installed_kind)
+    update = _latest_catalog_update(
+        state, provider_id, active_version, source_id, catalog_list, installed_kind
+    )
     return update[0]["manifest"] if update is not None else None
 
 
@@ -8266,8 +10916,13 @@ def offered_update_version(provider_id: str) -> str | None:
     if not active_version or installation.get("state") == "removed":
         return None
     latest = _latest_catalog_manifest(
-        state, provider_id, active_version, _bound_source_id(installation), _installed_catalog_list(installation),
-        installed_kind=kind_of(installation))
+        state,
+        provider_id,
+        active_version,
+        _bound_source_id(installation),
+        _installed_catalog_list(installation),
+        installed_kind=kind_of(installation),
+    )
     version = latest.get("version") if isinstance(latest, dict) else None
     return str(version) if version else None
 
@@ -8285,18 +10940,30 @@ def installable_catalog_plugins(kind: str) -> list[dict[str, Any]]:
     """
     state = load_state()
     # A row that only records a failed install is not an installation, so the engine can be offered again.
-    installed = {str(plugin_id) for plugin_id, row in (state.get("installations") or {}).items()
-                 if isinstance(row, dict) and (row.get("active_version") or row.get("staged_version"))}
+    installed = {
+        str(plugin_id)
+        for plugin_id, row in (state.get("installations") or {}).items()
+        if isinstance(row, dict)
+        and (row.get("active_version") or row.get("staged_version"))
+    }
     host = current_host()
-    entries = sorted((entry for entry in _stored_manifest_entries(state) if catalog_kind_of(entry) == kind),
-                     key=lambda entry: not bool(entry.get("trusted", False)))
+    entries = sorted(
+        (
+            entry
+            for entry in _stored_manifest_entries(state)
+            if catalog_kind_of(entry) == kind
+        ),
+        key=lambda entry: not bool(entry.get("trusted", False)),
+    )
     entry_usable = _entry_usable(state, host)
 
     def usable(entry: dict[str, Any]) -> bool:
         return entry_usable(entry) and _closure_refusal(state, entry, host) is None
 
     found = []
-    for provider_id in sorted({str(entry.get("provider_id") or "") for entry in entries} - installed - {""}):
+    for provider_id in sorted(
+        {str(entry.get("provider_id") or "") for entry in entries} - installed - {""}
+    ):
         entry = select_entry(entries, provider_id, usable=usable)
         if entry is not None:
             found.append(entry)
@@ -8304,13 +10971,19 @@ def installable_catalog_plugins(kind: str) -> list[dict[str, Any]]:
 
 
 def _refused_update_reason(
-    state: dict[str, Any], provider_id: str, active_version: Any, source_id: str | None,
-    catalog_list: str | None = None, installed_kind: str = SUBTITLE_PROVIDER,
+    state: dict[str, Any],
+    provider_id: str,
+    active_version: Any,
+    source_id: str | None,
+    catalog_list: str | None = None,
+    installed_kind: str = SUBTITLE_PROVIDER,
 ) -> str | None:
     """The host refusal of the newest refused version ``source_id`` lists for ``provider_id``
     above ``active_version``, or None when no refused version is above it. Callers pass the
     offered version, or the installed version (the staged version when nothing is active) when none is offered."""
-    if source_id is None or _install_refusal(state, source_id, provider_id, installed_kind):
+    if source_id is None or _install_refusal(
+        state, source_id, provider_id, installed_kind
+    ):
         return None
     host = current_host()
 
@@ -8318,24 +10991,52 @@ def _refused_update_reason(
         return (
             entry.get("origin") != ORIGIN_BUNDLED
             and _offerable_as_update(entry, installed_kind)
-            and (_revocation_refusal(state, provider_id, entry.get("version")) is not None
-                 or _host_refusal(entry, host) is not None or _closure_refusal(state, entry, host) is not None
-                 or bool(closure.broken_by(state, provider_id, entry["manifest"])))
+            and (
+                _revocation_refusal(state, provider_id, entry.get("version"))
+                is not None
+                or _host_refusal(entry, host) is not None
+                or _closure_refusal(state, entry, host) is not None
+                or bool(closure.broken_by(state, provider_id, entry["manifest"]))
+            )
         )
 
     entry = select_entry(
-        _stored_manifest_entries(state), provider_id,
-        usable=refused, source_id=source_id, above_version=active_version, catalog_list=catalog_list)
+        _stored_manifest_entries(state),
+        provider_id,
+        usable=refused,
+        source_id=source_id,
+        above_version=active_version,
+        catalog_list=catalog_list,
+    )
     if not entry:
         return None
     broken = closure.broken_by(state, provider_id, entry["manifest"])
-    return (_revocation_refusal(state, provider_id, entry.get("version"), entry.get("name"), "offered as an update")
-            or _host_refusal(entry, host) or _closure_refusal(state, entry, host)
-            or (closure.breaks_text(provider_id, entry["manifest"].get("version"), broken) if broken else None))
+    return (
+        _revocation_refusal(
+            state,
+            provider_id,
+            entry.get("version"),
+            entry.get("name"),
+            "offered as an update",
+        )
+        or _host_refusal(entry, host)
+        or _closure_refusal(state, entry, host)
+        or (
+            closure.breaks_text(provider_id, entry["manifest"].get("version"), broken)
+            if broken
+            else None
+        )
+    )
 
 
-def _update_delta(state: dict[str, Any], provider: dict[str, Any], entry: dict[str, Any],
-                  resolved: closure.Closure, *, marks: bool = False) -> dict[str, Any] | None:
+def _update_delta(
+    state: dict[str, Any],
+    provider: dict[str, Any],
+    entry: dict[str, Any],
+    resolved: closure.Closure,
+    *,
+    marks: bool = False,
+) -> dict[str, Any] | None:
     """What updating ``provider`` to the selected entry with this closure adds.
 
     ``marks`` asks the sandbox probe which permissions this host enforces, which only a summary shown to
@@ -8345,7 +11046,12 @@ def _update_delta(state: dict[str, Any], provider: dict[str, Any], entry: dict[s
     if entry["manifest"].get("schema_version") == 1:
         return None
     return consent.update_delta(
-        state, provider.get("manifest"), entry, resolved, consent.sandbox_status() if marks else None)
+        state,
+        provider.get("manifest"),
+        entry,
+        resolved,
+        consent.sandbox_status() if marks else None,
+    )
 
 
 def update_consent(provider_id: str) -> dict[str, Any] | None:
@@ -8356,9 +11062,18 @@ def update_consent(provider_id: str) -> dict[str, Any] | None:
     state = load_state()
     source_id = _bound_source_id(provider)
     update = _latest_catalog_update(
-        state, provider_id, provider.get("active_version") or provider.get("staged_version"), source_id,
-        _installed_catalog_list(provider), installed_kind=kind_of(provider))
-    return _update_delta(state, provider, *update, marks=True) if update is not None else None
+        state,
+        provider_id,
+        provider.get("active_version") or provider.get("staged_version"),
+        source_id,
+        _installed_catalog_list(provider),
+        installed_kind=kind_of(provider),
+    )
+    return (
+        _update_delta(state, provider, *update, marks=True)
+        if update is not None
+        else None
+    )
 
 
 def _update_catalog_binding(state, row) -> str:
@@ -8373,15 +11088,25 @@ def update_catalog_binding(provider_id: str) -> str:
     return _update_catalog_binding(state, row if isinstance(row, dict) else {})
 
 
-def apply_update(provider_id: str, checkpoint=None, consent_digest: str | None = None,
-                 *, expected_catalog_binding: str | None = None) -> dict[str, Any] | None:
+def apply_update(
+    provider_id: str,
+    checkpoint=None,
+    consent_digest: str | None = None,
+    *,
+    expected_catalog_binding: str | None = None,
+) -> dict[str, Any] | None:
     state = load_state()
     row = (state.get("installations") or {}).get(provider_id)
     if not isinstance(row, dict) or not row:
         return None
     catalog_binding = _update_catalog_binding(state, row)
-    if expected_catalog_binding is not None and catalog_binding != expected_catalog_binding:
-        raise CatalogRegistrationChanged("the catalog registration changed while the update was waiting")
+    if (
+        expected_catalog_binding is not None
+        and catalog_binding != expected_catalog_binding
+    ):
+        raise CatalogRegistrationChanged(
+            "the catalog registration changed while the update was waiting"
+        )
     provider = _with_origin(row, state)
     if provider.get("origin") == "local":
         # A local package is never replaced by a catalog update; ignore the request.
@@ -8397,36 +11122,55 @@ def apply_update(provider_id: str, checkpoint=None, consent_digest: str | None =
         installed_kind=kind_of(provider),
     )
     if update is None:
-        message = _refused_update_reason(
-            state,
-            provider_id,
-            provider.get("active_version") or provider.get("staged_version"),
-            source_id,
-            catalog_list,
-            installed_kind=kind_of(provider),
-        ) or (_supply_refusal(state, source_id) if is_official_catalog_source(source_id) else None) \
-            or (provider.get("trust_note") if source_id is None else None) or "No update manifest is available"
+        message = (
+            _refused_update_reason(
+                state,
+                provider_id,
+                provider.get("active_version") or provider.get("staged_version"),
+                source_id,
+                catalog_list,
+                installed_kind=kind_of(provider),
+            )
+            or (
+                _supply_refusal(state, source_id)
+                if is_official_catalog_source(source_id)
+                else None
+            )
+            or (provider.get("trust_note") if source_id is None else None)
+            or "No update manifest is available"
+        )
         return _record_failed_update(provider_id, provider, message, catalog_binding)
     entry, resolved = update
     registration = releases.catalog_registration(state, source_id)
-    registration_kwargs = {"expected_registration": registration} if registration is not None else {}
+    registration_kwargs = (
+        {"expected_registration": registration} if registration is not None else {}
+    )
     # An update that adds a destination, a permission, a binary or a plugin asks again first.
     delta = _update_delta(state, provider, entry, resolved)
     if delta and delta["needs_consent"] and consent_digest != delta["digest"]:
-        return _record_failed_update(provider_id, provider, consent.delta_text(delta), catalog_binding)
+        return _record_failed_update(
+            provider_id, provider, consent.delta_text(delta), catalog_binding
+        )
     members: list[str] = []
     if len(resolved.members) > 1:
         # A plugin the new release needs is staged first, as an install does.
         try:
-            members = _stage_closure_members(resolved, source_id, checkpoint, **registration_kwargs)
+            members = _stage_closure_members(
+                resolved, source_id, checkpoint, **registration_kwargs
+            )
         except CatalogRegistrationChanged:
             raise
         except ProviderHubInstallError as error:
-            return _record_failed_update(provider_id, provider, refusal_text(error), catalog_binding)
+            return _record_failed_update(
+                provider_id, provider, refusal_text(error), catalog_binding
+            )
     try:
         staged_row = stage_install(
-            entry["manifest"], checkpoint=checkpoint, source_id=source_id,
-            activate_live=not members, **registration_kwargs,
+            entry["manifest"],
+            checkpoint=checkpoint,
+            source_id=source_id,
+            activate_live=not members,
+            **registration_kwargs,
         )
         if members:
             return _activate_closure_live(members, provider_id)
@@ -8443,14 +11187,17 @@ def apply_update(provider_id: str, checkpoint=None, consent_digest: str | None =
         # The install path refused the manifest before it started a job, so the refusal is
         # recorded here as a failed update, the way a missing manifest is.
         _discard_staged_members(members, provider_id)
-        return _record_failed_update(provider_id, provider, refusal_text(error), catalog_binding)
+        return _record_failed_update(
+            provider_id, provider, refusal_text(error), catalog_binding
+        )
     except Exception:
         _discard_staged_members(members, provider_id)
         raise
 
 
-def _record_failed_update(provider_id: str, provider: dict[str, Any], message: str,
-                          catalog_binding: str) -> dict[str, Any] | None:
+def _record_failed_update(
+    provider_id: str, provider: dict[str, Any], message: str, catalog_binding: str
+) -> dict[str, Any] | None:
     """Record an update that could not be staged: the reason on the installation and a failed job."""
     with record_job(
         "stage_update",
@@ -8459,12 +11206,18 @@ def _record_failed_update(provider_id: str, provider: dict[str, Any], message: s
         target_name=provider.get("name") or provider_id,
         from_version=provider.get("active_version") or provider.get("staged_version"),
     ) as job:
+
         def record_failure(state: dict[str, Any]) -> dict[str, Any] | None:
             current = (state.get("installations") or {}).get(provider_id)
             if not isinstance(current, dict) or current.get("state") == "removed":
                 return None
-            if current.get("origin") == "local" or _update_catalog_binding(state, current) != catalog_binding:
-                raise CatalogRegistrationChanged("the catalog registration changed while the update was being prepared")
+            if (
+                current.get("origin") == "local"
+                or _update_catalog_binding(state, current) != catalog_binding
+            ):
+                raise CatalogRegistrationChanged(
+                    "the catalog registration changed while the update was being prepared"
+                )
             current["last_error"] = message
             return _with_origin(current, state)
 
@@ -8518,7 +11271,9 @@ def close_stale_jobs(now: datetime | None = None) -> int:
             reason = stale(job)
             if reason:
                 stamp = now.replace(microsecond=0).isoformat().replace("+00:00", "Z")
-                job.update(state="failed", error=reason, completed_at=stamp, updated_at=stamp)
+                job.update(
+                    state="failed", error=reason, completed_at=stamp, updated_at=stamp
+                )
                 closed.append(1)
 
     mutate_state(close)
@@ -8529,7 +11284,9 @@ def list_jobs() -> list[dict[str, Any]]:
     try:
         close_stale_jobs()
     except Exception:
-        logging.getLogger(__name__).warning("Could not close the job rows that were left open", exc_info=True)
+        logging.getLogger(__name__).warning(
+            "Could not close the job rows that were left open", exc_info=True
+        )
     return list(load_state().get("jobs") or [])
 
 

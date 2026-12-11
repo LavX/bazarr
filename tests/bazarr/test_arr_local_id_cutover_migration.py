@@ -12,6 +12,7 @@ blacklist volume). Never mutates the source - always works on a tmp copy.
 
 Spec: docs/superpowers/specs/2026-06-11-phase1e-cutover-design.md.
 """
+
 import importlib.util
 import os
 import shutil
@@ -52,7 +53,9 @@ def _alembic_version(db_path):
     eng = create_engine(f"sqlite:///{db_path}")
     try:
         with eng.connect() as conn:
-            return conn.execute(text("select version_num from alembic_version")).scalar()
+            return conn.execute(
+                text("select version_num from alembic_version")
+            ).scalar()
     finally:
         eng.dispose()
 
@@ -96,9 +99,15 @@ def test_cutover_is_idempotent_noop_on_rerun(legacy_db_at_head):
 
 
 _OWNED_TABLES = (
-    "table_shows", "table_episodes", "table_history", "table_blacklist",
-    "table_shows_rootfolder", "table_movies", "table_history_movie",
-    "table_blacklist_movie", "table_movies_rootfolder",
+    "table_shows",
+    "table_episodes",
+    "table_history",
+    "table_blacklist",
+    "table_shows_rootfolder",
+    "table_movies",
+    "table_history_movie",
+    "table_blacklist_movie",
+    "table_movies_rootfolder",
 )
 
 
@@ -111,13 +120,18 @@ def test_cutover_bootstraps_default_instances_and_stamps_owners(legacy_db_at_hea
     try:
         with eng.connect() as conn:
             for kind in ("sonarr", "radarr"):
-                n = conn.execute(text(
-                    "select count(*) from arr_instances "
-                    "where kind=:k and is_default=1 and enabled=1"), {"k": kind}).scalar()
+                n = conn.execute(
+                    text(
+                        "select count(*) from arr_instances "
+                        "where kind=:k and is_default=1 and enabled=1"
+                    ),
+                    {"k": kind},
+                ).scalar()
                 assert n == 1, f"{kind}: expected 1 enabled default, got {n}"
             for table in _OWNED_TABLES:
-                nulls = conn.execute(text(
-                    f"select count(*) from {table} where arr_instance_id is null")).scalar()
+                nulls = conn.execute(
+                    text(f"select count(*) from {table} where arr_instance_id is null")
+                ).scalar()
                 assert nulls == 0, f"{table} has {nulls} unstamped rows after cutover"
     finally:
         eng.dispose()
@@ -154,8 +168,10 @@ def _counts(db):
     eng = create_engine(f"sqlite:///{db}")
     try:
         with eng.connect() as c:
-            return {t: c.execute(text(f"select count(*) from {t}")).scalar()
-                    for t in _OWNED_TABLES}
+            return {
+                t: c.execute(text(f"select count(*) from {t}")).scalar()
+                for t in _OWNED_TABLES
+            }
     finally:
         eng.dispose()
 
@@ -173,27 +189,43 @@ def test_cutover_rebuilds_tables_to_local_id_pk(legacy_db_at_head):
         assert insp.get_pk_constraint("table_shows")["constrained_columns"] == ["id"]
         assert insp.get_pk_constraint("table_episodes")["constrained_columns"] == ["id"]
         assert insp.get_pk_constraint("table_movies")["constrained_columns"] == ["id"]
-        assert insp.get_pk_constraint("table_shows_rootfolder")["constrained_columns"] == ["local_rootfolder_id"]
-        assert insp.get_pk_constraint("table_movies_rootfolder")["constrained_columns"] == ["local_rootfolder_id"]
+        assert insp.get_pk_constraint("table_shows_rootfolder")[
+            "constrained_columns"
+        ] == ["local_rootfolder_id"]
+        assert insp.get_pk_constraint("table_movies_rootfolder")[
+            "constrained_columns"
+        ] == ["local_rootfolder_id"]
 
         with eng.connect() as c:
             for t in _OWNED_TABLES:
-                assert c.execute(text(f"select count(*) from {t}")).scalar() == pre[t], t
+                assert (
+                    c.execute(text(f"select count(*) from {t}")).scalar() == pre[t]
+                ), t
             assert c.execute(text("PRAGMA foreign_key_check")).fetchall() == []
 
         # global uniques gone, scoped uniques present
         shows_idx = insp.get_indexes("table_shows")
         assert not any(i["unique"] and i["column_names"] == ["path"] for i in shows_idx)
-        assert any(i["unique"] and i["column_names"] == ["arr_instance_id", "path"] for i in shows_idx)
+        assert any(
+            i["unique"] and i["column_names"] == ["arr_instance_id", "path"]
+            for i in shows_idx
+        )
         movies_idx = insp.get_indexes("table_movies")
-        assert not any(i["unique"] and i["column_names"] == ["tmdbId"] for i in movies_idx)
-        assert not any(i["unique"] and i["column_names"] == ["path"] for i in movies_idx)
+        assert not any(
+            i["unique"] and i["column_names"] == ["tmdbId"] for i in movies_idx
+        )
+        assert not any(
+            i["unique"] and i["column_names"] == ["path"] for i in movies_idx
+        )
 
         # FK repoint: episodes.series_id -> table_shows.id, old sonarrSeriesId FK gone
         ep_fks = insp.get_foreign_keys("table_episodes")
-        assert any(fk["referred_table"] == "table_shows" and
-                   fk["constrained_columns"] == ["series_id"] and
-                   fk["referred_columns"] == ["id"] for fk in ep_fks)
+        assert any(
+            fk["referred_table"] == "table_shows"
+            and fk["constrained_columns"] == ["series_id"]
+            and fk["referred_columns"] == ["id"]
+            for fk in ep_fks
+        )
         assert not any(fk["constrained_columns"] == ["sonarrSeriesId"] for fk in ep_fks)
     finally:
         eng.dispose()
@@ -202,18 +234,26 @@ def test_cutover_rebuilds_tables_to_local_id_pk(legacy_db_at_head):
 def test_cutover_local_pk_autoincrements_and_scopes_uniqueness(legacy_db_at_head):
     _run_migration(legacy_db_at_head, _CUTOVER)
     eng = create_engine(f"sqlite:///{legacy_db_at_head}")
-    ins = ('insert into table_shows (path, title, "sonarrSeriesId", arr_instance_id) '
-           'values (:p, :t, :s, :i)')
+    ins = (
+        'insert into table_shows (path, title, "sonarrSeriesId", arr_instance_id) '
+        "values (:p, :t, :s, :i)"
+    )
     try:
         with eng.begin() as c:
             maxid = c.execute(text("select max(id) from table_shows")).scalar()
-            inst = c.execute(text("select id from arr_instances where kind='sonarr'")).scalar()
+            inst = c.execute(
+                text("select id from arr_instances where kind='sonarr'")
+            ).scalar()
             # bare insert (no id) -> rowid alias assigns MAX(id)+1
             c.execute(text(ins), {"p": "/p1e/x", "t": "X", "s": 999991, "i": inst})
-            newid = c.execute(text("select id from table_shows where path='/p1e/x'")).scalar()
+            newid = c.execute(
+                text("select id from table_shows where path='/p1e/x'")
+            ).scalar()
             assert newid == maxid + 1
             # same path under a DIFFERENT instance is allowed (scoped uniqueness)
-            c.execute(text(ins), {"p": "/p1e/x", "t": "X2", "s": 999992, "i": inst + 1000})
+            c.execute(
+                text(ins), {"p": "/p1e/x", "t": "X2", "s": 999992, "i": inst + 1000}
+            )
         with eng.begin() as c:  # same path + same instance -> violation
             with pytest.raises(IntegrityError):
                 c.execute(text(ins), {"p": "/p1e/x", "t": "X3", "s": 999993, "i": inst})
@@ -222,9 +262,15 @@ def test_cutover_local_pk_autoincrements_and_scopes_uniqueness(legacy_db_at_head
 
 
 _OWNED_FOR_PARITY = (
-    "table_shows", "table_episodes", "table_movies",
-    "table_shows_rootfolder", "table_movies_rootfolder",
-    "table_history", "table_history_movie", "table_blacklist", "table_blacklist_movie",
+    "table_shows",
+    "table_episodes",
+    "table_movies",
+    "table_shows_rootfolder",
+    "table_movies_rootfolder",
+    "table_history",
+    "table_history_movie",
+    "table_blacklist",
+    "table_blacklist_movie",
 )
 
 
@@ -237,9 +283,17 @@ def _schema_shape(db_path):
         shape = {}
         for t in _OWNED_FOR_PARITY:
             pk = insp.get_pk_constraint(t)["constrained_columns"]
-            fks = sorted((f["constrained_columns"][0], f["referred_table"], f["referred_columns"][0])
-                         for f in insp.get_foreign_keys(t))
-            uq = sorted(tuple(i["column_names"]) for i in insp.get_indexes(t) if i["unique"])
+            fks = sorted(
+                (
+                    f["constrained_columns"][0],
+                    f["referred_table"],
+                    f["referred_columns"][0],
+                )
+                for f in insp.get_foreign_keys(t)
+            )
+            uq = sorted(
+                tuple(i["column_names"]) for i in insp.get_indexes(t) if i["unique"]
+            )
             shape[t] = {"pk": pk, "fks": fks, "uniques": uq}
         return shape
     finally:
@@ -262,7 +316,9 @@ def test_fresh_create_all_matches_migrated_schema(legacy_db_at_head, tmp_path):
     fresh = _schema_shape(str(fresh_path))
 
     for t in _OWNED_FOR_PARITY:
-        assert fresh[t] == migrated[t], f"{t}: fresh create_all {fresh[t]} != migrated {migrated[t]}"
+        assert fresh[t] == migrated[t], (
+            f"{t}: fresh create_all {fresh[t]} != migrated {migrated[t]}"
+        )
 
 
 def test_migrated_db_works_with_flipped_orm_models(legacy_db_at_head):
@@ -278,26 +334,39 @@ def test_migrated_db_works_with_flipped_orm_models(legacy_db_at_head):
     eng = create_engine(f"sqlite:///{legacy_db_at_head}")
     try:
         with Session(eng) as s:
-            existing = s.execute(text("select id, radarrId from table_movies limit 1")).first()
+            existing = s.execute(
+                text("select id, radarrId from table_movies limit 1")
+            ).first()
             if existing is not None:
                 local_id, upstream = existing.id, existing.radarrId
-                m = s.get(TableMovies, local_id)            # model PK is now id
+                m = s.get(TableMovies, local_id)  # model PK is now id
                 assert m is not None and m.id == local_id
                 by_upstream = s.execute(
-                    select(TableMovies).where(TableMovies.radarrId == upstream)).scalar_one()
+                    select(TableMovies).where(TableMovies.radarrId == upstream)
+                ).scalar_one()
                 assert by_upstream.id == local_id
                 by_path = s.execute(
-                    select(TableMovies).where(TableMovies.path == m.path)).scalar_one()
+                    select(TableMovies).where(TableMovies.path == m.path)
+                ).scalar_one()
                 assert by_path.id == local_id
-            inst = s.execute(text("select id from arr_instances where kind='radarr'")).scalar()
-            s.execute(insert(TableMovies).values(
-                radarrId=987654, path="/orm/new.mkv", title="ORM", tmdbId="orm987654",
-                arr_instance_id=inst))
+            inst = s.execute(
+                text("select id from arr_instances where kind='radarr'")
+            ).scalar()
+            s.execute(
+                insert(TableMovies).values(
+                    radarrId=987654,
+                    path="/orm/new.mkv",
+                    title="ORM",
+                    tmdbId="orm987654",
+                    arr_instance_id=inst,
+                )
+            )
             s.commit()
             # local id autoincremented (a fresh rowid, not the upstream radarrId);
             # the row is reachable by its upstream id via a scoped column query.
             new_row = s.execute(
-                select(TableMovies).where(TableMovies.radarrId == 987654)).scalar_one()
+                select(TableMovies).where(TableMovies.radarrId == 987654)
+            ).scalar_one()
             assert new_row.path == "/orm/new.mkv"
             assert s.get(TableMovies, new_row.id) is new_row
     finally:
@@ -312,26 +381,38 @@ def test_migrated_db_works_with_flipped_orm_models(legacy_db_at_head):
 # on every CI run (#156 review H5).
 
 _MIGRATION_PATH = os.path.join(
-    os.path.dirname(__file__), "..", "..", "migrations", "versions",
-    "e7f4c9d80abc_arr_local_id_pk_cutover.py")
+    os.path.dirname(__file__),
+    "..",
+    "..",
+    "migrations",
+    "versions",
+    "e7f4c9d80abc_arr_local_id_pk_cutover.py",
+)
 
 _SYNTH_OWNED = (
-    "table_shows", "table_episodes", "table_movies", "table_shows_rootfolder",
-    "table_movies_rootfolder", "table_history", "table_history_movie",
-    "table_blacklist", "table_blacklist_movie")
+    "table_shows",
+    "table_episodes",
+    "table_movies",
+    "table_shows_rootfolder",
+    "table_movies_rootfolder",
+    "table_history",
+    "table_history_movie",
+    "table_blacklist",
+    "table_blacklist_movie",
+)
 
 _SYNTH_DDL = [
-    'CREATE TABLE arr_instances (id INTEGER PRIMARY KEY, kind text, stable_key text, name text, enabled int default 1, is_default int default 0)',
+    "CREATE TABLE arr_instances (id INTEGER PRIMARY KEY, kind text, stable_key text, name text, enabled int default 1, is_default int default 0)",
     'CREATE TABLE table_languages_profiles ("profileId" INTEGER PRIMARY KEY, name text)',
     'CREATE TABLE table_shows ("sonarrSeriesId" INTEGER PRIMARY KEY, id int, arr_instance_id int, path text UNIQUE, "tmdbId" text, "profileId" int)',
     'CREATE TABLE table_episodes ("sonarrEpisodeId" INTEGER PRIMARY KEY, id int, arr_instance_id int, series_id int, "sonarrSeriesId" int, episode_file_id int)',
     'CREATE TABLE table_movies ("radarrId" INTEGER PRIMARY KEY, id int, arr_instance_id int, path text, "tmdbId" text, "profileId" int)',
-    'CREATE TABLE table_shows_rootfolder (id INTEGER PRIMARY KEY, local_rootfolder_id int, upstream_rootfolder_id int, arr_instance_id int, path text, accessible int, error text)',
-    'CREATE TABLE table_movies_rootfolder (id INTEGER PRIMARY KEY, local_rootfolder_id int, upstream_rootfolder_id int, arr_instance_id int, path text, accessible int, error text)',
+    "CREATE TABLE table_shows_rootfolder (id INTEGER PRIMARY KEY, local_rootfolder_id int, upstream_rootfolder_id int, arr_instance_id int, path text, accessible int, error text)",
+    "CREATE TABLE table_movies_rootfolder (id INTEGER PRIMARY KEY, local_rootfolder_id int, upstream_rootfolder_id int, arr_instance_id int, path text, accessible int, error text)",
     'CREATE TABLE table_history (id INTEGER PRIMARY KEY, arr_instance_id int, "sonarrSeriesId" int, "sonarrEpisodeId" int, series_id int, episode_id int, "upgradedFromId" int, video_path text, language text, "timestamp" int, action int, subs_id text)',
     'CREATE TABLE table_history_movie (id INTEGER PRIMARY KEY, arr_instance_id int, "radarrId" int, movie_id int, "upgradedFromId" int, video_path text, language text, "timestamp" int, action int, subs_id text)',
-    'CREATE TABLE table_blacklist (id INTEGER PRIMARY KEY, arr_instance_id int, sonarr_series_id int, sonarr_episode_id int, series_id int, episode_id int, subs_id text)',
-    'CREATE TABLE table_blacklist_movie (id INTEGER PRIMARY KEY, arr_instance_id int, radarr_id int, movie_id int, subs_id text)',
+    "CREATE TABLE table_blacklist (id INTEGER PRIMARY KEY, arr_instance_id int, sonarr_series_id int, sonarr_episode_id int, series_id int, episode_id int, subs_id text)",
+    "CREATE TABLE table_blacklist_movie (id INTEGER PRIMARY KEY, arr_instance_id int, radarr_id int, movie_id int, subs_id text)",
 ]
 
 
@@ -352,13 +433,37 @@ def synthetic_sqlite(tmp_path):
         c.execute(text("PRAGMA foreign_keys=OFF"))
         for ddl in _SYNTH_DDL:
             c.execute(text(ddl))
-        c.execute(text("INSERT INTO arr_instances (id,kind,stable_key,name,is_default) "
-                       "VALUES (1,'sonarr','sonarr','Sonarr',1),(2,'radarr','radarr','Radarr',1)"))
-        c.execute(text('INSERT INTO table_shows ("sonarrSeriesId",arr_instance_id,path) VALUES (10,1,\'/tv/a\'),(11,1,\'/tv/b\')'))
-        c.execute(text('INSERT INTO table_episodes ("sonarrEpisodeId",arr_instance_id,"sonarrSeriesId") VALUES (500,1,10),(501,1,11)'))
-        c.execute(text('INSERT INTO table_movies ("radarrId",arr_instance_id,path) VALUES (20,2,\'/mov/a.mkv\')'))
-        c.execute(text("INSERT INTO table_shows_rootfolder (id,arr_instance_id,path) VALUES (1,1,'/tv')"))
-        c.execute(text('INSERT INTO table_history (arr_instance_id,"sonarrSeriesId","sonarrEpisodeId",video_path,language,"timestamp",action) VALUES (1,10,500,\'/tv/a\',\'en\',1,1)'))
+        c.execute(
+            text(
+                "INSERT INTO arr_instances (id,kind,stable_key,name,is_default) "
+                "VALUES (1,'sonarr','sonarr','Sonarr',1),(2,'radarr','radarr','Radarr',1)"
+            )
+        )
+        c.execute(
+            text(
+                "INSERT INTO table_shows (\"sonarrSeriesId\",arr_instance_id,path) VALUES (10,1,'/tv/a'),(11,1,'/tv/b')"
+            )
+        )
+        c.execute(
+            text(
+                'INSERT INTO table_episodes ("sonarrEpisodeId",arr_instance_id,"sonarrSeriesId") VALUES (500,1,10),(501,1,11)'
+            )
+        )
+        c.execute(
+            text(
+                "INSERT INTO table_movies (\"radarrId\",arr_instance_id,path) VALUES (20,2,'/mov/a.mkv')"
+            )
+        )
+        c.execute(
+            text(
+                "INSERT INTO table_shows_rootfolder (id,arr_instance_id,path) VALUES (1,1,'/tv')"
+            )
+        )
+        c.execute(
+            text(
+                'INSERT INTO table_history (arr_instance_id,"sonarrSeriesId","sonarrEpisodeId",video_path,language,"timestamp",action) VALUES (1,10,500,\'/tv/a\',\'en\',1,1)'
+            )
+        )
     try:
         yield eng
     finally:
@@ -371,7 +476,10 @@ def _run_sqlite_cutover(eng):
         c.execute(text("PRAGMA foreign_keys=OFF"))
         mod._backfill_local_ids(c)
         mod._validate_pre_rebuild(c)
-        pre = {t: c.execute(text(f'SELECT COUNT(*) FROM "{t}"')).scalar() for t in _SYNTH_OWNED}
+        pre = {
+            t: c.execute(text(f'SELECT COUNT(*) FROM "{t}"')).scalar()
+            for t in _SYNTH_OWNED
+        }
         mod._rebuild_all(c)
         mod._validate_post_rebuild(c, pre)
     return pre
@@ -387,7 +495,12 @@ def test_synthetic_sqlite_cutover_flips_pks_and_preserves_rows(synthetic_sqlite)
     with eng.connect() as c:
         for t in _SYNTH_OWNED:
             assert c.execute(text(f'SELECT COUNT(*) FROM "{t}"')).scalar() == pre[t]
-        assert c.execute(text('SELECT id FROM table_shows WHERE "sonarrSeriesId"=10')).scalar() == 10
+        assert (
+            c.execute(
+                text('SELECT id FROM table_shows WHERE "sonarrSeriesId"=10')
+            ).scalar()
+            == 10
+        )
 
 
 def test_synthetic_sqlite_cutover_allows_colliding_upstream_id(synthetic_sqlite):
@@ -395,14 +508,28 @@ def test_synthetic_sqlite_cutover_allows_colliding_upstream_id(synthetic_sqlite)
     eng = synthetic_sqlite
     with eng.begin() as c:
         c.execute(text("PRAGMA foreign_keys=ON"))
-        c.execute(text("INSERT INTO arr_instances (id,kind,stable_key,name) VALUES (8,'sonarr','sonarr-2','4K')"))
-        c.execute(text('INSERT INTO table_shows ("sonarrSeriesId",arr_instance_id,path) VALUES (10,8,\'/tv4k/a\')'))
+        c.execute(
+            text(
+                "INSERT INTO arr_instances (id,kind,stable_key,name) VALUES (8,'sonarr','sonarr-2','4K')"
+            )
+        )
+        c.execute(
+            text(
+                "INSERT INTO table_shows (\"sonarrSeriesId\",arr_instance_id,path) VALUES (10,8,'/tv4k/a')"
+            )
+        )
     with eng.connect() as c:
-        new_id = c.execute(text("SELECT id FROM table_shows WHERE arr_instance_id=8")).scalar()
+        new_id = c.execute(
+            text("SELECT id FROM table_shows WHERE arr_instance_id=8")
+        ).scalar()
         assert new_id > 11  # autoincremented
     with pytest.raises(IntegrityError):
         with eng.begin() as c:
-            c.execute(text('INSERT INTO table_shows ("sonarrSeriesId",arr_instance_id,path) VALUES (10,8,\'/tv4k/dup\')'))
+            c.execute(
+                text(
+                    "INSERT INTO table_shows (\"sonarrSeriesId\",arr_instance_id,path) VALUES (10,8,'/tv4k/dup')"
+                )
+            )
 
 
 def test_synthetic_sqlite_cutover_is_idempotent(synthetic_sqlite):

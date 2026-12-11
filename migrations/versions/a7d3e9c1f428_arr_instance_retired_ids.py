@@ -11,17 +11,18 @@ that, naming the deleted instance, and the new one would own the row. The ids
 of deleted instances are kept here, and a new instance's id is chosen above
 them.
 """
+
 from alembic import op
 import sqlalchemy as sa
 
 
-revision = 'a7d3e9c1f428'
-down_revision = 'f8c3d1a7b926'
+revision = "a7d3e9c1f428"
+down_revision = "f8c3d1a7b926"
 branch_labels = None
 depends_on = None
 
 
-TABLE = 'arr_instance_retired_ids'
+TABLE = "arr_instance_retired_ids"
 
 
 def create_retired_ids_table(bind):
@@ -33,8 +34,11 @@ def create_retired_ids_table(bind):
     """
     if TABLE in sa.inspect(bind).get_table_names():
         return False
-    sa.Table(TABLE, sa.MetaData(),
-             sa.Column('id', sa.Integer(), primary_key=True, autoincrement=False)).create(bind)
+    sa.Table(
+        TABLE,
+        sa.MetaData(),
+        sa.Column("id", sa.Integer(), primary_key=True, autoincrement=False),
+    ).create(bind)
     return True
 
 

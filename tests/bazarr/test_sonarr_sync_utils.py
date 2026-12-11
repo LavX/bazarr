@@ -24,7 +24,8 @@ class _SpySession:
 
     def get(self, url, timeout=None, verify=None, headers=None):
         self.calls.append(
-            {"url": url, "timeout": timeout, "verify": verify, "headers": headers})
+            {"url": url, "timeout": timeout, "verify": verify, "headers": headers}
+        )
         return _Resp()
 
 
@@ -33,10 +34,16 @@ def _mirror_client(http_get, api_key="KEY"):
     from arr_instances.client import ArrClient
 
     return ArrClient(
-        kind="sonarr", ip=settings.sonarr.ip, port=settings.sonarr.port,
-        base_url=settings.sonarr.base_url, ssl=settings.sonarr.ssl,
-        verify_ssl=get_ssl_verify("sonarr"), api_key=api_key,
-        http_timeout=settings.sonarr.http_timeout, http_get=http_get)
+        kind="sonarr",
+        ip=settings.sonarr.ip,
+        port=settings.sonarr.port,
+        base_url=settings.sonarr.base_url,
+        ssl=settings.sonarr.ssl,
+        verify_ssl=get_ssl_verify("sonarr"),
+        api_key=api_key,
+        http_timeout=settings.sonarr.http_timeout,
+        http_get=http_get,
+    )
 
 
 def test_get_series_monitored_table_is_instance_scoped(schema_session, monkeypatch):
@@ -49,10 +56,16 @@ def test_get_series_monitored_table_is_instance_scoped(schema_session, monkeypat
     from sonarr.sync import series
 
     monkeypatch.setattr(series, "database", schema_session)
-    schema_session.execute(insert(TableShows).values(
-        sonarrSeriesId=1, path="/a", title="A", arr_instance_id=5, monitored="True"))
-    schema_session.execute(insert(TableShows).values(
-        sonarrSeriesId=1, path="/b", title="B", arr_instance_id=8, monitored="False"))
+    schema_session.execute(
+        insert(TableShows).values(
+            sonarrSeriesId=1, path="/a", title="A", arr_instance_id=5, monitored="True"
+        )
+    )
+    schema_session.execute(
+        insert(TableShows).values(
+            sonarrSeriesId=1, path="/b", title="B", arr_instance_id=8, monitored="False"
+        )
+    )
 
     assert series.get_series_monitored_table(arr_instance_id=5) == {1: "True"}
     assert series.get_series_monitored_table(arr_instance_id=8) == {1: "False"}

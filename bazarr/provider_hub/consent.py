@@ -13,6 +13,7 @@ refresh between the dialog and the install cannot slip something in that nobody 
 of the digest: they describe this host's sandbox, which can finish probing in between, and the
 facts they describe do not change.
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -31,14 +32,19 @@ DECLARED = "declared"
 _FILESYSTEM_PERMISSIONS = frozenset({"media_read", "data_dir"})
 
 
-def permission_mark(permission: str, sandbox: Mapping[str, Any] | None, *, kind: str) -> str:
+def permission_mark(
+    permission: str, sandbox: Mapping[str, Any] | None, *, kind: str
+) -> str:
     """``enforced`` when the worker sandbox of this host enforces what the permission names, else ``declared``."""
     sandbox = sandbox or {}
     if kind == SUBTITLE_PROVIDER:
         # The provider profile confines folders, but leaves outbound connections open apart from its own host ports.
         providers = sandbox.get("providers") or {}
-        if (permission in _FILESYSTEM_PERMISSIONS and providers.get("enabled") is not False
-                and providers.get("state") == ENFORCED):
+        if (
+            permission in _FILESYSTEM_PERMISSIONS
+            and providers.get("enabled") is not False
+            and providers.get("state") == ENFORCED
+        ):
             return ENFORCED
         return DECLARED
     if not sandbox.get("workers_sandboxed"):
@@ -68,9 +74,17 @@ def _binaries(plugin: PluginManifest) -> list[dict[str, str]]:
 
 def _destination_fields(plugin: PluginManifest) -> set[str]:
     """The settings fields the user points at an address, which are destinations the manifest does not fix."""
-    keys = {str(field.get("key")) for field in plugin.settings_fields if field.get("destination") is True}
+    keys = {
+        str(field.get("key"))
+        for field in plugin.settings_fields
+        if field.get("destination") is True
+    }
     for type_id, fields in plugin.backend_fields:
-        keys.update(f"{type_id}.{field.get('key')}" for field in fields if field.get("destination") is True)
+        keys.update(
+            f"{type_id}.{field.get('key')}"
+            for field in fields
+            if field.get("destination") is True
+        )
     return keys
 
 
@@ -92,7 +106,9 @@ def _member_facts(member: Member, plat: str | None = None) -> dict[str, Any]:
 
 
 def digest_of(facts: Any) -> str:
-    encoded = json.dumps(facts, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+    encoded = json.dumps(
+        facts, sort_keys=True, separators=(",", ":"), ensure_ascii=True
+    )
     return DIGEST_PREFIX + hashlib.sha256(encoded.encode("ascii")).hexdigest()
 
 
@@ -117,8 +133,10 @@ def install_summary(
             download_sizes.append(member_download_size)
         if plugin.memory_request is not None:
             memory_requests.append(plugin.memory_request)
-        marked = [{"name": name, "mark": permission_mark(name, sandbox, kind=plugin.kind)}
-                  for name in plugin.permissions]
+        marked = [
+            {"name": name, "mark": permission_mark(name, sandbox, kind=plugin.kind)}
+            for name in plugin.permissions
+        ]
         # A closure-wide mark is enforced only when every member asking for the permission is held to it.
         for item in marked:
             if item["mark"] == DECLARED:
@@ -129,36 +147,48 @@ def install_summary(
         for binary in _binaries(plugin):
             if binary not in binaries:
                 binaries.append(binary)
-        members.append({
-            "id": plugin.plugin_id,
-            "name": plugin.name,
-            "version": plugin.version,
-            "kind": plugin.kind,
-            "reason": member.reason,
-            "source": describe_source(member.entry.get("source")),
-            "permissions": marked,
-            "destinations": list(plugin.all_endpoints),
-            "binaries": _binaries(plugin),
-            "download_size": member_download_size,
-            "memory_request": plugin.memory_request,
-        })
+        members.append(
+            {
+                "id": plugin.plugin_id,
+                "name": plugin.name,
+                "version": plugin.version,
+                "kind": plugin.kind,
+                "reason": member.reason,
+                "source": describe_source(member.entry.get("source")),
+                "permissions": marked,
+                "destinations": list(plugin.all_endpoints),
+                "binaries": _binaries(plugin),
+                "download_size": member_download_size,
+                "memory_request": plugin.memory_request,
+            }
+        )
     if not closure.members:
         raise ValueError("a consent summary needs a plugin to describe")
     root = closure.members[-1]
     facts = {
         "members": [_member_facts(member, plat) for member in closure.members],
-        "satisfied_by": sorted((item["id"], item["capability"]) for item in closure.satisfied_by),
+        "satisfied_by": sorted(
+            (item["id"], item["capability"]) for item in closure.satisfied_by
+        ),
         "external": list(closure.external),
     }
     return {
-        "plugin": {"id": root.plugin_id, "name": root.plugin.name, "version": root.plugin.version,
-                   "kind": root.plugin.kind},
+        "plugin": {
+            "id": root.plugin_id,
+            "name": root.plugin.name,
+            "version": root.plugin.version,
+            "kind": root.plugin.kind,
+        },
         "members": members,
         "already_installed": list(closure.satisfied_by),
         "external_requirements": list(closure.external),
-        "permissions": [{"name": name, "mark": permissions[name]} for name in sorted(permissions)],
+        "permissions": [
+            {"name": name, "mark": permissions[name]} for name in sorted(permissions)
+        ],
         "destinations": sorted(destinations),
-        "configurable_destinations": any(member["destination_fields"] for member in facts["members"]),
+        "configurable_destinations": any(
+            member["destination_fields"] for member in facts["members"]
+        ),
         "binaries": binaries,
         "download_size": sum(download_sizes) if download_sizes else None,
         "memory_request": max(memory_requests) if memory_requests else None,
@@ -193,19 +223,33 @@ def update_delta(
     added_destinations = sorted(set(new.all_endpoints) - old_destinations)
     added_fields = sorted(_destination_fields(new) - old_fields)
     added_permissions = sorted(set(new.permissions) - old_permissions)
-    added_binaries = [binary for binary in _binaries(new) if not old or binary["artifact"] != old.artifact]
+    added_binaries = [
+        binary
+        for binary in _binaries(new)
+        if not old or binary["artifact"] != old.artifact
+    ]
     held = set(installed_plugins(state))
     joining = sorted(
-        (member for member in new_closure.members if member.reason != "root" and member.plugin_id not in held),
-        key=lambda member: member.plugin_id)
+        (
+            member
+            for member in new_closure.members
+            if member.reason != "root" and member.plugin_id not in held
+        ),
+        key=lambda member: member.plugin_id,
+    )
     added_plugins = [
         {
             "id": member.plugin_id,
             "name": member.plugin.name,
             "version": member.plugin.version,
             "kind": member.plugin.kind,
-            "permissions": [{"name": name, "mark": permission_mark(name, sandbox, kind=member.plugin.kind)}
-                            for name in member.plugin.permissions],
+            "permissions": [
+                {
+                    "name": name,
+                    "mark": permission_mark(name, sandbox, kind=member.plugin.kind),
+                }
+                for name in member.plugin.permissions
+            ],
             "destinations": list(member.plugin.all_endpoints),
             "binaries": _binaries(member.plugin),
         }
@@ -214,24 +258,35 @@ def update_delta(
     added = {
         "destinations": added_destinations,
         "destination_fields": added_fields,
-        "permissions": [{"name": name, "mark": permission_mark(name, sandbox, kind=new.kind)}
-                        for name in added_permissions],
+        "permissions": [
+            {"name": name, "mark": permission_mark(name, sandbox, kind=new.kind)}
+            for name in added_permissions
+        ],
         "binaries": added_binaries,
         "plugins": added_plugins,
     }
     needs = any(added[key] for key in added)
     facts = {
-        "id": new.plugin_id, "from": old.version if old else None, "to": new.version,
+        "id": new.plugin_id,
+        "from": old.version if old else None,
+        "to": new.version,
         "bundle_sha256": new_entry["manifest"].get("bundle_sha256"),
-        "destinations": added_destinations, "destination_fields": added_fields,
-        "permissions": added_permissions, "binaries": added_binaries,
+        "destinations": added_destinations,
+        "destination_fields": added_fields,
+        "permissions": added_permissions,
+        "binaries": added_binaries,
         # Everything about each plugin that joins, so a dependency changed after the person agreed no
         # longer matches.
         "plugins": [_member_facts(member) for member in joining],
     }
     return {
-        "plugin": {"id": new.plugin_id, "name": new.name, "from_version": old.version if old else None,
-                   "to_version": new.version, "kind": new.kind},
+        "plugin": {
+            "id": new.plugin_id,
+            "name": new.name,
+            "from_version": old.version if old else None,
+            "to_version": new.version,
+            "kind": new.kind,
+        },
         "needs_consent": needs,
         "added": added,
         "digest": digest_of(facts),
@@ -245,12 +300,22 @@ def delta_text(delta: Mapping[str, Any]) -> str:
     if added["destinations"]:
         parts.append("it contacts " + ", ".join(added["destinations"]))
     if added["destination_fields"]:
-        parts.append("it adds the address setting " + ", ".join(added["destination_fields"]))
+        parts.append(
+            "it adds the address setting " + ", ".join(added["destination_fields"])
+        )
     if added["permissions"]:
-        parts.append("it asks for " + ", ".join(item["name"] for item in added["permissions"]))
+        parts.append(
+            "it asks for " + ", ".join(item["name"] for item in added["permissions"])
+        )
     if added["binaries"]:
-        parts.append("it runs " + ", ".join(item["artifact"] for item in added["binaries"]))
+        parts.append(
+            "it runs " + ", ".join(item["artifact"] for item in added["binaries"])
+        )
     if added["plugins"]:
-        parts.append("it installs " + ", ".join(
-            f"{item['name']} {item['version']}" for item in added["plugins"]))
+        parts.append(
+            "it installs "
+            + ", ".join(
+                f"{item['name']} {item['version']}" for item in added["plugins"]
+            )
+        )
     return "This update needs your consent first: " + "; ".join(parts) + "."

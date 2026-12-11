@@ -66,7 +66,9 @@ def _job_event(action: str, payload: dict):
     an event about one of its own jobs from one about a new job that reuses the
     id after a restart.
     """
-    event_stream(type='jobs', action=action, payload={**payload, "session": PROCESS_SESSION})
+    event_stream(
+        type="jobs", action=action, payload={**payload, "session": PROCESS_SESSION}
+    )
 
 
 class JobCancelled(Exception):
@@ -95,7 +97,13 @@ class JobFailed(Exception):
     reason that no retry can fix.
     """
 
-    def __init__(self, message: str, reason: str = "failed", returned_value=None, retryable: bool = None):
+    def __init__(
+        self,
+        message: str,
+        reason: str = "failed",
+        returned_value=None,
+        retryable: bool = None,
+    ):
         super().__init__(message)
         self.reason = reason
         self.returned_value = returned_value
@@ -104,22 +112,28 @@ class JobFailed(Exception):
 
 # What a user sees for a failure the job did not name. The exception text can
 # carry paths or provider payloads, so it stays in the log.
-UNEXPECTED_JOB_ERROR = {"reason": "unexpected_error",
-                        "message": "The job failed unexpectedly. Check the logs for details."}
+UNEXPECTED_JOB_ERROR = {
+    "reason": "unexpected_error",
+    "message": "The job failed unexpectedly. Check the logs for details.",
+}
 
 # What a user sees for a job whose thread the operating system would not start.
-COULD_NOT_START_JOB_ERROR = {"reason": "could_not_start",
-                             "message": "The job could not be started. Check the logs for details."}
+COULD_NOT_START_JOB_ERROR = {
+    "reason": "could_not_start",
+    "message": "The job could not be started. Check the logs for details.",
+}
 
 # The jobs that call the AI Subtitle Translator, by the module and function
 # they run: a library translation and an editor translation. They share the
 # translation lane. A job's name cannot decide that: it carries titles and
 # filenames, so a download for "Lost in Translation" read as a translation,
 # and it changes while the job runs.
-TRANSLATION_JOBS = frozenset({
-    ('subtitles.tools.translate.main', 'translate_subtitles_file'),
-    ('subtitles.tools.translate.editor', 'translate_editor_lines'),
-})
+TRANSLATION_JOBS = frozenset(
+    {
+        ("subtitles.tools.translate.main", "translate_subtitles_file"),
+        ("subtitles.tools.translate.editor", "translate_editor_lines"),
+    }
+)
 
 
 def is_translation_job(job) -> bool:
@@ -194,9 +208,23 @@ class Job:
         job to start at once is held to its lane's cap.
     :type lane: str, optional
     """
-    def __init__(self, job_id: int, job_name: str, module: str, func: str, args: list = None, kwargs: dict = None,
-                 is_progress: bool = False, is_signalr: bool = False, progress_max: int = 0, job_returned_value=None,
-                 retryable: bool = False, retry_of: int = None, lane: str = None):
+
+    def __init__(
+        self,
+        job_id: int,
+        job_name: str,
+        module: str,
+        func: str,
+        args: list = None,
+        kwargs: dict = None,
+        is_progress: bool = False,
+        is_signalr: bool = False,
+        progress_max: int = 0,
+        job_returned_value=None,
+        retryable: bool = False,
+        retry_of: int = None,
+        lane: str = None,
+    ):
         self.job_id = job_id
         self.session = PROCESS_SESSION
         # A name is built from a media title or an uploaded filename and the jobs API returns it
@@ -212,7 +240,7 @@ class Job:
         self.args = args
         self.kwargs = kwargs
         self.exclude_from_deduplication = False
-        self.status = 'pending'
+        self.status = "pending"
         self.last_run_time = datetime.now(timezone.utc)
         self.is_progress = is_progress
         self.is_signalr = is_signalr
@@ -291,13 +319,14 @@ class JobsQueue:
     :ivar current_job_id: Identifier of the latest job, incremented with each new job added to the queue.
     :type current_job_id: int
     """
+
     def __init__(self):
         self.jobs_pending_queue = deque()
         self.jobs_running_queue = deque()
         self.jobs_failed_queue = deque(maxlen=JOB_HISTORY_DEPTH)
         self.jobs_completed_queue = deque(maxlen=JOB_HISTORY_DEPTH)
         self.current_job_id = 0
-        
+
         # Add locks for thread safety
         self._queue_lock = RLock()  # Reentrant lock for nested operations
         self._job_id_lock = Lock()  # Separate lock for ID generation
@@ -315,10 +344,23 @@ class JobsQueue:
         flush_thread = Thread(target=self._flush_progress_loop, daemon=True)
         flush_thread.start()
 
-    def feed_jobs_pending_queue(self, job_name, module, func, args: list = None, kwargs: dict = None,
-                                is_progress=False, is_signalr=False, progress_max: int = 0,
-                                retryable: bool = False, retry_of: int = None, return_existing: bool = False,
-                                lane: str = None, *, return_created: bool = False):
+    def feed_jobs_pending_queue(
+        self,
+        job_name,
+        module,
+        func,
+        args: list = None,
+        kwargs: dict = None,
+        is_progress=False,
+        is_signalr=False,
+        progress_max: int = 0,
+        retryable: bool = False,
+        retry_of: int = None,
+        return_existing: bool = False,
+        lane: str = None,
+        *,
+        return_created: bool = False,
+    ):
         """
         Adds a new job to the pending jobs queue with specified details and triggers an event
         to notify about the queue update. Each job is uniquely identified by a job ID,
@@ -370,7 +412,9 @@ class JobsQueue:
                 # to stop and only ends at its next check: it would read as stopped. It gets a job of its own.
                 existing = None
             if existing is not None:
-                logging.debug(f"Task {job_name} already exists in pending and running queue")  # noqa: G004
+                logging.debug(
+                    f"Task {job_name} already exists in pending and running queue"  # noqa: G004
+                )
                 job_id = existing.job_id if return_existing else False
                 return (job_id, False) if return_created else job_id
 
@@ -380,14 +424,15 @@ class JobsQueue:
                 # request that would queue the same work follows that job
                 # instead of starting a second one.
                 logging.debug(f"Task {job_name} runs inline in job {claim['job_id']}")  # noqa: G004
-                job_id = claim['job_id'] if return_existing else False
+                job_id = claim["job_id"] if return_existing else False
                 return (job_id, False) if return_created else job_id
 
             with self._job_id_lock:
                 new_job_id = self.current_job_id = self.current_job_id + 1
 
             self.jobs_pending_queue.append(
-                Job(job_id=new_job_id,
+                Job(
+                    job_id=new_job_id,
                     job_name=job_name,
                     module=module,
                     func=func,
@@ -398,11 +443,15 @@ class JobsQueue:
                     progress_max=progress_max,
                     retryable=retryable,
                     retry_of=retry_of,
-                    lane=lane,)
+                    lane=lane,
+                )
             )
 
         logging.debug(f"Task {job_name} ({new_job_id}) added to queue")  # noqa: G004
-        _job_event('update', {"job_id": new_job_id, "progress_value": None, "status": "pending"})
+        _job_event(
+            "update",
+            {"job_id": new_job_id, "progress_value": None, "status": "pending"},
+        )
         return (new_job_id, True) if return_created else new_job_id
 
     def list_jobs_from_queue(self, job_id: int = None, status: str = None):
@@ -423,15 +472,20 @@ class JobsQueue:
             If no matches are found, an empty list is returned.
         :rtype: list[dict]
         """
-        queues = self.jobs_pending_queue + self.jobs_running_queue + self.jobs_failed_queue + self.jobs_completed_queue
+        queues = (
+            self.jobs_pending_queue
+            + self.jobs_running_queue
+            + self.jobs_failed_queue
+            + self.jobs_completed_queue
+        )
         if status:
-            terminal = status in ('completed', 'cancelled')
-            name = f'jobs_{status}_queue'
-            if status == 'cancelled':
+            terminal = status in ("completed", "cancelled")
+            name = f"jobs_{status}_queue"
+            if status == "cancelled":
                 # A stopped job is recorded as cancelled and kept on the
                 # completed deque: one terminal history, one cap, and the one
                 # queue the drawer's Stopped group clears.
-                name = 'jobs_completed_queue'
+                name = "jobs_completed_queue"
             try:
                 queues = self.__dict__[name]
             except KeyError:
@@ -449,16 +503,41 @@ class JobsQueue:
     def matches_active_job(self, job_id, module, func, *, running_only=False, **kwargs):
         """Match an exact queue record and its requested arguments under the queue lock."""
         with self._queue_lock:
-            jobs = self.jobs_running_queue if running_only else self.jobs_pending_queue + self.jobs_running_queue
-            return any(job.job_id == job_id and job.module == module and job.func == func
-                       and all((job.kwargs or {}).get(key) == value for key, value in kwargs.items())
-                       for job in jobs)
+            jobs = (
+                self.jobs_running_queue
+                if running_only
+                else self.jobs_pending_queue + self.jobs_running_queue
+            )
+            return any(
+                job.job_id == job_id
+                and job.module == module
+                and job.func == func
+                and all(
+                    (job.kwargs or {}).get(key) == value
+                    for key, value in kwargs.items()
+                )
+                for job in jobs
+            )
 
     SNAPSHOT_FIELDS = (
-        'job_id', 'job_name', 'module', 'func', 'status', 'is_progress', 'is_signalr',
-        'progress_value', 'progress_max', 'progress_message', 'cancelled',
-        'activity_id', 'scheduler_run_id',
-        'created_at', 'started_at', 'updated_at', 'finished_at', 'age_seconds',
+        "job_id",
+        "job_name",
+        "module",
+        "func",
+        "status",
+        "is_progress",
+        "is_signalr",
+        "progress_value",
+        "progress_max",
+        "progress_message",
+        "cancelled",
+        "activity_id",
+        "scheduler_run_id",
+        "created_at",
+        "started_at",
+        "updated_at",
+        "finished_at",
+        "age_seconds",
     )
 
     def snapshot_activity(self, limit_per_state: int = 5):
@@ -481,24 +560,26 @@ class JobsQueue:
 
         def project(job):
             return {
-                'job_id': job.job_id,
-                'job_name': job.job_name,
-                'module': job.module,
-                'func': job.func,
-                'status': job.status,
-                'is_progress': bool(job.is_progress),
-                'is_signalr': bool(job.is_signalr),
-                'progress_value': job.progress_value,
-                'progress_max': job.progress_max,
-                'progress_message': job.progress_message,
-                'cancelled': bool(job.cancelled),
-                'activity_id': getattr(job, 'activity_id', None),
-                'scheduler_run_id': getattr(job, 'scheduler_run_id', None),
-                'created_at': getattr(job, 'observed_created_at', None),
-                'started_at': getattr(job, 'observed_started_at', None),
-                'updated_at': getattr(job, 'observed_updated_at', None),
-                'finished_at': getattr(job, 'observed_finished_at', None),
-                'age_seconds': max(0.0, round(now - getattr(job, 'observed_monotonic', now), 3)),
+                "job_id": job.job_id,
+                "job_name": job.job_name,
+                "module": job.module,
+                "func": job.func,
+                "status": job.status,
+                "is_progress": bool(job.is_progress),
+                "is_signalr": bool(job.is_signalr),
+                "progress_value": job.progress_value,
+                "progress_max": job.progress_max,
+                "progress_message": job.progress_message,
+                "cancelled": bool(job.cancelled),
+                "activity_id": getattr(job, "activity_id", None),
+                "scheduler_run_id": getattr(job, "scheduler_run_id", None),
+                "created_at": getattr(job, "observed_created_at", None),
+                "started_at": getattr(job, "observed_started_at", None),
+                "updated_at": getattr(job, "observed_updated_at", None),
+                "finished_at": getattr(job, "observed_finished_at", None),
+                "age_seconds": max(
+                    0.0, round(now - getattr(job, "observed_monotonic", now), 3)
+                ),
             }
 
         with self._queue_lock:
@@ -506,23 +587,30 @@ class JobsQueue:
             running_members = list(self.jobs_running_queue)
             failed = list(self.jobs_failed_queue)
             completed = list(self.jobs_completed_queue)
-            running = [job for job in running_members if job.status == 'running']
-            reserved = [job for job in running_members if job.status != 'running']
+            running = [job for job in running_members if job.status == "running"]
+            reserved = [job for job in running_members if job.status != "running"]
             samples = {
-                'pending': [project(job) for job in pending[:limit]],
-                'running': [project(job) for job in running[:limit]],
-                'reserved': [project(job) for job in reserved[:limit]],
-                'failed': [project(job) for job in failed[:limit]],
-                'completed': [project(job) for job in completed[:limit]],
+                "pending": [project(job) for job in pending[:limit]],
+                "running": [project(job) for job in running[:limit]],
+                "reserved": [project(job) for job in reserved[:limit]],
+                "failed": [project(job) for job in failed[:limit]],
+                "completed": [project(job) for job in completed[:limit]],
             }
-            counts = {'pending': len(pending), 'running': len(running), 'reserved': len(reserved),
-                      'failed': len(failed), 'completed': len(completed)}
+            counts = {
+                "pending": len(pending),
+                "running": len(running),
+                "reserved": len(reserved),
+                "failed": len(failed),
+                "completed": len(completed),
+            }
 
         return {
-            'observed_at': datetime.now(timezone.utc),
-            'counts': counts,
-            'samples': samples,
-            'truncated': {state: counts[state] > len(samples[state]) for state in counts},
+            "observed_at": datetime.now(timezone.utc),
+            "counts": counts,
+            "samples": samples,
+            "truncated": {
+                state: counts[state] > len(samples[state]) for state in counts
+            },
         }
 
     def get_job_status(self, job_id: int):
@@ -536,8 +624,8 @@ class JobsQueue:
         :rtype: str
         """
         job = self.list_jobs_from_queue(job_id=job_id)
-        if job and 'status' in job[0]:
-            return job[0]['status']
+        if job and "status" in job[0]:
+            return job[0]["status"]
         else:
             return "Unknown job"
 
@@ -552,20 +640,30 @@ class JobsQueue:
         :return: A boolean indicating whether the job name was successfully updated (True) or the job
                  was not found in any of the queues (False).
         """
-        queues = self.jobs_pending_queue + self.jobs_running_queue + self.jobs_failed_queue + self.jobs_completed_queue
-        
+        queues = (
+            self.jobs_pending_queue
+            + self.jobs_running_queue
+            + self.jobs_failed_queue
+            + self.jobs_completed_queue
+        )
+
         for job in queues:
             if job.job_id == job_id:
                 # Same trade-off as in Job.__init__: a registered value inside
                 # the name is masked, even when it is also an ordinary word.
                 job.job_name = scrub_text(new_job_name)
-                _job_event('update', {"job_id": job.job_id})
+                _job_event("update", {"job_id": job.job_id})
                 return True
         return False
 
     def get_job_name(self, job_id: int) -> str:
         """Get the current name of a job by its ID."""
-        queues = self.jobs_pending_queue + self.jobs_running_queue + self.jobs_failed_queue + self.jobs_completed_queue
+        queues = (
+            self.jobs_pending_queue
+            + self.jobs_running_queue
+            + self.jobs_failed_queue
+            + self.jobs_completed_queue
+        )
         for job in queues:
             if job.job_id == job_id:
                 return job.job_name
@@ -587,10 +685,10 @@ class JobsQueue:
         in a filename where it stands in context.
         """
         action = dict(action)
-        kind = action.get('kind')
+        kind = action.get("kind")
         scrubbed = scrub_value(action)
         if kind is not None:
-            scrubbed['kind'] = kind
+            scrubbed["kind"] = kind
         with self._queue_lock:
             for job in self.jobs_running_queue:
                 if job.job_id == job_id:
@@ -602,9 +700,14 @@ class JobsQueue:
         """Attach an in-app navigation link ``{"path", "label"}`` to a pending or running job."""
         normalized = None
         if isinstance(link, dict):
-            path = link.get('path')
-            label = link.get('label')
-            if isinstance(path, str) and path.startswith('/') and isinstance(label, str) and label.strip():
+            path = link.get("path")
+            label = link.get("label")
+            if (
+                isinstance(path, str)
+                and path.startswith("/")
+                and isinstance(label, str)
+                and label.strip()
+            ):
                 normalized = {"path": path, "label": scrub_text(label.strip())}
         with self._queue_lock:
             for job in list(self.jobs_running_queue) + list(self.jobs_pending_queue):
@@ -613,7 +716,7 @@ class JobsQueue:
                     break
             else:
                 return False
-        _job_event('update', {"job_id": job_id})
+        _job_event("update", {"job_id": job_id})
         return True
 
     def get_job_progress(self, job_id: int) -> dict | None:
@@ -658,13 +761,22 @@ class JobsQueue:
         running and the last one once it has ended, or None.
         """
         with self._queue_lock:
-            queues = (list(self.jobs_pending_queue) + list(self.jobs_running_queue)
-                      + list(self.jobs_failed_queue) + list(self.jobs_completed_queue))
+            queues = (
+                list(self.jobs_pending_queue)
+                + list(self.jobs_running_queue)
+                + list(self.jobs_failed_queue)
+                + list(self.jobs_completed_queue)
+            )
             job = next((item for item in queues if item.job_id == job_id), None)
             if job is None:
                 return None
-            return {"job_id": job.job_id, "session": job.session, "status": job.status,
-                    "error": job.error, "result": job.result}
+            return {
+                "job_id": job.job_id,
+                "session": job.session,
+                "status": job.status,
+                "error": job.error,
+                "result": job.result,
+            }
 
     def retry_job(self, job_id: int) -> Union[int, bool]:
         """Queue a failed, retryable job again with its original arguments.
@@ -673,14 +785,25 @@ class JobsQueue:
         following the failed job can follow its retry, or False.
         """
         with self._queue_lock:
-            job = next((item for item in self.jobs_failed_queue if item.job_id == job_id), None)
+            job = next(
+                (item for item in self.jobs_failed_queue if item.job_id == job_id), None
+            )
         if job is None or not job.retryable:
             return False
-        kwargs = {key: value for key, value in (job.kwargs or {}).items() if key != 'job_id'}
-        return self.feed_jobs_pending_queue(job_name=job.job_name, module=job.module, func=job.func,
-                                            args=list(job.args or []), kwargs=kwargs,
-                                            is_progress=job.is_progress, progress_max=job.progress_max,
-                                            retryable=True, retry_of=job.job_id)
+        kwargs = {
+            key: value for key, value in (job.kwargs or {}).items() if key != "job_id"
+        }
+        return self.feed_jobs_pending_queue(
+            job_name=job.job_name,
+            module=job.module,
+            func=job.func,
+            args=list(job.args or []),
+            kwargs=kwargs,
+            is_progress=job.is_progress,
+            progress_max=job.progress_max,
+            retryable=True,
+            retry_of=job.job_id,
+        )
 
     def get_job_returned_value(self, job_id: int):
         """
@@ -697,8 +820,8 @@ class JobsQueue:
         :rtype: Any
         """
         job = self.list_jobs_from_queue(job_id=job_id)
-        if job and 'job_returned_value' in job[0]:
-            return job[0]['job_returned_value']
+        if job and "job_returned_value" in job[0]:
+            return job[0]["job_returned_value"]
         else:
             return None
 
@@ -709,11 +832,17 @@ class JobsQueue:
                 payloads = list(self._progress_buffer.values())
                 self._progress_buffer.clear()
             for payload in payloads:
-                _job_event('update', payload)
+                _job_event("update", payload)
 
-    def update_job_progress(self, job_id: int, progress_value: Union[int, str, None] = None,
-                            progress_max: Union[int, None] = None, progress_message: str = "", *,
-                            allow_cancelled: bool = False):
+    def update_job_progress(
+        self,
+        job_id: int,
+        progress_value: Union[int, str, None] = None,
+        progress_max: Union[int, None] = None,
+        progress_message: str = "",
+        *,
+        allow_cancelled: bool = False,
+    ):
         """
         Updates the progress value and message for a specific job within the running jobs queue. The function
         iterates through a queue of running jobs, identifies the matching job by its ID, and updates its progress
@@ -736,16 +865,25 @@ class JobsQueue:
                 # Only final accounting of an already committed operation may
                 # report after cancellation. Work checks retain the default.
                 if job.cancelled and not allow_cancelled:
-                    raise JobCancelled(f"Job {job.job_name} ({job.job_id}) was cancelled", job_id=job_id)
-                payload = self._build_progress_payload(job, progress_value, progress_max, progress_message)
+                    raise JobCancelled(
+                        f"Job {job.job_name} ({job.job_id}) was cancelled",
+                        job_id=job_id,
+                    )
+                payload = self._build_progress_payload(
+                    job, progress_value, progress_max, progress_message
+                )
                 with self._progress_buffer_lock:
                     self._progress_buffer[job_id] = payload
                 return True
         return False
 
     @staticmethod
-    def _build_progress_payload(job, progress_value: Union[int, str, None],
-                                progress_max: Union[int, None], progress_message: str):
+    def _build_progress_payload(
+        job,
+        progress_value: Union[int, str, None],
+        progress_max: Union[int, None],
+        progress_message: str,
+    ):
         """
         Builds the payload dictionary for job progress updates and updates job attributes.
 
@@ -771,7 +909,7 @@ class JobsQueue:
         # phase). A truthiness check here silently dropped those resets, leaving a
         # stale large value behind a freshly-set small max -> >100% progress rings.
         if progress_value is not None:
-            if progress_value == 'max':
+            if progress_value == "max":
                 progress_value = job.progress_max or 1
                 job.progress_value = job.progress_max = progress_value
                 progress_max_updated = True
@@ -790,7 +928,9 @@ class JobsQueue:
         job.observed_updated_at = datetime.now(timezone.utc)
         return payload
 
-    def update_job_progress_status(self, job_id: int, is_progress: bool = False) -> bool:
+    def update_job_progress_status(
+        self, job_id: int, is_progress: bool = False
+    ) -> bool:
         """
         Updates the is_progress attribute for a specific job.
 
@@ -804,13 +944,20 @@ class JobsQueue:
         for job in self.jobs_running_queue:
             if job.job_id == job_id:
                 job.is_progress = is_progress
-                _job_event('update', {"job_id": job.job_id})
+                _job_event("update", {"job_id": job.job_id})
                 return True
         return False
 
-    def add_job_from_function(self, job_name: str, is_progress: bool, progress_max: int = 0,
-                              wait_for_completion: bool = False, return_existing: bool = False, *,
-                              return_created: bool = False) -> int | bool | tuple[int | bool, bool]:
+    def add_job_from_function(
+        self,
+        job_name: str,
+        is_progress: bool,
+        progress_max: int = 0,
+        wait_for_completion: bool = False,
+        return_existing: bool = False,
+        *,
+        return_created: bool = False,
+    ) -> int | bool | tuple[int | bool, bool]:
         """
         Adds a job to the pending queue using the details of the calling function. The job is then executed.
 
@@ -842,11 +989,17 @@ class JobsQueue:
         parent_function_name = caller_code.co_name
 
         # Get the file path of the parent function
-        relative_parent_function_path = os.path.relpath(caller_code.co_filename, start=bazarr_dir)
-        parent_function_path = os.path.splitext(relative_parent_function_path)[0].replace(os.sep, '.')
+        relative_parent_function_path = os.path.relpath(
+            caller_code.co_filename, start=bazarr_dir
+        )
+        parent_function_path = os.path.splitext(relative_parent_function_path)[
+            0
+        ].replace(os.sep, ".")
 
         # Get the function signature of the caller
-        caller_signature = inspect.signature(inspect.getmodule(caller_code).__dict__[caller_code.co_name])
+        caller_signature = inspect.signature(
+            inspect.getmodule(caller_code).__dict__[caller_code.co_name]
+        )
         # Get the local variables within the caller's frame
         caller_locals = caller_frame.f_locals
 
@@ -854,14 +1007,26 @@ class JobsQueue:
         arguments = bound_arguments.arguments
 
         # Clean up the frame objects to prevent reference cycles
-        del current_frame, caller_frame, caller_code, caller_signature, caller_locals, bound_arguments
+        del (
+            current_frame,
+            caller_frame,
+            caller_code,
+            caller_signature,
+            caller_locals,
+            bound_arguments,
+        )
 
         # Feed the job to the pending queue
-        result = self.feed_jobs_pending_queue(job_name=job_name, module=parent_function_path,
-                                              func=parent_function_name, kwargs=arguments,
-                                              is_progress=is_progress, progress_max=progress_max,
-                                              return_existing=return_existing,
-                                              **({'return_created': True} if return_created else {}))
+        result = self.feed_jobs_pending_queue(
+            job_name=job_name,
+            module=parent_function_path,
+            func=parent_function_name,
+            kwargs=arguments,
+            is_progress=is_progress,
+            progress_max=progress_max,
+            return_existing=return_existing,
+            **({"return_created": True} if return_created else {}),
+        )
         job_id = result[0] if return_created else result
 
         if not job_id:
@@ -869,7 +1034,7 @@ class JobsQueue:
 
         if wait_for_completion:
             time.sleep(1)
-            while jobs_queue.get_job_status(job_id) in ['pending', 'running']:
+            while jobs_queue.get_job_status(job_id) in ["pending", "running"]:
                 time.sleep(1)
 
         return result
@@ -893,8 +1058,14 @@ class JobsQueue:
         # The consumer scans pending under this lock, so an edit made without it can end that scan with
         # "deque mutated during iteration". The event goes out after the lock is let go.
         with self._queue_lock:
-            job = next((item for item in list(self.jobs_pending_queue)
-                        if item.job_id == job_id and item.status == 'pending'), None)
+            job = next(
+                (
+                    item
+                    for item in list(self.jobs_pending_queue)
+                    if item.job_id == job_id and item.status == "pending"
+                ),
+                None,
+            )
             if job is None:
                 return False
             try:
@@ -902,7 +1073,7 @@ class JobsQueue:
             except ValueError:
                 return False
         logging.debug(f"Task {job.job_name} ({job.job_id}) removed from queue")  # noqa: G004
-        _job_event('delete', {"job_id": job.job_id})
+        _job_event("delete", {"job_id": job.job_id})
         return True
 
     def move_job_in_pending_queue(self, job_id: int, move_destination: str) -> bool:
@@ -922,29 +1093,41 @@ class JobsQueue:
         :rtype: bool
         """
         with self._queue_lock:
-            job = next((item for item in list(self.jobs_pending_queue)
-                        if item.job_id == job_id and item.status == 'pending'), None)
+            job = next(
+                (
+                    item
+                    for item in list(self.jobs_pending_queue)
+                    if item.job_id == job_id and item.status == "pending"
+                ),
+                None,
+            )
             if job is None:
                 return False
-            if move_destination not in ('top', 'bottom'):
-                logging.error(f"Invalid move destination: {move_destination}. Accepted values are 'top' and "  # noqa: G004
-                              f"'bottom'")
+            if move_destination not in ("top", "bottom"):
+                logging.error(
+                    f"Invalid move destination: {move_destination}. Accepted values are 'top' and "  # noqa: G004
+                    f"'bottom'"
+                )
                 return False
             try:
                 self.jobs_pending_queue.remove(job)
             except ValueError:
                 return False
             except Exception as e:
-                logging.exception(f"Unhandled exception while trying to move job {job.job_name} ({job.job_id}) in "  # noqa: G004
-                                  f"pending queue: {e}")
+                logging.exception(
+                    f"Unhandled exception while trying to move job {job.job_name} ({job.job_id}) in "  # noqa: G004
+                    f"pending queue: {e}"
+                )
                 return False
-            if move_destination == 'top':
+            if move_destination == "top":
                 self.jobs_pending_queue.appendleft(job)
             else:
                 self.jobs_pending_queue.append(job)
-        logging.debug(f"Task {job.job_name} ({job.job_id}) moved to {move_destination} of the pending "  # noqa: G004
-                      f"queue")
-        _job_event('update', {"job_id": job.job_id})
+        logging.debug(
+            f"Task {job.job_name} ({job.job_id}) moved to {move_destination} of the pending "  # noqa: G004
+            f"queue"
+        )
+        _job_event("update", {"job_id": job.job_id})
         return True
 
     def cancel_running_job(self, job_id: int) -> bool:
@@ -960,7 +1143,9 @@ class JobsQueue:
         for job in self.jobs_running_queue:
             if job.job_id == job_id:
                 job.cancelled = True
-                logging.info(f"Job {job.job_name} ({job.job_id}) marked for cancellation")  # noqa: G004
+                logging.info(
+                    f"Job {job.job_name} ({job.job_id}) marked for cancellation"  # noqa: G004
+                )
                 return True
         return False
 
@@ -975,9 +1160,14 @@ class JobsQueue:
         :raises JobCancelled: If Stop was pressed on the job.
         """
         with self._queue_lock:
-            job = next((item for item in self.jobs_running_queue if item.job_id == job_id), None)
+            job = next(
+                (item for item in self.jobs_running_queue if item.job_id == job_id),
+                None,
+            )
             if job is not None and job.cancelled:
-                raise JobCancelled(f"Job {job.job_name} ({job.job_id}) was cancelled", job_id=job_id)
+                raise JobCancelled(
+                    f"Job {job.job_name} ({job.job_id}) was cancelled", job_id=job_id
+                )
 
     def force_start_pending_job(self, job_id: int, user_start: bool = False) -> bool:
         """
@@ -997,8 +1187,14 @@ class JobsQueue:
         :rtype: bool
         """
         with self._queue_lock:
-            job = next((item for item in self.jobs_pending_queue
-                        if item.job_id == job_id and item.status == 'pending'), None)
+            job = next(
+                (
+                    item
+                    for item in self.jobs_pending_queue
+                    if item.job_id == job_id and item.status == "pending"
+                ),
+                None,
+            )
             if job is None:
                 return False
 
@@ -1012,7 +1208,7 @@ class JobsQueue:
             # finds a slot free does not take it from an older search waiting for it: that one starts,
             # and the press joins the line unless the lane has room for it as well.
             if user_start:
-                job.origin = 'user'
+                job.origin = "user"
             starting = self._starting_with(job)
             for item in starting:
                 self.jobs_pending_queue.remove(item)
@@ -1029,7 +1225,7 @@ class JobsQueue:
             if not self._start_job_thread(item) and item is job:
                 started = False
         if waits_for_lane:
-            _job_event('update', {"job_id": job.job_id})
+            _job_event("update", {"job_id": job.job_id})
         return started
 
     def _start_job_thread(self, job) -> bool:
@@ -1045,14 +1241,28 @@ class JobsQueue:
             job_thread.start()
             return True
         except Exception:
-            logging.exception("BAZARR could not start a thread for job %s (id %s)", job.job_name, job.job_id)
+            logging.exception(
+                "BAZARR could not start a thread for job %s (id %s)",
+                job.job_name,
+                job.job_id,
+            )
             job.error = dict(COULD_NOT_START_JOB_ERROR)
             self._mark_failed(job)
             try:
-                _job_event('update', {"job_id": job.job_id, "status": job.status, "progress_value": None,
-                                      "error": job.error, "action": job.action})
+                _job_event(
+                    "update",
+                    {
+                        "job_id": job.job_id,
+                        "status": job.status,
+                        "progress_value": None,
+                        "error": job.error,
+                        "action": job.action,
+                    },
+                )
             except Exception:
-                logging.exception("BAZARR could not announce that job %s failed to start", job.job_id)
+                logging.exception(
+                    "BAZARR could not announce that job %s failed to start", job.job_id
+                )
             return False
 
     def _starting_with(self, job) -> list:
@@ -1066,10 +1276,17 @@ class JobsQueue:
         limit = LANE_LIMITS.get(job.lane)
         if limit is None:
             return [job]
-        waiting = [item for item in self.jobs_pending_queue
-                   if item.lane == job.lane and item.status == 'pending' and (item.lane_waiting or item is job)]
-        free = limit - sum(1 for running in self.jobs_running_queue if running.lane == job.lane)
-        return waiting[:max(free, 0)]
+        waiting = [
+            item
+            for item in self.jobs_pending_queue
+            if item.lane == job.lane
+            and item.status == "pending"
+            and (item.lane_waiting or item is job)
+        ]
+        free = limit - sum(
+            1 for running in self.jobs_running_queue if running.lane == job.lane
+        )
+        return waiting[: max(free, 0)]
 
     def empty_jobs_queue(self, queue_name: str):
         """
@@ -1083,10 +1300,10 @@ class JobsQueue:
         :return: A boolean value indicating whether the specified queue was successfully emptied.
         :rtype: bool
         """
-        if queue_name in ['pending', 'failed', 'completed']:
+        if queue_name in ["pending", "failed", "completed"]:
             logging.debug(f"Emptying jobs queue for {queue_name} jobs")  # noqa: G004
             with self._queue_lock:
-                getattr(self, f'jobs_{queue_name}_queue').clear()
+                getattr(self, f"jobs_{queue_name}_queue").clear()
             return True
         return False
 
@@ -1116,9 +1333,14 @@ class JobsQueue:
                 break
             except Exception:
                 now = time.monotonic()
-                if last_logged is None or now - last_logged >= CONSUMER_ERROR_LOG_SECONDS:
+                if (
+                    last_logged is None
+                    or now - last_logged >= CONSUMER_ERROR_LOG_SECONDS
+                ):
                     last_logged = now
-                    logging.exception("BAZARR the jobs queue consumer hit an error and goes on")
+                    logging.exception(
+                        "BAZARR the jobs queue consumer hit an error and goes on"
+                    )
                 sleep(0.5)
 
     @staticmethod
@@ -1131,6 +1353,7 @@ class JobsQueue:
         if getattr(settings.translator, "runtime_v2", False) is not True:
             return
         from subtitles.tools.translate.runtime import runtime_v2_enabled
+
         runtime_v2_enabled()
 
     def _has_capacity_for(self, job) -> bool:
@@ -1149,7 +1372,9 @@ class JobsQueue:
         if not is_translation_job(job):
             return True
 
-        running_translations = sum(1 for running in self.jobs_running_queue if is_translation_job(running))
+        running_translations = sum(
+            1 for running in self.jobs_running_queue if is_translation_job(running)
+        )
         return running_translations < settings.translator.openrouter_max_concurrent
 
     def _translation_lane_is_full_only(self, job) -> bool:
@@ -1171,21 +1396,28 @@ class JobsQueue:
         if getattr(settings.translator, "runtime_v2", False) is not True:
             return False
         from subtitles.tools.translate.runtime import runtime_v2_enabled
+
         return runtime_v2_enabled()
 
     def translation_lane_counts(self) -> dict:
         """The translations waiting and the ones holding a lane slot, counted the way the lane counts them."""
         with self._queue_lock:
             return {
-                'pending': sum(1 for job in self.jobs_pending_queue if is_translation_job(job)),
-                'running': sum(1 for job in self.jobs_running_queue if is_translation_job(job)),
+                "pending": sum(
+                    1 for job in self.jobs_pending_queue if is_translation_job(job)
+                ),
+                "running": sum(
+                    1 for job in self.jobs_running_queue if is_translation_job(job)
+                ),
             }
 
     def translation_queue_positions(self) -> dict:
         """Where each waiting translation stands: its job id mapped to its place among the waiting translations,
         0 for the one at the front. Read under the queue lock, as the lane counts are."""
         with self._queue_lock:
-            waiting = [job for job in self.jobs_pending_queue if is_translation_job(job)]
+            waiting = [
+                job for job in self.jobs_pending_queue if is_translation_job(job)
+            ]
         return {job.job_id: place for place, job in enumerate(waiting)}
 
     def _reserve_next_job(self):
@@ -1208,8 +1440,16 @@ class JobsQueue:
             # Like any started job it is past the general limit, and the lane cap is its only gate.
             # Scans walk a copy: nothing may end one by changing the queue underneath it.
             pending = list(self.jobs_pending_queue)
-            waiting = next((item for item in pending
-                            if item.lane_waiting and item.status == 'pending' and self._lane_has_room(item)), None)
+            waiting = next(
+                (
+                    item
+                    for item in pending
+                    if item.lane_waiting
+                    and item.status == "pending"
+                    and self._lane_has_room(item)
+                ),
+                None,
+            )
             if waiting is not None:
                 self.jobs_pending_queue.remove(waiting)
                 self.jobs_running_queue.append(waiting)
@@ -1236,7 +1476,11 @@ class JobsQueue:
     def _lane_has_room(self, job) -> bool:
         """Whether the lane ``job`` is counted in can take one more running job. Call with ``_queue_lock`` held."""
         limit = LANE_LIMITS.get(job.lane)
-        return limit is None or sum(1 for running in self.jobs_running_queue if running.lane == job.lane) < limit
+        return (
+            limit is None
+            or sum(1 for running in self.jobs_running_queue if running.lane == job.lane)
+            < limit
+        )
 
     @staticmethod
     def _clear_lane_wait(job):
@@ -1267,11 +1511,11 @@ class JobsQueue:
             sleep(0.1)
             return False
         try:
-            job.status = 'running'
+            job.status = "running"
             job.last_run_time = datetime.now(timezone.utc)
             job.observed_started_at = datetime.now(timezone.utc)
-            if 'job_id' not in job.kwargs or not job.kwargs['job_id']:
-                job.kwargs['job_id'] = job.job_id
+            if "job_id" not in job.kwargs or not job.kwargs["job_id"]:
+                job.kwargs["job_id"] = job.job_id
 
             # sending event to update the status of progress jobs
             payload = {"job_id": job.job_id, "status": job.status}
@@ -1279,28 +1523,34 @@ class JobsQueue:
                 payload["progress_value"] = None
                 payload["progress_max"] = job.progress_max
                 payload["progress_message"] = job.progress_message
-            _job_event('update', payload)
+            _job_event("update", payload)
 
             # Never the arguments: they can hold API keys or a whole uploaded
             # package, and an f-string formatted them even with debug off.
-            logging.debug("Running job %s (id %s): %s.%s", job.job_name, job.job_id, job.module, job.func)
-            
+            logging.debug(
+                "Running job %s (id %s): %s.%s",
+                job.job_name,
+                job.job_id,
+                job.module,
+                job.func,
+            )
+
             # Use import lock to prevent deadlocks
             with self._import_lock:
                 module = importlib.import_module(job.module)
-            
+
             job.job_returned_value = getattr(module, job.func)(*job.args, **job.kwargs)
         except JobCancelled:
             logging.info(f"Job {job.job_name} ({job.job_id}) was cancelled by user")  # noqa: G004
             # A terminal status of its own: anything reading the API directly
             # used to see a stopped job as completed, and a waiter keyed on
             # completed could count a stop as a finish.
-            job.status = 'cancelled'
+            job.status = "cancelled"
             job.stopped = True
             job.progress_message = "Cancelled by user"
             job.last_run_time = datetime.now(timezone.utc)
             job.observed_finished_at = datetime.now(timezone.utc)
-            activity.finish(job.activity_id, outcome='cancelled')
+            activity.finish(job.activity_id, outcome="cancelled")
             with self._queue_lock:
                 self.jobs_running_queue.remove(job)
             self.jobs_completed_queue.append(job)
@@ -1326,7 +1576,7 @@ class JobsQueue:
             self._mark_failed(job)
             return False
         else:
-            job.status = 'completed'
+            job.status = "completed"
             job.last_run_time = datetime.now(timezone.utc)
             job.observed_finished_at = datetime.now(timezone.utc)
             # A generic completed envelope is not a publication. Only a typed
@@ -1353,7 +1603,7 @@ class JobsQueue:
                     "error": job.error,
                     "action": job.action,
                 }
-                _job_event('update', payload)
+                _job_event("update", payload)
             except Exception as e:
                 logging.exception(f"Exception raised while sending event: {e}")  # noqa: G004
 
@@ -1365,19 +1615,27 @@ class JobsQueue:
         the list and lose the rows they once offered.
         """
         with self._queue_lock:
-            holders = [job for job in (*self.jobs_failed_queue, *self.jobs_completed_queue)
-                       if job.result is not None]
+            holders = [
+                job
+                for job in (*self.jobs_failed_queue, *self.jobs_completed_queue)
+                if job.result is not None
+            ]
             if len(holders) <= JOB_RESULTS_KEPT:
                 return
-            holders.sort(key=lambda job: job.observed_finished_at or datetime.min.replace(tzinfo=timezone.utc))
+            holders.sort(
+                key=lambda job: (
+                    job.observed_finished_at
+                    or datetime.min.replace(tzinfo=timezone.utc)
+                )
+            )
             for job in holders[:-JOB_RESULTS_KEPT]:
                 job.result = None
 
     def _mark_failed(self, job):
-        job.status = 'failed'
+        job.status = "failed"
         job.last_run_time = datetime.now(timezone.utc)
         job.observed_finished_at = datetime.now(timezone.utc)
-        activity.finish(job.activity_id, outcome='failed')
+        activity.finish(job.activity_id, outcome="failed")
         with self._queue_lock:
             self.jobs_running_queue.remove(job)
         self.jobs_failed_queue.append(job)
@@ -1406,19 +1664,23 @@ class JobsQueue:
         A ``job_id`` in either set of keyword arguments is not part of the comparison.
         """
         cleaned_kwargs = kwargs.copy()
-        cleaned_kwargs.pop('job_id', None)
-        with (self._queue_lock):
-            queues_to_check = list(self.jobs_pending_queue) + list(self.jobs_running_queue)
+        cleaned_kwargs.pop("job_id", None)
+        with self._queue_lock:
+            queues_to_check = list(self.jobs_pending_queue) + list(
+                self.jobs_running_queue
+            )
 
             for job in queues_to_check:
                 if job.exclude_from_deduplication:
                     continue
                 cleaned_job_kwargs = job.kwargs.copy()
-                cleaned_job_kwargs.pop('job_id', None)
-                if (job.module == module and
-                        job.func == func and
-                        job.args == args and
-                        cleaned_job_kwargs == cleaned_kwargs):
+                cleaned_job_kwargs.pop("job_id", None)
+                if (
+                    job.module == module
+                    and job.func == func
+                    and job.args == args
+                    and cleaned_job_kwargs == cleaned_kwargs
+                ):
                     return job
             return None
 
@@ -1435,7 +1697,11 @@ class JobsQueue:
         count = 0
         with self._queue_lock:
             for job in self.jobs_running_queue:
-                if job.module == module and job.func == func and matches(job.args, job.kwargs):
+                if (
+                    job.module == module
+                    and job.func == func
+                    and matches(job.args, job.kwargs)
+                ):
                     job.cancelled = True
                     job.exclude_from_deduplication = True
                     count += 1
@@ -1443,7 +1709,7 @@ class JobsQueue:
                 if (
                     job.module == module
                     and job.func == func
-                    and job.status == 'pending'
+                    and job.status == "pending"
                     and matches(job.args, job.kwargs)
                 ):
                     try:
@@ -1454,9 +1720,13 @@ class JobsQueue:
                     count += 1
         for job in removed_pending:
             try:
-                _job_event('delete', {"job_id": job.job_id})
+                _job_event("delete", {"job_id": job.job_id})
             except (AttributeError, RuntimeError):
-                logging.debug("Could not emit job delete event for cancelled job %s", job.job_id, exc_info=True)
+                logging.debug(
+                    "Could not emit job delete event for cancelled job %s",
+                    job.job_id,
+                    exc_info=True,
+                )
         return count
 
     def claim_inline_job(self, module, func, args=None, kwargs=None, job_id=None):
@@ -1486,16 +1756,23 @@ class JobsQueue:
         """
         args = list(args or [])
         cleaned_kwargs = dict(kwargs or {})
-        cleaned_kwargs.pop('job_id', None)
+        cleaned_kwargs.pop("job_id", None)
         with self._queue_lock:
             existing = self._find_existing_job(module, func, args, cleaned_kwargs)
             if existing is not None:
                 return existing.job_id
             claim = self._find_inline_claim(module, func, args, cleaned_kwargs)
             if claim is not None:
-                return claim['job_id']
-            self._inline_claims.append({'module': module, 'func': func, 'args': args,
-                                        'kwargs': cleaned_kwargs, 'job_id': job_id})
+                return claim["job_id"]
+            self._inline_claims.append(
+                {
+                    "module": module,
+                    "func": func,
+                    "args": args,
+                    "kwargs": cleaned_kwargs,
+                    "job_id": job_id,
+                }
+            )
             return job_id
 
     def release_inline_job(self, module, func, args=None, kwargs=None):
@@ -1516,11 +1793,15 @@ class JobsQueue:
         """
         args = list(args or [])
         cleaned_kwargs = dict(kwargs or {})
-        cleaned_kwargs.pop('job_id', None)
+        cleaned_kwargs.pop("job_id", None)
         with self._queue_lock:
             for claim in self._inline_claims:
-                if (claim['module'] == module and claim['func'] == func and
-                        claim['args'] == args and claim['kwargs'] == cleaned_kwargs):
+                if (
+                    claim["module"] == module
+                    and claim["func"] == func
+                    and claim["args"] == args
+                    and claim["kwargs"] == cleaned_kwargs
+                ):
                     self._inline_claims.remove(claim)
                     return
 
@@ -1531,13 +1812,16 @@ class JobsQueue:
         comparison, exactly as in ``_find_existing_job``.
         """
         cleaned_kwargs = dict(kwargs or {})
-        cleaned_kwargs.pop('job_id', None)
+        cleaned_kwargs.pop("job_id", None)
         for claim in self._inline_claims:
-            if (claim['module'] == module and claim['func'] == func and
-                    claim['args'] == list(args or []) and claim['kwargs'] == cleaned_kwargs):
+            if (
+                claim["module"] == module
+                and claim["func"] == func
+                and claim["args"] == list(args or [])
+                and claim["kwargs"] == cleaned_kwargs
+            ):
                 return claim
         return None
 
 
 jobs_queue = JobsQueue()
-

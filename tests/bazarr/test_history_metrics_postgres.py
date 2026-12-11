@@ -13,6 +13,7 @@ Skips when BAZARR_PG_TEST_URL is unset and the dev container on 55432 does not
 answer. With the variable set, as CI sets it, an unreachable server or a missing
 driver fails instead, so the lane cannot go quietly green.
 """
+
 import os
 from datetime import datetime, timedelta
 
@@ -21,8 +22,8 @@ import sqlalchemy as sa
 from flask import Flask
 
 _PG_URL = os.environ.get(
-    "BAZARR_PG_TEST_URL",
-    "postgresql+psycopg2://postgres:test@127.0.0.1:55432/bazarr")
+    "BAZARR_PG_TEST_URL", "postgresql+psycopg2://postgres:test@127.0.0.1:55432/bazarr"
+)
 
 
 def _pg_session():
@@ -36,7 +37,9 @@ def _pg_session():
             conn.execute(sa.text("SELECT 1"))
     except Exception as exc:  # pragma: no cover - environment dependent
         if os.environ.get("BAZARR_PG_TEST_URL"):
-            pytest.fail(f"BAZARR_PG_TEST_URL is set, but PostgreSQL is not usable: {exc}")
+            pytest.fail(
+                f"BAZARR_PG_TEST_URL is set, but PostgreSQL is not usable: {exc}"
+            )
         pytest.skip(f"PostgreSQL not reachable at the default URL: {exc}")
 
     # Fresh schema per run so repeated runs do not accumulate rows.
@@ -117,9 +120,9 @@ def test_histogram_buckets_match_sqlite_on_postgres(pg_session, monkeypatch):
     from api.history import metrics
 
     monkeypatch.setattr(metrics, "database", pg_session)
-    _episode(pg_session, score=36, score_out_of=360)    # 10% -> bucket 1
-    _episode(pg_session, score=104, score_out_of=360)   # 28.9% -> bucket 2
-    _episode(pg_session, score=360, score_out_of=360)   # 100% -> overflow
+    _episode(pg_session, score=36, score_out_of=360)  # 10% -> bucket 1
+    _episode(pg_session, score=104, score_out_of=360)  # 28.9% -> bucket 2
+    _episode(pg_session, score=360, score_out_of=360)  # 100% -> overflow
     pg_session.flush()
 
     body = _call(metrics)
@@ -145,7 +148,9 @@ def test_zero_score_denominator_coalesces_on_postgres(pg_session, monkeypatch):
     assert alpha["avgScorePct"] == 50.0
 
 
-def test_unscored_rows_are_neither_averaged_nor_bucketed_on_postgres(pg_session, monkeypatch):
+def test_unscored_rows_are_neither_averaged_nor_bucketed_on_postgres(
+    pg_session, monkeypatch
+):
     from api.history import metrics
 
     monkeypatch.setattr(metrics, "database", pg_session)

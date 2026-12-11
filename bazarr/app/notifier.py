@@ -5,8 +5,18 @@ import logging
 import re
 from urllib.parse import quote
 
-from .database import (TableSettingsNotifier, TableEpisodes, TableShows, TableMovies, TableSportsEvents,
-                       TableSportsLeagues, database, insert, delete, select)
+from .database import (
+    TableSettingsNotifier,
+    TableEpisodes,
+    TableShows,
+    TableMovies,
+    TableSportsEvents,
+    TableSportsLeagues,
+    database,
+    insert,
+    delete,
+    select,
+)
 from arr_instances.resolution import scoped
 
 
@@ -29,9 +39,9 @@ def _format_year_suffix(year):
     """Render a `(year)` suffix only when the year is actually populated.
     Tracks the existing notification body shape so behaviour stays
     identical to the pre-refactor code."""
-    if year in (None, '', '0'):
-        return ''
-    return f' ({year})'
+    if year in (None, "", "0"):
+        return ""
+    return f" ({year})"
 
 
 def update_notifier():
@@ -44,42 +54,43 @@ def update_notifier():
     notifiers_added = []
     notifiers_kept = []
 
-    notifiers_in_db = [row.name for row in
-                       database.execute(
-                           select(TableSettingsNotifier.name))
-                       .all()]
+    notifiers_in_db = [
+        row.name for row in database.execute(select(TableSettingsNotifier.name)).all()
+    ]
 
-    for x in results['schemas']:
-        if x['service_name'] not in notifiers_in_db:
-            notifiers_added.append({'name': str(x['service_name']), 'enabled': 0})
-            logging.debug(f'Adding new notifier agent: {x["service_name"]}')  # noqa: G004
+    for x in results["schemas"]:
+        if x["service_name"] not in notifiers_in_db:
+            notifiers_added.append({"name": str(x["service_name"]), "enabled": 0})
+            logging.debug(f"Adding new notifier agent: {x['service_name']}")  # noqa: G004
         else:
-            notifiers_kept.append(x['service_name'])
+            notifiers_kept.append(x["service_name"])
 
-    notifiers_to_delete = [item for item in notifiers_in_db if item not in notifiers_kept]
+    notifiers_to_delete = [
+        item for item in notifiers_in_db if item not in notifiers_kept
+    ]
 
     for item in notifiers_to_delete:
         database.execute(
-            delete(TableSettingsNotifier)
-            .where(TableSettingsNotifier.name == item))
+            delete(TableSettingsNotifier).where(TableSettingsNotifier.name == item)
+        )
 
     database.execute(
-        insert(TableSettingsNotifier)
-        .values(notifiers_added)
-        .on_conflict_do_nothing())
+        insert(TableSettingsNotifier).values(notifiers_added).on_conflict_do_nothing()
+    )
 
 
 def get_notifier_providers():
     return database.execute(
-        select(TableSettingsNotifier.name, TableSettingsNotifier.url)
-        .where(
+        select(TableSettingsNotifier.name, TableSettingsNotifier.url).where(
             TableSettingsNotifier.enabled == 1,
             TableSettingsNotifier.url.is_not(None),
-        ))\
-        .all()
+        )
+    ).all()
 
 
-def send_notifications(sonarr_series_id, sonarr_episode_id, message, arr_instance_id=None):
+def send_notifications(
+    sonarr_series_id, sonarr_episode_id, message, arr_instance_id=None
+):
     # ``arr_instance_id`` (#156) scopes the media lookups to the OWNING instance.
     # In multi-instance the upstream ids (sonarrSeriesId/sonarrEpisodeId) are no
     # longer globally unique, so an unscoped lookup could expand the wrong
@@ -97,48 +108,66 @@ def send_notifications(sonarr_series_id, sonarr_episode_id, message, arr_instanc
     custom_notifier_used = _has_custom_notifier(providers)
 
     if custom_notifier_used:
-        series = database.execute(
-            scoped(
-                select(TableShows)
-                .where(TableShows.sonarrSeriesId == sonarr_series_id),
-                TableShows.arr_instance_id, arr_instance_id))\
-            .scalars()\
+        series = (
+            database.execute(
+                scoped(
+                    select(TableShows).where(
+                        TableShows.sonarrSeriesId == sonarr_series_id
+                    ),
+                    TableShows.arr_instance_id,
+                    arr_instance_id,
+                )
+            )
+            .scalars()
             .first()
+        )
         if not series:
             return
         series_title = series.title
         series_year = series.year
-        episode = database.execute(
-            scoped(
-                select(TableEpisodes)
-                .where(TableEpisodes.sonarrEpisodeId == sonarr_episode_id),
-                TableEpisodes.arr_instance_id, arr_instance_id))\
-            .scalars()\
+        episode = (
+            database.execute(
+                scoped(
+                    select(TableEpisodes).where(
+                        TableEpisodes.sonarrEpisodeId == sonarr_episode_id
+                    ),
+                    TableEpisodes.arr_instance_id,
+                    arr_instance_id,
+                )
+            )
+            .scalars()
             .first()
+        )
         if not episode:
             return
         episode_season = episode.season
         episode_number = episode.episode
         episode_title = episode.title
         media_variables = {}
-        media_variables.update(_build_media_variables(series, 'series'))
-        media_variables.update(_build_media_variables(episode, 'episode'))
+        media_variables.update(_build_media_variables(series, "series"))
+        media_variables.update(_build_media_variables(episode, "episode"))
     else:
         series_row = database.execute(
             scoped(
-                select(TableShows.title, TableShows.year)
-                .where(TableShows.sonarrSeriesId == sonarr_series_id),
-                TableShows.arr_instance_id, arr_instance_id))\
-            .first()
+                select(TableShows.title, TableShows.year).where(
+                    TableShows.sonarrSeriesId == sonarr_series_id
+                ),
+                TableShows.arr_instance_id,
+                arr_instance_id,
+            )
+        ).first()
         if not series_row:
             return
         series_title, series_year = series_row
         episode_row = database.execute(
             scoped(
-                select(TableEpisodes.season, TableEpisodes.episode, TableEpisodes.title)
-                .where(TableEpisodes.sonarrEpisodeId == sonarr_episode_id),
-                TableEpisodes.arr_instance_id, arr_instance_id))\
-            .first()
+                select(
+                    TableEpisodes.season, TableEpisodes.episode, TableEpisodes.title
+                ).where(TableEpisodes.sonarrEpisodeId == sonarr_episode_id),
+                TableEpisodes.arr_instance_id,
+                arr_instance_id,
+            )
+        ).first()
         if not episode_row:
             return
         episode_season, episode_number, episode_title = episode_row
@@ -157,7 +186,7 @@ def send_notifications(sonarr_series_id, sonarr_episode_id, message, arr_instanc
             apobj.add(provider.url)
 
     apobj.notify(
-        title='Bazarr notification',
+        title="Bazarr notification",
         body=f"{series_title}{series_year_suffix} - S{episode_season:02d}E{episode_number:02d} - {episode_title} : {message}",
     )
 
@@ -173,25 +202,32 @@ def send_notifications_movie(radarr_id, message, arr_instance_id=None):
     custom_notifier_used = _has_custom_notifier(providers)
 
     if custom_notifier_used:
-        movie = database.execute(
-            scoped(
-                select(TableMovies)
-                .where(TableMovies.radarrId == radarr_id),
-                TableMovies.arr_instance_id, arr_instance_id))\
-            .scalars()\
+        movie = (
+            database.execute(
+                scoped(
+                    select(TableMovies).where(TableMovies.radarrId == radarr_id),
+                    TableMovies.arr_instance_id,
+                    arr_instance_id,
+                )
+            )
+            .scalars()
             .first()
+        )
         if not movie:
             return
         movie_title = movie.title
         movie_year = movie.year
-        media_variables = _build_media_variables(movie, 'movie')
+        media_variables = _build_media_variables(movie, "movie")
     else:
         movie_row = database.execute(
             scoped(
-                select(TableMovies.title, TableMovies.year)
-                .where(TableMovies.radarrId == radarr_id),
-                TableMovies.arr_instance_id, arr_instance_id))\
-            .first()
+                select(TableMovies.title, TableMovies.year).where(
+                    TableMovies.radarrId == radarr_id
+                ),
+                TableMovies.arr_instance_id,
+                arr_instance_id,
+            )
+        ).first()
         if not movie_row:
             return
         movie_title, movie_year = movie_row
@@ -210,7 +246,7 @@ def send_notifications_movie(radarr_id, message, arr_instance_id=None):
             apobj.add(provider.url)
 
     apobj.notify(
-        title='Bazarr notification',
+        title="Bazarr notification",
         body=f"{movie_title}{movie_year_suffix} : {message}",
     )
 
@@ -226,27 +262,36 @@ def send_notifications_sports(sports_event_id, message, arr_instance_id=None):
     custom_notifier_used = _has_custom_notifier(providers)
 
     if custom_notifier_used:
-        event = database.execute(
-            scoped(
-                select(TableSportsEvents)
-                .where(TableSportsEvents.id == sports_event_id),
-                TableSportsEvents.arr_instance_id, arr_instance_id))\
-            .scalars()\
+        event = (
+            database.execute(
+                scoped(
+                    select(TableSportsEvents).where(
+                        TableSportsEvents.id == sports_event_id
+                    ),
+                    TableSportsEvents.arr_instance_id,
+                    arr_instance_id,
+                )
+            )
+            .scalars()
             .first()
+        )
         if not event:
             return
         event_title = event.title
         league_title = _sports_league_title(event.league_id, arr_instance_id)
-        media_variables = _build_media_variables(event, 'sports')
+        media_variables = _build_media_variables(event, "sports")
     else:
         # Same reason the series/movies paths avoid SELECT *: the sports row
         # carries the heavy ffprobe_cache blob and the body needs two columns.
         event_row = database.execute(
             scoped(
-                select(TableSportsEvents.title, TableSportsEvents.league_id)
-                .where(TableSportsEvents.id == sports_event_id),
-                TableSportsEvents.arr_instance_id, arr_instance_id))\
-            .first()
+                select(TableSportsEvents.title, TableSportsEvents.league_id).where(
+                    TableSportsEvents.id == sports_event_id
+                ),
+                TableSportsEvents.arr_instance_id,
+                arr_instance_id,
+            )
+        ).first()
         if not event_row:
             return
         event_title, league_id = event_row
@@ -266,7 +311,7 @@ def send_notifications_sports(sports_event_id, message, arr_instance_id=None):
             apobj.add(provider.url)
 
     apobj.notify(
-        title='Bazarr notification',
+        title="Bazarr notification",
         body=f"{prefix}{event_title} : {message}",
     )
 
@@ -286,17 +331,23 @@ def send_notifications_sports_league(league_id, message, arr_instance_id=None):
     custom_notifier_used = _has_custom_notifier(providers)
 
     if custom_notifier_used:
-        league = database.execute(
-            scoped(
-                select(TableSportsLeagues)
-                .where(TableSportsLeagues.id == league_id),
-                TableSportsLeagues.arr_instance_id, arr_instance_id))\
-            .scalars()\
+        league = (
+            database.execute(
+                scoped(
+                    select(TableSportsLeagues).where(
+                        TableSportsLeagues.id == league_id
+                    ),
+                    TableSportsLeagues.arr_instance_id,
+                    arr_instance_id,
+                )
+            )
+            .scalars()
             .first()
+        )
         if not league:
             return
         league_title = league.title
-        media_variables = _build_media_variables(league, 'sports')
+        media_variables = _build_media_variables(league, "sports")
     else:
         league_title = _sports_league_title(league_id, arr_instance_id)
         if not league_title:
@@ -314,7 +365,7 @@ def send_notifications_sports_league(league_id, message, arr_instance_id=None):
             apobj.add(provider.url)
 
     apobj.notify(
-        title='Bazarr notification',
+        title="Bazarr notification",
         body=f"{league_title} : {message}",
     )
 
@@ -329,17 +380,22 @@ def send_notifications_source(source, message):
 
     variables = {}
     if _has_custom_notifier(providers):
-        variables = {f'bazarr_source_{key}': value for key, value in vars(source).items()}
+        variables = {
+            f"bazarr_source_{key}": value for key, value in vars(source).items()
+        }
 
     label = source_item_title(source)
-    if source.kind == 'movie':
+    if source.kind == "movie":
         label += _format_year_suffix(source.year)
     apobj = Apprise(asset=AppriseAsset(async_mode=False))
     for provider in providers:
-        url = (_expand_notifier_url(provider.url, variables) if provider.name in _CUSTOM_NOTIFIER_NAMES
-               else provider.url)
+        url = (
+            _expand_notifier_url(provider.url, variables)
+            if provider.name in _CUSTOM_NOTIFIER_NAMES
+            else provider.url
+        )
         apobj.add(url)
-    apobj.notify(title='Bazarr notification', body=f"{label} : {message}")
+    apobj.notify(title="Bazarr notification", body=f"{label} : {message}")
 
 
 def _sports_league_title(league_id, arr_instance_id=None):
@@ -347,17 +403,18 @@ def _sports_league_title(league_id, arr_instance_id=None):
         return None
     return database.execute(
         scoped(
-            select(TableSportsLeagues.title)
-            .where(TableSportsLeagues.id == league_id),
-            TableSportsLeagues.arr_instance_id, arr_instance_id))\
-        .scalar()
+            select(TableSportsLeagues.title).where(TableSportsLeagues.id == league_id),
+            TableSportsLeagues.arr_instance_id,
+            arr_instance_id,
+        )
+    ).scalar()
 
 
 def _build_media_variables(record, prefix):
     if record is None or not prefix:
         return {}
 
-    return {f'bazarr_{prefix}_{key}': value for key, value in record.to_dict().items()}
+    return {f"bazarr_{prefix}_{key}": value for key, value in record.to_dict().items()}
 
 
 def _expand_notifier_url(url, media_variables):
@@ -365,17 +422,17 @@ def _expand_notifier_url(url, media_variables):
         return url
 
     # Looks for {bazarr_*} placeholders in the URL string
-    placeholder_pattern = re.compile(r'\{(bazarr_[A-Za-z0-9_]+)\}')
+    placeholder_pattern = re.compile(r"\{(bazarr_[A-Za-z0-9_]+)\}")
 
     def replace(match):
         key = match.group(1)
         if key not in media_variables:
-            return ''
+            return ""
 
         value = media_variables[key]
         if value is None:
-            return ''
+            return ""
 
-        return quote(str(value), safe='')
+        return quote(str(value), safe="")
 
     return placeholder_pattern.sub(replace, url)

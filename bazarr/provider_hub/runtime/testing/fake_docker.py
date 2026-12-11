@@ -42,6 +42,7 @@ anonymous volume mount at each path unless the container's own ``Tmpfs`` covers 
 lets a mount of your own take the place of a declared volume. A container connected to a network while it is
 stopped has no address there until it starts.
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -89,7 +90,9 @@ def forbid_real_sockets(monkeypatch) -> None:
 
     def connect_tcp(self):
         if (self.host, self.port) not in _LIVE_ADDRESSES:
-            raise AssertionError("a test tried to open a real Docker connection over tcp")
+            raise AssertionError(
+                "a test tried to open a real Docker connection over tcp"
+            )
         return original_tcp(self)
 
     monkeypatch.setattr(docker_api._UnixConnection, "connect", connect)
@@ -205,8 +208,11 @@ class FakeDocker:
             self._server = _Server(self.socket_path, _Handler)
             _LIVE_SOCKETS.add(self.socket_path)
         self._server.fake = self  # type: ignore[attr-defined]
-        self._thread = threading.Thread(target=self._server.serve_forever, kwargs={"poll_interval": 0.05},
-                                        daemon=True)
+        self._thread = threading.Thread(
+            target=self._server.serve_forever,
+            kwargs={"poll_interval": 0.05},
+            daemon=True,
+        )
         self._thread.start()
 
     def stop(self):
@@ -226,7 +232,9 @@ class FakeDocker:
         from ..docker_api import DockerClient, Endpoint
 
         if self.tcp:
-            return DockerClient(Endpoint("tcp", host=self.address[0], port=self.address[1]), **kwargs)
+            return DockerClient(
+                Endpoint("tcp", host=self.address[0], port=self.address[1]), **kwargs
+            )
         return DockerClient(Endpoint("unix", path=self.socket_path), **kwargs)
 
     # ------------------------------------------------------------ test helpers
@@ -235,7 +243,12 @@ class FakeDocker:
         """An image a pull by ``repository@digest`` can fetch. Returns its image id."""
         ref = f"{repository}@{digest}"
         image_id = digest_of("image:" + ref)
-        self.registry[ref] = {"Id": image_id, "RepoDigests": [ref], "Architecture": "amd64", "Os": "linux"}
+        self.registry[ref] = {
+            "Id": image_id,
+            "RepoDigests": [ref],
+            "Architecture": "amd64",
+            "Os": "linux",
+        }
         return image_id
 
     def add_local_image(self, repository: str, digest: str) -> str:
@@ -244,32 +257,67 @@ class FakeDocker:
         self.images[ref] = dict(self.registry[ref])
         return image_id
 
-    def add_image_by_id(self, image_id: str, repo_digests: tuple[str, ...] = ()) -> None:
+    def add_image_by_id(
+        self, image_id: str, repo_digests: tuple[str, ...] = ()
+    ) -> None:
         """A local image that is run by its id (``sha256:...``), as a locally built one is."""
-        self.images[image_id] = {"Id": image_id, "RepoDigests": list(repo_digests), "Architecture": "amd64",
-                                 "Os": "linux"}
+        self.images[image_id] = {
+            "Id": image_id,
+            "RepoDigests": list(repo_digests),
+            "Architecture": "amd64",
+            "Os": "linux",
+        }
 
-    def add_self(self, container_id: str | None = None, *, network_mode: str = "bridge",
-                 networks: tuple[str, ...] = ("bridge",), hostname: str | None = None) -> str:
+    def add_self(
+        self,
+        container_id: str | None = None,
+        *,
+        network_mode: str = "bridge",
+        networks: tuple[str, ...] = ("bridge",),
+        hostname: str | None = None,
+    ) -> str:
         """The container Bazarr+ itself runs in."""
         container_id = container_id or hashlib.sha256(b"self").hexdigest()
         with self.lock:
             self.containers[container_id] = {
-                "Id": container_id, "Name": "/bazarr", "Image": digest_of("bazarr-image"),
-                "State": {"Running": True, "Status": "running", "ExitCode": 0, "OOMKilled": False},
-                "Config": {"Labels": {}, "Env": [], "Image": "bazarr:test", "Hostname": hostname or container_id[:12]},
+                "Id": container_id,
+                "Name": "/bazarr",
+                "Image": digest_of("bazarr-image"),
+                "State": {
+                    "Running": True,
+                    "Status": "running",
+                    "ExitCode": 0,
+                    "OOMKilled": False,
+                },
+                "Config": {
+                    "Labels": {},
+                    "Env": [],
+                    "Image": "bazarr:test",
+                    "Hostname": hostname or container_id[:12],
+                },
                 "HostConfig": {"NetworkMode": network_mode},
                 "Mounts": [],
-                "NetworkSettings": {"Networks": {name: {"IPAddress": "192.0.2.2", "Aliases": []}
-                                                 for name in networks}},
-                "_polls": 0, "_self": True,
+                "NetworkSettings": {
+                    "Networks": {
+                        name: {"IPAddress": "192.0.2.2", "Aliases": []}
+                        for name in networks
+                    }
+                },
+                "_polls": 0,
+                "_self": True,
             }
         return container_id
 
-    def calls(self, method: str | None = None, pattern: str = "") -> list[dict[str, Any]]:
+    def calls(
+        self, method: str | None = None, pattern: str = ""
+    ) -> list[dict[str, Any]]:
         with self.lock:
-            return [r for r in self.requests
-                    if (method is None or r["method"] == method) and re.search(pattern, r["path"])]
+            return [
+                r
+                for r in self.requests
+                if (method is None or r["method"] == method)
+                and re.search(pattern, r["path"])
+            ]
 
     def container_named(self, name: str) -> dict[str, Any] | None:
         with self.lock:
@@ -290,23 +338,47 @@ class FakeDocker:
         found = re.match(r"^/v([0-9]+\.[0-9]+)(/.*)$", path)
         if found:
             version, path = found.group(1), found.group(2)
-        query = {key: values[-1] for key, values in urllib.parse.parse_qs(parsed.query).items()}
+        query = {
+            key: values[-1]
+            for key, values in urllib.parse.parse_qs(parsed.query).items()
+        }
         try:
             body = json.loads(raw) if raw else None
         except ValueError:
             body = None
         with self.lock:
-            self.requests.append({"method": method, "path": path, "version": version, "query": query,
-                                  "body": body, "raw_path": handler.path})
+            self.requests.append(
+                {
+                    "method": method,
+                    "path": path,
+                    "version": version,
+                    "query": query,
+                    "body": body,
+                    "raw_path": handler.path,
+                }
+            )
             label = f"{method} {path}"
-            if version and self.min_api_version and tuple(map(int, version.split("."))) < tuple(
-                    map(int, self.min_api_version.split("."))):
-                return self._send(handler, 400, {"message": (
-                    f"client version {version} is too old. Minimum supported API version is "
-                    f"{self.min_api_version}, please upgrade your client to a newer version")})
+            if (
+                version
+                and self.min_api_version
+                and tuple(map(int, version.split(".")))
+                < tuple(map(int, self.min_api_version.split(".")))
+            ):
+                return self._send(
+                    handler,
+                    400,
+                    {
+                        "message": (
+                            f"client version {version} is too old. Minimum supported API version is "
+                            f"{self.min_api_version}, please upgrade your client to a newer version"
+                        )
+                    },
+                )
             for pattern in self.deny:
                 if re.search(pattern, label):
-                    return self._send(handler, 403, {"message": "Forbidden by the socket proxy"})
+                    return self._send(
+                        handler, 403, {"message": "Forbidden by the socket proxy"}
+                    )
             for index, (pattern, status, message) in enumerate(self.fail):
                 if re.search(pattern, label):
                     del self.fail[index]
@@ -314,7 +386,11 @@ class FakeDocker:
             try:
                 status, payload, headers = self._route(method, path, query, body)
             except KeyError as error:
-                status, payload, headers = 404, {"message": f"No such object: {error.args[0]}"}, {}
+                status, payload, headers = (
+                    404,
+                    {"message": f"No such object: {error.args[0]}"},
+                    {},
+                )
         if isinstance(payload, _Stream):
             # Streamed outside the lock, so a slow stream never holds up other requests.
             return self._stream(handler, status, payload)
@@ -322,7 +398,13 @@ class FakeDocker:
 
     @staticmethod
     def _send(handler, status, payload, headers=None):
-        data = b"" if payload is None else (payload if isinstance(payload, bytes) else json.dumps(payload).encode())
+        data = (
+            b""
+            if payload is None
+            else (
+                payload if isinstance(payload, bytes) else json.dumps(payload).encode()
+            )
+        )
         handler.send_response(status)
         for key, value in (headers or {}).items():
             handler.send_header(key, value)
@@ -395,7 +477,9 @@ class FakeDocker:
         if ident in self.containers:
             return self.containers[ident]
         for record in self.containers.values():
-            if record["Name"] == "/" + ident or (len(ident) >= 12 and record["Id"].startswith(ident)):
+            if record["Name"] == "/" + ident or (
+                len(ident) >= 12 and record["Id"].startswith(ident)
+            ):
                 return record
         raise KeyError(ident)
 
@@ -419,66 +503,129 @@ class FakeDocker:
         for record in self.containers.values():
             if query.get("all") != "1" and not record["State"]["Running"]:
                 continue
-            if not self._label_filter_ok(record["Config"]["Labels"], filters.get("label", [])):
+            if not self._label_filter_ok(
+                record["Config"]["Labels"], filters.get("label", [])
+            ):
                 continue
             nets = set(record["NetworkSettings"]["Networks"])
             ids = {n["Id"] for n in self.networks.values() if n["Name"] in nets}
             wanted = filters.get("network", [])
             if wanted and not any(item in nets or item in ids for item in wanted):
                 continue
-            out.append({"Id": record["Id"], "Names": [record["Name"]], "Image": record["Config"]["Image"],
-                        "Labels": dict(record["Config"]["Labels"]),
-                        "State": record["State"]["Status"]})
+            out.append(
+                {
+                    "Id": record["Id"],
+                    "Names": [record["Name"]],
+                    "Image": record["Config"]["Image"],
+                    "Labels": dict(record["Config"]["Labels"]),
+                    "State": record["State"]["Status"],
+                }
+            )
         return out
 
     def _create_container(self, query, body):
         name = query.get("name") or self._next("anon")[:12]
         if any(r["Name"] == "/" + name for r in self.containers.values()):
-            return 409, {"message": f"Conflict. The container name \"/{name}\" is already in use"}, {}
+            return (
+                409,
+                {
+                    "message": f'Conflict. The container name "/{name}" is already in use'
+                },
+                {},
+            )
         ref = body["Image"]
         if ref not in self.images:
             return 404, {"message": f"No such image: {ref}"}, {}
         covered = set((body.get("HostConfig") or {}).get("Tmpfs") or {})
         host = dict(body["HostConfig"])
-        for key in ("Binds", "Devices", "CapAdd", "VolumesFrom", "Links", "ExtraHosts", "GroupAdd"):
+        for key in (
+            "Binds",
+            "Devices",
+            "CapAdd",
+            "VolumesFrom",
+            "Links",
+            "ExtraHosts",
+            "GroupAdd",
+        ):
             host.setdefault(key, None)
         host.setdefault("PidMode", "")
         host.setdefault("UsernsMode", "")
         host.setdefault("UTSMode", "")
         host.setdefault("Privileged", False)
         network = host["NetworkMode"]
-        if network not in [n["Name"] for n in self.networks.values()] + ["bridge", "host", "none"]:
+        if network not in [n["Name"] for n in self.networks.values()] + [
+            "bridge",
+            "host",
+            "none",
+        ]:
             return 404, {"message": f"network {network} not found"}, {}
         cid = self._next(name)
-        mounts = [{"Type": "volume", "Destination": v["Destination"], "Name": self._next("vol")[:16]}
-                  for v in self.image_volumes if v["Destination"] not in covered]
-        mounts += [{"Type": "tmpfs", "Destination": p} for p in (host.get("Tmpfs") or {})]
-        state = {"Running": False, "Status": "created", "ExitCode": 0, "OOMKilled": False}
+        mounts = [
+            {
+                "Type": "volume",
+                "Destination": v["Destination"],
+                "Name": self._next("vol")[:16],
+            }
+            for v in self.image_volumes
+            if v["Destination"] not in covered
+        ]
+        mounts += [
+            {"Type": "tmpfs", "Destination": p} for p in (host.get("Tmpfs") or {})
+        ]
+        state = {
+            "Running": False,
+            "Status": "created",
+            "ExitCode": 0,
+            "OOMKilled": False,
+        }
         if body.get("Healthcheck"):
             state["Health"] = {"Status": "starting"}
-        endpoints = (body.get("NetworkingConfig") or {}).get("EndpointsConfig") or {network: {}}
+        endpoints = (body.get("NetworkingConfig") or {}).get("EndpointsConfig") or {
+            network: {}
+        }
         self.containers[cid] = {
-            "Id": cid, "Name": "/" + name, "Image": self.images[ref]["Id"], "State": state,
-            "Config": {"Labels": dict(body.get("Labels") or {}), "Env": list(body.get("Env") or []),
-                       "Image": ref, "Hostname": cid[:12], "Healthcheck": body.get("Healthcheck"),
-                       "User": body.get("User", ""), "Entrypoint": body.get("Entrypoint"),
-                       "Cmd": body.get("Cmd")},
-            "HostConfig": host, "Mounts": mounts,
+            "Id": cid,
+            "Name": "/" + name,
+            "Image": self.images[ref]["Id"],
+            "State": state,
+            "Config": {
+                "Labels": dict(body.get("Labels") or {}),
+                "Env": list(body.get("Env") or []),
+                "Image": ref,
+                "Hostname": cid[:12],
+                "Healthcheck": body.get("Healthcheck"),
+                "User": body.get("User", ""),
+                "Entrypoint": body.get("Entrypoint"),
+                "Cmd": body.get("Cmd"),
+            },
+            "HostConfig": host,
+            "Mounts": mounts,
             # As sent: the daemon fills the id and the address in when the start connects the network.
-            "NetworkSettings": {"Networks": {n: {"IPAddress": "", "NetworkID": (e or {}).get("NetworkID", ""),
-                                                 "Aliases": list((e or {}).get("Aliases") or [])}
-                                             for n, e in endpoints.items()}},
+            "NetworkSettings": {
+                "Networks": {
+                    n: {
+                        "IPAddress": "",
+                        "NetworkID": (e or {}).get("NetworkID", ""),
+                        "Aliases": list((e or {}).get("Aliases") or []),
+                    }
+                    for n, e in endpoints.items()
+                }
+            },
             "_polls": 0,
         }
         warnings = list(self.warnings)
         if self.no_swap_accounting:
-            warnings.append("Your kernel does not support swap limit capabilities or the cgroup is not mounted. "
-                            "Memory limited without swap.")
+            warnings.append(
+                "Your kernel does not support swap limit capabilities or the cgroup is not mounted. "
+                "Memory limited without swap."
+            )
             host["MemorySwap"] = -1
         return 201, {"Id": self.create_returns or cid, "Warnings": warnings}, {}
 
     def _public(self, record):
-        view = json.loads(json.dumps({k: v for k, v in record.items() if not k.startswith("_")}))
+        view = json.loads(
+            json.dumps({k: v for k, v in record.items() if not k.startswith("_")})
+        )
         if self.mutate is not None:
             self.mutate(view)
         return view
@@ -498,12 +645,21 @@ class FakeDocker:
             if state["Running"]:
                 return 304, None, {}
             if self.exit_on_start is not None:
-                state.update(Running=False, Status="exited", ExitCode=self.exit_on_start, OOMKilled=self.oom)
+                state.update(
+                    Running=False,
+                    Status="exited",
+                    ExitCode=self.exit_on_start,
+                    OOMKilled=self.oom,
+                )
             else:
                 state.update(Running=True, Status="running", ExitCode=0)
-            for index, (name, endpoint) in enumerate(record["NetworkSettings"]["Networks"].items()):
+            for index, (name, endpoint) in enumerate(
+                record["NetworkSettings"]["Networks"].items()
+            ):
                 endpoint["NetworkID"] = self.attach_network_id or self._network_id(name)
-                endpoint["IPAddress"] = self._address(name, 2 + index + len(self.containers))
+                endpoint["IPAddress"] = self._address(
+                    name, 2 + index + len(self.containers)
+                )
             return 204, None, {}
         if method == "POST" and action == "stop":
             if not state["Running"]:
@@ -521,7 +677,9 @@ class FakeDocker:
         filters = json.loads(query["filters"]) if query.get("filters") else {}
         out = []
         for record in self.networks.values():
-            if filters.get("name") and not any(w in record["Name"] for w in filters["name"]):
+            if filters.get("name") and not any(
+                w in record["Name"] for w in filters["name"]
+            ):
                 continue
             if not self._label_filter_ok(record["Labels"], filters.get("label", [])):
                 continue
@@ -530,27 +688,52 @@ class FakeDocker:
 
     def _create_network(self, body):
         if any(n["Name"] == body["Name"] for n in self.networks.values()):
-            return 409, {"message": f"network with name {body['Name']} already exists"}, {}
+            return (
+                409,
+                {"message": f"network with name {body['Name']} already exists"},
+                {},
+            )
         nid = self._next(body["Name"])
         third = 100 + self._subnets
         self._subnets += 1
-        self.networks[nid] = {"Id": nid, "Name": body["Name"], "Driver": body.get("Driver"),
-                              "Internal": body.get("Internal", False), "Labels": dict(body.get("Labels") or {}),
-                              "IPAM": {"Driver": "default", "Config": [{"Subnet": f"198.51.{third}.0/24",
-                                                                        "Gateway": f"198.51.{third}.1"}]},
-                              "Containers": {}}
+        self.networks[nid] = {
+            "Id": nid,
+            "Name": body["Name"],
+            "Driver": body.get("Driver"),
+            "Internal": body.get("Internal", False),
+            "Labels": dict(body.get("Labels") or {}),
+            "IPAM": {
+                "Driver": "default",
+                "Config": [
+                    {"Subnet": f"198.51.{third}.0/24", "Gateway": f"198.51.{third}.1"}
+                ],
+            },
+            "Containers": {},
+        }
         return 201, {"Id": nid, "Warning": ""}, {}
 
     def _network_route(self, method, ident, action, body):
         record = self._find_network(ident)
-        attached = [c for c in self.containers.values() if record["Name"] in c["NetworkSettings"]["Networks"]]
+        attached = [
+            c
+            for c in self.containers.values()
+            if record["Name"] in c["NetworkSettings"]["Networks"]
+        ]
         if method == "GET" and action is None:
             view = dict(record)
-            view["Containers"] = {c["Id"]: {"Name": c["Name"].lstrip("/")} for c in attached}
+            view["Containers"] = {
+                c["Id"]: {"Name": c["Name"].lstrip("/")} for c in attached
+            }
             return 200, view, {}
         if method == "DELETE" and action is None:
             if attached:
-                return 403, {"message": f"error while removing network: network {record['Name']} has active endpoints"}, {}
+                return (
+                    403,
+                    {
+                        "message": f"error while removing network: network {record['Name']} has active endpoints"
+                    },
+                    {},
+                )
             del self.networks[record["Id"]]
             return 204, None, {}
         if method == "POST" and action == "connect":
@@ -558,7 +741,10 @@ class FakeDocker:
             aliases = (body.get("EndpointConfig") or {}).get("Aliases") or []
             running = container["State"]["Running"]
             container["NetworkSettings"]["Networks"][record["Name"]] = {
-                "IPAddress": self._address(record["Name"], 200) if running else "", "NetworkID": record["Id"], "Aliases": aliases}
+                "IPAddress": self._address(record["Name"], 200) if running else "",
+                "NetworkID": record["Id"],
+                "Aliases": aliases,
+            }
             return 200, None, {}
         if method == "POST" and action == "disconnect":
             container = self._find_container(body["Container"])
@@ -569,15 +755,36 @@ class FakeDocker:
     def _pull(self, query):
         ref = query.get("fromImage", "")
         if self.pull_error:
-            return 200, _Stream([json.dumps({"status": "Pulling from x"}).encode(),
-                                 json.dumps({"errorDetail": {"message": self.pull_error},
-                                             "error": self.pull_error}).encode()]), {}
+            return (
+                200,
+                _Stream(
+                    [
+                        json.dumps({"status": "Pulling from x"}).encode(),
+                        json.dumps(
+                            {
+                                "errorDetail": {"message": self.pull_error},
+                                "error": self.pull_error,
+                            }
+                        ).encode(),
+                    ]
+                ),
+                {},
+            )
         if ref not in self.registry:
-            return 404, {"message": f"manifest for {ref} not found: manifest unknown"}, {}
+            return (
+                404,
+                {"message": f"manifest for {ref} not found: manifest unknown"},
+                {},
+            )
         lines = [json.dumps({"status": "Pulling from x"}).encode()]
         if self.pull_delay:
-            lines += [json.dumps({"status": "Downloading", "id": str(index)}).encode() for index in range(600)]
-        lines += [json.dumps({"status": "Digest: " + ref.split("@", 1)[1]}).encode(),
-                  json.dumps({"status": "Status: Downloaded newer image"}).encode()]
+            lines += [
+                json.dumps({"status": "Downloading", "id": str(index)}).encode()
+                for index in range(600)
+            ]
+        lines += [
+            json.dumps({"status": "Digest: " + ref.split("@", 1)[1]}).encode(),
+            json.dumps({"status": "Status: Downloaded newer image"}).encode(),
+        ]
         self.images[ref] = dict(self.registry[ref])
         return 200, _Stream(lines, self.pull_delay), {}

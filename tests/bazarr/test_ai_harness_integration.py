@@ -1,5 +1,6 @@
 # coding=utf-8
 """Integration tests for AI Harness managed service, encrypted store, lease wiring, and REST API."""
+
 from __future__ import annotations
 
 import hashlib
@@ -19,7 +20,11 @@ from provider_hub import capabilities, endpoints
 from provider_hub.runtime import front as front_server
 from provider_hub.runtime import oci as oci_module
 from provider_hub.runtime.pool import PoolLimits, WorkerPool
-from provider_hub.runtime.testing.fake_docker import FakeDocker, digest_of, forbid_real_sockets
+from provider_hub.runtime.testing.fake_docker import (
+    FakeDocker,
+    digest_of,
+    forbid_real_sockets,
+)
 from subtitles.tools.translate.runtime import ai_harness, worker_binding
 from subtitles.tools.translate.runtime.settings_service import ProbeRequest
 from subtitles.tools.translate.runtime.store import TranslatorStore
@@ -51,7 +56,9 @@ def _start_front_with_harness(tmp_path: Path):
         bearer_token="",
         runner=lambda argv, *, env, cwd, stdin_text, timeout: (
             0,
-            json.dumps({"result": "hola", "usage": {"input_tokens": 5, "output_tokens": 3}}),
+            json.dumps(
+                {"result": "hola", "usage": {"input_tokens": 5, "output_tokens": 3}}
+            ),
             "",
         ),
     )
@@ -70,8 +77,12 @@ def _start_front_with_harness(tmp_path: Path):
         upstream_timeout=30.0,
     )
     lease_set = front_server.LeaseSet()
-    proxy = front_server.FrontServer(("127.0.0.1", 0), cfg, lease_set, role=front_server.ROLE_PROXY)
-    admin = front_server.FrontServer(("127.0.0.1", 0), cfg, lease_set, role=front_server.ROLE_ADMIN)
+    proxy = front_server.FrontServer(
+        ("127.0.0.1", 0), cfg, lease_set, role=front_server.ROLE_PROXY
+    )
+    admin = front_server.FrontServer(
+        ("127.0.0.1", 0), cfg, lease_set, role=front_server.ROLE_ADMIN
+    )
     threading.Thread(target=proxy.serve_forever, daemon=True).start()
     threading.Thread(target=admin.serve_forever, daemon=True).start()
 
@@ -96,7 +107,14 @@ def _start_front_with_harness(tmp_path: Path):
     return harness_state, upstream, proxy, admin
 
 
-def _http_req(port: int, method: str, path: str, *, body: dict | None = None, headers: dict | None = None) -> tuple[int, dict]:
+def _http_req(
+    port: int,
+    method: str,
+    path: str,
+    *,
+    body: dict | None = None,
+    headers: dict | None = None,
+) -> tuple[int, dict]:
     conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
     try:
         req_headers = {"Connection": "close"}
@@ -123,7 +141,11 @@ def test_front_ai_harness_profile_allowlists_routes_and_rejects_others(tmp_path)
         # Missing or wrong lease tokens fail closed.
         status, _ = _http_req(proxy.server_port, "GET", "/v1/models")
         assert status == 401
-        status, _ = _http_req(proxy.server_port, "GET", "/l/wrong-token-value-12345678901234567890/v1/models")
+        status, _ = _http_req(
+            proxy.server_port,
+            "GET",
+            "/l/wrong-token-value-12345678901234567890/v1/models",
+        )
         assert status == 401
 
         # Allowlisted paths proxy cleanly under a valid lease token.
@@ -145,7 +167,10 @@ def test_front_ai_harness_profile_allowlists_routes_and_rejects_others(tmp_path)
             proxy.server_port,
             "POST",
             f"{prefix}/v1/chat/completions",
-            body={"model": "claude/sonnet", "messages": [{"role": "user", "content": "hi"}]},
+            body={
+                "model": "claude/sonnet",
+                "messages": [{"role": "user", "content": "hi"}],
+            },
         )
         assert status == 200 and payload["choices"][0]["message"]["content"] == "hola"
 
@@ -155,7 +180,9 @@ def test_front_ai_harness_profile_allowlists_routes_and_rejects_others(tmp_path)
         # Non-allowlisted routes/methods never reach upstream.
         status, _ = _http_req(proxy.server_port, "GET", f"{prefix}/admin")
         assert status == 404
-        status, _ = _http_req(proxy.server_port, "GET", f"{prefix}/auth/codex/status/../etc")
+        status, _ = _http_req(
+            proxy.server_port, "GET", f"{prefix}/auth/codex/status/../etc"
+        )
         assert status == 404
         status, _ = _http_req(proxy.server_port, "GET", f"{prefix}/auth/claude/sync")
         assert status == 405
@@ -170,7 +197,9 @@ def test_front_ai_harness_profile_allowlists_routes_and_rejects_others(tmp_path)
 
 def test_oci_ai_harness_spec_and_managed_service_front_profile(tmp_path, monkeypatch):
     digest = digest_of("ai-harness-img")
-    spec = oci_module.ai_harness_spec("ai_harness", "ghcr.io/lavx/bazarr-ai-harness", digest)
+    spec = oci_module.ai_harness_spec(
+        "ai_harness", "ghcr.io/lavx/bazarr-ai-harness", digest
+    )
     assert spec.port == 8195
     assert spec.read_only_rootfs is True
     assert spec.tmpfs == (("/tmp", 512 * oci_module.MIB),)
@@ -234,7 +263,9 @@ def test_oci_ai_harness_spec_and_managed_service_front_profile(tmp_path, monkeyp
         monkeypatch.setattr(managed_services, "FrontRuntime", StubFrontRuntime)
         pool = WorkerPool(PoolLimits(tick=0.05), autostart=False, config_dir=tmp_path)
         try:
-            spec_built = managed_services.build_service_spec(parse_plugin_manifest(manifest))
+            spec_built = managed_services.build_service_spec(
+                parse_plugin_manifest(manifest)
+            )
             assert spec_built.port == 8195
 
             service = managed_services.ManagedOciService(
@@ -258,7 +289,10 @@ def test_oci_ai_harness_spec_and_managed_service_front_profile(tmp_path, monkeyp
     monkeypatch.setenv(endpoints.AI_HARNESS_ENV, "http://127.0.0.1:8195")
     resolved = capabilities.resolve(
         capabilities.AI_HARNESS,
-        {"trusted": True, "manifest": {"kind": "translator", "requires": [capabilities.AI_HARNESS]}},
+        {
+            "trusted": True,
+            "manifest": {"kind": "translator", "requires": [capabilities.AI_HARNESS]},
+        },
     )
     assert resolved.capability == capabilities.AI_HARNESS
     assert resolved.source == "env" and resolved.ready is True
@@ -282,7 +316,9 @@ def test_encrypted_store_and_lease_credential_sync(tmp_path, monkeypatch):
     loaded = ai_harness.load_harness_credentials("claude", config_dir=tmp_path)
     assert loaded == {"method": "oauth", "token": secret}
 
-    harness_state = SERVER_MOD.HarnessState(state_dir=tmp_path / "srv", bearer_token="ext-bearer-tok")
+    harness_state = SERVER_MOD.HarnessState(
+        state_dir=tmp_path / "srv", bearer_token="ext-bearer-tok"
+    )
     srv = SERVER_MOD.HarnessServer(("127.0.0.1", 0), harness_state)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     try:
@@ -296,18 +332,29 @@ def test_encrypted_store_and_lease_credential_sync(tmp_path, monkeypatch):
         conn_cfg = {
             "id": "c1",
             "type": "openai_compatible",
-            "settings": {"base_url": ai_harness.MANAGED_HARNESS_URL, "model": "claude/sonnet"},
+            "settings": {
+                "base_url": ai_harness.MANAGED_HARNESS_URL,
+                "model": "claude/sonnet",
+            },
         }
         secrets_out = {}
         monkeypatch.setattr(
             ai_harness,
             "open_translation_lease",
-            lambda *a, **kw: _orig_open(*a, settings=settings_stub, config_dir=tmp_path),
+            lambda *a, **kw: _orig_open(
+                *a, settings=settings_stub, config_dir=tmp_path
+            ),
         )
         with ai_harness.leased_connection(conn_cfg, secrets_out):
-            assert conn_cfg["settings"]["base_url"] == f"http://127.0.0.1:{srv.server_address[1]}/v1"
+            assert (
+                conn_cfg["settings"]["base_url"]
+                == f"http://127.0.0.1:{srv.server_address[1]}/v1"
+            )
             assert secrets_out["api_key"] == "ext-bearer-tok"
-            assert harness_state.auth_status()["harnesses"]["claude"]["authenticated"] is True
+            assert (
+                harness_state.auth_status()["harnesses"]["claude"]["authenticated"]
+                is True
+            )
 
         # First-class harness backend types lease with sentinel base_url or omitted base_url.
         for backend_type, model_id in (
@@ -318,24 +365,40 @@ def test_encrypted_store_and_lease_credential_sync(tmp_path, monkeypatch):
             cfg_sentinel = {
                 "id": f"s-{backend_type}",
                 "type": backend_type,
-                "settings": {"base_url": ai_harness.MANAGED_HARNESS_URL, "model": model_id},
+                "settings": {
+                    "base_url": ai_harness.MANAGED_HARNESS_URL,
+                    "model": model_id,
+                },
             }
             sec_s: dict[str, str] = {}
             with ai_harness.leased_connection(cfg_sentinel, sec_s):
-                assert cfg_sentinel["settings"]["base_url"] == f"http://127.0.0.1:{srv.server_address[1]}/v1"
+                assert (
+                    cfg_sentinel["settings"]["base_url"]
+                    == f"http://127.0.0.1:{srv.server_address[1]}/v1"
+                )
                 assert sec_s["api_key"] == "ext-bearer-tok"
 
-            cfg_omitted = {"id": f"o-{backend_type}", "type": backend_type, "settings": {"model": model_id}}
+            cfg_omitted = {
+                "id": f"o-{backend_type}",
+                "type": backend_type,
+                "settings": {"model": model_id},
+            }
             sec_o: dict[str, str] = {}
             with ai_harness.leased_connection(cfg_omitted, sec_o):
-                assert cfg_omitted["settings"]["base_url"] == f"http://127.0.0.1:{srv.server_address[1]}/v1"
+                assert (
+                    cfg_omitted["settings"]["base_url"]
+                    == f"http://127.0.0.1:{srv.server_address[1]}/v1"
+                )
                 assert sec_o["api_key"] == "ext-bearer-tok"
 
         # Custom non-sentinel base_url on a harness backend is left untouched.
         cfg_custom = {
             "id": "custom-oc",
             "type": "opencode",
-            "settings": {"base_url": "http://127.0.0.1:9999/v1", "model": "opencode/big-pickle"},
+            "settings": {
+                "base_url": "http://127.0.0.1:9999/v1",
+                "model": "opencode/big-pickle",
+            },
         }
         sec_c = {"api_key": "user-custom-key"}
         with ai_harness.leased_connection(cfg_custom, sec_c):
@@ -363,7 +426,9 @@ def test_harness_ports_and_dispatcher_probe_rewriting(tmp_path, monkeypatch):
     class FakePort:
         def call(self, plugin_id, op, params, secrets, *, timeout, context=None):
             captured["op"] = op
-            captured["base_url"] = params["config"]["connection"]["settings"]["base_url"]
+            captured["base_url"] = params["config"]["connection"]["settings"][
+                "base_url"
+            ]
             captured["api_key"] = secrets.get("api_key")
             return SimpleNamespace(result={"ok": True, "message": "ok"}, data=b"")
 
@@ -395,7 +460,11 @@ def test_harness_ports_and_dispatcher_probe_rewriting(tmp_path, monkeypatch):
         monkeypatch.setattr(ai_harness, "open_translation_lease", fake_lease)
         res = probe.worker_probe(req)
         assert res["ok"] is True
-        assert captured == {"op": "test", "base_url": "http://127.0.0.1:19090/v1", "api_key": "lease-key"}
+        assert captured == {
+            "op": "test",
+            "base_url": "http://127.0.0.1:19090/v1",
+            "api_key": "lease-key",
+        }
 
         @contextmanager
         def failing_lease(*_a, **_kw):
@@ -404,7 +473,11 @@ def test_harness_ports_and_dispatcher_probe_rewriting(tmp_path, monkeypatch):
 
         monkeypatch.setattr(ai_harness, "open_translation_lease", failing_lease)
         refused = probe.worker_probe(req)
-        assert refused["ok"] is False and refused["sent"] is False and "not installed" in refused["message"]
+        assert (
+            refused["ok"] is False
+            and refused["sent"] is False
+            and "not installed" in refused["message"]
+        )
     finally:
         workers.unbind()
 
@@ -428,9 +501,18 @@ def test_harness_ports_and_dispatcher_probe_rewriting(tmp_path, monkeypatch):
         "settings": {
             "fields": [],
             "backend_types": {
-                "claude_code": {"label": "Claude Code", "fields": [{"key": "model", "type": "options"}]},
-                "codex_cli": {"label": "Codex CLI", "fields": [{"key": "model", "type": "options"}]},
-                "opencode": {"label": "OpenCode", "fields": [{"key": "model", "type": "options"}]},
+                "claude_code": {
+                    "label": "Claude Code",
+                    "fields": [{"key": "model", "type": "options"}],
+                },
+                "codex_cli": {
+                    "label": "Codex CLI",
+                    "fields": [{"key": "model", "type": "options"}],
+                },
+                "opencode": {
+                    "label": "OpenCode",
+                    "fields": [{"key": "model", "type": "options"}],
+                },
             },
         },
         "dependencies": {"requirements": []},
@@ -447,10 +529,14 @@ def test_harness_ports_and_dispatcher_probe_rewriting(tmp_path, monkeypatch):
     }
     fake_inst = SimpleNamespace(manifest=sample_manifest)
     fake_store = SimpleNamespace(
-        list_instances=lambda: [SimpleNamespace(id=1, plugin_id="ai_translator", enabled=True)],
+        list_instances=lambda: [
+            SimpleNamespace(id=1, plugin_id="ai_translator", enabled=True)
+        ],
         settings_of=lambda _obj: {},
         list_connections=lambda _iid: [
-            SimpleNamespace(id=10, enabled=True, plugin_id="ai_translator", backend_type="opencode"),
+            SimpleNamespace(
+                id=10, enabled=True, plugin_id="ai_translator", backend_type="opencode"
+            ),
         ],
     )
     tw = worker_binding.TranslatorWorkers(
@@ -470,7 +556,9 @@ def test_harness_ports_and_dispatcher_probe_rewriting(tmp_path, monkeypatch):
     import sqlalchemy as sa
     from sqlalchemy.orm import scoped_session, sessionmaker
 
-    opt_engine = sa.create_engine(f"sqlite:///{tmp_path / 'opts.db'}", connect_args={"timeout": 30})
+    opt_engine = sa.create_engine(
+        f"sqlite:///{tmp_path / 'opts.db'}", connect_args={"timeout": 30}
+    )
     app_database.Base.metadata.create_all(opt_engine)
     opt_session = scoped_session(sessionmaker(bind=opt_engine))
     monkeypatch.setattr(app_database, "database", opt_session)
@@ -479,37 +567,68 @@ def test_harness_ports_and_dispatcher_probe_rewriting(tmp_path, monkeypatch):
     class OptionsFakePort:
         def call(self, plugin_id, op, params, secrets, *, timeout, context=None):
             opt_captured["op"] = op
-            opt_captured["base_url"] = params["config"]["connection"]["settings"]["base_url"]
+            opt_captured["base_url"] = params["config"]["connection"]["settings"][
+                "base_url"
+            ]
             opt_captured["api_key"] = secrets.get("api_key")
             opt_captured["timeout"] = timeout
-            return SimpleNamespace(result=[{"value": "opencode/big-pickle", "label": "Big Pickle", "context_length": 200000}], data=b"")
+            return SimpleNamespace(
+                result=[
+                    {
+                        "value": "opencode/big-pickle",
+                        "label": "Big Pickle",
+                        "context_length": 200000,
+                    }
+                ],
+                data=b"",
+            )
 
     try:
         opt_store = TranslatorStore(opt_session, plugin_active=lambda _pid: True)
-        opt_inst = opt_store.create_instance("ai_translator", name="AI Subtitle Translator", settings_version=2, plugin_version="2.3.0")
+        opt_inst = opt_store.create_instance(
+            "ai_translator",
+            name="AI Subtitle Translator",
+            settings_version=2,
+            plugin_version="2.3.0",
+        )
         workers.bind(OptionsFakePort())
         monkeypatch.setattr(ai_harness, "open_translation_lease", fake_lease)
-        opts = probe.worker_options(opt_inst.id, "opencode", "model", {"base_url": ai_harness.MANAGED_HARNESS_URL})
+        opts = probe.worker_options(
+            opt_inst.id,
+            "opencode",
+            "model",
+            {"base_url": ai_harness.MANAGED_HARNESS_URL},
+        )
         assert opt_captured == {
             "op": "options",
             "base_url": "http://127.0.0.1:19090/v1",
             "api_key": "lease-key",
             "timeout": 35.0,
         }
-        assert opts == {"items": [{"value": "opencode/big-pickle", "label": "Big Pickle", "context_length": 200000}]}
+        assert opts == {
+            "items": [
+                {
+                    "value": "opencode/big-pickle",
+                    "label": "Big Pickle",
+                    "context_length": 200000,
+                }
+            ]
+        }
     finally:
         workers.unbind()
         opt_session.remove()
         opt_engine.dispose()
 
     # OpenRouter options carry prompt_price/completion_price; worker_options normalizes them for the form.
-    normalized = probe._normalize_option_item({
-        "id": "deepseek/deepseek-v4.1-flash-1017",
-        "name": "DeepSeek V4.1 Flash",
-        "prompt_price": 0.02,
-        "completion_price": 0.19999999999999998,
-        "context_length": 1048576,
-    })
+    normalized = probe._normalize_option_item(
+        {
+            "id": "deepseek/deepseek-v4.1-flash-1017",
+            "name": "DeepSeek V4.1 Flash",
+            "prompt_price": 0.02,
+            "completion_price": 0.19999999999999998,
+            "context_length": 1048576,
+        }
+    )
     assert normalized["price_input_per_million"] == 0.02
     assert normalized["price_output_per_million"] == 0.2
     assert normalized["sets"] == {
@@ -531,7 +650,12 @@ def test_harness_api_routes_status_auth_and_clear(tmp_path, monkeypatch):
     monkeypatch.setattr(app_args, "config_dir", str(tmp_path))
     monkeypatch.setattr(trans_runtime, "runtime_v2_enabled", lambda: True)
     monkeypatch.setattr(settings.auth, "apikey", "harness-api-test-key")
-    for key, value in {"enabled": False, "token": "", "jwt_secret": "", "file_id_secret": ""}.items():
+    for key, value in {
+        "enabled": False,
+        "token": "",
+        "jwt_secret": "",
+        "file_id_secret": "",
+    }.items():
         monkeypatch.setattr(settings.compat_endpoint, key, value)
 
     monkeypatch.setattr("provider_hub.state.load_state", lambda: {"installations": {}})
@@ -559,13 +683,32 @@ def test_harness_api_routes_status_auth_and_clear(tmp_path, monkeypatch):
         headers=hdrs,
     )
     assert resp.status_code == 200
-    assert resp.get_json() == {"harness": "claude", "authenticated": True, "method": "oauth"}
-    status_after = client.get("/api/translation/harness/status", headers=hdrs).get_json()
-    assert status_after["harnesses"]["claude"] == {"authenticated": True, "method": "oauth"}
+    assert resp.get_json() == {
+        "harness": "claude",
+        "authenticated": True,
+        "method": "oauth",
+    }
+    status_after = client.get(
+        "/api/translation/harness/status", headers=hdrs
+    ).get_json()
+    assert status_after["harnesses"]["claude"] == {
+        "authenticated": True,
+        "method": "oauth",
+    }
 
     # 3. Removed /models and /connect routes are no longer registered.
-    assert client.get("/api/translation/harness/claude/models", headers=hdrs).status_code == 404
-    assert client.post("/api/translation/harness/claude/connect", json={"model": "claude/haiku"}, headers=hdrs).status_code == 404
+    assert (
+        client.get("/api/translation/harness/claude/models", headers=hdrs).status_code
+        == 404
+    )
+    assert (
+        client.post(
+            "/api/translation/harness/claude/connect",
+            json={"model": "claude/haiku"},
+            headers=hdrs,
+        ).status_code
+        == 404
+    )
 
     # 4. Device auth without installed/external harness returns 503 with clean refusal.
     monkeypatch.setattr(ai_harness.leases, "open_managed", lambda *a, **kw: None)
@@ -576,7 +719,10 @@ def test_harness_api_routes_status_auth_and_clear(tmp_path, monkeypatch):
     raw_store = ai_harness.auth_store_path(tmp_path)
     doc = json.loads(raw_store.read_text(encoding="utf-8"))
     doc["harnesses"]["corrupt"] = doc["harnesses"].pop("claude")
-    doc["harnesses"]["claude"] = {"method": "oauth", "payload": "enc:v1:invalid-corrupted-ciphertext"}
+    doc["harnesses"]["claude"] = {
+        "method": "oauth",
+        "payload": "enc:v1:invalid-corrupted-ciphertext",
+    }
     raw_store.write_text(json.dumps(doc), encoding="utf-8")
     resp = client.get("/api/translation/harness/status", headers=hdrs)
     assert resp.status_code == 200
@@ -589,24 +735,50 @@ def test_harness_api_routes_status_auth_and_clear(tmp_path, monkeypatch):
     assert resp.get_json()["harnesses"]["claude"]["authenticated"] is False
 
     # 7. Validation checks: non-string external_token.
-    assert client.put("/api/translation/harness/config", json={"external_url": "http://127.0.0.1:8195", "external_token": 42}, headers=hdrs).status_code == 400
+    assert (
+        client.put(
+            "/api/translation/harness/config",
+            json={"external_url": "http://127.0.0.1:8195", "external_token": 42},
+            headers=hdrs,
+        ).status_code
+        == 400
+    )
 
     # 8. Config persistence uses write_config() and write-only secret registry covers endpoints.ai_harness_v1_token.
     assert "endpoints.ai_harness_v1_token" in secret_registry.WRITE_ONLY_SECRETS
     monkeypatch.setattr(app_config, "write_config", lambda **_kw: True)
-    ai_harness.save_harness_token("codex", {"auth_json": {"OPENAI_API_KEY": "sk-codex-uppercase-123456"}}, config_dir=tmp_path)
+    ai_harness.save_harness_token(
+        "codex",
+        {"auth_json": {"OPENAI_API_KEY": "sk-codex-uppercase-123456"}},
+        config_dir=tmp_path,
+    )
     scrubbed = scrub_text("leak sk-codex-uppercase-123456 end")
     assert "sk-codex-uppercase-123456" not in scrubbed and "***" in scrubbed
 
     resp = client.put(
         "/api/translation/harness/config",
-        json={"external_url": "http://127.0.0.1:8195", "external_token": "ext-secret-value-1234"},
+        json={
+            "external_url": "http://127.0.0.1:8195",
+            "external_token": "ext-secret-value-1234",
+        },
         headers=hdrs,
     )
-    assert resp.status_code == 200 and resp.get_json() == {"external_url": "http://127.0.0.1:8195", "has_token": True}
+    assert resp.status_code == 200 and resp.get_json() == {
+        "external_url": "http://127.0.0.1:8195",
+        "has_token": True,
+    }
     assert endpoints.ai_harness_token(settings) == "ext-secret-value-1234"
-    assert "ai_harness_v1_token" not in (app_config.get_settings().get("endpoints") or {})
-    assert client.put("/api/translation/harness/config", json={"external_url": "", "clear_token": True}, headers=hdrs).get_json()["has_token"] is False
+    assert "ai_harness_v1_token" not in (
+        app_config.get_settings().get("endpoints") or {}
+    )
+    assert (
+        client.put(
+            "/api/translation/harness/config",
+            json={"external_url": "", "clear_token": True},
+            headers=hdrs,
+        ).get_json()["has_token"]
+        is False
+    )
 
 
 def test_migrate_legacy_harness_connections(tmp_path):
@@ -615,12 +787,19 @@ def test_migrate_legacy_harness_connections(tmp_path):
     from app.database import TableTranslatorConnection
     from sqlalchemy.orm import scoped_session, sessionmaker
 
-    eng = sa.create_engine(f"sqlite:///{tmp_path / 'mig.db'}", connect_args={"timeout": 30})
+    eng = sa.create_engine(
+        f"sqlite:///{tmp_path / 'mig.db'}", connect_args={"timeout": 30}
+    )
     app_database.Base.metadata.create_all(eng)
     session = scoped_session(sessionmaker(bind=eng))
     try:
         store = TranslatorStore(session, plugin_active=lambda _pid: True)
-        inst = store.create_instance("ai_translator", name="AI Subtitle Translator", settings_version=2, plugin_version="2.3.0")
+        inst = store.create_instance(
+            "ai_translator",
+            name="AI Subtitle Translator",
+            settings_version=2,
+            plugin_version="2.3.0",
+        )
 
         rows = [
             TableTranslatorConnection(
@@ -628,13 +807,15 @@ def test_migrate_legacy_harness_connections(tmp_path):
                 position=0,
                 backend_type="openai_compatible",
                 model="claude/haiku",
-                settings_json=json.dumps({
-                    "preset": "custom",
-                    "base_url": ai_harness.MANAGED_HARNESS_URL,
-                    "model": "claude/haiku",
-                    "parallel_batches": 1,
-                    "max_tokens": 8192,
-                }),
+                settings_json=json.dumps(
+                    {
+                        "preset": "custom",
+                        "base_url": ai_harness.MANAGED_HARNESS_URL,
+                        "model": "claude/haiku",
+                        "parallel_batches": 1,
+                        "max_tokens": 8192,
+                    }
+                ),
                 enabled=1,
                 revision=1,
             ),
@@ -643,11 +824,13 @@ def test_migrate_legacy_harness_connections(tmp_path):
                 position=1,
                 backend_type="openai_compatible",
                 model="codex/gpt-6-luna",
-                settings_json=json.dumps({
-                    "preset": "custom",
-                    "base_url": ai_harness.MANAGED_HARNESS_URL,
-                    "parallel_batches": 1,
-                }),
+                settings_json=json.dumps(
+                    {
+                        "preset": "custom",
+                        "base_url": ai_harness.MANAGED_HARNESS_URL,
+                        "parallel_batches": 1,
+                    }
+                ),
                 enabled=1,
                 revision=2,
             ),
@@ -656,11 +839,13 @@ def test_migrate_legacy_harness_connections(tmp_path):
                 position=2,
                 backend_type="openai_compatible",
                 model="opencode/big-pickle",
-                settings_json=json.dumps({
-                    "preset": "custom",
-                    "base_url": ai_harness.MANAGED_HARNESS_URL,
-                    "parallel_batches": 1,
-                }),
+                settings_json=json.dumps(
+                    {
+                        "preset": "custom",
+                        "base_url": ai_harness.MANAGED_HARNESS_URL,
+                        "parallel_batches": 1,
+                    }
+                ),
                 enabled=1,
                 revision=1,
             ),
@@ -669,11 +854,13 @@ def test_migrate_legacy_harness_connections(tmp_path):
                 position=3,
                 backend_type="openai_compatible",
                 model="qwen2.5",
-                settings_json=json.dumps({
-                    "preset": "lmstudio",
-                    "base_url": "http://127.0.0.1:1234/v1",
-                    "parallel_batches": 1,
-                }),
+                settings_json=json.dumps(
+                    {
+                        "preset": "lmstudio",
+                        "base_url": "http://127.0.0.1:1234/v1",
+                        "parallel_batches": 1,
+                    }
+                ),
                 enabled=1,
                 revision=1,
             ),
@@ -682,7 +869,9 @@ def test_migrate_legacy_harness_connections(tmp_path):
         session.commit()
 
         count = ai_harness.migrate_legacy_harness_connections(
-            store, inst.id, ("claude_code", "codex_cli", "opencode", "openai_compatible")
+            store,
+            inst.id,
+            ("claude_code", "codex_cli", "opencode", "openai_compatible"),
         )
         assert count == 3
 
@@ -700,9 +889,14 @@ def test_migrate_legacy_harness_connections(tmp_path):
         assert store.settings_of(by_model["qwen2.5"])["preset"] == "lmstudio"
 
         # Idempotent on repeated calls.
-        assert ai_harness.migrate_legacy_harness_connections(
-            store, inst.id, ("claude_code", "codex_cli", "opencode", "openai_compatible")
-        ) == 0
+        assert (
+            ai_harness.migrate_legacy_harness_connections(
+                store,
+                inst.id,
+                ("claude_code", "codex_cli", "opencode", "openai_compatible"),
+            )
+            == 0
+        )
     finally:
         session.remove()
         eng.dispose()

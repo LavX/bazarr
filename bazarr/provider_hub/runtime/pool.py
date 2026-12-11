@@ -253,7 +253,13 @@ from ..sandbox import (
 )
 from .errors import HandshakeError, RequestError, SessionError
 from .frames import Codes, is_secrets
-from .session import HostCall, RequestHandle, RequestResult, SessionLimits, WorkerSession
+from .session import (
+    HostCall,
+    RequestHandle,
+    RequestResult,
+    SessionLimits,
+    WorkerSession,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -298,10 +304,16 @@ SHM_MIN_HOLDER_BYTES = 1 * MIB
 SHM_SHARE_DIVISOR = 4  # a quarter of the shortfall
 
 # Allowances for one sweep of one worker reading its /proc (see ``SampleBudget``).
-SAMPLE_SECONDS = 2 * FOLDER_SCAN_SECONDS  # wall time for all of one worker's reading in one sweep
-SAMPLE_MAX_ENTRIES = 1_000_000  # records read in all: mappings, descriptors, threads, processes
+SAMPLE_SECONDS = (
+    2 * FOLDER_SCAN_SECONDS
+)  # wall time for all of one worker's reading in one sweep
+SAMPLE_MAX_ENTRIES = (
+    1_000_000  # records read in all: mappings, descriptors, threads, processes
+)
 SAMPLE_MAX_BYTES = 128 * 1024 * 1024  # text read in all from /proc files
-SAMPLE_MAX_KEPT = 100_000  # records the pass may hold in memory at once (sets and dicts it builds)
+SAMPLE_MAX_KEPT = (
+    100_000  # records the pass may hold in memory at once (sets and dicts it builds)
+)
 
 # Longest polite window a stop may ask for: the shutdown frame cannot carry more.
 MAX_CLOSE_GRACE = 600
@@ -390,10 +402,13 @@ _QUOTED_PATH = re.compile(r"(?P<q>[\"'`])/(?:(?!(?P=q))[^\n])*(?P=q)")
 # (``/tmp/provider files``) cannot be told from prose, and its tail stays visible.
 _PATH_IN_TEXT = re.compile(
     r"(?<![\w:/.])/" + _PATH_CHARS + r"+(?:/" + _PATH_CHARS + r"*)*"
-    r"(?: +" + _PATH_CHARS + r"+(?:/" + _PATH_CHARS + r"*)+)*")
+    r"(?: +" + _PATH_CHARS + r"+(?:/" + _PATH_CHARS + r"*)+)*"
+)
 
 
-def _log_failure(message: str, error: BaseException, level: int = logging.DEBUG) -> None:
+def _log_failure(
+    message: str, error: BaseException, level: int = logging.DEBUG
+) -> None:
     """Log that something failed, with the exception's type and nothing else.
 
     A callback, a sink or a close can fail with a message (and a traceback with
@@ -405,7 +420,9 @@ def _log_failure(message: str, error: BaseException, level: int = logging.DEBUG)
 
 def _public_text(text) -> str:
     """Error text safe for a status page: filesystem paths removed, length bounded."""
-    text = _QUOTED_PATH.sub(lambda match: match.group("q") + "<path>" + match.group("q"), str(text))
+    text = _QUOTED_PATH.sub(
+        lambda match: match.group("q") + "<path>" + match.group("q"), str(text)
+    )
     return _PATH_IN_TEXT.sub("<path>", text)[:300]
 
 
@@ -445,8 +462,16 @@ class WorkerRuntime(Protocol):
 
     def start(self) -> Any: ...
 
-    def submit(self, op, params=None, *, timeout=None, max_result_bytes=None, secrets=None,
-               on_progress=None) -> RequestHandle: ...
+    def submit(
+        self,
+        op,
+        params=None,
+        *,
+        timeout=None,
+        max_result_bytes=None,
+        secrets=None,
+        on_progress=None,
+    ) -> RequestHandle: ...
 
     def request(self, op, params=None, *, timeout=None, **kwargs) -> RequestResult: ...
 
@@ -515,7 +540,11 @@ class WorkerDefinition:
         return self.cap_key or self.key
 
     def memory_limit(self) -> int:
-        return self.memory_limit_bytes if self.memory_limit_bytes else memory_limit_for(self.kind)
+        return (
+            self.memory_limit_bytes
+            if self.memory_limit_bytes
+            else memory_limit_for(self.kind)
+        )
 
     def check(self) -> None:
         if not self.key or not isinstance(self.key, str):
@@ -570,9 +599,16 @@ class PoolLimits:
         # The grace goes into a shutdown frame, which only carries whole
         # milliseconds up to a bound; refuse what the frame could not hold.
         grace = self.close_grace
-        if (isinstance(grace, bool) or not isinstance(grace, (int, float)) or not math.isfinite(grace)
-                or grace < 0 or grace > MAX_CLOSE_GRACE):
-            raise ValueError("close_grace must be a number of seconds from 0 to %d" % MAX_CLOSE_GRACE)
+        if (
+            isinstance(grace, bool)
+            or not isinstance(grace, (int, float))
+            or not math.isfinite(grace)
+            or grace < 0
+            or grace > MAX_CLOSE_GRACE
+        ):
+            raise ValueError(
+                "close_grace must be a number of seconds from 0 to %d" % MAX_CLOSE_GRACE
+            )
 
 
 @dataclass(frozen=True)
@@ -627,8 +663,13 @@ class SampleBudget:
 
     __slots__ = ("deadline", "entries", "nbytes", "kept", "exhausted", "_ticks")
 
-    def __init__(self, seconds: "float | None" = SAMPLE_SECONDS, entries: int = SAMPLE_MAX_ENTRIES,
-                 nbytes: int = SAMPLE_MAX_BYTES, kept: int = SAMPLE_MAX_KEPT) -> None:
+    def __init__(
+        self,
+        seconds: "float | None" = SAMPLE_SECONDS,
+        entries: int = SAMPLE_MAX_ENTRIES,
+        nbytes: int = SAMPLE_MAX_BYTES,
+        kept: int = SAMPLE_MAX_KEPT,
+    ) -> None:
         self.deadline = None if seconds is None else time.monotonic() + seconds
         self.entries = entries
         self.nbytes = nbytes
@@ -637,7 +678,11 @@ class SampleBudget:
         self._ticks = 0
 
     def expired(self) -> bool:
-        if not self.exhausted and self.deadline is not None and time.monotonic() > self.deadline:
+        if (
+            not self.exhausted
+            and self.deadline is not None
+            and time.monotonic() > self.deadline
+        ):
             self.exhausted = True
         return self.exhausted
 
@@ -662,8 +707,13 @@ class SampleBudget:
         return not self.exhausted
 
 
-def _bounded_lines(path: str, max_bytes: int = PROC_MAX_BYTES, max_lines: int = PROC_MAX_LINES,
-                   max_seconds: float = FOLDER_SCAN_SECONDS, budget: "SampleBudget | None" = None):
+def _bounded_lines(
+    path: str,
+    max_bytes: int = PROC_MAX_BYTES,
+    max_lines: int = PROC_MAX_LINES,
+    max_seconds: float = FOLDER_SCAN_SECONDS,
+    budget: "SampleBudget | None" = None,
+):
     """Lines of a /proc file one at a time, never holding more than a line.
 
     Raises ``_ProcOverflow`` (an ``OSError``) when the file passes ``max_bytes``,
@@ -681,9 +731,13 @@ def _bounded_lines(path: str, max_bytes: int = PROC_MAX_BYTES, max_lines: int = 
                 return
             total += len(raw)
             count += 1
-            if (len(raw) > PROC_LINE_LIMIT or total > max_bytes or count > max_lines
-                    or time.monotonic() > deadline
-                    or (budget is not None and not budget.spend(1, len(raw)))):
+            if (
+                len(raw) > PROC_LINE_LIMIT
+                or total > max_bytes
+                or count > max_lines
+                or time.monotonic() > deadline
+                or (budget is not None and not budget.spend(1, len(raw)))
+            ):
                 raise _ProcOverflow(path)
             yield raw.decode("utf-8", "surrogateescape").rstrip("\n")
 
@@ -692,7 +746,9 @@ def _read_kb(path: str, *names: str, budget: "SampleBudget | None" = None) -> di
     found: dict = {}
     wanted = set(names)
     # status and smaps_rollup are a few kilobytes; an enormous one is not honest.
-    for line in _bounded_lines(path, max_bytes=256 * 1024, max_lines=4096, budget=budget):
+    for line in _bounded_lines(
+        path, max_bytes=256 * 1024, max_lines=4096, budget=budget
+    ):
         name, _, rest = line.partition(":")
         if name in wanted:
             try:
@@ -705,7 +761,9 @@ def _read_kb(path: str, *names: str, budget: "SampleBudget | None" = None) -> di
 PARENT_MAP_LIMIT = 32768
 
 
-def _children_of(pid: int, budget: "SampleBudget | None" = None) -> tuple[list[int] | None, bool]:
+def _children_of(
+    pid: int, budget: "SampleBudget | None" = None
+) -> tuple[list[int] | None, bool]:
     """Direct children from the kernel's per-thread children lists: ``(children or None, incomplete)``.
 
     None means the lists are not available here (the caller scans ``/proc``
@@ -727,9 +785,17 @@ def _children_of(pid: int, budget: "SampleBudget | None" = None) -> tuple[list[i
                 if budget is not None and not budget.spend():
                     # The sweep's allowance is gone: the children of the threads not read are unknown.
                     return found, True
-                limit = PROC_MAX_BYTES if budget is None else min(PROC_MAX_BYTES, max(budget.nbytes, 0))
+                limit = (
+                    PROC_MAX_BYTES
+                    if budget is None
+                    else min(PROC_MAX_BYTES, max(budget.nbytes, 0))
+                )
                 try:
-                    with open("/proc/%d/task/%s/children" % (pid, thread.name), "r", encoding="ascii") as handle:
+                    with open(
+                        "/proc/%d/task/%s/children" % (pid, thread.name),
+                        "r",
+                        encoding="ascii",
+                    ) as handle:
                         text = handle.read(limit + 1)
                     if budget is not None and not budget.spend(0, len(text)):
                         return found, True
@@ -753,8 +819,9 @@ def _children_of(pid: int, budget: "SampleBudget | None" = None) -> tuple[list[i
     return (found if readable else None), incomplete
 
 
-def _parent_map(limit: int = PARENT_MAP_LIMIT, budget: "SampleBudget | None" = None
-                ) -> tuple[dict[int, list[int]], bool]:
+def _parent_map(
+    limit: int = PARENT_MAP_LIMIT, budget: "SampleBudget | None" = None
+) -> tuple[dict[int, list[int]], bool]:
     """pid -> children by scanning /proc: ``(map, complete)``. The fallback when children lists are off.
 
     Not complete when the listing is cut at ``limit`` entries, cannot be read, or a
@@ -777,7 +844,9 @@ def _parent_map(limit: int = PARENT_MAP_LIMIT, budget: "SampleBudget | None" = N
         if budget is not None and not budget.keep():
             return tree, False
         try:
-            with open("/proc/%s/stat" % name, "r", encoding="ascii", errors="replace") as handle:
+            with open(
+                "/proc/%s/stat" % name, "r", encoding="ascii", errors="replace"
+            ) as handle:
                 text = handle.read(PROC_LINE_LIMIT + 1)
             if len(text) > PROC_LINE_LIMIT:
                 complete = False
@@ -792,8 +861,13 @@ def _parent_map(limit: int = PARENT_MAP_LIMIT, budget: "SampleBudget | None" = N
     return tree, complete
 
 
-def _process_tree(root: int, max_processes: int, budget: "SampleBudget | None" = None, *,
-                  parents: dict[int, int] | None = None) -> tuple[list[int], bool]:
+def _process_tree(
+    root: int,
+    max_processes: int,
+    budget: "SampleBudget | None" = None,
+    *,
+    parents: dict[int, int] | None = None,
+) -> tuple[list[int], bool]:
     """The root and its descendants, and whether that list may be incomplete.
 
     Incomplete when the walk stopped at ``max_processes``, when a children list
@@ -856,9 +930,14 @@ def _descendant_identity(pid: int, budget: SampleBudget) -> tuple[int, int]:
         raise _ProcessTreeChanged from error
 
 
-def read_process_tree_memory(pid: int, max_processes: int = 256, skip_fds=(),
-                             budget: "SampleBudget | None" = None, *,
-                             expected_start: int | None = None) -> MemorySample | None:
+def read_process_tree_memory(
+    pid: int,
+    max_processes: int = 256,
+    skip_fds=(),
+    budget: "SampleBudget | None" = None,
+    *,
+    expected_start: int | None = None,
+) -> MemorySample | None:
     """Memory of a process and every descendant, from ``smaps_rollup``, plus the memfds they hold open.
 
     The sum uses ``Pss`` so pages shared between workers are not counted in
@@ -891,7 +970,9 @@ def read_process_tree_memory(pid: int, max_processes: int = 256, skip_fds=(),
             if attempt and _proc_identity(pid, budget)[1] != root_start:
                 return None  # the original root is gone
             try:
-                return _read_process_tree_memory_once(pid, root_start, max_processes, skip_fds, budget)
+                return _read_process_tree_memory_once(
+                    pid, root_start, max_processes, skip_fds, budget
+                )
             except _ProcessTreeChanged:
                 if budget.expired():
                     break
@@ -899,11 +980,14 @@ def read_process_tree_memory(pid: int, max_processes: int = 256, skip_fds=(),
         return None  # only the root's reads can raise these here
     except OSError:
         pass  # unreadable identity or exhausted allowance
-    return MemorySample(bytes=0, rss_bytes=0, processes=0, source="error", truncated=True)
+    return MemorySample(
+        bytes=0, rss_bytes=0, processes=0, source="error", truncated=True
+    )
 
 
-def _read_process_tree_memory_once(pid: int, root_start: int, max_processes: int,
-                                   skip_fds, budget: SampleBudget) -> MemorySample | None:
+def _read_process_tree_memory_once(
+    pid: int, root_start: int, max_processes: int, skip_fds, budget: SampleBudget
+) -> MemorySample | None:
     parents: dict[int, int] = {}
     members, truncated = _process_tree(pid, max_processes, budget, parents=parents)
     identities: dict[int, tuple[int, int]] = {}
@@ -924,7 +1008,9 @@ def _read_process_tree_memory_once(pid: int, root_start: int, max_processes: int
             truncated = True
             break
         try:
-            values = _read_kb("/proc/%d/smaps_rollup" % member, "Pss", "Rss", budget=budget)
+            values = _read_kb(
+                "/proc/%d/smaps_rollup" % member, "Pss", "Rss", budget=budget
+            )
             used = values.get("Pss", values.get("Rss"))
             rss = values.get("Rss", used)
             if used is None:
@@ -949,7 +1035,9 @@ def _read_process_tree_memory_once(pid: int, root_start: int, max_processes: int
         total += used
         rss_total += rss
         counted += 1
-    held, held_incomplete = memfd_usage(members, skip_fds, budget, retry_interrupted=True)
+    held, held_incomplete = memfd_usage(
+        members, skip_fds, budget, retry_interrupted=True
+    )
     if held:
         total += held
         rss_total += held
@@ -973,19 +1061,33 @@ def _read_process_tree_memory_once(pid: int, root_start: int, max_processes: int
         # live processes denied the read, the answer is "unknown", not "none".
         if not truncated:
             return None
-        return MemorySample(bytes=0, rss_bytes=0, processes=0, source=source, truncated=True)
-    return MemorySample(bytes=total, rss_bytes=rss_total, processes=counted, source=source, truncated=truncated)
+        return MemorySample(
+            bytes=0, rss_bytes=0, processes=0, source=source, truncated=True
+        )
+    return MemorySample(
+        bytes=total,
+        rss_bytes=rss_total,
+        processes=counted,
+        source=source,
+        truncated=truncated,
+    )
 
 
 _MAX_SCAN_DEPTH = 256
 
 
-_REPARSE_POINT = 0x400  # FILE_ATTRIBUTE_REPARSE_POINT: a Windows symlink, junction or mount point
+_REPARSE_POINT = (
+    0x400  # FILE_ATTRIBUTE_REPARSE_POINT: a Windows symlink, junction or mount point
+)
 
 
 # Decided once, from the real functions: a wrapper put around ``os.open`` later is not a reason to change walks.
-_FD_WALK = bool(hasattr(os, "O_DIRECTORY") and hasattr(os, "O_NOFOLLOW")
-                and os.open in os.supports_dir_fd and os.scandir in os.supports_fd)
+_FD_WALK = bool(
+    hasattr(os, "O_DIRECTORY")
+    and hasattr(os, "O_NOFOLLOW")
+    and os.open in os.supports_dir_fd
+    and os.scandir in os.supports_fd
+)
 
 
 def _fd_walk_available() -> bool:
@@ -1032,11 +1134,17 @@ class _LinkTally:
 
     def deleted_charged(self) -> int:
         """Bytes of the deleted-open files the scan already charged through a surviving link."""
-        return sum(size for identity, size in self.deleted.items() if identity in self.linked)
+        return sum(
+            size for identity, size in self.deleted.items() if identity in self.linked
+        )
 
 
-def folder_usage(path: str, max_entries: int = 100_000, max_seconds: float | None = FOLDER_SCAN_SECONDS,
-                 links: "_LinkTally | None" = None) -> tuple[int, bool]:
+def folder_usage(
+    path: str,
+    max_entries: int = 100_000,
+    max_seconds: float | None = FOLDER_SCAN_SECONDS,
+    links: "_LinkTally | None" = None,
+) -> tuple[int, bool]:
     """Allocated bytes under ``path`` without following links.
 
     Returns ``(bytes, truncated)``; ``truncated`` means the scan is incomplete and
@@ -1067,7 +1175,9 @@ def folder_usage(path: str, max_entries: int = 100_000, max_seconds: float | Non
     return _folder_usage_by_descriptor(path, max_entries, deadline, links)
 
 
-def _folder_usage_by_path(path: str, max_entries: int, deadline, links: "_LinkTally") -> tuple[int, bool]:
+def _folder_usage_by_path(
+    path: str, max_entries: int, deadline, links: "_LinkTally"
+) -> tuple[int, bool]:
     root = os.path.realpath(path)
     try:
         if not stat.S_ISDIR(os.stat(root).st_mode):
@@ -1087,7 +1197,10 @@ def _folder_usage_by_path(path: str, max_entries: int, deadline, links: "_LinkTa
             return total, True
         try:
             before = os.lstat(current)
-            if stat.S_ISLNK(before.st_mode) or getattr(before, "st_file_attributes", 0) & _REPARSE_POINT:
+            if (
+                stat.S_ISLNK(before.st_mode)
+                or getattr(before, "st_file_attributes", 0) & _REPARSE_POINT
+            ):
                 return total, True  # swapped for a link since it was listed
             scan = os.scandir(current)
         except FileNotFoundError:
@@ -1097,7 +1210,9 @@ def _folder_usage_by_path(path: str, max_entries: int, deadline, links: "_LinkTa
         with scan:
             for entry in scan:
                 seen += 1
-                if seen > max_entries or (deadline is not None and time.monotonic() > deadline):
+                if seen > max_entries or (
+                    deadline is not None and time.monotonic() > deadline
+                ):
                     return total, True
                 try:
                     info = entry.stat(follow_symlinks=False)
@@ -1113,7 +1228,9 @@ def _folder_usage_by_path(path: str, max_entries: int, deadline, links: "_LinkTa
     return total, False
 
 
-def _folder_usage_by_descriptor(path: str, max_entries: int, deadline, links: "_LinkTally") -> tuple[int, bool]:
+def _folder_usage_by_descriptor(
+    path: str, max_entries: int, deadline, links: "_LinkTally"
+) -> tuple[int, bool]:
     flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_CLOEXEC", 0)
     nofollow = flags | getattr(os, "O_NOFOLLOW", 0)
     try:
@@ -1210,7 +1327,9 @@ def _holds_memory(target: str) -> bool:
     return target.startswith("/memfd:") or target.startswith(_SHM_DIR)
 
 
-def _recheck_descriptors(pid: int, wanted: dict, budget: "SampleBudget | None" = None) -> list:
+def _recheck_descriptors(
+    pid: int, wanted: dict, budget: "SampleBudget | None" = None
+) -> list:
     """One more pass over a process's descriptors, for the mapped files a first pass did not match.
 
     The descriptor pass and the mapping pass of a sample are two snapshots, so a worker that
@@ -1235,7 +1354,9 @@ def _recheck_descriptors(pid: int, wanted: dict, budget: "SampleBudget | None" =
             target = os.readlink(link)
         except OSError:
             continue
-        path = _maps_form(target[: -len(_DELETED)] if target.endswith(_DELETED) else target)
+        path = _maps_form(
+            target[: -len(_DELETED)] if target.endswith(_DELETED) else target
+        )
         if path not in wanted:
             continue
         try:
@@ -1258,7 +1379,9 @@ def _maps_device(field: str) -> "int | None":
         return None
 
 
-def _recheck_by_inode(pid: int, wanted: dict, done: set, budget: "SampleBudget") -> "tuple[list, bool]":
+def _recheck_by_inode(
+    pid: int, wanted: dict, done: set, budget: "SampleBudget"
+) -> "tuple[list, bool]":
     """One more pass over a process's descriptors, for mapped deleted files measured by inode.
 
     ``wanted`` maps an inode to ``({device: [mapped names]}, {mapped name: None})``, built once for the
@@ -1301,7 +1424,9 @@ def _recheck_by_inode(pid: int, wanted: dict, done: set, budget: "SampleBudget")
                 return found, True
             done.add(group)
             found.extend((path, info) for path in matched)
-        own = _maps_form(target[: -len(_DELETED)] if target.endswith(_DELETED) else target)
+        own = _maps_form(
+            target[: -len(_DELETED)] if target.endswith(_DELETED) else target
+        )
         if own in names and (info.st_ino, own) not in done:
             if not budget.keep(2):
                 return found, True
@@ -1310,8 +1435,13 @@ def _recheck_by_inode(pid: int, wanted: dict, done: set, budget: "SampleBudget")
     return found, False
 
 
-def memfd_usage(pids, skip=(), budget: "SampleBudget | None" = None, *,
-                retry_interrupted: bool = False) -> tuple[int, bool]:
+def memfd_usage(
+    pids,
+    skip=(),
+    budget: "SampleBudget | None" = None,
+    *,
+    retry_interrupted: bool = False,
+) -> tuple[int, bool]:
     """Bytes held by memfds and ``/dev/shm`` files that processes have open: ``(bytes, incomplete)``.
 
     Memory in a memfd that is open but not mapped is in nobody's Pss or Rss, so a
@@ -1341,7 +1471,9 @@ def memfd_usage(pids, skip=(), budget: "SampleBudget | None" = None, *,
         budget = SampleBudget()
     total = 0
     seen: set = set()
-    measured: set = set()  # (target path, inode) of every memory object a descriptor measured
+    measured: set = (
+        set()
+    )  # (target path, inode) of every memory object a descriptor measured
     unmatched: dict = {}  # pid -> {name: {inode}} of mappings no descriptor measured when the maps were read
     incomplete = False
     for pid in pids:
@@ -1386,7 +1518,16 @@ def memfd_usage(pids, skip=(), budget: "SampleBudget | None" = None, *,
                 continue
             if not budget.keep(2):
                 return total, True
-            measured.add((_maps_form(target[: -len(_DELETED)] if target.endswith(_DELETED) else target), info.st_ino))
+            measured.add(
+                (
+                    _maps_form(
+                        target[: -len(_DELETED)]
+                        if target.endswith(_DELETED)
+                        else target
+                    ),
+                    info.st_ino,
+                )
+            )
             identity = (info.st_dev, info.st_ino)
             if identity in seen:
                 continue
@@ -1416,7 +1557,9 @@ def memfd_usage(pids, skip=(), budget: "SampleBudget | None" = None, *,
                 if budget.exhausted:
                     return total, True
                 break
-            path = parts[5][: -len(_DELETED)] if parts[5].endswith(_DELETED) else parts[5]
+            path = (
+                parts[5][: -len(_DELETED)] if parts[5].endswith(_DELETED) else parts[5]
+            )
             if _is_shared_anonymous(path, parts[1]):
                 # MAP_SHARED|MAP_ANONYMOUS: tmpfs pages behind a file nobody has a descriptor
                 # to. Unmap all but a page of a big one and the rest stays allocated with
@@ -1458,7 +1601,11 @@ def memfd_usage(pids, skip=(), budget: "SampleBudget | None" = None, *,
         if budget.exhausted:
             return total, True
     for wanted in unmatched.values():
-        if any((path, inode) not in measured for path, inodes in wanted.items() for inode in inodes):
+        if any(
+            (path, inode) not in measured
+            for path, inodes in wanted.items()
+            for inode in inodes
+        ):
             incomplete = True
     return total, incomplete
 
@@ -1525,12 +1672,16 @@ def shm_usage(pids, skip=(), budget: "SampleBudget | None" = None) -> tuple[int,
     return total, mappings
 
 
-def shm_listed_bytes(max_entries: int = 100_000, max_seconds: float = FOLDER_SCAN_SECONDS) -> tuple[int, bool]:
+def shm_listed_bytes(
+    max_entries: int = 100_000, max_seconds: float = FOLDER_SCAN_SECONDS
+) -> tuple[int, bool]:
     """Allocated bytes of everything listed under ``/dev/shm``: ``(bytes, truncated)``."""
     return folder_usage(_SHM_DIR.rstrip("/"), max_entries, max_seconds)
 
 
-def shm_usage_detail(pids, skip=(), budget: "SampleBudget | None" = None) -> tuple[int, int, int]:
+def shm_usage_detail(
+    pids, skip=(), budget: "SampleBudget | None" = None
+) -> tuple[int, int, int]:
     """What these processes hold of ``/dev/shm``: ``(bytes, mappings, blind mappings)``. The guard's measure.
 
     Bytes are the allocated size (blocks) of every ``/dev/shm`` object a descriptor
@@ -1593,7 +1744,11 @@ def shm_usage_detail(pids, skip=(), budget: "SampleBudget | None" = None) -> tup
             continue
         try:
             for parts in _mapped_objects("/proc/%d/maps" % pid, budget):
-                path = parts[5][: -len(_DELETED)] if parts[5].endswith(_DELETED) else parts[5]
+                path = (
+                    parts[5][: -len(_DELETED)]
+                    if parts[5].endswith(_DELETED)
+                    else parts[5]
+                )
                 if not path.startswith(_SHM_DIR):
                     continue
                 mappings += 1
@@ -1612,7 +1767,12 @@ def shm_usage_detail(pids, skip=(), budget: "SampleBudget | None" = None) -> tup
                         # may really be called that, and it writes a newline in a name as \012: look
                         # the name up in each form, and trust only a hit on the same inode.
                         raw = parts[5]
-                        forms = {path, raw, raw.replace("\\012", "\n"), path.replace("\\012", "\n")}
+                        forms = {
+                            path,
+                            raw,
+                            raw.replace("\\012", "\n"),
+                            path.replace("\\012", "\n"),
+                        }
                         for form in forms:
                             if not form.startswith(_SHM_DIR):
                                 continue
@@ -1648,9 +1808,13 @@ def _under(path: str, folder: str) -> bool:
     return path == folder or path.startswith(folder.rstrip(os.sep) + os.sep)
 
 
-def deleted_open_usage(pids, folders, files: "dict | None" = None,
-                       max_seconds: "float | None" = FOLDER_SCAN_SECONDS,
-                       budget: "SampleBudget | None" = None) -> tuple[dict, bool]:
+def deleted_open_usage(
+    pids,
+    folders,
+    files: "dict | None" = None,
+    max_seconds: "float | None" = FOLDER_SCAN_SECONDS,
+    budget: "SampleBudget | None" = None,
+) -> tuple[dict, bool]:
     """Bytes held by files that were unlinked but are still open, per folder: ``({folder: bytes}, incomplete)``.
 
     A worker can create a file in its folder, unlink it and keep writing through
@@ -1695,18 +1859,27 @@ def deleted_open_usage(pids, folders, files: "dict | None" = None,
     def out_of_time():
         return not budget.spend()
 
-    roots = [(folder, {_maps_form(folder), _maps_form(os.path.realpath(folder))}) for folder in folders]
+    roots = [
+        (folder, {_maps_form(folder), _maps_form(os.path.realpath(folder))})
+        for folder in folders
+    ]
     usage = {folder: 0 for folder, _names in roots}
     incomplete = False
     held: dict = {}  # (device, inode) -> ({every original path seen}, size from a descriptor)
-    held_names: set = set()  # (original path, inode): how a mapping recognises a file a descriptor holds
+    held_names: set = (
+        set()
+    )  # (original path, inode): how a mapping recognises a file a descriptor holds
     unmatched: dict = {}  # inode -> {(name, device): None} of mappings no descriptor held when the maps were read
 
     def folders_of(path):
         if path.startswith("/memfd:") or not path.startswith(os.sep):
             # Not a file in any directory: a memfd, or something with no path at all.
             return []
-        return [folder for folder, names in roots if any(_under(path, name) for name in names)]
+        return [
+            folder
+            for folder, names in roots
+            if any(_under(path, name) for name in names)
+        ]
 
     for pid in pids:
         if budget.expired():
@@ -1749,7 +1922,9 @@ def deleted_open_usage(pids, folders, files: "dict | None" = None,
                 continue
             if not budget.keep(2):
                 return usage, True
-            held.setdefault((info.st_dev, info.st_ino), (set(), _allocated(info)))[0].add(path)
+            held.setdefault((info.st_dev, info.st_ino), (set(), _allocated(info)))[
+                0
+            ].add(path)
             held_names.add((path, info.st_ino))
     for pid in pids:
         if budget.expired():
@@ -1818,11 +1993,17 @@ def deleted_open_usage(pids, folders, files: "dict | None" = None,
             for path, info in found:
                 if not budget.keep(2):
                     return usage, True
-                held.setdefault((info.st_dev, info.st_ino), (set(), _allocated(info)))[0].add(path)
+                held.setdefault((info.st_dev, info.st_ino), (set(), _allocated(info)))[
+                    0
+                ].add(path)
                 held_names.add((path, info.st_ino))
             if timed_out or budget.expired():
                 return usage, True
-    if any((path, inode) not in held_names for inode, names in unmatched.items() for path, _device in names):
+    if any(
+        (path, inode) not in held_names
+        for inode, names in unmatched.items()
+        for path, _device in names
+    ):
         # Referenced by a mapping alone: no descriptor to stat, so its size is unknown.
         incomplete = True
     for identity, (paths, size) in held.items():
@@ -1837,7 +2018,9 @@ def deleted_open_usage(pids, folders, files: "dict | None" = None,
     return usage, incomplete
 
 
-def launcher_spawn(build_spec: Callable[[], Any], *, probe=None, require_sandbox: bool = False) -> Callable[[], Any]:
+def launcher_spawn(
+    build_spec: Callable[[], Any], *, probe=None, require_sandbox: bool = False
+) -> Callable[[], Any]:
     """A ``spawn`` callable that runs the worker through the sandbox launcher.
 
     ``build_spec`` returns a fresh ``RuntimeSpec`` for every start, so the
@@ -1857,13 +2040,21 @@ def launcher_spawn(build_spec: Callable[[], Any], *, probe=None, require_sandbox
 class _Slot:
     """One session and what the pool knows about it."""
 
-    def __init__(self, definition: WorkerDefinition, now: float, limits: PoolLimits, ephemeral: bool = False):
+    def __init__(
+        self,
+        definition: WorkerDefinition,
+        now: float,
+        limits: PoolLimits,
+        ephemeral: bool = False,
+    ):
         self.definition = definition
         self.session: WorkerRuntime | None = None
         self.started_at = now
         self.last_used = now
         self.last_sample_at = -math.inf
-        self.pending = 0  # submits in progress: the session does not know about them yet
+        self.pending = (
+            0  # submits in progress: the session does not know about them yet
+        )
         self.active = 0  # requests submitted through the pool and not yet finished
         self.contexts: dict[int, Any] = {}
         self.runtime_error: BaseException | None = None
@@ -1911,7 +2102,9 @@ class _Slot:
             window, count = self._stderr_window
             if second != window:
                 if self._stderr_dropped:
-                    logger.info("%s: %d stderr lines not logged", key, self._stderr_dropped)
+                    logger.info(
+                        "%s: %d stderr lines not logged", key, self._stderr_dropped
+                    )
                     self._stderr_dropped = 0
                 self._stderr_window = (second, 1)
             elif count >= self._limits.stderr_log_per_second:
@@ -2021,8 +2214,14 @@ class WorkerPool:
         self._shm_lister = shm_lister or shm_listed_bytes
         configured = self.limits.shm_reserve_bytes
         if configured is not None:
-            if isinstance(configured, bool) or not isinstance(configured, int) or configured < 0:
-                raise ValueError("shm_reserve_bytes must be a non-negative whole number of bytes")
+            if (
+                isinstance(configured, bool)
+                or not isinstance(configured, int)
+                or configured < 0
+            ):
+                raise ValueError(
+                    "shm_reserve_bytes must be a non-negative whole number of bytes"
+                )
             try:
                 state = self._shm_reader()
             except Exception:
@@ -2030,7 +2229,8 @@ class WorkerPool:
             if shm_guardable(state) and configured > state[0]:
                 raise ValueError(
                     "shm_reserve_bytes (%d) is more than all of /dev/shm (%d bytes): the guard could never recover"
-                    % (configured, state[0]))
+                    % (configured, state[0])
+                )
         # Set by the sweep while /dev/shm is under its reserve; admissions are refused meanwhile.
         self._shm_low = False
         # Free space is under the reserve (whether or not any worker is to blame), and whether this
@@ -2091,7 +2291,9 @@ class WorkerPool:
         with self._cond:
             self._check_open()
             if definition.key in self._entries:
-                raise ValueError("a worker named %s is already registered" % definition.key)
+                raise ValueError(
+                    "a worker named %s is already registered" % definition.key
+                )
             self._entries[definition.key] = _Entry(definition)
 
     def unregister(self, key: str) -> bool:
@@ -2171,7 +2373,9 @@ class WorkerPool:
         with self._cond:
             return self._entry(key).definition
 
-    def restart_after_drain(self, key: str, definition: WorkerDefinition | None = None) -> None:
+    def restart_after_drain(
+        self, key: str, definition: WorkerDefinition | None = None
+    ) -> None:
         """Make the next request run on a fresh worker built from ``definition``.
 
         The current worker is retired: it keeps serving what it already holds,
@@ -2184,7 +2388,9 @@ class WorkerPool:
             if definition is not None:
                 definition.check()
                 if definition.key != key:
-                    raise ValueError("definition key %s does not match %s" % (definition.key, key))
+                    raise ValueError(
+                        "definition key %s does not match %s" % (definition.key, key)
+                    )
                 entry.definition = definition
             entry.generation += 1
             if entry.state == WorkerState.READY and entry.slot is not None:
@@ -2234,13 +2440,23 @@ class WorkerPool:
                     "in_flight": session.in_flight if session else 0,
                     "memory_bytes": slot.memory_bytes if slot else 0,
                     "peak_bytes": slot.peak_bytes if slot else entry.last_peak_bytes,
-                    "memory_limit_bytes": (slot.definition if slot else entry.definition).memory_limit(),
-                    "idle_seconds": max(0.0, now - slot.last_used) if slot and not slot.busy() else 0.0,
+                    "memory_limit_bytes": (
+                        slot.definition if slot else entry.definition
+                    ).memory_limit(),
+                    "idle_seconds": max(0.0, now - slot.last_used)
+                    if slot and not slot.busy()
+                    else 0.0,
                     "retiring": len(entry.retiring),
                     # Only failures still inside the breaker window: the others no longer count toward it and
                     # are dropped when the next failure is recorded.
-                    "failures": sum(1 for stamp in entry.failures if now - stamp <= self.limits.breaker_window),
-                    "retry_after": max(0.0, until - now) if entry.state in (_S.BACKOFF, _S.BROKEN) else None,
+                    "failures": sum(
+                        1
+                        for stamp in entry.failures
+                        if now - stamp <= self.limits.breaker_window
+                    ),
+                    "retry_after": max(0.0, until - now)
+                    if entry.state in (_S.BACKOFF, _S.BROKEN)
+                    else None,
                     "last_error": entry.last_error,
                     "starts": entry.starts,
                     "crashes": entry.crashes,
@@ -2272,9 +2488,19 @@ class WorkerPool:
 
     # ---------------------------------------------------------------- requests
 
-    def submit(self, key: str, op: str, params=None, *, timeout=None, max_result_bytes=None,
-               secrets=None, on_progress=None, context=None,
-               before_send: Callable[[], None] | None = None) -> PoolRequest:
+    def submit(
+        self,
+        key: str,
+        op: str,
+        params=None,
+        *,
+        timeout=None,
+        max_result_bytes=None,
+        secrets=None,
+        on_progress=None,
+        context=None,
+        before_send: Callable[[], None] | None = None,
+    ) -> PoolRequest:
         """Send a request to the worker for ``key``, starting it if needed.
 
         ``secrets`` travel in the request frame only; they are never stored in
@@ -2299,13 +2525,21 @@ class WorkerPool:
                 if before_send is not None:
                     before_send()
                 handle = slot.session.submit(
-                    op, params, timeout=timeout, max_result_bytes=max_result_bytes,
-                    secrets=secrets, on_progress=on_progress)
+                    op,
+                    params,
+                    timeout=timeout,
+                    max_result_bytes=max_result_bytes,
+                    secrets=secrets,
+                    on_progress=on_progress,
+                )
             except SessionError as error:
                 with self._cond:
                     slot.pending -= 1
-                    if (error.code == Codes.RECYCLE_REQUIRED and entry.slot is slot
-                            and entry.state == WorkerState.READY):
+                    if (
+                        error.code == Codes.RECYCLE_REQUIRED
+                        and entry.slot is slot
+                        and entry.state == WorkerState.READY
+                    ):
                         self._retire(entry, "too many distinct secrets")
                         last_error = error
                         retry = True
@@ -2341,13 +2575,21 @@ class WorkerPool:
     @staticmethod
     def _check_request(timeout, secrets) -> None:
         """Refuse what the session would refuse, before a worker is started for it."""
-        if timeout is not None and (isinstance(timeout, bool) or not isinstance(timeout, (int, float))
-                                    or not math.isfinite(timeout) or timeout < 0):
+        if timeout is not None and (
+            isinstance(timeout, bool)
+            or not isinstance(timeout, (int, float))
+            or not math.isfinite(timeout)
+            or timeout < 0
+        ):
             raise ValueError("timeout must be a finite number of seconds, not negative")
         if secrets is not None and not is_secrets(secrets):
-            raise ValueError("secrets must be a flat mapping of text names to non-empty text values")
+            raise ValueError(
+                "secrets must be a flat mapping of text names to non-empty text values"
+            )
 
-    def run(self, key: str, op: str, params=None, *, timeout=None, **kwargs) -> RequestResult:
+    def run(
+        self, key: str, op: str, params=None, *, timeout=None, **kwargs
+    ) -> RequestResult:
         """Submit and wait. ``timeout`` is the deadline for the whole request."""
         return self.submit(key, op, params, timeout=timeout, **kwargs).wait()
 
@@ -2376,8 +2618,18 @@ class WorkerPool:
             slot.pending -= 1
         self._flush()
 
-    def run_once(self, definition: WorkerDefinition, op: str, params=None, *, timeout=None,
-                 max_result_bytes=None, secrets=None, on_progress=None, context=None) -> RequestResult:
+    def run_once(
+        self,
+        definition: WorkerDefinition,
+        op: str,
+        params=None,
+        *,
+        timeout=None,
+        max_result_bytes=None,
+        secrets=None,
+        on_progress=None,
+        context=None,
+    ) -> RequestResult:
         """Run one request on a throwaway worker that is not part of the pool.
 
         For draft ``options`` and ``test`` calls on settings that are not
@@ -2391,7 +2643,11 @@ class WorkerPool:
             self._check_open()
             self._check_key_free(definition.key, cap_key=definition.count_key)
         if not self._oneshot.acquire(timeout=self.limits.acquire_timeout):
-            raise PoolUnavailable("too many one-off runs in progress", code=PoolCodes.POOL_FULL, retry_after=1.0)
+            raise PoolUnavailable(
+                "too many one-off runs in progress",
+                code=PoolCodes.POOL_FULL,
+                retry_after=1.0,
+            )
         slot = _Slot(definition, self._clock(), self.limits, ephemeral=True)
         try:
             problem = self._violation(definition, None)
@@ -2434,8 +2690,13 @@ class WorkerPool:
                     slot.pending += 1
                 try:
                     handle = slot.session.submit(
-                        op, params, timeout=timeout, max_result_bytes=max_result_bytes,
-                        secrets=secrets, on_progress=on_progress)
+                        op,
+                        params,
+                        timeout=timeout,
+                        max_result_bytes=max_result_bytes,
+                        secrets=secrets,
+                        on_progress=on_progress,
+                    )
                 except BaseException:
                     with self._cond:
                         slot.pending -= 1
@@ -2484,17 +2745,25 @@ class WorkerPool:
         it are one step: concurrent admissions cannot all pass a check that only one fits.
         """
         if self._tearing.get(key):
-            raise PoolUnavailable("the previous worker of %s is still being stopped" % key,
-                                  code=PoolCodes.UNAVAILABLE, retry_after=1.0)
+            raise PoolUnavailable(
+                "the previous worker of %s is still being stopped" % key,
+                code=PoolCodes.UNAVAILABLE,
+                retry_after=1.0,
+            )
         counted = cap_key or key
         wait = self._unverified_wait(counted)
         if wait:
             raise PoolUnavailable(
                 "%s has had %d workers ended without whole-tree cleanup within the last hour; "
                 "detached processes cannot be tracked on this platform, so starts are paused"
-                % (counted, self.limits.unverified_limit), code=PoolCodes.UNVERIFIED_LIMIT, retry_after=wait)
+                % (counted, self.limits.unverified_limit),
+                code=PoolCodes.UNVERIFIED_LIMIT,
+                retry_after=wait,
+            )
         if slot is not None:
-            self._unverified_reserved[counted] = self._unverified_reserved.get(counted, 0) + 1
+            self._unverified_reserved[counted] = (
+                self._unverified_reserved.get(counted, 0) + 1
+            )
             slot.unverified_reserved = True
 
     def _wait_watched(self, slot, handle):
@@ -2538,7 +2807,12 @@ class WorkerPool:
             retiring, entry.retiring = entry.retiring, []
             for slot in retiring:
                 self._queue_close(slot, entry, "stop")
-            if retiring and entry.state == WorkerState.DRAINING and entry.slot is None and starting is None:
+            if (
+                retiring
+                and entry.state == WorkerState.DRAINING
+                and entry.slot is None
+                and starting is None
+            ):
                 self._set_state(entry, WorkerState.STOPPING, "stopped")
             self._cond.notify_all()
         self._flush(wait=True)
@@ -2607,8 +2881,16 @@ class WorkerPool:
         with self._cond:
             if self._closed:
                 return
-            current = [(entry, entry.slot) for entry in self._entries.values() if entry.slot is not None]
-            retiring = [(entry, slot) for entry in self._entries.values() for slot in entry.retiring]
+            current = [
+                (entry, entry.slot)
+                for entry in self._entries.values()
+                if entry.slot is not None
+            ]
+            retiring = [
+                (entry, slot)
+                for entry in self._entries.values()
+                for slot in entry.retiring
+            ]
             ephemeral = list(self._ephemeral)
         for entry, slot in current:
             self._sweep_current(entry, slot, now)
@@ -2620,7 +2902,11 @@ class WorkerPool:
             self._retry_stuck()
         with self._cond:
             for key, entry in self._entries.items():
-                if entry.state == WorkerState.DRAINING and not entry.retiring and entry.slot is None:
+                if (
+                    entry.state == WorkerState.DRAINING
+                    and not entry.retiring
+                    and entry.slot is None
+                ):
                     # Its last draining worker has been queued for teardown, not torn down:
                     # the entry reads as stopped only once every teardown of the key is
                     # confirmed (``_teardown_confirmed`` does that).
@@ -2642,7 +2928,11 @@ class WorkerPool:
         """
         configured = self.limits.shm_reserve_bytes
         wanted = max(8 * MIB, total // 10) if configured is None else configured
-        return min(wanted, total // 2) if (configured is None or configured > total) else wanted
+        return (
+            min(wanted, total // 2)
+            if (configured is None or configured > total)
+            else wanted
+        )
 
     def _guard_shm(self):
         """Watch the free space of /dev/shm, a size-limited tmpfs shared by every worker.
@@ -2676,8 +2966,16 @@ class WorkerPool:
             self._shm_short = low
             workers = []
             if low:
-                workers = [(entry, entry.slot) for entry in self._entries.values() if entry.slot is not None]
-                workers += [(entry, slot) for entry in self._entries.values() for slot in entry.retiring]
+                workers = [
+                    (entry, entry.slot)
+                    for entry in self._entries.values()
+                    if entry.slot is not None
+                ]
+                workers += [
+                    (entry, slot)
+                    for entry in self._entries.values()
+                    for slot in entry.retiring
+                ]
                 workers += [(None, slot) for slot in self._ephemeral]
             else:
                 self._shm_low = False
@@ -2703,7 +3001,9 @@ class WorkerPool:
         with self._cond:
             pending = self._shm_blind_pending
             blind_off = self._shm_blind_off
-        if pending is not None or (not blind_off and any(blind for (_h, _c, blind), _e, _s in usages)):
+        if pending is not None or (
+            not blind_off and any(blind for (_h, _c, blind), _e, _s in usages)
+        ):
             # Mappings whose name is gone have a size nobody can read. The space in use that no listed
             # file accounts for is what they (or the host's own deleted files) may be hiding: only when
             # that alone is meaningful are the workers holding such mappings to blame. A listing that was
@@ -2741,12 +3041,19 @@ class WorkerPool:
             self._shm_logged = True
         if first:
             if heaviest is not None:
-                logger.warning("/dev/shm has %d MiB free, under its %d MiB reserve: nothing new is admitted and "
-                               "the heaviest user is stopped", free // MIB, reserve // MIB)
+                logger.warning(
+                    "/dev/shm has %d MiB free, under its %d MiB reserve: nothing new is admitted and "
+                    "the heaviest user is stopped",
+                    free // MIB,
+                    reserve // MIB,
+                )
             else:
-                logger.warning("/dev/shm has %d MiB free, under its %d MiB reserve, and no worker holds a "
-                               "meaningful share of the shortfall: work is still admitted", free // MIB,
-                               reserve // MIB)
+                logger.warning(
+                    "/dev/shm has %d MiB free, under its %d MiB reserve, and no worker holds a "
+                    "meaningful share of the shortfall: work is still admitted",
+                    free // MIB,
+                    reserve // MIB,
+                )
         if heaviest is None:
             return
         rank, entry, slot, held, count, blind = heaviest
@@ -2754,11 +3061,17 @@ class WorkerPool:
             with self._cond:
                 self._shm_blind_pending = unexplained
         if rank[0]:
-            problem = (PoolCodes.SHM_LOW, "worker holds %d MiB (%d mappings) of /dev/shm, which is nearly full" % (
-                held // MIB, count))
+            problem = (
+                PoolCodes.SHM_LOW,
+                "worker holds %d MiB (%d mappings) of /dev/shm, which is nearly full"
+                % (held // MIB, count),
+            )
         else:
-            problem = (PoolCodes.SHM_LOW, "worker keeps %d mappings of /dev/shm objects with no name or descriptor, "
-                       "and space that no file explains is nearly all that is left" % blind)
+            problem = (
+                PoolCodes.SHM_LOW,
+                "worker keeps %d mappings of /dev/shm objects with no name or descriptor, "
+                "and space that no file explains is nearly all that is left" % blind,
+            )
         if entry is not None:
             self._kill_current(entry, slot, problem)
         else:
@@ -2773,7 +3086,9 @@ class WorkerPool:
                 idle = slot.active == 0 and slot.pending == 0
                 self._handle_death(entry, slot, self._death_reason(slot), idle=idle)
                 return
-        budget = self._new_budget()  # one allowance for all the reading this sweep does for the worker
+        budget = (
+            self._new_budget()
+        )  # one allowance for all the reading this sweep does for the worker
         self._sample_if_due(slot, now, budget)
         definition = slot.definition
         problem = None
@@ -2790,7 +3105,11 @@ class WorkerPool:
             if slot.busy():
                 slot.last_used = now
                 return
-            idle_limit = definition.idle_timeout if definition.idle_timeout is not None else self.limits.idle_timeout
+            idle_limit = (
+                definition.idle_timeout
+                if definition.idle_timeout is not None
+                else self.limits.idle_timeout
+            )
             if session.recycle_needed:
                 self._begin_stop(entry, "recycled")
             elif now - slot.last_used > idle_limit:
@@ -2846,8 +3165,12 @@ class WorkerPool:
 
     def _new_budget(self) -> SampleBudget:
         """A fresh allowance for one sweep's reading of one worker's /proc."""
-        return SampleBudget(self.limits.sample_seconds, self.limits.sample_max_entries,
-                            self.limits.sample_max_bytes, self.limits.sample_max_kept)
+        return SampleBudget(
+            self.limits.sample_seconds,
+            self.limits.sample_max_entries,
+            self.limits.sample_max_bytes,
+            self.limits.sample_max_kept,
+        )
 
     def _slot_budget_problem(self, slot, now, budget=None):
         """The folder budget problem of a worker that is not the entry's current one, or None.
@@ -2858,7 +3181,9 @@ class WorkerPool:
         if now - slot.last_budget_at < self.limits.budget_interval:
             return None
         slot.last_budget_at = now
-        return self._budget_problem(None, now, definition=slot.definition, force=True, tree=slot, budget=budget)
+        return self._budget_problem(
+            None, now, definition=slot.definition, force=True, tree=slot, budget=budget
+        )
 
     # ------------------------------------------------------------ lease / start
 
@@ -2873,7 +3198,11 @@ class WorkerPool:
         return entry
 
     def _public_state(self, entry) -> WorkerState:
-        if entry.state == WorkerState.READY and entry.slot is not None and entry.slot.busy():
+        if (
+            entry.state == WorkerState.READY
+            and entry.slot is not None
+            and entry.slot.busy()
+        ):
             return WorkerState.BUSY
         return entry.state
 
@@ -2893,8 +3222,12 @@ class WorkerPool:
                         slot = entry.slot
                         if slot is None or not slot.session.alive:
                             # Found dead before any request used it: restart now, count it once.
-                            idle = slot is None or (slot.active == 0 and slot.pending == 0)
-                            self._handle_death(entry, slot, self._death_reason(slot), idle=idle)
+                            idle = slot is None or (
+                                slot.active == 0 and slot.pending == 0
+                            )
+                            self._handle_death(
+                                entry, slot, self._death_reason(slot), idle=idle
+                            )
                             continue
                         if slot.session.recycle_needed:
                             self._retire(entry, "too many distinct secrets")
@@ -2907,22 +3240,33 @@ class WorkerPool:
                         continue
                     if state == WorkerState.BACKOFF and now < entry.backoff_until:
                         raise PoolUnavailable(
-                            "worker failed and is backing off: %s" % (entry.last_error or "no detail"),
-                            code=PoolCodes.BACKOFF, retry_after=entry.backoff_until - now)
+                            "worker failed and is backing off: %s"
+                            % (entry.last_error or "no detail"),
+                            code=PoolCodes.BACKOFF,
+                            retry_after=entry.backoff_until - now,
+                        )
                     if state == WorkerState.BROKEN and now < entry.open_until:
                         raise PoolUnavailable(
-                            "worker keeps failing and is paused: %s" % (entry.last_error or "no detail"),
-                            code=PoolCodes.CIRCUIT_OPEN, retry_after=entry.open_until - now)
+                            "worker keeps failing and is paused: %s"
+                            % (entry.last_error or "no detail"),
+                            code=PoolCodes.CIRCUIT_OPEN,
+                            retry_after=entry.open_until - now,
+                        )
                     # stopped, draining, or a backoff or breaker period that has ended
                     if self._tearing.get(key):
                         # A worker of this plugin is still being torn down (or stuck):
                         # a new one does not start beside it.
-                        self._wait(deadline, "the previous worker is still being stopped",
-                                   code=PoolCodes.UNAVAILABLE)
+                        self._wait(
+                            deadline,
+                            "the previous worker is still being stopped",
+                            code=PoolCodes.UNAVAILABLE,
+                        )
                         continue
                     self._check_key_free(key, cap_key=entry.definition.count_key)
                     if not self._claim_capacity(entry):
-                        self._wait(deadline, "no free worker slot", code=PoolCodes.POOL_FULL)
+                        self._wait(
+                            deadline, "no free worker slot", code=PoolCodes.POOL_FULL
+                        )
                         continue
                     self._set_state(entry, WorkerState.STARTING, "request")
                     entry.starts += 1
@@ -2976,10 +3320,16 @@ class WorkerPool:
                 if self._closed:
                     failed = PoolClosed("the worker pool is closed")
                 elif slot.cancel_reason == "stopped":
-                    failed = PoolUnavailable("worker %s was stopped while it was starting" % slot.definition.key,
-                                             code=PoolCodes.UNAVAILABLE)
+                    failed = PoolUnavailable(
+                        "worker %s was stopped while it was starting"
+                        % slot.definition.key,
+                        code=PoolCodes.UNAVAILABLE,
+                    )
                 else:
-                    failed = UnknownWorker("worker %s was removed while it was starting" % slot.definition.key)
+                    failed = UnknownWorker(
+                        "worker %s was removed while it was starting"
+                        % slot.definition.key
+                    )
             elif refusal is not None:
                 self._settle_unverified(slot)
                 entry.last_error = _public_text(refusal[1])
@@ -3015,10 +3365,13 @@ class WorkerPool:
                 self._check_open()
         limits = definition.session_limits or SessionLimits(
             heartbeat_interval=self.limits.heartbeat_interval,
-            heartbeat_timeout=self.limits.heartbeat_interval * self.limits.heartbeat_misses,
+            heartbeat_timeout=self.limits.heartbeat_interval
+            * self.limits.heartbeat_misses,
         )
-        host_calls = {name: self._wrap_host_call(slot, name, handler)
-                      for name, handler in definition.host_calls.items()}
+        host_calls = {
+            name: self._wrap_host_call(slot, name, handler)
+            for name, handler in definition.host_calls.items()
+        }
         factory = definition.runtime or _session_runtime
         session = factory(
             definition,
@@ -3037,8 +3390,16 @@ class WorkerPool:
     def _wrap_host_call(self, slot, key, handler):
         def wrapped(call):
             context = self._context_for(slot, call.request_id)
-            return handler(PoolHostCall(call.name, call.params, call.request_id, call.session,
-                                        context=context, key=key))
+            return handler(
+                PoolHostCall(
+                    call.name,
+                    call.params,
+                    call.request_id,
+                    call.session,
+                    context=context,
+                    key=key,
+                )
+            )
 
         return wrapped
 
@@ -3053,7 +3414,11 @@ class WorkerPool:
             return None
         deadline = time.monotonic() + 5.0
         with self._cond:
-            while request_id not in slot.contexts and slot.pending > 0 and not self._closed:
+            while (
+                request_id not in slot.contexts
+                and slot.pending > 0
+                and not self._closed
+            ):
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     break
@@ -3077,18 +3442,29 @@ class WorkerPool:
         if isinstance(error, SandboxRefused):
             return PoolUnavailable(str(error), code=PoolCodes.SANDBOX_REFUSED)
         if isinstance(error, SandboxApplyError):
-            return PoolUnavailable("the sandbox could not be applied: %s" % error, code=PoolCodes.SANDBOX_BLOCKED)
+            return PoolUnavailable(
+                "the sandbox could not be applied: %s" % error,
+                code=PoolCodes.SANDBOX_BLOCKED,
+            )
         failure = self._launcher_failure(slot)
         if failure is not None and failure.kind == "sandbox":
-            return PoolUnavailable("the sandbox could not be applied: %s" % failure.message,
-                                   code=PoolCodes.SANDBOX_BLOCKED)
+            return PoolUnavailable(
+                "the sandbox could not be applied: %s" % failure.message,
+                code=PoolCodes.SANDBOX_BLOCKED,
+            )
         if failure is not None:
-            return PoolUnavailable("the launcher could not start the worker: %s" % failure.message,
-                                   code=PoolCodes.START_FAILED)
+            return PoolUnavailable(
+                "the launcher could not start the worker: %s" % failure.message,
+                code=PoolCodes.START_FAILED,
+            )
         if isinstance(error, HandshakeError):
-            return PoolUnavailable("worker handshake failed: %s" % error, code=PoolCodes.START_FAILED)
-        return PoolUnavailable("worker could not be started: %s" % (error or type(error).__name__),
-                               code=PoolCodes.START_FAILED)
+            return PoolUnavailable(
+                "worker handshake failed: %s" % error, code=PoolCodes.START_FAILED
+            )
+        return PoolUnavailable(
+            "worker could not be started: %s" % (error or type(error).__name__),
+            code=PoolCodes.START_FAILED,
+        )
 
     def _fail_start(self, entry, slot, error) -> PoolError:
         """Record a failed start under the lock and return the error to raise."""
@@ -3102,7 +3478,9 @@ class WorkerPool:
             self._set_state(entry, WorkerState.STOPPED, mapped.code)
         else:
             self._record_failure(entry, str(mapped))
-            mapped.retry_after = max(0.0, max(entry.backoff_until, entry.open_until) - self._clock())
+            mapped.retry_after = max(
+                0.0, max(entry.backoff_until, entry.open_until) - self._clock()
+            )
         mapped.__cause__ = error
         return mapped
 
@@ -3113,26 +3491,47 @@ class WorkerPool:
         if new == old:
             return
         if new not in _TRANSITIONS[old]:
-            raise RuntimeError("illegal worker state change %s -> %s" % (old.value, new.value))
+            raise RuntimeError(
+                "illegal worker state change %s -> %s" % (old.value, new.value)
+            )
         entry.state = new
-        self._events.append((self._key_of(entry), "state", {"from": old.value, "to": new.value, "reason": reason}))
-        logger.debug("%s: %s -> %s (%s)", self._key_of(entry), old.value, new.value, reason)
+        self._events.append(
+            (
+                self._key_of(entry),
+                "state",
+                {"from": old.value, "to": new.value, "reason": reason},
+            )
+        )
+        logger.debug(
+            "%s: %s -> %s (%s)", self._key_of(entry), old.value, new.value, reason
+        )
 
     def _key_of(self, entry):
         return entry.definition.key
 
     def _resident_count(self) -> int:
-        return sum(1 for entry in self._entries.values() if entry.state in _COUNTS_AS_RESIDENT)
+        return sum(
+            1 for entry in self._entries.values() if entry.state in _COUNTS_AS_RESIDENT
+        )
 
     def _process_count(self) -> int:
         """Live worker processes: resident, draining and the ones still being stopped."""
         retiring = sum(len(entry.retiring) for entry in self._entries.values())
-        return self._resident_count() + retiring + self._closing + len(self._stuck) + len(self._detached)
+        return (
+            self._resident_count()
+            + retiring
+            + self._closing
+            + len(self._stuck)
+            + len(self._detached)
+        )
 
     def _idle_by_age(self, skip) -> list[_Entry]:
         idle = [
-            entry for entry in self._entries.values()
-            if entry is not skip and entry.state == WorkerState.READY and entry.slot is not None
+            entry
+            for entry in self._entries.values()
+            if entry is not skip
+            and entry.state == WorkerState.READY
+            and entry.slot is not None
             and not entry.slot.busy()
         ]
         idle.sort(key=lambda e: e.slot.last_used)
@@ -3216,7 +3615,9 @@ class WorkerPool:
         if slot.kill_reason:
             return slot.kill_reason[1]
         code = slot.session.exit_code if slot.session is not None else None
-        return "worker exited unexpectedly" + (" (exit code %s)" % code if code is not None else "")
+        return "worker exited unexpectedly" + (
+            " (exit code %s)" % code if code is not None else ""
+        )
 
     def _after_request(self, entry, slot, error, request_id=None):
         """A request finished. Settle the worker's health and re-sample its memory."""
@@ -3240,7 +3641,8 @@ class WorkerPool:
                 elif over or not session.alive:
                     self._handle_death(entry, slot, self._death_reason(slot))
                 elif (error is None or isinstance(error, RequestError)) and getattr(
-                        session, "answers_prove_health", True):
+                    session, "answers_prove_health", True
+                ):
                     # The worker answered. A clean answer closes the breaker, unless the runtime says its
                     # answers say nothing about the process (a managed container answers locally).
                     entry.failures.clear()
@@ -3277,18 +3679,33 @@ class WorkerPool:
         except Exception:
             return None
 
-    def _violation(self, definition, holder, fresh=False, tree=None) -> tuple[str, str] | None:
+    def _violation(
+        self, definition, holder, fresh=False, tree=None
+    ) -> tuple[str, str] | None:
         """Why this worker must not start or take a request, or None."""
         if self._shm_low:
-            return (PoolCodes.SHM_LOW, "shared memory (/dev/shm) is nearly full; nothing new is admitted until it recovers")
+            return (
+                PoolCodes.SHM_LOW,
+                "shared memory (/dev/shm) is nearly full; nothing new is admitted until it recovers",
+            )
         free = self._free_space()
-        if definition.writes_data and free is not None and free < self.limits.config_reserve_bytes:
-            return (PoolCodes.DISK_RESERVE,
-                    "free space on the config volume (%d MiB) is under the %d MiB reserve" % (
-                        free // MIB, self.limits.config_reserve_bytes // MIB))
-        return self._budget_problem(holder, self._clock(), definition, force=fresh or holder is None, tree=tree)
+        if (
+            definition.writes_data
+            and free is not None
+            and free < self.limits.config_reserve_bytes
+        ):
+            return (
+                PoolCodes.DISK_RESERVE,
+                "free space on the config volume (%d MiB) is under the %d MiB reserve"
+                % (free // MIB, self.limits.config_reserve_bytes // MIB),
+            )
+        return self._budget_problem(
+            holder, self._clock(), definition, force=fresh or holder is None, tree=tree
+        )
 
-    def _budget_problem(self, holder, now, definition, force=False, tree=None, budget=None):
+    def _budget_problem(
+        self, holder, now, definition, force=False, tree=None, budget=None
+    ):
         """The folder-budget problem of ``definition``, cached on ``holder`` (a slot) when given.
 
         ``tree`` is the slot whose process tree is also searched for files that were
@@ -3296,21 +3713,34 @@ class WorkerPool:
         """
         if not definition.budgets:
             return None
-        if holder is not None and not force and now - holder.last_budget_check < self.limits.budget_interval:
+        if (
+            holder is not None
+            and not force
+            and now - holder.last_budget_check < self.limits.budget_interval
+        ):
             return holder.budget_problem
         problem = None
         files: dict = {}
-        held, held_incomplete = self._deleted_open_usage(tree or holder, definition.budgets, files, budget)
+        held, held_incomplete = self._deleted_open_usage(
+            tree or holder, definition.budgets, files, budget
+        )
         for budget in definition.budgets:
             links = _LinkTally(files.get(budget.path))
-            used, truncated = folder_usage(budget.path, self.limits.budget_max_entries,
-                                           self.limits.budget_scan_seconds, links)
+            used, truncated = folder_usage(
+                budget.path,
+                self.limits.budget_max_entries,
+                self.limits.budget_scan_seconds,
+                links,
+            )
             # A deleted file that still has a link in the folder was charged by the scan.
             used += held.get(budget.path, 0) - links.deleted_charged()
             truncated = truncated or held_incomplete
             if truncated or used > budget.max_bytes:
-                problem = (PoolCodes.FOLDER_BUDGET, "%s is over its %d MiB budget" % (
-                    budget.label or "a worker folder", budget.max_bytes // MIB))
+                problem = (
+                    PoolCodes.FOLDER_BUDGET,
+                    "%s is over its %d MiB budget"
+                    % (budget.label or "a worker folder", budget.max_bytes // MIB),
+                )
                 break
         if problem is not None and self._being_ended(tree or holder):
             # The same overlap as for memory: what was read of a tree on its way out is not an overrun,
@@ -3326,7 +3756,11 @@ class WorkerPool:
         """``deleted_open_usage`` for the worker's whole tree; ``({}, False)`` when there is no tree to look at."""
         session = getattr(slot, "session", None)
         process = session.process if session is not None else None
-        if process is None or process.returncode is not None or not os.path.isdir("/proc/self/fd"):
+        if (
+            process is None
+            or process.returncode is not None
+            or not os.path.isdir("/proc/self/fd")
+        ):
             return {}, False
         if budget is None:
             budget = self._new_budget()
@@ -3335,7 +3769,9 @@ class WorkerPool:
             # The launcher is the pool's own, trusted and non-dumpable: its descriptors
             # are closed to us by design and are not the worker's. Its descendants are.
             pids = [pid for pid in pids if pid != process.pid]
-        usage, partial = deleted_open_usage(pids, [folder.path for folder in budgets], files, budget=budget)
+        usage, partial = deleted_open_usage(
+            pids, [folder.path for folder in budgets], files, budget=budget
+        )
         return usage, incomplete or partial or budget.exhausted
 
     def _preflight_running(self, entry, slot):
@@ -3385,7 +3821,9 @@ class WorkerPool:
         self._flush()
 
     def _upgrade_close(self, slot):
-        self._closes = [(s, e, "kill" if s is slot else m, g) for (s, e, m, g) in self._closes]
+        self._closes = [
+            (s, e, "kill" if s is slot else m, g) for (s, e, m, g) in self._closes
+        ]
 
     # -------------------------------------------------------------- memory
 
@@ -3398,15 +3836,22 @@ class WorkerPool:
         try:
             if self._memory_reader is read_process_tree_memory:
                 skip = {process.pid} if isinstance(process, LauncherProcess) else ()
-                start_mark = getattr(process, "_started_mark", None) or getattr(session, "_process_mark", None)
-                sample = read_process_tree_memory(process.pid, skip_fds=skip,
-                                                  budget=budget if budget is not None else self._new_budget(),
-                                                  expected_start=None if start_mark is None else int(start_mark))
+                start_mark = getattr(process, "_started_mark", None) or getattr(
+                    session, "_process_mark", None
+                )
+                sample = read_process_tree_memory(
+                    process.pid,
+                    skip_fds=skip,
+                    budget=budget if budget is not None else self._new_budget(),
+                    expected_start=None if start_mark is None else int(start_mark),
+                )
             else:
                 sample = self._memory_reader(process.pid)
         except Exception:
             # A reading that failed is not a reading of zero.
-            sample = MemorySample(bytes=0, rss_bytes=0, processes=0, source="error", truncated=True)
+            sample = MemorySample(
+                bytes=0, rss_bytes=0, processes=0, source="error", truncated=True
+            )
         if sample is not None and sample.truncated and self._being_ended(slot):
             # The reading overlapped the end of the worker, and a /proc entry of a process on its way
             # out reads as unreadable. Its tree is not too big to measure, it is on its way out, and
@@ -3424,7 +3869,9 @@ class WorkerPool:
                 if sample.truncated:
                     # Only part of the tree was read: that figure is a floor, not
                     # the total, so the worker counts as over any limit.
-                    slot.memory_bytes = max(sample.bytes, slot.definition.memory_limit() + 1)
+                    slot.memory_bytes = max(
+                        sample.bytes, slot.definition.memory_limit() + 1
+                    )
                 slot.peak_bytes = max(slot.peak_bytes, slot.memory_bytes)
 
     @staticmethod
@@ -3437,8 +3884,11 @@ class WorkerPool:
         session = getattr(slot, "session", None)
         if session is None:
             return False
-        return bool(getattr(slot, "closing", False) or getattr(slot, "ending", False)
-                    or not getattr(session, "alive", True))
+        return bool(
+            getattr(slot, "closing", False)
+            or getattr(slot, "ending", False)
+            or not getattr(session, "alive", True)
+        )
 
     @staticmethod
     def _memory_problem(slot, limit):
@@ -3446,11 +3896,17 @@ class WorkerPool:
         if slot.memory_bytes <= limit:
             return None
         if slot.memory_truncated:
-            return (PoolCodes.MEMORY_LIMIT,
-                    "worker's memory could not be measured in full (for example too many processes, or part of "
-                    "its /proc unreadable or too slow to read), counted as over its %d MiB limit" % (limit // MIB))
-        return (PoolCodes.MEMORY_LIMIT, "worker used %d MiB, over its %d MiB limit" % (
-            slot.memory_bytes // MIB, limit // MIB))
+            return (
+                PoolCodes.MEMORY_LIMIT,
+                "worker's memory could not be measured in full (for example too many processes, or part of "
+                "its /proc unreadable or too slow to read), counted as over its %d MiB limit"
+                % (limit // MIB),
+            )
+        return (
+            PoolCodes.MEMORY_LIMIT,
+            "worker used %d MiB, over its %d MiB limit"
+            % (slot.memory_bytes // MIB, limit // MIB),
+        )
 
     def _sample_if_due(self, slot, now, budget=None):
         if slot.busy() or now - slot.last_sample_at >= self.limits.heartbeat_interval:
@@ -3474,7 +3930,9 @@ class WorkerPool:
         self._closing += 1
         if (slot.entry or entry) is not None:
             self._tearing.setdefault(slot.definition.key, set()).add(slot)
-        self._closes.append((slot, entry, mode, self.limits.close_grace if grace is None else grace))
+        self._closes.append(
+            (slot, entry, mode, self.limits.close_grace if grace is None else grace)
+        )
 
     def _live_pid(self, session):
         process = session.process if session is not None else None
@@ -3525,8 +3983,11 @@ class WorkerPool:
             activity.forget(process)
             return True
         if isinstance(process, WorkerProcess) and (
-                process._anchor is not None or process._anchor_lost or process._leader_lost
-                or process.group_cleaned is False):
+            process._anchor is not None
+            or process._anchor_lost
+            or process._leader_lost
+            or process.group_cleaned is False
+        ):
             # An anchored worker's group is ended when its anchor is let go; a leader or
             # anchor that somebody else reaped leaves a group nobody can vouch for.
             return False
@@ -3633,7 +4094,10 @@ class WorkerPool:
                     # cap, and its entry stays stopping, until a later pass ends it.
                     self._add_stuck(slot, entry, None)
                     self._events.append((slot.definition.key, "stuck", {}))
-                    logger.warning("%s: worker process could not be confirmed gone", slot.definition.key)
+                    logger.warning(
+                        "%s: worker process could not be confirmed gone",
+                        slot.definition.key,
+                    )
                 else:
                     self._teardown_confirmed(slot, entry)
                 self._close_threads.discard(threading.current_thread())
@@ -3669,11 +4133,21 @@ class WorkerPool:
         slot.unverified_noted = True
         session = slot.session
         process = session.process if session is not None else None
-        if (process is None or isinstance(process, LauncherProcess)
-                or (activity.is_registered(process) and getattr(process, "activity_job", None) is not None)):
+        if (
+            process is None
+            or isinstance(process, LauncherProcess)
+            or (
+                activity.is_registered(process)
+                and getattr(process, "activity_job", None) is not None
+            )
+        ):
             self._settle_unverified(slot)
             return
-        if slot.ephemeral and slot.kill_reason is None and getattr(session, "exit_code", None) == 0:
+        if (
+            slot.ephemeral
+            and slot.kill_reason is None
+            and getattr(session, "exit_code", None) == 0
+        ):
             # A one-off run whose worker left by itself, with exit code 0, after being asked to and without the pool
             # having ended it: it is the routine end of a short request, not a plugin that leaks. Counting it would turn the cap into a
             # quota on how often a person may test a connection or fetch a model list.
@@ -3681,7 +4155,9 @@ class WorkerPool:
             return
         key = slot.definition.count_key
         now = self._clock()
-        for other in [name for name, held in self._unverified.items() if not held and name != key]:
+        for other in [
+            name for name, held in self._unverified.items() if not held and name != key
+        ]:
             del self._unverified[other]
         stamps = self._unverified.setdefault(key, deque())
         stamps.append(now)
@@ -3690,8 +4166,11 @@ class WorkerPool:
         self._prune_unverified(stamps, now)
         if key not in self._unverified_logged:
             self._unverified_logged.add(key)
-            logger.info("%s: a worker was ended by process group only; detached processes cannot be "
-                        "tracked on this platform", key)
+            logger.info(
+                "%s: a worker was ended by process group only; detached processes cannot be "
+                "tracked on this platform",
+                key,
+            )
 
     def _prune_unverified(self, stamps, now):
         while stamps and now - stamps[0] > self.limits.unverified_window:
@@ -3732,8 +4211,12 @@ class WorkerPool:
         # entry this worker belonged to, read as stopped if nothing is left of them.
         owner = slot.entry or entry
         for candidate in (self._entries.get(key), owner):
-            if (candidate is not None and candidate.state == WorkerState.STOPPING and candidate.slot is None
-                    and not candidate.retiring):
+            if (
+                candidate is not None
+                and candidate.state == WorkerState.STOPPING
+                and candidate.slot is None
+                and not candidate.retiring
+            ):
                 self._set_state(candidate, WorkerState.STOPPED, "stopped")
 
     def _add_stuck(self, slot, entry, release):
@@ -3793,7 +4276,12 @@ class WorkerPool:
         with self._cond:
             jobs, self._closes = self._closes, []
             for job in jobs:
-                thread = threading.Thread(target=self._run_close, args=(job,), name="worker-pool-close", daemon=True)
+                thread = threading.Thread(
+                    target=self._run_close,
+                    args=(job,),
+                    name="worker-pool-close",
+                    daemon=True,
+                )
                 # Started before the lock is let go, so another caller that joins
                 # the registered threads never meets one that has not started.
                 self._close_threads.add(thread)
@@ -3829,7 +4317,9 @@ class WorkerPool:
         with self._cond:
             if self._sampler is not None or self._closed:
                 return
-            self._sampler = threading.Thread(target=self._sampler_loop, name="worker-pool-sweep", daemon=True)
+            self._sampler = threading.Thread(
+                target=self._sampler_loop, name="worker-pool-sweep", daemon=True
+            )
             self._sampler.start()
 
     def _sampler_loop(self):

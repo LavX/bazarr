@@ -58,8 +58,14 @@ def worker_started(provider_id: str) -> None:
         _generations[provider_id] = _generations.get(provider_id, 0) + 1
 
 
-def consume(provider_id: str, events: Any, expected_generation: int | None = None) -> None:
-    if not isinstance(provider_id, str) or not provider_id or not isinstance(events, list):
+def consume(
+    provider_id: str, events: Any, expected_generation: int | None = None
+) -> None:
+    if (
+        not isinstance(provider_id, str)
+        or not provider_id
+        or not isinstance(events, list)
+    ):
         return
     for event in events[:8]:
         if not isinstance(event, dict) or event.get("type") != "translation_quota":
@@ -72,11 +78,16 @@ def consume(provider_id: str, events: Any, expected_generation: int | None = Non
             "reset_at": _nullable_reset(event.get("reset_at")),
             "reported_at": datetime.now(timezone.utc).isoformat(),
         }
-        if all(status[field] is None for field in
-               ("entitled", "exhausted", "remaining", "limit", "reset_at")):
+        if all(
+            status[field] is None
+            for field in ("entitled", "exhausted", "remaining", "limit", "reset_at")
+        ):
             continue
         with _lock:
-            if expected_generation is not None and _generations.get(provider_id, 0) != expected_generation:
+            if (
+                expected_generation is not None
+                and _generations.get(provider_id, 0) != expected_generation
+            ):
                 return
             _statuses[provider_id] = status
 

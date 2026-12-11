@@ -3,6 +3,7 @@
 The release rules are exercised on a real database (SQLite, and PostgreSQL when BAZARR_PG_TEST_URL names a
 server), because the partial unique index and the single transaction are part of what is promised.
 """
+
 import json
 from pathlib import Path
 
@@ -52,25 +53,49 @@ def _release_manifest(provider_id, version):
 def _row(provider_id, *, active=None, staged=None, **extra):
     """An installation row the way the Hub writes one, with the release fields of its slots."""
     row = {
-        "provider_id": provider_id, "kind": "subtitle_provider", "name": provider_id.title(),
-        "state": "active", "pending_restart": False, "installed_at": "2026-11-01T00:00:00Z",
-        "last_error": None, "trusted": True, "origin": "catalog", "source_id": "official", "source_bound": True,
-        "enabled": True, "config": {},
-        "active_version": None, "active_path": None, "python_path": None, "activated_at": None,
-        "staged_version": None, "staged_path": None, "staged_python_path": None, "staged_manifest": None,
+        "provider_id": provider_id,
+        "kind": "subtitle_provider",
+        "name": provider_id.title(),
+        "state": "active",
+        "pending_restart": False,
+        "installed_at": "2026-11-01T00:00:00Z",
+        "last_error": None,
+        "trusted": True,
+        "origin": "catalog",
+        "source_id": "official",
+        "source_bound": True,
+        "enabled": True,
+        "config": {},
+        "active_version": None,
+        "active_path": None,
+        "python_path": None,
+        "activated_at": None,
+        "staged_version": None,
+        "staged_path": None,
+        "staged_python_path": None,
+        "staged_manifest": None,
     }
     if active:
         version, supplied = active if isinstance(active, tuple) else (active, None)
-        row.update(active_version=version, active_path=_bundle(provider_id, version),
-                   python_path=_python(provider_id, version),
-                   manifest=_release_manifest(provider_id, version), activated_at="2026-11-02T00:00:00Z")
+        row.update(
+            active_version=version,
+            active_path=_bundle(provider_id, version),
+            python_path=_python(provider_id, version),
+            manifest=_release_manifest(provider_id, version),
+            activated_at="2026-11-02T00:00:00Z",
+        )
         if supplied:
             row["supplied_by"] = supplied
     if staged:
         version, supplied = staged if isinstance(staged, tuple) else (staged, None)
-        row.update(staged_version=version, staged_path=_bundle(provider_id, version),
-                   staged_python_path=_python(provider_id, version),
-                   staged_manifest=_release_manifest(provider_id, version), state="staged", pending_restart=True)
+        row.update(
+            staged_version=version,
+            staged_path=_bundle(provider_id, version),
+            staged_python_path=_python(provider_id, version),
+            staged_manifest=_release_manifest(provider_id, version),
+            state="staged",
+            pending_restart=True,
+        )
         if supplied:
             row["staged_supplied_by"] = supplied
     row.update(extra)
@@ -102,7 +127,9 @@ def table():
             return releases.compose(json.loads(json.dumps(stored)), rows)
 
         def releases(self, plugin_id=None):
-            return sorted((item.version, item.state) for item in releases_of(conn, plugin_id))
+            return sorted(
+                (item.version, item.state) for item in releases_of(conn, plugin_id)
+            )
 
         def ids(self, plugin_id):
             return {item.version: item.id for item in releases_of(conn, plugin_id)}
@@ -115,8 +142,12 @@ def table():
         connection = None
 
     def releases_of(conn, plugin_id):
-        return [releases.release_of(row) for row in releases.read_rows(
-            conn, plugin_id=plugin_id, manifests=releases.RELEASE_STATES)]
+        return [
+            releases.release_of(row)
+            for row in releases.read_rows(
+                conn, plugin_id=plugin_id, manifests=releases.RELEASE_STATES
+            )
+        ]
 
     handle = Table()
     handle.connection = conn
@@ -128,20 +159,39 @@ def table():
 
 
 def _document(**rows):
-    return {"installations": {key: value for key, value in rows.items()}, "jobs": [], "plugin_envs": {}}
+    return {
+        "installations": {key: value for key, value in rows.items()},
+        "jobs": [],
+        "plugin_envs": {},
+    }
 
 
 def test_the_release_fields_leave_the_stored_row_and_come_back_whole(table):
-    row = _row("alpha", active=("1.0.0", {"cap.one": "beta"}), staged=("1.1.0", {"cap.one": "beta"}),
-               config={"region": "eu"})
+    row = _row(
+        "alpha",
+        active=("1.0.0", {"cap.one": "beta"}),
+        staged=("1.1.0", {"cap.one": "beta"}),
+        config={"region": "eu"},
+    )
     document = _document(alpha=row)
 
     stored = table.write(document)
 
     kept = stored["installations"]["alpha"]
     assert kept["config"] == {"region": "eu"} and kept["enabled"] is True
-    for key in ("active_version", "active_path", "python_path", "manifest", "supplied_by", "activated_at",
-                "staged_version", "staged_path", "staged_python_path", "staged_manifest", "staged_supplied_by"):
+    for key in (
+        "active_version",
+        "active_path",
+        "python_path",
+        "manifest",
+        "supplied_by",
+        "activated_at",
+        "staged_version",
+        "staged_path",
+        "staged_python_path",
+        "staged_manifest",
+        "staged_supplied_by",
+    ):
         assert key not in kept
     assert table.read(stored)["installations"]["alpha"] == row
     assert table.releases("alpha") == [("1.0.0", "active"), ("1.1.0", "staged")]
@@ -153,10 +203,14 @@ def test_the_digest_and_the_bindings_are_stored_per_release(table):
     row = _row("alpha", active=("1.0.0", {"cap.one": "beta", "cap.two": "gamma"}))
     table.write(_document(alpha=row))
 
-    [release] = [item for item in table.connection.execute(sa.select(releases.releases_table))]
+    [release] = [
+        item for item in table.connection.execute(sa.select(releases.releases_table))
+    ]
     assert release.bundle_digest == row["manifest"]["bundle_sha256"]
-    stored = {(item.capability, item.supplier_id) for item in table.connection.execute(
-        sa.select(releases.bindings_table))}
+    stored = {
+        (item.capability, item.supplier_id)
+        for item in table.connection.execute(sa.select(releases.bindings_table))
+    }
     assert stored == {("cap.one", "beta"), ("cap.two", "gamma")}
 
 
@@ -186,10 +240,14 @@ def _failed(row, reason):
     return row
 
 
-def test_a_staged_release_that_failed_to_activate_is_kept_as_failed_and_any_other_is_forgotten(table):
+def test_a_staged_release_that_failed_to_activate_is_kept_as_failed_and_any_other_is_forgotten(
+    table,
+):
     table.write(_document(alpha=_row("alpha", active="1.0.0", staged="1.1.0")))
 
-    table.write(_document(alpha=_failed(_row("alpha", active="1.0.0"), "it did not start")))
+    table.write(
+        _document(alpha=_failed(_row("alpha", active="1.0.0"), "it did not start"))
+    )
     assert table.releases("alpha") == [("1.0.0", "active"), ("1.1.0", "failed")]
 
     table.write(_document(alpha=_row("alpha", active="1.0.0", staged="1.2.0")))
@@ -197,11 +255,19 @@ def test_a_staged_release_that_failed_to_activate_is_kept_as_failed_and_any_othe
     assert table.releases("alpha") == [("1.0.0", "active"), ("1.1.0", "failed")]
 
 
-def test_a_healthy_staged_release_is_not_blamed_for_the_error_of_the_one_that_replaced_it(table):
+def test_a_healthy_staged_release_is_not_blamed_for_the_error_of_the_one_that_replaced_it(
+    table,
+):
     """An error on the row is not the release's: only a release that failed to activate is recorded as failed."""
     table.write(_document(alpha=_row("alpha", active="1.0.0", staged="1.1.0")))
 
-    table.write(_document(alpha=_row("alpha", active="1.0.0", last_error="v1.2.0 could not be installed")))
+    table.write(
+        _document(
+            alpha=_row(
+                "alpha", active="1.0.0", last_error="v1.2.0 could not be installed"
+            )
+        )
+    )
 
     assert table.releases("alpha") == [("1.0.0", "active")]
 
@@ -212,7 +278,9 @@ def test_only_the_last_failure_is_kept(table):
     table.write(_document(alpha=_row("alpha", active="1.0.0", staged="1.2.0")))
     table.write(_document(alpha=_failed(_row("alpha", active="1.0.0"), "second")))
 
-    [(version, state)] = [item for item in table.releases("alpha") if item[1] == "failed"]
+    [(version, state)] = [
+        item for item in table.releases("alpha") if item[1] == "failed"
+    ]
     assert version == "1.2.0"
 
 
@@ -221,13 +289,19 @@ def test_the_previous_release_that_fails_to_come_back_stays_the_previous_release
     table.write(_document(alpha=_row("alpha", active="2.0.0")))
     table.write(_document(alpha=_row("alpha", active="2.0.0", staged="1.0.0")))
 
-    table.write(_document(alpha=_failed(_row("alpha", active="2.0.0"), "it did not start")))
+    table.write(
+        _document(alpha=_failed(_row("alpha", active="2.0.0"), "it did not start"))
+    )
 
     assert table.releases("alpha") == [("1.0.0", "retired"), ("2.0.0", "active")]
 
 
-def test_the_empty_bindings_and_the_empty_manifest_of_a_row_come_back_as_they_were(table):
-    row = _row("alpha", active="1.0.0", staged="1.1.0", supplied_by={}, staged_supplied_by={})
+def test_the_empty_bindings_and_the_empty_manifest_of_a_row_come_back_as_they_were(
+    table,
+):
+    row = _row(
+        "alpha", active="1.0.0", staged="1.1.0", supplied_by={}, staged_supplied_by={}
+    )
     row["manifest"] = None
     absent = _row("beta", active="1.0.0")
     document = _document(alpha=row, beta=absent)
@@ -239,7 +313,9 @@ def test_the_empty_bindings_and_the_empty_manifest_of_a_row_come_back_as_they_we
     assert table.read(stored)["installations"]["alpha"]["supplied_by"] == {}
 
 
-def test_a_release_replaced_while_it_serves_calls_drains_and_the_mark_is_consumed(table):
+def test_a_release_replaced_while_it_serves_calls_drains_and_the_mark_is_consumed(
+    table,
+):
     from provider_hub import releases
 
     table.write(_document(alpha=_row("alpha", active="1.0.0", staged="1.1.0")))
@@ -262,7 +338,9 @@ def test_a_draining_release_stays_put_until_it_is_retired_on_purpose(table):
     promoted[releases.DRAIN_PREVIOUS] = True
     table.write(_document(alpha=promoted))
 
-    table.write(_document(alpha=_row("alpha", active="1.1.0", config={"changed": True})))
+    table.write(
+        _document(alpha=_row("alpha", active="1.1.0", config={"changed": True}))
+    )
 
     assert table.releases("alpha") == [("1.0.0", "draining"), ("1.1.0", "active")]
 
@@ -278,24 +356,40 @@ def test_a_retired_release_comes_back_as_the_active_one_with_its_identity(table)
     assert table.releases("alpha") == [("1.0.0", "active"), ("1.1.0", "retired")]
 
 
-def test_a_plugin_that_leaves_the_document_takes_its_releases_and_bindings_with_it(table):
+def test_a_plugin_that_leaves_the_document_takes_its_releases_and_bindings_with_it(
+    table,
+):
     from provider_hub import releases
 
-    table.write(_document(alpha=_row("alpha", active=("1.0.0", {"cap.one": "beta"})),
-                          beta=_row("beta", active="2.0.0")))
+    table.write(
+        _document(
+            alpha=_row("alpha", active=("1.0.0", {"cap.one": "beta"})),
+            beta=_row("beta", active="2.0.0"),
+        )
+    )
 
     table.write(_document(beta=_row("beta", active="2.0.0")))
 
     assert table.releases("alpha") == []
     assert table.releases("beta") == [("2.0.0", "active")]
-    assert table.connection.execute(sa.select(sa.func.count()).select_from(releases.bindings_table)).scalar() == 0
+    assert (
+        table.connection.execute(
+            sa.select(sa.func.count()).select_from(releases.bindings_table)
+        ).scalar()
+        == 0
+    )
 
 
 def test_a_row_in_an_odd_shape_keeps_its_fields_in_the_document(table):
     odd = _row("alpha", active="1.0.0")
     odd["python_path"] = 5
-    failed = {"provider_id": "zeta", "state": "failed", "manifest": _release_manifest("zeta", "1.0.0"),
-              "active_version": None, "last_error": "no"}
+    failed = {
+        "provider_id": "zeta",
+        "state": "failed",
+        "manifest": _release_manifest("zeta", "1.0.0"),
+        "active_version": None,
+        "last_error": "no",
+    }
     document = _document(alpha=odd, zeta=failed)
 
     stored = table.write(document)
@@ -314,23 +408,41 @@ def test_two_active_releases_of_one_plugin_cannot_be_stored(table):
     now = releases.now_text()
 
     with pytest.raises(sa.exc.IntegrityError):
-        table.execute(sa.insert(releases.releases_table).values(
-            plugin_id="alpha", version="2.0.0", state="active", created_at=now))
+        table.execute(
+            sa.insert(releases.releases_table).values(
+                plugin_id="alpha", version="2.0.0", state="active", created_at=now
+            )
+        )
 
 
 def test_a_state_the_model_does_not_know_cannot_be_stored(table):
     from provider_hub import releases
 
     with pytest.raises(sa.exc.IntegrityError):
-        table.execute(sa.insert(releases.releases_table).values(
-            plugin_id="alpha", version="1", state="paused", created_at=releases.now_text()))
+        table.execute(
+            sa.insert(releases.releases_table).values(
+                plugin_id="alpha",
+                version="1",
+                state="paused",
+                created_at=releases.now_text(),
+            )
+        )
 
 
-@pytest.mark.parametrize("current, target, allowed", [
-    ("staged", "active", True), ("staged", "failed", True), ("active", "draining", True),
-    ("active", "retired", True), ("draining", "retired", True), ("retired", "active", True),
-    ("failed", "active", False), ("retired", "draining", False), ("staged", "draining", False),
-])
+@pytest.mark.parametrize(
+    "current, target, allowed",
+    [
+        ("staged", "active", True),
+        ("staged", "failed", True),
+        ("active", "draining", True),
+        ("active", "retired", True),
+        ("draining", "retired", True),
+        ("retired", "active", True),
+        ("failed", "active", False),
+        ("retired", "draining", False),
+        ("staged", "draining", False),
+    ],
+)
 def test_the_model_says_which_moves_a_release_may_make(current, target, allowed):
     from provider_hub import releases
 
@@ -346,7 +458,9 @@ def test_an_explicit_move_changes_the_state_and_refuses_one_the_model_forbids(ta
     with pytest.raises(releases.ReleaseTransitionError):
         releases.set_state(table.connection, ids["1.1.0"], releases.DRAINING)
     assert releases.set_state(table.connection, ids["1.0.0"], releases.DRAINING) is True
-    assert releases.set_state(table.connection, ids["1.0.0"], releases.DRAINING) is False
+    assert (
+        releases.set_state(table.connection, ids["1.0.0"], releases.DRAINING) is False
+    )
     assert releases.set_state(table.connection, 999, releases.RETIRED) is False
     assert releases.set_state(table.connection, ids["1.0.0"], releases.RETIRED) is True
     assert table.releases("alpha") == [("1.0.0", "retired"), ("1.1.0", "staged")]
@@ -371,6 +485,7 @@ def hub(hub_store, hub_engine, tmp_path, monkeypatch):
     """The database state with the hub directory and state.json under tmp_path."""
     from provider_hub import state
     from secret_store import registry
+
     copy = tmp_path / "provider_hub" / "state.json"
     monkeypatch.setattr(state, "state_file", lambda: copy)
     saved = set(registry.plugin_secret_paths())
@@ -384,6 +499,7 @@ def hub(hub_store, hub_engine, tmp_path, monkeypatch):
 
 def _seed(**rows):
     from provider_hub.state import load_state, save_state
+
     state = load_state()
     state["installations"].update(rows)
     save_state(state)
@@ -395,28 +511,61 @@ def _stored(engine):
 
 def _releases_in(engine, plugin_id=None):
     from provider_hub import state_store
-    return sorted((item.plugin_id, item.version, item.state)
-                  for item in state_store.list_releases(plugin_id, bind=engine))
+
+    return sorted(
+        (item.plugin_id, item.version, item.state)
+        for item in state_store.list_releases(plugin_id, bind=engine)
+    )
 
 
 def _rich_rows():
     """Every shape of row the upgrade has to carry: active, staged, removed, revoked, blocked, failed and odd ones."""
-    revoked = _row("delta", active="1.0.0", revoked=True, revoked_reason="withdrawn", last_error="withdrawn",
-                   pending_restart=True, revoked_restart=True)
-    blocked = _row("epsilon", active=("2.0.0", {"cap.one": "alpha"}), blocked=True,
-                   blocked_reason="It needs alpha, which is not running.", blocked_cause="needs")
+    revoked = _row(
+        "delta",
+        active="1.0.0",
+        revoked=True,
+        revoked_reason="withdrawn",
+        last_error="withdrawn",
+        pending_restart=True,
+        revoked_restart=True,
+    )
+    blocked = _row(
+        "epsilon",
+        active=("2.0.0", {"cap.one": "alpha"}),
+        blocked=True,
+        blocked_reason="It needs alpha, which is not running.",
+        blocked_cause="needs",
+    )
     removed = _row("gamma", active="1.0.0", state="removed", pending_restart=True)
     first = _row("theta", staged="1.0.0", state="staged")
-    failed = {"provider_id": "zeta", "kind": "subtitle_provider", "state": "failed", "active_version": None,
-              "staged_version": None, "manifest": _release_manifest("zeta", "1.0.0"), "last_error": "it did not start",
-              "enabled": True, "config": {}, "pending_restart": False}
+    failed = {
+        "provider_id": "zeta",
+        "kind": "subtitle_provider",
+        "state": "failed",
+        "active_version": None,
+        "staged_version": None,
+        "manifest": _release_manifest("zeta", "1.0.0"),
+        "last_error": "it did not start",
+        "enabled": True,
+        "config": {},
+        "pending_restart": False,
+    }
     odd = _row("eta", active="1.0.0")
     odd["python_path"] = 5
     return {
-        "alpha": _row("alpha", active=("1.0.0", {"cap.one": "beta"}), staged=("1.1.0", {"cap.one": "beta"}),
-                      config={"region": "eu"}),
+        "alpha": _row(
+            "alpha",
+            active=("1.0.0", {"cap.one": "beta"}),
+            staged=("1.1.0", {"cap.one": "beta"}),
+            config={"region": "eu"},
+        ),
         "beta": _row("beta", active="3.0.0"),
-        "gamma": removed, "delta": revoked, "epsilon": blocked, "zeta": failed, "eta": odd, "theta": first,
+        "gamma": removed,
+        "delta": revoked,
+        "epsilon": blocked,
+        "zeta": failed,
+        "eta": odd,
+        "theta": first,
     }
 
 
@@ -438,15 +587,26 @@ def test_the_stored_document_holds_no_release_fields_and_the_tables_hold_them(hu
 
     assert "active_version" not in stored["alpha"] and "manifest" not in stored["alpha"]
     assert stored["alpha"]["config"] == {"region": "eu"}
-    assert stored["delta"]["revoked"] is True and "active_version" not in stored["delta"]
+    assert (
+        stored["delta"]["revoked"] is True and "active_version" not in stored["delta"]
+    )
     assert stored["epsilon"]["blocked_cause"] == "needs"
     # A row that is not a well formed release is left in the document as it is.
-    assert stored["eta"]["active_version"] == "1.0.0" and stored["eta"]["python_path"] == 5
+    assert (
+        stored["eta"]["active_version"] == "1.0.0" and stored["eta"]["python_path"] == 5
+    )
     assert stored["zeta"]["manifest"]["provider_id"] == "zeta"
-    assert sorted(_releases_in(hub)) == sorted([
-        ("alpha", "1.0.0", "active"), ("alpha", "1.1.0", "staged"), ("beta", "3.0.0", "active"),
-        ("gamma", "1.0.0", "active"), ("delta", "1.0.0", "active"), ("epsilon", "2.0.0", "active"),
-        ("theta", "1.0.0", "staged")])
+    assert sorted(_releases_in(hub)) == sorted(
+        [
+            ("alpha", "1.0.0", "active"),
+            ("alpha", "1.1.0", "staged"),
+            ("beta", "3.0.0", "active"),
+            ("gamma", "1.0.0", "active"),
+            ("delta", "1.0.0", "active"),
+            ("epsilon", "2.0.0", "active"),
+            ("theta", "1.0.0", "staged"),
+        ]
+    )
 
 
 def test_the_state_json_copy_is_the_whole_state(hub, tmp_path):
@@ -454,7 +614,9 @@ def test_the_state_json_copy_is_the_whole_state(hub, tmp_path):
 
     _seed(**_rich_rows())
 
-    copy = json.loads((tmp_path / "provider_hub" / "state.json").read_text(encoding="utf-8"))
+    copy = json.loads(
+        (tmp_path / "provider_hub" / "state.json").read_text(encoding="utf-8")
+    )
     assert copy == load_state_strict()
     assert copy["installations"]["alpha"]["staged_version"] == "1.1.0"
     assert copy["installations"]["alpha"]["manifest"]["provider_id"] == "alpha"
@@ -468,8 +630,15 @@ def test_a_write_changes_the_document_and_the_releases_together_or_not_at_all(hu
 
     def broken(state):
         row = state["installations"]["alpha"]
-        row.update(active_version="1.1.0", staged_version=None, staged_path=None, staged_python_path=None,
-                   staged_manifest=None, state="active", pending_restart=False)
+        row.update(
+            active_version="1.1.0",
+            staged_version=None,
+            staged_path=None,
+            staged_python_path=None,
+            staged_manifest=None,
+            state="active",
+            pending_restart=False,
+        )
         raise RuntimeError("stop")
 
     with pytest.raises(RuntimeError):
@@ -502,15 +671,19 @@ def test_a_write_that_loses_a_race_works_out_its_release_changes_again(hub):
     assert ("alpha", "1.0.0", "retired") in _releases_in(hub)
 
 
-def test_a_document_written_before_the_tables_is_read_whole_and_moved_at_its_next_write(hub):
+def test_a_document_written_before_the_tables_is_read_whole_and_moved_at_its_next_write(
+    hub,
+):
     from provider_hub.state import load_state, mutate_state
 
     old = _row("alpha", active="1.0.0", staged="1.1.0")
     with hub.begin() as connection:
         document = json.loads(raw_row(hub)[1])
         document["installations"]["alpha"] = old
-        connection.execute(sa.text("UPDATE provider_hub_state SET document = :document WHERE id = 1"),
-                           {"document": json.dumps(document)})
+        connection.execute(
+            sa.text("UPDATE provider_hub_state SET document = :document WHERE id = 1"),
+            {"document": json.dumps(document)},
+        )
     assert load_state()["installations"]["alpha"] == old
     assert _releases_in(hub) == []
 
@@ -518,7 +691,10 @@ def test_a_document_written_before_the_tables_is_read_whole_and_moved_at_its_nex
 
     assert load_state()["installations"]["alpha"] == old
     assert "active_version" not in _stored(hub)["installations"]["alpha"]
-    assert _releases_in(hub) == [("alpha", "1.0.0", "active"), ("alpha", "1.1.0", "staged")]
+    assert _releases_in(hub) == [
+        ("alpha", "1.0.0", "active"),
+        ("alpha", "1.1.0", "staged"),
+    ]
 
 
 # ---- activation ---------------------------------------------------------------------------------------------
@@ -529,11 +705,24 @@ def staged(hub, monkeypatch):
     """What a restart finds: ``alpha`` active at 1.0.0 with 1.1.0 staged, the worker checks stubbed to pass."""
     from provider_hub import kinds
 
-    monkeypatch.setattr(kinds.get_kind(kinds.SUBTITLE_PROVIDER), "attach_policy", kinds.ATTACH_ON_RESTART)
-    monkeypatch.setattr("provider_hub.service.verify_bundle_tree", lambda manifest, root: None)
-    monkeypatch.setattr("provider_hub.service._smoke_validate_worker", lambda manifest, bundle_path, python_path: None)
-    monkeypatch.setattr("provider_hub.service.validated_bundle_path", lambda root, path: Path(path))
-    monkeypatch.setattr("provider_hub.service.validated_interpreter", lambda root, path: Path(path))
+    monkeypatch.setattr(
+        kinds.get_kind(kinds.SUBTITLE_PROVIDER),
+        "attach_policy",
+        kinds.ATTACH_ON_RESTART,
+    )
+    monkeypatch.setattr(
+        "provider_hub.service.verify_bundle_tree", lambda manifest, root: None
+    )
+    monkeypatch.setattr(
+        "provider_hub.service._smoke_validate_worker",
+        lambda manifest, bundle_path, python_path: None,
+    )
+    monkeypatch.setattr(
+        "provider_hub.service.validated_bundle_path", lambda root, path: Path(path)
+    )
+    monkeypatch.setattr(
+        "provider_hub.service.validated_interpreter", lambda root, path: Path(path)
+    )
     _seed(alpha=_row("alpha", active=("1.0.0", {}), staged="1.1.0"))
     return hub
 
@@ -543,19 +732,35 @@ def test_the_boot_makes_the_staged_release_active_and_keeps_the_previous_one(sta
     from provider_hub.state import load_state
 
     from provider_hub import state_store
-    ids_before = {item.version: item.id for item in state_store.list_releases("alpha", bind=staged)}
+
+    ids_before = {
+        item.version: item.id
+        for item in state_store.list_releases("alpha", bind=staged)
+    }
 
     assert activate_staged_installations() == ["alpha"]
 
     row = load_state()["installations"]["alpha"]
-    assert (row["state"], row["active_version"], row["pending_restart"], row["staged_version"]) == (
-        "active", "1.1.0", False, None)
+    assert (
+        row["state"],
+        row["active_version"],
+        row["pending_restart"],
+        row["staged_version"],
+    ) == ("active", "1.1.0", False, None)
     assert row["manifest"]["version"] == "1.1.0" and row["last_error"] is None
-    assert _releases_in(staged) == [("alpha", "1.0.0", "retired"), ("alpha", "1.1.0", "active")]
-    assert {item.version: item.id for item in state_store.list_releases("alpha", bind=staged)} == ids_before
+    assert _releases_in(staged) == [
+        ("alpha", "1.0.0", "retired"),
+        ("alpha", "1.1.0", "active"),
+    ]
+    assert {
+        item.version: item.id
+        for item in state_store.list_releases("alpha", bind=staged)
+    } == ids_before
 
 
-def test_a_release_that_fails_its_check_is_dropped_and_the_active_one_stays(staged, monkeypatch):
+def test_a_release_that_fails_its_check_is_dropped_and_the_active_one_stays(
+    staged, monkeypatch
+):
     from provider_hub.service import activate_release, list_jobs
     from provider_hub.state import load_state
 
@@ -568,34 +773,61 @@ def test_a_release_that_fails_its_check_is_dropped_and_the_active_one_stays(stag
 
     assert (result.outcome, result.error) == ("failed", "the plugin did not start")
     row = load_state()["installations"]["alpha"]
-    assert (row["state"], row["active_version"], row["staged_version"]) == ("active", "1.0.0", None)
+    assert (row["state"], row["active_version"], row["staged_version"]) == (
+        "active",
+        "1.0.0",
+        None,
+    )
     assert row["last_error"] == "the plugin did not start"
-    assert _releases_in(staged) == [("alpha", "1.0.0", "active"), ("alpha", "1.1.0", "failed")]
-    assert any(job["action"] == "activate" and job["state"] == "failed" for job in list_jobs())
+    assert _releases_in(staged) == [
+        ("alpha", "1.0.0", "active"),
+        ("alpha", "1.1.0", "failed"),
+    ]
+    assert any(
+        job["action"] == "activate" and job["state"] == "failed" for job in list_jobs()
+    )
 
 
-def test_a_first_install_that_fails_its_check_is_a_failed_installation_with_a_failed_release(hub, monkeypatch):
+def test_a_first_install_that_fails_its_check_is_a_failed_installation_with_a_failed_release(
+    hub, monkeypatch
+):
     from provider_hub.service import activate_staged_installations
     from provider_hub.state import load_state
 
-    monkeypatch.setattr("provider_hub.service.verify_bundle_tree", lambda manifest, root: None)
-    monkeypatch.setattr("provider_hub.service.validated_bundle_path", lambda root, path: Path(path))
-    monkeypatch.setattr("provider_hub.service.validated_interpreter", lambda root, path: Path(path))
+    monkeypatch.setattr(
+        "provider_hub.service.verify_bundle_tree", lambda manifest, root: None
+    )
+    monkeypatch.setattr(
+        "provider_hub.service.validated_bundle_path", lambda root, path: Path(path)
+    )
+    monkeypatch.setattr(
+        "provider_hub.service.validated_interpreter", lambda root, path: Path(path)
+    )
 
     def broken(manifest, bundle_path, python_path):
         raise RuntimeError("nothing to start")
 
     monkeypatch.setattr("provider_hub.service._smoke_validate_worker", broken)
-    _seed(theta=_row("theta", staged="1.0.0", manifest=_release_manifest("theta", "1.0.0")))
+    _seed(
+        theta=_row(
+            "theta", staged="1.0.0", manifest=_release_manifest("theta", "1.0.0")
+        )
+    )
 
     assert activate_staged_installations() == []
 
     row = load_state()["installations"]["theta"]
-    assert (row["state"], row["active_version"], row["last_error"]) == ("failed", None, "nothing to start")
+    assert (row["state"], row["active_version"], row["last_error"]) == (
+        "failed",
+        None,
+        "nothing to start",
+    )
     assert _releases_in(hub) == [("theta", "1.0.0", "failed")]
 
 
-def test_the_boot_and_a_running_process_activate_through_the_same_function(staged, monkeypatch):
+def test_the_boot_and_a_running_process_activate_through_the_same_function(
+    staged, monkeypatch
+):
     from provider_hub import service
 
     calls = []
@@ -618,44 +850,91 @@ def test_a_kind_that_attaches_on_restart_is_not_activated_while_running(staged):
 
     result = activate_release("alpha")
 
-    assert (result.outcome, result.version, result.previous_version) == ("waiting", "1.1.0", "1.0.0")
+    assert (result.outcome, result.version, result.previous_version) == (
+        "waiting",
+        "1.1.0",
+        "1.0.0",
+    )
     row = load_state()["installations"]["alpha"]
-    assert (row["state"], row["staged_version"], row["pending_restart"]) == ("staged", "1.1.0", True)
-    assert _releases_in(staged) == [("alpha", "1.0.0", "active"), ("alpha", "1.1.0", "staged")]
+    assert (row["state"], row["staged_version"], row["pending_restart"]) == (
+        "staged",
+        "1.1.0",
+        True,
+    )
+    assert _releases_in(staged) == [
+        ("alpha", "1.0.0", "active"),
+        ("alpha", "1.1.0", "staged"),
+    ]
 
 
 def _service_row(version, **extra):
     manifest = service_manifest("exampleservice", version)
-    row = _row("exampleservice", state="staged", pending_restart=True, kind=SERVICE_KIND, staged_version=version,
-               staged_path=_bundle("exampleservice", version),
-               staged_python_path=_python("exampleservice"), staged_manifest=manifest, manifest=manifest)
+    row = _row(
+        "exampleservice",
+        state="staged",
+        pending_restart=True,
+        kind=SERVICE_KIND,
+        staged_version=version,
+        staged_path=_bundle("exampleservice", version),
+        staged_python_path=_python("exampleservice"),
+        staged_manifest=manifest,
+        manifest=manifest,
+    )
     row.update(extra)
     return row
 
 
-def test_a_kind_that_attaches_live_is_activated_now_and_the_release_it_replaces_drains(hub, service_kind, monkeypatch):
+def test_a_kind_that_attaches_live_is_activated_now_and_the_release_it_replaces_drains(
+    hub, service_kind, monkeypatch
+):
     from provider_hub.service import activate_release, retire_release
     from provider_hub.state import load_state
 
-    monkeypatch.setattr("provider_hub.service.verify_bundle_tree", lambda manifest, root: None)
-    monkeypatch.setattr("provider_hub.service.validated_bundle_path", lambda root, path: Path(path))
-    monkeypatch.setattr("provider_hub.service.validated_interpreter", lambda root, path: Path(path))
+    monkeypatch.setattr(
+        "provider_hub.service.verify_bundle_tree", lambda manifest, root: None
+    )
+    monkeypatch.setattr(
+        "provider_hub.service.validated_bundle_path", lambda root, path: Path(path)
+    )
+    monkeypatch.setattr(
+        "provider_hub.service.validated_interpreter", lambda root, path: Path(path)
+    )
     old = service_manifest("exampleservice", "1.0.0")
-    _seed(exampleservice=_service_row(
-        "1.1.0", active_version="1.0.0", active_path=_bundle("exampleservice", "1.0.0"),
-        python_path=_python("exampleservice"), manifest=old))
+    _seed(
+        exampleservice=_service_row(
+            "1.1.0",
+            active_version="1.0.0",
+            active_path=_bundle("exampleservice", "1.0.0"),
+            python_path=_python("exampleservice"),
+            manifest=old,
+        )
+    )
 
     result = activate_release("exampleservice")
 
-    assert result.activated and result.draining and (result.previous_version, result.version) == ("1.0.0", "1.1.0")
+    assert (
+        result.activated
+        and result.draining
+        and (result.previous_version, result.version) == ("1.0.0", "1.1.0")
+    )
     row = load_state()["installations"]["exampleservice"]
-    assert (row["state"], row["active_version"], row["pending_restart"]) == ("active", "1.1.0", False)
+    assert (row["state"], row["active_version"], row["pending_restart"]) == (
+        "active",
+        "1.1.0",
+        False,
+    )
     assert "drain_previous" not in row
-    assert _releases_in(hub) == [("exampleservice", "1.0.0", "draining"), ("exampleservice", "1.1.0", "active")]
+    assert _releases_in(hub) == [
+        ("exampleservice", "1.0.0", "draining"),
+        ("exampleservice", "1.1.0", "active"),
+    ]
 
     assert retire_release("exampleservice", "1.0.0") == 1
     assert retire_release("exampleservice") == 0
-    assert _releases_in(hub) == [("exampleservice", "1.0.0", "retired"), ("exampleservice", "1.1.0", "active")]
+    assert _releases_in(hub) == [
+        ("exampleservice", "1.0.0", "retired"),
+        ("exampleservice", "1.1.0", "active"),
+    ]
 
 
 @pytest.fixture
@@ -674,7 +953,9 @@ def stopping_kind(service_kind):
         if service_kind.fail:
             raise RuntimeError("a pool would not let go")
         service_kind.detached.append((plugin_id, withdraw, release_key))
-        drain = threading.Thread(target=service_kind.release.wait, args=(20,), daemon=True)
+        drain = threading.Thread(
+            target=service_kind.release.wait, args=(20,), daemon=True
+        )
         drain.start()
         return [drain]
 
@@ -683,16 +964,29 @@ def stopping_kind(service_kind):
 
 
 def _live_update(hub, monkeypatch):
-    monkeypatch.setattr("provider_hub.service.verify_bundle_tree", lambda manifest, root: None)
-    monkeypatch.setattr("provider_hub.service.validated_bundle_path", lambda root, path: Path(path))
-    monkeypatch.setattr("provider_hub.service.validated_interpreter", lambda root, path: Path(path))
-    _seed(exampleservice=_service_row(
-        "1.1.0", active_version="1.0.0", active_path=_bundle("exampleservice", "1.0.0"),
-        python_path=_python("exampleservice"), manifest=service_manifest("exampleservice", "1.0.0")))
+    monkeypatch.setattr(
+        "provider_hub.service.verify_bundle_tree", lambda manifest, root: None
+    )
+    monkeypatch.setattr(
+        "provider_hub.service.validated_bundle_path", lambda root, path: Path(path)
+    )
+    monkeypatch.setattr(
+        "provider_hub.service.validated_interpreter", lambda root, path: Path(path)
+    )
+    _seed(
+        exampleservice=_service_row(
+            "1.1.0",
+            active_version="1.0.0",
+            active_path=_bundle("exampleservice", "1.0.0"),
+            python_path=_python("exampleservice"),
+            manifest=service_manifest("exampleservice", "1.0.0"),
+        )
+    )
 
 
 def test_a_replaced_release_drains_through_the_kind_and_retires_when_its_calls_are_done(
-        hub, stopping_kind, monkeypatch):
+    hub, stopping_kind, monkeypatch
+):
     from provider_hub.service import activate_release
 
     _live_update(hub, monkeypatch)
@@ -701,18 +995,30 @@ def test_a_replaced_release_drains_through_the_kind_and_retires_when_its_calls_a
 
     # The old release is draining while the kind still holds its calls; its key is what the kind is told to stop.
     assert result.activated and result.draining and result.drained is not None
-    assert stopping_kind.detached == [("exampleservice", False, service_manifest("exampleservice", "1.0.0")[
-        "bundle_sha256"])]
-    assert _releases_in(hub) == [("exampleservice", "1.0.0", "draining"), ("exampleservice", "1.1.0", "active")]
+    assert stopping_kind.detached == [
+        (
+            "exampleservice",
+            False,
+            service_manifest("exampleservice", "1.0.0")["bundle_sha256"],
+        )
+    ]
+    assert _releases_in(hub) == [
+        ("exampleservice", "1.0.0", "draining"),
+        ("exampleservice", "1.1.0", "active"),
+    ]
 
     stopping_kind.release.set()
     result.drained.join(20)
 
-    assert _releases_in(hub) == [("exampleservice", "1.0.0", "retired"), ("exampleservice", "1.1.0", "active")]
+    assert _releases_in(hub) == [
+        ("exampleservice", "1.0.0", "retired"),
+        ("exampleservice", "1.1.0", "active"),
+    ]
 
 
 def test_a_replaced_release_whose_detach_failed_stays_draining_until_the_next_start_retires_it(
-        hub, stopping_kind, monkeypatch):
+    hub, stopping_kind, monkeypatch
+):
     from provider_hub.service import activate_release, activate_staged_installations
 
     _live_update(hub, monkeypatch)
@@ -721,12 +1027,20 @@ def test_a_replaced_release_whose_detach_failed_stays_draining_until_the_next_st
     result = activate_release("exampleservice")
 
     assert result.activated and result.draining and result.drained is None
-    assert _releases_in(hub) == [("exampleservice", "1.0.0", "draining"), ("exampleservice", "1.1.0", "active")]
+    assert _releases_in(hub) == [
+        ("exampleservice", "1.0.0", "draining"),
+        ("exampleservice", "1.1.0", "active"),
+    ]
     activate_staged_installations()
-    assert _releases_in(hub) == [("exampleservice", "1.0.0", "retired"), ("exampleservice", "1.1.0", "active")]
+    assert _releases_in(hub) == [
+        ("exampleservice", "1.0.0", "retired"),
+        ("exampleservice", "1.1.0", "active"),
+    ]
 
 
-def test_a_second_live_activation_retires_only_the_release_it_replaced(hub, stopping_kind, monkeypatch):
+def test_a_second_live_activation_retires_only_the_release_it_replaced(
+    hub, stopping_kind, monkeypatch
+):
     import threading
 
     from provider_hub.service import activate_release
@@ -751,8 +1065,13 @@ def test_a_second_live_activation_retires_only_the_release_it_replaced(hub, stop
 
     def stage(state):
         state["installations"]["exampleservice"].update(
-            state="staged", pending_restart=True, staged_version="1.2.0", staged_manifest=manifest,
-            staged_path=_bundle("exampleservice", "1.2.0"), staged_python_path=_python("exampleservice"))
+            state="staged",
+            pending_restart=True,
+            staged_version="1.2.0",
+            staged_manifest=manifest,
+            staged_path=_bundle("exampleservice", "1.2.0"),
+            staged_python_path=_python("exampleservice"),
+        )
 
     mutate_state(stage)
     second = activate_release("exampleservice")
@@ -761,38 +1080,66 @@ def test_a_second_live_activation_retires_only_the_release_it_replaced(hub, stop
     second.drained.join(20)
 
     # 1.1.0 retired with its calls done; 1.0.0 is still draining because its calls are not.
-    assert _releases_in(hub) == [("exampleservice", "1.0.0", "draining"), ("exampleservice", "1.1.0", "retired"),
-                                 ("exampleservice", "1.2.0", "active")]
+    assert _releases_in(hub) == [
+        ("exampleservice", "1.0.0", "draining"),
+        ("exampleservice", "1.1.0", "retired"),
+        ("exampleservice", "1.2.0", "active"),
+    ]
     drains[0].set()
     first.drained.join(20)
-    assert _releases_in(hub) == [("exampleservice", "1.0.0", "retired"), ("exampleservice", "1.1.0", "retired"),
-                                 ("exampleservice", "1.2.0", "active")]
+    assert _releases_in(hub) == [
+        ("exampleservice", "1.0.0", "retired"),
+        ("exampleservice", "1.1.0", "retired"),
+        ("exampleservice", "1.2.0", "active"),
+    ]
 
 
-def test_the_boot_drains_nothing_because_nothing_is_running_yet(hub, stopping_kind, monkeypatch):
+def test_the_boot_drains_nothing_because_nothing_is_running_yet(
+    hub, stopping_kind, monkeypatch
+):
     from provider_hub.service import activate_release
 
     _live_update(hub, monkeypatch)
 
     result = activate_release("exampleservice", at_boot=True)
 
-    assert result.activated and not result.draining and result.drained is None and stopping_kind.detached == []
+    assert (
+        result.activated
+        and not result.draining
+        and result.drained is None
+        and stopping_kind.detached == []
+    )
 
 
 def test_a_boot_finds_no_release_still_draining(hub, service_kind, monkeypatch):
     from provider_hub.service import activate_release, activate_staged_installations
 
-    monkeypatch.setattr("provider_hub.service.verify_bundle_tree", lambda manifest, root: None)
-    monkeypatch.setattr("provider_hub.service.validated_bundle_path", lambda root, path: Path(path))
-    monkeypatch.setattr("provider_hub.service.validated_interpreter", lambda root, path: Path(path))
-    _seed(exampleservice=_service_row(
-        "1.1.0", active_version="1.0.0", active_path=_bundle("exampleservice", "1.0.0"),
-        python_path=_python("exampleservice"), manifest=service_manifest("exampleservice", "1.0.0")))
+    monkeypatch.setattr(
+        "provider_hub.service.verify_bundle_tree", lambda manifest, root: None
+    )
+    monkeypatch.setattr(
+        "provider_hub.service.validated_bundle_path", lambda root, path: Path(path)
+    )
+    monkeypatch.setattr(
+        "provider_hub.service.validated_interpreter", lambda root, path: Path(path)
+    )
+    _seed(
+        exampleservice=_service_row(
+            "1.1.0",
+            active_version="1.0.0",
+            active_path=_bundle("exampleservice", "1.0.0"),
+            python_path=_python("exampleservice"),
+            manifest=service_manifest("exampleservice", "1.0.0"),
+        )
+    )
     activate_release("exampleservice")
 
     activate_staged_installations()
 
-    assert _releases_in(hub) == [("exampleservice", "1.0.0", "retired"), ("exampleservice", "1.1.0", "active")]
+    assert _releases_in(hub) == [
+        ("exampleservice", "1.0.0", "retired"),
+        ("exampleservice", "1.1.0", "active"),
+    ]
 
 
 def test_nothing_is_activated_for_a_plugin_with_nothing_staged(staged):
@@ -803,7 +1150,9 @@ def test_nothing_is_activated_for_a_plugin_with_nothing_staged(staged):
     assert activate_release("nobody", at_boot=True).outcome == "skipped"
 
 
-def test_a_release_replaced_while_it_was_being_checked_is_left_to_its_replacement(staged, monkeypatch):
+def test_a_release_replaced_while_it_was_being_checked_is_left_to_its_replacement(
+    staged, monkeypatch
+):
     from provider_hub.service import activate_release
     from provider_hub.state import load_state, mutate_state
 
@@ -811,8 +1160,11 @@ def test_a_release_replaced_while_it_was_being_checked_is_left_to_its_replacemen
         # Someone stages another version while this one is being checked.
         def change(state):
             row = state["installations"]["alpha"]
-            row.update(staged_version="1.2.0", staged_path=_bundle("alpha", "1.2.0"),
-                       staged_manifest=_release_manifest("alpha", "1.2.0"))
+            row.update(
+                staged_version="1.2.0",
+                staged_path=_bundle("alpha", "1.2.0"),
+                staged_manifest=_release_manifest("alpha", "1.2.0"),
+            )
 
         mutate_state(change)
 
@@ -829,8 +1181,10 @@ def test_a_removal_the_restart_finishes_takes_the_releases_with_it(hub):
     from provider_hub.service import activate_staged_installations
     from provider_hub.state import load_state
 
-    _seed(gamma=_row("gamma", active="1.0.0", state="removed", pending_restart=True),
-          beta=_row("beta", active="3.0.0"))
+    _seed(
+        gamma=_row("gamma", active="1.0.0", state="removed", pending_restart=True),
+        beta=_row("beta", active="3.0.0"),
+    )
 
     activate_staged_installations()
 
@@ -848,15 +1202,24 @@ def test_the_held_back_plugin_and_its_reason_survive_an_activation(staged):
     activate_staged_installations()
 
     row = load_state()["installations"]["epsilon"]
-    assert row["active_version"] == "2.0.0" and row["supplied_by"] == {"cap.one": "alpha"}
+    assert row["active_version"] == "2.0.0" and row["supplied_by"] == {
+        "cap.one": "alpha"
+    }
 
 
 def test_a_failure_in_the_middle_of_a_write_leaves_the_document_the_releases_and_the_bindings_as_they_were(
-        hub, monkeypatch):
+    hub, monkeypatch
+):
     from provider_hub import releases
     from provider_hub.state import load_state, mutate_state
 
-    _seed(alpha=_row("alpha", active=("1.0.0", {"cap.one": "beta"}), staged=("1.1.0", {"cap.one": "beta"})))
+    _seed(
+        alpha=_row(
+            "alpha",
+            active=("1.0.0", {"cap.one": "beta"}),
+            staged=("1.1.0", {"cap.one": "beta"}),
+        )
+    )
     before = (raw_row(hub), _releases_in(hub), _bindings_in(hub))
     real = releases._write_bindings
     calls = []
@@ -870,10 +1233,19 @@ def test_a_failure_in_the_middle_of_a_write_leaves_the_document_the_releases_and
 
     def promote(state):
         row = state["installations"]["alpha"]
-        row.update(active_version="1.1.0", active_path=row["staged_path"], python_path=row["staged_python_path"],
-                   manifest=row["staged_manifest"], staged_version=None, staged_path=None,
-                   staged_python_path=None, staged_manifest=None, state="active", pending_restart=False,
-                   supplied_by={"cap.two": "gamma"})
+        row.update(
+            active_version="1.1.0",
+            active_path=row["staged_path"],
+            python_path=row["staged_python_path"],
+            manifest=row["staged_manifest"],
+            staged_version=None,
+            staged_path=None,
+            staged_python_path=None,
+            staged_manifest=None,
+            state="active",
+            pending_restart=False,
+            supplied_by={"cap.two": "gamma"},
+        )
         state["jobs"].append({"id": "promoted"})
 
     with pytest.raises(Exception):
@@ -886,8 +1258,14 @@ def test_a_failure_in_the_middle_of_a_write_leaves_the_document_the_releases_and
 
 def _bindings_in(engine):
     with engine.connect() as connection:
-        return sorted(tuple(row) for row in connection.execute(sa.text(
-            "SELECT release_id, capability, supplier_id FROM provider_hub_release_bindings")))
+        return sorted(
+            tuple(row)
+            for row in connection.execute(
+                sa.text(
+                    "SELECT release_id, capability, supplier_id FROM provider_hub_release_bindings"
+                )
+            )
+        )
 
 
 def test_two_activations_of_one_staged_release_make_it_active_once(staged, monkeypatch):
@@ -917,7 +1295,10 @@ def test_two_activations_of_one_staged_release_make_it_active_once(staged, monke
     assert sorted(outcomes) == ["activated", "skipped"]
     row = load_state()["installations"]["alpha"]
     assert (row["active_version"], row["staged_version"]) == ("1.1.0", None)
-    assert _releases_in(staged) == [("alpha", "1.0.0", "retired"), ("alpha", "1.1.0", "active")]
+    assert _releases_in(staged) == [
+        ("alpha", "1.0.0", "retired"),
+        ("alpha", "1.1.0", "active"),
+    ]
 
 
 def test_a_reader_and_a_writer_in_two_threads_never_disagree(hub):
@@ -933,7 +1314,11 @@ def test_a_reader_and_a_writer_in_two_threads_never_disagree(hub):
     def write():
         for number in range(2, 60):
             version = f"{number}.0.0"
-            mutate_state(lambda state: state["installations"]["alpha"].update(name=version, active_version=version))
+            mutate_state(
+                lambda state: state["installations"]["alpha"].update(
+                    name=version, active_version=version
+                )
+            )
         stop.set()
 
     def read():
@@ -949,8 +1334,9 @@ def test_a_reader_and_a_writer_in_two_threads_never_disagree(hub):
     assert seen and all(name == version for name, version in seen)
 
 
-def test_a_release_still_draining_at_boot_is_retired_and_a_boot_with_none_writes_nothing(hub, service_kind,
-                                                                                         monkeypatch):
+def test_a_release_still_draining_at_boot_is_retired_and_a_boot_with_none_writes_nothing(
+    hub, service_kind, monkeypatch
+):
     from provider_hub import state_store
 
     _seed(alpha=_row("alpha", active="1.0.0"))
@@ -964,16 +1350,25 @@ def test_a_release_cannot_be_made_active_or_staged_outside_a_write_of_the_state(
     from provider_hub import releases, state_store
 
     _seed(alpha=_row("alpha", active="1.0.0", staged="1.1.0"))
-    [staged_release] = [item for item in state_store.list_releases("alpha", bind=hub) if item.state == "staged"]
+    [staged_release] = [
+        item
+        for item in state_store.list_releases("alpha", bind=hub)
+        if item.state == "staged"
+    ]
 
     with pytest.raises(releases.ReleaseTransitionError):
         state_store.transition_release(staged_release.id, "active")
     with pytest.raises(releases.ReleaseTransitionError):
         state_store.transition_release(staged_release.id, "staged")
-    assert state_store.transition_release(staged_release.id, "failed", error="stopped") is True
+    assert (
+        state_store.transition_release(staged_release.id, "failed", error="stopped")
+        is True
+    )
 
 
-def test_one_plugin_that_cannot_be_activated_does_not_keep_the_others_from_starting(staged, monkeypatch):
+def test_one_plugin_that_cannot_be_activated_does_not_keep_the_others_from_starting(
+    staged, monkeypatch
+):
     from provider_hub import service
     from provider_hub.state import load_state
 
@@ -990,23 +1385,37 @@ def test_one_plugin_that_cannot_be_activated_does_not_keep_the_others_from_start
     assert service.activate_staged_installations() == ["beta"]
 
     state = load_state()["installations"]
-    assert state["beta"]["active_version"] == "1.1.0" and state["alpha"]["staged_version"] == "1.1.0"
+    assert (
+        state["beta"]["active_version"] == "1.1.0"
+        and state["alpha"]["staged_version"] == "1.1.0"
+    )
 
 
 def test_a_rollback_to_a_release_from_another_source_is_refused(staged):
-    from provider_hub.service import ProviderHubInstallError, activate_staged_installations, rollback_release
+    from provider_hub.service import (
+        ProviderHubInstallError,
+        activate_staged_installations,
+        rollback_release,
+    )
     from provider_hub.state import mutate_state
 
     activate_staged_installations()
-    mutate_state(lambda state: state["installations"]["alpha"].update(source_id="community"))
+    mutate_state(
+        lambda state: state["installations"]["alpha"].update(source_id="community")
+    )
 
     with pytest.raises(ProviderHubInstallError, match="another source"):
         rollback_release("alpha")
 
-    assert _releases_in(staged) == [("alpha", "1.0.0", "retired"), ("alpha", "1.1.0", "active")]
+    assert _releases_in(staged) == [
+        ("alpha", "1.0.0", "retired"),
+        ("alpha", "1.1.0", "active"),
+    ]
 
 
-def test_the_previous_release_after_a_rollback_and_an_update_is_where_the_next_rollback_goes(staged, monkeypatch):
+def test_the_previous_release_after_a_rollback_and_an_update_is_where_the_next_rollback_goes(
+    staged, monkeypatch
+):
     from provider_hub import service
     from provider_hub.state import mutate_state
 
@@ -1016,64 +1425,120 @@ def test_the_previous_release_after_a_rollback_and_an_update_is_where_the_next_r
 
     def stage_three(state):
         row = state["installations"]["alpha"]
-        row.update(staged_version="1.2.0", staged_path=_bundle("alpha", "1.2.0"),
-                   staged_python_path=_python("alpha", "1.2.0"), staged_manifest=_release_manifest("alpha", "1.2.0"),
-                   state="staged", pending_restart=True)
+        row.update(
+            staged_version="1.2.0",
+            staged_path=_bundle("alpha", "1.2.0"),
+            staged_python_path=_python("alpha", "1.2.0"),
+            staged_manifest=_release_manifest("alpha", "1.2.0"),
+            state="staged",
+            pending_restart=True,
+        )
 
     mutate_state(stage_three)
     service.activate_staged_installations()
 
-    assert _releases_in(staged) == [("alpha", "1.0.0", "retired"), ("alpha", "1.2.0", "active")]
+    assert _releases_in(staged) == [
+        ("alpha", "1.0.0", "retired"),
+        ("alpha", "1.2.0", "active"),
+    ]
     assert service.rollback_release("alpha").version == "1.0.0"
 
 
 # ---- going back to the previous release ---------------------------------------------------------------------
 
 
-def test_a_rollback_stages_the_previous_release_and_the_boot_makes_it_active_again(staged):
+def test_a_rollback_stages_the_previous_release_and_the_boot_makes_it_active_again(
+    staged,
+):
     from provider_hub import state_store
     from provider_hub.service import activate_staged_installations, rollback_release
     from provider_hub.state import load_state
 
     activate_staged_installations()
-    ids = {item.version: item.id for item in state_store.list_releases("alpha", bind=staged)}
+    ids = {
+        item.version: item.id
+        for item in state_store.list_releases("alpha", bind=staged)
+    }
 
     result = rollback_release("alpha")
 
-    assert (result.outcome, result.version, result.previous_version) == ("waiting", "1.0.0", "1.1.0")
+    assert (result.outcome, result.version, result.previous_version) == (
+        "waiting",
+        "1.0.0",
+        "1.1.0",
+    )
     row = load_state()["installations"]["alpha"]
-    assert (row["state"], row["active_version"], row["staged_version"], row["pending_restart"]) == (
-        "staged", "1.1.0", "1.0.0", True)
-    assert _releases_in(staged) == [("alpha", "1.0.0", "staged"), ("alpha", "1.1.0", "active")]
+    assert (
+        row["state"],
+        row["active_version"],
+        row["staged_version"],
+        row["pending_restart"],
+    ) == ("staged", "1.1.0", "1.0.0", True)
+    assert _releases_in(staged) == [
+        ("alpha", "1.0.0", "staged"),
+        ("alpha", "1.1.0", "active"),
+    ]
 
     assert activate_staged_installations() == ["alpha"]
 
     row = load_state()["installations"]["alpha"]
-    assert (row["state"], row["active_version"], row["staged_version"]) == ("active", "1.0.0", None)
-    assert _releases_in(staged) == [("alpha", "1.0.0", "active"), ("alpha", "1.1.0", "retired")]
-    assert {item.version: item.id for item in state_store.list_releases("alpha", bind=staged)} == ids
+    assert (row["state"], row["active_version"], row["staged_version"]) == (
+        "active",
+        "1.0.0",
+        None,
+    )
+    assert _releases_in(staged) == [
+        ("alpha", "1.0.0", "active"),
+        ("alpha", "1.1.0", "retired"),
+    ]
+    assert {
+        item.version: item.id
+        for item in state_store.list_releases("alpha", bind=staged)
+    } == ids
 
 
 def test_rollback_promotes_the_exact_row_when_version_and_bundle_path_match(staged):
     from provider_hub import releases, service, state_store
 
     service.activate_staged_installations()
-    [previous] = state_store.list_releases("alpha", bind=staged, states=(releases.RETIRED,))
-    [current] = state_store.list_releases("alpha", bind=staged, states=(releases.ACTIVE,))
+    [previous] = state_store.list_releases(
+        "alpha", bind=staged, states=(releases.RETIRED,)
+    )
+    [current] = state_store.list_releases(
+        "alpha", bind=staged, states=(releases.ACTIVE,)
+    )
     assert previous.python_path != current.python_path
     with staged.begin() as connection:
         table = releases.releases_table
-        connection.execute(table.update().where(table.c.id == current.id).values(
-            version=previous.version, bundle_path=previous.bundle_path,
-            manifest=json.dumps(previous.manifest, sort_keys=True)))
+        connection.execute(
+            table.update()
+            .where(table.c.id == current.id)
+            .values(
+                version=previous.version,
+                bundle_path=previous.bundle_path,
+                manifest=json.dumps(previous.manifest, sort_keys=True),
+            )
+        )
 
     assert service.rollback_release("alpha").outcome == service.ACTIVATION_WAITING
     assert service.activate_staged_installations() == ["alpha"]
 
-    [active] = state_store.list_releases("alpha", bind=staged, states=(releases.ACTIVE,))
-    [retired] = state_store.list_releases("alpha", bind=staged, states=(releases.RETIRED,))
-    assert (active.id, active.state, active.python_path) == (previous.id, releases.ACTIVE, previous.python_path)
-    assert (retired.id, retired.state, retired.python_path) == (current.id, releases.RETIRED, current.python_path)
+    [active] = state_store.list_releases(
+        "alpha", bind=staged, states=(releases.ACTIVE,)
+    )
+    [retired] = state_store.list_releases(
+        "alpha", bind=staged, states=(releases.RETIRED,)
+    )
+    assert (active.id, active.state, active.python_path) == (
+        previous.id,
+        releases.ACTIVE,
+        previous.python_path,
+    )
+    assert (retired.id, retired.state, retired.python_path) == (
+        current.id,
+        releases.RETIRED,
+        current.python_path,
+    )
 
 
 def test_rollback_confirmation_survives_environment_registration_during_staging(staged):
@@ -1081,43 +1546,78 @@ def test_rollback_confirmation_survives_environment_registration_during_staging(
     from provider_hub.state import mutate_state
 
     assert service.activate_staged_installations() == ["alpha"]
-    [previous] = state_store.list_releases("alpha", bind=staged, states=(releases.RETIRED,))
+    [previous] = state_store.list_releases(
+        "alpha", bind=staged, states=(releases.RETIRED,)
+    )
     assert previous.env_key is None
     preview = service.rollback_preview("alpha")
-    mutate_state(lambda state: env_registry.register_environment(
-        state, "shared-environment", Path(previous.python_path).parent.parent))
+    mutate_state(
+        lambda state: env_registry.register_environment(
+            state, "shared-environment", Path(previous.python_path).parent.parent
+        )
+    )
 
-    result = service.rollback_release("alpha", expected_version="1.0.0",
-                                      confirmation_identity=preview["confirmation_identity"])
+    result = service.rollback_release(
+        "alpha",
+        expected_version="1.0.0",
+        confirmation_identity=preview["confirmation_identity"],
+    )
 
     assert result.outcome == service.ACTIVATION_WAITING
-    [pending] = state_store.list_releases("alpha", bind=staged, states=(releases.STAGED,))
+    [pending] = state_store.list_releases(
+        "alpha", bind=staged, states=(releases.STAGED,)
+    )
     assert (pending.id, pending.env_key) == (previous.id, "shared-environment")
     assert service.activate_staged_installations() == ["alpha"]
-    [active] = state_store.list_releases("alpha", bind=staged, states=(releases.ACTIVE,))
+    [active] = state_store.list_releases(
+        "alpha", bind=staged, states=(releases.ACTIVE,)
+    )
     assert (active.id, active.python_path) == (previous.id, previous.python_path)
 
 
-def test_boot_rejects_a_replaced_staged_rollback_and_keeps_the_previous_release(staged, monkeypatch):
+def test_boot_rejects_a_replaced_staged_rollback_and_keeps_the_previous_release(
+    staged, monkeypatch
+):
     from provider_hub import releases, service, state_store
     from provider_hub.state import load_state, mutate_state
 
     service.activate_staged_installations()
-    [previous] = state_store.list_releases("alpha", bind=staged, states=(releases.RETIRED,))
-    [current] = state_store.list_releases("alpha", bind=staged, states=(releases.ACTIVE,))
+    [previous] = state_store.list_releases(
+        "alpha", bind=staged, states=(releases.RETIRED,)
+    )
+    [current] = state_store.list_releases(
+        "alpha", bind=staged, states=(releases.ACTIVE,)
+    )
     assert service.rollback_release("alpha").outcome == service.ACTIVATION_WAITING
-    mutate_state(lambda state: state["installations"]["alpha"].update(
-        staged_python_path=_python("alpha", "replacement")))
-    monkeypatch.setattr(service, "_verified_staged_release",
-                        lambda *args: pytest.fail("The replacement must not be started"))
+    mutate_state(
+        lambda state: state["installations"]["alpha"].update(
+            staged_python_path=_python("alpha", "replacement")
+        )
+    )
+    monkeypatch.setattr(
+        service,
+        "_verified_staged_release",
+        lambda *args: pytest.fail("The replacement must not be started"),
+    )
 
     assert service.activate_staged_installations() == []
 
-    assert state_store.list_releases("alpha", bind=staged, states=(releases.ACTIVE,)) == [current]
-    [retained] = state_store.list_releases("alpha", bind=staged, states=(releases.RETIRED,))
-    assert (retained.id, retained.python_path, retained.manifest) == (previous.id, previous.python_path, previous.manifest)
+    assert state_store.list_releases(
+        "alpha", bind=staged, states=(releases.ACTIVE,)
+    ) == [current]
+    [retained] = state_store.list_releases(
+        "alpha", bind=staged, states=(releases.RETIRED,)
+    )
+    assert (retained.id, retained.python_path, retained.manifest) == (
+        previous.id,
+        previous.python_path,
+        previous.manifest,
+    )
     row = load_state()["installations"]["alpha"]
-    assert row["staged_version"] is None and "staged rollback was discarded" in row["last_error"]
+    assert (
+        row["staged_version"] is None
+        and "staged rollback was discarded" in row["last_error"]
+    )
 
 
 def test_there_is_nothing_to_roll_back_to_without_a_previous_release(staged):
@@ -1132,29 +1632,55 @@ def test_there_is_nothing_to_roll_back_to_without_a_previous_release(staged):
         rollback_release("nobody")
 
 
-def test_a_previous_release_the_catalog_revoked_is_not_a_rollback_target(staged, monkeypatch):
+def test_a_previous_release_the_catalog_revoked_is_not_a_rollback_target(
+    staged, monkeypatch
+):
     from provider_hub import revocation, service
 
     service.activate_staged_installations()
-    monkeypatch.setattr(service, "_revocations", lambda state: (
-        revocation.Revocation(plugin_id="alpha", version="1.0.0", reason="withdrawn"),))
+    monkeypatch.setattr(
+        service,
+        "_revocations",
+        lambda state: (
+            revocation.Revocation(
+                plugin_id="alpha", version="1.0.0", reason="withdrawn"
+            ),
+        ),
+    )
 
     with pytest.raises(service.ProviderHubInstallError, match="withdrawn"):
         service.rollback_release("alpha")
 
-    assert _releases_in(staged) == [("alpha", "1.0.0", "retired"), ("alpha", "1.1.0", "active")]
+    assert _releases_in(staged) == [
+        ("alpha", "1.0.0", "retired"),
+        ("alpha", "1.1.0", "active"),
+    ]
 
 
-def test_a_rollback_of_a_kind_that_attaches_live_happens_now(hub, service_kind, monkeypatch):
+def test_a_rollback_of_a_kind_that_attaches_live_happens_now(
+    hub, service_kind, monkeypatch
+):
     from provider_hub.service import activate_release, retire_release, rollback_release
     from provider_hub.state import load_state
 
-    monkeypatch.setattr("provider_hub.service.verify_bundle_tree", lambda manifest, root: None)
-    monkeypatch.setattr("provider_hub.service.validated_bundle_path", lambda root, path: Path(path))
-    monkeypatch.setattr("provider_hub.service.validated_interpreter", lambda root, path: Path(path))
-    _seed(exampleservice=_service_row(
-        "1.1.0", active_version="1.0.0", active_path=_bundle("exampleservice", "1.0.0"),
-        python_path=_python("exampleservice"), manifest=service_manifest("exampleservice", "1.0.0")))
+    monkeypatch.setattr(
+        "provider_hub.service.verify_bundle_tree", lambda manifest, root: None
+    )
+    monkeypatch.setattr(
+        "provider_hub.service.validated_bundle_path", lambda root, path: Path(path)
+    )
+    monkeypatch.setattr(
+        "provider_hub.service.validated_interpreter", lambda root, path: Path(path)
+    )
+    _seed(
+        exampleservice=_service_row(
+            "1.1.0",
+            active_version="1.0.0",
+            active_path=_bundle("exampleservice", "1.0.0"),
+            python_path=_python("exampleservice"),
+            manifest=service_manifest("exampleservice", "1.0.0"),
+        )
+    )
     activate_release("exampleservice")
     retire_release("exampleservice")
 
@@ -1162,38 +1688,67 @@ def test_a_rollback_of_a_kind_that_attaches_live_happens_now(hub, service_kind, 
 
     assert result.activated and result.draining
     assert load_state()["installations"]["exampleservice"]["active_version"] == "1.0.0"
-    assert _releases_in(hub) == [("exampleservice", "1.0.0", "active"), ("exampleservice", "1.1.0", "draining")]
+    assert _releases_in(hub) == [
+        ("exampleservice", "1.0.0", "active"),
+        ("exampleservice", "1.1.0", "draining"),
+    ]
 
 
 def _supplier_world(hub, monkeypatch):
     """``helper`` supplied translit.v1 from 2.0.0 on and ran without it before; ``user`` relies on it."""
     from provider_hub.service import activate_staged_installations
 
-    monkeypatch.setattr("provider_hub.service.verify_bundle_tree", lambda manifest, root: None)
-    monkeypatch.setattr("provider_hub.service.validated_bundle_path", lambda root, path: Path(path))
-    monkeypatch.setattr("provider_hub.service.validated_interpreter", lambda root, path: Path(path))
+    monkeypatch.setattr(
+        "provider_hub.service.verify_bundle_tree", lambda manifest, root: None
+    )
+    monkeypatch.setattr(
+        "provider_hub.service.validated_bundle_path", lambda root, path: Path(path)
+    )
+    monkeypatch.setattr(
+        "provider_hub.service.validated_interpreter", lambda root, path: Path(path)
+    )
     old = service_manifest("helper", "1.0.0")
     new = service_manifest("helper", "2.0.0", provides=["translit.v1"])
-    helper = _row("helper", active="1.0.0", kind=SERVICE_KIND, manifest=old, staged=("2.0.0", None))
+    helper = _row(
+        "helper",
+        active="1.0.0",
+        kind=SERVICE_KIND,
+        manifest=old,
+        staged=("2.0.0", None),
+    )
     helper.update(staged_manifest=new)
-    user = _row("user", active="1.0.0", kind=SERVICE_KIND,
-                manifest=service_manifest("user", "1.0.0", requires=["translit.v1"]))
+    user = _row(
+        "user",
+        active="1.0.0",
+        kind=SERVICE_KIND,
+        manifest=service_manifest("user", "1.0.0", requires=["translit.v1"]),
+    )
     _seed(helper=helper, user=user)
     activate_staged_installations()
 
 
-def test_the_previous_release_after_a_rollback_and_a_new_update_is_the_one_that_was_replaced(table):
+def test_the_previous_release_after_a_rollback_and_a_new_update_is_the_one_that_was_replaced(
+    table,
+):
     """v1, then v2, back to v1, then v3: v1 is what the next rollback goes to, and v2 is forgotten."""
-    steps = [dict(active="1.0.0"), dict(active="1.0.0", staged="2.0.0"), dict(active="2.0.0"),
-             dict(active="2.0.0", staged="1.0.0"), dict(active="1.0.0"), dict(active="1.0.0", staged="3.0.0"),
-             dict(active="3.0.0")]
+    steps = [
+        dict(active="1.0.0"),
+        dict(active="1.0.0", staged="2.0.0"),
+        dict(active="2.0.0"),
+        dict(active="2.0.0", staged="1.0.0"),
+        dict(active="1.0.0"),
+        dict(active="1.0.0", staged="3.0.0"),
+        dict(active="3.0.0"),
+    ]
     for step in steps:
         table.write(_document(alpha=_row("alpha", **step)))
 
     assert table.releases("alpha") == [("1.0.0", "retired"), ("3.0.0", "active")]
 
 
-def test_a_reader_never_gets_the_document_of_one_revision_with_the_releases_of_another(hub, monkeypatch):
+def test_a_reader_never_gets_the_document_of_one_revision_with_the_releases_of_another(
+    hub, monkeypatch
+):
     from provider_hub import releases, state_store
     from provider_hub.state import load_state, mutate_state
 
@@ -1218,7 +1773,11 @@ def test_a_reader_never_gets_the_document_of_one_revision_with_the_releases_of_a
             held = list(reading)
             reading.clear()
             try:
-                mutate_state(lambda state: state["installations"]["alpha"].update(name=version, active_version=version))
+                mutate_state(
+                    lambda state: state["installations"]["alpha"].update(
+                        name=version, active_version=version
+                    )
+                )
             finally:
                 reading.extend(held)
         return real_read_rows(connection, **kwargs)
@@ -1245,8 +1804,14 @@ def test_the_environment_of_the_previous_release_is_not_cleaned_up(staged):
     assert env_registry.env_dir_of(_python("alpha", "1.1.0")) in referenced
 
 
-def test_a_rollback_whose_files_are_gone_is_refused_and_the_previous_release_stays_recorded(staged):
-    from provider_hub.service import ProviderHubInstallError, activate_staged_installations, rollback_release
+def test_a_rollback_whose_files_are_gone_is_refused_and_the_previous_release_stays_recorded(
+    staged,
+):
+    from provider_hub.service import (
+        ProviderHubInstallError,
+        activate_staged_installations,
+        rollback_release,
+    )
 
     activate_staged_installations()
     Path(_python("alpha", "1.0.0")).unlink()
@@ -1254,10 +1819,15 @@ def test_a_rollback_whose_files_are_gone_is_refused_and_the_previous_release_sta
     with pytest.raises(ProviderHubInstallError, match="no longer on disk"):
         rollback_release("alpha")
 
-    assert _releases_in(staged) == [("alpha", "1.0.0", "retired"), ("alpha", "1.1.0", "active")]
+    assert _releases_in(staged) == [
+        ("alpha", "1.0.0", "retired"),
+        ("alpha", "1.1.0", "active"),
+    ]
 
 
-def test_a_rollback_that_would_leave_a_dependent_without_its_capability_is_refused(hub, service_kind, monkeypatch):
+def test_a_rollback_that_would_leave_a_dependent_without_its_capability_is_refused(
+    hub, service_kind, monkeypatch
+):
     from provider_hub.service import ProviderHubInstallError, rollback_release
     from provider_hub.state import load_state
 
@@ -1267,29 +1837,59 @@ def test_a_rollback_that_would_leave_a_dependent_without_its_capability_is_refus
         rollback_release("helper")
 
     row = load_state()["installations"]["helper"]
-    assert (row["state"], row["active_version"], row["staged_version"]) == ("active", "2.0.0", None)
-    assert _releases_in(hub, "helper") == [("helper", "1.0.0", "retired"), ("helper", "2.0.0", "active")]
+    assert (row["state"], row["active_version"], row["staged_version"]) == (
+        "active",
+        "2.0.0",
+        None,
+    )
+    assert _releases_in(hub, "helper") == [
+        ("helper", "1.0.0", "retired"),
+        ("helper", "2.0.0", "active"),
+    ]
 
 
 def _two_releases(hub, monkeypatch, plugin_id, old, new, **row_extra):
     """``plugin_id`` ran ``old`` and now runs ``new`` (manifests), with ``old`` kept as the previous release."""
     from provider_hub.service import activate_staged_installations
 
-    monkeypatch.setattr("provider_hub.service.verify_bundle_tree", lambda manifest, root: None)
-    monkeypatch.setattr("provider_hub.service.validated_bundle_path", lambda root, path: Path(path))
-    monkeypatch.setattr("provider_hub.service.validated_interpreter", lambda root, path: Path(path))
-    row = _row(plugin_id, active="1.0.0", kind=SERVICE_KIND, manifest=old, staged=("2.0.0", None), **row_extra)
+    monkeypatch.setattr(
+        "provider_hub.service.verify_bundle_tree", lambda manifest, root: None
+    )
+    monkeypatch.setattr(
+        "provider_hub.service.validated_bundle_path", lambda root, path: Path(path)
+    )
+    monkeypatch.setattr(
+        "provider_hub.service.validated_interpreter", lambda root, path: Path(path)
+    )
+    row = _row(
+        plugin_id,
+        active="1.0.0",
+        kind=SERVICE_KIND,
+        manifest=old,
+        staged=("2.0.0", None),
+        **row_extra,
+    )
     row.update(staged_manifest=new)
     _seed(**{plugin_id: row})
     activate_staged_installations()
 
 
 def test_a_rollback_to_a_release_that_asks_for_more_asks_for_consent_even_when_the_feed_no_longer_lists_it(
-        hub, service_kind, monkeypatch):
-    from provider_hub.service import ProviderHubConsentError, rollback_consent, rollback_release
+    hub, service_kind, monkeypatch
+):
+    from provider_hub.service import (
+        ProviderHubConsentError,
+        rollback_consent,
+        rollback_release,
+    )
     from provider_hub.state import load_state
 
-    wide = service_manifest("helper", "1.0.0", permissions=["network"], endpoints=["https://api.example.org:443"])
+    wide = service_manifest(
+        "helper",
+        "1.0.0",
+        permissions=["network"],
+        endpoints=["https://api.example.org:443"],
+    )
     _two_releases(hub, monkeypatch, "helper", wide, service_manifest("helper", "2.0.0"))
     assert not load_state().get("catalog_entries")
 
@@ -1298,21 +1898,36 @@ def test_a_rollback_to_a_release_that_asks_for_more_asks_for_consent_even_when_t
     assert load_state()["installations"]["helper"]["active_version"] == "2.0.0"
 
     delta = rollback_consent("helper")
-    assert delta["needs_consent"] and delta["added"]["destinations"] == ["https://api.example.org:443"]
+    assert delta["needs_consent"] and delta["added"]["destinations"] == [
+        "https://api.example.org:443"
+    ]
     assert rollback_release("helper", consent_digest=delta["digest"]).activated
     assert load_state()["installations"]["helper"]["active_version"] == "1.0.0"
 
 
 def test_a_rollback_to_a_release_that_needs_a_helper_removed_since_is_refused_before_anything_changes(
-        hub, service_kind, monkeypatch):
+    hub, service_kind, monkeypatch
+):
     from provider_hub.service import ProviderHubInstallError, rollback_release
     from provider_hub.state import load_state, mutate_state
 
-    _seed(dep=_row("dep", active="1.0.0", kind=SERVICE_KIND,
-                   manifest=service_manifest("dep", "1.0.0", provides=["translit.v1"])))
+    _seed(
+        dep=_row(
+            "dep",
+            active="1.0.0",
+            kind=SERVICE_KIND,
+            manifest=service_manifest("dep", "1.0.0", provides=["translit.v1"]),
+        )
+    )
     needing = service_manifest("main", "1.0.0", requires=["translit.v1"])
-    _two_releases(hub, monkeypatch, "main", needing, service_manifest("main", "2.0.0"),
-                  supplied_by={"translit.v1": "dep"})
+    _two_releases(
+        hub,
+        monkeypatch,
+        "main",
+        needing,
+        service_manifest("main", "2.0.0"),
+        supplied_by={"translit.v1": "dep"},
+    )
     mutate_state(lambda state: state["installations"].pop("dep"))
 
     with pytest.raises(ProviderHubInstallError, match="translit.v1"):
@@ -1320,43 +1935,76 @@ def test_a_rollback_to_a_release_that_needs_a_helper_removed_since_is_refused_be
 
     row = load_state()["installations"]["main"]
     assert (row["active_version"], row["staged_version"]) == ("2.0.0", None)
-    assert _releases_in(hub, "main") == [("main", "1.0.0", "retired"), ("main", "2.0.0", "active")]
+    assert _releases_in(hub, "main") == [
+        ("main", "1.0.0", "retired"),
+        ("main", "2.0.0", "active"),
+    ]
 
 
 def test_a_rollback_to_a_release_that_needs_a_helper_that_is_there_records_the_binding(
-        hub, service_kind, monkeypatch):
+    hub, service_kind, monkeypatch
+):
     from provider_hub.service import rollback_release
     from provider_hub.state import load_state
 
-    _seed(dep=_row("dep", active="1.0.0", kind=SERVICE_KIND,
-                   manifest=service_manifest("dep", "1.0.0", provides=["translit.v1"])))
+    _seed(
+        dep=_row(
+            "dep",
+            active="1.0.0",
+            kind=SERVICE_KIND,
+            manifest=service_manifest("dep", "1.0.0", provides=["translit.v1"]),
+        )
+    )
     needing = service_manifest("main", "1.0.0", requires=["translit.v1"])
-    _two_releases(hub, monkeypatch, "main", needing, service_manifest("main", "2.0.0"),
-                  supplied_by={"translit.v1": "dep"})
+    _two_releases(
+        hub,
+        monkeypatch,
+        "main",
+        needing,
+        service_manifest("main", "2.0.0"),
+        supplied_by={"translit.v1": "dep"},
+    )
 
     assert rollback_release("main").activated
 
-    assert load_state()["installations"]["main"]["supplied_by"] == {"translit.v1": "dep"}
+    assert load_state()["installations"]["main"]["supplied_by"] == {
+        "translit.v1": "dep"
+    }
 
 
-def test_releases_a_damaged_document_lost_survive_ordinary_writes_until_someone_discards_them(hub):
+def test_releases_a_damaged_document_lost_survive_ordinary_writes_until_someone_discards_them(
+    hub,
+):
     from provider_hub import state_store
     from provider_hub.state import load_state, mutate_state
 
     _seed(alpha=_row("alpha", active="1.0.0"), beta=_row("beta", active="2.0.0"))
     with hub.begin() as connection:
-        connection.execute(sa.text("UPDATE provider_hub_state SET document = '{broken' WHERE id = 1"))
+        connection.execute(
+            sa.text("UPDATE provider_hub_state SET document = '{broken' WHERE id = 1")
+        )
 
-    mutate_state(lambda state: state["jobs"].append({"id": "after"}), recover_corrupt=True)
+    mutate_state(
+        lambda state: state["jobs"].append({"id": "after"}), recover_corrupt=True
+    )
     mutate_state(lambda state: state["jobs"].append({"id": "again"}))
-    mutate_state(lambda state: state["installations"].update(gamma=_row("gamma", active="3.0.0")))
+    mutate_state(
+        lambda state: state["installations"].update(gamma=_row("gamma", active="3.0.0"))
+    )
 
-    assert _releases_in(hub) == [("alpha", "1.0.0", "active"), ("beta", "2.0.0", "active"),
-                                 ("gamma", "3.0.0", "active")]
+    assert _releases_in(hub) == [
+        ("alpha", "1.0.0", "active"),
+        ("beta", "2.0.0", "active"),
+        ("gamma", "3.0.0", "active"),
+    ]
     assert sorted(state_store.orphan_plugin_ids(hub)) == ["alpha", "beta"]
     # A plugin listed again with the same release is matched to the record it left, not given a second one.
     kept_id = [item.id for item in state_store.list_releases("alpha", bind=hub)]
-    mutate_state(lambda state: state["installations"].update(alpha=_row("alpha", active="1.0.0", name="Alpha")))
+    mutate_state(
+        lambda state: state["installations"].update(
+            alpha=_row("alpha", active="1.0.0", name="Alpha")
+        )
+    )
     assert [item.id for item in state_store.list_releases("alpha", bind=hub)] == kept_id
     assert load_state()["installations"]["alpha"]["active_version"] == "1.0.0"
     assert sorted(state_store.orphan_plugin_ids(hub)) == ["beta"]
@@ -1369,14 +2017,23 @@ def test_releases_a_damaged_document_lost_survive_ordinary_writes_until_someone_
 
 
 def test_a_null_map_of_bindings_reads_back_as_null_and_an_empty_one_as_empty(table):
-    null = _row("alpha", active="1.0.0", staged="1.1.0", supplied_by=None, staged_supplied_by=None)
+    null = _row(
+        "alpha",
+        active="1.0.0",
+        staged="1.1.0",
+        supplied_by=None,
+        staged_supplied_by=None,
+    )
     empty = _row("beta", active="1.0.0", supplied_by={})
     document = _document(alpha=null, beta=empty)
 
     stored = table.write(document)
 
     read = table.read(stored)["installations"]
-    assert read["alpha"]["supplied_by"] is None and read["alpha"]["staged_supplied_by"] is None
+    assert (
+        read["alpha"]["supplied_by"] is None
+        and read["alpha"]["staged_supplied_by"] is None
+    )
     assert read["beta"]["supplied_by"] == {}
 
 
@@ -1387,32 +2044,55 @@ def _needing_world(hub, service_kind, monkeypatch, **supplier):
     (an update staged, a switch off) is as the last restart left it.
     """
     needing = service_manifest("main", "1.0.0", requires=["translit.v1"])
-    _two_releases(hub, monkeypatch, "main", needing, service_manifest("main", "2.0.0"),
-                  supplied_by={"translit.v1": "dep"})
-    row = _row("dep", active="1.0.0", kind=SERVICE_KIND,
-               manifest=service_manifest("dep", "1.0.0", provides=["translit.v1"]))
+    _two_releases(
+        hub,
+        monkeypatch,
+        "main",
+        needing,
+        service_manifest("main", "2.0.0"),
+        supplied_by={"translit.v1": "dep"},
+    )
+    row = _row(
+        "dep",
+        active="1.0.0",
+        kind=SERVICE_KIND,
+        manifest=service_manifest("dep", "1.0.0", provides=["translit.v1"]),
+    )
     row.update(supplier)
     _seed(dep=row)
 
 
 def test_a_rollback_is_refused_when_the_supplier_has_an_update_staged_that_drops_the_capability(
-        hub, service_kind, monkeypatch):
+    hub, service_kind, monkeypatch
+):
     from provider_hub.service import ProviderHubInstallError, rollback_release
     from provider_hub.state import load_state
 
-    _needing_world(hub, service_kind, monkeypatch, staged_version="2.0.0", state="staged", pending_restart=True,
-                   staged_path=_bundle("dep", "2.0.0"), staged_python_path=_python("dep", "2.0.0"),
-                   staged_manifest=service_manifest("dep", "2.0.0"))
+    _needing_world(
+        hub,
+        service_kind,
+        monkeypatch,
+        staged_version="2.0.0",
+        state="staged",
+        pending_restart=True,
+        staged_path=_bundle("dep", "2.0.0"),
+        staged_python_path=_python("dep", "2.0.0"),
+        staged_manifest=service_manifest("dep", "2.0.0"),
+    )
 
     with pytest.raises(ProviderHubInstallError, match="translit.v1"):
         rollback_release("main")
 
     assert load_state()["installations"]["main"]["active_version"] == "2.0.0"
-    assert _releases_in(hub, "main") == [("main", "1.0.0", "retired"), ("main", "2.0.0", "active")]
+    assert _releases_in(hub, "main") == [
+        ("main", "1.0.0", "retired"),
+        ("main", "2.0.0", "active"),
+    ]
 
 
 def test_a_supplier_removed_between_the_early_check_and_the_staging_write_still_refuses_the_rollback(
-        hub, service_kind, monkeypatch):
+    hub, service_kind, monkeypatch
+):
     from provider_hub import service
     from provider_hub.state import load_state, mutate_state
 
@@ -1432,10 +2112,18 @@ def test_a_supplier_removed_between_the_early_check_and_the_staging_write_still_
     assert (row["active_version"], row["staged_version"]) == ("2.0.0", None)
 
 
-@pytest.mark.parametrize("change", [
-    dict(enabled=False), dict(revoked=True), dict(needs_repair=True),
-], ids=["switched_off", "revoked", "flagged_for_repair"])
-def test_a_supplier_that_does_not_run_does_not_meet_a_rollbacks_need(hub, service_kind, monkeypatch, change):
+@pytest.mark.parametrize(
+    "change",
+    [
+        dict(enabled=False),
+        dict(revoked=True),
+        dict(needs_repair=True),
+    ],
+    ids=["switched_off", "revoked", "flagged_for_repair"],
+)
+def test_a_supplier_that_does_not_run_does_not_meet_a_rollbacks_need(
+    hub, service_kind, monkeypatch, change
+):
     from provider_hub.service import ProviderHubInstallError, rollback_release
 
     _needing_world(hub, service_kind, monkeypatch, **change)
@@ -1444,25 +2132,53 @@ def test_a_supplier_that_does_not_run_does_not_meet_a_rollbacks_need(hub, servic
         rollback_release("main")
 
 
-def test_a_supplier_that_is_itself_unmet_does_not_meet_a_rollbacks_need(hub, service_kind, monkeypatch):
+def test_a_supplier_that_is_itself_unmet_does_not_meet_a_rollbacks_need(
+    hub, service_kind, monkeypatch
+):
     from provider_hub.service import ProviderHubInstallError, rollback_release
 
-    _needing_world(hub, service_kind, monkeypatch, supplied_by={"base.v1": "base"},
-                   manifest=service_manifest("dep", "1.0.0", provides=["translit.v1"], requires=["base.v1"]))
-    _seed(base=_row("base", active="1.0.0", kind=SERVICE_KIND, enabled=False,
-                    manifest=service_manifest("base", "1.0.0", provides=["base.v1"])))
+    _needing_world(
+        hub,
+        service_kind,
+        monkeypatch,
+        supplied_by={"base.v1": "base"},
+        manifest=service_manifest(
+            "dep", "1.0.0", provides=["translit.v1"], requires=["base.v1"]
+        ),
+    )
+    _seed(
+        base=_row(
+            "base",
+            active="1.0.0",
+            kind=SERVICE_KIND,
+            enabled=False,
+            manifest=service_manifest("base", "1.0.0", provides=["base.v1"]),
+        )
+    )
 
     with pytest.raises(ProviderHubInstallError, match="translit.v1"):
         rollback_release("main")
 
 
-def test_a_release_that_extends_a_plugin_that_is_gone_is_not_restored(hub, service_kind, monkeypatch):
+def test_a_release_that_extends_a_plugin_that_is_gone_is_not_restored(
+    hub, service_kind, monkeypatch
+):
     from provider_hub.service import ProviderHubInstallError, rollback_release
 
-    extending = service_manifest("addon", "1.0.0", extends={"id": "host", "capability": "parent.v1"})
-    _seed(host=_row("host", active="1.0.0", kind=SERVICE_KIND,
-                    manifest=service_manifest("host", "1.0.0", provides=["parent.v1"])))
-    _two_releases(hub, monkeypatch, "addon", extending, service_manifest("addon", "2.0.0"))
+    extending = service_manifest(
+        "addon", "1.0.0", extends={"id": "host", "capability": "parent.v1"}
+    )
+    _seed(
+        host=_row(
+            "host",
+            active="1.0.0",
+            kind=SERVICE_KIND,
+            manifest=service_manifest("host", "1.0.0", provides=["parent.v1"]),
+        )
+    )
+    _two_releases(
+        hub, monkeypatch, "addon", extending, service_manifest("addon", "2.0.0")
+    )
     from provider_hub.state import mutate_state
 
     mutate_state(lambda state: state["installations"].pop("host"))
@@ -1471,47 +2187,88 @@ def test_a_release_that_extends_a_plugin_that_is_gone_is_not_restored(hub, servi
         rollback_release("addon")
 
 
-def test_a_need_only_another_sources_catalog_provides_does_not_block_a_rollback(hub, service_kind, monkeypatch):
+def test_a_need_only_another_sources_catalog_provides_does_not_block_a_rollback(
+    hub, service_kind, monkeypatch
+):
     """Install resolves a need from the plugin's own source and what is installed: another source's listing is not
     a reason to refuse a release the active one's own needs would allow."""
     from provider_hub.service import rollback_release
     from provider_hub.state import load_state, mutate_state
 
     needing = service_manifest("main", "1.0.0", requires=["translit.v1"])
-    _two_releases(hub, monkeypatch, "main", needing, service_manifest("main", "2.0.0"),
-                  source_id="official")
+    _two_releases(
+        hub,
+        monkeypatch,
+        "main",
+        needing,
+        service_manifest("main", "2.0.0"),
+        source_id="official",
+    )
     other = service_manifest("lister", "1.0.0", provides=["translit.v1"])
-    mutate_state(lambda state: state["catalog_entries"].update({"community:plugins:lister:1.0.0": {
-        "source": "community", "provider_id": "lister", "version": "1.0.0", "manifest": other}}))
+    mutate_state(
+        lambda state: state["catalog_entries"].update(
+            {
+                "community:plugins:lister:1.0.0": {
+                    "source": "community",
+                    "provider_id": "lister",
+                    "version": "1.0.0",
+                    "manifest": other,
+                }
+            }
+        )
+    )
 
     assert rollback_release("main").activated
     assert load_state()["installations"]["main"]["active_version"] == "1.0.0"
 
 
 def test_a_need_the_plugins_own_source_provides_blocks_a_rollback_until_something_supplies_it(
-        hub, service_kind, monkeypatch):
+    hub, service_kind, monkeypatch
+):
     from provider_hub.service import ProviderHubInstallError, rollback_release
     from provider_hub.state import mutate_state
 
     needing = service_manifest("main", "1.0.0", requires=["translit.v1"])
-    _two_releases(hub, monkeypatch, "main", needing, service_manifest("main", "2.0.0"),
-                  source_id="official_plugins")
+    _two_releases(
+        hub,
+        monkeypatch,
+        "main",
+        needing,
+        service_manifest("main", "2.0.0"),
+        source_id="official_plugins",
+    )
     listed = service_manifest("lister", "1.0.0", provides=["translit.v1"])
-    mutate_state(lambda state: state["catalog_entries"].update({"official_plugins:plugins:lister:1.0.0": {
-        "source": "official_plugins", "provider_id": "lister", "version": "1.0.0", "manifest": listed}}))
+    mutate_state(
+        lambda state: state["catalog_entries"].update(
+            {
+                "official_plugins:plugins:lister:1.0.0": {
+                    "source": "official_plugins",
+                    "provider_id": "lister",
+                    "version": "1.0.0",
+                    "manifest": listed,
+                }
+            }
+        )
+    )
 
     with pytest.raises(ProviderHubInstallError, match="translit.v1"):
         rollback_release("main")
 
 
-def test_the_files_of_a_release_whose_plugin_a_damaged_document_lost_stay_protected_from_cleanup(hub):
+def test_the_files_of_a_release_whose_plugin_a_damaged_document_lost_stay_protected_from_cleanup(
+    hub,
+):
     from provider_hub import env_registry
     from provider_hub.state import load_state, mutate_state
 
     _seed(alpha=_row("alpha", active="1.0.0"), beta=_row("beta", active="2.0.0"))
     with hub.begin() as connection:
-        connection.execute(sa.text("UPDATE provider_hub_state SET document = '{broken' WHERE id = 1"))
-    mutate_state(lambda state: state["jobs"].append({"id": "after"}), recover_corrupt=True)
+        connection.execute(
+            sa.text("UPDATE provider_hub_state SET document = '{broken' WHERE id = 1")
+        )
+    mutate_state(
+        lambda state: state["jobs"].append({"id": "after"}), recover_corrupt=True
+    )
 
     referenced = env_registry.referenced_env_paths(load_state())
 
@@ -1524,10 +2281,14 @@ def test_a_whole_document_saved_after_a_recovery_does_not_take_the_lost_releases
 
     _seed(alpha=_row("alpha", active="1.0.0"))
     with hub.begin() as connection:
-        connection.execute(sa.text("UPDATE provider_hub_state SET document = '{broken' WHERE id = 1"))
+        connection.execute(
+            sa.text("UPDATE provider_hub_state SET document = '{broken' WHERE id = 1")
+        )
     from provider_hub.state import mutate_state
 
-    mutate_state(lambda state: state["jobs"].append({"id": "after"}), recover_corrupt=True)
+    mutate_state(
+        lambda state: state["jobs"].append({"id": "after"}), recover_corrupt=True
+    )
 
     save_state(load_state())
     save_state(load_state())
@@ -1535,20 +2296,31 @@ def test_a_whole_document_saved_after_a_recovery_does_not_take_the_lost_releases
     assert _releases_in(hub) == [("alpha", "1.0.0", "active")]
 
 
-@pytest.mark.parametrize("stored", ['{"installations": 5}', '{"installations": [{"a": 1}]}', '[1, 2]', "null"])
-def test_a_stored_document_that_is_not_an_inventory_lists_no_plugin_and_never_raises_a_type_error(stored):
+@pytest.mark.parametrize(
+    "stored",
+    ['{"installations": 5}', '{"installations": [{"a": 1}]}', "[1, 2]", "null"],
+)
+def test_a_stored_document_that_is_not_an_inventory_lists_no_plugin_and_never_raises_a_type_error(
+    stored,
+):
     from provider_hub.state import _listed_ids
 
     assert _listed_ids(stored) == set()
 
 
-def test_a_damaged_document_is_reported_as_one_by_the_orphan_tools_and_a_whole_save_still_works(hub):
+def test_a_damaged_document_is_reported_as_one_by_the_orphan_tools_and_a_whole_save_still_works(
+    hub,
+):
     from provider_hub import state_store
     from provider_hub.state import StateCorruptError, default_state, save_state
 
     _seed(alpha=_row("alpha", active="1.0.0"))
     with hub.begin() as connection:
-        connection.execute(sa.text("UPDATE provider_hub_state SET document = '{\"installations\": 5}' WHERE id = 1"))
+        connection.execute(
+            sa.text(
+                "UPDATE provider_hub_state SET document = '{\"installations\": 5}' WHERE id = 1"
+            )
+        )
 
     with pytest.raises(StateCorruptError):
         state_store.orphan_plugin_ids(hub)
@@ -1559,8 +2331,14 @@ def test_a_damaged_document_is_reported_as_one_by_the_orphan_tools_and_a_whole_s
     assert _releases_in(hub) == [("alpha", "1.0.0", "active")]
 
 
-def test_a_consent_digest_that_no_longer_matches_is_refused_again(hub, service_kind, monkeypatch):
-    from provider_hub.service import ProviderHubConsentError, rollback_consent, rollback_release
+def test_a_consent_digest_that_no_longer_matches_is_refused_again(
+    hub, service_kind, monkeypatch
+):
+    from provider_hub.service import (
+        ProviderHubConsentError,
+        rollback_consent,
+        rollback_release,
+    )
 
     wide = service_manifest("helper", "1.0.0", permissions=["network"])
     _two_releases(hub, monkeypatch, "helper", wide, service_manifest("helper", "2.0.0"))
@@ -1585,19 +2363,37 @@ def _chain_world(hub, monkeypatch, e_extra=None, e_manifest=None):
     """``main`` ran a release that needed translit.v1. ``bravo`` has an update staged that adds translit.v1 and needs
     other.v1, which ``echo`` supplies."""
     needing = service_manifest("main", "1.0.0", requires=["translit.v1"])
-    _two_releases(hub, monkeypatch, "main", needing, service_manifest("main", "2.0.0"),
-                  supplied_by={"translit.v1": "bravo"})
-    bravo = _row("bravo", active="1.0.0", staged=("2.0.0", {"other.v1": "echo"}), kind=SERVICE_KIND,
-             manifest=service_manifest("bravo", "1.0.0"),
-             staged_manifest=service_manifest("bravo", "2.0.0", provides=["translit.v1"], requires=["other.v1"]))
-    echo = _row("echo", active="1.0.0", kind=SERVICE_KIND,
-             manifest=e_manifest or service_manifest("echo", "1.0.0", provides=["other.v1"]))
+    _two_releases(
+        hub,
+        monkeypatch,
+        "main",
+        needing,
+        service_manifest("main", "2.0.0"),
+        supplied_by={"translit.v1": "bravo"},
+    )
+    bravo = _row(
+        "bravo",
+        active="1.0.0",
+        staged=("2.0.0", {"other.v1": "echo"}),
+        kind=SERVICE_KIND,
+        manifest=service_manifest("bravo", "1.0.0"),
+        staged_manifest=service_manifest(
+            "bravo", "2.0.0", provides=["translit.v1"], requires=["other.v1"]
+        ),
+    )
+    echo = _row(
+        "echo",
+        active="1.0.0",
+        kind=SERVICE_KIND,
+        manifest=e_manifest or service_manifest("echo", "1.0.0", provides=["other.v1"]),
+    )
     echo.update(e_extra or {})
     _seed(bravo=bravo, echo=echo)
 
 
-def test_a_rollback_is_refused_when_the_supplier_it_counts_on_would_be_unmet_after_the_restart(hub, service_kind,
-                                                                                               monkeypatch):
+def test_a_rollback_is_refused_when_the_supplier_it_counts_on_would_be_unmet_after_the_restart(
+    hub, service_kind, monkeypatch
+):
     """b's staged update adds translit.v1 and needs other.v1, whose supplier is revoked: at the restart b would
     be held back, and main with it."""
     from provider_hub.service import ProviderHubInstallError, rollback_release
@@ -1611,27 +2407,37 @@ def test_a_rollback_is_refused_when_the_supplier_it_counts_on_would_be_unmet_aft
     assert load_state()["installations"]["main"]["active_version"] == "2.0.0"
 
 
-def test_a_rollback_is_refused_when_any_link_of_the_chain_of_suppliers_would_be_unmet(hub, service_kind,
-                                                                                       monkeypatch):
+def test_a_rollback_is_refused_when_any_link_of_the_chain_of_suppliers_would_be_unmet(
+    hub, service_kind, monkeypatch
+):
     """b needs e, and e needs a plugin that is gone: two levels down."""
     from provider_hub.service import ProviderHubInstallError, rollback_release
 
-    _chain_world(hub, monkeypatch, e_extra={"supplied_by": {"f.v1": "golf"}},
-                 e_manifest=service_manifest("echo", "1.0.0", provides=["other.v1"], requires=["f.v1"]))
+    _chain_world(
+        hub,
+        monkeypatch,
+        e_extra={"supplied_by": {"f.v1": "golf"}},
+        e_manifest=service_manifest(
+            "echo", "1.0.0", provides=["other.v1"], requires=["f.v1"]
+        ),
+    )
 
     with pytest.raises(ProviderHubInstallError, match="translit.v1"):
         rollback_release("main")
 
 
-def test_a_rollback_goes_ahead_when_every_supplier_in_the_chain_runs_after_the_restart(hub, service_kind,
-                                                                                        monkeypatch):
+def test_a_rollback_goes_ahead_when_every_supplier_in_the_chain_runs_after_the_restart(
+    hub, service_kind, monkeypatch
+):
     from provider_hub.service import rollback_release
     from provider_hub.state import load_state
 
     _chain_world(hub, monkeypatch)
     assert rollback_release("main").activated
 
-    assert load_state()["installations"]["main"]["supplied_by"] == {"translit.v1": "bravo"}
+    assert load_state()["installations"]["main"]["supplied_by"] == {
+        "translit.v1": "bravo"
+    }
 
 
 # ---- workers are keyed by release ---------------------------------------------------------------------------
@@ -1640,7 +2446,12 @@ def test_a_rollback_goes_ahead_when_every_supplier_in_the_chain_runs_after_the_r
 def test_a_worker_is_told_apart_by_the_release_it_runs():
     from provider_hub.manifest import validate_manifest
     from provider_hub.registry import _make_provider_class
-    from provider_hub.worker import ProviderWorkerClient, _live_clients, _live_clients_lock, live_workers
+    from provider_hub.worker import (
+        ProviderWorkerClient,
+        _live_clients,
+        _live_clients_lock,
+        live_workers,
+    )
 
     manifest = validate_manifest(_manifest(provider_id="keyed"))
     provider_class = _make_provider_class(manifest)
@@ -1667,23 +2478,43 @@ def test_data_identity_moves_with_its_release_even_for_the_same_bundle(hub):
     from provider_hub import state_store
     from provider_hub.state import mutate_state
 
-    _seed(alpha=_row("alpha", active="1.0.0", staged="1.0.0",
-                     active_data_key="a" * 32, staged_data_key="b" * 32))
+    _seed(
+        alpha=_row(
+            "alpha",
+            active="1.0.0",
+            staged="1.0.0",
+            active_data_key="a" * 32,
+            staged_data_key="b" * 32,
+        )
+    )
 
     def promote(state):
         row = state["installations"]["alpha"]
-        row.update(active_data_key=row.pop("staged_data_key"), staged_version=None, staged_path=None,
-                   staged_python_path=None, staged_manifest=None)
+        row.update(
+            active_data_key=row.pop("staged_data_key"),
+            staged_version=None,
+            staged_path=None,
+            staged_python_path=None,
+            staged_manifest=None,
+        )
 
     before = {item.state: item.id for item in state_store.list_releases("alpha")}
     mutate_state(promote)
 
-    after = {item.state: (item.id, item.data_key) for item in state_store.list_releases("alpha")}
-    assert after == {"active": (before["staged"], "b" * 32), "retired": (before["active"], "a" * 32)}
+    after = {
+        item.state: (item.id, item.data_key)
+        for item in state_store.list_releases("alpha")
+    }
+    assert after == {
+        "active": (before["staged"], "b" * 32),
+        "retired": (before["active"], "a" * 32),
+    }
 
 
 @pytest.mark.parametrize("origin", ["catalog", "local"])
-def test_pre_key_provider_stage_reserves_data_identity_before_retry(hub, monkeypatch, origin):
+def test_pre_key_provider_stage_reserves_data_identity_before_retry(
+    hub, monkeypatch, origin
+):
     from plugin_platform_helpers import provider_manifest_v2
     from provider_hub import datadir, releases, service, state_store
     from provider_hub.kinds import SUBTITLE_PROVIDER, get_kind
@@ -1694,12 +2525,20 @@ def test_pre_key_provider_stage_reserves_data_identity_before_retry(hub, monkeyp
     new = provider_manifest_v2(plugin_id, "1.1.0", permissions=["data_dir"])
     # Development builds before per-release data keys could persist this stage through
     # either the catalogue or local upload, without any deferred-copy metadata.
-    _seed(examplehub=_row(
-        plugin_id, active="1.0.0", staged="1.1.0", manifest=old, staged_manifest=new,
-        origin="local" if origin == "local" else "catalog", source_bound=origin != "local",
-        source_id=None if origin == "local" else "official",
-        trusted=origin == "catalog"))
-    staged, = state_store.list_releases(plugin_id, states=(releases.STAGED,))
+    _seed(
+        examplehub=_row(
+            plugin_id,
+            active="1.0.0",
+            staged="1.1.0",
+            manifest=old,
+            staged_manifest=new,
+            origin="local" if origin == "local" else "catalog",
+            source_bound=origin != "local",
+            source_id=None if origin == "local" else "official",
+            trusted=origin == "catalog",
+        )
+    )
+    (staged,) = state_store.list_releases(plugin_id, states=(releases.STAGED,))
     row = load_state()["installations"][plugin_id]
     assert staged.data_key is None
     assert "staged_data_from_active" not in row
@@ -1730,35 +2569,49 @@ def test_pre_key_provider_stage_reserves_data_identity_before_retry(hub, monkeyp
 
     def interrupt_promotion(connection, plan):
         apply_plan(connection, plan)
-        promoting = any(fields.get("state") == releases.ACTIVE and row_id == staged.id
-                        for row_id, fields, _ in plan.updates)
-        replacing = any(fields.get("state") == releases.ACTIVE and fields.get("plugin_id") == plugin_id
-                        and fields.get("version") == "1.1.0" for fields, _ in plan.inserts)
+        promoting = any(
+            fields.get("state") == releases.ACTIVE and row_id == staged.id
+            for row_id, fields, _ in plan.updates
+        )
+        replacing = any(
+            fields.get("state") == releases.ACTIVE
+            and fields.get("plugin_id") == plugin_id
+            and fields.get("version") == "1.1.0"
+            for fields, _ in plan.inserts
+        )
         if promoting or replacing:
             raise RuntimeError("fixture interrupted the promotion")
 
     with monkeypatch.context() as database:
         database.setattr(releases, "apply_plan", interrupt_promotion)
         assert service.activate_staged_installations() == []
-    reserved, = state_store.list_releases(plugin_id, states=(releases.STAGED,))
+    (reserved,) = state_store.list_releases(plugin_id, states=(releases.STAGED,))
     assert (reserved.id, reserved.created_at) == (staged.id, staged.created_at)
     assert reserved.source_id == staged.source_id
     assert reserved.data_key
-    reserved_data = datadir.release_path(provider_hub_dir(), plugin_id, reserved.data_key)
-    (first_probe, content), = checked
+    reserved_data = datadir.release_path(
+        provider_hub_dir(), plugin_id, reserved.data_key
+    )
+    ((first_probe, content),) = checked
     assert first_probe != reserved_data and not first_probe.exists()
     assert content == "last legacy write"
     assert not reserved_data.exists()
     (legacy / "settings").write_text("final legacy write")
 
     assert service.activate_staged_installations() == [plugin_id]
-    active, = state_store.list_releases(plugin_id, states=(releases.ACTIVE,))
+    (active,) = state_store.list_releases(plugin_id, states=(releases.ACTIVE,))
     assert (active.id, active.created_at) == (staged.id, staged.created_at)
-    assert active.source_id == staged.source_id and active.catalog_registration == staged.catalog_registration
+    assert (
+        active.source_id == staged.source_id
+        and active.catalog_registration == staged.catalog_registration
+    )
     assert active.data_key != reserved.data_key
     active_path = datadir.release_path(provider_hub_dir(), plugin_id, active.data_key)
     assert (active_path / "settings").read_text() == "smoke migration"
-    assert [content for _, content in checked] == ["last legacy write", "final legacy write"]
+    assert [content for _, content in checked] == [
+        "last legacy write",
+        "final legacy write",
+    ]
     assert checked[1][0] != first_probe and not checked[1][0].exists()
     assert (legacy / "settings").read_text() == "final legacy write"
     assert service.activate_staged_installations() == []
@@ -1771,19 +2624,28 @@ def _reopen_pre_registration_store(plugin_id):
 
     with state_store.write_transaction(state_store.engine()) as connection:
         for saved in releases.read_rows(connection, plugin_id=plugin_id):
-            fields = [field for field in json.loads(saved["fields"])
-                      if not field.startswith("catalog_registration:")]
-            connection.execute(sa.update(releases.releases_table).where(
-                releases.releases_table.c.id == saved["id"]).values(fields=json.dumps(fields)))
+            fields = [
+                field
+                for field in json.loads(saved["fields"])
+                if not field.startswith("catalog_registration:")
+            ]
+            connection.execute(
+                sa.update(releases.releases_table)
+                .where(releases.releases_table.c.id == saved["id"])
+                .values(fields=json.dumps(fields))
+            )
     state_store._ready.clear()
 
 
 @pytest.mark.parametrize("legacy_registry", [False, True])
-@pytest.mark.parametrize(("bundle_valid", "detach"),
-                         [(True, None), (False, None), (True, "removed"), (True, "unbound")],
-                         ids=["verified", "changed-bytes", "removed-catalogs", "unbound"])
+@pytest.mark.parametrize(
+    ("bundle_valid", "detach"),
+    [(True, None), (False, None), (True, "removed"), (True, "unbound")],
+    ids=["verified", "changed-bytes", "removed-catalogs", "unbound"],
+)
 def test_reserving_data_does_not_activate_a_stage_replaced_by_another_catalogue(
-        hub, monkeypatch, bundle_valid, detach, legacy_registry):
+    hub, monkeypatch, bundle_valid, detach, legacy_registry
+):
     from plugin_platform_helpers import provider_manifest_v2
     from provider_hub import datadir, releases, service, state_store
     from provider_hub.kinds import SUBTITLE_PROVIDER, get_kind
@@ -1792,14 +2654,20 @@ def test_reserving_data_does_not_activate_a_stage_replaced_by_another_catalogue(
     plugin_id = "examplehub"
     kind = get_kind(SUBTITLE_PROVIDER)
     from provider_hub import kinds as _kinds
+
     monkeypatch.setattr(kind, "attach_policy", _kinds.ATTACH_ON_RESTART)
     published = provider_manifest_v2(plugin_id, "1.1.0", permissions=["data_dir"])
     url = "https://github.com/owner/repo/blob/main/catalog.json"
     for source in ("catalog-a", "catalog-b"):
         service.add_catalog_source(source, url)
-    monkeypatch.setattr(service, "_fetch_github_catalog", lambda *args, **kwargs: (
-        {"plugins": [{"manifest": published}]}, "b" * 40))
-    assert service.refresh_catalog(source_ids={"catalog-a", "catalog-b"})["entries"] == 2
+    monkeypatch.setattr(
+        service,
+        "_fetch_github_catalog",
+        lambda *args, **kwargs: ({"plugins": [{"manifest": published}]}, "b" * 40),
+    )
+    assert (
+        service.refresh_catalog(source_ids={"catalog-a", "catalog-b"})["entries"] == 2
+    )
     entries = load_state()["catalog_entries"]
     published_a = entries["catalog-a:plugins:examplehub:1.1.0"]["manifest"]
     published_b = entries["catalog-b:plugins:examplehub:1.1.0"]["manifest"]
@@ -1808,27 +2676,47 @@ def test_reserving_data_does_not_activate_a_stage_replaced_by_another_catalogue(
     manifest_b = kind.validate_manifest(published_b, False).raw
     assert manifest_b["provider_id"] == plugin_id
     old = {**manifest_a, "version": "1.0.0"}
-    _seed(examplehub=_row(plugin_id, active="1.0.0", staged="1.1.0", manifest=old,
-                          staged_manifest=manifest_a, source_id="catalog-a", catalog_list="plugins",
-                          active_data_key="a" * 32))
+    _seed(
+        examplehub=_row(
+            plugin_id,
+            active="1.0.0",
+            staged="1.1.0",
+            manifest=old,
+            staged_manifest=manifest_a,
+            source_id="catalog-a",
+            catalog_list="plugins",
+            active_data_key="a" * 32,
+        )
+    )
     bundle = service._bundle_path_for(kind.validate_manifest(published_b, False))
     bundle.mkdir(parents=True)
     (bundle / "provider.py").write_bytes(b"class ExampleProvider: pass\n")
-    mutate_state(lambda state: state["installations"][plugin_id].update(staged_path=str(bundle)))
-    original, = state_store.list_releases(plugin_id, states=(releases.STAGED,))
+    mutate_state(
+        lambda state: state["installations"][plugin_id].update(staged_path=str(bundle))
+    )
+    (original,) = state_store.list_releases(plugin_id, states=(releases.STAGED,))
     active_data = datadir.release_path(provider_hub_dir(), plugin_id, "a" * 32)
     active_data.mkdir(parents=True)
     (active_data / "settings").write_text("private catalog A data")
 
     # Reproduce the historical writer only at the final staging boundary. Normal
     # stage_install still resolves and validates the exact configured B entry.
-    def historical_stage(validated, trusted, origin, source_id, bundle_stager, **kwargs):
+    def historical_stage(
+        validated, trusted, origin, source_id, bundle_stager, **kwargs
+    ):
         assert validated.raw == manifest_b and source_id == "catalog-b"
 
         def record(state):
             row = service._staged_installation(
-                validated, state["installations"][plugin_id], bundle,
-                Path(_python(plugin_id, "1.1.0")), trusted, origin, source_id, kwargs["catalog_list"])
+                validated,
+                state["installations"][plugin_id],
+                bundle,
+                Path(_python(plugin_id, "1.1.0")),
+                trusted,
+                origin,
+                source_id,
+                kwargs["catalog_list"],
+            )
             state["installations"][plugin_id] = row
             return dict(row)
 
@@ -1839,14 +2727,28 @@ def test_reserving_data_does_not_activate_a_stage_replaced_by_another_catalogue(
     def replace_before_reservation(provider_id, installation, *args):
         with monkeypatch.context() as historical:
             historical.setattr(service, "_stage_validated", historical_stage)
-            service.stage_install(published_b, source_id="catalog-b", catalog_list="plugins")
+            service.stage_install(
+                published_b, source_id="catalog-b", catalog_list="plugins"
+            )
         return reserve(provider_id, installation, *args)
 
     with monkeypatch.context() as racing:
         racing.setattr(service, "_reserve_staged_data_key", replace_before_reservation)
-        racing.setattr(datadir, "copy_folder", lambda *args: pytest.fail("copied during stale activation"))
-        racing.setattr(service, "_active_data_path", lambda *args: pytest.fail("read during stale activation"))
-        racing.setattr(kind, "smoke_test", lambda *args, **kwargs: pytest.fail("smoked the stale stage"))
+        racing.setattr(
+            datadir,
+            "copy_folder",
+            lambda *args: pytest.fail("copied during stale activation"),
+        )
+        racing.setattr(
+            service,
+            "_active_data_path",
+            lambda *args: pytest.fail("read during stale activation"),
+        )
+        racing.setattr(
+            kind,
+            "smoke_test",
+            lambda *args, **kwargs: pytest.fail("smoked the stale stage"),
+        )
         result = service.activate_release(plugin_id, at_boot=True)
 
     assert result.outcome == service.ACTIVATION_SKIPPED
@@ -1854,19 +2756,20 @@ def test_reserving_data_does_not_activate_a_stage_replaced_by_another_catalogue(
     assert row["state"] == "staged" and row["staged_version"] == "1.1.0"
     assert row["source_id"] == "catalog-b" and row["catalog_list"] == "plugins"
     assert not row.get("staged_data_key")
-    restaged, = state_store.list_releases(plugin_id, states=(releases.STAGED,))
+    (restaged,) = state_store.list_releases(plugin_id, states=(releases.STAGED,))
     assert restaged.id == original.id and restaged.data_key is None
     if legacy_registry:
+
         def remove_registrations(state):
             for catalog in ("catalog-a", "catalog-b"):
                 state["catalog_sources"][catalog].pop("registration")
 
         mutate_state(remove_registrations)
         _reopen_pre_registration_store(plugin_id)
-        restaged, = state_store.list_releases(plugin_id, states=(releases.STAGED,))
+        (restaged,) = state_store.list_releases(plugin_id, states=(releases.STAGED,))
         assert restaged.id == original.id
         assert restaged.catalog_registration == releases.LEGACY_RESTAGED_REGISTRATION
-    previous, = state_store.list_releases(plugin_id, states=(releases.ACTIVE,))
+    (previous,) = state_store.list_releases(plugin_id, states=(releases.ACTIVE,))
     if detach == "removed":
         assert service.remove_catalog_source("catalog-a")
         assert service.remove_catalog_source("catalog-b")
@@ -1876,8 +2779,11 @@ def test_reserving_data_does_not_activate_a_stage_replaced_by_another_catalogue(
         row = detached["installations"][plugin_id]
         assert row["source_id"] is None and row["source_bound"] is True
     elif detach == "unbound":
-        mutate_state(lambda state: state["installations"][plugin_id].update(
-            source_id=None, source_bound=False))
+        mutate_state(
+            lambda state: state["installations"][plugin_id].update(
+                source_id=None, source_bound=False
+            )
+        )
 
     monkeypatch.setattr(service, "validated_bundle_path", lambda root, path: Path(path))
     monkeypatch.setattr(service, "validated_interpreter", lambda root, path: Path(path))
@@ -1887,20 +2793,42 @@ def test_reserving_data_does_not_activate_a_stage_replaced_by_another_catalogue(
         if not bundle_valid:
             (bundle / "provider.py").write_bytes(b"changed after historical staging\n")
         with monkeypatch.context() as refusing:
-            refusing.setattr(service, "_active_data_path", lambda *args: pytest.fail("read before stage validation"))
-            refusing.setattr(datadir, "copy_folder", lambda *args: pytest.fail("copied an unverifiable stage's data"))
-            refusing.setattr(kind, "smoke_test", lambda *args, **kwargs: pytest.fail("smoked an unverifiable stage"))
-            assert service.activate_release(plugin_id, at_boot=True).outcome == service.ACTIVATION_FAILED
-            failed, = state_store.list_releases(plugin_id, states=(releases.FAILED,))
+            refusing.setattr(
+                service,
+                "_active_data_path",
+                lambda *args: pytest.fail("read before stage validation"),
+            )
+            refusing.setattr(
+                datadir,
+                "copy_folder",
+                lambda *args: pytest.fail("copied an unverifiable stage's data"),
+            )
+            refusing.setattr(
+                kind,
+                "smoke_test",
+                lambda *args, **kwargs: pytest.fail("smoked an unverifiable stage"),
+            )
+            assert (
+                service.activate_release(plugin_id, at_boot=True).outcome
+                == service.ACTIVATION_FAILED
+            )
+            (failed,) = state_store.list_releases(plugin_id, states=(releases.FAILED,))
             assert failed.id == original.id and failed.data_key is None
             row = load_state()["installations"][plugin_id]
             assert not row.get("pending_restart") and not row.get("staged_data_key")
             assert not row.get("staged_version") and not row.get("staged_manifest")
-            assert row["active_version"] == "1.0.0" and row["active_data_key"] == "a" * 32
-            assert state_store.list_releases(plugin_id, states=(releases.ACTIVE,)) == [previous]
+            assert (
+                row["active_version"] == "1.0.0" and row["active_data_key"] == "a" * 32
+            )
+            assert state_store.list_releases(plugin_id, states=(releases.ACTIVE,)) == [
+                previous
+            ]
             assert (active_data / "settings").read_text() == "private catalog A data"
             assert service.activate_staged_installations() == []
-            assert service.activate_release(plugin_id, at_boot=True).outcome == service.ACTIVATION_SKIPPED
+            assert (
+                service.activate_release(plugin_id, at_boot=True).outcome
+                == service.ACTIVATION_SKIPPED
+            )
             jobs = [job for job in service.list_jobs() if job["action"] == "activate"]
             assert [job["state"] for job in jobs] == ["failed"]
         if detach == "unbound":
@@ -1920,8 +2848,12 @@ def test_reserving_data_does_not_activate_a_stage_replaced_by_another_catalogue(
 
     def copy(source, target):
         if rebind:
-            persisted, = state_store.list_releases(plugin_id, states=(releases.STAGED,))
-            assert persisted.source_id == "catalog-b" and persisted.manifest == manifest_b
+            (persisted,) = state_store.list_releases(
+                plugin_id, states=(releases.STAGED,)
+            )
+            assert (
+                persisted.source_id == "catalog-b" and persisted.manifest == manifest_b
+            )
         assert source != active_data
         copied.append((source, target))
         return copy_folder(source, target)
@@ -1937,19 +2869,26 @@ def test_reserving_data_does_not_activate_a_stage_replaced_by_another_catalogue(
     monkeypatch.setattr(kind, "smoke_test", smoke)
     if not rebind:
         monkeypatch.setattr(service, "_fetch_bundle", lambda *args: bundle)
-        monkeypatch.setattr(service.PluginEnvironment, "install", lambda *args, **kwargs: (
-            Path(_python(plugin_id, "1.1.0")).parent.parent))
-        service.stage_install(published_b, source_id=target_source, catalog_list="plugins")
+        monkeypatch.setattr(
+            service.PluginEnvironment,
+            "install",
+            lambda *args, **kwargs: Path(_python(plugin_id, "1.1.0")).parent.parent,
+        )
+        service.stage_install(
+            published_b, source_id=target_source, catalog_list="plugins"
+        )
         row = load_state()["installations"][plugin_id]
         assert row["source_id"] == target_source and row["staged_data_key"]
-        staged_path = datadir.release_path(provider_hub_dir(), plugin_id, row["staged_data_key"])
+        staged_path = datadir.release_path(
+            provider_hub_dir(), plugin_id, row["staged_data_key"]
+        )
         assert len(copied) == len(checked) == 1
         monkeypatch.setattr(service, "_previous_workers_stopped", lambda **_: False)
         assert service.activate_staged_installations() == []
         assert len(copied) == len(checked) == 1
         monkeypatch.setattr(service, "_previous_workers_stopped", lambda **_: True)
     assert service.activate_staged_installations() == [plugin_id]
-    active, = state_store.list_releases(plugin_id, states=(releases.ACTIVE,))
+    (active,) = state_store.list_releases(plugin_id, states=(releases.ACTIVE,))
     assert (active.id == original.id) is rebind
     assert active.source_id == target_source and active.manifest == manifest_b
     assert active.data_key
@@ -1957,7 +2896,11 @@ def test_reserving_data_does_not_activate_a_stage_replaced_by_another_catalogue(
     if rebind:
         assert copied == [(None, checked[0]), (checked[0], target)]
     else:
-        assert copied == [(None, checked[0]), (staged_path, checked[1]), (checked[1], target)]
+        assert copied == [
+            (None, checked[0]),
+            (staged_path, checked[1]),
+            (checked[1], target),
+        ]
     assert all(path != target and not path.exists() for path in checked)
     assert (active_data / "settings").read_text() == "private catalog A data"
     assert service.activate_staged_installations() == []
@@ -1966,7 +2909,9 @@ def test_reserving_data_does_not_activate_a_stage_replaced_by_another_catalogue(
 
 
 @pytest.mark.parametrize("selected_entry", [True, False], ids=["listed", "unlisted"])
-def test_a_legacy_community_stage_rebinds_to_its_selected_official_entry(hub, monkeypatch, selected_entry):
+def test_a_legacy_community_stage_rebinds_to_its_selected_official_entry(
+    hub, monkeypatch, selected_entry
+):
     from plugin_platform_helpers import provider_manifest_v2
     from provider_hub import releases, service, state_store
     from provider_hub.kinds import SUBTITLE_PROVIDER, get_kind
@@ -1982,44 +2927,77 @@ def test_a_legacy_community_stage_rebinds_to_its_selected_official_entry(hub, mo
     bundle = service._bundle_path_for(manifest)
     bundle.mkdir(parents=True)
     (bundle / "provider.py").write_bytes(b"class ExampleProvider: pass\n")
-    _seed(examplehub=_row(plugin_id, active="1.0.0", staged=version, source_id=previous, trusted=False,
-                          staged_manifest=manifest.raw, staged_path=str(bundle), catalog_list="plugins"))
-    original, = state_store.list_releases(plugin_id, states=(releases.STAGED,))
+    _seed(
+        examplehub=_row(
+            plugin_id,
+            active="1.0.0",
+            staged=version,
+            source_id=previous,
+            trusted=False,
+            staged_manifest=manifest.raw,
+            staged_path=str(bundle),
+            catalog_list="plugins",
+        )
+    )
+    (original,) = state_store.list_releases(plugin_id, states=(releases.STAGED,))
 
     def historical_selection(state):
         former = state["catalog_sources"][previous]
         former.pop("registration")
-        former.update(last_checked_at="2026-11-01T00:00:00Z", resolved_commit=published["source"]["commit"])
+        former.update(
+            last_checked_at="2026-11-01T00:00:00Z",
+            resolved_commit=published["source"]["commit"],
+        )
         state["catalog_sources"]["official"]["trusted"] = False
         state["installations"][plugin_id]["source_id"] = "official"
         for source in (previous, "official") if selected_entry else (previous,):
             state["catalog_entries"][f"{source}:plugins:{plugin_id}:{version}"] = {
-                "source": source, "source_name": source, "provider_id": plugin_id, "version": version,
-                "manifest": published, "catalog_list": "plugins", "trusted": False,
+                "source": source,
+                "source_name": source,
+                "provider_id": plugin_id,
+                "version": version,
+                "manifest": published,
+                "catalog_list": "plugins",
+                "trusted": False,
                 "resolved_commit": published["source"]["commit"],
             }
 
     mutate_state(historical_selection)
     _reopen_pre_registration_store(plugin_id)
-    assert f"{previous}:plugins:{plugin_id}:{version}" in load_state()["catalog_entries"]
-    stage, = state_store.list_releases(plugin_id, states=(releases.STAGED,))
-    assert stage.id == original.id and stage.catalog_registration == releases.LEGACY_RESTAGED_REGISTRATION
-    monkeypatch.setattr(service, "validated_bundle_path", lambda _root, path: Path(path))
-    monkeypatch.setattr(service, "validated_interpreter", lambda _root, path: Path(path))
+    assert (
+        f"{previous}:plugins:{plugin_id}:{version}" in load_state()["catalog_entries"]
+    )
+    (stage,) = state_store.list_releases(plugin_id, states=(releases.STAGED,))
+    assert (
+        stage.id == original.id
+        and stage.catalog_registration == releases.LEGACY_RESTAGED_REGISTRATION
+    )
+    monkeypatch.setattr(
+        service, "validated_bundle_path", lambda _root, path: Path(path)
+    )
+    monkeypatch.setattr(
+        service, "validated_interpreter", lambda _root, path: Path(path)
+    )
     monkeypatch.setattr(kind, "smoke_test", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(kind, "on_activated", lambda *_args: None)
     result = service.activate_release(plugin_id, at_boot=True)
-    active, = state_store.list_releases(plugin_id, states=(releases.ACTIVE,))
+    (active,) = state_store.list_releases(plugin_id, states=(releases.ACTIVE,))
     if selected_entry:
         assert result.activated
-        assert (active.id, active.source_id, active.version) == (original.id, "official", version)
+        assert (active.id, active.source_id, active.version) == (
+            original.id,
+            "official",
+            version,
+        )
     else:
         assert result.outcome == service.ACTIVATION_FAILED
         assert active.version == "1.0.0" and active.id != original.id
 
 
 @pytest.mark.parametrize("catalog", ["unconfigured", "unlisted", "different-bundle"])
-def test_an_unsupported_pre_key_stage_owner_conflict_fails_before_reading_or_copying_data(hub, monkeypatch, catalog):
+def test_an_unsupported_pre_key_stage_owner_conflict_fails_before_reading_or_copying_data(
+    hub, monkeypatch, catalog
+):
     from plugin_platform_helpers import provider_manifest_v2
     from provider_hub import datadir, releases, service, state_store
     from provider_hub.kinds import SUBTITLE_PROVIDER, get_kind
@@ -2027,25 +3005,56 @@ def test_an_unsupported_pre_key_stage_owner_conflict_fails_before_reading_or_cop
 
     plugin_id = "examplehub"
     manifest = provider_manifest_v2(plugin_id, "1.1.0", permissions=["data_dir"])
-    _seed(examplehub=_row(plugin_id, staged="1.1.0", staged_manifest=manifest, catalog_list="plugins"))
-    original, = state_store.list_releases(plugin_id, states=(releases.STAGED,))
+    _seed(
+        examplehub=_row(
+            plugin_id, staged="1.1.0", staged_manifest=manifest, catalog_list="plugins"
+        )
+    )
+    (original,) = state_store.list_releases(plugin_id, states=(releases.STAGED,))
+
     def conflict(state):
         state["installations"][plugin_id]["source_id"] = "catalog-b"
         if catalog != "unconfigured":
             state["catalog_sources"]["catalog-b"] = {
-                "id": "catalog-b", "name": "Catalog B", "enabled": True, "trusted": False}
+                "id": "catalog-b",
+                "name": "Catalog B",
+                "enabled": True,
+                "trusted": False,
+            }
         if catalog == "different-bundle":
-            other = provider_manifest_v2(plugin_id, "1.1.0", permissions=["data_dir"],
-                                         file_payloads={"provider.py": b"class OtherProvider: pass\n"})
+            other = provider_manifest_v2(
+                plugin_id,
+                "1.1.0",
+                permissions=["data_dir"],
+                file_payloads={"provider.py": b"class OtherProvider: pass\n"},
+            )
             state["catalog_entries"]["catalog-b:plugins:examplehub:1.1.0"] = {
-                "source": "catalog-b", "provider_id": plugin_id, "version": "1.1.0",
-                "catalog_list": "plugins", "manifest": other, "trusted": False}
+                "source": "catalog-b",
+                "provider_id": plugin_id,
+                "version": "1.1.0",
+                "catalog_list": "plugins",
+                "manifest": other,
+                "trusted": False,
+            }
 
     mutate_state(conflict)
-    monkeypatch.setattr(service, "_active_data_path", lambda *args: pytest.fail("read conflicting owner data"))
-    monkeypatch.setattr(datadir, "copy_folder", lambda *args: pytest.fail("copied conflicting owner data"))
-    monkeypatch.setattr(get_kind(SUBTITLE_PROVIDER), "smoke_test", lambda *args, **kwargs: pytest.fail(
-        "smoked a stage with conflicting ownership"))
+    monkeypatch.setattr(
+        service,
+        "_active_data_path",
+        lambda *args: pytest.fail("read conflicting owner data"),
+    )
+    monkeypatch.setattr(
+        datadir,
+        "copy_folder",
+        lambda *args: pytest.fail("copied conflicting owner data"),
+    )
+    monkeypatch.setattr(
+        get_kind(SUBTITLE_PROVIDER),
+        "smoke_test",
+        lambda *args, **kwargs: pytest.fail(
+            "smoked a stage with conflicting ownership"
+        ),
+    )
 
     result = service.activate_release(plugin_id, at_boot=True)
 
@@ -2053,9 +3062,12 @@ def test_an_unsupported_pre_key_stage_owner_conflict_fails_before_reading_or_cop
     row = load_state()["installations"][plugin_id]
     assert row["state"] == "failed" and not row.get("pending_restart")
     assert not row.get("staged_version") and not row.get("staged_data_key")
-    failed, = state_store.list_releases(plugin_id, states=(releases.FAILED,))
+    (failed,) = state_store.list_releases(plugin_id, states=(releases.FAILED,))
     assert failed.id == original.id and failed.data_key is None
-    assert service.activate_release(plugin_id, at_boot=True).outcome == service.ACTIVATION_SKIPPED
+    assert (
+        service.activate_release(plugin_id, at_boot=True).outcome
+        == service.ACTIVATION_SKIPPED
+    )
 
 
 @pytest.fixture
@@ -2070,34 +3082,56 @@ def catalog_data_owner(hub, monkeypatch):
     published = provider_manifest_v2(plugin_id, "1.1.0", permissions=["data_dir"])
     for source in ("catalog-a", "catalog-b"):
         service.add_catalog_source(source, url)
-    monkeypatch.setattr(service, "_fetch_github_catalog", lambda *args, **kwargs: (
-        {"plugins": [{"manifest": published}]}, "b" * 40))
-    assert service.refresh_catalog(source_ids={"catalog-a", "catalog-b"})["entries"] == 2
+    monkeypatch.setattr(
+        service,
+        "_fetch_github_catalog",
+        lambda *args, **kwargs: ({"plugins": [{"manifest": published}]}, "b" * 40),
+    )
+    assert (
+        service.refresh_catalog(source_ids={"catalog-a", "catalog-b"})["entries"] == 2
+    )
     kind = get_kind(SUBTITLE_PROVIDER)
-    published = load_state()["catalog_entries"]["catalog-a:plugins:examplehub:1.1.0"]["manifest"]
+    published = load_state()["catalog_entries"]["catalog-a:plugins:examplehub:1.1.0"][
+        "manifest"
+    ]
     manifest = kind.validate_manifest(published, False).raw
-    _seed(examplehub=_row(
-        plugin_id, active="1.0.0", manifest={**manifest, "version": "1.0.0"},
-        source_id="catalog-a", catalog_list="plugins", active_data_key="a" * 32))
+    _seed(
+        examplehub=_row(
+            plugin_id,
+            active="1.0.0",
+            manifest={**manifest, "version": "1.0.0"},
+            source_id="catalog-a",
+            catalog_list="plugins",
+            active_data_key="a" * 32,
+        )
+    )
     active = datadir.release_path(provider_hub_dir(), plugin_id, "a" * 32)
     active.mkdir(parents=True)
     (active / "settings").write_text("private catalog A data")
     monkeypatch.setattr(service, "verify_bundle_tree", lambda *args: None)
     monkeypatch.setattr(service, "validated_bundle_path", lambda root, path: Path(path))
     monkeypatch.setattr(service, "validated_interpreter", lambda root, path: Path(path))
-    monkeypatch.setattr(service, "_fetch_bundle", lambda *args: Path(_bundle(plugin_id, "1.1.0")))
-    monkeypatch.setattr(service.PluginEnvironment, "install", lambda *args, **kwargs: (
-        Path(_python(plugin_id, "1.1.0")).parent.parent))
+    monkeypatch.setattr(
+        service, "_fetch_bundle", lambda *args: Path(_bundle(plugin_id, "1.1.0"))
+    )
+    monkeypatch.setattr(
+        service.PluginEnvironment,
+        "install",
+        lambda *args, **kwargs: Path(_python(plugin_id, "1.1.0")).parent.parent,
+    )
     monkeypatch.setattr(service, "_previous_workers_stopped", lambda **_: True)
     monkeypatch.setattr(kind, "smoke_test", lambda *args, **kwargs: None)
     monkeypatch.setattr(kind, "on_activated", lambda *args: None)
     monkeypatch.setattr(kind, "settle_data", lambda *_: True)
     from provider_hub import kinds as _kinds
+
     monkeypatch.setattr(kind, "attach_policy", _kinds.ATTACH_ON_RESTART)
     return service, kind, published, active, url
 
 
-def test_stage_install_refuses_a_changed_registration_before_copy_or_build(catalog_data_owner, monkeypatch):
+def test_stage_install_refuses_a_changed_registration_before_copy_or_build(
+    catalog_data_owner, monkeypatch
+):
     from provider_hub import datadir
     from provider_hub.state import load_state
 
@@ -2119,7 +3153,9 @@ def test_stage_install_refuses_a_changed_registration_before_copy_or_build(catal
     monkeypatch.setattr(datadir, "copy_folder", unexpected)
     monkeypatch.setattr(service.PluginEnvironment, "install", unexpected)
 
-    with pytest.raises(service.ProviderHubInstallError, match="catalog registration changed"):
+    with pytest.raises(
+        service.ProviderHubInstallError, match="catalog registration changed"
+    ):
         service.stage_install(published, source_id=source_id, catalog_list="plugins")
 
     state = load_state()
@@ -2131,20 +3167,31 @@ def test_stage_install_refuses_a_changed_registration_before_copy_or_build(catal
     assert (active / "settings").read_text() == "private catalog A data"
 
 
-def test_replacing_catalog_url_keeps_cached_releases_out_of_the_new_registration(catalog_data_owner, monkeypatch):
+def test_replacing_catalog_url_keeps_cached_releases_out_of_the_new_registration(
+    catalog_data_owner, monkeypatch
+):
     from provider_hub import datadir, jobs, releases, state_store
     from provider_hub.state import load_state, provider_hub_dir
 
     service, kind, published, original_data, _ = catalog_data_owner
     plugin_id, source_id, version = "examplehub", "catalog-a", "1.1.0"
-    old, = state_store.list_releases(plugin_id, states=(releases.ACTIVE,))
+    (old,) = state_store.list_releases(plugin_id, states=(releases.ACTIVE,))
     candidate = service.resolve_catalog_install(source_id, plugin_id, version)
     assert candidate["catalog_registration"] == old.catalog_registration
     queued = []
-    monkeypatch.setattr(jobs, "_enqueue", lambda _label, action, fields: queued.append((action, fields)) or 42)
+    monkeypatch.setattr(
+        jobs,
+        "_enqueue",
+        lambda _label, action, fields: queued.append((action, fields)) or 42,
+    )
     monkeypatch.setattr(jobs, "_checkpoint", lambda _job_id: lambda _message: None)
-    jobs.queue_install(source_id, plugin_id, version, entry_key=candidate["entry_key"],
-                       catalog_registration=candidate["catalog_registration"])
+    jobs.queue_install(
+        source_id,
+        plugin_id,
+        version,
+        entry_key=candidate["entry_key"],
+        catalog_registration=candidate["catalog_registration"],
+    )
     jobs.queue_update(plugin_id)
 
     new_url = "https://github.com/example/replacement-catalog/blob/main/catalog.json"
@@ -2155,9 +3202,18 @@ def test_replacing_catalog_url_keeps_cached_releases_out_of_the_new_registration
     assert any(entry["source"] == "catalog-b" for entry in entries.values())
     assert service.offered_update_version(plugin_id) is None
 
-    next_release = {**published, "source": {**published["source"], "catalog_url": new_url}}
-    monkeypatch.setattr(service, "_fetch_github_catalog", lambda *_args, **_kwargs: (
-        {"plugins": [{"manifest": next_release}]}, next_release["source"]["commit"]))
+    next_release = {
+        **published,
+        "source": {**published["source"], "catalog_url": new_url},
+    }
+    monkeypatch.setattr(
+        service,
+        "_fetch_github_catalog",
+        lambda *_args, **_kwargs: (
+            {"plugins": [{"manifest": next_release}]},
+            next_release["source"]["commit"],
+        ),
+    )
     assert service.refresh_catalog(source_ids={source_id})["entries"] == 1
     assert service.offered_update_version(plugin_id) is None
     for action, fields in queued:
@@ -2172,41 +3228,72 @@ def test_replacing_catalog_url_keeps_cached_releases_out_of_the_new_registration
 
     monkeypatch.setattr(kind, "smoke_test", smoke)
     candidate = service.resolve_catalog_install(source_id, plugin_id, version)
-    assert service.install_catalog_entry(source_id, plugin_id, version, entry_key=candidate["entry_key"],
-                                         expected_registration=candidate["catalog_registration"])["staged_version"] == version
+    assert (
+        service.install_catalog_entry(
+            source_id,
+            plugin_id,
+            version,
+            entry_key=candidate["entry_key"],
+            expected_registration=candidate["catalog_registration"],
+        )["staged_version"]
+        == version
+    )
     assert service.activate_release(plugin_id, at_boot=True).activated
-    active, = state_store.list_releases(plugin_id, states=(releases.ACTIVE,))
-    assert (active.source_id, active.catalog_registration) == (source_id, replacement["registration"])
-    retired, = state_store.list_releases(plugin_id, states=(releases.RETIRED,))
+    (active,) = state_store.list_releases(plugin_id, states=(releases.ACTIVE,))
+    assert (active.source_id, active.catalog_registration) == (
+        source_id,
+        replacement["registration"],
+    )
+    (retired,) = state_store.list_releases(plugin_id, states=(releases.RETIRED,))
     assert (retired.id, retired.catalog_registration, retired.data_key) == (
-        old.id, old.catalog_registration, original_data.name)
-    assert (datadir.release_path(provider_hub_dir(), plugin_id, active.data_key) / "settings").read_text() == (
-        "new catalog settings")
+        old.id,
+        old.catalog_registration,
+        original_data.name,
+    )
+    assert (
+        datadir.release_path(provider_hub_dir(), plugin_id, active.data_key)
+        / "settings"
+    ).read_text() == ("new catalog settings")
     assert (original_data / "settings").read_text() == "private catalog A data"
 
 
-def test_queued_catalog_update_stages_the_verified_registrations_data(catalog_data_owner, monkeypatch):
+def test_queued_catalog_update_stages_the_verified_registrations_data(
+    catalog_data_owner, monkeypatch
+):
     from provider_hub import datadir, jobs, releases, state_store
     from provider_hub.state import provider_hub_dir
 
     _, _, _, original_data, _ = catalog_data_owner
     plugin_id = "examplehub"
-    active, = state_store.list_releases(plugin_id, states=(releases.ACTIVE,))
+    (active,) = state_store.list_releases(plugin_id, states=(releases.ACTIVE,))
     queued = []
-    monkeypatch.setattr(jobs, "_enqueue", lambda _label, action, fields: queued.append((action, fields)) or 42)
+    monkeypatch.setattr(
+        jobs,
+        "_enqueue",
+        lambda _label, action, fields: queued.append((action, fields)) or 42,
+    )
     monkeypatch.setattr(jobs, "_checkpoint", lambda _job_id: lambda _message: None)
     assert jobs.queue_update(plugin_id) == 42
-    (action, fields), = queued
+    ((action, fields),) = queued
     assert getattr(jobs, action)(**fields)["staged_version"] == "1.1.0"
-    staged, = state_store.list_releases(plugin_id, states=(releases.STAGED,))
-    assert (staged.source_id, staged.catalog_registration) == (active.source_id, active.catalog_registration)
+    (staged,) = state_store.list_releases(plugin_id, states=(releases.STAGED,))
+    assert (staged.source_id, staged.catalog_registration) == (
+        active.source_id,
+        active.catalog_registration,
+    )
     copied = datadir.release_path(provider_hub_dir(), plugin_id, staged.data_key)
     assert copied != original_data
-    assert (copied / "settings").read_text() == (original_data / "settings").read_text() == "private catalog A data"
+    assert (
+        (copied / "settings").read_text()
+        == (original_data / "settings").read_text()
+        == "private catalog A data"
+    )
 
 
 @pytest.mark.parametrize("already_active", [False, True])
-def test_reinstalling_the_same_bundle_uses_the_new_catalog_registration(catalog_data_owner, monkeypatch, already_active):
+def test_reinstalling_the_same_bundle_uses_the_new_catalog_registration(
+    catalog_data_owner, monkeypatch, already_active
+):
     from plugin_platform_helpers import provider_manifest_v2
     from provider_hub import releases, state_store
     from provider_hub.state import load_state
@@ -2215,12 +3302,17 @@ def test_reinstalling_the_same_bundle_uses_the_new_catalog_registration(catalog_
     plugin_id = "examplehub"
     source = "catalog-a"
     published = provider_manifest_v2(plugin_id, "1.1.0")
-    monkeypatch.setattr(service, "_fetch_github_catalog", lambda *args, **kwargs: (
-        {"plugins": [{"manifest": published}]}, "b" * 40))
+    monkeypatch.setattr(
+        service,
+        "_fetch_github_catalog",
+        lambda *args, **kwargs: ({"plugins": [{"manifest": published}]}, "b" * 40),
+    )
 
     def stage():
         entry = load_state()["catalog_entries"][f"{source}:plugins:{plugin_id}:1.1.0"]
-        service.stage_install(entry["manifest"], source_id=source, catalog_list="plugins")
+        service.stage_install(
+            entry["manifest"], source_id=source, catalog_list="plugins"
+        )
         return state_store.list_releases(plugin_id, states=(releases.STAGED,))[0]
 
     assert service.refresh_catalog(source_ids={source})["entries"] == 1
@@ -2238,16 +3330,23 @@ def test_reinstalling_the_same_bundle_uses_the_new_catalog_registration(catalog_
     assert fresh.catalog_registration != first.catalog_registration
     assert stage().id == fresh.id
     assert service.activate_release(plugin_id, at_boot=True).activated
-    active, = state_store.list_releases(plugin_id, states=(releases.ACTIVE,))
-    assert (active.id, active.catalog_registration) == (fresh.id, fresh.catalog_registration)
+    (active,) = state_store.list_releases(plugin_id, states=(releases.ACTIVE,))
+    assert (active.id, active.catalog_registration) == (
+        fresh.id,
+        fresh.catalog_registration,
+    )
     stage()
     assert service.activate_release(plugin_id, at_boot=True).activated
-    assert state_store.list_releases(plugin_id, states=(releases.ACTIVE,))[0].id == active.id
+    assert (
+        state_store.list_releases(plugin_id, states=(releases.ACTIVE,))[0].id
+        == active.id
+    )
 
 
 @pytest.mark.parametrize("unbound_stage", [False, True])
 def test_approved_reinstall_binds_a_legacy_catalog_release_for_rollback(
-        catalog_data_owner, hub, monkeypatch, unbound_stage):
+    catalog_data_owner, hub, monkeypatch, unbound_stage
+):
     from plugin_platform_helpers import provider_manifest_v2
     from provider_hub import releases, state_store
     from provider_hub.state import mutate_state
@@ -2258,13 +3357,21 @@ def test_approved_reinstall_binds_a_legacy_catalog_release_for_rollback(
 
     def publish(version, commit):
         manifest = provider_manifest_v2(plugin_id, version)
-        monkeypatch.setattr(service, "_fetch_github_catalog", lambda *args, **kwargs: (
-            {"plugins": [{"manifest": manifest}]}, commit * 40))
+        monkeypatch.setattr(
+            service,
+            "_fetch_github_catalog",
+            lambda *args, **kwargs: (
+                {"plugins": [{"manifest": manifest}]},
+                commit * 40,
+            ),
+        )
         assert service.refresh_catalog(source_ids={source})["entries"] == 1
 
     def install(version):
         consent = service.install_consent(source, plugin_id, version)
-        service.install_catalog_entry(source, plugin_id, version, consent_digest=consent["digest"])
+        service.install_catalog_entry(
+            source, plugin_id, version, consent_digest=consent["digest"]
+        )
 
     publish(old_version, "b")
     install(old_version)
@@ -2275,50 +3382,73 @@ def test_approved_reinstall_binds_a_legacy_catalog_release_for_rollback(
     mutate_state(lambda state: state["catalog_sources"][source].pop("registration"))
     table = releases.releases_table
     with hub.begin() as connection:
-        for saved in releases.read_rows(connection, plugin_id=plugin_id, states=releases.SLOT_STATES):
-            fields = [part for part in json.loads(saved["fields"]) if not part.startswith("catalog_registration:")]
-            connection.execute(table.update().where(table.c.id == saved["id"]).values(fields=json.dumps(fields)))
-    old_active, = state_store.list_releases(plugin_id, states=(releases.ACTIVE,))
+        for saved in releases.read_rows(
+            connection, plugin_id=plugin_id, states=releases.SLOT_STATES
+        ):
+            fields = [
+                part
+                for part in json.loads(saved["fields"])
+                if not part.startswith("catalog_registration:")
+            ]
+            connection.execute(
+                table.update()
+                .where(table.c.id == saved["id"])
+                .values(fields=json.dumps(fields))
+            )
+    (old_active,) = state_store.list_releases(plugin_id, states=(releases.ACTIVE,))
     assert old_active.catalog_registration is None
 
     install(old_version)
-    checked_stage, = state_store.list_releases(plugin_id, states=(releases.STAGED,))
+    (checked_stage,) = state_store.list_releases(plugin_id, states=(releases.STAGED,))
     assert checked_stage.bundle_path == old_active.bundle_path
     assert checked_stage.data_key is old_active.data_key is None
     assert checked_stage.catalog_registration == "legacy"
     assert service.activate_staged_installations() == [plugin_id]
-    active, = state_store.list_releases(plugin_id, states=(releases.ACTIVE,))
+    (active,) = state_store.list_releases(plugin_id, states=(releases.ACTIVE,))
     assert active.id == checked_stage.id and active.catalog_registration == "legacy"
 
     publish(new_version, "c")
-    monkeypatch.setattr(service, "_fetch_bundle", lambda manifest, deadline: Path(_bundle(plugin_id, manifest.version)))
+    monkeypatch.setattr(
+        service,
+        "_fetch_bundle",
+        lambda manifest, deadline: Path(_bundle(plugin_id, manifest.version)),
+    )
     assert service.apply_update(plugin_id)["staged_version"] == new_version
     assert service.activate_staged_installations() == [plugin_id]
     assert service.rollback_release(plugin_id).outcome == service.ACTIVATION_WAITING
     assert service.activate_staged_installations() == [plugin_id]
-    restored, = state_store.list_releases(plugin_id, states=(releases.ACTIVE,))
-    assert (restored.id, restored.version, restored.catalog_registration) == (active.id, old_version, "legacy")
+    (restored,) = state_store.list_releases(plugin_id, states=(releases.ACTIVE,))
+    assert (restored.id, restored.version, restored.catalog_registration) == (
+        active.id,
+        old_version,
+        "legacy",
+    )
 
 
 @pytest.mark.parametrize("action", ["restage", "keep", "activate"])
 def test_removing_only_the_staged_catalog_preserves_the_active_catalog_data_owner(
-        catalog_data_owner, monkeypatch, action):
+    catalog_data_owner, monkeypatch, action
+):
     from provider_hub import datadir, releases, state_store
     from provider_hub.state import load_state, provider_hub_dir
 
     service, kind, published, active_data, _ = catalog_data_owner
     service.stage_install(published, source_id="catalog-b", catalog_list="plugins")
-    active, = state_store.list_releases("examplehub", states=(releases.ACTIVE,))
-    staged, = state_store.list_releases("examplehub", states=(releases.STAGED,))
+    (active,) = state_store.list_releases("examplehub", states=(releases.ACTIVE,))
+    (staged,) = state_store.list_releases("examplehub", states=(releases.STAGED,))
     assert active.source_id == "catalog-a" and staged.source_id == "catalog-b"
 
     assert service.remove_catalog_source("catalog-b")
     assert "catalog-a" in load_state()["catalog_sources"]
-    assert state_store.list_releases("examplehub", states=(releases.ACTIVE,)) == [active]
+    assert state_store.list_releases("examplehub", states=(releases.ACTIVE,)) == [
+        active
+    ]
     if action == "restage":
         service.stage_install(published, source_id="catalog-a", catalog_list="plugins")
         row = load_state()["installations"]["examplehub"]
-        staged_data = datadir.release_path(provider_hub_dir(), "examplehub", row["staged_data_key"])
+        staged_data = datadir.release_path(
+            provider_hub_dir(), "examplehub", row["staged_data_key"]
+        )
         assert (staged_data / "settings").read_text() == "private catalog A data"
         assert (active_data / "settings").read_text() == "private catalog A data"
     elif action == "keep":
@@ -2327,25 +3457,49 @@ def test_removing_only_the_staged_catalog_preserves_the_active_catalog_data_owne
         state = load_state()
         assert "examplehub" not in state["installations"]
         assert state["kept_data"]["examplehub"]["source_id"] == "catalog-a"
-        assert (active_data.parent / "kept" / "settings").read_text() == "private catalog A data"
+        assert (
+            active_data.parent / "kept" / "settings"
+        ).read_text() == "private catalog A data"
         service.stage_install(published, source_id="catalog-a", catalog_list="plugins")
         row = load_state()["installations"]["examplehub"]
-        staged_data = datadir.release_path(provider_hub_dir(), "examplehub", row["staged_data_key"])
+        staged_data = datadir.release_path(
+            provider_hub_dir(), "examplehub", row["staged_data_key"]
+        )
         assert (staged_data / "settings").read_text() == "private catalog A data"
     else:
-        monkeypatch.setattr(datadir, "copy_folder", lambda *args: pytest.fail("copied removed staged catalog data"))
-        monkeypatch.setattr(kind, "smoke_test", lambda *args, **kwargs: pytest.fail("smoked removed staged catalog"))
-        assert service.activate_release("examplehub", at_boot=True).outcome == service.ACTIVATION_FAILED
-        failed, = state_store.list_releases("examplehub", states=(releases.FAILED,))
+        monkeypatch.setattr(
+            datadir,
+            "copy_folder",
+            lambda *args: pytest.fail("copied removed staged catalog data"),
+        )
+        monkeypatch.setattr(
+            kind,
+            "smoke_test",
+            lambda *args, **kwargs: pytest.fail("smoked removed staged catalog"),
+        )
+        assert (
+            service.activate_release("examplehub", at_boot=True).outcome
+            == service.ACTIVATION_FAILED
+        )
+        (failed,) = state_store.list_releases("examplehub", states=(releases.FAILED,))
         assert failed.id == staged.id
-        assert state_store.list_releases("examplehub", states=(releases.ACTIVE,)) == [active]
-        assert service.activate_release("examplehub", at_boot=True).outcome == service.ACTIVATION_SKIPPED
-        assert [job["state"] for job in service.list_jobs() if job["action"] == "activate"] == ["failed"]
+        assert state_store.list_releases("examplehub", states=(releases.ACTIVE,)) == [
+            active
+        ]
+        assert (
+            service.activate_release("examplehub", at_boot=True).outcome
+            == service.ACTIVATION_SKIPPED
+        )
+        assert [
+            job["state"] for job in service.list_jobs() if job["action"] == "activate"
+        ] == ["failed"]
         assert (active_data / "settings").read_text() == "private catalog A data"
 
 
 @pytest.mark.parametrize("unknown_owner", [False, True])
-def test_a_failed_restage_restores_only_a_known_active_catalog(catalog_data_owner, monkeypatch, unknown_owner):
+def test_a_failed_restage_restores_only_a_known_active_catalog(
+    catalog_data_owner, monkeypatch, unknown_owner
+):
     from provider_hub import datadir
     from provider_hub.state import load_state, provider_hub_dir
 
@@ -2353,8 +3507,16 @@ def test_a_failed_restage_restores_only_a_known_active_catalog(catalog_data_owne
     plugin_id = "examplehub"
     if unknown_owner:
         row = load_state()["installations"][plugin_id]
-        _seed(examplehub={**row, "active_path": _bundle(plugin_id, "old-layout"),
-                          "source_id": None, "origin": "catalog", "source_bound": True, "trusted": False})
+        _seed(
+            examplehub={
+                **row,
+                "active_path": _bundle(plugin_id, "old-layout"),
+                "source_id": None,
+                "origin": "catalog",
+                "source_bound": True,
+                "trusted": False,
+            }
+        )
     service.stage_install(published, source_id="catalog-b", catalog_list="plugins")
 
     def refuse(*args, **kwargs):
@@ -2362,8 +3524,12 @@ def test_a_failed_restage_restores_only_a_known_active_catalog(catalog_data_owne
 
     with monkeypatch.context() as failing:
         failing.setattr(kind, "smoke_test", refuse)
-        with pytest.raises(service.ProviderHubInstallError, match="replacement did not start"):
-            service.stage_install(published, source_id="catalog-b", catalog_list="plugins")
+        with pytest.raises(
+            service.ProviderHubInstallError, match="replacement did not start"
+        ):
+            service.stage_install(
+                published, source_id="catalog-b", catalog_list="plugins"
+            )
 
     row = load_state()["installations"][plugin_id]
     assert row["state"] == "active" and not row["staged_version"]
@@ -2371,30 +3537,50 @@ def test_a_failed_restage_restores_only_a_known_active_catalog(catalog_data_owne
     assert row["source_id"] == (None if unknown_owner else "catalog-a")
     service.stage_install(published, source_id="catalog-a", catalog_list="plugins")
     row = load_state()["installations"][plugin_id]
-    staged_data = datadir.release_path(provider_hub_dir(), plugin_id, row["staged_data_key"])
+    staged_data = datadir.release_path(
+        provider_hub_dir(), plugin_id, row["staged_data_key"]
+    )
     assert (staged_data / "settings").exists() is not unknown_owner
     assert (active_data / "settings").read_text() == "private catalog A data"
 
 
-def test_an_old_unbound_staged_folder_is_not_used_by_a_bound_installation(catalog_data_owner, hub, monkeypatch):
+def test_an_old_unbound_staged_folder_is_not_used_by_a_bound_installation(
+    catalog_data_owner, hub, monkeypatch
+):
     from provider_hub import datadir, releases, state_store
     from provider_hub.state import load_state, provider_hub_dir
 
     service, kind, published, active_data, _ = catalog_data_owner
     plugin_id = "examplehub"
     service.stage_install(published, source_id="catalog-b", catalog_list="plugins")
-    staged, = state_store.list_releases(plugin_id, states=(releases.STAGED,))
+    (staged,) = state_store.list_releases(plugin_id, states=(releases.STAGED,))
     path = datadir.release_path(provider_hub_dir(), plugin_id, staged.data_key)
     (path / "settings").write_text("data from an unbound stage")
     table = releases.releases_table
     with hub.begin() as connection:
-        saved = releases.read_rows(connection, plugin_id=plugin_id, states=(releases.STAGED,))[0]
-        fields = [field for field in json.loads(saved["fields"]) if not field.startswith("catalog_registration:")]
-        connection.execute(table.update().where(table.c.id == staged.id).values(
-            source_id=None, fields=json.dumps(fields)))
+        saved = releases.read_rows(
+            connection, plugin_id=plugin_id, states=(releases.STAGED,)
+        )[0]
+        fields = [
+            field
+            for field in json.loads(saved["fields"])
+            if not field.startswith("catalog_registration:")
+        ]
+        connection.execute(
+            table.update()
+            .where(table.c.id == staged.id)
+            .values(source_id=None, fields=json.dumps(fields))
+        )
 
-    monkeypatch.setattr(kind, "smoke_test", lambda *args, **kwargs: pytest.fail("used unbound staged data"))
-    assert service.activate_release(plugin_id, at_boot=True).outcome == service.ACTIVATION_FAILED
+    monkeypatch.setattr(
+        kind,
+        "smoke_test",
+        lambda *args, **kwargs: pytest.fail("used unbound staged data"),
+    )
+    assert (
+        service.activate_release(plugin_id, at_boot=True).outcome
+        == service.ACTIVATION_FAILED
+    )
     row = load_state()["installations"][plugin_id]
     assert row["source_id"] == "catalog-a" and row["state"] == "active"
     assert (active_data / "settings").read_text() == "private catalog A data"
@@ -2402,12 +3588,13 @@ def test_an_old_unbound_staged_folder_is_not_used_by_a_bound_installation(catalo
 
 @pytest.mark.parametrize("registration", ["same", "readded", "unrecorded"])
 def test_rollback_restores_only_its_own_catalog_registrations_data(
-        catalog_data_owner, hub, monkeypatch, registration):
+    catalog_data_owner, hub, monkeypatch, registration
+):
     from provider_hub import datadir, releases, state_store
     from provider_hub.state import load_state, mutate_state, provider_hub_dir
 
     service, kind, published, old_data, url = catalog_data_owner
-    former, = state_store.list_releases("examplehub", states=(releases.ACTIVE,))
+    (former,) = state_store.list_releases("examplehub", states=(releases.ACTIVE,))
     if registration == "readded":
         assert service.remove_catalog_source("catalog-a")
         service.add_catalog_source("catalog-a", url)
@@ -2416,7 +3603,9 @@ def test_rollback_restores_only_its_own_catalog_registrations_data(
         service.add_catalog_source("catalog-a", url)
     service.stage_install(published, source_id="catalog-a", catalog_list="plugins")
     row = load_state()["installations"]["examplehub"]
-    new_data = datadir.release_path(provider_hub_dir(), "examplehub", row["staged_data_key"])
+    new_data = datadir.release_path(
+        provider_hub_dir(), "examplehub", row["staged_data_key"]
+    )
     assert (new_data / "settings").exists() == (registration != "readded")
     assert service.activate_staged_installations() == ["examplehub"]
     if registration == "same":
@@ -2424,36 +3613,61 @@ def test_rollback_restores_only_its_own_catalog_registrations_data(
         active_data = datadir.release_path(provider_hub_dir(), "examplehub", active_key)
         assert active_data != new_data
         (active_data / "settings").write_text("new release data")
-        assert service.rollback_release("examplehub").outcome == service.ACTIVATION_WAITING
+        assert (
+            service.rollback_release("examplehub").outcome == service.ACTIVATION_WAITING
+        )
         assert service.activate_staged_installations() == ["examplehub"]
         active_key = load_state()["installations"]["examplehub"]["active_data_key"]
         assert active_key == old_data.name
-        assert (datadir.release_path(provider_hub_dir(), "examplehub", active_key) / "settings").read_text() == (
-            "private catalog A data")
+        assert (
+            datadir.release_path(provider_hub_dir(), "examplehub", active_key)
+            / "settings"
+        ).read_text() == ("private catalog A data")
         return
     if registration == "unrecorded":
         # Simulate a state saved before registrations were tracked. The old
         # release's source name alone cannot establish who owned its data.
-        mutate_state(lambda state: state["catalog_sources"]["catalog-a"].pop("registration"))
+        mutate_state(
+            lambda state: state["catalog_sources"]["catalog-a"].pop("registration")
+        )
         with hub.begin() as connection:
             for release in releases.read_rows(connection, plugin_id="examplehub"):
-                fields = [field for field in json.loads(release["fields"])
-                          if not field.startswith("catalog_registration:")]
+                fields = [
+                    field
+                    for field in json.loads(release["fields"])
+                    if not field.startswith("catalog_registration:")
+                ]
                 table = releases.releases_table
-                connection.execute(table.update().where(table.c.id == release["id"]).values(fields=json.dumps(fields)))
-    active, = state_store.list_releases("examplehub", states=(releases.ACTIVE,))
-    previous, = state_store.list_releases("examplehub", states=(releases.RETIRED,))
+                connection.execute(
+                    table.update()
+                    .where(table.c.id == release["id"])
+                    .values(fields=json.dumps(fields))
+                )
+    (active,) = state_store.list_releases("examplehub", states=(releases.ACTIVE,))
+    (previous,) = state_store.list_releases("examplehub", states=(releases.RETIRED,))
     assert previous.id == former.id
     before = load_state()["installations"]["examplehub"]
-    monkeypatch.setattr(datadir, "copy_folder", lambda *args: pytest.fail("copied a removed catalog's data"))
-    monkeypatch.setattr(kind, "smoke_test", lambda *args, **kwargs: pytest.fail("smoked a removed catalog's data"))
+    monkeypatch.setattr(
+        datadir,
+        "copy_folder",
+        lambda *args: pytest.fail("copied a removed catalog's data"),
+    )
+    monkeypatch.setattr(
+        kind,
+        "smoke_test",
+        lambda *args, **kwargs: pytest.fail("smoked a removed catalog's data"),
+    )
 
     with pytest.raises(service.ProviderHubInstallError):
         service.rollback_release("examplehub")
 
     assert load_state()["installations"]["examplehub"] == before
-    assert state_store.list_releases("examplehub", states=(releases.ACTIVE,)) == [active]
-    assert state_store.list_releases("examplehub", states=(releases.RETIRED,)) == [previous]
+    assert state_store.list_releases("examplehub", states=(releases.ACTIVE,)) == [
+        active
+    ]
+    assert state_store.list_releases("examplehub", states=(releases.RETIRED,)) == [
+        previous
+    ]
     assert (old_data / "settings").read_text() == "private catalog A data"
 
 
@@ -2485,16 +3699,30 @@ def data_release(hub, service_kind, monkeypatch):
     monkeypatch.setattr(service, "verify_bundle_tree", lambda manifest, root: None)
     monkeypatch.setattr(service, "validated_bundle_path", lambda root, path: Path(path))
     monkeypatch.setattr(service, "validated_interpreter", lambda root, path: Path(path))
-    monkeypatch.setattr(service.PluginEnvironment, "install", lambda self, *args, **kwargs: Path(_python("exampleservice")).parent.parent)
+    monkeypatch.setattr(
+        service.PluginEnvironment,
+        "install",
+        lambda self, *args, **kwargs: Path(_python("exampleservice")).parent.parent,
+    )
     active = datadir.release_path(provider_hub_dir(), "exampleservice", "a" * 32)
     active.mkdir(parents=True)
     (active / "settings").write_text("from v1")
     old = service_manifest("exampleservice", "1.0.0", permissions=["data_dir"])
     new = service_manifest("exampleservice", "1.1.0", permissions=["data_dir"])
-    _seed(exampleservice=_service_row(
-        None, active_version="1.0.0", active_path=_bundle("exampleservice", "1.0.0"), active_data_key=active.name,
-        python_path=_python("exampleservice"), state="active", pending_restart=False, staged_manifest=None,
-        staged_path=None, manifest=old))
+    _seed(
+        exampleservice=_service_row(
+            None,
+            active_version="1.0.0",
+            active_path=_bundle("exampleservice", "1.0.0"),
+            active_data_key=active.name,
+            python_path=_python("exampleservice"),
+            state="active",
+            pending_restart=False,
+            staged_manifest=None,
+            staged_path=None,
+            manifest=old,
+        )
+    )
     return service, new, active
 
 
@@ -2514,18 +3742,28 @@ def catalog_data_release(data_release, service_kind, monkeypatch):
             scope="plugins",
         )
         state["catalog_entries"]["official_plugins:plugins:exampleservice:1.1.0"] = {
-            "source": "official_plugins", "provider_id": "exampleservice", "version": "1.1.0",
-            "trusted": True, "manifest": manifest, "catalog_list": "plugins",
+            "source": "official_plugins",
+            "provider_id": "exampleservice",
+            "version": "1.1.0",
+            "trusted": True,
+            "manifest": manifest,
+            "catalog_list": "plugins",
         }
 
     mutate_state(list_update)
-    monkeypatch.setattr(service, "_fetch_bundle",
-                        lambda candidate, deadline: Path(_bundle(candidate.provider_id, candidate.version)))
+    monkeypatch.setattr(
+        service,
+        "_fetch_bundle",
+        lambda candidate, deadline: Path(
+            _bundle(candidate.provider_id, candidate.version)
+        ),
+    )
     return data_release
 
 
 def test_stage_install_fences_active_data_copy_and_reopens_before_smoke(
-        catalog_data_release, service_kind, monkeypatch):
+    catalog_data_release, service_kind, monkeypatch
+):
     from concurrent.futures import ThreadPoolExecutor
     from threading import Event
 
@@ -2537,7 +3775,9 @@ def test_stage_install_fences_active_data_copy_and_reopens_before_smoke(
     started = Event()
     dispatched = Event()
     active_settings = active / "settings"
-    client = ProviderWorkerClient([], provider_id=plugin_id, env={"BAZARR_PLUGIN_DATA_DIR": str(active)})
+    client = ProviderWorkerClient(
+        [], provider_id=plugin_id, env={"BAZARR_PLUGIN_DATA_DIR": str(active)}
+    )
     monkeypatch.setattr(client, "_request", lambda *args: dispatched.set())
 
     def call_worker():
@@ -2569,7 +3809,9 @@ def test_stage_install_fences_active_data_copy_and_reopens_before_smoke(
         monkeypatch.setattr(service_kind, "settle_data", settle)
         monkeypatch.setattr(service_kind, "smoke_test", smoke)
         monkeypatch.setattr(datadir, "copy_folder", copy)
-        row = service.stage_install(manifest, source_id="official_plugins", install_timeout=10.0)
+        row = service.stage_install(
+            manifest, source_id="official_plugins", install_timeout=10.0
+        )
 
     assert row["staged_version"] == "1.1.0"
     assert row["active_version"] == "1.0.0"
@@ -2577,7 +3819,8 @@ def test_stage_install_fences_active_data_copy_and_reopens_before_smoke(
 
 @pytest.mark.parametrize("busy_at", ["dispatch", "settle"])
 def test_stage_install_refuses_a_snapshot_when_active_data_does_not_settle(
-        catalog_data_release, service_kind, monkeypatch, busy_at):
+    catalog_data_release, service_kind, monkeypatch, busy_at
+):
     from contextlib import nullcontext
 
     from provider_hub import datadir
@@ -2600,7 +3843,9 @@ def test_stage_install_refuses_a_snapshot_when_active_data_does_not_settle(
     monkeypatch.setattr(service.PluginEnvironment, "install", unexpected_install)
     if busy_at == "dispatch":
         # Report a drain timeout while the in-flight dispatch still owns the gate.
-        monkeypatch.setattr(datadir._gate, "wait_for", lambda predicate, timeout=None: predicate())
+        monkeypatch.setattr(
+            datadir._gate, "wait_for", lambda predicate, timeout=None: predicate()
+        )
     dispatch = datadir.dispatch(plugin_id) if busy_at == "dispatch" else nullcontext()
     with dispatch, pytest.raises(service.ProviderHubInstallError, match="busy"):
         service.stage_install(manifest, source_id="official_plugins")
@@ -2614,7 +3859,8 @@ def test_stage_install_refuses_a_snapshot_when_active_data_does_not_settle(
 
 @pytest.mark.parametrize("reason", ["previous workers", "release changed"])
 def test_stage_install_checks_snapshot_preconditions_before_environment_install(
-        catalog_data_release, service_kind, probe_process_evidence, monkeypatch, reason):
+    catalog_data_release, service_kind, probe_process_evidence, monkeypatch, reason
+):
     from provider_hub.state import load_state, mutate_state
 
     service, manifest, active = catalog_data_release
@@ -2627,7 +3873,11 @@ def test_stage_install_checks_snapshot_preconditions_before_environment_install(
         changed_key = "b" * 32
 
         def settle(*_):
-            mutate_state(lambda state: state["installations"][plugin_id].update(active_data_key=changed_key))
+            mutate_state(
+                lambda state: state["installations"][plugin_id].update(
+                    active_data_key=changed_key
+                )
+            )
             return True
 
         monkeypatch.setattr(service_kind, "settle_data", settle)
@@ -2646,7 +3896,8 @@ def test_stage_install_checks_snapshot_preconditions_before_environment_install(
 
 
 def test_fresh_stage_install_needs_no_active_writer_proof(
-        catalog_data_release, service_kind, probe_process_evidence, monkeypatch):
+    catalog_data_release, service_kind, probe_process_evidence, monkeypatch
+):
     from provider_hub import datadir
     from provider_hub.state import load_state, mutate_state, provider_hub_dir
 
@@ -2673,7 +3924,8 @@ def test_fresh_stage_install_needs_no_active_writer_proof(
 
 
 def test_stage_install_does_not_copy_when_the_install_budget_expires_while_settling(
-        catalog_data_release, service_kind, monkeypatch):
+    catalog_data_release, service_kind, monkeypatch
+):
     from types import SimpleNamespace
 
     from provider_hub import datadir
@@ -2681,7 +3933,11 @@ def test_stage_install_does_not_copy_when_the_install_budget_expires_while_settl
 
     service, manifest, active = catalog_data_release
     now = 0.0
-    monkeypatch.setattr(service, "time", SimpleNamespace(monotonic=lambda: now, perf_counter=service.time.perf_counter))
+    monkeypatch.setattr(
+        service,
+        "time",
+        SimpleNamespace(monotonic=lambda: now, perf_counter=service.time.perf_counter),
+    )
     monkeypatch.setattr(sweep, "time", service.time)
 
     def settle(plugin_id, timeout):
@@ -2696,7 +3952,9 @@ def test_stage_install_does_not_copy_when_the_install_budget_expires_while_settl
     monkeypatch.setattr(service_kind, "settle_data", settle)
     monkeypatch.setattr(datadir, "copy_folder", unexpected_copy)
     with pytest.raises(service.ProviderHubInstallError, match="time budget|timed out"):
-        service.stage_install(manifest, source_id="official_plugins", install_timeout=10.0)
+        service.stage_install(
+            manifest, source_id="official_plugins", install_timeout=10.0
+        )
     assert list(active.parent.iterdir()) == [active]
 
 
@@ -2716,12 +3974,20 @@ def test_connection_probe_waits_for_active_data_and_reopens_dispatch(hub, monkey
     active.mkdir(parents=True)
     settings = active / "settings"
     settings.write_text("writing")
-    _seed(examplehub=_row(plugin_id, active="1.0.0", active_data_key=active.name,
-                          manifest=provider_manifest_v2(permissions=["data_dir"])))
+    _seed(
+        examplehub=_row(
+            plugin_id,
+            active="1.0.0",
+            active_data_key=active.name,
+            manifest=provider_manifest_v2(permissions=["data_dir"]),
+        )
+    )
     monkeypatch.setattr(service, "verify_bundle_tree", lambda *_: None)
 
     attempted, dispatched = Event(), Event()
-    live = ProviderWorkerClient([], provider_id=plugin_id, env={"BAZARR_PLUGIN_DATA_DIR": str(active)})
+    live = ProviderWorkerClient(
+        [], provider_id=plugin_id, env={"BAZARR_PLUGIN_DATA_DIR": str(active)}
+    )
     monkeypatch.setattr(live, "_request", lambda *_: dispatched.set())
 
     def call_worker():
@@ -2782,12 +4048,22 @@ def probe_process_evidence(monkeypatch):
     from provider_hub import env_registry, venv
     from provider_hub.sandbox import sweep
 
-    monkeypatch.setattr(venv, "processes_using_directory", lambda *args, **kwargs: False)
-    monkeypatch.setattr(env_registry, "processes_using_directory", lambda *args, **kwargs: False)
+    monkeypatch.setattr(
+        venv, "processes_using_directory", lambda *args, **kwargs: False
+    )
+    monkeypatch.setattr(
+        env_registry, "processes_using_directory", lambda *args, **kwargs: False
+    )
     monkeypatch.setattr(sweep, "_has_proc", lambda: True)
     monkeypatch.setattr(sweep, "_proc_is_ours", lambda: True)
     monkeypatch.setattr(sweep, "_pidfd_available", lambda: True)
-    evidence = {"partial": False, "unreadable": 0, "sessions": [], "launchers": {}, "scans": 0}
+    evidence = {
+        "partial": False,
+        "unreadable": 0,
+        "sessions": [],
+        "launchers": {},
+        "scans": 0,
+    }
 
     def scan(instance, deadline, result, config_dir=None):
         evidence["scans"] += 1
@@ -2816,8 +4092,14 @@ def isolated_probe_release(hub, monkeypatch, probe_process_evidence):
     active = datadir.release_path(provider_hub_dir(), plugin_id, "a" * 32)
     active.mkdir(parents=True)
     (active / "settings").write_text("before request")
-    _seed(examplehub=_row(plugin_id, active="1.0.0", active_data_key=active.name,
-                          manifest=provider_manifest_v2(permissions=["data_dir"])))
+    _seed(
+        examplehub=_row(
+            plugin_id,
+            active="1.0.0",
+            active_data_key=active.name,
+            manifest=provider_manifest_v2(permissions=["data_dir"]),
+        )
+    )
     monkeypatch.setattr(service, "verify_bundle_tree", lambda *_: None)
     # Keep public removal tests on the release store without loading app settings or search pools.
     monkeypatch.setattr(SUBTITLE_PROVIDER_KIND, "is_enabled", lambda *_: False)
@@ -2835,7 +4117,9 @@ def isolated_probe_release(hub, monkeypatch, probe_process_evidence):
     return service, plugin_id, active, waiting, probe_process_evidence
 
 
-def test_connection_probe_drains_a_request_already_in_flight(isolated_probe_release, monkeypatch):
+def test_connection_probe_drains_a_request_already_in_flight(
+    isolated_probe_release, monkeypatch
+):
     from concurrent.futures import ThreadPoolExecutor
     from threading import Event
     from types import SimpleNamespace
@@ -2845,7 +4129,9 @@ def test_connection_probe_drains_a_request_already_in_flight(isolated_probe_rele
 
     service, plugin_id, active, waiting, evidence = isolated_probe_release
     entered, finish = Event(), Event()
-    live = ProviderWorkerClient([], provider_id=plugin_id, env={"BAZARR_PLUGIN_DATA_DIR": str(active)})
+    live = ProviderWorkerClient(
+        [], provider_id=plugin_id, env={"BAZARR_PLUGIN_DATA_DIR": str(active)}
+    )
 
     def request(*_):
         entered.set()
@@ -2888,7 +4174,8 @@ def test_connection_probe_drains_a_request_already_in_flight(isolated_probe_rele
 
 @pytest.mark.parametrize("operation", ["connection", "repair"])
 def test_probe_release_change_during_drain_refuses_before_spawn_or_environment_build(
-        isolated_probe_release, monkeypatch, operation):
+    isolated_probe_release, monkeypatch, operation
+):
     from concurrent.futures import ThreadPoolExecutor
     from threading import Event
 
@@ -2898,14 +4185,18 @@ def test_probe_release_change_during_drain_refuses_before_spawn_or_environment_b
 
     service, plugin_id, active, waiting, _ = isolated_probe_release
     entered, finish = Event(), Event()
-    live = ProviderWorkerClient([], provider_id=plugin_id, env={"BAZARR_PLUGIN_DATA_DIR": str(active)})
+    live = ProviderWorkerClient(
+        [], provider_id=plugin_id, env={"BAZARR_PLUGIN_DATA_DIR": str(active)}
+    )
 
     def request(*_):
         entered.set()
         assert finish.wait(5)
 
     def unexpected(*args, **kwargs):
-        pytest.fail("a stale release must refuse before copying, spawning, or rebuilding")
+        pytest.fail(
+            "a stale release must refuse before copying, spawning, or rebuilding"
+        )
 
     monkeypatch.setattr(live, "_request", request)
     monkeypatch.setattr(service, "ProviderWorkerClient", unexpected)
@@ -2922,7 +4213,9 @@ def test_probe_release_change_during_drain_refuses_before_spawn_or_environment_b
             result = service.test_provider_connection(plugin_id)
             assert not result["ok"] and "changed" in result["message"].lower()
             return
-        with pytest.raises((service.ProviderHubInstallError, datadir.DataFolderError), match="changed"):
+        with pytest.raises(
+            (service.ProviderHubInstallError, datadir.DataFolderError), match="changed"
+        ):
             service.repair_installation_environment(plugin_id)
 
     with ThreadPoolExecutor(max_workers=2) as pool:
@@ -2941,7 +4234,9 @@ def test_probe_release_change_during_drain_refuses_before_spawn_or_environment_b
     assert (active / "settings").read_text() == "before request"
 
 
-def test_a_waiting_connection_probe_allows_another_plugin_to_be_removed(isolated_probe_release, monkeypatch):
+def test_a_waiting_connection_probe_allows_another_plugin_to_be_removed(
+    isolated_probe_release, monkeypatch
+):
     from concurrent.futures import ThreadPoolExecutor
     from threading import Event
     from types import SimpleNamespace
@@ -2953,7 +4248,9 @@ def test_a_waiting_connection_probe_allows_another_plugin_to_be_removed(isolated
     _seed(beta=_row("beta", active="1.0.0"))
     monkeypatch.setattr(service, "PROBE_TIMEOUT", 30.0)
     entered, finish = Event(), Event()
-    live = ProviderWorkerClient([], provider_id=plugin_id, env={"BAZARR_PLUGIN_DATA_DIR": str(active)})
+    live = ProviderWorkerClient(
+        [], provider_id=plugin_id, env={"BAZARR_PLUGIN_DATA_DIR": str(active)}
+    )
 
     def request(*_):
         entered.set()
@@ -2963,7 +4260,9 @@ def test_a_waiting_connection_probe_allows_another_plugin_to_be_removed(isolated
 
     class ProbeClient(ProviderWorkerClient):
         def _request(self, *_):
-            assert (Path(self.env["BAZARR_PLUGIN_DATA_DIR"]) / "settings").read_text() == "before request"
+            assert (
+                Path(self.env["BAZARR_PLUGIN_DATA_DIR"]) / "settings"
+            ).read_text() == "before request"
             return SimpleNamespace(payload={"initialized": True})
 
     monkeypatch.setattr(service, "ProviderWorkerClient", ProbeClient)
@@ -2985,7 +4284,8 @@ def test_a_waiting_connection_probe_allows_another_plugin_to_be_removed(isolated
 
 @pytest.mark.parametrize("outcome", ["success", "deadline", "filesystem"])
 def test_probe_copy_fences_only_its_release_and_does_not_publish_partial_data(
-        isolated_probe_release, monkeypatch, outcome):
+    isolated_probe_release, monkeypatch, outcome
+):
     from concurrent.futures import ThreadPoolExecutor
     from threading import Event
     from types import SimpleNamespace
@@ -3000,11 +4300,15 @@ def test_probe_copy_fences_only_its_release_and_does_not_publish_partial_data(
     _seed(beta=_row("beta", active="1.0.0"))
     original = load_state()["installations"][plugin_id]
     copying, finish_copy, dispatched = Event(), Event(), Event()
-    live = ProviderWorkerClient([], provider_id=plugin_id, env={"BAZARR_PLUGIN_DATA_DIR": str(active)})
+    live = ProviderWorkerClient(
+        [], provider_id=plugin_id, env={"BAZARR_PLUGIN_DATA_DIR": str(active)}
+    )
     monkeypatch.setattr(live, "_request", lambda *_: dispatched.set())
 
     now = 0.0
-    clock = SimpleNamespace(monotonic=lambda: now, perf_counter=service.time.perf_counter)
+    clock = SimpleNamespace(
+        monotonic=lambda: now, perf_counter=service.time.perf_counter
+    )
     for module in (service, datadir, sweep):
         monkeypatch.setattr(module, "time", clock)
     open_regular = datadir._open_regular
@@ -3036,12 +4340,16 @@ def test_probe_copy_fences_only_its_release_and_does_not_publish_partial_data(
         probe = pool.submit(service.test_provider_connection, plugin_id)
         try:
             assert copying.wait(10)
-            [temporary] = list((provider_hub_dir() / datadir.PROBE_DIRECTORY).glob(".probe-*"))
+            [temporary] = list(
+                (provider_hub_dir() / datadir.PROBE_DIRECTORY).glob(".probe-*")
+            )
             assert not (temporary / "data").exists()
             assert not checks
             assert pool.submit(service.remove_installation, "beta").result(timeout=10)
             with pytest.raises(service.ProviderHubInstallError, match="busy"):
-                pool.submit(service.remove_installation, plugin_id, keep_data=False).result(timeout=5)
+                pool.submit(
+                    service.remove_installation, plugin_id, keep_data=False
+                ).result(timeout=5)
             running = pool.submit(live.request, "health", {})
             with datadir._gate:
                 assert plugin_id in datadir._paused
@@ -3051,7 +4359,10 @@ def test_probe_copy_fences_only_its_release_and_does_not_publish_partial_data(
         result = probe.result(timeout=10)
         running.result(timeout=5)
 
-    assert result["status"] == {"success": "ready", "deadline": "busy", "filesystem": "failed"}[outcome]
+    assert (
+        result["status"]
+        == {"success": "ready", "deadline": "busy", "filesystem": "failed"}[outcome]
+    )
     assert len(checks) == (outcome == "success")
     assert not temporary.exists() and dispatched.is_set()
     assert (active / "settings").read_text() == "before request"
@@ -3061,7 +4372,9 @@ def test_probe_copy_fences_only_its_release_and_does_not_publish_partial_data(
 
 
 @pytest.mark.parametrize("limit", ["entries", "bytes", "depth"])
-def test_connection_probe_caps_data_copy_work(isolated_probe_release, monkeypatch, limit):
+def test_connection_probe_caps_data_copy_work(
+    isolated_probe_release, monkeypatch, limit
+):
     from provider_hub import datadir
     from provider_hub.state import load_state, provider_hub_dir
 
@@ -3086,11 +4399,18 @@ def test_connection_probe_caps_data_copy_work(isolated_probe_release, monkeypatc
     assert not list((provider_hub_dir() / datadir.PROBE_DIRECTORY).glob(".probe-*"))
 
 
-@pytest.mark.parametrize(("remaining", "outcome"), [
-    (0.01, "copy"), (6.0, "reply"), (6.0, "startup"), (6.0, "late_success"),
-])
+@pytest.mark.parametrize(
+    ("remaining", "outcome"),
+    [
+        (0.01, "copy"),
+        (6.0, "reply"),
+        (6.0, "startup"),
+        (6.0, "late_success"),
+    ],
+)
 def test_connection_probe_admission_delay_does_not_mark_healthy_environment_for_repair(
-        isolated_probe_release, monkeypatch, remaining, outcome):
+    isolated_probe_release, monkeypatch, remaining, outcome
+):
     from types import SimpleNamespace
 
     from provider_hub import datadir
@@ -3103,7 +4423,9 @@ def test_connection_probe_admission_delay_does_not_mark_healthy_environment_for_
     service._record_provider_last_error(plugin_id, "previous health check failed")
     original = load_state()["installations"][plugin_id]
     now = 0.0
-    clock = SimpleNamespace(monotonic=lambda: now, perf_counter=service.time.perf_counter)
+    clock = SimpleNamespace(
+        monotonic=lambda: now, perf_counter=service.time.perf_counter
+    )
     for module in (service, datadir, sweep):
         monkeypatch.setattr(module, "time", clock)
     copy_folder = datadir.copy_folder
@@ -3144,7 +4466,9 @@ def test_connection_probe_admission_delay_does_not_mark_healthy_environment_for_
     assert not healthy.get("needs_repair") and healthy["last_error"] is None
 
 
-def test_connection_probe_deadline_does_not_wait_for_worker_startup(isolated_probe_release, monkeypatch):
+def test_connection_probe_deadline_does_not_wait_for_worker_startup(
+    isolated_probe_release, monkeypatch
+):
     from concurrent.futures import ThreadPoolExecutor
     from contextlib import nullcontext
     from threading import Event, current_thread
@@ -3168,7 +4492,9 @@ def test_connection_probe_deadline_does_not_wait_for_worker_startup(isolated_pro
     def monotonic():
         return real_time.monotonic() - started_at if started_at is not None else 0.0
 
-    clock = SimpleNamespace(monotonic=monotonic, perf_counter=real_time.perf_counter, sleep=real_time.sleep)
+    clock = SimpleNamespace(
+        monotonic=monotonic, perf_counter=real_time.perf_counter, sleep=real_time.sleep
+    )
     for module in (service, datadir, sweep, worker):
         monkeypatch.setattr(module, "time", clock)
 
@@ -3194,8 +4520,11 @@ def test_connection_probe_deadline_does_not_wait_for_worker_startup(isolated_pro
     monkeypatch.setattr(service, "PROBE_TIMEOUT", 1.0)
     monkeypatch.setattr(service, "ProviderWorkerClient", ProbeClient)
     monkeypatch.setattr(service, "hold_environment", hold_until_done)
-    monkeypatch.setattr(service, "record_job", lambda *_, **__: nullcontext(
-        SimpleNamespace(data={}, update=lambda **_: None)))
+    monkeypatch.setattr(
+        service,
+        "record_job",
+        lambda *_, **__: nullcontext(SimpleNamespace(data={}, update=lambda **_: None)),
+    )
     with ThreadPoolExecutor(max_workers=1) as pool:
         probe = pool.submit(service.test_provider_connection, plugin_id)
         try:
@@ -3216,7 +4545,9 @@ def test_connection_probe_deadline_does_not_wait_for_worker_startup(isolated_pro
     assert service.test_provider_connection(plugin_id)["status"] == "ready"
 
 
-def test_connection_probe_keeps_files_after_unconfirmed_cleanup(isolated_probe_release, monkeypatch):
+def test_connection_probe_keeps_files_after_unconfirmed_cleanup(
+    isolated_probe_release, monkeypatch
+):
     import gc
     from threading import Event
     from types import SimpleNamespace
@@ -3257,7 +4588,9 @@ def test_connection_probe_keeps_files_after_unconfirmed_cleanup(isolated_probe_r
     gc.collect()
     assert (probe_folders[0] / "settings").read_text() == "before request"
     assert (active / "settings").read_text() == "before request"
-    _check_pending_probe_cleanup(datadir, service.provider_hub_dir(), probe_folders[0].parent, monkeypatch)
+    _check_pending_probe_cleanup(
+        datadir, service.provider_hub_dir(), probe_folders[0].parent, monkeypatch
+    )
 
 
 _PROBE_BOOT = "642e1179-c8ed-4da2-81fc-30fba1c7c243"
@@ -3276,7 +4609,9 @@ def _check_pending_probe_cleanup(datadir, root, folder, monkeypatch):
     assert not folder.exists()
 
 
-@pytest.mark.parametrize("owner_boot", [_PROBE_BOOT, None], ids=["known_owner", "unknown_owner"])
+@pytest.mark.parametrize(
+    "owner_boot", [_PROBE_BOOT, None], ids=["known_owner", "unknown_owner"]
+)
 def test_boot_cleans_only_owned_probe_workspaces(tmp_path, monkeypatch, owner_boot):
     from provider_hub import datadir
 
@@ -3322,7 +4657,9 @@ def test_confirmed_probe_cleanup_retries_without_boot_identity(tmp_path, monkeyp
     assert not retained.exists()
 
 
-def test_probe_cleanup_retains_files_when_confirmation_cannot_be_recorded(tmp_path, monkeypatch):
+def test_probe_cleanup_retains_files_when_confirmation_cannot_be_recorded(
+    tmp_path, monkeypatch
+):
     from provider_hub import datadir
 
     root = tmp_path / "provider_hub"
@@ -3349,7 +4686,8 @@ def test_probe_cleanup_retains_files_when_confirmation_cannot_be_recorded(tmp_pa
 
 
 def test_connection_probe_without_data_can_use_the_remaining_health_time(
-        hub, monkeypatch, probe_process_evidence):
+    hub, monkeypatch, probe_process_evidence
+):
     from types import SimpleNamespace
 
     from provider_hub import service
@@ -3359,7 +4697,11 @@ def test_connection_probe_without_data_can_use_the_remaining_health_time(
     _seed(examplehub=_row(plugin_id, active="1.0.0"))
     probe_process_evidence["partial"] = True
     now = 0.0
-    monkeypatch.setattr(service, "time", SimpleNamespace(monotonic=lambda: now, perf_counter=service.time.perf_counter))
+    monkeypatch.setattr(
+        service,
+        "time",
+        SimpleNamespace(monotonic=lambda: now, perf_counter=service.time.perf_counter),
+    )
 
     def verify(*_):
         nonlocal now
@@ -3380,7 +4722,8 @@ def test_connection_probe_without_data_can_use_the_remaining_health_time(
 
 
 def test_connection_probe_keeps_refusing_a_former_launcher_without_terminal_proof(
-        isolated_probe_release, monkeypatch):
+    isolated_probe_release, monkeypatch
+):
     from provider_hub import datadir
     from provider_hub.state import load_state
 
@@ -3395,7 +4738,9 @@ def test_connection_probe_keeps_refusing_a_former_launcher_without_terminal_proo
     monkeypatch.setattr(service, "ProviderWorkerClient", unexpected)
     for _ in range(2):
         result = service.test_provider_connection(plugin_id)
-        assert not result["ok"] and "previous plugin workers stopped" in result["message"]
+        assert (
+            not result["ok"] and "previous plugin workers stopped" in result["message"]
+        )
         evidence["launchers"].clear()
 
     assert load_state()["installations"][plugin_id] == original
@@ -3405,7 +4750,8 @@ def test_connection_probe_keeps_refusing_a_former_launcher_without_terminal_proo
 @pytest.mark.parametrize("operation", ["connection", "repair"])
 @pytest.mark.parametrize("proof", ["partial", "unreadable", "survivors", "refused"])
 def test_probe_refuses_unproven_previous_worker_exit_before_mutation_or_spawn(
-        isolated_probe_release, monkeypatch, operation, proof):
+    isolated_probe_release, monkeypatch, operation, proof
+):
     from provider_hub import datadir
     from provider_hub.sandbox.sweep import SweptSession
     from provider_hub.state import load_state
@@ -3418,7 +4764,9 @@ def test_probe_refuses_unproven_previous_worker_exit_before_mutation_or_spawn(
     original = load_state()["installations"][plugin_id]
 
     def unexpected(*args, **kwargs):
-        pytest.fail("previous worker proof must precede copying, spawning, and rebuilding")
+        pytest.fail(
+            "previous worker proof must precede copying, spawning, and rebuilding"
+        )
 
     monkeypatch.setattr(service, "ProviderWorkerClient", unexpected)
     monkeypatch.setattr(service.PluginEnvironment, "install", unexpected)
@@ -3439,7 +4787,8 @@ def test_probe_refuses_unproven_previous_worker_exit_before_mutation_or_spawn(
 @pytest.mark.parametrize("needs_repair", [False, True])
 @pytest.mark.parametrize("proof", ["partial_scan", "former_launcher"])
 def test_startup_reconcile_keeps_its_environment_when_previous_worker_exit_is_unproven(
-        isolated_probe_release, monkeypatch, needs_repair, proof):
+    isolated_probe_release, monkeypatch, needs_repair, proof
+):
     import sys
 
     from provider_hub.sandbox import sweep
@@ -3451,18 +4800,26 @@ def test_startup_reconcile_keeps_its_environment_when_previous_worker_exit_is_un
     monkeypatch.setattr(sweep, "_previous_worker_persisted", set())
     monkeypatch.setattr(sweep, "_boot_identity", lambda: _PROBE_BOOT)
     if needs_repair:
-        mutate_state(lambda state: state["installations"][plugin_id].update(
-            needs_repair=True, last_error=service.env_registry.NEEDS_REPAIR_MESSAGE))
+        mutate_state(
+            lambda state: state["installations"][plugin_id].update(
+                needs_repair=True, last_error=service.env_registry.NEEDS_REPAIR_MESSAGE
+            )
+        )
     original = load_state()["installations"][plugin_id]
     own_environment = Path(original["python_path"]).parent.parent
     (own_environment / "pyvenv.cfg").write_text(
-        f"version = {sys.version_info.major}.{sys.version_info.minor}.0\n")
-    validated = service.validate_manifest(original["manifest"], built_in_provider_ids=set())
+        f"version = {sys.version_info.major}.{sys.version_info.minor}.0\n"
+    )
+    validated = service.validate_manifest(
+        original["manifest"], built_in_provider_ids=set()
+    )
     shared = provider_hub_dir() / "shared_envs" / "already-recorded"
     (shared / "bin").mkdir(parents=True)
     (shared / "bin" / "python").write_text("")
     fingerprint = environment_fingerprint(validated)
-    mutate_state(lambda state: state["plugin_envs"].update({fingerprint: {"path": str(shared)}}))
+    mutate_state(
+        lambda state: state["plugin_envs"].update({fingerprint: {"path": str(shared)}})
+    )
     if proof == "partial_scan":
         evidence["partial"] = True
     else:
@@ -3479,7 +4836,9 @@ def test_startup_reconcile_keeps_its_environment_when_previous_worker_exit_is_un
     monkeypatch.setattr(sweep, "persist_previous_worker_observations", flush)
 
     def unexpected(*args, **kwargs):
-        pytest.fail("startup must not spawn or build after its data snapshot was refused")
+        pytest.fail(
+            "startup must not spawn or build after its data snapshot was refused"
+        )
 
     monkeypatch.setattr(service, "_smoke_validate_worker", unexpected)
     monkeypatch.setattr(service.PluginEnvironment, "install", unexpected)
@@ -3503,7 +4862,9 @@ def test_startup_reconcile_keeps_its_environment_when_previous_worker_exit_is_un
         assert load_state()["installations"][plugin_id] == original
 
 
-def test_startup_probe_keeps_its_data_copy_after_unconfirmed_smoke(isolated_probe_release, monkeypatch):
+def test_startup_probe_keeps_its_data_copy_after_unconfirmed_smoke(
+    isolated_probe_release, monkeypatch
+):
     import sys
     from types import SimpleNamespace
 
@@ -3517,13 +4878,18 @@ def test_startup_probe_keeps_its_data_copy_after_unconfirmed_smoke(isolated_prob
     original = load_state()["installations"][plugin_id]
     own_environment = Path(original["python_path"]).parent.parent
     (own_environment / "pyvenv.cfg").write_text(
-        f"version = {sys.version_info.major}.{sys.version_info.minor}.0\n")
-    validated = service.validate_manifest(original["manifest"], built_in_provider_ids=set())
+        f"version = {sys.version_info.major}.{sys.version_info.minor}.0\n"
+    )
+    validated = service.validate_manifest(
+        original["manifest"], built_in_provider_ids=set()
+    )
     shared = service.provider_hub_dir() / "shared_envs" / "already-recorded"
     (shared / "bin").mkdir(parents=True)
     (shared / "bin" / "python").write_text("")
     fingerprint = environment_fingerprint(validated)
-    mutate_state(lambda state: state["plugin_envs"].update({fingerprint: {"path": str(shared)}}))
+    mutate_state(
+        lambda state: state["plugin_envs"].update({fingerprint: {"path": str(shared)}})
+    )
     folders = []
 
     class SmokeClient(ProviderWorkerClient):
@@ -3542,11 +4908,14 @@ def test_startup_probe_keeps_its_data_copy_after_unconfirmed_smoke(isolated_prob
     assert load_state()["installations"][plugin_id] == original
     assert (folders[0] / "settings").read_text() == "before request"
     assert (active / "settings").read_text() == "before request"
-    _check_pending_probe_cleanup(datadir, service.provider_hub_dir(), folders[0].parent, monkeypatch)
+    _check_pending_probe_cleanup(
+        datadir, service.provider_hub_dir(), folders[0].parent, monkeypatch
+    )
 
 
 def test_probe_timeout_keeps_dispatch_closed_until_the_actual_worker_stop_finishes(
-        isolated_probe_release, monkeypatch):
+    isolated_probe_release, monkeypatch
+):
     import time
     from concurrent.futures import ThreadPoolExecutor
     from threading import Event
@@ -3558,8 +4927,16 @@ def test_probe_timeout_keeps_dispatch_closed_until_the_actual_worker_stop_finish
 
     service, plugin_id, active, _, evidence = isolated_probe_release
     original = load_state()["installations"][plugin_id]
-    stopping, finish, stopped, waiting, dispatched = Event(), Event(), Event(), Event(), Event()
-    live = worker.ProviderWorkerClient([], provider_id=plugin_id, env={"BAZARR_PLUGIN_DATA_DIR": str(active)})
+    stopping, finish, stopped, waiting, dispatched = (
+        Event(),
+        Event(),
+        Event(),
+        Event(),
+        Event(),
+    )
+    live = worker.ProviderWorkerClient(
+        [], provider_id=plugin_id, env={"BAZARR_PLUGIN_DATA_DIR": str(active)}
+    )
     monkeypatch.setattr(service, "PROBE_TIMEOUT", 0.1)
 
     # Start the short stop budget after cold provider/job setup and settle-thread startup.
@@ -3570,7 +4947,9 @@ def test_probe_timeout_keeps_dispatch_closed_until_the_actual_worker_stop_finish
     def monotonic():
         return origin if started is None else origin + time.monotonic() - started
 
-    clock = SimpleNamespace(monotonic=monotonic, perf_counter=time.perf_counter, sleep=time.sleep)
+    clock = SimpleNamespace(
+        monotonic=monotonic, perf_counter=time.perf_counter, sleep=time.sleep
+    )
     for module in (service, datadir, sweep):
         monkeypatch.setattr(module, "time", clock)
 
@@ -3629,14 +5008,20 @@ def test_probe_timeout_keeps_dispatch_closed_until_the_actual_worker_stop_finish
                 result = probe.result(timeout=3)
                 assert not result["ok"] and result["status"] == "busy", result
                 assert "busy" in result["message"].lower(), result
-                assert stopping.is_set() and not stopped.is_set() and not settling.done()
-                with datadir.quiesced(plugin_id, unexpected, 0.1, bounded=True) as settled:
+                assert (
+                    stopping.is_set() and not stopped.is_set() and not settling.done()
+                )
+                with datadir.quiesced(
+                    plugin_id, unexpected, 0.1, bounded=True
+                ) as settled:
                     assert not settled
                 running = pool.submit(live.request, "health", {})
                 assert waiting.wait(1)
                 with datadir._gate:
                     assert plugin_id in datadir._paused
-                    assert plugin_id not in datadir._entering and not dispatched.is_set()
+                    assert (
+                        plugin_id not in datadir._entering and not dispatched.is_set()
+                    )
                 with datadir.dispatch("anotherhub"):
                     assert not stopped.is_set()
             finally:
@@ -3663,7 +5048,8 @@ class _ProbeHostCrash(BaseException):
 
 @pytest.mark.parametrize("outcome", ["crash", "unconfirmed", "confirmed"])
 def test_public_stage_install_owns_smoke_data_until_worker_stop_is_confirmed(
-        catalog_data_release, service_kind, hub, monkeypatch, outcome):
+    catalog_data_release, service_kind, hub, monkeypatch, outcome
+):
     from provider_hub import datadir
     from provider_hub.state import load_state, provider_hub_dir
 
@@ -3687,10 +5073,17 @@ def test_public_stage_install_owns_smoke_data_until_worker_stop_is_confirmed(
         with pytest.raises(_ProbeHostCrash):
             service.stage_install(manifest, source_id="official_plugins")
     elif outcome == "unconfirmed":
-        with pytest.raises(service.ProviderHubInstallError, match="worker stop is unconfirmed"):
+        with pytest.raises(
+            service.ProviderHubInstallError, match="worker stop is unconfirmed"
+        ):
             service.stage_install(manifest, source_id="official_plugins")
     else:
-        assert service.stage_install(manifest, source_id="official_plugins")["staged_version"] == "1.1.0"
+        assert (
+            service.stage_install(manifest, source_id="official_plugins")[
+                "staged_version"
+            ]
+            == "1.1.0"
+        )
 
     [folder] = folders
     row = load_state()["installations"]["exampleservice"]
@@ -3699,23 +5092,30 @@ def test_public_stage_install_owns_smoke_data_until_worker_stop_is_confirmed(
     assert (active / "settings").read_text() == "from v1"
     if outcome == "confirmed":
         assert not folder.parent.exists()
-        staged = datadir.release_path(provider_hub_dir(), "exampleservice", row["staged_data_key"])
+        staged = datadir.release_path(
+            provider_hub_dir(), "exampleservice", row["staged_data_key"]
+        )
         assert staged != folder and staged != active
         assert (staged / "settings").read_text() == "smoke output"
-        assert _releases_in(hub) == [("exampleservice", "1.0.0", "active"),
-                                     ("exampleservice", "1.1.0", "staged")]
+        assert _releases_in(hub) == [
+            ("exampleservice", "1.0.0", "active"),
+            ("exampleservice", "1.1.0", "staged"),
+        ]
     else:
         assert row.get("staged_version") is None
         assert _releases_in(hub) == [("exampleservice", "1.0.0", "active")]
         assert (folder / "settings").read_text() == "smoke output"
-        _check_pending_probe_cleanup(datadir, provider_hub_dir(), folder.parent, monkeypatch)
+        _check_pending_probe_cleanup(
+            datadir, provider_hub_dir(), folder.parent, monkeypatch
+        )
         assert (active / "settings").read_text() == "from v1"
 
 
 @pytest.mark.parametrize("operation", ["rollback", "startup"])
 @pytest.mark.parametrize("outcome", ["crash", "unconfirmed", "confirmed"])
 def test_public_release_activation_owns_smoke_data_until_worker_stop_is_confirmed(
-        catalog_data_release, service_kind, hub, monkeypatch, operation, outcome):
+    catalog_data_release, service_kind, hub, monkeypatch, operation, outcome
+):
     from provider_hub import datadir
     from provider_hub.state import load_state, provider_hub_dir
 
@@ -3725,11 +5125,17 @@ def test_public_release_activation_owns_smoke_data_until_worker_stop_is_confirme
     if operation == "rollback":
         assert service.activate_staged_installations() == ["exampleservice"]
     before = load_state()["installations"]["exampleservice"]
-    active = datadir.release_path(provider_hub_dir(), "exampleservice", before["active_data_key"])
+    active = datadir.release_path(
+        provider_hub_dir(), "exampleservice", before["active_data_key"]
+    )
     (active / "settings").write_text("active release kept working")
-    expected_data = "from v1" if operation == "rollback" else "active release kept working"
+    expected_data = (
+        "from v1" if operation == "rollback" else "active release kept working"
+    )
     target_version = "1.0.0" if operation == "rollback" else "1.1.0"
-    target_key = first_data.name if operation == "rollback" else before["staged_data_key"]
+    target_key = (
+        first_data.name if operation == "rollback" else before["staged_data_key"]
+    )
     target = datadir.release_path(provider_hub_dir(), "exampleservice", target_key)
     folders = []
 
@@ -3764,14 +5170,18 @@ def test_public_release_activation_owns_smoke_data_until_worker_stop_is_confirme
     assert (active / "settings").read_text() == "active release kept working"
     if outcome == "confirmed":
         assert row["active_version"] == target_version
-        current = datadir.release_path(provider_hub_dir(), "exampleservice", row["active_data_key"])
+        current = datadir.release_path(
+            provider_hub_dir(), "exampleservice", row["active_data_key"]
+        )
         if operation == "rollback":
             assert current == target
         else:
             assert current != target
         assert not row.get("staged_version")
         assert not folder.parent.exists()
-        assert (current / "settings").read_text() == ("from v1" if operation == "rollback" else "smoke output")
+        assert (current / "settings").read_text() == (
+            "from v1" if operation == "rollback" else "smoke output"
+        )
         assert ("exampleservice", target_version, "active") in _releases_in(hub)
     else:
         assert row["active_version"] == before["active_version"]
@@ -3784,18 +5194,25 @@ def test_public_release_activation_owns_smoke_data_until_worker_stop_is_confirme
             target_state = "retired" if operation == "rollback" else "failed"
             assert ("exampleservice", target_version, target_state) in _releases_in(hub)
         assert (folder / "settings").read_text() == "smoke output"
-        _check_pending_probe_cleanup(datadir, provider_hub_dir(), folder.parent, monkeypatch)
+        _check_pending_probe_cleanup(
+            datadir, provider_hub_dir(), folder.parent, monkeypatch
+        )
         assert (active / "settings").read_text() == "active release kept working"
 
 
-@pytest.mark.parametrize("registered", [False, True], ids=["official-catalog", "registered-catalog"])
+@pytest.mark.parametrize(
+    "registered", [False, True], ids=["official-catalog", "registered-catalog"]
+)
 def test_a_migrated_keyless_stage_keeps_its_release_id_when_activated(
-        registered, request, service_kind, hub, monkeypatch):
+    registered, request, service_kind, hub, monkeypatch
+):
     from provider_hub import datadir, releases, state_store
     from provider_hub.state import load_state_strict, mutate_state, provider_hub_dir
 
     if registered:
-        service, kind, manifest, previous, _ = request.getfixturevalue("catalog_data_owner")
+        service, kind, manifest, previous, _ = request.getfixturevalue(
+            "catalog_data_owner"
+        )
         source = "catalog-a"
         previous_settings = "private catalog A data"
     else:
@@ -3806,13 +5223,18 @@ def test_a_migrated_keyless_stage_keeps_its_release_id_when_activated(
     plugin_id = manifest["id"]
     document = _stored(hub)
     document["installations"][plugin_id].update(
-        state="staged", pending_restart=True, staged_version=manifest["version"],
-        staged_path=_bundle(plugin_id, manifest["version"]), staged_python_path=_python(plugin_id),
+        state="staged",
+        pending_restart=True,
+        staged_version=manifest["version"],
+        staged_path=_bundle(plugin_id, manifest["version"]),
+        staged_python_path=_python(plugin_id),
         staged_manifest=manifest,
     )
     with hub.begin() as connection:
-        connection.execute(sa.text("UPDATE provider_hub_state SET document = :document WHERE id = 1"),
-                           {"document": json.dumps(document)})
+        connection.execute(
+            sa.text("UPDATE provider_hub_state SET document = :document WHERE id = 1"),
+            {"document": json.dumps(document)},
+        )
     assert not state_store.list_releases(plugin_id, states=(releases.STAGED,))
     # The store moves inline legacy fields to the release tables on its next write.
     mutate_state(lambda state: None)
@@ -3838,7 +5260,10 @@ def test_a_migrated_keyless_stage_keeps_its_release_id_when_activated(
     [activated] = state_store.list_releases(plugin_id, states=(releases.ACTIVE,))
     assert (activated.id, activated.created_at) == (staged.id, staged.created_at)
     assert (activated.source_id, activated.catalog_registration, activated.origin) == (
-        staged.source_id, staged.catalog_registration, staged.origin)
+        staged.source_id,
+        staged.catalog_registration,
+        staged.origin,
+    )
     assert activated.data_key and activated.data_key != old_active.data_key
     row = load_state_strict()["installations"][plugin_id]
     assert row["active_data_key"] == activated.data_key
@@ -3853,7 +5278,8 @@ def test_a_migrated_keyless_stage_keeps_its_release_id_when_activated(
 
 @pytest.mark.parametrize("boundary", ["rename", "commit"])
 def test_boot_retries_interrupted_data_publication_from_the_saved_stage(
-        catalog_data_release, service_kind, hub, monkeypatch, boundary):
+    catalog_data_release, service_kind, hub, monkeypatch, boundary
+):
     from provider_hub import datadir, releases, state_store
     from provider_hub.state import load_state_strict, provider_hub_dir
 
@@ -3886,8 +5312,9 @@ def test_boot_retries_interrupted_data_publication_from_the_saved_stage(
 
     def interrupt_commit(connection, plan):
         apply_plan(connection, plan)
-        if any(fields.get("state") == releases.ACTIVE for _, fields, _ in plan.updates) or any(
-                fields.get("state") == releases.ACTIVE for fields, _ in plan.inserts):
+        if any(
+            fields.get("state") == releases.ACTIVE for _, fields, _ in plan.updates
+        ) or any(fields.get("state") == releases.ACTIVE for fields, _ in plan.inserts):
             raise _ProbeHostCrash()
 
     with monkeypatch.context() as fault:
@@ -3913,7 +5340,9 @@ def test_boot_retries_interrupted_data_publication_from_the_saved_stage(
     assert set(saved.parent.iterdir()) == {active, current}
 
 
-def test_staging_uses_private_data_and_switch_refreshes_work_done_since_staging(data_release, service_kind, monkeypatch):
+def test_staging_uses_private_data_and_switch_refreshes_work_done_since_staging(
+    data_release, service_kind, monkeypatch
+):
     from provider_hub import datadir, secret_paths
     from provider_hub.state import load_state, provider_hub_dir
 
@@ -3925,8 +5354,15 @@ def test_staging_uses_private_data_and_switch_refreshes_work_done_since_staging(
         (data_dir / "settings").write_text("migrated v2")
 
     monkeypatch.setattr(service_kind, "smoke_test", smoke)
-    service._stage_validated(service_kind.validate_manifest(new, True), True, "catalog", "official_plugins",
-                             lambda manifest, deadline: Path(_bundle(manifest.provider_id, manifest.version)))
+    service._stage_validated(
+        service_kind.validate_manifest(new, True),
+        True,
+        "catalog",
+        "official_plugins",
+        lambda manifest, deadline: Path(
+            _bundle(manifest.provider_id, manifest.version)
+        ),
+    )
     assert (old / "settings").read_text() == "from v1"
     (old / "settings").write_text("v1 kept working")
 
@@ -3944,20 +5380,31 @@ def test_staging_uses_private_data_and_switch_refreshes_work_done_since_staging(
     # The rollback smoke test can write to a copy, while the restored release
     # must run with its original data and the previous release remains kept.
     assert service.rollback_release("exampleservice").activated
-    assert load_state()["installations"]["exampleservice"]["active_data_key"] == old.name
+    assert (
+        load_state()["installations"]["exampleservice"]["active_data_key"] == old.name
+    )
     assert (old / "settings").read_text() == "v1 kept working"
     assert (folder / "settings").read_text() == "migrated v2"
 
 
-def test_busy_activation_stays_staged_and_update_check_retries_it(data_release, service_kind, monkeypatch):
+def test_busy_activation_stays_staged_and_update_check_retries_it(
+    data_release, service_kind, monkeypatch
+):
     import threading
 
     from provider_hub import datadir
     from provider_hub.state import load_state
 
     service, new, old = data_release
-    service._stage_validated(service_kind.validate_manifest(new, True), True, "catalog", "official_plugins",
-                             lambda manifest, deadline: Path(_bundle(manifest.provider_id, manifest.version)))
+    service._stage_validated(
+        service_kind.validate_manifest(new, True),
+        True,
+        "catalog",
+        "official_plugins",
+        lambda manifest, deadline: Path(
+            _bundle(manifest.provider_id, manifest.version)
+        ),
+    )
     monkeypatch.setattr(datadir, "QUIESCE_TIMEOUT", 0.03)
     entered = threading.Event()
     release = threading.Event()
@@ -3989,8 +5436,11 @@ def test_uninstall_settles_release_data_at_boot(data_release, keep):
     from provider_hub.state import load_state
 
     service, _, old = data_release
-    assert (service.remove_installation("exampleservice") if keep
-            else service.remove_installation("exampleservice", keep_data=False))
+    assert (
+        service.remove_installation("exampleservice")
+        if keep
+        else service.remove_installation("exampleservice", keep_data=False)
+    )
     assert old.exists()
 
     service.activate_staged_installations()
@@ -4005,19 +5455,32 @@ def test_uninstall_settles_release_data_at_boot(data_release, keep):
 
 
 @pytest.mark.parametrize("source", ["official_plugins", "another-source"])
-def test_reinstall_only_stages_data_kept_by_its_own_source(data_release, service_kind, source):
+def test_reinstall_only_stages_data_kept_by_its_own_source(
+    data_release, service_kind, source
+):
     from provider_hub import datadir
     from provider_hub.state import load_state, mutate_state, provider_hub_dir
 
     service, new, _ = data_release
     if source != "official_plugins":
         # A failed restage can leave the installation pointing at another catalog.
-        mutate_state(lambda state: state["installations"]["exampleservice"].update(source_id=source))
+        mutate_state(
+            lambda state: state["installations"]["exampleservice"].update(
+                source_id=source
+            )
+        )
     assert service.remove_installation("exampleservice")
     service.activate_staged_installations()
 
-    service._stage_validated(service_kind.validate_manifest(new, True), True, "catalog", source,
-                             lambda manifest, deadline: Path(_bundle(manifest.provider_id, manifest.version)))
+    service._stage_validated(
+        service_kind.validate_manifest(new, True),
+        True,
+        "catalog",
+        source,
+        lambda manifest, deadline: Path(
+            _bundle(manifest.provider_id, manifest.version)
+        ),
+    )
     key = load_state()["installations"]["exampleservice"]["staged_data_key"]
     staged = datadir.release_path(provider_hub_dir(), "exampleservice", key)
     data = staged / "settings"
@@ -4055,15 +5518,21 @@ def test_pruning_preserves_the_oldest_releases_sign_in_exclusions(hub):
     _seed(alpha=_row("alpha", active="2.0.0"))
     _seed(alpha=_row("alpha", active="3.0.0"))
 
-    assert {release.version for release in state_store.list_releases("alpha")} == {"2.0.0", "3.0.0"}
+    assert {release.version for release in state_store.list_releases("alpha")} == {
+        "2.0.0",
+        "3.0.0",
+    }
     [history] = secret_paths.protected_history(load_state(), "alpha")
     assert ("session", "v1") in datadir.login_paths(history)
     assert history["config_schema"]["properties"] == {"region": {}}
 
 
-@pytest.mark.parametrize("previous_stopped", [True, False], ids=["confirmed", "unconfirmed"])
+@pytest.mark.parametrize(
+    "previous_stopped", [True, False], ids=["confirmed", "unconfirmed"]
+)
 def test_backup_checks_previous_workers_before_copying_active_and_retained_data(
-        data_release, service_kind, tmp_path, monkeypatch, previous_stopped):
+    data_release, service_kind, tmp_path, monkeypatch, previous_stopped
+):
     import json
     from zipfile import ZipFile
 
@@ -4073,12 +5542,21 @@ def test_backup_checks_previous_workers_before_copying_active_and_retained_data(
     from provider_hub.state import load_state
 
     service, new, old = data_release
-    service._stage_validated(service_kind.validate_manifest(new, True), True, "catalog", "official_plugins",
-                             lambda manifest, deadline: Path(_bundle(manifest.provider_id, manifest.version)))
+    service._stage_validated(
+        service_kind.validate_manifest(new, True),
+        True,
+        "catalog",
+        "official_plugins",
+        lambda manifest, deadline: Path(
+            _bundle(manifest.provider_id, manifest.version)
+        ),
+    )
     assert service.activate_release("exampleservice").activated
     service_kind.attach_policy = ATTACH_ON_RESTART
 
-    assert service.rollback_release("exampleservice").outcome == service.ACTIVATION_WAITING
+    assert (
+        service.rollback_release("exampleservice").outcome == service.ACTIVATION_WAITING
+    )
     active_key = load_state()["installations"]["exampleservice"]["active_data_key"]
     keys = [active_key, old.name]
     events = []
@@ -4109,13 +5587,19 @@ def test_backup_checks_previous_workers_before_copying_active_and_retained_data(
     with ZipFile(path) as archive:
         if previous_stopped:
             for key in keys:
-                assert archive.read(f"plugin_data/exampleservice/{key}/settings") == b"from v1"
+                assert (
+                    archive.read(f"plugin_data/exampleservice/{key}/settings")
+                    == b"from v1"
+                )
             assert datadir.OMISSIONS_ARCHIVE not in archive.namelist()
             assert events == ["previous", "current", *keys]
         else:
             assert set(json.loads(archive.read(datadir.OMISSIONS_ARCHIVE))) == {
-                f"exampleservice/{key}" for key in keys}
-            assert not any(name.startswith("plugin_data/") for name in archive.namelist())
+                f"exampleservice/{key}" for key in keys
+            }
+            assert not any(
+                name.startswith("plugin_data/") for name in archive.namelist()
+            )
             assert events == ["previous"]
 
 
@@ -4126,12 +5610,23 @@ def test_kept_legacy_data_is_available_after_a_failed_reinstall(data_release):
     service, _, _ = data_release
     legacy = datadir.legacy_data_path(provider_hub_dir(), "alpha")
     legacy.mkdir(parents=True)
-    manifest = {"schema_version": 2, "permissions": ["data_dir"], "kind": "subtitle_provider"}
+    manifest = {
+        "schema_version": 2,
+        "permissions": ["data_dir"],
+        "kind": "subtitle_provider",
+    }
     kept = {"source_id": "official", "origin": "catalog", "kind": "subtitle_provider"}
     failed = {"state": "failed", "source_id": "official", "origin": "catalog"}
 
-    assert service._stage_data_source({"kept_data": {"alpha": kept}}, "alpha", failed,
-                                      "official", "subtitle_provider", "catalog", manifest) == (legacy, False)
+    assert service._stage_data_source(
+        {"kept_data": {"alpha": kept}},
+        "alpha",
+        failed,
+        "official",
+        "subtitle_provider",
+        "catalog",
+        manifest,
+    ) == (legacy, False)
 
 
 def test_delete_also_clears_the_legacy_provider_data(staged):
@@ -4147,7 +5642,9 @@ def test_delete_also_clears_the_legacy_provider_data(staged):
     assert not legacy.exists()
 
 
-def test_live_uninstall_waits_for_actual_worker_exit_before_moving_data(data_release, service_kind, monkeypatch):
+def test_live_uninstall_waits_for_actual_worker_exit_before_moving_data(
+    data_release, service_kind, monkeypatch
+):
     from provider_hub import detach, worker
     from provider_hub.kinds import DETACH_LIVE
     from provider_hub.state import load_state
@@ -4166,7 +5663,9 @@ def test_live_uninstall_waits_for_actual_worker_exit_before_moving_data(data_rel
     assert (old / "settings").read_text() == "from v1"
 
 
-def test_unreadable_historical_exclusions_omit_that_release_data(data_release, tmp_path, monkeypatch):
+def test_unreadable_historical_exclusions_omit_that_release_data(
+    data_release, tmp_path, monkeypatch
+):
     import json
     from zipfile import ZipFile
 
@@ -4178,16 +5677,22 @@ def test_unreadable_historical_exclusions_omit_that_release_data(data_release, t
     folder = provider_hub_dir() / "manifests" / "exampleservice"
     folder.mkdir(parents=True)
     (folder / "older.json").write_text("unreadable test metadata")
-    monkeypatch.setattr(sweep, "previous_workers_stopped", lambda config, **kwargs: True)
+    monkeypatch.setattr(
+        sweep, "previous_workers_stopped", lambda config, **kwargs: True
+    )
     archive_path = tmp_path / "data.zip"
     with ZipFile(archive_path, "w") as archive:
         datadir.write_backup(archive, config_dir=tmp_path)
     with ZipFile(archive_path) as archive:
-        assert json.loads(archive.read(datadir.OMISSIONS_ARCHIVE)) == [f"exampleservice/{old.name}"]
+        assert json.loads(archive.read(datadir.OMISSIONS_ARCHIVE)) == [
+            f"exampleservice/{old.name}"
+        ]
         assert not any(name.startswith("plugin_data/") for name in archive.namelist())
 
 
-def test_boot_waits_for_the_previous_workers_before_finishing_uninstall(data_release, service_kind, monkeypatch):
+def test_boot_waits_for_the_previous_workers_before_finishing_uninstall(
+    data_release, service_kind, monkeypatch
+):
     from provider_hub import detach, worker
     from provider_hub.kinds import DETACH_LIVE
     from provider_hub.state import load_state
@@ -4214,7 +5719,9 @@ def test_boot_waits_for_the_previous_workers_before_finishing_uninstall(data_rel
     assert not old.exists()
 
 
-def test_legacy_provider_keep_leaves_data_in_the_home_used_on_reinstall(staged, monkeypatch):
+def test_legacy_provider_keep_leaves_data_in_the_home_used_on_reinstall(
+    staged, monkeypatch
+):
     from provider_hub import datadir, service
     from provider_hub.detach import wait_idle
     from provider_hub.kinds import SUBTITLE_PROVIDER, get_kind
@@ -4230,12 +5737,22 @@ def test_legacy_provider_keep_leaves_data_in_the_home_used_on_reinstall(staged, 
     assert "alpha" not in load_state()["installations"]
     assert (legacy / "settings").read_text() == "preserved settings"
 
-    monkeypatch.setattr(service.PluginEnvironment, "install",
-                        lambda self, *args, **kwargs: Path(_python("alpha")).parent.parent)
+    monkeypatch.setattr(
+        service.PluginEnvironment,
+        "install",
+        lambda self, *args, **kwargs: Path(_python("alpha")).parent.parent,
+    )
     kind = get_kind(SUBTITLE_PROVIDER)
     validation = kind.validate_manifest(_release_manifest("alpha", "1.2.0"), True)
-    service._stage_validated(validation, True, "catalog", "official",
-                             lambda manifest, deadline: Path(_bundle(manifest.provider_id, manifest.version)))
+    service._stage_validated(
+        validation,
+        True,
+        "catalog",
+        "official",
+        lambda manifest, deadline: Path(
+            _bundle(manifest.provider_id, manifest.version)
+        ),
+    )
     assert service.activate_staged_installations() == ["alpha"]
     assert (legacy / "settings").read_text() == "preserved settings"
 
@@ -4256,12 +5773,15 @@ def test_legacy_rollback_refuses_to_replace_a_working_release_without_its_data(s
     assert "data folder is missing" in row["last_error"]
 
 
-def test_a_failed_restage_clears_the_stage_it_replaced(data_release, service_kind, monkeypatch):
+def test_a_failed_restage_clears_the_stage_it_replaced(
+    data_release, service_kind, monkeypatch
+):
     from provider_hub import datadir
     from provider_hub.state import load_state, provider_hub_dir
 
     service, new, _ = data_release
     validation = service_kind.validate_manifest(new, True)
+
     def stage(manifest, deadline):
         return Path(_bundle(manifest.provider_id, manifest.version))
 
@@ -4280,13 +5800,21 @@ def test_a_failed_restage_clears_the_stage_it_replaced(data_release, service_kin
 
 
 def test_boot_activation_waits_until_previous_workers_release_the_active_data(
-        data_release, service_kind, monkeypatch):
+    data_release, service_kind, monkeypatch
+):
     from provider_hub.kinds import ATTACH_LIVE
     from provider_hub.state import load_state
 
     service, new, old = data_release
-    service._stage_validated(service_kind.validate_manifest(new, True), True, "catalog", "official_plugins",
-                             lambda manifest, deadline: Path(_bundle(manifest.provider_id, manifest.version)))
+    service._stage_validated(
+        service_kind.validate_manifest(new, True),
+        True,
+        "catalog",
+        "official_plugins",
+        lambda manifest, deadline: Path(
+            _bundle(manifest.provider_id, manifest.version)
+        ),
+    )
     old_file = old / "settings"
     old_file.write_text("last write from v1")
     monkeypatch.setattr(service, "_previous_workers_stopped", lambda **_: False)
@@ -4306,15 +5834,24 @@ def test_boot_activation_waits_until_previous_workers_release_the_active_data(
 
 
 @pytest.mark.parametrize("keep_data", [True, False])
-def test_uninstall_preserves_the_worker_hold_set_by_boot(data_release, service_kind, monkeypatch, keep_data):
+def test_uninstall_preserves_the_worker_hold_set_by_boot(
+    data_release, service_kind, monkeypatch, keep_data
+):
     from provider_hub import detach
     from provider_hub.kinds import DETACH_LIVE
     from provider_hub.state import load_state
 
     service, new, old = data_release
     service_kind.detach_policy = DETACH_LIVE
-    service._stage_validated(service_kind.validate_manifest(new, True), True, "catalog", "official_plugins",
-                             lambda manifest, deadline: Path(_bundle(manifest.provider_id, manifest.version)))
+    service._stage_validated(
+        service_kind.validate_manifest(new, True),
+        True,
+        "catalog",
+        "official_plugins",
+        lambda manifest, deadline: Path(
+            _bundle(manifest.provider_id, manifest.version)
+        ),
+    )
     sample = old / "sample"
     sample.write_text("still in use")
     monkeypatch.setattr(service, "_previous_workers_stopped", lambda **_: False)
@@ -4337,7 +5874,9 @@ def test_uninstall_preserves_the_worker_hold_set_by_boot(data_release, service_k
         assert not kept.exists()
 
 
-def test_keep_retry_does_not_replace_the_already_retained_active_data_with_legacy_home(staged, monkeypatch):
+def test_keep_retry_does_not_replace_the_already_retained_active_data_with_legacy_home(
+    staged, monkeypatch
+):
     from provider_hub import datadir, service
     from provider_hub.state import provider_hub_dir
 
@@ -4352,6 +5891,7 @@ def test_keep_retry_does_not_replace_the_already_retained_active_data_with_legac
     original_remove = datadir.remove
 
     with monkeypatch.context() as interruption:
+
         def fail_on_legacy(path):
             if path == legacy:
                 raise OSError("simulated legacy cleanup failure")
@@ -4371,7 +5911,8 @@ def test_keep_retry_does_not_replace_the_already_retained_active_data_with_legac
 
 @pytest.mark.parametrize("remove_staged_catalog", [False, True])
 def test_refresh_revocation_restores_the_active_catalog_and_allows_its_previous_data_to_return(
-        catalog_data_owner, monkeypatch, tmp_path, remove_staged_catalog):
+    catalog_data_owner, monkeypatch, tmp_path, remove_staged_catalog
+):
     from provider_hub import catalog_feed, datadir, releases, state_store
     from provider_hub.state import load_state, provider_hub_dir
     from signed_feed_helpers import SignedWorld
@@ -4383,36 +5924,54 @@ def test_refresh_revocation_restores_the_active_catalog_and_allows_its_previous_
     previous_data = datadir.release_path(provider_hub_dir(), plugin_id, previous_key)
     previous_data.mkdir(parents=True)
     (previous_data / "settings").write_text("previous catalog A data")
-    _seed(examplehub={
-        **current, "active_version": "0.9.0", "active_path": _bundle(plugin_id, "0.9.0"),
-        "python_path": _python(plugin_id, "0.9.0"), "active_data_key": previous_key,
-        "manifest": {**current["manifest"], "version": "0.9.0"}})
+    _seed(
+        examplehub={
+            **current,
+            "active_version": "0.9.0",
+            "active_path": _bundle(plugin_id, "0.9.0"),
+            "python_path": _python(plugin_id, "0.9.0"),
+            "active_data_key": previous_key,
+            "manifest": {**current["manifest"], "version": "0.9.0"},
+        }
+    )
     _seed(examplehub=current)
-    original, = state_store.list_releases(plugin_id, states=(releases.ACTIVE,))
-    previous, = state_store.list_releases(plugin_id, states=(releases.RETIRED,))
+    (original,) = state_store.list_releases(plugin_id, states=(releases.ACTIVE,))
+    (previous,) = state_store.list_releases(plugin_id, states=(releases.RETIRED,))
 
     service.stage_install(published, source_id="catalog-b", catalog_list="plugins")
-    staged, = state_store.list_releases(plugin_id, states=(releases.STAGED,))
+    (staged,) = state_store.list_releases(plugin_id, states=(releases.STAGED,))
     staged_data = datadir.release_path(provider_hub_dir(), plugin_id, staged.data_key)
     (staged_data / "settings").write_text("staged catalog B data")
     assert staged.source_id == "catalog-b" and original.source_id == "catalog-a"
     if remove_staged_catalog:
         assert service.remove_catalog_source("catalog-b")
 
-    monkeypatch.setattr(catalog_feed, "counter_file", lambda: tmp_path / "feed-counter.json")
+    monkeypatch.setattr(
+        catalog_feed, "counter_file", lambda: tmp_path / "feed-counter.json"
+    )
     world = SignedWorld(monkeypatch)
-    world.publish(revocations=[{"id": plugin_id, "version": "1.1.0", "reason": "test revocation"}])
+    world.publish(
+        revocations=[{"id": plugin_id, "version": "1.1.0", "reason": "test revocation"}]
+    )
     result = service.refresh_catalog(source_ids={"official"})
 
     assert result["sources"] == 1
     state = load_state()
     assert state["catalog_sources"]["official"]["last_error"] is None
     row = state["installations"][plugin_id]
-    assert (row["state"], row["active_version"], row["staged_version"]) == ("active", "1.0.0", None)
+    assert (row["state"], row["active_version"], row["staged_version"]) == (
+        "active",
+        "1.0.0",
+        None,
+    )
     assert (row["source_id"], row["origin"], row["source_bound"], row["trusted"]) == (
-        "catalog-a", "catalog", True, False)
+        "catalog-a",
+        "catalog",
+        True,
+        False,
+    )
     assert state_store.list_releases(plugin_id, states=(releases.ACTIVE,)) == [original]
-    failed, = state_store.list_releases(plugin_id, states=(releases.FAILED,))
+    (failed,) = state_store.list_releases(plugin_id, states=(releases.FAILED,))
     assert failed.id == staged.id and failed.source_id == "catalog-b"
     assert (active_data / "settings").read_text() == "private catalog A data"
     assert (previous_data / "settings").read_text() == "previous catalog A data"
@@ -4422,9 +5981,15 @@ def test_refresh_revocation_restores_the_active_catalog_and_allows_its_previous_
 
     row = load_state()["installations"][plugin_id]
     assert (row["active_version"], row["source_id"], row["active_data_key"]) == (
-        "0.9.0", "catalog-a", previous_key)
-    restored, = state_store.list_releases(plugin_id, states=(releases.ACTIVE,))
-    assert restored.id == previous.id and restored.catalog_registration == previous.catalog_registration
+        "0.9.0",
+        "catalog-a",
+        previous_key,
+    )
+    (restored,) = state_store.list_releases(plugin_id, states=(releases.ACTIVE,))
+    assert (
+        restored.id == previous.id
+        and restored.catalog_registration == previous.catalog_registration
+    )
     assert (previous_data / "settings").read_text() == "previous catalog A data"
     assert (active_data / "settings").read_text() == "private catalog A data"
 
@@ -4433,15 +5998,36 @@ def test_refresh_revocation_restores_the_active_catalog_and_allows_its_previous_
 @pytest.mark.parametrize("active_trusted", [False, True])
 @pytest.mark.parametrize("staged_trusted", [False, True])
 def test_discarding_a_stage_restores_only_the_active_official_trust_refresh_accepted(
-        catalog_data_owner, monkeypatch, tmp_path, saved_source, active_trusted, staged_trusted):
-    _check_discarded_official_stage(catalog_data_owner, monkeypatch, tmp_path,
-                                   saved_source, active_trusted, staged_trusted)
+    catalog_data_owner,
+    monkeypatch,
+    tmp_path,
+    saved_source,
+    active_trusted,
+    staged_trusted,
+):
+    _check_discarded_official_stage(
+        catalog_data_owner,
+        monkeypatch,
+        tmp_path,
+        saved_source,
+        active_trusted,
+        staged_trusted,
+    )
 
 
-@pytest.mark.parametrize("active_decision", [
-    "legacy-unanswered", "legacy-never-trusted", "saved-trusted", "saved-demoted", "saved-never-trusted",
-])
-def test_revoked_stage_leaves_only_the_active_releases_trust_decision(hub, monkeypatch, active_decision):
+@pytest.mark.parametrize(
+    "active_decision",
+    [
+        "legacy-unanswered",
+        "legacy-never-trusted",
+        "saved-trusted",
+        "saved-demoted",
+        "saved-never-trusted",
+    ],
+)
+def test_revoked_stage_leaves_only_the_active_releases_trust_decision(
+    hub, monkeypatch, active_decision
+):
     from provider_hub import releases, revocation, service, state_store
     from provider_hub.state import OFFICIAL_CATALOG_REPO, load_state, mutate_state
 
@@ -4451,26 +6037,52 @@ def test_revoked_stage_leaves_only_the_active_releases_trust_decision(hub, monke
     never_trusted = active_decision.endswith("never-trusted")
     active = _row(plugin_id, active=old_version, trusted=not never_trusted)
     active["manifest"]["source"] = {
-        "repo": OFFICIAL_CATALOG_REPO, "commit": old_commit, "trusted": not never_trusted,
+        "repo": OFFICIAL_CATALOG_REPO,
+        "commit": old_commit,
+        "trusted": not never_trusted,
     }
     _seed(examplehub=active)
-    original, = state_store.list_releases(plugin_id, states=(releases.ACTIVE,))
+    (original,) = state_store.list_releases(plugin_id, states=(releases.ACTIVE,))
 
-    decision = {"source_id": "official", "origin": "catalog", "source_bound": True,
-                "trusted": active_decision == "saved-trusted"}
+    decision = {
+        "source_id": "official",
+        "origin": "catalog",
+        "source_bound": True,
+        "trusted": active_decision == "saved-trusted",
+    }
     if active_decision == "saved-demoted":
-        decision.update(source_id=None, demoted_commit=True, trust_note="Active commit was previously rejected.")
-    staged = _row(plugin_id, active=old_version, staged=new_version, manifest=active["manifest"])
-    staged["staged_manifest"]["source"] = {"repo": OFFICIAL_CATALOG_REPO, "commit": new_commit, "trusted": True}
+        decision.update(
+            source_id=None,
+            demoted_commit=True,
+            trust_note="Active commit was previously rejected.",
+        )
+    staged = _row(
+        plugin_id, active=old_version, staged=new_version, manifest=active["manifest"]
+    )
+    staged["staged_manifest"]["source"] = {
+        "repo": OFFICIAL_CATALOG_REPO,
+        "commit": new_commit,
+        "trusted": True,
+    }
     if active_decision.startswith("saved-"):
         staged["previous_source"] = decision.copy()
     _seed(examplehub=staged)
-    discarded, = state_store.list_releases(plugin_id, states=(releases.STAGED,))
+    (discarded,) = state_store.list_releases(plugin_id, states=(releases.STAGED,))
 
-    verdicts = {old_commit: (True, "main") if never_trusted else (None, "comparison unavailable"),
-                new_commit: (False, "outside main and beta")}
-    monkeypatch.setattr(service._OfficialAncestry, "check", lambda self, commit: verdicts[commit])
-    monkeypatch.setattr(service, "_revocations", lambda state: (revocation.Revocation(plugin_id, new_version),))
+    verdicts = {
+        old_commit: (True, "main")
+        if never_trusted
+        else (None, "comparison unavailable"),
+        new_commit: (False, "outside main and beta"),
+    }
+    monkeypatch.setattr(
+        service._OfficialAncestry, "check", lambda self, commit: verdicts[commit]
+    )
+    monkeypatch.setattr(
+        service,
+        "_revocations",
+        lambda state: (revocation.Revocation(plugin_id, new_version),),
+    )
 
     def reconcile(state):
         service._recheck_installed_trust(state, service._OfficialAncestry(state))
@@ -4479,23 +6091,35 @@ def test_revoked_stage_leaves_only_the_active_releases_trust_decision(hub, monke
     mutate_state(reconcile)
 
     row = load_state()["installations"][plugin_id]
-    assert (row["state"], row["active_version"], row["staged_version"]) == ("active", old_version, None)
+    assert (row["state"], row["active_version"], row["staged_version"]) == (
+        "active",
+        old_version,
+        None,
+    )
     assert service._installation_source(row) == decision
     assert "previous_source" not in row
     assert state_store.list_releases(plugin_id, states=(releases.ACTIVE,)) == [original]
-    failed, = state_store.list_releases(plugin_id, states=(releases.FAILED,))
+    (failed,) = state_store.list_releases(plugin_id, states=(releases.FAILED,))
     assert failed.id == discarded.id
 
 
 def test_a_revoked_legacy_stage_preserves_the_active_official_trust_on_the_same_refresh(
-        catalog_data_owner, monkeypatch, tmp_path):
-    _check_discarded_official_stage(catalog_data_owner, monkeypatch, tmp_path,
-                                   False, True, True, revoke_stage=True)
+    catalog_data_owner, monkeypatch, tmp_path
+):
+    _check_discarded_official_stage(
+        catalog_data_owner, monkeypatch, tmp_path, False, True, True, revoke_stage=True
+    )
 
 
 def _check_discarded_official_stage(
-        catalog_data_owner, monkeypatch, tmp_path, saved_source, active_trusted, staged_trusted,
-        revoke_stage=False):
+    catalog_data_owner,
+    monkeypatch,
+    tmp_path,
+    saved_source,
+    active_trusted,
+    staged_trusted,
+    revoke_stage=False,
+):
     from provider_hub import catalog_feed, releases, state_store
     from provider_hub.state import OFFICIAL_CATALOG_REPO, load_state, mutate_state
     from signed_feed_helpers import SignedWorld
@@ -4504,33 +6128,62 @@ def _check_discarded_official_stage(
     plugin_id = "examplehub"
     old_commit, new_commit = "a" * 40, "d" * 40
     current = load_state()["installations"][plugin_id]
-    old_source = {**current["manifest"]["source"], "repo": OFFICIAL_CATALOG_REPO,
-                  "commit": old_commit, "trusted": True}
-    _seed(examplehub={
-        **current, "active_path": _bundle(plugin_id, "official-old"),
-        "source_id": "official", "trusted": True,
-        "manifest": {**current["manifest"], "source": old_source}})
-    original, = state_store.list_releases(plugin_id, states=(releases.ACTIVE,))
-    new_source = {**published["source"], "repo": OFFICIAL_CATALOG_REPO,
-                  "commit": new_commit, "trusted": True}
-    monkeypatch.setattr(catalog_feed, "counter_file", lambda: tmp_path / "feed-counter.json")
+    old_source = {
+        **current["manifest"]["source"],
+        "repo": OFFICIAL_CATALOG_REPO,
+        "commit": old_commit,
+        "trusted": True,
+    }
+    _seed(
+        examplehub={
+            **current,
+            "active_path": _bundle(plugin_id, "official-old"),
+            "source_id": "official",
+            "trusted": True,
+            "manifest": {**current["manifest"], "source": old_source},
+        }
+    )
+    (original,) = state_store.list_releases(plugin_id, states=(releases.ACTIVE,))
+    new_source = {
+        **published["source"],
+        "repo": OFFICIAL_CATALOG_REPO,
+        "commit": new_commit,
+        "trusted": True,
+    }
+    monkeypatch.setattr(
+        catalog_feed, "counter_file", lambda: tmp_path / "feed-counter.json"
+    )
     world = SignedWorld(monkeypatch)
     world.ancestors.update((old_commit, new_commit))
-    world.publish(source_commit=new_commit, plugins=[{**published, "source": new_source}])
+    world.publish(
+        source_commit=new_commit, plugins=[{**published, "source": new_source}]
+    )
     assert service.refresh_catalog(source_ids={"official"})["entries"] == 1
-    entry = next(entry for entry in load_state()["catalog_entries"].values()
-                 if entry["source"] == "official")
-    service.stage_install(entry["manifest"], source_id="official", catalog_list="plugins")
-    staged, = state_store.list_releases(plugin_id, states=(releases.STAGED,))
+    entry = next(
+        entry
+        for entry in load_state()["catalog_entries"].values()
+        if entry["source"] == "official"
+    )
+    service.stage_install(
+        entry["manifest"], source_id="official", catalog_list="plugins"
+    )
+    (staged,) = state_store.list_releases(plugin_id, states=(releases.STAGED,))
     if not saved_source:
-        mutate_state(lambda state: state["installations"][plugin_id].pop("previous_source"))
+        mutate_state(
+            lambda state: state["installations"][plugin_id].pop("previous_source")
+        )
 
     world.ancestors.clear()
     world.heads = {"main": "e" * 40, "beta": "e" * 40}
-    world.publish(commit="e" * 40, source_commit="e" * 40, version=101,
-                  plugins=[{**published, "source": new_source}],
-                  revocations=[{"id": plugin_id, "version": "1.1.0", "reason": "test revocation"}]
-                  if revoke_stage else [])
+    world.publish(
+        commit="e" * 40,
+        source_commit="e" * 40,
+        version=101,
+        plugins=[{**published, "source": new_source}],
+        revocations=[{"id": plugin_id, "version": "1.1.0", "reason": "test revocation"}]
+        if revoke_stage
+        else [],
+    )
     if active_trusted:
         world.ancestors.add(old_commit)
     if staged_trusted:
@@ -4545,7 +6198,10 @@ def _check_discarded_official_stage(
             raise RuntimeError("the staged worker did not start")
 
         monkeypatch.setattr(kind, "smoke_test", refuse)
-        assert service.activate_release(plugin_id, at_boot=True).outcome == service.ACTIVATION_FAILED
+        assert (
+            service.activate_release(plugin_id, at_boot=True).outcome
+            == service.ACTIVATION_FAILED
+        )
 
     row = load_state()["installations"][plugin_id]
     assert row["active_version"] == "1.0.0" and not row["staged_version"]
@@ -4556,7 +6212,7 @@ def _check_discarded_official_stage(
     else:
         assert row["source_id"] is None and row["demoted_commit"] is True
     assert state_store.list_releases(plugin_id, states=(releases.ACTIVE,)) == [original]
-    failed, = state_store.list_releases(plugin_id, states=(releases.FAILED,))
+    (failed,) = state_store.list_releases(plugin_id, states=(releases.FAILED,))
     assert failed.id == staged.id
 
     service.refresh_catalog(source_ids={"official"})

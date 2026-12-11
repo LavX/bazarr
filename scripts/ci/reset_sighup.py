@@ -25,6 +25,6 @@ def reset_signals():
         signal.signal(number, signal.SIG_DFL)
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     reset_signals()
     os.execve(sys.argv[1], sys.argv[1:], os.environ)

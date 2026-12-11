@@ -31,7 +31,11 @@ from app.get_providers import (
     provider_is_throttled,
 )
 from app.jobs_queue import JobCancelled, JobFailed, jobs_queue
-from app.notifier import send_notifications, send_notifications_movie, send_notifications_sports
+from app.notifier import (
+    send_notifications,
+    send_notifications_movie,
+    send_notifications_sports,
+)
 from arr_instances.resolution import scoped
 from languages.get_languages import alpha3_from_alpha2, language_from_alpha3
 from media_servers.events import publication_callback
@@ -43,7 +47,11 @@ from subtitles.indexer.series import store_subtitles
 from subtitles.indexer.sports import store_subtitles_sports
 from subtitles.manual import _JobStop, clear_mismatch_after_manual_save
 from subtitles.pool import _init_pool
-from subtitles.processing import _trigger_auto_translation, _trigger_combine, process_subtitle
+from subtitles.processing import (
+    _trigger_auto_translation,
+    _trigger_combine,
+    process_subtitle,
+)
 from subtitles.tools.mods import get_subzero_mods
 from subtitles.tools.subsync_engines import subtitle_write_locks, write_subtitle_file
 from subtitles.utils import _get_scores, get_video
@@ -92,7 +100,9 @@ def resolve_whisper_fallback(
     general = getattr(active_settings, "general", None)
     use_whisper = bool(getattr(general, "use_whisper_fallback", False))
     if media_type == "series":
-        return bool(use_whisper and getattr(general, "use_whisper_fallback_series", False))
+        return bool(
+            use_whisper and getattr(general, "use_whisper_fallback_series", False)
+        )
     return use_whisper
 
 
@@ -129,18 +139,28 @@ def ensure_whisper_available():
     """Verify WhisperAI is installed, enabled, unblocked, and configured."""
     _ensure_provider_hub_registered()
     if WHISPER_PROVIDER not in provider_registry.names():
-        raise WhisperUnavailableError("WhisperAI provider is not installed.", status_code=503)
+        raise WhisperUnavailableError(
+            "WhisperAI provider is not installed.", status_code=503
+        )
 
     enabled = list(getattr(settings.general, "enabled_providers", None) or [])
     disabled = set(getattr(settings.general, "disabled_providers", None) or ())
     if WHISPER_PROVIDER not in enabled or WHISPER_PROVIDER in disabled:
-        raise WhisperUnavailableError("WhisperAI provider is not enabled.", status_code=409)
+        raise WhisperUnavailableError(
+            "WhisperAI provider is not enabled.", status_code=409
+        )
 
-    if WHISPER_PROVIDER in _runtime_blocked_provider_ids() or _provider_detached(WHISPER_PROVIDER):
-        raise WhisperUnavailableError("WhisperAI provider is currently unavailable.", status_code=503)
+    if WHISPER_PROVIDER in _runtime_blocked_provider_ids() or _provider_detached(
+        WHISPER_PROVIDER
+    ):
+        raise WhisperUnavailableError(
+            "WhisperAI provider is currently unavailable.", status_code=503
+        )
 
     if provider_is_throttled(WHISPER_PROVIDER):
-        raise WhisperUnavailableError("WhisperAI provider is currently throttled.", status_code=503)
+        raise WhisperUnavailableError(
+            "WhisperAI provider is currently throttled.", status_code=503
+        )
 
     installation = _whisper_hub_installation()
     if installation is not None and installation.get("active_version"):
@@ -159,7 +179,9 @@ def ensure_whisper_available():
     configs = get_providers_auth()
     whisper_cfg = configs.get(WHISPER_PROVIDER) or {}
     if not str(whisper_cfg.get("endpoint") or "").strip():
-        raise WhisperUnavailableError("WhisperAI endpoint is not configured.", status_code=409)
+        raise WhisperUnavailableError(
+            "WhisperAI endpoint is not configured.", status_code=409
+        )
 
 
 def resolve_target_language(language, *, hi=False, forced=False):
@@ -225,11 +247,16 @@ def _lookup_episode(series_id, episode_id, arr_instance_id=None):
     )
     if series_id is not None:
         query = query.where(TableEpisodes.sonarrSeriesId == series_id)
-    rows = database.execute(scoped(query, TableEpisodes.arr_instance_id, arr_instance_id).limit(2)).all()
+    rows = database.execute(
+        scoped(query, TableEpisodes.arr_instance_id, arr_instance_id).limit(2)
+    ).all()
     if not rows:
         return None, ("Episode not found", 404)
     if len(rows) > 1:
-        return None, ("This episode exists in more than one instance; specify arr_instance_id", 409)
+        return None, (
+            "This episode exists in more than one instance; specify arr_instance_id",
+            409,
+        )
     return rows[0], None
 
 
@@ -245,11 +272,16 @@ def _lookup_movie(radarr_id, arr_instance_id=None):
         TableMovies.title,
         TableMovies.year,
     ).where(TableMovies.radarrId == radarr_id)
-    rows = database.execute(scoped(query, TableMovies.arr_instance_id, arr_instance_id).limit(2)).all()
+    rows = database.execute(
+        scoped(query, TableMovies.arr_instance_id, arr_instance_id).limit(2)
+    ).all()
     if not rows:
         return None, ("Movie not found", 404)
     if len(rows) > 1:
-        return None, ("This movie exists in more than one instance; specify arr_instance_id", 409)
+        return None, (
+            "This movie exists in more than one instance; specify arr_instance_id",
+            409,
+        )
     return rows[0], None
 
 
@@ -271,11 +303,15 @@ def queue_whisper_transcription(
     ensure_whisper_available()
 
     if media_type == "episode":
-        row, error = _lookup_episode(series_id, episode_id, arr_instance_id=arr_instance_id)
+        row, error = _lookup_episode(
+            series_id, episode_id, arr_instance_id=arr_instance_id
+        )
         if error:
             return None, error
         arr_instance_id = row.arr_instance_id
-        label = f"{row.title} - S{row.season:02d}E{row.episode:02d} - {row.episodeTitle}"
+        label = (
+            f"{row.title} - S{row.season:02d}E{row.episode:02d} - {row.episodeTitle}"
+        )
     elif media_type == "movie":
         row, error = _lookup_movie(radarr_id, arr_instance_id=arr_instance_id)
         if error:
@@ -317,7 +353,16 @@ def queue_whisper_transcription(
     return job_id, None
 
 
-def _run_whisper_pool(video, target_language, media_type, profile_id, use_original_format, *, context=None, cancel=None):
+def _run_whisper_pool(
+    video,
+    target_language,
+    media_type,
+    profile_id,
+    use_original_format,
+    *,
+    context=None,
+    cancel=None,
+):
     pool = _init_pool(
         media_type,
         profile_id=profile_id,
@@ -325,7 +370,10 @@ def _run_whisper_pool(video, target_language, media_type, profile_id, use_origin
         context=context,
     )
     try:
-        if not getattr(pool, "providers", None) or WHISPER_PROVIDER not in pool.providers:
+        if (
+            not getattr(pool, "providers", None)
+            or WHISPER_PROVIDER not in pool.providers
+        ):
             raise JobFailed("WhisperAI provider is unavailable in the provider pool.")
 
         list_kwargs = {"provider_order": [WHISPER_PROVIDER], "exhaustive": False}
@@ -336,7 +384,9 @@ def _run_whisper_pool(video, target_language, media_type, profile_id, use_origin
             if stop is not None:
                 list_kwargs["cancel"] = stop
 
-        listed = pool.list_subtitles_prioritized(video, {target_language}, **list_kwargs)
+        listed = pool.list_subtitles_prioritized(
+            video, {target_language}, **list_kwargs
+        )
         downloaded = pool.download_fallback_subtitles(
             listed,
             video,
@@ -370,7 +420,11 @@ def _save_to_disk(
     def write(destination, content):
         if validate_destination is not None:
             validate_destination(destination)
-        guard = (lambda: publication_guard(output_path=destination)) if publication_guard is not None else None
+        guard = (
+            (lambda: publication_guard(output_path=destination))
+            if publication_guard is not None
+            else None
+        )
         return write_subtitle_file(
             video_path,
             destination,
@@ -414,7 +468,12 @@ def _transcribe_sports(
     from sportarr.artifacts import capture_artifact, validate_artifact_stat
     from sportarr.output import validate_output_path
     from sportarr.profile_hooks import capture_profile_operation
-    from sportarr.subtitles import _publish_after_release, candidate_signature, sports_history, sports_manual_operation
+    from sportarr.subtitles import (
+        _publish_after_release,
+        candidate_signature,
+        sports_history,
+        sports_manual_operation,
+    )
     from sportarr.workflows import SportsJobSignal
 
     cancel = SportsJobSignal(arr_instance_id, job_id) if job_id else None
@@ -446,8 +505,14 @@ def _transcribe_sports(
                 progress_message=f"Transcribing {row.title} with WhisperAI",
             )
 
-        profile = get_profiles_list(profile_id=context.profile_id) if context.profile_id else None
-        use_original_format = bool(profile and profile.get("originalFormat") in (1, "1", True, "True"))
+        profile = (
+            get_profiles_list(profile_id=context.profile_id)
+            if context.profile_id
+            else None
+        )
+        use_original_format = bool(
+            profile and profile.get("originalFormat") in (1, "1", True, "True")
+        )
         audio_language = _audio_language_name(row.audio_language)
 
         video = get_video(
@@ -472,7 +537,9 @@ def _transcribe_sports(
             cancel=cancel,
         )
         if not downloaded:
-            raise JobFailed("WhisperAI did not produce a subtitle for this sports event.")
+            raise JobFailed(
+                "WhisperAI did not produce a subtitle for this sports event."
+            )
 
         subtitle = downloaded[0]
         if not subtitle.content:
@@ -480,10 +547,13 @@ def _transcribe_sports(
         subtitle.mods = get_subzero_mods(context.arr_instance_id)
 
         _, max_score, _ = _get_scores("sports")
-        destination = os.path.join(get_target_folder(video_path) or os.path.dirname(video_path), ".destination")
+        destination = os.path.join(
+            get_target_folder(video_path) or os.path.dirname(video_path), ".destination"
+        )
 
-        with _publish_after_release(video_path, context.arr_instance_id) as changes, subtitle_write_locks(
-            video_path, destination, cancel=cancel
+        with (
+            _publish_after_release(video_path, context.arr_instance_id) as changes,
+            subtitle_write_locks(video_path, destination, cancel=cancel),
         ):
             validate()
             saved_subtitles = _save_to_disk(
@@ -500,7 +570,9 @@ def _transcribe_sports(
                 raise JobFailed("Unable to save transcribed subtitle file to disk.")
 
             saved_sub = saved_subtitles[0]
-            clear_mismatch_after_manual_save(video, "sports", saved_subtitles, context.arr_instance_id)
+            clear_mismatch_after_manual_save(
+                video, "sports", saved_subtitles, context.arr_instance_id
+            )
 
             if job_id:
                 jobs_queue.update_job_progress(
@@ -532,12 +604,19 @@ def _transcribe_sports(
             result.message = _whisper_history_message(result, saved_sub)
 
             signature = candidate_signature(context)
-            artifact = capture_artifact(context, saved_sub.storage_path, signature, cancel)
-            with publication_guard(output_path=saved_sub.storage_path) as (session, _check):
+            artifact = capture_artifact(
+                context, saved_sub.storage_path, signature, cancel
+            )
+            with publication_guard(output_path=saved_sub.storage_path) as (
+                session,
+                _check,
+            ):
                 validate_artifact_stat(artifact, saved_sub.storage_path)
                 sports_history(session, context, result, action=2, artifact=artifact)
 
-            store_subtitles_sports(context.event_id, context.arr_instance_id, cancel=cancel)
+            store_subtitles_sports(
+                context.event_id, context.arr_instance_id, cancel=cancel
+            )
             profile_operation = capture_profile_operation(
                 context,
                 signature,
@@ -554,7 +633,9 @@ def _transcribe_sports(
                     arr_instance_id=context.arr_instance_id,
                 )
             except Exception:
-                logging.exception("BAZARR could not send a sports WhisperAI notification")
+                logging.exception(
+                    "BAZARR could not send a sports WhisperAI notification"
+                )
 
         if translate:
             _trigger_auto_translation(
@@ -613,7 +694,9 @@ def transcribe_item_with_whisper(
     except WhisperUnavailableError as exc:
         raise JobFailed(exc.message) from exc
 
-    target_language = resolve_target_language(language, hi=bool(hi), forced=bool(forced))
+    target_language = resolve_target_language(
+        language, hi=bool(hi), forced=bool(forced)
+    )
 
     if media_type == "sports":
         try:
@@ -627,18 +710,24 @@ def transcribe_item_with_whisper(
         except (JobCancelled, JobFailed):
             raise
         except Exception as exc:
-            raise JobFailed(str(exc) or "WhisperAI transcription failed for sports event.") from exc
+            raise JobFailed(
+                str(exc) or "WhisperAI transcription failed for sports event."
+            ) from exc
 
     cancel = _JobStop(job_id) if job_id else None
 
     if media_type == "episode":
-        row, error = _lookup_episode(series_id, episode_id, arr_instance_id=arr_instance_id)
+        row, error = _lookup_episode(
+            series_id, episode_id, arr_instance_id=arr_instance_id
+        )
         if error or not row:
             raise JobFailed(error[0] if error else "Episode not found in database.")
         arr_instance_id = row.arr_instance_id
         series_id = row.sonarrSeriesId
         episode_id = row.sonarrEpisodeId
-        video_path = path_mappings.path_replace_instance(row.path, arr_instance_id, "series")
+        video_path = path_mappings.path_replace_instance(
+            row.path, arr_instance_id, "series"
+        )
         pool_media_type = "series"
         score_media_type = "series"
         title = row.title
@@ -661,7 +750,9 @@ def transcribe_item_with_whisper(
             raise JobFailed(error[0] if error else "Movie not found in database.")
         arr_instance_id = row.arr_instance_id
         radarr_id = row.radarrId
-        video_path = path_mappings.path_replace_instance(row.path, arr_instance_id, "movie")
+        video_path = path_mappings.path_replace_instance(
+            row.path, arr_instance_id, "movie"
+        )
         pool_media_type = "movie"
         score_media_type = "movie"
         title = row.title
@@ -699,7 +790,9 @@ def transcribe_item_with_whisper(
         )
 
     profile = get_profiles_list(profile_id=profile_id) if profile_id else None
-    use_original_format = bool(profile and profile.get("originalFormat") in (1, "1", True, "True"))
+    use_original_format = bool(
+        profile and profile.get("originalFormat") in (1, "1", True, "True")
+    )
 
     try:
         video = get_video(
@@ -734,8 +827,12 @@ def transcribe_item_with_whisper(
     if arr_instance_id is not None:
         subtitle.arr_instance_id = arr_instance_id
 
-    destination = os.path.join(get_target_folder(video_path) or os.path.dirname(video_path), ".destination")
-    publish = publication_callback(pool_media_type, video_path, "download", arr_instance_id)
+    destination = os.path.join(
+        get_target_folder(video_path) or os.path.dirname(video_path), ".destination"
+    )
+    publish = publication_callback(
+        pool_media_type, video_path, "download", arr_instance_id
+    )
 
     with subtitle_write_locks(video_path, destination):
         saved_subtitles = _save_to_disk(
@@ -751,7 +848,9 @@ def transcribe_item_with_whisper(
         raise JobFailed("Unable to save transcribed subtitle file to disk.")
 
     saved_sub = saved_subtitles[0]
-    clear_mismatch_after_manual_save(video, pool_media_type, saved_subtitles, arr_instance_id)
+    clear_mismatch_after_manual_save(
+        video, pool_media_type, saved_subtitles, arr_instance_id
+    )
 
     if job_id:
         jobs_queue.update_job_progress(
@@ -775,7 +874,9 @@ def transcribe_item_with_whisper(
         auto_translate=bool(translate),
     )
     if not result:
-        raise JobFailed("The transcribed subtitle was saved but could not be processed.")
+        raise JobFailed(
+            "The transcribed subtitle was saved but could not be processed."
+        )
 
     result.provider = WHISPER_PROVIDER
     result.message = _whisper_history_message(result, saved_sub)
@@ -790,14 +891,18 @@ def transcribe_item_with_whisper(
     if media_type == "episode":
         history_log(2, series_id, episode_id, result, arr_instance_id=arr_instance_id)
         if not settings.general.dont_notify_manual_actions:
-            send_notifications(series_id, episode_id, result.message, arr_instance_id=arr_instance_id)
+            send_notifications(
+                series_id, episode_id, result.message, arr_instance_id=arr_instance_id
+            )
         store_subtitles(result.path, video_path, arr_instance_id=arr_instance_id)
         event_stream(type="series", action="update", payload=series_id)
         event_stream(type="episode", action="update", payload=row.id)
     else:
         history_log_movie(2, radarr_id, result, arr_instance_id=arr_instance_id)
         if not settings.general.dont_notify_manual_actions:
-            send_notifications_movie(radarr_id, result.message, arr_instance_id=arr_instance_id)
+            send_notifications_movie(
+                radarr_id, result.message, arr_instance_id=arr_instance_id
+            )
         store_subtitles_movie(result.path, video_path, arr_instance_id=arr_instance_id)
         event_stream(type="movie", action="update", payload=radarr_id)
 

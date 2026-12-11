@@ -4,6 +4,7 @@
 Imported by the test_plugin_*.py files. The fixture these helpers go with,
 service_kind, lives in conftest.py.
 """
+
 import hashlib
 import json
 
@@ -29,8 +30,15 @@ def bundle_digest(file_payloads: dict[str, bytes]) -> str:
 
 # Every platform an archive build may be published for, so a test does not depend on the machine it runs on.
 NATIVE_PLATFORMS = [
-    "linux-x86_64", "linux-aarch64", "linux-armv7l", "linux-i686", "linux-musl-x86_64", "linux-musl-aarch64",
-    "windows-x86_64", "macos-x86_64", "macos-arm64",
+    "linux-x86_64",
+    "linux-aarch64",
+    "linux-armv7l",
+    "linux-i686",
+    "linux-musl-x86_64",
+    "linux-musl-aarch64",
+    "windows-x86_64",
+    "macos-x86_64",
+    "macos-arm64",
 ]
 
 
@@ -48,7 +56,9 @@ def archive_runtime(process="worker"):
                         "sha256": "a" * 64,
                         "size": 123456,
                         "format": "zip" if plat.startswith("windows-") else "tar.gz",
-                        "entrypoint": "daemon/daemon.exe" if plat.startswith("windows-") else "daemon/daemon",
+                        "entrypoint": "daemon/daemon.exe"
+                        if plat.startswith("windows-")
+                        else "daemon/daemon",
                     }
                     for plat in NATIVE_PLATFORMS
                 },
@@ -56,7 +66,10 @@ def archive_runtime(process="worker"):
             "platforms": list(NATIVE_PLATFORMS),
             "permissions": ["binaries"],
         }
-    return {"runtime": {"artifact": "archive", "process": process}, "platforms": list(NATIVE_PLATFORMS)}
+    return {
+        "runtime": {"artifact": "archive", "process": process},
+        "platforms": list(NATIVE_PLATFORMS),
+    }
 
 
 OCI_IMAGE = "ghcr.io/example/daemon"
@@ -66,13 +79,20 @@ OCI_INDEX_DIGEST = "sha256:" + "ab" * 32
 def oci_runtime(image=OCI_IMAGE, index_digest=OCI_INDEX_DIGEST):
     """Manifest fields for an oci daemon runtime that passes validation."""
     return {
-        "runtime": {"artifact": "oci", "process": "daemon", "image": image, "index_digest": index_digest},
+        "runtime": {
+            "artifact": "oci",
+            "process": "daemon",
+            "image": image,
+            "index_digest": index_digest,
+        },
         "permissions": ["docker"],
     }
 
 
 def provider_manifest_v1(provider_id="examplehub", version="1.0.0", **overrides):
-    payloads = overrides.pop("file_payloads", {"provider.py": b"class ExampleProvider: pass\n"})
+    payloads = overrides.pop(
+        "file_payloads", {"provider.py": b"class ExampleProvider: pass\n"}
+    )
     manifest = {
         "schema_version": 1,
         "provider_id": provider_id,
@@ -81,13 +101,21 @@ def provider_manifest_v1(provider_id="examplehub", version="1.0.0", **overrides)
         "api_version": "bazarr.provider-hub.v1",
         "entry_module": "provider",
         "entry_class": "ExampleProvider",
-        "config_schema": {"type": "object", "properties": {"api_key": {"type": "string"}}},
+        "config_schema": {
+            "type": "object",
+            "properties": {"api_key": {"type": "string"}},
+        },
         "secret_fields": ["api_key"],
         "supported_media": ["movie", "episode"],
         "languages": ["eng"],
         "files": {path: sha256_hex(content) for path, content in payloads.items()},
         "bundle_sha256": bundle_digest(payloads),
-        "source": {"type": "github", "repo": "owner/repo", "ref": "main", "commit": "b" * 40},
+        "source": {
+            "type": "github",
+            "repo": "owner/repo",
+            "ref": "main",
+            "commit": "b" * 40,
+        },
         "dependencies": {"requirements": []},
     }
     manifest.update(overrides)
@@ -96,15 +124,19 @@ def provider_manifest_v1(provider_id="examplehub", version="1.0.0", **overrides)
 
 def provider_manifest_v2(plugin_id="examplehub", version="1.0.0", **overrides):
     payloads = overrides.pop("file_payloads", None)
-    manifest = provider_manifest_v1(plugin_id, version, **({"file_payloads": payloads} if payloads else {}))
+    manifest = provider_manifest_v1(
+        plugin_id, version, **({"file_payloads": payloads} if payloads else {})
+    )
     manifest.pop("provider_id")
     manifest.pop("api_version")
-    manifest.update({
-        "schema_version": 2,
-        "id": plugin_id,
-        "kind": "subtitle_provider",
-        "kind_api": "bazarr.subtitle_provider.v1",
-    })
+    manifest.update(
+        {
+            "schema_version": 2,
+            "id": plugin_id,
+            "kind": "subtitle_provider",
+            "kind_api": "bazarr.subtitle_provider.v1",
+        }
+    )
     manifest.update(overrides)
     return manifest
 
@@ -120,7 +152,12 @@ def service_manifest(plugin_id="exampleservice", version="1.0.0", **overrides):
         "version": version,
         "files": {path: sha256_hex(content) for path, content in payloads.items()},
         "bundle_sha256": bundle_digest(payloads),
-        "source": {"type": "github", "repo": "LavX/bazarr-provider-catalog", "ref": "main", "commit": "b" * 40},
+        "source": {
+            "type": "github",
+            "repo": "LavX/bazarr-provider-catalog",
+            "ref": "main",
+            "commit": "b" * 40,
+        },
         "dependencies": {"requirements": []},
     }
     manifest.update(overrides)
@@ -128,7 +165,12 @@ def service_manifest(plugin_id="exampleservice", version="1.0.0", **overrides):
 
 
 def write_state(path, **collections):
-    state = {"catalog_sources": {}, "catalog_entries": {}, "installations": {}, "jobs": []}
+    state = {
+        "catalog_sources": {},
+        "catalog_entries": {},
+        "installations": {},
+        "jobs": [],
+    }
     state.update(collections)
     path.write_text(json.dumps(state), encoding="utf-8")
     return path
@@ -142,10 +184,16 @@ OFFICIAL_RAW = "https://raw.githubusercontent.com/LavX/bazarr-provider-catalog"
 def verified_official_source(**overrides):
     """The official source record as a verified, unexpired refresh leaves it."""
     source = {
-        "id": "official", "name": "Official Bazarr Provider Catalog", "type": "github",
+        "id": "official",
+        "name": "Official Bazarr Provider Catalog",
+        "type": "github",
         "url": "https://github.com/LavX/bazarr-provider-catalog/blob/main/catalog.json",
-        "enabled": True, "official": True, "trusted": True,
-        "signature_verified": True, "catalog_expires_at": FAR_FUTURE, "revocations_expires_at": FAR_FUTURE,
+        "enabled": True,
+        "official": True,
+        "trusted": True,
+        "signature_verified": True,
+        "catalog_expires_at": FAR_FUTURE,
+        "revocations_expires_at": FAR_FUTURE,
     }
     source.update(overrides)
     return source
@@ -165,6 +213,7 @@ class FakeHTTPResponse:
     def raise_for_status(self):
         if self.status_code >= 400:
             import requests
+
             raise requests.HTTPError(response=self)
 
 
@@ -187,7 +236,9 @@ class SigningKeys:
         from provider_hub.catalog_signature import canonical_bytes, key_id_for
 
         def raw_public(key):
-            return key.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+            return key.public_key().public_bytes(
+                serialization.Encoding.Raw, serialization.PublicFormat.Raw
+            )
 
         now = datetime.now(timezone.utc)
         self.root = Ed25519PrivateKey.generate()
@@ -197,25 +248,43 @@ class SigningKeys:
         self.root_public = base64.b64encode(raw_public(self.root)).decode("ascii")
         self.ci_public = base64.b64encode(raw_public(self.ci)).decode("ascii")
         self.statement = {
-            "schema_version": 1, "type": "catalog-signing-certificate",
-            "subject_key_id": self.ci_id, "subject_public_key": self.ci_public,
+            "schema_version": 1,
+            "type": "catalog-signing-certificate",
+            "subject_key_id": self.ci_id,
+            "subject_public_key": self.ci_public,
             "issuer_key_id": self.root_id,
             "not_before": iso(not_before or now - timedelta(days=30)),
             "not_after": iso(not_after or now + timedelta(days=330)),
             "serial": 1,
         }
         signature = self.root.sign(canonical_bytes(self.statement))
-        self.document = {"schema_version": 1, "certificates": [{
-            "statement": self.statement, "signature": base64.b64encode(signature).decode("ascii")}]}
+        self.document = {
+            "schema_version": 1,
+            "certificates": [
+                {
+                    "statement": self.statement,
+                    "signature": base64.b64encode(signature).decode("ascii"),
+                }
+            ],
+        }
 
     def sign(self, data, key_id=None, key=None):
         """The detached signature envelope for ``data``, by the CI key unless told otherwise."""
         import base64
 
         signature = (key or self.ci).sign(data)
-        return json.dumps({"schema_version": 1, "signatures": [{
-            "algorithm": "ed25519", "key_id": key_id or self.ci_id,
-            "signature": base64.b64encode(signature).decode("ascii")}]}).encode("utf-8")
+        return json.dumps(
+            {
+                "schema_version": 1,
+                "signatures": [
+                    {
+                        "algorithm": "ed25519",
+                        "key_id": key_id or self.ci_id,
+                        "signature": base64.b64encode(signature).decode("ascii"),
+                    }
+                ],
+            }
+        ).encode("utf-8")
 
 
 def iso(moment):
@@ -227,8 +296,13 @@ def stamp(channel="main", commit="c" * 40, sequence=1, signed_at=None, expires=N
     from datetime import datetime, timedelta, timezone
 
     signed = signed_at or datetime.now(timezone.utc) - timedelta(hours=1)
-    return {"channel": channel, "commit": commit, "sequence": sequence, "signed_at": iso(signed),
-            "expires": expires or iso(signed + timedelta(days=90))}
+    return {
+        "channel": channel,
+        "commit": commit,
+        "sequence": sequence,
+        "signed_at": iso(signed),
+        "expires": expires or iso(signed + timedelta(days=90)),
+    }
 
 
 def signed_file(keys, payload):
@@ -237,8 +311,17 @@ def signed_file(keys, payload):
     return data, keys.sign(data)
 
 
-def official_pages(keys, catalog, *, channel="main", commit="c" * 40, revoked=(), sequence=1,
-                   signed_at=None, expires=None):
+def official_pages(
+    keys,
+    catalog,
+    *,
+    channel="main",
+    commit="c" * 40,
+    revoked=(),
+    sequence=1,
+    signed_at=None,
+    expires=None,
+):
     """URL to response map for one official channel on GitHub Pages.
 
     The channel's unsigned ``signed-current`` pointer names the commit, and the
@@ -248,16 +331,22 @@ def official_pages(keys, catalog, *, channel="main", commit="c" * 40, revoked=()
     document_stamp = stamp(channel, commit, sequence, signed_at, expires)
     catalog_bytes, catalog_sig = signed_file(keys, dict(catalog, **document_stamp))
     revocations_bytes, revocations_sig = signed_file(
-        keys, dict(document_stamp, schema_version=1, revoked=list(revoked)))
+        keys, dict(document_stamp, schema_version=1, revoked=list(revoked))
+    )
     base = f"{OFFICIAL_PAGES}/v1/{channel}"
     signed = f"{base}/{commit}/signed"
     return {
         f"{base}/signed-current": FakeHTTPResponse(
-            json.dumps(dict(document_stamp)).encode(), headers={"ETag": f'"pointer-{sequence}"'}),
-        f"{signed}/catalog.json": FakeHTTPResponse(catalog_bytes, headers={"ETag": f'"catalog-{sequence}"'}),
+            json.dumps(dict(document_stamp)).encode(),
+            headers={"ETag": f'"pointer-{sequence}"'},
+        ),
+        f"{signed}/catalog.json": FakeHTTPResponse(
+            catalog_bytes, headers={"ETag": f'"catalog-{sequence}"'}
+        ),
         f"{signed}/catalog.json.sig": FakeHTTPResponse(catalog_sig),
         f"{signed}/revocations.json": FakeHTTPResponse(
-            revocations_bytes, headers={"ETag": f'"revocations-{sequence}"'}),
+            revocations_bytes, headers={"ETag": f'"revocations-{sequence}"'}
+        ),
         f"{signed}/revocations.json.sig": FakeHTTPResponse(revocations_sig),
     }
 
@@ -265,5 +354,7 @@ def official_pages(keys, catalog, *, channel="main", commit="c" * 40, revoked=()
 def official_raw(pages, *, commit="d" * 40):
     """The same files as GitHub serves them from the publication branch at one commit
     (the fallback origin; the commit is the branch's, not the catalog's)."""
-    return {url.replace(OFFICIAL_PAGES, f"{OFFICIAL_RAW}/{commit}", 1): response
-            for url, response in pages.items()}
+    return {
+        url.replace(OFFICIAL_PAGES, f"{OFFICIAL_RAW}/{commit}", 1): response
+        for url, response in pages.items()
+    }

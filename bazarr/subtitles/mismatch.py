@@ -47,10 +47,22 @@ from subliminal_patch.score import DEFAULT_SCORES
 from subliminal_patch.subtitle import MERGED_FORMATS_REV
 
 from app.config import settings
-from app.database import (TableEpisodes, TableMovies, TableSportsEvents, TableReleaseTypeMismatch, database, delete,
-                          insert, select)
+from app.database import (
+    TableEpisodes,
+    TableMovies,
+    TableSportsEvents,
+    TableReleaseTypeMismatch,
+    database,
+    delete,
+    insert,
+    select,
+)
 from app.event_handler import event_stream
-from app.notifier import send_notifications, send_notifications_movie, send_notifications_sports
+from app.notifier import (
+    send_notifications,
+    send_notifications_movie,
+    send_notifications_sports,
+)
 from arr_instances.resolution import scoped
 from subtitles.embedded_hidden import forget_hidden
 from utilities.path_mappings import path_mappings
@@ -68,8 +80,7 @@ UNOWNED = 0
 # Providers that synthesise a subtitle rather than distributing a released one.
 # Their release description is generated text, so it can neither be evidence of
 # a release type nor a victim of one.
-GENERATED_SUBTITLE_PROVIDERS = frozenset({'whisperai', 'autotranslate'})
-
+GENERATED_SUBTITLE_PROVIDERS = frozenset({"whisperai", "autotranslate"})
 
 
 class ReleaseTypeMismatch(NamedTuple):
@@ -86,8 +97,8 @@ class ReleaseTypeMismatch(NamedTuple):
 
 def source_score(media_type):
     """Points the scorer awards for a release-type ('source') match."""
-    kind = 'episode' if media_type == 'series' else 'movie'
-    return DEFAULT_SCORES[kind]['source']
+    kind = "episode" if media_type == "series" else "movie"
+    return DEFAULT_SCORES[kind]["source"]
 
 
 def normalize_release_type(value):
@@ -124,7 +135,7 @@ def parse_release_type(release_info, media_type):
     if not release_info:
         return None
 
-    hints = {'type': 'episode' if media_type == 'series' else 'movie'}
+    hints = {"type": "episode" if media_type == "series" else "movie"}
     found = {}
 
     for line in str(release_info).splitlines():
@@ -134,10 +145,10 @@ def parse_release_type(release_info, media_type):
         try:
             guess = guessit(line, hints)
         except Exception:  # guessit throws on hostile input
-            logger.debug('BAZARR could not parse the release description %r', line)
+            logger.debug("BAZARR could not parse the release description %r", line)
             continue
-        source = guess.get('source')
-        for candidate in (source if isinstance(source, list) else [source]):
+        source = guess.get("source")
+        for candidate in source if isinstance(source, list) else [source]:
             normalized = normalize_release_type(candidate)
             if normalized:
                 found.setdefault(release_type_group(normalized), normalized)
@@ -147,8 +158,9 @@ def parse_release_type(release_info, media_type):
     return next(iter(found.values()))
 
 
-def detect_release_type_mismatch(video_release_type, candidates, min_score,
-                                 media_type) -> Optional[ReleaseTypeMismatch]:
+def detect_release_type_mismatch(
+    video_release_type, candidates, min_score, media_type
+) -> Optional[ReleaseTypeMismatch]:
     """Report the best candidate that only the release type kept out.
 
     ``candidates`` are the scored-candidate records of one already-completed
@@ -168,10 +180,10 @@ def detect_release_type_mismatch(video_release_type, candidates, min_score,
     candidates = list(candidates or ())
 
     for candidate in candidates:
-        if candidate.get('downloaded'):
+        if candidate.get("downloaded"):
             # The user got a subtitle. Whatever else was listed does not matter.
             return None
-        if int(candidate.get('score') or 0) >= min_score:
+        if int(candidate.get("score") or 0) >= min_score:
             # Something was acceptable and still was not downloaded (hearing
             # impaired preference, a series check, a failed download). That is
             # not a release-type problem, so stay quiet.
@@ -179,11 +191,11 @@ def detect_release_type_mismatch(video_release_type, candidates, min_score,
 
     best = None
     for candidate in candidates:
-        provider_name = candidate.get('provider_name') or ''
+        provider_name = candidate.get("provider_name") or ""
         if provider_name in GENERATED_SUBTITLE_PROVIDERS:
             continue
 
-        release_info = candidate.get('release_info')
+        release_info = candidate.get("release_info")
         subtitle_type = parse_release_type(release_info, media_type)
         if subtitle_type is None or release_type_group(subtitle_type) == video_group:
             continue
@@ -205,10 +217,10 @@ def detect_release_type_mismatch(video_release_type, candidates, min_score,
         # the sum describes a number this subtitle would never score. Providers
         # that cannot verify their hashes, RegieLive among them, hit this on
         # every result they return with one.
-        if 'hash' in (candidate.get('scored_matches') or ()):
+        if "hash" in (candidate.get("scored_matches") or ()):
             continue
 
-        score = int(candidate.get('score') or 0)
+        score = int(candidate.get("score") or 0)
         projected_score = score + release_type_points
         if projected_score < min_score:
             continue
@@ -229,7 +241,6 @@ def detect_release_type_mismatch(video_release_type, candidates, min_score,
     return best
 
 
-
 def _would_be_downloadable(candidate, media_type):
     """False when the download loop would refuse this candidate anyway.
 
@@ -243,16 +254,17 @@ def _would_be_downloadable(candidate, media_type):
     what older records look like, and treating them as ineligible would turn
     the detector off wherever the record has not caught up.
     """
-    if media_type != 'series':
+    if media_type != "series":
         return True
 
-    matches = candidate.get('matches')
+    matches = candidate.get("matches")
     if not matches:
         return True
 
     matches = set(matches)
-    return ({'season', 'episode'}.issubset(matches)
-            and ('series' in matches or 'imdb_id' in matches))
+    return {"season", "episode"}.issubset(matches) and (
+        "series" in matches or "imdb_id" in matches
+    )
 
 
 # --------------------------------------------------------------------------
@@ -281,14 +293,14 @@ def _language_key(language):
     JSON as given and the two spellings must not be able to drift.
     """
     key = str(language)
-    if not getattr(language, 'forced', False) and getattr(language, 'hi', False):
-        key += ':hi'
+    if not getattr(language, "forced", False) and getattr(language, "hi", False):
+        key += ":hi"
     return key
 
 
 def _language_label(language):
     """Human name of the searched language for the notification body."""
-    name = getattr(language, 'name', None)
+    name = getattr(language, "name", None)
     return name if isinstance(name, str) and name else str(language)
 
 
@@ -299,29 +311,43 @@ def _resolve_media_id_by_path(media_type, video, arr_instance_id):
     item even when the refiner could not. Reversed through the owning instance's
     mapping, which is the whole reason the refiner missed it.
     """
-    path = getattr(video, 'original_path', None) or getattr(video, 'name', None)
+    path = getattr(video, "original_path", None) or getattr(video, "name", None)
     if not path:
         return None
 
-    if media_type == 'sports':
-        table, kind = TableSportsEvents, 'sports'
-    elif media_type == 'series':
-        table, kind = TableEpisodes, 'series'
+    if media_type == "sports":
+        table, kind = TableSportsEvents, "sports"
+    elif media_type == "series":
+        table, kind = TableEpisodes, "series"
     else:
-        table, kind = TableMovies, 'movie'
+        table, kind = TableMovies, "movie"
     try:
-        stored = path_mappings.path_replace_reverse_instance(path, arr_instance_id, kind)
+        stored = path_mappings.path_replace_reverse_instance(
+            path, arr_instance_id, kind
+        )
     except Exception:
-        logger.debug('BAZARR could not reverse %s for instance %s', path, arr_instance_id,
-                     exc_info=True)
+        logger.debug(
+            "BAZARR could not reverse %s for instance %s",
+            path,
+            arr_instance_id,
+            exc_info=True,
+        )
         stored = path
 
     rows = database.execute(
-        scoped(select(table.id).where(table.path == stored),
-               table.arr_instance_id, arr_instance_id)).all()
+        scoped(
+            select(table.id).where(table.path == stored),
+            table.arr_instance_id,
+            arr_instance_id,
+        )
+    ).all()
     if len(rows) != 1:
-        logger.debug('BAZARR release-type mismatch: %s path %s resolved to %s rows, skipping',
-                     media_type, stored, len(rows))
+        logger.debug(
+            "BAZARR release-type mismatch: %s path %s resolved to %s rows, skipping",
+            media_type,
+            stored,
+            len(rows),
+        )
         return None
     return rows[0].id
 
@@ -333,12 +359,12 @@ def _resolve_media_id(media_type, video, arr_instance_id):
     land on the wrong instance's row. When the owner cannot be pinned down the
     detection is dropped rather than recorded against a guess.
     """
-    if media_type == 'sports':
+    if media_type == "sports":
         # Sports events carry no upstream id on the video object; the path is
         # the identity, which is what the by-path resolver already uses.
         return _resolve_media_id_by_path(media_type, video, arr_instance_id)
-    if media_type == 'series':
-        upstream_id = getattr(video, 'sonarrEpisodeId', None)
+    if media_type == "series":
+        upstream_id = getattr(video, "sonarrEpisodeId", None)
         if upstream_id is None:
             # The database refiner is what sets these, and it reverses the video
             # path through the GLOBAL mapping, so on an instance with a mapping
@@ -346,22 +372,31 @@ def _resolve_media_id(media_type, video, arr_instance_id):
             # identifies the item, and it is what the indexer stores.
             return _resolve_media_id_by_path(media_type, video, arr_instance_id)
         stmt = scoped(
-            select(TableEpisodes.id)
-            .where(TableEpisodes.sonarrEpisodeId == upstream_id),
-            TableEpisodes.arr_instance_id, arr_instance_id)
+            select(TableEpisodes.id).where(
+                TableEpisodes.sonarrEpisodeId == upstream_id
+            ),
+            TableEpisodes.arr_instance_id,
+            arr_instance_id,
+        )
     else:
-        upstream_id = getattr(video, 'radarrId', None)
+        upstream_id = getattr(video, "radarrId", None)
         if upstream_id is None:
             return _resolve_media_id_by_path(media_type, video, arr_instance_id)
         stmt = scoped(
-            select(TableMovies.id)
-            .where(TableMovies.radarrId == upstream_id),
-            TableMovies.arr_instance_id, arr_instance_id)
+            select(TableMovies.id).where(TableMovies.radarrId == upstream_id),
+            TableMovies.arr_instance_id,
+            arr_instance_id,
+        )
 
     rows = database.execute(stmt).all()
     if len(rows) != 1:
-        logger.debug('BAZARR release-type mismatch: %s upstream id %s resolved to %s rows, '
-                     'skipping', media_type, upstream_id, len(rows))
+        logger.debug(
+            "BAZARR release-type mismatch: %s upstream id %s resolved to %s rows, "
+            "skipping",
+            media_type,
+            upstream_id,
+            len(rows),
+        )
         return None
     return rows[0].id
 
@@ -386,7 +421,8 @@ def record_mismatch(session, media_type, media_id, arr_instance_id, language, mi
         # both spellings of "no known owner".
         existing = existing.where(
             (TableReleaseTypeMismatch.arr_instance_id == UNOWNED)
-            | (TableReleaseTypeMismatch.arr_instance_id.is_(None)))
+            | (TableReleaseTypeMismatch.arr_instance_id.is_(None))
+        )
     else:
         existing = existing.where(TableReleaseTypeMismatch.arr_instance_id == owner)
 
@@ -399,24 +435,26 @@ def record_mismatch(session, media_type, media_id, arr_instance_id, language, mi
         if release_type_group(row.video_release_type) == recorded_group:
             return False
 
-    release_info = (mismatch.release_info or '')[:MAX_STORED_RELEASE_INFO] or None
+    release_info = (mismatch.release_info or "")[:MAX_STORED_RELEASE_INFO] or None
     try:
-        session.execute(insert(TableReleaseTypeMismatch).values(
-            media_type=media_type,
-            media_id=media_id,
-            arr_instance_id=owner,
-            language=language,
-            video_release_type=mismatch.video_release_type,
-            subtitle_release_type=mismatch.subtitle_release_type,
-            provider=mismatch.provider_name or None,
-            release_info=release_info,
-            score=mismatch.score,
-            detected_at=datetime.now(),
-        ))
+        session.execute(
+            insert(TableReleaseTypeMismatch).values(
+                media_type=media_type,
+                media_id=media_id,
+                arr_instance_id=owner,
+                language=language,
+                video_release_type=mismatch.video_release_type,
+                subtitle_release_type=mismatch.subtitle_release_type,
+                provider=mismatch.provider_name or None,
+                release_info=release_info,
+                score=mismatch.score,
+                detected_at=datetime.now(),
+            )
+        )
     except IntegrityError:
         # A concurrent pass recorded it first. The unique index is the backstop
         # for the check above, and losing the race means someone else notified.
-        logger.debug('BAZARR release-type mismatch already recorded concurrently')
+        logger.debug("BAZARR release-type mismatch already recorded concurrently")
         return False
     return True
 
@@ -430,9 +468,11 @@ def clear_mismatch(session, media_type, media_id, language=None):
     been satisfied, which is worse than not flagging it at all, since the user
     cannot tell the stale flags from the live ones.
     """
-    stmt = (delete(TableReleaseTypeMismatch)
-            .where(TableReleaseTypeMismatch.media_type == media_type)
-            .where(TableReleaseTypeMismatch.media_id == media_id))
+    stmt = (
+        delete(TableReleaseTypeMismatch)
+        .where(TableReleaseTypeMismatch.media_type == media_type)
+        .where(TableReleaseTypeMismatch.media_id == media_id)
+    )
     if language is not None:
         stmt = stmt.where(TableReleaseTypeMismatch.language == _language_key(language))
 
@@ -455,9 +495,11 @@ def prune_mismatches(session, media_type, media_id, still_missing):
     language that adaptive searching has given up on is absent from it and is
     pruned here too: it is no longer wanted, so it is no longer flagged.
     """
-    stmt = (delete(TableReleaseTypeMismatch)
-            .where(TableReleaseTypeMismatch.media_type == media_type)
-            .where(TableReleaseTypeMismatch.media_id == media_id))
+    stmt = (
+        delete(TableReleaseTypeMismatch)
+        .where(TableReleaseTypeMismatch.media_type == media_type)
+        .where(TableReleaseTypeMismatch.media_id == media_id)
+    )
     if still_missing:
         stmt = stmt.where(TableReleaseTypeMismatch.language.notin_(list(still_missing)))
 
@@ -472,10 +514,10 @@ def prune_mismatches_for_media(media_type, media_id, missing_subtitles_text):
     try:
         if media_id is None:
             return
-        still_missing = ast.literal_eval(missing_subtitles_text or '[]')
+        still_missing = ast.literal_eval(missing_subtitles_text or "[]")
         prune_mismatches(database, media_type, media_id, still_missing)
     except Exception:
-        logger.exception('BAZARR could not prune the release-type mismatch records')
+        logger.exception("BAZARR could not prune the release-type mismatch records")
 
 
 def clear_mismatch_for_video(video, media_type, language, arr_instance_id=None):
@@ -487,25 +529,28 @@ def clear_mismatch_for_video(video, media_type, language, arr_instance_id=None):
     """
     try:
         if arr_instance_id is None:
-            arr_instance_id = getattr(video, 'arr_instance_id', None)
+            arr_instance_id = getattr(video, "arr_instance_id", None)
         media_id = _resolve_media_id(media_type, video, arr_instance_id)
         if media_id is None:
             return
 
         clear_mismatch(database, media_type, media_id, language)
     except Exception:
-        logger.exception('BAZARR could not clear the release-type mismatch record')
+        logger.exception("BAZARR could not clear the release-type mismatch record")
 
 
 def _notification_body(language_label, mismatch):
-    return (f'No {language_label} subtitle reached the minimum score for this '
-            f'{mismatch.video_release_type} release, but {mismatch.provider_name} has one for a '
-            f'{mismatch.subtitle_release_type} release that would. Grabbing the '
-            f'{mismatch.subtitle_release_type} release would likely give you a subtitle.')
+    return (
+        f"No {language_label} subtitle reached the minimum score for this "
+        f"{mismatch.video_release_type} release, but {mismatch.provider_name} has one for a "
+        f"{mismatch.subtitle_release_type} release that would. Grabbing the "
+        f"{mismatch.subtitle_release_type} release would likely give you a subtitle."
+    )
 
 
-def report_release_type_mismatch(video, media_type, language, candidates, min_score,
-                                 arr_instance_id=None):
+def report_release_type_mismatch(
+    video, media_type, language, candidates, min_score, arr_instance_id=None
+):
     """Detect, record and notify once. Returns the mismatch when it notified.
 
     Called after a search that downloaded nothing for ``language``, with the
@@ -515,7 +560,7 @@ def report_release_type_mismatch(video, media_type, language, candidates, min_sc
         return None
 
     mismatch = detect_release_type_mismatch(
-        video_release_type=getattr(video, 'source', None),
+        video_release_type=getattr(video, "source", None),
         candidates=candidates,
         min_score=min_score,
         media_type=media_type,
@@ -528,29 +573,39 @@ def report_release_type_mismatch(video, media_type, language, candidates, min_sc
     # fail to find the row for an instance with a mapping of its own, while
     # generate_subtitles already knows which instance it is searching for.
     if arr_instance_id is None:
-        arr_instance_id = getattr(video, 'arr_instance_id', None)
+        arr_instance_id = getattr(video, "arr_instance_id", None)
     media_id = _resolve_media_id(media_type, video, arr_instance_id)
     if media_id is None:
         return None
 
-    if not record_mismatch(database, media_type, media_id, arr_instance_id,
-                           _language_key(language), mismatch):
+    if not record_mismatch(
+        database,
+        media_type,
+        media_id,
+        arr_instance_id,
+        _language_key(language),
+        mismatch,
+    ):
         return None
 
     body = _notification_body(_language_label(language), mismatch)
-    logger.info('BAZARR %s', body)
+    logger.info("BAZARR %s", body)
     try:
-        if media_type == 'sports':
+        if media_type == "sports":
             send_notifications_sports(media_id, body, arr_instance_id=arr_instance_id)
-        elif media_type == 'series':
-            send_notifications(getattr(video, 'sonarrSeriesId', None),
-                               getattr(video, 'sonarrEpisodeId', None), body,
-                               arr_instance_id=arr_instance_id)
+        elif media_type == "series":
+            send_notifications(
+                getattr(video, "sonarrSeriesId", None),
+                getattr(video, "sonarrEpisodeId", None),
+                body,
+                arr_instance_id=arr_instance_id,
+            )
         else:
-            send_notifications_movie(getattr(video, 'radarrId', None), body,
-                                     arr_instance_id=arr_instance_id)
+            send_notifications_movie(
+                getattr(video, "radarrId", None), body, arr_instance_id=arr_instance_id
+            )
     except Exception:  # a notifier must never break a search
-        logger.exception('BAZARR could not send the release-type mismatch notification')
+        logger.exception("BAZARR could not send the release-type mismatch notification")
 
     # The Wanted pagination query refreshes only from this event: it has no
     # polling and no refetch on focus, so without it a page that is already open
@@ -560,13 +615,16 @@ def report_release_type_mismatch(video, media_type, language, candidates, min_sc
         # whole Sports query root. Sending 'movie-wanted' for a sports media_id
         # refreshed the movies Wanted page with an id that is not a movie, and
         # left the sports Wanted page showing no badge until a manual reload.
-        if media_type == 'sports':
-            event_stream(type='sports', action='update', payload=media_id)
+        if media_type == "sports":
+            event_stream(type="sports", action="update", payload=media_id)
         else:
-            event_stream(type='episode-wanted' if media_type == 'series' else 'movie-wanted',
-                         action='update', payload=media_id)
+            event_stream(
+                type="episode-wanted" if media_type == "series" else "movie-wanted",
+                action="update",
+                payload=media_id,
+            )
     except Exception:
-        logger.exception('BAZARR could not announce the release-type mismatch')
+        logger.exception("BAZARR could not announce the release-type mismatch")
 
     return mismatch
 
@@ -588,15 +646,19 @@ def forget_media(session, media_type, media_ids):
         session.execute(
             delete(TableReleaseTypeMismatch)
             .where(TableReleaseTypeMismatch.media_type == media_type)
-            .where(TableReleaseTypeMismatch.media_id.in_(chunk)))
+            .where(TableReleaseTypeMismatch.media_id.in_(chunk))
+        )
 
     # Hidden embedded tracks are keyed the same way and orphan the same way,
     # and every path that removes a media row already comes through here.
-    forget_hidden(session, 'episode' if media_type == 'series' else media_type, media_ids)
+    forget_hidden(
+        session, "episode" if media_type == "series" else media_type, media_ids
+    )
 
 
-def forget_media_by_upstream(media_type, upstream_ids, arr_instance_id=None,
-                             series_upstream_id=None):
+def forget_media_by_upstream(
+    media_type, upstream_ids, arr_instance_id=None, series_upstream_id=None
+):
     """Forget the mismatches of media about to be deleted, by upstream id.
 
     Called from the sync paths, which know an item by its upstream id, just
@@ -612,19 +674,28 @@ def forget_media_by_upstream(media_type, upstream_ids, arr_instance_id=None,
         if not upstream_ids and series_upstream_id is None:
             return
 
-        if media_type == 'series':
+        if media_type == "series":
             stmt = select(TableEpisodes.id)
-            stmt = (stmt.where(TableEpisodes.sonarrSeriesId == int(series_upstream_id))
-                    if series_upstream_id is not None
-                    else stmt.where(TableEpisodes.sonarrEpisodeId.in_(upstream_ids)))
+            stmt = (
+                stmt.where(TableEpisodes.sonarrSeriesId == int(series_upstream_id))
+                if series_upstream_id is not None
+                else stmt.where(TableEpisodes.sonarrEpisodeId.in_(upstream_ids))
+            )
             stmt = scoped(stmt, TableEpisodes.arr_instance_id, arr_instance_id)
         else:
-            stmt = scoped(select(TableMovies.id).where(TableMovies.radarrId.in_(upstream_ids)),
-                          TableMovies.arr_instance_id, arr_instance_id)
+            stmt = scoped(
+                select(TableMovies.id).where(TableMovies.radarrId.in_(upstream_ids)),
+                TableMovies.arr_instance_id,
+                arr_instance_id,
+            )
 
-        forget_media(database, media_type, [row.id for row in database.execute(stmt).all()])
+        forget_media(
+            database, media_type, [row.id for row in database.execute(stmt).all()]
+        )
     except Exception:
-        logger.exception('BAZARR could not forget the release-type mismatches of deleted media')
+        logger.exception(
+            "BAZARR could not forget the release-type mismatches of deleted media"
+        )
 
 
 # One page of Wanted may legitimately be 1000 rows, and SQLite builds carrying
@@ -651,7 +722,8 @@ def flagged_media_ids(session, media_type, media_ids):
         rows = session.execute(
             select(TableReleaseTypeMismatch.media_id)
             .where(TableReleaseTypeMismatch.media_type == media_type)
-            .where(TableReleaseTypeMismatch.media_id.in_(chunk))).all()
+            .where(TableReleaseTypeMismatch.media_id.in_(chunk))
+        ).all()
         flagged.update(row.media_id for row in rows)
 
     return flagged

@@ -15,13 +15,12 @@ class TestSyncedCombinedOrphan:
     def test_sync_parser_cleanly_skips_combined_chain(self):
         # Movie.en.combined-hu.ffsubsync.srt must NOT be mis-parsed as language
         # "combined-hu"; it is cleanly skipped (returns None).
-        assert _language_code_from_sync_engine_output(
-            "Movie.en.combined-hu.ffsubsync.srt"
-        ) is None
+        assert (
+            _language_code_from_sync_engine_output("Movie.en.combined-hu.ffsubsync.srt")
+            is None
+        )
         # A plain synced output still parses normally.
-        assert _language_code_from_sync_engine_output(
-            "Movie.en.ffsubsync.srt"
-        ) == "en"
+        assert _language_code_from_sync_engine_output("Movie.en.ffsubsync.srt") == "en"
 
     def test_add_sync_engine_outputs_skips_combined_chain_without_error(self, tmp_path):
         (tmp_path / "Movie.en.combined-hu.ffsubsync.srt").write_text("")
@@ -30,22 +29,22 @@ class TestSyncedCombinedOrphan:
 
     def test_add_combined_outputs_skips_synced_combined_chain(self, tmp_path):
         (tmp_path / "Movie.en.combined-hu.ffsubsync.srt").write_text("")
-        result = add_combined_outputs(
-            str(tmp_path), {}, video_filename="Movie.mkv"
-        )
+        result = add_combined_outputs(str(tmp_path), {}, video_filename="Movie.mkv")
         assert "Movie.en.combined-hu.ffsubsync.srt" not in result
 
 
 class TestCombinedModifierFromSubtitleName:
     def test_two_language(self):
-        assert combined_modifier_from_subtitle_name(
-            "Movie.en.combined-hu.srt"
-        ) == "combined-hu"
+        assert (
+            combined_modifier_from_subtitle_name("Movie.en.combined-hu.srt")
+            == "combined-hu"
+        )
 
     def test_three_language_ass(self):
-        assert combined_modifier_from_subtitle_name(
-            "Movie.de.combined-es-zh.ass"
-        ) == "combined-es-zh"
+        assert (
+            combined_modifier_from_subtitle_name("Movie.de.combined-es-zh.ass")
+            == "combined-es-zh"
+        )
 
     def test_regular_file(self):
         assert combined_modifier_from_subtitle_name("Movie.en.srt") is None
@@ -99,7 +98,9 @@ class TestAddCombinedOutputs:
 
 class TestSubtitleLanguageWithCombinedModifier:
     def test_stamps_modifier(self):
-        result = subtitle_language_with_combined_modifier("en", "Movie.en.combined-hu.srt")
+        result = subtitle_language_with_combined_modifier(
+            "en", "Movie.en.combined-hu.srt"
+        )
         assert result == "en:combined-hu"
 
     def test_preserves_hi_then_appends(self):
@@ -119,7 +120,10 @@ class TestNormalizeSubtitleLanguageVariantCombined:
 
     def test_preserves_hi_plus_combined_in_order(self):
         # hi/forced come before combined.
-        assert normalize_subtitle_language_variant("en:combined-hu:hi") == "en:hi:combined-hu"
+        assert (
+            normalize_subtitle_language_variant("en:combined-hu:hi")
+            == "en:hi:combined-hu"
+        )
 
     def test_drops_unknown_modifier(self):
         # Unknown modifiers must still be dropped (PR 158 behavior preserved).

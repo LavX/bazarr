@@ -95,7 +95,9 @@ def test_text_codec_extraction_succeeds(tmp_path):
     assert os.path.exists(result), "Extracted file should exist on disk"
 
 
-def test_an_exact_codec_request_does_not_fall_back_to_another_codec(monkeypatch, tmp_path):
+def test_an_exact_codec_request_does_not_fall_back_to_another_codec(
+    monkeypatch, tmp_path
+):
     """An exact request for a codec the fresh probe lacks must return None.
 
     The stored listing can still name an ASS track after a remux leaves only
@@ -110,11 +112,14 @@ def test_an_exact_codec_request_does_not_fall_back_to_another_codec(monkeypatch,
         return None
 
     monkeypatch.setattr(batch, "alpha3_from_alpha2", lambda code: "eng")
-    monkeypatch.setattr(batch, "embedded_subtitle_tracks", lambda *args, **kwargs: [object()])
+    monkeypatch.setattr(
+        batch, "embedded_subtitle_tracks", lambda *args, **kwargs: [object()]
+    )
     monkeypatch.setattr(batch, "select_subtitle_stream", selector)
 
     result = batch.extract_embedded_subtitle(
-        str(tmp_path / "movie.mkv"), "en", "movie", exact=True, codec="ass")
+        str(tmp_path / "movie.mkv"), "en", "movie", exact=True, codec="ass"
+    )
 
     assert result is None
     assert len(calls) == 1
@@ -786,9 +791,17 @@ def test_embedded_translate_queues_the_extraction_instead_of_running_it(tmp_path
             f"Expected 204 for a queued embedded translation, got {response.status_code}. "
             f"Body: {response.data!r}"
         )
-        stubs["subtitles.tools.translate.batch"].extract_embedded_subtitle.assert_not_called()
-        queued = stubs["subtitles.tools.translate.main"].translate_subtitles_file.call_args.kwargs
-        assert queued["embedded_source"] == {"language": "en", "hi": False, "forced": False}
+        stubs[
+            "subtitles.tools.translate.batch"
+        ].extract_embedded_subtitle.assert_not_called()
+        queued = stubs[
+            "subtitles.tools.translate.main"
+        ].translate_subtitles_file.call_args.kwargs
+        assert queued["embedded_source"] == {
+            "language": "en",
+            "hi": False,
+            "forced": False,
+        }
 
     finally:
         for mod_name, original in saved.items():
@@ -934,8 +947,12 @@ def test_forced_track_selected_by_title(tmp_path):
     metadata = {
         "ffprobe": {
             "subtitle": [
-                {"format": "subrip", "language": "eng"},                    # index 0, regular
-                {"format": "subrip", "language": "eng", "name": "Forced"},   # index 1, forced by title
+                {"format": "subrip", "language": "eng"},  # index 0, regular
+                {
+                    "format": "subrip",
+                    "language": "eng",
+                    "name": "Forced",
+                },  # index 1, forced by title
             ]
         }
     }
@@ -988,23 +1005,42 @@ def test_a_bitmap_source_is_read_with_ocr_before_translation(monkeypatch):
     calls = {}
     written = "/media/film.en.srt"
 
-    def extract(video_path, language, media_type, hi=False, forced=False, arr_instance_id=None):
+    def extract(
+        video_path, language, media_type, hi=False, forced=False, arr_instance_id=None
+    ):
         calls.update(extract=(video_path, language, hi, forced, arr_instance_id))
         return None
 
-    def read(media_type, media_id, arr_instance_id, language, hi=False, forced=False, codec=None,
-             progress=None):
-        calls.update(ocr=(media_type, media_id, arr_instance_id, language, hi, forced, codec))
+    def read(
+        media_type,
+        media_id,
+        arr_instance_id,
+        language,
+        hi=False,
+        forced=False,
+        codec=None,
+        progress=None,
+    ):
+        calls.update(
+            ocr=(media_type, media_id, arr_instance_id, language, hi, forced, codec)
+        )
         return written, object()
 
     monkeypatch.setattr(batch, "extract_embedded_subtitle", extract)
     monkeypatch.setattr(ocr, "ocr_embedded", read)
     monkeypatch.setattr(main.jobs_queue, "update_job_progress", lambda **kwargs: True)
 
-    assert main._extract_embedded_source(
-        "/media/film.mkv", "movie",
-        {"language": "en", "hi": True, "forced": False, "codec": "pgs"}, 7, 3, media_id=30
-    ) == written
+    assert (
+        main._extract_embedded_source(
+            "/media/film.mkv",
+            "movie",
+            {"language": "en", "hi": True, "forced": False, "codec": "pgs"},
+            7,
+            3,
+            media_id=30,
+        )
+        == written
+    )
     # An explicit image codec skips text extraction entirely.
     assert calls == {"ocr": ("movie", 30, 3, "en", True, False, "pgs")}
 
@@ -1014,12 +1050,18 @@ def test_an_explicit_text_codec_uses_extraction(monkeypatch, tmp_path):
 
     extracted = tmp_path / "abc.en.srt"
     extracted.write_text("1\n")
-    monkeypatch.setattr(batch, "extract_embedded_subtitle", lambda *a, **k: str(extracted))
+    monkeypatch.setattr(
+        batch, "extract_embedded_subtitle", lambda *a, **k: str(extracted)
+    )
     monkeypatch.setattr(main.jobs_queue, "update_job_progress", lambda **kwargs: True)
 
     assert main._extract_embedded_source(
-        "/media/film.mkv", "movie",
-        {"language": "en", "hi": False, "forced": False, "codec": "subrip"}, 7, 3, media_id=30
+        "/media/film.mkv",
+        "movie",
+        {"language": "en", "hi": False, "forced": False, "codec": "subrip"},
+        7,
+        3,
+        media_id=30,
     ) == str(extracted)
 
 
@@ -1031,14 +1073,24 @@ def test_an_ocr_failure_fails_the_translation_job(monkeypatch):
     from subtitles.tools.translate import batch, main
 
     monkeypatch.setattr(batch, "extract_embedded_subtitle", lambda *a, **k: None)
-    monkeypatch.setattr(ocr, "ocr_embedded",
-                        lambda *a, **k: (_ for _ in ()).throw(OcrError("Could not download hun.traineddata")))
+    monkeypatch.setattr(
+        ocr,
+        "ocr_embedded",
+        lambda *a, **k: (_ for _ in ()).throw(
+            OcrError("Could not download hun.traineddata")
+        ),
+    )
     monkeypatch.setattr(main.jobs_queue, "update_job_progress", lambda **kwargs: True)
 
     with pytest.raises(JobFailed, match="Could not download hun.traineddata"):
-        main._extract_embedded_source("/media/film.mkv", "movie",
-                                      {"language": "hu", "hi": False, "forced": False, "codec": "vobsub"}, 7, 3,
-                                      media_id=30)
+        main._extract_embedded_source(
+            "/media/film.mkv",
+            "movie",
+            {"language": "hu", "hi": False, "forced": False, "codec": "vobsub"},
+            7,
+            3,
+            media_id=30,
+        )
 
 
 def test_the_translation_job_extracts_before_it_translates(monkeypatch, tmp_path):
@@ -1046,11 +1098,15 @@ def test_the_translation_job_extracts_before_it_translates(monkeypatch, tmp_path
 
     extracted = tmp_path / "abc.en.srt"
     extracted.write_text("1\n")
-    monkeypatch.setattr(batch, "extract_embedded_subtitle", lambda *a, **k: str(extracted))
+    monkeypatch.setattr(
+        batch, "extract_embedded_subtitle", lambda *a, **k: str(extracted)
+    )
     monkeypatch.setattr(main.jobs_queue, "update_job_progress", lambda **kwargs: True)
 
-    assert main._extract_embedded_source("/media/film.mkv", "movie", {"language": "en"}, 7, None) == \
-        str(extracted)
+    assert main._extract_embedded_source(
+        "/media/film.mkv", "movie", {"language": "en"}, 7, None
+    ) == str(extracted)
+
 
 def test_an_existing_ocr_srt_is_never_used_as_the_source(monkeypatch):
     from app.jobs_queue import JobFailed
@@ -1060,15 +1116,26 @@ def test_an_existing_ocr_srt_is_never_used_as_the_source(monkeypatch):
 
     monkeypatch.setattr(batch, "extract_embedded_subtitle", lambda *a, **k: None)
     monkeypatch.setattr(main.jobs_queue, "update_job_progress", lambda **kwargs: True)
-    monkeypatch.setattr(ocr, "ocr_embedded",
-                        lambda *a, **k: (_ for _ in ()).throw(SubtitleFileExists("/media/film.en.srt")))
+    monkeypatch.setattr(
+        ocr,
+        "ocr_embedded",
+        lambda *a, **k: (_ for _ in ()).throw(SubtitleFileExists("/media/film.en.srt")),
+    )
 
     with pytest.raises(JobFailed, match="Delete it first"):
         main._extract_embedded_source(
-            "/media/film.mkv", "movie", {"language": "en", "codec": "pgs"}, 7, 3, media_id=30)
+            "/media/film.mkv",
+            "movie",
+            {"language": "en", "codec": "pgs"},
+            7,
+            3,
+            media_id=30,
+        )
 
 
-def test_a_row_without_a_codec_never_starts_ocr_and_keeps_the_extraction_reason(monkeypatch):
+def test_a_row_without_a_codec_never_starts_ocr_and_keeps_the_extraction_reason(
+    monkeypatch,
+):
     """No codec means no OCR by accident: the failed text extraction reports itself."""
     from app.jobs_queue import JobFailed
     import subtitles.tools.embedded_ocr as ocr
@@ -1080,7 +1147,9 @@ def test_a_row_without_a_codec_never_starts_ocr_and_keeps_the_extraction_reason(
     monkeypatch.setattr(main.jobs_queue, "update_job_progress", lambda **kwargs: True)
 
     with pytest.raises(JobFailed) as raised:
-        main._extract_embedded_source("/media/film.mkv", "movie", {"language": "en"}, 7, 3, media_id=30)
+        main._extract_embedded_source(
+            "/media/film.mkv", "movie", {"language": "en"}, 7, 3, media_id=30
+        )
 
     assert started == []
     message = str(raised.value)
@@ -1100,9 +1169,17 @@ def test_a_text_codec_that_fails_to_extract_never_starts_ocr(monkeypatch):
     monkeypatch.setattr(ocr, "ocr_embedded", lambda *a, **k: started.append(a))
     monkeypatch.setattr(main.jobs_queue, "update_job_progress", lambda **kwargs: True)
 
-    with pytest.raises(JobFailed, match="Could not extract the embedded subtitle track"):
-        main._extract_embedded_source("/media/film.mkv", "movie", {"language": "en", "codec": "subrip"}, 7, 3,
-                                      media_id=30)
+    with pytest.raises(
+        JobFailed, match="Could not extract the embedded subtitle track"
+    ):
+        main._extract_embedded_source(
+            "/media/film.mkv",
+            "movie",
+            {"language": "en", "codec": "subrip"},
+            7,
+            3,
+            media_id=30,
+        )
     assert started == []
 
 
@@ -1112,17 +1189,27 @@ def test_a_dvb_source_is_refused_without_extraction_or_ocr(monkeypatch):
     from subtitles.tools.translate import batch, main
 
     touched = []
-    monkeypatch.setattr(batch, "extract_embedded_subtitle", lambda *a, **k: touched.append("extract"))
+    monkeypatch.setattr(
+        batch, "extract_embedded_subtitle", lambda *a, **k: touched.append("extract")
+    )
     monkeypatch.setattr(ocr, "ocr_embedded", lambda *a, **k: touched.append("ocr"))
     monkeypatch.setattr(main.jobs_queue, "update_job_progress", lambda **kwargs: True)
 
     with pytest.raises(JobFailed, match="DVB, an image format that OCR cannot read"):
-        main._extract_embedded_source("/media/film.mkv", "movie", {"language": "en", "codec": "dvbsub"}, 7, 3,
-                                      media_id=30)
+        main._extract_embedded_source(
+            "/media/film.mkv",
+            "movie",
+            {"language": "en", "codec": "dvbsub"},
+            7,
+            3,
+            media_id=30,
+        )
     assert touched == []
 
 
-def test_a_busy_ocr_slot_fails_the_translation_job_without_holding_the_item(monkeypatch):
+def test_a_busy_ocr_slot_fails_the_translation_job_without_holding_the_item(
+    monkeypatch,
+):
     """The slot being taken says nothing about the item, so no failed-translation hold is recorded."""
     from app.jobs_queue import JobFailed
     import subtitles.tools.embedded_ocr as ocr
@@ -1131,16 +1218,42 @@ def test_a_busy_ocr_slot_fails_the_translation_job_without_holding_the_item(monk
     failure_record.clear_failed_translations()
     monkeypatch.setattr(main, "activity", MagicMock())
     monkeypatch.setattr(main.jobs_queue, "update_job_progress", lambda **kwargs: True)
-    monkeypatch.setattr(main.jobs_queue, "get_job_name", lambda job_id: "Translating Film (EN to HU)")
+    monkeypatch.setattr(
+        main.jobs_queue, "get_job_name", lambda job_id: "Translating Film (EN to HU)"
+    )
     monkeypatch.setattr(main.jobs_queue, "update_job_name", lambda **kwargs: True)
-    monkeypatch.setattr(ocr, "ocr_embedded", lambda *a, **k: (_ for _ in ()).throw(ocr.OcrBusy(ocr.BUSY)))
+    monkeypatch.setattr(
+        ocr,
+        "ocr_embedded",
+        lambda *a, **k: (_ for _ in ()).throw(ocr.OcrBusy(ocr.BUSY)),
+    )
 
     with pytest.raises(JobFailed, match="Another OCR run is queued or running"):
         main.translate_subtitles_file(
-            "/media/film.mkv", None, "en", "hu", False, False, "movie", None, None, 30, None, job_id=9,
-            arr_instance_id=3, embedded_source={"language": "en", "hi": False, "forced": False, "codec": "pgs"})
+            "/media/film.mkv",
+            None,
+            "en",
+            "hu",
+            False,
+            False,
+            "movie",
+            None,
+            None,
+            30,
+            None,
+            job_id=9,
+            arr_instance_id=3,
+            embedded_source={
+                "language": "en",
+                "hi": False,
+                "forced": False,
+                "codec": "pgs",
+            },
+        )
 
-    assert not failure_record.translation_recently_failed(3, "movie", 30, "en", "hu", False, False)
+    assert not failure_record.translation_recently_failed(
+        3, "movie", 30, "en", "hu", False, False
+    )
 
 
 def test_any_other_failure_inside_the_translation_job_still_holds_the_item(monkeypatch):
@@ -1152,24 +1265,52 @@ def test_any_other_failure_inside_the_translation_job_still_holds_the_item(monke
     failure_record.clear_failed_translations()
     monkeypatch.setattr(main, "activity", MagicMock())
     monkeypatch.setattr(main.jobs_queue, "update_job_progress", lambda **kwargs: True)
-    monkeypatch.setattr(main.jobs_queue, "get_job_name", lambda job_id: "Translating Film (EN to HU)")
+    monkeypatch.setattr(
+        main.jobs_queue, "get_job_name", lambda job_id: "Translating Film (EN to HU)"
+    )
     monkeypatch.setattr(main.jobs_queue, "update_job_name", lambda **kwargs: True)
-    monkeypatch.setattr(ocr, "ocr_embedded", lambda *a, **k: (_ for _ in ()).throw(OcrError("no pack")))
+    monkeypatch.setattr(
+        ocr, "ocr_embedded", lambda *a, **k: (_ for _ in ()).throw(OcrError("no pack"))
+    )
 
     with pytest.raises(JobFailed, match="no pack"):
         main.translate_subtitles_file(
-            "/media/film.mkv", None, "en", "hu", False, False, "movie", None, None, 30, None, job_id=9,
-            arr_instance_id=3, embedded_source={"language": "en", "hi": False, "forced": False, "codec": "pgs"})
+            "/media/film.mkv",
+            None,
+            "en",
+            "hu",
+            False,
+            False,
+            "movie",
+            None,
+            None,
+            30,
+            None,
+            job_id=9,
+            arr_instance_id=3,
+            embedded_source={
+                "language": "en",
+                "hi": False,
+                "forced": False,
+                "codec": "pgs",
+            },
+        )
 
-    assert failure_record.translation_recently_failed(3, "movie", 30, "en", "hu", False, False)
+    assert failure_record.translation_recently_failed(
+        3, "movie", 30, "en", "hu", False, False
+    )
 
 
-@pytest.mark.parametrize("kind,message", [
-    ("taken", "Delete it first"),
-    ("unlisted", "is listed for this title"),
-])
+@pytest.mark.parametrize(
+    "kind,message",
+    [
+        ("taken", "Delete it first"),
+        ("unlisted", "is listed for this title"),
+    ],
+)
 def test_a_taken_name_or_an_unlisted_track_fails_the_translation_job_without_holding_the_item(
-        monkeypatch, kind, message):
+    monkeypatch, kind, message
+):
     """Both say nothing about whether the item can be translated; the hold would suppress the auto path.
 
     An SRT already next to the video is the very file the 24 h hold would keep the auto translation from
@@ -1181,21 +1322,49 @@ def test_a_taken_name_or_an_unlisted_track_fails_the_translation_job_without_hol
     from subtitles.tools.embedded_extract import TrackNotFound
     from subtitles.tools.translate import failure_record, main
 
-    failure = {"taken": lambda: SubtitleFileExists("/media/film.en.srt"),
-               "unlisted": lambda: TrackNotFound("No embedded English track is listed for this title.")}[kind]
+    failure = {
+        "taken": lambda: SubtitleFileExists("/media/film.en.srt"),
+        "unlisted": lambda: TrackNotFound(
+            "No embedded English track is listed for this title."
+        ),
+    }[kind]
     failure_record.clear_failed_translations()
     monkeypatch.setattr(main, "activity", MagicMock())
     monkeypatch.setattr(main.jobs_queue, "update_job_progress", lambda **kwargs: True)
-    monkeypatch.setattr(main.jobs_queue, "get_job_name", lambda job_id: "Translating Film (EN to HU)")
+    monkeypatch.setattr(
+        main.jobs_queue, "get_job_name", lambda job_id: "Translating Film (EN to HU)"
+    )
     monkeypatch.setattr(main.jobs_queue, "update_job_name", lambda **kwargs: True)
-    monkeypatch.setattr(ocr, "ocr_embedded", lambda *a, **k: (_ for _ in ()).throw(failure()))
+    monkeypatch.setattr(
+        ocr, "ocr_embedded", lambda *a, **k: (_ for _ in ()).throw(failure())
+    )
 
     with pytest.raises(JobFailed, match=message):
         main.translate_subtitles_file(
-            "/media/film.mkv", None, "en", "hu", False, False, "movie", None, None, 30, None, job_id=9,
-            arr_instance_id=3, embedded_source={"language": "en", "hi": False, "forced": False, "codec": "pgs"})
+            "/media/film.mkv",
+            None,
+            "en",
+            "hu",
+            False,
+            False,
+            "movie",
+            None,
+            None,
+            30,
+            None,
+            job_id=9,
+            arr_instance_id=3,
+            embedded_source={
+                "language": "en",
+                "hi": False,
+                "forced": False,
+                "codec": "pgs",
+            },
+        )
 
-    assert not failure_record.translation_recently_failed(3, "movie", 30, "en", "hu", False, False)
+    assert not failure_record.translation_recently_failed(
+        3, "movie", 30, "en", "hu", False, False
+    )
 
 
 def test_the_ocr_phase_of_a_translation_job_ends_when_the_reading_ends(monkeypatch):
@@ -1214,13 +1383,19 @@ def test_the_ocr_phase_of_a_translation_job_ends_when_the_reading_ends(monkeypat
 
     monkeypatch.setattr(ocr, "ocr_embedded", read)
     ocr.ocr_phase_over(7)
-    assert main._extract_embedded_source("/media/film.mkv", "movie", source, 7, 3, media_id=30)
+    assert main._extract_embedded_source(
+        "/media/film.mkv", "movie", source, 7, 3, media_id=30
+    )
     # It reads with the phase open, and closes it afterwards.
     assert seen == [False] and 7 in ocr._OCR_PHASE_OVER
 
     ocr._OCR_PHASE_OVER.discard(7)
-    monkeypatch.setattr(ocr, "ocr_embedded", lambda *a, **k: (_ for _ in ()).throw(OcrError("no pack")))
+    monkeypatch.setattr(
+        ocr, "ocr_embedded", lambda *a, **k: (_ for _ in ()).throw(OcrError("no pack"))
+    )
     with pytest.raises(Exception, match="no pack"):
-        main._extract_embedded_source("/media/film.mkv", "movie", source, 7, 3, media_id=30)
+        main._extract_embedded_source(
+            "/media/film.mkv", "movie", source, 7, 3, media_id=30
+        )
     assert 7 in ocr._OCR_PHASE_OVER
     ocr._OCR_PHASE_OVER.discard(7)

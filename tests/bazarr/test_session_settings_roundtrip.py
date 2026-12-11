@@ -6,6 +6,7 @@ general.trusted_proxy is a single address because waitress compares the peer
 against it exactly; a list would match nobody. These pin the round trip through
 the settings writer, which casts and coerces values on the way in.
 """
+
 import sys
 from types import SimpleNamespace
 

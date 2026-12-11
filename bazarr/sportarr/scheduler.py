@@ -20,18 +20,31 @@ def configure_sports_jobs(aps_scheduler, session):
     # Local Hub lookup already supports enabled owners independently of that
     # toggle, so its derived recording index follows local-serving availability.
     from sportarr.hash_index import indexing_enabled, refresh_recording_index
-    available = ArrInstanceRepository(session).list("sportarr", enabled_only=True) if indexing_enabled() else []
+
+    available = (
+        ArrInstanceRepository(session).list("sportarr", enabled_only=True)
+        if indexing_enabled()
+        else []
+    )
     instances = available if settings.general.use_sportarr else []
     index_instances = available
-    index_ids = {f"refresh_recording_index_{instance.id}" for instance in index_instances}
+    index_ids = {
+        f"refresh_recording_index_{instance.id}" for instance in index_instances
+    }
     for job in aps_scheduler.get_jobs():
         if job.id.startswith("refresh_recording_index_") and job.id not in index_ids:
             aps_scheduler.remove_job(job.id)
     for instance in index_instances:
         aps_scheduler.add_job(
-            refresh_recording_index, "interval", minutes=5, next_run_time=datetime.now(),
-            id=f"refresh_recording_index_{instance.id}", name=f"Index Sports Recordings ({instance.name})",
-            max_instances=1, coalesce=True, replace_existing=True,
+            refresh_recording_index,
+            "interval",
+            minutes=5,
+            next_run_time=datetime.now(),
+            id=f"refresh_recording_index_{instance.id}",
+            name=f"Index Sports Recordings ({instance.name})",
+            max_instances=1,
+            coalesce=True,
+            replace_existing=True,
             kwargs={"arr_instance_id": instance.id, "scheduled": True},
         )
     cancel_disabled_jobs({instance.id for instance in instances})
@@ -132,14 +145,18 @@ def refresh_sports_runtime():
     # Stream cancellation must still run if scheduler refresh fails.
     try:
         from sportarr.sse_client import refresh_sportarr_clients
+
         refresh_sportarr_clients()
     except Exception:
-        logging.exception('Could not refresh Sportarr event streams after instance change')
+        logging.exception(
+            "Could not refresh Sportarr event streams after instance change"
+        )
     try:
         from app.database import database
         from app.event_handler import event_stream
         from app.scheduler import scheduler
+
         configure_sports_jobs(scheduler.aps_scheduler, database)
-        event_stream(type='task')
+        event_stream(type="task")
     except Exception:
-        logging.exception('Could not refresh Sportarr jobs after instance change')
+        logging.exception("Could not refresh Sportarr jobs after instance change")

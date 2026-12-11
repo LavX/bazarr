@@ -6,7 +6,7 @@ import pytest
 
 os.environ["NO_CLI"] = "true"
 os.environ["SZ_USER_AGENT"] = "test"
-os.environ["BAZARR_VERSION"] = "test" # fixme
+os.environ["BAZARR_VERSION"] = "test"  # fixme
 
 # App imports may run startup before a test fixture can intercept HTTP.
 # Seed the two cached documents so an isolated run never fetches them.
@@ -64,13 +64,18 @@ def languages_loaded(monkeypatch):
     """
     from languages import get_languages
 
-    monkeypatch.setattr(get_languages, 'languages_dict', [
-        {'code2': 'de', 'code3': 'deu', 'name': 'German', 'code3b': 'deu'},
-        {'code2': 'en', 'code3': 'eng', 'name': 'English', 'code3b': 'eng'},
-        {'code2': 'fr', 'code3': 'fra', 'name': 'French', 'code3b': 'fra'},
-        {'code2': 'hu', 'code3': 'hun', 'name': 'Hungarian', 'code3b': 'hun'},
-        {'code2': 'nl', 'code3': 'nld', 'name': 'Dutch', 'code3b': 'nld'},
-    ], raising=False)
+    monkeypatch.setattr(
+        get_languages,
+        "languages_dict",
+        [
+            {"code2": "de", "code3": "deu", "name": "German", "code3b": "deu"},
+            {"code2": "en", "code3": "eng", "name": "English", "code3b": "eng"},
+            {"code2": "fr", "code3": "fra", "name": "French", "code3b": "fra"},
+            {"code2": "hu", "code3": "hun", "name": "Hungarian", "code3b": "hun"},
+            {"code2": "nl", "code3": "nld", "name": "Dutch", "code3b": "nld"},
+        ],
+        raising=False,
+    )
 
 
 @pytest.fixture
@@ -88,14 +93,24 @@ def scheduler_runtime(schema_session, monkeypatch):
     from types import SimpleNamespace
 
     def client_factory(owner, identity, client):
-        return SimpleNamespace(identity=identity, start=lambda: None,
-                               stop=lambda timeout=35: True, is_alive=lambda: True)
-    monkeypatch.setattr(sse_client, 'database', schema_session)
-    monkeypatch.setattr(sse_client, '_manager', sse_client.SportarrClientManager(client_factory))
+        return SimpleNamespace(
+            identity=identity,
+            start=lambda: None,
+            stop=lambda timeout=35: True,
+            is_alive=lambda: True,
+        )
 
-    monkeypatch.setattr(sports_scheduler, 'ArrInstanceRepository',
-                        lambda _session: ArrInstanceRepository(schema_session))
-    monkeypatch.setattr(BackgroundScheduler, 'start', lambda self: None)
+    monkeypatch.setattr(sse_client, "database", schema_session)
+    monkeypatch.setattr(
+        sse_client, "_manager", sse_client.SportarrClientManager(client_factory)
+    )
+
+    monkeypatch.setattr(
+        sports_scheduler,
+        "ArrInstanceRepository",
+        lambda _session: ArrInstanceRepository(schema_session),
+    )
+    monkeypatch.setattr(BackgroundScheduler, "start", lambda self: None)
 
 
 @pytest.fixture(autouse=True)
@@ -170,7 +185,9 @@ def _restore_live_provider_registry():
     reg = sys.modules.get("provider_hub.registry")
     ext = sys.modules.get("subliminal_patch.extensions")
     if reg is not None:
-        for provider_id in sorted(set(reg._REGISTERED_PROVIDER_HUB_IDS) - before_registered):
+        for provider_id in sorted(
+            set(reg._REGISTERED_PROVIDER_HUB_IDS) - before_registered
+        ):
             reg.unregister_provider_class(provider_id)
         with reg._REGISTRY_GUARD:
             reg._WITHDRAWN_PROVIDER_IDS.intersection_update(before_withdrawn)
@@ -206,7 +223,9 @@ def pytest_runtest_teardown(item, nextitem):
                 detach._PENDING.clear()
     yield
     # A release whose detach never ends is a test that leaked a thread: it fails here, after the fixtures are undone.
-    assert finished, "a release detached by this test was still being detached 30 seconds after it ended"
+    assert finished, (
+        "a release detached by this test was still being detached 30 seconds after it ended"
+    )
 
 
 @pytest.fixture
@@ -247,6 +266,7 @@ def service_kind():
         def validate_manifest(self, manifest, trusted):
             # The shared bundle checks every kind has, so a test plugin can be staged.
             from provider_hub.manifest import validate_plugin_bundle
+
             return validate_plugin_bundle(manifest)
 
     kind = register_kind(RecordingKind())
@@ -277,7 +297,9 @@ def own_process_candidates(monkeypatch):
         parent_of = {}
         for name in names:
             try:
-                with open(f"/proc/{name}/stat", encoding="utf-8", errors="replace") as handle:
+                with open(
+                    f"/proc/{name}/stat", encoding="utf-8", errors="replace"
+                ) as handle:
                     parent_of[name] = handle.read().rsplit(")", 1)[1].split()[1]
             except (OSError, IndexError):
                 continue
@@ -309,9 +331,17 @@ def _keep_the_scrub_registry():
     import sys
 
     scrub = sys.modules.get("secret_store.scrub")
-    names = ("_VALUE_STATE", "_COLLECTED", "_DATABASE_VALUES", "_ADDED_VALUES", "_ADDED_SEQUENCE",
-             "_DECLARED_VALUES")
-    before = {name: getattr(scrub, name) for name in names} if scrub is not None else None
+    names = (
+        "_VALUE_STATE",
+        "_COLLECTED",
+        "_DATABASE_VALUES",
+        "_ADDED_VALUES",
+        "_ADDED_SEQUENCE",
+        "_DECLARED_VALUES",
+    )
+    before = (
+        {name: getattr(scrub, name) for name in names} if scrub is not None else None
+    )
     yield
     after = sys.modules.get("secret_store.scrub")
     if after is None:
