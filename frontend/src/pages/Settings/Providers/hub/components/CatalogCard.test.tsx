@@ -82,6 +82,6 @@ it("identifies a staged rollback on the Subtitle Hub card", async () => {
   expect(screen.queryByText("Update staged")).not.toBeInTheDocument();
   await user.hover(screen.getByText("Pending restart"));
   expect(
-    await screen.findByRole("tooltip", {}, { timeout: 5000 }),
+    await screen.findByRole("tooltip", { hidden: true }, { timeout: 5000 }),
   ).toHaveTextContent("Restart Bazarr+ to activate the staged rollback");
 });
