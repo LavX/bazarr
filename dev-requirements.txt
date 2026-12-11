@@ -10,6 +10,7 @@ pytest-asyncio>=1.4.0
 pytest-cov
 pytest-vcr
 pytest-mock
+pytest-xdist>=3.6.0
 requests-mock
 # Imported directly by tests/subliminal_patch/test_http.py and
 # test_legendasdivx.py to build brotli-encoded fixtures. It reaches the

@@ -30,7 +30,7 @@ def exit_program(status_code):
 
 def check_python_version():
     python_version = platform.python_version_tuple()
-    minimum_py3_tuple = (3, 12, 0)
+    minimum_py3_tuple = (3, 13, 0)
     minimum_py3_str = ".".join(str(i) for i in minimum_py3_tuple)
 
     if int(python_version[0]) < minimum_py3_tuple[0]:

@@ -109,6 +109,7 @@ DEP002 = [
     "pytest-cov",
     "pytest-mock",
     "pytest-vcr",
+    "pytest-xdist",
     "requests-mock",
     "ruff",
     "sympy",

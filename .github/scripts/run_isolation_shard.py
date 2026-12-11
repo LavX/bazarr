@@ -3,11 +3,17 @@
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import glob
+import os
 import pathlib
+import queue
 import shlex
 import subprocess
 import sys
+import threading
+import time
+from urllib.parse import urlsplit, urlunsplit
 import yaml
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -64,6 +70,7 @@ def _extract_pytest_targets(script: str, repo_root: pathlib.Path) -> set[str]:
         "-k",
         "-m",
         "-n",
+        "--dist",
         "-W",
         "-r",
         "--tb",
@@ -154,7 +161,60 @@ def shard_files(
     isolation = (
         discover_isolation_files(repo_root, workflow_path) if files is None else files
     )
-    return isolation[shard - 1 :: total]
+
+    # Balance shards by file size (LPT greedy bin-packing) so large database
+    # suites are spread evenly across CI shards instead of clumping by prefix.
+    def _size(rel_path: str) -> int:
+        try:
+            return (repo_root / rel_path).stat().st_size
+        except OSError:
+            return 1
+
+    ordered = sorted(isolation, key=lambda rel: (-_size(rel), rel))
+    buckets: list[list[str]] = [[] for _ in range(total)]
+    weights = [0] * total
+    for rel in ordered:
+        idx = min(range(total), key=lambda i: (weights[i], len(buckets[i]), i))
+        buckets[idx].append(rel)
+        weights[idx] += _size(rel)
+    return buckets[shard - 1]
+
+
+def _prepare_worker_databases(base_url: str, workers: int) -> list[str]:
+    """Create per-worker PostgreSQL databases so isolated files can run in parallel.
+
+    Falls back to ``[base_url]`` (serial execution) if ``psycopg2`` is not
+    available or database creation fails.
+    """
+    if not base_url or workers <= 1:
+        return [base_url]
+    try:
+        import psycopg2  # type: ignore[import-not-found]
+    except Exception:
+        return [base_url]
+
+    parts = urlsplit(base_url)
+    base_db = (parts.path or "/bazarr_test").lstrip("/") or "bazarr_test"
+    connect_url = urlunsplit(parts._replace(scheme="postgresql"))
+    urls: list[str] = []
+    try:
+        conn = psycopg2.connect(connect_url)
+        conn.autocommit = True
+        try:
+            with conn.cursor() as cur:
+                for idx in range(1, workers + 1):
+                    db_name = f"{base_db}_w{idx}"
+                    cur.execute(
+                        "SELECT 1 FROM pg_database WHERE datname = %s", (db_name,)
+                    )
+                    if cur.fetchone() is None:
+                        cur.execute(f'CREATE DATABASE "{db_name}"')
+                    urls.append(urlunsplit(parts._replace(path=f"/{db_name}")))
+        finally:
+            conn.close()
+    except Exception:
+        return [base_url]
+    return urls
 
 
 def run_shard(
@@ -162,6 +222,7 @@ def run_shard(
     total: int,
     repo_root: pathlib.Path = REPO_ROOT,
     workflow_path: pathlib.Path = WORKFLOW_PATH,
+    workers: int | None = None,
 ) -> int:
     targets = shard_files(
         shard, total, repo_root=repo_root, workflow_path=workflow_path
@@ -169,43 +230,118 @@ def run_shard(
     if not targets:
         print(f"Shard {shard}/{total}: 0 isolated test files assigned.")
         return 0
-    print(f"Shard {shard}/{total}: running {len(targets)} isolated test file(s).")
-    for rel_path in targets:
-        print(f"::group::{rel_path}", flush=True)
-        proc = subprocess.run(
-            [
-                sys.executable,
-                "-m",
-                "pytest",
-                rel_path,
-                "-p",
-                "no:cacheprovider",
-                "-q",
-            ],
-            cwd=repo_root,
-        )
-        print("::endgroup::", flush=True)
-        if proc.returncode != 0:
-            print(
-                f"ERROR: {rel_path} failed with exit code {proc.returncode}",
-                file=sys.stderr,
-                flush=True,
+    requested_workers = (
+        workers if workers is not None else min(4, max(1, os.cpu_count() or 1))
+    )
+    base_pg_url = os.environ.get("BAZARR_PG_TEST_URL", "")
+    if base_pg_url and requested_workers > 1:
+        db_urls = _prepare_worker_databases(base_pg_url, requested_workers)
+        effective_workers = len(db_urls)
+    else:
+        db_urls = [base_pg_url] * max(1, requested_workers)
+        effective_workers = max(1, requested_workers)
+
+    print(
+        f"Shard {shard}/{total}: running {len(targets)} isolated test file(s) "
+        f"with {effective_workers} worker(s).",
+        flush=True,
+    )
+    if effective_workers == 1:
+        for rel_path in targets:
+            print(f"::group::{rel_path}", flush=True)
+            proc = subprocess.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "pytest",
+                    rel_path,
+                    "-p",
+                    "no:cacheprovider",
+                    "-q",
+                ],
+                cwd=repo_root,
             )
-            return proc.returncode
-    return 0
+            print("::endgroup::", flush=True)
+            if proc.returncode != 0:
+                print(
+                    f"ERROR: {rel_path} failed with exit code {proc.returncode}",
+                    file=sys.stderr,
+                    flush=True,
+                )
+                return proc.returncode
+        return 0
+
+    work_q: queue.Queue[str] = queue.Queue()
+    for rel_path in targets:
+        work_q.put(rel_path)
+    print_lock = threading.Lock()
+    first_failure: list[int] = []
+    stop_event = threading.Event()
+
+    def _worker(worker_db_url: str) -> None:
+        env = dict(os.environ)
+        if worker_db_url:
+            env["BAZARR_PG_TEST_URL"] = worker_db_url
+        while not stop_event.is_set():
+            try:
+                rel_path = work_q.get_nowait()
+            except queue.Empty:
+                return
+            started = time.monotonic()
+            proc = subprocess.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "pytest",
+                    rel_path,
+                    "-p",
+                    "no:cacheprovider",
+                    "-q",
+                ],
+                cwd=repo_root,
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            elapsed = time.monotonic() - started
+            with print_lock:
+                print(f"::group::{rel_path} ({elapsed:.1f}s)", flush=True)
+                if proc.stdout:
+                    sys.stdout.write(proc.stdout)
+                if proc.stderr:
+                    sys.stderr.write(proc.stderr)
+                sys.stdout.flush()
+                sys.stderr.flush()
+                print("::endgroup::", flush=True)
+                if proc.returncode != 0:
+                    print(
+                        f"ERROR: {rel_path} failed with exit code {proc.returncode}",
+                        file=sys.stderr,
+                        flush=True,
+                    )
+                    if not first_failure:
+                        first_failure.append(proc.returncode)
+                    stop_event.set()
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=effective_workers) as pool:
+        futures = [pool.submit(_worker, db_url) for db_url in db_urls]
+        for fut in futures:
+            fut.result()
+    return first_failure[0] if first_failure else 0
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--shard", type=int, required=True)
     parser.add_argument("--total", type=int, required=True)
+    parser.add_argument("--workers", type=int, default=None)
     parser.add_argument("--list", action="store_true")
     args = parser.parse_args(argv)
     if args.list:
         for path in shard_files(args.shard, args.total):
             print(path)
         return 0
-    return run_shard(args.shard, args.total)
+    return run_shard(args.shard, args.total, workers=args.workers)
 
 
 if __name__ == "__main__":

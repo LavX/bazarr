@@ -2,7 +2,7 @@
 
 ## Tools required
 
-- Python 3.12+ (3.15 recommended, matches Docker image)
+- Python 3.13+ (3.15 recommended, matches Docker image)
 - Node.js (version in `frontend/.nvmrc`)
 - Git
 - Docker and Docker Compose (for integration testing)
@@ -109,7 +109,7 @@ Before you open a pull request, run the checks CI will run, in parallel:
 
 ```bash
 scripts/ci/run-local.sh                  # everything
-scripts/ci/run-local.sh --backend-only   # or --frontend-only, or --python 3.12
+scripts/ci/run-local.sh --backend-only   # or --frontend-only, or --python 3.13
 ```
 
 It needs Docker for a throwaway PostgreSQL. [docs/agents/ci.md](docs/agents/ci.md)

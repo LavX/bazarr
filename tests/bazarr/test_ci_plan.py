@@ -269,7 +269,7 @@ def test_the_hero_renders_whenever_the_change_is_unknown_or_a_release(
     assert _plan(event, base, changed)["hero"] is True
 
 
-@pytest.mark.parametrize("image", ["", "3.11", "4.0"])
+@pytest.mark.parametrize("image", ["", "3.12", "4.0"])
 def test_an_image_version_outside_the_matrix_runs_the_full_matrix(image):
     assert (
         _plan("pull_request", "development", ["bazarr/main.py"], image)["python"]

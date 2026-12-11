@@ -47,7 +47,7 @@ REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
 
 # Every version the backend supports. The Docker image's version must be one
 # of them; the guard checks that too.
-FULL_MATRIX = ("3.12", "3.13", "3.14", "3.15")
+FULL_MATRIX = ("3.13", "3.14", "3.15")
 
 # What counts as documentation. fnmatch semantics, so `*` crosses directories.
 DOCS_PATTERNS = (

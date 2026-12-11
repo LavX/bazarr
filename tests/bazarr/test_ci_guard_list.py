@@ -250,6 +250,7 @@ _PYTEST_VALUE_OPTIONS = {
     "-k",
     "-m",
     "-n",
+    "--dist",
     "-W",
     "-r",
     "--tb",
@@ -4111,7 +4112,7 @@ def _add_python_version(workflow: dict) -> dict:
     matrix = _test_bearing_job(workflow)["strategy"]["matrix"]
     versions = matrix["python-version"]
     if versions == _PLANNED_MATRIX:
-        versions = ["3.12", "3.13", "3.14", "3.15"]
+        versions = ["3.13", "3.14", "3.15"]
     assert isinstance(versions, list), (
         f"the matrix is {versions!r}, re-anchor this case"
     )

@@ -441,7 +441,7 @@ jobs:
 
       - name: pytest dependency, Provider Hub, and Subliminal rebase guards
         run: |
-          pytest \
+          pytest -n auto --dist loadfile \
             tests/bazarr/test_pretty_date.py \
             tests/bazarr/test_connection_tester.py \
             tests/bazarr/test_database_sqlite_maintenance.py \
@@ -592,7 +592,8 @@ jobs:
         env:
           BAZARR_REQUIRE_SANDBOX_TESTS: "1"
         run: |
-          pytest tests/bazarr/test_plugin_sandbox_launcher.py \
+          pytest -n auto --dist loadfile \
+            tests/bazarr/test_plugin_sandbox_launcher.py \
             tests/bazarr/test_provider_hub_provider_sandbox.py \
             -v --tb=short
 
@@ -627,7 +628,7 @@ jobs:
         # test_rar_extraction_production_config.py asserts the configuration
         # directly rather than leaving it to collection order.
         run: |
-          pytest \
+          pytest -n auto --dist loadfile \
             tests/bazarr/test_anti_captcha_config.py \
             tests/bazarr/test_app_notifier.py \
             tests/bazarr/test_auto_translation_profile.py \

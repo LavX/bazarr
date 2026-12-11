@@ -4,7 +4,7 @@
 # New rules are baselined with `# noqa` on the existing offenders so
 # this PR is regression prevention only, not a cleanup pass. Future
 # PRs may remove specific noqa lines as offenders are fixed.
-target-version = "py312"
+target-version = "py313"
 
 # Vendored or generated trees. We do not own these and do not lint them.
 extend-exclude = [
