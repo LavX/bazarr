@@ -174,6 +174,8 @@ def test_wanted_missing_query_is_untouched_and_the_flag_query_is_separate(
             TableEpisodes.episode,
             TableEpisodes.title.label("episodeTitle"),
             TableShows.seriesType,
+            TableEpisodes.whisper_fallback,
+            TableShows.whisper_fallback.label("series_whisper_fallback"),
         )
         .select_from(TableEpisodes)
         .join(TableShows)
