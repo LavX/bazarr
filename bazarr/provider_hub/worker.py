@@ -51,7 +51,23 @@ _MAX_HOST_CALLS_PER_REQUEST = 16
 # What the host sends back. Bounded so that answers cannot fill a pipe the worker does not read, and
 # writing one is bounded in time as well: a worker that does not read within this long is ended.
 _MAX_HOST_REPLY_PAYLOAD_BYTES = 32 * 1024
+_MAX_HOST_REPLY_PAYLOAD_BYTES_BY_CAPABILITY = {
+    "host.translation.v1": 16 * 1024 * 1024,
+}
 _HOST_REPLY_WRITE_SECONDS = 10.0
+_HOST_REPLY_WRITE_CHUNK_CHARS = 64 * 1024
+
+
+def _max_host_reply_payload_bytes(capability: str) -> int:
+    return _MAX_HOST_REPLY_PAYLOAD_BYTES_BY_CAPABILITY.get(
+        capability, _MAX_HOST_REPLY_PAYLOAD_BYTES
+    )
+
+
+def _host_reply_write_timeout(text_len: int) -> float:
+    if text_len <= _MAX_HOST_REPLY_PAYLOAD_BYTES:
+        return _HOST_REPLY_WRITE_SECONDS
+    return max(_HOST_REPLY_WRITE_SECONDS, _HOST_REPLY_WRITE_SECONDS + (text_len / (512 * 1024)))
 # What the stdout reader may hold ahead of the request thread, by bytes and by pieces. Past either it
 # stops reading, so the pipe fills and the worker's own writes wait: a worker cannot grow the host's
 # memory by writing while nothing is consuming (during a host call, or between requests). A reply is
@@ -1508,15 +1524,19 @@ class ProviderWorkerClient:
 
         def write():
             try:
-                process.stdin.write(text)
-                process.stdin.flush()
+                for offset in range(0, len(text), _HOST_REPLY_WRITE_CHUNK_CHARS):
+                    if getattr(self, "_closed", False) or getattr(self, "_cut_process", None) is process:
+                        break
+                    process.stdin.write(text[offset:offset + _HOST_REPLY_WRITE_CHUNK_CHARS])
+                    process.stdin.flush()
             except BaseException as error:  # reported by the caller
                 cut = isinstance(error, BrokenPipeError) and getattr(self, "_cut_process", None) is process
                 failures.append((error, cut))
 
         thread = threading.Thread(target=write, name="provider-host-reply", daemon=True)
         thread.start()
-        thread.join(max(0.0, min(_HOST_REPLY_WRITE_SECONDS, deadline - time.monotonic())))
+        write_budget = _host_reply_write_timeout(len(text))
+        thread.join(max(0.0, min(write_budget, deadline - time.monotonic())))
         if thread.is_alive():
             self._kill_worker()
             thread.join(5.0)
@@ -1571,8 +1591,9 @@ class ProviderWorkerClient:
         result = outcome.get("payload")
         if not isinstance(result, dict):
             return failure("failed", "The host could not do that.")
+        max_reply_bytes = _max_host_reply_payload_bytes(capability)
         try:
-            too_large = len(json.dumps(result, separators=(",", ":"))) > _MAX_HOST_REPLY_PAYLOAD_BYTES
+            too_large = len(json.dumps(result, separators=(",", ":"))) > max_reply_bytes
         except (TypeError, ValueError):
             too_large = True
         if too_large:

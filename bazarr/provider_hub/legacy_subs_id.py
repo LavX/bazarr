@@ -70,6 +70,7 @@ LEGACY_ID_CLASS: dict[str, str] = {
     # id, which only the site's feed can give back.
     "animetosho": LOST,
     "assrt": DERIVABLE,  # needs the site's own language code
+    "autotranslate": PREFIX,
     "avistaz": DERIVABLE,
     "betaseries": DERIVED,
     "bsplayer": DERIVED,
