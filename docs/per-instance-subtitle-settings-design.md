@@ -227,8 +227,9 @@ use_pp = settings.general.use_postprocessing
 to:
 
 ```python
-use_pp = resolve_subtitle_setting(arr_instance_id, "general.use_postprocessing",
-                                  settings.general.use_postprocessing)
+use_pp = resolve_subtitle_setting(
+    arr_instance_id, "general.use_postprocessing", settings.general.use_postprocessing
+)
 ```
 
 For subzero mods, `bazarr/subtitles/tools/mods.py::get_subzero_mods()` becomes the

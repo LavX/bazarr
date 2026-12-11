@@ -37,27 +37,46 @@ function stripDelimited(
 ): string {
   let out = "";
   let pos = 0;
+  const closeFirst = close[0];
   while (pos < text.length) {
     const start = text.indexOf(open, pos);
     if (start === -1) {
       out += text.slice(pos);
       break;
     }
-    const end = text.indexOf(close, start + open.length);
+    const searchFrom = start + open.length;
+    if (!multiline) {
+      let end = -1;
+      let lineEnd = text.length;
+      for (let i = searchFrom; i < text.length; i += 1) {
+        const ch = text[i];
+        if (ch === "\n" || ch === "\r") {
+          lineEnd = i;
+          break;
+        }
+        if (
+          ch === closeFirst &&
+          (close.length === 1 || text.startsWith(close, i))
+        ) {
+          end = i;
+          break;
+        }
+      }
+      if (end === -1) {
+        out += text.slice(pos, lineEnd);
+        pos = lineEnd;
+        continue;
+      }
+      if (start > pos) {
+        out += text.slice(pos, start);
+      }
+      pos = end + close.length;
+      continue;
+    }
+    const end = text.indexOf(close, searchFrom);
     if (end === -1) {
       out += text.slice(pos);
       break;
-    }
-    if (!multiline) {
-      const nlIdx = text.indexOf("\n", start + open.length);
-      const crIdx = text.indexOf("\r", start + open.length);
-      const breakIdx =
-        nlIdx !== -1 && (crIdx === -1 || nlIdx < crIdx) ? nlIdx : crIdx;
-      if (breakIdx !== -1 && breakIdx < end) {
-        out += text.slice(pos, start + open.length);
-        pos = start + open.length;
-        continue;
-      }
     }
     if (start > pos) {
       out += text.slice(pos, start);

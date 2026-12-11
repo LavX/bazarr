@@ -46,6 +46,30 @@ describe("Linear-time regex/string rewrites on 50k+ pathological inputs", () => 
       },
       { text: "." },
     ]);
+
+    const evilParens20k = ")".repeat(20000);
+    const evilUrl20k = "https://example.invalid/" + evilParens20k;
+    expect(
+      assertFast(() => splitLinks(evilUrl20k), "splitLinks 20k )"),
+    ).toEqual([
+      {
+        link: "https://example.invalid/",
+        text: "https://example.invalid/",
+      },
+      { text: evilParens20k },
+    ]);
+
+    const evilParens100k = ")".repeat(100000);
+    const evilUrl100k = "https://example.invalid/" + evilParens100k;
+    expect(
+      assertFast(() => splitLinks(evilUrl100k), "splitLinks 100k )"),
+    ).toEqual([
+      {
+        link: "https://example.invalid/",
+        text: "https://example.invalid/",
+      },
+      { text: evilParens100k },
+    ]);
   });
 
   it("handles normalizeBaseUrl slashes in linear time", () => {
@@ -113,6 +137,32 @@ describe("Linear-time regex/string rewrites on 50k+ pathological inputs", () => 
     expect(assertFast(() => fixRemoveHI(evilNewlines), "fixRemoveHI\\n")).toBe(
       "",
     );
+
+    const evilMultilineBrackets = "[a\n".repeat(33000) + "]";
+    const evilMultilineParens = "(a\n".repeat(33000) + ")";
+    const evilRepeatedPairs = "[a]".repeat(33000);
+    const evilSingleLineUnclosed = "[".repeat(50000) + "\n]";
+    expect(
+      assertFast(
+        () => fixRemoveHI(evilMultilineBrackets),
+        "fixRemoveHI multiline [",
+      ),
+    ).toBe(evilMultilineBrackets);
+    expect(
+      assertFast(
+        () => fixRemoveHI(evilMultilineParens),
+        "fixRemoveHI multiline (",
+      ),
+    ).toBe(evilMultilineParens);
+    expect(
+      assertFast(() => fixRemoveHI(evilRepeatedPairs), "fixRemoveHI [a]*33k"),
+    ).toBe("");
+    expect(
+      assertFast(
+        () => fixRemoveHI(evilSingleLineUnclosed),
+        "fixRemoveHI [*50k\\n]",
+      ),
+    ).toBe(evilSingleLineUnclosed);
     expect(fixRemoveHI("[cough] - Hello\n(sigh)\n♪ la ♪")).toBe("Hello");
 
     const cues: Cue[] = [

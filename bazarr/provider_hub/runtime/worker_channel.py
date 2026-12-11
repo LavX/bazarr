@@ -133,13 +133,8 @@ class Operation:
         """
         if self.finished.is_set():
             raise HostCallFailed(Codes.INVALID_REQUEST, "the request has finished")
-        return self._channel.call(
-            name,
-            params,
-            request_id=self.id,
-            timeout=timeout,
-            cancelled=self.cancelled if cancellable else None,
-        )
+        return self._channel.call(name, params, request_id=self.id, timeout=timeout,
+                                  cancelled=self.cancelled if cancellable else None)
 
     def sandbox_blocked(self, target, errno=None):
         if self.finished.is_set():
@@ -281,7 +276,7 @@ class _WakeableOutput:
             try:
                 if fd is None:
                     raise BrokenPipeError("output closed")
-                view = view[os.write(fd, view) :]
+                view = view[os.write(fd, view):]
                 continue
             except BlockingIOError:
                 pass
@@ -340,25 +335,12 @@ class WorkerChannel:
     stream.
     """
 
-    def __init__(
-        self,
-        handler,
-        *,
-        kinds,
-        protocols=None,
-        max_in_flight=frames.DEFAULT_MAX_IN_FLIGHT,
-        worker=None,
-        stdin=None,
-        stdout=None,
-        redirect_stdout=True,
-        heartbeat_interval=None,
-        wait_grace=5.0,
-    ):
+    def __init__(self, handler, *, kinds, protocols=None, max_in_flight=frames.DEFAULT_MAX_IN_FLIGHT,
+                 worker=None, stdin=None, stdout=None, redirect_stdout=True,
+                 heartbeat_interval=None, wait_grace=5.0):
         self._handler = handler
         self._kinds = list(kinds)
-        self._protocols = protocols or [
-            {"major": frames.PROTOCOL_MAJOR, "minor": frames.PROTOCOL_MINOR}
-        ]
+        self._protocols = protocols or [{"major": frames.PROTOCOL_MAJOR, "minor": frames.PROTOCOL_MINOR}]
         self._max_in_flight = max_in_flight
         self._worker = worker or {}
         self._heartbeat_interval = heartbeat_interval
@@ -372,9 +354,7 @@ class WorkerChannel:
             stdin, stdout = self._take_stdio(redirect_stdout)
         # The channel owns both streams from here on and releases them when run() ends.
         self._input = _WakeableInput(stdin)
-        self._reader = frames.FrameReader(
-            self._input, {frames.FRAME_CONTROL: frames.HANDSHAKE_CONTROL_BYTES}
-        )
+        self._reader = frames.FrameReader(self._input, {frames.FRAME_CONTROL: frames.HANDSHAKE_CONTROL_BYTES})
         self._output = _WakeableOutput(stdout)
         self._writer = frames.FrameWriter(self._output, sender="worker")
         self._reader_thread = None
@@ -441,9 +421,7 @@ class WorkerChannel:
         # JSON, NaN, over the cap) is the sender's problem and raises as it is,
         # to reach the per-request error reply. Only a failed write means the
         # transport is gone.
-        data = frames.pack_control(
-            message, self._writer.caps[frames.FRAME_CONTROL], sender="worker"
-        )
+        data = frames.pack_control(message, self._writer.caps[frames.FRAME_CONTROL], sender="worker")
         try:
             self._writer.write_packed(data)
         except (OSError, ValueError) as error:
@@ -451,10 +429,7 @@ class WorkerChannel:
             raise ChannelClosed(str(error)) from error
         if message.get("t") == frames.RES:
             with self._lock:
-                if (
-                    message.get("id") in self._operations
-                    or message.get("id") in self._transmitting
-                ):
+                if message.get("id") in self._operations or message.get("id") in self._transmitting:
                     self._replied.add(message["id"])
 
     def call(self, name, params=None, request_id=None, timeout=60.0, cancelled=None):
@@ -473,16 +448,11 @@ class WorkerChannel:
         try:
             self._send(message)
             deadline = time.monotonic() + timeout
-            while not slot["event"].wait(
-                0.05 if cancelled is not None else max(0.0, deadline - time.monotonic())
-            ):
+            while not slot["event"].wait(0.05 if cancelled is not None else max(0.0, deadline - time.monotonic())):
                 if cancelled is not None and cancelled.is_set():
                     raise OperationCancelled("cancelled")
                 if time.monotonic() >= deadline:
-                    raise HostCallFailed(
-                        Codes.TIMEOUT,
-                        "host did not answer %s in %.1fs" % (name, timeout),
-                    )
+                    raise HostCallFailed(Codes.TIMEOUT, "host did not answer %s in %.1fs" % (name, timeout))
         finally:
             with self._lock:
                 self._pending_calls.pop(cid, None)
@@ -492,11 +462,8 @@ class WorkerChannel:
         if ack["ok"]:
             return ack.get("result") or {}
         error = ack["error"]
-        raise HostCallFailed(
-            error.get("code") or Codes.HOST_CALL_FAILED,
-            error.get("message") or "",
-            error.get("retryable") is True,
-        )
+        raise HostCallFailed(error.get("code") or Codes.HOST_CALL_FAILED, error.get("message") or "",
+                             error.get("retryable") is True)
 
     def sandbox_blocked(self, target, errno=None, request_id=None):
         message = {"t": frames.SANDBOX_BLOCKED, "target": target}
@@ -557,11 +524,7 @@ class WorkerChannel:
             if thread is self._reader_thread and not interruptible:
                 # A blocking read cannot be woken: the reader is abandoned, not waited for.
                 continue
-            if (
-                thread is not None
-                and thread.is_alive()
-                and thread is not threading.current_thread()
-            ):
+            if thread is not None and thread.is_alive() and thread is not threading.current_thread():
                 thread.join(timeout=2.0)
         if interruptible:
             self._input.close()
@@ -639,25 +602,17 @@ class WorkerChannel:
             raise frames.MalformedFrame("host sent data before welcome")
         message = frames.decode_control(body, "host")
         if message["t"] == frames.REJECT:
-            raise frames.MalformedFrame(
-                "host rejected the worker: %s" % message["message"]
-            )
+            raise frames.MalformedFrame("host rejected the worker: %s" % message["message"])
         if message["t"] != frames.WELCOME:
             raise frames.MalformedFrame("expected welcome")
         self.session = message["session"]
-        self.protocol = (
-            message["protocol"].get("major"),
-            message["protocol"].get("minor"),
-        )
+        self.protocol = (message["protocol"].get("major"), message["protocol"].get("minor"))
         self.kind = message.get("kind")
         limits = message["limits"]
         if self._heartbeat_interval is None:
             interval = limits.get("heartbeat_interval_ms")
-            self._heartbeat_interval = (
-                interval / 1000.0
-                if isinstance(interval, int) and interval > 0
+            self._heartbeat_interval = interval / 1000.0 if isinstance(interval, int) and interval > 0 \
                 else frames.DEFAULT_HEARTBEAT_INTERVAL
-            )
         limit = limits.get("max_result_bytes")
         if isinstance(limit, int) and not isinstance(limit, bool) and limit > 0:
             self._result_limit = limit
@@ -670,9 +625,7 @@ class WorkerChannel:
             self._start_operation(message)
         elif kind == frames.CANCEL:
             with self._lock:
-                operation = self._operations.get(
-                    message["id"]
-                ) or self._transmitting.get(message["id"])
+                operation = self._operations.get(message["id"]) or self._transmitting.get(message["id"])
             if operation is not None:
                 operation.cancel_reason = message.get("reason")
                 operation.cancelled.set()
@@ -702,9 +655,7 @@ class WorkerChannel:
         req_id = message["id"]
         self._remember_secrets(message)
         if self._stopping.is_set():
-            self._respond_error(
-                req_id, OperationError(Codes.SHUTTING_DOWN, "worker is shutting down")
-            )
+            self._respond_error(req_id, OperationError(Codes.SHUTTING_DOWN, "worker is shutting down"))
             return
         with self._lock:
             if req_id in self._operations or req_id in self._transmitting:
@@ -718,20 +669,13 @@ class WorkerChannel:
         if busy is not None:
             self._respond_error(req_id, OperationError(busy, "request refused"))
             return
-        thread = threading.Thread(
-            target=self._run_operation, args=(operation,), daemon=True
-        )
+        thread = threading.Thread(target=self._run_operation, args=(operation,), daemon=True)
         try:
             thread.start()
         except Exception:
             # No thread, no reply: tell the host now instead of leaving it waiting.
             self._forget(operation)
-            self._respond_error(
-                req_id,
-                OperationError(
-                    Codes.PLUGIN_ERROR, "the operation could not be started"
-                ),
-            )
+            self._respond_error(req_id, OperationError(Codes.PLUGIN_ERROR, "the operation could not be started"))
             return
         with self._lock:
             self._threads = [t for t in self._threads if t.is_alive()]
@@ -774,10 +718,7 @@ class WorkerChannel:
                 if not isinstance(result, dict):
                     # Not the host's protocol violation: this request's failure.
                     raise OperationError(
-                        Codes.PLUGIN_ERROR,
-                        "the operation returned %s, not an object"
-                        % type(result).__name__,
-                    )
+                        Codes.PLUGIN_ERROR, "the operation returned %s, not an object" % type(result).__name__)
                 reply = ("ok", result, data)
             except OperationCancelled:
                 reply = ("error", OperationError(Codes.CANCELLED, "cancelled"))
@@ -821,16 +762,8 @@ class WorkerChannel:
             with self._lock:
                 replied = operation.id in self._replied
             if not replied:
-                self._send(
-                    {
-                        "t": frames.RES,
-                        "id": operation.id,
-                        "ok": False,
-                        "error": frames.error_object(
-                            Codes.PLUGIN_ERROR, "the operation ended without a reply"
-                        ),
-                    }
-                )
+                self._send({"t": frames.RES, "id": operation.id, "ok": False,
+                            "error": frames.error_object(Codes.PLUGIN_ERROR, "the operation ended without a reply")})
         except BaseException:
             # Nothing more can be said for this request: end the channel so the
             # host sees the worker go instead of waiting.
@@ -853,9 +786,7 @@ class WorkerChannel:
                     self._respond_error(operation.id, reply[1])
             except OperationCancelled:
                 # Cancelled while the result was being sent: stop, and say so.
-                self._respond_error(
-                    operation.id, OperationError(Codes.CANCELLED, "cancelled")
-                )
+                self._respond_error(operation.id, OperationError(Codes.CANCELLED, "cancelled"))
         except ChannelClosed:
             pass
 
@@ -869,23 +800,12 @@ class WorkerChannel:
             cap = self._result_limit
         size = len(data) + len(frames.encode_control(result))
         if size > cap:
-            raise OperationError(
-                Codes.RESULT_TOO_LARGE,
-                "result is %d bytes, the request allows %d" % (size, cap),
-            )
+            raise OperationError(Codes.RESULT_TOO_LARGE, "result is %d bytes, the request allows %d" % (size, cap))
         message = {"t": frames.RES, "id": operation.id, "ok": True, "result": result}
         if data:
             # A cancel is honoured between chunks, not only before the transfer.
-            chunks, total = self._writer.write_data(
-                operation.id, data, before_chunk=operation.check_cancelled
-            )
-            message.update(
-                {
-                    "chunks": chunks,
-                    "bytes": total,
-                    "sha256": hashlib.sha256(data).hexdigest(),
-                }
-            )
+            chunks, total = self._writer.write_data(operation.id, data, before_chunk=operation.check_cancelled)
+            message.update({"chunks": chunks, "bytes": total, "sha256": hashlib.sha256(data).hexdigest()})
         self._send(message)
 
     def _respond_error(self, req_id, error):
@@ -910,36 +830,17 @@ class WorkerChannel:
         try:
             if isinstance(error, OperationError):
                 retry_after = error.retry_after
-                if (
-                    not isinstance(retry_after, (int, float))
-                    or isinstance(retry_after, bool)
-                    or retry_after != retry_after
-                    or retry_after in (float("inf"), float("-inf"))
-                ):
+                if not isinstance(retry_after, (int, float)) or isinstance(retry_after, bool) \
+                        or retry_after != retry_after or retry_after in (float("inf"), float("-inf")):
                     retry_after = None
-                payload = frames.error_object(
-                    clean(error.code, _CODE_LIMIT),
-                    clean(error.message, _MESSAGE_LIMIT),
-                    retryable=error.retryable is True,
-                    retry_after=retry_after,
-                )
+                payload = frames.error_object(clean(error.code, _CODE_LIMIT), clean(error.message, _MESSAGE_LIMIT),
+                                              retryable=error.retryable is True, retry_after=retry_after)
             else:
-                full = clean(
-                    "".join(
-                        traceback.format_exception(
-                            type(error), error, error.__traceback__
-                        )
-                    ),
-                    1 << 20,
-                )
+                full = clean("".join(traceback.format_exception(type(error), error, error.__traceback__)), 1 << 20)
                 tail = full[-_TRACEBACK_LIMIT:]
                 print(tail, file=sys.stderr, flush=True)
-                payload = frames.error_object(
-                    Codes.PLUGIN_ERROR,
-                    clean(str(error), _MESSAGE_LIMIT),
-                    class_name=clean(type(error).__name__, _CODE_LIMIT),
-                    traceback=tail,
-                )
+                payload = frames.error_object(Codes.PLUGIN_ERROR, clean(str(error), _MESSAGE_LIMIT),
+                                              class_name=clean(type(error).__name__, _CODE_LIMIT), traceback=tail)
             self._send({"t": frames.RES, "id": req_id, "ok": False, "error": payload})
         except ChannelClosed:
             raise
@@ -947,16 +848,8 @@ class WorkerChannel:
             # An error object whose text raises SystemExit is still only a failed reply.
             if _passes_through(caught):
                 raise
-            self._send(
-                {
-                    "t": frames.RES,
-                    "id": req_id,
-                    "ok": False,
-                    "error": frames.error_object(
-                        Codes.PLUGIN_ERROR, "the error reply could not be sent"
-                    ),
-                }
-            )
+            self._send({"t": frames.RES, "id": req_id, "ok": False,
+                        "error": frames.error_object(Codes.PLUGIN_ERROR, "the error reply could not be sent")})
 
     def _heartbeat_loop(self):
         try:
@@ -988,18 +881,12 @@ class WorkerChannel:
         settles usage after its cancel is not left waiting.
         """
         with self._lock:
-            running = list(self._operations.values()) + list(
-                self._transmitting.values()
-            )
+            running = list(self._operations.values()) + list(self._transmitting.values())
             threads = list(self._threads)
         for operation in running:
             operation.cancel_reason = "shutdown"
             operation.cancelled.set()
-        grace = (
-            self._shutdown_grace
-            if self._shutdown_grace is not None
-            else self._wait_grace
-        )
+        grace = self._shutdown_grace if self._shutdown_grace is not None else self._wait_grace
         deadline = time.monotonic() + grace
         for thread in threads:
             thread.join(timeout=max(0.0, deadline - time.monotonic()))
@@ -1044,12 +931,11 @@ _BYE_FLOOR = 0.25
 
 def _rss_kb():
     try:
-        with open(
-            "/proc/self/status", "r", encoding="ascii", errors="replace"
-        ) as handle:
+        with open("/proc/self/status", "r", encoding="ascii", errors="replace") as handle:
             for line in handle:
                 if line.startswith("VmRSS:"):
                     return int(line.split()[1])
     except (OSError, ValueError, IndexError):
         return None
     return None
+

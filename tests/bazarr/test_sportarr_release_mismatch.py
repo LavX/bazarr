@@ -69,7 +69,7 @@ def test_sports_events_are_identified_by_path_not_an_upstream_id():
     from subtitles import mismatch
 
     source = inspect.getsource(mismatch._resolve_media_id)
-    assert "if media_type == 'sports':" in source
+    assert 'if media_type == "sports":' in source
     assert "_resolve_media_id_by_path(media_type, video, arr_instance_id)" in source
 
 
@@ -79,7 +79,7 @@ def test_the_path_resolver_knows_the_sports_table():
     from subtitles import mismatch
 
     source = inspect.getsource(mismatch._resolve_media_id_by_path)
-    assert "TableSportsEvents, 'sports'" in source
+    assert 'TableSportsEvents, "sports"' in source
 
 
 def test_the_mismatch_notification_uses_the_sports_notifier():

@@ -47,7 +47,10 @@ def _validate_service_url(raw_url):
     cleaned = raw_url.strip().rstrip("/")
     if not cleaned:
         return None, None
-    parsed = urllib.parse.urlsplit(cleaned)
+    try:
+        parsed = urllib.parse.urlsplit(cleaned)
+    except ValueError:
+        return None, "Translator service URL must be a valid HTTP or HTTPS URL"
     if parsed.scheme.lower() not in {"http", "https"}:
         return None, "Translator service URL must use http:// or https://"
     if not parsed.hostname:

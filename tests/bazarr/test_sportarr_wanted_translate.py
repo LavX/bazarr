@@ -26,11 +26,12 @@ def test_the_search_loop_translates_before_searching_providers():
     """Falling through to a provider search after queueing a translation would
     download the very subtitle the translation is producing."""
     import inspect
+    import re
 
     from sportarr import automatic
 
-    source = inspect.getsource(automatic.search_event)
-    translate_at = source.index("translate_from_existing(context, code")
+    source = re.sub(r"\s+", " ", inspect.getsource(automatic.search_event))
+    translate_at = source.index("translate_from_existing( context, code")
     pool_at = source.index('_init_pool("sports"')
     assert translate_at < pool_at
     # A queued translation must end the iteration for that language.
@@ -41,22 +42,24 @@ def test_the_search_loop_translates_before_searching_providers():
 def test_a_translate_failure_falls_back_to_a_provider_search():
     """A broken translator must not make the language unobtainable."""
     import inspect
+    import re
 
     from sportarr import automatic
 
-    source = inspect.getsource(automatic.search_event)
-    translate_at = source.index("translate_from_existing(context, code")
+    source = re.sub(r"\s+", " ", inspect.getsource(automatic.search_event))
+    translate_at = source.index("translate_from_existing( context, code")
     following = source[translate_at:]
     assert "except Exception:" in following[: following.index("language_set =")]
 
 
 def test_cancellation_is_not_swallowed_as_a_translate_failure():
     import inspect
+    import re
 
     from sportarr import automatic
 
-    source = inspect.getsource(automatic.search_event)
-    translate_at = source.index("translate_from_existing(context, code")
+    source = re.sub(r"\s+", " ", inspect.getsource(automatic.search_event))
+    translate_at = source.index("translate_from_existing( context, code")
     following = source[translate_at:]
     window = following[: following.index("language_set =")]
     assert window.index("except JobCancelled:") < window.index("except Exception:")

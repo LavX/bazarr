@@ -505,7 +505,7 @@ def test_the_shared_sports_reads_require_an_enabled_owner(module_name, function_
     # predicate rather than on a branch marker that appears more than once.
     assert "TableSportsEvents.arr_instance_id == TableArrInstances.id" in source
     assert "TableArrInstances.enabled == 1" in source
-    assert "TableArrInstances.kind == 'sportarr'" in source
+    assert 'TableArrInstances.kind == "sportarr"' in source
 
 
 def test_the_league_bundle_requires_an_enabled_owner():
@@ -673,7 +673,7 @@ def test_the_league_patch_returns_no_body_with_204():
     from api.sports import leagues
 
     source = inspect.getsource(leagues.SportsLeague.patch)
-    assert "return '', 204" in source
+    assert 'return "", 204' in source
     assert "return {}, 204" not in source
 
 
@@ -711,7 +711,7 @@ def test_the_upgradable_endpoint_carries_sports():
     from api.subtitles import batch
 
     source = inspect.getsource(batch.get_upgradable_media_ids)
-    assert "'sports'" in source and "'sportsKeys'" in source
+    assert '"sports"' in source and '"sportsKeys"' in source
     # The early return has to carry the keys too, or the frontend reads
     # undefined the moment upgrades are switched off.
     early = source.split("return")[1]
@@ -844,8 +844,9 @@ def test_the_sports_mismatch_announces_a_sports_event():
     from subtitles import mismatch
 
     source = inspect.getsource(mismatch)
-    index = source.index("event_stream(type='episode-wanted'")
-    assert "media_type == 'sports'" in source[:index][-400:]
+    # Locate the episode-wanted/movie-wanted event_stream call specifically
+    index = source.index('type="episode-wanted"')
+    assert 'media_type == "sports"' in source[:index][-400:]
 
 
 def test_pruned_sports_events_do_not_leave_orphan_mismatches():

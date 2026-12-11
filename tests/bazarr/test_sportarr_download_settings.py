@@ -10,11 +10,14 @@ def test_whisper_fallback_follows_the_setting():
     """It was hardcoded False, on the media type with the worst provider
     coverage, while the UI toggle said otherwise."""
     import inspect
+    import re
 
     from sportarr import automatic
 
-    source = inspect.getsource(automatic)
-    assert "fallback_allowed=settings.general.use_whisper_fallback" in source
+    source = re.sub(r"\s+", " ", inspect.getsource(automatic))
+    assert "resolve_whisper_fallback(" in source
+    assert "use_whisper_fallback" in source
+    assert '"fallback_allowed": fallback_allowed' in source
     assert "fallback_allowed=False" not in source
 
 

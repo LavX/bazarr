@@ -140,24 +140,26 @@ def test_indexer_writes_audio_language_before_computing_missing():
     run stays wanted instead of being committed with an empty missing list.
     """
     import inspect
+    import re
 
     from subtitles.indexer import sports
 
-    source = inspect.getsource(sports.store_subtitles_sports)
-    audio_at = source.index("row.audio_language = str(audio_languages_from_metadata")
-    missing_at = source.index("missing_subtitles_text = str(_missing(")
+    source = re.sub(r"\s+", " ", inspect.getsource(sports.store_subtitles_sports))
+    audio_at = source.index("row.audio_language = str( audio_languages_from_metadata")
+    missing_at = source.index("missing_subtitles_text = str( _missing(")
     assert audio_at < missing_at
 
 
 @pytest.mark.parametrize("flag", [True, False])
 def test_metadata_is_parsed_when_either_embedded_feature_is_on(flag):
     import inspect
+    import re
 
     from subtitles.indexer import sports
 
-    source = inspect.getsource(sports.store_subtitles_sports)
+    source = re.sub(r"\s+", " ", inspect.getsource(sports.store_subtitles_sports))
     assert (
-        "if settings.general.use_embedded_subs or settings.general.parse_embedded_audio_track:"
+        "settings.general.use_embedded_subs or settings.general.parse_embedded_audio_track"
         in source
     )
 

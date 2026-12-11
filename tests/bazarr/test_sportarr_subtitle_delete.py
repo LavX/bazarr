@@ -110,7 +110,7 @@ def test_the_route_exists():
     from api.sports import events
 
     source = inspect.getsource(events)
-    assert "'/sports/events/<int:event_id>/subtitles'" in source
+    assert '"/sports/events/<int:event_id>/subtitles"' in source
     assert "def delete(self, event_id):" in source
 
 
@@ -125,17 +125,22 @@ def test_delete_subtitles_takes_a_sports_event():
 def test_paths_resolve_through_the_owning_instance_mapping():
     """A second Sportarr can mount its media somewhere else entirely."""
     import inspect
+    import re
 
     from subtitles.tools import delete
 
     source = inspect.getsource(delete.delete_subtitles)
-    sports = source[
-        source.index("if media_type == 'sports':") : source.index(
-            "elif media_type == 'series':"
-        )
-    ]
+    sports = re.sub(
+        r"\s+",
+        " ",
+        source[
+            source.index('if media_type == "sports":') : source.index(
+                'elif media_type == "series":'
+            )
+        ],
+    )
     assert 'path_replace_instance(p, arr_instance_id, "sports")' in sports
-    assert 'path_replace_reverse_instance(p, arr_instance_id, "sports")' in sports
+    assert 'path_replace_reverse_instance( p, arr_instance_id, "sports" )' in sports
 
 
 def test_the_event_is_reindexed_and_the_deletion_recorded():
@@ -151,14 +156,15 @@ def test_the_event_is_reindexed_and_the_deletion_recorded():
 def test_a_failed_removal_records_no_history():
     """Logging a deletion that did not happen would put a lie in the history."""
     import inspect
+    import re
 
     from subtitles.tools import delete
 
-    source = inspect.getsource(delete.delete_subtitles)
+    source = re.sub(r"\s+", " ", inspect.getsource(delete.delete_subtitles))
     start = source.index(
-        "removed = _delete_subtitle_file(media_path, pr(subtitles_path)"
+        "removed = _delete_subtitle_file( media_path, pr(subtitles_path)"
     )
-    sports = source[start : source.index("sports_history_log(") + 40]
+    sports = source[start : source.index("sports_history_log(", start) + 40]
     removed_at = sports.index("if not removed:")
     history_at = sports.index("sports_history_log(")
     assert removed_at < history_at
@@ -175,8 +181,8 @@ def test_no_item_level_media_server_refresh_for_sports():
     from subtitles.tools import delete
 
     source = inspect.getsource(delete.delete_subtitles)
-    start = source.rindex("if media_type == 'sports':")
-    sports = source[start : source.index("if media_type == 'series':", start)]
+    start = source.rindex('if media_type == "sports":')
+    sports = source[start : source.index('if media_type == "series":', start)]
     assert "plex" not in sports
     assert "jellyfin" not in sports
 
@@ -188,13 +194,13 @@ def test_sports_delete_publishes_without_a_sportarr_rescan():
     from subtitles.tools import delete
 
     source = inspect.getsource(delete.delete_subtitles)
-    start = source.rindex("if media_type == 'sports':")
-    sports = source[start : source.index("if media_type == 'series':", start)]
+    start = source.rindex('if media_type == "sports":')
+    sports = source[start : source.index('if media_type == "series":', start)]
     assert "notify_rescan" not in sports
-    assert "publication_callback(media_type, media_path, 'delete'," in sports
+    assert 'publication_callback(media_type, media_path, "delete",' in sports
     assert (
         "arr_instance_id)"
-        in sports.split("publication_callback(media_type, media_path, 'delete',")[1]
+        in sports.split('publication_callback(media_type, media_path, "delete",')[1]
     )
 
 
@@ -226,7 +232,7 @@ def test_a_path_outside_the_event_directory_is_refused():
     guard_at = source.index("subtitle_path_within_area(")
     delete_at = source.index("delete_subtitles(")
     assert guard_at < delete_at
-    assert "'Subtitle path is outside the media library.'" in source
+    assert '"Subtitle path is outside the media library."' in source
     # The mapped path is what gets removed, so the mapped path is what has to
     # be contained; checking the stored remote path would prove nothing.
     mapped_at = source.index("path_replace_instance(")

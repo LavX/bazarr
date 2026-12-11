@@ -14,9 +14,9 @@ def test_the_route_exists_and_is_scoped_to_one_league():
     from api.sports import leagues
 
     source = inspect.getsource(leagues)
-    assert "'/sports/leagues/<int:league_id>/sync'" in source
+    assert '"/sports/leagues/<int:league_id>/sync"' in source
     # The whole-instance route stays: it is what the library page's Sync uses.
-    assert "'/sports/leagues/sync'" in source
+    assert '"/sports/leagues/sync"' in source
 
 
 def test_it_refuses_a_league_the_owner_does_not_have():
@@ -26,7 +26,7 @@ def test_it_refuses_a_league_the_owner_does_not_have():
 
     source = inspect.getsource(leagues.SportsLeagueEventSync.post)
     assert "library.get_league(database, league_id, owner) is None" in source
-    assert "'Sports league not found for this owner'" in source
+    assert '"Sports league not found for this owner"' in source
 
 
 def test_the_queued_function_accepts_the_injected_job_id():
@@ -48,11 +48,12 @@ def test_the_queued_function_accepts_the_injected_job_id():
 
 def test_the_route_queues_the_wrapper_not_the_bare_sync():
     import inspect
+    import re
 
     from api.sports import leagues
 
-    source = inspect.getsource(leagues.SportsLeagueEventSync.post)
-    assert "_queue('sync_one_league'" in source
+    source = re.sub(r"\s+", " ", inspect.getsource(leagues.SportsLeagueEventSync.post))
+    assert '_queue( "sync_one_league"' in source or '_queue("sync_one_league"' in source
 
 
 def test_the_job_table_names_a_module_per_function():

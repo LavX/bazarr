@@ -330,7 +330,7 @@ def test_migrated_db_works_with_flipped_orm_models(legacy_db_at_head):
 
     from app.database import TableMovies
 
-    _run_migration(legacy_db_at_head, _CUTOVER)
+    _run_migration(legacy_db_at_head, "head")
     eng = create_engine(f"sqlite:///{legacy_db_at_head}")
     try:
         with Session(eng) as s:

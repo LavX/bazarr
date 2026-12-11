@@ -1109,3 +1109,131 @@ def test_autotranslate_migration_allowlist_and_settings_idempotency():
     legacy_settings["autotranslate"]["timeout"] = 300
     assert migrate_autotranslate_settings(state, legacy_settings) is False
     assert state["installations"]["autotranslate"]["config"]["timeout"] == 1200
+
+
+def test_autotranslate_install_activation_and_startup_migrate_settings(
+    tmp_path, monkeypatch
+):
+    from pathlib import Path
+    import sys
+
+    from app import config
+    from plugin_platform_helpers import provider_manifest_v2
+    from provider_hub import registry, service, startup, state, state_store
+    from provider_hub.kinds import subtitle_provider
+    from provider_hub.manifest import validate_manifest
+
+    hub_dir = tmp_path / "hub"
+    hub_dir.mkdir()
+    raw_bytes = b"class ExampleProvider: pass\n"
+    manifest = provider_manifest_v2(
+        "autotranslate",
+        requires=["host.translation.v1"],
+        file_payloads={"provider.py": raw_bytes},
+    )
+
+    monkeypatch.setenv("BAZARR_DISABLE_PROVIDER_AUTOINSTALL", "true")
+    monkeypatch.setattr(state, "provider_hub_dir", lambda: hub_dir)
+    monkeypatch.setattr(state, "state_file", lambda: hub_dir / "state.json")
+    monkeypatch.setattr(config, "write_config", lambda: True)
+    monkeypatch.setattr(config, "remove_settings_section", lambda *_a: None)
+    monkeypatch.setattr(config.settings.general, "enabled_providers", ["autotranslate"])
+    monkeypatch.setattr(config.settings.general, "disabled_providers", [])
+    monkeypatch.setattr(
+        config.settings.general, "provider_priorities", {"autotranslate": 10}
+    )
+    monkeypatch.setattr(
+        config.settings.autotranslate, "source_priority", "embedded_first"
+    )
+    monkeypatch.setattr(
+        config.settings.autotranslate, "preferred_source_languages", ["es", "en"]
+    )
+    monkeypatch.setattr(
+        config.settings.autotranslate, "allow_any_source_language", False
+    )
+    monkeypatch.setattr(config.settings.autotranslate, "verify_source_language", False)
+    monkeypatch.setattr(config.settings.autotranslate, "hi_fallback", False)
+    monkeypatch.setattr(
+        config.settings.autotranslate, "included_codecs", ["subrip", "ass"]
+    )
+    monkeypatch.setattr(config.settings.autotranslate, "timeout", 900)
+    monkeypatch.setattr(
+        subtitle_provider, "set_bazarr_provider_enabled", lambda *_a, **_kw: True
+    )
+    monkeypatch.setattr(service, "_smoke_validate_worker", lambda *_a, **_kw: None)
+
+    def install_environment(self, *_a, **_kw):
+        env_path = hub_dir / "envs" / "autotranslate"
+        interp = env_path / "bin" / "python"
+        interp.parent.mkdir(parents=True, exist_ok=True)
+        interp.touch()
+        return env_path
+
+    monkeypatch.setattr(service.PluginEnvironment, "install", install_environment)
+    monkeypatch.setattr(
+        service, "validated_interpreter", lambda path, **_kw: Path(sys.executable)
+    )
+    monkeypatch.setattr(registry, "register_provider_class", lambda *_a, **_kw: True)
+    monkeypatch.setattr(
+        registry, "register_active_provider_classes", lambda *_a, **_kw: []
+    )
+    monkeypatch.setattr(
+        "provider_hub.managed_services.start_managed_services", lambda: []
+    )
+
+    validated = validate_manifest(manifest, built_in_provider_ids=set())
+    staged_bundle = hub_dir / "bundles" / "autotranslate" / "1.0.0" / ("a" * 40)
+    staged_bundle.mkdir(parents=True, exist_ok=True)
+    (staged_bundle / "provider.py").write_bytes(raw_bytes)
+
+    def _stage_bundle(_validated, _deadline):
+        return staged_bundle
+
+    try:
+        # 1. Staging/install migrates legacy settings into installation config.
+        service._stage_validated(
+            validated,
+            True,
+            "catalog",
+            "official",
+            _stage_bundle,
+            catalog_list="plugins",
+        )
+        stored_config = state.load_state()["installations"]["autotranslate"]["config"]
+        assert stored_config == {
+            "source_priority": "embedded_first",
+            "preferred_source_languages": "es,en",
+            "allow_any_source_language": False,
+            "verify_source_language": False,
+            "hi_fallback": False,
+            "included_codecs": "subrip,ass",
+            "timeout": 900,
+        }
+
+        # 2. Activation backfills missing keys without overwriting existing values.
+        def remove_one_and_override_timeout(doc: dict) -> None:
+            cfg = doc["installations"]["autotranslate"]["config"]
+            cfg["timeout"] = 1200
+            cfg.pop("hi_fallback", None)
+
+        state.mutate_state(remove_one_and_override_timeout)
+        monkeypatch.setattr(config.settings.autotranslate, "timeout", 300)
+        activation = service.activate_release("autotranslate")
+        assert activation.activated is True
+        stored_config = state.load_state()["installations"]["autotranslate"]["config"]
+        assert stored_config["timeout"] == 1200
+        assert stored_config["hi_fallback"] is False
+
+        # 3. Startup migrates missing keys for already-active installations idempotently.
+        def drop_verify_key(doc: dict) -> None:
+            doc["installations"]["autotranslate"]["config"].pop(
+                "verify_source_language", None
+            )
+
+        state.mutate_state(drop_verify_key)
+        assert startup.start_after_migrations() is True
+        stored_config = state.load_state()["installations"]["autotranslate"]["config"]
+        assert stored_config["verify_source_language"] is False
+        assert stored_config["timeout"] == 1200
+    finally:
+        state_store.reset()

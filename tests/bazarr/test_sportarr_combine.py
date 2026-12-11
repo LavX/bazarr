@@ -11,11 +11,17 @@ changed on disk the combined output could not be rebuilt through Bazarr at all.
 
 def test_the_route_exists_and_is_scoped_to_an_owner():
     import inspect
+    import re
 
     from api.sports import subtitles
 
-    source = inspect.getsource(subtitles.SportsEventSubtitlesCombine)
-    assert '_owner(body.get("arr_instance_id")' in source
+    source = re.sub(
+        r"\s+", " ", inspect.getsource(subtitles.SportsEventSubtitlesCombine)
+    )
+    assert (
+        '_owner( body.get("arr_instance_id")' in source
+        or '_owner(body.get("arr_instance_id")' in source
+    )
     route = inspect.getsource(subtitles)
     assert '"/sports/events/<int:event_id>/subtitles/combine"' in route
 

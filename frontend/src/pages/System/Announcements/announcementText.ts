@@ -130,13 +130,21 @@ function trimUrl(raw: string): string {
   while (end > 0 && TRAILING_URL_PUNCTUATION.has(raw[end - 1])) {
     end -= 1;
   }
-  let url = raw.slice(0, end);
-  const closers = () => (url.match(/\)/g) ?? []).length;
-  const openers = () => (url.match(/\(/g) ?? []).length;
-  while (url.endsWith(")") && closers() > openers()) {
-    url = url.slice(0, -1);
+  let openCount = 0;
+  let closeCount = 0;
+  for (let i = 0; i < end; i += 1) {
+    const ch = raw[i];
+    if (ch === "(") {
+      openCount += 1;
+    } else if (ch === ")") {
+      closeCount += 1;
+    }
   }
-  return url;
+  while (end > 0 && raw[end - 1] === ")" && closeCount > openCount) {
+    end -= 1;
+    closeCount -= 1;
+  }
+  return raw.slice(0, end);
 }
 
 /**

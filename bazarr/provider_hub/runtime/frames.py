@@ -217,16 +217,11 @@ class FrameReader:
         if cap is None:
             raise MalformedFrame(
                 "unknown frame type %d" % ftype,
-                code=Codes.LEGACY_PROTOCOL
-                if first == LEGACY_V1_FIRST_BYTE
-                else Codes.PROTOCOL_ERROR,
+                code=Codes.LEGACY_PROTOCOL if first == LEGACY_V1_FIRST_BYTE else Codes.PROTOCOL_ERROR,
                 type_byte=first,
             )
         if length > cap:
-            raise FrameTooLarge(
-                "frame of %d bytes exceeds the %d byte cap for type %d"
-                % (length, cap, ftype)
-            )
+            raise FrameTooLarge("frame of %d bytes exceeds the %d byte cap for type %d" % (length, cap, ftype))
         body = self._read_exact(length, "body") if length else b""
         return ftype, body
 
@@ -263,14 +258,10 @@ class FrameWriter:
         body = encode_control(message, self._sender)
         cap = self.caps[FRAME_CONTROL]
         if len(body) > cap:
-            raise FrameTooLarge(
-                "control message of %d bytes exceeds the %d byte cap" % (len(body), cap)
-            )
+            raise FrameTooLarge("control message of %d bytes exceeds the %d byte cap" % (len(body), cap))
         self._write(FRAME_CONTROL, body)
 
-    def write_data(
-        self, op_id, data, chunk_size=DEFAULT_CHUNK_BYTES, before_chunk=None
-    ):
+    def write_data(self, op_id, data, chunk_size=DEFAULT_CHUNK_BYTES, before_chunk=None):
         """Send ``data`` as chunks. Returns ``(chunk_count, total_bytes)``.
 
         ``before_chunk``, when given, is called ahead of every chunk and may
@@ -283,9 +274,7 @@ class FrameWriter:
         for start in range(0, len(view), size):
             if before_chunk is not None:
                 before_chunk()
-            self._write(
-                FRAME_DATA, DATA_PREFIX.pack(op_id) + bytes(view[start : start + size])
-            )
+            self._write(FRAME_DATA, DATA_PREFIX.pack(op_id) + bytes(view[start:start + size]))
             count += 1
         return count, len(view)
 
@@ -298,9 +287,7 @@ def pack_control(message, cap=MAX_CONTROL_BYTES, sender=None):
     """
     body = encode_control(message, sender)
     if len(body) > cap:
-        raise FrameTooLarge(
-            "control message of %d bytes exceeds the %d byte cap" % (len(body), cap)
-        )
+        raise FrameTooLarge("control message of %d bytes exceeds the %d byte cap" % (len(body), cap))
     return HEADER.pack(FRAME_CONTROL, len(body)) + body
 
 
@@ -318,9 +305,7 @@ def encode_control(message, sender=None):
             validate_message(message, sender)
         except MalformedFrame as error:
             raise UnencodableFrame(str(error)) from None
-    return json.dumps(
-        message, separators=(",", ":"), allow_nan=False, ensure_ascii=False
-    ).encode("utf-8")
+    return json.dumps(message, separators=(",", ":"), allow_nan=False, ensure_ascii=False).encode("utf-8")
 
 
 def split_data(body):
@@ -328,7 +313,7 @@ def split_data(body):
     if len(body) < DATA_PREFIX.size:
         raise MalformedFrame("data frame shorter than its operation id")
     (op_id,) = DATA_PREFIX.unpack_from(body)
-    return op_id, body[DATA_PREFIX.size :]
+    return op_id, body[DATA_PREFIX.size:]
 
 
 def _is_int(value):
@@ -367,9 +352,7 @@ def is_secrets(value):
     string or bytes would travel unredacted.
     """
     return isinstance(value, dict) and all(
-        isinstance(name, str) and isinstance(item, str) and item
-        for name, item in value.items()
-    )
+        isinstance(name, str) and isinstance(item, str) and item for name, item in value.items())
 
 
 def secret_forms(value):
@@ -410,11 +393,8 @@ def secret_forms(value):
         # dumped once more on its way out.
         add(repr(body)[1:-1])
         add(json.dumps(body)[1:-1])
-    for encoded in (
-        urllib.parse.quote(value, safe=""),
-        urllib.parse.quote(value),
-        urllib.parse.quote_plus(value),
-    ):
+    for encoded in (urllib.parse.quote(value, safe=""), urllib.parse.quote(value),
+                    urllib.parse.quote_plus(value)):
         add(encoded)
         add(re.sub("%[0-9A-F]{2}", lambda m: m.group(0).lower(), encoded))
     return forms
@@ -446,17 +426,9 @@ _REQUIRED = {
 _OPTIONAL = {
     HELLO: {"max_in_flight": _is_int, "worker": _is_dict, "pid": _is_int},
     WELCOME: {"kind": _opt(_is_dict)},
-    REQ: {
-        "deadline_ms": _opt(_is_int),
-        "max_result_bytes": _opt(_is_int),
-        "secrets": _opt(is_secrets),
-    },
+    REQ: {"deadline_ms": _opt(_is_int), "max_result_bytes": _opt(_is_int), "secrets": _opt(is_secrets)},
     CANCEL: {"reason": _opt(_is_str)},
-    PROGRESS: {
-        "fraction": _opt(_is_num),
-        "message": _opt(_is_str),
-        "data": _opt(_is_dict),
-    },
+    PROGRESS: {"fraction": _opt(_is_num), "message": _opt(_is_str), "data": _opt(_is_dict)},
     CALL: {"id": _opt(_is_int)},
     ACK: {"result": _opt(_is_dict), "error": _opt(_is_dict)},
     RES: {
@@ -493,17 +465,9 @@ def validate_message(message, sender):
     for key, check in _OPTIONAL.get(name, {}).items():
         if key in message and not check(message[key]):
             raise MalformedFrame("%s message has an invalid %r" % (name, key))
-    if (
-        name == RES
-        and message["ok"] is False
-        and not isinstance(message.get("error"), dict)
-    ):
+    if name == RES and message["ok"] is False and not isinstance(message.get("error"), dict):
         raise MalformedFrame("a failed res needs an error object")
-    if (
-        name == ACK
-        and message["ok"] is False
-        and not isinstance(message.get("error"), dict)
-    ):
+    if name == ACK and message["ok"] is False and not isinstance(message.get("error"), dict):
         raise MalformedFrame("a failed ack needs an error object")
     return message
 
@@ -558,9 +522,7 @@ def _check_tree(value, outbound):
                 node.encode("utf-8")
             except UnicodeEncodeError:
                 # A lone surrogate (\ud800): the receiver could never read it back.
-                raise problem(
-                    "control frame holds text that is not valid Unicode"
-                ) from None
+                raise problem("control frame holds text that is not valid Unicode") from None
             continue
         if node is None or isinstance(node, (bool, int)):
             continue
@@ -587,11 +549,8 @@ def decode_control(body, sender):
     """Parse one control frame strictly: valid Unicode, finite numbers, unique keys, bounded depth."""
     try:
         message = json.loads(
-            body.decode("utf-8"),
-            parse_constant=_no_constant,
-            parse_float=_finite_float,
-            object_pairs_hook=_no_duplicates,
-        )
+            body.decode("utf-8"), parse_constant=_no_constant, parse_float=_finite_float,
+            object_pairs_hook=_no_duplicates)
     except (UnicodeDecodeError, ValueError, RecursionError) as error:
         # RecursionError: JSON nested deeper than the interpreter allows.
         raise MalformedFrame("control frame is not valid JSON") from error
@@ -599,16 +558,7 @@ def decode_control(body, sender):
     return validate_message(message, sender)
 
 
-def error_object(
-    code,
-    message,
-    *,
-    retryable=False,
-    retry_after=None,
-    class_name=None,
-    traceback=None,
-    errno=None,
-):
+def error_object(code, message, *, retryable=False, retry_after=None, class_name=None, traceback=None, errno=None):
     """The ``error`` object of a failed ``res`` or ``ack``."""
     error = {"code": code, "message": message, "retryable": bool(retryable)}
     if retry_after is not None:

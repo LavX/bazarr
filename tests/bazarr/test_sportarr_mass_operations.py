@@ -22,12 +22,13 @@ from test_sportarr_notifications import sports_refresh_targets  # noqa: F401
 
 def test_the_endpoint_accepts_sports_items():
     import inspect
+    import re
 
     from api.subtitles import batch
 
-    source = inspect.getsource(batch)
-    assert "'sports', 'sportsLeague'" in source
-    assert "'sportsEventId', 'sportsLeagueId'" in source
+    source = re.sub(r"\s+", " ", inspect.getsource(batch))
+    assert '"sports", "sportsLeague"' in source
+    assert '"sportsEventId", "sportsLeagueId"' in source
 
 
 SPORTS_OFF = "Sportarr is turned off. Turn on Use Sportarr in Settings first."
@@ -629,11 +630,17 @@ def test_the_library_sweep_is_gated_on_the_master_toggle():
     """Same shape as the two native media types, which gate on use_sonarr and
     use_radarr, so turning Sportarr off stops the scheduled sync touching it."""
     import inspect
+    import re
 
     from subtitles import mass_operations
 
-    source = inspect.getsource(mass_operations._collect_subtitle_items)
-    assert "(items is None and settings.general.use_sportarr) or sports_ids" in source
+    source = re.sub(
+        r"\s+", " ", inspect.getsource(mass_operations._collect_subtitle_items)
+    )
+    assert (
+        "( items is None and settings.general.use_sportarr ) or sports_ids" in source
+        or "(items is None and settings.general.use_sportarr) or sports_ids" in source
+    )
 
 
 def test_the_scheduled_mass_sync_runs_the_shared_entry_point():
@@ -645,7 +652,7 @@ def test_the_scheduled_mass_sync_runs_the_shared_entry_point():
 
     source = inspect.getsource(scheduler.Scheduler._Scheduler__mass_sync_task)
     assert "mass_batch_operation" in source
-    assert "id='mass_sync_subtitles'" in source
+    assert 'id="mass_sync_subtitles"' in source
 
 
 # --------------------------------------------------------------------------

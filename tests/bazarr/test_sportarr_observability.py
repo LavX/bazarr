@@ -105,7 +105,7 @@ def test_the_root_folder_path_is_shown_through_the_instance_mapping():
 
     source = inspect.getsource(health.get_health_issues)
     assert "path_replace_instance(" in source
-    assert "'sports'" in source
+    assert '"sports"' in source
 
 
 def test_sports_stream_health_is_exposed_as_a_badge():
@@ -167,7 +167,7 @@ def test_history_statistics_counts_sports():
 
     source = inspect.getsource(stats)
     assert "TableHistorySports" in source
-    assert "'sports': sorted_data_sports" in source
+    assert '"sports": sorted_data_sports' in source
 
 
 def test_global_search_finds_sports_leagues():
@@ -190,7 +190,7 @@ def test_a_league_has_a_sport_not_a_year():
     from api.system import searches
 
     source = inspect.getsource(searches)
-    assert "getattr(x, 'year', None)" in source
+    assert 'getattr(x, "year", None)' in source
 
 
 def test_the_sportarr_version_reaches_system_status():
@@ -210,7 +210,7 @@ def test_the_version_comes_from_the_default_instance_not_a_scalar():
     from sportarr import info
 
     source = inspect.getsource(info.GetSportarrInfo.version)
-    assert "get_default('sportarr')" in source
+    assert 'get_default("sportarr")' in source
     assert "settings.sportarr.apikey" not in source
 
 

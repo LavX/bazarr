@@ -53,6 +53,7 @@ def test_pool_restoration_is_opt_in_lazy_and_preserves_discards(monkeypatch):
     pool = service._get_compat_pool()
     pool.discarded_providers.add(names[1])
     available.extend(names)
+    settings.general.enabled_providers = list(available)
     # Legacy Hub acquisition does not reconcile or initialize any providers.
     assert service._get_compat_pool() is pool
     assert pool.providers == []

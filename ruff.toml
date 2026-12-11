@@ -17,6 +17,8 @@ extend-exclude = [
     "frontend",
     "bazarr-binaries",
     "bazarr/provider_hub/sdk_dist",
+    "bazarr/provider_hub/runtime/frames.py",
+    "bazarr/provider_hub/runtime/worker_channel.py",
     "packaging/truenas/ix-dev/community/bazarr-plus/templates/library",
     ".worktrees",
     ".vite",

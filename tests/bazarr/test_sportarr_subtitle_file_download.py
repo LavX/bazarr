@@ -122,8 +122,8 @@ def test_the_route_exists_and_resolves_as_sports():
     from api.subtitles import download
 
     source = inspect.getsource(download)
-    assert "'sports/events/<int:eventId>/subtitles/<language>/download'" in source
-    assert "_send_single_subtitle('sports', eventId, language)" in source
+    assert '"sports/events/<int:eventId>/subtitles/<language>/download"' in source
+    assert '_send_single_subtitle("sports", eventId, language)' in source
 
 
 def test_the_league_bundle_route_exists_and_folders_by_season():
@@ -134,19 +134,20 @@ def test_the_league_bundle_route_exists_and_folders_by_season():
     the other two media types.
     """
     import inspect
+    import re
 
     from api.subtitles import download
 
-    source = inspect.getsource(download)
-    assert "'sports/leagues/<int:leagueId>/subtitles/download'" in source
+    source = re.sub(r"\s+", " ", inspect.getsource(download))
+    assert '"sports/leagues/<int:leagueId>/subtitles/download"' in source
     assert (
-        "collect_sports_bundle_entries(event_rows, season=season, language=language)"
+        "collect_sports_bundle_entries( event_rows, season=season, language=language )"
         in source
     )
     # Foldered like a series, because a sports library is season shaped too.
     collector = inspect.getsource(download._collect_bundle_entries)
     assert (
-        "if media_type in ('episode', 'sports') and row.season is not None:"
+        'if media_type in ("episode", "sports") and row.season is not None:'
         in collector
     )
 
@@ -158,11 +159,15 @@ def test_a_league_id_needs_no_ambiguity_check():
 
     from api.subtitles import download
 
-    source = inspect.getsource(download.SportsLeagueSubtitleBundleDownload)
+    import re
+
+    source = re.sub(
+        r"\s+", " ", inspect.getsource(download.SportsLeagueSubtitleBundleDownload)
+    )
     assert "Ambiguous" not in source
     # The owner still has to resolve: sports paths map per instance with no
     # global mapping to fall back on.
-    assert "TableSportsLeagues.arr_instance_id, _request_arr_instance_id()" in source
+    assert "TableSportsLeagues.arr_instance_id, _request_arr_instance_id()," in source
 
 
 def test_a_season_without_a_file_produces_no_bundle_entry(tmp_path):

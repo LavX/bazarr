@@ -251,7 +251,10 @@ def test_the_single_league_refresh_is_queued_best_effort():
     )
     body = ast.get_source_segment(source, patch)
     assert "library.refresh_league_profiles(" not in body
-    assert "_queue('refresh_league_profiles'" in body
+    assert (
+        '_queue("refresh_league_profiles"' in body
+        or '_queue(\n                "refresh_league_profiles"' in body
+    )
     assert "refresh_id" in body
     assert "except Exception" in body
 

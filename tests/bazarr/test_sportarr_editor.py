@@ -132,39 +132,46 @@ def test_the_content_routes_do_not_shadow_the_indexer():
     from api.subtitles import content
 
     source = inspect.getsource(content)
-    assert "'sports/events/<int:eventId>/subtitles/create'" in source
-    assert "'sports/events/<int:eventId>/subtitles'" not in source
-    assert "'sports/events/<int:eventId>/subtitles/<language>/content'" in source
-    assert "'sports/events/<int:eventId>/subtitles/<language>/promote'" in source
-    assert "'sports/events/<int:eventId>/subtitles/<language>/sync-status'" in source
+    assert '"sports/events/<int:eventId>/subtitles/create"' in source
+    assert '"sports/events/<int:eventId>/subtitles"' not in source
+    assert '"sports/events/<int:eventId>/subtitles/<language>/content"' in source
+    assert '"sports/events/<int:eventId>/subtitles/<language>/promote"' in source
+    assert '"sports/events/<int:eventId>/subtitles/<language>/sync-status"' in source
 
 
 def test_a_promoted_sync_is_recorded_in_the_sports_history():
     import inspect
+    import re
 
     from api.subtitles import content
 
-    source = inspect.getsource(content._log_promoted_sync_history)
-    sports = source[source.index("elif media_type == 'sports':") :]
+    source = re.sub(r"\s+", " ", inspect.getsource(content._log_promoted_sync_history))
+    sports = source[source.index('elif media_type == "sports":') :]
     # Action 5 is "subtitles synced", the same code the episode and movie
     # branches log, and keyed on the local event id like every sports table.
     assert (
-        "sports_history_log(5, metadata.get('episodeId', media_id), arr_instance_id, result)"
+        'sports_history_log( 5, metadata.get("episodeId", media_id), arr_instance_id, result )'
+        in sports
+        or 'sports_history_log(5, metadata.get("episodeId", media_id), arr_instance_id, result)'
         in sports
     )
 
 
 def test_saving_reindexes_the_event():
     import inspect
+    import re
 
     from api.subtitles import content
 
-    source = inspect.getsource(content._refresh_media_subtitles)
+    source = re.sub(r"\s+", " ", inspect.getsource(content._refresh_media_subtitles))
     assert (
-        "store_subtitles_sports(metadata.get('episodeId', media_id), arr_instance_id)"
+        'store_subtitles_sports(metadata.get("episodeId", media_id), arr_instance_id)'
         in source
     )
-    assert "event_stream(type='sports'" in source
+    assert (
+        'event_stream( type="sports"' in source
+        or 'event_stream(type="sports"' in source
+    )
 
 
 def test_a_created_subtitle_keeps_the_videos_own_filename():

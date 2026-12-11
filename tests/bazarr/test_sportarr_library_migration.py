@@ -32,6 +32,10 @@ def test_sports_schema_upgrade_fresh_constraints_and_safe_downgrade(
         history = metadata.tables["table_history_sports"]
         for column in (history.c.artifact, history.c.ai_translated):
             history._columns.remove(column)
+    if "table_sports_events" in metadata.tables:
+        events = metadata.tables["table_sports_events"]
+        if "whisper_fallback" in events.c:
+            events._columns.remove(events.c.whisper_fallback)
     metadata.create_all(engine)
     _run(engine, "stamp", "c9e4a6b2d701")
     _run(engine, "upgrade", REVISION)
@@ -43,6 +47,8 @@ def test_sports_schema_upgrade_fresh_constraints_and_safe_downgrade(
             - (
                 {"artifact", "ai_translated"}
                 if name == "table_history_sports"
+                else {"whisper_fallback"}
+                if name == "table_sports_events"
                 else set()
             )
         )

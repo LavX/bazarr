@@ -43,14 +43,12 @@ def test_the_video_path_uses_the_sports_instance_mapping():
     """Everything downstream resolves against the owning instance, and a
     global mapping points at another instance's library when the two differ."""
     import inspect
+    import re
 
     from api.subtitles import subtitles
 
-    source = inspect.getsource(subtitles.Subtitles.patch)
-    assert (
-        "path_replace_instance(\n                metadata.path, arr_instance_id, 'sports')"
-        in source
-    )
+    source = re.sub(r"\s+", " ", inspect.getsource(subtitles.Subtitles.patch))
+    assert 'path_replace_instance( metadata.path, arr_instance_id, "sports" )' in source
 
 
 def test_sync_runs_under_the_owned_publication_boundary():

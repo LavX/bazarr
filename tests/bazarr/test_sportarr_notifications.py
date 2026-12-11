@@ -55,13 +55,14 @@ def test_the_lookup_is_scoped_to_the_owning_instance(schema_session, monkeypatch
     """Sports event ids are per-instance, so an unscoped lookup could expand
     another Sportarr's title into a custom-notifier URL."""
     import inspect
+    import re
 
     from app import notifier
 
-    source = inspect.getsource(notifier.send_notifications_sports)
-    assert "TableSportsEvents.arr_instance_id, arr_instance_id" in source
+    source = re.sub(r"\s+", " ", inspect.getsource(notifier.send_notifications_sports))
+    assert "TableSportsEvents.arr_instance_id, arr_instance_id," in source
     # Both the custom-notifier branch and the plain branch must scope.
-    assert source.count("TableSportsEvents.arr_instance_id, arr_instance_id") == 2
+    assert source.count("TableSportsEvents.arr_instance_id, arr_instance_id,") == 2
 
 
 def test_no_providers_means_no_work(monkeypatch):

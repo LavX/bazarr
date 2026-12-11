@@ -80,6 +80,7 @@ from .migration import (
     OFFICIAL_CATALOG_PROVIDER_IDS,
     RESERVED_BUILT_IN_PLUGIN_IDS,
     RETIRED_BUILT_IN_PROVIDER_IDS,
+    migrate_autotranslate_settings,
     validation_built_in_provider_ids,
 )
 from .plugin_manifest import parse_plugin_manifest
@@ -5782,6 +5783,8 @@ def _stage_validated(
                     state, plugin, validated.provider_id
                 )
             installations[validated.provider_id] = installation
+            if validated.provider_id == "autotranslate":
+                migrate_autotranslate_settings(state)
             if isinstance(state, releases.StateDocument):
                 state.staging_install = validated.provider_id
             # The environment passed the worker check, so it is now the one
@@ -8345,6 +8348,8 @@ def activate_release(
             row["manifest"] = manifest.raw
             row["supplied_by"] = row.pop("staged_supplied_by", None) or {}
             row["state"] = "active"
+            if provider_id == "autotranslate":
+                migrate_autotranslate_settings(state)
             if (
                 row.get("trust_note") == _SOURCE_REMOVED_NOTE
                 and row.get("source_id") is not None
@@ -9608,6 +9613,17 @@ def activate_staged_installations() -> list[str]:
             "Could not clean unused plugin data folders", exc_info=True
         )
     return activated
+
+
+def ensure_autotranslate_settings_migrated() -> bool:
+    """Copy legacy ``settings.autotranslate.*`` into an installed autotranslate row once."""
+    state = load_state()
+    installations = state.get("installations") or {}
+    if not isinstance(installations.get("autotranslate"), dict):
+        return False
+    if not migrate_autotranslate_settings(copy.deepcopy(state)):
+        return False
+    return bool(mutate_state(migrate_autotranslate_settings))
 
 
 def _note_orphan_releases() -> None:

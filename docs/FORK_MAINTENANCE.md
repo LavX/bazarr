@@ -77,7 +77,7 @@ The fork checks releases from `LavX/bazarr`:
 
 ```python
 # In bazarr/app/check_update.py
-RELEASES_REPO = os.environ.get('BAZARR_RELEASES_REPO', 'LavX/bazarr')
+RELEASES_REPO = os.environ.get("BAZARR_RELEASES_REPO", "LavX/bazarr")
 ```
 
 ## Troubleshooting

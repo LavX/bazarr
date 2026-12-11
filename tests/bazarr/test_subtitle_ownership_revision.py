@@ -407,11 +407,16 @@ def test_owner_rows_deleted_in_bulk_exception_leaves_sqlite_unmodified(
     engine = revision_library
     with engine.connect() as connection:
         before = ownership_revision(connection)
+    with engine.connect().execution_options(
+        isolation_level="SERIALIZABLE"
+    ) as connection:
         with pytest.raises(RuntimeError, match="boom"):
-            with owner_rows_deleted_in_bulk(
-                connection, {"table_movies": sa.text("SELECT 1")}
-            ):
-                raise RuntimeError("boom")
+            with connection.begin():
+                with owner_rows_deleted_in_bulk(
+                    connection, {"table_movies": sa.text("SELECT 1")}
+                ):
+                    raise RuntimeError("boom")
+    with engine.connect() as connection:
         assert ownership_revision(connection) == before
 
 

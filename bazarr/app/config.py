@@ -39,6 +39,7 @@ from literals import (
 from utilities.central import backup_restore_pending, stop_bazarr
 from subliminal.cache import region
 from dynaconf import Dynaconf, Validator as OriginalValidator
+from dynaconf.base import Settings as DynaconfSettings  # pyright: ignore[reportMissingImports]
 from dynaconf.loaders.yaml_loader import write
 from dynaconf.validator import ValidationError
 from dynaconf.utils.functional import empty
@@ -2030,10 +2031,56 @@ elif not os.path.exists(config_yaml_file):
 if os.path.exists(config_yaml_file):
     os.environ["BAZARR_CONFIGURED"] = "1"
 
+
+class _BazarrSettings(DynaconfSettings):
+    """Dynaconf 3.2.13 wrapper supporting clean section deletion and re-assignment."""
+
+    def set(self, key, value, *args, **kwargs):
+        result = super().set(key, value, *args, **kwargs)
+        if isinstance(key, str) and "." not in key:
+            self._deleted.discard(key)
+            self._deleted.discard(key.lower())
+            self._deleted.discard(key.upper())
+        return result
+
+    def __delattr__(self, name):
+        if name not in self.__dict__ and not any(
+            name in getattr(cls, "__dict__", ()) for cls in type(self).__mro__
+        ):
+            upper_name = name.upper()
+            if (
+                upper_name in self.store
+                or upper_name in self._defaults
+                or upper_name in self.__dict__
+            ):
+                self.store.pop(upper_name, None)
+                self._defaults.pop(upper_name, None)
+                self._deleted.discard(name)
+                self._deleted.discard(upper_name)
+                if upper_name in self.__dict__:
+                    super().__delattr__(upper_name)
+                return
+        super().__delattr__(name)
+
+    def __delitem__(self, key):
+        upper_key = str(key).upper() if isinstance(key, str) else key
+        if upper_key not in self.store and upper_key not in self._defaults:
+            raise KeyError(key)
+        self.store.pop(upper_key, None)
+        self._defaults.pop(upper_key, None)
+        if isinstance(upper_key, str) and upper_key in self.__dict__:
+            super().__delattr__(upper_key)
+        if isinstance(key, str):
+            self._deleted.discard(key)
+            self._deleted.discard(key.lower())
+            self._deleted.discard(upper_key)
+
+
 settings = Dynaconf(
     settings_file=config_yaml_file,
     core_loaders=["YAML"],
     apply_default_on_none=True,
+    _wrapper_class=_BazarrSettings,
 )
 
 settings.validators.register(*validators)

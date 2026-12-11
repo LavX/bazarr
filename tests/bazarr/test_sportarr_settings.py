@@ -227,10 +227,11 @@ def test_sports_path_mappings_are_parsed_as_pairs():
     usable and every mapped path silently fails to resolve.
     """
     import inspect
+    import re
     from app import config
 
-    source = inspect.getsource(config._save_settings)
-    marker = "'path_mappings', 'path_mappings_movie', 'path_mappings_sports'"
+    source = re.sub(r"\s+", " ", inspect.getsource(config._save_settings))
+    marker = '"path_mappings", "path_mappings_movie", "path_mappings_sports"'
     assert marker in source, "path_mappings_sports missing from the pair-splitting list"
 
 

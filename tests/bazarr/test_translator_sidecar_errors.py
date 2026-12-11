@@ -596,6 +596,7 @@ def test_a_very_long_service_message_is_truncated(service, monkeypatch):
         "file:///etc/passwd",
         "ftp://translator.local/file",
         "http://",
+        "http://[invalid",
         "https://user:pass@sidecar:8765",
     ],
 )

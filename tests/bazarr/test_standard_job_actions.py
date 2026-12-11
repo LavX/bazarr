@@ -579,13 +579,17 @@ def test_saving_a_language_profile_queues_the_recalculation_without_running_it(
 
 
 def test_the_toggle_hook_queues_instead_of_recalculating(recalculation, monkeypatch):
+    import re
+
     from app import config
 
     missing_refresh, calls = recalculation
-    source = __import__("inspect").getsource(config._save_settings)
-    hook = source[
-        source.index(
-            "if use_embedded_subs_changed or undefined_audio_track_default_changed"
+    normalized = re.sub(
+        r"\s+", " ", __import__("inspect").getsource(config._save_settings)
+    )
+    hook = normalized[
+        normalized.index(
+            "if ( use_embedded_subs_changed or undefined_audio_track_default_changed"
         ) :
     ]
     hook = hook[: hook.index("if clear_disabled_provider_hub_statuses")]

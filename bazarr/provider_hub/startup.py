@@ -45,6 +45,15 @@ def start_after_migrations() -> bool:
             "Unable to activate staged Provider Hub installations on startup"
         )
     try:
+        from provider_hub.service import ensure_autotranslate_settings_migrated
+
+        if ensure_autotranslate_settings_migrated():
+            logger.info(
+                "Migrated legacy autotranslate settings into Provider Hub installation config"
+            )
+    except Exception:  # pragma: no cover - hub failures must not prevent startup
+        logger.exception("Unable to migrate legacy autotranslate settings on startup")
+    try:
         # Records the environments installations already use and flags the ones
         # that went missing. It runs no pip: repairing is never a boot step.
         from provider_hub.service import (

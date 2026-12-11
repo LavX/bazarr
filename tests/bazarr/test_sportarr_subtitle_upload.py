@@ -30,7 +30,7 @@ def test_the_upload_route_does_not_shadow_the_index_route():
     index = inspect.getsource(events)
     assert '"/sports/events/<int:event_id>/subtitles/upload"' in upload
     assert '"/sports/events/<int:event_id>/subtitles")' not in upload
-    assert "'/sports/events/<int:event_id>/subtitles'" in index
+    assert '"/sports/events/<int:event_id>/subtitles"' in index
 
 
 def test_delete_lives_on_the_resource_that_owns_the_path():

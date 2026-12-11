@@ -281,7 +281,11 @@ def test_the_seam_for_dispatch_names_the_in_core_service():
     # The type it names is one the old path's factory builds a service for.
     from subtitles.tools.translate.services import translator_factory
 
-    assert f"'{engine.translator_type}'" in open(translator_factory.__file__).read()
+    source = open(translator_factory.__file__).read()
+    assert (
+        f'"{engine.translator_type}"' in source
+        or f"'{engine.translator_type}'" in source
+    )
 
 
 def test_the_availability_gate_and_the_engine_agree_on_an_address_the_person_set(

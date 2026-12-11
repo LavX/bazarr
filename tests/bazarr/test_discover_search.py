@@ -188,7 +188,23 @@ def providers(monkeypatch):
     from subliminal_patch.provider_health import get_tracker
     from subzero.language import Language
 
-    names = []
+    class _SyncedNames(list):
+        def _sync(self):
+            settings.general.enabled_providers = list(self)
+
+        def append(self, item):
+            super().append(item)
+            self._sync()
+
+        def extend(self, items):
+            super().extend(items)
+            self._sync()
+
+        def clear(self):
+            super().clear()
+            self._sync()
+
+    names = _SyncedNames()
     videos = []
     installations = []
     original = {}
