@@ -60,12 +60,12 @@ import { Message, Section } from "@/pages/Settings/components";
 const DEFAULT_CONFIG: WhisperConfig = {
   api_mode: "local",
   endpoint: "",
-  model: "base",
+  model: "large-v3-turbo-q5_0",
   custom_model_path: "",
   threads: 0,
   beam_size: 5,
   audio_format: "flac",
-  vad_filter: false,
+  vad_filter: true,
   word_timestamps: false,
   temperature: 0,
   initial_prompt: "",
@@ -78,16 +78,21 @@ const DEFAULT_CONFIG: WhisperConfig = {
 const API_MODE_OPTIONS = [
   {
     value: "local",
-    label: "Built-in Local Whisper (Managed by Bazarr+)",
+    label: "Built-in Local Whisper (whisper.cpp, 99 languages)",
+  },
+  {
+    value: "local_parakeet",
+    label:
+      "Built-in Parakeet TDT v3 (sherpa-onnx, Fastest CPU, 25 European languages)",
   },
   {
     value: "whisper_asr",
-    label: "External Whisper ASR Webservice / Subgen",
+    label: "External Whisper ASR Webservice / Subgen (GPU / Remote)",
   },
   {
     value: "openai_compatible",
     label:
-      "External OpenAI-Compatible Audio API (Speaches, faster-whisper-server, Groq, OpenAI)",
+      "External OpenAI-Compatible Audio API (Speaches, vLLM, Groq, OpenAI)",
   },
 ];
 
@@ -99,31 +104,38 @@ const AUDIO_FORMAT_OPTIONS = [
 ];
 
 const LOCAL_MODEL_FALLBACKS: WhisperModelOption[] = [
-  { value: "tiny", label: "tiny (~75 MB) - Fastest, lowest accuracy" },
-  { value: "tiny-q5_1", label: "tiny-q5_1 (~31 MB) - Quantized tiny" },
-  { value: "base", label: "base (~148 MB) - Balanced default for CPU" },
-  { value: "base-q5_1", label: "base-q5_1 (~57 MB) - Quantized base" },
-  { value: "small", label: "small (~488 MB) - Good multilingual accuracy" },
-  { value: "small-q5_1", label: "small-q5_1 (~190 MB) - Quantized small" },
-  { value: "medium", label: "medium (~1.5 GB) - High accuracy" },
-  { value: "medium-q5_0", label: "medium-q5_0 (~539 MB) - Quantized medium" },
   {
     value: "large-v3-turbo-q5_0",
-    label: "large-v3-turbo-q5_0 (~574 MB) - Best quality/speed balance",
+    label:
+      "large-v3-turbo-q5_0 (~574 MB) - Recommended default: fast, near large-v3 accuracy (99 languages, transcribe only)",
   },
   {
     value: "large-v3-turbo-q8_0",
-    label: "large-v3-turbo-q8_0 (~874 MB) - High quality quantized turbo",
-  },
-  {
-    value: "large-v3-turbo",
-    label: "large-v3-turbo (~1.6 GB) - Full precision turbo",
+    label:
+      "large-v3-turbo-q8_0 (~874 MB) - Near-lossless quantized Turbo (99 languages, transcribe only)",
   },
   {
     value: "large-v3-q5_0",
-    label: "large-v3-q5_0 (~1.1 GB) - Quantized large-v3",
+    label:
+      "large-v3-q5_0 (~1.1 GB) - Maximum Whisper accuracy + supports audio-to-English translation",
   },
-  { value: "large-v3", label: "large-v3 (~3.1 GB) - Maximum accuracy" },
+  {
+    value: "medium-q5_0",
+    label:
+      "medium-q5_0 (~539 MB) - Compact option with audio-to-English translation",
+  },
+  {
+    value: "small-q5_1",
+    label: "small-q5_1 (~190 MB) - Low-RAM / weak CPU fallback",
+  },
+];
+
+const PARAKEET_MODEL_FALLBACKS: WhisperModelOption[] = [
+  {
+    value: "parakeet-tdt-0.6b-v3-int8",
+    label:
+      "parakeet-tdt-0.6b-v3-int8 (~670 MB) - Fastest CPU (25 European languages, native word timestamps)",
+  },
 ];
 
 const REMOTE_PRESET_MODELS: WhisperModelOption[] = [
@@ -203,11 +215,15 @@ const SettingsWhisperAIView: FunctionComponent = () => {
   const [localModels, setLocalModels] = useState<WhisperModelOption[]>(
     LOCAL_MODEL_FALLBACKS,
   );
+  const [parakeetModels, setParakeetModels] = useState<WhisperModelOption[]>(
+    PARAKEET_MODEL_FALLBACKS,
+  );
   const [remoteModels, setRemoteModels] =
     useState<WhisperModelOption[]>(REMOTE_PRESET_MODELS);
   const [testResult, setTestResult] = useState<WhisperTestResult | null>(null);
   const [testError, setTestError] = useState<string | null>(null);
   const loadedLocalModelsRef = useRef(false);
+  const loadedParakeetModelsRef = useRef(false);
 
   useEffect(() => {
     if (data && !dirty) {
@@ -219,33 +235,54 @@ const SettingsWhisperAIView: FunctionComponent = () => {
     }
   }, [data, dirty]);
 
-  const isLocalMode = config.api_mode === "local";
+  const isLocalWhisperMode = config.api_mode === "local";
+  const isLocalParakeetMode = config.api_mode === "local_parakeet";
+  const isLocalMode = isLocalWhisperMode || isLocalParakeetMode;
   const isOpenAiMode = config.api_mode === "openai_compatible";
 
-  const refreshLocalModels = useCallback(() => {
-    modelsMutation.mutate(
-      { config: { ...config, api_mode: "local" } },
-      {
-        onSuccess: (models) => {
-          if (models.length > 0) {
-            setLocalModels(models);
-          }
+  const refreshLocalModels = useCallback(
+    (targetMode: "local" | "local_parakeet" = "local") => {
+      modelsMutation.mutate(
+        { config: { ...config, api_mode: targetMode } },
+        {
+          onSuccess: (models) => {
+            if (models.length > 0) {
+              if (targetMode === "local_parakeet") {
+                setParakeetModels(models);
+              } else {
+                setLocalModels(models);
+              }
+            }
+          },
         },
-      },
-    );
-  }, [config, modelsMutation]);
+      );
+    },
+    [config, modelsMutation],
+  );
 
   useEffect(() => {
     if (
       data?.installed &&
       data?.active &&
-      isLocalMode &&
+      isLocalWhisperMode &&
       !loadedLocalModelsRef.current
     ) {
       loadedLocalModelsRef.current = true;
-      refreshLocalModels();
+      refreshLocalModels("local");
     }
-  }, [data?.active, data?.installed, isLocalMode, refreshLocalModels]);
+  }, [data?.active, data?.installed, isLocalWhisperMode, refreshLocalModels]);
+
+  useEffect(() => {
+    if (
+      data?.installed &&
+      data?.active &&
+      isLocalParakeetMode &&
+      !loadedParakeetModelsRef.current
+    ) {
+      loadedParakeetModelsRef.current = true;
+      refreshLocalModels("local_parakeet");
+    }
+  }, [data?.active, data?.installed, isLocalParakeetMode, refreshLocalModels]);
 
   const updateField = useCallback(
     <K extends keyof WhisperConfig>(key: K, value: WhisperConfig[K]) => {
@@ -258,19 +295,27 @@ const SettingsWhisperAIView: FunctionComponent = () => {
   const handleModeChange = useCallback((value: string | null) => {
     if (
       value === "local" ||
+      value === "local_parakeet" ||
       value === "whisper_asr" ||
       value === "openai_compatible"
     ) {
-      setConfig((prev) => ({
-        ...prev,
-        api_mode: value as WhisperApiMode,
-        model:
+      setConfig((prev) => {
+        let nextModel = prev.model;
+        if (value === "local_parakeet") {
+          nextModel = "parakeet-tdt-0.6b-v3-int8";
+        } else if (
           value === "local" &&
           !prev.model.startsWith("custom/") &&
-          !LOCAL_MODEL_FALLBACKS.some((m) => m.value === prev.model)
-            ? "base"
-            : prev.model,
-      }));
+          (prev.model === "parakeet-tdt-0.6b-v3-int8" || !prev.model)
+        ) {
+          nextModel = "large-v3-turbo-q5_0";
+        }
+        return {
+          ...prev,
+          api_mode: value as WhisperApiMode,
+          model: nextModel,
+        };
+      });
       setTestResult(null);
       setTestError(null);
       setDirty(true);
@@ -364,17 +409,20 @@ const SettingsWhisperAIView: FunctionComponent = () => {
   }, [buildDraftPayload, modelsMutation]);
 
   const handleDownloadModel = useCallback(() => {
-    const targetModel = config.model || "base";
+    const targetModel = isLocalParakeetMode
+      ? config.model || "parakeet-tdt-0.6b-v3-int8"
+      : config.model || "large-v3-turbo-q5_0";
+    const refreshTarget = isLocalParakeetMode ? "local_parakeet" : "local";
     downloadMutation.mutate(
       { model: targetModel, draft: buildDraftPayload() },
       {
         onSuccess: (res) => {
           notifications.show({
             title: "Model Downloaded",
-            message: `Whisper model "${res.model}" is ready${res.size_bytes ? ` (${formatModelSize(res.size_bytes)})` : ""}.`,
+            message: `Model "${res.model}" is ready${res.size_bytes ? ` (${formatModelSize(res.size_bytes)})` : ""}.`,
             color: "green",
           });
-          refreshLocalModels();
+          refreshLocalModels(refreshTarget);
         },
         onError: (error: unknown) => {
           notifications.show({
@@ -388,7 +436,13 @@ const SettingsWhisperAIView: FunctionComponent = () => {
         },
       },
     );
-  }, [buildDraftPayload, config.model, downloadMutation, refreshLocalModels]);
+  }, [
+    buildDraftPayload,
+    config.model,
+    downloadMutation,
+    isLocalParakeetMode,
+    refreshLocalModels,
+  ]);
 
   const handleDownloadCustomModel = useCallback(() => {
     const url = customModelUrl.trim();
@@ -435,8 +489,9 @@ const SettingsWhisperAIView: FunctionComponent = () => {
   ]);
 
   const handleDownloadVadModel = useCallback(() => {
+    const vadModelId = isLocalParakeetMode ? "silero-vad-onnx" : "silero-vad";
     downloadMutation.mutate(
-      { model: "silero-vad", draft: buildDraftPayload() },
+      { model: vadModelId, draft: buildDraftPayload() },
       {
         onSuccess: (res) => {
           notifications.show({
@@ -457,20 +512,23 @@ const SettingsWhisperAIView: FunctionComponent = () => {
         },
       },
     );
-  }, [buildDraftPayload, downloadMutation]);
+  }, [buildDraftPayload, downloadMutation, isLocalParakeetMode]);
 
   const handleDeleteModel = useCallback(() => {
-    const targetModel = config.model || "base";
+    const targetModel = isLocalParakeetMode
+      ? config.model || "parakeet-tdt-0.6b-v3-int8"
+      : config.model || "large-v3-turbo-q5_0";
+    const refreshTarget = isLocalParakeetMode ? "local_parakeet" : "local";
     deleteMutation.mutate(
       { model: targetModel, draft: buildDraftPayload() },
       {
         onSuccess: () => {
           notifications.show({
             title: "Model Deleted",
-            message: `Removed downloaded Whisper model "${targetModel}".`,
+            message: `Removed downloaded model "${targetModel}".`,
             color: "blue",
           });
-          refreshLocalModels();
+          refreshLocalModels(refreshTarget);
         },
         onError: (error: unknown) => {
           notifications.show({
@@ -484,20 +542,31 @@ const SettingsWhisperAIView: FunctionComponent = () => {
         },
       },
     );
-  }, [buildDraftPayload, config.model, deleteMutation, refreshLocalModels]);
+  }, [
+    buildDraftPayload,
+    config.model,
+    deleteMutation,
+    isLocalParakeetMode,
+    refreshLocalModels,
+  ]);
+
+  const activeLocalModels = isLocalParakeetMode ? parakeetModels : localModels;
+  const activeLocalModelValue = isLocalParakeetMode
+    ? config.model || "parakeet-tdt-0.6b-v3-int8"
+    : config.model || "large-v3-turbo-q5_0";
 
   const selectedLocalModel = useMemo(
-    () => localModels.find((m) => m.value === (config.model || "base")),
-    [config.model, localModels],
+    () => activeLocalModels.find((m) => m.value === activeLocalModelValue),
+    [activeLocalModelValue, activeLocalModels],
   );
 
   const localSelectData = useMemo(
     () =>
-      localModels.map((item) => ({
+      activeLocalModels.map((item) => ({
         value: item.value,
         label: item.label,
       })),
-    [localModels],
+    [activeLocalModels],
   );
 
   const remoteAutocompleteData = useMemo(
@@ -622,9 +691,11 @@ const SettingsWhisperAIView: FunctionComponent = () => {
             )}
           </Group>
           <Message>
-            {isLocalMode
-              ? "Bazarr+ runs whisper.cpp locally inside the WhisperAI plugin worker and manages model downloads automatically. No separate container or endpoint is needed."
-              : "Connect to a remote GPU Whisper ASR / Subgen server or an OpenAI-compatible audio API (Speaches, faster-whisper-server, Groq, OpenAI)."}
+            {isLocalParakeetMode
+              ? "Bazarr+ runs NVIDIA Parakeet TDT 0.6B v3 locally via sherpa-onnx (5x to 18x real-time on CPU, 25 European languages, native word timestamps). No separate container or endpoint is needed."
+              : isLocalWhisperMode
+                ? "Bazarr+ runs whisper.cpp locally inside the WhisperAI plugin worker (99 languages) and manages model downloads automatically. No separate container or endpoint is needed."
+                : "Connect to a remote GPU server (NVIDIA CUDA via speaches:latest-cuda or whisper-asr-webservice:latest-gpu, AMD/Intel via whisper.cpp Vulkan/ROCm/OpenVINO, or cloud APIs like Groq/OpenAI)."}
           </Message>
 
           {!isLocalMode && (
@@ -732,9 +803,11 @@ const SettingsWhisperAIView: FunctionComponent = () => {
               <Group align="flex-end" gap="sm" wrap="nowrap">
                 <Select
                   style={{ flex: 1 }}
-                  label="Whisper Model"
+                  label={
+                    isLocalParakeetMode ? "Parakeet Model" : "Whisper Model"
+                  }
                   data={localSelectData}
-                  value={config.model || "base"}
+                  value={activeLocalModelValue}
                   onChange={(value) => {
                     if (value) {
                       updateField("model", value);
@@ -767,137 +840,211 @@ const SettingsWhisperAIView: FunctionComponent = () => {
               <Message>
                 {selectedLocalModel?.downloaded
                   ? `Model "${selectedLocalModel.value}" is downloaded locally (${formatModelSize(selectedLocalModel.size_bytes)}) and ready for offline transcription.`
-                  : "Models are stored persistently inside Bazarr+'s WhisperAI plugin folder. Click Download Model now or let Bazarr+ download it automatically on first transcription."}
+                  : "Models are stored persistently inside Bazarr+'s plugin folder. Click Download Model now or let Bazarr+ download it automatically on first transcription."}
               </Message>
 
-              <Group grow align="flex-start">
-                <NumberInput
-                  label="CPU Threads (0 = Auto)"
-                  min={0}
-                  max={64}
-                  value={config.threads}
-                  onChange={(value) =>
-                    updateField(
-                      "threads",
-                      typeof value === "number" ? value : 0,
-                    )
-                  }
-                />
-                <NumberInput
-                  label="Beam Size"
-                  min={1}
-                  max={10}
-                  value={config.beam_size}
-                  onChange={(value) =>
-                    updateField(
-                      "beam_size",
-                      typeof value === "number" ? value : 5,
-                    )
-                  }
-                />
-                <NumberInput
-                  label="Temperature"
-                  min={0}
-                  max={1}
-                  step={0.1}
-                  decimalScale={2}
-                  value={config.temperature}
-                  onChange={(value) =>
-                    updateField(
-                      "temperature",
-                      typeof value === "number" ? value : 0,
-                    )
-                  }
-                />
-              </Group>
-              <Message>
-                Leave CPU Threads at 0 for automatic sizing (up to 8 threads).
-                Lower temperature (0.0) gives the most consistent timestamps.
-              </Message>
+              {isLocalWhisperMode &&
+                activeLocalModelValue.startsWith("large-v3-turbo") &&
+                !config.custom_model_path && (
+                  <Message>
+                    Note: large-v3-turbo is optimized for same-language
+                    transcription and does not support direct audio-to-English
+                    translation. Choose large-v3-q5_0 or medium-q5_0 if you need
+                    direct translation, or pair Turbo with the AI Subtitle
+                    Translator plugin.
+                  </Message>
+                )}
 
-              <Switch
-                label="Enable Local Silero VAD"
-                checked={config.vad_filter}
-                onChange={(event) =>
-                  updateField("vad_filter", event.currentTarget.checked)
-                }
-              />
-              <Message>
-                Uses whisper.cpp native Silero Voice Activity Detection
-                (ggml-silero-v5.1.2.bin, ~885 KB, downloaded automatically on
-                first use) to skip music and silence and prevent repeated filler
-                subtitles.
-              </Message>
-              {config.vad_filter && (
-                <Group>
-                  <Button
-                    size="xs"
-                    variant="default"
-                    leftSection={<FontAwesomeIcon icon={faDownload} />}
-                    onClick={handleDownloadVadModel}
-                    loading={downloadMutation.isPending}
-                  >
-                    Pre-download Silero VAD (~885 KB)
-                  </Button>
-                </Group>
+              {isLocalParakeetMode ? (
+                <>
+                  <NumberInput
+                    label="CPU Threads (0 = Auto)"
+                    min={0}
+                    max={64}
+                    value={config.threads}
+                    onChange={(value) =>
+                      updateField(
+                        "threads",
+                        typeof value === "number" ? value : 0,
+                      )
+                    }
+                  />
+                  <Message>
+                    Supports 25 European languages (Bulgarian, Croatian, Czech,
+                    Danish, Dutch, English, Estonian, Finnish, French, German,
+                    Greek, Hungarian, Italian, Latvian, Lithuanian, Maltese,
+                    Polish, Portuguese, Romanian, Russian, Slovak, Slovenian,
+                    Spanish, Swedish, Ukrainian) with automatic language
+                    detection and native word timestamps.
+                  </Message>
+
+                  <Switch
+                    label="Enable Local Silero VAD"
+                    checked={config.vad_filter}
+                    onChange={(event) =>
+                      updateField("vad_filter", event.currentTarget.checked)
+                    }
+                  />
+                  <Message>
+                    Segments long movies into clean speech chunks using Silero
+                    VAD ONNX (silero_vad.onnx, ~644 KB, downloaded automatically
+                    on first use) to skip music and silence while keeping RAM
+                    usage low.
+                  </Message>
+                  {config.vad_filter && (
+                    <Group>
+                      <Button
+                        size="xs"
+                        variant="default"
+                        leftSection={<FontAwesomeIcon icon={faDownload} />}
+                        onClick={handleDownloadVadModel}
+                        loading={downloadMutation.isPending}
+                      >
+                        Pre-download Silero VAD ONNX (~644 KB)
+                      </Button>
+                    </Group>
+                  )}
+                </>
+              ) : (
+                <>
+                  <Group grow align="flex-start">
+                    <NumberInput
+                      label="CPU Threads (0 = Auto)"
+                      min={0}
+                      max={64}
+                      value={config.threads}
+                      onChange={(value) =>
+                        updateField(
+                          "threads",
+                          typeof value === "number" ? value : 0,
+                        )
+                      }
+                    />
+                    <NumberInput
+                      label="Beam Size"
+                      min={1}
+                      max={10}
+                      value={config.beam_size}
+                      onChange={(value) =>
+                        updateField(
+                          "beam_size",
+                          typeof value === "number" ? value : 5,
+                        )
+                      }
+                    />
+                    <NumberInput
+                      label="Temperature"
+                      min={0}
+                      max={1}
+                      step={0.1}
+                      decimalScale={2}
+                      value={config.temperature}
+                      onChange={(value) =>
+                        updateField(
+                          "temperature",
+                          typeof value === "number" ? value : 0,
+                        )
+                      }
+                    />
+                  </Group>
+                  <Message>
+                    Leave CPU Threads at 0 for automatic sizing (up to 8
+                    threads). Lower temperature (0.0) gives the most consistent
+                    timestamps.
+                  </Message>
+
+                  <Switch
+                    label="Enable Local Silero VAD"
+                    checked={config.vad_filter}
+                    onChange={(event) =>
+                      updateField("vad_filter", event.currentTarget.checked)
+                    }
+                  />
+                  <Message>
+                    Uses whisper.cpp native Silero Voice Activity Detection
+                    (ggml-silero-v5.1.2.bin, ~885 KB, downloaded automatically
+                    on first use) to skip music and silence and prevent repeated
+                    filler subtitles.
+                  </Message>
+                  {config.vad_filter && (
+                    <Group>
+                      <Button
+                        size="xs"
+                        variant="default"
+                        leftSection={<FontAwesomeIcon icon={faDownload} />}
+                        onClick={handleDownloadVadModel}
+                        loading={downloadMutation.isPending}
+                      >
+                        Pre-download Silero VAD (~885 KB)
+                      </Button>
+                    </Group>
+                  )}
+
+                  <Switch
+                    label="Enable Token-Level Timestamps"
+                    checked={config.word_timestamps}
+                    onChange={(event) =>
+                      updateField(
+                        "word_timestamps",
+                        event.currentTarget.checked,
+                      )
+                    }
+                  />
+
+                  <Group align="flex-end" gap="sm" wrap="nowrap">
+                    <TextInput
+                      style={{ flex: 2 }}
+                      label="Download Custom GGML Model URL (Optional)"
+                      placeholder="https://huggingface.co/.../resolve/main/ggml-distil-large-v3.bin"
+                      value={customModelUrl}
+                      onChange={(event) =>
+                        setCustomModelUrl(event.currentTarget.value)
+                      }
+                    />
+                    <TextInput
+                      style={{ flex: 1 }}
+                      label="Custom Name (Optional)"
+                      placeholder="distil-large-v3"
+                      value={customModelName}
+                      onChange={(event) =>
+                        setCustomModelName(event.currentTarget.value)
+                      }
+                    />
+                    <Button
+                      variant="default"
+                      leftSection={<FontAwesomeIcon icon={faDownload} />}
+                      onClick={handleDownloadCustomModel}
+                      loading={downloadMutation.isPending}
+                      disabled={!customModelUrl.trim().startsWith("https://")}
+                    >
+                      Download Custom
+                    </Button>
+                  </Group>
+                  <Message>
+                    Download any whisper.cpp GGML .bin model (such as
+                    Distil-Whisper, Kotoba-Whisper, or community language
+                    fine-tunes) directly into Bazarr+&apos;s plugin folder.
+                    Downloaded custom models appear in the Whisper Model list
+                    above.
+                  </Message>
+
+                  <TextInput
+                    label="Custom Local GGML Model Path (Optional)"
+                    placeholder="/path/to/ggml-custom-model.bin"
+                    value={config.custom_model_path}
+                    onChange={(event) =>
+                      updateField(
+                        "custom_model_path",
+                        event.currentTarget.value,
+                      )
+                    }
+                  />
+                  <Message>
+                    Optional path to an existing GGML .bin model file on disk.
+                    When set, this overrides the Whisper Model selector above.
+                  </Message>
+                </>
               )}
-
-              <Switch
-                label="Enable Token-Level Timestamps"
-                checked={config.word_timestamps}
-                onChange={(event) =>
-                  updateField("word_timestamps", event.currentTarget.checked)
-                }
-              />
-
-              <Group align="flex-end" gap="sm" wrap="nowrap">
-                <TextInput
-                  style={{ flex: 2 }}
-                  label="Download Custom GGML Model URL (Optional)"
-                  placeholder="https://huggingface.co/.../resolve/main/ggml-distil-large-v3.bin"
-                  value={customModelUrl}
-                  onChange={(event) =>
-                    setCustomModelUrl(event.currentTarget.value)
-                  }
-                />
-                <TextInput
-                  style={{ flex: 1 }}
-                  label="Custom Name (Optional)"
-                  placeholder="distil-large-v3"
-                  value={customModelName}
-                  onChange={(event) =>
-                    setCustomModelName(event.currentTarget.value)
-                  }
-                />
-                <Button
-                  variant="default"
-                  leftSection={<FontAwesomeIcon icon={faDownload} />}
-                  onClick={handleDownloadCustomModel}
-                  loading={downloadMutation.isPending}
-                  disabled={!customModelUrl.trim().startsWith("https://")}
-                >
-                  Download Custom
-                </Button>
-              </Group>
-              <Message>
-                Download any whisper.cpp GGML .bin model (such as
-                Distil-Whisper, Kotoba-Whisper, or community language
-                fine-tunes) directly into Bazarr+&apos;s plugin folder.
-                Downloaded custom models appear in the Whisper Model list above.
-              </Message>
-
-              <TextInput
-                label="Custom Local GGML Model Path (Optional)"
-                placeholder="/path/to/ggml-custom-model.bin"
-                value={config.custom_model_path}
-                onChange={(event) =>
-                  updateField("custom_model_path", event.currentTarget.value)
-                }
-              />
-              <Message>
-                Optional path to an existing GGML .bin model file on disk. When
-                set, this overrides the Whisper Model selector above.
-              </Message>
             </>
           ) : (
             <>
@@ -1003,19 +1150,23 @@ const SettingsWhisperAIView: FunctionComponent = () => {
             </>
           )}
 
-          <Textarea
-            label="Initial Prompt (Optional)"
-            placeholder="Optional glossary, character names, or punctuation style"
-            rows={3}
-            value={config.initial_prompt}
-            onChange={(event) =>
-              updateField("initial_prompt", event.currentTarget.value)
-            }
-          />
-          <Message>
-            Guides Whisper spelling, terminology, and punctuation across local
-            and external engines.
-          </Message>
+          {!isLocalParakeetMode && (
+            <>
+              <Textarea
+                label="Initial Prompt (Optional)"
+                placeholder="Optional glossary, character names, or punctuation style"
+                rows={3}
+                value={config.initial_prompt}
+                onChange={(event) =>
+                  updateField("initial_prompt", event.currentTarget.value)
+                }
+              />
+              <Message>
+                Guides Whisper spelling, terminology, and punctuation across
+                local and external engines.
+              </Message>
+            </>
+          )}
         </Section>
 
         <Section header="Audio Extraction and Timeouts">

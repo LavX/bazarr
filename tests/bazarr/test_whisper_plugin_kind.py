@@ -231,6 +231,28 @@ def test_local_mode_is_available_without_endpoint(monkeypatch):
     assert avail["installed"] is True
     assert avail["configured"] is True
     assert avail["available"] is True
+    assert whisper_runtime.DEFAULT_WHISPER_CONFIG["model"] == "large-v3-turbo-q5_0"
+    assert whisper_runtime.DEFAULT_WHISPER_CONFIG["vad_filter"] is True
+
+    # Built-in Parakeet TDT v3 mode is also available without an external endpoint
+    monkeypatch.setattr(
+        whisper_runtime,
+        "_effective_config_and_secrets",
+        lambda _inst: (
+            {
+                **whisper_runtime.DEFAULT_WHISPER_CONFIG,
+                "api_mode": "local_parakeet",
+                "model": "parakeet-tdt-0.6b-v3-int8",
+            },
+            {},
+        ),
+    )
+    parakeet_avail = whisper_runtime.whisper_availability()
+    assert parakeet_avail["configured"] is True
+    assert parakeet_avail["available"] is True
+    assert whisper_runtime._sanitize_config_patch({"api_mode": "local_parakeet"}) == {
+        "api_mode": "local_parakeet"
+    }
 
 
 def test_whisper_availability_and_fallback_via_plugin(monkeypatch):

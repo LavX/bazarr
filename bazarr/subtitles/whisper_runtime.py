@@ -35,12 +35,12 @@ _CLASS_NAME_RE = re.compile(r"\A[A-Za-z_][A-Za-z0-9_]*\Z")
 DEFAULT_WHISPER_CONFIG: dict[str, Any] = {
     "api_mode": "local",
     "endpoint": "",
-    "model": "base",
+    "model": "large-v3-turbo-q5_0",
     "custom_model_path": "",
     "threads": 0,
     "beam_size": 5,
     "audio_format": "flac",
-    "vad_filter": False,
+    "vad_filter": True,
     "word_timestamps": False,
     "temperature": 0.0,
     "initial_prompt": "",
@@ -232,7 +232,7 @@ def whisper_availability() -> dict[str, Any]:
         config = dict(DEFAULT_WHISPER_CONFIG)
     api_mode = str(config.get("api_mode") or "local").strip().lower()
     endpoint = str(config.get("endpoint") or "").strip()
-    if api_mode != "local" and not endpoint:
+    if api_mode not in {"local", "local_parakeet"} and not endpoint:
         return {
             "installed": True,
             "active": True,
@@ -297,9 +297,9 @@ def _sanitize_config_patch(raw: Mapping[str, Any]) -> dict[str, Any]:
     patch: dict[str, Any] = {}
     if "api_mode" in raw:
         mode = str(raw["api_mode"] or "local").strip().lower()
-        if mode not in {"local", "whisper_asr", "openai_compatible"}:
+        if mode not in {"local", "local_parakeet", "whisper_asr", "openai_compatible"}:
             raise ValueError(
-                "api_mode must be local, whisper_asr, or openai_compatible"
+                "api_mode must be local, local_parakeet, whisper_asr, or openai_compatible"
             )
         patch["api_mode"] = mode
     if "endpoint" in raw:

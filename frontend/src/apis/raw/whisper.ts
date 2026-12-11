@@ -1,6 +1,10 @@
 import BaseApi from "./base";
 
-export type WhisperApiMode = "local" | "whisper_asr" | "openai_compatible";
+export type WhisperApiMode =
+  | "local"
+  | "local_parakeet"
+  | "whisper_asr"
+  | "openai_compatible";
 export type WhisperAudioFormat = "flac" | "wav" | "mp3" | "ogg";
 
 export interface WhisperConfig {

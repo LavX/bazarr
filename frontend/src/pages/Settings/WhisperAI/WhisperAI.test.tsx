@@ -31,12 +31,12 @@ function SettingsRoutesObserver() {
 const BASE_CONFIG = {
   api_mode: "local",
   endpoint: "",
-  model: "base",
+  model: "large-v3-turbo-q5_0",
   custom_model_path: "",
   threads: 0,
   beam_size: 5,
   audio_format: "flac",
-  vad_filter: false,
+  vad_filter: true,
   word_timestamps: false,
   temperature: 0,
   initial_prompt: "",
@@ -152,11 +152,12 @@ describe("WhisperAI dynamic Settings route and page", () => {
         HttpResponse.json({
           data: [
             {
-              value: "base",
-              label: "base (~148 MB) - Balanced default for CPU",
-              downloaded: downloadedModels.includes("base"),
-              size_bytes: downloadedModels.includes("base")
-                ? 148 * 1024 * 1024
+              value: "large-v3-turbo-q5_0",
+              label:
+                "large-v3-turbo-q5_0 (~574 MB) - Recommended default: fast, near large-v3 accuracy",
+              downloaded: downloadedModels.includes("large-v3-turbo-q5_0"),
+              size_bytes: downloadedModels.includes("large-v3-turbo-q5_0")
+                ? 574 * 1024 * 1024
                 : null,
             },
           ],
@@ -227,7 +228,7 @@ describe("WhisperAI dynamic Settings route and page", () => {
 
     await user.click(screen.getByRole("button", { name: /Download Model/i }));
     await waitFor(() => {
-      expect(downloadedModels).toEqual(["base"]);
+      expect(downloadedModels).toEqual(["large-v3-turbo-q5_0"]);
     });
 
     await user.click(screen.getByLabelText(/Enable Token-Level Timestamps/i));
@@ -243,7 +244,7 @@ describe("WhisperAI dynamic Settings route and page", () => {
     expect(savedBodies[0]).toMatchObject({
       config: expect.objectContaining({
         api_mode: "local",
-        model: "base",
+        model: "large-v3-turbo-q5_0",
         word_timestamps: true,
       }),
       use_whisper_fallback: true,
@@ -408,9 +409,9 @@ describe("WhisperAI dynamic Settings route and page", () => {
     const user = userEvent.setup();
     customRender(<SettingsWhisperAIView />);
 
-    // Enable Local Silero VAD and pre-download the Silero VAD model
+    // Local Silero VAD is enabled by default; pre-download the Silero VAD model
     const vadSwitch = await screen.findByLabelText(/Enable Local Silero VAD/i);
-    await user.click(vadSwitch);
+    expect(vadSwitch).toBeChecked();
     await user.click(
       await screen.findByRole("button", { name: /Pre-download Silero VAD/i }),
     );
@@ -452,6 +453,101 @@ describe("WhisperAI dynamic Settings route and page", () => {
         model: "custom/distil-large-v3",
         custom_model_path: "/models/ggml-custom.bin",
       }),
+    });
+  });
+
+  it("supports Built-in Parakeet TDT v3 mode with model and Silero VAD ONNX downloads", async () => {
+    const downloadPayloads: Array<{ model: string }> = [];
+    server.use(
+      http.get("/api/system/status", () =>
+        HttpResponse.json({ data: { whisper_plugin_installed: true } }),
+      ),
+      http.get("/api/whisper/settings", () =>
+        HttpResponse.json({
+          data: {
+            installed: true,
+            active: true,
+            enabled: true,
+            configured: true,
+            available: true,
+            plugin_id: "whisper",
+            version: "2.2.0",
+            reason: "",
+            config: {
+              ...BASE_CONFIG,
+              api_mode: "local_parakeet",
+              model: "parakeet-tdt-0.6b-v3-int8",
+            },
+            api_key_configured: false,
+            use_whisper_fallback: false,
+            use_whisper_fallback_series: false,
+          },
+        }),
+      ),
+      http.post("/api/whisper/models", () =>
+        HttpResponse.json({
+          data: [
+            {
+              value: "parakeet-tdt-0.6b-v3-int8",
+              label:
+                "parakeet-tdt-0.6b-v3-int8 (~670 MB) - Fastest CPU (25 European languages)",
+              downloaded: false,
+              size_bytes: null,
+            },
+          ],
+        }),
+      ),
+      http.post("/api/whisper/models/download", async ({ request }) => {
+        const body = (await request.json()) as { model: string };
+        downloadPayloads.push(body);
+        return HttpResponse.json({
+          data: { model: body.model, downloaded: true, size_bytes: 670000000 },
+        });
+      }),
+      http.post("/api/whisper/test", () =>
+        HttpResponse.json({
+          data: {
+            ok: true,
+            api_mode: "local_parakeet",
+            server: "NVIDIA Parakeet TDT v3 (sherpa-onnx)",
+            version: "2.0.4",
+            latency_ms: 4,
+            ffmpeg_available: true,
+            ffmpeg_version: "ffmpeg 7.1",
+            model_downloaded: false,
+            vad_downloaded: false,
+            message:
+              "Built-in Parakeet TDT v3 ready (8 CPU threads, 25 European languages).",
+          },
+        }),
+      ),
+    );
+
+    const user = userEvent.setup();
+    customRender(<SettingsWhisperAIView />);
+
+    expect(await screen.findByText("Parakeet Model")).toBeVisible();
+    await user.click(
+      screen.getByRole("button", { name: /Test Local Engine/i }),
+    );
+    expect(
+      await screen.findByText(/Built-in Parakeet TDT v3 ready/i),
+    ).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: /Download Model/i }));
+    await waitFor(() => {
+      expect(downloadPayloads).toContainEqual(
+        expect.objectContaining({ model: "parakeet-tdt-0.6b-v3-int8" }),
+      );
+    });
+
+    await user.click(
+      screen.getByRole("button", { name: /Pre-download Silero VAD ONNX/i }),
+    );
+    await waitFor(() => {
+      expect(downloadPayloads).toContainEqual(
+        expect.objectContaining({ model: "silero-vad-onnx" }),
+      );
     });
   });
 });
