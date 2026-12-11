@@ -50,6 +50,7 @@ POSTGRES_ARCHIVE_NAME = "bazarr_postgres.dump"
 # deletes it, and the operator still has the extracted file to retry from.
 POSTGRES_FAILED_ARCHIVE_NAME = f"{POSTGRES_ARCHIVE_NAME}.failed"
 _CONFIG_ARCHIVE_NAMES = ("config.yaml", "config.ini")
+WHISPER_SETTINGS_ARCHIVE_NAME = "whisper_settings.json"
 _DATABASE_ARCHIVE_NAMES = (
     SQLITE_ARCHIVE_NAME,
     POSTGRES_ARCHIVE_NAME,
@@ -659,6 +660,7 @@ def _clear_restore_directory(stage, payload):
 
     for name in (
         *_CONFIG_ARCHIVE_NAMES,
+        WHISPER_SETTINGS_ARCHIVE_NAME,
         *_DATABASE_ARCHIVE_NAMES,
         *_PLUGIN_ARCHIVE_NAMES[1:],
     ):
@@ -870,6 +872,11 @@ def _write_backup(job_id):
         ) as backupZip:
             backupZip.write(database_backup_file, _database_archive_name())
             backupZip.write(config_file, "config.yaml")
+            whisper_settings_file = os.path.join(
+                args.config_dir, WHISPER_SETTINGS_ARCHIVE_NAME
+            )
+            if os.path.isfile(whisper_settings_file):
+                backupZip.write(whisper_settings_file, WHISPER_SETTINGS_ARCHIVE_NAME)
             datadir.write_backup(backupZip, config_dir=args.config_dir)
     except Exception:
         # Half an archive is worse than none: it lists as a backup and refuses
@@ -1312,11 +1319,36 @@ def _restore_from_archive(stage, payload):
         stop_bazarr(EXIT_RESTORE_ERROR)
         return False
 
+    try:
+        _restore_whisper_settings(payload)
+    except OSError:
+        logging.warning(
+            "Could not restore %s from backup.",
+            WHISPER_SETTINGS_ARCHIVE_NAME,
+            exc_info=True,
+        )
+
     _clear_restore_directory(stage, payload)
 
     logging.info("Backup restored successfully. Bazarr will restart.")
     _restart_after_restore()
     return True
+
+
+def _restore_whisper_settings(payload: Path) -> None:
+    """Restore or clear canonical WhisperAI settings alongside config.yaml."""
+    src = payload / WHISPER_SETTINGS_ARCHIVE_NAME
+    dst = Path(args.config_dir) / WHISPER_SETTINGS_ARCHIVE_NAME
+    if src.is_file():
+        staged = dst.with_suffix(".json.restore")
+        shutil.copy2(src, staged)
+        try:
+            os.chmod(staged, 0o600)
+        except OSError:
+            pass
+        os.replace(staged, dst)
+    else:
+        dst.unlink(missing_ok=True)
 
 
 def _finish_plugin_database_restore(
@@ -1340,6 +1372,14 @@ def _finish_plugin_database_restore(
         os.replace(staged_config_path, dest_config_path)
     elif not config.is_file():
         raise BackupError("The restored configuration is missing.")
+    try:
+        _restore_whisper_settings(payload)
+    except OSError:
+        logging.warning(
+            "Could not restore %s from backup.",
+            WHISPER_SETTINGS_ARCHIVE_NAME,
+            exc_info=True,
+        )
     datadir.sync_directory(config.parent)
     _write_plugin_restore_phase(journal, _DATA_READY)
     logging.info(
@@ -1401,6 +1441,7 @@ def prepare_restore(filename):
             _PLUGIN_RESTORE_PHASE,
             *_OLD_RESTORE_STATE,
             *_CONFIG_ARCHIVE_NAMES,
+            WHISPER_SETTINGS_ARCHIVE_NAME,
             *_DATABASE_ARCHIVE_NAMES,
             *_PLUGIN_ARCHIVE_NAMES,
         )

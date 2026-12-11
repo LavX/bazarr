@@ -25,7 +25,7 @@ from subliminal_patch.score import MAX_SCORES
 
 from ..adaptive_searching import is_search_active, updateFailedAttempts
 from ..download import generate_subtitles
-from ..whisper import resolve_whisper_fallback
+from ..whisper import resolve_whisper_fallback, whisper_fallback_available_for
 from ..language_profiles import build_translate_from_map
 from ..tools.translate.failure_record import translation_recently_failed
 from .utils import (SOURCE_HISTORY_ACTIONS, _find_existing_subtitle_path, _provider_file_on_disk,
@@ -363,7 +363,11 @@ def wanted_download_subtitles_movie(radarr_id, job_id=None, arr_instance_id=None
 
     providers_list = get_providers()
 
-    if providers_list:
+    if providers_list or whisper_fallback_available_for(
+        'movie',
+        item_override=getattr(movie, 'whisper_fallback', None),
+        settings_obj=settings,
+    ):
         _wanted_movie(movie, providers_list, job_id=job_id, translation_gate=translation_gate)
     else:
         logging.info("BAZARR All providers are throttled")
@@ -450,7 +454,11 @@ def wanted_search_missing_subtitles_movies(job_id=None, wait_for_completion=Fals
         activity.note_progress(observed, unit='item', value=i, total=count_movies)
 
         providers = get_providers()
-        if providers:
+        if providers or whisper_fallback_available_for(
+            'movie',
+            item_override=getattr(movie, 'whisper_fallback', None),
+            settings_obj=settings,
+        ):
             wanted_download_subtitles_movie(movie.radarrId, job_id=job_id,
                                             arr_instance_id=movie.arr_instance_id,
                                             translation_gate=translation_gate)

@@ -23,7 +23,7 @@ from app.config import settings
 
 from ..download import generate_subtitles
 from ..wanted.forced_flag import run_flagged_search
-from ..whisper import resolve_whisper_fallback
+from ..whisper import resolve_whisper_fallback, whisper_fallback_available_for
 
 
 def series_download_subtitles(no, job_id=None, job_sub_function=False, arr_instance_id=None):
@@ -110,7 +110,13 @@ def series_download_subtitles(no, job_id=None, job_sub_function=False, arr_insta
 
             providers_list = get_providers()
             fallback_allowed = settings.general.use_whisper_fallback and settings.general.use_whisper_fallback_series
-            if providers_list:
+            if providers_list or whisper_fallback_available_for(
+                'series',
+                series_override=getattr(episode, 'series_whisper_fallback', None),
+                item_override=getattr(episode, 'whisper_fallback', None),
+                default_global=fallback_allowed,
+                settings_obj=settings,
+            ):
                 episode_download_subtitles(no=episode.sonarrEpisodeId, job_id=job_id, job_sub_function=True,
                                            providers_list=providers_list, fallback_allowed=fallback_allowed,
                                            arr_instance_id=episode.arr_instance_id,
@@ -223,7 +229,18 @@ def episode_download_subtitles(no, job_id=None, job_sub_function=False, provider
         default_global=bool(fallback_allowed),
         settings_obj=settings,
     )
-    if providers_list and forced and episode.forced_search_requested_at is not None:
+    whisper_ok = whisper_fallback_available_for(
+        'series',
+        series_override=getattr(episode, 'series_whisper_fallback', None),
+        item_override=getattr(episode, 'whisper_fallback', None),
+        default_global=bool(fallback_allowed),
+        settings_obj=settings,
+    )
+    if (
+        (providers_list or whisper_ok)
+        and forced
+        and getattr(episode, "forced_search_requested_at", None) is not None
+    ):
         # A flagged episode gets the forced duplicate search in place of the normal one.
         if not job_sub_function and job_id:
             jobs_queue.update_job_progress(job_id=job_id, progress_max=1,
@@ -233,7 +250,7 @@ def episode_download_subtitles(no, job_id=None, job_sub_function=False, provider
         downloaded_count = len(searched.downloaded) if searched else 0
         outcome_msg = (f"{downloaded_count} subtitle(s) downloaded"
                        if downloaded_count else "No subtitles found")
-    elif providers_list:
+    elif providers_list or whisper_ok:
         audio_language_list = get_audio_profile_languages(episode.audio_language)
         if len(audio_language_list) > 0:
             audio_language = audio_language_list[0]['name']

@@ -26,7 +26,7 @@ from subtitles.utils import upload_fake_score
 
 from ..adaptive_searching import is_search_active, updateFailedAttempts
 from ..download import generate_subtitles
-from ..whisper import resolve_whisper_fallback
+from ..whisper import resolve_whisper_fallback, whisper_fallback_available_for
 from ..language_profiles import build_translate_from_map
 from ..tools.translate.failure_record import translation_recently_failed
 from .forced_flag import run_flagged_search
@@ -385,7 +385,12 @@ def wanted_download_subtitles(sonarr_episode_id, job_id=None, arr_instance_id=No
 
     providers_list = get_providers()
 
-    if providers_list:
+    if providers_list or whisper_fallback_available_for(
+        'series',
+        series_override=getattr(episode_details, 'series_whisper_fallback', None),
+        item_override=getattr(episode_details, 'whisper_fallback', None),
+        settings_obj=settings,
+    ):
         _wanted_episode(episode_details, providers_list, job_id=job_id, translation_gate=translation_gate)
     else:
         logging.info("BAZARR All providers are throttled")
@@ -516,7 +521,12 @@ def wanted_search_missing_subtitles_series(job_id=None, wait_for_completion=Fals
         activity.note_progress(observed, unit='item', value=i, total=count_episodes)
 
         providers = get_providers()
-        if providers:
+        if providers or whisper_fallback_available_for(
+            'series',
+            series_override=getattr(episode, 'series_whisper_fallback', None),
+            item_override=getattr(episode, 'whisper_fallback', None),
+            settings_obj=settings,
+        ):
             wanted_download_subtitles(episode.sonarrEpisodeId, job_id=job_id,
                                       arr_instance_id=episode.arr_instance_id,
                                       translation_gate=translation_gate)

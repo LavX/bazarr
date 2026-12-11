@@ -35,7 +35,11 @@ from subtitles.download import _get_language_obj
 from subtitles.indexer.sports import _missing, store_subtitles_sports
 from subtitles.pool import _init_pool
 from subtitles.utils import get_video, _get_scores
-from subtitles.whisper import resolve_whisper_fallback
+from subtitles.whisper import (
+    resolve_whisper_fallback,
+    whisper_fallback_available_for,
+    whisper_fallback_subtitle,
+)
 
 _provider_slots = BoundedSemaphore(4)
 
@@ -289,14 +293,35 @@ def search_event(
                     )
                 ]
             )
+            fallback_allowed = resolve_whisper_fallback(
+                "sports",
+                item_override=getattr(row, "whisper_fallback", None),
+                default_global=getattr(settings.general, "use_whisper_fallback", False),
+                settings_obj=settings,
+            )
+            whisper_only = False
             pool = _init_pool("sports", context.profile_id, context=context)
             if not pool.providers:
-                pool.terminate()
-                return {
-                    "status": "no_result",
-                    "message": "No providers are available",
-                    "downloads": downloads,
-                }
+                if (
+                    upgraded_from_id is None
+                    and not (code or "").endswith(":forced")
+                    and whisper_fallback_available_for(
+                        "sports",
+                        item_override=getattr(row, "whisper_fallback", None),
+                        default_global=getattr(
+                            settings.general, "use_whisper_fallback", False
+                        ),
+                        settings_obj=settings,
+                    )
+                ):
+                    whisper_only = True
+                else:
+                    pool.terminate()
+                    return {
+                        "status": "no_result",
+                        "message": "No providers are available",
+                        "downloads": downloads,
+                    }
             try:
                 video = get_video(
                     context.mapped_path,
@@ -314,27 +339,43 @@ def search_event(
                 pool.terminate()
                 raise OSError("Could not analyze sports video")
             candidate_sink = []
-            fallback_allowed = resolve_whisper_fallback(
-                "sports",
-                item_override=getattr(row, "whisper_fallback", None),
-                default_global=getattr(settings.general, "use_whisper_fallback", False),
-                settings_obj=settings,
-            )
-            params = inspect.signature(_provider_result).parameters
-            supports_fallback = "fallback_allowed" in params or any(
-                param.kind == inspect.Parameter.VAR_KEYWORD for param in params.values()
-            )
-            extra = {"fallback_allowed": fallback_allowed} if supports_fallback else {}
-            selected = _provider_result(
-                video,
-                language_set,
-                pool,
-                threshold,
-                profile,
-                cancel,
-                candidate_sink=candidate_sink,
-                **extra,
-            )
+            if whisper_only:
+                selected = []
+            else:
+                params = inspect.signature(_provider_result).parameters
+                supports_fallback = "fallback_allowed" in params or any(
+                    param.kind == inspect.Parameter.VAR_KEYWORD
+                    for param in params.values()
+                )
+                extra = (
+                    {"fallback_allowed": fallback_allowed} if supports_fallback else {}
+                )
+                selected = _provider_result(
+                    video,
+                    language_set,
+                    pool,
+                    threshold,
+                    profile,
+                    cancel,
+                    candidate_sink=candidate_sink,
+                    **extra,
+                )
+            if (
+                not selected
+                and fallback_allowed
+                and upgraded_from_id is None
+                and not (code or "").endswith(":forced")
+            ):
+                whisper_target = next(iter(language_set), None)
+                if whisper_target is not None:
+                    whisper_subs = whisper_fallback_subtitle(
+                        video,
+                        whisper_target,
+                        audio_languages=getattr(video, "audio_languages", None),
+                        cancel=cancel,
+                    )
+                    if whisper_subs:
+                        selected = whisper_subs
             if not selected and language is None and upgraded_from_id is None:
                 # Series and movies report this from generate_subtitles, which the
                 # sports path bypasses, so the "subtitles exist but only for another

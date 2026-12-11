@@ -483,8 +483,15 @@ def whisper_gpu_service_installation(
 
 
 def _config_owner_installation() -> dict[str, Any] | None:
-    """Return the installation that holds WhisperAI settings (transcriber or standalone GPU service)."""
-    return whisper_installation() or whisper_gpu_service_installation()
+    """Return the active WhisperAI installation (live transcriber, live GPU service, or installed fallback)."""
+    transcriber = whisper_installation()
+    if _is_installation_live(transcriber):
+        return transcriber
+    for service_id, _name, _cap in _GPU_SERVICE_META:
+        row = whisper_gpu_service_installation(service_id)
+        if _is_installation_live(row):
+            return row
+    return transcriber or whisper_gpu_service_installation()
 
 
 def whisper_plugin_installed() -> bool:
@@ -2683,13 +2690,13 @@ def _direct_select_audio_stream(
     if not isinstance(streams, list) or not streams:
         return None
 
-    wanted = [
-        norm
-        for item in preferred_languages
-        if (norm := _normalize_whisper_language(str(item or "")))
-    ]
-    if wanted:
-        matches: list[tuple[int, int]] = []
+    wanted_rank: dict[str, int] = {}
+    for item in preferred_languages:
+        norm = _normalize_whisper_language(str(item or ""))
+        if norm and norm not in wanted_rank:
+            wanted_rank[norm] = len(wanted_rank)
+    if wanted_rank:
+        matches: list[tuple[int, int, int, int]] = []
         for pos, stream in enumerate(streams):
             if not isinstance(stream, Mapping):
                 continue
@@ -2701,15 +2708,15 @@ def _direct_select_audio_stream(
                 str(tags.get("language") or "") if isinstance(tags, Mapping) else ""
             )
             norm = _normalize_whisper_language(lang_tag)
-            if norm in wanted:
+            if norm in wanted_rank:
                 disp = stream.get("disposition")
                 is_default = (
                     int(disp.get("default") or 0) if isinstance(disp, Mapping) else 0
                 )
-                matches.append((0 if is_default else 1, idx))
+                matches.append((wanted_rank[norm], 0 if is_default else 1, pos, idx))
         if matches:
-            matches.sort(key=lambda pair: pair[0])
-            return matches[0][1]
+            matches.sort(key=lambda item: (item[0], item[1], item[2]))
+            return matches[0][3]
 
     for stream in streams:
         if not isinstance(stream, Mapping):
@@ -3041,9 +3048,17 @@ def _direct_gpu_transcribe(
         for item in (audio_languages or [])
         if (norm := _normalize_whisper_language(str(item or "")))
     ]
-    if not task and norm_audio:
-        if lang_clean == "en" and "en" not in norm_audio:
+    if not task and norm_audio and lang_clean and lang_clean not in norm_audio:
+        if lang_clean == "en":
             eff_task = "translate"
+        else:
+            raise WhisperRuntimeError(
+                f"Whisper GPU transcription cannot translate audio ({', '.join(norm_audio)}) "
+                f"directly into '{lang_clean}'. Whisper only translates directly to English; "
+                "transcribe in the audio language and use a translator plugin instead.",
+                code="unsupported_language",
+                status_code=400,
+            )
 
     configured_model = str(config.get("model") or "").strip()
     if configured_model:
@@ -3131,10 +3146,60 @@ def _direct_gpu_transcribe(
                     },
                     method="POST",
                 )
-                with _direct_http_opener().open(
-                    req, timeout=max(5.0, _remaining_seconds())
-                ) as resp:
-                    return _read_bounded_response(resp, _MAX_RESPONSE_BYTES)
+                req_timeout = max(5.0, _remaining_seconds())
+                if cancel_check is None:
+                    with _direct_http_opener().open(req, timeout=req_timeout) as resp:
+                        return _read_bounded_response(resp, _MAX_RESPONSE_BYTES)
+
+                # Run the blocking HTTP exchange on a helper thread so Stop/cancel
+                # closes the response/socket promptly and releases the GPU lease.
+                done = threading.Event()
+                holder: dict[str, Any] = {"resp": None, "data": None, "exc": None}
+
+                def _do_request() -> None:
+                    try:
+                        resp = _direct_http_opener().open(req, timeout=req_timeout)
+                        holder["resp"] = resp
+                        try:
+                            holder["data"] = _read_bounded_response(
+                                resp, _MAX_RESPONSE_BYTES
+                            )
+                        finally:
+                            resp.close()
+                    except BaseException as exc:
+                        holder["exc"] = exc
+                    finally:
+                        done.set()
+
+                worker = threading.Thread(
+                    target=_do_request,
+                    name=f"whisper-gpu-http-{service_id or 'default'}",
+                    daemon=True,
+                )
+                worker.start()
+                while not done.wait(0.25):
+                    if cancel_check():
+                        resp = holder.get("resp")
+                        if resp is not None:
+                            try:
+                                resp.close()
+                            except Exception:
+                                pass
+                        raise WhisperRuntimeError(
+                            "WhisperAI transcription cancelled.",
+                            code="cancelled",
+                            status_code=499,
+                        )
+                    _remaining_seconds()
+                if cancel_check():
+                    raise WhisperRuntimeError(
+                        "WhisperAI transcription cancelled.",
+                        code="cancelled",
+                        status_code=499,
+                    )
+                if holder["exc"] is not None:
+                    raise holder["exc"]
+                return bytes(holder["data"] or b"")
 
             if on_progress:
                 on_progress(

@@ -78,13 +78,10 @@ class SubtitleObject(typing.TypedDict):
 
 
 def _clean_json_string(json_string):
-    if (
-        len(json_string) >= 10
-        and json_string.startswith("```json")
-        and json_string.endswith("```")
-    ):
-        return json_string[7:-3].strip()
-    return json_string.strip()
+    cleaned = json_string.strip()
+    if len(cleaned) >= 10 and cleaned.startswith("```json") and cleaned.endswith("```"):
+        return cleaned[7:-3].strip()
+    return cleaned
 
 
 class GeminiTranslatorService:

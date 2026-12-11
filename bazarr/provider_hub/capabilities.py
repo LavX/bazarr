@@ -376,15 +376,6 @@ def _validate_existing_file(value: Any, field_name: str) -> str:
     return value
 
 
-def _optional_tool_path(value: Any, field_name: str) -> str | None:
-    if value is None:
-        return None
-    if not isinstance(value, str) or "\x00" in value:
-        raise HostTranslationCallError("invalid", f"{field_name} must be a string.")
-    cleaned = value.strip()
-    return cleaned or None
-
-
 def _optional_str(value: Any, field_name: str) -> str | None:
     if value is None:
         return None
@@ -640,8 +631,8 @@ def host_translation_call(
         included_codecs = _parse_str_list(
             payload.get("included_codecs"), "included_codecs"
         )
-        ffprobe_path = _optional_tool_path(payload.get("ffprobe_path"), "ffprobe_path")
-
+        # Never accept worker-supplied executable paths in the unsandboxed host;
+        # always resolve ffprobe from host-managed binaries.
         candidates = discover_translation_sources(
             video_path,
             target_language,
@@ -651,7 +642,7 @@ def host_translation_call(
             verify_source_language=verify_source_language,
             hi_fallback=hi_fallback,
             included_codecs=included_codecs,
-            ffprobe_path=ffprobe_path,
+            ffprobe_path=None,
         )
         return {
             "candidates": [
@@ -693,7 +684,8 @@ def host_translation_call(
             "verify_source_language",
             default=True,
         )
-        ffmpeg_path = _optional_tool_path(payload.get("ffmpeg_path"), "ffmpeg_path")
+        # Never accept worker-supplied executable paths in the unsandboxed host;
+        # always resolve ffmpeg from host-managed binaries.
         requested_timeout = _parse_requested_timeout(payload.get("timeout"))
         effective_timeout = min(requested_timeout, remaining)
 
@@ -704,7 +696,7 @@ def host_translation_call(
             preferred_source_languages=preferred_source_languages,
             allow_any_source_language=allow_any_source_language,
             verify_source_language=verify_source_language,
-            ffmpeg_path=ffmpeg_path,
+            ffmpeg_path=None,
             timeout=effective_timeout,
         )
         if outcome is None:

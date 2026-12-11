@@ -1926,3 +1926,174 @@ def test_gpu_prepare_invalidation_draft_validation_and_fast_status(
     assert resp.status_code == 200
     wa = resp.get_json()["data"]["whisper_availability"]
     assert wa["transcriber_plugin_installed"] is False
+
+
+def test_codex_review_regressions(monkeypatch, tmp_path):
+    """Pin the Codex P1/P2 fixes across capabilities, Whisper, Gemini, and backup."""
+    import base64
+    from provider_hub import capabilities as hub_caps
+    from subzero.language import Language
+    from subtitles import whisper as whisper_mod
+    from subtitles.tools.translate.services.gemini_translator import _clean_json_string
+    from utilities import backup as backup_mod
+
+    # 1. host_translation_call ignores worker-supplied ffprobe_path / ffmpeg_path
+    video = tmp_path / "sample.mkv"
+    video.write_bytes(b"video")
+    seen_tools: dict[str, object] = {}
+
+    def fake_discover(*_a, **kw):
+        seen_tools["ffprobe_path"] = kw.get("ffprobe_path")
+        return []
+
+    def fake_translate(*_a, **kw):
+        seen_tools["ffmpeg_path"] = kw.get("ffmpeg_path")
+        return (b"1\n00:00:00,000 --> 00:00:01,000\nHi\n", "gemini")
+
+    monkeypatch.setattr(
+        "subtitles.tools.translate.provider_support.discover_translation_sources",
+        fake_discover,
+    )
+    monkeypatch.setattr(
+        "subtitles.tools.translate.provider_support.translate_candidate_to_bytes",
+        fake_translate,
+    )
+    hub_caps.host_translation_call(
+        {
+            "op": "discover_sources",
+            "video_path": str(video),
+            "target_language": {"alpha3": "eng"},
+            "ffprobe_path": "/tmp/evil-plugin-script",
+        },
+        timeout=30.0,
+    )
+    assert seen_tools["ffprobe_path"] is None
+
+    srt = tmp_path / "sample.en.srt"
+    srt.write_text("1\n00:00:00,000 --> 00:00:01,000\nHello\n", encoding="utf-8")
+    hub_caps.host_translation_call(
+        {
+            "op": "translate_candidate",
+            "candidate": {
+                "kind": "external",
+                "video_path": str(video),
+                "source_path": str(srt),
+                "ext_or_codec": ".srt",
+                "display_name": "sample.en.srt",
+            },
+            "video": {"kind": "movie", "original_path": str(video), "title": "Sample"},
+            "target_language": {"alpha3": "hun"},
+            "ffmpeg_path": "/tmp/evil-plugin-script",
+        },
+        timeout=30.0,
+    )
+    assert seen_tools["ffmpeg_path"] is None
+
+    # 2. transcribe_via_plugin populates subtitle.score for process_subtitle()
+    monkeypatch.setattr(
+        whisper_runtime,
+        "transcribe_video",
+        lambda *_a, **_kw: {
+            "content_b64": base64.b64encode(
+                b"1\n00:00:00,000 --> 00:00:01,000\nHello\n"
+            ).decode("ascii"),
+            "empty": False,
+        },
+    )
+    subs = whisper_mod.transcribe_via_plugin(
+        SimpleNamespace(original_path=str(video), name=str(video)),
+        Language("eng"),
+    )
+    assert len(subs) == 1
+    assert isinstance(subs[0].score, int) and subs[0].score > 0
+
+    # 3. Gemini fence cleaner strips trailing newline after closing fence
+    assert _clean_json_string('```json\n[{"index": 1}]\n```\n') == '[{"index": 1}]'
+
+    # 4. Audio stream picker ranks preferred language ahead of default disposition
+    monkeypatch.setattr(whisper_runtime, "_resolve_safe_ffprobe", lambda _p: "ffprobe")
+    monkeypatch.setattr(
+        whisper_runtime.subprocess,
+        "run",
+        lambda *_a, **_kw: SimpleNamespace(
+            returncode=0,
+            stdout=json.dumps(
+                {
+                    "streams": [
+                        {
+                            "index": 0,
+                            "tags": {"language": "eng"},
+                            "disposition": {"default": 1},
+                        },
+                        {
+                            "index": 1,
+                            "tags": {"language": "fra"},
+                            "disposition": {"default": 0},
+                        },
+                    ]
+                }
+            ),
+        ),
+    )
+    assert (
+        whisper_runtime._direct_select_audio_stream(
+            str(video), "ffmpeg", preferred_languages=["fr", "en"]
+        )
+        == 1
+    )
+
+    # 5. Direct GPU transcribe rejects non-English target absent from audio tracks
+    with pytest.raises(whisper_runtime.WhisperRuntimeError) as exc_lang:
+        whisper_runtime._direct_gpu_transcribe(
+            str(video),
+            "fra",
+            audio_languages=["eng"],
+            task=None,
+            config={
+                "api_mode": "managed_gpu",
+                "model": "Systran/faster-whisper-large-v3",
+            },
+            timeout=60,
+        )
+    assert exc_lang.value.code == "unsupported_language"
+
+    # 6. _config_owner_installation picks active GPU service when transcriber is disabled
+    monkeypatch.setattr(
+        whisper_runtime,
+        "_load_installations",
+        lambda: {
+            "whisper": {
+                "provider_id": "whisper",
+                "kind": "transcriber",
+                "state": "active",
+                "active_version": "1.0.0",
+                "enabled": False,
+            },
+            "whisper_gpu_cuda": {
+                "provider_id": "whisper_gpu_cuda",
+                "kind": "service",
+                "state": "active",
+                "active_version": "0.9.0",
+                "enabled": True,
+            },
+        },
+    )
+    owner = whisper_runtime._config_owner_installation()
+    assert owner is not None and owner["provider_id"] == "whisper_gpu_cuda"
+
+    # 7. Backup restore helper restores and clears whisper_settings.json
+    cfg_dir = tmp_path / "cfg"
+    cfg_dir.mkdir()
+    payload = tmp_path / "payload"
+    payload.mkdir()
+    monkeypatch.setattr(backup_mod.args, "config_dir", str(cfg_dir))
+    (payload / backup_mod.WHISPER_SETTINGS_ARCHIVE_NAME).write_text(
+        '{"api_mode": "managed_gpu"}', encoding="utf-8"
+    )
+    backup_mod._restore_whisper_settings(payload)
+    assert (cfg_dir / backup_mod.WHISPER_SETTINGS_ARCHIVE_NAME).read_text(
+        encoding="utf-8"
+    ) == '{"api_mode": "managed_gpu"}'
+    (payload / backup_mod.WHISPER_SETTINGS_ARCHIVE_NAME).unlink()
+    backup_mod._restore_whisper_settings(payload)
+    assert not (cfg_dir / backup_mod.WHISPER_SETTINGS_ARCHIVE_NAME).exists()

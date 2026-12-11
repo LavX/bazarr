@@ -20,7 +20,7 @@ from app.event_handler import event_stream
 from app.config import settings
 
 from ..download import generate_subtitles
-from ..whisper import resolve_whisper_fallback
+from ..whisper import resolve_whisper_fallback, whisper_fallback_available_for
 
 
 def movies_download_subtitles(no, job_id=None, job_sub_function=False, arr_instance_id=None):
@@ -94,9 +94,21 @@ def movies_download_subtitles(no, job_id=None, job_sub_function=False, arr_insta
         jobs_queue.update_job_progress(job_id=job_id, progress_max=count_movie, progress_message=movie.title)
 
     providers_list = get_providers()
+    fallback_allowed = resolve_whisper_fallback(
+        'movie',
+        item_override=getattr(movie, 'whisper_fallback', None),
+        default_global=False,
+        settings_obj=settings,
+    )
+    whisper_ok = whisper_fallback_available_for(
+        'movie',
+        item_override=getattr(movie, 'whisper_fallback', None),
+        default_global=False,
+        settings_obj=settings,
+    )
 
     downloaded_count = 0
-    if providers_list:
+    if providers_list or whisper_ok:
         for language in ast.literal_eval(movie.missing_subtitles):
             if language is not None:
                 hi_ = "True" if language.endswith(':hi') else "False"
@@ -104,12 +116,6 @@ def movies_download_subtitles(no, job_id=None, job_sub_function=False, arr_insta
                 languages.append((language.split(":")[0], hi_, forced_))
 
         if languages:
-            fallback_allowed = resolve_whisper_fallback(
-                'movie',
-                item_override=getattr(movie, 'whisper_fallback', None),
-                default_global=False,
-                settings_obj=settings,
-            )
             for result in generate_subtitles(moviePath,
                                              languages,
                                              audio_language,

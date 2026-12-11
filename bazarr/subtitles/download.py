@@ -184,7 +184,13 @@ def generate_subtitles(path, languages, audio_language, sceneName, title, media_
                     else:
                         downloaded_subtitles = {}
 
-                    if not downloaded_subtitles.get(video) and fallback_allowed and not is_upgrade and not forced_minimum_score:
+                    if (
+                        not downloaded_subtitles.get(video)
+                        and fallback_allowed
+                        and not is_upgrade
+                        and not forced_minimum_score
+                        and not getattr(language, "forced", False)
+                    ):
                         from .manual import _JobStop
                         from .whisper import whisper_fallback_subtitle
 

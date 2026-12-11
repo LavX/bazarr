@@ -10,7 +10,7 @@ import sys
 from subzero.language import Language
 from subliminal_patch.core import save_subtitles
 from subliminal_patch.extensions import provider_registry
-from subliminal_patch.score import MAX_SCORES
+from subliminal_patch.score import DEFAULT_SCORES, MAX_SCORES, compute_score
 from subliminal_patch.subtitle import Subtitle
 
 from app import activity
@@ -109,6 +109,28 @@ def resolve_whisper_fallback(
     return use_whisper
 
 
+def whisper_fallback_available_for(
+    media_type,
+    *,
+    series_override=None,
+    item_override=None,
+    default_global=None,
+    settings_obj=None,
+) -> bool:
+    """True when automatic Whisper fallback is allowed for this item and a runtime is available."""
+    if not resolve_whisper_fallback(
+        media_type,
+        series_override=series_override,
+        item_override=item_override,
+        default_global=default_global,
+        settings_obj=settings_obj,
+    ):
+        return False
+    from . import whisper_runtime
+
+    return bool(whisper_runtime.whisper_availability().get("available"))
+
+
 def parse_whisper_fallback_value(value):
     """Parse tri-state whisper_fallback value into True, False, or None."""
     if value is None:
@@ -145,7 +167,7 @@ class WhisperSubtitle(Subtitle):
     hash_verifiable = False
     hearing_impaired_verifiable = False
 
-    def __init__(self, language, content, subtitle_id=None, page_link=None):
+    def __init__(self, language, content, subtitle_id=None, page_link=None, score=0):
         super().__init__(
             language,
             hearing_impaired=bool(getattr(language, "hi", False)),
@@ -154,10 +176,12 @@ class WhisperSubtitle(Subtitle):
         self.content = content
         self.format = "srt"
         self.encoding = "utf-8"
-        digest = hashlib.sha1(content or b"").hexdigest()[:16]
+        digest = hashlib.sha256(content or b"").hexdigest()[:16]
         self._id = subtitle_id or f"whisperai-{digest}"
         self.release_info = "WhisperAI"
         self.arr_instance_id = None
+        self.score = score
+        self.matches = {"hash"}
 
     @property
     def id(self):
@@ -242,13 +266,18 @@ def transcribe_via_plugin(video, target_language, *, audio_languages=None, cance
     if not content.strip():
         return []
     sha = result.get("content_sha256") or hashlib.sha256(content).hexdigest()
-    return [
-        WhisperSubtitle(
-            language=target_language,
-            content=content,
-            subtitle_id=f"whisperai-{sha[:16]}",
-        )
-    ]
+    subtitle = WhisperSubtitle(
+        language=target_language,
+        content=content,
+        subtitle_id=f"whisperai-{sha[:16]}",
+    )
+    try:
+        computed = compute_score(subtitle.get_matches(video), subtitle, video)
+        subtitle.score = computed[0] if isinstance(computed, tuple) else int(computed)
+    except Exception:
+        is_episode = hasattr(video, "season") and hasattr(video, "episode")
+        subtitle.score = DEFAULT_SCORES["episode" if is_episode else "movie"]["hash"]
+    return [subtitle]
 
 
 def whisper_fallback_subtitle(
