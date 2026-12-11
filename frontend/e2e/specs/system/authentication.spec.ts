@@ -10,6 +10,7 @@
  * and each one saves the credentials it needs in its own beforeEach.
  */
 import { expect, test } from "@e2e/fixtures";
+import { expectAccessible } from "@e2e/lib/a11y";
 import { appPath } from "@e2e/lib/base";
 import { completeOnboarding } from "@e2e/lib/shared";
 import { skipWhatsNew } from "@e2e/lib/whatsNew";
@@ -61,6 +62,7 @@ test.describe("form authentication", { tag: ["@auth", "@stateful"] }, () => {
     await page.goto(appPath("/"));
     const password = passwordField(page);
     await expect(password).toBeVisible();
+    await expectAccessible(page, { label: "Login page" });
     await page.getByRole("textbox", { name: "Username" }).fill(USERNAME);
     await password.fill(PASSWORD);
     await page.getByRole("button", { name: "Login" }).click();
@@ -134,6 +136,7 @@ test.describe("form authentication", { tag: ["@auth", "@stateful"] }, () => {
     await page.goto(appPath("/"));
     const password = passwordField(page);
     await expect(password).toBeVisible();
+    await expectAccessible(page, { label: "Login page" });
     await page.getByRole("textbox", { name: "Username" }).fill(USERNAME);
     await password.fill(PASSWORD);
     await page.getByRole("button", { name: "Login" }).click();

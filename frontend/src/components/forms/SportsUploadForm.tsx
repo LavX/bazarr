@@ -445,5 +445,3 @@ export const SportsUploadModal = withModal(
   "upload-sports-subtitles",
   { title: "Upload Subtitles", size: "xl" },
 );
-
-export default SportsUploadForm;

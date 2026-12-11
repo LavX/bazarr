@@ -6,6 +6,7 @@
  * server nothing listens on, so no test depends on what an earlier one left.
  */
 import { expect, test } from "@e2e/fixtures";
+import { expectAccessible } from "@e2e/lib/a11y";
 import { appPath } from "@e2e/lib/base";
 import type { MediaServerInstance } from "@e2e/lib/mediaservers";
 import {
@@ -70,6 +71,7 @@ test.describe(
       await expect(page.getByRole("region", { name: emby.name })).toHaveCount(
         0,
       );
+      await expectAccessible(page, { label: "Settings > Connections" });
     });
 
     test("a renamed instance keeps its new name", async ({ page, api }) => {

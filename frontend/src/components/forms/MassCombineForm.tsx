@@ -292,5 +292,3 @@ export const MassCombineModal = withModal(MassCombineForm, "mass-combine", {
   title: "Mass Combine Subtitles",
   size: "md",
 });
-
-export default MassCombineForm;

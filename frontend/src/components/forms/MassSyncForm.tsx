@@ -134,5 +134,3 @@ export const MassSyncModal = withModal(MassSyncForm, "mass-sync", {
   title: "Mass Sync Subtitles",
   size: "md",
 });
-
-export default MassSyncForm;

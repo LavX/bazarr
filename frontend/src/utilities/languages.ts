@@ -43,15 +43,6 @@ export function useProfileItemsToLanguages(profile?: Language.Profile) {
   );
 }
 
-export function useLanguageFromCode3(code3: string) {
-  const { data } = useLanguages();
-
-  return useMemo(
-    () => data?.find((value) => value.code3 === code3),
-    [data, code3],
-  );
-}
-
 export const normalizeAudioLanguage = (name: string) => {
   return name === "Chinese Simplified" ? "Chinese" : name;
 };

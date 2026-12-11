@@ -88,7 +88,6 @@ const translatorQueryKeys = {
   all: [QueryKeys.Translator] as const,
   status: () => [...translatorQueryKeys.all, "status"] as const,
   jobs: () => [...translatorQueryKeys.all, "jobs"] as const,
-  job: (id: string) => [...translatorQueryKeys.all, "jobs", id] as const,
   models: () => [...translatorQueryKeys.all, "models"] as const,
 };
 
@@ -132,42 +131,6 @@ export function useTranslatorJobs(enabled = true) {
     staleTime: 2000,
     // Suppress console errors - we handle them gracefully in the UI
     throwOnError: false,
-  });
-}
-
-export function useTranslatorJob(jobId: string) {
-  return useQuery({
-    queryKey: translatorQueryKeys.job(jobId),
-    queryFn: async () => {
-      const response = await client.axios.get<TranslatorJob>(
-        `/translator/jobs/${jobId}`,
-      );
-      return response.data;
-    },
-    // Stop polling on error
-    refetchInterval: (query) => (query.state.error ? false : 2000),
-    enabled: !!jobId,
-    retry: false,
-    staleTime: 1000,
-    throwOnError: false,
-  });
-}
-
-export function useCancelTranslatorJob() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: async (jobId: string) => {
-      const response = await client.axios.delete(`/translator/jobs/${jobId}`);
-      return response.data;
-    },
-    onSuccess: () => {
-      void queryClient.invalidateQueries({
-        queryKey: translatorQueryKeys.jobs(),
-      });
-      void queryClient.invalidateQueries({
-        queryKey: translatorQueryKeys.status(),
-      });
-    },
   });
 }
 

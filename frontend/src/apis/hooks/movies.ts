@@ -1,23 +1,9 @@
-import { useEffect } from "react";
-import {
-  QueryClient,
-  useMutation,
-  useQuery,
-  useQueryClient,
-} from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { refreshWhenJobFinishes } from "@/apis/hooks/jobWatch";
 import { usePaginationQuery } from "@/apis/queries/hooks";
 import { QueryKeys } from "@/apis/queries/keys";
 import api from "@/apis/raw";
 import { useDeleteBlacklistMutation } from "./blacklistMutations";
-
-const cacheMovies = (client: QueryClient, movies: Item.Movie[]) => {
-  movies.forEach((item) => {
-    // Key by the canonical local id (#156) so a detail fetch by local id hits
-    // the list-populated cache. id == radarrId on a single default instance.
-    client.setQueryData([QueryKeys.Movies, item.id], item);
-  });
-};
 
 export function useMovieById(id: number) {
   return useQuery({
@@ -28,23 +14,6 @@ export function useMovieById(id: number) {
       return response.length > 0 ? response[0] : undefined;
     },
   });
-}
-
-export function useMovies() {
-  const client = useQueryClient();
-
-  const query = useQuery({
-    queryKey: [QueryKeys.Movies, QueryKeys.All],
-    queryFn: () => api.movies.movies(),
-  });
-
-  useEffect(() => {
-    if (query.isSuccess && query.data) {
-      cacheMovies(client, query.data);
-    }
-  }, [query.isSuccess, query.data, client]);
-
-  return query;
 }
 
 export function useMoviesPagination(fetchAll = false, includeScores = false) {

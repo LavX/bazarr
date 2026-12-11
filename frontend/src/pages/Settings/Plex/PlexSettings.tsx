@@ -2,7 +2,7 @@ import { Stack } from "@mantine/core";
 import AuthSection from "./AuthSection";
 import ServerSection from "./ServerSection";
 
-export const PlexSettings = () => {
+const PlexSettings = () => {
   return (
     <Stack gap="lg">
       <AuthSection />

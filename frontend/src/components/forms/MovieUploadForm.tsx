@@ -519,5 +519,3 @@ export const MovieUploadModal = withModal(
     size: "xl",
   },
 );
-
-export default MovieUploadForm;

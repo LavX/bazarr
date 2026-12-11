@@ -157,23 +157,6 @@ export function useSportsLeaguesPagination(
   );
 }
 
-export function useSportsLeagues(owner?: number, page = 1) {
-  const { arrEnabled, instances } = useSportsAvailability();
-  return useQuery({
-    queryKey: [
-      QueryKeys.Sports,
-      "leagues",
-      owner,
-      page,
-      instances.map((instance) => instance.id),
-    ],
-    queryFn: () => sports.list(owner, (page - 1) * 100),
-    enabled:
-      arrEnabled &&
-      (owner === undefined ||
-        instances.some((instance) => instance.id === owner)),
-  });
-}
 export function useSportsLeague(id: number, owner?: number) {
   const { arrEnabled, instances } = useSportsAvailability();
   return useQuery({

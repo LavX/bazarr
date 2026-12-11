@@ -57,5 +57,3 @@ export const ChangeProfileModal = withModal(
     size: "sm",
   },
 );
-
-export default ChangeProfileForm;

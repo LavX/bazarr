@@ -3,53 +3,6 @@ import { Button } from "@mantine/core";
 import api from "@/apis/raw";
 import { useSettingValue } from "@/pages/Settings/utilities/hooks";
 
-export const URLTestButton: FunctionComponent<{
-  category: "sonarr" | "radarr";
-}> = ({ category }) => {
-  const [title, setTitle] = useState("Test");
-  const [color, setVar] = useState("primary");
-
-  const address = useSettingValue<string>(`settings-${category}-ip`);
-  const port = useSettingValue<number>(`settings-${category}-port`);
-  const url = useSettingValue<string>(`settings-${category}-base_url`);
-  const apikey = useSettingValue<string>(`settings-${category}-apikey`);
-  const ssl = useSettingValue<boolean>(`settings-${category}-ssl`);
-
-  const click = useCallback(() => {
-    if (address && apikey && ssl !== null) {
-      let baseUrl = url ?? "";
-      if (baseUrl && baseUrl.startsWith("/") === false) {
-        baseUrl = "/" + baseUrl;
-      }
-
-      const hostPart = port ? `${address}:${port}` : address;
-      const protocol = ssl ? "https" : "http";
-
-      api.utils
-        .urlTest(category, protocol, `${hostPart}${baseUrl}`, apikey)
-        .then((result) => {
-          if (result.status) {
-            setTitle(`Version: ${result.version}`);
-            setVar("success");
-          } else {
-            setTitle(result.error);
-            setVar("danger");
-          }
-        })
-        .catch((error: unknown) => {
-          setTitle(error instanceof Error ? error.message : "Test failed");
-          setVar("danger");
-        });
-    }
-  }, [address, port, url, apikey, ssl, category]);
-
-  return (
-    <Button autoContrast onClick={click} variant={color} title={title}>
-      {title}
-    </Button>
-  );
-};
-
 export const ProviderTestButton: FunctionComponent<{
   category: string;
 }> = ({ category }) => {

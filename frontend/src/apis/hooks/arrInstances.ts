@@ -136,13 +136,6 @@ export function useArrInstanceLabels(kind: ArrKind) {
   }, [data, kind]);
 }
 
-export function useArrInstance(id: number) {
-  return useQuery({
-    queryKey: [...arrKey, id],
-    queryFn: () => api.arrInstances.getOne(id),
-  });
-}
-
 // A caller that shows a failure next to the control that caused it says so,
 // and neither this hook's toast nor the API client's "Error <code>" one is
 // shown: the wizard's arr step had both, and the toast was the one drawn
