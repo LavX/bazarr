@@ -42,6 +42,39 @@ def _emit_settings_update() -> None:
         logger.debug("Could not emit settings refresh event for transcriber change")
 
 
+def _remove_run_dir(plugin_id: str) -> bool:
+    from .. import datadir
+    from ..plugin_manifest import PLUGIN_ID_RE
+    from ..state import provider_hub_dir
+
+    if not isinstance(plugin_id, str) or not PLUGIN_ID_RE.fullmatch(plugin_id):
+        return True
+    root = provider_hub_dir()
+    run_root = root / "run"
+    target = run_root / plugin_id
+    try:
+        if run_root.is_symlink() or run_root.is_junction():
+            logger.warning(
+                "Refusing to remove transcriber run folder for %s: run dir is a link",
+                plugin_id,
+            )
+            return False
+        if not target.exists() and not target.is_symlink():
+            return True
+        if target.is_symlink() or target.is_junction():
+            target.unlink()
+            return True
+        datadir.remove(target)
+        return True
+    except OSError:
+        logger.warning(
+            "Could not remove run folder for transcriber %s",
+            plugin_id,
+            exc_info=True,
+        )
+        return False
+
+
 class TranscriberKind(Kind):
     name = TRANSCRIBER
     kind_apis = frozenset({TRANSCRIBER_KIND_API})
@@ -116,6 +149,15 @@ class TranscriberKind(Kind):
         _emit_settings_update()
         return True
 
+    def after_removed(self, plugin_id: str, keep_data: bool = False) -> bool | None:
+        cleaned = True if keep_data else _remove_run_dir(plugin_id)
+        _emit_settings_update()
+        return cleaned
+
+    def removal_finished(self, plugin_id: str) -> None:
+        _remove_run_dir(plugin_id)
+        _emit_settings_update()
+
     def on_config_saved(self, plugin_id: str) -> None:
         _retire_worker(plugin_id)
         _emit_settings_update()
@@ -150,7 +192,13 @@ class TranscriberKind(Kind):
         *,
         allow_local_source: bool = False,
     ):
-        from ..manifest import ManifestValidationError, validate_plugin_bundle
+        from ..manifest import (
+            ManifestValidationError,
+            _ENTRY_MODULE_RE,
+            _require_text,
+            _validate_file_path,
+            validate_plugin_bundle,
+        )
 
         validated = validate_plugin_bundle(
             manifest, allow_local_source=allow_local_source
@@ -161,6 +209,21 @@ class TranscriberKind(Kind):
         ):
             raise ManifestValidationError(
                 f"this is not a {TRANSCRIBER_KIND_API} manifest"
+            )
+        entry_module = _require_text(manifest.get("entry_module"), "entry_module")
+        if not _ENTRY_MODULE_RE.match(entry_module):
+            raise ManifestValidationError(
+                "entry_module must be a simple Python module name"
+            )
+        entry_class = _require_text(manifest.get("entry_class"), "entry_class")
+        if not _ENTRY_MODULE_RE.match(entry_class):
+            raise ManifestValidationError(
+                "entry_class must be a valid Python class name"
+            )
+        entry_file = _validate_file_path(f"{entry_module}.py")
+        if entry_file not in validated.files:
+            raise ManifestValidationError(
+                f"entry_module must resolve to a declared file: {entry_file}"
             )
         return validated
 

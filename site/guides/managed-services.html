@@ -340,7 +340,7 @@ networks:
       </div>
 
       <h3 id="whisper-gpu-nvidia">NVIDIA CUDA (Whisper GPU - NVIDIA CUDA)</h3>
-      <p>Runs Speaches (<code>ghcr.io/speaches-ai/speaches</code>) with Faster-Whisper Large-v3-Turbo (<code>deepdml/faster-whisper-large-v3-turbo-ct2</code>), Whisper Large-v3 (<code>Systran/faster-whisper-large-v3</code>), and NVIDIA Parakeet TDT v3 (<code>nemo-parakeet-tdt-0.6b-v3</code>). Docker on the <strong>host machine</strong> must have the NVIDIA Container Toolkit enabled:</p>
+      <p>Runs Speaches (<code>ghcr.io/speaches-ai/speaches</code>) with Faster-Whisper Large-v3-Turbo (<code>deepdml/faster-whisper-large-v3-turbo-ct2</code>, default, fast transcribe only) and Faster-Whisper Large-v3 (<code>Systran/faster-whisper-large-v3</code>, maximum accuracy, supports audio-to-English translation). Models download automatically on first use into a persistent HuggingFace cache volume so they remain cached across idle stops. Docker on the <strong>host machine</strong> must have the NVIDIA Container Toolkit enabled:</p>
       <ol>
         <li>Install <code>nvidia-container-toolkit</code> on the Docker host (official NVIDIA APT repository on Debian/Ubuntu, <code>sudo pacman -S nvidia-container-toolkit</code> on Arch Linux, or <code>sudo dnf install -y nvidia-container-toolkit</code> on Fedora/RHEL).</li>
         <li>Register the NVIDIA runtime with Docker and restart the daemon:</li>
@@ -365,13 +365,13 @@ sudo systemctl restart docker</code></pre>
 docker run --rm --gpus all nvidia/cuda:12.6.3-base-ubuntu24.04 nvidia-smi</code></pre>
       </div>
       <ol start="4">
-        <li>Open <strong>Settings &gt; WhisperAI</strong> in Bazarr+, choose <strong>Managed GPU Container</strong> and <strong>Whisper GPU (NVIDIA CUDA)</strong>, and click <strong>Pull &amp; Start GPU Container</strong>. The initial image download is ~8.6 GB and shows live layer progress in the UI.</li>
+        <li>Open <strong>Settings &gt; WhisperAI</strong> in Bazarr+, choose <strong>Managed GPU Container</strong> and <strong>Whisper GPU (NVIDIA CUDA)</strong>, click <strong>Save</strong>, and click <strong>Pull &amp; Start GPU Container</strong>. The initial image download is ~8.6 GB and shows live layer progress in the UI.</li>
       </ol>
 
       <h3 id="whisper-gpu-vulkan">AMD &amp; Intel Vulkan (Whisper GPU - AMD / Intel Vulkan)</h3>
-      <p>Runs Speaches Reloaded (<code>ghcr.io/godsquantum/speaches-reloaded</code>) with <code>whisper.cpp</code> Vulkan acceleration over <code>/dev/dri</code>. It runs on Docker's standard <code>runc</code> runtime without ROCm SDKs or the NVIDIA Container Toolkit, and supports AMD Radeon, Intel Arc, and Intel integrated GPUs.</p>
+      <p>Runs Speaches Reloaded (<code>ghcr.io/godsquantum/speaches-reloaded</code>) with <code>transcribe.cpp</code> Vulkan GGUF acceleration over <code>/dev/dri</code>, supporting Whisper Large-v3-Turbo (<code>handy-computer/whisper-large-v3-turbo-gguf</code>, default) and NVIDIA Parakeet TDT v3 (<code>handy-computer/parakeet-tdt-0.6b-v3-gguf</code>, 25 European languages). Built-in Silero VAD v5 always runs inside the container, and selected models download automatically on first use into a persistent cache volume. It runs on Docker's standard <code>runc</code> runtime without ROCm SDKs or the NVIDIA Container Toolkit, and supports AMD Radeon, Intel Arc, and Intel integrated GPUs.</p>
       <ol>
-        <li>Check that DRM render nodes exist on the Docker host and that host Mesa Vulkan drivers are installed (<code>mesa-vulkan-drivers</code> on Debian/Ubuntu, <code>vulkan-radeon</code> or <code>vulkan-intel</code> on Arch/Fedora):</li>
+        <li>Check that DRM render nodes exist on the Docker host and that host Mesa Vulkan drivers are installed (<code>mesa-vulkan-drivers</code> on Debian, Ubuntu, and Fedora; <code>vulkan-radeon</code> or <code>vulkan-intel</code> on Arch Linux):</li>
       </ol>
       <div class="code">
         <div class="code-head">
@@ -381,11 +381,11 @@ docker run --rm --gpus all nvidia/cuda:12.6.3-base-ubuntu24.04 nvidia-smi</code>
         <pre id="vulkan-dri-snippet"><code>ls -l /dev/dri</code></pre>
       </div>
       <ol start="2">
-        <li>Open <strong>Settings &gt; WhisperAI</strong> in Bazarr+, choose <strong>Managed GPU Container</strong> and <strong>Whisper GPU (AMD / Intel Vulkan)</strong>, and click <strong>Pull &amp; Start GPU Container</strong>. The initial image download is ~2 GB.</li>
+        <li>Open <strong>Settings &gt; WhisperAI</strong> in Bazarr+, choose <strong>Managed GPU Container</strong> and <strong>Whisper GPU (AMD / Intel Vulkan)</strong>, click <strong>Save</strong>, and click <strong>Pull &amp; Start GPU Container</strong>. The initial image download is ~14.5 GB and shows live layer progress in the UI.</li>
       </ol>
 
       <h3 id="whisper-gpu-external">Standalone external GPU container</h3>
-      <p>If you prefer keeping Bazarr+ isolated from Docker, run Speaches in your own Compose stack and set <strong>Settings &gt; WhisperAI &gt; Engine Mode</strong> to <strong>External OpenAI-Compatible Audio API</strong> with Endpoint URL <code>http://speaches:8000/v1</code>:</p>
+      <p>If you prefer keeping Bazarr+ isolated from Docker, install the <strong>WhisperAI</strong> transcriber plugin from <a href="provider-hub.html">Plugin Hub</a> (filtered to <strong>Transcriber</strong>) to enable external server modes in <strong>Settings &gt; WhisperAI</strong>. Run Speaches in your own Compose stack, install the model you plan to use inside Speaches before the first transcription (<code>POST /v1/models/&lt;id&gt;</code>, for example <code>curl -X POST http://localhost:8000/v1/models/deepdml%2Ffaster-whisper-large-v3-turbo-ct2</code>), then set <strong>Settings &gt; WhisperAI &gt; Engine Mode</strong> to <strong>External OpenAI-Compatible Audio API</strong> with Endpoint URL <code>http://speaches:8000/v1</code> and click <strong>Save</strong>:</p>
       <div class="code">
         <div class="code-head">
           <span class="code-lang">YAML (docker-compose.yml)</span>
@@ -414,7 +414,7 @@ docker run --rm --gpus all nvidia/cuda:12.6.3-base-ubuntu24.04 nvidia-smi</code>
       <p><strong>Permission denied on <code>/var/run/docker.sock</code>.</strong> Run <code>stat -c '%g' /var/run/docker.sock</code> on the Docker host and pass that numeric GID in <code>group_add</code> on the Bazarr+ container, or switch to the socket proxy setup.</p>
       <p><strong>Docker on this host does not have the NVIDIA Container Toolkit runtime enabled (or <code>could not select device driver "nvidia"</code>).</strong> Install <code>nvidia-container-toolkit</code> on the Docker host, run <code>sudo nvidia-ctk runtime configure --runtime=docker &amp;&amp; sudo systemctl restart docker</code>, verify with <code>docker info | grep -i nvidia</code>, and click <strong>Test GPU Container</strong> again. On AMD or Intel GPUs (or hosts without the NVIDIA toolkit), install <strong>Whisper GPU (AMD / Intel Vulkan)</strong> instead.</p>
       <p><strong>Vulkan GPU container cannot access <code>/dev/dri</code>.</strong> Confirm <code>ls -l /dev/dri</code> lists at least one <code>renderD*</code> node on the Docker host and that host Mesa Vulkan drivers are installed.</p>
-      <p><strong>First Whisper GPU container start takes several minutes.</strong> The NVIDIA CUDA image is ~8.6 GB and the Vulkan image is ~2 GB. Click <strong>Pull &amp; Start GPU Container</strong> in <strong>Settings &gt; WhisperAI</strong> to monitor live pull progress before running a connection test.</p>
+      <p><strong>First Whisper GPU container start takes several minutes.</strong> The NVIDIA CUDA image is ~8.6 GB and the AMD / Intel Vulkan image is ~14.5 GB. Click <strong>Pull &amp; Start GPU Container</strong> in <strong>Settings &gt; WhisperAI</strong> to monitor live pull progress before running a connection test.</p>
       <p><strong>Linux native install fails with missing <code>Xvfb</code>.</strong> Install the <code>xvfb</code> package from your distribution package manager, then retry starting the native archive service.</p>
       <p><strong>Providers keep ignoring the managed service.</strong> Clear any stale URL from <strong>Subtitle Hub &gt; My Providers &gt; FlareSolverr &gt; FlareSolverr address</strong> (and unset <code>FLARESOLVERR_URL</code>), as well as any per-provider <code>flaresolverr_url</code> override you previously saved, so providers request a managed lease instead.</p>
 

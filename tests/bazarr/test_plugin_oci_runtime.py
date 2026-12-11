@@ -2233,3 +2233,298 @@ def test_cancelling_a_start_whose_registry_has_not_answered_yet_ends_within_seco
 
     assert result == ["the start was cancelled"] and time.monotonic() - began < 3.0
     assert not runtime.alive
+
+
+# ------------------------------------------------------------------ GPU specs, cache volume, GroupAdd, and _audit
+
+
+def test_gpu_specs_have_1024m_tmpfs_3600s_timeouts_and_hf_cache_volume():
+    cuda = oci_module.whisper_gpu_cuda_spec("whisper_gpu_cuda", REPO, DIGEST)
+    vulkan = oci_module.whisper_gpu_vulkan_spec("whisper_gpu_vulkan", REPO, DIGEST)
+
+    for spec in (cuda, vulkan):
+        assert spec.tmpfs == (("/tmp", 1024 * 1024 * 1024),)
+        assert spec.start_timeout == 3600.0
+        assert spec.pull_deadline == 3600.0
+        assert spec.pull_idle_timeout == 300.0
+        assert spec.cache_volume_target == "/home/ubuntu/.cache/huggingface"
+    assert cuda.nvidia_gpu is True and cuda.devices == ()
+    assert vulkan.nvidia_gpu is False and vulkan.devices == ("/dev/dri",)
+
+
+def test_vulkan_container_config_resolves_render_nodes_and_safe_gids(monkeypatch):
+    vulkan = oci_module.whisper_gpu_vulkan_spec("whisper_gpu_vulkan", REPO, DIGEST)
+
+    class _FakeStat:
+        def __init__(self, st_mode, st_gid):
+            self.st_mode = st_mode
+            self.st_gid = st_gid
+
+    # Case 1: /dev/dri has renderD128 (gid 105), card0 (gid 44), and a node with docker gid (999) + root (0)
+    monkeypatch.setattr(
+        oci_module.os,
+        "listdir",
+        lambda path: (
+            ["renderD129", "renderD128", "card0", "by-path"]
+            if path == "/dev/dri"
+            else []
+        ),
+    )
+    monkeypatch.setattr(oci_module.os.path, "islink", lambda _p: False)
+    stat_map = {
+        "/dev/dri/renderD128": _FakeStat(stat.S_IFCHR | 0o660, 105),
+        "/dev/dri/renderD129": _FakeStat(
+            stat.S_IFCHR | 0o660, 999
+        ),  # docker gid -> excluded
+        "/dev/dri/card0": _FakeStat(stat.S_IFCHR | 0o660, 44),
+    }
+    monkeypatch.setattr(oci_module.os, "stat", lambda p: stat_map[p])
+    monkeypatch.setattr(
+        oci_module, "excluded_gpu_gids", lambda *_a, **_kw: frozenset({0, 999})
+    )
+    monkeypatch.setattr(
+        "provider_hub.runtime.docker_api.excluded_gpu_gids",
+        lambda *_a, **_kw: frozenset({0, 999}),
+    )
+
+    body = container_config(vulkan, owner_id=OWNER, network_id="net1")
+    check_create_body(body)
+    host = body["HostConfig"]
+    assert host["Devices"] == [
+        {
+            "PathOnHost": "/dev/dri/renderD128",
+            "PathInContainer": "/dev/dri/renderD128",
+            "CgroupPermissions": "rw",
+        },
+        {
+            "PathOnHost": "/dev/dri/renderD129",
+            "PathInContainer": "/dev/dri/renderD129",
+            "CgroupPermissions": "rw",
+        },
+    ]
+    assert host["GroupAdd"] == ["44", "105"]
+    assert host["Mounts"][0]["Type"] == "volume"
+    assert host["Mounts"][0]["Source"] == oci_module.cache_volume_name(
+        OWNER, "whisper_gpu_vulkan"
+    )
+    assert host["Mounts"][0]["Target"] == "/home/ubuntu/.cache/huggingface"
+
+    # Case 2: /dev/dri missing -> falls back to /dev/dri with no GroupAdd
+    monkeypatch.setattr(
+        oci_module.os, "listdir", lambda _p: (_ for _ in ()).throw(FileNotFoundError())
+    )
+    fallback = container_config(vulkan, owner_id=OWNER, network_id="net1")
+    check_create_body(fallback)
+    assert fallback["HostConfig"]["Devices"] == [
+        {
+            "PathOnHost": "/dev/dri",
+            "PathInContainer": "/dev/dri",
+            "CgroupPermissions": "rw",
+        }
+    ]
+    assert "GroupAdd" not in fallback["HostConfig"]
+
+
+def test_gpu_cache_volume_persists_across_idle_stop_and_boot_sweep_and_is_removed_on_uninstall(
+    docker,
+):
+    cuda = oci_module.whisper_gpu_cuda_spec("whisper_gpu_cuda", REPO, DIGEST)
+    vol_name = oci_module.cache_volume_name(OWNER, "whisper_gpu_cuda")
+    runtime = make_runtime(docker, cuda)
+
+    runtime.start()
+    assert vol_name in docker.volumes
+    assert docker.volumes[vol_name]["Labels"][MANAGED_LABEL] == "true"
+    assert docker.volumes[vol_name]["Labels"][OWNER_LABEL] == OWNER
+    assert docker.volumes[vol_name]["Labels"][PLUGIN_LABEL] == "whisper_gpu_cuda"
+
+    # Idle stop removes the container but preserves the named HuggingFace cache volume.
+    runtime.close(0)
+    assert not managed(docker)
+    assert vol_name in docker.volumes
+
+    # Boot orphan sweep also preserves the cache volume across Bazarr+ restarts.
+    boot_report = cleanup_orphans(docker.client(), OWNER, self_id=SELF_ID)
+    assert boot_report.volumes == 0
+    assert vol_name in docker.volumes
+
+    # Uninstall removes the cache volume once verified by ownership labels.
+    uninstall_report = remove_plugin(
+        docker.client(), OWNER, "whisper_gpu_cuda", self_id=SELF_ID
+    )
+    assert uninstall_report.volumes == 1
+    assert uninstall_report.errors == ()
+    assert vol_name not in docker.volumes
+
+
+def test_uninstall_leaves_foreign_cache_volume_untouched(docker):
+    vol_name = oci_module.cache_volume_name(OWNER, "whisper_gpu_cuda")
+    docker.volumes[vol_name] = {
+        "Name": vol_name,
+        "Driver": "local",
+        "Labels": {
+            MANAGED_LABEL: "true",
+            OWNER_LABEL: OTHER,
+            PLUGIN_LABEL: "whisper_gpu_cuda",
+        },
+    }
+    report = remove_plugin(docker.client(), OWNER, "whisper_gpu_cuda", self_id=SELF_ID)
+    assert report.volumes == 0
+    assert vol_name in docker.volumes
+
+
+def test_audit_enforces_strict_gpu_devices_requests_group_add_runtime_and_cache_volume(
+    monkeypatch,
+):
+    monkeypatch.setattr(
+        "provider_hub.runtime.docker_api.excluded_gpu_gids",
+        lambda *_a, **_kw: frozenset({0, 999}),
+    )
+    cuda = oci_module.whisper_gpu_cuda_spec("whisper_gpu_cuda", REPO, DIGEST)
+    net_cuda = network_name(OWNER, cuda.plugin_id)
+    cuda_cfg = container_config(cuda, owner_id=OWNER, network_id="net1")
+
+    def inspect_for(cfg, net_name, net_id, **host_overrides):
+        host = {**cfg["HostConfig"], **host_overrides}
+        return {
+            "Image": "img1",
+            "Config": {"Labels": cfg["Labels"]},
+            "HostConfig": host,
+            "NetworkSettings": {"Networks": {net_name: {"NetworkID": net_id}}},
+            "Mounts": [
+                {
+                    "Type": "volume",
+                    "Name": oci_module.cache_volume_name(
+                        OWNER, cfg["Labels"][PLUGIN_LABEL]
+                    ),
+                    "Destination": "/home/ubuntu/.cache/huggingface",
+                }
+            ]
+            if host.get("Mounts")
+            else [],
+        }
+
+    # Docker's default Runtime="runc" and zero-value DeviceIDs/Options pass.
+    valid_cuda = inspect_for(
+        cuda_cfg,
+        net_cuda,
+        "net1",
+        Runtime="runc",
+        DeviceRequests=[
+            {
+                "Driver": "nvidia",
+                "Count": -1,
+                "Capabilities": [["gpu"]],
+                "DeviceIDs": None,
+                "Options": {},
+            }
+        ],
+    )
+    assert (
+        oci_module._audit(valid_cuda, cuda, OWNER, net_cuda, "net1", "img1", None)
+        is None
+    )
+
+    # Tampered DeviceRequests, Runtime, DeviceCgroupRules, Sysctls, CgroupParent, Mounts fail.
+    for overrides, expected_err in (
+        (
+            {
+                "DeviceRequests": [
+                    {"Driver": "", "Count": -1, "Capabilities": [["gpu"]]}
+                ]
+            },
+            "DeviceRequests",
+        ),
+        (
+            {
+                "DeviceRequests": [
+                    {
+                        "Driver": "nvidia",
+                        "Count": -1,
+                        "Capabilities": [["gpu", "utility"]],
+                    }
+                ]
+            },
+            "DeviceRequests",
+        ),
+        (
+            {
+                "DeviceRequests": [
+                    {"Driver": "nvidia", "Count": 0, "Capabilities": [["gpu"]]}
+                ]
+            },
+            "DeviceRequests",
+        ),
+        (
+            {
+                "DeviceRequests": [
+                    {
+                        "Driver": "nvidia",
+                        "Count": -1,
+                        "Capabilities": [["gpu"]],
+                        "Options": {"x": "y"},
+                    }
+                ]
+            },
+            "DeviceRequests",
+        ),
+        (
+            {
+                "DeviceRequests": [
+                    {
+                        "Driver": "nvidia",
+                        "Count": -1,
+                        "Capabilities": [["gpu"]],
+                        "DeviceIDs": ["0"],
+                    }
+                ]
+            },
+            "DeviceRequests",
+        ),
+        ({"Runtime": "other"}, "Runtime"),
+        ({"DeviceCgroupRules": ["a *:* rwm"]}, "DeviceCgroupRules"),
+        ({"Sysctls": {"net.ipv4.ip_forward": "1"}}, "Sysctls"),
+        ({"CgroupParent": "/custom"}, "CgroupParent"),
+        ({"Mounts": []}, "cache volume"),
+        ({"GroupAdd": ["105"]}, "GroupAdd"),
+    ):
+        bad = inspect_for(cuda_cfg, net_cuda, "net1", **overrides)
+        err = oci_module._audit(bad, cuda, OWNER, net_cuda, "net1", "img1", None)
+        assert err is not None and expected_err in err, (overrides, err)
+
+    # Vulkan _audit rejects rwm, card0, root/docker GroupAdd.
+    vulkan = oci_module.whisper_gpu_vulkan_spec("whisper_gpu_vulkan", REPO, DIGEST)
+    net_vk = network_name(OWNER, vulkan.plugin_id)
+    vk_cfg = container_config(vulkan, owner_id=OWNER, network_id="net2")
+    for overrides, expected_err in (
+        (
+            {
+                "Devices": [
+                    {
+                        "PathOnHost": "/dev/dri",
+                        "PathInContainer": "/dev/dri",
+                        "CgroupPermissions": "rwm",
+                    }
+                ]
+            },
+            "Devices",
+        ),
+        (
+            {
+                "Devices": [
+                    {
+                        "PathOnHost": "/dev/dri/card0",
+                        "PathInContainer": "/dev/dri/card0",
+                        "CgroupPermissions": "rw",
+                    }
+                ]
+            },
+            "Devices",
+        ),
+        ({"GroupAdd": ["0"]}, "GroupAdd"),
+        ({"GroupAdd": ["999"]}, "GroupAdd"),
+        ({"GroupAdd": ["root"]}, "GroupAdd"),
+    ):
+        bad = inspect_for(vk_cfg, net_vk, "net2", **overrides)
+        err = oci_module._audit(bad, vulkan, OWNER, net_vk, "net2", "img1", None)
+        assert err is not None and expected_err in err, (overrides, err)

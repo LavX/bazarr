@@ -1009,3 +1009,238 @@ def test_ai_harness_client_disconnect_closes_upstream_connection():
         server.shutdown()
         server.server_close()
         listener.close()
+
+
+def test_large_post_body_is_streamed_in_chunk_sized_reads(upstream, monkeypatch):
+    read_sizes = []
+    orig_read = front._Handler._read_exact
+
+    instance = Running(
+        upstream,
+        max_body=front.MAX_BODY_LIMIT,
+        upstream_timeout=front.MAX_UPSTREAM_TIMEOUT,
+        route_profile=front.ROUTE_PROFILE_WHISPER_GPU,
+    )
+    try:
+        instance.push(TOKEN)
+        payload = (b"0123456789abcdef" * 4096) * 6  # 384 KiB (6 * CHUNK)
+
+        # Spy on BufferedReader.read sizes inside _proxy by wrapping rfile.read on _Handler.
+        orig_proxy = front._Handler._proxy
+
+        def traced_proxy(self, *args, **kwargs):
+            real_rfile = self.rfile
+
+            class _SpyReader:
+                def read(self, size=-1):
+                    read_sizes.append(size)
+                    return real_rfile.read(size)
+
+                def __getattr__(self, name):
+                    return getattr(real_rfile, name)
+
+            self.rfile = _SpyReader()
+            try:
+                return orig_proxy(self, *args, **kwargs)
+            finally:
+                self.rfile = real_rfile
+
+        monkeypatch.setattr(front._Handler, "_proxy", traced_proxy)
+
+        status, body, _ = instance.call(
+            "POST",
+            f"/l/{TOKEN}/v1/audio/transcriptions",
+            payload,
+            {
+                "Content-Type": "multipart/form-data; boundary=abc",
+                "Content-Length": str(len(payload)),
+            },
+        )
+        assert status == 200 and json.loads(body)["status"] == "ok"
+        assert len(upstream.requests) == 1
+        assert upstream.requests[0]["path"] == "/v1/audio/transcriptions"
+        assert upstream.requests[0]["body"] == payload
+        assert read_sizes and max(read_sizes) <= front.CHUNK
+        assert len(read_sizes) >= 6
+    finally:
+        instance.close()
+        assert orig_read is not None
+
+
+def test_body_deadline_scales_proportionally_and_caps_at_max():
+    assert front._Handler._body_deadline_for(100) == front.BODY_DEADLINE
+    assert front._Handler._body_deadline_for(100 * 1024 * 1024) == 200.0
+    assert (
+        front._Handler._body_deadline_for(512 * 1024 * 1024) == front.MAX_BODY_DEADLINE
+    )
+
+
+def test_front_config_allows_512_mib_body_and_3600s_timeout():
+    cfg = front.FrontConfig(
+        admin_sha256=digest(ADMIN_SECRET),
+        upstream_host="daemon",
+        upstream_port=8000,
+        max_body=512 * 1024 * 1024,
+        upstream_timeout=3600.0,
+        route_profile=front.ROUTE_PROFILE_WHISPER_GPU,
+    )
+    assert cfg.max_body == 512 * 1024 * 1024
+    assert cfg.upstream_timeout == 3600.0
+    with pytest.raises(ValueError):
+        front.FrontConfig(
+            admin_sha256=digest(ADMIN_SECRET),
+            upstream_host="daemon",
+            upstream_port=8000,
+            max_body=512 * 1024 * 1024 + 1,
+        )
+    with pytest.raises(ValueError):
+        front.FrontConfig(
+            admin_sha256=digest(ADMIN_SECRET),
+            upstream_host="daemon",
+            upstream_port=8000,
+            upstream_timeout=3601.0,
+        )
+
+
+def test_whisper_gpu_route_allowlist_and_model_id_validation():
+    seen = []
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, *args):
+            return None
+
+        def _respond(self):
+            length = int(self.headers.get("Content-Length") or 0)
+            if length:
+                self.rfile.read(length)
+            seen.append((self.command, self.path))
+            payload = b'{"ok":true}'
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+        do_GET = do_POST = do_DELETE = _respond
+
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    srv.daemon_threads = True
+    threading.Thread(
+        target=srv.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True
+    ).start()
+    stub = type("Stub", (), {"port": srv.server_address[1]})()
+    instance = Running(stub, route_profile=front.ROUTE_PROFILE_WHISPER_GPU)
+    try:
+        instance.push(TOKEN)
+        for method, subpath in (
+            ("GET", "/health"),
+            ("GET", "/v1/models"),
+            ("GET", "/v1/registry"),
+            ("POST", "/v1/models/whisper-1"),
+            ("POST", "/v1/models/Systran/faster-whisper-large-v3"),
+            ("POST", "/v1/models/handy-computer/parakeet-tdt-0.6b-v3-gguf"),
+            ("POST", "/v1/audio/transcriptions"),
+            ("POST", "/v1/audio/translations"),
+        ):
+            headers = {"Content-Length": "0"} if method == "POST" else {}
+            status, _, _ = instance.call(
+                method,
+                f"/l/{TOKEN}{subpath}",
+                b"" if method == "POST" else None,
+                headers,
+            )
+            assert status == 200, (method, subpath)
+
+        # Invalid or smuggled model paths must be rejected with 404 (not forwarded).
+        for bad_subpath in (
+            "/v1/models/..",
+            "/v1/models/.",
+            "/v1/models/a/..",
+            "/v1/models/a..b",
+            "/v1/models/a/b/c",
+            "/v1/models/a?foo=1",
+            "/v1/models/a%2Fb",
+            "/v1/models/-bad",
+            "/v1/other",
+        ):
+            status, _, _ = instance.call(
+                "POST",
+                f"/l/{TOKEN}{bad_subpath}",
+                b"",
+                {"Content-Length": "0"},
+            )
+            assert status in (401, 404), bad_subpath
+
+        # Wrong methods on valid paths return 405.
+        assert instance.call("GET", f"/l/{TOKEN}/v1/models/whisper-1")[0] == 405
+        assert instance.call("DELETE", f"/l/{TOKEN}/v1/models/whisper-1")[0] == 405
+        assert len(seen) == 8
+    finally:
+        instance.close()
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_chunked_upstream_response_is_forwarded_up_to_cap_and_aborted_above_cap():
+    mode = {"kind": "ok", "chunks": [b'{"hello":', b' "world"}']}
+
+    class ChunkedHandler(http.server.BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, *args):
+            return None
+
+        def do_GET(self):
+            if mode["kind"] == "both":
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", "5")
+                self.send_header("Transfer-Encoding", "chunked")
+                self.end_headers()
+                self.wfile.write(b"5\r\nhello\r\n0\r\n\r\n")
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Transfer-Encoding", "chunked")
+            self.end_headers()
+            for piece in mode["chunks"]:
+                self.wfile.write(
+                    f"{len(piece):x}\r\n".encode("ascii") + piece + b"\r\n"
+                )
+            if mode["kind"] != "truncated":
+                self.wfile.write(b"0\r\n\r\n")
+
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), ChunkedHandler)
+    srv.daemon_threads = True
+    threading.Thread(
+        target=srv.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True
+    ).start()
+    stub = type("Stub", (), {"port": srv.server_address[1]})()
+    instance = Running(
+        stub, max_response=32, route_profile=front.ROUTE_PROFILE_WHISPER_GPU
+    )
+    try:
+        instance.push(TOKEN)
+        status, body, resp = instance.call("GET", f"/l/{TOKEN}/v1/models")
+        assert status == 200
+        assert body == b'{"hello": "world"}'
+        assert resp.getheader("Content-Length") == str(len(body))
+
+        mode["chunks"] = [b"x" * 20, b"y" * 20]  # 40 > 32
+        status, _, _ = instance.call("GET", f"/l/{TOKEN}/v1/models")
+        assert status == 502
+
+        mode["kind"] = "both"
+        status, _, _ = instance.call("GET", f"/l/{TOKEN}/v1/models")
+        assert status == 502
+
+        mode["kind"] = "truncated"
+        mode["chunks"] = [b"partial"]
+        status, _, _ = instance.call("GET", f"/l/{TOKEN}/v1/models")
+        assert status == 502
+    finally:
+        instance.close()
+        srv.shutdown()
+        srv.server_close()

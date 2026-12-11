@@ -35,9 +35,15 @@ export function useSaveWhisperSettings() {
 }
 
 export function useTestWhisperConnection() {
+  const client = useQueryClient();
   return useMutation({
     mutationFn: (draft: WhisperSavePayload) =>
       api.whisper.testConnection(draft),
+    onSettled: () => {
+      void client.invalidateQueries({
+        queryKey: [QueryKeys.Whisper, "gpu-status"],
+      });
+    },
   });
 }
 
@@ -99,10 +105,17 @@ export function usePrepareWhisperGpu() {
     mutationFn: (serviceId?: string) =>
       api.whisper.prepareGpuService(serviceId),
     onSuccess: (data, serviceId) => {
-      client.setQueryData(
-        [QueryKeys.Whisper, "gpu-status", serviceId ?? ""],
-        data,
-      );
+      const targetKey = serviceId ?? "";
+      client.setQueryData([QueryKeys.Whisper, "gpu-status", targetKey], data);
+      if (targetKey !== "") {
+        client.setQueryData([QueryKeys.Whisper, "gpu-status", ""], data);
+      }
+      if (data.selected?.id && data.selected.id !== targetKey) {
+        client.setQueryData(
+          [QueryKeys.Whisper, "gpu-status", data.selected.id],
+          data,
+        );
+      }
       void client.invalidateQueries({
         queryKey: [QueryKeys.Whisper, "gpu-status"],
       });

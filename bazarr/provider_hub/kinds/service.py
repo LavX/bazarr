@@ -18,13 +18,25 @@ token outlives it, and stops what it runs.
 from __future__ import annotations
 
 import logging
-from typing import Any
+from typing import Any, Sequence
 
 from . import ATTACH_LIVE, DETACH_LIVE, SERVICE, Kind, register_kind
 
 logger = logging.getLogger(__name__)
 
 SERVICE_KIND_API = "bazarr.service.v1"
+_WHISPER_GPU_SERVICE_IDS = frozenset({"whisper_gpu_cuda", "whisper_gpu_vulkan"})
+
+
+def _emit_settings_update_if_whisper_gpu(plugin_id: str) -> None:
+    if plugin_id not in _WHISPER_GPU_SERVICE_IDS:
+        return
+    try:
+        from app.event_handler import event_stream
+
+        event_stream(type="settings")
+    except Exception:
+        logger.debug("Could not emit settings refresh event for service %s", plugin_id)
 
 
 class ServiceKind(Kind):
@@ -58,10 +70,21 @@ class ServiceKind(Kind):
 
         return leases.detach_service(plugin_id)
 
+    def on_installed(
+        self, plugin_id: str, missing_required: Sequence[str] = ()
+    ) -> bool:
+        _emit_settings_update_if_whisper_gpu(plugin_id)
+        return True
+
+    def on_removed(self, plugin_id: str) -> bool:
+        _emit_settings_update_if_whisper_gpu(plugin_id)
+        return True
+
     def after_removed(self, plugin_id: str, keep_data: bool = False) -> bool | None:
         from ..managed_services import remove_managed_service
 
         remove_managed_service(plugin_id)
+        _emit_settings_update_if_whisper_gpu(plugin_id)
         return True
 
     def on_activated(
@@ -80,11 +103,25 @@ class ServiceKind(Kind):
                 plugin_id,
                 type(error).__name__,
             )
+            _emit_settings_update_if_whisper_gpu(plugin_id)
             return f"Could not register managed service ({type(error).__name__})."
+        _emit_settings_update_if_whisper_gpu(plugin_id)
+        return None
+
+    def on_attached_live(
+        self,
+        plugin_id: str,
+        previous_manifest: dict[str, Any] | None,
+        manifest: dict[str, Any],
+        *,
+        draining: bool = False,
+    ) -> None:
+        _emit_settings_update_if_whisper_gpu(plugin_id)
         return None
 
     def set_enabled(self, installation: dict[str, Any], enabled: bool) -> bool:
         installation["enabled"] = bool(enabled)
+        plugin_id = str(installation.get("provider_id") or "")
         if (
             enabled
             and installation.get("state") == "active"
@@ -93,7 +130,6 @@ class ServiceKind(Kind):
             and not installation.get("blocked")
         ):
             manifest = installation.get("manifest")
-            plugin_id = str(installation.get("provider_id") or "")
             if isinstance(manifest, dict) and plugin_id:
                 try:
                     from ..managed_services import register_active_service
@@ -105,6 +141,8 @@ class ServiceKind(Kind):
                         plugin_id,
                         type(error).__name__,
                     )
+        if plugin_id:
+            _emit_settings_update_if_whisper_gpu(plugin_id)
         return True
 
     def smoke_test(

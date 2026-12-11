@@ -164,6 +164,7 @@ class FakeDocker:
         self.requests: list[dict[str, Any]] = []
         self.containers: dict[str, dict[str, Any]] = {}
         self.networks: dict[str, dict[str, Any]] = {}
+        self.volumes: dict[str, dict[str, Any]] = {}
         self.images: dict[str, dict[str, Any]] = {}
         self.registry: dict[str, dict[str, Any]] = {}
         self.api_version: str | None = "1.44"
@@ -453,6 +454,9 @@ class FakeDocker:
         found = re.match(r"^/networks/([^/]+)(?:/(connect|disconnect))?$", path)
         if found:
             return self._network_route(method, found.group(1), found.group(2), body)
+        found = re.match(r"^/volumes/([^/]+)$", path)
+        if found:
+            return self._volume_route(method, found.group(1), query)
         return 404, {"message": "page not found"}, {}
 
     def _next(self, seed: str) -> str:
@@ -572,6 +576,39 @@ class FakeDocker:
         mounts += [
             {"Type": "tmpfs", "Destination": p} for p in (host.get("Tmpfs") or {})
         ]
+        for requested_mount in host.get("Mounts") or ():
+            if not isinstance(requested_mount, dict):
+                continue
+            if requested_mount.get("Type") == "volume" and requested_mount.get(
+                "Source"
+            ):
+                vol_name = str(requested_mount["Source"])
+                vol_labels = dict(
+                    ((requested_mount.get("VolumeOptions") or {}).get("Labels")) or {}
+                )
+                self.volumes.setdefault(
+                    vol_name,
+                    {
+                        "Name": vol_name,
+                        "Driver": "local",
+                        "Labels": vol_labels,
+                    },
+                )
+                mounts.append(
+                    {
+                        "Type": "volume",
+                        "Name": vol_name,
+                        "Destination": str(requested_mount.get("Target") or ""),
+                        "RW": not bool(requested_mount.get("ReadOnly")),
+                    }
+                )
+            elif requested_mount.get("Type") == "tmpfs":
+                mounts.append(
+                    {
+                        "Type": "tmpfs",
+                        "Destination": str(requested_mount.get("Target") or ""),
+                    }
+                )
         state = {
             "Running": False,
             "Status": "created",
@@ -750,6 +787,29 @@ class FakeDocker:
             container = self._find_container(body["Container"])
             container["NetworkSettings"]["Networks"].pop(record["Name"], None)
             return 200, None, {}
+        return 404, {"message": "page not found"}, {}
+
+    def _volume_route(self, method, name, query):
+        if name not in self.volumes:
+            return 404, {"message": f"no such volume: {name}"}, {}
+        if method == "GET":
+            return 200, dict(self.volumes[name]), {}
+        if method == "DELETE":
+            in_use = any(
+                any(
+                    m.get("Type") == "volume" and m.get("Name") == name
+                    for m in c.get("Mounts") or ()
+                )
+                for c in self.containers.values()
+            )
+            if in_use and query.get("force") != "1":
+                return (
+                    409,
+                    {"message": f"volume {name} is in use by a container"},
+                    {},
+                )
+            del self.volumes[name]
+            return 204, None, {}
         return 404, {"message": "page not found"}, {}
 
     def _pull(self, query):

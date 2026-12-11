@@ -193,16 +193,28 @@ def transcribe_via_plugin(video, target_language, *, audio_languages=None, cance
     if not video_path:
         raise JobFailed("Video path is unavailable for WhisperAI transcription.")
 
+    cancelled_exc = []
     cancel_check = None
     if cancel is not None:
-        if callable(cancel):
+        from subliminal_patch.core import ListingStopped
 
-            def _check_cancel():
-                return bool(cancel())
+        def _check_cancel():
+            try:
+                if callable(cancel):
+                    return bool(cancel())
+                if hasattr(cancel, "is_set"):
+                    return bool(cancel.is_set())
+            except JobCancelled as exc:
+                cancelled_exc.append(exc)
+                return True
+            except ListingStopped as exc:
+                orig = getattr(exc, "original", None)
+                if isinstance(orig, JobCancelled):
+                    cancelled_exc.append(orig)
+                return True
+            return False
 
-            cancel_check = _check_cancel
-        elif hasattr(cancel, "is_set"):
-            cancel_check = cancel.is_set
+        cancel_check = _check_cancel
 
     try:
         result = whisper_runtime.transcribe_video(
@@ -213,7 +225,12 @@ def transcribe_via_plugin(video, target_language, *, audio_languages=None, cance
         )
     except whisper_runtime.WhisperRuntimeError as exc:
         if exc.code == "cancelled":
-            raise JobCancelled("WhisperAI transcription cancelled.") from exc
+            if cancelled_exc:
+                raise cancelled_exc[0] from exc
+            raise JobCancelled(
+                "WhisperAI transcription cancelled.",
+                job_id=getattr(cancel, "job_id", None),
+            ) from exc
         raise JobFailed(exc.message) from exc
 
     if not isinstance(result, dict):
@@ -235,7 +252,12 @@ def transcribe_via_plugin(video, target_language, *, audio_languages=None, cance
 
 
 def whisper_fallback_subtitle(
-    video, target_language, *, audio_languages=None, cancel=None
+    video,
+    target_language,
+    *,
+    audio_languages=None,
+    cancel=None,
+    raise_on_error=False,
 ):
     """Automatic WhisperAI fallback using the Plugin Hub transcriber plugin."""
     from . import whisper_runtime
@@ -257,6 +279,8 @@ def whisper_fallback_subtitle(
             "BAZARR WhisperAI plugin fallback failed for %s",
             getattr(video, "original_path", getattr(video, "name", "unknown")),
         )
+        if raise_on_error:
+            raise
         return []
 
 
@@ -497,13 +521,19 @@ def _run_whisper_pool(
     profile_id,
     use_original_format,
     *,
+    audio_languages=None,
     context=None,
     cancel=None,
 ):
     from . import whisper_runtime
 
     if whisper_runtime.whisper_plugin_installed():
-        return transcribe_via_plugin(video, target_language, cancel=cancel)
+        return transcribe_via_plugin(
+            video,
+            target_language,
+            audio_languages=audio_languages,
+            cancel=cancel,
+        )
 
     pool = _init_pool(
         media_type,
@@ -655,7 +685,8 @@ def _transcribe_sports(
         use_original_format = bool(
             profile and profile.get("originalFormat") in (1, "1", True, "True")
         )
-        audio_language = _audio_language_name(row.audio_language)
+        audio_languages = get_audio_profile_languages(row.audio_language)
+        audio_language = audio_languages[0]["name"] if audio_languages else "None"
 
         video = get_video(
             force_unicode(video_path),
@@ -675,6 +706,7 @@ def _transcribe_sports(
             "sports",
             context.profile_id,
             use_original_format,
+            audio_languages=audio_languages,
             context=context,
             cancel=cancel,
         )
@@ -875,7 +907,8 @@ def transcribe_item_with_whisper(
         title = row.title
         scene_name = row.sceneName or "None"
         profile_id = row.profileId
-        audio_language = _audio_language_name(row.audio_language)
+        audio_languages = get_audio_profile_languages(row.audio_language)
+        audio_language = audio_languages[0]["name"] if audio_languages else "None"
         activity_kwargs = dict(
             media_type="episode",
             title=title,
@@ -900,7 +933,8 @@ def transcribe_item_with_whisper(
         title = row.title
         scene_name = row.sceneName or "None"
         profile_id = row.profileId
-        audio_language = _audio_language_name(row.audio_language)
+        audio_languages = get_audio_profile_languages(row.audio_language)
+        audio_language = audio_languages[0]["name"] if audio_languages else "None"
         activity_kwargs = dict(
             media_type="movie",
             title=title,
@@ -957,6 +991,7 @@ def transcribe_item_with_whisper(
         pool_media_type,
         profile_id,
         use_original_format,
+        audio_languages=audio_languages,
         cancel=cancel,
     )
     if not downloaded:

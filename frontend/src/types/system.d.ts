@@ -159,11 +159,12 @@ declare namespace System {
      * tolerate undefined.
      */
     ai_translator_configured?: boolean;
-    /** True when the WhisperAI Plugin Hub transcriber plugin is installed. */
+    /** True when the WhisperAI transcriber plugin or a standalone Whisper GPU service plugin is installed. */
     whisper_plugin_installed?: boolean;
-    /** Live availability state for the WhisperAI Plugin Hub transcriber plugin. */
+    /** Live availability state for the WhisperAI transcriber and managed GPU service plugins. */
     whisper_availability?: {
       installed: boolean;
+      transcriber_plugin_installed?: boolean;
       active: boolean;
       enabled: boolean;
       configured: boolean;

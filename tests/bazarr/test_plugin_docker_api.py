@@ -676,3 +676,252 @@ def test_a_pull_that_is_cancelled_before_it_starts_sends_nothing(docker):
         docker.client().pull_image(REPO, DIGEST, cancel=cancel)
 
     assert docker.arrivals == []
+
+
+# ------------------------------------------------------------------ GPU allowlist, GroupAdd, cache volumes, pull stream
+
+
+def test_gpu_devices_allowlist_is_strict_and_requires_rw():
+    for node in ("/dev/dri", "/dev/dri/renderD128", "/dev/kfd"):
+        check_create_body(
+            valid_body(
+                Devices=[
+                    {
+                        "PathOnHost": node,
+                        "PathInContainer": node,
+                        "CgroupPermissions": "rw",
+                    }
+                ]
+            )
+        )
+
+    for bad_devices in (
+        [
+            {
+                "PathOnHost": "/dev/dri",
+                "PathInContainer": "/dev/dri",
+                "CgroupPermissions": "rwm",
+            }
+        ],
+        [
+            {
+                "PathOnHost": "/dev/dri",
+                "PathInContainer": "/dev/dri",
+                "CgroupPermissions": "",
+            }
+        ],
+        [{"PathOnHost": "/dev/dri", "PathInContainer": "/dev/dri"}],
+        [
+            {
+                "PathOnHost": "/dev/dri/card0",
+                "PathInContainer": "/dev/dri/card0",
+                "CgroupPermissions": "rw",
+            }
+        ],
+        [
+            {
+                "PathOnHost": "/dev/dri/",
+                "PathInContainer": "/dev/dri/",
+                "CgroupPermissions": "rw",
+            }
+        ],
+        [
+            {
+                "PathOnHost": "/dev/dri",
+                "PathInContainer": "/dev/kfd",
+                "CgroupPermissions": "rw",
+            }
+        ],
+        [
+            {
+                "PathOnHost": "/dev/dri",
+                "PathInContainer": "/dev/dri",
+                "CgroupPermissions": "rw",
+                "Extra": 1,
+            }
+        ],
+        [{"PathOnHost": 123, "PathInContainer": 123, "CgroupPermissions": "rw"}],
+        "not-a-list",
+    ):
+        with pytest.raises(DockerRefused, match="Devices"):
+            check_create_body(valid_body(Devices=bad_devices))
+
+
+def test_gpu_device_requests_allowlist_is_strict():
+    check_create_body(
+        valid_body(
+            DeviceRequests=[
+                {"Driver": "nvidia", "Count": -1, "Capabilities": [["gpu"]]}
+            ]
+        )
+    )
+    check_create_body(
+        valid_body(
+            DeviceRequests=[{"Driver": "nvidia", "Count": 1, "Capabilities": [["gpu"]]}]
+        )
+    )
+    for bad_reqs in (
+        [{"Driver": "", "Count": -1, "Capabilities": [["gpu"]]}],
+        [{"Driver": "cdi", "Count": -1, "Capabilities": [["gpu"]]}],
+        [{"Driver": "nvidia", "Count": -1, "Capabilities": [["gpu", "utility"]]}],
+        [{"Driver": "nvidia", "Count": 0, "Capabilities": [["gpu"]]}],
+        [{"Driver": "nvidia", "Count": -2, "Capabilities": [["gpu"]]}],
+        [{"Driver": "nvidia", "Count": True, "Capabilities": [["gpu"]]}],
+        [{"Driver": "nvidia", "Count": "1", "Capabilities": [["gpu"]]}],
+        [{"Driver": "nvidia", "Capabilities": [["gpu"]]}],
+        [
+            {
+                "Driver": "nvidia",
+                "Count": -1,
+                "Capabilities": [["gpu"]],
+                "Options": {"a": "b"},
+            }
+        ],
+        [
+            {
+                "Driver": "nvidia",
+                "Count": -1,
+                "Capabilities": [["gpu"]],
+                "DeviceIDs": ["0"],
+            }
+        ],
+        [
+            {"Driver": "nvidia", "Count": -1, "Capabilities": [["gpu"]]},
+            {"Driver": "nvidia", "Count": 1, "Capabilities": [["gpu"]]},
+        ],
+    ):
+        with pytest.raises(DockerRefused, match="DeviceRequests"):
+            check_create_body(valid_body(DeviceRequests=bad_reqs))
+
+
+def test_gpu_group_add_is_numeric_non_docker_and_only_with_gpu_devices(monkeypatch):
+    monkeypatch.setattr(
+        docker_api, "excluded_gpu_gids", lambda *_a, **_kw: frozenset({0, 999})
+    )
+    gpu_dev = [
+        {
+            "PathOnHost": "/dev/dri/renderD128",
+            "PathInContainer": "/dev/dri/renderD128",
+            "CgroupPermissions": "rw",
+        }
+    ]
+    check_create_body(valid_body(Devices=gpu_dev, GroupAdd=["44", "105"]))
+
+    # Non-GPU containers must reject GroupAdd even with numeric GIDs.
+    with pytest.raises(DockerRefused, match="GroupAdd"):
+        check_create_body(valid_body(GroupAdd=["105"]))
+
+    for bad_groups in (
+        ["0"],
+        ["999"],
+        ["-1"],
+        ["root"],
+        ["docker"],
+        [105],
+        ["0105"],
+        ["1", "2", "3", "4", "5", "6", "7", "8", "9"],
+        "105",
+    ):
+        with pytest.raises(DockerRefused, match="GroupAdd"):
+            check_create_body(valid_body(Devices=gpu_dev, GroupAdd=bad_groups))
+
+
+def test_managed_cache_volume_mounts_and_scoped_volume_routes(docker):
+    good_mount = {
+        "Type": "volume",
+        "Source": "bazarr-plus-01234567-whisper_gpu_cuda-cache",
+        "Target": "/home/ubuntu/.cache/huggingface",
+        "ReadOnly": False,
+        "VolumeOptions": {"Labels": {"bazarr-plus.managed": "true"}},
+    }
+    check_create_body(valid_body(Mounts=[good_mount]))
+
+    for bad_mounts in (
+        [
+            {
+                "Type": "volume",
+                "Source": "other-vol",
+                "Target": "/home/ubuntu/.cache/huggingface",
+            }
+        ],
+        [
+            {
+                "Type": "volume",
+                "Source": "bazarr-plus-01234567-whisper_gpu_cuda-cache",
+                "Target": "/etc",
+            }
+        ],
+        [
+            {
+                **good_mount,
+                "VolumeOptions": {
+                    "Labels": {"bazarr-plus.managed": "true"},
+                    "DriverConfig": {
+                        "Name": "local",
+                        "Options": {"o": "bind", "device": "/"},
+                    },
+                },
+            }
+        ],
+        [
+            {
+                **good_mount,
+                "VolumeOptions": {"Labels": {"bazarr-plus.managed": "false"}},
+            }
+        ],
+        [good_mount, good_mount],
+    ):
+        with pytest.raises(DockerRefused):
+            check_create_body(valid_body(Mounts=bad_mounts))
+
+    client = docker.client()
+    client.ping()
+    with pytest.raises(DockerRefused):
+        client.inspect_volume("arbitrary_volume")
+    with pytest.raises(DockerRefused):
+        client.remove_volume("arbitrary_volume")
+    with pytest.raises(DockerNotFound):
+        client.inspect_volume("bazarr-plus-01234567-whisper_gpu_cuda-cache")
+    docker.volumes["bazarr-plus-01234567-whisper_gpu_cuda-cache"] = {
+        "Name": "bazarr-plus-01234567-whisper_gpu_cuda-cache",
+        "Labels": {"bazarr-plus.managed": "true"},
+    }
+    assert (
+        client.inspect_volume("bazarr-plus-01234567-whisper_gpu_cuda-cache")["Name"]
+        == "bazarr-plus-01234567-whisper_gpu_cuda-cache"
+    )
+    client.remove_volume("bazarr-plus-01234567-whisper_gpu_cuda-cache")
+    assert "bazarr-plus-01234567-whisper_gpu_cuda-cache" not in docker.volumes
+
+
+def test_pull_image_handles_non_dict_error_detail_and_logs_progress_errors(
+    docker, caplog
+):
+    import logging
+
+    docker.add_registry_image(REPO, DIGEST)
+
+    # Non-dict errorDetail must produce DockerApiError, never AttributeError.
+    orig_pull = docker._pull
+
+    def bad_detail_pull(query):
+        from provider_hub.runtime.testing.fake_docker import _Stream
+
+        return (
+            200,
+            _Stream([json.dumps({"errorDetail": "string error detail"}).encode()]),
+            {},
+        )
+
+    docker._pull = bad_detail_pull
+    with pytest.raises(DockerApiError, match="string error detail"):
+        docker.client().pull_image(REPO, DIGEST)
+
+    docker._pull = orig_pull
+
+    def broken_progress(_event):
+        raise ValueError("callback exploded")
+
+    with caplog.at_level(logging.DEBUG, logger="provider_hub.runtime.docker_api"):
+        docker.client().pull_image(REPO, DIGEST, on_progress=broken_progress)
+    assert "progress callback failed (ValueError)" in caplog.text

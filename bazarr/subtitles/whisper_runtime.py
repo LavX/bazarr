@@ -7,19 +7,22 @@ import base64
 import hashlib
 import json
 import logging
+import math
 import os
 import re
 import shutil
+import stat
 import subprocess
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
 from tempfile import mkdtemp
-from typing import Any, Callable, Iterable, Mapping
+from typing import Any, Callable, Iterable, Iterator, Mapping, Sequence
 from urllib.parse import urlsplit
 
 from provider_hub.kinds import TRANSCRIBER, kind_of
@@ -68,7 +71,18 @@ _GPU_SERVICE_META: tuple[tuple[str, str, str], ...] = (
 _GPU_SERVICE_CAPABILITY = {pid: cap for pid, _name, cap in _GPU_SERVICE_META}
 _WHISPER_GPU_ANY_CAPABILITY = "whisper_gpu.v1"
 
+DEFAULT_GPU_CUDA_MODEL = "deepdml/faster-whisper-large-v3-turbo-ct2"
+DEFAULT_GPU_VULKAN_MODEL = "handy-computer/whisper-large-v3-turbo-gguf"
+
 _LEGACY_DEFAULT_ENDPOINT = "http://127.0.0.1:9000"
+_WHISPER_SETTINGS_FILENAME = "whisper_settings.json"
+_MAX_DIRECT_AUDIO_BYTES = 500 * 1024 * 1024
+_MAX_RESPONSE_BYTES = 64 * 1024 * 1024
+_STREAM_CHUNK_BYTES = 64 * 1024
+_SRT_TIMECODE_RE = re.compile(
+    r"\d{1,2}:\d{2}:\d{2}[,.]\d{1,3}\s*-->\s*\d{1,2}:\d{2}:\d{2}[,.]\d{1,3}"
+)
+_HEAVY_TRANSCRIBER_OPS = frozenset({"transcribe", "download_model"})
 
 NON_SECRET_CONFIG_KEYS = frozenset(DEFAULT_WHISPER_CONFIG)
 ALL_CONFIG_KEYS = NON_SECRET_CONFIG_KEYS | frozenset({"api_key"})
@@ -76,8 +90,281 @@ ALL_CONFIG_KEYS = NON_SECRET_CONFIG_KEYS | frozenset({"api_key"})
 _POOL_LOCK = threading.Lock()
 _ACTIVE_SESSIONS: dict[str, Any] = {}
 _WITHDRAWN_PLUGINS: set[str] = set()
+_PLUGIN_OP_LOCKS_GUARD = threading.Lock()
+_PLUGIN_OP_LOCKS: dict[str, threading.Lock] = {}
+_SETTINGS_LOCK = threading.RLock()
 _GPU_PREPARE_LOCK = threading.Lock()
 _GPU_PREPARE_STATE: dict[str, dict[str, Any]] = {}
+_GPU_PREPARE_CANCEL: dict[str, threading.Event] = {}
+
+# Comprehensive ISO 639-2/T, ISO 639-2/B, Bazarr custom, and display-name mapping to ISO 639-1.
+_WHISPER_LANGUAGE_ALIASES: dict[str, str] = {
+    # ISO 639-2/T (terminological)
+    "afr": "af",
+    "amh": "am",
+    "ara": "ar",
+    "asm": "as",
+    "aze": "az",
+    "bak": "ba",
+    "bel": "be",
+    "ben": "bn",
+    "bod": "bo",
+    "bos": "bs",
+    "bre": "br",
+    "bul": "bg",
+    "cat": "ca",
+    "ces": "cs",
+    "cos": "co",
+    "cym": "cy",
+    "dan": "da",
+    "deu": "de",
+    "ell": "el",
+    "eng": "en",
+    "epo": "eo",
+    "est": "et",
+    "eus": "eu",
+    "fao": "fo",
+    "fas": "fa",
+    "fin": "fi",
+    "fra": "fr",
+    "fry": "fy",
+    "gla": "gd",
+    "gle": "ga",
+    "glg": "gl",
+    "guj": "gu",
+    "hat": "ht",
+    "hau": "ha",
+    "heb": "he",
+    "hin": "hi",
+    "hrv": "hr",
+    "hun": "hu",
+    "hye": "hy",
+    "ind": "id",
+    "isl": "is",
+    "ita": "it",
+    "jav": "jv",
+    "jpn": "ja",
+    "kan": "kn",
+    "kat": "ka",
+    "kaz": "kk",
+    "khm": "km",
+    "kor": "ko",
+    "lao": "lo",
+    "lat": "la",
+    "lav": "lv",
+    "lin": "ln",
+    "lit": "lt",
+    "ltz": "lb",
+    "mal": "ml",
+    "mar": "mr",
+    "mkd": "mk",
+    "mlg": "mg",
+    "mlt": "mt",
+    "mon": "mn",
+    "mri": "mi",
+    "msa": "ms",
+    "mya": "my",
+    "nep": "ne",
+    "nld": "nl",
+    "nno": "nn",
+    "nob": "no",
+    "nor": "no",
+    "oci": "oc",
+    "pan": "pa",
+    "pol": "pl",
+    "por": "pt",
+    "pus": "ps",
+    "ron": "ro",
+    "rus": "ru",
+    "san": "sa",
+    "sin": "si",
+    "slk": "sk",
+    "slv": "sl",
+    "sna": "sn",
+    "snd": "sd",
+    "som": "so",
+    "spa": "es",
+    "sqi": "sq",
+    "srp": "sr",
+    "sun": "su",
+    "swa": "sw",
+    "swe": "sv",
+    "tam": "ta",
+    "tat": "tt",
+    "tel": "te",
+    "tgk": "tg",
+    "tgl": "tl",
+    "tha": "th",
+    "tuk": "tk",
+    "tur": "tr",
+    "ukr": "uk",
+    "urd": "ur",
+    "uzb": "uz",
+    "vie": "vi",
+    "wol": "wo",
+    "xho": "xh",
+    "yid": "yi",
+    "yor": "yo",
+    "zho": "zh",
+    "zul": "zu",
+    # ISO 639-2/B (bibliographic) and legacy ISO 639-1/2 codes
+    "alb": "sq",
+    "arm": "hy",
+    "baq": "eu",
+    "bur": "my",
+    "chi": "zh",
+    "cze": "cs",
+    "dut": "nl",
+    "fre": "fr",
+    "geo": "ka",
+    "ger": "de",
+    "gre": "el",
+    "ice": "is",
+    "mac": "mk",
+    "mao": "mi",
+    "may": "ms",
+    "mol": "ro",
+    "per": "fa",
+    "rum": "ro",
+    "scc": "sr",
+    "scr": "hr",
+    "slo": "sk",
+    "tib": "bo",
+    "wel": "cy",
+    "in": "id",
+    "iw": "he",
+    "ji": "yi",
+    "jw": "jv",
+    # Bazarr custom codes and regional aliases
+    "pob": "pt",
+    "pb": "pt",
+    "pt-br": "pt",
+    "pt_br": "pt",
+    "zht": "zh",
+    "zhe": "zh",
+    "zt": "zh",
+    "zh-cn": "zh",
+    "zh-tw": "zh",
+    "zh-hk": "zh",
+    "spl": "es",
+    "mx": "es",
+    "ea": "es",
+    "es-mx": "es",
+    "es-la": "es",
+    "nb": "no",
+    "fil": "tl",
+    # English display names
+    "afrikaans": "af",
+    "albanian": "sq",
+    "amharic": "am",
+    "arabic": "ar",
+    "armenian": "hy",
+    "assamese": "as",
+    "azerbaijani": "az",
+    "bashkir": "ba",
+    "basque": "eu",
+    "belarusian": "be",
+    "bengali": "bn",
+    "bosnian": "bs",
+    "brazilian portuguese": "pt",
+    "breton": "br",
+    "bulgarian": "bg",
+    "burmese": "my",
+    "cantonese": "zh",
+    "catalan": "ca",
+    "chinese": "zh",
+    "chinese simplified": "zh",
+    "chinese traditional": "zh",
+    "croatian": "hr",
+    "czech": "cs",
+    "danish": "da",
+    "dutch": "nl",
+    "english": "en",
+    "esperanto": "eo",
+    "estonian": "et",
+    "faroese": "fo",
+    "farsi": "fa",
+    "filipino": "tl",
+    "finnish": "fi",
+    "french": "fr",
+    "galician": "gl",
+    "georgian": "ka",
+    "german": "de",
+    "greek": "el",
+    "modern greek": "el",
+    "gujarati": "gu",
+    "haitian creole": "ht",
+    "hausa": "ha",
+    "hebrew": "he",
+    "hindi": "hi",
+    "hungarian": "hu",
+    "icelandic": "is",
+    "indonesian": "id",
+    "irish": "ga",
+    "italian": "it",
+    "japanese": "ja",
+    "javanese": "jv",
+    "kannada": "kn",
+    "kazakh": "kk",
+    "khmer": "km",
+    "korean": "ko",
+    "latin": "la",
+    "latin american spanish": "es",
+    "latin spanish": "es",
+    "latvian": "lv",
+    "lithuanian": "lt",
+    "luxembourgish": "lb",
+    "macedonian": "mk",
+    "malagasy": "mg",
+    "malay": "ms",
+    "malayalam": "ml",
+    "maltese": "mt",
+    "mandarin": "zh",
+    "maori": "mi",
+    "marathi": "mr",
+    "mongolian": "mn",
+    "nepali": "ne",
+    "norwegian": "no",
+    "norwegian bokmal": "no",
+    "norwegian nynorsk": "nn",
+    "occitan": "oc",
+    "pashto": "ps",
+    "persian": "fa",
+    "polish": "pl",
+    "portuguese": "pt",
+    "punjabi": "pa",
+    "romanian": "ro",
+    "russian": "ru",
+    "sanskrit": "sa",
+    "serbian": "sr",
+    "shona": "sn",
+    "sindhi": "sd",
+    "sinhala": "si",
+    "slovak": "sk",
+    "slovenian": "sl",
+    "somali": "so",
+    "spanish": "es",
+    "sundanese": "su",
+    "swahili": "sw",
+    "swedish": "sv",
+    "tagalog": "tl",
+    "tajik": "tg",
+    "tamil": "ta",
+    "tatar": "tt",
+    "telugu": "te",
+    "thai": "th",
+    "tibetan": "bo",
+    "turkish": "tr",
+    "turkmen": "tk",
+    "ukrainian": "uk",
+    "urdu": "ur",
+    "uzbek": "uz",
+    "vietnamese": "vi",
+    "welsh": "cy",
+    "yiddish": "yi",
+    "yoruba": "yo",
+    "zulu": "zu",
+}
 
 _DIRECT_AUDIO_FORMATS: dict[str, tuple[str, str, list[str]]] = {
     "flac": ("audio.flac", "audio/flac", ["-f", "flac", "-acodec", "flac"]),
@@ -205,7 +492,30 @@ def whisper_plugin_installed() -> bool:
     return _config_owner_installation() is not None
 
 
-def _default_config_for_installation(installation: dict[str, Any]) -> dict[str, Any]:
+def _default_gpu_model(service_id: str | None) -> str:
+    return (
+        DEFAULT_GPU_VULKAN_MODEL
+        if str(service_id or "").strip().lower() == "whisper_gpu_vulkan"
+        else DEFAULT_GPU_CUDA_MODEL
+    )
+
+
+def _is_installation_live(row: Mapping[str, Any] | None) -> bool:
+    if not isinstance(row, Mapping):
+        return False
+    pid = str(row.get("provider_id") or "")
+    if pid and pid in _WITHDRAWN_PLUGINS:
+        return False
+    return bool(
+        row.get("enabled", True)
+        and row.get("active_version")
+        and row.get("state") == "active"
+        and not row.get("revoked")
+        and not row.get("blocked")
+    )
+
+
+def _default_config_for_installation(installation: Mapping[str, Any]) -> dict[str, Any]:
     base = dict(DEFAULT_WHISPER_CONFIG)
     if kind_of(installation) != TRANSCRIBER:
         service_id = str(installation.get("provider_id") or "").strip().lower()
@@ -213,45 +523,402 @@ def _default_config_for_installation(installation: dict[str, Any]) -> dict[str, 
         base["gpu_service_id"] = (
             service_id if service_id in _GPU_SERVICE_CAPABILITY else ""
         )
-        base["model"] = (
-            "large-v3-turbo-q5_0"
-            if service_id == "whisper_gpu_vulkan"
-            else "Systran/faster-whisper-large-v3"
-        )
+        base["model"] = _default_gpu_model(service_id)
     return base
 
 
-def _effective_config_and_secrets(
-    installation: dict[str, Any],
-) -> tuple[dict[str, Any], dict[str, str]]:
-    from provider_hub import service as hub_service
-    from provider_hub import state as hub_state
+def _whisper_settings_path() -> Path:
+    from app.get_args import args
 
-    raw_state = hub_state.load_state()
-    effective, _ = hub_service._effective_installation_config(installation, raw_state)
-    merged = _default_config_for_installation(installation)
-    secrets: dict[str, str] = {}
-    for key, value in (effective or {}).items():
+    return Path(args.config_dir) / _WHISPER_SETTINGS_FILENAME
+
+
+def _encrypt_api_key(plaintext: str) -> str:
+    from secret_store.crypto import encrypt_secret, is_encrypted, persist_master_key
+    from secret_store.scrub import add_runtime_secret_values
+
+    cleaned = plaintext.strip()
+    if not cleaned:
+        return ""
+    if is_encrypted(cleaned):
+        return cleaned
+    persist_master_key()
+    encrypted = encrypt_secret(cleaned)
+    if not encrypted or not is_encrypted(encrypted):
+        raise WhisperRuntimeError(
+            "Unable to encrypt WhisperAI API key for storage.",
+            code="internal",
+            status_code=500,
+        )
+    add_runtime_secret_values([cleaned])
+    return encrypted
+
+
+def _decrypt_api_key(stored_value: Any) -> str:
+    if not isinstance(stored_value, str) or not stored_value.strip():
+        return ""
+    from secret_store.crypto import decrypt_secret
+    from secret_store.scrub import add_runtime_secret_values
+
+    plaintext = decrypt_secret(stored_value.strip())
+    cleaned = str(plaintext or "").strip()
+    if cleaned:
+        add_runtime_secret_values([cleaned])
+    return cleaned
+
+
+def _write_canonical_settings(data: Mapping[str, Any]) -> None:
+    payload = json.dumps(dict(data), indent=2, sort_keys=True).encode("utf-8")
+    with _SETTINGS_LOCK:
+        path = _whisper_settings_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp_path = path.parent / f".{path.name}.{uuid.uuid4().hex}.tmp"
+        fd = os.open(
+            os.fspath(tmp_path),
+            os.O_WRONLY | os.O_CREAT | os.O_TRUNC,
+            0o600,
+        )
+        try:
+            with os.fdopen(fd, "wb") as fh:
+                fh.write(payload)
+                fh.flush()
+                os.fsync(fh.fileno())
+            if os.name != "nt":
+                os.chmod(tmp_path, 0o600)
+            os.replace(tmp_path, path)
+            if os.name != "nt":
+                os.chmod(path, 0o600)
+        except Exception:
+            try:
+                tmp_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+            raise
+
+
+def _extract_plugin_row_config(
+    row: Mapping[str, Any], raw_state: Mapping[str, Any] | None = None
+) -> dict[str, Any]:
+    raw_cfg = row.get("config")
+    effective: dict[str, Any] = {}
+    if isinstance(raw_cfg, Mapping) and raw_cfg:
+        try:
+            from provider_hub import service as hub_service
+            from provider_hub import state as hub_state
+
+            state_doc = raw_state if raw_state is not None else hub_state.load_state()
+            eff, _ = hub_service._effective_installation_config(
+                dict(row), dict(state_doc) if state_doc is not None else None
+            )
+            if isinstance(eff, Mapping):
+                effective = dict(eff)
+        except Exception:
+            effective = dict(raw_cfg)
+    extracted: dict[str, Any] = {}
+    for key, val in effective.items():
+        if key not in ALL_CONFIG_KEYS or val is None:
+            continue
         if key == "api_key":
-            if isinstance(value, str) and value.strip():
-                secrets["api_key"] = value.strip()
+            try:
+                plain = _decrypt_api_key(val)
+            except Exception:
+                plain = ""
+            if plain:
+                extracted["api_key"] = plain
+        else:
+            try:
+                part = _sanitize_config_patch({key: val})
+                if key in part:
+                    extracted[key] = part[key]
+            except ValueError:
+                continue
+    return extracted
+
+
+def _auto_migrate_canonical_settings(
+    installations: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    rows = installations if installations is not None else _load_installations()
+    if not rows:
+        return {}
+    candidate_ids = [
+        WHISPER_PLUGIN_ID,
+        *(pid for pid, _name, _cap in _GPU_SERVICE_META),
+        LEGACY_WHISPER_PROVIDER_ID,
+    ]
+    raw_state = {"installations": rows}
+    migrated: dict[str, Any] = {}
+    for cid in candidate_ids:
+        row = rows.get(cid)
+        if not isinstance(row, Mapping) or row.get("state") == "removed":
+            continue
+        extracted = _extract_plugin_row_config(row, raw_state=raw_state)
+        if extracted:
+            if cid == LEGACY_WHISPER_PROVIDER_ID and extracted.get("endpoint"):
+                extracted.setdefault("api_mode", "whisper_asr")
+            migrated = extracted
+            break
+    if not migrated:
+        return {}
+    to_store = dict(migrated)
+    raw_key = to_store.pop("api_key", "")
+    if isinstance(raw_key, str) and raw_key.strip():
+        try:
+            to_store["api_key"] = _encrypt_api_key(raw_key)
+        except Exception:
+            logger.warning(
+                "Could not encrypt migrated WhisperAI API key; omitting from store",
+                exc_info=True,
+            )
+    try:
+        _write_canonical_settings(to_store)
+    except OSError:
+        logger.debug(
+            "Could not persist auto-migrated WhisperAI settings file", exc_info=True
+        )
+    return to_store
+
+
+def _load_canonical_settings(
+    installations: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    with _SETTINGS_LOCK:
+        try:
+            path = _whisper_settings_path()
+        except Exception:
+            return {}
+        if path.is_file():
+            try:
+                raw = json.loads(path.read_text(encoding="utf-8"))
+                return dict(raw) if isinstance(raw, dict) else {}
+            except (OSError, ValueError):
+                logger.warning(
+                    "Could not read canonical WhisperAI settings at %s",
+                    path,
+                    exc_info=True,
+                )
+                return {}
+        return _auto_migrate_canonical_settings(installations=installations)
+
+
+def _effective_config_and_secrets(
+    installation: Mapping[str, Any] | None,
+) -> tuple[dict[str, Any], dict[str, str]]:
+    merged = (
+        _default_config_for_installation(installation)
+        if installation is not None
+        else dict(DEFAULT_WHISPER_CONFIG)
+    )
+    stored = _load_canonical_settings()
+    secrets: dict[str, str] = {}
+    for key, value in stored.items():
+        if key == "api_key":
+            try:
+                plain = _decrypt_api_key(value)
+            except Exception:
+                logger.warning(
+                    "Could not decrypt stored WhisperAI API key", exc_info=True
+                )
+                plain = ""
+            if plain:
+                secrets["api_key"] = plain
         elif key in NON_SECRET_CONFIG_KEYS and value is not None:
             merged[key] = value
     return merged, secrets
 
 
-def _api_key_configured(installation: dict[str, Any]) -> bool:
-    raw_cfg = installation.get("config")
-    if not isinstance(raw_cfg, dict):
-        return False
-    raw_val = raw_cfg.get("api_key")
+def _api_key_configured(installation: Mapping[str, Any] | None) -> bool:
+    stored = _load_canonical_settings()
+    raw_val = stored.get("api_key")
     if isinstance(raw_val, str) and raw_val.strip():
         return True
+    if installation is not None:
+        try:
+            _, secrets = _effective_config_and_secrets(installation)
+            return bool(secrets.get("api_key"))
+        except Exception:
+            return False
+    return False
+
+
+def _normalize_whisper_language(code: str | None) -> str:
+    """Normalize ISO 639-2/T, ISO 639-2/B, Bazarr custom codes, or names to ISO 639-1."""
+    if not isinstance(code, str):
+        return ""
+    raw = code.strip().lower()
+    if not raw:
+        return ""
+    # Strip Bazarr modifiers like "eng:hi" or "eng:forced".
+    raw = raw.split(":", 1)[0].strip()
+    if not raw or raw in {"auto", "none", "und", "unknown"}:
+        return ""
+    # Normalize spaces for multi-word names.
+    collapsed = " ".join(raw.split())
+    if collapsed in _WHISPER_LANGUAGE_ALIASES:
+        return _WHISPER_LANGUAGE_ALIASES[collapsed]
+    # Try primary subtag for BCP-47 / locale tags like "en-US", "pt_BR", "zh-Hans".
+    if "-" in collapsed or "_" in collapsed:
+        primary = re.split(r"[-_]", collapsed, maxsplit=1)[0].strip()
+        if primary in _WHISPER_LANGUAGE_ALIASES:
+            return _WHISPER_LANGUAGE_ALIASES[primary]
+        if len(primary) == 2 and primary.isalpha():
+            return primary
+    if len(collapsed) == 2 and collapsed.isalpha():
+        return collapsed
+    # Fallback to Bazarr's loaded language table if initialized.
     try:
-        _, secrets = _effective_config_and_secrets(installation)
-        return bool(secrets.get("api_key"))
+        from languages import get_languages as bazarr_langs
+
+        if len(collapsed) == 3 and collapsed.isalpha():
+            found = bazarr_langs.alpha2_from_alpha3(collapsed)
+            if isinstance(found, str) and found.strip():
+                norm = found.strip().lower()
+                return _WHISPER_LANGUAGE_ALIASES.get(norm, norm[:2])
+        found_by_name = bazarr_langs.alpha2_from_language(code.strip())
+        if isinstance(found_by_name, str) and found_by_name.strip():
+            norm = found_by_name.strip().lower()
+            return _WHISPER_LANGUAGE_ALIASES.get(norm, norm[:2])
     except Exception:
-        return False
+        pass
+    # Fallback to pycountry (handles all ISO 639-2/T, ISO 639-2/B, and official names).
+    try:
+        import pycountry
+
+        match = None
+        if len(collapsed) == 3 and collapsed.isalpha():
+            match = pycountry.languages.get(alpha_3=collapsed)
+            if match is None:
+                match = pycountry.languages.get(bibliographic=collapsed)
+        if match is None:
+            match = pycountry.languages.get(name=code.strip())
+        if match is None:
+            for lang_obj in pycountry.languages:
+                name_val = getattr(lang_obj, "name", "")
+                if isinstance(name_val, str) and name_val.lower() == collapsed:
+                    match = lang_obj
+                    break
+        if match is not None and hasattr(match, "alpha_2"):
+            a2 = str(match.alpha_2).strip().lower()
+            if len(a2) == 2 and a2.isalpha():
+                return _WHISPER_LANGUAGE_ALIASES.get(a2, a2)
+    except Exception:
+        pass
+    # Fallback to babelfish / subzero if available.
+    try:
+        from babelfish import Language as BabelLanguage
+
+        if len(collapsed) == 3 and collapsed.isalpha():
+            bl = BabelLanguage(collapsed)
+            a2 = getattr(bl, "alpha2", None)
+            if isinstance(a2, str) and len(a2) == 2:
+                return _WHISPER_LANGUAGE_ALIASES.get(a2.lower(), a2.lower())
+    except Exception:
+        pass
+    return ""
+
+
+def _origin_of(url: str | None) -> tuple[str, str, int] | None:
+    text = str(url or "").strip()
+    if not text:
+        return None
+    try:
+        parts = urlsplit(text)
+    except ValueError:
+        return None
+    scheme = parts.scheme.lower()
+    host = (parts.hostname or "").lower()
+    if scheme not in _DEFAULT_PORT_OF or not host:
+        return None
+    port = parts.port or _DEFAULT_PORT_OF[scheme]
+    return (scheme, host, int(port))
+
+
+def _resolve_safe_ffmpeg(configured: str | None) -> str:
+    """Resolve a vetted ffmpeg executable; never execute arbitrary host binaries."""
+    raw = str(configured or "").strip()
+    if "\x00" in raw:
+        raise WhisperRuntimeError(
+            "Invalid ffmpeg_path configuration.",
+            code="invalid_config",
+            status_code=400,
+        )
+    if not raw or raw.lower() in {"ffmpeg", "ffmpeg.exe"}:
+        resolved_bin: str | None = None
+        try:
+            from utilities.binaries import get_binary
+
+            candidate = get_binary("ffmpeg")
+            if isinstance(candidate, str) and candidate.strip():
+                resolved_bin = candidate.strip()
+        except Exception:
+            resolved_bin = None
+        if not resolved_bin:
+            resolved_bin = shutil.which("ffmpeg")
+        if not resolved_bin:
+            raise WhisperRuntimeError(
+                "ffmpeg executable was not found on this host.",
+                code="unavailable",
+                status_code=503,
+            )
+        return resolved_bin
+
+    path = Path(raw)
+    if not path.is_absolute() or path.name.lower() not in {"ffmpeg", "ffmpeg.exe"}:
+        raise WhisperRuntimeError(
+            "ffmpeg_path must be 'ffmpeg' or an absolute path to an ffmpeg executable.",
+            code="invalid_config",
+            status_code=400,
+        )
+    try:
+        resolved = path.resolve(strict=True)
+        st = resolved.stat()
+    except OSError as exc:
+        raise WhisperRuntimeError(
+            f"Configured ffmpeg_path does not exist: {raw}",
+            code="invalid_config",
+            status_code=400,
+        ) from exc
+    if (
+        resolved.name.lower() not in {"ffmpeg", "ffmpeg.exe"}
+        or not stat.S_ISREG(st.st_mode)
+        or not os.access(resolved, os.X_OK)
+    ):
+        raise WhisperRuntimeError(
+            "Configured ffmpeg_path must resolve to an executable ffmpeg binary.",
+            code="invalid_config",
+            status_code=400,
+        )
+    return os.fspath(resolved)
+
+
+def _resolve_safe_ffprobe(ffmpeg_exe: str) -> str | None:
+    """Resolve a vetted ffprobe executable paired with ffmpeg."""
+    try:
+        ff_path = Path(ffmpeg_exe)
+        probe_name = (
+            "ffprobe.exe" if ff_path.name.lower().endswith(".exe") else "ffprobe"
+        )
+        sibling = ff_path.parent / probe_name
+        if sibling.exists():
+            resolved = sibling.resolve(strict=True)
+            st = resolved.stat()
+            if (
+                resolved.name.lower() in {"ffprobe", "ffprobe.exe"}
+                and stat.S_ISREG(st.st_mode)
+                and os.access(resolved, os.X_OK)
+            ):
+                return os.fspath(resolved)
+    except OSError:
+        pass
+    try:
+        from utilities.binaries import get_binary
+
+        candidate = get_binary("ffprobe")
+        if isinstance(candidate, str) and candidate.strip():
+            return candidate.strip()
+    except Exception:
+        pass
+    return shutil.which("ffprobe")
 
 
 def _friendly_gpu_error(exc: Exception, service_id: str) -> str:
@@ -330,9 +997,20 @@ def _set_gpu_prepare_state(service_id: str, **updates: Any) -> dict[str, Any]:
             or _default_prepare_entry(service_id, None)
         )
         cur.update(updates)
+        if cur.get("phase") == "error" and "percent" not in updates:
+            cur["percent"] = None
         cur["updated_at"] = time.time()
         _GPU_PREPARE_STATE[service_id] = cur
         return dict(cur)
+
+
+def _invalidate_gpu_prepare_state(service_id: str, *, cancel: bool = False) -> None:
+    with _GPU_PREPARE_LOCK:
+        if cancel:
+            ev = _GPU_PREPARE_CANCEL.pop(service_id, None)
+            if ev is not None:
+                ev.set()
+        _GPU_PREPARE_STATE.pop(service_id, None)
 
 
 def _format_bytes_human(num: int) -> str:
@@ -345,7 +1023,9 @@ def _format_bytes_human(num: int) -> str:
     return f"{num} B"
 
 
-def whisper_gpu_services_status() -> dict[str, Any]:
+def whisper_gpu_services_status(
+    include_image_inspect: bool = False,
+) -> dict[str, Any]:
     """Return install/runtime/image-pull state for managed GPU container service plugins."""
     installations = _load_installations()
     docker_client = None
@@ -357,7 +1037,7 @@ def whisper_gpu_services_status() -> dict[str, Any]:
         host_check = hub_oci.offer_status()
         containers_available = bool(host_check.available)
         containers_reason = str(host_check.reason or "")
-        if containers_available:
+        if include_image_inspect and containers_available:
             endpoint = hub_docker.endpoint_from_env(os.environ)
             if endpoint is not None:
                 docker_client = hub_docker.DockerClient(endpoint)
@@ -378,6 +1058,7 @@ def whisper_gpu_services_status() -> dict[str, Any]:
             and row.get("state") == "active"
             and not row.get("revoked")
             and not row.get("blocked")
+            and service_id not in _WITHDRAWN_PLUGINS
         )
         version = (
             row.get("active_version") or row.get("staged_version")
@@ -393,17 +1074,33 @@ def whisper_gpu_services_status() -> dict[str, Any]:
         )
         image_present = (
             _inspect_gpu_image_present(row, docker_client)
-            if installed and containers_available
+            if include_image_inspect and installed and containers_available
             else None
         )
         with _GPU_PREPARE_LOCK:
-            cached = _GPU_PREPARE_STATE.get(service_id)
+            if not installed or not enabled or not active:
+                ev = _GPU_PREPARE_CANCEL.pop(service_id, None)
+                if ev is not None:
+                    ev.set()
+                _GPU_PREPARE_STATE.pop(service_id, None)
+                cached = None
+            else:
+                cached = _GPU_PREPARE_STATE.get(service_id)
+                if (
+                    image_present is False
+                    and cached is not None
+                    and cached.get("phase") != "pulling"
+                ):
+                    _GPU_PREPARE_STATE.pop(service_id, None)
+                    cached = None
             prepare = (
                 dict(cached)
                 if cached is not None
                 else _default_prepare_entry(service_id, image_present)
             )
-        if image_present is not None:
+        if image_present is None and prepare.get("image_present") is not None:
+            image_present = prepare.get("image_present")
+        elif image_present is not None:
             prepare["image_present"] = image_present
             if prepare["phase"] == "idle":
                 prepare["percent"] = 100 if image_present else None
@@ -435,7 +1132,7 @@ def whisper_gpu_services_status() -> dict[str, Any]:
 
 def get_whisper_gpu_status(service_id: str | None = None) -> dict[str, Any]:
     """Return live GPU container image-pull and startup status."""
-    status = whisper_gpu_services_status()
+    status = whisper_gpu_services_status(include_image_inspect=True)
     target_id = str(service_id or "").strip().lower()
     if target_id:
         for svc in status["gpu_services"]:
@@ -483,16 +1180,13 @@ def prepare_whisper_gpu_service(service_id: str | None = None) -> dict[str, Any]
 
     installations = _load_installations()
     row = installations.get(sid)
-    if (
-        not isinstance(row, dict)
-        or row.get("state") != "active"
-        or not row.get("enabled", True)
-    ):
+    if not _is_installation_live(row):
         raise WhisperRuntimeError(
             f"GPU service plugin '{sid}' is not installed and active in Plugin Hub.",
             code="unavailable",
             status_code=503,
         )
+    assert isinstance(row, Mapping)
     manifest = row.get("manifest")
     runtime_cfg = manifest.get("runtime") if isinstance(manifest, Mapping) else None
     image = str((runtime_cfg or {}).get("image") or "").strip()
@@ -504,28 +1198,40 @@ def prepare_whisper_gpu_service(service_id: str | None = None) -> dict[str, Any]
             status_code=500,
         )
 
+    already_running = False
+    cancel_event = threading.Event()
     with _GPU_PREPARE_LOCK:
         existing = _GPU_PREPARE_STATE.get(sid)
         if existing and existing.get("phase") in {"pulling", "starting"}:
-            return get_whisper_gpu_status(sid)
-        _GPU_PREPARE_STATE[sid] = {
-            "service_id": sid,
-            "phase": "pulling",
-            "image_present": False,
-            "downloaded_bytes": 0,
-            "total_bytes": 0,
-            "percent": 0,
-            "layers_done": 0,
-            "layers_total": 0,
-            "message": f"Checking container image for {sid}...",
-            "error": "",
-            "updated_at": time.time(),
-        }
+            already_running = True
+        else:
+            prev_cancel = _GPU_PREPARE_CANCEL.get(sid)
+            if prev_cancel is not None:
+                prev_cancel.set()
+            _GPU_PREPARE_CANCEL[sid] = cancel_event
+            _GPU_PREPARE_STATE[sid] = {
+                "service_id": sid,
+                "phase": "pulling",
+                "image_present": False,
+                "downloaded_bytes": 0,
+                "total_bytes": 0,
+                "percent": 0,
+                "layers_done": 0,
+                "layers_total": 0,
+                "message": f"Checking container image for {sid}...",
+                "error": "",
+                "updated_at": time.time(),
+            }
+    if already_running:
+        return get_whisper_gpu_status(sid)
 
     def _run_prepare() -> None:
         from provider_hub.runtime import docker_api as hub_docker
 
+        docker_cancelled_cls = getattr(hub_docker, "DockerCancelled", None)
         try:
+            if cancel_event.is_set():
+                return
             endpoint = hub_docker.endpoint_from_env(os.environ)
             if endpoint is None:
                 raise WhisperRuntimeError(
@@ -535,6 +1241,8 @@ def prepare_whisper_gpu_service(service_id: str | None = None) -> dict[str, Any]
                 )
             client = hub_docker.DockerClient(endpoint)
             client.ping()
+            if cancel_event.is_set():
+                return
             present = _inspect_gpu_image_present(row, client)
             if not present:
                 layers_cur: dict[str, int] = {}
@@ -543,6 +1251,8 @@ def prepare_whisper_gpu_service(service_id: str | None = None) -> dict[str, Any]
                 all_layers: set[str] = set()
 
                 def _on_pull_event(event: dict[str, Any]) -> None:
+                    if cancel_event.is_set():
+                        return
                     layer_id = str(event.get("id") or "").strip()
                     st = str(event.get("status") or "").strip()
                     detail = event.get("progressDetail")
@@ -600,10 +1310,17 @@ def prepare_whisper_gpu_service(service_id: str | None = None) -> dict[str, Any]
                 client.pull_image(
                     image,
                     digest,
-                    deadline=900.0,
-                    idle_timeout=180.0,
+                    deadline=3600.0,
+                    idle_timeout=300.0,
+                    cancel=cancel_event,
                     on_progress=_on_pull_event,
                 )
+
+            if cancel_event.is_set() or not _is_installation_live(
+                _load_installations().get(sid)
+            ):
+                _invalidate_gpu_prepare_state(sid)
+                return
 
             _set_gpu_prepare_state(
                 sid,
@@ -615,6 +1332,11 @@ def prepare_whisper_gpu_service(service_id: str | None = None) -> dict[str, Any]
             )
             with _open_managed_gpu_lease({"gpu_service_id": sid}) as lease:
                 lease.url()
+            if cancel_event.is_set() or not _is_installation_live(
+                _load_installations().get(sid)
+            ):
+                _invalidate_gpu_prepare_state(sid)
+                return
             _set_gpu_prepare_state(
                 sid,
                 phase="ready",
@@ -624,14 +1346,26 @@ def prepare_whisper_gpu_service(service_id: str | None = None) -> dict[str, Any]
                 error="",
             )
         except Exception as exc:
+            if cancel_event.is_set() or (
+                docker_cancelled_cls is not None
+                and isinstance(exc, docker_cancelled_cls)
+            ):
+                logger.info("GPU container prepare cancelled for %s", sid)
+                _invalidate_gpu_prepare_state(sid)
+                return
             friendly = _friendly_gpu_error(exc, sid)
             logger.warning("GPU container prepare failed for %s: %s", sid, friendly)
             _set_gpu_prepare_state(
                 sid,
                 phase="error",
+                percent=None,
                 message="GPU container setup failed.",
                 error=friendly,
             )
+        finally:
+            with _GPU_PREPARE_LOCK:
+                if _GPU_PREPARE_CANCEL.get(sid) is cancel_event:
+                    _GPU_PREPARE_CANCEL.pop(sid, None)
 
     thread = threading.Thread(
         target=_run_prepare, name=f"whisper-gpu-prepare-{sid}", daemon=True
@@ -640,7 +1374,7 @@ def prepare_whisper_gpu_service(service_id: str | None = None) -> dict[str, Any]
     return get_whisper_gpu_status(sid)
 
 
-def _open_managed_gpu_lease(config: Mapping[str, Any]):
+def _open_managed_gpu_lease(config: Mapping[str, Any]) -> Any:
     from provider_hub import leases as hub_leases
 
     preferred = str(config.get("gpu_service_id") or "").strip().lower()
@@ -653,27 +1387,52 @@ def _open_managed_gpu_lease(config: Mapping[str, Any]):
     capability = (
         _GPU_SERVICE_CAPABILITY[preferred] if preferred else _WHISPER_GPU_ANY_CAPABILITY
     )
-    service = hub_leases.managed_service_for(capability)
-    if service is not None:
+    open_strict = getattr(hub_leases, "open_managed_strict", None)
+    if callable(open_strict):
         try:
-            if not service.ready():
-                raise WhisperRuntimeError(
-                    f"GPU service '{service.service_id}' is currently unavailable.",
-                    code="unavailable",
-                    status_code=503,
-                )
-            front_lease = service.open_lease()
-            return hub_leases.ManagedLease(
-                capability, WHISPER_PLUGIN_ID, service.service_id, front_lease
-            )
+            lease = open_strict(capability, WHISPER_PLUGIN_ID)
         except WhisperRuntimeError:
             raise
         except Exception as exc:
             raise WhisperRuntimeError(
-                _friendly_gpu_error(exc, service.service_id),
+                _friendly_gpu_error(exc, preferred or "whisper_gpu"),
                 code="unavailable",
                 status_code=503,
             ) from exc
+        if lease is not None:
+            return lease
+    else:
+        service = hub_leases.managed_service_for(capability)
+        if service is not None:
+            try:
+                if not service.ready():
+                    raise WhisperRuntimeError(
+                        f"GPU service '{service.service_id}' is currently unavailable.",
+                        code="unavailable",
+                        status_code=503,
+                    )
+                front_lease = service.open_lease()
+                lease = hub_leases.ManagedLease(
+                    capability, WHISPER_PLUGIN_ID, service.service_id, front_lease
+                )
+                with hub_leases._MANAGED_LOCK:
+                    still = hub_leases._MANAGED.get(service.service_id) is service
+                if not still:
+                    lease.close()
+                    raise WhisperRuntimeError(
+                        f"GPU service '{service.service_id}' was detached while opening a lease.",
+                        code="unavailable",
+                        status_code=503,
+                    )
+                return lease
+            except WhisperRuntimeError:
+                raise
+            except Exception as exc:
+                raise WhisperRuntimeError(
+                    _friendly_gpu_error(exc, service.service_id),
+                    code="unavailable",
+                    status_code=503,
+                ) from exc
 
     status = whisper_gpu_services_status()
     if not status["managed_containers_available"]:
@@ -703,8 +1462,9 @@ def _open_managed_gpu_lease(config: Mapping[str, Any]):
 def whisper_availability() -> dict[str, Any]:
     """Return structured availability state for WhisperAI (transcriber or standalone GPU service)."""
     transcriber = whisper_installation()
-    installation = transcriber or whisper_gpu_service_installation()
-    if installation is None:
+    transcriber_live = _is_installation_live(transcriber)
+    gpu_row = whisper_gpu_service_installation()
+    if transcriber is None and gpu_row is None:
         return {
             "installed": False,
             "transcriber_plugin_installed": False,
@@ -716,6 +1476,30 @@ def whisper_availability() -> dict[str, Any]:
             "version": None,
             "reason": "WhisperAI plugin is not installed. Install it from Plugin Hub.",
         }
+
+    gpu_status = whisper_gpu_services_status()
+    live_gpu_row: dict[str, Any] | None = None
+    if gpu_status.get("managed_containers_available"):
+        for svc in gpu_status.get("gpu_services", ()):
+            if svc["installed"] and svc["enabled"] and svc["active"] and svc["ready"]:
+                live_gpu_row = whisper_gpu_service_installation(str(svc["id"]))
+                if live_gpu_row is not None:
+                    break
+    if live_gpu_row is None:
+        for svc in gpu_status.get("gpu_services", ()):
+            if svc["installed"] and svc["enabled"] and svc["active"]:
+                live_gpu_row = whisper_gpu_service_installation(str(svc["id"]))
+                if live_gpu_row is not None:
+                    break
+
+    if transcriber_live:
+        installation = transcriber
+    elif live_gpu_row is not None:
+        installation = live_gpu_row
+    else:
+        installation = transcriber or gpu_row
+    assert installation is not None
+
     plugin_id = str(installation.get("provider_id") or WHISPER_PLUGIN_ID)
     version = installation.get("active_version") or installation.get("staged_version")
     enabled = bool(installation.get("enabled", True))
@@ -756,17 +1540,11 @@ def whisper_availability() -> dict[str, Any]:
     api_mode = str(config.get("api_mode") or "local").strip().lower()
     endpoint = str(config.get("endpoint") or "").strip()
     if api_mode == "managed_gpu":
-        gpu_status = whisper_gpu_services_status()
-        preferred = str(config.get("gpu_service_id") or "").strip().lower()
-        matching = [
-            svc
-            for svc in gpu_status["gpu_services"]
-            if (not preferred or svc["id"] == preferred)
-            and svc["installed"]
-            and svc["enabled"]
-            and svc["active"]
-        ]
-        if not matching:
+        if not gpu_status.get("managed_containers_available"):
+            reason = (
+                str(gpu_status.get("managed_containers_reason") or "").strip()
+                or "Managed GPU containers are not available on this host."
+            )
             return {
                 "installed": True,
                 "transcriber_plugin_installed": transcriber is not None,
@@ -776,19 +1554,51 @@ def whisper_availability() -> dict[str, Any]:
                 "available": False,
                 "plugin_id": plugin_id,
                 "version": version,
-                "reason": "Install and enable a Whisper GPU container service plugin in Plugin Hub.",
+                "reason": reason,
             }
-    elif transcriber is None:
+        preferred = str(config.get("gpu_service_id") or "").strip().lower()
+        matching_active = [
+            svc
+            for svc in gpu_status.get("gpu_services", ())
+            if (not preferred or svc["id"] == preferred)
+            and svc["installed"]
+            and svc["enabled"]
+            and svc["active"]
+        ]
+        matching_ready = [svc for svc in matching_active if svc.get("ready")]
+        if not matching_ready:
+            reason = (
+                "Whisper GPU container service plugin is not ready yet."
+                if matching_active
+                else "Install and enable a Whisper GPU container service plugin in Plugin Hub."
+            )
+            return {
+                "installed": True,
+                "transcriber_plugin_installed": transcriber is not None,
+                "active": True,
+                "enabled": True,
+                "configured": False,
+                "available": False,
+                "plugin_id": plugin_id,
+                "version": version,
+                "reason": reason,
+            }
+    elif not transcriber_live:
+        reason = (
+            "WhisperAI plugin is disabled or inactive in Plugin Hub. Re-enable it or switch Engine Mode to Managed GPU Container."
+            if transcriber is not None
+            else "Install the WhisperAI plugin in Plugin Hub for local CPU or external modes, or switch Engine Mode to Managed GPU Container."
+        )
         return {
             "installed": True,
-            "transcriber_plugin_installed": False,
+            "transcriber_plugin_installed": transcriber is not None,
             "active": True,
             "enabled": True,
             "configured": False,
             "available": False,
             "plugin_id": plugin_id,
             "version": version,
-            "reason": "Install the WhisperAI plugin in Plugin Hub for local CPU or external modes, or switch Engine Mode to Managed GPU Container.",
+            "reason": reason,
         }
     elif api_mode not in {"local", "local_parakeet"} and not endpoint:
         return {
@@ -836,7 +1646,7 @@ def get_whisper_settings() -> dict[str, Any]:
             api_key_set = _api_key_configured(installation)
 
     general = getattr(settings, "general", None)
-    gpu_status = whisper_gpu_services_status()
+    gpu_status = whisper_gpu_services_status(include_image_inspect=True)
     return {
         **availability,
         **gpu_status,
@@ -857,6 +1667,19 @@ def _coerce_bool(value: Any, default: bool = False) -> bool:
     if isinstance(value, str):
         return value.strip().lower() in {"1", "true", "yes", "on"}
     return default
+
+
+def _parse_int_field(value: Any, name: str, *, default: int | None = None) -> int:
+    if value in (None, ""):
+        if default is not None:
+            return default
+        raise ValueError(f"{name} must be an integer")
+    if isinstance(value, bool):
+        raise ValueError(f"{name} must be an integer")
+    try:
+        return int(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{name} must be an integer") from exc
 
 
 def _sanitize_config_patch(raw: Mapping[str, Any]) -> dict[str, Any]:
@@ -896,12 +1719,12 @@ def _sanitize_config_patch(raw: Mapping[str, Any]) -> dict[str, Any]:
             raise ValueError("custom_model_path contains invalid characters")
         patch["custom_model_path"] = cpath
     if "threads" in raw:
-        val = int(raw["threads"]) if raw["threads"] not in (None, "") else 0
+        val = _parse_int_field(raw["threads"], "threads", default=0)
         if val < 0 or val > 64:
             raise ValueError("threads must be between 0 and 64")
         patch["threads"] = val
     if "beam_size" in raw:
-        val = int(raw["beam_size"]) if raw["beam_size"] not in (None, "") else 5
+        val = _parse_int_field(raw["beam_size"], "beam_size", default=5)
         if val < 1 or val > 10:
             raise ValueError("beam_size must be between 1 and 10")
         patch["beam_size"] = val
@@ -919,21 +1742,44 @@ def _sanitize_config_patch(raw: Mapping[str, Any]) -> dict[str, Any]:
         if val in (None, ""):
             patch["temperature"] = 0.0
         else:
-            temp = float(val)
-            if temp < 0.0 or temp > 1.0:
+            if isinstance(val, bool):
+                raise ValueError("temperature must be a number between 0.0 and 1.0")
+            try:
+                temp = float(val)
+            except (TypeError, ValueError) as exc:
+                raise ValueError(
+                    "temperature must be a number between 0.0 and 1.0"
+                ) from exc
+            if not math.isfinite(temp) or temp < 0.0 or temp > 1.0:
                 raise ValueError("temperature must be between 0.0 and 1.0")
             patch["temperature"] = temp
     if "initial_prompt" in raw:
         patch["initial_prompt"] = str(raw["initial_prompt"] or "").strip()
     if "ffmpeg_path" in raw:
-        patch["ffmpeg_path"] = str(raw["ffmpeg_path"] or "ffmpeg").strip() or "ffmpeg"
+        ff_raw = str(raw["ffmpeg_path"] or "ffmpeg").strip() or "ffmpeg"
+        if "\x00" in ff_raw:
+            raise ValueError("ffmpeg_path contains invalid characters")
+        if ff_raw.lower() not in {"ffmpeg", "ffmpeg.exe"}:
+            ff_path = Path(ff_raw)
+            if not ff_path.is_absolute() or ff_path.name.lower() not in {
+                "ffmpeg",
+                "ffmpeg.exe",
+            }:
+                raise ValueError(
+                    "ffmpeg_path must be 'ffmpeg' or an absolute path to an ffmpeg executable"
+                )
+        patch["ffmpeg_path"] = ff_raw
     if "response_timeout_seconds" in raw:
-        val = int(raw["response_timeout_seconds"])
+        val = _parse_int_field(
+            raw["response_timeout_seconds"], "response_timeout_seconds"
+        )
         if val < 1 or val > 3600:
             raise ValueError("response_timeout_seconds must be between 1 and 3600")
         patch["response_timeout_seconds"] = val
     if "transcription_timeout_seconds" in raw:
-        val = int(raw["transcription_timeout_seconds"])
+        val = _parse_int_field(
+            raw["transcription_timeout_seconds"], "transcription_timeout_seconds"
+        )
         if val < 1 or val > 86400:
             raise ValueError(
                 "transcription_timeout_seconds must be between 1 and 86400"
@@ -951,16 +1797,14 @@ def _sanitize_config_patch(raw: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def save_whisper_settings(payload: Mapping[str, Any]) -> dict[str, Any]:
-    """Persist WhisperAI plugin config (encrypting secrets) and global fallback switches."""
+    """Persist WhisperAI settings to the canonical Bazarr-owned store and global fallback switches."""
     from app.config import settings, write_config
-    from provider_hub import service as hub_service
 
     installation = _config_owner_installation()
     if installation is None:
         raise WhisperRuntimeError(
             "WhisperAI plugin is not installed.", code="unavailable", status_code=404
         )
-    plugin_id = str(installation.get("provider_id") or WHISPER_PLUGIN_ID)
 
     raw_config = payload.get("config")
     config_input: Mapping[str, Any] = (
@@ -975,7 +1819,17 @@ def save_whisper_settings(payload: Mapping[str, Any]) -> dict[str, Any]:
             patch["api_key"] = key_val
 
     if patch:
-        hub_service.update_provider(plugin_id, config=patch)
+        with _SETTINGS_LOCK:
+            stored = dict(_load_canonical_settings())
+            for key, value in patch.items():
+                if key == "api_key":
+                    if value == "":
+                        stored.pop("api_key", None)
+                    else:
+                        stored["api_key"] = _encrypt_api_key(str(value))
+                else:
+                    stored[key] = value
+            _write_canonical_settings(stored)
 
     fallback_changed = False
     if "use_whisper_fallback" in payload:
@@ -991,14 +1845,12 @@ def save_whisper_settings(payload: Mapping[str, Any]) -> dict[str, Any]:
     if fallback_changed:
         write_config()
 
-    plugin_changed(plugin_id)
     return get_whisper_settings()
 
 
 def migrate_legacy_whisper_settings(plugin_id: str = WHISPER_PLUGIN_ID) -> bool:
     """Idempotently migrate legacy Subtitle Hub or config.yaml WhisperAI settings."""
     from app.config import settings, write_config
-    from provider_hub import service as hub_service
     from provider_hub import state as hub_state
 
     raw_state = hub_state.load_state()
@@ -1007,8 +1859,7 @@ def migrate_legacy_whisper_settings(plugin_id: str = WHISPER_PLUGIN_ID) -> bool:
     if not isinstance(target, dict) or kind_of(target) != TRANSCRIBER:
         return False
 
-    raw_existing = target.get("config")
-    existing_cfg = raw_existing if isinstance(raw_existing, dict) else {}
+    existing_cfg = _load_canonical_settings(installations=installations)
     if existing_cfg.get("api_mode") or str(existing_cfg.get("endpoint") or "").strip():
         return False
 
@@ -1058,7 +1909,11 @@ def migrate_legacy_whisper_settings(plugin_id: str = WHISPER_PLUGIN_ID) -> bool:
         return False
 
     migrated.setdefault("api_mode", "whisper_asr")
-    hub_service.update_provider(plugin_id, config=migrated)
+    sanitized = _sanitize_config_patch(migrated)
+    with _SETTINGS_LOCK:
+        stored = dict(existing_cfg)
+        stored.update(sanitized)
+        _write_canonical_settings(stored)
 
     # Remove whisperai from Subtitle Hub waterfall enabled_providers so it does not run twice.
     if LEGACY_WHISPER_PROVIDER_ID in enabled:
@@ -1073,9 +1928,19 @@ def migrate_legacy_whisper_settings(plugin_id: str = WHISPER_PLUGIN_ID) -> bool:
             )
 
     logger.info(
-        "Migrated legacy WhisperAI settings into Plugin Hub plugin %s", plugin_id
+        "Migrated legacy WhisperAI settings into canonical store for plugin %s",
+        plugin_id,
     )
     return True
+
+
+def _plugin_op_lock(plugin_id: str) -> threading.Lock:
+    with _PLUGIN_OP_LOCKS_GUARD:
+        lock = _PLUGIN_OP_LOCKS.get(plugin_id)
+        if lock is None:
+            lock = threading.Lock()
+            _PLUGIN_OP_LOCKS[plugin_id] = lock
+        return lock
 
 
 def _resolve_transcriber(plugin_id: str) -> ResolvedTranscriber | None:
@@ -1085,7 +1950,7 @@ def _resolve_transcriber(plugin_id: str) -> ResolvedTranscriber | None:
     if not isinstance(plugin_id, str) or not _PLUGIN_ID_RE.match(plugin_id):
         return None
     installation = whisper_installation(plugin_id)
-    if installation is None:
+    if installation is None or not _is_installation_live(installation):
         return None
     bundle = installation.get("active_path")
     python = installation.get("python_path")
@@ -1124,6 +1989,85 @@ def _reserved_ports() -> set[int]:
         return set()
 
 
+def _allowed_custom_model_roots(data_dir: Path, config_dir: Path) -> tuple[Path, ...]:
+    roots = [
+        data_dir,
+        config_dir / "whisper_models",
+        config_dir / "models",
+    ]
+    models_mount = Path("/models")
+    if models_mount.is_dir():
+        roots.append(models_mount)
+    return tuple(roots)
+
+
+def _validate_custom_model_path(raw_path: str, allowed_roots: Iterable[Path]) -> Path:
+    """Validate that custom_model_path is a non-symlink regular .bin/.gguf file in an allowed directory."""
+    cleaned = str(raw_path or "").strip()
+    if not cleaned or "\x00" in cleaned:
+        raise WhisperRuntimeError(
+            "custom_model_path is invalid.",
+            code="invalid_config",
+            status_code=400,
+        )
+    path = Path(cleaned)
+    if not path.is_absolute():
+        raise WhisperRuntimeError(
+            "custom_model_path must be an absolute file path.",
+            code="invalid_config",
+            status_code=400,
+        )
+    if path.suffix.lower() not in {".bin", ".gguf"}:
+        raise WhisperRuntimeError(
+            "custom_model_path must point to a .bin or .gguf model file.",
+            code="invalid_config",
+            status_code=400,
+        )
+    try:
+        st = os.lstat(path)
+    except OSError as exc:
+        raise WhisperRuntimeError(
+            f"custom_model_path does not exist: {cleaned}",
+            code="invalid_config",
+            status_code=400,
+        ) from exc
+    if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
+        raise WhisperRuntimeError(
+            "custom_model_path must be a regular non-symlink file.",
+            code="invalid_config",
+            status_code=400,
+        )
+    real_target = os.path.realpath(path)
+    if os.path.normpath(os.fspath(path)) != real_target:
+        # Reject paths traversing symlinks to reach outside allowed directories.
+        raise WhisperRuntimeError(
+            "custom_model_path must not traverse symlinks.",
+            code="invalid_config",
+            status_code=400,
+        )
+    allowed_real = [os.path.realpath(r) for r in allowed_roots]
+    if not any(
+        real_target.startswith(root.rstrip("/") + "/")
+        for root in allowed_real
+        if root and root != "/"
+    ):
+        raise WhisperRuntimeError(
+            "custom_model_path must reside inside the Whisper plugin data or models directory.",
+            code="invalid_config",
+            status_code=400,
+        )
+    return Path(real_target)
+
+
+def _secret_files_for_policy(config_dir: Path) -> list[Path]:
+    try:
+        from provider_hub.worker import _secret_files
+
+        return list(_secret_files(config_dir))
+    except Exception:
+        return []
+
+
 def _worker_spec(
     resolved: ResolvedTranscriber,
     data: Path,
@@ -1131,13 +2075,13 @@ def _worker_spec(
     ports: frozenset[int],
     *,
     include_media: bool = False,
-    extra_read_paths: Iterable[str | os.PathLike[str]] = (),
+    video_path: str | os.PathLike[str] | None = None,
+    extra_read_files: Iterable[str | os.PathLike[str]] = (),
 ):
     from app.get_args import args
     from provider_hub.provider_roots import (
         backup_folders,
         binary_folders,
-        media_root_folders,
         program_folders,
     )
     from provider_hub.runtime.environment import worker_environment
@@ -1150,44 +2094,67 @@ def _worker_spec(
         provider_tree_grants,
     )
 
+    del include_media  # Media access is scoped to single video_path via read_files.
+
     for folder in (data, temp):
+        if folder.is_symlink():
+            raise WhisperRuntimeError(
+                f"Refusing to use symlinked plugin directory: {folder}",
+                code="internal",
+                status_code=500,
+            )
         folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+        if folder.is_symlink():
+            raise WhisperRuntimeError(
+                f"Refusing to use symlinked plugin directory: {folder}",
+                code="internal",
+                status_code=500,
+            )
+        if os.name != "nt":
+            try:
+                os.chmod(folder, 0o700)
+            except OSError:
+                pass
+
     sdk_root = _sdk_root()
     config_dir = Path(args.config_dir)
     backups = backup_folders()
     shields = [config_dir, *backups]
     managed_binaries = config_dir / "managed" / "bin"
 
-    extra_ro: list[Any] = [resolved.bundle, sdk_root, *PROVIDER_EXTRA_READ_PATHS]
-    custom_grants = [p for p in extra_read_paths if str(p).strip()]
-    if include_media:
-        extra_ro.append(managed_binaries)
-        extra_ro.extend(
-            provider_tree_grants(
-                [
-                    *program_folders(),
-                    *binary_folders(),
-                    *media_root_folders(),
-                    *custom_grants,
-                ],
-                shields,
-            )
-        )
-    else:
-        extra_ro.append(managed_binaries)
-        extra_ro.extend(
-            provider_tree_grants(
-                [*program_folders(), *binary_folders(), *custom_grants], shields
-            )
-        )
+    extra_ro: list[Any] = [
+        resolved.bundle,
+        sdk_root,
+        *PROVIDER_EXTRA_READ_PATHS,
+        managed_binaries,
+    ]
+    extra_ro.extend(
+        provider_tree_grants([*program_folders(), *binary_folders()], shields)
+    )
+
+    read_files: list[str | os.PathLike[str]] = []
+    if video_path is not None and str(video_path).strip():
+        vpath = Path(os.fspath(video_path))
+        if vpath.is_file():
+            read_files.append(vpath)
+    read_files.extend(item for item in extra_read_files if str(item).strip())
+
+    protected: list[Path] = [
+        config_dir / "config",
+        config_dir / "db",
+        config_dir / _WHISPER_SETTINGS_FILENAME,
+        *_secret_files_for_policy(config_dir),
+        *backups,
+    ]
 
     policy = SandboxPolicy.for_interpreter(
         resolved.interpreter,
         read_only=extra_ro,
         read_write=[data, temp],
+        read_files=read_files,
         connect_ports=ports,
         reserved_ports=_reserved_ports(),
-        protected_paths=[config_dir / "config", config_dir / "db", *backups],
+        protected_paths=protected,
     )
     env = worker_environment(
         TRANSCRIBER,
@@ -1199,7 +2166,15 @@ def _worker_spec(
             "BAZARR_PLUGIN_TEMP_DIR": os.fspath(temp),
         },
     )
-    env["PATH"] = os.environ.get("PATH") or env["PATH"]
+    interp_bin = os.fspath(resolved.interpreter.parent)
+    host_path = os.environ.get("PATH") or ""
+    base_parts = (
+        host_path.split(os.pathsep)
+        if host_path
+        else env.get("PATH", "").split(os.pathsep)
+    )
+    merged_parts = [p for p in [interp_bin, *base_parts] if p]
+    env["PATH"] = os.pathsep.join(dict.fromkeys(merged_parts))
     return RuntimeSpec(
         interpreter=os.fspath(resolved.interpreter),
         args=(
@@ -1268,6 +2243,26 @@ def _translate_worker_error(exc: Exception) -> WhisperRuntimeError:
     return WhisperRuntimeError(str(exc) or "WhisperAI worker error", code="internal")
 
 
+def _ports_for_transcriber_op(
+    op: str, cfg: Mapping[str, Any] | None, endpoint_hint: str | None
+) -> frozenset[int]:
+    """Compute minimal outbound TCP ports for a transcriber worker call."""
+    if op == "delete_model":
+        return frozenset()
+    api_mode = str((cfg or {}).get("api_mode") or "local").strip().lower()
+    if op == "download_model":
+        origins = [endpoint_hint] if endpoint_hint else []
+        return frozenset((DEFAULT_PORTS | _ports_of(origins)) - _reserved_ports())
+    if api_mode in {"local", "local_parakeet"}:
+        return frozenset()
+    origins: list[str] = []
+    if endpoint_hint:
+        origins.append(endpoint_hint)
+    if isinstance(cfg, Mapping) and cfg.get("endpoint"):
+        origins.append(str(cfg["endpoint"]))
+    return frozenset(_ports_of(origins) - _reserved_ports())
+
+
 def call_transcriber(
     op: str,
     params: dict[str, Any],
@@ -1276,11 +2271,13 @@ def call_transcriber(
     endpoint_hint: str | None = None,
     timeout: float = 60.0,
     include_media: bool = False,
+    video_path: str | os.PathLike[str] | None = None,
     on_progress: Callable[[dict[str, Any]], None] | None = None,
     cancel_check: Callable[[], bool] | None = None,
     plugin_id: str | None = None,
 ) -> Any:
     """Execute one operation against the active WhisperAI transcriber worker."""
+    from app.get_args import args
     from provider_hub.runtime.pool import launcher_spawn
     from provider_hub.runtime.session import SessionLimits, WorkerSession
     from provider_hub.state import provider_hub_dir
@@ -1291,6 +2288,24 @@ def call_transcriber(
             "WhisperAI plugin is not installed.", code="unavailable", status_code=503
         )
     pid = str(installation.get("provider_id") or WHISPER_PLUGIN_ID)
+    if not installation.get("enabled", True):
+        raise WhisperRuntimeError(
+            "WhisperAI plugin is disabled in Plugin Hub.",
+            code="unavailable",
+            status_code=503,
+        )
+    if (
+        installation.get("state") != "active"
+        or not installation.get("active_version")
+        or installation.get("revoked")
+        or installation.get("blocked")
+        or pid in _WITHDRAWN_PLUGINS
+    ):
+        raise WhisperRuntimeError(
+            "WhisperAI plugin is not active.",
+            code="unavailable",
+            status_code=503,
+        )
     resolved = _resolve_transcriber(pid)
     if resolved is None:
         raise WhisperRuntimeError(
@@ -1299,22 +2314,41 @@ def call_transcriber(
             status_code=503,
         )
 
-    origins: list[str] = []
-    if endpoint_hint:
-        origins.append(endpoint_hint)
-    cfg = params.get("config") or (params.get("request") or {}).get("config")
-    extra_read_paths: list[str] = []
-    if isinstance(cfg, Mapping):
-        if cfg.get("endpoint"):
-            origins.append(str(cfg["endpoint"]))
-        custom_path = str(cfg.get("custom_model_path") or "").strip()
-        if custom_path and Path(custom_path).is_file():
-            extra_read_paths.append(custom_path)
-    ports = frozenset((DEFAULT_PORTS | _ports_of(origins)) - _reserved_ports())
-
-    # Persistent data directory keeps downloaded GGML Whisper models across calls and restarts.
     plugin_run_dir = provider_hub_dir() / "run" / pid
     data_dir = plugin_run_dir / "data"
+    config_dir = Path(args.config_dir)
+
+    cfg = params.get("config") or (params.get("request") or {}).get("config")
+    extra_read_files: list[Path] = []
+    if isinstance(cfg, Mapping):
+        custom_path = str(cfg.get("custom_model_path") or "").strip()
+        if custom_path:
+            validated_model = _validate_custom_model_path(
+                custom_path, _allowed_custom_model_roots(data_dir, config_dir)
+            )
+            extra_read_files.append(validated_model)
+
+    if video_path is None and op == "transcribe":
+        req_obj = params.get("request")
+        if isinstance(req_obj, Mapping) and req_obj.get("video_path"):
+            video_path = str(req_obj["video_path"])
+
+    ports = _ports_for_transcriber_op(
+        op, cfg if isinstance(cfg, Mapping) else None, endpoint_hint
+    )
+
+    op_lock = _plugin_op_lock(pid) if op in _HEAVY_TRANSCRIBER_OPS else None
+    lock_acquired = False
+    if op_lock is not None:
+        while not lock_acquired:
+            if cancel_check and cancel_check():
+                raise WhisperRuntimeError(
+                    "WhisperAI transcription cancelled.",
+                    code="cancelled",
+                    status_code=499,
+                )
+            lock_acquired = op_lock.acquire(timeout=0.25)
+
     call_dir = plugin_run_dir / "call" / uuid.uuid4().hex[:12]
     temp_dir = call_dir / "tmp"
     session = None
@@ -1327,7 +2361,8 @@ def call_transcriber(
                 temp_dir,
                 ports,
                 include_media=include_media,
-                extra_read_paths=extra_read_paths,
+                video_path=video_path,
+                extra_read_files=extra_read_files,
             ),
             require_sandbox=False,
         )
@@ -1371,6 +2406,8 @@ def call_transcriber(
             except Exception:
                 logger.debug("Ignoring WhisperAI worker close error", exc_info=True)
         shutil.rmtree(call_dir, ignore_errors=True)
+        if lock_acquired and op_lock is not None:
+            op_lock.release()
 
 
 def _merge_draft_config_and_secrets(
@@ -1394,12 +2431,14 @@ def _merge_draft_config_and_secrets(
     config_src: Mapping[str, Any] = (
         raw_cfg if isinstance(raw_cfg, Mapping) else draft_map
     )
+    sanitized = _sanitize_config_patch(config_src)
     merged = dict(base_config)
     for key in NON_SECRET_CONFIG_KEYS:
-        if key in config_src and config_src[key] is not None:
-            merged[key] = config_src[key]
+        if key in sanitized:
+            merged[key] = sanitized[key]
 
     secrets = dict(base_secrets)
+    explicit_key = False
     if (
         draft_map.get("clear_api_key") is True
         or config_src.get("clear_api_key") is True
@@ -1409,13 +2448,27 @@ def _merge_draft_config_and_secrets(
         raw_key = draft_map.get("api_key", config_src.get("api_key"))
         if isinstance(raw_key, str) and raw_key.strip():
             secrets["api_key"] = raw_key.strip()
+            explicit_key = True
+
+    if not explicit_key and "endpoint" in sanitized:
+        saved_origin = _origin_of(str(base_config.get("endpoint") or ""))
+        draft_origin = _origin_of(str(merged.get("endpoint") or ""))
+        if saved_origin != draft_origin:
+            secrets.pop("api_key", None)
+
     return merged, secrets
 
 
 def _direct_probe_ffmpeg(ffmpeg_path: str) -> str | None:
     try:
+        ffmpeg_exe = _resolve_safe_ffmpeg(ffmpeg_path)
+    except WhisperRuntimeError as exc:
+        if exc.code == "unavailable":
+            return None
+        raise
+    try:
         proc = subprocess.run(
-            [ffmpeg_path or "ffmpeg", "-version"],
+            [ffmpeg_exe, "-version"],
             capture_output=True,
             text=True,
             timeout=10,
@@ -1432,6 +2485,80 @@ def _direct_probe_ffmpeg(ffmpeg_path: str) -> str | None:
 def _direct_http_opener() -> urllib.request.OpenerDirector:
     # Bypass any ambient HTTP proxy when talking to Bazarr+'s private authenticating front.
     return urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+def _read_bounded_response(resp: Any, max_bytes: int = _MAX_RESPONSE_BYTES) -> bytes:
+    try:
+        data = resp.read(max_bytes + 1)
+    except TypeError:
+        data = resp.read()
+    if len(data) > max_bytes:
+        raise WhisperRuntimeError(
+            f"GPU container response exceeded {max_bytes // (1024 * 1024)} MiB limit.",
+            code="internal",
+            status_code=502,
+        )
+    return data
+
+
+class _StreamingMultipartBody:
+    """Re-iterable multipart/form-data body streaming file payloads from disk in 64 KiB chunks."""
+
+    def __init__(
+        self,
+        fields: Mapping[str, str],
+        *,
+        file_field: str,
+        filename: str,
+        mime_type: str,
+        file_source: Path | bytes,
+    ) -> None:
+        boundary = "----BazarrWhisperGpu" + uuid.uuid4().hex
+        prefix_parts: list[bytes] = []
+        for key, val in fields.items():
+            prefix_parts.append(f"--{boundary}\r\n".encode("ascii"))
+            prefix_parts.append(
+                f'Content-Disposition: form-data; name="{key}"\r\n\r\n'.encode("utf-8")
+            )
+            prefix_parts.append(str(val).encode("utf-8"))
+            prefix_parts.append(b"\r\n")
+        prefix_parts.append(f"--{boundary}\r\n".encode("ascii"))
+        prefix_parts.append(
+            (
+                f'Content-Disposition: form-data; name="{file_field}"; filename="{filename}"\r\n'
+                f"Content-Type: {mime_type}\r\n\r\n"
+            ).encode("utf-8")
+        )
+        self._prefix = b"".join(prefix_parts)
+        self._suffix = f"\r\n--{boundary}--\r\n".encode("ascii")
+        self._source = file_source
+        if isinstance(file_source, Path):
+            self._file_size = file_source.stat().st_size
+        else:
+            self._file_size = len(file_source)
+        self.content_type = f"multipart/form-data; boundary={boundary}"
+        self.content_length = len(self._prefix) + self._file_size + len(self._suffix)
+
+    def __len__(self) -> int:
+        return self.content_length
+
+    def __iter__(self) -> Iterator[bytes]:
+        yield self._prefix
+        if isinstance(self._source, Path):
+            with open(self._source, "rb") as fh:
+                while True:
+                    chunk = fh.read(_STREAM_CHUNK_BYTES)
+                    if not chunk:
+                        break
+                    yield chunk
+        else:
+            view = memoryview(self._source)
+            for offset in range(0, len(view), _STREAM_CHUNK_BYTES):
+                yield bytes(view[offset : offset + _STREAM_CHUNK_BYTES])
+        yield self._suffix
+
+    def to_bytes(self) -> bytes:
+        return b"".join(self)
 
 
 def _direct_multipart_body(
@@ -1465,7 +2592,9 @@ def _direct_gpu_fetch_models(lease_url: str, timeout: int) -> list[dict[str, str
     req = urllib.request.Request(url, method="GET")
     try:
         with _direct_http_opener().open(req, timeout=timeout) as resp:
-            raw = resp.read()
+            raw = _read_bounded_response(resp, _MAX_RESPONSE_BYTES)
+    except WhisperRuntimeError:
+        raise
     except (urllib.error.URLError, TimeoutError, OSError) as exc:
         raise WhisperRuntimeError(
             f"Could not reach managed GPU container: {exc}",
@@ -1494,58 +2623,263 @@ def _direct_gpu_fetch_models(lease_url: str, timeout: int) -> list[dict[str, str
     return [{"value": m, "label": m} for m in names]
 
 
+def _direct_select_audio_stream(
+    video_path: str,
+    ffmpeg_exe: str,
+    *,
+    preferred_languages: Sequence[str] = (),
+) -> int | None:
+    """Probe audio tracks with ffprobe and pick the stream matching preferred language."""
+    ffprobe_exe = _resolve_safe_ffprobe(ffmpeg_exe)
+    if not ffprobe_exe:
+        return None
+    try:
+        proc = subprocess.run(
+            [
+                ffprobe_exe,
+                "-v",
+                "error",
+                "-select_streams",
+                "a",
+                "-show_entries",
+                "stream=index:stream_tags=language:stream_disposition=default",
+                "-of",
+                "json",
+                str(video_path),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode != 0 or not proc.stdout:
+        return None
+    try:
+        payload = json.loads(proc.stdout)
+    except ValueError:
+        return None
+    streams = payload.get("streams") if isinstance(payload, Mapping) else None
+    if not isinstance(streams, list) or not streams:
+        return None
+
+    wanted = [
+        norm
+        for item in preferred_languages
+        if (norm := _normalize_whisper_language(str(item or "")))
+    ]
+    if wanted:
+        matches: list[tuple[int, int]] = []
+        for pos, stream in enumerate(streams):
+            if not isinstance(stream, Mapping):
+                continue
+            idx = stream.get("index")
+            if not isinstance(idx, int):
+                continue
+            tags = stream.get("tags")
+            lang_tag = (
+                str(tags.get("language") or "") if isinstance(tags, Mapping) else ""
+            )
+            norm = _normalize_whisper_language(lang_tag)
+            if norm in wanted:
+                disp = stream.get("disposition")
+                is_default = (
+                    int(disp.get("default") or 0) if isinstance(disp, Mapping) else 0
+                )
+                matches.append((0 if is_default else 1, idx))
+        if matches:
+            matches.sort(key=lambda pair: pair[0])
+            return matches[0][1]
+
+    for stream in streams:
+        if not isinstance(stream, Mapping):
+            continue
+        disp = stream.get("disposition")
+        if isinstance(disp, Mapping) and int(disp.get("default") or 0) == 1:
+            idx = stream.get("index")
+            if isinstance(idx, int):
+                return idx
+
+    first_idx = streams[0].get("index") if isinstance(streams[0], Mapping) else None
+    return first_idx if isinstance(first_idx, int) else None
+
+
+def _run_ffmpeg_extract_file(
+    ffmpeg_exe: str,
+    video_path: str,
+    out_path: Path,
+    stderr_path: Path,
+    *,
+    fmt_args: list[str],
+    stream_index: int | None,
+    deadline: float,
+    cancel_check: Callable[[], bool] | None,
+) -> None:
+    cmd = [
+        ffmpeg_exe,
+        "-nostdin",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-y",
+        "-i",
+        str(video_path),
+    ]
+    if stream_index is not None:
+        cmd.extend(["-map", f"0:{stream_index}"])
+    else:
+        cmd.extend(["-map", "0:a:0?"])
+    cmd.extend(
+        [
+            "-vn",
+            "-sn",
+            "-dn",
+            "-ac",
+            "1",
+            "-ar",
+            "16000",
+            *fmt_args,
+            os.fspath(out_path),
+        ]
+    )
+    try:
+        err_fh = open(stderr_path, "wb")
+    except OSError as exc:
+        raise WhisperRuntimeError(
+            f"Could not create ffmpeg stderr log: {exc}",
+            code="internal",
+            status_code=500,
+        ) from exc
+    proc = None
+    try:
+        try:
+            proc = subprocess.Popen(
+                cmd,
+                stdout=subprocess.DEVNULL,
+                stderr=err_fh,
+            )
+        except OSError as exc:
+            raise WhisperRuntimeError(
+                f"Could not execute ffmpeg at {ffmpeg_exe!r}: {exc}",
+                code="unavailable",
+                status_code=503,
+            ) from exc
+        while True:
+            rc = proc.poll()
+            if rc is not None:
+                break
+            if cancel_check and cancel_check():
+                proc.terminate()
+                try:
+                    proc.wait(timeout=3.0)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait(timeout=3.0)
+                raise WhisperRuntimeError(
+                    "WhisperAI transcription cancelled.",
+                    code="cancelled",
+                    status_code=499,
+                )
+            if time.monotonic() > deadline:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=3.0)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait(timeout=3.0)
+                raise WhisperRuntimeError(
+                    "Audio extraction timed out.",
+                    code="timeout",
+                    status_code=504,
+                )
+            time.sleep(0.1)
+    finally:
+        err_fh.close()
+        if proc is not None and proc.poll() is None:
+            proc.kill()
+            try:
+                proc.wait(timeout=3.0)
+            except subprocess.TimeoutExpired:
+                pass
+
+    assert proc is not None
+    if proc.returncode != 0 or not out_path.is_file() or out_path.stat().st_size == 0:
+        try:
+            stderr = (
+                stderr_path.read_bytes()[:300].decode("utf-8", errors="replace").strip()
+            )
+        except OSError:
+            stderr = ""
+        raise WhisperRuntimeError(
+            f"ffmpeg audio extraction failed: {stderr or 'no audio output'}",
+            code="internal",
+            status_code=502,
+        )
+
+
 def _direct_extract_audio(
     video_path: str,
     ffmpeg_path: str,
     *,
     audio_format: str,
     timeout_seconds: int,
-) -> tuple[str, str, bytes]:
+    preferred_languages: Sequence[str] = (),
+    cancel_check: Callable[[], bool] | None = None,
+    work_dir: Path | None = None,
+) -> tuple[str, str, Path]:
+    ffmpeg_exe = _resolve_safe_ffmpeg(ffmpeg_path)
     fmt = audio_format if audio_format in _DIRECT_AUDIO_FORMATS else "flac"
     filename, mime_type, fmt_args = _DIRECT_AUDIO_FORMATS[fmt]
-    cmd = [
-        ffmpeg_path or "ffmpeg",
-        "-nostdin",
-        "-hide_banner",
-        "-loglevel",
-        "error",
-        "-i",
-        str(video_path),
-        "-vn",
-        "-sn",
-        "-dn",
-        "-ac",
-        "1",
-        "-ar",
-        "16000",
-        *fmt_args,
-        "pipe:1",
-    ]
+    stream_idx = _direct_select_audio_stream(
+        video_path, ffmpeg_exe, preferred_languages=preferred_languages
+    )
+
+    own_dir = work_dir is None
+    target_dir = (
+        work_dir if work_dir is not None else Path(mkdtemp(prefix="whisper-audio-"))
+    )
+    target_dir.mkdir(parents=True, exist_ok=True)
+    deadline = time.monotonic() + max(30, int(timeout_seconds))
+    out_path = target_dir / filename
+    stderr_path = target_dir / "ffmpeg.err"
     try:
-        proc = subprocess.run(
-            cmd,
-            capture_output=True,
-            timeout=max(30, int(timeout_seconds)),
-            check=False,
+        _run_ffmpeg_extract_file(
+            ffmpeg_exe,
+            video_path,
+            out_path,
+            stderr_path,
+            fmt_args=fmt_args,
+            stream_index=stream_idx,
+            deadline=deadline,
+            cancel_check=cancel_check,
         )
-    except OSError as exc:
-        raise WhisperRuntimeError(
-            f"Could not execute ffmpeg at {ffmpeg_path!r}: {exc}",
-            code="unavailable",
-            status_code=503,
-        ) from exc
-    except subprocess.TimeoutExpired as exc:
-        raise WhisperRuntimeError(
-            "Audio extraction timed out.", code="timeout", status_code=504
-        ) from exc
-    if proc.returncode != 0 or not proc.stdout:
-        stderr = (proc.stderr or b"").decode("utf-8", errors="replace").strip()[:300]
-        raise WhisperRuntimeError(
-            f"ffmpeg audio extraction failed: {stderr or 'no audio output'}",
-            code="internal",
-            status_code=502,
-        )
-    return filename, mime_type, proc.stdout
+        if out_path.stat().st_size > _MAX_DIRECT_AUDIO_BYTES:
+            if fmt != "ogg":
+                out_path.unlink(missing_ok=True)
+                filename, mime_type, ogg_args = _DIRECT_AUDIO_FORMATS["ogg"]
+                out_path = target_dir / filename
+                _run_ffmpeg_extract_file(
+                    ffmpeg_exe,
+                    video_path,
+                    out_path,
+                    stderr_path,
+                    fmt_args=ogg_args,
+                    stream_index=stream_idx,
+                    deadline=deadline,
+                    cancel_check=cancel_check,
+                )
+            if out_path.stat().st_size > _MAX_DIRECT_AUDIO_BYTES:
+                raise WhisperRuntimeError(
+                    "Extracted audio exceeds the 500 MiB upload limit.",
+                    code="invalid_config",
+                    status_code=413,
+                )
+        return filename, mime_type, out_path
+    except Exception:
+        if own_dir:
+            shutil.rmtree(target_dir, ignore_errors=True)
+        raise
 
 
 def _direct_gpu_test(config: Mapping[str, Any], timeout: int) -> dict[str, Any]:
@@ -1562,6 +2896,7 @@ def _direct_gpu_test(config: Mapping[str, Any], timeout: int) -> dict[str, Any]:
         selected.get("image_present") if isinstance(selected, Mapping) else None
     )
     phase = str((prepare or {}).get("phase") or "idle")
+    ffmpeg_ver = _direct_probe_ffmpeg(str(config.get("ffmpeg_path") or "ffmpeg"))
     if phase in {"pulling", "starting"} or image_present is False:
         updated = prepare_whisper_gpu_service(sid)
         sel = updated.get("selected") if isinstance(updated, Mapping) else None
@@ -1574,12 +2909,8 @@ def _direct_gpu_test(config: Mapping[str, Any], timeout: int) -> dict[str, Any]:
             "server": f"Managed GPU Container ({sid})",
             "version": "",
             "latency_ms": 0,
-            "ffmpeg_available": bool(
-                _direct_probe_ffmpeg(str(config.get("ffmpeg_path") or "ffmpeg"))
-            ),
-            "ffmpeg_version": _direct_probe_ffmpeg(
-                str(config.get("ffmpeg_path") or "ffmpeg")
-            ),
+            "ffmpeg_available": bool(ffmpeg_ver),
+            "ffmpeg_version": ffmpeg_ver,
             "message": str(
                 (prep or {}).get("message")
                 or "Pulling and starting GPU container in the background..."
@@ -1588,11 +2919,14 @@ def _direct_gpu_test(config: Mapping[str, Any], timeout: int) -> dict[str, Any]:
         }
 
     started = time.monotonic()
-    ffmpeg_ver = _direct_probe_ffmpeg(str(config.get("ffmpeg_path") or "ffmpeg"))
-    with _open_managed_gpu_lease({**config, "gpu_service_id": sid}) as lease:
-        lease_url = lease.url()
-        models = _direct_gpu_fetch_models(lease_url, timeout=max(timeout, 30))
-        service_id = lease.service_id or sid
+    try:
+        with _open_managed_gpu_lease({**config, "gpu_service_id": sid}) as lease:
+            lease_url = lease.url()
+            models = _direct_gpu_fetch_models(lease_url, timeout=max(timeout, 30))
+            service_id = lease.service_id or sid
+    except Exception:
+        _invalidate_gpu_prepare_state(sid)
+        raise
     latency_ms = int((time.monotonic() - started) * 1000)
     _set_gpu_prepare_state(
         service_id,
@@ -1621,6 +2955,31 @@ def _direct_gpu_test(config: Mapping[str, Any], timeout: int) -> dict[str, Any]:
     }
 
 
+def _reject_unsupported_translate_model(eff_task: str, model: str) -> None:
+    model_lower = model.lower()
+    if eff_task == "translate" and (
+        "turbo" in model_lower or "parakeet" in model_lower
+    ):
+        raise WhisperRuntimeError(
+            f"Model '{model}' does not support speech-to-English translation. "
+            "Select a non-turbo Whisper model or transcribe in the original language.",
+            code="invalid_config",
+            status_code=400,
+        )
+
+
+def _validate_srt_response(content: bytes) -> None:
+    if not content or not content.strip():
+        return
+    text = content.decode("utf-8", errors="replace").lstrip("\ufeff").strip()
+    if text and ("-->" not in text or not _SRT_TIMECODE_RE.search(text)):
+        raise WhisperRuntimeError(
+            "GPU container returned an invalid non-SRT response.",
+            code="internal",
+            status_code=502,
+        )
+
+
 def _direct_gpu_transcribe(
     video_path: str,
     target_language: str,
@@ -1642,94 +3001,223 @@ def _direct_gpu_transcribe(
         raise WhisperRuntimeError(
             "WhisperAI transcription cancelled.", code="cancelled", status_code=499
         )
-    if on_progress:
-        on_progress({"done": 1, "total": 4, "message": "Extracting audio with ffmpeg"})
-    filename, mime_type, audio_bytes = _direct_extract_audio(
-        video_path,
-        str(config.get("ffmpeg_path") or "ffmpeg"),
-        audio_format=str(config.get("audio_format") or "flac").lower(),
-        timeout_seconds=timeout,
-    )
-    if cancel_check and cancel_check():
-        raise WhisperRuntimeError(
-            "WhisperAI transcription cancelled.", code="cancelled", status_code=499
-        )
+
+    total_budget = max(60, int(timeout))
+    deadline = time.monotonic() + total_budget
+
+    def _remaining_seconds() -> float:
+        rem = deadline - time.monotonic()
+        if rem <= 0:
+            raise WhisperRuntimeError(
+                "WhisperAI GPU transcription timed out.",
+                code="timeout",
+                status_code=504,
+            )
+        return rem
 
     eff_task = task if task in {"transcribe", "translate"} else "transcribe"
-    lang_clean = str(target_language or "").strip().lower()
-    if not task and audio_languages:
-        norm_audio = [
-            str(item or "").strip().lower() for item in audio_languages if item
-        ]
-        if (
-            lang_clean in {"en", "eng"}
-            and norm_audio
-            and not any(a in {"en", "eng"} for a in norm_audio)
-        ):
+    lang_clean = _normalize_whisper_language(target_language)
+    norm_audio = [
+        norm
+        for item in (audio_languages or [])
+        if (norm := _normalize_whisper_language(str(item or "")))
+    ]
+    if not task and norm_audio:
+        if lang_clean == "en" and "en" not in norm_audio:
             eff_task = "translate"
 
+    configured_model = str(config.get("model") or "").strip()
+    if configured_model:
+        _reject_unsupported_translate_model(eff_task, configured_model)
+
+    preferred_audio_langs = (
+        norm_audio
+        if eff_task == "translate"
+        else ([lang_clean, *norm_audio] if lang_clean else norm_audio)
+    )
+
     if on_progress:
-        on_progress(
-            {"done": 2, "total": 4, "message": "Starting managed GPU container"}
+        on_progress({"done": 1, "total": 4, "message": "Extracting audio with ffmpeg"})
+    extract_dir = Path(mkdtemp(prefix="whisper-gpu-audio-"))
+    try:
+        filename, mime_type, audio_source = _direct_extract_audio(
+            video_path,
+            str(config.get("ffmpeg_path") or "ffmpeg"),
+            audio_format=str(config.get("audio_format") or "flac").lower(),
+            timeout_seconds=int(max(1, _remaining_seconds())),
+            preferred_languages=preferred_audio_langs,
+            cancel_check=cancel_check,
+            work_dir=extract_dir,
         )
-    with _open_managed_gpu_lease(config) as lease:
-        lease_url = lease.url().rstrip("/")
-        model = str(config.get("model") or "").strip() or (
-            "large-v3-turbo-q5_0"
-            if lease.service_id == "whisper_gpu_vulkan"
-            else "Systran/faster-whisper-large-v3"
-        )
-        route = (
-            "/audio/translations"
-            if eff_task == "translate"
-            else "/audio/transcriptions"
-        )
-        fields: dict[str, str] = {
-            "model": model,
-            "response_format": "srt",
-        }
-        if eff_task == "transcribe" and lang_clean:
-            fields["language"] = lang_clean[:2] if len(lang_clean) == 2 else lang_clean
-        prompt = str(config.get("initial_prompt") or "").strip()
-        if prompt:
-            fields["prompt"] = prompt
-        temp = config.get("temperature")
-        if temp is not None:
-            fields["temperature"] = str(temp)
-        vad_enabled = bool(config.get("vad_filter", True))
-        fields["vad_filter"] = "true" if vad_enabled else "false"
-        body_bytes, content_type = _direct_multipart_body(
-            fields, {"file": (filename, audio_bytes, mime_type)}
-        )
+        if cancel_check and cancel_check():
+            raise WhisperRuntimeError(
+                "WhisperAI transcription cancelled.", code="cancelled", status_code=499
+            )
+
         if on_progress:
             on_progress(
-                {"done": 3, "total": 4, "message": f"Transcribing on GPU ({model})"}
+                {"done": 2, "total": 4, "message": "Starting managed GPU container"}
             )
-        req = urllib.request.Request(
-            f"{lease_url}{route}",
-            data=body_bytes,
-            headers={"Content-Type": content_type},
-            method="POST",
-        )
-        try:
-            with _direct_http_opener().open(req, timeout=max(60, int(timeout))) as resp:
-                srt_bytes = resp.read()
-        except urllib.error.HTTPError as exc:
-            detail = exc.read(512).decode("utf-8", errors="replace").strip()
-            raise WhisperRuntimeError(
-                f"GPU container returned HTTP {exc.code}: {detail or exc.reason}",
-                code="internal",
-                status_code=502,
-            ) from exc
-        except (urllib.error.URLError, TimeoutError, OSError) as exc:
-            raise WhisperRuntimeError(
-                f"GPU container transcription failed: {exc}",
-                code="unavailable",
-                status_code=503,
-            ) from exc
+        with _open_managed_gpu_lease(config) as lease:
+            lease_url = lease.url().rstrip("/")
+            service_id = str(getattr(lease, "service_id", "") or "").strip().lower()
+            model = configured_model or _default_gpu_model(service_id)
+            _reject_unsupported_translate_model(eff_task, model)
+
+            route = (
+                "/audio/translations"
+                if eff_task == "translate"
+                else "/audio/transcriptions"
+            )
+            fields: dict[str, str] = {
+                "model": model,
+                "response_format": "srt",
+            }
+            if eff_task == "transcribe" and lang_clean:
+                fields["language"] = lang_clean
+            prompt = str(config.get("initial_prompt") or "").strip()
+            if prompt:
+                fields["prompt"] = prompt
+            temp = config.get("temperature")
+            if temp is not None:
+                fields["temperature"] = str(temp)
+            if service_id == "whisper_gpu_vulkan":
+                if "faster-whisper" in model.lower():
+                    fields["without_timestamps"] = "false"
+            else:
+                vad_enabled = bool(config.get("vad_filter", True))
+                fields["vad_filter"] = "true" if vad_enabled else "false"
+
+            body = _StreamingMultipartBody(
+                fields,
+                file_field="file",
+                filename=filename,
+                mime_type=mime_type,
+                file_source=audio_source,
+            )
+
+            def _post_transcribe() -> bytes:
+                if cancel_check and cancel_check():
+                    raise WhisperRuntimeError(
+                        "WhisperAI transcription cancelled.",
+                        code="cancelled",
+                        status_code=499,
+                    )
+                req = urllib.request.Request(
+                    f"{lease_url}{route}",
+                    data=body,  # type: ignore[arg-type]
+                    headers={
+                        "Content-Type": body.content_type,
+                        "Content-Length": str(len(body)),
+                    },
+                    method="POST",
+                )
+                with _direct_http_opener().open(
+                    req, timeout=max(5.0, _remaining_seconds())
+                ) as resp:
+                    return _read_bounded_response(resp, _MAX_RESPONSE_BYTES)
+
+            if on_progress:
+                on_progress(
+                    {"done": 3, "total": 4, "message": f"Transcribing on GPU ({model})"}
+                )
+            srt_bytes: bytes
+            retried = False
+            while True:
+                try:
+                    srt_bytes = _post_transcribe()
+                    break
+                except urllib.error.HTTPError as exc:
+                    detail = exc.read(2048).decode("utf-8", errors="replace").strip()
+                    detail_lower = detail.lower()
+                    if (
+                        exc.code == 404
+                        and not retried
+                        and (
+                            "not installed locally" in detail_lower
+                            or "post /v1/models" in detail_lower
+                        )
+                    ):
+                        retried = True
+                        if cancel_check and cancel_check():
+                            raise WhisperRuntimeError(
+                                "WhisperAI transcription cancelled.",
+                                code="cancelled",
+                                status_code=499,
+                            ) from exc
+                        if on_progress:
+                            on_progress(
+                                {
+                                    "done": 3,
+                                    "total": 4,
+                                    "message": f"Downloading GPU model ({model})...",
+                                }
+                            )
+                        install_url = (
+                            f"{lease_url}/models/{urllib.parse.quote(model, safe='/')}"
+                        )
+                        install_req = urllib.request.Request(
+                            install_url, data=b"", method="POST"
+                        )
+                        try:
+                            with _direct_http_opener().open(
+                                install_req, timeout=max(30.0, _remaining_seconds())
+                            ) as install_resp:
+                                _read_bounded_response(
+                                    install_resp, _MAX_RESPONSE_BYTES
+                                )
+                        except urllib.error.HTTPError as iexc:
+                            idetail = (
+                                iexc.read(512).decode("utf-8", errors="replace").strip()
+                            )
+                            raise WhisperRuntimeError(
+                                f"Failed to download GPU model '{model}' (HTTP {iexc.code}): {idetail or iexc.reason}",
+                                code="unavailable",
+                                status_code=503,
+                            ) from iexc
+                        except (urllib.error.URLError, TimeoutError, OSError) as iexc:
+                            raise WhisperRuntimeError(
+                                f"Failed to download GPU model '{model}': {iexc}",
+                                code="unavailable",
+                                status_code=503,
+                            ) from iexc
+                        if on_progress:
+                            on_progress(
+                                {
+                                    "done": 3,
+                                    "total": 4,
+                                    "message": f"Transcribing on GPU ({model})",
+                                }
+                            )
+                        continue
+                    raise WhisperRuntimeError(
+                        f"GPU container returned HTTP {exc.code}: {detail or exc.reason}",
+                        code="internal",
+                        status_code=502,
+                    ) from exc
+                except WhisperRuntimeError:
+                    raise
+                except (urllib.error.URLError, TimeoutError, OSError) as exc:
+                    raise WhisperRuntimeError(
+                        f"GPU container transcription failed: {exc}",
+                        code="unavailable",
+                        status_code=503,
+                    ) from exc
+
+            if cancel_check and cancel_check():
+                raise WhisperRuntimeError(
+                    "WhisperAI transcription cancelled.",
+                    code="cancelled",
+                    status_code=499,
+                )
+    finally:
+        shutil.rmtree(extract_dir, ignore_errors=True)
+
+    content = srt_bytes or b""
+    _validate_srt_response(content)
+
     if on_progress:
         on_progress({"done": 4, "total": 4, "message": "GPU transcription complete"})
-    content = srt_bytes or b""
     return {
         "content_b64": base64.b64encode(content).decode("ascii") if content else "",
         "content_sha256": hashlib.sha256(content).hexdigest() if content else "",
@@ -1764,7 +3252,35 @@ def list_whisper_models(draft: Mapping[str, Any] | None = None) -> list[dict[str
     config, secrets = _merge_draft_config_and_secrets(draft)
     timeout = max(5, min(int(config.get("response_timeout_seconds") or 30), 120))
     if str(config.get("api_mode") or "").strip().lower() == "managed_gpu":
-        with _open_managed_gpu_lease(config) as lease:
+        sid = _resolve_target_gpu_service_id(str(config.get("gpu_service_id") or ""))
+        status = get_whisper_gpu_status(sid)
+        selected = status.get("selected") if isinstance(status, Mapping) else None
+        prepare = (
+            selected.get("prepare")
+            if isinstance(selected, Mapping)
+            and isinstance(selected.get("prepare"), Mapping)
+            else None
+        )
+        image_present = (
+            selected.get("image_present") if isinstance(selected, Mapping) else None
+        )
+        phase = str((prepare or {}).get("phase") or "idle")
+        if phase in {"pulling", "starting"}:
+            raise WhisperRuntimeError(
+                str(
+                    (prepare or {}).get("message")
+                    or "GPU container is still being prepared. Wait until setup completes before fetching models."
+                ),
+                code="unavailable",
+                status_code=503,
+            )
+        if image_present is False:
+            raise WhisperRuntimeError(
+                "GPU container image has not been pulled yet. Pull and start the GPU container before fetching models.",
+                code="unavailable",
+                status_code=503,
+            )
+        with _open_managed_gpu_lease({**config, "gpu_service_id": sid}) as lease:
             return _direct_gpu_fetch_models(lease.url(), timeout=max(timeout, 30))
     result = call_transcriber(
         "options",
@@ -1785,6 +3301,10 @@ def download_whisper_model(
     if not model_name:
         raise ValueError("model is required")
     config, secrets = _merge_draft_config_and_secrets(draft)
+    if str(config.get("api_mode") or "").strip().lower() == "managed_gpu":
+        raise ValueError(
+            "Local model downloads are not supported in Managed GPU mode; models are downloaded automatically by the GPU container."
+        )
     if isinstance(draft, Mapping) and draft.get("custom_model_name"):
         config = {
             **config,
@@ -1814,6 +3334,8 @@ def delete_whisper_model(
     if not model_name:
         raise ValueError("model is required")
     config, secrets = _merge_draft_config_and_secrets(draft)
+    if str(config.get("api_mode") or "").strip().lower() == "managed_gpu":
+        raise ValueError("Local model deletion is not supported in Managed GPU mode.")
     result = call_transcriber(
         "delete_model",
         {"model": model_name, "config": config},
@@ -1869,6 +3391,7 @@ def transcribe_video(
         endpoint_hint=str(config.get("endpoint") or ""),
         timeout=timeout + 30,
         include_media=True,
+        video_path=video_path,
         on_progress=on_progress,
         cancel_check=cancel_check,
     )
@@ -1942,7 +3465,8 @@ def smoke_test_transcriber(
 
 
 def plugin_changed(plugin_id: str) -> None:
-    """Close any in-flight or idle transcriber sessions for ``plugin_id``."""
+    """Close any in-flight or idle transcriber sessions and cancel GPU prepares for ``plugin_id``."""
+    _invalidate_gpu_prepare_state(plugin_id, cancel=True)
     with _POOL_LOCK:
         sessions = [
             (key, sess)

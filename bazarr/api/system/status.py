@@ -209,6 +209,7 @@ class SystemStatus(Resource):
         except Exception:
             whisper_avail = {
                 "installed": False,
+                "transcriber_plugin_installed": False,
                 "active": False,
                 "enabled": False,
                 "configured": False,

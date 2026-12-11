@@ -387,8 +387,8 @@ class ManagedOciService(_ManagedFrontService):
         )
         if is_whisper_gpu:
             route_profile = front_server.ROUTE_PROFILE_WHISPER_GPU
-            max_body_bytes = 128 * 1024 * 1024
-            upstream_timeout = 1800.0
+            max_body_bytes = 512 * 1024 * 1024
+            upstream_timeout = 3600.0
         elif is_harness:
             route_profile = front_server.ROUTE_PROFILE_AI_HARNESS
             max_body_bytes = 4 * 1024 * 1024

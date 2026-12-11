@@ -66,10 +66,35 @@ def sandbox_status() -> dict[str, Any]:
         return {}
 
 
+_WHISPER_GPU_CAPABILITY = "whisper_gpu.v1"
+_WHISPER_GPU_CUDA_CAPABILITY = "whisper_gpu_cuda.v1"
+_WHISPER_GPU_VULKAN_CAPABILITY = "whisper_gpu_vulkan.v1"
+
+
 def _binaries(plugin: PluginManifest) -> list[dict[str, str]]:
     if plugin.artifact in (ARCHIVE, OCI):
         return [{"artifact": plugin.artifact, "process": plugin.process}]
     return []
+
+
+def _hardware_access(plugin: PluginManifest) -> list[str]:
+    """Host GPU hardware passthrough granted to managed OCI GPU services."""
+    if plugin.artifact != OCI:
+        return []
+    access: list[str] = []
+    if (
+        _WHISPER_GPU_CUDA_CAPABILITY in plugin.provides
+        or plugin.plugin_id == "whisper_gpu_cuda"
+    ):
+        access.append("NVIDIA GPU (CUDA)")
+    if (
+        _WHISPER_GPU_VULKAN_CAPABILITY in plugin.provides
+        or plugin.plugin_id == "whisper_gpu_vulkan"
+    ):
+        access.append("AMD or Intel GPU (/dev/dri Vulkan)")
+    if not access and _WHISPER_GPU_CAPABILITY in plugin.provides:
+        access.append("GPU hardware passthrough")
+    return access
 
 
 def _destination_fields(plugin: PluginManifest) -> set[str]:
@@ -100,6 +125,7 @@ def _member_facts(member: Member, plat: str | None = None) -> dict[str, Any]:
         "destinations": list(plugin.all_endpoints),
         "destination_fields": sorted(_destination_fields(plugin)),
         "binaries": _binaries(plugin),
+        "hardware_access": _hardware_access(plugin),
         "archive_sha256": asset.sha256 if asset is not None else None,
         "memory_request": plugin.memory_request,
     }
@@ -123,6 +149,7 @@ def install_summary(
     permissions: dict[str, str] = {}
     destinations: set[str] = set()
     binaries: list[dict[str, str]] = []
+    hardware_access: list[str] = []
     download_sizes: list[int] = []
     memory_requests: list[int] = []
     for member in closure.members:
@@ -147,6 +174,10 @@ def install_summary(
         for binary in _binaries(plugin):
             if binary not in binaries:
                 binaries.append(binary)
+        member_hardware = _hardware_access(plugin)
+        for item in member_hardware:
+            if item not in hardware_access:
+                hardware_access.append(item)
         members.append(
             {
                 "id": plugin.plugin_id,
@@ -158,6 +189,7 @@ def install_summary(
                 "permissions": marked,
                 "destinations": list(plugin.all_endpoints),
                 "binaries": _binaries(plugin),
+                "hardware_access": member_hardware,
                 "download_size": member_download_size,
                 "memory_request": plugin.memory_request,
             }
@@ -190,6 +222,7 @@ def install_summary(
             member["destination_fields"] for member in facts["members"]
         ),
         "binaries": binaries,
+        "hardware_access": hardware_access,
         "download_size": sum(download_sizes) if download_sizes else None,
         "memory_request": max(memory_requests) if memory_requests else None,
         "digest": digest_of(facts),
@@ -220,9 +253,11 @@ def update_delta(
     old_destinations = set(old.all_endpoints) if old else set()
     old_permissions = set(old.permissions) if old else set()
     old_fields = _destination_fields(old) if old else set()
+    old_hardware = set(_hardware_access(old)) if old else set()
     added_destinations = sorted(set(new.all_endpoints) - old_destinations)
     added_fields = sorted(_destination_fields(new) - old_fields)
     added_permissions = sorted(set(new.permissions) - old_permissions)
+    added_hardware = sorted(set(_hardware_access(new)) - old_hardware)
     added_binaries = [
         binary
         for binary in _binaries(new)
@@ -252,6 +287,7 @@ def update_delta(
             ],
             "destinations": list(member.plugin.all_endpoints),
             "binaries": _binaries(member.plugin),
+            "hardware_access": _hardware_access(member.plugin),
         }
         for member in joining
     ]
@@ -263,6 +299,7 @@ def update_delta(
             for name in added_permissions
         ],
         "binaries": added_binaries,
+        "hardware_access": added_hardware,
         "plugins": added_plugins,
     }
     needs = any(added[key] for key in added)
@@ -275,6 +312,7 @@ def update_delta(
         "destination_fields": added_fields,
         "permissions": added_permissions,
         "binaries": added_binaries,
+        "hardware_access": added_hardware,
         # Everything about each plugin that joins, so a dependency changed after the person agreed no
         # longer matches.
         "plugins": [_member_facts(member) for member in joining],
@@ -310,6 +348,12 @@ def delta_text(delta: Mapping[str, Any]) -> str:
     if added["binaries"]:
         parts.append(
             "it runs " + ", ".join(item["artifact"] for item in added["binaries"])
+        )
+    if added.get("hardware_access"):
+        parts.append(
+            "it accesses host GPU hardware ("
+            + ", ".join(added["hardware_access"])
+            + ")"
         )
     if added["plugins"]:
         parts.append(

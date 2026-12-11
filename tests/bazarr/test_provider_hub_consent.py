@@ -1553,3 +1553,65 @@ def test_a_provider_that_was_off_stays_off_after_a_failed_install(
         )
 
     assert enabled == []
+
+
+def test_gpu_service_consent_discloses_hardware_passthrough_in_summary_and_delta():
+    from plugin_platform_helpers import oci_runtime
+    from provider_hub.closure import Closure, Member
+    from provider_hub.consent import delta_text, install_summary, update_delta
+    from provider_hub.plugin_manifest import parse_plugin_manifest
+
+    cuda = _plugin(
+        "whisper_gpu_cuda",
+        provides=["whisper_gpu.v1", "whisper_gpu_cuda.v1"],
+        **oci_runtime("ghcr.io/speaches-ai/speaches", "sha256:" + "1" * 64),
+    )
+    vulkan = _plugin(
+        "whisper_gpu_vulkan",
+        provides=["whisper_gpu.v1", "whisper_gpu_vulkan.v1"],
+        **oci_runtime("ghcr.io/godsquantum/speaches-reloaded", "sha256:" + "2" * 64),
+    )
+    plain = _plugin(
+        "flaresolverr",
+        provides=["flaresolverr.v1"],
+        **oci_runtime("ghcr.io/flaresolverr/flaresolverr", "sha256:" + "3" * 64),
+    )
+
+    cuda_summary = install_summary(
+        Closure(members=[Member(_entry(cuda), parse_plugin_manifest(cuda), "root")]),
+        lambda source_id: {"id": source_id},
+    )
+    vulkan_summary = install_summary(
+        Closure(
+            members=[Member(_entry(vulkan), parse_plugin_manifest(vulkan), "root")]
+        ),
+        lambda source_id: {"id": source_id},
+    )
+    plain_summary = install_summary(
+        Closure(members=[Member(_entry(plain), parse_plugin_manifest(plain), "root")]),
+        lambda source_id: {"id": source_id},
+    )
+
+    assert cuda_summary["hardware_access"] == ["NVIDIA GPU (CUDA)"]
+    assert cuda_summary["members"][0]["hardware_access"] == ["NVIDIA GPU (CUDA)"]
+    assert vulkan_summary["hardware_access"] == ["AMD or Intel GPU (/dev/dri Vulkan)"]
+    assert plain_summary["hardware_access"] == []
+
+    # Updating a plain OCI plugin to claim GPU passthrough requires fresh consent.
+    upgraded = _plugin(
+        "flaresolverr",
+        "1.1.0",
+        provides=["flaresolverr.v1", "whisper_gpu_vulkan.v1"],
+        **oci_runtime("ghcr.io/flaresolverr/flaresolverr", "sha256:" + "3" * 64),
+    )
+    delta = update_delta(
+        {"installations": _installed(plain)},
+        plain,
+        _entry(upgraded),
+        Closure(
+            members=[Member(_entry(upgraded), parse_plugin_manifest(upgraded), "root")]
+        ),
+    )
+    assert delta["needs_consent"] is True
+    assert delta["added"]["hardware_access"] == ["AMD or Intel GPU (/dev/dri Vulkan)"]
+    assert "AMD or Intel GPU (/dev/dri Vulkan)" in delta_text(delta)

@@ -12,12 +12,17 @@ does not change that. This client therefore narrows what Bazarr+ can do with the
 daemon, as a bound on its own bugs and not as a boundary against a compromised process:
 
 * Only the routes in ``ALLOWED_ROUTES`` are ever sent: the ones a proxy that exposes
-  ``CONTAINERS``, ``NETWORKS``, ``IMAGES`` and ``POST`` lets through, and nothing else
-  (no exec, volumes, swarm, system or build calls).
+  ``CONTAINERS``, ``NETWORKS``, ``IMAGES`` and ``POST`` lets through, plus strictly scoped
+  inspect/remove calls for Bazarr-managed named cache volumes (no exec, arbitrary volumes,
+  swarm, system or build calls).
 * Every identifier that goes into a path is checked first, so a name cannot add a segment.
 * ``check_create_body`` refuses a container configuration that asks for privileged mode,
-  host namespaces, bind mounts, devices, extra capabilities or published ports. It is
-  the one place that reads the body a path filter cannot read.
+  host namespaces, bind mounts, extra capabilities, published ports, or unapproved devices,
+  groups or volumes. Only strictly allowlisted GPU passthrough (``/dev/dri``,
+  ``/dev/dri/renderD*``, ``/dev/kfd`` with ``rw`` permissions, or NVIDIA GPU
+  ``DeviceRequests``), non-zero non-docker numeric ``GroupAdd`` entries alongside GPU
+  devices, and Bazarr-managed named cache volumes at allowlisted targets are accepted. It
+  is the one place that reads the body a path filter cannot read.
 * Registry credentials are never sent: only public images can be pulled.
 
 The endpoint is ``DOCKER_HOST`` (``unix://``, ``tcp://`` or ``http://``, plain HTTP) or
@@ -28,6 +33,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import logging
 import os
 import re
 import socket
@@ -36,14 +42,19 @@ import time
 import urllib.parse
 
 from dataclasses import dataclass
-from typing import Any, Callable, Mapping
+from typing import Any, Callable, Mapping, Sequence
 
 from secret_store.scrub import scrub_text
 
+logger = logging.getLogger(__name__)
+
 __all__ = [
+    "ALLOWED_CACHE_VOLUME_TARGETS",
+    "ALLOWED_GPU_DEVICES",
     "ALLOWED_ROUTES",
     "API_VERSION_CEILING",
     "API_VERSION_FLOOR",
+    "CACHE_VOLUME_NAME_RE",
     "DEFAULT_SOCKET",
     "DockerApiError",
     "DockerCancelled",
@@ -54,6 +65,10 @@ __all__ = [
     "Endpoint",
     "check_create_body",
     "endpoint_from_env",
+    "excluded_gpu_gids",
+    "is_allowed_gpu_device",
+    "is_valid_cache_volume_mount",
+    "is_valid_gpu_group_add",
     "parse_endpoint",
 ]
 
@@ -85,6 +100,12 @@ MAX_IMAGE_REF_CHARS = 255 + len("@sha256:") + 64
 _IMAGE_SEGMENT_RE = re.compile(r"[a-z0-9][a-z0-9._:-]*\Z")
 
 _ID = r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}"
+_CACHE_VOLUME_NAME_PAT = r"bazarr-plus-[0-9a-f]{8}-[a-z][a-z0-9_]{1,63}-cache"
+CACHE_VOLUME_NAME_RE = re.compile(rf"^{_CACHE_VOLUME_NAME_PAT}\Z")
+ALLOWED_CACHE_VOLUME_TARGETS = frozenset({"/home/ubuntu/.cache/huggingface"})
+ALLOWED_GPU_DEVICES = frozenset({"/dev/dri", "/dev/kfd"})
+_RENDER_NODE_RE = re.compile(r"^/dev/dri/renderD[0-9]{1,6}\Z")
+_NUMERIC_GID_RE = re.compile(r"^[1-9][0-9]{0,9}\Z")
 # (method, path after the version prefix). The pull route is the one streaming answer.
 ALLOWED_ROUTES: tuple[tuple[str, "re.Pattern[str]"], ...] = tuple(
     (method, re.compile(pattern))
@@ -108,6 +129,8 @@ ALLOWED_ROUTES: tuple[tuple[str, "re.Pattern[str]"], ...] = tuple(
         ("DELETE", rf"^/networks/{_ID}$"),
         ("POST", rf"^/networks/{_ID}/connect$"),
         ("POST", rf"^/networks/{_ID}/disconnect$"),
+        ("GET", rf"^/volumes/{_CACHE_VOLUME_NAME_PAT}$"),
+        ("DELETE", rf"^/volumes/{_CACHE_VOLUME_NAME_PAT}$"),
     )
 )
 
@@ -255,6 +278,108 @@ def _version_tuple(value: str | None) -> tuple[int, int] | None:
 _FORBIDDEN_HOST_MODES = ("host", "container:")
 
 
+def is_allowed_gpu_device(path: Any) -> bool:
+    """Whether ``path`` is an allowlisted GPU device node (``/dev/dri``, ``/dev/dri/renderD<n>``, or ``/dev/kfd``)."""
+    return isinstance(path, str) and (
+        path in ALLOWED_GPU_DEVICES or _RENDER_NODE_RE.fullmatch(path) is not None
+    )
+
+
+def excluded_gpu_gids(
+    socket_paths: Sequence[str] = (DEFAULT_SOCKET,),
+) -> frozenset[int]:
+    """Numeric GIDs never allowed in a GPU container's ``GroupAdd`` (root and the Docker socket group)."""
+    excluded = {0}
+    paths = list(socket_paths)
+    raw_host = os.environ.get("DOCKER_HOST")
+    if raw_host:
+        try:
+            endpoint = parse_endpoint(raw_host)
+            if endpoint.kind == "unix" and endpoint.path and endpoint.path not in paths:
+                paths.append(endpoint.path)
+        except DockerRefused:
+            pass
+    for path in paths:
+        try:
+            excluded.add(int(os.stat(path).st_gid))
+        except OSError:
+            pass
+    return frozenset(excluded)
+
+
+def is_valid_gpu_group_add(
+    groups: Any, *, excluded_gids: frozenset[int] | None = None
+) -> bool:
+    """Whether ``groups`` is a bounded list of numeric non-zero non-docker GID strings."""
+    if not isinstance(groups, list) or not 1 <= len(groups) <= 8:
+        return False
+    blocked = excluded_gpu_gids() if excluded_gids is None else excluded_gids
+    for item in groups:
+        if not isinstance(item, str) or _NUMERIC_GID_RE.fullmatch(item) is None:
+            return False
+        gid = int(item)
+        if gid <= 0 or gid > 2147483647 or gid in blocked:
+            return False
+    return True
+
+
+def is_valid_cache_volume_mount(mount: Any, *, strict_keys: bool = True) -> bool:
+    """Whether ``mount`` is a strictly allowlisted Bazarr-managed named cache volume mount."""
+    if not isinstance(mount, Mapping) or mount.get("Type") != "volume":
+        return False
+    allowed_keys = (
+        {"Type", "Source", "Target", "ReadOnly", "VolumeOptions"}
+        if strict_keys
+        else {
+            "Type",
+            "Source",
+            "Target",
+            "ReadOnly",
+            "Consistency",
+            "VolumeOptions",
+            "BindOptions",
+            "TmpfsOptions",
+        }
+    )
+    if not set(mount).issubset(allowed_keys):
+        return False
+    if not strict_keys and (mount.get("BindOptions") or mount.get("TmpfsOptions")):
+        return False
+    source = mount.get("Source")
+    target = mount.get("Target")
+    if (
+        not isinstance(source, str)
+        or CACHE_VOLUME_NAME_RE.fullmatch(source) is None
+        or not isinstance(target, str)
+        or target not in ALLOWED_CACHE_VOLUME_TARGETS
+    ):
+        return False
+    if "ReadOnly" in mount and mount["ReadOnly"] is not None:
+        if not isinstance(mount["ReadOnly"], bool):
+            return False
+    vol_opts = mount.get("VolumeOptions")
+    if vol_opts is not None:
+        if not isinstance(vol_opts, Mapping):
+            return False
+        if strict_keys:
+            if not set(vol_opts).issubset({"Labels"}):
+                return False
+        else:
+            if not set(vol_opts).issubset({"Labels", "NoCopy", "DriverConfig"}):
+                return False
+            if vol_opts.get("DriverConfig"):
+                return False
+        labels = vol_opts.get("Labels")
+        if labels is not None:
+            if not isinstance(labels, Mapping) or not all(
+                isinstance(k, str) and isinstance(v, str) for k, v in labels.items()
+            ):
+                return False
+            if labels.get("bazarr-plus.managed") != "true":
+                return False
+    return True
+
+
 def check_create_body(body: Mapping[str, Any]) -> None:
     """Refuse a container configuration a managed container must never have.
 
@@ -274,7 +399,6 @@ def check_create_body(body: Mapping[str, Any]) -> None:
         "Sysctls",
         "CgroupParent",
         "ExtraHosts",
-        "GroupAdd",
         "DeviceCgroupRules",
         "Runtime",
     ):
@@ -282,31 +406,66 @@ def check_create_body(body: Mapping[str, Any]) -> None:
             raise DockerRefused(
                 f"HostConfig.{key} is not allowed on a managed container"
             )
-    if host.get("Devices"):
-        devices = host["Devices"]
-        allowed_gpu_nodes = {"/dev/dri", "/dev/kfd"}
-        if not isinstance(devices, list) or not all(
-            isinstance(entry, Mapping)
-            and str(entry.get("PathOnHost") or "") in allowed_gpu_nodes
-            and entry.get("PathOnHost") == entry.get("PathInContainer")
-            and str(entry.get("CgroupPermissions") or "rwm") == "rwm"
-            for entry in devices
-        ):
+    devices = host.get("Devices")
+    has_gpu_devices = False
+    if devices is not None:
+        if not isinstance(devices, list):
             raise DockerRefused(
                 "HostConfig.Devices is not allowed on a managed container"
             )
-    if host.get("DeviceRequests"):
-        reqs = host["DeviceRequests"]
-        if not isinstance(reqs, list) or not all(
-            isinstance(entry, Mapping)
-            and str(entry.get("Driver") or "") == "nvidia"
-            and entry.get("Capabilities") == [["gpu"]]
-            and set(entry).issubset({"Driver", "Count", "Capabilities"})
-            for entry in reqs
-        ):
+        if devices:
+            for entry in devices:
+                if (
+                    not isinstance(entry, Mapping)
+                    or not set(entry).issubset(
+                        {"PathOnHost", "PathInContainer", "CgroupPermissions"}
+                    )
+                    or not isinstance(entry.get("PathOnHost"), str)
+                    or not isinstance(entry.get("PathInContainer"), str)
+                    or not isinstance(entry.get("CgroupPermissions"), str)
+                    or not is_allowed_gpu_device(entry["PathOnHost"])
+                    or entry["PathOnHost"] != entry["PathInContainer"]
+                    or entry["CgroupPermissions"] != "rw"
+                ):
+                    raise DockerRefused(
+                        "HostConfig.Devices is not allowed on a managed container"
+                    )
+            has_gpu_devices = True
+    group_add = host.get("GroupAdd")
+    if group_add is not None:
+        if not isinstance(group_add, list):
+            raise DockerRefused(
+                "HostConfig.GroupAdd is not allowed on a managed container"
+            )
+        if group_add and (not has_gpu_devices or not is_valid_gpu_group_add(group_add)):
+            raise DockerRefused(
+                "HostConfig.GroupAdd is not allowed on a managed container"
+            )
+    reqs = host.get("DeviceRequests")
+    if reqs is not None:
+        if not isinstance(reqs, list):
             raise DockerRefused(
                 "HostConfig.DeviceRequests is not allowed on a managed container"
             )
+        if reqs:
+            if len(reqs) != 1:
+                raise DockerRefused(
+                    "HostConfig.DeviceRequests is not allowed on a managed container"
+                )
+            entry = reqs[0]
+            count = entry.get("Count") if isinstance(entry, Mapping) else None
+            if (
+                not isinstance(entry, Mapping)
+                or not set(entry).issubset({"Driver", "Count", "Capabilities"})
+                or entry.get("Driver") != "nvidia"
+                or entry.get("Capabilities") != [["gpu"]]
+                or isinstance(count, bool)
+                or not isinstance(count, int)
+                or not (count == -1 or count >= 1)
+            ):
+                raise DockerRefused(
+                    "HostConfig.DeviceRequests is not allowed on a managed container"
+                )
     for key in ("PidMode", "IpcMode", "UsernsMode", "UTSMode", "CgroupnsMode"):
         value = str(host.get(key) or "")
         if value == "host" or value.startswith("container:"):
@@ -351,8 +510,26 @@ def check_create_body(body: Mapping[str, Any]) -> None:
     endpoints = ((body.get("NetworkingConfig") or {}).get("EndpointsConfig")) or {}
     if not isinstance(endpoints, dict) or set(endpoints) - {network}:
         raise DockerRefused("a managed container joins only its one private network")
-    for mount in host.get("Mounts") or ():
-        if not isinstance(mount, dict) or mount.get("Type") != "tmpfs":
+    raw_mounts = host.get("Mounts")
+    if raw_mounts is not None:
+        if not isinstance(raw_mounts, (list, tuple)):
+            raise DockerRefused("a managed container mounts nothing from the host")
+        volume_mounts = 0
+        for mount in raw_mounts:
+            if not isinstance(mount, Mapping):
+                raise DockerRefused("a managed container mounts nothing from the host")
+            mount_type = mount.get("Type")
+            if mount_type == "tmpfs":
+                continue
+            if mount_type == "volume" and is_valid_cache_volume_mount(
+                mount, strict_keys=True
+            ):
+                volume_mounts += 1
+                if volume_mounts > 1:
+                    raise DockerRefused(
+                        "a managed container mounts at most one managed cache volume"
+                    )
+                continue
             raise DockerRefused("a managed container mounts nothing from the host")
     if host.get("Tmpfs") is not None and not isinstance(host.get("Tmpfs"), dict):
         raise DockerRefused("HostConfig.Tmpfs must be an object")
@@ -729,15 +906,21 @@ class DockerClient:
                     if isinstance(event, dict) and (
                         event.get("error") or event.get("errorDetail")
                     ):
+                        detail_obj = event.get("errorDetail")
                         detail = event.get("error") or (
-                            event.get("errorDetail") or {}
-                        ).get("message")
+                            detail_obj.get("message")
+                            if isinstance(detail_obj, Mapping)
+                            else detail_obj
+                        )
                         raise DockerApiError(_clean(detail) or "the image pull failed")
                     if on_progress is not None and isinstance(event, dict):
                         try:
                             on_progress(event)
-                        except Exception:
-                            pass
+                        except Exception as error:
+                            logger.debug(
+                                "Docker pull progress callback failed (%s)",
+                                type(error).__name__,
+                            )
             except (OSError, http.client.HTTPException) as error:
                 if cancel is not None and cancel.is_set():
                     raise DockerCancelled("the image pull was cancelled") from error
@@ -842,6 +1025,37 @@ class DockerClient:
                 f"/networks/{self._name(network, 'network')}/disconnect",
                 body=body,
                 ok=(200,),
+            )
+        except DockerNotFound:
+            pass
+
+    # ------------------------------------------------------------ managed cache volumes
+
+    @staticmethod
+    def _cache_volume_name(value: str) -> str:
+        if not isinstance(value, str) or not CACHE_VOLUME_NAME_RE.fullmatch(value):
+            raise DockerRefused(
+                f"volume {str(value)[:40]!r} is not an allowlisted managed cache volume"
+            )
+        return value
+
+    def inspect_volume(self, name: str) -> dict:
+        result = self._call("GET", f"/volumes/{self._cache_volume_name(name)}")
+        if not isinstance(result, dict):
+            raise DockerUnavailable(
+                "the Docker daemon answered with something unexpected"
+            )
+        return result
+
+    def remove_volume(self, name: str, *, force: bool = False) -> None:
+        """Remove an allowlisted managed cache volume. A missing volume is not an error."""
+        query = {"force": "1"} if force else None
+        try:
+            self._call(
+                "DELETE",
+                f"/volumes/{self._cache_volume_name(name)}",
+                query=query,
+                ok=(204,),
             )
         except DockerNotFound:
             pass

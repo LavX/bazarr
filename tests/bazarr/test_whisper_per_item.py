@@ -1279,3 +1279,284 @@ def test_whisper_api_endpoints_read_write_and_queue(
     assert r3.status_code == 202 and r3.json["job_id"] == 42
     assert [q["kwargs"]["translate"] for q in queued] == [False, True, False]
     assert queued[2]["kwargs"]["arr_instance_id"] == 1
+
+
+def test_transcribe_via_plugin_preserves_job_id_on_cancel(monkeypatch):
+    from app.jobs_queue import JobCancelled
+    import subtitles.whisper as whisper_mod
+    from subtitles import whisper_runtime
+
+    video = SimpleNamespace(original_path="/media/demo.mkv", audio_languages=["eng"])
+
+    # Direct WhisperRuntimeError(code="cancelled") preserves cancel.job_id
+    monkeypatch.setattr(
+        whisper_runtime,
+        "transcribe_video",
+        lambda *_a, **_kw: (_ for _ in ()).throw(
+            whisper_runtime.WhisperRuntimeError(
+                "cancelled", code="cancelled", status_code=499
+            )
+        ),
+    )
+    with pytest.raises(JobCancelled) as exc_info:
+        whisper_mod.transcribe_via_plugin(
+            video,
+            Language("eng"),
+            cancel=SimpleNamespace(job_id=77, is_set=lambda: False),
+        )
+    assert exc_info.value.job_id == 77
+
+    # _JobStop raising JobCancelled(job_id=88) during cancel_check propagates exact job_id
+    def _fake_transcribe(*_a, cancel_check=None, **_kw):
+        assert cancel_check is not None
+        if cancel_check():
+            raise whisper_runtime.WhisperRuntimeError(
+                "cancelled", code="cancelled", status_code=499
+            )
+        return {}
+
+    monkeypatch.setattr(whisper_runtime, "transcribe_video", _fake_transcribe)
+
+    class _FakeStop:
+        job_id = 88
+
+        def is_set(self):
+            raise JobCancelled("stopped", job_id=88)
+
+    with pytest.raises(JobCancelled) as exc_stop:
+        whisper_mod.transcribe_via_plugin(video, Language("eng"), cancel=_FakeStop())
+    assert exc_stop.value.job_id == 88
+
+
+def test_manual_whisper_run_passes_db_audio_languages(
+    schema_session, monkeypatch, tmp_path
+):
+    import subtitles.whisper as whisper_mod
+    from subtitles import whisper_runtime
+
+    ep_file, _, _ = _seed_media_db(schema_session, tmp_path)
+    _bind_db(monkeypatch, schema_session)
+    monkeypatch.setattr(whisper_mod, "settings", _make_settings())
+    monkeypatch.setattr(whisper_mod, "ensure_whisper_available", lambda: None)
+    monkeypatch.setattr(
+        whisper_mod.path_mappings, "path_replace_instance", lambda p, *_a: p
+    )
+    monkeypatch.setattr(
+        whisper_mod,
+        "get_video",
+        lambda path, *a, **kw: SimpleNamespace(original_path=path, name=path),
+    )
+    monkeypatch.setattr(whisper_runtime, "whisper_plugin_installed", lambda: True)
+
+    seen_audio = []
+
+    def _capture_transcribe(video, target_lang, *, audio_languages=None, cancel=None):
+        del video, target_lang, cancel
+        seen_audio.append(audio_languages)
+        return []
+
+    monkeypatch.setattr(whisper_mod, "transcribe_via_plugin", _capture_transcribe)
+
+    with pytest.raises(whisper_mod.JobFailed):
+        whisper_mod.transcribe_item_with_whisper(
+            "episode",
+            language="en",
+            arr_instance_id=1,
+            series_id=10,
+            episode_id=101,
+        )
+    assert seen_audio and seen_audio[0]
+    assert any(item.get("name") == "English" for item in seen_audio[0])
+
+
+def test_download_whisper_fallback_converts_audio_lang_passes_cancel_and_runs_without_providers(
+    monkeypatch, tmp_path
+):
+    import subtitles.download as dl_mod
+    import subtitles.whisper as whisper_mod
+    from subtitles import whisper_runtime
+
+    video_file = tmp_path / "film.mkv"
+    video_file.write_bytes(b"video")
+
+    monkeypatch.setattr(dl_mod, "settings", _make_settings(use_whisper=True))
+    monkeypatch.setattr(
+        dl_mod,
+        "_get_pool",
+        lambda *_a, **_kw: SimpleNamespace(providers=[], discarded_providers=[]),
+    )
+    monkeypatch.setattr(
+        dl_mod,
+        "get_profiles_list",
+        lambda profile_id=None: {"originalFormat": False, "items": []},
+    )
+
+    class _FakeVideo:
+        def __init__(self, path):
+            self.original_path = path
+            self.name = path
+
+    monkeypatch.setattr(
+        dl_mod,
+        "get_video",
+        lambda path, *a, **kw: _FakeVideo(path),
+    )
+    monkeypatch.setattr(
+        whisper_runtime,
+        "whisper_availability",
+        lambda: {"available": True},
+    )
+    monkeypatch.setattr(dl_mod.subliminal.region.backend, "sync", lambda: None)
+
+    captured = []
+
+    def _fake_fallback(video, lang, *, audio_languages=None, cancel=None, **_kw):
+        captured.append((lang, audio_languages, cancel))
+        return []
+
+    monkeypatch.setattr(whisper_mod, "whisper_fallback_subtitle", _fake_fallback)
+
+    list(
+        dl_mod.generate_subtitles(
+            str(video_file),
+            [("en", "False", "False")],
+            "English",
+            "film.scene",
+            "Film",
+            "movie",
+            1,
+            job_id=55,
+            fallback_allowed=True,
+        )
+        or []
+    )
+
+    assert len(captured) == 1
+    assert captured[0][1] == ["eng"]
+    assert getattr(captured[0][2], "job_id", None) == 55
+
+
+def test_forced_search_holds_on_transient_whisper_error_vs_finishes_on_empty_speech(
+    monkeypatch, tmp_path
+):
+    import subtitles.wanted.forced as forced_mod
+    import subtitles.whisper as whisper_mod
+    from app.jobs_queue import JobFailed
+
+    ep_file = tmp_path / "ep.mkv"
+    ep_file.write_bytes(b"video")
+
+    episode = SimpleNamespace(
+        path=str(ep_file),
+        sonarrEpisodeId=101,
+        sonarrSeriesId=10,
+        arr_instance_id=1,
+        audio_language="['English']",
+        sceneName="ep.scene",
+        failedAttempts="[]",
+        title="Show",
+        profileId=1,
+        subtitles="[]",
+        missing_subtitles="['en']",
+    )
+
+    monkeypatch.setattr(
+        forced_mod,
+        "settings",
+        _make_settings(use_whisper=True, use_whisper_series=True),
+    )
+    monkeypatch.setattr(
+        forced_mod,
+        "forced_search_languages",
+        lambda _ep: [("en", ("en", "False", "False"))],
+    )
+    monkeypatch.setattr(forced_mod, "external_cutoff_met", lambda _ep: False)
+    monkeypatch.setattr(forced_mod, "get_providers", lambda: ["opensubtitles"])
+    monkeypatch.setattr(
+        forced_mod.path_mappings, "path_replace_instance", lambda p, *_a: p
+    )
+    monkeypatch.setattr(
+        forced_mod,
+        "_get_pool",
+        lambda *_a, **_kw: SimpleNamespace(
+            providers=["opensubtitles"], discarded_providers=[]
+        ),
+    )
+
+    class _FakeVideo:
+        def __init__(self, path):
+            self.original_path = path
+            self.name = path
+
+    monkeypatch.setattr(
+        forced_mod,
+        "get_video",
+        lambda path, *a, **kw: _FakeVideo(path),
+    )
+    monkeypatch.setattr(
+        forced_mod,
+        "get_profiles_list",
+        lambda profile_id=None: {"originalFormat": False, "items": []},
+    )
+    monkeypatch.setattr(forced_mod, "_throttled_at_start", lambda: set())
+    monkeypatch.setattr(
+        forced_mod, "list_all_subtitles", lambda videos, *_a, **_kw: {videos[0]: []}
+    )
+    monkeypatch.setattr(forced_mod, "_download_language", lambda *_a, **_kw: [])
+    monkeypatch.setattr(forced_mod, "_sync_cache", lambda: None)
+
+    class _CleanRun:
+        def __init__(self, *_a, **_kw):
+            pass
+
+        def collect(self, *_a, **_kw):
+            pass
+
+        def listing_verdict(self, _lang):
+            return (True, [], ["opensubtitles"])
+
+        def download_holds(self, _cands):
+            return []
+
+    monkeypatch.setattr(forced_mod, "_Run", _CleanRun)
+    not_found_writes = []
+    monkeypatch.setattr(
+        forced_mod,
+        "_write_not_found",
+        lambda _ep, attempts: not_found_writes.append(attempts),
+    )
+
+    # 1. Transient Whisper error -> OPEN with hold, does NOT burn failedAttempts
+    monkeypatch.setattr(
+        whisper_mod,
+        "whisper_fallback_subtitle",
+        lambda *_a, **_kw: (_ for _ in ()).throw(
+            JobFailed("GPU container unavailable")
+        ),
+    )
+    res_err = forced_mod._run(
+        episode,
+        profile_id=1,
+        media_type="series",
+        job_id=1,
+        cancel=None,
+        fallback_allowed=True,
+    )
+    assert len(res_err.languages) == 1
+    assert res_err.languages[0].status == forced_mod.OPEN
+    assert "whisper_error" in (res_err.languages[0].reason or "")
+    assert not_found_writes == []
+
+    # 2. Empty speech ([]) -> FINISHED and records failedAttempts
+    monkeypatch.setattr(whisper_mod, "whisper_fallback_subtitle", lambda *_a, **_kw: [])
+    res_empty = forced_mod._run(
+        episode,
+        profile_id=1,
+        media_type="series",
+        job_id=1,
+        cancel=None,
+        fallback_allowed=True,
+    )
+    assert len(res_empty.languages) == 1
+    assert res_empty.languages[0].status == forced_mod.FINISHED
+    assert len(not_found_writes) == 1

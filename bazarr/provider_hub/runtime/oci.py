@@ -44,6 +44,7 @@ import os
 import re
 import secrets
 import socket
+import stat
 import threading
 import time
 
@@ -58,12 +59,18 @@ from ..plugin_manifest import (
     PluginManifest,
 )
 from .docker_api import (
+    ALLOWED_CACHE_VOLUME_TARGETS,
+    ALLOWED_GPU_DEVICES,
     DockerApiError,
     DockerCancelled,
     DockerClient,
     DockerNotFound,
     DockerRefused,
     endpoint_from_env,
+    excluded_gpu_gids,
+    is_allowed_gpu_device,
+    is_valid_cache_volume_mount,
+    is_valid_gpu_group_add,
 )
 from .errors import RequestError, SessionClosed
 from .frames import Codes
@@ -73,6 +80,8 @@ from .session import RequestResult
 logger = logging.getLogger(__name__)
 
 __all__ = [
+    "ALLOWED_GPU_DEVICES",
+    "CACHE_VOLUME_TARGET_HF",
     "CleanupReport",
     "ContainerSpec",
     "DAEMON_ALIAS",
@@ -86,9 +95,11 @@ __all__ = [
     "OciError",
     "OciUnavailable",
     "PLUGIN_LABEL",
+    "ROLE_CACHE",
     "ROLE_DAEMON",
     "ROLE_LABEL",
     "audit_network_members",
+    "cache_volume_name",
     "check_create_warnings",
     "cleanup_orphans",
     "check_daemon_host",
@@ -110,7 +121,10 @@ __all__ = [
     "whisper_gpu_vulkan_spec",
 ]
 
-ALLOWED_GPU_DEVICES = frozenset({"/dev/dri", "/dev/kfd"})
+CACHE_VOLUME_TARGET_HF = "/home/ubuntu/.cache/huggingface"
+_RENDER_NODE_NAME_RE = re.compile(r"^renderD[0-9]{1,6}\Z")
+_CARD_NODE_NAME_RE = re.compile(r"^card[0-9]{1,6}\Z")
+_RENDER_NODE_PATH_RE = re.compile(r"^/dev/dri/renderD[0-9]{1,6}\Z")
 _NVIDIA_GPU_DEVICE_REQUEST: dict[str, Any] = {
     "Driver": "nvidia",
     "Count": -1,
@@ -128,6 +142,7 @@ ROLE_LABEL = "bazarr-plus.role"
 # still tell their objects apart by it: what a different, still existing container made is never removed.
 CREATOR_LABEL = "bazarr-plus.creator"
 ROLE_DAEMON = "daemon"
+ROLE_CACHE = "cache"
 # The name a daemon answers to on its private network, besides its container name.
 DAEMON_ALIAS = "daemon"
 
@@ -272,6 +287,97 @@ def network_name(owner_id: str, plugin_id: str) -> str:
     return f"bazarr-plus-{owner_id[:8]}-{plugin_id}-net"
 
 
+def cache_volume_name(owner_id: str, plugin_id: str) -> str:
+    """The persistent Bazarr-managed cache volume for one plugin's managed containers."""
+    return f"bazarr-plus-{owner_id[:8]}-{plugin_id}-cache"
+
+
+def _resolve_gpu_devices(
+    spec_devices: Sequence[str], *, dri_dir: str = "/dev/dri"
+) -> tuple[str, ...]:
+    """Resolve ``/dev/dri`` to host ``/dev/dri/renderD*`` nodes when present, falling back to ``/dev/dri``."""
+    resolved: list[str] = []
+    for dev in spec_devices:
+        if dev == "/dev/dri":
+            render_nodes: list[tuple[int, str]] = []
+            try:
+                entries = os.listdir(dri_dir)
+            except OSError:
+                entries = []
+            for entry in entries:
+                if _RENDER_NODE_NAME_RE.fullmatch(entry) is None:
+                    continue
+                full = os.path.join(dri_dir, entry)
+                try:
+                    if os.path.islink(full):
+                        continue
+                    mode = os.stat(full).st_mode
+                except OSError:
+                    continue
+                if stat.S_ISCHR(mode):
+                    render_nodes.append((int(entry[7:]), f"/dev/dri/{entry}"))
+            if render_nodes:
+                render_nodes.sort()
+                for _num, node_path in render_nodes:
+                    if node_path not in resolved:
+                        resolved.append(node_path)
+            elif dev not in resolved:
+                resolved.append(dev)
+        elif dev not in resolved:
+            resolved.append(dev)
+    return tuple(resolved)
+
+
+def _gpu_supplementary_gids(
+    devices: Sequence[str],
+    *,
+    dri_dir: str = "/dev/dri",
+    excluded: frozenset[int] | None = None,
+) -> tuple[str, ...]:
+    """Numeric GIDs for host GPU render/video nodes, excluding root (0) and the Docker socket GID."""
+    if not devices:
+        return ()
+    blocked = excluded_gpu_gids() if excluded is None else excluded
+    gids: set[int] = set()
+    inspect_dri = any(
+        dev == "/dev/dri" or dev.startswith("/dev/dri/") for dev in devices
+    )
+    if inspect_dri:
+        try:
+            entries = os.listdir(dri_dir)
+        except OSError:
+            entries = []
+        for entry in entries:
+            if (
+                _RENDER_NODE_NAME_RE.fullmatch(entry) is None
+                and _CARD_NODE_NAME_RE.fullmatch(entry) is None
+            ):
+                continue
+            full = os.path.join(dri_dir, entry)
+            try:
+                if os.path.islink(full):
+                    continue
+                st = os.stat(full)
+            except OSError:
+                continue
+            gid = int(st.st_gid)
+            if 0 < gid <= 2147483647 and gid not in blocked:
+                gids.add(gid)
+    for dev in devices:
+        if dev == "/dev/dri" or dev.startswith("/dev/dri/"):
+            continue
+        try:
+            if os.path.islink(dev):
+                continue
+            st = os.stat(dev)
+        except OSError:
+            continue
+        gid = int(st.st_gid)
+        if 0 < gid <= 2147483647 and gid not in blocked:
+            gids.add(gid)
+    return tuple(str(gid) for gid in sorted(gids)[:8])
+
+
 def _labels(
     owner_id: str, plugin_id: str, role: str, creator: str | None = None
 ) -> dict[str, str]:
@@ -342,9 +448,13 @@ class ContainerSpec:
     health: HealthSpec | None = None
     start_timeout: float = DEFAULT_START_TIMEOUT
     stop_timeout: int = DEFAULT_STOP_TIMEOUT
+    pull_deadline: float = 900.0
+    pull_idle_timeout: float = 120.0
     # Strictly allowlisted GPU device nodes (e.g. /dev/dri for AMD/Intel Vulkan) and NVIDIA CUDA passthrough.
     devices: tuple[str, ...] = ()
     nvidia_gpu: bool = False
+    # Optional Bazarr-managed named cache volume mount target (e.g. HuggingFace cache).
+    cache_volume_target: str | None = None
 
     def __post_init__(self):
         if not PLUGIN_ID_RE.fullmatch(str(self.plugin_id)):
@@ -395,13 +505,25 @@ class ContainerSpec:
             r"[A-Za-z0-9_.-]{1,64}(?::[A-Za-z0-9_.-]{1,64})?", self.user
         ):
             raise ValueError("user is not a user or a user:group")
-        if not 1 <= self.start_timeout <= 900 or not 0 <= self.stop_timeout <= 120:
+        if (
+            not 1 <= self.start_timeout <= 3600
+            or not 0 <= self.stop_timeout <= 120
+            or not 1 <= self.pull_deadline <= 7200
+            or not 1 <= self.pull_idle_timeout <= 600
+        ):
             raise ValueError("timeouts are out of range")
         for device in self.devices:
-            if device not in ALLOWED_GPU_DEVICES:
+            if not is_allowed_gpu_device(device):
                 raise ValueError(f"device {device!r} is not an allowlisted GPU device")
         if not isinstance(self.nvidia_gpu, bool):
             raise ValueError("nvidia_gpu must be a bool")
+        if self.cache_volume_target is not None and (
+            not isinstance(self.cache_volume_target, str)
+            or self.cache_volume_target not in ALLOWED_CACHE_VOLUME_TARGETS
+        ):
+            raise ValueError(
+                f"cache_volume_target {self.cache_volume_target!r} is not an allowlisted cache mount target"
+            )
 
     @property
     def reference(self) -> str:
@@ -500,7 +622,7 @@ def ai_harness_spec(
 def whisper_gpu_cuda_spec(
     plugin_id: str, image: str, index_digest: str, **overrides
 ) -> ContainerSpec:
-    """The spec for a managed NVIDIA CUDA Whisper/Parakeet daemon (Speaches on port 8000)."""
+    """The spec for a managed NVIDIA CUDA Whisper daemon (Speaches on port 8000)."""
     values: dict[str, Any] = {
         "plugin_id": plugin_id,
         "image": image,
@@ -515,9 +637,12 @@ def whisper_gpu_cuda_spec(
         "pids_limit": 512,
         "shm_bytes": 512 * MIB,
         "read_only_rootfs": False,
-        "tmpfs": (("/tmp", 512 * MIB),),
-        "start_timeout": 600.0,
+        "tmpfs": (("/tmp", 1024 * MIB),),
+        "start_timeout": 3600.0,
+        "pull_deadline": 3600.0,
+        "pull_idle_timeout": 300.0,
         "nvidia_gpu": True,
+        "cache_volume_target": CACHE_VOLUME_TARGET_HF,
         "health": HealthSpec(
             test=(
                 "python3",
@@ -550,9 +675,12 @@ def whisper_gpu_vulkan_spec(
         "pids_limit": 512,
         "shm_bytes": 256 * MIB,
         "read_only_rootfs": False,
-        "tmpfs": (("/tmp", 512 * MIB),),
-        "start_timeout": 600.0,
+        "tmpfs": (("/tmp", 1024 * MIB),),
+        "start_timeout": 3600.0,
+        "pull_deadline": 3600.0,
+        "pull_idle_timeout": 300.0,
         "devices": ("/dev/dri",),
+        "cache_volume_target": CACHE_VOLUME_TARGET_HF,
         "health": HealthSpec(
             test=(
                 "python3",
@@ -626,18 +754,38 @@ def container_config(
     }
     host["Tmpfs"].update(dict(extra_tmpfs or {}))
     raw_devices: Any = getattr(spec, "devices", ()) or ()
-    spec_devices: tuple[str, ...] = tuple(str(dev) for dev in raw_devices)
+    spec_devices: tuple[str, ...] = (
+        _resolve_gpu_devices(tuple(str(dev) for dev in raw_devices))
+        if raw_devices
+        else ()
+    )
     if spec_devices:
         host["Devices"] = [
             {
                 "PathOnHost": dev,
                 "PathInContainer": dev,
-                "CgroupPermissions": "rwm",
+                "CgroupPermissions": "rw",
             }
             for dev in spec_devices
         ]
+        gids = _gpu_supplementary_gids(spec_devices)
+        if gids:
+            host["GroupAdd"] = list(gids)
     if bool(getattr(spec, "nvidia_gpu", False)):
         host["DeviceRequests"] = [dict(_NVIDIA_GPU_DEVICE_REQUEST)]
+    cache_target = getattr(spec, "cache_volume_target", None)
+    if cache_target:
+        host["Mounts"] = [
+            {
+                "Type": "volume",
+                "Source": cache_volume_name(owner_id, spec.plugin_id),
+                "Target": str(cache_target),
+                "ReadOnly": False,
+                "VolumeOptions": {
+                    "Labels": _labels(owner_id, spec.plugin_id, ROLE_CACHE, creator),
+                },
+            }
+        ]
     body: dict[str, Any] = {
         "Image": spec.reference,
         "Env": [f"{key}={value}" for key, value in sorted(dict(spec.env).items())],
@@ -1039,6 +1187,8 @@ class OciDaemonRuntime:
         self._network_id: str | None = None
         self._image_id: str | None = None
         self._swap_unlimited = False
+        self._created_devices: tuple[str, ...] | None = None
+        self._created_group_add: tuple[str, ...] | None = None
         self._healthy = False
         self._health: str | None = None
         self._failures = 0
@@ -1257,7 +1407,13 @@ class OciDaemonRuntime:
                 spec.reference,
                 spec.plugin_id,
             )
-            client.pull_image(spec.image, spec.index_digest, cancel=self._stop)
+            client.pull_image(
+                spec.image,
+                spec.index_digest,
+                deadline=spec.pull_deadline,
+                idle_timeout=spec.pull_idle_timeout,
+                cancel=self._stop,
+            )
             logger.info(
                 "Finished pulling managed container image %s for plugin %s",
                 spec.reference,
@@ -1287,6 +1443,13 @@ class OciDaemonRuntime:
             creator=self._self_id,
             network_id=self._network_id,
         )
+        host = body.get("HostConfig") or {}
+        raw_devs = host.get("Devices") or ()
+        self._created_devices = (
+            tuple(str(entry["PathOnHost"]) for entry in raw_devs) if raw_devs else ()
+        )
+        raw_groups = host.get("GroupAdd") or ()
+        self._created_group_add = tuple(str(g) for g in raw_groups)
         identity, warnings = self._client.create_container(self.names[0], body)
         self._container_id = identity
         if check_create_warnings(warnings):
@@ -1303,6 +1466,8 @@ class OciDaemonRuntime:
             self._image_id,
             self._self_id,
             self._swap_unlimited,
+            expected_devices_resolved=self._created_devices,
+            expected_group_add=self._created_group_add,
         )
         if problem:
             raise OciError(
@@ -1679,6 +1844,9 @@ def _audit(
     creator: str | None,
     swap_unlimited: bool = False,
     role: str = ROLE_DAEMON,
+    *,
+    expected_devices_resolved: Sequence[str] | None = None,
+    expected_group_add: Sequence[str] | None = None,
 ) -> str | None:
     """The first way the daemon's record of a container differs from what was asked, or None.
 
@@ -1703,47 +1871,92 @@ def _audit(
         "VolumesFrom",
         "Links",
         "ExtraHosts",
-        "GroupAdd",
+        "DeviceCgroupRules",
+        "Sysctls",
+        "CgroupParent",
     ):
         if host.get(key):
             return "it sets " + key
+    if host.get("Runtime") not in (None, "", "runc"):
+        return "it sets Runtime"
     raw_expected_devices: Any = getattr(spec, "devices", ()) or ()
     expected_devices: tuple[str, ...] = tuple(str(dev) for dev in raw_expected_devices)
     actual_devices = host.get("Devices") or []
+    actual_groups = host.get("GroupAdd") or []
     if not expected_devices:
         if actual_devices:
             return "it sets Devices"
+        if actual_groups:
+            return "it sets GroupAdd"
     else:
+        if not isinstance(actual_devices, list) or not actual_devices:
+            return "its GPU devices differ"
         seen_devices: set[str] = set()
         for entry in actual_devices:
-            if not isinstance(entry, Mapping):
+            if (
+                not isinstance(entry, Mapping)
+                or not set(entry).issubset(
+                    {"PathOnHost", "PathInContainer", "CgroupPermissions"}
+                )
+                or not isinstance(entry.get("PathOnHost"), str)
+                or not isinstance(entry.get("PathInContainer"), str)
+                or not isinstance(entry.get("CgroupPermissions"), str)
+                or entry["CgroupPermissions"] != "rw"
+            ):
                 return "it sets unexpected Devices"
-            host_path = str(entry.get("PathOnHost") or "")
-            container_path = str(entry.get("PathInContainer") or "")
+            host_path = entry["PathOnHost"]
+            container_path = entry["PathInContainer"]
+            allowed_by_spec = host_path in expected_devices or (
+                "/dev/dri" in expected_devices
+                and _RENDER_NODE_PATH_RE.fullmatch(host_path) is not None
+            )
             if (
                 host_path != container_path
-                or host_path not in ALLOWED_GPU_DEVICES
-                or host_path not in expected_devices
+                or not is_allowed_gpu_device(host_path)
+                or not allowed_by_spec
             ):
                 return "it sets unexpected Devices"
             seen_devices.add(host_path)
-        if seen_devices != set(expected_devices):
-            return "its GPU devices differ"
+        if expected_devices_resolved is not None:
+            if seen_devices != set(expected_devices_resolved):
+                return "its GPU devices differ"
+        else:
+            for req_dev in expected_devices:
+                if req_dev == "/dev/dri":
+                    if "/dev/dri" not in seen_devices and not any(
+                        _RENDER_NODE_PATH_RE.fullmatch(d) for d in seen_devices
+                    ):
+                        return "its GPU devices differ"
+                elif req_dev not in seen_devices:
+                    return "its GPU devices differ"
+        if actual_groups and not is_valid_gpu_group_add(actual_groups):
+            return "it sets GroupAdd"
+        if expected_group_add is not None and list(actual_groups) != list(
+            expected_group_add
+        ):
+            return "its GPU GroupAdd differs"
     expected_nvidia = bool(getattr(spec, "nvidia_gpu", False))
     actual_requests = host.get("DeviceRequests") or []
     if not expected_nvidia:
         if actual_requests:
             return "it sets DeviceRequests"
     else:
-        valid_nvidia = bool(actual_requests) and all(
+        if not isinstance(actual_requests, list) or len(actual_requests) != 1:
+            return "its GPU DeviceRequests differ"
+        req = actual_requests[0]
+        count = req.get("Count") if isinstance(req, Mapping) else None
+        valid_nvidia = (
             isinstance(req, Mapping)
-            and str(req.get("Driver") or "").lower() in ("nvidia", "")
-            and any(
-                "gpu" in [str(c).lower() for c in group]
-                for group in (req.get("Capabilities") or [])
-                if isinstance(group, (list, tuple))
+            and set(req).issubset(
+                {"Driver", "Count", "Capabilities", "DeviceIDs", "Options"}
             )
-            for req in actual_requests
+            and req.get("Driver") == "nvidia"
+            and req.get("Capabilities") == [["gpu"]]
+            and not isinstance(count, bool)
+            and isinstance(count, int)
+            and (count == -1 or count >= 1)
+            and not req.get("DeviceIDs")
+            and not req.get("Options")
         )
         if not valid_nvidia:
             return "its GPU DeviceRequests differ"
@@ -1783,9 +1996,45 @@ def _audit(
         return "its root filesystem differs"
     if (host.get("RestartPolicy") or {}).get("Name") not in ("no", "", None):
         return "it restarts by itself"
-    for mount in info.get("Mounts") or ():
-        if mount.get("Type") not in ("tmpfs", "volume"):
+    expected_cache_target = getattr(spec, "cache_volume_target", None)
+    expected_cache_vol = (
+        cache_volume_name(owner_id, spec.plugin_id) if expected_cache_target else None
+    )
+    host_mounts = host.get("Mounts") or []
+    if not isinstance(host_mounts, list):
+        return "it mounts something from the host"
+    cache_volume_count = 0
+    for mount in host_mounts:
+        if not isinstance(mount, Mapping):
             return "it mounts something from the host"
+        mount_type = mount.get("Type")
+        if mount_type == "tmpfs":
+            continue
+        if (
+            mount_type == "volume"
+            and expected_cache_target is not None
+            and is_valid_cache_volume_mount(mount, strict_keys=False)
+            and mount.get("Source") == expected_cache_vol
+            and mount.get("Target") == expected_cache_target
+        ):
+            cache_volume_count += 1
+            continue
+        return "it mounts something from the host"
+    if expected_cache_target is not None and cache_volume_count != 1:
+        return "its cache volume differs"
+    for mount in info.get("Mounts") or ():
+        if not isinstance(mount, Mapping) or mount.get("Type") not in (
+            "tmpfs",
+            "volume",
+        ):
+            return "it mounts something from the host"
+        if (
+            mount.get("Type") == "volume"
+            and expected_cache_target is not None
+            and mount.get("Destination") == expected_cache_target
+            and mount.get("Name") != expected_cache_vol
+        ):
+            return "its cache volume differs"
     return None
 
 
@@ -1797,6 +2046,7 @@ class CleanupReport:
     containers: int = 0
     networks: int = 0
     errors: tuple[str, ...] = ()
+    volumes: int = 0
 
 
 def _ours(
@@ -1836,6 +2086,8 @@ def _remove_managed(
     plugin_id: str | None,
     self_id: str,
     stop_timeout: int,
+    *,
+    remove_volumes: bool = False,
 ) -> CleanupReport:
     if not OWNER_ID_RE.fullmatch(str(owner_id)):
         raise ValueError("owner_id must be an install id")
@@ -1844,7 +2096,7 @@ def _remove_managed(
     wanted = {MANAGED_LABEL: "true", OWNER_LABEL: owner_id}
     if plugin_id is not None:
         wanted[PLUGIN_LABEL] = plugin_id
-    containers = networks = 0
+    containers = networks = volumes = 0
     errors: list[str] = []
     try:
         # The API version is settled first: nothing here is sent as an unversioned path.
@@ -1890,9 +2142,36 @@ def _remove_managed(
             except DockerApiError as error:
                 # A network something else is still attached to stays; that is not ours to force.
                 errors.append("removing a network failed: " + error.message[:100])
+        if remove_volumes and plugin_id is not None:
+            vol_name = cache_volume_name(owner_id, plugin_id)
+            vol: dict[str, Any] | None = None
+            try:
+                vol = client.inspect_volume(vol_name)
+            except DockerNotFound:
+                vol = None
+            except DockerApiError as error:
+                if error.status != 403:
+                    errors.append("checking a volume failed: " + error.message[:100])
+                else:
+                    logger.debug(
+                        "%s: skipping cache volume cleanup (daemon denied volume inspect)",
+                        plugin_id,
+                    )
+            if vol is not None:
+                vol_labels = vol.get("Labels") or {}
+                if _ours(vol_labels, owner_id, plugin_id) and not _creator_elsewhere(
+                    client, vol_labels, self_id
+                ):
+                    try:
+                        client.remove_volume(vol_name)
+                        volumes += 1
+                    except DockerApiError as error:
+                        errors.append(
+                            "removing a volume failed: " + error.message[:100]
+                        )
     except DockerApiError as error:
         errors.append("the Docker daemon cannot be used: " + error.message[:100])
-    return CleanupReport(containers, networks, tuple(errors))
+    return CleanupReport(containers, networks, tuple(errors), volumes=volumes)
 
 
 def cleanup_orphans(
@@ -1904,8 +2183,11 @@ def cleanup_orphans(
     another install on the same host carry another owner id and are skipped, and so is Bazarr+'s own.
     ``self_id`` is required: the id of the Bazarr+ container (``HostCheck.container_id``). An object that a
     different, still running Bazarr+ created under a shared owner id (a copied config) is left alone.
+    Persistent cache volumes are preserved across restarts and removed only on plugin uninstall.
     """
-    return _remove_managed(client, owner_id, None, self_id, stop_timeout)
+    return _remove_managed(
+        client, owner_id, None, self_id, stop_timeout, remove_volumes=False
+    )
 
 
 def remove_plugin(
@@ -1916,10 +2198,12 @@ def remove_plugin(
     self_id: str,
     stop_timeout: int = 5,
 ) -> CleanupReport:
-    """On uninstall: remove the plugin's containers, then its private network."""
+    """On uninstall: remove the plugin's containers, private network, and managed cache volume."""
     if not PLUGIN_ID_RE.fullmatch(str(plugin_id)):
         raise ValueError("plugin_id is not a plugin id")
-    return _remove_managed(client, owner_id, plugin_id, self_id, stop_timeout)
+    return _remove_managed(
+        client, owner_id, plugin_id, self_id, stop_timeout, remove_volumes=True
+    )
 
 
 # --------------------------------------------------------------------------- the pool seam

@@ -561,12 +561,19 @@ def _run(episode, *, profile_id, media_type, job_id, cancel, fallback_allowed):
                     else:
                         from ..whisper import whisper_fallback_subtitle
 
-                        downloaded = whisper_fallback_subtitle(
-                            video,
-                            language,
-                            audio_languages=audio_language_list,
-                            cancel=stop,
-                        )
+                        try:
+                            downloaded = whisper_fallback_subtitle(
+                                video,
+                                language,
+                                audio_languages=audio_language_list,
+                                cancel=cancel if cancel is not None else stop,
+                                raise_on_error=True,
+                            )
+                        except JobCancelled:
+                            raise
+                        except Exception:
+                            holds = holds + ['whisper_error']
+                            downloaded = []
         except JobCancelled as error:
             if error.job_id == job_id:
                 raise

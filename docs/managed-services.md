@@ -171,7 +171,7 @@ For GPU-accelerated speech-to-text transcription without bundling gigabytes of C
 
 ### NVIDIA CUDA (`Whisper GPU (NVIDIA CUDA)`)
 
-Runs Speaches (`ghcr.io/speaches-ai/speaches`) with Faster-Whisper Large-v3-Turbo, Whisper Large-v3, and NVIDIA Parakeet TDT v3 (`nemo-parakeet-tdt-0.6b-v3`).
+Runs Speaches (`ghcr.io/speaches-ai/speaches`) with Faster-Whisper Large-v3-Turbo (`deepdml/faster-whisper-large-v3-turbo-ct2`, default, fast transcribe only) and Faster-Whisper Large-v3 (`Systran/faster-whisper-large-v3`, maximum accuracy, supports audio-to-English translation). Models download automatically on first use into a persistent HuggingFace cache volume managed by Bazarr+, so they stay cached across idle shutdowns.
 
 Docker on the **host machine** must have the NVIDIA Container Toolkit configured:
 
@@ -193,11 +193,11 @@ docker info | grep -i -E "runtimes|nvidia"
 docker run --rm --gpus all nvidia/cuda:12.6.3-base-ubuntu24.04 nvidia-smi
 ```
 
-4. In Bazarr+, open **Settings > WhisperAI**, select **Managed GPU Container** and **Whisper GPU (NVIDIA CUDA)**, and click **Pull & Start GPU Container**. The first image download is ~8.6 GB and shows live layer progress in the UI.
+4. In Bazarr+, open **Settings > WhisperAI**, select **Managed GPU Container** and **Whisper GPU (NVIDIA CUDA)**, click **Save**, and click **Pull & Start GPU Container**. The first image download is ~8.6 GB and shows live layer progress in the UI.
 
 ### AMD and Intel Vulkan (`Whisper GPU (AMD / Intel Vulkan)`)
 
-Runs Speaches Reloaded (`ghcr.io/godsquantum/speaches-reloaded`) with `whisper.cpp` Vulkan acceleration via `/dev/dri`. It uses Docker's standard `runc` runtime with no proprietary ROCm SDK or NVIDIA Container Toolkit required, and works on AMD Radeon, Intel Arc, and Intel integrated GPUs.
+Runs Speaches Reloaded (`ghcr.io/godsquantum/speaches-reloaded`) with `transcribe.cpp` Vulkan GGUF acceleration over `/dev/dri`, supporting Whisper Large-v3-Turbo (`handy-computer/whisper-large-v3-turbo-gguf`, default) and NVIDIA Parakeet TDT v3 (`handy-computer/parakeet-tdt-0.6b-v3-gguf`, 25 European languages). Built-in Silero VAD v5 runs unconditionally inside the container, and selected models download automatically on first use into a persistent cache volume. It uses Docker's standard `runc` runtime with no proprietary ROCm SDK or NVIDIA Container Toolkit required, and works on AMD Radeon, Intel Arc, and Intel integrated GPUs.
 
 1. Confirm that DRM render nodes exist on the Docker host:
 
@@ -205,12 +205,12 @@ Runs Speaches Reloaded (`ghcr.io/godsquantum/speaches-reloaded`) with `whisper.c
 ls -l /dev/dri
 ```
 
-   You should see at least one `renderD128` (or `renderD*`) device. Make sure host Mesa Vulkan drivers are installed (`mesa-vulkan-drivers` on Debian/Ubuntu, `vulkan-radeon` or `vulkan-intel` on Arch/Fedora).
-2. In Bazarr+, open **Settings > WhisperAI**, select **Managed GPU Container** and **Whisper GPU (AMD / Intel Vulkan)**, and click **Pull & Start GPU Container**. The first image download is ~2 GB.
+   You should see at least one `renderD128` (or `renderD*`) device. Make sure host Mesa Vulkan drivers are installed (`mesa-vulkan-drivers` on Debian, Ubuntu, and Fedora; `vulkan-radeon` or `vulkan-intel` on Arch Linux).
+2. In Bazarr+, open **Settings > WhisperAI**, select **Managed GPU Container** and **Whisper GPU (AMD / Intel Vulkan)**, click **Save**, and click **Pull & Start GPU Container**. The first image download is ~14.5 GB and shows live layer progress in the UI.
 
 ### Standalone external GPU container
 
-If you keep Bazarr+ isolated from the Docker daemon, run Speaches yourself in Docker Compose and choose **External OpenAI-Compatible Audio API** in **Settings > WhisperAI** with Endpoint URL `http://speaches:8000/v1`:
+If you keep Bazarr+ isolated from the Docker daemon, install the **WhisperAI** transcriber plugin from **Plugin Hub** (`/plugin-hub`, filtered to **Transcriber**) to enable external server modes in **Settings > WhisperAI**. Run Speaches in your own Docker Compose stack, install the model you plan to use inside Speaches before the first transcription (`POST /v1/models/<id>`, for example `curl -X POST http://localhost:8000/v1/models/deepdml%2Ffaster-whisper-large-v3-turbo-ct2`), and choose **External OpenAI-Compatible Audio API** in **Settings > WhisperAI** with Endpoint URL `http://speaches:8000/v1` and click **Save**:
 
 ```yaml
 services:
@@ -235,4 +235,4 @@ services:
 
 - **`Docker on this host does not have the NVIDIA Container Toolkit runtime enabled` (or `could not select device driver "nvidia"`):** Install `nvidia-container-toolkit` on the Docker host, run `sudo nvidia-ctk runtime configure --runtime=docker && sudo systemctl restart docker`, then click **Test GPU Container** again. If you have an AMD or Intel GPU or prefer standard `runc`, install **Whisper GPU (AMD / Intel Vulkan)** instead.
 - **`/dev/dri` missing or Vulkan GPU unavailable:** Run `ls -l /dev/dri` on the Docker host to verify `renderD*` nodes exist and install host Mesa Vulkan drivers.
-- **First GPU pull takes several minutes:** The NVIDIA CUDA image is ~8.6 GB and the Vulkan image is ~2 GB. Use **Pull & Start GPU Container** in **Settings > WhisperAI** to track live pull progress before running a test.
+- **First GPU pull takes several minutes:** The NVIDIA CUDA image is ~8.6 GB and the AMD / Intel Vulkan image is ~14.5 GB. Use **Pull & Start GPU Container** in **Settings > WhisperAI** to track live pull progress before running a test.

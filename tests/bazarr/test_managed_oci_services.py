@@ -521,3 +521,131 @@ def test_reregister_and_ready_and_idle_timeout_and_concurrent_cold_start(
     finally:
         managed_services.stop_all_managed_services()
         pool.close()
+
+
+def test_whisper_gpu_front_spec_uses_512_mib_and_3600s_timeout(
+    monkeypatch, fake_docker, tmp_path
+):
+    (tmp_path / "oci_owner_id").write_text(OWNER + "\n", encoding="ascii")
+    manifest = _oci_manifest(
+        plugin_id="whisper_gpu_cuda",
+        provides=("whisper_gpu.v1", "whisper_gpu_cuda.v1"),
+    )
+    pool = WorkerPool(PoolLimits(), config_dir=tmp_path)
+    monkeypatch.setattr(oci_module, "offer_status", lambda **_kw: _host_ok())
+    try:
+        assert managed_services.register_active_service(
+            "whisper_gpu_cuda",
+            manifest,
+            owner_id=OWNER,
+            client_factory=fake_docker.client,
+            pool=pool,
+            host_check=_host_ok,
+        )
+        svc = managed_services._SERVICES["whisper_gpu_cuda"]
+        front = svc._default_front_factory()
+        assert front.spec.route_profile == front_server.ROUTE_PROFILE_WHISPER_GPU
+        assert front.spec.max_body_bytes == 512 * 1024 * 1024
+        assert front.spec.upstream_timeout == 3600.0
+    finally:
+        managed_services.stop_all_managed_services()
+        pool.close()
+
+
+def test_service_kind_emits_settings_event_for_whisper_gpu_lifecycle(monkeypatch):
+    events = []
+    monkeypatch.setattr(
+        "app.event_handler.event_stream",
+        lambda **kwargs: events.append(kwargs),
+    )
+    monkeypatch.setattr(
+        managed_services, "register_active_service", lambda *_a, **_kw: True
+    )
+    monkeypatch.setattr(
+        managed_services, "remove_managed_service", lambda *_a, **_kw: None
+    )
+
+    kind = get_kind(SERVICE)
+    manifest = _oci_manifest(
+        plugin_id="whisper_gpu_cuda",
+        provides=("whisper_gpu.v1", "whisper_gpu_cuda.v1"),
+    )
+
+    kind.on_installed("whisper_gpu_cuda")
+    kind.on_activated("whisper_gpu_cuda", None, manifest)
+    kind.on_attached_live("whisper_gpu_cuda", None, manifest)
+    kind.set_enabled({"provider_id": "whisper_gpu_cuda", "enabled": False}, True)
+    kind.set_enabled({"provider_id": "whisper_gpu_cuda", "enabled": True}, False)
+    kind.on_removed("whisper_gpu_cuda")
+    kind.after_removed("whisper_gpu_cuda", keep_data=False)
+    assert len(events) == 7
+    assert all(ev == {"type": "settings"} for ev in events)
+
+    # Non-Whisper services do not emit Whisper settings refresh events.
+    events.clear()
+    kind.on_installed("flaresolverr")
+    kind.set_enabled({"provider_id": "flaresolverr", "enabled": True}, False)
+    kind.after_removed("flaresolverr", keep_data=False)
+    assert events == []
+
+
+def test_transcriber_kind_validates_entry_fields_and_cleans_run_dir(
+    monkeypatch, tmp_path
+):
+    from provider_hub.kinds import TRANSCRIBER
+    from provider_hub.manifest import ManifestValidationError
+
+    kind = get_kind(TRANSCRIBER)
+    base = {
+        "schema_version": 2,
+        "id": "whisper",
+        "kind": "transcriber",
+        "kind_api": "bazarr.transcriber.v1",
+        "name": "WhisperAI",
+        "version": "1.0.0",
+        "entry_module": "whisper",
+        "entry_class": "WhisperPlugin",
+        "files": {"whisper.py": "a" * 64},
+        "bundle_sha256": "b" * 64,
+        "dependencies": {"requirements": []},
+        "permissions": ["media_read"],
+        "platforms": ["any"],
+        "python_tags": ["py3"],
+        "runtime": {"artifact": "python", "process": "worker"},
+        "source": {
+            "type": "github",
+            "repo": "LavX/bazarr-plugin-catalog",
+            "ref": "main",
+            "commit": "0" * 40,
+            "path": "plugins/whisper",
+            "trusted": True,
+        },
+    }
+    validated = kind.validate_manifest(base, True)
+    assert validated.entry_module == "whisper"
+    assert validated.entry_class == "WhisperPlugin"
+
+    for bad_patch in (
+        {"entry_module": ""},
+        {"entry_module": "bad.mod"},
+        {"entry_module": "../escape"},
+        {"entry_class": ""},
+        {"entry_class": "Bad Class"},
+        {"files": {"other.py": "a" * 64}},
+    ):
+        with pytest.raises(ManifestValidationError):
+            kind.validate_manifest({**base, **bad_patch}, True)
+
+    run_dir = tmp_path / "run" / "whisper"
+    (run_dir / "data").mkdir(parents=True)
+    (run_dir / "data" / "model.bin").write_bytes(b"weights")
+    monkeypatch.setattr(state, "provider_hub_dir", lambda: tmp_path)
+    monkeypatch.setattr("app.event_handler.event_stream", lambda **_kw: None)
+
+    assert kind.after_removed("whisper", keep_data=False) is True
+    assert not run_dir.exists()
+
+    # Re-create and confirm removal_finished also cleans up idempotently.
+    (run_dir / "temp").mkdir(parents=True)
+    kind.removal_finished("whisper")
+    assert not run_dir.exists()

@@ -193,12 +193,12 @@ class FrontSpec:
         ):
             raise ValueError("a limit is out of range")
         if (
-            not 1 <= self.max_body_bytes <= 128 * MIB
+            not 1 <= self.max_body_bytes <= front_server.MAX_BODY_LIMIT
             or not 1 <= self.max_response_bytes <= 256 * MIB
         ):
             raise ValueError("a size cap is out of range")
         if (
-            not 1 <= self.upstream_timeout <= 1800
+            not 1 <= self.upstream_timeout <= front_server.MAX_UPSTREAM_TIMEOUT
             or not 1 <= self.start_timeout <= 900
             or not 0 <= self.stop_timeout <= 120
         ):

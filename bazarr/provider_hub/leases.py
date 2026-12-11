@@ -54,6 +54,7 @@ __all__ = [
     "managed_service_for",
     "open_count",
     "open_managed",
+    "open_managed_strict",
     "register_managed",
     "release_owner",
     "release_service",
@@ -339,6 +340,29 @@ def open_managed(
         still = _MANAGED.get(service.service_id) is service
     if not still:
         # The service was detached while the lease was being opened: nothing may keep it.
+        lease.close()
+        return None
+    return lease
+
+
+def open_managed_strict(
+    capability: str,
+    consumer: str,
+    *,
+    installations: Mapping[str, Any] | None = None,
+) -> ManagedLease | None:
+    """Open a lease on a managed service that provides ``capability``, letting startup errors propagate.
+
+    Returns ``None`` when no live, ready service is registered or when the service detaches mid-open.
+    """
+    service = managed_service_for(capability, installations=installations)
+    if service is None or not service.ready():
+        return None
+    front_lease = service.open_lease()
+    lease = ManagedLease(capability, consumer, service.service_id, front_lease)
+    with _MANAGED_LOCK:
+        still = _MANAGED.get(service.service_id) is service
+    if not still:
         lease.close()
         return None
     return lease

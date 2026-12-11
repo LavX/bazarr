@@ -1372,3 +1372,47 @@ class TestManagedFront:
             "stopping",
         )
         scope.close()
+
+
+class TestOpenManagedStrict:
+    def test_returns_none_when_missing_or_not_ready(self, monkeypatch):
+        monkeypatch.setattr(state, "load_state", lambda: {"installations": {}})
+        assert leases.open_managed_strict(CAPABILITY, "consumer#1") is None
+
+        _service_row(monkeypatch)
+        front = _managed(ready=False)
+        assert leases.open_managed_strict(CAPABILITY, "consumer#1") is None
+        assert front.opened == []
+
+    def test_opens_lease_and_propagates_startup_errors(self, monkeypatch):
+        _service_row(monkeypatch)
+        _managed(ready=True)
+        lease = leases.open_managed_strict(CAPABILITY, "consumer#1")
+        assert isinstance(lease, leases.ManagedLease)
+        assert lease.owner == "consumer#1"
+        assert lease.url() == "http://front.internal/l/tok1/v1"
+        lease.close()
+
+        def boom():
+            raise RuntimeError("nvidia driver missing")
+
+        leases.register_managed("flaresolverr", {CAPABILITY}, boom)
+        with pytest.raises(RuntimeError, match="nvidia driver missing"):
+            leases.open_managed_strict(CAPABILITY, "consumer#2")
+        assert leases.open_count() == 0
+
+    def test_closes_and_returns_none_if_service_detaches_mid_open(self, monkeypatch):
+        _service_row(monkeypatch)
+        opened = []
+
+        def open_and_detach():
+            leases.unregister_managed("flaresolverr")
+            inner = SimpleNamespace(closed=False, url=lambda: "http://front/l/t/v1")
+            inner.close = lambda: setattr(inner, "closed", True)
+            opened.append(inner)
+            return inner
+
+        leases.register_managed("flaresolverr", {CAPABILITY}, open_and_detach)
+        assert leases.open_managed_strict(CAPABILITY, "consumer#3") is None
+        assert len(opened) == 1 and opened[0].closed is True
+        assert leases.open_count() == 0
