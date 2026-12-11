@@ -15,6 +15,7 @@ from sqlalchemy import (
     event,
     create_engine,
     inspect,
+    or_,
     CheckConstraint,
     DateTime,
     ForeignKey,
@@ -2357,12 +2358,16 @@ def get_exclusion_clause(exclusion_type):
     where_clause = []
     if exclusion_type == "series":
         tagsList = settings.sonarr.excluded_tags
-        for tag in tagsList:
-            where_clause.append(~(TableShows.tags.contains(f"'{tag}'")))  # noqa: PERF401
+        where_clause.extend(
+            or_(TableShows.tags.is_(None), ~(TableShows.tags.contains(f"'{tag}'")))
+            for tag in tagsList
+        )
     else:
         tagsList = settings.radarr.excluded_tags
-        for tag in tagsList:
-            where_clause.append(~(TableMovies.tags.contains(f"'{tag}'")))  # noqa: PERF401
+        where_clause.extend(
+            or_(TableMovies.tags.is_(None), ~(TableMovies.tags.contains(f"'{tag}'")))
+            for tag in tagsList
+        )
 
     if exclusion_type == "series":
         monitoredOnly = settings.sonarr.only_monitored
@@ -2384,6 +2389,40 @@ def get_exclusion_clause(exclusion_type):
             where_clause.append((TableEpisodes.season != 0))
 
     return where_clause
+
+
+def describe_exclusion_reasons(exclusion_type, row):
+    """Return human-readable exclusion reasons matching ``get_exclusion_clause``."""
+    reasons = []
+    raw_tags = getattr(row, "tags", None) or ""
+    if exclusion_type == "series":
+        reasons.extend(
+            f"excluded tag '{tag}'"
+            for tag in settings.sonarr.excluded_tags
+            if f"'{tag}'" in raw_tags
+        )
+        if settings.sonarr.only_monitored and (
+            str(getattr(row, "monitored", "True")) != "True"
+            or str(getattr(row, "series_monitored", "True")) != "True"
+        ):
+            reasons.append("unmonitored")
+        series_type = getattr(row, "seriesType", None)
+        if series_type in settings.sonarr.excluded_series_types:
+            reasons.append(f"excluded series type '{series_type}'")
+        if settings.sonarr.exclude_season_zero and getattr(row, "season", None) == 0:
+            reasons.append("excluded season 0")
+    else:
+        reasons.extend(
+            f"excluded tag '{tag}'"
+            for tag in settings.radarr.excluded_tags
+            if f"'{tag}'" in raw_tags
+        )
+        if (
+            settings.radarr.only_monitored
+            and str(getattr(row, "monitored", "True")) != "True"
+        ):
+            reasons.append("unmonitored")
+    return reasons
 
 
 @region.cache_on_arguments()

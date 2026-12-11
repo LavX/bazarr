@@ -14,7 +14,14 @@ from radarr.history import history_log_movie
 from arr_instances.resolution import scoped
 from app.notifier import send_notifications_movie
 from app.get_providers import get_providers
-from app.database import get_exclusion_clause, get_audio_profile_languages, TableMovies, database, select
+from app.database import (
+    get_exclusion_clause,
+    describe_exclusion_reasons,
+    get_audio_profile_languages,
+    TableMovies,
+    database,
+    select,
+)
 from app.jobs_queue import jobs_queue
 from app.event_handler import event_stream
 from app.config import settings
@@ -23,7 +30,7 @@ from ..download import generate_subtitles
 from ..whisper import resolve_whisper_fallback, whisper_fallback_available_for
 
 
-def movies_download_subtitles(no, job_id=None, job_sub_function=False, arr_instance_id=None):
+def movies_download_subtitles(no, job_id=None, job_sub_function=False, arr_instance_id=None, ignore_exclusions=False):
     if not job_sub_function and not job_id:
         jobs_queue.add_job_from_function(f"""Downloading missing subtitles for """
                                          f"""{database.scalar(scoped(select(TableMovies.title)
@@ -36,7 +43,8 @@ def movies_download_subtitles(no, job_id=None, job_sub_function=False, arr_insta
         return
 
     conditions = [(TableMovies.radarrId == no)]
-    conditions += get_exclusion_clause('movie')
+    if not ignore_exclusions:
+        conditions += get_exclusion_clause('movie')
     stmt = scoped(select(TableMovies.path,
                   TableMovies.missing_subtitles,
                   TableMovies.audio_language,
@@ -55,10 +63,37 @@ def movies_download_subtitles(no, job_id=None, job_sub_function=False, arr_insta
     movie = database.execute(stmt).first()
 
     if not movie:
-        logging.debug(f"BAZARR no movie with that radarrId can be found in database: {no}")  # noqa: G004
+        existing_movie = (
+            None
+            if ignore_exclusions
+            else database.execute(
+                scoped(
+                    select(
+                        TableMovies.title,
+                        TableMovies.monitored,
+                        TableMovies.tags,
+                    ).where(TableMovies.radarrId == no),
+                    TableMovies.arr_instance_id,
+                    arr_instance_id,
+                )
+            ).first()
+        )
+        if existing_movie is not None:
+            exclusion_reasons = describe_exclusion_reasons('movie', existing_movie)
+            reason_text = ", ".join(exclusion_reasons) if exclusion_reasons else "active exclusion settings"
+            logging.info("BAZARR skipping subtitle search for movie %s (radarrId=%s): excluded (%s)",
+                         existing_movie.title, no, reason_text)
+            if job_id is not None:
+                jobs_queue.update_job_progress(
+                    job_id=job_id,
+                    progress_message=f"Movie skipped by exclusion settings ({reason_text}).",
+                )
+            return
+        logging.warning("BAZARR no movie with that radarrId can be found in database: %s", no)
         jobs_queue.update_job_progress(job_id=job_id, progress_message="Movie not found in database.")
         return
-    elif movie.subtitles is None:
+
+    if movie.subtitles is None:
         # subtitles indexing for this movie is incomplete, we'll do it again
         store_subtitles_movie(movie.path, path_mappings.path_replace_instance(movie.path, movie.arr_instance_id, 'movie'), arr_instance_id=movie.arr_instance_id)
         movie = database.execute(stmt).first()

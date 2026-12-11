@@ -15,8 +15,8 @@ from arr_instances.resolution import scoped
 from sonarr.history import history_log
 from app.notifier import send_notifications
 from app.get_providers import get_providers
-from app.database import (get_exclusion_clause, get_audio_profile_languages, TableShows, TableEpisodes, database,
-                          select)
+from app.database import (get_exclusion_clause, describe_exclusion_reasons, get_audio_profile_languages,
+                          TableShows, TableEpisodes, database, select)
 from app.jobs_queue import jobs_queue
 from app.event_handler import event_stream
 from app.config import settings
@@ -168,7 +168,7 @@ def _episode_series_title(sonarr_episode_id, arr_instance_id):
 
 
 def episode_download_subtitles(no, job_id=None, job_sub_function=False, providers_list=None, fallback_allowed=False,
-                               arr_instance_id=None, forced=False):
+                               arr_instance_id=None, forced=False, ignore_exclusions=False):
     """Search one episode for its missing subtitles.
 
     ``forced`` lets the search consume a forced-search request on the episode: the series Search passes it,
@@ -183,7 +183,8 @@ def episode_download_subtitles(no, job_id=None, job_sub_function=False, provider
             is_progress=True, return_existing=True)
 
     conditions = [(TableEpisodes.sonarrEpisodeId == no)]
-    conditions += get_exclusion_clause('series')
+    if not ignore_exclusions:
+        conditions += get_exclusion_clause('series')
     stmt = scoped(select(TableEpisodes.path,
                   TableEpisodes.arr_instance_id,
                   TableEpisodes.missing_subtitles,
@@ -211,10 +212,46 @@ def episode_download_subtitles(no, job_id=None, job_sub_function=False, provider
     episode = database.execute(stmt).first()
 
     if not episode:
-        logging.debug("BAZARR no episode with that sonarrEpisodeId can be found in database:", str(no))
+        existing_episode = (
+            None
+            if ignore_exclusions
+            else database.execute(
+                scoped(
+                    select(
+                        TableShows.title,
+                        TableEpisodes.season,
+                        TableEpisodes.episode,
+                        TableEpisodes.monitored,
+                        TableShows.monitored.label('series_monitored'),
+                        TableShows.tags,
+                        TableShows.seriesType,
+                    )
+                    .select_from(TableEpisodes)
+                    .join(TableShows)
+                    .where(TableEpisodes.sonarrEpisodeId == no),
+                    TableEpisodes.arr_instance_id,
+                    arr_instance_id,
+                )
+            ).first()
+        )
+        if existing_episode is not None:
+            exclusion_reasons = describe_exclusion_reasons('series', existing_episode)
+            reason_text = ", ".join(exclusion_reasons) if exclusion_reasons else "active exclusion settings"
+            logging.info(
+                "BAZARR skipping subtitle search for episode %s S%02dE%02d (sonarrEpisodeId=%s): excluded (%s)",
+                existing_episode.title, existing_episode.season, existing_episode.episode, no, reason_text,
+            )
+            if job_id is not None:
+                jobs_queue.update_job_progress(
+                    job_id=job_id,
+                    progress_message=f"Episode skipped by exclusion settings ({reason_text}).",
+                )
+            return
+        logging.warning("BAZARR no episode with that sonarrEpisodeId can be found in database: %s", no)
         jobs_queue.update_job_progress(job_id=job_id, progress_message="Episode not found in database.")
         return
-    elif episode.subtitles is None:
+
+    if episode.subtitles is None:
         # subtitles indexing for this episode is incomplete, we'll do it again
         store_subtitles(episode.path,
                         path_mappings.path_replace_instance(episode.path, episode.arr_instance_id, 'series'),

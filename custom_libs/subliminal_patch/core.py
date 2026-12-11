@@ -1829,8 +1829,11 @@ class SZProviderPool(ProviderPool):
 
         return sorted(unsorted_subtitles, key=operator.itemgetter(1, 2), reverse=True)
 
+    _FALLBACK_PROVIDER_NAMES = frozenset({"autotranslate", "whisperai"})
+
     def download_best_subtitles(self, subtitles, video, languages, min_score=0, hearing_impaired=False, only_one=False,
-                                use_original_format=False, fallback_allowed=False, candidate_sink=None):
+                                use_original_format=False, fallback_allowed=False, candidate_sink=None,
+                                defer_fallback_providers=True):
         """Download the best matching subtitles.
 
         patch:
@@ -1838,6 +1841,8 @@ class SZProviderPool(ProviderPool):
             - add .score to subtitle
             - move all languages check further to the top (still necessary?)
             - optional candidate_sink reporting every scored candidate
+            - fallback providers (autotranslate, whisperai) are tried strictly
+              after regular providers satisfy or exhaust min_score
 
         :param subtitles: the subtitles to use.
         :type subtitles: list of :class:`~subliminal.subtitle.Subtitle`
@@ -1860,8 +1865,6 @@ class SZProviderPool(ProviderPool):
         :rtype: list of :class:`~subliminal.subtitle.Subtitle`
 
         """
-        use_hearing_impaired = hearing_impaired in ("prefer", "force HI")
-
         is_episode = isinstance(video, Episode)
         max_score = MAX_SCORES['episode' if is_episode else 'movie']
 
@@ -1878,67 +1881,88 @@ class SZProviderPool(ProviderPool):
         # not one per candidate, and a concurrent search may still use it.
         skip_reasons = {}
         skipped_providers = set()
-        for subtitle, score, score_without_hash, matches, orig_matches in scored_subtitles:
-            # check score
-            if score < min_score:
-                min_score_in_percent = round(min_score * 100 / max_score, 2) if min_score > 0 else 0
-                logger.info('%r: Score %d is below min_score: %d out of %d (or %r%%)',
-                            subtitle, score, min_score, max_score, min_score_in_percent)
-                break
 
-            # stop when all languages are downloaded
-            if set(str(s.language) for s in downloaded_subtitles) == languages:
-                logger.debug('All languages downloaded')
-                break
-
-            # check downloaded languages
-            if subtitle.language in set(str(s.language) for s in downloaded_subtitles):
-                logger.debug('%r: Skipping subtitle: already downloaded', subtitle.language)
-                continue
-
-            # bail out if hearing_impaired was wrong
-            if subtitle.hearing_impaired_verifiable and "hearing_impaired" not in matches and \
-                    hearing_impaired in ("force HI", "force non-HI"):
-                logger.debug('%r: Skipping subtitle with score %d because hearing-impaired set to %s', subtitle,
-                             score, hearing_impaired)
-                continue
-
-            if _hub_candidate_fails_forced_hi(subtitle, hearing_impaired):
-                logger.debug('%r: Skipping hub subtitle with score %d because it is not flagged hearing-impaired '
-                             'and hearing-impaired set to %s', subtitle, score, hearing_impaired)
-                continue
-
-            if is_episode and not self._episode_candidate_is_valid(subtitle, orig_matches, matches):
-                logger.debug("%r: Skipping subtitle with score %d, because it doesn't match our series/episode",
-                             subtitle, score)
-                continue
-
-            skip_reason = skip_reasons.get(subtitle.provider_name)
-            if skip_reason is None and subtitle.provider_name in self.discarded_providers:
-                skip_reason = 'discarded'
-            if skip_reason is not None:
-                if subtitle.provider_name not in skipped_providers:
-                    skipped_providers.add(subtitle.provider_name)
-                    logger.info('Skipping the remaining candidates of provider %r in this round (%s)',
-                                subtitle.provider_name, skip_reason)
-                continue
-
-            # make sure to preserve original subtitles format if requested
-            subtitle.use_original_format = use_original_format
-
-            # download
-            logger.debug("%r: Trying to download subtitle with matches %s, score: %s; release(s): %s", subtitle,
-                         matches, score, subtitle.release_info)
-            if self.download_subtitle(subtitle):
-                subtitle.score = score
-                downloaded_subtitles.append(subtitle)
-
-                # stop after one successful download, not one attempted candidate
-                if only_one:
-                    logger.debug('Only one subtitle downloaded')
+        def _try_tier(tier_candidates):
+            for subtitle, score, _score_without_hash, matches, orig_matches in tier_candidates:
+                # check score
+                if score < min_score:
+                    min_score_in_percent = round(min_score * 100 / max_score, 2) if min_score > 0 else 0
+                    logger.info('%r: Score %d is below min_score: %d out of %d (or %r%%)',
+                                subtitle, score, min_score, max_score, min_score_in_percent)
                     break
-            elif getattr(subtitle, 'skip_reason', None):
-                skip_reasons[subtitle.provider_name] = subtitle.skip_reason
+
+                # stop when all languages are downloaded
+                if {str(s.language) for s in downloaded_subtitles} == languages:
+                    logger.debug('All languages downloaded')
+                    break
+
+                # check downloaded languages
+                if subtitle.language in {str(s.language) for s in downloaded_subtitles}:
+                    logger.debug('%r: Skipping subtitle: already downloaded', subtitle.language)
+                    continue
+
+                # bail out if hearing_impaired was wrong
+                if subtitle.hearing_impaired_verifiable and "hearing_impaired" not in matches and \
+                        hearing_impaired in ("force HI", "force non-HI"):
+                    logger.debug('%r: Skipping subtitle with score %d because hearing-impaired set to %s', subtitle,
+                                 score, hearing_impaired)
+                    continue
+
+                if _hub_candidate_fails_forced_hi(subtitle, hearing_impaired):
+                    logger.debug('%r: Skipping hub subtitle with score %d because it is not flagged hearing-impaired '
+                                 'and hearing-impaired set to %s', subtitle, score, hearing_impaired)
+                    continue
+
+                if is_episode and not self._episode_candidate_is_valid(subtitle, orig_matches, matches):
+                    logger.debug("%r: Skipping subtitle with score %d, because it doesn't match our series/episode",
+                                 subtitle, score)
+                    continue
+
+                skip_reason = skip_reasons.get(subtitle.provider_name)
+                if skip_reason is None and subtitle.provider_name in self.discarded_providers:
+                    skip_reason = 'discarded'
+                if skip_reason is not None:
+                    if subtitle.provider_name not in skipped_providers:
+                        skipped_providers.add(subtitle.provider_name)
+                        logger.info('Skipping the remaining candidates of provider %r in this round (%s)',
+                                    subtitle.provider_name, skip_reason)
+                    continue
+
+                # make sure to preserve original subtitles format if requested
+                subtitle.use_original_format = use_original_format
+
+                # download
+                logger.debug("%r: Trying to download subtitle with matches %s, score: %s; release(s): %s", subtitle,
+                             matches, score, subtitle.release_info)
+                if self.download_subtitle(subtitle):
+                    subtitle.score = score
+                    downloaded_subtitles.append(subtitle)
+
+                    # stop after one successful download, not one attempted candidate
+                    if only_one:
+                        logger.debug('Only one subtitle downloaded')
+                        break
+                elif getattr(subtitle, 'skip_reason', None):
+                    skip_reasons[subtitle.provider_name] = subtitle.skip_reason
+
+        if defer_fallback_providers:
+            regular_scored = [
+                entry for entry in scored_subtitles
+                if entry[0].provider_name not in self._FALLBACK_PROVIDER_NAMES
+            ]
+            autotranslate_scored = [
+                entry for entry in scored_subtitles
+                if entry[0].provider_name == 'autotranslate'
+            ]
+            _try_tier(regular_scored)
+            if (
+                autotranslate_scored
+                and not (only_one and downloaded_subtitles)
+                and {str(s.language) for s in downloaded_subtitles} != languages
+            ):
+                _try_tier(autotranslate_scored)
+        else:
+            _try_tier(scored_subtitles)
 
         if not downloaded_subtitles and fallback_allowed:
             downloaded_subtitles = self.download_fallback_subtitles(

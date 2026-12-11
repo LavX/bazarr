@@ -498,7 +498,9 @@ class Movies(Resource):
             return queued_job_response(job_id or None), 202
         elif action == "search-missing":
             try:
-                movies_download_subtitles(radarrid, arr_instance_id=arr_instance_id)
+                movies_download_subtitles(
+                    radarrid, arr_instance_id=arr_instance_id, ignore_exclusions=True
+                )
             except OSError:
                 return "Movie file not found. Path mapping issue?", 500
             else:
