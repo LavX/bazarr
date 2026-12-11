@@ -165,7 +165,13 @@ def download_best_subtitles(
                 fallback_allowed=fallback_allowed, candidate_sink=candidate_sink,
             )
         else:
-            listed = pool_instance.list_subtitles(video, languages - video.subtitle_languages)
+            to_list = languages - video.subtitle_languages
+            # Keep WhisperAI out of the initial score-mode fan-out so expensive
+            # audio/language detection never runs unless regular providers and
+            # Auto Translate come up empty with fallback_allowed=True.
+            listed = pool_instance.list_subtitles(
+                video, to_list, exclude_providers=("whisperai",)
+            )
             subtitles = pool_instance.download_best_subtitles(
                 listed,
                 video,
@@ -174,9 +180,32 @@ def download_best_subtitles(
                 hearing_impaired=hearing_impaired,
                 only_one=only_one,
                 use_original_format=use_original_format,
-                fallback_allowed=fallback_allowed,
+                fallback_allowed=False,
                 candidate_sink=candidate_sink,
+                defer_fallback_providers=True,
             )
+            if (
+                not subtitles
+                and fallback_allowed
+                and "whisperai" in pool_instance.providers
+                and "whisperai" not in pool_instance.discarded_providers
+            ):
+                listed_whisper, _ = pool_instance.list_subtitles_prioritized(
+                    video,
+                    to_list,
+                    min_score=min_score,
+                    provider_order=["whisperai"],
+                    exhaustive=False,
+                    report_stop=True,
+                )
+                subtitles = pool_instance.download_fallback_subtitles(
+                    listed_whisper,
+                    video,
+                    languages,
+                    hearing_impaired=hearing_impaired,
+                    use_original_format=use_original_format,
+                    candidate_sink=candidate_sink,
+                )
         logger.info("Downloaded %d subtitle(s)", len(subtitles))
         downloaded_subtitles[video].extend(subtitles)
 

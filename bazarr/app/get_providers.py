@@ -449,26 +449,35 @@ def get_enabled_providers():
         return []
 
 
+DEFAULT_FALLBACK_PROVIDER_PRIORITY_OFFSETS = {
+    "autotranslate": 900,
+    "whisperai": 1900,
+}
+
+
 def get_providers_sorted(include_throttled=False):
     """Get enabled providers sorted by priority (lower = higher priority)"""
     providers_list = get_providers(include_throttled=include_throttled)
     if not providers_list:
         return None
 
-    priorities = settings.general.provider_priorities or {}
-    default_priority = priorities.get("default", 100)
-
-    # Sort by priority (lower number = higher priority)
-    sorted_providers = sorted(
-        providers_list, key=lambda p: priorities.get(p, default_priority)
-    )
+    # Sort by priority (lower number = higher priority), placing fallback
+    # providers (autotranslate, then whisperai) at the tail unless the user
+    # assigned them an explicit priority.
+    sorted_providers = sorted(providers_list, key=get_provider_priority)
     return sorted_providers
 
 
 def get_provider_priority(provider_name):
     """Get priority for a specific provider"""
     priorities = settings.general.provider_priorities or {}
-    return priorities.get(provider_name, priorities.get("default", 100))
+    if provider_name in priorities:
+        return priorities[provider_name]
+    default_priority = priorities.get("default", 100)
+    fallback_offset = DEFAULT_FALLBACK_PROVIDER_PRIORITY_OFFSETS.get(provider_name)
+    if fallback_offset is not None:
+        return default_priority + fallback_offset
+    return default_priority
 
 
 def get_provider_score_modifier(provider_name):

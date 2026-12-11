@@ -161,8 +161,10 @@ def test_movie_search_missing_action_passes_arr_instance_id(monkeypatch):
     monkeypatch.setattr(
         movies,
         "movies_download_subtitles",
-        lambda no, arr_instance_id=None: captured.update(
-            no=no, arr_instance_id=arr_instance_id
+        lambda no, arr_instance_id=None, ignore_exclusions=False: captured.update(
+            no=no,
+            arr_instance_id=arr_instance_id,
+            ignore_exclusions=ignore_exclusions,
         ),
     )
 
@@ -175,7 +177,7 @@ def test_movie_search_missing_action_passes_arr_instance_id(monkeypatch):
         response = movies.Movies.patch.__wrapped__(movies.Movies())
 
     assert response == ("", 204)
-    assert captured == {"no": 1, "arr_instance_id": 3}
+    assert captured == {"no": 1, "arr_instance_id": 3, "ignore_exclusions": True}
 
 
 def test_series_profile_update_accepts_local_id(schema_session, monkeypatch):
