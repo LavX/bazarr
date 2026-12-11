@@ -860,9 +860,9 @@ def test_an_install_naming_no_catalog_entry_is_refused_and_queues_nothing(
 def test_a_second_identical_install_follows_the_first_job(queue):
     from provider_hub import jobs as hub_jobs
 
-    assert hub_jobs.queue_install(*EXAMPLE_ENTRY) == hub_jobs.queue_install(
-        *EXAMPLE_ENTRY
-    )
+    first_job_id = hub_jobs.queue_install(*EXAMPLE_ENTRY)
+    second_job_id = hub_jobs.queue_install(*EXAMPLE_ENTRY)
+    assert second_job_id == first_job_id
     assert len(pending(queue)) == 1
 
 

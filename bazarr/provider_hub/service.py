@@ -8827,8 +8827,9 @@ def _finish_rollback_activation(
             )
         )
     except Exception:
+        safe_provider_id = str(provider_id).replace("\r", "").replace("\n", "")
         logging.getLogger(__name__).exception(
-            "The kind's rollback activation step failed for %s", provider_id
+            "The kind's rollback activation step failed for %s", safe_provider_id
         )
         attention = _ACTIVATION_HOOK_ERROR
         completed = False
@@ -8862,8 +8863,9 @@ def resume_rollback_activations() -> None:
         try:
             _finish_rollback_activation(state, provider_id)
         except Exception:
+            safe_provider_id = str(provider_id).replace("\r", "").replace("\n", "")
             logging.getLogger(__name__).exception(
-                "Could not resume rollback activation for %s", provider_id
+                "Could not resume rollback activation for %s", safe_provider_id
             )
 
 

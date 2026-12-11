@@ -93,10 +93,16 @@ class SourceKind(Protocol):
     #: kind that keys its groups by the server's own id has no directories to follow.
     groups_are_directories: bool
 
-    def validate_library(self, source, library) -> list[Problem]: ...
+    def validate_library(self, source, library, *, roots=None) -> list[Problem]: ...
 
     def enumerate(
-        self, source, library, cancel: Optional[Callable[[], None]] = None
+        self,
+        source,
+        library,
+        cancel: Optional[Callable[[], None]] = None,
+        *,
+        roots=None,
+        revision=None,
     ) -> Listing: ...
 
     def health(self, source) -> SourceHealth: ...

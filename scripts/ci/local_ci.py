@@ -411,19 +411,22 @@ def _free_port() -> int:
 def hero_changed(base: str) -> bool:
     """Whether the working tree touches what Release hero builds from, against
     base's merge base. A change list git cannot give counts as touching it."""
+    if not isinstance(base, str) or not re.fullmatch(
+        r"[A-Za-z0-9._/@~^][A-Za-z0-9._/@~^-]*", base
+    ):
+        return True
 
-    def git(*command):
+    def git(*command: str):
         result = subprocess.run(
             ["git", *command], cwd=ROOT, capture_output=True, text=True
         )
         return result.stdout if result.returncode == 0 else None
 
     merge_base = git("merge-base", base, "HEAD")
-    listing = (
-        git("diff", "--name-only", "--no-renames", merge_base.strip())
-        if merge_base
-        else None
-    )
+    commit = merge_base.strip() if merge_base else ""
+    if not re.fullmatch(r"[0-9a-f]{40}", commit):
+        return True
+    listing = git("diff", "--name-only", "--no-renames", commit, "--")
     untracked = git("ls-files", "--others", "--exclude-standard")
     if listing is None or untracked is None:
         return True

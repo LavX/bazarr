@@ -12,6 +12,7 @@ import base64
 import hashlib
 import importlib
 import json
+import math
 import os
 import sys
 import threading
@@ -211,12 +212,7 @@ def _retry_after(error):
         value = float(value) if value is not None else None
     except (TypeError, ValueError):
         return None
-    if (
-        value is None
-        or value != value
-        or value in (float("inf"), float("-inf"))
-        or value <= 0
-    ):
+    if value is None or not math.isfinite(value) or value <= 0:
         return None
     return min(86400.0, value)
 

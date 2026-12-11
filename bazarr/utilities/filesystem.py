@@ -17,7 +17,7 @@ _BLOCKED_PATHS = {
     "/swapfile",
     "/etc",
     "/root",
-    "/tmp",
+    "/tmp",  # NOSONAR - denylist entry blocking browse access to /tmp
 }
 
 

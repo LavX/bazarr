@@ -377,14 +377,13 @@ def check_if_new_update(job_id=None, startup=False, wait_for_completion=False):
         )
 
 
-_TRUSTED_RELEASE_HOSTS = frozenset(
-    {
-        "github.com",
-        "objects.githubusercontent.com",
-        "release-assets.githubusercontent.com",
-        "github-releases.githubusercontent.com",
-    }
-)
+_TRUSTED_RELEASE_HOST_MAP = {
+    "github.com": "github.com",
+    "objects.githubusercontent.com": "objects.githubusercontent.com",
+    "release-assets.githubusercontent.com": "release-assets.githubusercontent.com",
+    "github-releases.githubusercontent.com": "github-releases.githubusercontent.com",
+}
+_TRUSTED_RELEASE_HOSTS = frozenset(_TRUSTED_RELEASE_HOST_MAP)
 _REDIRECT_STATUS_CODES = frozenset({301, 302, 303, 307, 308})
 _MAX_DOWNLOAD_REDIRECTS = 5
 
@@ -412,11 +411,13 @@ def validate_release_url(url):
         raise ValueError(
             f"Release download URL must not target an IP address ({hostname})"
         )
-    if hostname not in _TRUSTED_RELEASE_HOSTS:
+    trusted_host = _TRUSTED_RELEASE_HOST_MAP.get(hostname)
+    if trusted_host is None:
         raise ValueError(
             f"Release download URL host {hostname!r} is not a trusted GitHub release host"
         )
-    return cleaned
+    netloc = f"{trusted_host}:{parsed.port}" if parsed.port else trusted_host
+    return urllib.parse.urlunsplit(("https", netloc, parsed.path, parsed.query, ""))
 
 
 def _download_trusted_release(url, timeout=300):

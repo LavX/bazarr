@@ -51,7 +51,7 @@ class FolderKind:
     kind = "folder"
     groups_are_directories = True
 
-    def validate_library(self, source, library):
+    def validate_library(self, source, library, *, roots=None):
         """Refuse a path Bazarr+ cannot use. ``library`` carries ``locator`` and ``content_kind``."""
         path = library.locator
         if not isinstance(path, str) or "\x00" in path:
@@ -101,7 +101,15 @@ class FolderKind:
             )
         return problems
 
-    def enumerate(self, source, library, cancel: Optional[Callable[[], None]] = None):
+    def enumerate(
+        self,
+        source,
+        library,
+        cancel: Optional[Callable[[], None]] = None,
+        *,
+        roots=None,
+        revision=None,
+    ):
         listing = Listing(files=iter(()))
         listing.files = self._walk(
             library.locator, listing, cancel, grouped=library.content_kind != "movie"

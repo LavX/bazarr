@@ -558,9 +558,15 @@ def verify_index(image, tag, digest):
 
 
 def verify_live(lock, tag):
+    if not isinstance(tag, str) or not re.fullmatch(
+        r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-[0-9A-Za-z.-]+)?",
+        tag,
+    ):
+        raise ReleaseError(f"Invalid GitHub release tag: {tag!r}")
+    endpoint = f"repos/LavX/bazarr/releases/tags/{urllib.parse.quote(tag, safe='')}"
     try:
         result = subprocess.run(
-            ["gh", "api", f"repos/LavX/bazarr/releases/tags/{tag}"],
+            ["gh", "api", "--", endpoint],
             capture_output=True,
             text=True,
             timeout=15,

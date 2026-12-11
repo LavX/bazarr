@@ -208,7 +208,9 @@ def handle_method_not_allowed(error):
             allowed = _non_catch_all_methods(adapter, _API_METHODS)
             if allowed:
                 return _api_method_not_allowed_response(allowed)
-            return jsonify({"message": "Not Found"}), 404
+            response = jsonify({"message": "Not Found"})
+            response.status_code = 404
+            return response
     return error
 
 
@@ -221,7 +223,9 @@ def catch_all(path):
             allowed = _non_catch_all_methods(adapter, _API_METHODS)
             if allowed:
                 return _api_method_not_allowed_response(allowed)
-        return jsonify({"message": "Not Found"}), 404
+        response = jsonify({"message": "Not Found"})
+        response.status_code = 404
+        return response
 
     if path.startswith("login") and settings.auth.type not in ["basic", "form"]:
         # login page has been accessed when no authentication is enabled
@@ -251,7 +255,7 @@ def catch_all(path):
                 log_success=False,
             )
         ):
-            return (
+            return make_response(
                 "Unauthorized",
                 401,
                 {"WWW-Authenticate": 'Basic realm="Login Required"'},
@@ -1074,7 +1078,7 @@ def proxy(protocol, url):
             pinned_url,
             params,
             allow_redirects=False,
-            verify=False,
+            verify=False,  # NOSONAR - local arr probe connects by pinned IP to prevent DNS rebinding
             timeout=5,
             headers=pinned_headers,
         )
@@ -1111,6 +1115,5 @@ def proxy(protocol, url):
         elif 300 <= result.status_code <= 399:
             return dict(status=False, error="Wrong URL Base.", code=result.status_code)
         else:
-            return dict(
-                status=False, error=result.raise_for_status(), code=result.status_code
-            )
+            result.raise_for_status()
+            return dict(status=False, error=None, code=result.status_code)

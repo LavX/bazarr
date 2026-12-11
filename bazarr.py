@@ -87,12 +87,82 @@ check_python_version()
 dir_name = os.path.dirname(__file__)
 
 
+_BOOL_VALUES = {
+    "y": "true",
+    "yes": "true",
+    "t": "true",
+    "true": "true",
+    "on": "true",
+    "1": "true",
+    "n": "false",
+    "no": "false",
+    "f": "false",
+    "false": "false",
+    "off": "false",
+    "0": "false",
+}
+_BOOL_FLAGS = {
+    "--no-update": "--no-update",
+    "--debug": "--debug",
+    "--release-update": "--release-update",
+    "--dev": "--dev",
+    "--no-tasks": "--no-tasks",
+    "--no-signalr": "--no-signalr",
+    "--create-db-revision": "--create-db-revision",
+}
+
+
+def _sanitized_child_args(argv):
+    """Validate and reconstruct Bazarr CLI arguments before forwarding to bazarr/main.py."""
+    cleaned = []
+    idx = 0
+    while idx < len(argv):
+        token = argv[idx]
+        if token in ("-h", "--help"):
+            cleaned.append("--help")
+            idx += 1
+        elif token in ("-c", "--config"):
+            if idx + 1 >= len(argv):
+                raise ValueError(f"Missing value for {token}")
+            cleaned.append(f"--config={os.path.abspath(argv[idx + 1])}")
+            idx += 2
+        elif token.startswith("--config="):
+            cleaned.append(f"--config={os.path.abspath(token.split('=', 1)[1])}")
+            idx += 1
+        elif token in ("-p", "--port"):
+            if idx + 1 >= len(argv):
+                raise ValueError(f"Missing value for {token}")
+            cleaned.extend(["--port", str(int(argv[idx + 1]))])
+            idx += 2
+        elif token.startswith("--port="):
+            cleaned.extend(["--port", str(int(token.split("=", 1)[1]))])
+            idx += 1
+        elif token in _BOOL_FLAGS:
+            canonical = _BOOL_FLAGS[token]
+            if idx + 1 < len(argv) and argv[idx + 1].lower() in _BOOL_VALUES:
+                cleaned.extend([canonical, _BOOL_VALUES[argv[idx + 1].lower()]])
+                idx += 2
+            else:
+                cleaned.append(canonical)
+                idx += 1
+        elif "=" in token and token.split("=", 1)[0] in _BOOL_FLAGS:
+            flag, raw_val = token.split("=", 1)
+            norm = _BOOL_VALUES.get(raw_val.lower())
+            if norm is None:
+                raise ValueError(f"Invalid boolean value for {flag}: {raw_val!r}")
+            cleaned.extend([_BOOL_FLAGS[flag], norm])
+            idx += 1
+        else:
+            raise ValueError(f"Unrecognized Bazarr argument: {token!r}")
+    return cleaned
+
+
 def start_bazarr():
     script = [
         get_python_path(),
         "-u",
         os.path.normcase(os.path.join(dir_name, "bazarr", "main.py")),
-    ] + sys.argv[1:]
+    ] + _sanitized_child_args(sys.argv[1:])
     ep = subprocess.Popen(
         script, stdout=None, stderr=None, stdin=subprocess.DEVNULL, env=os.environ
     )

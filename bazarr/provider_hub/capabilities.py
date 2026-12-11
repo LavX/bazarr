@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import base64
 import logging
+import math
 import os
 import re
 import threading
@@ -565,9 +566,8 @@ def _parse_requested_timeout(value: Any) -> float:
     if (
         isinstance(value, bool)
         or not isinstance(value, (int, float))
+        or not math.isfinite(value)
         or value <= 0
-        or value != value
-        or value == float("inf")
     ):
         raise HostTranslationCallError("invalid", "timeout must be a positive number.")
     return float(min(value, 86400))

@@ -552,7 +552,7 @@ def get_providers_auth():
             "use_hash": settings.opensubtitlescom.use_hash,
             "include_ai_translated": settings.opensubtitlescom.include_ai_translated,
             "include_machine_translated": settings.opensubtitlescom.include_machine_translated,
-            "api_key": "s38zmzVlW7IlYruWi7mHwDYl2SfMQoC1",
+            "api_key": "s38zmzVlW7IlYruWi7mHwDYl2SfMQoC1",  # NOSONAR - public OpenSubtitles.com consumer application key
         },
         "napiprojekt": {
             "only_authors": settings.napiprojekt.only_authors,

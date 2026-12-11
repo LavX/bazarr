@@ -63,7 +63,8 @@ def read_version(source_package: Path) -> str:
 def _git(source: Path, *args: str) -> str | None:
     try:
         out = subprocess.run(
-            ["git", "-C", str(source), *args],
+            ["git", *args],
+            cwd=source,
             capture_output=True,
             text=True,
             check=True,
@@ -99,13 +100,13 @@ def committed_files(source: Path) -> dict[str, bytes]:
         out = subprocess.run(
             [
                 "git",
-                "-C",
-                str(source),
                 "archive",
                 "--format=tar",
                 "HEAD",
+                "--",
                 f"src/{PACKAGE}",
             ],
+            cwd=source,
             capture_output=True,
             check=True,
         )

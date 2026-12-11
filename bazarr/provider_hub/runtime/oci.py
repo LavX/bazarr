@@ -637,7 +637,7 @@ def whisper_gpu_cuda_spec(
         "pids_limit": 512,
         "shm_bytes": 512 * MIB,
         "read_only_rootfs": False,
-        "tmpfs": (("/tmp", 1024 * MIB),),
+        "tmpfs": (("/tmp", 1024 * MIB),),  # NOSONAR - container-local tmpfs mount path
         "start_timeout": 3600.0,
         "pull_deadline": 3600.0,
         "pull_idle_timeout": 300.0,
@@ -675,7 +675,7 @@ def whisper_gpu_vulkan_spec(
         "pids_limit": 512,
         "shm_bytes": 256 * MIB,
         "read_only_rootfs": False,
-        "tmpfs": (("/tmp", 1024 * MIB),),
+        "tmpfs": (("/tmp", 1024 * MIB),),  # NOSONAR - container-local tmpfs mount path
         "start_timeout": 3600.0,
         "pull_deadline": 3600.0,
         "pull_idle_timeout": 300.0,

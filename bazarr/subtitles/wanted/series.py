@@ -40,7 +40,6 @@ def _wanted_episode(episode, providers_list, job_id=None, translation_gate=True)
         'series',
         series_override=getattr(episode, 'series_whisper_fallback', None),
         item_override=getattr(episode, 'whisper_fallback', None),
-        default_global=getattr(settings.general, 'use_whisper_fallback', False),
         settings_obj=settings,
     )
     if getattr(episode, 'forced_search_requested_at', None) is not None:

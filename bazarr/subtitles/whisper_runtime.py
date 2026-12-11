@@ -990,8 +990,15 @@ def _default_prepare_entry(
     }
 
 
-def _set_gpu_prepare_state(service_id: str, **updates: Any) -> dict[str, Any]:
+def _set_gpu_prepare_state(
+    service_id: str,
+    *,
+    owner: threading.Event | None = None,
+    **updates: Any,
+) -> dict[str, Any]:
     with _GPU_PREPARE_LOCK:
+        if owner is not None and _GPU_PREPARE_CANCEL.get(service_id) is not owner:
+            return dict(_GPU_PREPARE_STATE.get(service_id) or {})
         cur = dict(
             _GPU_PREPARE_STATE.get(service_id)
             or _default_prepare_entry(service_id, None)
@@ -1004,11 +1011,18 @@ def _set_gpu_prepare_state(service_id: str, **updates: Any) -> dict[str, Any]:
         return dict(cur)
 
 
-def _invalidate_gpu_prepare_state(service_id: str, *, cancel: bool = False) -> None:
+def _invalidate_gpu_prepare_state(
+    service_id: str,
+    *,
+    cancel: bool = False,
+    owner: threading.Event | None = None,
+) -> None:
     with _GPU_PREPARE_LOCK:
-        if cancel:
+        if owner is not None and _GPU_PREPARE_CANCEL.get(service_id) is not owner:
+            return
+        if cancel or owner is not None:
             ev = _GPU_PREPARE_CANCEL.pop(service_id, None)
-            if ev is not None:
+            if cancel and ev is not None:
                 ev.set()
         _GPU_PREPARE_STATE.pop(service_id, None)
 
@@ -1288,6 +1302,7 @@ def prepare_whisper_gpu_service(service_id: str | None = None) -> dict[str, Any]
                         msg = st or "Pulling GPU container image..."
                     _set_gpu_prepare_state(
                         sid,
+                        owner=cancel_event,
                         phase="pulling",
                         image_present=False,
                         downloaded_bytes=downloaded,
@@ -1301,6 +1316,7 @@ def prepare_whisper_gpu_service(service_id: str | None = None) -> dict[str, Any]
 
                 _set_gpu_prepare_state(
                     sid,
+                    owner=cancel_event,
                     phase="pulling",
                     image_present=False,
                     percent=0,
@@ -1319,11 +1335,12 @@ def prepare_whisper_gpu_service(service_id: str | None = None) -> dict[str, Any]
             if cancel_event.is_set() or not _is_installation_live(
                 _load_installations().get(sid)
             ):
-                _invalidate_gpu_prepare_state(sid)
+                _invalidate_gpu_prepare_state(sid, owner=cancel_event)
                 return
 
             _set_gpu_prepare_state(
                 sid,
+                owner=cancel_event,
                 phase="starting",
                 image_present=True,
                 percent=99,
@@ -1335,10 +1352,11 @@ def prepare_whisper_gpu_service(service_id: str | None = None) -> dict[str, Any]
             if cancel_event.is_set() or not _is_installation_live(
                 _load_installations().get(sid)
             ):
-                _invalidate_gpu_prepare_state(sid)
+                _invalidate_gpu_prepare_state(sid, owner=cancel_event)
                 return
             _set_gpu_prepare_state(
                 sid,
+                owner=cancel_event,
                 phase="ready",
                 image_present=True,
                 percent=100,
@@ -1351,12 +1369,13 @@ def prepare_whisper_gpu_service(service_id: str | None = None) -> dict[str, Any]
                 and isinstance(exc, docker_cancelled_cls)
             ):
                 logger.info("GPU container prepare cancelled for %s", sid)
-                _invalidate_gpu_prepare_state(sid)
+                _invalidate_gpu_prepare_state(sid, owner=cancel_event)
                 return
             friendly = _friendly_gpu_error(exc, sid)
             logger.warning("GPU container prepare failed for %s: %s", sid, friendly)
             _set_gpu_prepare_state(
                 sid,
+                owner=cancel_event,
                 phase="error",
                 percent=None,
                 message="GPU container setup failed.",

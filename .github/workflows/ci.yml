@@ -115,10 +115,7 @@ jobs:
 
       - name: Install dependencies for tested document checks
         if: ${{ needs.changes.outputs.backend == 'false' }}
-        run: |
-          pip install -r requirements.txt
-          pip install --no-deps signalrcore==1.0.2
-          pip install pytest pyyaml packaging
+        run: python3 .github/scripts/install_docs_test_deps.py
 
       - name: Run container hardening and installer backup tests
         if: ${{ needs.changes.outputs.backend == 'false' }}

@@ -325,6 +325,37 @@ def _attach_windows_job(name):
         kernel.CloseHandle(handle)
 
 
+_ALLOWED_WINDOWS_WORKER_FLAGS = {
+    "-I": "-I",
+    "-B": "-B",
+    "-S": "-S",
+    "-u": "-u",
+    "-m": "-m",
+    "-c": "-c",
+    "--": "--",
+}
+
+
+def _sanitize_windows_command(command):
+    if not command:
+        return None
+    executable = command[0]
+    if not isinstance(executable, str) or not executable or executable.startswith("-"):
+        return None
+    sanitized = [executable]
+    for arg in command[1:]:
+        if not isinstance(arg, str):
+            return None
+        if arg.startswith("-"):
+            allowed = _ALLOWED_WINDOWS_WORKER_FLAGS.get(arg)
+            if allowed is None:
+                return None
+            sanitized.append(allowed)
+        else:
+            sanitized.append(arg)
+    return sanitized
+
+
 def _run_windows_worker(name, pid, expected, command):
     _attach_windows_job(name)
     created, running = _windows_process(pid)
@@ -332,7 +363,10 @@ def _run_windows_worker(name, pid, expected, command):
     # Joining that job cannot grant this launcher permission to start work.
     if not running or created != expected:
         return 1
-    return subprocess.call(command, stdin=0, stdout=1, stderr=2)
+    sanitized = _sanitize_windows_command(command)
+    if sanitized is None:
+        return 1
+    return subprocess.call(sanitized, stdin=0, stdout=1, stderr=2)
 
 
 if __name__ == "__main__":

@@ -1140,6 +1140,7 @@ def record_notice_accounted(
         if lock_handle is not None:
             lock_handle.close()
             lock_handle = None
+    claimed = True
     try:
         record = _read_notice_receipts_record(path)
         entry = _notice_record_entry(record, notice_id)
@@ -1148,8 +1149,8 @@ def record_notice_accounted(
             # the eviction that dropped it, and the naming of its refusal
             # belongs to whoever named it first: the late accounting of a
             # delivery the queue already gave up on names it nowhere again.
-            return False
-        if isinstance(entry.get("accounted"), (int, float)) and (
+            claimed = False
+        elif isinstance(entry.get("accounted"), (int, float)) and (
             claimant == NOTICE_ACCOUNTED_BY_CONSOLE
             or entry.get("accounted_by", NOTICE_ACCOUNTED_BY_BACKEND)
             == NOTICE_ACCOUNTED_BY_CONSOLE
@@ -1167,17 +1168,18 @@ def record_notice_accounted(
             # failing on it, because the recorder that named the refusal
             # first is gone with its restart and the fresh one names the
             # refusal in its own record's right.
-            return False
-        entry["accounted"] = accounted_at
-        entry["accounted_by"] = claimant
-        record[notice_id] = entry
-        _store_notice_record(path, _prune_notice_record(record, accounted_at))
+            claimed = False
+        else:
+            entry["accounted"] = accounted_at
+            entry["accounted_by"] = claimant
+            record[notice_id] = entry
+            _store_notice_record(path, _prune_notice_record(record, accounted_at))
     except Exception:
         pass
     finally:
         if lock_handle is not None:
             lock_handle.close()
-    return True
+    return claimed
 
 
 def notice_named_elsewhere(notice_id, path=None):

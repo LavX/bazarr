@@ -766,13 +766,19 @@ def test_owner_changes_serialize_after_checked_sports_writes(
                     outcome["first_write"] = "committed"
                 except sa.exc.OperationalError as exc:
                     if engine.dialect.name == "sqlite":
-                        assert exc.orig.sqlite_errorcode == 5
-                    else:
-                        assert error_sqlstate(exc) == "55P03"
+                        if exc.orig.sqlite_errorcode != 5:
+                            raise AssertionError(
+                                f"Expected SQLite SQLITE_BUSY (5), got {exc.orig.sqlite_errorcode}"
+                            ) from exc
+                    elif error_sqlstate(exc) != "55P03":
+                        raise AssertionError(
+                            f"Expected PostgreSQL lock_not_available (55P03), got {error_sqlstate(exc)}"
+                        ) from exc
                     connection.rollback()
                     outcome["first_write"] = "blocked"
                 attempted.set()
-                assert allow_retry.wait(5), "Sports operation did not finish"
+                if not allow_retry.wait(5):
+                    raise AssertionError("Sports operation did not finish")
                 connection.execute(statement)
                 outcome["after_commit"] = "committed"
         except BaseException as exc:

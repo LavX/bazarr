@@ -9,7 +9,7 @@ import sys
 import tempfile
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
-_ONLY_BINARY_RE = re.compile(r"\s+--only-binary=\S+")
+_ONLY_BINARY_RE = re.compile(r"--only-binary=\S+")
 
 
 def main() -> int:

@@ -1078,8 +1078,7 @@ class WorkerSession:
         if (
             not isinstance(retry_after, (int, float))
             or isinstance(retry_after, bool)
-            or retry_after != retry_after
-            or retry_after in (float("inf"), float("-inf"))
+            or not math.isfinite(retry_after)
         ):
             retry_after = None
         errno = self._redact_obj(error.get("errno"))

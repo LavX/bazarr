@@ -1044,7 +1044,8 @@ class HarnessState:
         runner: Callable[..., tuple[int, str, str]] | None = None,
     ) -> None:
         self.state_dir = state_dir or Path(
-            os.environ.get("HARNESS_STATE_DIR") or "/tmp/harness-state"
+            os.environ.get("HARNESS_STATE_DIR")
+            or "/tmp/harness-state"  # NOSONAR - container-local tmpfs fallback
         )
         self.state_dir.mkdir(parents=True, exist_ok=True)
         self.claude_bin = claude_bin or os.environ.get("CLAUDE_BIN") or "claude"
