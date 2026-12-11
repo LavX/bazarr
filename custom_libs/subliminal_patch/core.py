@@ -1836,7 +1836,7 @@ class SZProviderPool(ProviderPool):
 
     def download_best_subtitles(self, subtitles, video, languages, min_score=0, hearing_impaired=False, only_one=False,
                                 use_original_format=False, fallback_allowed=False, candidate_sink=None,
-                                defer_fallback_providers=True):
+                                defer_fallback_providers=False):
         """Download the best matching subtitles.
 
         patch:

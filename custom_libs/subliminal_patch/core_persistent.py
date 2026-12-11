@@ -182,6 +182,7 @@ def download_best_subtitles(
                 use_original_format=use_original_format,
                 fallback_allowed=False,
                 candidate_sink=candidate_sink,
+                defer_fallback_providers=True,
             )
             if (
                 not subtitles

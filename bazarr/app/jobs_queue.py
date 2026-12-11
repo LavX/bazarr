@@ -416,7 +416,25 @@ class JobsQueue:
                 and kwargs.get("ignore_exclusions")
                 and not existing.kwargs.get("ignore_exclusions")
             ):
-                if existing in self.jobs_pending_queue:
+                deduped_incoming = self._dedupe_kwargs(kwargs)
+                override = next(
+                    (
+                        j
+                        for j in list(self.jobs_pending_queue)
+                        + list(self.jobs_running_queue)
+                        if not j.exclude_from_deduplication
+                        and not (j.cancelled and return_existing)
+                        and j.module == module
+                        and j.func == func
+                        and j.args == args
+                        and j.kwargs.get("ignore_exclusions")
+                        and self._dedupe_kwargs(j.kwargs) == deduped_incoming
+                    ),
+                    None,
+                )
+                if override is not None:
+                    existing = override
+                elif existing in self.jobs_pending_queue:
                     # Upgrade the pending automated job in place so an explicit user Search
                     # is not swallowed with ignore_exclusions=False.
                     existing.kwargs["ignore_exclusions"] = True
