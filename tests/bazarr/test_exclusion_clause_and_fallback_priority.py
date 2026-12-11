@@ -528,3 +528,62 @@ def test_score_mode_prefers_regular_over_autotranslate_and_whisper_last(
         assert whisper_list_calls == 1
     finally:
         pool.terminate()
+
+
+def test_deduplicating_explicit_search_preserves_ignore_exclusions_override(
+    monkeypatch,
+):
+    from app import jobs_queue as jq_mod
+
+    monkeypatch.setattr(jq_mod, "_job_event", lambda *_a, **_k: None)
+    queue = jq_mod.JobsQueue()
+    # 1. Automated search queues with ignore_exclusions=False; explicit user Search upgrades it in place.
+    first_id = queue.feed_jobs_pending_queue(
+        job_name="Downloading missing subtitles for Movie (2020)",
+        module="subtitles.mass_download.movies",
+        func="movies_download_subtitles",
+        kwargs={
+            "no": 42,
+            "job_sub_function": False,
+            "arr_instance_id": 1,
+            "ignore_exclusions": False,
+        },
+        is_progress=True,
+    )
+    assert first_id == 1
+    second_id = queue.feed_jobs_pending_queue(
+        job_name="Downloading missing subtitles for Movie (2020)",
+        module="subtitles.mass_download.movies",
+        func="movies_download_subtitles",
+        kwargs={
+            "no": 42,
+            "job_sub_function": False,
+            "arr_instance_id": 1,
+            "ignore_exclusions": True,
+        },
+        is_progress=True,
+    )
+    assert second_id is False
+    assert len(queue.jobs_pending_queue) == 1
+    assert queue.jobs_pending_queue[0].kwargs["ignore_exclusions"] is True
+
+    # 2. If a non-override job is already running, an explicit Search with ignore_exclusions=True
+    #    is queued separately rather than silently dropped.
+    running_job = queue.jobs_pending_queue.popleft()
+    running_job.kwargs["ignore_exclusions"] = False
+    queue.jobs_running_queue.append(running_job)
+    third_id = queue.feed_jobs_pending_queue(
+        job_name="Downloading missing subtitles for Movie (2020)",
+        module="subtitles.mass_download.movies",
+        func="movies_download_subtitles",
+        kwargs={
+            "no": 42,
+            "job_sub_function": False,
+            "arr_instance_id": 1,
+            "ignore_exclusions": True,
+        },
+        is_progress=True,
+    )
+    assert third_id == 2
+    assert len(queue.jobs_pending_queue) == 1
+    assert queue.jobs_pending_queue[0].kwargs["ignore_exclusions"] is True

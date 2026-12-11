@@ -411,6 +411,18 @@ class JobsQueue:
                 # A caller that wants to follow the running job has nothing to gain from one that was told
                 # to stop and only ends at its next check: it would read as stopped. It gets a job of its own.
                 existing = None
+            if (
+                existing is not None
+                and kwargs.get("ignore_exclusions")
+                and not existing.kwargs.get("ignore_exclusions")
+            ):
+                if existing in self.jobs_pending_queue:
+                    # Upgrade the pending automated job in place so an explicit user Search
+                    # is not swallowed with ignore_exclusions=False.
+                    existing.kwargs["ignore_exclusions"] = True
+                else:
+                    # Already running without the override; queue the explicit Search separately.
+                    existing = None
             if existing is not None:
                 logging.debug(
                     f"Task {job_name} already exists in pending and running queue"  # noqa: G004
@@ -418,7 +430,11 @@ class JobsQueue:
                 job_id = existing.job_id if return_existing else False
                 return (job_id, False) if return_created else job_id
 
-            claim = self._find_inline_claim(module, func, args, kwargs)
+            claim = (
+                None
+                if kwargs.get("ignore_exclusions")
+                else self._find_inline_claim(module, func, args, kwargs)
+            )
             if claim is not None:
                 # The work runs inline in the batch job that claimed it, so a
                 # request that would queue the same work follows that job
