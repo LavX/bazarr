@@ -1696,6 +1696,8 @@ def _direct_gpu_transcribe(
         temp = config.get("temperature")
         if temp is not None:
             fields["temperature"] = str(temp)
+        vad_enabled = bool(config.get("vad_filter", True))
+        fields["vad_filter"] = "true" if vad_enabled else "false"
         body_bytes, content_type = _direct_multipart_body(
             fields, {"file": (filename, audio_bytes, mime_type)}
         )

@@ -642,6 +642,8 @@ describe("WhisperAI dynamic Settings route and page", () => {
       name: /Test GPU Container/i,
     });
     expect(testBtn).toBeEnabled();
+    const vadSwitch = screen.getByLabelText(/Enable Silero VAD Filter/i);
+    expect(vadSwitch).toBeChecked();
     await user.click(testBtn);
     expect(
       await screen.findByText(/Managed GPU Container \(whisper_gpu_cuda\)/i),

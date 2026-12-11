@@ -1593,6 +1593,24 @@ const SettingsWhisperAIView: FunctionComponent = () => {
                       )
                     }
                   />
+
+                  {isManagedGpuMode && (
+                    <>
+                      <Switch
+                        label="Enable Silero VAD Filter"
+                        checked={config.vad_filter}
+                        onChange={(event) =>
+                          updateField("vad_filter", event.currentTarget.checked)
+                        }
+                      />
+                      <Message>
+                        Uses the GPU container&apos;s built-in Silero VAD
+                        (vad_filter) to skip silence and music segments,
+                        speeding up transcription and preventing repeated filler
+                        subtitles.
+                      </Message>
+                    </>
+                  )}
                 </>
               )}
 

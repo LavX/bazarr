@@ -786,3 +786,69 @@ def test_managed_gpu_mode_standalone_direct_lease_and_async_pull(monkeypatch):
         ).status_code
         == 200
     )
+
+
+def test_direct_gpu_transcribe_forwards_vad_filter(monkeypatch, tmp_path):
+    """Managed GPU transcription must forward vad_filter ('true'/'false') to Speaches."""
+    video = tmp_path / "sample.mkv"
+    video.write_bytes(b"fake-video")
+    captured_bodies: list[bytes] = []
+
+    class _FakeLease:
+        service_id = "whisper_gpu_cuda"
+
+        def url(self):
+            return "http://127.0.0.1:41234/v1"
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_exc):
+            return None
+
+    class _FakeResp:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_exc):
+            return None
+
+        def read(self):
+            return b"1\n00:00:00,000 --> 00:00:01,000\nHello\n"
+
+    class _FakeOpener:
+        def open(self, req, timeout=None):
+            del timeout
+            captured_bodies.append(req.data)
+            return _FakeResp()
+
+    monkeypatch.setattr(
+        whisper_runtime,
+        "_direct_extract_audio",
+        lambda *_a, **_kw: ("audio.flac", "audio/flac", b"fLaC"),
+    )
+    monkeypatch.setattr(
+        whisper_runtime, "_open_managed_gpu_lease", lambda _cfg: _FakeLease()
+    )
+    monkeypatch.setattr(whisper_runtime, "_direct_http_opener", lambda: _FakeOpener())
+
+    whisper_runtime._direct_gpu_transcribe(
+        str(video),
+        "en",
+        audio_languages=["en"],
+        task="transcribe",
+        config={"api_mode": "managed_gpu", "vad_filter": True},
+        timeout=60,
+    )
+    whisper_runtime._direct_gpu_transcribe(
+        str(video),
+        "en",
+        audio_languages=["en"],
+        task="transcribe",
+        config={"api_mode": "managed_gpu", "vad_filter": False},
+        timeout=60,
+    )
+
+    assert len(captured_bodies) == 2
+    assert b'name="vad_filter"\r\n\r\ntrue\r\n' in captured_bodies[0]
+    assert b'name="vad_filter"\r\n\r\nfalse\r\n' in captured_bodies[1]
