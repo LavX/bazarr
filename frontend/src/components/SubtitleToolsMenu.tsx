@@ -243,6 +243,12 @@ interface Props {
       | "hide",
   ) => void;
   canCompareSyncOutputs?: boolean;
+  /**
+   * View and Edit open one subtitle in the editor. Off where the caller has
+   * no single subtitle to open (Mass Edit), so they show as unavailable
+   * instead of closing the dialog and doing nothing.
+   */
+  canOpenInEditor?: boolean;
   // When true: hide the editing tool groups (sync, cleanup, style) and show
   // a Rebuild action at the top. Used for combined-subtitle artifact rows.
   isCombinedOutput?: boolean;
@@ -282,6 +288,7 @@ const SubtitleToolsMenu: FunctionComponent<Props> = ({
   allowSearchExisting = false,
   onAction,
   canCompareSyncOutputs = false,
+  canOpenInEditor = true,
   isCombinedOutput = false,
   missingLanguage,
   translationSources,
@@ -513,7 +520,8 @@ const SubtitleToolsMenu: FunctionComponent<Props> = ({
               disabled={
                 selections.length === 0 ||
                 onAction === undefined ||
-                embeddedMode === "bitmap"
+                embeddedMode === "bitmap" ||
+                !canOpenInEditor
               }
               leftSection={<FontAwesomeIcon icon={faEye}></FontAwesomeIcon>}
               onClick={() => {
@@ -523,7 +531,11 @@ const SubtitleToolsMenu: FunctionComponent<Props> = ({
               View
             </Menu.Item>
             <Menu.Item
-              disabled={onAction === undefined || embeddedMode === "bitmap"}
+              disabled={
+                onAction === undefined ||
+                embeddedMode === "bitmap" ||
+                !canOpenInEditor
+              }
               leftSection={<FontAwesomeIcon icon={faPencil}></FontAwesomeIcon>}
               onClick={() => {
                 onAction?.("edit");
