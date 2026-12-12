@@ -2962,6 +2962,7 @@ export default function EditorPage() {
 
   return (
     <div
+      data-fills-viewport
       style={{
         height: "calc(100dvh - var(--app-shell-header-offset, 76px) - 1px)",
         maxHeight: "calc(100dvh - var(--app-shell-header-offset, 76px) - 1px)",
