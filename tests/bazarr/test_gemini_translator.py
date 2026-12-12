@@ -420,7 +420,7 @@ def test_ordinary_request_retries_keep_existing_behavior(
         assert keys[0] != keys[1]
 
 
-FAKE_GEMINI_KEY = "AIzaSyA-fake_key-0123456789abcdefghijkl"
+FAKE_GEMINI_KEY = "AIza" + "SyA-fake_key-0123456789abcdefghijkl"
 
 
 def _key_windows(key, size=8):

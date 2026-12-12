@@ -11,6 +11,10 @@ on:
       - dev-requirements.txt
       - frontend/pnpm-lock.yaml
       - frontend/package.json
+      - frontend/pnpm-workspace.yaml
+      - scripts/release/hero/pnpm-lock.yaml
+      - scripts/release/hero/package.json
+      - scripts/release/hero/pnpm-workspace.yaml
       - .github/workflows/dependency-audit.yml
   pull_request:
     branches:
@@ -22,6 +26,10 @@ on:
       - dev-requirements.txt
       - frontend/pnpm-lock.yaml
       - frontend/package.json
+      - frontend/pnpm-workspace.yaml
+      - scripts/release/hero/pnpm-lock.yaml
+      - scripts/release/hero/package.json
+      - scripts/release/hero/pnpm-workspace.yaml
       - .github/workflows/dependency-audit.yml
   schedule:
     - cron: "17 6 * * 1"
@@ -81,3 +89,7 @@ jobs:
       - name: Audit frontend dependencies
         run: pnpm audit --audit-level=high
         working-directory: frontend
+
+      - name: Audit release hero dependencies
+        run: pnpm audit --audit-level=high
+        working-directory: scripts/release/hero

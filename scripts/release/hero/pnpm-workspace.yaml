@@ -1,2 +1,10 @@
 allowBuilds:
   esbuild: true
+overrides:
+  cross-spawn: ^7.1.1
+  fast-uri: ^3.1.9
+  postcss-selector-parser: ^7.1.6
+  source-map-js: ^1.2.2
+  terser: ^5.51.3
+  ws: ^8.23.0
+  zod: ^4.6.6
