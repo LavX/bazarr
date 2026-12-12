@@ -56,6 +56,7 @@ import {
 import { ScoreOverrideModal } from "@/components/forms/ScoreOverrideForm";
 import { TimeOffsetModal } from "@/components/forms/TimeOffsetForm";
 import { TranslationModal } from "@/components/forms/TranslationForm";
+import ResponsiveMenu from "@/components/ResponsiveMenu";
 import { useModals } from "@/modules/modals";
 import { ModalComponent } from "@/modules/modals/WithModal";
 import {
@@ -346,9 +347,15 @@ const SubtitleToolsMenu: FunctionComponent<Props> = ({
   const isEmbedded = embeddedMode !== null;
 
   return (
-    <Menu withArrow withinPortal position="left-end" {...menu}>
+    <ResponsiveMenu
+      withArrow
+      withinPortal
+      position="left-end"
+      sheetTitle={trackLabel ?? "Subtitle actions"}
+      {...menu}
+    >
       <Menu.Target>{children}</Menu.Target>
-      <Menu.Dropdown>
+      <ResponsiveMenu.Dropdown>
         {embeddedMode === "bitmap" && (
           <Text size="xs" c="dimmed" px="sm" py={6} maw={260}>
             {bitmapTrackNote(embeddedTrack?.codec)}
@@ -639,8 +646,8 @@ const SubtitleToolsMenu: FunctionComponent<Props> = ({
             Delete...
           </Menu.Item>
         )}
-      </Menu.Dropdown>
-    </Menu>
+      </ResponsiveMenu.Dropdown>
+    </ResponsiveMenu>
   );
 };
 

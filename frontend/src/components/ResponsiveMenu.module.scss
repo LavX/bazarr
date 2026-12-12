@@ -1,0 +1,27 @@
+// Bottom sheet that holds a ResponsiveMenu's items on phones.
+.sheet {
+  // As tall as its items, up to 90% of the screen so a strip of the page stays
+  // visible to tap out. Mantine's `size="auto"` alone stretches the sheet to
+  // its maximum.
+  height: auto;
+  max-height: 90dvh;
+}
+
+// Rounded only where it meets the page; the bottom edge is the screen's.
+// Qualified with the Paper class to outrank the global Paper radius in
+// _bazarr.scss, which every module repeats after its own rules.
+.sheet:global(.mantine-Paper-root) {
+  border-radius: 16px 16px 0 0;
+}
+
+.sheetBody {
+  // Clear of the home indicator on iPhones.
+  padding-bottom: calc(
+    var(--mantine-spacing-md) + env(safe-area-inset-bottom, 0px)
+  );
+}
+
+// Finger-sized rows; the popover's rows are sized for a mouse.
+.sheetItem {
+  min-height: 44px;
+}

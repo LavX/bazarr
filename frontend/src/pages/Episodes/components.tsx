@@ -278,6 +278,9 @@ export const Subtitle: FunctionComponent<Props> = ({
           maw="90vw"
           withinPortal
           events={{ hover: true, focus: false, touch: true }}
+          // A tap opens the tools menu too; keep the score card from staying
+          // on top of it while it is open.
+          disabled={opened}
           label={
             <ScoreTooltipLabel
               score={scoreInfo!.score!}

@@ -58,6 +58,7 @@ import {
   MassTranslateModal,
   WantedItem,
 } from "@/components/forms/MassTranslateForm";
+import ResponsiveMenu from "@/components/ResponsiveMenu";
 import { SUBTITLE_TOOL_ACTIONS } from "@/constants/batch";
 import { useModals } from "@/modules/modals";
 import ItemView from "@/pages/views/ItemView";
@@ -99,7 +100,12 @@ const LeagueRowActions: FunctionComponent<{ league: SportsLeagueRow }> = ({
     });
 
   return (
-    <Menu shadow="md" width={220} position="bottom-end">
+    <ResponsiveMenu
+      shadow="md"
+      width={220}
+      position="bottom-end"
+      sheetTitle={league.title}
+    >
       <Menu.Target>
         <Tooltip label="Actions">
           <ActionIcon aria-label="Actions" variant="subtle" size="sm">
@@ -107,7 +113,7 @@ const LeagueRowActions: FunctionComponent<{ league: SportsLeagueRow }> = ({
           </ActionIcon>
         </Tooltip>
       </Menu.Target>
-      <Menu.Dropdown>
+      <ResponsiveMenu.Dropdown>
         <Menu.Item
           leftSection={<FontAwesomeIcon icon={faWrench} size="sm" />}
           onClick={() =>
@@ -183,8 +189,8 @@ const LeagueRowActions: FunctionComponent<{ league: SportsLeagueRow }> = ({
         >
           Upgrade
         </Menu.Item>
-      </Menu.Dropdown>
-    </Menu>
+      </ResponsiveMenu.Dropdown>
+    </ResponsiveMenu>
   );
 };
 

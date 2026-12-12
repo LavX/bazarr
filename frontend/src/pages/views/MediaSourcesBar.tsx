@@ -39,6 +39,7 @@ import {
   type SourceContentKind,
   type SourceLibrary,
 } from "@/apis/raw/mediaSources";
+import ResponsiveMenu from "@/components/ResponsiveMenu";
 import InstanceFormModal from "@/pages/Settings/Connections/InstanceFormModal";
 import SourceFormModal, {
   type SourceEditor,
@@ -471,7 +472,11 @@ export default function MediaSourcesBar({ mediaKind }: MediaSourcesBarProps) {
         </div>
 
         <div className={styles.actions}>
-          <Menu position="bottom-end" withArrow>
+          <ResponsiveMenu
+            position="bottom-end"
+            withArrow
+            sheetTitle="Add source"
+          >
             <Menu.Target>
               <Button
                 type="button"
@@ -482,7 +487,7 @@ export default function MediaSourcesBar({ mediaKind }: MediaSourcesBarProps) {
                 Add source
               </Button>
             </Menu.Target>
-            <Menu.Dropdown>
+            <ResponsiveMenu.Dropdown>
               {folderSources.length === 0 ? (
                 <Menu.Item
                   leftSection={
@@ -575,8 +580,8 @@ export default function MediaSourcesBar({ mediaKind }: MediaSourcesBarProps) {
               >
                 All connections
               </Menu.Item>
-            </Menu.Dropdown>
-          </Menu>
+            </ResponsiveMenu.Dropdown>
+          </ResponsiveMenu>
         </div>
       </section>
 
