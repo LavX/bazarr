@@ -97,6 +97,15 @@ body::after {
   }
 }
 
+// iOS fills the area behind the status bar with the colour of the fixed element
+// at the top; these overlays cover the header, so start them below it (iOS only).
+@supports (-webkit-touch-callout: none) {
+  body::before,
+  body::after {
+    top: var(--app-shell-header-height, 0px);
+  }
+}
+
 #root {
   position: relative;
   z-index: 1;
