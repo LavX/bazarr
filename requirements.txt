@@ -1,4 +1,4 @@
-setuptools>=84.0.0
+setuptools>=84.2.1
 
 # Bazarr runtime dependencies
 aiohttp>=3.14.3
