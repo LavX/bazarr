@@ -101,7 +101,7 @@ WINDOWS_RUNTIME_IMPORTS = (
 )
 
 RUNTIME_REQUIREMENTS = {
-    "setuptools": ("setuptools", ">=84.0.0"),
+    "setuptools": ("setuptools", ">=84.2.1"),
     "aiohttp": ("aiohttp", ">=3.14.3"),
     "alembic": ("alembic", "==1.20.1"),
     "apprise": ("apprise", "==2.0.1"),
