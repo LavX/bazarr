@@ -1,6 +1,6 @@
 {
-  "branch": "main",
-  "commit": "268277e79f32ef5b37e0b51ae1863d22080952d2",
+  "branch": "beta",
+  "commit": "657d469ae4ea37a94f153e4ea8014c211c7eaf64",
   "files": {
     "catalog.json": "b7f05e51cfc1a564cb145ac7ba67ff5701e51681f3b62c85c200352fcc8e78fb",
     "plugins/ai_harness/README.md": "9769e5c4a344e0d6d701d6a2ea07313101bbc2cf5e9aaac293cda87c01b2fca0",
@@ -15,13 +15,16 @@
     "plugins/google_translate/wheels/requests-2.34.2-py3-none-any.whl": "2a0d60c172f83ac6ab31e4554906c0f3b3588d37b5cb939b1c061f4907e278e0",
     "plugins/google_translate/wheels/soupsieve-4.1.1-py3-none-any.whl": "8ff3422dab0b720fb667ee79864d80531a0e57994a13eb701697719ffcb751f6",
     "plugins/google_translate/wheels/typing_extensions-4.16.0-py3-none-any.whl": "481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8",
-    "plugins/google_translate/wheels/urllib3-2.8.0-py3-none-any.whl": "0cf3cae568d36aa9576b28dfb35f11328f1cb974ca7647d9475ebb86c75ac6e3"
+    "plugins/google_translate/wheels/urllib3-2.8.0-py3-none-any.whl": "0cf3cae568d36aa9576b28dfb35f11328f1cb974ca7647d9475ebb86c75ac6e3",
+    "plugins/whisper/whisper.py": "467b049e09f1ee7ec04b51d3e7b85f222a23bfd412c4550c8a8b062f5042e370",
+    "plugins/whisper_gpu_cuda/README.md": "719b26427bfd7d069bbf4ed054dbaa382e07fcaa826442c843443ef090934294",
+    "plugins/whisper_gpu_vulkan/README.md": "519bec85cd35bc28765233ddda1e14d0ca688c255cd06b1007da10edb0f0b9e2"
   },
   "lock_version": 1,
   "opaque_files": {
     "keys/catalog-signing-keys.json": "ae18463ffa35c4a65ab17cdbcb4782217803477da9a538925a251e2382e17b81",
-    "signed/main/catalog.json": "3712622a7ee8857d33c64558d0ac6a10baa1a5d32fa62cd0909361551c7ce1ba",
-    "signed/main/catalog.json.sig": "ddd77ea068bc2fd8edc0b91f79d76d07a1abdcc1c36870717396b39d35082e8e"
+    "signed/beta/catalog.json": "d00505c6778515cc144097673f3993192f7d5b6a159cb46f24e2652525a0de47",
+    "signed/beta/catalog.json.sig": "8493d6139f15e79f83a37e20eacbb25667f8e1a63b725e2fe3fb34c962f81a45"
   },
   "repo": "LavX/bazarr-plugin-catalog"
 }

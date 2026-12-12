@@ -813,13 +813,14 @@ def test_a_good_lock_validates():
 def test_the_committed_lock_is_well_formed():
     lock = floor.load_lock(LOCK)
     assert lock["repo"] == "LavX/bazarr-provider-catalog"
-    assert lock["branch"] == "main"
+    branch = lock["branch"]
+    assert branch in floor.SIGNED_CHANNELS
     assert "catalog.json" in lock["files"]
     assert list(lock["files"]) == sorted(lock["files"])
     opaque = lock.get("opaque_files") or {}
     for path in (
-        "signed/main/catalog.json",
-        "signed/main/catalog.json.sig",
+        f"signed/{branch}/catalog.json",
+        f"signed/{branch}/catalog.json.sig",
         "keys/catalog-signing-keys.json",
     ):
         assert path in opaque
@@ -1517,11 +1518,12 @@ def test_the_plugin_catalog_lock_file_matches_the_schema():
         data = json.load(handle)
     assert data["lock_version"] == 1
     assert data["repo"] == "LavX/bazarr-plugin-catalog"
-    assert data["branch"] == "main"
+    branch = data["branch"]
+    assert branch in floor.SIGNED_CHANNELS
     assert len(data["commit"]) == 40
     assert "catalog.json" in data["files"]
-    assert "signed/main/catalog.json" in data["opaque_files"]
-    assert "signed/main/catalog.json.sig" in data["opaque_files"]
+    assert f"signed/{branch}/catalog.json" in data["opaque_files"]
+    assert f"signed/{branch}/catalog.json.sig" in data["opaque_files"]
     assert "keys/catalog-signing-keys.json" in data["opaque_files"]
 
 
