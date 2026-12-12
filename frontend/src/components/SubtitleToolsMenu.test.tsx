@@ -345,6 +345,26 @@ describe("SubtitleToolsMenu, View, Edit and Download on an embedded track", () =
     },
   );
 
+  it("shows View and Edit as unavailable where nothing can open them", async () => {
+    const user = userEvent.setup();
+    const onAction = vi.fn();
+    customRender(
+      <SubtitleToolsMenu
+        selections={[selection("")]}
+        canOpenInEditor={false}
+        onAction={onAction}
+      >
+        <Button>Tools</Button>
+      </SubtitleToolsMenu>,
+    );
+
+    await user.click(screen.getByRole("button", { name: "Tools" }));
+
+    expect(await item("View")).toBeDisabled();
+    expect(await item("Edit")).toBeDisabled();
+    expect(await item("Download")).toBeEnabled();
+  });
+
   it("explains an image-based track in one line", async () => {
     const user = userEvent.setup();
     showEmbedded("pgs");
