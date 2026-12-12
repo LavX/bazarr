@@ -4,9 +4,7 @@ import subliminal_patch
 from subzero.language import Language
 
 
-EXPECTED_PROVIDER_NAMES = [
-    "autotranslate",
-]
+EXPECTED_PROVIDER_NAMES: list[str] = []
 
 # Vanilla upstream 2.7.1 entry points. podnapisi stays on this list even though
 # Bazarr retired its own podnapisi wrapper: upstream still ships and registers

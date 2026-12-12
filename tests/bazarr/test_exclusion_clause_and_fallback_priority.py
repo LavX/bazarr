@@ -15,7 +15,6 @@ from subliminal_patch.core import Episode, SZAsyncProviderPool
 from subliminal_patch.core_persistent import download_best_subtitles
 from subliminal_patch.extensions import provider_registry
 from subliminal_patch.providers import Provider
-from subliminal_patch.providers.autotranslate import AutoTranslateSubtitle
 from subliminal_patch.subtitle import Subtitle
 from subzero.language import Language
 
@@ -426,6 +425,31 @@ def test_score_mode_prefers_regular_over_autotranslate_and_whisper_last(
             if state["regular_ok"]:
                 subtitle.content = b"1\n00:00:01,000 --> 00:00:02,000\nRegular\n"
 
+    class _FakeAutoTranslateSubtitle(Subtitle):
+        provider_name = "autotranslate"
+        hash_verifiable = False
+        hearing_impaired_verifiable = True
+
+        def __init__(self, target_language, cand, vid):
+            super().__init__(
+                target_language,
+                hearing_impaired=bool(getattr(target_language, "hi", False)),
+                page_link=getattr(vid, "original_path", None),
+            )
+            self.candidate = cand
+            self.ai_translated = True
+            self.matches = {"hash"}
+
+        def get_matches(self, vid):
+            matches = {"hash"}
+            if self.language.hi:
+                matches.add("hearing_impaired")
+            return matches
+
+        @property
+        def id(self):
+            return f"autotranslate:file:{self.candidate.source_path}:{self.language}"
+
     class _FakeAutoTranslate(Provider):
         provider_name = "autotranslate"
         languages = {lang}
@@ -438,7 +462,7 @@ def test_score_mode_prefers_regular_over_autotranslate_and_whisper_last(
             return True
 
         def list_subtitles(self, vid, langs):
-            return [AutoTranslateSubtitle(lang, candidate, vid)]
+            return [_FakeAutoTranslateSubtitle(lang, candidate, vid)]
 
         def download_subtitle(self, subtitle):
             if state["at_ok"]:
