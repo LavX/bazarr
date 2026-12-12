@@ -8,7 +8,6 @@ from subliminal_patch.core import Episode, Movie, SZAsyncProviderPool
 from subliminal_patch.core_persistent import download_best_subtitles
 from subliminal_patch.extensions import provider_registry
 from subliminal_patch.providers import Provider
-from subliminal_patch.providers.autotranslate import AutoTranslateSubtitle
 from subliminal_patch.subtitle import Subtitle as PatchSubtitle
 from subzero.language import Language
 
@@ -209,6 +208,93 @@ def test_source_discovery_priority_preferences_and_exclusions(tmp_path, monkeypa
 # --------------------------------------------------------------------------- priority waterfall integration
 
 
+class _FakeAutoTranslateSubtitle(PatchSubtitle):
+    provider_name = "autotranslate"
+    hash_verifiable = False
+    hearing_impaired_verifiable = True
+
+    def __init__(self, target_language, candidate, video):
+        super().__init__(
+            target_language,
+            hearing_impaired=bool(getattr(target_language, "hi", False)),
+            page_link=getattr(video, "original_path", None),
+        )
+        self.candidate = candidate
+        self.video = video
+        self.target_language = target_language
+        self.ai_translated = True
+        self.uploader = "Bazarr+ Auto Translate"
+        self.matches = {"hash"}
+
+    def get_matches(self, video):
+        matches = {"hash"}
+        if self.language.hi:
+            matches.add("hearing_impaired")
+        return matches
+
+    @property
+    def id(self):
+        if self.candidate.kind == "embedded":
+            return f"autotranslate:embedded:{self.candidate.video_path}:{self.candidate.stream_index}:{self.language}"
+        return f"autotranslate:file:{self.candidate.source_path}:{self.language}"
+
+
+class _FakeAutoTranslateProvider(Provider):
+    provider_name = "autotranslate"
+    languages = {Language("hun"), Language("eng")}
+    video_types = (Episode, Movie)
+    subtitle_class = _FakeAutoTranslateSubtitle
+
+    def __init__(self, ffprobe_path=None, ffmpeg_path=None, **_kwargs):
+        self.ffprobe_path = ffprobe_path
+        self.ffmpeg_path = ffmpeg_path
+
+    def initialize(self):
+        return True
+
+    def terminate(self):
+        return True
+
+    def list_subtitles(self, video, languages):
+        video_path = getattr(video, "original_path", None)
+        if not video_path:
+            return []
+        avail = availability.translation_available()
+        if not avail.available:
+            return []
+        results = []
+        for lang in languages:
+            if getattr(lang, "forced", False):
+                continue
+            candidates = discover_translation_sources(
+                video_path,
+                lang,
+                ffprobe_path=self.ffprobe_path,
+            )
+            results.extend(
+                _FakeAutoTranslateSubtitle(lang, c, video) for c in candidates
+            )
+        return results
+
+    def download_subtitle(self, subtitle):
+        from subtitles.tools.translate import provider_support
+
+        outcome = provider_support.translate_candidate_to_bytes(
+            subtitle.candidate,
+            subtitle.video,
+            subtitle.target_language,
+            ffmpeg_path=self.ffmpeg_path,
+        )
+        if outcome is None:
+            return
+        srt_bytes, engine_name = outcome
+        subtitle.content = srt_bytes
+        subtitle.ai_translated = True
+        subtitle.encoding = "utf-8"
+        if engine_name:
+            subtitle.uploader = f"Bazarr+ Auto Translate ({engine_name})"
+
+
 class _FakeFallbackSub(PatchSubtitle):
     provider_name = "subtitlecat"
 
@@ -256,6 +342,9 @@ def test_priority_waterfall_stops_before_subtitlecat_when_autotranslate_succeeds
             subtitle.content = b"1\n00:00:01,000 --> 00:00:02,000\ncrap\n"
 
     monkeypatch.setitem(
+        provider_registry._providers, "autotranslate", _FakeAutoTranslateProvider
+    )
+    monkeypatch.setitem(
         provider_registry._providers, "subtitlecat", _FakeSubtitlecatProvider
     )
     monkeypatch.setattr(
@@ -288,7 +377,7 @@ def test_priority_waterfall_stops_before_subtitlecat_when_autotranslate_succeeds
 
     subs = downloaded[video]
     assert len(subs) == 1
-    assert isinstance(subs[0], AutoTranslateSubtitle)
+    assert isinstance(subs[0], _FakeAutoTranslateSubtitle)
     assert subs[0].provider_name == "autotranslate"
     assert subs[0].ai_translated is True
     assert subs[0].uploader == "Bazarr+ Auto Translate (Test Engine)"
@@ -326,6 +415,9 @@ def test_priority_waterfall_falls_through_to_subtitlecat_when_no_local_source_or
         def download_subtitle(self, subtitle):
             subtitle.content = HUNGARIAN_SRT.encode("utf-8")
 
+    monkeypatch.setitem(
+        provider_registry._providers, "autotranslate", _FakeAutoTranslateProvider
+    )
     monkeypatch.setitem(
         provider_registry._providers, "subtitlecat", _FakeSubtitlecatProvider
     )
@@ -496,7 +588,7 @@ def test_process_subtitle_does_not_retrigger_auto_translation_for_autotranslate(
     video_path.write_bytes(b"video")
     sub_path = _write_srt(tmp_path / "Movie.2024.hu.srt", HUNGARIAN_SRT)
 
-    sub = AutoTranslateSubtitle(
+    sub = _FakeAutoTranslateSubtitle(
         Language("hun"),
         LocalSourceCandidate(
             kind="external",

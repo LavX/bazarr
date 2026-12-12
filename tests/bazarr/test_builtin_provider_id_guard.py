@@ -16,12 +16,7 @@ import subliminal_patch.providers  # importing it registers every built-in modul
 # The pin. Shrinking it is how a built-in is retired (move the id to
 # RETIRED_BUILT_IN_PROVIDER_IDS in provider_hub/migration.py); growing it means a
 # provider was added as a built-in, which should be a catalog plugin instead.
-PINNED_BUILT_IN_PROVIDER_IDS = frozenset(
-    {
-        # Host-native special provider coupled to Bazarr+'s translation runtime.
-        "autotranslate",
-    }
-)
+PINNED_BUILT_IN_PROVIDER_IDS = frozenset()
 
 # Modules in the providers directory that the registration loop imports but that
 # define no provider of their own.
