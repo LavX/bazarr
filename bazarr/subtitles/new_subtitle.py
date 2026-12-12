@@ -25,26 +25,39 @@ from contextlib import nullcontext
 
 from app.config import settings
 from media_servers.events import publication_callback
-from subtitles.tools.subsync_engines import open_regular_subtitle, subtitle_mutation, subtitle_write_locks
+from subtitles.tools.subsync_engines import (
+    open_regular_subtitle,
+    subtitle_mutation,
+    subtitle_write_locks,
+)
 
 logger = logging.getLogger(__name__)
 
 # What a filesystem without hard links (FAT, exFAT, many SMB mounts) answers
 # os.link with. Anything else is a real failure.
-_NO_HARD_LINKS = {errno.EPERM, errno.EOPNOTSUPP, errno.ENOTSUP, errno.EXDEV, errno.EMLINK, errno.ENOSYS}
+_NO_HARD_LINKS = {
+    errno.EPERM,
+    errno.EOPNOTSUPP,
+    errno.ENOTSUP,
+    errno.EXDEV,
+    errno.EMLINK,
+    errno.ENOSYS,
+}
 
 
 class SubtitleFileExists(Exception):
     """A file with the name a new subtitle would take is already there."""
 
     def __init__(self, path):
-        super().__init__(f'A subtitle file named {os.path.basename(path)} already exists')
+        super().__init__(
+            f"A subtitle file named {os.path.basename(path)} already exists"
+        )
         self.path = path
 
 
 # A new file is created with O_EXCL, never through an existing name, and in
 # binary mode on Windows.
-_NEW_FILE_FLAGS = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, 'O_BINARY', 0)
+_NEW_FILE_FLAGS = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
 
 
 def _new_staging_file(directory):
@@ -56,12 +69,12 @@ def _new_staging_file(directory):
     is no use to it.
     """
     for _attempt in range(100):
-        path = os.path.join(directory, f'.bazarr-new-{secrets.token_hex(8)}.tmp')
+        path = os.path.join(directory, f".bazarr-new-{secrets.token_hex(8)}.tmp")
         try:
             return os.open(path, _NEW_FILE_FLAGS, 0o666), path
         except FileExistsError:
             continue
-    raise FileExistsError(errno.EEXIST, 'No free temporary file name', directory)
+    raise FileExistsError(errno.EEXIST, "No free temporary file name", directory)
 
 
 def _staging_file(directory, replace):
@@ -98,7 +111,9 @@ def discard_if_owned(path, identity):
     if identity is not None and file_identity(path) == identity:
         _discard(path)
         return True
-    logger.warning('BAZARR left %s in place: it is no longer the file Bazarr+ wrote there', path)
+    logger.warning(
+        "BAZARR left %s in place: it is no longer the file Bazarr+ wrote there", path
+    )
     return False
 
 
@@ -108,14 +123,14 @@ def _discard(path):
     except FileNotFoundError:
         pass
     except OSError:
-        logger.warning('BAZARR could not remove the temporary file %s', path)
+        logger.warning("BAZARR could not remove the temporary file %s", path)
 
 
 def _write_all(fd, data):
     """os.write may write less than it was given; write until every byte is out."""
     view = memoryview(data)
     while view:
-        view = view[os.write(fd, view):]
+        view = view[os.write(fd, view) :]
 
 
 def _publish_without_replacing(tmp_path, path):
@@ -158,7 +173,7 @@ def _copy_into_new_name(tmp_path, path, discard_source=True):
         raise
     identity = _fd_identity(fd)
     try:
-        with os.fdopen(fd, 'wb') as target, open(tmp_path, 'rb') as origin:
+        with os.fdopen(fd, "wb") as target, open(tmp_path, "rb") as origin:
             shutil.copyfileobj(origin, target)
     except BaseException:
         # The name was claimed by this call, so the partial file is ours.
@@ -177,14 +192,19 @@ def _backup_for_replacement(path, *, expected_version=None):
     publication boundary. Returns None when there is no file to keep.
     """
     try:
-        source_file = open(path, 'rb') if expected_version is None else open_regular_subtitle(path, expected_version)
+        source_file = (
+            open(path, "rb")
+            if expected_version is None
+            else open_regular_subtitle(path, expected_version)
+        )
     except FileNotFoundError:
         return None
     with source_file as source:
-        fd, backup = tempfile.mkstemp(prefix='.bazarr-replaced-', suffix='.tmp',
-                                      dir=os.path.dirname(path))
+        fd, backup = tempfile.mkstemp(
+            prefix=".bazarr-replaced-", suffix=".tmp", dir=os.path.dirname(path)
+        )
         try:
-            with os.fdopen(fd, 'wb') as target:
+            with os.fdopen(fd, "wb") as target:
                 shutil.copyfileobj(source, target)
             shutil.copymode(path, backup)
         except BaseException:
@@ -263,7 +283,7 @@ def copy_file_atomically(path, source, *, replace=True):
     fd, tmp_path = _staging_file(os.path.dirname(path), replace)
     try:
         identity = _fd_identity(fd)
-        with os.fdopen(fd, 'wb') as target, open(source, 'rb') as origin:
+        with os.fdopen(fd, "wb") as target, open(source, "rb") as origin:
             shutil.copyfileobj(origin, target)
         return _publish(tmp_path, path, replace) or identity
     except SubtitleFileExists:
@@ -282,9 +302,20 @@ def apply_subtitle_chmod(path):
             pass
 
 
-def write_new_subtitle(video_path, outputs, media_type, arr_instance_id=None, *, operation='edit',
-                       publication_guard=None, also_check=(), also_refuse=None,
-                       replace=False, replaced=None, source=None):
+def write_new_subtitle(
+    video_path,
+    outputs,
+    media_type,
+    arr_instance_id=None,
+    *,
+    operation="edit",
+    publication_guard=None,
+    also_check=(),
+    also_refuse=None,
+    replace=False,
+    replaced=None,
+    source=None,
+):
     """Write each ``(path, data)`` of ``outputs`` as a new file and publish it.
 
     ``data`` is the file's bytes, or the path of a file to copy. Raises
@@ -320,15 +351,20 @@ def write_new_subtitle(video_path, outputs, media_type, arr_instance_id=None, *,
             written = []
             backups = []
             try:
-                with (publication_guard(output_path=paths[0])
-                      if publication_guard is not None else nullcontext()):
+                with (
+                    publication_guard(output_path=paths[0])
+                    if publication_guard is not None
+                    else nullcontext()
+                ):
                     for path, data in outputs:
                         if replace:
                             backup = _backup_for_replacement(path)
                             if backup is not None:
                                 backups.append((path, backup))
                         if isinstance(data, (bytes, bytearray)):
-                            identity = write_bytes_atomically(path, data, replace=replace)
+                            identity = write_bytes_atomically(
+                                path, data, replace=replace
+                            )
                         else:
                             identity = copy_file_atomically(path, data, replace=replace)
                         written.append((path, identity))
@@ -336,9 +372,17 @@ def write_new_subtitle(video_path, outputs, media_type, arr_instance_id=None, *,
                 # its rejection on the way out must not reach the media servers
                 # as a mutation, and it must be able to put the original back.
                 if source is None:
-                    publication_callback(media_type, video_path, operation, arr_instance_id)(paths[0])
+                    publication_callback(
+                        media_type, video_path, operation, arr_instance_id
+                    )(paths[0])
                 else:
-                    publication_callback(media_type, video_path, operation, arr_instance_id, source=source)(paths[0])
+                    publication_callback(
+                        media_type,
+                        video_path,
+                        operation,
+                        arr_instance_id,
+                        source=source,
+                    )(paths[0])
             except BaseException:
                 # A pair is published whole or not at all, but only the files
                 # this call wrote are taken back: another program may have put
@@ -361,14 +405,18 @@ def write_new_subtitle(video_path, outputs, media_type, arr_instance_id=None, *,
                         # Something else owns the name now. Overwriting it to
                         # put the original back would destroy that file, so the
                         # copy stays for the user to recover.
-                        logger.warning('BAZARR kept the previous %s as %s', path, backup)
+                        logger.warning(
+                            "BAZARR kept the previous %s as %s", path, backup
+                        )
                         continue
                     try:
                         restored = _restore_backup(backup, path)
                     except OSError:
                         restored = False
                     if not restored:
-                        logger.warning('BAZARR kept the previous %s as %s', path, backup)
+                        logger.warning(
+                            "BAZARR kept the previous %s as %s", path, backup
+                        )
                 raise
             else:
                 for _path, backup in backups:

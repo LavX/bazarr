@@ -4,6 +4,7 @@
 Read-only. The install itself is the Provider Hub's (the page posts to its installation route and follows
 the job), and so is every update; this module only describes entries the hub already holds.
 """
+
 from __future__ import annotations
 
 import logging
@@ -65,15 +66,32 @@ def describe_entry(entry: Mapping[str, Any]) -> dict[str, Any] | None:
     try:
         manifest = parse_plugin_manifest(dict(entry["manifest"]))
     except Exception:
-        logger.warning("The catalog entry for translator %s does not parse", entry.get("provider_id"), exc_info=True)
+        logger.warning(
+            "The catalog entry for translator %s does not parse",
+            entry.get("provider_id"),
+            exc_info=True,
+        )
         return None
-    scopes = [DestinationSchema(fields=manifest.settings_fields, endpoints=manifest.endpoints)]
-    scopes += [DestinationSchema(fields=fields, endpoints=dict(manifest.backend_endpoints).get(type_id, ()))
-               for type_id, fields in manifest.backend_fields]
-    destinations = sorted({_shown(item) for scope in scopes for item in effective_destinations(scope, {})
-                           if not item.startswith("invalid:")})
-    every_field = list(manifest.settings_fields) + [field for _type, fields in manifest.backend_fields
-                                                    for field in fields]
+    scopes = [
+        DestinationSchema(fields=manifest.settings_fields, endpoints=manifest.endpoints)
+    ]
+    scopes += [
+        DestinationSchema(
+            fields=fields, endpoints=dict(manifest.backend_endpoints).get(type_id, ())
+        )
+        for type_id, fields in manifest.backend_fields
+    ]
+    destinations = sorted(
+        {
+            _shown(item)
+            for scope in scopes
+            for item in effective_destinations(scope, {})
+            if not item.startswith("invalid:")
+        }
+    )
+    every_field = list(manifest.settings_fields) + [
+        field for _type, fields in manifest.backend_fields for field in fields
+    ]
     description = manifest.raw.get("description")
     item: dict[str, Any] = {
         "plugin_id": manifest.plugin_id,
@@ -82,8 +100,10 @@ def describe_entry(entry: Mapping[str, Any]) -> dict[str, Any] | None:
         "source": str(entry.get("source") or ""),
         # The official engine is the one the official source lists under its id: another source's entry with the
         # same id is not it, however it is named.
-        "official": (manifest.plugin_id == OFFICIAL_ENGINE_PLUGIN_ID
-                     and entry.get("source") == OFFICIAL_PLUGIN_CATALOG_SOURCE_ID),
+        "official": (
+            manifest.plugin_id == OFFICIAL_ENGINE_PLUGIN_ID
+            and entry.get("source") == OFFICIAL_PLUGIN_CATALOG_SOURCE_ID
+        ),
         # No field asks for a key, so it needs no account and has no bill to cap.
         "free": not any(is_secret_field(field) for field in every_field),
         "destinations": destinations,

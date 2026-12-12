@@ -23,6 +23,7 @@ their own and the completion steps take the state lock themselves. Registry chan
 ``registry._REGISTRY_GUARD`` and are single steps under it. A pool's own store lock is the one
 ``detach_provider`` takes. A proxy's ``_PROXY_LOCK`` guards its retirement and its count of admitted calls.
 """
+
 from __future__ import annotations
 
 import logging
@@ -50,14 +51,23 @@ def detaches_live(kind_name: str) -> bool:
         return False
 
 
-def detach(plugin_id: str, kind_name: str, *, withdraw: bool, grace: float | None = None,
-           release_key: str | None = None) -> list[threading.Thread]:
+def detach(
+    plugin_id: str,
+    kind_name: str,
+    *,
+    withdraw: bool,
+    grace: float | None = None,
+    release_key: str | None = None,
+) -> list[threading.Thread]:
     """Detach the consumers of a release. Returns the drain threads; a failure is raised.
 
     ``withdraw`` is True for a release that leaves for good and False for a plugin that is only switched off.
     """
     kind = get_kind(kind_name)
-    return list(kind.detach(plugin_id, withdraw=withdraw, grace=grace, release_key=release_key) or ())
+    return list(
+        kind.detach(plugin_id, withdraw=withdraw, grace=grace, release_key=release_key)
+        or ()
+    )
 
 
 def snapshot_workers(plugin_id: str, release_key: str | None = None) -> list:
@@ -81,8 +91,11 @@ def stop_stragglers(clients: Iterable, *, cut: bool = False) -> int:
             client.cancel() if cut else client.stop()
             stopped += 1
         except Exception:
-            logger.warning("Provider Hub: could not stop a worker of %s", getattr(client, "provider_id", "?"),
-                           exc_info=True)
+            logger.warning(
+                "Provider Hub: could not stop a worker of %s",
+                getattr(client, "provider_id", "?"),
+                exc_info=True,
+            )
     return stopped
 
 
@@ -92,7 +105,9 @@ _PENDING: "set[threading.Thread]" = set()
 _PENDING_LOCK = threading.Lock()
 
 
-def when_drained(drains: Iterable[threading.Thread], then: Callable[[], None], *, name: str) -> threading.Thread:
+def when_drained(
+    drains: Iterable[threading.Thread], then: Callable[[], None], *, name: str
+) -> threading.Thread:
     """Run ``then`` once every drain thread has ended, on a thread of its own. The thread is returned, so a
     caller that needs the end of it can join it, and ``wait_idle`` waits for every one."""
     drains = list(drains)
@@ -104,7 +119,9 @@ def when_drained(drains: Iterable[threading.Thread], then: Callable[[], None], *
             try:
                 then()
             except Exception:
-                logger.exception("Provider Hub: the step after detaching %s failed", name)
+                logger.exception(
+                    "Provider Hub: the step after detaching %s failed", name
+                )
         finally:
             with _PENDING_LOCK:
                 _PENDING.discard(threading.current_thread())

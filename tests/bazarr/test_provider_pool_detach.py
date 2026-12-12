@@ -4,6 +4,7 @@
 The registry hands out None for a name it does not hold, so a pool that looked a class up twice could find it gone the
 second time. A search looks its class up once, and a provider name with no class is excluded quietly.
 """
+
 import threading
 import time
 
@@ -37,7 +38,11 @@ def _movie():
 def _plugin(name="gone", **attrs):
     from provider_hub.registry import HubProxyProvider
 
-    return type("Plugin", (HubProxyProvider,), {"provider_name": name, "languages": {Language("eng")}, **attrs})
+    return type(
+        "Plugin",
+        (HubProxyProvider,),
+        {"provider_name": name, "languages": {Language("eng")}, **attrs},
+    )
 
 
 def _pool(*names):
@@ -46,7 +51,9 @@ def _pool(*names):
     return SZProviderPool(providers=list(names), provider_configs={})
 
 
-def test_a_name_with_no_class_is_excluded_when_the_pool_builds_it_and_not_a_call_on_none(registry):
+def test_a_name_with_no_class_is_excluded_when_the_pool_builds_it_and_not_a_call_on_none(
+    registry,
+):
     from subliminal_patch.core import ProviderExcludedError
 
     pool = _pool("gone")
@@ -57,12 +64,16 @@ def test_a_name_with_no_class_is_excluded_when_the_pool_builds_it_and_not_a_call
 
 
 def test_a_search_for_a_provider_that_is_not_registered_is_skipped_quietly(registry):
-    result = _pool("gone").list_subtitles_provider("gone", _movie(), {Language("eng")}, detailed=True)
+    result = _pool("gone").list_subtitles_provider(
+        "gone", _movie(), {Language("eng")}, detailed=True
+    )
 
     assert (result.status, result.reason) == ("skipped", "provider_excluded")
 
 
-def test_a_search_uses_the_class_it_started_with_when_the_registry_loses_it_half_way(registry):
+def test_a_search_uses_the_class_it_started_with_when_the_registry_loses_it_half_way(
+    registry,
+):
     """The plugin leaves the registry while the search is checking what the provider supports. The search holds the
     class it looked up, so every check after that answers from it, and the search ends as an exclusion at the point
     it needs an instance, not as an error."""
@@ -76,13 +87,17 @@ def test_a_search_uses_the_class_it_started_with_when_the_registry_loses_it_half
     plugin = _plugin(check=classmethod(check))
     registry.register("gone", plugin)
 
-    result = _pool("gone").list_subtitles_provider("gone", _movie(), {Language("eng")}, detailed=True)
+    result = _pool("gone").list_subtitles_provider(
+        "gone", _movie(), {Language("eng")}, detailed=True
+    )
 
     assert seen == ["checked"]
     assert (result.status, result.reason) == ("skipped", "provider_excluded")
 
 
-def test_an_instance_being_built_while_its_class_leaves_is_dropped_and_the_build_is_excluded(registry):
+def test_an_instance_being_built_while_its_class_leaves_is_dropped_and_the_build_is_excluded(
+    registry,
+):
     from subliminal_patch.core import ProviderExcludedError
 
     entered, proceed, terminated = threading.Event(), threading.Event(), []
@@ -117,7 +132,10 @@ def test_an_instance_being_built_while_its_class_leaves_is_dropped_and_the_build
 
     # The plugin is detached while its class is being constructed: what the pool was building is dropped, and the
     # build starts over from a registry that has nothing to build.
-    from provider_hub.registry import retire_provider_instances, unregister_provider_class
+    from provider_hub.registry import (
+        retire_provider_instances,
+        unregister_provider_class,
+    )
 
     unregister_provider_class("gone")
     retire_provider_instances("gone")
@@ -128,7 +146,9 @@ def test_an_instance_being_built_while_its_class_leaves_is_dropped_and_the_build
     assert len(terminated) == 1 and "gone" not in pool.initialized_providers
 
 
-def test_the_pools_admission_check_refuses_a_provider_that_was_detached_and_not_one_that_was_never_there(registry):
+def test_the_pools_admission_check_refuses_a_provider_that_was_detached_and_not_one_that_was_never_there(
+    registry,
+):
     from app import get_providers
     from provider_hub import registry as hub_registry
 
@@ -168,7 +188,9 @@ def test_the_registry_is_safe_to_walk_while_plugins_are_detached(registry):
             try:
                 list(registry)
                 registry.names()
-            except Exception as error:  # a changed-size error is what this guards against
+            except (
+                Exception
+            ) as error:  # a changed-size error is what this guards against
                 errors.append(error)
     finally:
         stop.set()

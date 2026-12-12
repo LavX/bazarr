@@ -25,6 +25,7 @@ import {
   faHistory,
   faLayerGroup,
   faMagnifyingGlass,
+  faMicrophone,
   faSearch,
   faServer,
   faSync,
@@ -38,6 +39,7 @@ import {
   useDownloadMovieSubtitles,
   useIsMovieActionRunning,
   useMoviesProvider,
+  useSystemSettings,
 } from "@/apis/hooks";
 import { useArrInstanceLabels } from "@/apis/hooks/arrInstances";
 import { whenJobFinishes } from "@/apis/hooks/jobWatch";
@@ -55,6 +57,11 @@ import { CombineModal } from "@/components/forms/CombineForm";
 import { ItemEditModal } from "@/components/forms/ItemEditForm";
 import { MovieUploadModal } from "@/components/forms/MovieUploadForm";
 import { SubtitleDownloadModal } from "@/components/forms/SubtitleDownloadForm";
+import {
+  getEffectiveWhisperRule,
+  getInheritedWhisperRule,
+} from "@/components/forms/WhisperOverrideForm";
+import { WhisperTranscribeModal } from "@/components/forms/WhisperTranscribeForm";
 import { MovieHistoryModal, SubtitleToolsModal } from "@/components/modals";
 import { MovieSearchModal } from "@/components/modals/ManualSearchModal";
 import PlayOnMenu from "@/components/PlayOnMenu";
@@ -77,8 +84,15 @@ const MovieDetailView: FunctionComponent = () => {
   const { data: movieHistory } = useMovieHistory(movie?.id);
   const { multiInstance, nameById: instanceNameById } =
     useArrInstanceLabels("radarr");
-  const overviewDetails =
-    multiInstance && movie?.arr_instance_id != null
+  const { data: settings } = useSystemSettings();
+  const inheritedWhisper = getInheritedWhisperRule(settings, "movie");
+  const effectiveWhisper = getEffectiveWhisperRule(
+    movie?.whisper_fallback,
+    inheritedWhisper,
+    movie?.effective_whisper_fallback,
+  );
+  const overviewDetails = [
+    ...(multiInstance && movie?.arr_instance_id != null
       ? [
           {
             icon: faServer,
@@ -87,7 +101,18 @@ const MovieDetailView: FunctionComponent = () => {
               `#${movie.arr_instance_id}`,
           },
         ]
-      : [];
+      : []),
+    ...(movie
+      ? [
+          {
+            icon: faMicrophone,
+            text: effectiveWhisper
+              ? "WhisperAI: Enabled"
+              : "WhisperAI: Disabled",
+          },
+        ]
+      : []),
+  ];
 
   const profile = useLanguageProfileBy(movie?.profileId);
 
@@ -258,7 +283,7 @@ const MovieDetailView: FunctionComponent = () => {
   // the bundle download ships whatever exists, not just original subtitles.
   const downloadableLangs = Array.from(
     new Set((movie?.subtitles ?? []).filter((s) => s.path).map((s) => s.code2)),
-  ).sort();
+  ).sort((a, b) => a.localeCompare(b));
 
   return (
     <Container fluid px={0}>
@@ -343,6 +368,25 @@ const MovieDetailView: FunctionComponent = () => {
               }}
             >
               Manual Search
+            </Toolbox.Button>
+            <Toolbox.Button
+              icon={faMicrophone}
+              disabled={hasTask}
+              onClick={() => {
+                if (movie) {
+                  modals.openContextModal(WhisperTranscribeModal, {
+                    target: {
+                      kind: "movie",
+                      radarrId: movie.radarrId,
+                      arrInstanceId: movie.arr_instance_id ?? undefined,
+                      title: movie.title,
+                      profileId: movie.profileId,
+                    },
+                  });
+                }
+              }}
+            >
+              Transcribe with WhisperAI
             </Toolbox.Button>
             <Toolbox.Button
               icon={faLayerGroup}

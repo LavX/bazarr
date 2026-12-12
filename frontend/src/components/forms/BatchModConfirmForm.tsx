@@ -63,7 +63,9 @@ const BatchModConfirmForm: FunctionComponent<BatchModConfirmFormProps> = ({
     <form
       onSubmit={(e) => {
         e.preventDefault();
-        handleSubmit();
+        void handleSubmit().catch(() => {
+          /* errors are displayed via notifications inside handleSubmit */
+        });
       }}
     >
       <Stack>

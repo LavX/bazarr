@@ -13,6 +13,7 @@ suppliers. A capability no plugin provides anywhere is also listed as external.
 The resolver takes catalog compatibility as a callback, so this module imports nothing from the
 service.
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -20,7 +21,11 @@ from typing import Any, Callable, Iterable
 
 from .capabilities import has_external_binding
 from .manifest import ManifestValidationError
-from .plugin_manifest import HOST_CAPABILITY_PREFIX, PluginManifest, parse_plugin_manifest
+from .plugin_manifest import (
+    HOST_CAPABILITY_PREFIX,
+    PluginManifest,
+    parse_plugin_manifest,
+)
 from .compatibility import select_entry
 
 # A closure deeper than this is not a closure anyone wrote on purpose.
@@ -68,18 +73,28 @@ def _parse(manifest: Any) -> PluginManifest | None:
 
 def has_needs(manifest: Any) -> bool:
     """Whether a manifest names a dependency at all, which is the only case worth resolving."""
-    return isinstance(manifest, dict) and bool(manifest.get("requires") or manifest.get("extends"))
+    return isinstance(manifest, dict) and bool(
+        manifest.get("requires") or manifest.get("extends")
+    )
 
 
-def installed_plugins(state: dict[str, Any]) -> dict[str, tuple[PluginManifest, dict[str, Any]]]:
+def installed_plugins(
+    state: dict[str, Any],
+) -> dict[str, tuple[PluginManifest, dict[str, Any]]]:
     """The plugins this host holds, by id: every installation that is not being removed."""
     found: dict[str, tuple[PluginManifest, dict[str, Any]]] = {}
     for plugin_id, row in (state.get("installations") or {}).items():
         if not isinstance(row, dict) or row.get("state") == "removed":
             continue
-        manifest = row.get("manifest") if row.get("active_version") else row.get("staged_manifest")
+        manifest = (
+            row.get("manifest")
+            if row.get("active_version")
+            else row.get("staged_manifest")
+        )
         plugin = _parse(manifest)
-        if plugin is not None and (row.get("active_version") or row.get("staged_version")):
+        if plugin is not None and (
+            row.get("active_version") or row.get("staged_version")
+        ):
             found[str(plugin_id)] = (plugin, row)
     return found
 
@@ -88,13 +103,18 @@ def _source_entries(state: dict[str, Any], source_id: Any) -> list[dict[str, Any
     if source_id is None:
         return []
     return [
-        entry for entry in (state.get("catalog_entries") or {}).values()
-        if isinstance(entry, dict) and isinstance(entry.get("manifest"), dict) and entry.get("source") == source_id
+        entry
+        for entry in (state.get("catalog_entries") or {}).values()
+        if isinstance(entry, dict)
+        and isinstance(entry.get("manifest"), dict)
+        and entry.get("source") == source_id
     ]
 
 
 def resolve_closure(
-    state: dict[str, Any], root: dict[str, Any], usable: Callable[[dict[str, Any]], bool],
+    state: dict[str, Any],
+    root: dict[str, Any],
+    usable: Callable[[dict[str, Any]], bool],
 ) -> Closure:
     """The closure of the catalog entry ``root``.
 
@@ -116,8 +136,11 @@ def resolve_closure(
 
     def choose(plugin_id: str, capability: str | None) -> dict[str, Any] | None:
         return select_entry(
-            entries, plugin_id,
-            usable=lambda entry: usable(entry) and (capability is None or provides(entry, capability)),
+            entries,
+            plugin_id,
+            usable=lambda entry: (
+                usable(entry) and (capability is None or provides(entry, capability))
+            ),
         )
 
     def upgrade(plugin_id: str, capability: str) -> dict[str, Any] | None:
@@ -127,12 +150,19 @@ def resolve_closure(
         if not row.get("source_bound"):
             return None
         # From the source the installed plugin is bound to, which is not always the installing plugin's.
-        pool = entries if row.get("source_id") == root.get("source") else _source_entries(state, row.get("source_id"))
+        pool = (
+            entries
+            if row.get("source_id") == root.get("source")
+            else _source_entries(state, row.get("source_id"))
+        )
         # Above the release that runs after the next restart, which may already be the staged one.
         running = _manifest_in(row, "next") or held
         return select_entry(
-            pool, plugin_id, usable=lambda entry: usable(entry) and provides(entry, capability),
-            above_version=running.version)
+            pool,
+            plugin_id,
+            usable=lambda entry: usable(entry) and provides(entry, capability),
+            above_version=running.version,
+        )
 
     def _way_out(plugin_id: str, capability: str) -> str:
         """The end of a refusal over a revoked supplier: update it when a release that can be installed
@@ -141,7 +171,9 @@ def resolve_closure(
             return f". Update {plugin_id} first."
         return f", and {plugin_id} has no usable release here."
 
-    def satisfy(owner: PluginManifest, how: str, needed_id: str | None, capability: str) -> None:
+    def satisfy(
+        owner: PluginManifest, how: str, needed_id: str | None, capability: str
+    ) -> None:
         if how == "extends":
             held = installed.get(needed_id)
             if held is not None:
@@ -149,35 +181,50 @@ def resolve_closure(
                 if _revoked_without_update(held[1]):
                     closure.unresolved.append(
                         f"{owner.name} extends {needed_id}, whose installed release was revoked by the "
-                        f"official catalog{_way_out(needed_id, capability)}")
+                        f"official catalog{_way_out(needed_id, capability)}"
+                    )
                 elif not _supplies(held[1], capability):
                     newer = upgrade(needed_id, capability)
                     closure.unresolved.append(
                         f"{owner.name} extends {needed_id}, which is installed but does not provide {capability}"
-                        + (f"; version {newer['manifest'].get('version')} does. Update {needed_id} first."
-                           if newer else "."))
+                        + (
+                            f"; version {newer['manifest'].get('version')} does. Update {needed_id} first."
+                            if newer
+                            else "."
+                        )
+                    )
                 elif not _enabled(held[1]):
                     closure.unresolved.append(
-                        f"{owner.name} extends {needed_id}, which is switched off. Switch it on first.")
+                        f"{owner.name} extends {needed_id}, which is switched off. Switch it on first."
+                    )
                 else:
                     closure.satisfied_by.append(
-                        {"id": needed_id, "version": running.version, "capability": capability})
+                        {
+                            "id": needed_id,
+                            "version": running.version,
+                            "capability": capability,
+                        }
+                    )
                 return
             chosen = selected.get(needed_id)
             if chosen is not None:
                 if capability not in chosen.provides:
                     closure.unresolved.append(
                         f"{owner.name} extends {needed_id}, but the release of it already chosen for this "
-                        f"install ({chosen.version}) does not provide {capability}.")
+                        f"install ({chosen.version}) does not provide {capability}."
+                    )
                 return
             candidate = choose(needed_id, capability)
             if candidate is None:
                 closure.unresolved.append(
-                    f"{owner.name} extends {needed_id}, and the catalog has no release of it this Bazarr+ can install.")
+                    f"{owner.name} extends {needed_id}, and the catalog has no release of it this Bazarr+ can install."
+                )
                 return
             visit(candidate, "extends", len(visiting))
             return
-        if capability.startswith(HOST_CAPABILITY_PREFIX) or has_external_binding(owner, capability):
+        if capability.startswith(HOST_CAPABILITY_PREFIX) or has_external_binding(
+            owner, capability
+        ):
             closure.external.append(capability)
             return
         switched_off = []
@@ -199,37 +246,54 @@ def resolve_closure(
             if _enabled(row):
                 running = _manifest_in(row, "next") or held
                 closure.satisfied_by.append(
-                    {"id": plugin_id, "version": running.version, "capability": capability})
+                    {
+                        "id": plugin_id,
+                        "version": running.version,
+                        "capability": capability,
+                    }
+                )
                 return
             switched_off.append(plugin_id)
-        providers = sorted({
-            str(entry.get("provider_id")) for entry in entries
-            if entry.get("provider_id") != owner.plugin_id and entry.get("provider_id") not in installed
-            and provides(entry, capability)
-        })
+        providers = sorted(
+            {
+                str(entry.get("provider_id"))
+                for entry in entries
+                if entry.get("provider_id") != owner.plugin_id
+                and entry.get("provider_id") not in installed
+                and provides(entry, capability)
+            }
+        )
         if not providers:
             if revoked and not switched_off:
                 closure.unresolved.append(
                     f"{owner.name} needs {capability}, which only {', '.join(revoked)} provides, and its "
-                    f"installed release was revoked by the official catalog{_way_out(revoked[0], capability)}")
+                    f"installed release was revoked by the official catalog{_way_out(revoked[0], capability)}"
+                )
                 return
             if dropping and not switched_off:
                 closure.unresolved.append(
                     f"{owner.name} needs {capability}, which {', '.join(dropping)} provides now, but the "
-                    "update staged for it no longer does.")
+                    "update staged for it no longer does."
+                )
                 return
             if switched_off:
                 closure.unresolved.append(
                     f"{owner.name} needs {capability}, which only {', '.join(switched_off)} provides, "
-                    "and it is switched off. Switch it on first.")
+                    "and it is switched off. Switch it on first."
+                )
                 return
             for plugin_id in sorted(installed):
-                newer = upgrade(plugin_id, capability) if plugin_id != owner.plugin_id else None
+                newer = (
+                    upgrade(plugin_id, capability)
+                    if plugin_id != owner.plugin_id
+                    else None
+                )
                 if newer is not None:
                     # The installed release lacks it and a newer one has it: an update comes first.
                     closure.unresolved.append(
                         f"{owner.name} needs {capability}, which {plugin_id} provides from version "
-                        f"{newer['manifest'].get('version')}. Update {plugin_id} first.")
+                        f"{newer['manifest'].get('version')}. Update {plugin_id} first."
+                    )
                     return
             # No plugin provides it anywhere: a host capability or an address the user configures.
             closure.external.append(capability)
@@ -250,25 +314,36 @@ def resolve_closure(
         if conflicting:
             closure.unresolved.append(
                 f"{owner.name} needs {capability}, which {', '.join(conflicting)} provides only in a release "
-                "other than the one already chosen for this install.")
+                "other than the one already chosen for this install."
+            )
             return
         closure.unresolved.append(
-            f"{owner.name} needs {capability}, which no plugin this Bazarr+ can install provides.")
+            f"{owner.name} needs {capability}, which no plugin this Bazarr+ can install provides."
+        )
 
     def visit(entry: dict[str, Any], reason: str, depth: int) -> None:
         plugin = _parse(entry.get("manifest"))
         if plugin is None:
-            closure.unresolved.append(f"The manifest of {entry.get('provider_id')} could not be read.")
+            closure.unresolved.append(
+                f"The manifest of {entry.get('provider_id')} could not be read."
+            )
             return
         if plugin.plugin_id in done:
             return
         if plugin.plugin_id in visiting or depth >= MAX_DEPTH:
-            closure.unresolved.append(f"{plugin.name} depends on itself through a cycle.")
+            closure.unresolved.append(
+                f"{plugin.name} depends on itself through a cycle."
+            )
             return
         visiting.append(plugin.plugin_id)
         try:
             if plugin.extends is not None:
-                satisfy(plugin, "extends", plugin.extends.plugin_id, plugin.extends.capability)
+                satisfy(
+                    plugin,
+                    "extends",
+                    plugin.extends.plugin_id,
+                    plugin.extends.capability,
+                )
             for capability in plugin.requires:
                 if capability not in plugin.provides:
                     satisfy(plugin, "requires", None, capability)
@@ -318,7 +393,11 @@ def _provides_now(row: dict[str, Any], capability: str) -> bool:
 
 
 def dependents(
-    state: dict[str, Any], plugin_id: str, *, enabled_only: bool = False, enabled: dict[str, bool] | None = None,
+    state: dict[str, Any],
+    plugin_id: str,
+    *,
+    enabled_only: bool = False,
+    enabled: dict[str, bool] | None = None,
 ) -> list[str]:
     """The ids of installed plugins that depend on ``plugin_id``.
 
@@ -340,8 +419,13 @@ def dependents(
     def usable_alternative(pid: str, row: dict[str, Any]) -> bool:
         # One that is held back, revoked, whose environment needs repair or whose kind this Bazarr+ does not
         # define does not run, as the boot check sees it.
-        return (on(pid, row) and not row.get("needs_repair") and not row.get("blocked")
-                and not _revoked_without_update(row) and _kind_defined(row))
+        return (
+            on(pid, row)
+            and not row.get("needs_repair")
+            and not row.get("blocked")
+            and not _revoked_without_update(row)
+            and _kind_defined(row)
+        )
 
     found = []
     for other_id, (_active, row) in sorted(installed.items()):
@@ -354,15 +438,23 @@ def dependents(
             target = _manifest_in(installed[plugin_id][1], phase)
             if consumer is None or target is None:
                 continue
-            depends = consumer.extends is not None and consumer.extends.plugin_id == plugin_id
+            depends = (
+                consumer.extends is not None and consumer.extends.plugin_id == plugin_id
+            )
             for capability in consumer.requires:
-                if (depends or capability not in target.provides or capability in consumer.provides
-                        or has_external_binding(consumer, capability)):
+                if (
+                    depends
+                    or capability not in target.provides
+                    or capability in consumer.provides
+                    or has_external_binding(consumer, capability)
+                ):
                     continue
                 # A plugin that is switched off supplies nothing.
                 elsewhere = False
                 for held_id, (_held, held_row) in installed.items():
-                    if held_id in (plugin_id, other_id) or not usable_alternative(held_id, held_row):
+                    if held_id in (plugin_id, other_id) or not usable_alternative(
+                        held_id, held_row
+                    ):
                         continue
                     supplier = _manifest_in(held_row, phase)
                     if supplier is not None and capability in supplier.provides:
@@ -376,7 +468,9 @@ def dependents(
     return found
 
 
-def broken_by(state: dict[str, Any], plugin_id: str, replacement: dict[str, Any] | None) -> list[tuple[str, str]]:
+def broken_by(
+    state: dict[str, Any], plugin_id: str, replacement: dict[str, Any] | None
+) -> list[tuple[str, str]]:
     """The installed or staged dependents a change to ``plugin_id`` would leave without a capability.
 
     ``replacement`` is the manifest that would become its staged release, and None means its staged release
@@ -407,21 +501,37 @@ def broken_by(state: dict[str, Any], plugin_id: str, replacement: dict[str, Any]
         needs = []
         if consumer.extends is not None and consumer.extends.plugin_id == plugin_id:
             needs.append((consumer.extends.capability, True))
-        needs.extend((capability, False) for capability in consumer.requires if capability not in consumer.provides)
+        needs.extend(
+            (capability, False)
+            for capability in consumer.requires
+            if capability not in consumer.provides
+        )
         for capability, parent in needs:
-            if capability not in current.provides or (after is not None and capability in after.provides):
+            if capability not in current.provides or (
+                after is not None and capability in after.provides
+            ):
                 continue
-            if not parent and (has_external_binding(consumer, capability)
-                               or _supplied_elsewhere(installed, capability, (plugin_id, other_id))):
+            if not parent and (
+                has_external_binding(consumer, capability)
+                or _supplied_elsewhere(installed, capability, (plugin_id, other_id))
+            ):
                 continue
             broken.add((other_id, capability))
     return sorted(broken)
 
 
-def _supplied_elsewhere(installed: dict[str, Any], capability: str, excluding: tuple[str, ...]) -> bool:
+def _supplied_elsewhere(
+    installed: dict[str, Any], capability: str, excluding: tuple[str, ...]
+) -> bool:
     for held_id, (_held, held_row) in installed.items():
-        if (held_id in excluding or not _enabled(held_row) or held_row.get("needs_repair")
-                or held_row.get("blocked") or _revoked_without_update(held_row) or not _kind_defined(held_row)):
+        if (
+            held_id in excluding
+            or not _enabled(held_row)
+            or held_row.get("needs_repair")
+            or held_row.get("blocked")
+            or _revoked_without_update(held_row)
+            or not _kind_defined(held_row)
+        ):
             continue
         supplier = _manifest_in(held_row, "next")
         if supplier is not None and capability in supplier.provides:
@@ -429,29 +539,41 @@ def _supplied_elsewhere(installed: dict[str, Any], capability: str, excluding: t
     return False
 
 
-def breaks_text(plugin_id: str, version: str | None, broken: list[tuple[str, str]]) -> str:
+def breaks_text(
+    plugin_id: str, version: str | None, broken: list[tuple[str, str]]
+) -> str:
     """Why a release of ``plugin_id`` is refused: the dependents it would leave without a capability."""
     names = sorted({other for other, _capability in broken})
     capabilities = sorted({capability for _other, capability in broken})
-    return (f"{plugin_id}{' ' + version if version else ''} no longer provides {', '.join(capabilities)}, "
-            f"which {', '.join(names)} relies on.")
+    return (
+        f"{plugin_id}{' ' + version if version else ''} no longer provides {', '.join(capabilities)}, "
+        f"which {', '.join(names)} relies on."
+    )
 
 
-def supplier_map(state: dict[str, Any], plugin: PluginManifest, owner_id: str) -> dict[str, str]:
+def supplier_map(
+    state: dict[str, Any], plugin: PluginManifest, owner_id: str
+) -> dict[str, str]:
     """For each capability ``plugin`` requires that an installed plugin will supply after the next restart,
     which plugin that is. Recorded with the release, so a boot can tell a need a plugin once met from one
     nothing ever supplied."""
     installed = installed_plugins(state)
     found: dict[str, str] = {}
     for capability in plugin.requires:
-        if capability in plugin.provides or capability.startswith(HOST_CAPABILITY_PREFIX):
+        if capability in plugin.provides or capability.startswith(
+            HOST_CAPABILITY_PREFIX
+        ):
             continue
         for held_id, (_held, held_row) in sorted(installed.items()):
             supplier = _manifest_in(held_row, "next")
             # Recorded whether or not the supplier is switched on (a new provider waits for its settings):
             # which needs are backed by a plugin is a fact about the release, and the boot judges whether
             # the supplier runs.
-            if held_id != owner_id and supplier is not None and capability in supplier.provides:
+            if (
+                held_id != owner_id
+                and supplier is not None
+                and capability in supplier.provides
+            ):
                 found[capability] = held_id
                 break
     return found
@@ -463,12 +585,19 @@ def _after_restart(installations: dict[str, Any], leaving: str) -> dict[str, Any
     otherwise on its active release. ``leaving`` is left out: it is the plugin whose release is being judged."""
     projected: dict[str, Any] = {}
     for pid, row in installations.items():
-        if str(pid) == leaving or not isinstance(row, dict) or row.get("state") == "removed":
+        if (
+            str(pid) == leaving
+            or not isinstance(row, dict)
+            or row.get("state") == "removed"
+        ):
             continue
         if row.get("staged_version") and isinstance(row.get("staged_manifest"), dict):
             after = dict(row)
-            after.update(active_version=row["staged_version"], manifest=row["staged_manifest"],
-                         supplied_by=row.get("staged_supplied_by") or {})
+            after.update(
+                active_version=row["staged_version"],
+                manifest=row["staged_manifest"],
+                supplied_by=row.get("staged_supplied_by") or {},
+            )
             after.pop("revoked", None)
             projected[str(pid)] = after
         elif row.get("active_version"):
@@ -476,8 +605,13 @@ def _after_restart(installations: dict[str, Any], leaving: str) -> dict[str, Any
     return projected
 
 
-def unsupplied_needs(state: dict[str, Any], plugin: PluginManifest, owner_id: str,
-                     recorded: Any = None, source_id: Any = None) -> list[str]:
+def unsupplied_needs(
+    state: dict[str, Any],
+    plugin: PluginManifest,
+    owner_id: str,
+    recorded: Any = None,
+    source_id: Any = None,
+) -> list[str]:
     """What ``plugin`` relies on that no plugin will supply, for a release that is about to come back.
 
     Judged the way ``supplier_map`` records a binding: on the release each supplier runs after the next restart,
@@ -498,23 +632,40 @@ def unsupplied_needs(state: dict[str, Any], plugin: PluginManifest, owner_id: st
     held: dict[str, PluginManifest] = {}
     running: dict[str, PluginManifest] = {}
     for pid, row in installations.items():
-        if str(pid) == owner_id or not isinstance(row, dict) or row.get("state") == "removed":
+        if (
+            str(pid) == owner_id
+            or not isinstance(row, dict)
+            or row.get("state") == "removed"
+        ):
             continue
         after = _manifest_in(row, "next")
         if after is None:
             continue
         held[str(pid)] = after
-        if (kind_of(row) in registered and _enabled(row) and not row.get("needs_repair")
-                and not _revoked_without_update(row) and str(pid) not in unmet):
+        if (
+            kind_of(row) in registered
+            and _enabled(row)
+            and not row.get("needs_repair")
+            and not _revoked_without_update(row)
+            and str(pid) not in unmet
+        ):
             running[str(pid)] = after
     own = [_parse(entry.get("manifest")) for entry in _source_entries(state, source_id)]
-    providable = {capability for found in (*own, *held.values()) if found is not None
-                  for capability in found.provides}
-    wanted = {capability for capability in (recorded or {}) if capability in plugin.requires}
+    providable = {
+        capability
+        for found in (*own, *held.values())
+        if found is not None
+        for capability in found.provides
+    }
+    wanted = {
+        capability for capability in (recorded or {}) if capability in plugin.requires
+    }
     wanted |= {capability for capability in plugin.requires if capability in providable}
     missing = []
     for capability in sorted(wanted):
-        if capability in plugin.provides or capability.startswith(HOST_CAPABILITY_PREFIX):
+        if capability in plugin.provides or capability.startswith(
+            HOST_CAPABILITY_PREFIX
+        ):
             continue
         if not any(capability in found.provides for found in running.values()):
             missing.append(capability)
@@ -535,7 +686,9 @@ def held_back_error(row: dict[str, Any]) -> str | None:
     return row.get("blocked_reason") if row.get("blocked") and _enabled(row) else None
 
 
-def unmet_needs(installations: dict[str, Any], enabled: dict[str, bool] | None = None) -> dict[str, list[str]]:
+def unmet_needs(
+    installations: dict[str, Any], enabled: dict[str, bool] | None = None
+) -> dict[str, list[str]]:
     """For each installation whose active release relies on a plugin that is not running, what is missing.
 
     Judged on the set that actually activated and is switched on. The plugin it extends must be that
@@ -548,22 +701,33 @@ def unmet_needs(installations: dict[str, Any], enabled: dict[str, bool] | None =
     plugin counts as switched on, for a change that has not been saved yet.
     """
     rows = {
-        str(pid): row for pid, row in installations.items()
-        if isinstance(row, dict) and row.get("active_version") and row.get("state") != "removed"
+        str(pid): row
+        for pid, row in installations.items()
+        if isinstance(row, dict)
+        and row.get("active_version")
+        and row.get("state") != "removed"
     }
     parsed = {pid: _parse(row.get("manifest")) for pid, row in rows.items()}
     candidates = {pid for pid, plugin in parsed.items() if plugin is not None}
     from .kinds import known_kinds, kind_of
 
     registered = set(known_kinds())
+
     # Only a plugin of a kind this Bazarr+ defines, switched on, is running to supply anything.
     def on(pid: str) -> bool:
-        return enabled[pid] if enabled is not None and pid in enabled else _enabled(rows[pid])
+        return (
+            enabled[pid]
+            if enabled is not None and pid in enabled
+            else _enabled(rows[pid])
+        )
 
     # A release the catalog revoked does not run either.
     suppliers = {
-        pid for pid in candidates
-        if kind_of(rows[pid]) in registered and on(pid) and not rows[pid].get("needs_repair")
+        pid
+        for pid in candidates
+        if kind_of(rows[pid]) in registered
+        and on(pid)
+        and not rows[pid].get("needs_repair")
         and not rows[pid].get("revoked")
     }
     blocked: dict[str, list[str]] = {}
@@ -574,13 +738,25 @@ def unmet_needs(installations: dict[str, Any], enabled: dict[str, bool] | None =
             missing = []
             if plugin.extends is not None:
                 parent_id = plugin.extends.plugin_id
-                parent = parsed.get(parent_id) if parent_id in suppliers and parent_id != pid else None
+                parent = (
+                    parsed.get(parent_id)
+                    if parent_id in suppliers and parent_id != pid
+                    else None
+                )
                 if parent is None or plugin.extends.capability not in parent.provides:
                     missing.append(f"{parent_id} ({plugin.extends.capability})")
-            for capability, recorded in sorted((rows[pid].get("supplied_by") or {}).items()):
-                if capability not in plugin.requires or has_external_binding(plugin, capability):
+            for capability, recorded in sorted(
+                (rows[pid].get("supplied_by") or {}).items()
+            ):
+                if capability not in plugin.requires or has_external_binding(
+                    plugin, capability
+                ):
                     continue
-                if not any(capability in parsed[sid].provides for sid in suppliers if sid != pid):
+                if not any(
+                    capability in parsed[sid].provides
+                    for sid in suppliers
+                    if sid != pid
+                ):
                     missing.append(f"{recorded} ({capability})")
             if missing:
                 newly[pid] = missing

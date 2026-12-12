@@ -50,7 +50,11 @@ export function filenameFromContentDisposition(
  * separator is returned unchanged.
  */
 export function basename(path: string): string {
-  const trimmed = path.replace(/[/\\]+$/, "");
+  let end = path.length;
+  while (end > 0 && (path[end - 1] === "/" || path[end - 1] === "\\")) {
+    end -= 1;
+  }
+  const trimmed = path.slice(0, end);
   const separator = Math.max(
     trimmed.lastIndexOf("/"),
     trimmed.lastIndexOf("\\"),

@@ -159,7 +159,9 @@ def environment_fingerprint(manifest: ValidatedManifest) -> str:
     requirement lines are sorted, so their order does not matter.
     """
     digest = hashlib.sha256()
-    for line in sorted({requirement.pip_line for requirement in manifest.dependency_requirements}):
+    for line in sorted(
+        {requirement.pip_line for requirement in manifest.dependency_requirements}
+    ):
         digest.update(line.encode("utf-8"))
         digest.update(b"\n")
     digest.update(sys.platform.encode("utf-8"))
@@ -176,7 +178,9 @@ def python_executable(env_path: str | os.PathLike[str]) -> Path:
 _PIP_CHECK_LIMIT = 60.0
 
 
-def _passes_pip_check(env_path: Path, deadline: float | None = None, provider_id: str = "") -> bool:
+def _passes_pip_check(
+    env_path: Path, deadline: float | None = None, provider_id: str = ""
+) -> bool:
     """Whether the environment's installed packages are consistent. Local only.
 
     ``deadline`` is the install's absolute ``time.monotonic()`` budget. The check
@@ -188,7 +192,9 @@ def _passes_pip_check(env_path: Path, deadline: float | None = None, provider_id
     if deadline is not None:
         left = deadline - time.monotonic()
         if left <= 0:
-            raise PluginEnvironmentError(f"Provider Hub install for {provider_id} exceeded its time budget")
+            raise PluginEnvironmentError(
+                f"Provider Hub install for {provider_id} exceeded its time budget"
+            )
         limit = min(limit, left)
     try:
         subprocess.run(
@@ -201,7 +207,9 @@ def _passes_pip_check(env_path: Path, deadline: float | None = None, provider_id
         )
     except subprocess.TimeoutExpired as error:
         if deadline is not None and time.monotonic() >= deadline:
-            raise PluginEnvironmentError(f"Provider Hub install for {provider_id} exceeded its time budget") from error
+            raise PluginEnvironmentError(
+                f"Provider Hub install for {provider_id} exceeded its time budget"
+            ) from error
         return False
     except (subprocess.SubprocessError, OSError):
         return False
@@ -220,7 +228,9 @@ def has_parent_reference(path: str | os.PathLike[str]) -> bool:
 BUNDLE_DIR = "bundles"
 
 
-def _validated_below(root, path, containers: tuple[str, ...], minimum_parts: int) -> Path | None:
+def _validated_below(
+    root, path, containers: tuple[str, ...], minimum_parts: int
+) -> Path | None:
     if has_parent_reference(path):
         return None
     candidate = Path(os.path.abspath(path))
@@ -249,7 +259,9 @@ def _validated_below(root, path, containers: tuple[str, ...], minimum_parts: int
     return candidate
 
 
-def validated_hub_path(root: str | os.PathLike[str], path: str | os.PathLike[str]) -> Path | None:
+def validated_hub_path(
+    root: str | os.PathLike[str], path: str | os.PathLike[str]
+) -> Path | None:
     """``path`` as an absolute path, if it is below the hub's own ``shared_envs`` or ``envs`` by real directories only.
 
     The path that comes back is the one to use: the check and whoever runs
@@ -262,7 +274,9 @@ def validated_hub_path(root: str | os.PathLike[str], path: str | os.PathLike[str
     return _validated_below(root, path, (SHARED_ENV_DIR, "envs"), 2)
 
 
-def validated_bundle_path(root: str | os.PathLike[str], path: str | os.PathLike[str] | None) -> Path | None:
+def validated_bundle_path(
+    root: str | os.PathLike[str], path: str | os.PathLike[str] | None
+) -> Path | None:
     """A plugin bundle directory from the state, if it is below the hub's ``bundles`` area by real directories only.
 
     The same rules as for environments (no ``..``, no symlinked component), and
@@ -276,7 +290,11 @@ def validated_bundle_path(root: str | os.PathLike[str], path: str | os.PathLike[
 
 def _read_nul_separated(path: str) -> list[str]:
     with open(path, "rb") as handle:
-        return [item.decode("utf-8", "replace") for item in handle.read().split(b"\0") if item]
+        return [
+            item.decode("utf-8", "replace")
+            for item in handle.read().split(b"\0")
+            if item
+        ]
 
 
 # A process in the middle of exec or exit is briefly unreadable; re-check such
@@ -333,7 +351,9 @@ def processes_using_directory(
     def started_at(pid: str) -> int | None:
         """The process's start time in clock ticks since boot, readable even when its other files are not."""
         try:
-            with open(os.path.join(proc, pid, "stat"), encoding="utf-8", errors="replace") as handle:
+            with open(
+                os.path.join(proc, pid, "stat"), encoding="utf-8", errors="replace"
+            ) as handle:
                 return int(handle.read().rsplit(")", 1)[1].split()[19])
         except (OSError, ValueError, IndexError):
             return None
@@ -350,7 +370,9 @@ def processes_using_directory(
                     return True
             except FileNotFoundError:
                 continue  # closed since the listing
-        with open(os.path.join(base, "maps"), encoding="utf-8", errors="replace") as maps:
+        with open(
+            os.path.join(base, "maps"), encoding="utf-8", errors="replace"
+        ) as maps:
             for line in maps:
                 fields = line.rstrip("\n").split(None, 5)
                 if len(fields) == 6 and under(fields[5]):
@@ -358,13 +380,18 @@ def processes_using_directory(
         # A symlinked venv's python is the host's python as far as the files
         # above go, so look at how it was started as well: the path it was
         # run by, and the environment it carries.
-        if any(under(argument) for argument in _read_nul_separated(os.path.join(base, "cmdline"))):
+        if any(
+            under(argument)
+            for argument in _read_nul_separated(os.path.join(base, "cmdline"))
+        ):
             return True
         for entry in _read_nul_separated(os.path.join(base, "environ")):
             key, _, value = entry.partition("=")
             if key in ("VIRTUAL_ENV", "PYTHONHOME") and under(value):
                 return True
-            if key in ("PATH", "PYTHONPATH") and any(under(item) for item in value.split(os.pathsep) if item):
+            if key in ("PATH", "PYTHONPATH") and any(
+                under(item) for item in value.split(os.pathsep) if item
+            ):
                 return True
         return False
 
@@ -381,9 +408,12 @@ def processes_using_directory(
                 return True  # the entry is gone (a missing file alone is not a missing process, and a pid can be reused)
             except OSError:
                 pass  # cannot tell, so it is not a confirmed exit
+
         def stat_fields() -> list[str]:
             """The stat fields after the command name, which may itself hold spaces and parentheses."""
-            with open(os.path.join(proc, name, "stat"), encoding="utf-8", errors="replace") as handle:
+            with open(
+                os.path.join(proc, name, "stat"), encoding="utf-8", errors="replace"
+            ) as handle:
                 return handle.read().rsplit(")", 1)[1].split()
 
         # A kernel thread has no executable, files or user memory to be using
@@ -393,6 +423,7 @@ def processes_using_directory(
                 return True
         except (OSError, IndexError, ValueError):
             pass  # cannot tell, so it is not a confirmed kernel thread
+
         # A zombie whose only thread is the leader has released its files and
         # memory, but its entry stays until it is reaped and reads as missing.
         # The state and start time are read before and after the task list, so
@@ -434,7 +465,9 @@ def processes_using_directory(
             # later; the desktop session, the agents and the like that were
             # already running cannot be). Unknown counts as possibly ours and newer.
             began = started_at(name)
-            if owned is not False and (began is None or my_start is None or began >= my_start):
+            if owned is not False and (
+                began is None or my_start is None or began >= my_start
+            ):
                 if stuck is not None and began is not None and (name, began) in stuck:
                     return True  # unreadable through the re-checks a moment ago in this pass
                 unreadable.append(name)
@@ -524,7 +557,9 @@ def _link_target_trusted(env_dir: Path, python_path: Path) -> bool:
     return False
 
 
-def validated_interpreter(root: str | os.PathLike[str], python_path: str | os.PathLike[str]) -> Path | None:
+def validated_interpreter(
+    root: str | os.PathLike[str], python_path: str | os.PathLike[str]
+) -> Path | None:
     """The interpreter path to run, if it is one the hub built and may run; otherwise None.
 
     The environment directory must be the hub's own (see ``validated_hub_path``),
@@ -552,7 +587,9 @@ def validated_interpreter(root: str | os.PathLike[str], python_path: str | os.Pa
     return interpreter if _link_target_trusted(env_dir, interpreter) else None
 
 
-def interpreter_inside_hub(root: str | os.PathLike[str], python_path: str | os.PathLike[str]) -> bool:
+def interpreter_inside_hub(
+    root: str | os.PathLike[str], python_path: str | os.PathLike[str]
+) -> bool:
     return validated_interpreter(root, python_path) is not None
 
 
@@ -590,7 +627,11 @@ class PluginEnvironment:
         return validated_hub_path(self.root, entry["path"])
 
     def _fresh_path(self, manifest: ValidatedManifest) -> Path:
-        return self.root / SHARED_ENV_DIR / f"{self._fingerprint(manifest)}-{uuid.uuid4().hex[:8]}"
+        return (
+            self.root
+            / SHARED_ENV_DIR
+            / f"{self._fingerprint(manifest)}-{uuid.uuid4().hex[:8]}"
+        )
 
     def install(
         self,
@@ -645,13 +686,20 @@ class PluginEnvironment:
                 f"Provider Hub install for {manifest.provider_id} timed out waiting for another install of the same dependencies"
             )
         try:
-            return self._install_locked(manifest, deadline, rebuild, wheels_dir, cache_only=cache_only)
+            return self._install_locked(
+                manifest, deadline, rebuild, wheels_dir, cache_only=cache_only
+            )
         finally:
             lock.release()
 
     def _install_locked(
-        self, manifest: ValidatedManifest, deadline: float | None, rebuild: bool, wheels_dir: Path | None = None,
-        *, cache_only: bool = False,
+        self,
+        manifest: ValidatedManifest,
+        deadline: float | None,
+        rebuild: bool,
+        wheels_dir: Path | None = None,
+        *,
+        cache_only: bool = False,
     ) -> Path:
         canonical = self.path_for(manifest)
         # Read the record, look at the canonical directory and pin in one step
@@ -659,7 +707,11 @@ class PluginEnvironment:
         # cannot vanish in between.
         with _ENV_LOCK:
             reusable = self._recorded_path(manifest)
-            if reusable is None and self._inside_hub(canonical) and self._is_complete(canonical):
+            if (
+                reusable is None
+                and self._inside_hub(canonical)
+                and self._is_complete(canonical)
+            ):
                 reusable = canonical
             if reusable is not None and python_executable(reusable).exists():
                 # An interpreter that leads outside the hub is never reused or run for the check.
@@ -668,23 +720,43 @@ class PluginEnvironment:
             if reusable is not None:
                 _pin(reusable)
             canonical_free = not os.path.lexists(canonical)
-        if not rebuild and reusable is not None and python_executable(reusable).exists() and _passes_pip_check(
-                reusable, deadline, manifest.provider_id):
+        if (
+            not rebuild
+            and reusable is not None
+            and python_executable(reusable).exists()
+            and _passes_pip_check(reusable, deadline, manifest.provider_id)
+        ):
             return reusable
         if cache_only and manifest.dependency_requirements and wheels_dir is None:
-            raise PluginEnvironmentError(f"No verified offline dependencies are cached for {manifest.provider_id}")
+            raise PluginEnvironmentError(
+                f"No verified offline dependencies are cached for {manifest.provider_id}"
+            )
         if rebuild:
-            return self._build(manifest, deadline, self._fresh_path(manifest), wheels_dir)
+            return self._build(
+                manifest, deadline, self._fresh_path(manifest), wheels_dir
+            )
         if reusable is None:
-            return self._build(manifest, deadline, canonical if canonical_free else self._fresh_path(manifest), wheels_dir)
+            return self._build(
+                manifest,
+                deadline,
+                canonical if canonical_free else self._fresh_path(manifest),
+                wheels_dir,
+            )
         return self._build(manifest, deadline, self._fresh_path(manifest), wheels_dir)
 
     @staticmethod
     def _is_complete(env_path: Path) -> bool:
-        return python_executable(env_path).exists() and (env_path / COMPLETE_MARKER).is_file()
+        return (
+            python_executable(env_path).exists()
+            and (env_path / COMPLETE_MARKER).is_file()
+        )
 
     def _build(
-        self, manifest: ValidatedManifest, deadline: float | None, env_path: Path, wheels_dir: Path | None = None
+        self,
+        manifest: ValidatedManifest,
+        deadline: float | None,
+        env_path: Path,
+        wheels_dir: Path | None = None,
     ) -> Path:
         """Build ``env_path``. ``deadline`` is the install's absolute ``time.monotonic()`` budget.
 
@@ -702,7 +774,9 @@ class PluginEnvironment:
             return left
 
         if not self._inside_hub(env_path):
-            raise PluginEnvironmentError(f"Provider Hub will not build an environment outside its own directory: {env_path}")
+            raise PluginEnvironmentError(
+                f"Provider Hub will not build an environment outside its own directory: {env_path}"
+            )
         with _ENV_LOCK:
             _pin(env_path)
         # A directory is only ever built once. One that is already there belongs
@@ -735,7 +809,11 @@ class PluginEnvironment:
             if manifest.dependency_requirements:
                 requirements_path = env_path / "requirements.txt"
                 requirements_path.write_text(
-                    "\n".join(requirement.pip_line for requirement in manifest.dependency_requirements) + "\n",
+                    "\n".join(
+                        requirement.pip_line
+                        for requirement in manifest.dependency_requirements
+                    )
+                    + "\n",
                     encoding="utf-8",
                 )
                 cmd = [
@@ -753,7 +831,13 @@ class PluginEnvironment:
                 }
                 if wheels_dir is None:
                     cmd += ["--prefer-binary", "-r", str(requirements_path)]
-                    subprocess.run(cmd, check=True, env=env, cwd=str(env_path), timeout=_remaining())
+                    subprocess.run(
+                        cmd,
+                        check=True,
+                        env=env,
+                        cwd=str(env_path),
+                        timeout=_remaining(),
+                    )
                 else:
                     # The bundle's own wheels and nothing else: no index, no pip configuration that could add
                     # one, no source builds and no resolution. The lock is the whole closure, and the wheels'
@@ -771,8 +855,13 @@ class PluginEnvironment:
                     env["PIP_CONFIG_FILE"] = os.devnull
                     try:
                         subprocess.run(
-                            cmd, check=True, env=env, cwd=str(env_path), timeout=_remaining(),
-                            capture_output=True, text=True,
+                            cmd,
+                            check=True,
+                            env=env,
+                            cwd=str(env_path),
+                            timeout=_remaining(),
+                            capture_output=True,
+                            text=True,
                         )
                     except subprocess.CalledProcessError as error:
                         tail = " ".join((error.stderr or "").strip().splitlines()[-3:])

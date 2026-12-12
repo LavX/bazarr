@@ -6,14 +6,8 @@ import {
   useRef,
   useState,
 } from "react";
-import { useNavigate } from "react-router";
 import { SliderProps } from "@mantine/core";
 import { SelectorOption, SelectorProps } from "@/components";
-
-export function useGotoHomepage() {
-  const navigate = useNavigate();
-  return useCallback(() => navigate("/"), [navigate]);
-}
 
 export function useSelectorOptions<T>(
   options: readonly T[],

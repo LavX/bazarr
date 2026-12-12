@@ -25,17 +25,32 @@ from .migration import (
     can_shadow_built_in_provider,
     validation_built_in_provider_ids,
 )
-from .protocol import candidate_from_worker, language_to_payload, video_to_payload, worker_download_to_content
+from .protocol import (
+    candidate_from_worker,
+    language_to_payload,
+    video_to_payload,
+    worker_download_to_content,
+)
 from .state import (
-    OFFICIAL_CATALOG_REPO, OFFICIAL_CATALOG_SOURCE_ID, active_installations, blocked_installations, load_state,
+    OFFICIAL_CATALOG_REPO,
+    OFFICIAL_CATALOG_SOURCE_ID,
+    active_installations,
+    blocked_installations,
+    load_state,
     provider_hub_dir,
 )
 from . import leases, runtime_status
 from .env_registry import env_dir_of
 from .venv import hold_environment, validated_bundle_path, validated_interpreter
 from .worker import (
-    ProviderWorkerClient, RequestNotAdmitted, SourceMediaRefused, WorkerBusy, WorkerCancelled, WorkerError,
-    release_when_gone, worker_command,
+    ProviderWorkerClient,
+    RequestNotAdmitted,
+    SourceMediaRefused,
+    WorkerBusy,
+    WorkerCancelled,
+    WorkerError,
+    release_when_gone,
+    worker_command,
 )
 
 logger = logging.getLogger(__name__)
@@ -64,8 +79,9 @@ def _coerce_timeout(value):
     return timeout
 
 
-def _consume_runtime_events(provider_id, result, request_generation,
-                            request_configuration_generation):
+def _consume_runtime_events(
+    provider_id, result, request_generation, request_configuration_generation
+):
     result_generation = getattr(result, "status_generation", None)
     result_configuration_generation = getattr(
         result, "status_configuration_generation", None
@@ -90,7 +106,10 @@ def _global_worker_timeout():
     default if settings are unavailable or the value is missing/invalid."""
     try:
         from app.config import settings
-        value = _coerce_timeout(getattr(settings.general, "provider_hub_worker_timeout", None))
+
+        value = _coerce_timeout(
+            getattr(settings.general, "provider_hub_worker_timeout", None)
+        )
     except Exception:
         return _DEFAULT_GLOBAL_WORKER_TIMEOUT
     return value or _DEFAULT_GLOBAL_WORKER_TIMEOUT
@@ -115,7 +134,10 @@ def revoke_untrusted_host_calls() -> None:
     from .capabilities import live_trust
 
     with _PROXY_LOCK:
-        held = {provider_id: list(clients) for provider_id, clients in _HOST_CALL_CLIENTS.items()}
+        held = {
+            provider_id: list(clients)
+            for provider_id, clients in _HOST_CALL_CLIENTS.items()
+        }
     for provider_id, clients in held.items():
         if clients and not live_trust(provider_id):
             for client in clients:
@@ -152,7 +174,9 @@ class HubProxyProvider(Provider):
         # global default backstop (see _request_timeout) applies instead of a
         # hardcoded value.
         self.timeout = _coerce_timeout(timeout)
-        self.worker_client = worker_client or getattr(self.__class__, "worker_client", None)
+        self.worker_client = worker_client or getattr(
+            self.__class__, "worker_client", None
+        )
         self.pooled_worker = self.pooled_worker and self.worker_client is None
         self.config = config
         self._worker_slot = None
@@ -194,9 +218,14 @@ class HubProxyProvider(Provider):
                 if self._lease_owner is None:
                     self._lease_owner = f"{self.provider_name}#{next(_LEASE_OWNERS)}"
                 owner = self._lease_owner
-            return CallLeases.for_provider(self.provider_name, getattr(self.__class__, "manifest", None), owner)
+            return CallLeases.for_provider(
+                self.provider_name, getattr(self.__class__, "manifest", None), owner
+            )
         except Exception:
-            logger.exception("Provider Hub: could not prepare the service leases of %s", self.provider_name)
+            logger.exception(
+                "Provider Hub: could not prepare the service leases of %s",
+                self.provider_name,
+            )
             return CallLeases(self.provider_name, {}, [], "")
 
     @contextlib.contextmanager
@@ -210,7 +239,10 @@ class HubProxyProvider(Provider):
         What it yields is the call's service leases: the request's configuration comes from ``call.config`` and the
         leases are given back when the call ends, whatever way it ends.
         """
-        from subliminal_patch.core import ProviderCallInterruptedError, ProviderRetiredError
+        from subliminal_patch.core import (
+            ProviderCallInterruptedError,
+            ProviderRetiredError,
+        )
 
         with _PROXY_LOCK:
             if self._retired:
@@ -241,7 +273,10 @@ class HubProxyProvider(Provider):
             except Exception:
                 # The drain holds the environment until the worker has exited,
                 # so a failed stop here keeps it pinned rather than freeing it.
-                logger.exception("Provider Hub: could not stop the worker of a replaced %s", self.provider_name)
+                logger.exception(
+                    "Provider Hub: could not stop the worker of a replaced %s",
+                    self.provider_name,
+                )
             finally:
                 release()
 
@@ -265,7 +300,9 @@ class HubProxyProvider(Provider):
         try:
             self._shutdown_worker()
         except Exception:
-            logger.exception("Provider Hub: could not stop the worker of %s", self.provider_name)
+            logger.exception(
+                "Provider Hub: could not stop the worker of %s", self.provider_name
+            )
         finally:
             # A call that was cut never reached its own release. Nothing of an ended instance keeps a service.
             if self._lease_owner is not None:
@@ -286,10 +323,15 @@ class HubProxyProvider(Provider):
         manifest = getattr(self.__class__, "manifest", None)
         if manifest is None:
             return None
-        if (manifest.schema_version == 1 and self.provider_name == "embeddedsubtitles"
-                and manifest.source_repo.casefold() == OFFICIAL_CATALOG_REPO.casefold()):
+        if (
+            manifest.schema_version == 1
+            and self.provider_name == "embeddedsubtitles"
+            and manifest.source_repo.casefold() == OFFICIAL_CATALOG_REPO.casefold()
+        ):
             return 1
-        if manifest.schema_version == 2 and "media_read" in (manifest.raw.get("permissions") or ()):
+        if manifest.schema_version == 2 and "media_read" in (
+            manifest.raw.get("permissions") or ()
+        ):
             return 2
         return None
 
@@ -306,10 +348,18 @@ class HubProxyProvider(Provider):
         active_manifest = row.get("manifest") if row else None
         if not isinstance(active_manifest, dict) or row.get("enabled") is False:
             return None
-        if str(active_manifest.get("bundle_sha256", "")).lower() != manifest.bundle_sha256:
+        if (
+            str(active_manifest.get("bundle_sha256", "")).lower()
+            != manifest.bundle_sha256
+        ):
             return None
-        if permission == 1 and (row.get("origin") != "catalog" or row.get("source_id") != OFFICIAL_CATALOG_SOURCE_ID
-                                or not can_shadow_built_in_provider(self.provider_name, row.get("trusted") is True)):
+        if permission == 1 and (
+            row.get("origin") != "catalog"
+            or row.get("source_id") != OFFICIAL_CATALOG_SOURCE_ID
+            or not can_shadow_built_in_provider(
+                self.provider_name, row.get("trusted") is True
+            )
+        ):
             return None
         if permission == 2:
             permissions = active_manifest.get("permissions")
@@ -317,7 +367,9 @@ class HubProxyProvider(Provider):
                 return None
         return source_media_file(context)
 
-    def _gated_request(self, op, request, timeout, *, source_context=None, consume_source_reply=None):
+    def _gated_request(
+        self, op, request, timeout, *, source_context=None, consume_source_reply=None
+    ):
         # The worker cannot raise what the pool catches, so its refusals
         # are translated here. Imported late: some suites stub subliminal_patch.
         # Source authorization is resolved after the request gets its turn.
@@ -332,12 +384,15 @@ class HubProxyProvider(Provider):
             return self._worker().request(op, request, timeout=timeout, **options)
         except SourceMediaRefused as error:
             from subliminal_patch.core import ProviderItemExcludedError
+
             raise ProviderItemExcludedError(self.provider_name, str(error)) from error
         except RequestNotAdmitted as error:
             from subliminal_patch.core import ProviderExcludedWhileQueuedError
+
             raise ProviderExcludedWhileQueuedError(self.provider_name) from error
         except WorkerBusy as error:
             from subliminal_patch.core import ProviderBusyError
+
             raise ProviderBusyError(self.provider_name) from error
 
     @classmethod
@@ -373,10 +428,15 @@ class HubProxyProvider(Provider):
         from .capabilities import host_call_handlers, live_trust
 
         # The grant follows the installation's live trust record.
-        host_calls = host_call_handlers(SimpleNamespace(
-            provider_id=self.provider_name,
-            manifest=getattr(getattr(self.__class__, "manifest", None), "raw", None),
-            trusted=live_trust(self.provider_name)))
+        host_calls = host_call_handlers(
+            SimpleNamespace(
+                provider_id=self.provider_name,
+                manifest=getattr(
+                    getattr(self.__class__, "manifest", None), "raw", None
+                ),
+                trusted=live_trust(self.provider_name),
+            )
+        )
         self.worker_client = ProviderWorkerClient(
             worker_command(python_path, runner),
             cwd=bundle_path,
@@ -392,7 +452,9 @@ class HubProxyProvider(Provider):
             host_calls=host_calls,
         )
         if host_calls:
-            _HOST_CALL_CLIENTS.setdefault(self.provider_name, weakref.WeakSet()).add(self.worker_client)
+            _HOST_CALL_CLIENTS.setdefault(self.provider_name, weakref.WeakSet()).add(
+                self.worker_client
+            )
         return self.worker_client
 
     @contextlib.contextmanager
@@ -414,10 +476,17 @@ class HubProxyProvider(Provider):
             if self._worker_slot is None:
                 pool = provider_worker_pool()
                 key = f"{self.provider_name}#{id(self)}"
-                pool.register(WorkerDefinition(
-                    key, kind="subtitle_provider", runtime=runtime, cap_key=self.provider_name,
-                    writes_data=bool(getattr(self.__class__, "worker_data_env", {})),
-                ))
+                pool.register(
+                    WorkerDefinition(
+                        key,
+                        kind="subtitle_provider",
+                        runtime=runtime,
+                        cap_key=self.provider_name,
+                        writes_data=bool(
+                            getattr(self.__class__, "worker_data_env", {})
+                        ),
+                    )
+                )
                 self._worker_slot = pool, key
             pool, key = self._worker_slot
         try:
@@ -449,8 +518,16 @@ class HubProxyProvider(Provider):
             if getattr(self.__class__, "uses_seed", False):
                 from .seed import resolve_paths
 
-                if resolve_paths(provider_hub_dir(), manifest.raw, bundle_path, self.python_path,
-                                 require_signed=self.signed_seed) is None:
+                if (
+                    resolve_paths(
+                        provider_hub_dir(),
+                        manifest.raw,
+                        bundle_path,
+                        self.python_path,
+                        require_signed=self.signed_seed,
+                    )
+                    is None
+                ):
                     raise ValueError("the catalog runtime seed no longer verifies")
             else:
                 verify_bundle_tree(manifest, bundle_path)
@@ -460,8 +537,12 @@ class HubProxyProvider(Provider):
 
                 mark_needs_repair(self.provider_name)
             except Exception:
-                logger.exception("Provider Hub: could not flag %s for repair", self.provider_name)
-            raise WorkerError(f"the bundle of {self.provider_name} does not match its manifest: {error}") from error
+                logger.exception(
+                    "Provider Hub: could not flag %s for repair", self.provider_name
+                )
+            raise WorkerError(
+                f"the bundle of {self.provider_name} does not match its manifest: {error}"
+            ) from error
 
     def _request_timeout(self):
         # The host deadline must never fire before the worker's own per-operation
@@ -505,26 +586,44 @@ class HubProxyProvider(Provider):
 
         try:
             state = load_state()
-            row = live_row(cls.provider_name, installations=state.get("installations") or {})
+            row = live_row(
+                cls.provider_name, installations=state.get("installations") or {}
+            )
             # An installation can retain the trust flags of an update that never ran.
-            if (row is None or row.get("state") != "active" or row.get("enabled") is False
-                    or row.get("trusted") is not True or row.get("origin") != "catalog"
-                    or row.get("source_id") != OFFICIAL_CATALOG_SOURCE_ID
-                    or row.get("active_version") != cls.manifest.version):
+            if (
+                row is None
+                or row.get("state") != "active"
+                or row.get("enabled") is False
+                or row.get("trusted") is not True
+                or row.get("origin") != "catalog"
+                or row.get("source_id") != OFFICIAL_CATALOG_SOURCE_ID
+                or row.get("active_version") != cls.manifest.version
+            ):
                 return False
             manifest = row.get("manifest")
-            if not isinstance(manifest, dict) or str(manifest.get("bundle_sha256", "")).lower() != cls.release_key:
+            if (
+                not isinstance(manifest, dict)
+                or str(manifest.get("bundle_sha256", "")).lower() != cls.release_key
+            ):
                 return False
             commit = _official_active_commit(state, cls.provider_name, row)
             if commit is None or commit != cls.manifest.source_commit.lower():
                 return False
-            source = (state.get("catalog_sources") or {}).get(OFFICIAL_CATALOG_SOURCE_ID)
-            return (isinstance(source, dict) and source.get("official") is True
-                    and source.get("enabled") is True and source.get("trusted") is True
-                    and _has_confirmed_official_ancestry(state, commit)
-                    and catalog_feed.supply_refusal(state, source) is None)
+            source = (state.get("catalog_sources") or {}).get(
+                OFFICIAL_CATALOG_SOURCE_ID
+            )
+            return (
+                isinstance(source, dict)
+                and source.get("official") is True
+                and source.get("enabled") is True
+                and source.get("trusted") is True
+                and _has_confirmed_official_ancestry(state, commit)
+                and catalog_feed.supply_refusal(state, source) is None
+            )
         except Exception as error:
-            logger.warning("Could not read Provider Hub ID provenance (%s)", type(error).__name__)
+            logger.warning(
+                "Could not read Provider Hub ID provenance (%s)", type(error).__name__
+            )
             return False
 
     def list_subtitles(self, video, languages):
@@ -541,7 +640,12 @@ class HubProxyProvider(Provider):
         }
         with self._operation() as call:
             request["config"] = call.config(self.config)
-            result = self._gated_request("search", request, timeout, source_context=getattr(video, "source_context", None))
+            result = self._gated_request(
+                "search",
+                request,
+                timeout,
+                source_context=getattr(video, "source_context", None),
+            )
         _consume_runtime_events(
             self.provider_name,
             result,
@@ -552,7 +656,9 @@ class HubProxyProvider(Provider):
         for item in result.payload.get("candidates", []):
             subtitle = candidate_from_worker(self.provider_name, item)
             if self._registered_from_official_catalog:
-                subtitle._official_catalog_ids_allowed = self._official_catalog_ids_allowed
+                subtitle._official_catalog_ids_allowed = (
+                    self._official_catalog_ids_allowed
+                )
             subtitle.source_context = getattr(video, "source_context", None)
             # Request context belongs to this candidate, separate from provider
             # display metadata and opaque payloads used for scoring and download.
@@ -608,16 +714,32 @@ class HubProxyProvider(Provider):
                 status_configuration_generation,
             )
             worker_download_to_content(
-                subtitle, result.payload,
-                select_member_cb=lambda members: select_member(build_selector_payload(members), timeout=timeout).payload,
+                subtitle,
+                result.payload,
+                select_member_cb=lambda members: (
+                    select_member(
+                        build_selector_payload(members), timeout=timeout
+                    ).payload
+                ),
             )
 
         source_context = getattr(subtitle, "source_context", None)
         if source_context is not None and self._source_media_permission() is not None:
-            self._gated_request("download", request, timeout, source_context=source_context, consume_source_reply=consume)
+            self._gated_request(
+                "download",
+                request,
+                timeout,
+                source_context=source_context,
+                consume_source_reply=consume,
+            )
         else:
             result = self._gated_request("download", request, timeout)
-            consume(result, lambda payload, timeout: self._worker().select_archive_member(payload, timeout=timeout))
+            consume(
+                result,
+                lambda payload, timeout: self._worker().select_archive_member(
+                    payload, timeout=timeout
+                ),
+            )
         return True
 
 
@@ -637,7 +759,8 @@ def _languages_from_manifest(manifest):
                 # whole provider during registration: skip it, keep the valid ones.
                 logging.getLogger(__name__).warning(
                     "Provider Hub: skipping unsupported language %r in manifest for %s",
-                    code, getattr(manifest, "provider_id", "?"),
+                    code,
+                    getattr(manifest, "provider_id", "?"),
                 )
     return languages
 
@@ -647,7 +770,8 @@ def _make_provider_class(manifest, worker_client=None, installation=None):
         "provider_name": manifest.provider_id,
         "languages": _languages_from_manifest(manifest),
         "video_types": tuple(
-            item for media in manifest.supported_media
+            item
+            for media in manifest.supported_media
             for item in ((Movie,) if media == "movie" else (Episode,))
         ),
         "manifest": manifest,
@@ -667,8 +791,11 @@ def _make_provider_class(manifest, worker_client=None, installation=None):
 
         root = provider_hub_dir()
         data_key = getattr(installation, "active_data_key", None)
-        data = (datadir.release_path(root, manifest.provider_id, data_key) if data_key
-                else datadir.legacy_path(root, manifest.provider_id, manifest.raw))
+        data = (
+            datadir.release_path(root, manifest.provider_id, data_key)
+            if data_key
+            else datadir.legacy_path(root, manifest.provider_id, manifest.raw)
+        )
         if data is not None:
             attrs["worker_data_env"] = {"BAZARR_PLUGIN_DATA_DIR": str(data)}
 
@@ -676,27 +803,46 @@ def _make_provider_class(manifest, worker_client=None, installation=None):
             from .seed import resolve_paths
 
             signed_seed = getattr(installation, "active_signed_seed", False)
-            resolved = resolve_paths(root, manifest.raw, installation.active_path, installation.python_path,
-                                     require_signed=signed_seed)
+            resolved = resolve_paths(
+                root,
+                manifest.raw,
+                installation.active_path,
+                installation.python_path,
+                require_signed=signed_seed,
+            )
             if resolved is None:
-                raise ValueError("the installed bundle and interpreter are not a valid runtime pair")
+                raise ValueError(
+                    "the installed bundle and interpreter are not a valid runtime pair"
+                )
             bundle, interpreter = resolved
-            attrs.update(bundle_path=str(bundle), python_path=str(interpreter),
-                         uses_seed=validated_bundle_path(root, bundle) is None,
-                         signed_seed=signed_seed, pooled_worker=signed_seed and worker_client is None)
+            attrs.update(
+                bundle_path=str(bundle),
+                python_path=str(interpreter),
+                uses_seed=validated_bundle_path(root, bundle) is None,
+                signed_seed=signed_seed,
+                pooled_worker=signed_seed and worker_client is None,
+            )
         elif installation.active_path:
             bundle = validated_bundle_path(root, installation.active_path)
             if bundle is None:
-                raise ValueError(f"the bundle {installation.active_path} is not one of the hub's bundles")
+                raise ValueError(
+                    f"the bundle {installation.active_path} is not one of the hub's bundles"
+                )
             attrs["bundle_path"] = str(bundle)
         elif getattr(installation, "python_path", None):
             interpreter = validated_interpreter(root, installation.python_path)
             if interpreter is None:
                 # Never run a plugin from an interpreter the hub did not build.
-                raise ValueError(f"the interpreter {installation.python_path} is not one of the hub's environments")
+                raise ValueError(
+                    f"the interpreter {installation.python_path} is not one of the hub's environments"
+                )
             # The validated path is the one that is run, not the stored string.
             attrs["python_path"] = str(interpreter)
-    return type(f"{manifest.provider_id.title().replace('_', '')}HubProvider", (HubProxyProvider,), attrs)
+    return type(
+        f"{manifest.provider_id.title().replace('_', '')}HubProvider",
+        (HubProxyProvider,),
+        attrs,
+    )
 
 
 # Providers an installation exists for but whose class could not be registered the
@@ -741,8 +887,11 @@ def settings_cleanup_plan(
         return list(enabled_providers), list(disabled_providers), []
     keep = set(existing_providers) | set(incomplete)
     stale = sorted(
-        provider_id for provider_id in retired_provider_ids
-        if provider_id not in existing_providers and provider_id not in incomplete and has_section(provider_id)
+        provider_id
+        for provider_id in retired_provider_ids
+        if provider_id not in existing_providers
+        and provider_id not in incomplete
+        and has_section(provider_id)
     )
     return (
         [item for item in enabled_providers if item in keep],
@@ -781,7 +930,10 @@ def register_active_provider_classes(installations=None) -> list[str]:
         trusted = bool(getattr(installation, "trusted", False))
         shadows_builtin = provider_id in built_in_provider_ids
         if shadows_builtin and not can_shadow_built_in_provider(provider_id, trusted):
-            logger.warning("Skipping Provider Hub provider %s because it shadows a built-in provider", provider_id)
+            logger.warning(
+                "Skipping Provider Hub provider %s because it shadows a built-in provider",
+                provider_id,
+            )
             continue
         signed_seed = getattr(installation, "active_signed_seed", False)
         if signed_seed and (startup_disabled() or signed_provider_ids() is None):
@@ -798,7 +950,9 @@ def register_active_provider_classes(installations=None) -> list[str]:
                 allow_local_source=(getattr(installation, "origin", None) == "local"),
             )
         except ManifestValidationError:
-            logger.exception("Skipping invalid Provider Hub manifest for %s", provider_id)
+            logger.exception(
+                "Skipping invalid Provider Hub manifest for %s", provider_id
+            )
             _note_registration(provider_id, False)
             continue
 
@@ -809,7 +963,10 @@ def register_active_provider_classes(installations=None) -> list[str]:
             # provider that shadows a built-in, the built-in must stay in place rather
             # than be left deleted (provider_registry.register overwrites in place, so
             # no explicit delete is needed on the success path).
-            logger.exception("Skipping Provider Hub provider %s because its proxy class could not be built", provider_id)
+            logger.exception(
+                "Skipping Provider Hub provider %s because its proxy class could not be built",
+                provider_id,
+            )
             _note_registration(provider_id, False)
             if signed_seed:
                 _suspend_signed_seed(provider_id)
@@ -819,7 +976,9 @@ def register_active_provider_classes(installations=None) -> list[str]:
 
                 mark_needs_repair(provider_id)
             except Exception:
-                logger.exception("Provider Hub: could not flag %s for repair", provider_id)
+                logger.exception(
+                    "Provider Hub: could not flag %s for repair", provider_id
+                )
             continue
         with _REGISTRY_GUARD:
             replaced = provider_registry[manifest.provider_id]
@@ -827,8 +986,13 @@ def register_active_provider_classes(installations=None) -> list[str]:
                 # A built-in provider this plugin takes the id of: kept, so detaching the plugin restores it.
                 _SHADOWED_BUILT_INS[manifest.provider_id] = replaced
             preserve_backoff = signed_seed and (
-                replaced is None or not issubclass(replaced, HubProxyProvider) or replaced.signed_seed)
-            provider_registry.register(manifest.provider_id, provider_cls, preserve_backoff=preserve_backoff)
+                replaced is None
+                or not issubclass(replaced, HubProxyProvider)
+                or replaced.signed_seed
+            )
+            provider_registry.register(
+                manifest.provider_id, provider_cls, preserve_backoff=preserve_backoff
+            )
             _REGISTERED_PROVIDER_HUB_IDS.add(manifest.provider_id)
             _WITHDRAWN_PROVIDER_IDS.discard(manifest.provider_id)
         _note_registration(provider_id, True)
@@ -843,7 +1007,9 @@ def register_active_provider_classes(installations=None) -> list[str]:
 
 def register_provider_class(provider_id: str) -> bool:
     """Register (or replace) the active HubProxyProvider class for a single provider id."""
-    matches = [item for item in active_installations() if item.provider_id == provider_id]
+    matches = [
+        item for item in active_installations() if item.provider_id == provider_id
+    ]
     if not matches:
         return False
     registered = register_active_provider_classes(installations=matches[:1])
@@ -870,7 +1036,9 @@ class Unregistered:
     restored_built_in: bool = False
 
 
-def unregister_provider_class(provider_id: str, *, preserve_backoff: bool = False) -> Unregistered:
+def unregister_provider_class(
+    provider_id: str, *, preserve_backoff: bool = False
+) -> Unregistered:
     """Take a plugin's class out of the provider registry. Searches that start afterwards do not see it.
 
     A plugin that took over a built-in provider's id gives it back: the class it replaced was saved when it
@@ -887,9 +1055,13 @@ def unregister_provider_class(provider_id: str, *, preserve_backoff: bool = Fals
 
         _REGISTERED_PROVIDER_HUB_IDS.discard(provider_id)
         if built_in is not None:
-            provider_registry.register(provider_id, built_in, preserve_backoff=preserve_backoff)
+            provider_registry.register(
+                provider_id, built_in, preserve_backoff=preserve_backoff
+            )
         else:
-            provider_registry.unregister(provider_id, expected=current, preserve_backoff=preserve_backoff)
+            provider_registry.unregister(
+                provider_id, expected=current, preserve_backoff=preserve_backoff
+            )
             _WITHDRAWN_PROVIDER_IDS.add(provider_id)
         return Unregistered(removed=True, restored_built_in=built_in is not None)
 
@@ -897,7 +1069,10 @@ def unregister_provider_class(provider_id: str, *, preserve_backoff: bool = Fals
 def is_withdrawn(provider_id: str) -> bool:
     """Whether a plugin was detached from this provider id while Bazarr+ ran, and nothing serves it now."""
     with _REGISTRY_GUARD:
-        return provider_id in _WITHDRAWN_PROVIDER_IDS and provider_registry[provider_id] is None
+        return (
+            provider_id in _WITHDRAWN_PROVIDER_IDS
+            and provider_registry[provider_id] is None
+        )
 
 
 def release_provider_id(provider_id: str, *, preserve_backoff: bool = False) -> int:
@@ -917,14 +1092,18 @@ def release_provider_id(provider_id: str, *, preserve_backoff: bool = False) -> 
         if not preserve_backoff:
             forget_provider_throttle(provider_id)
     except Exception:
-        logger.exception("Provider Hub: could not read the settings of %s for the pools", provider_id)
+        logger.exception(
+            "Provider Hub: could not read the settings of %s for the pools", provider_id
+        )
     if not preserve_backoff:
         try:
             from subliminal_patch.provider_health import get_tracker
 
             get_tracker().forget(provider_id)
         except Exception:
-            logger.exception("Provider Hub: could not clear the health record of %s", provider_id)
+            logger.exception(
+                "Provider Hub: could not clear the health record of %s", provider_id
+            )
     try:
         from subliminal_patch.core import live_provider_pools
     except ImportError:
@@ -939,7 +1118,9 @@ def release_provider_id(provider_id: str, *, preserve_backoff: bool = False) -> 
             else:
                 pool.forget_provider_config(provider_id, own)
         except Exception:
-            logger.exception("Provider Hub: could not clear what a pool holds for %s", provider_id)
+            logger.exception(
+                "Provider Hub: could not clear what a pool holds for %s", provider_id
+            )
     _retire_built_in_instances(provider_id, live_provider_pools)
     return forgot
 
@@ -959,7 +1140,9 @@ def _retire_built_in_instances(provider_id: str, live_provider_pools) -> None:
         try:
             pool.retire_built_in(provider_id)
         except Exception:
-            logger.exception("Provider Hub: could not retire a built-in %s of a pool", provider_id)
+            logger.exception(
+                "Provider Hub: could not retire a built-in %s of a pool", provider_id
+            )
 
 
 def is_plugin_class(provider_id: str) -> bool:
@@ -967,7 +1150,11 @@ def is_plugin_class(provider_id: str) -> bool:
     handed only to a plugin's class: when a built-in holds the id (the plugin was detached, or its registration was
     refused) it is built from its own settings."""
     current = provider_registry[provider_id]
-    return current is None or issubclass(current, HubProxyProvider) or bool(getattr(current, "hub_proxy", False))
+    return (
+        current is None
+        or issubclass(current, HubProxyProvider)
+        or bool(getattr(current, "hub_proxy", False))
+    )
 
 
 def revoke_host_calls_of(provider_id: str) -> int:
@@ -985,7 +1172,9 @@ def revoke_host_calls_of(provider_id: str) -> int:
 def _instance_environment(instance) -> str | None:
     client = getattr(instance, "worker_client", None)
     command = getattr(client, "command", None)
-    python_path = command[0] if command else getattr(type(instance), "python_path", None)
+    python_path = (
+        command[0] if command else getattr(type(instance), "python_path", None)
+    )
     return env_dir_of(python_path) if python_path else None
 
 
@@ -1021,7 +1210,8 @@ def _wait_for_operations(instance, grace: float | None = None) -> bool:
                 logger.warning(
                     "Provider Hub: a replaced %s still has a call running after %.0fs; "
                     "its worker and environment are kept until it ends",
-                    getattr(instance, "provider_name", "?"), limit,
+                    getattr(instance, "provider_name", "?"),
+                    limit,
                 )
             _PROXY_OPERATIONS_ENDED.wait(None if warned else max(left, 0.0))
     return True
@@ -1041,17 +1231,26 @@ def _drain_instance(instance, release, grace: float | None = None) -> None:
     try:
         finished = _wait_for_operations(instance, grace)
     except Exception:
-        logger.exception("Provider Hub: could not wait for the calls of a replaced %s", getattr(instance, "provider_name", "?"))
+        logger.exception(
+            "Provider Hub: could not wait for the calls of a replaced %s",
+            getattr(instance, "provider_name", "?"),
+        )
     if not finished:
         client = getattr(instance, "worker_client", None)
         cancel = getattr(client, "cancel", None)
-        logger.warning("Provider Hub: cutting the calls %s still had running after %.0fs",
-                       getattr(instance, "provider_name", "?"), grace)
+        logger.warning(
+            "Provider Hub: cutting the calls %s still had running after %.0fs",
+            getattr(instance, "provider_name", "?"),
+            grace,
+        )
         if callable(cancel):
             try:
                 cancel()
             except Exception:
-                logger.exception("Provider Hub: could not cut the calls of %s", getattr(instance, "provider_name", "?"))
+                logger.exception(
+                    "Provider Hub: could not cut the calls of %s",
+                    getattr(instance, "provider_name", "?"),
+                )
     instance._terminate_holding(release)
 
 
@@ -1071,7 +1270,9 @@ def _cached_release_key(cached) -> str | None:
 
 
 def retire_provider_instances(
-    provider_id: str, grace: float | None = None, release_key: str | None = None,
+    provider_id: str,
+    grace: float | None = None,
+    release_key: str | None = None,
 ) -> list[threading.Thread]:
     """Replace the instances every pool has cached for ``provider_id``.
 
@@ -1094,7 +1295,12 @@ def retire_provider_instances(
     failures: list[Exception] = []
     drains: list[threading.Thread] = []
     predicate = (
-        (lambda cached: isinstance(cached, HubProxyProvider) and _cached_release_key(cached) == release_key)
+        (
+            lambda cached: (
+                isinstance(cached, HubProxyProvider)
+                and _cached_release_key(cached) == release_key
+            )
+        )
         if release_key is not None
         else (lambda cached: isinstance(cached, HubProxyProvider))
     )
@@ -1109,12 +1315,17 @@ def retire_provider_instances(
             env_dir = _instance_environment(instance)
             release = hold_environment(env_dir) if env_dir else (lambda: None)
             drain = threading.Thread(
-                target=_drain_instance, args=(instance, release, grace), name=f"hub-drain-{provider_id}", daemon=True
+                target=_drain_instance,
+                args=(instance, release, grace),
+                name=f"hub-drain-{provider_id}",
+                daemon=True,
             )
             drain.start()
             drains.append(drain)
         except Exception as error:
-            logger.exception("Provider Hub: could not retire the cached %s of a pool", provider_id)
+            logger.exception(
+                "Provider Hub: could not retire the cached %s of a pool", provider_id
+            )
             failures.append(error)
     if failures:
         raise RetirementIncomplete(

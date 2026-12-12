@@ -8,7 +8,11 @@ from threading import RLock
 from weakref import WeakKeyDictionary
 
 from sqlalchemy import select, text
-from app.ownership_revision import ensure_ownership_protection, ownership_revision, ownership_token
+from app.ownership_revision import (
+    ensure_ownership_protection,
+    ownership_revision,
+    ownership_token,
+)
 
 from app.config import settings
 from app.database import (
@@ -165,22 +169,37 @@ def validate_read_path(context, path):
 
 class _OwnershipSnapshot:
     def __init__(self, session, configuration, generation, revision):
-        self.configuration, self.generation, self.revision = configuration, generation, revision
-        self.instances = {owner: (kind, raw) for owner, kind, raw in _instance_rows(session)}
+        self.configuration, self.generation, self.revision = (
+            configuration,
+            generation,
+            revision,
+        )
+        self.instances = {
+            owner: (kind, raw) for owner, kind, raw in _instance_rows(session)
+        }
         self.rows, self.by_stem, self.stems, self.invalid = {}, {}, [], set()
         for table, media_type in MEDIA_TABLES:
-            for row in session.execute(select(table.id, table.arr_instance_id, table.path, table.subtitles)):
+            for row in session.execute(
+                select(table.id, table.arr_instance_id, table.path, table.subtitles)
+            ):
                 self.replace(media_type, row)
 
     def replace(self, media_type, row):
         local_id, owner, path, subtitles = row
         identity = (media_type, local_id)
         raw = self.instances.get(owner, (None, None))[1]
-        mapping = read_sports_mappings(raw) if media_type == 'sports' else _native_mapping(raw, media_type)
+        mapping = (
+            read_sports_mappings(raw)
+            if media_type == "sports"
+            else _native_mapping(raw, media_type)
+        )
 
         def mapped(path):
-            return (apply_sports_mapping(path, mapping) if media_type == 'sports'
-                    else _apply_mapping(path, mapping, False))
+            return (
+                apply_sports_mapping(path, mapping)
+                if media_type == "sports"
+                else _apply_mapping(path, mapping, False)
+            )
 
         entries = set()
         if path:
@@ -192,7 +211,7 @@ class _OwnershipSnapshot:
             entries.update((_stem(video), folder, False, owner) for folder in folders)
         self.invalid.discard(identity)
         try:
-            recorded = ast.literal_eval(subtitles or '[]')
+            recorded = ast.literal_eval(subtitles or "[]")
             if not isinstance(recorded, (list, tuple)):
                 raise ValueError()
             for item in recorded:
@@ -221,23 +240,30 @@ class _OwnershipSnapshot:
         self.rows[identity] = entries
 
     def conflict(self, context, stem, folder):
-        own = ('sports', context.event_id)
+        own = ("sports", context.event_id)
         if self.invalid - {own}:
-            return 'Subtitle destination ownership record is invalid'
+            return "Subtitle destination ownership record is invalid"
         candidates = {stem}
-        candidates.update(stem[:index] for index, char in enumerate(stem) if char == '.')
-        start = bisect_left(self.stems, stem + '.')
-        while start < len(self.stems) and self.stems[start].startswith(stem + '.'):
+        candidates.update(
+            stem[:index] for index, char in enumerate(stem) if char == "."
+        )
+        start = bisect_left(self.stems, stem + ".")
+        while start < len(self.stems) and self.stems[start].startswith(stem + "."):
             candidates.add(self.stems[start])
             start += 1
         for candidate in candidates:
-            for identity, candidate_folder, recorded, owner in self.by_stem.get(candidate, ()):
+            for identity, candidate_folder, recorded, owner in self.by_stem.get(
+                candidate, ()
+            ):
                 if identity == own and owner == context.arr_instance_id:
                     continue
                 # Resolve plausible folders now, never cache filesystem aliases.
                 if _physical(candidate_folder) == folder:
-                    return ('Subtitle destination is recorded for another owner' if recorded
-                            else 'Subtitle destination is ambiguous between media owners')
+                    return (
+                        "Subtitle destination is recorded for another owner"
+                        if recorded
+                        else "Subtitle destination is ambiguous between media owners"
+                    )
         return None
 
 
@@ -252,39 +278,65 @@ def _snapshot(session, configuration, revision):
     # Do not let a snapshot containing uncommitted writes escape its transaction.
     cacheable = needs_sports_transaction(session)
     with _snapshot_lock:
-        generation = session.execute(text(
-            "SELECT revision FROM subtitle_ownership_changes WHERE table_name='generation' AND row_id=0"
-        )).scalar_one_or_none()
+        generation = session.execute(
+            text(
+                "SELECT revision FROM subtitle_ownership_changes WHERE table_name='generation' AND row_id=0"
+            )
+        ).scalar_one_or_none()
         if generation is None:
-            raise ValueError('Subtitle ownership generation is unavailable')
+            raise ValueError("Subtitle ownership generation is unavailable")
         cached = _snapshots.get(bind) if cacheable else None
         try:
             changes = []
-            if (cached is not None and cached.configuration == configuration
-                    and cached.generation == generation and cached.revision <= revision):
-                changes = session.execute(text(
-                    'SELECT table_name, row_id FROM subtitle_ownership_changes WHERE revision > :revision'
-                ), {'revision': cached.revision}).all()
-                if any(name in ('*', 'arr_instances') for name, _ in changes):
+            if (
+                cached is not None
+                and cached.configuration == configuration
+                and cached.generation == generation
+                and cached.revision <= revision
+            ):
+                changes = session.execute(
+                    text(
+                        "SELECT table_name, row_id FROM subtitle_ownership_changes WHERE revision > :revision"
+                    ),
+                    {"revision": cached.revision},
+                ).all()
+                if any(name in ("*", "arr_instances") for name, _ in changes):
                     cached = None
             else:
                 cached = None
             if cached is None:
-                cached = _OwnershipSnapshot(session, configuration, generation, revision)
+                cached = _OwnershipSnapshot(
+                    session, configuration, generation, revision
+                )
             else:
                 for table, media_type in MEDIA_TABLES:
-                    ids = [row_id for name, row_id in changes if name == table.__tablename__]
+                    ids = [
+                        row_id
+                        for name, row_id in changes
+                        if name == table.__tablename__
+                    ]
                     # Chunked: subtitle_ownership_changes accumulates one row
                     # per changed media row and is pruned only at startup, so a
                     # large Sonarr sync between restarts hands this more ids
                     # than a driver will take bind parameters for. Same cap the
                     # rest of the repo applies to an IN list.
                     for batch in in_chunks(ids):
-                        for row in session.execute(select(table.id, table.arr_instance_id, table.path,
-                                                          table.subtitles).where(table.id.in_(batch))):
+                        for row in session.execute(
+                            select(
+                                table.id,
+                                table.arr_instance_id,
+                                table.path,
+                                table.subtitles,
+                            ).where(table.id.in_(batch))
+                        ):
                             cached.replace(media_type, row)
-            if revision != ownership_revision(session) or configuration != _configuration():
-                raise ValueError('Subtitle destination ownership changed. Please retry.')
+            if (
+                revision != ownership_revision(session)
+                or configuration != _configuration()
+            ):
+                raise ValueError(
+                    "Subtitle destination ownership changed. Please retry."
+                )
             cached.revision = revision
             if cacheable:
                 _snapshots[bind] = cached
@@ -306,8 +358,10 @@ class SportsOutputNamespace:
         if read_path is not None:
             validate_read_path(context, read_path)
         self.folder = _physical(
-            os.path.dirname(read_path) if read_path is not None
-            else get_target_folder(context.mapped_path, create=False) or os.path.dirname(context.mapped_path)
+            os.path.dirname(read_path)
+            if read_path is not None
+            else get_target_folder(context.mapped_path, create=False)
+            or os.path.dirname(context.mapped_path)
         )
         self.stem = _stem(context.mapped_path)
         snapshot = _snapshot(session, self.configuration, self.revision)
@@ -316,7 +370,9 @@ class SportsOutputNamespace:
         self.validate(session)
 
     def validate(self, session):
-        if (self.revision, self.generation) != ownership_token(session) or self.configuration != _configuration():
-            raise ValueError('Subtitle destination ownership changed. Please retry.')
+        if (self.revision, self.generation) != ownership_token(
+            session
+        ) or self.configuration != _configuration():
+            raise ValueError("Subtitle destination ownership changed. Please retry.")
         if self.conflict:
             raise ValueError(self.conflict)

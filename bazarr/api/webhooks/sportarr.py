@@ -61,8 +61,10 @@ def _resolve_owner(stable_key):
     # actual import is never indexed at all. The keyed URL is unambiguous, and
     # the settings page hands it out per instance.
     if len(repository.list("sportarr", enabled_only=True)) > 1:
-        return None, ("multiple Sportarr instances are enabled; use the per-instance "
-                      "webhook URL from Settings, /api/webhooks/sportarr/<key>")
+        return None, (
+            "multiple Sportarr instances are enabled; use the per-instance "
+            "webhook URL from Settings, /api/webhooks/sportarr/<key>"
+        )
     return instance.id, None
 
 
@@ -148,31 +150,43 @@ class WebHooksSportarr(Resource):
 
         def _local_events():
             # file_id is unique per owner, which is what the payload names.
-            return database.execute(
-                scoped(
-                    select(TableSportsEvents.id)
-                    .where(TableSportsEvents.file_id.in_(file_ids)),
-                    TableSportsEvents.arr_instance_id, arr_instance_id,
+            return (
+                database.execute(
+                    scoped(
+                        select(TableSportsEvents.id).where(
+                            TableSportsEvents.file_id.in_(file_ids)
+                        ),
+                        TableSportsEvents.arr_instance_id,
+                        arr_instance_id,
+                    )
                 )
-            ).scalars().all()
+                .scalars()
+                .all()
+            )
 
         local_ids = _local_events()
         if len(local_ids) != len(set(file_ids)) and upstream_event_ids:
             # An import Bazarr has not synced yet. Reuse the stream's own
             # reconciliation rather than a second resolution path, so a webhook
             # and a stream frame converge on the same rows.
-            logging.debug("Syncing Sportarr owner %s before indexing the webhook's files.",
-                          arr_instance_id)
+            logging.debug(
+                "Syncing Sportarr owner %s before indexing the webhook's files.",
+                arr_instance_id,
+            )
             try:
                 _reconcile(arr_instance_id, upstream_event_ids)
             except SportsSyncBusy:
                 # A sync is already running and will pick these files up. Not
                 # an error, and not worth a traceback.
-                logging.debug("Sportarr owner %s is already syncing; its running sync will "
-                              "pick up the webhook's files.", arr_instance_id)
+                logging.debug(
+                    "Sportarr owner %s is already syncing; its running sync will "
+                    "pick up the webhook's files.",
+                    arr_instance_id,
+                )
             except Exception:
-                logging.exception("Could not sync Sportarr owner %s for its webhook.",
-                                  arr_instance_id)
+                logging.exception(
+                    "Could not sync Sportarr owner %s for its webhook.", arr_instance_id
+                )
             local_ids = _local_events()
 
         if not local_ids:
@@ -186,7 +200,9 @@ class WebHooksSportarr(Resource):
                 automatic_search_sports(event_id, arr_instance_id)
             except Exception:
                 # One unreadable file must not cost the rest of the batch.
-                logging.exception("Sportarr webhook processing failed for event %s.", event_id)
+                logging.exception(
+                    "Sportarr webhook processing failed for event %s.", event_id
+                )
 
         return "Finished processing subtitles.", 200
 
@@ -205,9 +221,17 @@ def _reconcile(arr_instance_id, upstream_event_ids):
     from sportarr.sync.leagues import require_sportarr
 
     instance = require_sportarr(database, arr_instance_id)
-    batch = PendingWork(event_ids={
-        event_id for event_id in upstream_event_ids if isinstance(event_id, int) and event_id > 0
-    })
-    reconcile_work(arr_instance_id, batch, cancel=None,
-                   expected_connection=connection_identity(instance),
-                   lock_timeout=WEBHOOK_SYNC_LOCK_TIMEOUT)
+    batch = PendingWork(
+        event_ids={
+            event_id
+            for event_id in upstream_event_ids
+            if isinstance(event_id, int) and event_id > 0
+        }
+    )
+    reconcile_work(
+        arr_instance_id,
+        batch,
+        cancel=None,
+        expected_connection=connection_identity(instance),
+        lock_timeout=WEBHOOK_SYNC_LOCK_TIMEOUT,
+    )

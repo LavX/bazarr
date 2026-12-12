@@ -7,6 +7,7 @@ micro-dollars, handed out as dollars. The waiting list is the translation job ta
 awaiting-retry rows, each named from the first source that knows its media: the job's history row, the job
 waiting on the in-memory queue, or, failing both, the file and target of the job itself.
 """
+
 from __future__ import annotations
 
 import json
@@ -17,12 +18,20 @@ from typing import Any, Callable, Mapping
 
 from sqlalchemy import func, select
 
-from app.database import (TableTranslationHistory, TableTranslationHistoryConnection, TableTranslationUsage,
-                          TableTranslatorJob)
+from app.database import (
+    TableTranslationHistory,
+    TableTranslationHistoryConnection,
+    TableTranslationUsage,
+    TableTranslatorJob,
+)
 
 from .history import HistoryStore
 from .jobs import AWAITING_RETRY, QUEUED
-from .limits import TranslationLimits, micros_to_dollars, translation_limit as configured_translation_limit
+from .limits import (
+    TranslationLimits,
+    micros_to_dollars,
+    translation_limit as configured_translation_limit,
+)
 from .usage import UsageLedger
 
 logger = logging.getLogger(__name__)
@@ -76,7 +85,11 @@ def _iso(value: datetime | None) -> str | None:
 
 
 def _count(value: Any) -> int:
-    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else 0
+    return (
+        value
+        if isinstance(value, int) and not isinstance(value, bool) and value >= 0
+        else 0
+    )
 
 
 def _loads_models(text: str | None) -> list[str]:
@@ -92,11 +105,18 @@ def _cost_dollars(micros: int) -> float:
 
 
 class TranslationSummary:
-    def __init__(self, session, *, limits: TranslationLimits | None = None, queue_counts: QueueCounts | None = None,
-                 queue_job: QueueJob | None = None, queue_positions: QueuePositions | None = None,
-                 title_lookup: TitleLookup | None = None,
-                 translation_limit: Callable[[], int | None] | None = None,
-                 clock: Callable[[], datetime] = datetime.now):
+    def __init__(
+        self,
+        session,
+        *,
+        limits: TranslationLimits | None = None,
+        queue_counts: QueueCounts | None = None,
+        queue_job: QueueJob | None = None,
+        queue_positions: QueuePositions | None = None,
+        title_lookup: TitleLookup | None = None,
+        translation_limit: Callable[[], int | None] | None = None,
+        clock: Callable[[], datetime] = datetime.now,
+    ):
         self._session = session
         self._limits = limits or TranslationLimits()
         self._queue_counts = queue_counts or _queue_counts
@@ -111,17 +131,27 @@ class TranslationSummary:
         stored = self._limits.read()
         month, committed = UsageLedger(self._session, clock=self._clock).month_usage()
         counts = self._queue_counts()
-        waiting_for_retry = int(self._session.execute(
-            select(func.count()).select_from(TableTranslatorJob)
-            .where(TableTranslatorJob.state == AWAITING_RETRY)).scalar() or 0)
+        waiting_for_retry = int(
+            self._session.execute(
+                select(func.count())
+                .select_from(TableTranslatorJob)
+                .where(TableTranslatorJob.state == AWAITING_RETRY)
+            ).scalar()
+            or 0
+        )
         return {
-            "month": {"key": month, "spent": micros_to_dollars(committed),
-                      "cap": micros_to_dollars(stored.month_cap_micros)},
+            "month": {
+                "key": month,
+                "spent": micros_to_dollars(committed),
+                "cap": micros_to_dollars(stored.month_cap_micros),
+            },
             "job_cap": micros_to_dollars(stored.job_cap_micros),
             # A job awaiting its retry is in the job table and not on the in-memory queue, so the two add up.
-            "queue": {"running": _count(counts.get("running")),
-                      "pending": _count(counts.get("pending")) + waiting_for_retry,
-                      "limit": self._translation_limit()},
+            "queue": {
+                "running": _count(counts.get("running")),
+                "pending": _count(counts.get("pending")) + waiting_for_retry,
+                "limit": self._translation_limit(),
+            },
             # The revision a limits save may claim. The page does not need it; a client that wants to refuse a
             # stale write sends it back as expected_revision.
             "limits_revision": stored.revision,
@@ -137,31 +167,62 @@ class TranslationSummary:
         starts next.
         """
         waiting = TableTranslatorJob.state.in_((QUEUED, AWAITING_RETRY))
-        total = int(self._session.execute(select(func.count()).select_from(TableTranslatorJob)
-                                          .where(waiting)).scalar() or 0)
+        total = int(
+            self._session.execute(
+                select(func.count()).select_from(TableTranslatorJob).where(waiting)
+            ).scalar()
+            or 0
+        )
         try:
             places = dict(self._queue_positions())
         except Exception:
             logger.debug("Could not read the queue positions", exc_info=True)
             places = {}
         light = self._session.execute(
-            select(TableTranslatorJob.id, TableTranslatorJob.state, TableTranslatorJob.queue_job_id,
-                   TableTranslatorJob.created_at, TableTranslatorJob.retry_at).where(waiting)).all()
+            select(
+                TableTranslatorJob.id,
+                TableTranslatorJob.state,
+                TableTranslatorJob.queue_job_id,
+                TableTranslatorJob.created_at,
+                TableTranslatorJob.retry_at,
+            ).where(waiting)
+        ).all()
         epoch = datetime.min
 
         def order(row):
             if row.state == AWAITING_RETRY:
                 return (2, 0, row.retry_at or row.created_at or epoch, row.id)
             place = places.get(row.queue_job_id) if row.queue_job_id else None
-            return (0, place, epoch, row.id) if place is not None else (1, 0, row.created_at or epoch, row.id)
+            return (
+                (0, place, epoch, row.id)
+                if place is not None
+                else (1, 0, row.created_at or epoch, row.id)
+            )
 
-        chosen = [row.id for row in sorted(light, key=order)[:max(0, limit)]]
-        by_id = {row.id: row for row in self._session.execute(
-            select(TableTranslatorJob).where(TableTranslatorJob.id.in_(chosen))
-            .execution_options(populate_existing=True)).scalars().all()} if chosen else {}
+        chosen = [row.id for row in sorted(light, key=order)[: max(0, limit)]]
+        by_id = (
+            {
+                row.id: row
+                for row in self._session.execute(
+                    select(TableTranslatorJob)
+                    .where(TableTranslatorJob.id.in_(chosen))
+                    .execution_options(populate_existing=True)
+                )
+                .scalars()
+                .all()
+            }
+            if chosen
+            else {}
+        )
         history = HistoryStore(self._session)
-        return {"data": [self._queued(by_id[job_id], history) for job_id in chosen if job_id in by_id],
-                "total": total}
+        return {
+            "data": [
+                self._queued(by_id[job_id], history)
+                for job_id in chosen
+                if job_id in by_id
+            ],
+            "total": total,
+        }
 
     def _queued(self, row, history: HistoryStore) -> dict[str, Any]:
         from .job_actions import can_retry_job
@@ -169,12 +230,27 @@ class TranslationSummary:
         known = history.get_by_job(str(row.id)) or {}
         conns = known.get("connections") or []
         last_connection_id = next(
-            (item.get("connection_id") for item in reversed(conns) if item.get("connection_id") is not None),
+            (
+                item.get("connection_id")
+                for item in reversed(conns)
+                if item.get("connection_id") is not None
+            ),
             None,
         )
-        media = {key: known.get(key) for key in ("media_type", "media_id", "media_title",
-                                                  "source_language", "target_language")}
-        if not all(media.get(key) for key in ("media_title", "source_language", "target_language")):
+        media = {
+            key: known.get(key)
+            for key in (
+                "media_type",
+                "media_id",
+                "media_title",
+                "source_language",
+                "target_language",
+            )
+        }
+        if not all(
+            media.get(key)
+            for key in ("media_title", "source_language", "target_language")
+        ):
             for key, value in self._from_queue_job(row).items():
                 if not media.get(key):
                     media[key] = value
@@ -183,12 +259,20 @@ class TranslationSummary:
             "job_id": str(row.id),
             "media_type": media.get("media_type") or None,
             "media_id": media.get("media_id"),
-            "media_title": media.get("media_title") or os.path.basename(row.source_path or "") or None,
+            "media_title": media.get("media_title")
+            or os.path.basename(row.source_path or "")
+            or None,
             "source_language": media.get("source_language") or None,
             "target_language": media.get("target_language") or target or None,
-            "engine_instance_id": known.get("engine_instance_id") or row.engine_instance_id,
+            "engine_instance_id": known.get("engine_instance_id")
+            or row.engine_instance_id,
             "last_connection_id": last_connection_id,
-            "can_retry": can_retry_job(str(row.id), media.get("media_type"), media.get("media_id"), row.source_path),
+            "can_retry": can_retry_job(
+                str(row.id),
+                media.get("media_type"),
+                media.get("media_id"),
+                row.source_path,
+            ),
             "status": row.state,
             "queued_at": _iso(row.created_at),
         }
@@ -198,7 +282,10 @@ class TranslationSummary:
         try:
             job = self._queue_job(row.queue_job_id) if row.queue_job_id else None
         except Exception:
-            logger.debug("Could not read the in-memory queue for a waiting translation", exc_info=True)
+            logger.debug(
+                "Could not read the in-memory queue for a waiting translation",
+                exc_info=True,
+            )
             return {}
         if not job:
             return {}
@@ -207,8 +294,13 @@ class TranslationSummary:
         if source is not None:
             from media_sources.context import source_item_title
 
-            return {"media_type": "source", "media_id": source.item_id, "media_title": source_item_title(source),
-                    "source_language": kwargs.get("from_lang"), "target_language": kwargs.get("to_lang")}
+            return {
+                "media_type": "source",
+                "media_id": source.item_id,
+                "media_title": source_item_title(source),
+                "source_language": kwargs.get("from_lang"),
+                "target_language": kwargs.get("to_lang"),
+            }
         from subtitles.tools.translate.core.translator_utils import is_movie_media_type
 
         # Callers spell a movie "movie" or "movies"; the page is told "movie" either way.
@@ -216,15 +308,29 @@ class TranslationSummary:
         is_movie = is_movie_media_type(media_type)
         if is_movie:
             media_type = "movie"
-        media_id = kwargs.get("radarr_id") if is_movie else kwargs.get("sonarr_episode_id")
+        media_id = (
+            kwargs.get("radarr_id") if is_movie else kwargs.get("sonarr_episode_id")
+        )
         title = ""
         try:
-            title = self._title(media_type, kwargs.get("radarr_id"), kwargs.get("sonarr_series_id"),
-                                kwargs.get("sonarr_episode_id"), kwargs.get("arr_instance_id"))
+            title = self._title(
+                media_type,
+                kwargs.get("radarr_id"),
+                kwargs.get("sonarr_series_id"),
+                kwargs.get("sonarr_episode_id"),
+                kwargs.get("arr_instance_id"),
+            )
         except Exception:
-            logger.debug("Could not read the title of a waiting translation", exc_info=True)
-        return {"media_type": media_type, "media_id": media_id, "media_title": title or None,
-                "source_language": kwargs.get("from_lang"), "target_language": kwargs.get("to_lang")}
+            logger.debug(
+                "Could not read the title of a waiting translation", exc_info=True
+            )
+        return {
+            "media_type": media_type,
+            "media_id": media_id,
+            "media_title": title or None,
+            "source_language": kwargs.get("from_lang"),
+            "target_language": kwargs.get("to_lang"),
+        }
 
     # --------------------------------------------------------------- stats
     def stats(self, time_frame: str = "month") -> dict[str, Any]:
@@ -248,11 +354,17 @@ class TranslationSummary:
         history_ids = [row.id for row in rows]
         conns_by_history: dict[int, list[TableTranslationHistoryConnection]] = {}
         if history_ids:
-            conns = self._session.execute(
-                select(TableTranslationHistoryConnection)
-                .where(TableTranslationHistoryConnection.history_id.in_(history_ids))
-                .order_by(TableTranslationHistoryConnection.id)
-            ).scalars().all()
+            conns = (
+                self._session.execute(
+                    select(TableTranslationHistoryConnection)
+                    .where(
+                        TableTranslationHistoryConnection.history_id.in_(history_ids)
+                    )
+                    .order_by(TableTranslationHistoryConnection.id)
+                )
+                .scalars()
+                .all()
+            )
             for conn in conns:
                 conns_by_history.setdefault(conn.history_id, []).append(conn)
 
@@ -280,7 +392,9 @@ class TranslationSummary:
             ).all()
             for item in usage_rows:
                 if item.connection_id is not None:
-                    usage_by_job_conn.setdefault((item.job_id, item.connection_id), []).append(item)
+                    usage_by_job_conn.setdefault(
+                        (item.job_id, item.connection_id), []
+                    ).append(item)
 
         totals, durations = self._empty_totals(), []
         daily_buckets: dict[str, dict[str, Any]] = {}
@@ -295,10 +409,16 @@ class TranslationSummary:
             row_tokens = row_in + row_out
             row_cost_micros = int(row.cost_micros or 0)
 
-            self._accumulate_totals(totals, durations, row, row_batches, row_in, row_out, row_cost_micros)
-            self._accumulate_daily(daily_buckets, row, row_batches, row_tokens, row_cost_micros)
+            self._accumulate_totals(
+                totals, durations, row, row_batches, row_in, row_out, row_cost_micros
+            )
+            self._accumulate_daily(
+                daily_buckets, row, row_batches, row_tokens, row_cost_micros
+            )
             self._accumulate_models(model_buckets, row, row_conns, usage_by_job_conn)
-            self._accumulate_language_pair(lang_buckets, row, row_tokens, row_cost_micros)
+            self._accumulate_language_pair(
+                lang_buckets, row, row_tokens, row_cost_micros
+            )
 
         if durations:
             totals["avg_duration_seconds"] = round(sum(durations) / len(durations), 1)
@@ -404,7 +524,14 @@ class TranslationSummary:
         row_cost_micros: int,
     ) -> None:
         totals["jobs"] += 1
-        if row.status in ("completed", "partial", "failed", "cancelled", "running", "awaiting_retry"):
+        if row.status in (
+            "completed",
+            "partial",
+            "failed",
+            "cancelled",
+            "running",
+            "awaiting_retry",
+        ):
             totals[row.status] += 1
         totals["failovers"] += int(row.failovers or 0)
         totals["input_tokens"] += row_in
@@ -412,7 +539,11 @@ class TranslationSummary:
         totals["total_tokens"] += row_in + row_out
         totals["batches"] += row_batches
         totals["_cost_micros"] += row_cost_micros
-        if row.status in ("completed", "partial") and row.started_at and row.finished_at:
+        if (
+            row.status in ("completed", "partial")
+            and row.started_at
+            and row.finished_at
+        ):
             delta = (row.finished_at - row.started_at).total_seconds()
             if delta >= 0:
                 durations.append(delta)
@@ -523,13 +654,21 @@ class TranslationSummary:
             for item in usage_rows:
                 model_name = item.model or "unknown"
                 entry = per_usage_model.setdefault(
-                    model_name, {"calls": 0, "input_tokens": 0, "output_tokens": 0, "cost_micros": 0}
+                    model_name,
+                    {
+                        "calls": 0,
+                        "input_tokens": 0,
+                        "output_tokens": 0,
+                        "cost_micros": 0,
+                    },
                 )
                 entry["calls"] += 1
                 entry["input_tokens"] += int(item.input_tokens or 0)
                 entry["output_tokens"] += int(item.output_tokens or 0)
                 entry["cost_micros"] += int(
-                    item.actual_micros if item.actual_micros is not None else (item.worst_case_micros or 0)
+                    item.actual_micros
+                    if item.actual_micros is not None
+                    else (item.worst_case_micros or 0)
                 )
 
             conn_batches = int(conn.batches or 0)

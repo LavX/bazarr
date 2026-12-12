@@ -15,7 +15,9 @@ import {
   faHistory,
   faLayerGroup,
   faMagnifyingGlass,
+  faMicrophone,
   faQuestionCircle,
+  faSliders,
   faSpinner,
   faSync,
 } from "@fortawesome/free-solid-svg-icons";
@@ -40,6 +42,8 @@ import {
   CombinedSubtitleBadge,
   HistoryIcon,
 } from "@/components/bazarr";
+import { WhisperOverrideModal } from "@/components/forms/WhisperOverrideForm";
+import { WhisperTranscribeModal } from "@/components/forms/WhisperTranscribeForm";
 import HiddenTracks from "@/components/HiddenTracks";
 import { SportsSearchModal } from "@/components/modals/SportsSearchModal";
 import SyncOutputCompareModal from "@/components/modals/SyncOutputCompareModal";
@@ -446,6 +450,15 @@ const EventSubtitles: FunctionComponent<{
         batchIds={eventIds}
         disabled={disabled}
       />
+      {event.whisper_fallback !== null &&
+        event.whisper_fallback !== undefined && (
+          <Badge
+            variant="light"
+            color={event.whisper_fallback ? "teal" : "gray"}
+          >
+            WhisperAI: {event.whisper_fallback ? "Always Allow" : "Never Allow"}
+          </Badge>
+        )}
     </Group>
   );
 };
@@ -608,6 +621,41 @@ const EventRowActions: FunctionComponent<{
           )
         }
         icon={faHistory}
+      ></Action>
+      <Action
+        label="WhisperAI Rule"
+        disabled={disabled}
+        className={tableStyles.actionIcon}
+        onClick={() => {
+          modals.openContextModal(WhisperOverrideModal, {
+            target: {
+              kind: "sports",
+              eventId: event.id,
+              owner: event.arr_instance_id,
+              title: event.title,
+              whisperFallback: event.whisper_fallback,
+              effectiveWhisperFallback: event.effective_whisper_fallback,
+            },
+          });
+        }}
+        icon={faSliders}
+      ></Action>
+      <Action
+        label="Transcribe with WhisperAI"
+        disabled={disabled || !event.hasFile}
+        className={tableStyles.actionIcon}
+        onClick={() => {
+          modals.openContextModal(WhisperTranscribeModal, {
+            target: {
+              kind: "sports",
+              eventId: event.id,
+              arrInstanceId: event.arr_instance_id,
+              title: event.title,
+              profileId: event.profileId,
+            },
+          });
+        }}
+        icon={faMicrophone}
       ></Action>
     </Group>
   );

@@ -7,6 +7,7 @@ Alembic migration covers the existing-DB upgrade path and is tested separately.
 
 Plan: docs/superpowers/plans/2026-05-27-multiple-arr-instances-final.md (Phase 1).
 """
+
 import pytest
 from sqlalchemy import insert, select
 from sqlalchemy.exc import IntegrityError
@@ -68,7 +69,9 @@ def test_same_stable_key_allowed_across_different_kinds(schema_session):
     from app.database import TableArrInstances
 
     _insert_instance(schema_session, kind="sonarr", stable_key="main", is_default=1)
-    _insert_instance(schema_session, kind="radarr", stable_key="main", is_default=1, port=7878)
+    _insert_instance(
+        schema_session, kind="radarr", stable_key="main", is_default=1, port=7878
+    )
     rows = schema_session.execute(select(TableArrInstances)).scalars().all()
     assert {r.kind for r in rows} == {"sonarr", "radarr"}
 
@@ -82,7 +85,9 @@ def test_unknown_kind_is_rejected(schema_session):
 def test_only_one_enabled_default_per_kind(schema_session):
     _insert_instance(schema_session, stable_key="sonarr-main", is_default=1, enabled=1)
     with pytest.raises(IntegrityError):
-        _insert_instance(schema_session, stable_key="sonarr-anime", is_default=1, enabled=1)
+        _insert_instance(
+            schema_session, stable_key="sonarr-anime", is_default=1, enabled=1
+        )
     schema_session.rollback()
 
 
@@ -92,16 +97,22 @@ def test_second_non_default_enabled_instance_of_same_kind_is_allowed(schema_sess
     _insert_instance(schema_session, stable_key="sonarr-anime", is_default=0, enabled=1)
     from app.database import TableArrInstances
 
-    count = schema_session.execute(
-        select(TableArrInstances).where(TableArrInstances.kind == "sonarr")
-    ).scalars().all()
+    count = (
+        schema_session.execute(
+            select(TableArrInstances).where(TableArrInstances.kind == "sonarr")
+        )
+        .scalars()
+        .all()
+    )
     assert len(count) == 2
 
 
 def test_default_instance_must_be_enabled(schema_session):
     # is_default=1 with enabled=0 violates the "a default must be enabled" rule
     with pytest.raises(IntegrityError):
-        _insert_instance(schema_session, stable_key="sonarr-main", is_default=1, enabled=0)
+        _insert_instance(
+            schema_session, stable_key="sonarr-main", is_default=1, enabled=0
+        )
     schema_session.rollback()
 
 

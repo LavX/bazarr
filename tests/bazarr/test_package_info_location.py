@@ -12,6 +12,7 @@ silently. In the shipped image the file is at ``/app/bazarr/package_info`` while
 the lookup asked for ``/app/package_info``, so the version never appeared and
 the update method never applied, with nothing in the log either way.
 """
+
 import os
 
 
@@ -20,8 +21,9 @@ def test_the_package_info_path_points_at_a_file_that_exists():
 
     path = package_info_path()
     assert os.path.isfile(path), (
-        f'package_info was looked for at {path}, where there is no such file. '
-        'Everything it configures is silently skipped when that happens.')
+        f"package_info was looked for at {path}, where there is no such file. "
+        "Everything it configures is silently skipped when that happens."
+    )
 
 
 def test_the_packaged_version_is_readable():
@@ -30,21 +32,22 @@ def test_the_packaged_version_is_readable():
     from utilities.package import read_package_info
 
     info = read_package_info()
-    assert info.get('packageversion', '').startswith('Bazarr+ v'), (
-        f'packageversion did not parse out of package_info: {info!r}')
+    assert info.get("packageversion", "").startswith("Bazarr+ v"), (
+        f"packageversion did not parse out of package_info: {info!r}"
+    )
 
 
 def test_the_external_update_method_is_recognised(tmp_path):
     from utilities.package import updates_are_externally_managed
 
-    packaged = tmp_path / 'package_info'
-    packaged.write_text('packageversion=x\nupdatemethod=External\n')
+    packaged = tmp_path / "package_info"
+    packaged.write_text("packageversion=x\nupdatemethod=External\n")
     assert updates_are_externally_managed(path=str(packaged))
 
-    unmanaged = tmp_path / 'other_info'
-    unmanaged.write_text('packageversion=x\n')
+    unmanaged = tmp_path / "other_info"
+    unmanaged.write_text("packageversion=x\n")
     assert not updates_are_externally_managed(path=str(unmanaged))
-    assert not updates_are_externally_managed(path=str(tmp_path / 'absent'))
+    assert not updates_are_externally_managed(path=str(tmp_path / "absent"))
 
 
 def _reload_get_args(monkeypatch, externally_managed):
@@ -54,12 +57,15 @@ def _reload_get_args(monkeypatch, externally_managed):
 
     from utilities import package as package_mod
 
-    monkeypatch.setenv('NO_CLI', 'false')
-    monkeypatch.setenv('NO_UPDATE', 'false')
-    monkeypatch.setattr(sys, 'argv', ['bazarr'])
-    monkeypatch.setattr(package_mod, 'updates_are_externally_managed',
-                        lambda *a, **kw: externally_managed)
-    return importlib.reload(importlib.import_module('app.get_args'))
+    monkeypatch.setenv("NO_CLI", "false")
+    monkeypatch.setenv("NO_UPDATE", "false")
+    monkeypatch.setattr(sys, "argv", ["bazarr"])
+    monkeypatch.setattr(
+        package_mod,
+        "updates_are_externally_managed",
+        lambda *a, **kw: externally_managed,
+    )
+    return importlib.reload(importlib.import_module("app.get_args"))
 
 
 def test_an_externally_updated_package_does_not_run_the_in_app_updater(monkeypatch):
@@ -68,7 +74,10 @@ def test_an_externally_updated_package_does_not_run_the_in_app_updater(monkeypat
     check, the scheduled update job and the Updates settings section all stayed
     live for any package that did not also pass --no-update."""
     try:
-        assert _reload_get_args(monkeypatch, externally_managed=True).args.no_update is True
+        assert (
+            _reload_get_args(monkeypatch, externally_managed=True).args.no_update
+            is True
+        )
     finally:
         monkeypatch.undo()
         _restore_get_args()
@@ -76,7 +85,10 @@ def test_an_externally_updated_package_does_not_run_the_in_app_updater(monkeypat
 
 def test_an_ordinary_install_still_updates_itself(monkeypatch):
     try:
-        assert _reload_get_args(monkeypatch, externally_managed=False).args.no_update is False
+        assert (
+            _reload_get_args(monkeypatch, externally_managed=False).args.no_update
+            is False
+        )
     finally:
         monkeypatch.undo()
         _restore_get_args()
@@ -86,7 +98,7 @@ def _restore_get_args():
     """Put the module back the way the suite found it: NO_CLI, no real argv."""
     import importlib
 
-    importlib.reload(importlib.import_module('app.get_args'))
+    importlib.reload(importlib.import_module("app.get_args"))
 
 
 def test_a_source_checkout_ignores_the_tracked_external_marker(tmp_path):
@@ -96,9 +108,9 @@ def test_a_source_checkout_ignores_the_tracked_external_marker(tmp_path):
     the Docker-specific message to the wrong audience."""
     from utilities.package import updates_are_externally_managed
 
-    packaged = tmp_path / 'package_info'
-    packaged.write_text('packageversion=x\nupdatemethod=External\n')
-    (tmp_path / '.git').mkdir()
+    packaged = tmp_path / "package_info"
+    packaged.write_text("packageversion=x\nupdatemethod=External\n")
+    (tmp_path / ".git").mkdir()
     assert not updates_are_externally_managed(path=str(packaged))
 
 
@@ -109,8 +121,8 @@ def test_an_unreadable_package_info_is_treated_as_absent(tmp_path):
 
     from utilities.package import read_package_info
 
-    packaged = tmp_path / 'package_info'
-    packaged.write_text('packageversion=x\n')
+    packaged = tmp_path / "package_info"
+    packaged.write_text("packageversion=x\n")
     os_mod.chmod(packaged, 0o000)
     try:
         assert read_package_info(path=str(packaged)) == {}
@@ -121,8 +133,8 @@ def test_an_unreadable_package_info_is_treated_as_absent(tmp_path):
 def test_an_undecodable_package_info_is_treated_as_absent(tmp_path):
     from utilities.package import read_package_info
 
-    packaged = tmp_path / 'package_info'
-    packaged.write_bytes(b'packageversion=\xff\xfe\x00garbage\n')
+    packaged = tmp_path / "package_info"
+    packaged.write_bytes(b"packageversion=\xff\xfe\x00garbage\n")
     assert read_package_info(path=str(packaged)) == {}
 
 
@@ -136,9 +148,9 @@ def test_get_args_imports_under_the_root_launcher():
 
     root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     result = subprocess.run(
-        [sys.executable, '-c', 'import bazarr.app.get_args'],
+        [sys.executable, "-c", "import bazarr.app.get_args"],
         cwd=root,
-        env={'NO_CLI': 'true', 'PATH': os.environ.get('PATH', '')},
+        env={"NO_CLI": "true", "PATH": os.environ.get("PATH", "")},
         capture_output=True,
         text=True,
         timeout=60,
@@ -158,7 +170,9 @@ def test_test_process_configuration_is_private_by_default():
     script = "import runpy, os; scope = runpy.run_path('tests/conftest.py'); print(os.environ['BAZARR_CONFIG_DIR'])"
 
     def probe(_):
-        return subprocess.check_output([sys.executable, "-c", script], cwd=root, env=env, text=True).strip()
+        return subprocess.check_output(
+            [sys.executable, "-c", script], cwd=root, env=env, text=True
+        ).strip()
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
         first, second = pool.map(probe, range(2))
@@ -176,7 +190,9 @@ def test_test_configuration_respects_explicit_lane_directory(tmp_path):
     root = Path(__file__).resolve().parents[2]
     env = dict(os.environ, BAZARR_CONFIG_DIR=str(tmp_path))
     script = "import runpy, os; scope = runpy.run_path('tests/conftest.py'); print(os.environ['BAZARR_CONFIG_DIR'])"
-    result = subprocess.check_output([sys.executable, "-c", script], cwd=root, env=env, text=True).strip()
+    result = subprocess.check_output(
+        [sys.executable, "-c", script], cwd=root, env=env, text=True
+    ).strip()
     assert result == str(tmp_path)
 
 
@@ -189,10 +205,19 @@ def test_runtime_configuration_precedence_and_normalization(tmp_path):
     script = "from bazarr.app.get_args import args; print(args.config_dir)"
     env = dict(os.environ, NO_CLI="false", NO_UPDATE="false")
     env.pop("BAZARR_CONFIG_DIR", None)
-    default = subprocess.check_output([sys.executable, "-c", script], cwd=root, env=env, text=True).strip()
+    default = subprocess.check_output(
+        [sys.executable, "-c", script], cwd=root, env=env, text=True
+    ).strip()
     assert default == str(root / "data")
     env["BAZARR_CONFIG_DIR"] = "relative-config/../selected-config"
-    selected = subprocess.check_output([sys.executable, "-c", script], cwd=root, env=env, text=True).strip()
+    selected = subprocess.check_output(
+        [sys.executable, "-c", script], cwd=root, env=env, text=True
+    ).strip()
     assert selected == str(root / "selected-config")
-    explicit = subprocess.check_output([sys.executable, "-c", script, "--config", str(tmp_path)], cwd=root, env=env, text=True).strip()
+    explicit = subprocess.check_output(
+        [sys.executable, "-c", script, "--config", str(tmp_path)],
+        cwd=root,
+        env=env,
+        text=True,
+    ).strip()
     assert explicit == str(tmp_path)

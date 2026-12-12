@@ -11,6 +11,7 @@ refuses it like any other community source.
 
 This is for a side container used to develop plugins. Nothing public documents it.
 """
+
 from __future__ import annotations
 
 import os
@@ -34,8 +35,14 @@ def is_dev_source(source_id: Any, source: Any = None) -> bool:
     The official source never is, whatever it is called.
     """
     name = dev_source_name()
-    if name is None or is_official_catalog_source(source_id) or not isinstance(source_id, str):
+    if (
+        name is None
+        or is_official_catalog_source(source_id)
+        or not isinstance(source_id, str)
+    ):
         return False
     if isinstance(source, dict) and source.get("official") is True:
         return False
-    return source_id == name or (isinstance(source, dict) and source.get("name") == name)
+    return source_id == name or (
+        isinstance(source, dict) and source.get("name") == name
+    )

@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 """Regression tests for scoped_session cleanup across worker threads and request teardown (LavX/bazarr#927)."""
+
 from collections import deque
 from contextlib import contextmanager
 import gc
@@ -32,7 +33,9 @@ def _make_pooled_db(tmp_path, name, *, pool_size=2, max_overflow=0, pool_timeout
         isolation_level="AUTOCOMMIT",
         connect_args={"check_same_thread": False},
     )
-    session = scoped_session(sessionmaker(bind=engine, autoflush=False, expire_on_commit=False))
+    session = scoped_session(
+        sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    )
     return engine, session
 
 
@@ -61,7 +64,9 @@ def test_run_job_releases_queue_pool_connections_across_outcomes(tmp_path, monke
     from app import jobs_queue as jq_module
     from app.jobs_queue import JobCancelled, JobFailed, JobsQueue
 
-    engine, pooled_session = _make_pooled_db(tmp_path, "outcomes.db", pool_size=2, max_overflow=0, pool_timeout=0.5)
+    engine, pooled_session = _make_pooled_db(
+        tmp_path, "outcomes.db", pool_size=2, max_overflow=0, pool_timeout=0.5
+    )
     monkeypatch.setattr(app_db, "database", pooled_session)
 
     checkedout_on_update = []
@@ -69,7 +74,9 @@ def test_run_job_releases_queue_pool_connections_across_outcomes(tmp_path, monke
 
     def fake_event_stream(**kwargs):
         events.append(kwargs)
-        if kwargs.get("action") == "update" and kwargs.get("payload", {}).get("status") in {
+        if kwargs.get("action") == "update" and kwargs.get("payload", {}).get(
+            "status"
+        ) in {
             "completed",
             "failed",
             "cancelled",
@@ -97,7 +104,16 @@ def test_run_job_releases_queue_pool_connections_across_outcomes(tmp_path, monke
     monkeypatch.setitem(sys.modules, fake_mod_name, fake_mod)
 
     queue = JobsQueue()
-    outcomes = ["ok", "failed", "cancelled", "crash", "ok", "failed", "cancelled", "crash"]
+    outcomes = [
+        "ok",
+        "failed",
+        "cancelled",
+        "crash",
+        "ok",
+        "failed",
+        "cancelled",
+        "crash",
+    ]
     with _gc_disabled():
         try:
             for idx, outcome in enumerate(outcomes):
@@ -115,7 +131,10 @@ def test_run_job_releases_queue_pool_connections_across_outcomes(tmp_path, monke
             assert len(checkedout_on_update) == len(outcomes)
             assert all(count == 0 for count in checkedout_on_update)
 
-            statuses = [queue.list_jobs_from_queue(job_id=i)[0]["status"] for i in range(1, len(outcomes) + 1)]
+            statuses = [
+                queue.list_jobs_from_queue(job_id=i)[0]["status"]
+                for i in range(1, len(outcomes) + 1)
+            ]
             assert statuses == ["completed", "failed", "cancelled", "failed"] * 2
         finally:
             pooled_session.remove()
@@ -130,7 +149,9 @@ def test_run_job_concurrent_burst_exhausts_nothing(tmp_path, monkeypatch):
     from app import jobs_queue as jq_module
     from app.jobs_queue import JobCancelled, JobFailed, JobsQueue
 
-    engine, pooled_session = _make_pooled_db(tmp_path, "burst.db", pool_size=2, max_overflow=2, pool_timeout=0.5)
+    engine, pooled_session = _make_pooled_db(
+        tmp_path, "burst.db", pool_size=2, max_overflow=2, pool_timeout=0.5
+    )
     monkeypatch.setattr(app_db, "database", pooled_session)
     monkeypatch.setattr(jq_module, "event_stream", lambda **kwargs: None)
     monkeypatch.setattr(jq_module.activity, "finish", lambda *args, **kwargs: None)
@@ -200,7 +221,9 @@ def test_run_job_swallows_database_remove_errors(tmp_path, monkeypatch):
     from app.jobs_queue import JobsQueue
 
     events = []
-    monkeypatch.setattr(jq_module, "event_stream", lambda **kwargs: events.append(kwargs))
+    monkeypatch.setattr(
+        jq_module, "event_stream", lambda **kwargs: events.append(kwargs)
+    )
     monkeypatch.setattr(jq_module.activity, "finish", lambda *args, **kwargs: None)
 
     removed = []
@@ -223,7 +246,10 @@ def test_run_job_swallows_database_remove_errors(tmp_path, monkeypatch):
     _run_in_thread(queue._run_job, job)
     assert removed == [True]
     assert queue.list_jobs_from_queue(job_id=job_id)[0]["status"] == "completed"
-    assert any(e.get("action") == "update" and e["payload"].get("status") == "completed" for e in events)
+    assert any(
+        e.get("action") == "update" and e["payload"].get("status") == "completed"
+        for e in events
+    )
 
 
 def test_run_job_skips_remove_for_plain_session_and_main_thread(monkeypatch, caplog):
@@ -256,7 +282,9 @@ def test_run_job_skips_remove_for_plain_session_and_main_thread(monkeypatch, cap
 
     # Direct synchronous call on the main test thread preserves caller's scoped_session.
     removed = []
-    monkeypatch.setattr(app_db, "database", SimpleNamespace(remove=lambda: removed.append(True)))
+    monkeypatch.setattr(
+        app_db, "database", SimpleNamespace(remove=lambda: removed.append(True))
+    )
     main_job_id = queue.feed_jobs_pending_queue("Main Thread", fake_mod_name, "noop")
     main_job = queue._reserve_next_job()
     assert queue._run_job(main_job) is True
@@ -264,10 +292,14 @@ def test_run_job_skips_remove_for_plain_session_and_main_thread(monkeypatch, cap
     assert removed == []
 
 
-def test_signalr_consume_queue_and_start_release_database_session(tmp_path, monkeypatch):
+def test_signalr_consume_queue_and_start_release_database_session(
+    tmp_path, monkeypatch
+):
     from app import signalr_client
 
-    engine, pooled_session = _make_pooled_db(tmp_path, "signalr.db", pool_size=1, max_overflow=0, pool_timeout=0.5)
+    engine, pooled_session = _make_pooled_db(
+        tmp_path, "signalr.db", pool_size=1, max_overflow=0, pool_timeout=0.5
+    )
     monkeypatch.setattr(signalr_client, "database", pooled_session)
     monkeypatch.setattr(signalr_client, "sleep", lambda _secs: None)
     monkeypatch.setattr(signalr_client.time, "sleep", lambda _secs: None)
@@ -292,7 +324,10 @@ def test_signalr_consume_queue_and_start_release_database_session(tmp_path, monk
                     return self._items.popleft()
 
             monkeypatch.setattr(signalr_client, "dispatcher", fake_dispatcher)
-            _run_in_thread(signalr_client.consume_queue, StoppingQueue([{"event": 1}, {"event": 2}]))
+            _run_in_thread(
+                signalr_client.consume_queue,
+                StoppingQueue([{"event": 1}, {"event": 2}]),
+            )
             assert dispatched == [{"event": 1}, {"event": 2}]
             assert engine.pool.checkedout() == 0
 
@@ -306,8 +341,14 @@ def test_signalr_consume_queue_and_start_release_database_session(tmp_path, monk
                     return None, "unknown"
                 return False, "3.0.0"
 
-            monkeypatch.setattr(signalr_client, "_instance_sonarr_signalr_core_support_state", fake_support_state)
-            monkeypatch.setattr(signalr_client, "client_for_instance", lambda db, instance_id: object())
+            monkeypatch.setattr(
+                signalr_client,
+                "_instance_sonarr_signalr_core_support_state",
+                fake_support_state,
+            )
+            monkeypatch.setattr(
+                signalr_client, "client_for_instance", lambda db, instance_id: object()
+            )
 
             sonarr_client = signalr_client.SonarrSignalrClient(arr_instance_id=1)
             _run_in_thread(sonarr_client.start)
@@ -319,7 +360,9 @@ def test_signalr_consume_queue_and_start_release_database_session(tmp_path, monk
                 assert db.execute(sa.text("SELECT 1")).scalar_one() == 1
                 return None
 
-            monkeypatch.setattr(signalr_client, "client_for_instance", fake_client_for_instance)
+            monkeypatch.setattr(
+                signalr_client, "client_for_instance", fake_client_for_instance
+            )
             radarr_client = signalr_client.RadarrSignalrClient(arr_instance_id=2)
             _run_in_thread(radarr_client.start)
             assert engine.pool.checkedout() == 0
@@ -335,7 +378,9 @@ def test_media_server_dispatcher_releases_database_session(tmp_path, monkeypatch
     from media_servers.events import SubtitleMutation
     from media_servers.instances import ConnectionSnapshot
 
-    engine, pooled_session = _make_pooled_db(tmp_path, "dispatcher.db", pool_size=1, max_overflow=0, pool_timeout=0.5)
+    engine, pooled_session = _make_pooled_db(
+        tmp_path, "dispatcher.db", pool_size=1, max_overflow=0, pool_timeout=0.5
+    )
     monkeypatch.setattr(app_db, "database", pooled_session)
 
     snapshot = ConnectionSnapshot(
@@ -352,7 +397,9 @@ def test_media_server_dispatcher_releases_database_session(tmp_path, monkeypatch
         sendable=True,
     )
     fake_settings = SimpleNamespace(
-        general=SimpleNamespace(use_jellyfin=True, use_emby=False, use_silo=False, use_plex=False)
+        general=SimpleNamespace(
+            use_jellyfin=True, use_emby=False, use_silo=False, use_plex=False
+        )
     )
     config = NativeConfiguration(fake_settings, snapshots=[snapshot])
 
@@ -369,7 +416,10 @@ def test_media_server_dispatcher_releases_database_session(tmp_path, monkeypatch
     dispatcher = RefreshDispatcher(
         config,
         client_factory=FakeClient,
-        metadata_factory=lambda _event: {"path": "/media/movie.mkv", "media_type": "movie"},
+        metadata_factory=lambda _event: {
+            "path": "/media/movie.mkv",
+            "media_type": "movie",
+        },
     )
     with _gc_disabled():
         try:
@@ -392,7 +442,9 @@ def test_media_server_dispatcher_releases_database_session(tmp_path, monkeypatch
 def test_app_teardown_calls_database_remove(tmp_path, monkeypatch):
     from app import app as app_module
 
-    engine, pooled_session = _make_pooled_db(tmp_path, "teardown.db", pool_size=1, max_overflow=0, pool_timeout=0.5)
+    engine, pooled_session = _make_pooled_db(
+        tmp_path, "teardown.db", pool_size=1, max_overflow=0, pool_timeout=0.5
+    )
     monkeypatch.setattr(app_module, "database", pooled_session)
     monkeypatch.setattr(app_module.socketio, "init_app", lambda *args, **kwargs: None)
     monkeypatch.setattr(app_module.args, "no_tasks", True)
@@ -418,7 +470,10 @@ def test_app_teardown_calls_database_remove(tmp_path, monkeypatch):
             monkeypatch.setattr(
                 app_module,
                 "database",
-                SimpleNamespace(begin=lambda: None, remove=lambda: (_ for _ in ()).throw(RuntimeError("boom"))),
+                SimpleNamespace(
+                    begin=lambda: None,
+                    remove=lambda: (_ for _ in ()).throw(RuntimeError("boom")),
+                ),
             )
             resp = client.get("/_test_db_checkout")
             assert resp.status_code == 200

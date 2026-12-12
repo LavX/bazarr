@@ -169,13 +169,34 @@
       </div>
 
       <h2 id="auto-translate">Built-in Auto Translate provider <span class="badge-new" aria-label="New in v2.8">v2.8</span></h2>
-      <p>Bazarr+ ships a built-in <strong>Auto Translate</strong> search provider (id <code>autotranslate</code>) under <strong>Subtitle Hub &gt; My Providers</strong>. When placed in your priority list above lower-quality providers (such as Subtitlecat), it translates an existing on-disk subtitle or embedded text track before Bazarr+ falls back to external machine-translated uploads.</p>
+      <p>Bazarr+ ships a built-in <strong>Auto Translate</strong> search provider (id <code>autotranslate</code>) under <strong>Subtitle Hub &gt; My Providers</strong>. By default, fallback providers sit at the tail of the search order (regular providers first, then <strong>Auto Translate</strong>, then <strong>WhisperAI</strong>) in both priority-waterfall mode and score-only mode. You can also drag <strong>Auto Translate</strong> above lower-quality providers (such as Subtitlecat) so Bazarr+ translates an existing on-disk subtitle or embedded text track before falling back to external machine-translated uploads.</p>
       <ul>
         <li><strong>Source preference:</strong> choose <strong>External subtitles first</strong> (default), <strong>Embedded tracks first</strong>, <strong>External subtitles only</strong>, or <strong>Embedded tracks only</strong>.</li>
         <li><strong>Preferred languages and detection:</strong> list ISO 639-1 codes in <strong>Preferred source languages</strong> (default <code>en</code>), optionally fall back to any other detected language, and leave <strong>Detect and verify source language from subtitle text</strong> on so mislabelled tracks or tracks already in the target language are skipped cleanly.</li>
         <li><strong>Track filters:</strong> choose whether hearing-impaired sources are allowed as a fallback and restrict embedded source codecs (defaults to all supported text codecs: SubRip/SRT, ASS, SSA, WebVTT, <code>mov_text</code>).</li>
         <li><strong>Shared engine and limits:</strong> Auto Translate dispatches through whatever Translation engine, failover back ends, and spending caps are active on <code>/translation</code>, and outputs carry an AI-translated flag so your <strong>AI-translated subtitle penalty (%)</strong> applies consistently.</li>
       </ul>
+
+      <h3 id="provider-first-fallback">Provider-first translation fallback (translate only after providers miss)</h3>
+      <p>If you want Bazarr+ to search every real target-language provider first and translate only when no provider delivers a match, choose between two distinct workflows:</p>
+
+      <table class="opts">
+        <thead>
+          <tr><th>Workflow</th><th>When translation runs</th><th>Best for</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><strong>Auto Translate provider</strong> (recommended)</td><td>Inside the search waterfall, immediately after higher-priority providers fail to meet your minimum score (and before WhisperAI).</td><td>Translating only when target-language providers come up empty, without waiting hours after a source subtitle lands.</td></tr>
+          <tr><td><strong>Translate From</strong> on the language profile</td><td>Automatically after a source subtitle is downloaded or indexed, optionally delayed by <code>min_source_wait_minutes</code> and gated by <code>min_source_score</code>.</td><td>Always translating from a high-scoring English track after a fixed waiting window (for example 24 hours).</td></tr>
+        </tbody>
+      </table>
+
+      <p>To set up <strong>provider-first fallback</strong> with Auto Translate:</p>
+      <ol>
+        <li>Open <strong>Subtitle Hub &gt; My Providers</strong>, add <strong>Auto Translate</strong>, and keep <strong>Use Provider Priority</strong> enabled. By default, Auto Translate runs after all regular providers and ahead of WhisperAI; drag it higher only if you want it ahead of a lower-quality scraper such as Subtitlecat.</li>
+        <li>In <strong>Settings &gt; Languages</strong>, edit your language profile and leave <strong>Translate From</strong> blank on the target language so Bazarr+ does not trigger immediate post-download translation before checking providers.</li>
+        <li>Place your source language (for example English) above the target language in the profile so a source track is already on disk or embedded before the target language search reaches Auto Translate.</li>
+        <li>Configure your translator engine and monthly spending caps under <strong>Translation</strong>; Auto Translate uses the same active engine, failover order, and budget limits.</li>
+      </ol>
 
       <h2 id="choosing-a-model">Choosing a model</h2>
       <p>In <strong>Translation</strong>, choose from the live model catalog or enter any custom model ID:</p>

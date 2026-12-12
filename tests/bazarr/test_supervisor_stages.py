@@ -32,15 +32,21 @@ def test_installing_providers_stage_present_and_ordered():
     assert "Installing providers" in stages
     install_idx = stages.index("Installing providers")
     # It runs after launch, before checking for updates.
-    assert stages.index("Launching process") < install_idx < stages.index("Checking for updates")
+    assert (
+        stages.index("Launching process")
+        < install_idx
+        < stages.index("Checking for updates")
+    )
 
     # Marker indices stay within range and increase in declaration order (forward-only).
     idxs = [idx for _, idx in markers]
     assert idxs == sorted(idxs)
     assert all(0 <= idx < len(stages) for _, idx in markers)
     # The auto-install marker maps to the new stage.
-    assert any(marker == "Provider Hub startup auto-install" and idx == install_idx
-               for marker, idx in markers)
+    assert any(
+        marker == "Provider Hub startup auto-install" and idx == install_idx
+        for marker, idx in markers
+    )
 
 
 def test_wait_for_ready_returns_when_process_not_alive():
@@ -73,20 +79,25 @@ def _write_general(config_root, text):
     (config / "config.yaml").write_text(text, encoding="utf-8")
 
 
-@pytest.mark.parametrize("config_text, expected", [
-    (None, (6767, "default")),
-    ("general:\n  port: 6868\n", (6868, "general.port")),
-    ("general:\n  port: 6767\n", (6767, "general.port")),
-    ("general:\n  base_url: /bazarr\n", (6767, "default")),
-    ("general:\n  port: abc\n", (6767, "default")),
-    ("general:\n  port: '6868'\n", (6767, "default")),
-    ("general:\n  port: 0\n", (6767, "default")),
-    ("general:\n  port: 70000\n", (6767, "default")),
-    ("general:\n  port: true\n", (6767, "default")),
-    ("general: [not, a, mapping]\n", (6767, "default")),
-    (": not yaml [\n", (6767, "default")),
-])
-def test_the_configured_listen_port_mirrors_what_the_backend_accepts(tmp_path, config_text, expected):
+@pytest.mark.parametrize(
+    "config_text, expected",
+    [
+        (None, (6767, "default")),
+        ("general:\n  port: 6868\n", (6868, "general.port")),
+        ("general:\n  port: 6767\n", (6767, "general.port")),
+        ("general:\n  base_url: /bazarr\n", (6767, "default")),
+        ("general:\n  port: abc\n", (6767, "default")),
+        ("general:\n  port: '6868'\n", (6767, "default")),
+        ("general:\n  port: 0\n", (6767, "default")),
+        ("general:\n  port: 70000\n", (6767, "default")),
+        ("general:\n  port: true\n", (6767, "default")),
+        ("general: [not, a, mapping]\n", (6767, "default")),
+        (": not yaml [\n", (6767, "default")),
+    ],
+)
+def test_the_configured_listen_port_mirrors_what_the_backend_accepts(
+    tmp_path, config_text, expected
+):
     # The backend's validator takes an int in 1..65535 and resets anything
     # else to 6767, so the supervisor must reach the same answer before the
     # backend has had a chance to rewrite the file. The second value says
@@ -126,7 +137,8 @@ def _run_main(sup, monkeypatch, argv, port_file, bind_error=None):
     async def _fake_run(self):
         launched.append(bound.get("started", False))
         bound["port_file_while_running"] = (
-            port_file.read_text(encoding="utf-8") if port_file.exists() else None)
+            port_file.read_text(encoding="utf-8") if port_file.exists() else None
+        )
         for _ in range(100):
             if signal.getsignal(signal.SIGTERM) is not default_term:
                 os.kill(os.getpid(), signal.SIGTERM)
@@ -142,25 +154,30 @@ def _run_main(sup, monkeypatch, argv, port_file, bind_error=None):
     return bound, launched, result
 
 
-@pytest.mark.parametrize("cli, config_text, expected, origin", [
-    # The reporter's second instance: general.port set, no --port.
-    ([], "general:\n  port: 6868\n", 6868, "(from general.port)"),
-    # --port still wins over config.yaml.
-    (["--port", "7001"], "general:\n  port: 6868\n", 7001, "(from --port)"),
-    # A default install is unchanged, and the log does not claim a setting
-    # the operator never made.
-    ([], None, 6767, "(default)"),
-    ([], "general:\n  port: 6767\n", 6767, "(from general.port)"),
-])
-def test_main_listens_on_the_port_the_operator_chose(monkeypatch, tmp_path, capsys, cli, config_text,
-                                                     expected, origin):
+@pytest.mark.parametrize(
+    "cli, config_text, expected, origin",
+    [
+        # The reporter's second instance: general.port set, no --port.
+        ([], "general:\n  port: 6868\n", 6868, "(from general.port)"),
+        # --port still wins over config.yaml.
+        (["--port", "7001"], "general:\n  port: 6868\n", 7001, "(from --port)"),
+        # A default install is unchanged, and the log does not claim a setting
+        # the operator never made.
+        ([], None, 6767, "(default)"),
+        ([], "general:\n  port: 6767\n", 6767, "(from general.port)"),
+    ],
+)
+def test_main_listens_on_the_port_the_operator_chose(
+    monkeypatch, tmp_path, capsys, cli, config_text, expected, origin
+):
     sup = _load_supervisor()
     if config_text is not None:
         _write_general(tmp_path, config_text)
     port_file = tmp_path / "supervisor.port"
 
     bound, launched, result = _run_main(
-        sup, monkeypatch, ["--no-update", "--config", str(tmp_path)] + cli, port_file)
+        sup, monkeypatch, ["--no-update", "--config", str(tmp_path)] + cli, port_file
+    )
 
     assert bound["address"] == ("0.0.0.0", expected)
     # The health check reads this file, so it names the port actually bound.
@@ -170,18 +187,25 @@ def test_main_listens_on_the_port_the_operator_chose(monkeypatch, tmp_path, caps
     # that cannot bind leaves no half-started backend behind.
     assert launched == [True]
     assert not result
-    assert f"Frontend serving on http://0.0.0.0:{expected} {origin}" in capsys.readouterr().out
+    assert (
+        f"Frontend serving on http://0.0.0.0:{expected} {origin}"
+        in capsys.readouterr().out
+    )
 
 
-@pytest.mark.parametrize("cli, config_text, port, names", [
-    # Port set in the UI while it had no effect, and now taken on the host
-    # network or below the unprivileged port floor.
-    ([], "general:\n  port: 6868\n", 6868, ["general.port", "config.yaml"]),
-    (["--port", "7001"], None, 7001, ["--port"]),
-    ([], None, 6767, ["general.port", "config.yaml"]),
-])
+@pytest.mark.parametrize(
+    "cli, config_text, port, names",
+    [
+        # Port set in the UI while it had no effect, and now taken on the host
+        # network or below the unprivileged port floor.
+        ([], "general:\n  port: 6868\n", 6868, ["general.port", "config.yaml"]),
+        (["--port", "7001"], None, 7001, ["--port"]),
+        ([], None, 6767, ["general.port", "config.yaml"]),
+    ],
+)
 def test_a_port_that_cannot_be_bound_stops_the_supervisor_with_a_clear_message(
-        monkeypatch, tmp_path, capsys, cli, config_text, port, names):
+    monkeypatch, tmp_path, capsys, cli, config_text, port, names
+):
     # The UI is unreachable at this point, so the log line is the only place
     # an operator learns which setting to change. Falling back to 6767 would
     # bring back the collision this listener exists to avoid, so the
@@ -190,11 +214,18 @@ def test_a_port_that_cannot_be_bound_stops_the_supervisor_with_a_clear_message(
     if config_text is not None:
         _write_general(tmp_path, config_text)
     port_file = tmp_path / "supervisor.port"
-    error = OSError(errno.EADDRINUSE,
-                    f"error while attempting to bind on address ('0.0.0.0', {port}): address already in use")
+    error = OSError(
+        errno.EADDRINUSE,
+        f"error while attempting to bind on address ('0.0.0.0', {port}): address already in use",
+    )
 
     bound, launched, result = _run_main(
-        sup, monkeypatch, ["--no-update", "--config", str(tmp_path)] + cli, port_file, bind_error=error)
+        sup,
+        monkeypatch,
+        ["--no-update", "--config", str(tmp_path)] + cli,
+        port_file,
+        bind_error=error,
+    )
 
     assert result == 1
     assert launched == []
@@ -236,16 +267,27 @@ print("RESULTS " + json.dumps(answers), flush=True)
 
 def _backend_parse(forms, env_dir=None):
     """[config_dir, port] for each argument list, from the backend's parser."""
-    env = {k: v for k, v in os.environ.items() if k not in ("BAZARR_CONFIG_DIR", "NO_UPDATE")}
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if k not in ("BAZARR_CONFIG_DIR", "NO_UPDATE")
+    }
     env["NO_CLI"] = "true"
     if env_dir is not None:
         env["BAZARR_CONFIG_DIR"] = env_dir
     result = subprocess.run(
         [sys.executable, "-c", _BACKEND_PARSE, str(ROOT), json.dumps(forms)],
-        capture_output=True, text=True, timeout=120, env=env, cwd=str(ROOT))
+        capture_output=True,
+        text=True,
+        timeout=120,
+        env=env,
+        cwd=str(ROOT),
+    )
     lines = [line for line in result.stdout.splitlines() if line.startswith("RESULTS ")]
-    assert lines, f"the backend parser did not answer (rc {result.returncode}):\n{result.stderr[-4000:]}"
-    return json.loads(lines[-1][len("RESULTS "):])
+    assert lines, (
+        f"the backend parser did not answer (rc {result.returncode}):\n{result.stderr[-4000:]}"
+    )
+    return json.loads(lines[-1][len("RESULTS ") :])
 
 
 _CONFIG_DIR_FORMS = [
@@ -269,11 +311,15 @@ def test_the_supervisor_uses_the_config_directory_the_backend_parses(env_dir):
     # what the supervisor reads.
     sup = _load_supervisor()
     environ = {} if env_dir is None else {"BAZARR_CONFIG_DIR": env_dir}
-    backend = [config_dir for config_dir, _ in _backend_parse(_CONFIG_DIR_FORMS, env_dir)]
+    backend = [
+        config_dir for config_dir, _ in _backend_parse(_CONFIG_DIR_FORMS, env_dir)
+    ]
 
     supervisor = [sup._backend_config_dir(form, environ) for form in _CONFIG_DIR_FORMS]
 
-    assert [os.path.realpath(p) for p in supervisor] == [os.path.realpath(p) for p in backend]
+    assert [os.path.realpath(p) for p in supervisor] == [
+        os.path.realpath(p) for p in backend
+    ]
     # The forms with a flag really did name a directory, and the flag won.
     assert supervisor[:9] == ["/srv/a"] * 7 + ["/srv/b"] * 2
     if env_dir is not None:
@@ -309,7 +355,17 @@ def test_every_port_spelling_the_backend_accepts_is_the_listen_port_and_stays_of
     assert [port for _, port in _backend_parse(launched)] == [41000] * len(forms)
     # Nothing else is dropped.
     assert [rest for _, rest in split] == [
-        [], ["--no-update"], [], [], ["--no-update"], [], [], [], [], ["--no-update", "-c", "/srv/a"]]
+        [],
+        ["--no-update"],
+        [],
+        [],
+        ["--no-update"],
+        [],
+        [],
+        [],
+        [],
+        ["--no-update", "-c", "/srv/a"],
+    ]
 
 
 def _record_backend_args(sup, monkeypatch):
@@ -325,7 +381,9 @@ def _record_backend_args(sup, monkeypatch):
 
 
 @pytest.mark.parametrize("how", ["-c", "--config=", "BAZARR_CONFIG_DIR"])
-def test_main_listens_on_general_port_from_the_backends_config_directory(monkeypatch, tmp_path, capsys, how):
+def test_main_listens_on_general_port_from_the_backends_config_directory(
+    monkeypatch, tmp_path, capsys, how
+):
     sup = _load_supervisor()
     _write_general(tmp_path, "general:\n  port: 6868\n")
     port_file = tmp_path / "supervisor.port"
@@ -350,15 +408,20 @@ def test_main_listens_on_general_port_from_the_backends_config_directory(monkeyp
 
 
 @pytest.mark.parametrize("port_args", [["-p", "7001"], ["-p7001"], ["--port=7001"]])
-def test_main_listens_on_any_port_spelling_and_keeps_it_from_the_backend(monkeypatch, tmp_path, capsys,
-                                                                        port_args):
+def test_main_listens_on_any_port_spelling_and_keeps_it_from_the_backend(
+    monkeypatch, tmp_path, capsys, port_args
+):
     sup = _load_supervisor()
     _write_general(tmp_path, "general:\n  port: 6868\n")
     port_file = tmp_path / "supervisor.port"
     forwarded = _record_backend_args(sup, monkeypatch)
 
     bound, launched, result = _run_main(
-        sup, monkeypatch, ["--no-update", "--config", str(tmp_path)] + port_args, port_file)
+        sup,
+        monkeypatch,
+        ["--no-update", "--config", str(tmp_path)] + port_args,
+        port_file,
+    )
 
     assert bound["address"] == ("0.0.0.0", 7001)
     assert "(from --port)" in capsys.readouterr().out
@@ -468,7 +531,9 @@ def test_each_launch_gets_its_own_loopback_port_and_identity(monkeypatch):
 
 async def _start_backend_stub(headers):
     async def status(request):
-        return web.json_response({"data": {"bazarr_version": "neighbour"}}, headers=headers)
+        return web.json_response(
+            {"data": {"bazarr_version": "neighbour"}}, headers=headers
+        )
 
     app = web.Application()
     app.router.add_get("/api/system/status", status)
@@ -485,10 +550,13 @@ class _AliveProcess:
     pid = 4243
 
 
-@pytest.mark.parametrize("headers", [
-    {},
-    {"X-Bazarr-Supervisor-Token": "somebody-elses-token"},
-])
+@pytest.mark.parametrize(
+    "headers",
+    [
+        {},
+        {"X-Bazarr-Supervisor-Token": "somebody-elses-token"},
+    ],
+)
 def test_the_readiness_poll_rejects_a_neighbours_backend(monkeypatch, headers):
     # Another instance's backend answering on the port this supervisor polls
     # is exactly what a shared network namespace produced. It must not be
@@ -520,7 +588,9 @@ def test_the_readiness_poll_accepts_its_own_backend(monkeypatch):
     seen = {}
 
     async def scenario():
-        runner, port = await _start_backend_stub({"X-Bazarr-Supervisor-Token": mgr.token})
+        runner, port = await _start_backend_stub(
+            {"X-Bazarr-Supervisor-Token": mgr.token}
+        )
         mgr.port = port
         seen["port"] = port
         try:
@@ -542,6 +612,7 @@ def test_the_readiness_poll_accepts_its_own_backend(monkeypatch):
 # process keeps running. The port is free from the moment the old listener
 # closes until the new one binds, which on a shared network namespace is long
 # enough for another supervisor's free-port pick to land on it.
+
 
 class _LineStdout:
     def __init__(self):
@@ -574,15 +645,19 @@ async def _eventually(check, seconds):
     return check()
 
 
-@pytest.mark.parametrize("new_child_headers, reverified", [
-    # The new child of this instance answers with the same token.
-    ("own", True),
-    # Something else took the port during the restart.
-    ({}, False),
-    ({"X-Bazarr-Supervisor-Token": "somebody-elses-token"}, False),
-])
+@pytest.mark.parametrize(
+    "new_child_headers, reverified",
+    [
+        # The new child of this instance answers with the same token.
+        ("own", True),
+        # Something else took the port during the restart.
+        ({}, False),
+        ({"X-Bazarr-Supervisor-Token": "somebody-elses-token"}, False),
+    ],
+)
 def test_an_in_app_restart_closes_the_proxy_until_the_new_child_proves_itself(
-        monkeypatch, new_child_headers, reverified):
+    monkeypatch, new_child_headers, reverified
+):
     sup = _load_supervisor()
     mgr = sup.BackendManager([])
     process = _RestartingProcess()
@@ -590,8 +665,11 @@ def test_an_in_app_restart_closes_the_proxy_until_the_new_child_proves_itself(
     seen = {}
 
     async def scenario():
-        headers = ({"X-Bazarr-Supervisor-Token": mgr.token} if new_child_headers == "own"
-                   else new_child_headers)
+        headers = (
+            {"X-Bazarr-Supervisor-Token": mgr.token}
+            if new_child_headers == "own"
+            else new_child_headers
+        )
         runner, port = await _start_backend_stub(headers)
         mgr.port = port
         reader = asyncio.create_task(mgr._read_stdout())
@@ -609,7 +687,9 @@ def test_an_in_app_restart_closes_the_proxy_until_the_new_child_proves_itself(
             seen["held_until_child_start"] = sup.BACKEND_PORT
             await _say(process, "Bazarr is restarting...")
             await _say(process, "Bazarr starting child process with PID 101...")
-            seen["reverified"] = await _eventually(lambda: sup.BACKEND_PORT == port, 2.5)
+            seen["reverified"] = await _eventually(
+                lambda: sup.BACKEND_PORT == port, 2.5
+            )
             seen["state"] = mgr.state
             seen["port"] = port
         finally:
@@ -657,7 +737,9 @@ def test_the_first_child_of_a_launch_does_not_reopen_the_check(monkeypatch):
 def test_the_restart_markers_are_what_the_backend_prints():
     sup = _load_supervisor()
 
-    assert sup.BackendManager._CHILD_START_MARKER in (ROOT / "bazarr.py").read_text(encoding="utf-8")
+    assert sup.BackendManager._CHILD_START_MARKER in (ROOT / "bazarr.py").read_text(
+        encoding="utf-8"
+    )
     server = (ROOT / "bazarr" / "app" / "server.py").read_text(encoding="utf-8")
     assert f'print("{sup.BackendManager._LISTENER_CLOSE_LINE}")' in server
 
@@ -668,7 +750,7 @@ def test_the_restart_markers_are_what_the_backend_prints():
 # import time, so the scenarios run in one child process with waitress's
 # create_server and the process exit replaced by recorders.
 
-_SERVER_SCENARIOS = r'''
+_SERVER_SCENARIOS = r"""
 import errno
 import json
 import os
@@ -755,7 +837,7 @@ results["custom_port_busy"] = scenario({}, 8080, {"*"})
 results["max_request_body_size"] = options.get("max_request_body_size")
 print("RESULTS " + json.dumps(results), flush=True)
 os._exit(0)
-'''
+"""
 
 
 @pytest.fixture(scope="module")
@@ -763,18 +845,38 @@ def server_scenarios(tmp_path_factory):
     config_dir = tmp_path_factory.mktemp("server-scenarios")
     for sub in ("backup", "cache", "config", "db", "log", "restore"):
         (config_dir / sub).mkdir()
-    env = {k: v for k, v in os.environ.items()
-           if k not in ("BAZARR_SUPERVISOR_TOKEN", "BAZARR_BACKEND_HOST", "BAZARR_PG_TEST_URL")}
-    env.update({"BAZARR_CONFIG_DIR": str(config_dir), "NO_CLI": "true",
-                "SZ_USER_AGENT": "test", "BAZARR_VERSION": "test"})
-    result = subprocess.run([sys.executable, "-c", _SERVER_SCENARIOS, str(ROOT)],
-                            capture_output=True, text=True, timeout=240, env=env, cwd=str(ROOT))
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if k
+        not in ("BAZARR_SUPERVISOR_TOKEN", "BAZARR_BACKEND_HOST", "BAZARR_PG_TEST_URL")
+    }
+    env.update(
+        {
+            "BAZARR_CONFIG_DIR": str(config_dir),
+            "NO_CLI": "true",
+            "SZ_USER_AGENT": "test",
+            "BAZARR_VERSION": "test",
+        }
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", _SERVER_SCENARIOS, str(ROOT)],
+        capture_output=True,
+        text=True,
+        timeout=240,
+        env=env,
+        cwd=str(ROOT),
+    )
     lines = [line for line in result.stdout.splitlines() if line.startswith("RESULTS ")]
-    assert lines, f"the scenarios did not finish (rc {result.returncode}):\n{result.stderr[-4000:]}"
-    return json.loads(lines[-1][len("RESULTS "):])
+    assert lines, (
+        f"the scenarios did not finish (rc {result.returncode}):\n{result.stderr[-4000:]}"
+    )
+    return json.loads(lines[-1][len("RESULTS ") :])
 
 
-def test_a_supervised_backend_binds_loopback_and_never_retries_on_6767(server_scenarios):
+def test_a_supervised_backend_binds_loopback_and_never_retries_on_6767(
+    server_scenarios,
+):
     # Under the supervisor 6767 belongs to the front listener, and on a shared
     # network it may belong to another instance: retrying there can only
     # collide or, worse, succeed. Exit instead; the supervisor restarts the
@@ -789,13 +891,17 @@ def test_a_supervised_backend_binds_loopback_and_never_retries_on_6767(server_sc
     assert free["port"] == 41007
 
 
-def test_an_unsupervised_backend_on_6767_exits_without_retrying_the_same_port(server_scenarios):
+def test_an_unsupervised_backend_on_6767_exits_without_retrying_the_same_port(
+    server_scenarios,
+):
     busy = server_scenarios["default_port_busy"]
     assert busy["calls"] == [["*", 6767]]
     assert busy["exit"] == server_scenarios["exit_in_use"]
 
 
-def test_an_unsupervised_backend_on_another_port_falls_back_to_6767_once(server_scenarios):
+def test_an_unsupervised_backend_on_another_port_falls_back_to_6767_once(
+    server_scenarios,
+):
     busy = server_scenarios["custom_port_busy"]
     assert busy["calls"] == [["*", 8080], ["*", 6767]]
     assert busy["exit"] == server_scenarios["exit_in_use"]
@@ -805,7 +911,9 @@ def test_an_unsupervised_backend_on_another_port_falls_back_to_6767_once(server_
     assert fallback["port"] == 6767
 
 
-def test_the_backend_names_itself_to_its_supervisor_only_when_supervised(server_scenarios):
+def test_the_backend_names_itself_to_its_supervisor_only_when_supervised(
+    server_scenarios,
+):
     # An unauthenticated status call answers 401, and the readiness poll
     # accepts any answer under 500, so the header must ride on that too.
     assert server_scenarios["unsupervised_header"] is None

@@ -5,6 +5,7 @@ between libraries, and the arr shadows.
 One physical file is one source item, whatever paths reach it. The rules here never write: they answer, and the
 scanner writes.
 """
+
 import errno
 import os
 from collections import defaultdict, namedtuple
@@ -16,11 +17,11 @@ from string import ascii_letters
 import sqlalchemy as sa
 from utilities.path_case import windows_path_case_mapping, windows_path_casefold
 
-FileStat = namedtuple('FileStat', 'dev ino size mtime_ns')
+FileStat = namedtuple("FileStat", "dev ino size mtime_ns")
 
 # The rungs of "same file", in the order they are tried. They are also what a shadow records.
-RUNG_PATH, RUNG_INODE, RUNG_ATTRIBUTES = 'path', 'inode', 'attributes'
-_LOCAL_WINDOWS_PATHS = os.name == 'nt'
+RUNG_PATH, RUNG_INODE, RUNG_ATTRIBUTES = "path", "inode", "attributes"
+_LOCAL_WINDOWS_PATHS = os.name == "nt"
 
 
 def unsigned(value):
@@ -44,7 +45,9 @@ def stat_file(path):
         info = os.stat(path)
     except (OSError, ValueError):
         return None
-    return FileStat(unsigned(info.st_dev), unsigned(info.st_ino), info.st_size, info.st_mtime_ns)
+    return FileStat(
+        unsigned(info.st_dev), unsigned(info.st_ino), info.st_size, info.st_mtime_ns
+    )
 
 
 def path_is_gone(path):
@@ -60,13 +63,13 @@ def path_is_gone(path):
 
 def displaced_item_path(item_id, path):
     """Release a claimed path while keeping the missing item's last mapped path for display."""
-    return f'displaced:{item_id}:{path}'
+    return f"displaced:{item_id}:{path}"
 
 
 def last_mapped_path(path):
-    prefix, _, marker = path.partition(':')
-    if prefix == 'displaced':
-        _, _, original = marker.partition(':')
+    prefix, _, marker = path.partition(":")
+    if prefix == "displaced":
+        _, _, original = marker.partition(":")
         if os.path.isabs(original):
             return original
     return path
@@ -107,14 +110,19 @@ def same_file(first, second, *, attributes=False, stat_first=None, stat_second=N
         return None
     if (stat_first.dev, stat_first.ino) == (stat_second.dev, stat_second.ino):
         return RUNG_INODE
-    if (attributes and stat_first.dev != stat_second.dev
-            and os.path.basename(first) == os.path.basename(second)
-            and stat_first.size == stat_second.size and stat_first.mtime_ns == stat_second.mtime_ns):
+    if (
+        attributes
+        and stat_first.dev != stat_second.dev
+        and os.path.basename(first) == os.path.basename(second)
+        and stat_first.size == stat_second.size
+        and stat_first.mtime_ns == stat_second.mtime_ns
+    ):
         return RUNG_ATTRIBUTES
     return None
 
 
 # Matching a discovered file to a stored item
+
 
 def identity_holds(row, found, ignore_dev=False):
     """A row's file identity holds for a discovered file when the inode (and the device, unless the root's device
@@ -129,12 +137,17 @@ def identity_holds(row, found, ignore_dev=False):
         return False
     if row.path == found.path:
         return True
-    return row.file_ino is not None and row.file_ino == found.ino and (ignore_dev or row.file_dev == found.dev)
+    return (
+        row.file_ino is not None
+        and row.file_ino == found.ino
+        and (ignore_dev or row.file_dev == found.dev)
+    )
 
 
 @dataclass
 class Matching:
     """The outcome of matching a library's discovered files to its stored rows. Nothing is written yet."""
+
     #: ``(row, found)``: the row's identity holds at its own path. ``alias`` rows are the exception: the file was
     #: found at another path while the row's own path still holds it, and the row is left where it is.
     unchanged: list = field(default_factory=list)
@@ -175,12 +188,27 @@ def _holds_live(row_path, found):
     """Whether the row's own stored path still holds the file ``found`` describes."""
     if row_path == found.path:
         return True
-    return same_file(row_path, found.path, stat_second=FileStat(found.dev, found.ino, found.size, found.mtime_ns)
-                     ) is not None
+    return (
+        same_file(
+            row_path,
+            found.path,
+            stat_second=FileStat(found.dev, found.ino, found.size, found.mtime_ns),
+        )
+        is not None
+    )
 
 
-def match_library(found_files, rows, *, ignore_dev, foreign_lookup, library_content_kind,
-                  foreign_vouched=lambda holder, found: True, by_server_id=False, partial_server=False):
+def match_library(
+    found_files,
+    rows,
+    *,
+    ignore_dev,
+    foreign_lookup,
+    library_content_kind,
+    foreign_vouched=lambda holder, found: True,
+    by_server_id=False,
+    partial_server=False,
+):
     """Match a library's discovered files to its stored rows, over the whole library and before any write.
 
     ``ignore_dev(found)`` says whether a file's root changed device since the last scan. ``foreign_lookup(inodes,
@@ -200,8 +228,13 @@ def match_library(found_files, rows, *, ignore_dev, foreign_lookup, library_cont
     matched_rows = set()
 
     def claim(row, found, matches):
-        if (partial_server and row.external_id and found.hints and found.hints.external_id
-                and row.external_id != found.hints.external_id):
+        if (
+            partial_server
+            and row.external_id
+            and found.hints
+            and found.hints.external_id
+            and row.external_id != found.hints.external_id
+        ):
             # Reserve both the incoming path and the saved row for a complete listing.
             result.deferred_replacements.append(row)
         else:
@@ -210,15 +243,28 @@ def match_library(found_files, rows, *, ignore_dev, foreign_lookup, library_cont
         matched_rows.add(row.id)
 
     if by_server_id:
-        by_id = {found.hints.external_id: found for found in found_files if found.hints and found.hints.external_id}
+        by_id = {
+            found.hints.external_id: found
+            for found in found_files
+            if found.hints and found.hints.external_id
+        }
         # Server IDs are scoped to this library. A duplicate stored ID cannot displace the file at home.
-        for row in sorted(rows, key=lambda row: (row.path != getattr(by_id.get(row.external_id), 'path', None),
-                                                 row.id)):
+        for row in sorted(
+            rows,
+            key=lambda row: (
+                row.path != getattr(by_id.get(row.external_id), "path", None),
+                row.id,
+            ),
+        ):
             found = by_id.get(row.external_id)
             if found is None or found.path in claimed:
                 continue
             if row.path == found.path:
-                matches = result.unchanged if identity_holds(row, found, ignore_dev(found)) else result.path_only
+                matches = (
+                    result.unchanged
+                    if identity_holds(row, found, ignore_dev(found))
+                    else result.path_only
+                )
             elif os.path.isabs(row.path) and _holds_live(row.path, found):
                 matches = result.alias_unchanged
             else:
@@ -231,13 +277,21 @@ def match_library(found_files, rows, *, ignore_dev, foreign_lookup, library_cont
         if row.id in matched_rows:
             continue
         found = by_path.get(row.path)
-        if found is not None and found.path not in claimed and identity_holds(row, found, ignore_dev(found)):
+        if (
+            found is not None
+            and found.path not in claimed
+            and identity_holds(row, found, ignore_dev(found))
+        ):
             claim(row, found, result.unchanged)
     for row in rows:
         if row.id in matched_rows:
             continue
-        candidates = [found for found in by_ino.get(row.file_ino, ())
-                      if found.path not in claimed and identity_holds(row, found, ignore_dev(found))]
+        candidates = [
+            found
+            for found in by_ino.get(row.file_ino, ())
+            if found.path not in claimed
+            and identity_holds(row, found, ignore_dev(found))
+        ]
         if not candidates:
             continue
         found = candidates[0]
@@ -250,22 +304,32 @@ def match_library(found_files, rows, *, ignore_dev, foreign_lookup, library_cont
     # Identity against rows of other libraries, for the files no row of this library claimed.
     unclaimed = [found for found in found_files if found.path not in claimed]
     if unclaimed:
-        holders = foreign_lookup([found.ino for found in unclaimed], [found.path for found in unclaimed])
+        holders = foreign_lookup(
+            [found.ino for found in unclaimed], [found.path for found in unclaimed]
+        )
         holders_by_file, holders_by_path = defaultdict(list), {}
         for holder in holders:
             holders_by_file[holder.file_dev, holder.file_ino].append(holder)
             holders_by_path[holder.path] = holder
         used = set()
         for found in unclaimed:
-            candidates = {holder.id: holder for holder in holders_by_file.get((found.dev, found.ino), ())
-                          if holder.id not in used and identity_holds(holder, found)}
+            candidates = {
+                holder.id: holder
+                for holder in holders_by_file.get((found.dev, found.ino), ())
+                if holder.id not in used and identity_holds(holder, found)
+            }
             at_path = holders_by_path.get(found.path)
             if at_path is not None and at_path.id not in used:
                 candidates[at_path.id] = at_path
             if not candidates:
                 continue
-            holder = sorted(candidates.values(), key=lambda holder: (
-                not (holder.library_enabled and holder.source_enabled), holder.id))[0]
+            holder = sorted(
+                candidates.values(),
+                key=lambda holder: (
+                    not (holder.library_enabled and holder.source_enabled),
+                    holder.id,
+                ),
+            )[0]
             alias = holder.path == found.path or _holds_live(holder.path, found)
             same_kind = holder.content_kind == library_content_kind
             used.add(holder.id)
@@ -316,19 +380,23 @@ def match_library(found_files, rows, *, ignore_dev, foreign_lookup, library_cont
 
 # Arr shadows
 
+
 @dataclass(frozen=True)
 class ArrRow:
     """One arr row that may hold the same file as a source item: what it held, mapped to a Bazarr-visible path."""
-    table: str          # 'movie', 'episode' or 'sports_event'
+
+    table: str  # 'movie', 'episode' or 'sports_event'
     row_id: int
     instance_id: int
     instance_name: str
-    path: str           # mapped to the path Bazarr+ sees
-    file_size: object   # nullable, and stale after an in-place remux until the next arr sync
+    path: str  # mapped to the path Bazarr+ sees
+    file_size: (
+        object  # nullable, and stale after an in-place remux until the next arr sync
+    )
     file_id: object
 
 
-KIND_OF_TABLE = {'movie': 'radarr', 'episode': 'sonarr', 'sports_event': 'sportarr'}
+KIND_OF_TABLE = {"movie": "radarr", "episode": "sonarr", "sports_event": "sportarr"}
 TABLE_OF_KIND = {kind: table for table, kind in KIND_OF_TABLE.items()}
 
 
@@ -339,7 +407,9 @@ class ArrIndex:
         self.by_path = {}
         self.by_size = defaultdict(list)
         self.unsized_by_name = defaultdict(list)
-        for row in sorted(rows, key=lambda row: (row.instance_id, row.table, row.row_id)):
+        for row in sorted(
+            rows, key=lambda row: (row.instance_id, row.table, row.row_id)
+        ):
             self.by_path.setdefault(row.path, row)
             if row.file_size is None:
                 self.unsized_by_name[os.path.basename(row.path)].append(row)
@@ -365,7 +435,9 @@ class ArrIndex:
     def match_stat(self, path, stat, *, attributes: bool = True):
         """Stage two: the rungs that stat, narrowed to the arr rows of equal size, plus the rows with no size and
         the same file name. A scan stats a handful of files, not a whole arr library."""
-        candidates = list(self.by_size.get(stat.size, ())) + list(self.unsized_by_name.get(os.path.basename(path), ()))
+        candidates = list(self.by_size.get(stat.size, ())) + list(
+            self.unsized_by_name.get(os.path.basename(path), ())
+        )
         for row in candidates:
             rung = same_file(path, row.path, attributes=attributes, stat_first=stat)
             if rung is not None:
@@ -373,23 +445,48 @@ class ArrIndex:
         return None
 
     def match(self, path, stat):
-        return self.match_path(path) or (self.match_stat(path, stat) if stat is not None else None)
+        return self.match_path(path) or (
+            self.match_stat(path, stat) if stat is not None else None
+        )
 
 
-SHADOW_COLUMNS = ('arr_shadow', 'shadow_instance_id', 'shadow_owner', 'shadow_arr_table', 'shadow_arr_row_id',
-                  'shadow_arr_path', 'shadow_arr_file_id', 'shadow_rung')
+SHADOW_COLUMNS = (
+    "arr_shadow",
+    "shadow_instance_id",
+    "shadow_owner",
+    "shadow_arr_table",
+    "shadow_arr_row_id",
+    "shadow_arr_path",
+    "shadow_arr_file_id",
+    "shadow_rung",
+)
 
 
 def shadow_values(match):
     """The columns a shadow writes: that it is set, and which arr row, file and rung set it."""
     row, rung = match
-    return dict(arr_shadow=1, shadow_instance_id=row.instance_id, shadow_owner=row.instance_name,
-                shadow_arr_table=row.table, shadow_arr_row_id=row.row_id, shadow_arr_path=row.path,
-                shadow_arr_file_id=row.file_id, shadow_rung=rung)
+    return dict(
+        arr_shadow=1,
+        shadow_instance_id=row.instance_id,
+        shadow_owner=row.instance_name,
+        shadow_arr_table=row.table,
+        shadow_arr_row_id=row.row_id,
+        shadow_arr_path=row.path,
+        shadow_arr_file_id=row.file_id,
+        shadow_rung=rung,
+    )
 
 
-CLEARED_SHADOW = dict(arr_shadow=0, shadow_instance_id=None, shadow_owner=None, shadow_arr_table=None,
-                      shadow_arr_row_id=None, shadow_arr_path=None, shadow_arr_file_id=None, shadow_rung=None)
+CLEARED_SHADOW = dict(
+    arr_shadow=0,
+    shadow_instance_id=None,
+    shadow_owner=None,
+    shadow_arr_table=None,
+    shadow_arr_row_id=None,
+    shadow_arr_path=None,
+    shadow_arr_file_id=None,
+    shadow_rung=None,
+)
 
 
 def shadow_changes(row, match):
@@ -397,15 +494,23 @@ def shadow_changes(row, match):
     already does."""
     wanted = shadow_values(match) if match is not None else CLEARED_SHADOW
     current = {name: getattr(row, name) for name in SHADOW_COLUMNS}
-    if match is None and not current['arr_shadow'] and current['shadow_instance_id'] is None:
+    if (
+        match is None
+        and not current["arr_shadow"]
+        and current["shadow_instance_id"] is None
+    ):
         return None
     return None if wanted == current else wanted
 
 
 def master_toggles():
     from app.config import settings
-    return {'sonarr': bool(settings.general.use_sonarr), 'radarr': bool(settings.general.use_radarr),
-            'sportarr': bool(settings.general.use_sportarr)}
+
+    return {
+        "sonarr": bool(settings.general.use_sonarr),
+        "radarr": bool(settings.general.use_radarr),
+        "sportarr": bool(settings.general.use_sportarr),
+    }
 
 
 class _Mapper:
@@ -420,18 +525,25 @@ class _Mapper:
 def _mapper_for(instance):
     """The mapper of an instance, or None when its stored mapping cannot be read."""
     from utilities import path_mappings as module
-    if instance.kind == 'sportarr':
+
+    if instance.kind == "sportarr":
         try:
             mapping = module.read_sports_mappings(instance.path_mappings)
         except ValueError:
             return None
-        return _Mapper(lambda path: module.apply_sports_mapping(path, mapping), mapping, sports=True)
-    media_type = 'movie' if instance.kind == 'radarr' else 'series'
+        return _Mapper(
+            lambda path: module.apply_sports_mapping(path, mapping),
+            mapping,
+            sports=True,
+        )
+    media_type = "movie" if instance.kind == "radarr" else "series"
     own = module.read_arr_mappings(instance.path_mappings, media_type)
     if own is not None:
-        return _Mapper(lambda path: module._apply_mapping(path, own, reverse=False), own)
+        return _Mapper(
+            lambda path: module._apply_mapping(path, own, reverse=False), own
+        )
     shared = module.path_mappings
-    if media_type == 'movie':
+    if media_type == "movie":
         return _Mapper(shared.path_replace_movie, shared.path_mapping_movies)
     return _Mapper(shared.path_replace, shared.path_mapping_series)
 
@@ -448,11 +560,19 @@ class ArrOwners:
     @classmethod
     def load(cls, target=None):
         from app.database import TableArrInstances, database
+
         toggles = master_toggles()
-        columns = (TableArrInstances.id, TableArrInstances.kind, TableArrInstances.name,
-                   TableArrInstances.path_mappings)
-        rows = (database if target is None else target).execute(
-            sa.select(*columns).where(TableArrInstances.enabled == 1)).all()
+        columns = (
+            TableArrInstances.id,
+            TableArrInstances.kind,
+            TableArrInstances.name,
+            TableArrInstances.path_mappings,
+        )
+        rows = (
+            (database if target is None else target)
+            .execute(sa.select(*columns).where(TableArrInstances.enabled == 1))
+            .all()
+        )
         return cls([row for row in rows if toggles.get(row.kind)], target)
 
     def counts(self, instance_id):
@@ -467,20 +587,31 @@ class ArrOwners:
         mapper = self.mapper(instance.id)
         if mapper is None or path is None:
             return None
-        return ArrRow(table=table, row_id=row_id, instance_id=instance.id, instance_name=instance.name,
-                      path=mapper.forward(path), file_size=file_size, file_id=file_id)
+        return ArrRow(
+            table=table,
+            row_id=row_id,
+            instance_id=instance.id,
+            instance_name=instance.name,
+            path=mapper.forward(path),
+            file_size=file_size,
+            file_id=file_id,
+        )
 
     @staticmethod
     def _columns(table):
         from app.database import TableEpisodes, TableMovies, TableSportsEvents
-        model, file_id = {'movie': (TableMovies, TableMovies.movie_file_id),
-                          'episode': (TableEpisodes, TableEpisodes.episode_file_id),
-                          'sports_event': (TableSportsEvents, TableSportsEvents.file_id)}[table]
+
+        model, file_id = {
+            "movie": (TableMovies, TableMovies.movie_file_id),
+            "episode": (TableEpisodes, TableEpisodes.episode_file_id),
+            "sports_event": (TableSportsEvents, TableSportsEvents.file_id),
+        }[table]
         return model, file_id
 
     def index(self, kinds=None):
         """An ``ArrIndex`` of every row of the owners (of those kinds, if given). Read once."""
         from app.database import database
+
         session = database if self.target is None else self.target
         rows = []
         for instance in self.instances.values():
@@ -488,8 +619,11 @@ class ArrOwners:
                 continue
             table = TABLE_OF_KIND[instance.kind]
             model, file_id = self._columns(table)
-            for row in session.execute(sa.select(model.id, model.path, model.file_size, file_id)
-                                       .where(model.arr_instance_id == instance.id)).all():
+            for row in session.execute(
+                sa.select(model.id, model.path, model.file_size, file_id).where(
+                    model.arr_instance_id == instance.id
+                )
+            ).all():
                 arr_row = self._arr_row(instance, table, row[0], row[1], row[2], row[3])
                 if arr_row is not None:
                     rows.append(arr_row)
@@ -498,18 +632,25 @@ class ArrOwners:
     def fetch(self, table, row_id):
         """The arr row a shadow recorded, as it is now, or None when it is gone or its owner no longer counts."""
         from app.database import database
+
         session = database if self.target is None else self.target
         model, file_id = self._columns(table)
-        row = session.execute(sa.select(model.id, model.path, model.file_size, file_id, model.arr_instance_id)
-                              .where(model.id == row_id)).first()
+        row = session.execute(
+            sa.select(
+                model.id, model.path, model.file_size, file_id, model.arr_instance_id
+            ).where(model.id == row_id)
+        ).first()
         if row is None or row[4] not in self.instances:
             return None
-        return self._arr_row(self.instances[row[4]], table, row[0], row[1], row[2], row[3])
+        return self._arr_row(
+            self.instances[row[4]], table, row[0], row[1], row[2], row[3]
+        )
 
     def fetch_many(self, pairs):
         """``{(table, row id): ArrRow}`` for the arr rows ``pairs`` name, read in one query per table. A row that
         is gone, or whose owner no longer counts, is not in the answer."""
         from app.database import database
+
         session = database if self.target is None else self.target
         wanted = defaultdict(set)
         for table, row_id in pairs:
@@ -520,10 +661,23 @@ class ArrOwners:
             ids = sorted(ids)
             for start in range(0, len(ids), 500):
                 for row in session.execute(
-                        sa.select(model.id, model.path, model.file_size, file_id, model.arr_instance_id)
-                        .where(model.id.in_(ids[start:start + 500]))).all():
+                    sa.select(
+                        model.id,
+                        model.path,
+                        model.file_size,
+                        file_id,
+                        model.arr_instance_id,
+                    ).where(model.id.in_(ids[start : start + 500]))
+                ).all():
                     if row[4] in self.instances:
-                        arr_row = self._arr_row(self.instances[row[4]], table, row[0], row[1], row[2], row[3])
+                        arr_row = self._arr_row(
+                            self.instances[row[4]],
+                            table,
+                            row[0],
+                            row[1],
+                            row[2],
+                            row[3],
+                        )
                         if arr_row is not None:
                             found[(table, row[0])] = arr_row
         return found
@@ -538,7 +692,9 @@ class ArrOwners:
             candidates = {path, os.path.realpath(path)}
         except (OSError, ValueError):
             candidates = {path}
-        for instance in sorted(self.instances.values(), key=lambda instance: instance.id):
+        for instance in sorted(
+            self.instances.values(), key=lambda instance: instance.id
+        ):
             mapper = self.mapper(instance.id)
             if mapper is None:
                 continue
@@ -548,29 +704,47 @@ class ArrOwners:
             path_column = model.path
             local_candidates = candidates
             if mapper.sports:
-                mapped = {apply_sports_mapping(candidate, [rule], reverse=True, ignore_case=_LOCAL_WINDOWS_PATHS)
-                          for candidate in candidates for rule in mapper.rules}
+                mapped = {
+                    apply_sports_mapping(
+                        candidate,
+                        [rule],
+                        reverse=True,
+                        ignore_case=_LOCAL_WINDOWS_PATHS,
+                    )
+                    for candidate in candidates
+                    for rule in mapper.rules
+                }
                 codec = _windows_postgres_codec(session)
-                arr_paths = {_sports_path_key(candidate, codec) for candidate in candidates | mapped}
+                arr_paths = {
+                    _sports_path_key(candidate, codec)
+                    for candidate in candidates | mapped
+                }
                 fold = _windows_sql_casefold(arr_paths, codec)
                 path_column = _sports_sql_path_key(path_column, fold)
                 if _LOCAL_WINDOWS_PATHS:
-                    local_candidates = {_sports_path_key(candidate) for candidate in candidates}
+                    local_candidates = {
+                        _sports_path_key(candidate) for candidate in candidates
+                    }
             elif mapper.rules:
                 # A local directory name may also occur in the original suffix. Compare the forward mapping
                 # of the Arr path because reversing the legacy replace-all mapping loses that distinction.
                 path_column = _mapped_sql_path(path_column, mapper.rules)
-            for row in session.execute(sa.select(model.id, model.path, model.file_size, file_id)
-                                       .where(model.arr_instance_id == instance.id, path_column.in_(arr_paths))
-                                       .order_by(model.id)).all():
+            for row in session.execute(
+                sa.select(model.id, model.path, model.file_size, file_id)
+                .where(model.arr_instance_id == instance.id, path_column.in_(arr_paths))
+                .order_by(model.id)
+            ).all():
                 arr_row = self._arr_row(instance, table, row[0], row[1], row[2], row[3])
                 if arr_row is None:
                     continue
-                local_path = _sports_path_key(arr_row.path) if mapper.sports and _LOCAL_WINDOWS_PATHS else arr_row.path
+                local_path = (
+                    _sports_path_key(arr_row.path)
+                    if mapper.sports and _LOCAL_WINDOWS_PATHS
+                    else arr_row.path
+                )
                 if local_path in local_candidates:
                     return arr_row, RUNG_PATH
         return None
-
 
     def stat_stage(self, path, stat, *, attributes: bool = True):
         """Judge aliases from equal-size rows and unsized rows with this file name."""
@@ -589,11 +763,20 @@ class ArrOwners:
             model, file_id = self._columns(table)
             map_path = _mapped_sports_sql_path if mapper.sports else _mapped_sql_path
             mapped_path = map_path(model.path, mapper.rules)
-            same_name = sa.or_(mapped_path == name, mapped_path.endswith('/' + name, autoescape=True),
-                               mapped_path.endswith('\\' + name, autoescape=True))
-            candidates = sa.or_(model.file_size == stat.size, sa.and_(model.file_size.is_(None), same_name))
-            for row in session.execute(sa.select(model.id, model.path, model.file_size, file_id)
-                                       .where(model.arr_instance_id == instance.id, candidates)).all():
+            same_name = sa.or_(
+                mapped_path == name,
+                mapped_path.endswith("/" + name, autoescape=True),
+                mapped_path.endswith("\\" + name, autoescape=True),
+            )
+            candidates = sa.or_(
+                model.file_size == stat.size,
+                sa.and_(model.file_size.is_(None), same_name),
+            )
+            for row in session.execute(
+                sa.select(model.id, model.path, model.file_size, file_id).where(
+                    model.arr_instance_id == instance.id, candidates
+                )
+            ).all():
                 arr_row = self._arr_row(instance, table, row[0], row[1], row[2], row[3])
                 if arr_row is not None:
                     rows.append(arr_row)
@@ -604,7 +787,7 @@ def _mapped_sql_path(path, rules, *, reverse=False):
     """Use the same first matching Arr mapping for exact stored-path checks."""
     matches = []
     for rule in rules:
-        if len(rule) < 2 or '' in rule:
+        if len(rule) < 2 or "" in rule:
             continue
         remote, local = rule[:2]
         start, end = (local, remote) if reverse else (remote, local)
@@ -612,11 +795,15 @@ def _mapped_sql_path(path, rules, *, reverse=False):
             continue
         mapped = sa.func.replace(path, start, end)
         first = sa.func.substr(mapped, 1, 1)
-        windows_drive = sa.and_(first.in_(tuple(ascii_letters)), sa.func.substr(mapped, 2, 2) == ':\\')
+        windows_drive = sa.and_(
+            first.in_(tuple(ascii_letters)), sa.func.substr(mapped, 2, 2) == ":\\"
+        )
         normalized = sa.case(
-            (first == '/', sa.func.replace(mapped, '\\', '/')),
-            (sa.or_(sa.func.substr(mapped, 1, 2) == '\\\\', windows_drive),
-             sa.func.replace(mapped, '/', '\\')),
+            (first == "/", sa.func.replace(mapped, "\\", "/")),
+            (
+                sa.or_(sa.func.substr(mapped, 1, 2) == "\\\\", windows_drive),
+                sa.func.replace(mapped, "/", "\\"),
+            ),
             else_=mapped,
         )
         matches.append((mapped != path, normalized))
@@ -624,7 +811,7 @@ def _mapped_sql_path(path, rules, *, reverse=False):
 
 
 def _sports_path_key(path, codec=None):
-    normalized = path.replace('\\', '/')
+    normalized = path.replace("\\", "/")
     if not _LOCAL_WINDOWS_PATHS:
         return normalized
     folded = windows_path_casefold(normalized)
@@ -634,7 +821,7 @@ def _sports_path_key(path, codec=None):
 def _encodable_key(key, codec):
     # A folded character can be absent from a legacy server encoding. A
     # backslash escape is unambiguous because the path uses forward slashes here.
-    return key.encode(codec, 'backslashreplace').decode(codec)
+    return key.encode(codec, "backslashreplace").decode(codec)
 
 
 @cache
@@ -656,13 +843,17 @@ def _windows_postgres_codec(session):
     if not _LOCAL_WINDOWS_PATHS:
         return None
     bind = session if isinstance(session, sa.engine.Connection) else session.get_bind()
-    if bind.dialect.name != 'postgresql':
+    if bind.dialect.name != "postgresql":
         return None
     from psycopg2.extensions import encodings
 
-    connection = session if isinstance(session, sa.engine.Connection) else session.connection()
-    encoding = connection.connection.driver_connection.get_parameter_status('server_encoding')
-    return encodings[encoding.replace('_', '')]
+    connection = (
+        session if isinstance(session, sa.engine.Connection) else session.connection()
+    )
+    encoding = connection.connection.driver_connection.get_parameter_status(
+        "server_encoding"
+    )
+    return encodings[encoding.replace("_", "")]
 
 
 def _windows_sql_casefold(keys=(), codec=None):
@@ -676,19 +867,26 @@ def _windows_sql_casefold(keys=(), codec=None):
     # characters that can produce text in those keys can affect the result.
     symbols = set(chain.from_iterable(keys))
     singles, expansions = _postgres_windows_case_mapping(codec)
-    rules = [(value, symbol) for symbol in sorted(symbols) for value in singles.get(symbol, ())]
-    args = tuple(sa.literal(''.join(values)) for values in zip(*rules))
-    relevant = [(before, after) for before, after in expansions
-                if symbols.issuperset(after) and any(after in key for key in keys)]
-    expansion_chars = sa.literal(''.join(before for before, _ in relevant))
+    rules = [
+        (value, symbol)
+        for symbol in sorted(symbols)
+        for value in singles.get(symbol, ())
+    ]
+    args = tuple(sa.literal("".join(values)) for values in zip(*rules))
+    relevant = [
+        (before, after)
+        for before, after in expansions
+        if symbols.issuperset(after) and any(after in key for key in keys)
+    ]
+    expansion_chars = sa.literal("".join(before for before, _ in relevant))
     expanded = [(sa.literal(before), sa.literal(after)) for before, after in relevant]
 
     def casefold(path):
         folded = sa.func.translate(path, *args) if args else path
-        folded = folded.collate('C')
+        folded = folded.collate("C")
         if expanded:
             # Most paths contain no character that needs a multi-character fold.
-            without_expansions = sa.func.translate(folded, expansion_chars, '')
+            without_expansions = sa.func.translate(folded, expansion_chars, "")
             replacement = folded
             for before, after in expanded:
                 replacement = sa.func.replace(replacement, before, after)
@@ -699,22 +897,35 @@ def _windows_sql_casefold(keys=(), codec=None):
 
 
 def _sports_sql_path_key(path, fold):
-    normalized = sa.func.replace(path, '\\', '/')
+    normalized = sa.func.replace(path, "\\", "/")
     return fold(normalized) if fold is not None else normalized
 
 
 def _mapped_sports_sql_path(path, rules):
-    normalized = sa.func.replace(path, '\\', '/')
+    normalized = sa.func.replace(path, "\\", "/")
     matches = []
-    for remote, destination in sorted(rules, key=lambda pair: len(pair[0]), reverse=True):
-        prefix = remote.replace('\\', '/').rstrip('/')
+    for remote, destination in sorted(
+        rules, key=lambda pair: len(pair[0]), reverse=True
+    ):
+        prefix = remote.replace("\\", "/").rstrip("/")
         suffix = sa.func.substr(normalized, len(prefix) + 1)
-        mapped = sa.literal(destination.rstrip('/\\')).concat(suffix)
-        windows_drive = destination[:1].isascii() and destination[:1].isalpha() and destination[1:3] == ':\\'
-        if destination.startswith('\\\\') or windows_drive:
-            mapped = sa.func.replace(mapped, '/', '\\')
-        matches.extend(((sa.func.rtrim(normalized, '/') == prefix, destination),
-                        (sa.func.substr(normalized, 1, len(prefix) + 1) == prefix + '/', mapped)))
+        mapped = sa.literal(destination.rstrip("/\\")).concat(suffix)
+        windows_drive = (
+            destination[:1].isascii()
+            and destination[:1].isalpha()
+            and destination[1:3] == ":\\"
+        )
+        if destination.startswith("\\\\") or windows_drive:
+            mapped = sa.func.replace(mapped, "/", "\\")
+        matches.extend(
+            (
+                (sa.func.rtrim(normalized, "/") == prefix, destination),
+                (
+                    sa.func.substr(normalized, 1, len(prefix) + 1) == prefix + "/",
+                    mapped,
+                ),
+            )
+        )
     return sa.case(*matches, else_=path) if matches else path
 
 
@@ -739,17 +950,25 @@ def arr_claims_stored_path(path, target):
             owned = (model.arr_instance_id == instance.id, model.path.is_not(None))
             if codec:
                 paths = target.scalars(sa.select(model.path).where(*owned))
-                postgres_keys.update(_sports_path_key(mapper.forward(value), codec) for value in paths)
+                postgres_keys.update(
+                    _sports_path_key(mapper.forward(value), codec) for value in paths
+                )
             else:
                 mapped = _mapped_sports_sql_path(model.path, mapper.rules)
                 if fold is not None:
                     mapped = _sports_sql_path_key(mapped, fold)
-                sports_paths.append(sa.select(mapped.label('path')).where(*owned))
+                sports_paths.append(sa.select(mapped.label("path")).where(*owned))
             continue
-        claim = _mapped_sql_path(model.path, mapper.rules) == path if mapper.rules else model.path == path
+        claim = (
+            _mapped_sql_path(model.path, mapper.rules) == path
+            if mapper.rules
+            else model.path == path
+        )
         clauses[model].append(sa.and_(model.arr_instance_id == instance.id, claim))
-    claims = [sa.select(model.id).where(sa.or_(*conditions)).correlate(path.table).exists()
-              for model, conditions in clauses.items()]
+    claims = [
+        sa.select(model.id).where(sa.or_(*conditions)).correlate(path.table).exists()
+        for model, conditions in clauses.items()
+    ]
     if sports_paths:
         local = _sports_sql_path_key(path, fold) if fold is not None else path
         claims.append(local.in_(sa.union_all(*sports_paths)))
@@ -772,22 +991,25 @@ def revalidate_shadow(item, owners, queue_scan=None, fetched=None):
     again through both stages. When the item's own file cannot be statted the shadow is kept and a scan of the
     item's library is queued, so the item never drops into the wanted rule as a missing file. ``fetched`` is the
     answer of ``owners.fetch_many`` for a whole batch of items; without it the row is read on its own."""
-    if (item.shadow_instance_id is None or item.shadow_arr_table not in KIND_OF_TABLE
-            or item.shadow_arr_row_id is None):
-        return 'clear', None
+    if (
+        item.shadow_instance_id is None
+        or item.shadow_arr_table not in KIND_OF_TABLE
+        or item.shadow_arr_row_id is None
+    ):
+        return "clear", None
     if not owners.counts(item.shadow_instance_id):
-        return 'clear', None
+        return "clear", None
     key = (item.shadow_arr_table, item.shadow_arr_row_id)
     row = fetched.get(key) if fetched is not None else owners.fetch(*key)
     if row is None or row.instance_id != item.shadow_instance_id:
-        return 'clear', None
+        return "clear", None
     if row.file_id == item.shadow_arr_file_id and row.path == item.shadow_arr_path:
-        return 'keep', None
+        return "keep", None
     stat = stat_file(item.path)
     if stat is None:
         if queue_scan is not None:
             queue_scan(item)
-        return 'keep', None
+        return "keep", None
     index = ArrIndex([row])
     match = index.match(item.path, stat)
-    return ('refresh', match) if match is not None else ('clear', None)
+    return ("refresh", match) if match is not None else ("clear", None)

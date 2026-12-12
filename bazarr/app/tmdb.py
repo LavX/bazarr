@@ -12,6 +12,7 @@ A reader who wants their own key can set one in Subtitle Hub, and the
 environment override exists for a deployment that wants a dedicated key without
 touching settings at all.
 """
+
 import os
 import re
 
@@ -19,16 +20,16 @@ import re
 # the Overseerr/Jellyseerr ecosystem, the same app-shipped service-key pattern
 # Bazarr already uses for TVDB v4. Override at runtime with BAZARR_TMDB_API_KEY
 # to point at a dedicated key.
-BUILTIN_API_KEY = '431a8708161bcd1f1fbe7536137e61ed'
+BUILTIN_API_KEY = "431a8708161bcd1f1fbe7536137e61ed"
 
 # A v3 API key is 32 hexadecimal characters. A v4 read access token is a JWT,
 # which is longer, dotted and not hexadecimal, so the two are never confusable.
-_V3_KEY = re.compile(r'[0-9a-fA-F]{32}')
+_V3_KEY = re.compile(r"[0-9a-fA-F]{32}")
 
 
 def builtin_api_key():
     """Resolve the app's own key: environment override first, then the default."""
-    return os.environ.get('BAZARR_TMDB_API_KEY', '').strip() or BUILTIN_API_KEY
+    return os.environ.get("BAZARR_TMDB_API_KEY", "").strip() or BUILTIN_API_KEY
 
 
 def is_v3_key(value):
@@ -45,5 +46,5 @@ def api_key(override=None):
     failing request they did not ask for. The settings connection check is where
     they are told their entry will not be used.
     """
-    candidate = override.strip() if isinstance(override, str) else ''
+    candidate = override.strip() if isinstance(override, str) else ""
     return candidate if is_v3_key(candidate) else builtin_api_key()

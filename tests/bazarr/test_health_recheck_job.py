@@ -26,9 +26,15 @@ def test_a_health_check_queues_itself_and_follows_the_one_already_running(monkey
     from utilities import health
 
     calls = []
-    monkeypatch.setattr(health, "jobs_queue", SimpleNamespace(
-        add_job_from_function=lambda name, is_progress, wait_for_completion=False, return_existing=False:
-        calls.append((name, wait_for_completion, return_existing)) or 52))
+    monkeypatch.setattr(
+        health,
+        "jobs_queue",
+        SimpleNamespace(
+            add_job_from_function=lambda name, is_progress, wait_for_completion=False, return_existing=False: (
+                calls.append((name, wait_for_completion, return_existing)) or 52
+            )
+        ),
+    )
 
     assert health.check_health() == 52
     # The scheduler waits for its job, so Tasks shows it running until it ends.

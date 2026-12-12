@@ -25,6 +25,7 @@ key and its own writable folders under ``run/<plugin>/call/<id>``, with their ow
 when the call ends: what a probe writes can neither refuse another call nor count against the folders of the worker that
 holds translations.
 """
+
 from __future__ import annotations
 
 import logging
@@ -51,6 +52,8 @@ _HARNESS_SENTINEL_PREFIX = "http://ai-harness.bazarr.internal:8080/v1"
 
 def _is_harness_url(dest: str) -> bool:
     return dest.strip().rstrip("/").lower() == _HARNESS_SENTINEL_PREFIX
+
+
 _PLUGIN_ID = re.compile(r"\A[a-z0-9][a-z0-9_.-]{0,63}\Z")
 _ENTRY_PART = re.compile(r"\A[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*\Z")
 _CLASS_NAME = re.compile(r"\A[A-Za-z_][A-Za-z0-9_]*\Z")
@@ -75,7 +78,12 @@ def ports_of(origins: Iterable[str]) -> frozenset[int]:
             port = parts.port or _DEFAULT_PORT_OF.get(scheme)
         except ValueError:
             continue
-        if scheme in _DEFAULT_PORT_OF and parts.hostname and port and 1 <= port <= 65535:
+        if (
+            scheme in _DEFAULT_PORT_OF
+            and parts.hostname
+            and port
+            and 1 <= port <= 65535
+        ):
             ports.add(port)
     return frozenset(ports)
 
@@ -100,11 +108,19 @@ class TranslatorWorkers:
     ``config_dir`` and ``reserved_ports`` (callables, read at every use).
     """
 
-    def __init__(self, *, installation_for: Callable[[str], Any] | None = None,
-                 store_factory: Callable[[], Any] | None = None, hub_dir: Callable[[], Path] | None = None,
-                 config_dir: Callable[[], str] | None = None, reserved_ports: Callable[[], Iterable[int]] | None = None,
-                 sdk_root: Path | None = None, require_sandbox: bool = False, probe: Any = None,
-                 known_ids: Callable[[], set[str]] | None = None):
+    def __init__(
+        self,
+        *,
+        installation_for: Callable[[str], Any] | None = None,
+        store_factory: Callable[[], Any] | None = None,
+        hub_dir: Callable[[], Path] | None = None,
+        config_dir: Callable[[], str] | None = None,
+        reserved_ports: Callable[[], Iterable[int]] | None = None,
+        sdk_root: Path | None = None,
+        require_sandbox: bool = False,
+        probe: Any = None,
+        known_ids: Callable[[], set[str]] | None = None,
+    ):
         self._installation_for = installation_for or _running_installation
         self._known_ids = known_ids or _installed_ids
         self._store_factory = store_factory or _default_store
@@ -125,19 +141,40 @@ class TranslatorWorkers:
         if not isinstance(plugin_id, str) or not _PLUGIN_ID.match(plugin_id):
             return None
         installation = self._installation_for(plugin_id)
-        if installation is None or not installation.active_path or not installation.python_path:
+        if (
+            installation is None
+            or not installation.active_path
+            or not installation.python_path
+        ):
             return None
-        manifest = installation.manifest if isinstance(installation.manifest, Mapping) else {}
+        manifest = (
+            installation.manifest if isinstance(installation.manifest, Mapping) else {}
+        )
         module, name = manifest.get("entry_module"), manifest.get("entry_class")
-        if (not isinstance(module, str) or not isinstance(name, str) or not _ENTRY_PART.match(module)
-                or not _CLASS_NAME.match(name)):
+        if (
+            not isinstance(module, str)
+            or not isinstance(name, str)
+            or not _ENTRY_PART.match(module)
+            or not _CLASS_NAME.match(name)
+        ):
             return None
-        paths = resolve_paths(self._hub_dir(), dict(manifest), installation.active_path, installation.python_path)
+        paths = resolve_paths(
+            self._hub_dir(),
+            dict(manifest),
+            installation.active_path,
+            installation.python_path,
+        )
         if paths is None:
             return None
         bundle, interpreter = paths
-        return Resolved(plugin_id, interpreter, bundle, f"{module}:{name}", manifest,
-                        getattr(installation, "active_data_key", None))
+        return Resolved(
+            plugin_id,
+            interpreter,
+            bundle,
+            f"{module}:{name}",
+            manifest,
+            getattr(installation, "active_data_key", None),
+        )
 
     def _manifest(self, plugin_id: str) -> Mapping[str, Any] | None:
         installation = self._installation_for(plugin_id)
@@ -157,7 +194,11 @@ class TranslatorWorkers:
 
         Never Bazarr+'s own port: a connection to it is refused by the sandbox like any port that is not listed.
         """
-        from .destinations import effective_destinations, schema_for_backend, schema_for_engine
+        from .destinations import (
+            effective_destinations,
+            schema_for_backend,
+            schema_for_engine,
+        )
 
         manifest = self._manifest(plugin_id)
         if manifest is None:
@@ -169,12 +210,21 @@ class TranslatorWorkers:
             if not instance.enabled:
                 continue
             if instance.plugin_id == plugin_id:
-                found |= ports_of(effective_destinations(schema_for_engine(manifest), store.settings_of(instance)))
+                found |= ports_of(
+                    effective_destinations(
+                        schema_for_engine(manifest), store.settings_of(instance)
+                    )
+                )
             for connection in store.list_connections(instance.id):
-                if not connection.enabled or (connection.plugin_id or instance.plugin_id) != plugin_id:
+                if (
+                    not connection.enabled
+                    or (connection.plugin_id or instance.plugin_id) != plugin_id
+                ):
                     continue
                 schema = schema_for_backend(manifest, connection.backend_type)
-                conn_dests = effective_destinations(schema, store.settings_of(connection))
+                conn_dests = effective_destinations(
+                    schema, store.settings_of(connection)
+                )
                 found |= ports_of(conn_dests)
                 from . import ai_harness
 
@@ -187,7 +237,11 @@ class TranslatorWorkers:
     def draft_ports(self, plugin_id: str, params: Mapping[str, Any]) -> frozenset[int]:
         """The ports a one-call worker needs for a ``test`` or ``options`` request: DNS and the web ports, the origins
         the manifest declares, and the addresses the draft in the request names."""
-        from .destinations import effective_destinations, schema_for_backend, schema_for_engine
+        from .destinations import (
+            effective_destinations,
+            schema_for_backend,
+            schema_for_engine,
+        )
 
         manifest = self._manifest(plugin_id)
         found: set[int] = set(DEFAULT_PORTS)
@@ -196,12 +250,18 @@ class TranslatorWorkers:
             found |= self._fixed_ports(manifest)
             settings = config.get("settings")
             if isinstance(settings, Mapping):
-                found |= ports_of(effective_destinations(schema_for_engine(manifest), settings))
+                found |= ports_of(
+                    effective_destinations(schema_for_engine(manifest), settings)
+                )
             connection = config.get("connection")
-            if isinstance(connection, Mapping) and isinstance(connection.get("type"), str):
+            if isinstance(connection, Mapping) and isinstance(
+                connection.get("type"), str
+            ):
                 values = connection.get("settings")
                 schema = schema_for_backend(manifest, connection["type"])
-                draft_dests = effective_destinations(schema, values if isinstance(values, Mapping) else {})
+                draft_dests = effective_destinations(
+                    schema, values if isinstance(values, Mapping) else {}
+                )
                 found |= ports_of(draft_dests)
                 from . import ai_harness
 
@@ -212,8 +272,15 @@ class TranslatorWorkers:
         return frozenset(found - set(self._reserved_ports()))
 
     # ----------------------------------------------------------------------------------------------- definitions
-    def definition_for(self, plugin_id: str, *, ports: Callable[[], frozenset[int]] | None = None,
-                       key: str | None = None, call_id: str | None = None, cap_key: str | None = None):
+    def definition_for(
+        self,
+        plugin_id: str,
+        *,
+        ports: Callable[[], frozenset[int]] | None = None,
+        key: str | None = None,
+        call_id: str | None = None,
+        cap_key: str | None = None,
+    ):
         """The pool definition of the plugin's worker, or None when nothing can be run for it now.
 
         ``ports`` says which ports each start admits (default: ``ports_for`` the plugin), ``key`` names the pool
@@ -221,7 +288,11 @@ class TranslatorWorkers:
         folder of one short call instead of the plugin's own. ``cap_key`` is the name the pool counts workers that
         were ended without whole-tree proof under, so the cap is the plugin's however many keys its workers have.
         """
-        from provider_hub.runtime.pool import FolderBudget, WorkerDefinition, launcher_spawn
+        from provider_hub.runtime.pool import (
+            FolderBudget,
+            WorkerDefinition,
+            launcher_spawn,
+        )
 
         from .host_calls import host_calls
 
@@ -231,12 +302,20 @@ class TranslatorWorkers:
         data, temp = self._folders(plugin_id, call_id, data_key=resolved.data_key)
         wanted_ports = ports or (lambda: self.ports_for(plugin_id))
         return WorkerDefinition(
-            key or plugin_id, kind=KIND, cap_key=cap_key,
-            spawn=launcher_spawn(lambda: self._spec(plugin_id, wanted_ports(), call_id), probe=self._probe,
-                                 require_sandbox=self._require_sandbox),
+            key or plugin_id,
+            kind=KIND,
+            cap_key=cap_key,
+            spawn=launcher_spawn(
+                lambda: self._spec(plugin_id, wanted_ports(), call_id),
+                probe=self._probe,
+                require_sandbox=self._require_sandbox,
+            ),
             host_calls=host_calls(),
-            budgets=(FolderBudget(str(data), DATA_BUDGET_BYTES, "the plugin's data folder"),
-                     FolderBudget(str(temp), TEMP_BUDGET_BYTES, "the plugin's temp folder")))
+            budgets=(
+                FolderBudget(str(data), DATA_BUDGET_BYTES, "the plugin's data folder"),
+                FolderBudget(str(temp), TEMP_BUDGET_BYTES, "the plugin's temp folder"),
+            ),
+        )
 
     def one_call_for(self, plugin_id: str, params: Mapping[str, Any], call_id: str):
         """The definition of the worker a ``test`` or ``options`` request runs in: it admits the draft's ports, and has
@@ -245,8 +324,13 @@ class TranslatorWorkers:
             return None
         draft = self.draft_ports(plugin_id, params)
         # Own key and folders per call; one cap for all of a plugin's short calls, apart from its long-lived worker's.
-        return self.definition_for(plugin_id, ports=lambda: draft, key=f"{plugin_id}{workers.ONE_CALL_SUFFIX}:{call_id}",
-                                   call_id=call_id, cap_key=plugin_id + workers.ONE_CALL_SUFFIX)
+        return self.definition_for(
+            plugin_id,
+            ports=lambda: draft,
+            key=f"{plugin_id}{workers.ONE_CALL_SUFFIX}:{call_id}",
+            call_id=call_id,
+            cap_key=plugin_id + workers.ONE_CALL_SUFFIX,
+        )
 
     def one_call_done(self, plugin_id: str, call_id: str) -> None:
         """Remove the folders a short request's worker wrote in. Only the call's own folder is touched, and a link in
@@ -276,14 +360,23 @@ class TranslatorWorkers:
             return removed
         try:
             known = set(self._known_ids())
-            children = [run / plugin_id] if plugin_id is not None else sorted(run.iterdir())
+            children = (
+                [run / plugin_id] if plugin_id is not None else sorted(run.iterdir())
+            )
         except OSError:
             return removed
         except Exception:
-            logger.warning("The installed translators could not be read, so no folder was removed", exc_info=True)
+            logger.warning(
+                "The installed translators could not be read, so no folder was removed",
+                exc_info=True,
+            )
             return removed
         for child in children:
-            if child.is_symlink() or not child.is_dir() or not _PLUGIN_ID.match(child.name):
+            if (
+                child.is_symlink()
+                or not child.is_dir()
+                or not _PLUGIN_ID.match(child.name)
+            ):
                 continue
             if child.name in known or (child / KEPT_MARKER).exists():
                 continue
@@ -291,7 +384,9 @@ class TranslatorWorkers:
             removed.append(child.name)
         return removed
 
-    def _folders(self, plugin_id: str, call_id: str | None = None, *, data_key: str | None = None) -> tuple[Path, Path]:
+    def _folders(
+        self, plugin_id: str, call_id: str | None = None, *, data_key: str | None = None
+    ) -> tuple[Path, Path]:
         root = Path(self._hub_dir())
         base = root / "run" / plugin_id
         if call_id is not None:
@@ -324,20 +419,47 @@ class TranslatorWorkers:
         root = Path(self._sdk_root or _sdk_root())
         config = Path(self._config_dir())
         policy = SandboxPolicy.for_interpreter(
-            resolved.interpreter, read_only=[resolved.bundle, root], read_write=[data, temp],
-            connect_ports=ports, reserved_ports=self._reserved_ports(),
-            protected_paths=[config / "config", config / "db"])
+            resolved.interpreter,
+            read_only=[resolved.bundle, root],
+            read_write=[data, temp],
+            connect_ports=ports,
+            reserved_ports=self._reserved_ports(),
+            protected_paths=[config / "config", config / "db"],
+        )
         env = worker_environment(
-            KIND, home=data, tmpdir=temp, path_prepend=[resolved.interpreter.parent],
-            extra={"BAZARR_PLUGIN_DATA_DIR": os.fspath(data), "BAZARR_PLUGIN_TEMP_DIR": os.fspath(temp)})
+            KIND,
+            home=data,
+            tmpdir=temp,
+            path_prepend=[resolved.interpreter.parent],
+            extra={
+                "BAZARR_PLUGIN_DATA_DIR": os.fspath(data),
+                "BAZARR_PLUGIN_TEMP_DIR": os.fspath(temp),
+            },
+        )
         return RuntimeSpec(
             interpreter=os.fspath(resolved.interpreter),
-            args=("-I", "-B", os.fspath(root / "bazarr_plugin_sdk" / "_bootstrap.py"), "--entry", resolved.entry,
-                  "--path", os.fspath(resolved.bundle)),
-            cwd=os.fspath(resolved.bundle), env=env, policy=policy)
+            args=(
+                "-I",
+                "-B",
+                os.fspath(root / "bazarr_plugin_sdk" / "_bootstrap.py"),
+                "--entry",
+                resolved.entry,
+                "--path",
+                os.fspath(resolved.bundle),
+            ),
+            cwd=os.fspath(resolved.bundle),
+            env=env,
+            policy=policy,
+        )
 
-
-    def smoke(self, validated, bundle: Path, interpreter: Path, data: Path, timeout: float | None) -> None:
+    def smoke(
+        self,
+        validated,
+        bundle: Path,
+        interpreter: Path,
+        data: Path,
+        timeout: float | None,
+    ) -> None:
         """Run the normal translator handshake in the staged release's private data tree."""
         from tempfile import mkdtemp
 
@@ -352,10 +474,19 @@ class TranslatorWorkers:
         temporary = Path(mkdtemp(prefix=".smoke-", dir=data.parent))
         session = None
         try:
-            spawn = launcher_spawn(lambda: self._worker_spec(resolved, data, temporary, ports),
-                                   probe=self._probe, require_sandbox=self._require_sandbox)
-            limits = SessionLimits() if timeout is None else SessionLimits(handshake_timeout=timeout)
-            session = WorkerSession(spawn=spawn, kind=KIND, limits=limits, name=validated.provider_id)
+            spawn = launcher_spawn(
+                lambda: self._worker_spec(resolved, data, temporary, ports),
+                probe=self._probe,
+                require_sandbox=self._require_sandbox,
+            )
+            limits = (
+                SessionLimits()
+                if timeout is None
+                else SessionLimits(handshake_timeout=timeout)
+            )
+            session = WorkerSession(
+                spawn=spawn, kind=KIND, limits=limits, name=validated.provider_id
+            )
             session.start()
         finally:
             try:
@@ -363,10 +494,14 @@ class TranslatorWorkers:
                     session.close()
             finally:
                 process = session.process if session is not None else None
-                if process is not None and (process.returncode is None or not session.teardown_confirmed
-                                            or not WorkerPool._cleanup_confirmed(process)):
+                if process is not None and (
+                    process.returncode is None
+                    or not session.teardown_confirmed
+                    or not WorkerPool._cleanup_confirmed(process)
+                ):
                     raise datadir.ProbeWorkerUnconfirmed(
-                        "The translator check could not stop every process using plugin data")
+                        "The translator check could not stop every process using plugin data"
+                    )
                 datadir.remove(temporary)
 
 
@@ -379,7 +514,6 @@ def _installed_ids() -> set[str]:
     if not isinstance(installations, dict):
         raise ValueError("the Plugin Hub inventory has no installations")
     return {str(plugin_id) for plugin_id in installations}
-
 
 
 def _running_installation(plugin_id: str):
@@ -444,8 +578,13 @@ def bind(pool, definitions: TranslatorWorkers | None = None) -> workers.PoolWork
     """Bind the dispatcher to ``pool``. Returns the port that was bound."""
     global _pool, _port, _definitions
     definitions = definitions or TranslatorWorkers()
-    port = workers.PoolWorkers(pool, definitions.definition_for, one_call_for=definitions.one_call_for,
-                               one_call_done=definitions.one_call_done, ports_for=definitions.ports_for)
+    port = workers.PoolWorkers(
+        pool,
+        definitions.definition_for,
+        one_call_for=definitions.one_call_for,
+        one_call_done=definitions.one_call_done,
+        ports_for=definitions.ports_for,
+    )
     with _lock:
         _pool, _port, _definitions = pool, port, definitions
     workers.bind(port)
@@ -475,7 +614,9 @@ def bind_when_enabled() -> bool:
     try:
         sweep_removed_plugins()
     except Exception:
-        logger.warning("Could not clear the folders of removed translators", exc_info=True)
+        logger.warning(
+            "Could not clear the folders of removed translators", exc_info=True
+        )
     logger.debug("The translation runtime is bound to its translator workers")
     return True
 
@@ -493,8 +634,9 @@ def removal_workers_idle(plugin_id: str, _timeout: float) -> bool:
 
     with _lock:
         port = _port
-    return ((port is None or port.idle(plugin_id))
-            and all(_client_gone(client, 0) for client in snapshot_workers(plugin_id)))
+    return (port is None or port.idle(plugin_id)) and all(
+        _client_gone(client, 0) for client in snapshot_workers(plugin_id)
+    )
 
 
 def plugin_changed(plugin_id: str) -> None:
@@ -506,7 +648,9 @@ def plugin_changed(plugin_id: str) -> None:
         port.retire(plugin_id)
 
 
-def plugin_detached(plugin_id: str, grace: float | None = None) -> "list[threading.Thread]":
+def plugin_detached(
+    plugin_id: str, grace: float | None = None
+) -> "list[threading.Thread]":
     """The plugin was removed or revoked and its release is taken out of use now: nothing new is sent to its
     worker, the jobs it holds finish (or are cut after ``grace`` seconds), and the worker goes. Returns the
     threads that end when nothing of it runs. Empty while no binding is in place."""
@@ -523,7 +667,11 @@ def _set_kept(plugin_id: str, kept: bool) -> None:
     with no folder has nothing to mark."""
     with _lock:
         definitions = _definitions
-    folder = (definitions._hub_dir() if definitions is not None else _hub_dir()) / "run" / plugin_id
+    folder = (
+        (definitions._hub_dir() if definitions is not None else _hub_dir())
+        / "run"
+        / plugin_id
+    )
     if not _PLUGIN_ID.match(plugin_id) or folder.is_symlink():
         return
     marker = folder / KEPT_MARKER
@@ -534,8 +682,12 @@ def _set_kept(plugin_id: str, kept: bool) -> None:
         else:
             marker.unlink(missing_ok=True)
     except OSError:
-        logger.warning("Could not %s the mark on the folders of translator %s", "set" if kept else "clear", plugin_id,
-                       exc_info=True)
+        logger.warning(
+            "Could not %s the mark on the folders of translator %s",
+            "set" if kept else "clear",
+            plugin_id,
+            exc_info=True,
+        )
 
 
 def discard_folders(plugin_id: str) -> None:
@@ -544,7 +696,11 @@ def discard_folders(plugin_id: str) -> None:
     that cannot be deleted raises, since the caller must not go on as if it were gone."""
     with _lock:
         definitions = _definitions
-    folder = (definitions._hub_dir() if definitions is not None else _hub_dir()) / "run" / plugin_id
+    folder = (
+        (definitions._hub_dir() if definitions is not None else _hub_dir())
+        / "run"
+        / plugin_id
+    )
     if _PLUGIN_ID.match(plugin_id) and not folder.is_symlink():
         try:
             shutil.rmtree(folder)
@@ -622,11 +778,15 @@ def _sweep_removed(from_timer: bool = False) -> None:
                 definitions.plugin_removed(plugin_id)
                 cleared.add(plugin_id)
         except Exception:
-            logger.warning("Could not clear the folders of translator %s", plugin_id, exc_info=True)
+            logger.warning(
+                "Could not clear the folders of translator %s", plugin_id, exc_info=True
+            )
     with _lock:
         _pending_removal.difference_update(cleared)
         if _pending_removal and _port is port and _removal_timer is None:
-            _removal_timer = threading.Timer(REMOVAL_RECHECK_SECONDS, _sweep_removed, args=(True,))
+            _removal_timer = threading.Timer(
+                REMOVAL_RECHECK_SECONDS, _sweep_removed, args=(True,)
+            )
             _removal_timer.daemon = True
             _removal_timer.start()
 
@@ -641,7 +801,10 @@ def sweep_removed_plugins(plugin_id: str | None = None) -> list[str]:
         return []
     removed = definitions.sweep_orphans(plugin_id)
     for removed_id in removed:
-        logger.info("Cleared the folders of translator %s, which is no longer installed", removed_id)
+        logger.info(
+            "Cleared the folders of translator %s, which is no longer installed",
+            removed_id,
+        )
     return removed
 
 
@@ -661,4 +824,6 @@ def shutdown() -> None:
     try:
         pool.close()
     except Exception:
-        logger.warning("The translator worker pool did not close cleanly", exc_info=True)
+        logger.warning(
+            "The translator worker pool did not close cleanly", exc_info=True
+        )

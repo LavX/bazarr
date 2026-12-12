@@ -1,28 +1,42 @@
 """How a pool entry is worded for a plugin card."""
+
 import pytest
 
 from subtitles.tools.translate.runtime import workers
 
 
-@pytest.mark.parametrize("worker, phase", [
-    ({"state": "starting"}, "starting"),
-    ({"state": "ready", "in_flight": 0}, "idle"),
-    ({"state": "ready", "in_flight": 2}, "healthy"),
-    ({"state": "busy"}, "healthy"),
-    ({"state": "backoff", "retry_after": 4.0}, "backing_off"),
-    ({"state": "broken"}, "broken"),
-    ({"state": "draining"}, "stopping"),
-    ({"state": "stopping"}, "stopping"),
-    ({"state": "stopped"}, "stopped"),
-    ({}, "stopped"),
-])
+@pytest.mark.parametrize(
+    "worker, phase",
+    [
+        ({"state": "starting"}, "starting"),
+        ({"state": "ready", "in_flight": 0}, "idle"),
+        ({"state": "ready", "in_flight": 2}, "healthy"),
+        ({"state": "busy"}, "healthy"),
+        ({"state": "backoff", "retry_after": 4.0}, "backing_off"),
+        ({"state": "broken"}, "broken"),
+        ({"state": "draining"}, "stopping"),
+        ({"state": "stopping"}, "stopping"),
+        ({"state": "stopped"}, "stopped"),
+        ({}, "stopped"),
+    ],
+)
 def test_a_pool_state_is_worded_as_one_phase(worker, phase):
     assert workers.runtime_summary(worker)["phase"] == phase
 
 
 def test_the_summary_leaves_out_the_stderr_tail_and_the_pid():
-    summary = workers.runtime_summary({"state": "ready", "pid": 99, "recent_stderr": ["line"], "starts": 1})
-    assert set(summary) == {"phase", "in_flight", "retry_after", "last_error", "starts", "crashes", "memory_bytes"}
+    summary = workers.runtime_summary(
+        {"state": "ready", "pid": 99, "recent_stderr": ["line"], "starts": 1}
+    )
+    assert set(summary) == {
+        "phase",
+        "in_flight",
+        "retry_after",
+        "last_error",
+        "starts",
+        "crashes",
+        "memory_bytes",
+    }
 
 
 def test_a_plugin_that_never_had_a_worker_has_no_runtime_and_no_log():
@@ -49,6 +63,10 @@ def test_nothing_is_reported_while_no_port_is_bound():
 
 def test_a_start_failure_is_scrubbed_before_it_leaves_the_host():
     secret = "sk-" + "a1b2c3d4" * 4  # pragma: allowlist secret
-    summary = workers.runtime_summary({"state": "backoff", "last_error": f"handshake failed, Bearer {secret}"})
-    assert secret not in summary["last_error"] and summary["last_error"].startswith("handshake failed")
+    summary = workers.runtime_summary(
+        {"state": "backoff", "last_error": f"handshake failed, Bearer {secret}"}
+    )
+    assert secret not in summary["last_error"] and summary["last_error"].startswith(
+        "handshake failed"
+    )
     assert workers.runtime_summary({"state": "ready"})["last_error"] is None

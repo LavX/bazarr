@@ -10,14 +10,21 @@ for a key whenever that key records a new hit.
 app.database is the sqlite/postgres dialect insert, both of which support
 on_conflict_do_update) so concurrent fanouts can't violate the unique index.
 """
+
 from __future__ import annotations
 import logging
 import time
 from datetime import datetime, timedelta
 from threading import Lock
 
-from app.database import (database, select, insert, delete as sa_delete,
-                          func, TableCompatUsage)
+from app.database import (
+    database,
+    select,
+    insert,
+    delete as sa_delete,
+    func,
+    TableCompatUsage,
+)
 
 logger = logging.getLogger("bazarr.compat.meter")
 
@@ -58,8 +65,8 @@ def record(key_id: int, kind: str, *, blocked: bool = False) -> None:
     inc_count = 0 if blocked else 1
     inc_blocked = 1 if blocked else 0
     stmt = insert(TableCompatUsage).values(
-        key_id=key_id, kind=kind, hour_start=hour,
-        count=inc_count, blocked=inc_blocked)
+        key_id=key_id, kind=kind, hour_start=hour, count=inc_count, blocked=inc_blocked
+    )
     stmt = stmt.on_conflict_do_update(
         index_elements=list(_UNIQUE_COLS),
         set_={
@@ -92,11 +99,16 @@ def window_sum(key_id: int, kind: str, window: str) -> int:
     # Fail-open on read errors: a limit check that can't read usage must allow
     # the request (return 0 used), never block or 500.
     try:
-        total = database.execute(
-            select(func.coalesce(func.sum(TableCompatUsage.count), 0))
-            .where(TableCompatUsage.key_id == key_id,
-                   TableCompatUsage.kind == kind,
-                   TableCompatUsage.hour_start >= since)).scalar() or 0
+        total = (
+            database.execute(
+                select(func.coalesce(func.sum(TableCompatUsage.count), 0)).where(
+                    TableCompatUsage.key_id == key_id,
+                    TableCompatUsage.kind == kind,
+                    TableCompatUsage.hour_start >= since,
+                )
+            ).scalar()
+            or 0
+        )
         total = int(total)
     except Exception:
         logger.debug("compat meter: window_sum failed", exc_info=True)
@@ -108,14 +120,17 @@ def window_sum(key_id: int, kind: str, window: str) -> int:
 
 def usage_for_key(key_id: int) -> dict:
     """{'search': {window: n, ...}, 'download': {...}} for all windows."""
-    return {kind: {w: window_sum(key_id, kind, w) for w in WINDOWS}
-            for kind in ("search", "download")}
+    return {
+        kind: {w: window_sum(key_id, kind, w) for w in WINDOWS}
+        for kind in ("search", "download")
+    }
 
 
 def prune(retention_days: int) -> None:
     cutoff = _truncate_hour(datetime.now()) - timedelta(days=int(retention_days))
-    database.execute(sa_delete(TableCompatUsage)
-                     .where(TableCompatUsage.hour_start < cutoff))
+    database.execute(
+        sa_delete(TableCompatUsage).where(TableCompatUsage.hour_start < cutoff)
+    )
     with _lock:
         _sum_cache.clear()
 

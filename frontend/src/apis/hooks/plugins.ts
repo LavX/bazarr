@@ -34,6 +34,10 @@ function useRefreshAfterChange() {
     });
     void client.invalidateQueries({ queryKey: [QueryKeys.ProviderHub] });
     void client.invalidateQueries({ queryKey: [QueryKeys.Translation] });
+    void client.invalidateQueries({ queryKey: [QueryKeys.Whisper] });
+    void client.invalidateQueries({
+      queryKey: [QueryKeys.System, "status"],
+    });
   };
 }
 

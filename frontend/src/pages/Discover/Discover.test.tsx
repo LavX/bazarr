@@ -1077,13 +1077,13 @@ it("restores an explicit preference without deriving one from enabled library la
 
 it("preserves results when the shell replaces its router", async () => {
   server.use(discoverSearchJob(() => HttpResponse.json(snapshot())));
-  const { user, view } = renderDiscover();
+  const { user, router, view } = renderDiscover();
   await selectTarget(user);
   await user.click(screen.getByRole("button", { name: "Find subtitles" }));
   await screen.findByText("The.Matrix.1999.1080p");
   const replacement = createMemoryRouter(
     [{ path: "/discover", element: <Discover /> }],
-    { initialEntries: ["/discover"] },
+    { initialEntries: [router.state.location] },
   );
   view.rerender(
     <AllProviders>

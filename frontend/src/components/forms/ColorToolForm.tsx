@@ -130,5 +130,3 @@ const ColorToolForm: FunctionComponent<Props> = ({ selections, onSubmit }) => {
 export const ColorToolModal = withModal(ColorToolForm, "color-tool", {
   title: "Change Color",
 });
-
-export default ColorToolForm;

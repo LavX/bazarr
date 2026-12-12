@@ -16,7 +16,7 @@ ARG ALASS_CLI_VERSION=2.0.0
 # =============================================================================
 # Stage 1: Install Python Dependencies (cached heavily)
 # =============================================================================
-FROM python:3.14-slim-trixie AS python-builder
+FROM python:3.15-slim-trixie AS python-builder
 
 # Install build dependencies
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -77,7 +77,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
 # result but a valid signature. The build is unsigned only when the locked
 # commit carries no signed/<branch>/catalog.json; once it does, the lock must
 # pin the signed files.
-FROM python:3.14-slim-trixie AS catalog-floor
+FROM python:3.15-slim-trixie AS catalog-floor
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
@@ -95,7 +95,8 @@ COPY bazarr/provider_hub/__init__.py bazarr/provider_hub/bundle.py bazarr/provid
      bazarr/provider_hub/revocation.py bazarr/provider_hub/seed.py \
      bazarr/provider_hub/venv.py bazarr/provider_hub/versions.py /opt/provider_hub/
 COPY bazarr/provider_hub/kinds/__init__.py bazarr/provider_hub/kinds/service.py \
-     bazarr/provider_hub/kinds/subtitle_provider.py bazarr/provider_hub/kinds/translator.py /opt/provider_hub/kinds/
+     bazarr/provider_hub/kinds/subtitle_provider.py bazarr/provider_hub/kinds/transcriber.py \
+     bazarr/provider_hub/kinds/translator.py /opt/provider_hub/kinds/
 COPY docker/catalog-pin.lock.json /opt/catalog-pin.lock.json
 COPY docker/plugin-catalog-pin.lock.json /opt/plugin-catalog-pin.lock.json
 
@@ -115,7 +116,7 @@ RUN python -I /opt/catalog_floor.py build \
 # =============================================================================
 # Stage 4: Production Image
 # =============================================================================
-FROM python:3.14-slim-trixie AS production
+FROM python:3.15-slim-trixie AS production
 
 ARG BAZARR_VERSION
 ARG BUILD_DATE
@@ -179,6 +180,10 @@ RUN ln -s /usr/local/bin/alass-cli /usr/local/bin/alass
 # candidate must equal TINI_VERSION, optionally followed by Debian's
 # binary-only rebuild suffix (+bN), or the build fails, and it fails too if tini
 # is not where entrypoint.sh expects it.
+# Override the default /bin/sh -c shell in production so piped RUN checks
+# (such as apt-cache policy | sed) fail closed on upstream pipe errors.
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+
 ARG TINI_VERSION=0.19.0-3
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt,sharing=locked \

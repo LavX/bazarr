@@ -15,15 +15,24 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from app import activity
 from app.config import settings, base_url
 from languages.get_languages import language_from_alpha2, alpha3_from_alpha2
-from app.database import get_audio_profile_languages, get_desired_languages, select, func
+from app.database import (
+    get_audio_profile_languages,
+    get_desired_languages,
+    select,
+    func,
+)
 from sqlalchemy import case
-from utilities.path_mappings import path_mappings, _apply_mapping, _instance_path_mapping
+from utilities.path_mappings import (
+    path_mappings,
+    _apply_mapping,
+    _instance_path_mapping,
+)
 from subtitles.indexer.entries import entry_codec, entry_predates_codecs, entry_title
 from subtitles.score_override import MANUAL_SCORE_ACTION
 
-None_Keys = ['null', 'undefined', '', None]
+None_Keys = ["null", "undefined", "", None]
 
-False_Keys = ['False', 'false', '0']
+False_Keys = ["False", "false", "0"]
 
 # A subtitle file uploaded on its own. A VobSub .sub or an .ass carrying its
 # fonts runs to tens of megabytes, so the ceiling is generous.
@@ -41,7 +50,7 @@ class UploadTooLarge(Exception):
 
 
 def upload_too_large_message(what, limit):
-    return f'{what} is too large: the limit is {limit // (1024 * 1024)} MiB.'
+    return f"{what} is too large: the limit is {limit // (1024 * 1024)} MiB."
 
 
 def upload_declared_too_large(limit):
@@ -90,29 +99,35 @@ def image_proxy_path_with_instance(path, arr_instance_id):
     query = [
         (key, value)
         for key, value in parse_qsl(parsed.query, keep_blank_values=True)
-        if key != 'arr_instance_id'
+        if key != "arr_instance_id"
     ]
-    query.append(('arr_instance_id', str(arr_instance_id)))
-    return urlunsplit((
-        parsed.scheme,
-        parsed.netloc,
-        parsed.path,
-        urlencode(query),
-        parsed.fragment,
-    ))
+    query.append(("arr_instance_id", str(arr_instance_id)))
+    return urlunsplit(
+        (
+            parsed.scheme,
+            parsed.netloc,
+            parsed.path,
+            urlencode(query),
+            parsed.fragment,
+        )
+    )
 
 
 def _subtitle_language_details(language_code):
-    language = language_code.split(':')
+    language = language_code.split(":")
     modifiers = language[1:]
-    sync_modifier = next((modifier for modifier in modifiers if modifier.startswith('sync-')), None)
-    combined_modifier = next((modifier for modifier in modifiers if modifier.startswith('combined-')), None)
+    sync_modifier = next(
+        (modifier for modifier in modifiers if modifier.startswith("sync-")), None
+    )
+    combined_modifier = next(
+        (modifier for modifier in modifiers if modifier.startswith("combined-")), None
+    )
 
     return {
         "base": language[0],
         "full": language_code,
-        "forced": any(modifier.lower() == 'forced' for modifier in modifiers),
-        "hi": any(modifier.lower() == 'hi' for modifier in modifiers),
+        "forced": any(modifier.lower() == "forced" for modifier in modifiers),
+        "hi": any(modifier.lower() == "hi" for modifier in modifiers),
         "modifier": sync_modifier or combined_modifier,
     }
 
@@ -138,7 +153,7 @@ def _user_request_scope():
     A webhook is a media server's machine call, not a user's, so its requests
     stay unmarked: the jobs one triggers deeper in the chain announce nothing.
     """
-    if '/webhooks/' in request.path:
+    if "/webhooks/" in request.path:
         return contextlib.nullcontext()
     return activity.user_action()
 
@@ -147,7 +162,7 @@ def authenticate(actual_method):
     @wraps(actual_method)
     def wrapper(*args, **kwargs):
         apikey_settings = settings.auth.apikey
-        apikey_header = request.headers.get('X-API-KEY')
+        apikey_header = request.headers.get("X-API-KEY")
 
         if _safe_apikey_compare(apikey_header, apikey_settings):
             with _user_request_scope():
@@ -161,15 +176,22 @@ def authenticate(actual_method):
         # parsed (and spooled) just to look for one field: before this 401, and
         # before the route's own declared-length refusal. An urlencoded body is
         # the form a client posts a key in, so that fallback is kept.
-        apikey_get = request.args.get('apikey')
-        apikey_post = (request.form.get('apikey')
-                       if request.mimetype == 'application/x-www-form-urlencoded' else None)
-        if _safe_apikey_compare(apikey_get, apikey_settings) or _safe_apikey_compare(apikey_post, apikey_settings):
-            if '/webhooks/' not in request.path:
+        apikey_get = request.args.get("apikey")
+        apikey_post = (
+            request.form.get("apikey")
+            if request.mimetype == "application/x-www-form-urlencoded"
+            else None
+        )
+        if _safe_apikey_compare(apikey_get, apikey_settings) or _safe_apikey_compare(
+            apikey_post, apikey_settings
+        ):
+            if "/webhooks/" not in request.path:
                 logging.warning(
-                    'API key passed via query string or an urlencoded form body is deprecated. '
-                    'Use the X-API-KEY header instead. '
-                    'Endpoint: %s %s', request.method, request.path
+                    "API key passed via query string or an urlencoded form body is deprecated. "
+                    "Use the X-API-KEY header instead. "
+                    "Endpoint: %s %s",
+                    request.method,
+                    request.path,
                 )
             with _user_request_scope():
                 return actual_method(*args, **kwargs)
@@ -188,7 +210,7 @@ def _never_cacheable(response):
     stored by a cache. It adds no marker: the app-wide hook below is what
     marks the token route's answers, so even that 500 carries the marker.
     """
-    response.headers['Cache-Control'] = 'no-store'
+    response.headers["Cache-Control"] = "no-store"
     return response
 
 
@@ -208,12 +230,12 @@ def editor_no_store(response):
     blueprint, so it runs after the finalizer and only re-states a header
     a running view has already set.
     """
-    path = request.path.rstrip('/')
-    if path.endswith('/api/editor/stream-token'):
-        response.headers['Cache-Control'] = 'no-store'
-        response.headers['X-Bazarr-Stream-Token-Route'] = '1'
-    elif '/api/editor/hls/' in request.path:
-        response.headers['Cache-Control'] = 'no-store'
+    path = request.path.rstrip("/")
+    if path.endswith("/api/editor/stream-token"):
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["X-Bazarr-Stream-Token-Route"] = "1"
+    elif "/api/editor/hls/" in request.path:
+        response.headers["Cache-Control"] = "no-store"
     return response
 
 
@@ -234,11 +256,11 @@ def _editor_unauthorized_response():
     rather than a reverse proxy returning the same status while Bazarr is
     down or restarting.
     """
-    response = jsonify({'message': 'Not authenticated'})
+    response = jsonify({"message": "Not authenticated"})
     response.status_code = 401
-    response.headers['Cache-Control'] = 'no-store'
-    if request.path.rstrip('/').endswith('/api/editor/stream-token'):
-        response.headers['X-Bazarr-Stream-Token-Route'] = '1'
+    response.headers["Cache-Control"] = "no-store"
+    if request.path.rstrip("/").endswith("/api/editor/stream-token"):
+        response.headers["X-Bazarr-Stream-Token-Route"] = "1"
     return response
 
 
@@ -252,12 +274,14 @@ def _editor_request_carries_url_apikey():
     a form whatever else the request presents, so a valid header
     credential beside it changes nothing.
     """
-    if 'apikey' in request.args:
+    if "apikey" in request.args:
         return True
-    if request.mimetype not in ('application/x-www-form-urlencoded',
-                                'multipart/form-data'):
+    if request.mimetype not in (
+        "application/x-www-form-urlencoded",
+        "multipart/form-data",
+    ):
         return False
-    return 'apikey' in request.form
+    return "apikey" in request.form
 
 
 def authenticate_header_only(actual_method):
@@ -271,9 +295,10 @@ def authenticate_header_only(actual_method):
     refusal is checked before the header is read, so an apikey in the URL
     is refused even beside a valid header key.
     """
+
     @wraps(actual_method)
     def wrapper(*args, **kwargs):
-        if request.path.rstrip('/').endswith('/api/editor/stream-token'):
+        if request.path.rstrip("/").endswith("/api/editor/stream-token"):
             # Every answer of the token route is no-store, including one
             # the framework builds from an unhandled exception. The
             # finalizer is registered before authentication, so nothing
@@ -281,7 +306,7 @@ def authenticate_header_only(actual_method):
             after_this_request(_never_cacheable)
         if _editor_request_carries_url_apikey():
             return _editor_unauthorized_response()
-        if _safe_apikey_compare(request.headers.get('X-API-KEY'), settings.auth.apikey):
+        if _safe_apikey_compare(request.headers.get("X-API-KEY"), settings.auth.apikey):
             with _user_request_scope():
                 return actual_method(*args, **kwargs)
         return _editor_unauthorized_response()
@@ -299,6 +324,7 @@ def authenticate_header_or_stream_token(actual_method):
     apikey in the query or form is refused before either credential is read,
     the same way the header-only routes refuse it.
     """
+
     @wraps(actual_method)
     def wrapper(*args, **kwargs):
         # Every answer of the HLS route is no-store, including one the
@@ -308,14 +334,15 @@ def authenticate_header_or_stream_token(actual_method):
         after_this_request(_never_cacheable)
         if _editor_request_carries_url_apikey():
             return _editor_unauthorized_response()
-        if _safe_apikey_compare(request.headers.get('X-API-KEY'), settings.auth.apikey):
+        if _safe_apikey_compare(request.headers.get("X-API-KEY"), settings.auth.apikey):
             with _user_request_scope():
                 return actual_method(*args, **kwargs)
-        token = request.args.get('st')
+        token = request.args.get("st")
         if token:
             from api.editor import stream_token
-            arr_instance_id = request.args.get('arr_instance_id')
-            if arr_instance_id in (None, ''):
+
+            arr_instance_id = request.args.get("arr_instance_id")
+            if arr_instance_id in (None, ""):
                 arr_instance_id = None
             else:
                 try:
@@ -324,10 +351,10 @@ def authenticate_header_or_stream_token(actual_method):
                     return _editor_unauthorized_response()
             if stream_token.verify_stream_token(
                 token,
-                kwargs.get('media_type'),
-                kwargs.get('media_id'),
+                kwargs.get("media_type"),
+                kwargs.get("media_id"),
                 arr_instance_id,
-                kwargs.get('audio_track'),
+                kwargs.get("audio_track"),
             ):
                 # The token was verified against this route's own scope, so
                 # the handler may echo it into the playlist it returns. Only
@@ -358,143 +385,156 @@ def _source_subtitle_list(value):
 def postprocess(item, *, source=False):
     # Remove ffprobe_cache
     if source:
+
         def path_replace(path):
             return path
-    elif item.get('radarrId'):
+    elif item.get("radarrId"):
         path_replace = path_mappings.path_replace_movie
     else:
         path_replace = path_mappings.path_replace
-    if item.get('ffprobe_cache'):
-        del item['ffprobe_cache']
+    if item.get("ffprobe_cache"):
+        del item["ffprobe_cache"]
 
     # Parse audio language
-    if item.get('audio_language'):
-        item['audio_language'] = get_audio_profile_languages(item['audio_language'])
+    if item.get("audio_language"):
+        item["audio_language"] = get_audio_profile_languages(item["audio_language"])
     else:
-        item['audio_language'] = []
+        item["audio_language"] = []
 
     # Make sure profileId is a valid None value
-    if item.get('profileId') in None_Keys:
-        item['profileId'] = None
+    if item.get("profileId") in None_Keys:
+        item["profileId"] = None
 
     # Parse alternate titles
-    if item.get('alternativeTitles'):
-        item['alternativeTitles'] = ast.literal_eval(item['alternativeTitles'])
+    if item.get("alternativeTitles"):
+        item["alternativeTitles"] = ast.literal_eval(item["alternativeTitles"])
     else:
-        item['alternativeTitles'] = []
+        item["alternativeTitles"] = []
 
     parse_subtitles = _source_subtitle_list if source else ast.literal_eval
 
     # Parse subtitles
-    if item.get('subtitles'):
-        item['subtitles'] = parse_subtitles(item['subtitles'])
+    if item.get("subtitles"):
+        item["subtitles"] = parse_subtitles(item["subtitles"])
         if source:
             from media_sources.history import usable_subtitle_entry
 
-            item['subtitles'] = [entry for entry in item['subtitles'] if usable_subtitle_entry(entry)]
-        for i, subs in enumerate(item['subtitles']):
+            item["subtitles"] = [
+                entry for entry in item["subtitles"] if usable_subtitle_entry(entry)
+            ]
+        for i, subs in enumerate(item["subtitles"]):
             language = _subtitle_language_details(subs[0])
             file_size = subs[2] if len(subs) > 2 else 0
-            item['subtitles'][i] = {"path": path_replace(subs[1]),
-                                    "name": language_from_alpha2(language["base"]),
-                                    "code2": language["base"],
-                                    "code3": alpha3_from_alpha2(language["base"]),
-                                    "language": language["full"],
-                                    "modifier": language["modifier"],
-                                    "forced": language["forced"],
-                                    "hi": language["hi"],
-                                    "file_size": file_size,
-                                    "codec": entry_codec(subs)}
+            item["subtitles"][i] = {
+                "path": path_replace(subs[1]),
+                "name": language_from_alpha2(language["base"]),
+                "code2": language["base"],
+                "code3": alpha3_from_alpha2(language["base"]),
+                "language": language["full"],
+                "modifier": language["modifier"],
+                "forced": language["forced"],
+                "hi": language["hi"],
+                "file_size": file_size,
+                "codec": entry_codec(subs),
+            }
             title = entry_title(subs)
             if title:
-                item['subtitles'][i]["title"] = title
+                item["subtitles"][i]["title"] = title
             # Set only for an embedded entry stored before codecs were, which
             # one Scan Disk fills in; a codec of null on a current entry stays
             # null however often it is scanned.
             if entry_predates_codecs(subs):
-                item['subtitles'][i]["codec_pending"] = True
-        if settings.general.embedded_subs_show_desired and item.get('profileId'):
-            desired_lang_list = get_desired_languages(item['profileId'])
-            item['subtitles'] = [x for x in item['subtitles'] if x['code2'] in desired_lang_list or x['path']]
-        item['subtitles'] = sorted(item['subtitles'], key=itemgetter('name', 'forced'))
+                item["subtitles"][i]["codec_pending"] = True
+        if settings.general.embedded_subs_show_desired and item.get("profileId"):
+            desired_lang_list = get_desired_languages(item["profileId"])
+            item["subtitles"] = [
+                x
+                for x in item["subtitles"]
+                if x["code2"] in desired_lang_list or x["path"]
+            ]
+        item["subtitles"] = sorted(item["subtitles"], key=itemgetter("name", "forced"))
     else:
-        item['subtitles'] = []
+        item["subtitles"] = []
 
     # Parse missing subtitles
-    if item.get('missing_subtitles'):
-        item['missing_subtitles'] = parse_subtitles(item['missing_subtitles'])
+    if item.get("missing_subtitles"):
+        item["missing_subtitles"] = parse_subtitles(item["missing_subtitles"])
         if source:
-            item['missing_subtitles'] = [code for code in item['missing_subtitles'] if isinstance(code, str)]
-        for i, subs in enumerate(item['missing_subtitles']):
-            language = subs.split(':')
-            item['missing_subtitles'][i] = {"name": language_from_alpha2(language[0]),
-                                            "code2": language[0],
-                                            "code3": alpha3_from_alpha2(language[0]),
-                                            "forced": False,
-                                            "hi": False}
+            item["missing_subtitles"] = [
+                code for code in item["missing_subtitles"] if isinstance(code, str)
+            ]
+        for i, subs in enumerate(item["missing_subtitles"]):
+            language = subs.split(":")
+            item["missing_subtitles"][i] = {
+                "name": language_from_alpha2(language[0]),
+                "code2": language[0],
+                "code3": alpha3_from_alpha2(language[0]),
+                "forced": False,
+                "hi": False,
+            }
             if len(language) > 1:
-                item['missing_subtitles'][i].update(
+                item["missing_subtitles"][i].update(
                     {
-                        "forced": language[1] == 'forced',
-                        "hi": language[1] == 'hi',
+                        "forced": language[1] == "forced",
+                        "hi": language[1] == "hi",
                     }
                 )
     else:
-        item['missing_subtitles'] = []
+        item["missing_subtitles"] = []
 
     # Parse tags
-    if item.get('tags') is not None:
-        item['tags'] = ast.literal_eval(item.get('tags', '[]'))
+    if item.get("tags") is not None:
+        item["tags"] = ast.literal_eval(item.get("tags", "[]"))
     else:
-        item['tags'] = []
+        item["tags"] = []
     if source:
-        item['monitored'] = bool(item.get('monitored'))
-    elif item.get('monitored'):
-        item['monitored'] = item.get('monitored') == 'True'
+        item["monitored"] = bool(item.get("monitored"))
+    elif item.get("monitored"):
+        item["monitored"] = item.get("monitored") == "True"
     else:
-        item['monitored'] = False
-    if item.get('hearing_impaired'):
-        item['hearing_impaired'] = item.get('hearing_impaired') == 'True'
+        item["monitored"] = False
+    if item.get("hearing_impaired"):
+        item["hearing_impaired"] = item.get("hearing_impaired") == "True"
     else:
-        item['hearing_impaired'] = False
+        item["hearing_impaired"] = False
 
-    if item.get('language'):
-        if item['language'] == 'None':
-            item['language'] = None
-        if item['language'] is not None:
-            splitted_language = item['language'].split(':')
-            item['language'] = {
+    if item.get("language"):
+        if item["language"] == "None":
+            item["language"] = None
+        if item["language"] is not None:
+            splitted_language = item["language"].split(":")
+            item["language"] = {
                 "name": language_from_alpha2(splitted_language[0]),
                 "code2": splitted_language[0],
                 "code3": alpha3_from_alpha2(splitted_language[0]),
-                "forced": bool(item['language'].endswith(':forced')),
-                "hi": bool(item['language'].endswith(':hi')),
+                "forced": bool(item["language"].endswith(":forced")),
+                "hi": bool(item["language"].endswith(":hi")),
             }
 
-    if item.get('path'):
-        item['path'] = path_replace(item['path'])
+    if item.get("path"):
+        item["path"] = path_replace(item["path"])
 
-    if item.get('video_path'):
+    if item.get("video_path"):
         # Provide mapped video path for history
-        item['video_path'] = path_replace(item['video_path'])
+        item["video_path"] = path_replace(item["video_path"])
 
-    if item.get('subtitles_path'):
+    if item.get("subtitles_path"):
         # Provide mapped subtitles path
-        item['subtitles_path'] = path_replace(item['subtitles_path'])
+        item["subtitles_path"] = path_replace(item["subtitles_path"])
 
-    if item.get('external_subtitles'):
+    if item.get("external_subtitles"):
         # Provide mapped external subtitles paths for history
-        if isinstance(item['external_subtitles'], str):
-            item['external_subtitles'] = ast.literal_eval(item['external_subtitles'])
-        for i, subs in enumerate(item['external_subtitles']):
-            item['external_subtitles'][i] = path_replace(subs)
+        if isinstance(item["external_subtitles"], str):
+            item["external_subtitles"] = ast.literal_eval(item["external_subtitles"])
+        for i, subs in enumerate(item["external_subtitles"]):
+            item["external_subtitles"][i] = path_replace(subs)
 
     # map poster and fanart to server proxy. Carry the owning instance (#156)
     # so the proxy fetches the cover from THAT Sonarr/Radarr instead of the
     # default one (a non-default instance's cover does not exist on the default
     # server). No suffix when there is no owner -> byte-identical default path.
-    media = 'movies' if item.get('radarrId') else 'series'
-    arr_instance_id = item.get('arr_instance_id')
+    media = "movies" if item.get("radarrId") else "series"
+    arr_instance_id = item.get("arr_instance_id")
 
     def _proxy_image(path):
         if not path:
@@ -503,11 +543,11 @@ def postprocess(item, *, source=False):
         return f"{base_url}/images/{media}{path}"
 
     if not source:
-        if item.get('poster') is not None:
-            item['poster'] = _proxy_image(item['poster'])
+        if item.get("poster") is not None:
+            item["poster"] = _proxy_image(item["poster"])
 
-        if item.get('fanart') is not None:
-            item['fanart'] = _proxy_image(item['fanart'])
+        if item.get("fanart") is not None:
+            item["fanart"] = _proxy_image(item["fanart"])
 
     return item
 
@@ -521,7 +561,7 @@ def chunked(items, size=900):
     chunking is behaviour-equivalent for both back ends.
     """
     for start in range(0, len(items), size):
-        yield items[start:start + size]
+        yield items[start : start + size]
 
 
 def _canonical_embedded_language(language):
@@ -541,7 +581,7 @@ def _canonical_embedded_language(language):
 
 # A Windows path: a drive letter followed by either separator, a UNC prefix, or
 # any path carrying a backslash, which Unix paths never do.
-_WINDOWS_PATH = re.compile(r'^(?:[A-Za-z]:[\\/]|//)')
+_WINDOWS_PATH = re.compile(r"^(?:[A-Za-z]:[\\/]|//)")
 
 
 def _subtitle_file_name(path):
@@ -558,13 +598,13 @@ def _subtitle_file_name(path):
     a case-sensitive filesystem and stay apart.
     """
     text = str(path)
-    name = text.replace('\\', '/').rsplit('/', 1)[-1]
+    name = text.replace("\\", "/").rsplit("/", 1)[-1]
     return name, _is_windows_path(text)
 
 
 def _is_windows_path(text):
     # A drive letter or a UNC prefix is Windows whichever separator it uses.
-    return '\\' in text or bool(_WINDOWS_PATH.match(text))
+    return "\\" in text or bool(_WINDOWS_PATH.match(text))
 
 
 def _map_media_path(path, mapping):
@@ -574,13 +614,15 @@ def _map_media_path(path, mapping):
     match."""
     if not _is_windows_path(path):
         return _apply_mapping(path, mapping, reverse=False)
-    normalized = path.replace('\\', '/')
+    normalized = path.replace("\\", "/")
     for pair in mapping:
-        if len(pair) < 2 or pair[0] == pair[1] or '' in pair:
+        if len(pair) < 2 or pair[0] == pair[1] or "" in pair:
             continue
-        match = re.search(re.escape(pair[0].replace('\\', '/')), normalized, re.IGNORECASE)
+        match = re.search(
+            re.escape(pair[0].replace("\\", "/")), normalized, re.IGNORECASE
+        )
         if match:
-            return normalized[:match.start()] + pair[1] + normalized[match.end():]
+            return normalized[: match.start()] + pair[1] + normalized[match.end() :]
     return normalized
 
 
@@ -589,7 +631,7 @@ def _media_path_key(path, mapping, fold):
     for the path as stored), with '/' separators, case-folded on request."""
     if mapping is not None:
         path = _map_media_path(path, mapping)
-    path = path.replace('\\', '/')
+    path = path.replace("\\", "/")
     return path.casefold() if fold else path
 
 
@@ -601,12 +643,16 @@ def _same_media_path(current, stored, instance_mapping, writer_mapping):
     if not current or not stored:
         return False
     fold = _is_windows_path(current) or _is_windows_path(stored)
-    return (_media_path_key(current, None, fold) == _media_path_key(stored, None, fold)
-            or _media_path_key(current, instance_mapping, fold)
-            == _media_path_key(stored, writer_mapping, fold))
+    return _media_path_key(current, None, fold) == _media_path_key(
+        stored, None, fold
+    ) or _media_path_key(current, instance_mapping, fold) == _media_path_key(
+        stored, writer_mapping, fold
+    )
 
 
-def lowest_subtitle_scores(db, subtitles_by_id, id_column, history_table, *, videos_by_id=None, media_type=None):
+def lowest_subtitle_scores(
+    db, subtitles_by_id, id_column, history_table, *, videos_by_id=None, media_type=None
+):
     """Lowest current-subtitle score (0-100 %) for each item id.
 
     Mirrors what the detail pages show. For every item, per current subtitle:
@@ -650,15 +696,20 @@ def lowest_subtitle_scores(db, subtitles_by_id, id_column, history_table, *, vid
 
     global_mapping = None
     if media_type is not None:
-        global_mapping = (path_mappings.path_mapping_movies if media_type == 'movie'
-                          else path_mappings.path_mapping_series)
+        global_mapping = (
+            path_mappings.path_mapping_movies
+            if media_type == "movie"
+            else path_mappings.path_mapping_series
+        )
     instance_mappings = {}
     item_mappings = {}
     for item_id, (_video_path, arr_instance_id) in (videos_by_id or {}).items():
         if arr_instance_id not in instance_mappings:
             mapping = _instance_path_mapping(arr_instance_id, media_type)
             # The same choice path_replace_instance makes.
-            instance_mappings[arr_instance_id] = global_mapping if mapping is None else mapping
+            instance_mappings[arr_instance_id] = (
+                global_mapping if mapping is None else mapping
+            )
         item_mappings[item_id] = instance_mappings[arr_instance_id]
 
     # Current file-subtitle paths and embedded-track languages per item, read
@@ -677,16 +728,19 @@ def lowest_subtitle_scores(db, subtitles_by_id, id_column, history_table, *, vid
         if raw:
             for entry in ast.literal_eval(raw):
                 if entry[1]:
-                    name, windows = (_subtitle_file_name(entry[1]) if media_type is not None
-                                     else (entry[1], False))
+                    name, windows = (
+                        _subtitle_file_name(entry[1])
+                        if media_type is not None
+                        else (entry[1], False)
+                    )
                     paths[name] = paths.get(name, False) or windows
                     full_paths.append(entry[1])
                 else:
                     langs.add(_canonical_embedded_language(entry[0]))
-                    base, *parts = str(entry[0]).split(':')
+                    base, *parts = str(entry[0]).split(":")
                     variants = {part.lower() for part in parts}
-                    if 'hi' in variants and 'forced' in variants:
-                        legacy[base + ':hi'] = base + ':forced'
+                    if "hi" in variants and "forced" in variants:
+                        legacy[base + ":hi"] = base + ":forced"
         current_paths[item_id] = paths
         current_subtitle_paths[item_id] = full_paths
         embedded_langs[item_id] = langs
@@ -701,13 +755,18 @@ def lowest_subtitle_scores(db, subtitles_by_id, id_column, history_table, *, vid
         key = (item_id, translated, subtitles_path)
         if key not in file_matches:
             if media_type is None:
-                file_matches[key] = subtitles_path in current_subtitle_paths.get(item_id, ())
+                file_matches[key] = subtitles_path in current_subtitle_paths.get(
+                    item_id, ()
+                )
             else:
                 instance_mapping = item_mappings.get(item_id)
                 writer_mapping = global_mapping if translated else instance_mapping
                 file_matches[key] = any(
-                    _same_media_path(current, subtitles_path, instance_mapping, writer_mapping)
-                    for current in current_subtitle_paths.get(item_id, ()))
+                    _same_media_path(
+                        current, subtitles_path, instance_mapping, writer_mapping
+                    )
+                    for current in current_subtitle_paths.get(item_id, ())
+                )
         return file_matches[key]
 
     # Chunk the id list so the IN (...) clause stays within SQLite's
@@ -727,40 +786,52 @@ def lowest_subtitle_scores(db, subtitles_by_id, id_column, history_table, *, vid
     rows = []
     for chunk in chunked(ids):
         ranked = (
-            select(id_column.label('item_id'),
-                   history_table.id.label('history_id'),
-                   history_table.timestamp,
-                   history_table.action,
-                   history_table.language,
-                   history_table.subtitles_path,
-                   history_table.score,
-                   history_table.score_out_of,
-                   func.row_number().over(
-                       partition_by=(id_column,
-                                     case((embedded, 1), (translated, 2), else_=0),
-                                     history_table.language,
-                                     case((embedded, None), else_=history_table.subtitles_path)),
-                       order_by=(history_table.timestamp.desc(), history_table.id.desc()),
-                   ).label('position'))
+            select(
+                id_column.label("item_id"),
+                history_table.id.label("history_id"),
+                history_table.timestamp,
+                history_table.action,
+                history_table.language,
+                history_table.subtitles_path,
+                history_table.score,
+                history_table.score_out_of,
+                func.row_number()
+                .over(
+                    partition_by=(
+                        id_column,
+                        case((embedded, 1), (translated, 2), else_=0),
+                        history_table.language,
+                        case((embedded, None), else_=history_table.subtitles_path),
+                    ),
+                    order_by=(history_table.timestamp.desc(), history_table.id.desc()),
+                )
+                .label("position"),
+            )
             .where(id_column.in_(chunk))
-            .where(history_table.action.in_([0, 1, 2, 3, 4, 6, 7, 8, MANUAL_SCORE_ACTION]))
+            .where(
+                history_table.action.in_([0, 1, 2, 3, 4, 6, 7, 8, MANUAL_SCORE_ACTION])
+            )
             .subquery()
         )
-        rows.extend(db.execute(
-            select(ranked.c.item_id,
-                   ranked.c.action,
-                   ranked.c.language,
-                   ranked.c.subtitles_path,
-                   ranked.c.score,
-                   ranked.c.score_out_of)
-            .where(ranked.c.position == 1)
-            .order_by(ranked.c.timestamp.desc(), ranked.c.history_id.desc())
-        ).all())
+        rows.extend(
+            db.execute(
+                select(
+                    ranked.c.item_id,
+                    ranked.c.action,
+                    ranked.c.language,
+                    ranked.c.subtitles_path,
+                    ranked.c.score,
+                    ranked.c.score_out_of,
+                )
+                .where(ranked.c.position == 1)
+                .order_by(ranked.c.timestamp.desc(), ranked.c.history_id.desc())
+            ).all()
+        )
 
     lowest = {}
     # The configured local score is one global percent: it scores a sidecar the
     # disk scan found and a hand upload alike, and 0 leaves both unscored.
-    local_score = getattr(settings.general, 'local_subtitle_score', 0)
+    local_score = getattr(settings.general, "local_subtitle_score", 0)
     # (item_id, kind, key) already resolved: the newest record wins, so an older
     # record for the same subtitle is ignored even when the newest had no score.
     seen = set()
@@ -776,15 +847,20 @@ def lowest_subtitle_scores(db, subtitles_by_id, id_column, history_table, *, vid
                 if forced is None or (row.item_id, forced) in embedded_rows:
                     continue
                 language = forced
-            key = (row.item_id, 'embedded', language)
+            key = (row.item_id, "embedded", language)
         else:
-            name, windows = (_subtitle_file_name(row.subtitles_path) if media_type is not None
-                             else (row.subtitles_path or '', False))
+            name, windows = (
+                _subtitle_file_name(row.subtitles_path)
+                if media_type is not None
+                else (row.subtitles_path or "", False)
+            )
             names = current_paths.get(row.item_id, {})
             if name in names:
                 current_name = name
             else:
-                folded = [other for other in names if other.casefold() == name.casefold()]
+                folded = [
+                    other for other in names if other.casefold() == name.casefold()
+                ]
                 # A Windows path resolves its name case-insensitively; two Unix
                 # paths that differ only by case are two different files.
                 if not folded or not (windows or any(names[other] for other in folded)):
@@ -795,7 +871,7 @@ def lowest_subtitle_scores(db, subtitles_by_id, id_column, history_table, *, vid
             # The current file is the canonical identity: a row that matched it
             # by exact name and one that matched it case-insensitively belong to
             # the same subtitle, so the newest one wins.
-            key = (row.item_id, 'file', current_name)
+            key = (row.item_id, "file", current_name)
         if key in seen:
             continue
         seen.add(key)
@@ -810,7 +886,9 @@ def lowest_subtitle_scores(db, subtitles_by_id, id_column, history_table, *, vid
             if local_score <= 0:
                 continue
             percent = float(local_score)
-        elif row.action not in (1, 2, 3, 7, 8, MANUAL_SCORE_ACTION) or row.score is None:
+        elif (
+            row.action not in (1, 2, 3, 7, 8, MANUAL_SCORE_ACTION) or row.score is None
+        ):
             continue
         elif row.score == 0:
             # Older history writers leave score_out_of unset for a real zero.
@@ -827,7 +905,7 @@ def lowest_subtitle_scores(db, subtitles_by_id, id_column, history_table, *, vid
     if local_score > 0:
         for item_id, names in current_paths.items():
             for name in names:
-                if (item_id, 'file', name) in seen:
+                if (item_id, "file", name) in seen:
                     continue
                 current = lowest.get(item_id)
                 if current is None or local_score < current:

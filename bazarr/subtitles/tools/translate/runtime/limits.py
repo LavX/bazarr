@@ -10,6 +10,7 @@ the one place that builds one from them.
 Money crosses the API as dollars (a JSON number) and is converted once, at this edge: a cap rounds down, so
 rounding never lets the ledger admit more than the person typed.
 """
+
 from __future__ import annotations
 
 import logging
@@ -73,11 +74,17 @@ class ConfigLimits:
         with self.lock():
             section = settings.translator
             revision = getattr(section, "limits_revision", 1)
-            return StoredLimits(_micros_or_none(getattr(section, "month_cap_micros", None)),
-                                _micros_or_none(getattr(section, "job_cap_micros", None)),
-                                revision if isinstance(revision, int) and not isinstance(revision, bool) else 1)
+            return StoredLimits(
+                _micros_or_none(getattr(section, "month_cap_micros", None)),
+                _micros_or_none(getattr(section, "job_cap_micros", None)),
+                revision
+                if isinstance(revision, int) and not isinstance(revision, bool)
+                else 1,
+            )
 
-    def set(self, month_cap_micros: int | None, job_cap_micros: int | None, revision: int) -> bool:
+    def set(
+        self, month_cap_micros: int | None, job_cap_micros: int | None, revision: int
+    ) -> bool:
         """Write both caps and the new revision. False, with the live values put back, when the file could not be written."""
         from app.config import settings, write_config
 
@@ -103,7 +110,12 @@ class ConfigLimits:
 
 
 def _micros_or_none(value: Any) -> int | None:
-    if value is None or isinstance(value, bool) or not isinstance(value, int) or value < 0:
+    if (
+        value is None
+        or isinstance(value, bool)
+        or not isinstance(value, int)
+        or value < 0
+    ):
         return None
     return value
 
@@ -118,17 +130,25 @@ def parse_cap(name: str, value: Any) -> int | None:
     if value is None:
         return None
     if isinstance(value, bool) or not isinstance(value, (int, float)):
-        raise LimitsError("The values are not valid.", {name: "must be a number or null"})
+        raise LimitsError(
+            "The values are not valid.", {name: "must be a number or null"}
+        )
     if isinstance(value, float) and not math.isfinite(value):
-        raise LimitsError("The values are not valid.", {name: "must be a finite number"})
+        raise LimitsError(
+            "The values are not valid.", {name: "must be a finite number"}
+        )
     if value < 0:
         raise LimitsError("The values are not valid.", {name: "must be 0 or more"})
     if value > MAX_CAP_DOLLARS:
-        raise LimitsError("The values are not valid.", {name: f"must be at most {MAX_CAP_DOLLARS}"})
+        raise LimitsError(
+            "The values are not valid.", {name: f"must be at most {MAX_CAP_DOLLARS}"}
+        )
     try:
         return to_micros(value, charge=False)
     except UsageError:
-        raise LimitsError("The values are not valid.", {name: "must be a number or null"}) from None
+        raise LimitsError(
+            "The values are not valid.", {name: "must be a number or null"}
+        ) from None
 
 
 class TranslationLimits:
@@ -138,7 +158,9 @@ class TranslationLimits:
     def read(self) -> StoredLimits:
         return self._store.get()
 
-    def update(self, body: Mapping[str, Any], expected_revision: Any = None) -> StoredLimits:
+    def update(
+        self, body: Mapping[str, Any], expected_revision: Any = None
+    ) -> StoredLimits:
         """Replace both caps. ``body`` carries both keys; ``None`` clears a cap.
 
         With ``expected_revision`` the write is refused when the caps moved on since the caller read them.
@@ -157,8 +179,10 @@ class TranslationLimits:
         extra = sorted(set(body) - set(CAP_KEYS) - {"expected_revision"})
         for name in extra:
             errors[str(name)] = "is not a cost limit"
-        if expected_revision is not None and (isinstance(expected_revision, bool)
-                                              or not isinstance(expected_revision, int)):
+        if expected_revision is not None and (
+            isinstance(expected_revision, bool)
+            or not isinstance(expected_revision, int)
+        ):
             errors["expected_revision"] = "must be a number"
         if errors:
             raise LimitsError("The values are not valid.", errors)
@@ -177,7 +201,11 @@ class TranslationLimits:
     def cost_limits(self, translation_limit: int) -> CostLimits:
         """The caps in force, for the usage ledger."""
         stored = self._store.get()
-        return CostLimits(stored.month_cap_micros, stored.job_cap_micros, max(1, int(translation_limit)))
+        return CostLimits(
+            stored.month_cap_micros,
+            stored.job_cap_micros,
+            max(1, int(translation_limit)),
+        )
 
 
 def translation_limit() -> int:
@@ -185,7 +213,11 @@ def translation_limit() -> int:
     from app.config import settings
 
     value = getattr(settings.translator, "openrouter_max_concurrent", 1)
-    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 1 else 1
+    return (
+        value
+        if isinstance(value, int) and not isinstance(value, bool) and value >= 1
+        else 1
+    )
 
 
 def current_cost_limits() -> CostLimits:

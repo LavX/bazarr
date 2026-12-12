@@ -29,24 +29,64 @@ API_KEY = "b56-route-auth-key-0123456789"  # pragma: allowlist secret
 # reads). The factory builds a fresh file part per request, because the test
 # client reads and closes it.
 UPLOAD_ROUTES = [
-    ("episode subtitles", "api.episodes.episodes_subtitles", "EpisodesSubtitles", None,
-     "episodes/subtitles",
-     lambda: {"seriesid": "1", "episodeid": "2", "language": "en", "forced": "false", "hi": "false",
-              "file": (BytesIO(b"1\n"), "episode.en.srt")}),
-    ("movie subtitles", "api.movies.movies_subtitles", "MoviesSubtitles", None,
-     "movies/subtitles",
-     lambda: {"radarrid": "1", "language": "en", "forced": "false", "hi": "false",
-              "file": (BytesIO(b"1\n"), "movie.en.srt")}),
-    ("sports upload", "api.sports.subtitles", "SportsEventSubtitleUpload", 61,
-     "sports/events/61/subtitles/upload",
-     lambda: {"language": "en", "forced": "false", "hi": "false",
-              "file": (BytesIO(b"1\n"), "event.en.srt")}),
-    ("subtitle archive", "api.subtitles.archive", "SubtitleArchive", None,
-     "subtitles/archive",
-     lambda: {"file": (BytesIO(b"PK"), "pack.zip")}),
-    ("provider hub local package", "api.provider_hub.provider_hub", "ProviderHubLocalInstallations",
-     None, "provider-hub/installations/local",
-     lambda: {"file": (BytesIO(b"PK"), "package.zip")}),
+    (
+        "episode subtitles",
+        "api.episodes.episodes_subtitles",
+        "EpisodesSubtitles",
+        None,
+        "episodes/subtitles",
+        lambda: {
+            "seriesid": "1",
+            "episodeid": "2",
+            "language": "en",
+            "forced": "false",
+            "hi": "false",
+            "file": (BytesIO(b"1\n"), "episode.en.srt"),
+        },
+    ),
+    (
+        "movie subtitles",
+        "api.movies.movies_subtitles",
+        "MoviesSubtitles",
+        None,
+        "movies/subtitles",
+        lambda: {
+            "radarrid": "1",
+            "language": "en",
+            "forced": "false",
+            "hi": "false",
+            "file": (BytesIO(b"1\n"), "movie.en.srt"),
+        },
+    ),
+    (
+        "sports upload",
+        "api.sports.subtitles",
+        "SportsEventSubtitleUpload",
+        61,
+        "sports/events/61/subtitles/upload",
+        lambda: {
+            "language": "en",
+            "forced": "false",
+            "hi": "false",
+            "file": (BytesIO(b"1\n"), "event.en.srt"),
+        },
+    ),
+    (
+        "subtitle archive",
+        "api.subtitles.archive",
+        "SubtitleArchive",
+        None,
+        "subtitles/archive",
+        lambda: {"file": (BytesIO(b"PK"), "pack.zip")},
+    ),
+    (
+        "provider hub local package",
+        "api.provider_hub.provider_hub",
+        "ProviderHubLocalInstallations",
+        None,
+        "provider-hub/installations/local",
+        lambda: {"file": (BytesIO(b"PK"), "package.zip")},
+    ),
 ]
 
 
@@ -83,31 +123,53 @@ def _client_for(route):
     instance = resource()
     app = Flask(__name__)
     if event_id is None:
-        app.add_url_rule("/" + path, view_func=lambda: resource.post(instance), methods=["POST"])
+        app.add_url_rule(
+            "/" + path, view_func=lambda: resource.post(instance), methods=["POST"]
+        )
     else:
-        app.add_url_rule("/" + path, view_func=lambda: resource.post(instance, event_id), methods=["POST"])
+        app.add_url_rule(
+            "/" + path,
+            view_func=lambda: resource.post(instance, event_id),
+            methods=["POST"],
+        )
     return app.test_client()
 
 
-@pytest.mark.parametrize("header", ["wrong", "missing"], ids=["wrong header key", "missing header key"])
-@pytest.mark.parametrize("route", UPLOAD_ROUTES, ids=[route[0] for route in UPLOAD_ROUTES])
-def test_a_refused_multipart_upload_is_not_parsed_before_the_401(form_parses, route, header):
+@pytest.mark.parametrize(
+    "header", ["wrong", "missing"], ids=["wrong header key", "missing header key"]
+)
+@pytest.mark.parametrize(
+    "route", UPLOAD_ROUTES, ids=[route[0] for route in UPLOAD_ROUTES]
+)
+def test_a_refused_multipart_upload_is_not_parsed_before_the_401(
+    form_parses, route, header
+):
     client = _client_for(route)
     headers = {"X-API-KEY": "not-the-key"} if header == "wrong" else {}
 
-    response = client.post("/" + route[4], data=route[5](), content_type="multipart/form-data",
-                           headers=headers)
+    response = client.post(
+        "/" + route[4],
+        data=route[5](),
+        content_type="multipart/form-data",
+        headers=headers,
+    )
 
     assert response.status_code == 401
     assert form_parses == [], "the body was parsed before the request was refused"
 
 
-@pytest.mark.parametrize("route", UPLOAD_ROUTES, ids=[route[0] for route in UPLOAD_ROUTES])
-def test_an_api_key_inside_the_multipart_form_does_not_authenticate_the_route(form_parses, route):
+@pytest.mark.parametrize(
+    "route", UPLOAD_ROUTES, ids=[route[0] for route in UPLOAD_ROUTES]
+)
+def test_an_api_key_inside_the_multipart_form_does_not_authenticate_the_route(
+    form_parses, route
+):
     client = _client_for(route)
     form = {**route[5](), "apikey": API_KEY}
 
-    response = client.post("/" + route[4], data=form, content_type="multipart/form-data")
+    response = client.post(
+        "/" + route[4], data=form, content_type="multipart/form-data"
+    )
 
     # A legacy client that posted its key this way moves the key to the
     # X-API-KEY header: the key inside a multipart form is not read, so the
@@ -116,12 +178,17 @@ def test_an_api_key_inside_the_multipart_form_does_not_authenticate_the_route(fo
     assert form_parses == [], "the body was parsed to look for the key"
 
 
-@pytest.mark.parametrize("route", UPLOAD_ROUTES, ids=[route[0] for route in UPLOAD_ROUTES])
+@pytest.mark.parametrize(
+    "route", UPLOAD_ROUTES, ids=[route[0] for route in UPLOAD_ROUTES]
+)
 def test_a_urlencoded_form_key_still_authenticates_the_route(route):
     client = _client_for(route)
 
-    response = client.post("/" + route[4], data={"apikey": API_KEY},
-                           content_type="application/x-www-form-urlencoded")
+    response = client.post(
+        "/" + route[4],
+        data={"apikey": API_KEY},
+        content_type="application/x-www-form-urlencoded",
+    )
 
     # Authentication passed, so the route answered for its own reasons: the
     # urlencoded body carries no file part, so every one of these upload

@@ -21,13 +21,21 @@ from .paths import _media_path
 
 # The types a library scan can be asked for. Sports lives inside a movie,
 # series or mixed library, and is scoped separately on the kinds that have it.
-_MEDIA_TYPES = ('movie', 'episode', 'sports')
+_MEDIA_TYPES = ("movie", "episode", "sports")
 
 # Refusals that are about the server rather than one scope. Every other scope
 # would fail the same way, each after waiting out its own timeout, so the run
 # stops at the first of these.
-_SERVER_WIDE = frozenset({'connection_error', 'timeout', 'tls_error', 'unauthorized',
-                          'forbidden', 'missing_credentials'})
+_SERVER_WIDE = frozenset(
+    {
+        "connection_error",
+        "timeout",
+        "tls_error",
+        "unauthorized",
+        "forbidden",
+        "missing_credentials",
+    }
+)
 
 
 def supports_library_refresh(kind):
@@ -46,30 +54,48 @@ def _requests(snapshot):
     if kind in LIBRARY_KEYS:
         for media_type in _MEDIA_TYPES:
             if snapshot.libraries(media_type):
-                yield media_type, (lambda client, media_type=media_type, **guards:
-                                   client.refresh_library(media_type, **guards))
+                yield (
+                    media_type,
+                    (
+                        lambda client, media_type=media_type, **guards: (
+                            client.refresh_library(media_type, **guards)
+                        )
+                    ),
+                )
         return
-    if kind == 'silo':
+    if kind == "silo":
         seen = set()
         for row in snapshot.mappings():
-            library_id = (row.get('library_id') or '').strip()
+            library_id = (row.get("library_id") or "").strip()
             if not library_id or library_id in seen:
                 continue
             seen.add(library_id)
-            yield library_id, (lambda client, library_id=library_id, **guards:
-                               client.refresh_library(library_id, **guards))
+            yield (
+                library_id,
+                (
+                    lambda client, library_id=library_id, **guards: (
+                        client.refresh_library(library_id, **guards)
+                    )
+                ),
+            )
         return
     # Emby resolves the library from a path, so its scoping is the remote roots
     # its mappings point at, asked once per media type the root can hold.
     for row in snapshot.mappings():
-        remote = row.get('remote_path')
+        remote = row.get("remote_path")
         try:
             _media_path(remote)
         except MediaServerError:
             continue
         for media_type in _MEDIA_TYPES:
-            yield f'{media_type}:{remote}', (lambda client, media_type=media_type, remote=remote, **guards:
-                                             client.refresh_library(media_type, remote, **guards))
+            yield (
+                f"{media_type}:{remote}",
+                (
+                    lambda client, media_type=media_type, remote=remote, **guards: (
+                        client.refresh_library(media_type, remote, **guards)
+                    )
+                ),
+            )
 
 
 def refresh_libraries(instance_id):
@@ -84,24 +110,31 @@ def refresh_libraries(instance_id):
     server that cannot be reached, or will not accept the credentials, stops
     the run at once.
     """
-    from .dispatcher import (_ERROR_CODES, _client, _coalescer, _refusal_code,
-                             get_native_configuration, running_dispatcher)
+    from .dispatcher import (
+        _ERROR_CODES,
+        _client,
+        _coalescer,
+        _refusal_code,
+        get_native_configuration,
+        running_dispatcher,
+    )
+
     configuration = get_native_configuration()
     revision, snapshot, _changing = configuration.read(instance_id)
     if not supports_library_refresh(snapshot.kind):
-        raise MediaServerError('invalid_kind')
+        raise MediaServerError("invalid_kind")
     if not snapshot.enabled:
-        raise MediaServerError('connection_disabled')
+        raise MediaServerError("connection_disabled")
     if snapshot.configuration_error:
         raise MediaServerError(snapshot.configuration_error)
     if not snapshot.sendable:
         # A held destination is not one the stored credential may be sent to
         # at all, and the client would connect and list sections before the
         # first guard below runs, so the run stops here, before it is built.
-        raise MediaServerError('server_not_listed')
+        raise MediaServerError("server_not_listed")
     scopes = list(_requests(snapshot))
     if not scopes:
-        raise MediaServerError('library_missing')
+        raise MediaServerError("library_missing")
 
     def guard():
         # An edit, a switch-off or a delete while this walks its scopes stops it
@@ -129,25 +162,32 @@ def refresh_libraries(instance_id):
                     # expect, or a bug, including one whose exception carries
                     # a code of its own, as SQLAlchemy's do. It still failed,
                     # so it is counted, and the traceback is what finds it.
-                    logging.warning('BAZARR could not rescan %s on a media server destination: '
-                                    'unexpected error', scope, exc_info=True)
-                    refused.append(MediaServerError('internal_error'))
+                    logging.warning(
+                        "BAZARR could not rescan %s on a media server destination: "
+                        "unexpected error",
+                        scope,
+                        exc_info=True,
+                    )
+                    refused.append(MediaServerError("internal_error"))
                     continue
                 # A destination edited, switched off or deleted under the run is
                 # not one scope's refusal either, so nothing more is asked of it.
-                if code in _SERVER_WIDE or code == 'configuration_changed':
+                if code in _SERVER_WIDE or code == "configuration_changed":
                     raise
-                logging.warning('BAZARR could not rescan %s on a media server destination: %s',
-                                scope, code)
+                logging.warning(
+                    "BAZARR could not rescan %s on a media server destination: %s",
+                    scope,
+                    code,
+                )
                 refused.append(error)
     if not requested:
         if refused:
             raise refused[0]
         # Every scope answered nothing, so the server holds no library the
         # instance is pointed at. Saying so beats reporting a scan that ran.
-        raise MediaServerError('library_missing')
+        raise MediaServerError("library_missing")
     if not refused and workers:
         # Every library the destination is scoped to was just asked to rescan,
         # which covers the mutations the full queue dropped before this began.
         workers.covered(instance_id, dropped)
-    return {'requested': requested, 'failed': len(refused)}
+    return {"requested": requested, "failed": len(refused)}

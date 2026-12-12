@@ -18,10 +18,10 @@ import logging
 from contextlib import contextmanager
 from dataclasses import dataclass
 
-PROVIDER_ID = 'provider_id'
-TITLE_YEAR = 'title_year'
-PATH = 'path'
-LIBRARY = 'library'
+PROVIDER_ID = "provider_id"
+TITLE_YEAR = "title_year"
+PATH = "path"
+LIBRARY = "library"
 
 # A provider id first, because it names the item on its own and that is what
 # survives a wrong path mapping. The exact path next, because it is the only
@@ -50,9 +50,11 @@ class MediaMetadata:
         belong to the series, so these locate the series and the season and
         episode numbers pick the file underneath it.
         """
-        pairs = [('imdb', self.imdb_id),
-                 ('tmdb', self.tmdb_id) if media_type == 'movie' else ('tvdb', self.tvdb_id)]
-        return [(name, str(value)) for name, value in pairs if value not in (None, '')]
+        pairs = [
+            ("imdb", self.imdb_id),
+            ("tmdb", self.tmdb_id) if media_type == "movie" else ("tvdb", self.tvdb_id),
+        ]
+        return [(name, str(value)) for name, value in pairs if value not in (None, "")]
 
     def locatable(self, media_type):
         """Whether an identifier or title match can reach the published file.
@@ -60,7 +62,7 @@ class MediaMetadata:
         A series is the item its identifiers name, so it needs no numbers. The
         refresh path never asks about one: a publication is always a file.
         """
-        if media_type in ('movie', 'series'):
+        if media_type in ("movie", "series"):
             return True
         return self.season is not None and self.episode is not None
 
@@ -93,6 +95,7 @@ def _reader():
     of leaving a connection behind for every worker that ever ran.
     """
     from app.database import session_factory
+
     session = session_factory()
     try:
         yield session
@@ -107,7 +110,14 @@ def _year(value):
         return None
 
 
-def media_metadata(media_type, video_path, arr_instance_id, *, source_item_id=None, source_created_at=None):
+def media_metadata(
+    media_type,
+    video_path,
+    arr_instance_id,
+    *,
+    source_item_id=None,
+    source_created_at=None,
+):
     """Read the identifiers Bazarr already stores for this published video.
 
     Resolved here rather than threaded through every publication callback:
@@ -126,47 +136,92 @@ def media_metadata(media_type, video_path, arr_instance_id, *, source_item_id=No
 
             with _reader() as session:
                 source = resolve_item(source_item_id, session)
-            if (source_created_at is not None and source.created_at != source_created_at
-                    or source.publication_type != media_type or not media_paths_equal(source.path, video_path)):
+            if (
+                source_created_at is not None
+                and source.created_at != source_created_at
+                or source.publication_type != media_type
+                or not media_paths_equal(source.path, video_path)
+            ):
                 return None
-            if media_type == 'episode':
-                return MediaMetadata(imdb_id=source.series_imdb_id, tvdb_id=source.series_tvdb_id,
-                                     title=source.group_title, year=source.series_year,
-                                     season=source.season, episode=source.episode)
-            return MediaMetadata(imdb_id=source.imdb_id, tmdb_id=source.tmdb_id, tvdb_id=source.tvdb_id,
-                                 title=source.title, year=source.year, season=source.season, episode=source.episode)
+            if media_type == "episode":
+                return MediaMetadata(
+                    imdb_id=source.series_imdb_id,
+                    tvdb_id=source.series_tvdb_id,
+                    title=source.group_title,
+                    year=source.series_year,
+                    season=source.season,
+                    episode=source.episode,
+                )
+            return MediaMetadata(
+                imdb_id=source.imdb_id,
+                tmdb_id=source.tmdb_id,
+                tvdb_id=source.tvdb_id,
+                title=source.title,
+                year=source.year,
+                season=source.season,
+                episode=source.episode,
+            )
 
         from app.database import TableEpisodes, TableMovies, TableShows, select
         from arr_instances.resolution import scoped
         from utilities.path_mappings import path_mappings
 
-        movie = media_type == 'movie'
+        movie = media_type == "movie"
         stored = path_mappings.path_replace_reverse_instance(
-            video_path, arr_instance_id, 'movie' if movie else 'series')
+            video_path, arr_instance_id, "movie" if movie else "series"
+        )
         if movie:
             statement = scoped(
-                select(TableMovies.imdbId, TableMovies.tmdbId, TableMovies.title, TableMovies.year)
-                .where(TableMovies.path == stored),
-                TableMovies.arr_instance_id, arr_instance_id)
+                select(
+                    TableMovies.imdbId,
+                    TableMovies.tmdbId,
+                    TableMovies.title,
+                    TableMovies.year,
+                ).where(TableMovies.path == stored),
+                TableMovies.arr_instance_id,
+                arr_instance_id,
+            )
         else:
             statement = scoped(
-                select(TableEpisodes.season, TableEpisodes.episode, TableShows.imdbId,
-                       TableShows.tvdbId, TableShows.title, TableShows.year)
-                .join(TableShows).where(TableEpisodes.path == stored),
-                TableEpisodes.arr_instance_id, arr_instance_id)
+                select(
+                    TableEpisodes.season,
+                    TableEpisodes.episode,
+                    TableShows.imdbId,
+                    TableShows.tvdbId,
+                    TableShows.title,
+                    TableShows.year,
+                )
+                .join(TableShows)
+                .where(TableEpisodes.path == stored),
+                TableEpisodes.arr_instance_id,
+                arr_instance_id,
+            )
         with _reader() as session:
             rows = session.execute(statement.limit(2)).all()
     except Exception:
-        logging.debug('BAZARR could not read media identifiers for a native refresh', exc_info=True)
+        logging.debug(
+            "BAZARR could not read media identifiers for a native refresh",
+            exc_info=True,
+        )
         return None
     if len(rows) != 1:
         return None
     row = rows[0]
     if movie:
-        return MediaMetadata(imdb_id=row.imdbId, tmdb_id=row.tmdbId,
-                             title=row.title, year=_year(row.year))
-    return MediaMetadata(imdb_id=row.imdbId, tvdb_id=row.tvdbId, title=row.title,
-                         year=_year(row.year), season=row.season, episode=row.episode)
+        return MediaMetadata(
+            imdb_id=row.imdbId,
+            tmdb_id=row.tmdbId,
+            title=row.title,
+            year=_year(row.year),
+        )
+    return MediaMetadata(
+        imdb_id=row.imdbId,
+        tvdb_id=row.tvdbId,
+        title=row.title,
+        year=_year(row.year),
+        season=row.season,
+        episode=row.episode,
+    )
 
 
 @dataclass(frozen=True)
@@ -184,7 +239,12 @@ class LibraryRow:
 
 
 # Which arr path mapping a row's stored path goes through.
-_PATH_TYPES = {'movie': 'movie', 'episode': 'series', 'series': 'series', 'sports': 'sports'}
+_PATH_TYPES = {
+    "movie": "movie",
+    "episode": "series",
+    "series": "series",
+    "sports": "sports",
+}
 
 
 def _visible_path(path, arr_instance_id, media_type):
@@ -192,74 +252,148 @@ def _visible_path(path, arr_instance_id, media_type):
         return None
     try:
         from utilities.path_mappings import path_mappings
-        return path_mappings.path_replace_instance(path, arr_instance_id, _PATH_TYPES[media_type])
+
+        return path_mappings.path_replace_instance(
+            path, arr_instance_id, _PATH_TYPES[media_type]
+        )
     except Exception:
         # A sports owner that is gone or disabled raises rather than degrading.
-        logging.debug('BAZARR could not map a library row path for a media server link', exc_info=True)
+        logging.debug(
+            "BAZARR could not map a library row path for a media server link",
+            exc_info=True,
+        )
         return None
 
 
 def _source_metadata_for(media_type, local_id):
     try:
-        from app.database import TableMediaSources, TableSourceGroups, TableSourceItems, select
+        from app.database import (
+            TableMediaSources,
+            TableSourceGroups,
+            TableSourceItems,
+            select,
+        )
 
         with _reader() as session:
-            if media_type == 'series':
+            if media_type == "series":
                 row = session.execute(
-                    select(TableSourceGroups.imdb_id, TableSourceGroups.tvdb_id, TableSourceGroups.title,
-                           TableSourceGroups.year, TableSourceGroups.external_id, TableSourceGroups.group_key,
-                           TableMediaSources.media_server_instance_id)
-                    .join(TableMediaSources, TableSourceGroups.source_id == TableMediaSources.id)
-                    .where(TableSourceGroups.id == local_id, TableSourceGroups.kind == 'show')
+                    select(
+                        TableSourceGroups.imdb_id,
+                        TableSourceGroups.tvdb_id,
+                        TableSourceGroups.title,
+                        TableSourceGroups.year,
+                        TableSourceGroups.external_id,
+                        TableSourceGroups.group_key,
+                        TableMediaSources.media_server_instance_id,
+                    )
+                    .join(
+                        TableMediaSources,
+                        TableSourceGroups.source_id == TableMediaSources.id,
+                    )
+                    .where(
+                        TableSourceGroups.id == local_id,
+                        TableSourceGroups.kind == "show",
+                    )
                 ).first()
                 if row is None:
                     return None
                 child_path = session.execute(
-                    select(TableSourceItems.path).where(TableSourceItems.group_id == local_id).limit(1)
+                    select(TableSourceItems.path)
+                    .where(TableSourceItems.group_id == local_id)
+                    .limit(1)
                 ).scalar()
                 import os
-                video_path = row.group_key if (row.group_key and os.path.isabs(row.group_key)) else child_path
-                metadata = MediaMetadata(imdb_id=row.imdb_id, tvdb_id=row.tvdb_id,
-                                         title=row.title, year=_year(row.year))
-                return LibraryRow(metadata, video_path, None, row.media_server_instance_id, row.external_id)
 
-            kind_map = {'movie': 'movie', 'episode': 'episode', 'sports': 'sports_event'}
+                video_path = (
+                    row.group_key
+                    if (row.group_key and os.path.isabs(row.group_key))
+                    else child_path
+                )
+                metadata = MediaMetadata(
+                    imdb_id=row.imdb_id,
+                    tvdb_id=row.tvdb_id,
+                    title=row.title,
+                    year=_year(row.year),
+                )
+                return LibraryRow(
+                    metadata,
+                    video_path,
+                    None,
+                    row.media_server_instance_id,
+                    row.external_id,
+                )
+
+            kind_map = {
+                "movie": "movie",
+                "episode": "episode",
+                "sports": "sports_event",
+            }
             item_kind = kind_map.get(media_type)
             if item_kind is None:
                 return None
             row = session.execute(
-                select(TableSourceItems.imdb_id, TableSourceItems.tmdb_id, TableSourceItems.tvdb_id,
-                       TableSourceItems.title, TableSourceItems.year, TableSourceItems.season,
-                       TableSourceItems.episode, TableSourceItems.path, TableSourceItems.external_id,
-                       TableSourceItems.group_id, TableMediaSources.media_server_instance_id)
-                .join(TableMediaSources, TableSourceItems.source_id == TableMediaSources.id)
-                .where(TableSourceItems.id == local_id, TableSourceItems.kind == item_kind)
+                select(
+                    TableSourceItems.imdb_id,
+                    TableSourceItems.tmdb_id,
+                    TableSourceItems.tvdb_id,
+                    TableSourceItems.title,
+                    TableSourceItems.year,
+                    TableSourceItems.season,
+                    TableSourceItems.episode,
+                    TableSourceItems.path,
+                    TableSourceItems.external_id,
+                    TableSourceItems.group_id,
+                    TableMediaSources.media_server_instance_id,
+                )
+                .join(
+                    TableMediaSources,
+                    TableSourceItems.source_id == TableMediaSources.id,
+                )
+                .where(
+                    TableSourceItems.id == local_id, TableSourceItems.kind == item_kind
+                )
             ).first()
             if row is None:
                 return None
-            if media_type == 'episode' and row.group_id is not None:
+            if media_type == "episode" and row.group_id is not None:
                 group = session.execute(
-                    select(TableSourceGroups.imdb_id, TableSourceGroups.tvdb_id, TableSourceGroups.title,
-                           TableSourceGroups.year).where(TableSourceGroups.id == row.group_id)
+                    select(
+                        TableSourceGroups.imdb_id,
+                        TableSourceGroups.tvdb_id,
+                        TableSourceGroups.title,
+                        TableSourceGroups.year,
+                    ).where(TableSourceGroups.id == row.group_id)
                 ).first()
                 metadata = MediaMetadata(
                     imdb_id=(group.imdb_id if group else None) or row.imdb_id,
                     tvdb_id=(group.tvdb_id if group else None) or row.tvdb_id,
                     title=(group.title if group else None) or row.title,
                     year=_year(group.year if group else row.year),
-                    season=row.season, episode=row.episode)
-            elif media_type == 'sports':
-                metadata = MediaMetadata(title=row.title, season=row.season, episode=row.episode)
+                    season=row.season,
+                    episode=row.episode,
+                )
+            elif media_type == "sports":
+                metadata = MediaMetadata(
+                    title=row.title, season=row.season, episode=row.episode
+                )
             else:
-                metadata = MediaMetadata(imdb_id=row.imdb_id, tmdb_id=row.tmdb_id,
-                                         title=row.title, year=_year(row.year))
-            return LibraryRow(metadata, row.path, None, row.media_server_instance_id, row.external_id)
+                metadata = MediaMetadata(
+                    imdb_id=row.imdb_id,
+                    tmdb_id=row.tmdb_id,
+                    title=row.title,
+                    year=_year(row.year),
+                )
+            return LibraryRow(
+                metadata, row.path, None, row.media_server_instance_id, row.external_id
+            )
     except Exception:
-        logging.debug('BAZARR could not read a source row for a media server link', exc_info=True)
+        logging.debug(
+            "BAZARR could not read a source row for a media server link", exc_info=True
+        )
         return None
 
 
-def media_metadata_for(media_type, local_id, origin='arr'):
+def media_metadata_for(media_type, local_id, origin="arr"):
     """What Bazarr stores about one library row, read by its own primary key.
 
     The link path starts from a row, not from a published file, so nothing is
@@ -270,46 +404,99 @@ def media_metadata_for(media_type, local_id, origin='arr'):
     """
     if media_type not in _PATH_TYPES or type(local_id) is not int or local_id <= 0:
         return None
-    if origin == 'source':
+    if origin == "source":
         return _source_metadata_for(media_type, local_id)
     try:
-        from app.database import TableEpisodes, TableMovies, TableShows, TableSportsEvents, select
+        from app.database import (
+            TableEpisodes,
+            TableMovies,
+            TableShows,
+            TableSportsEvents,
+            select,
+        )
+
         with _reader() as session:
-            if media_type == 'movie':
+            if media_type == "movie":
                 row = session.execute(
-                    select(TableMovies.imdbId, TableMovies.tmdbId, TableMovies.title, TableMovies.year,
-                           TableMovies.path, TableMovies.arr_instance_id)
-                    .where(TableMovies.id == local_id)).first()
-                metadata = row and MediaMetadata(imdb_id=row.imdbId, tmdb_id=row.tmdbId,
-                                                 title=row.title, year=_year(row.year))
-            elif media_type == 'episode':
+                    select(
+                        TableMovies.imdbId,
+                        TableMovies.tmdbId,
+                        TableMovies.title,
+                        TableMovies.year,
+                        TableMovies.path,
+                        TableMovies.arr_instance_id,
+                    ).where(TableMovies.id == local_id)
+                ).first()
+                metadata = row and MediaMetadata(
+                    imdb_id=row.imdbId,
+                    tmdb_id=row.tmdbId,
+                    title=row.title,
+                    year=_year(row.year),
+                )
+            elif media_type == "episode":
                 row = session.execute(
-                    select(TableEpisodes.season, TableEpisodes.episode, TableEpisodes.path,
-                           TableEpisodes.arr_instance_id, TableShows.imdbId, TableShows.tvdbId,
-                           TableShows.title, TableShows.year)
+                    select(
+                        TableEpisodes.season,
+                        TableEpisodes.episode,
+                        TableEpisodes.path,
+                        TableEpisodes.arr_instance_id,
+                        TableShows.imdbId,
+                        TableShows.tvdbId,
+                        TableShows.title,
+                        TableShows.year,
+                    )
                     .join(TableShows, TableShows.id == TableEpisodes.series_id)
-                    .where(TableEpisodes.id == local_id)).first()
-                metadata = row and MediaMetadata(imdb_id=row.imdbId, tvdb_id=row.tvdbId, title=row.title,
-                                                 year=_year(row.year), season=row.season,
-                                                 episode=row.episode)
-            elif media_type == 'series':
+                    .where(TableEpisodes.id == local_id)
+                ).first()
+                metadata = row and MediaMetadata(
+                    imdb_id=row.imdbId,
+                    tvdb_id=row.tvdbId,
+                    title=row.title,
+                    year=_year(row.year),
+                    season=row.season,
+                    episode=row.episode,
+                )
+            elif media_type == "series":
                 row = session.execute(
-                    select(TableShows.imdbId, TableShows.tvdbId, TableShows.title, TableShows.year,
-                           TableShows.path, TableShows.arr_instance_id)
-                    .where(TableShows.id == local_id)).first()
-                metadata = row and MediaMetadata(imdb_id=row.imdbId, tvdb_id=row.tvdbId,
-                                                 title=row.title, year=_year(row.year))
+                    select(
+                        TableShows.imdbId,
+                        TableShows.tvdbId,
+                        TableShows.title,
+                        TableShows.year,
+                        TableShows.path,
+                        TableShows.arr_instance_id,
+                    ).where(TableShows.id == local_id)
+                ).first()
+                metadata = row and MediaMetadata(
+                    imdb_id=row.imdbId,
+                    tvdb_id=row.tvdbId,
+                    title=row.title,
+                    year=_year(row.year),
+                )
             else:
                 # A sports event has no provider identity, only its own title
                 # and the numbers Sportarr gave it.
                 row = session.execute(
-                    select(TableSportsEvents.title, TableSportsEvents.season, TableSportsEvents.episode,
-                           TableSportsEvents.path, TableSportsEvents.arr_instance_id)
-                    .where(TableSportsEvents.id == local_id)).first()
-                metadata = row and MediaMetadata(title=row.title, season=row.season, episode=row.episode)
+                    select(
+                        TableSportsEvents.title,
+                        TableSportsEvents.season,
+                        TableSportsEvents.episode,
+                        TableSportsEvents.path,
+                        TableSportsEvents.arr_instance_id,
+                    ).where(TableSportsEvents.id == local_id)
+                ).first()
+                metadata = row and MediaMetadata(
+                    title=row.title, season=row.season, episode=row.episode
+                )
     except Exception:
-        logging.debug('BAZARR could not read a library row for a media server link', exc_info=True)
+        logging.debug(
+            "BAZARR could not read a library row for a media server link", exc_info=True
+        )
         return None
     if row is None:
         return None
-    return LibraryRow(metadata, _visible_path(row.path, row.arr_instance_id, media_type), row.arr_instance_id)
+    return LibraryRow(
+        metadata,
+        _visible_path(row.path, row.arr_instance_id, media_type),
+        row.arr_instance_id,
+    )

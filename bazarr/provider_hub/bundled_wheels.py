@@ -17,6 +17,7 @@ another bundled wheel. A requirement that names a URL, or a package the bundle d
 
 A bundle without a ``wheels/`` directory is not affected: its dependencies come from the index as before.
 """
+
 from __future__ import annotations
 
 import email.parser
@@ -31,7 +32,9 @@ WHEELS_DIR = "wheels"
 
 # {name}-{version}(-{build})?-{python}-{abi}-{platform}.whl. Name and version never contain a dash in a
 # wheel filename (a dash in either is written as an underscore), so the first two fields are unambiguous.
-_WHEEL_RE = re.compile(r"^(?P<name>[^-]+)-(?P<version>[^-]+)(?:-\d[^-]*)?-[^-]+-[^-]+-[^-]+\.whl$")
+_WHEEL_RE = re.compile(
+    r"^(?P<name>[^-]+)-(?P<version>[^-]+)(?:-\d[^-]*)?-[^-]+-[^-]+-[^-]+\.whl$"
+)
 
 
 class BundledWheelsError(ValueError):
@@ -66,7 +69,10 @@ def _packaging():
         from packaging.version import Version
     except ImportError:
         try:
-            from pip._vendor.packaging.requirements import InvalidRequirement, Requirement
+            from pip._vendor.packaging.requirements import (
+                InvalidRequirement,
+                Requirement,
+            )
             from pip._vendor.packaging.version import Version
         except ImportError as error:
             raise BundledWheelsError(
@@ -79,14 +85,22 @@ def _requires_dist(wheel: Path) -> list[str]:
     """The ``Requires-Dist`` lines of a wheel's metadata."""
     try:
         with zipfile.ZipFile(wheel) as archive:
-            names = [name for name in archive.namelist() if name.count("/") == 1 and name.endswith(".dist-info/METADATA")]
+            names = [
+                name
+                for name in archive.namelist()
+                if name.count("/") == 1 and name.endswith(".dist-info/METADATA")
+            ]
             if len(names) != 1:
-                raise BundledWheelsError(f"{wheel.name} has no single dist-info/METADATA")
+                raise BundledWheelsError(
+                    f"{wheel.name} has no single dist-info/METADATA"
+                )
             if archive.getinfo(names[0]).file_size > _METADATA_MAX_BYTES:
                 raise BundledWheelsError(f"{wheel.name} has oversized metadata")
             raw = archive.read(names[0])
     except (zipfile.BadZipFile, OSError) as error:
-        raise BundledWheelsError(f"{wheel.name} is not a readable wheel: {error}") from error
+        raise BundledWheelsError(
+            f"{wheel.name} is not a readable wheel: {error}"
+        ) from error
     message = email.parser.BytesParser().parsebytes(raw, headersonly=True)
     return [str(value) for value in message.get_all("Requires-Dist") or []]
 
@@ -107,9 +121,13 @@ def _check_requirements(wheels: list[tuple[str, str, str]], root: Path) -> None:
             try:
                 requirement = Requirement(line)
             except InvalidRequirement as error:
-                raise BundledWheelsError(f"{path} asks for {line!r}, which is not a valid requirement") from error
+                raise BundledWheelsError(
+                    f"{path} asks for {line!r}, which is not a valid requirement"
+                ) from error
             if requirement.url:
-                raise BundledWheelsError(f"{path} asks for {requirement.name} from a URL ({requirement.url}), which is not allowed")
+                raise BundledWheelsError(
+                    f"{path} asks for {requirement.name} from a URL ({requirement.url}), which is not allowed"
+                )
             parsed.append((key, path, requirement))
 
     # The extras requested of each package, grown until nothing new is asked. The locked requirements name none.
@@ -121,16 +139,22 @@ def _check_requirements(wheels: list[tuple[str, str, str]], root: Path) -> None:
         for index, (key, path, requirement) in enumerate(parsed):
             for extra in {""} | requested[key]:
                 try:
-                    applies = requirement.marker is None or requirement.marker.evaluate({"extra": extra})
+                    applies = requirement.marker is None or requirement.marker.evaluate(
+                        {"extra": extra}
+                    )
                 except Exception as error:
-                    raise BundledWheelsError(f"{path} has a marker that cannot be judged here: {requirement}") from error
+                    raise BundledWheelsError(
+                        f"{path} has a marker that cannot be judged here: {requirement}"
+                    ) from error
                 if not applies:
                     continue
                 applying.add((key, path, index))
                 target = normalized_name(requirement.name)
                 if target not in versions:
                     continue
-                wanted = {normalized_name(item) for item in requirement.extras} - requested[target]
+                wanted = {
+                    normalized_name(item) for item in requirement.extras
+                } - requested[target]
                 if wanted:
                     requested[target] |= wanted
                     changed = True
@@ -139,13 +163,17 @@ def _check_requirements(wheels: list[tuple[str, str, str]], root: Path) -> None:
         requirement = parsed[index][2]
         found = versions.get(normalized_name(requirement.name))
         if found is None:
-            raise BundledWheelsError(f"{path} needs {requirement.name}, which the bundle carries no wheel for")
+            raise BundledWheelsError(
+                f"{path} needs {requirement.name}, which the bundle carries no wheel for"
+            )
         try:
             satisfied = requirement.specifier.contains(Version(found), prereleases=True)
         except Exception:
             satisfied = False
         if not satisfied:
-            raise BundledWheelsError(f"{path} needs {requirement.name}{requirement.specifier}, but the bundle carries {found}")
+            raise BundledWheelsError(
+                f"{path} needs {requirement.name}{requirement.specifier}, but the bundle carries {found}"
+            )
 
 
 def _sha256_file(path: Path) -> str:
@@ -159,7 +187,11 @@ def _sha256_file(path: Path) -> str:
 def declared_wheels(manifest: Any) -> dict[str, str]:
     """The bundle files under ``wheels/`` the manifest declares, as ``{path: sha256}``."""
     prefix = WHEELS_DIR + "/"
-    return {path: digest for path, digest in (getattr(manifest, "files", None) or {}).items() if path.startswith(prefix)}
+    return {
+        path: digest
+        for path, digest in (getattr(manifest, "files", None) or {}).items()
+        if path.startswith(prefix)
+    }
 
 
 def verified_wheels_dir(manifest: Any, bundle_path: str | Path) -> Path | None:
@@ -173,30 +205,42 @@ def verified_wheels_dir(manifest: Any, bundle_path: str | Path) -> Path | None:
     provider_id = getattr(manifest, "provider_id", "the plugin")
     requirements = tuple(getattr(manifest, "dependency_requirements", ()) or ())
     if not requirements:
-        raise BundledWheelsError(f"{provider_id} carries wheels but its lock names no dependency")
+        raise BundledWheelsError(
+            f"{provider_id} carries wheels but its lock names no dependency"
+        )
     root = Path(bundle_path).resolve()
     wheels_dir = root / WHEELS_DIR
     if wheels_dir.is_symlink() or not wheels_dir.is_dir():
-        raise BundledWheelsError(f"{provider_id} declares wheels but its bundle has no {WHEELS_DIR} directory")
+        raise BundledWheelsError(
+            f"{provider_id} declares wheels but its bundle has no {WHEELS_DIR} directory"
+        )
 
-    by_name = {normalized_name(requirement.name): requirement for requirement in requirements}
+    by_name = {
+        normalized_name(requirement.name): requirement for requirement in requirements
+    }
     covered: set[str] = set()
     wheels: list[tuple[str, str, str]] = []
     for path, declared_digest in sorted(declared.items()):
         parts = PurePosixPath(path).parts
         match = _WHEEL_RE.match(parts[-1]) if len(parts) == 2 else None
         if match is None:
-            raise BundledWheelsError(f"{path} is not a wheel file placed directly in {WHEELS_DIR}/")
+            raise BundledWheelsError(
+                f"{path} is not a wheel file placed directly in {WHEELS_DIR}/"
+            )
         key = normalized_name(match.group("name"))
         requirement = by_name.get(key)
         if requirement is None:
-            raise BundledWheelsError(f"{path} is not in the lock: {match.group('name')} is not a locked dependency")
+            raise BundledWheelsError(
+                f"{path} is not in the lock: {match.group('name')} is not a locked dependency"
+            )
         if not _same_version(requirement.version, match.group("version")):
             raise BundledWheelsError(
                 f"{path} is version {match.group('version')} but the lock pins {requirement.name} {requirement.version}"
             )
         if "sha256:" + declared_digest not in requirement.hashes:
-            raise BundledWheelsError(f"{path} has a digest the lock does not list for {requirement.name} {requirement.version}")
+            raise BundledWheelsError(
+                f"{path} has a digest the lock does not list for {requirement.name} {requirement.version}"
+            )
         wheel = root / path
         if wheel.is_symlink() or not wheel.is_file():
             raise BundledWheelsError(f"{path} is missing from the bundle")
@@ -210,9 +254,15 @@ def verified_wheels_dir(manifest: Any, bundle_path: str | Path) -> Path | None:
             raise BundledWheelsError(
                 f"the lock names {requirement.name} {requirement.version} but the bundle carries no wheel for it"
             )
-    on_disk = {entry.relative_to(root).as_posix() for entry in wheels_dir.rglob("*") if entry.is_file() or entry.is_symlink()}
+    on_disk = {
+        entry.relative_to(root).as_posix()
+        for entry in wheels_dir.rglob("*")
+        if entry.is_file() or entry.is_symlink()
+    }
     extra = sorted(on_disk - set(declared))
     if extra:
-        raise BundledWheelsError(f"{extra[0]} sits among the bundle's wheels but the manifest does not declare it")
+        raise BundledWheelsError(
+            f"{extra[0]} sits among the bundle's wheels but the manifest does not declare it"
+        )
     _check_requirements(wheels, root)
     return wheels_dir

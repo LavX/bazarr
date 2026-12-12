@@ -11,6 +11,7 @@ now: the write is scoped, so the translated subtitle can be indexed into a
 sibling instance's row while the row the user actually asked about stays stale,
 showing no subtitle for a file that exists.
 """
+
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -22,18 +23,29 @@ def translate_harness(monkeypatch, tmp_path):
     from subtitles.tools.translate import main as translate_main
     from subzero.language import Language
 
-    monkeypatch.setattr(translate_main, 'validate_translation_params', lambda *a, **kw: None)
-    monkeypatch.setattr(translate_main, 'convert_language_codes',
-                        lambda to_lang, forced, hi: (Language('nld'), to_lang))
-    monkeypatch.setattr(translate_main, 'translated_destination_path',
-                        lambda video_path, to_lang, forced, hi: str(tmp_path / 'video.nl.srt'))
-    monkeypatch.setattr(translate_main, 'alpha3_from_alpha2', lambda code: 'nld')
+    monkeypatch.setattr(
+        translate_main, "validate_translation_params", lambda *a, **kw: None
+    )
+    monkeypatch.setattr(
+        translate_main,
+        "convert_language_codes",
+        lambda to_lang, forced, hi: (Language("nld"), to_lang),
+    )
+    monkeypatch.setattr(
+        translate_main,
+        "translated_destination_path",
+        lambda video_path, to_lang, forced, hi: str(tmp_path / "video.nl.srt"),
+    )
+    monkeypatch.setattr(translate_main, "alpha3_from_alpha2", lambda code: "nld")
 
     translator = MagicMock()
     translator.translate.return_value = True
     translator.partial_error = None
-    monkeypatch.setattr(translate_main.TranslatorFactory, 'create_translator',
-                        staticmethod(lambda *a, **kw: translator))
+    monkeypatch.setattr(
+        translate_main.TranslatorFactory,
+        "create_translator",
+        staticmethod(lambda *a, **kw: translator),
+    )
     return translate_main
 
 
@@ -41,65 +53,104 @@ def test_the_owner_reaches_the_reindex_after_a_translation(translate_harness):
     translate_main = translate_harness
     seen = {}
 
-    def _postprocess(subtitles_path, video_path, media_type, metadata, id,
-                     arr_instance_id=None):
-        seen['arr_instance_id'] = arr_instance_id
+    def _postprocess(
+        subtitles_path, video_path, media_type, metadata, id, arr_instance_id=None
+    ):
+        seen["arr_instance_id"] = arr_instance_id
 
     with (
-        patch('api.subtitles.subtitles.postprocess_subtitles', _postprocess),
-        patch('subtitles.tools.combine.main.try_combine_for_video', lambda **kw: None),
+        patch("api.subtitles.subtitles.postprocess_subtitles", _postprocess),
+        patch("subtitles.tools.combine.main.try_combine_for_video", lambda **kw: None),
     ):
         translate_main.translate_subtitles_file(
-            video_path='/local/tv/s/e.mkv', source_srt_file='/local/tv/s/e.en.srt',
-            from_lang='en', to_lang='nl', forced=False, hi=False,
-            media_type='episode', sonarr_series_id=1, sonarr_episode_id=42,
-            radarr_id=None, metadata={}, job_id='job-1', arr_instance_id=3)
+            video_path="/local/tv/s/e.mkv",
+            source_srt_file="/local/tv/s/e.en.srt",
+            from_lang="en",
+            to_lang="nl",
+            forced=False,
+            hi=False,
+            media_type="episode",
+            sonarr_series_id=1,
+            sonarr_episode_id=42,
+            radarr_id=None,
+            metadata={},
+            job_id="job-1",
+            arr_instance_id=3,
+        )
 
-    assert seen['arr_instance_id'] == 3, (
-        'the re-index after a translation ran unscoped, so it can write the '
-        "translated subtitle into a sibling instance's row")
+    assert seen["arr_instance_id"] == 3, (
+        "the re-index after a translation ran unscoped, so it can write the "
+        "translated subtitle into a sibling instance's row"
+    )
 
 
 def test_no_owner_still_works_for_a_single_instance_install(translate_harness):
     translate_main = translate_harness
     seen = {}
 
-    def _postprocess(subtitles_path, video_path, media_type, metadata, id,
-                     arr_instance_id=None):
-        seen['arr_instance_id'] = arr_instance_id
+    def _postprocess(
+        subtitles_path, video_path, media_type, metadata, id, arr_instance_id=None
+    ):
+        seen["arr_instance_id"] = arr_instance_id
 
     with (
-        patch('api.subtitles.subtitles.postprocess_subtitles', _postprocess),
-        patch('subtitles.tools.combine.main.try_combine_for_video', lambda **kw: None),
+        patch("api.subtitles.subtitles.postprocess_subtitles", _postprocess),
+        patch("subtitles.tools.combine.main.try_combine_for_video", lambda **kw: None),
     ):
         translate_main.translate_subtitles_file(
-            video_path='/local/movies/m.mkv', source_srt_file='/local/movies/m.en.srt',
-            from_lang='en', to_lang='nl', forced=False, hi=False,
-            media_type='movies', sonarr_series_id=None, sonarr_episode_id=None,
-            radarr_id=9, metadata={}, job_id='job-1')
+            video_path="/local/movies/m.mkv",
+            source_srt_file="/local/movies/m.en.srt",
+            from_lang="en",
+            to_lang="nl",
+            forced=False,
+            hi=False,
+            media_type="movies",
+            sonarr_series_id=None,
+            sonarr_episode_id=None,
+            radarr_id=9,
+            metadata={},
+            job_id="job-1",
+        )
 
-    assert seen['arr_instance_id'] is None
+    assert seen["arr_instance_id"] is None
 
 
-@pytest.mark.parametrize('partial', [False, True])
-@pytest.mark.parametrize('current_name', [None, 'Translating Example'])
-def test_translation_job_label_preserves_partial_status(translate_harness, monkeypatch, partial, current_name):
+@pytest.mark.parametrize("partial", [False, True])
+@pytest.mark.parametrize("current_name", [None, "Translating Example"])
+def test_translation_job_label_preserves_partial_status(
+    translate_harness, monkeypatch, partial, current_name
+):
     translate_main = translate_harness
-    translator = translate_main.TranslatorFactory.create_translator('openrouter')
-    translator.partial_error = 'Some batches failed' if partial else None
+    translator = translate_main.TranslatorFactory.create_translator("openrouter")
+    translator.partial_error = "Some batches failed" if partial else None
     names = []
-    monkeypatch.setattr(translate_main.jobs_queue, 'get_job_name', lambda job_id: current_name)
-    monkeypatch.setattr(translate_main.jobs_queue, 'update_job_name',
-                        lambda **kwargs: names.append(kwargs['new_job_name']))
+    monkeypatch.setattr(
+        translate_main.jobs_queue, "get_job_name", lambda job_id: current_name
+    )
+    monkeypatch.setattr(
+        translate_main.jobs_queue,
+        "update_job_name",
+        lambda **kwargs: names.append(kwargs["new_job_name"]),
+    )
 
     with (
-        patch('api.subtitles.subtitles.postprocess_subtitles', lambda *a, **kw: None),
-        patch('subtitles.tools.combine.main.try_combine_for_video', lambda **kw: None),
+        patch("api.subtitles.subtitles.postprocess_subtitles", lambda *a, **kw: None),
+        patch("subtitles.tools.combine.main.try_combine_for_video", lambda **kw: None),
     ):
         translate_main.translate_subtitles_file(
-            video_path='/local/tv/s/e.mkv', source_srt_file='/local/tv/s/e.en.srt',
-            from_lang='en', to_lang='nl', forced=False, hi=False,
-            media_type='episode', sonarr_series_id=1, sonarr_episode_id=42,
-            radarr_id=None, metadata={}, job_id='job-1', arr_instance_id=3)
+            video_path="/local/tv/s/e.mkv",
+            source_srt_file="/local/tv/s/e.en.srt",
+            from_lang="en",
+            to_lang="nl",
+            forced=False,
+            hi=False,
+            media_type="episode",
+            sonarr_series_id=1,
+            sonarr_episode_id=42,
+            radarr_id=None,
+            metadata={},
+            job_id="job-1",
+            arr_instance_id=3,
+        )
 
-    assert names[-1].startswith('Partially translated' if partial else 'Translated')
+    assert names[-1].startswith("Partially translated" if partial else "Translated")

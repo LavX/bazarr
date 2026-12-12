@@ -10,12 +10,16 @@ from subtitles.tools.combine.naming import (
 
 class TestParseCombinedFilename:
     def test_parses_two_language_srt(self):
-        info = parse_combined_filename("/movies/Movie (2024)/Movie (2024).en.combined-hu.srt")
+        info = parse_combined_filename(
+            "/movies/Movie (2024)/Movie (2024).en.combined-hu.srt"
+        )
         assert info == CombinedFileInfo(primary="en", secondaries=["hu"], format="srt")
 
     def test_parses_three_language_ass(self):
         info = parse_combined_filename("/movies/Movie/Movie.de.combined-es-zh.ass")
-        assert info == CombinedFileInfo(primary="de", secondaries=["es", "zh"], format="ass")
+        assert info == CombinedFileInfo(
+            primary="de", secondaries=["es", "zh"], format="ass"
+        )
 
     def test_rejects_regular_subtitle(self):
         assert parse_combined_filename("/movies/Movie/Movie.en.srt") is None
@@ -30,7 +34,9 @@ class TestParseCombinedFilename:
         assert parse_combined_filename("/movies/Movie/Movie.EN.combined-HU.srt") is None
 
     def test_rejects_three_letter_codes(self):
-        assert parse_combined_filename("/movies/Movie/Movie.eng.combined-hun.srt") is None
+        assert (
+            parse_combined_filename("/movies/Movie/Movie.eng.combined-hun.srt") is None
+        )
 
 
 class TestComposeCombinedFilename:

@@ -13,6 +13,7 @@ earlier generation is refused.
 These run against the application as the server builds it (create_app plus the
 api and ui blueprints), so the cookie in each test is a real signed one.
 """
+
 import json
 import sys
 import threading
@@ -52,8 +53,10 @@ def shell_template():
         template.write_text(
             '<!DOCTYPE html>\n<html lang="en">\n  <head>\n    <title>Bazarr+</title>\n  </head>\n'
             '  <body>\n    <div id="root"></div>\n    <script>\n      try {\n'
-            '        window.Bazarr = JSON.parse(`{{BAZARR_SERVER_INJECT | tojson | safe}}`);\n'
-            '      } catch (error) {}\n    </script>\n  </body>\n</html>\n', encoding="utf-8")
+            "        window.Bazarr = JSON.parse(`{{BAZARR_SERVER_INJECT | tojson | safe}}`);\n"
+            "      } catch (error) {}\n    </script>\n  </body>\n</html>\n",
+            encoding="utf-8",
+        )
     yield template
     if not existed:
         template.unlink()
@@ -88,8 +91,13 @@ def login_settings(monkeypatch):
 
     monkeypatch.setattr(helper, "PBKDF2_ITERATIONS", 1000)
     saved = {name: _live_auth().get(name) for name in _AUTH_FIELDS}
-    _set_auth(type="form", username=USERNAME, password=helper.hash_password(PASSWORD),
-              apikey=API_KEY, session_generation=0)
+    _set_auth(
+        type="form",
+        username=USERNAME,
+        password=helper.hash_password(PASSWORD),
+        apikey=API_KEY,
+        session_generation=0,
+    )
     yield config.settings
     _set_auth(**saved)
 
@@ -121,14 +129,24 @@ def server(monkeypatch, shell_template, login_settings, writes):
 
     socketio = app_module.socketio
     for name in ("server", "sockio_mw", "async_mode"):
-        monkeypatch.setattr(socketio, name, getattr(socketio, name, None), raising=False)
+        monkeypatch.setattr(
+            socketio, name, getattr(socketio, name, None), raising=False
+        )
     monkeypatch.setattr(socketio, "server_options", dict(socketio.server_options))
-    monkeypatch.setattr(host_allowlist, "_refusals", host_allowlist.BoundedRefusalRecorder())
-    monkeypatch.setattr(host_allowlist, "_approval_code", host_allowlist._ApprovalCode())
+    monkeypatch.setattr(
+        host_allowlist, "_refusals", host_allowlist.BoundedRefusalRecorder()
+    )
+    monkeypatch.setattr(
+        host_allowlist, "_approval_code", host_allowlist._ApprovalCode()
+    )
 
     flask_app = app_module.create_app()
-    flask_app.register_blueprint(api_bp, url_prefix=config_module.base_url.rstrip("/") + "/api")
-    flask_app.register_blueprint(ui_module.ui_bp, url_prefix=config_module.base_url.rstrip("/"))
+    flask_app.register_blueprint(
+        api_bp, url_prefix=config_module.base_url.rstrip("/") + "/api"
+    )
+    flask_app.register_blueprint(
+        ui_module.ui_bp, url_prefix=config_module.base_url.rstrip("/")
+    )
 
     started = threading.Event()
     proceed = threading.Event()
@@ -143,7 +161,9 @@ def server(monkeypatch, shell_template, login_settings, writes):
 
     @flask_app.route("/_save-settings", methods=["POST"])
     def save_settings_probe():
-        config_module.save_settings([(key, [value]) for key, value in request.form.items()])
+        config_module.save_settings(
+            [(key, [value]) for key, value in request.form.items()]
+        )
         return "saved"
 
     @flask_app.route("/_revoked-then-save", methods=["POST"])
@@ -153,7 +173,9 @@ def server(monkeypatch, shell_template, login_settings, writes):
         from app.auth.generation import revoke_all_sessions
 
         revoke_all_sessions()
-        config_module.save_settings([(key, [value]) for key, value in request.form.items()])
+        config_module.save_settings(
+            [(key, [value]) for key, value in request.form.items()]
+        )
         return "saved"
 
     @flask_app.route("/_gate")
@@ -213,8 +235,11 @@ def saveable(monkeypatch):
         sys.modules,
         "app.database",
         SimpleNamespace(
-            database=SimpleNamespace(execute=lambda statement: None, scalar=lambda *a, **k: "0",
-                                     close=lambda: None),
+            database=SimpleNamespace(
+                execute=lambda statement: None,
+                scalar=lambda *a, **k: "0",
+                close=lambda: None,
+            ),
             update=lambda _model: _FakeUpdate(),
             System=SimpleNamespace(updated="updated", configured="configured"),
         ),
@@ -243,7 +268,10 @@ def settled_disk(login_settings):
 
 
 def _login(client, password=PASSWORD):
-    return client.post(ACCOUNT_URL, data={"action": "login", "username": USERNAME, "password": password})
+    return client.post(
+        ACCOUNT_URL,
+        data={"action": "login", "username": USERNAME, "password": password},
+    )
 
 
 def _logout(client):
@@ -283,14 +311,18 @@ def _renewed_cookie(response):
     """The session cookie value a response sets, or None when it sets none or deletes it."""
     for header in response.headers.getlist("Set-Cookie"):
         if header.startswith("session="):
-            value = header.split(";", 1)[0][len("session="):]
+            value = header.split(";", 1)[0][len("session=") :]
             return value or None
     return None
 
 
 def _session_cookie_headers(response):
     """Every Set-Cookie a response sends for the session, a deletion included."""
-    return [header for header in response.headers.getlist("Set-Cookie") if header.startswith("session=")]
+    return [
+        header
+        for header in response.headers.getlist("Set-Cookie")
+        if header.startswith("session=")
+    ]
 
 
 def _generation():
@@ -329,7 +361,12 @@ def test_the_old_cookie_fails_the_session_gate_after_logout(server):
     copy = _cookie_value(client)
     _logout(client)
 
-    assert _bare_client(server).get("/_gate", headers=_with_cookie(copy)).get_data(as_text=True) == "closed"
+    assert (
+        _bare_client(server)
+        .get("/_gate", headers=_with_cookie(copy))
+        .get_data(as_text=True)
+        == "closed"
+    )
 
 
 def test_a_read_carrying_the_old_cookie_after_logout_does_not_reissue_a_session(server):
@@ -343,7 +380,9 @@ def test_a_read_carrying_the_old_cookie_after_logout_does_not_reissue_a_session(
     copy = _cookie_value(client)
     _logout(client)
 
-    late_read = _bare_client(server).get(STATUS_URL, headers={**_with_cookie(copy), "X-API-KEY": API_KEY})
+    late_read = _bare_client(server).get(
+        STATUS_URL, headers={**_with_cookie(copy), "X-API-KEY": API_KEY}
+    )
     assert late_read.status_code == 200
 
     reissued = _renewed_cookie(late_read)
@@ -359,7 +398,9 @@ def test_a_request_in_flight_during_logout_does_not_renew_the_cookie(server):
     answered = {}
 
     def late_request():
-        answered["response"] = _bare_client(server).get("/_slow-read", headers=_with_cookie(copy))
+        answered["response"] = _bare_client(server).get(
+            "/_slow-read", headers=_with_cookie(copy)
+        )
 
     worker = threading.Thread(target=late_request)
     worker.start()
@@ -379,7 +420,9 @@ def _slow_read_in_a_thread(app, cookie):
     answered = {}
 
     def late_request():
-        answered["response"] = _bare_client(app).get("/_slow-read", headers=_with_cookie(cookie))
+        answered["response"] = _bare_client(app).get(
+            "/_slow-read", headers=_with_cookie(cookie)
+        )
 
     worker = threading.Thread(target=late_request)
     worker.start()
@@ -387,7 +430,9 @@ def _slow_read_in_a_thread(app, cookie):
     return worker, answered
 
 
-def test_a_request_in_flight_during_a_password_change_does_not_delete_the_new_cookie(server, saveable):
+def test_a_request_in_flight_during_a_password_change_does_not_delete_the_new_cookie(
+    server, saveable
+):
     """The browser that changes its password gets a new cookie. The older request it still has
     in flight answers afterwards: a deletion from that answer would delete the new cookie too."""
     changer = server.test_client()
@@ -395,17 +440,23 @@ def test_a_request_in_flight_during_a_password_change_does_not_delete_the_new_co
     old = _cookie_value(changer)
     worker, answered = _slow_read_in_a_thread(server, old)
 
-    changed = changer.post("/_save-settings", data={"settings-auth-password": "a different password"})
+    changed = changer.post(
+        "/_save-settings", data={"settings-auth-password": "a different password"}
+    )
     assert _renewed_cookie(changed) is not None
     server.slow_proceed.set()
     worker.join(10)
 
     assert answered["response"].get_data(as_text=True) == "late"
     assert _session_cookie_headers(answered["response"]) == []
-    assert "Cookie" in answered["response"].headers.get("Vary", "")  # it read the session: caches still key on it
+    assert "Cookie" in answered["response"].headers.get(
+        "Vary", ""
+    )  # it read the session: caches still key on it
 
 
-def test_a_request_in_flight_across_a_logout_and_a_new_sign_in_does_not_delete_the_new_cookie(server):
+def test_a_request_in_flight_across_a_logout_and_a_new_sign_in_does_not_delete_the_new_cookie(
+    server,
+):
     client = server.test_client()
     _login(client)
     old = _cookie_value(client)
@@ -420,7 +471,9 @@ def test_a_request_in_flight_across_a_logout_and_a_new_sign_in_does_not_delete_t
     assert _document_embeds_key(client.get("/"))
 
 
-def test_a_confirmation_that_finishes_after_the_session_went_stale_is_not_stored(server, saveable):
+def test_a_confirmation_that_finishes_after_the_session_went_stale_is_not_stored(
+    server, saveable
+):
     """A request that writes into a session the generation has since moved past stores nothing."""
     changer = server.test_client()
     _login(changer)
@@ -428,13 +481,17 @@ def test_a_confirmation_that_finishes_after_the_session_went_stale_is_not_stored
     answered = {}
 
     def confirm():
-        answered["response"] = _bare_client(server).get("/_slow-confirm", headers=_with_cookie(old))
+        answered["response"] = _bare_client(server).get(
+            "/_slow-confirm", headers=_with_cookie(old)
+        )
 
     worker = threading.Thread(target=confirm)
     worker.start()
     assert server.slow_started.wait(10)
 
-    changer.post("/_save-settings", data={"settings-auth-password": "a different password"})
+    changer.post(
+        "/_save-settings", data={"settings-auth-password": "a different password"}
+    )
     server.slow_proceed.set()
     worker.join(10)
 
@@ -451,13 +508,17 @@ def test_a_stale_cookie_is_neither_renewed_nor_deleted_by_a_read(server):
     copy = _cookie_value(client)
     _logout(client)
 
-    late_read = _bare_client(server).get(STATUS_URL, headers={**_with_cookie(copy), "X-API-KEY": API_KEY})
+    late_read = _bare_client(server).get(
+        STATUS_URL, headers={**_with_cookie(copy), "X-API-KEY": API_KEY}
+    )
 
     assert late_read.status_code == 200
     assert _session_cookie_headers(late_read) == []
 
 
-def test_logout_revokes_without_a_cookie_deletion_that_could_erase_a_later_login(server):
+def test_logout_revokes_without_a_cookie_deletion_that_could_erase_a_later_login(
+    server,
+):
     client = server.test_client()
     _login(client)
 
@@ -467,7 +528,9 @@ def test_logout_revokes_without_a_cookie_deletion_that_could_erase_a_later_login
     assert not _document_embeds_key(client.get("/"))
 
 
-def test_a_logout_response_arriving_after_a_new_login_leaves_its_cookie_alone(server, monkeypatch):
+def test_a_logout_response_arriving_after_a_new_login_leaves_its_cookie_alone(
+    server, monkeypatch
+):
     from api.system import account
 
     old = _signed_in_cookie(server)
@@ -482,7 +545,8 @@ def test_a_logout_response_arriving_after_a_new_login_leaves_its_cookie_alone(se
 
     def logout():
         answered["response"] = _bare_client(server).post(
-            ACCOUNT_URL, data={"action": "logout"}, headers=_with_cookie(old))
+            ACCOUNT_URL, data={"action": "logout"}, headers=_with_cookie(old)
+        )
 
     worker = threading.Thread(target=logout)
     worker.start()
@@ -505,7 +569,9 @@ def test_an_already_stale_logout_response_leaves_a_new_cookie_alone(server):
     _logout(fresh)
     _login(fresh)
 
-    response = _bare_client(server).post(ACCOUNT_URL, data={"action": "logout"}, headers=_with_cookie(old))
+    response = _bare_client(server).post(
+        ACCOUNT_URL, data={"action": "logout"}, headers=_with_cookie(old)
+    )
 
     assert response.status_code == 204
     assert _generation() == 1
@@ -513,7 +579,9 @@ def test_an_already_stale_logout_response_leaves_a_new_cookie_alone(server):
     assert _document_embeds_key(fresh.get("/"))
 
 
-def test_a_logout_waiting_for_a_password_save_cannot_revoke_its_replacement(server, saveable, monkeypatch):
+def test_a_logout_waiting_for_a_password_save_cannot_revoke_its_replacement(
+    server, saveable, monkeypatch
+):
     from app.auth import session as session_module
     from discover import metadata
 
@@ -521,19 +589,27 @@ def test_a_logout_waiting_for_a_password_save_cannot_revoke_its_replacement(serv
     changer = server.test_client()
     _login(changer)
     lock = metadata.CONFIG_LOCK
-    checkpoint = _observe_reader(monkeypatch, metadata, "CONFIG_LOCK", "is_session_authenticated",
-                                 read_module=session_module)
+    checkpoint = _observe_reader(
+        monkeypatch,
+        metadata,
+        "CONFIG_LOCK",
+        "is_session_authenticated",
+        read_module=session_module,
+    )
     answered = {}
 
     def logout():
         answered["response"] = _bare_client(server).post(
-            ACCOUNT_URL, data={"action": "logout"}, headers=_with_cookie(old))
+            ACCOUNT_URL, data={"action": "logout"}, headers=_with_cookie(old)
+        )
 
     with lock:
         worker = threading.Thread(target=logout, name="generation-reader")
         worker.start()
         assert checkpoint.wait(10)
-        changed = changer.post("/_save-settings", data={"settings-auth-password": "a different password"})
+        changed = changer.post(
+            "/_save-settings", data={"settings-auth-password": "a different password"}
+        )
         assert changed.status_code == 200
     worker.join(10)
     assert not worker.is_alive()
@@ -576,7 +652,9 @@ def test_logout_by_a_browser_that_is_not_signed_in_revokes_nobody(server, writes
     _logout(stale_client)
     generation_after_real_logout = _generation()
     writes.clear()
-    _bare_client(server).post(ACCOUNT_URL, data={"action": "logout"}, headers=_with_cookie(stale))
+    _bare_client(server).post(
+        ACCOUNT_URL, data={"action": "logout"}, headers=_with_cookie(stale)
+    )
 
     assert _generation() == generation_after_real_logout
     assert writes == []
@@ -647,7 +725,9 @@ def test_the_generation_read_does_not_touch_the_database(server, monkeypatch):
         assert generation.current_generation() == 0
 
 
-def test_a_concurrent_advance_gives_every_caller_its_own_number(login_settings, monkeypatch):
+def test_a_concurrent_advance_gives_every_caller_its_own_number(
+    login_settings, monkeypatch
+):
     from app.auth import generation
 
     numbers = []
@@ -691,13 +771,20 @@ def _forged_cookie(app, **contents):
 
 
 @pytest.mark.parametrize("forged", [True, 1.0, "1"])
-def test_a_cookie_whose_generation_only_equals_the_current_number_is_refused(server, forged):
+def test_a_cookie_whose_generation_only_equals_the_current_number_is_refused(
+    server, forged
+):
     """True == 1 and 1.0 == 1 in Python: only a real integer is a generation."""
     _set_auth(session_generation=1)
     cookie = _forged_cookie(server, gen=forged)
 
     assert not _document_embeds_key(_document_for(server, cookie))
-    assert _bare_client(server).get("/_gate", headers=_with_cookie(cookie)).get_data(as_text=True) == "closed"
+    assert (
+        _bare_client(server)
+        .get("/_gate", headers=_with_cookie(cookie))
+        .get_data(as_text=True)
+        == "closed"
+    )
 
 
 def test_a_cookie_carrying_the_real_integer_generation_is_honoured(server):
@@ -793,7 +880,9 @@ def test_a_legacy_request_in_flight_during_a_revocation_is_not_renewed(server):
     answered = {}
 
     def late_request():
-        answered["response"] = _bare_client(server).get("/_slow-read", headers=_with_cookie(legacy))
+        answered["response"] = _bare_client(server).get(
+            "/_slow-read", headers=_with_cookie(legacy)
+        )
 
     worker = threading.Thread(target=late_request)
     worker.start()
@@ -828,10 +917,16 @@ def _expired_session_cookie(response):
     from email.utils import parsedate_to_datetime
 
     headers = _session_cookie_headers(response)
-    if len(headers) != 1 or headers[0].split(";", 1)[0] != "session=" or "Max-Age=0" not in headers[0]:
+    if (
+        len(headers) != 1
+        or headers[0].split(";", 1)[0] != "session="
+        or "Max-Age=0" not in headers[0]
+    ):
         return False
     parts = [part.strip() for part in headers[0].split(";")]
-    expires = [part.split("=", 1)[1] for part in parts if part.lower().startswith("expires=")]
+    expires = [
+        part.split("=", 1)[1] for part in parts if part.lower().startswith("expires=")
+    ]
     if len(expires) != 1:
         return False
     try:
@@ -842,7 +937,9 @@ def _expired_session_cookie(response):
 
 def test_a_legacy_upgrade_cookie_is_expired_not_reissued_by_a_normal_request(server):
     """Older releases kept the plaintext password under _pw_for_upgrade; no request may re-sign it."""
-    cookie = _legacy_upgrade_cookie(server, logged_in=True, _pw_for_upgrade="hunter2", _upgrade_token="stale-token")
+    cookie = _legacy_upgrade_cookie(
+        server, logged_in=True, _pw_for_upgrade="hunter2", _upgrade_token="stale-token"
+    )
 
     response = _bare_client(server).get("/_keys", headers=_with_cookie(cookie))
 
@@ -853,7 +950,9 @@ def test_a_legacy_upgrade_cookie_is_expired_not_reissued_by_a_normal_request(ser
 
 def test_an_aged_legacy_upgrade_cookie_is_expired_by_a_normal_request(server):
     """A legacy cookie older than the session lifetime must still be expired, not silently dropped."""
-    cookie = _aged_cookie(server, logged_in=True, _pw_for_upgrade="hunter2", _upgrade_token="stale-token")
+    cookie = _aged_cookie(
+        server, logged_in=True, _pw_for_upgrade="hunter2", _upgrade_token="stale-token"
+    )
 
     response = _bare_client(server).get("/_keys", headers=_with_cookie(cookie))
 
@@ -874,22 +973,31 @@ def test_an_aged_cookie_without_legacy_keys_gets_no_set_cookie(server):
 
 def test_logout_with_a_legacy_upgrade_cookie_expires_it(server):
     """A browser that declined the upgrade still holds the old key; logout must delete the cookie."""
-    cookie = _legacy_upgrade_cookie(server, logged_in=True, _pw_for_upgrade="hunter2", _upgrade_token="stale-token")
+    cookie = _legacy_upgrade_cookie(
+        server, logged_in=True, _pw_for_upgrade="hunter2", _upgrade_token="stale-token"
+    )
 
-    response = _bare_client(server).post(ACCOUNT_URL, data={"action": "logout"}, headers=_with_cookie(cookie))
+    response = _bare_client(server).post(
+        ACCOUNT_URL, data={"action": "logout"}, headers=_with_cookie(cookie)
+    )
 
     assert response.status_code == 204
     assert _expired_session_cookie(response)
 
 
-def test_a_refused_request_with_a_legacy_upgrade_cookie_leaks_neither_key_nor_password(server):
-    cookie = _legacy_upgrade_cookie(server, _pw_for_upgrade="hunter2", _upgrade_token="stale-token")
+def test_a_refused_request_with_a_legacy_upgrade_cookie_leaks_neither_key_nor_password(
+    server,
+):
+    cookie = _legacy_upgrade_cookie(
+        server, _pw_for_upgrade="hunter2", _upgrade_token="stale-token"
+    )
 
     response = _bare_client(server).get("/_gate", headers=_with_cookie(cookie))
 
     assert response.get_data(as_text=True) == "closed"
     body_and_headers = response.get_data(as_text=True) + "".join(
-        f"{name}: {value}" for name, value in response.headers.items())
+        f"{name}: {value}" for name, value in response.headers.items()
+    )
     assert "hunter2" not in body_and_headers
     assert "stale-token" not in body_and_headers
     assert _renewed_cookie(response) is None
@@ -897,11 +1005,15 @@ def test_a_refused_request_with_a_legacy_upgrade_cookie_leaks_neither_key_nor_pa
 
 def test_a_request_with_an_aged_legacy_cookie_that_logs_in_gets_a_clean_cookie(server):
     """A login in the same request as an expired legacy cookie replaces it; the old keys are gone."""
-    cookie = _aged_cookie(server, logged_in=True, _pw_for_upgrade="hunter2", _upgrade_token="stale-token")
+    cookie = _aged_cookie(
+        server, logged_in=True, _pw_for_upgrade="hunter2", _upgrade_token="stale-token"
+    )
 
     response = _bare_client(server).post(
-        ACCOUNT_URL, data={"action": "login", "username": USERNAME, "password": PASSWORD},
-        headers=_with_cookie(cookie))
+        ACCOUNT_URL,
+        data={"action": "login", "username": USERNAME, "password": PASSWORD},
+        headers=_with_cookie(cookie),
+    )
 
     assert response.status_code == 204
     renewed = _renewed_cookie(response)
@@ -918,7 +1030,9 @@ def test_a_cookie_without_the_legacy_keys_is_not_expired_by_logout(server):
     assert _login(client).status_code == 204
     copy = _cookie_value(client)
 
-    response = _bare_client(server).post(ACCOUNT_URL, data={"action": "logout"}, headers=_with_cookie(copy))
+    response = _bare_client(server).post(
+        ACCOUNT_URL, data={"action": "logout"}, headers=_with_cookie(copy)
+    )
 
     assert response.status_code == 204
     assert _session_cookie_headers(response) == []
@@ -942,7 +1056,9 @@ def test_a_cookie_from_before_a_password_change_is_refused(server, saveable):
     assert not _document_embeds_key(_document_for(server, cookie))
 
 
-def test_a_password_change_is_saved_with_the_new_generation_in_one_write(server, saveable, writes):
+def test_a_password_change_is_saved_with_the_new_generation_in_one_write(
+    server, saveable, writes
+):
     _signed_in_cookie(server)
 
     _save(saveable, ("settings-auth-password", "a different password"))
@@ -955,21 +1071,29 @@ def test_the_browser_that_changes_the_password_stays_signed_in(server, saveable)
     _login(changer)
     other = _signed_in_cookie(server)
 
-    assert changer.post("/_save-settings", data={"settings-auth-password": "a different password"}
-                        ).status_code == 200
+    assert (
+        changer.post(
+            "/_save-settings", data={"settings-auth-password": "a different password"}
+        ).status_code
+        == 200
+    )
 
     assert _generation() == 1
     assert _document_embeds_key(changer.get("/"))
     assert not _document_embeds_key(_document_for(server, other))
 
 
-def test_a_browser_revoked_while_its_password_save_ran_is_not_signed_back_in(server, saveable):
+def test_a_browser_revoked_while_its_password_save_ran_is_not_signed_back_in(
+    server, saveable
+):
     """The save re-stamps only a session that was current just before its own advance."""
     client = server.test_client()
     _login(client)
     assert client.get("/_gate").get_data(as_text=True) == "open"
 
-    client.post("/_revoked-then-save", data={"settings-auth-password": "a different password"})
+    client.post(
+        "/_revoked-then-save", data={"settings-auth-password": "a different password"}
+    )
 
     assert _generation() == 2
     assert client.get("/_gate").get_data(as_text=True) == "closed"
@@ -1005,7 +1129,9 @@ def test_a_save_that_leaves_the_login_alone_keeps_every_cookie(server, saveable)
     assert _document_embeds_key(_document_for(server, cookie))
 
 
-def test_a_save_refused_for_its_values_does_not_move_the_generation(server, saveable, monkeypatch):
+def test_a_save_refused_for_its_values_does_not_move_the_generation(
+    server, saveable, monkeypatch
+):
     """The advance comes after validation, so a refused save never revokes anybody."""
     from dynaconf.validator import ValidationError
 
@@ -1023,13 +1149,17 @@ def test_a_save_refused_for_its_values_does_not_move_the_generation(server, save
     assert _document_embeds_key(_document_for(server, cookie))
 
 
-def test_a_save_that_cannot_be_written_reloads_the_settings_it_advanced(server, saveable, monkeypatch):
+def test_a_save_that_cannot_be_written_reloads_the_settings_it_advanced(
+    server, saveable, monkeypatch
+):
     """The reload is what takes the in-memory advance back with the rest of the refused save."""
     from dynaconf.validator import ValidationError
 
     monkeypatch.setattr(saveable, "write_config", lambda *a, **k: False)
     seen = []
-    monkeypatch.setattr(saveable, "restore_persisted_settings", lambda: seen.append(_generation()))
+    monkeypatch.setattr(
+        saveable, "restore_persisted_settings", lambda: seen.append(_generation())
+    )
 
     with pytest.raises(ValidationError):
         _save(saveable, ("settings-auth-password", "a different password"))
@@ -1055,7 +1185,9 @@ def test_the_generation_cannot_be_written_through_the_settings_save(server, save
 
     assert _generation() == 1
     # Nor a second, differently spelled copy of the key beside the real one.
-    assert [key for key in server_settings() if key.lower() == "session_generation"] == ["session_generation"]
+    assert [
+        key for key in server_settings() if key.lower() == "session_generation"
+    ] == ["session_generation"]
     assert not _document_embeds_key(_document_for(server, cookie))
 
 
@@ -1142,7 +1274,9 @@ def _observe_reader(monkeypatch, module, lock_name, read_name=None, read_module=
     return checkpoint
 
 
-def _admits_during_a_reload(server, settled_disk, monkeypatch, admits, make_cookie=_signed_in_cookie):
+def _admits_during_a_reload(
+    server, settled_disk, monkeypatch, admits, make_cookie=_signed_in_cookie
+):
     """Does a revoked cookie get in while the settings are being reloaded from a disk that is behind?
 
     The logout's write failed, so memory holds generation 1 and the file still holds 0, and the
@@ -1174,6 +1308,7 @@ def _admits_during_a_reload(server, settled_disk, monkeypatch, admits, make_cook
     assert in_reload.wait(10)
 
     answer = {}
+
     def read_cookie():
         answer["admitted"] = admits(cookie)
         checkpoint.set()  # An unlocked reader must finish the whole gate before the reload proceeds.
@@ -1195,38 +1330,74 @@ def _document_is_signed_in(response):
     return "apiKey" in response.get_data(as_text=True)
 
 
-def test_a_revoked_cookie_is_not_admitted_by_the_document_during_a_reload(server, settled_disk, monkeypatch):
-    assert not _admits_during_a_reload(server, settled_disk, monkeypatch,
-                                       lambda cookie: _document_is_signed_in(_document_for(server, cookie)))
-
-
-def test_a_revoked_cookie_is_not_admitted_by_the_session_gate_during_a_reload(server, settled_disk, monkeypatch):
+def test_a_revoked_cookie_is_not_admitted_by_the_document_during_a_reload(
+    server, settled_disk, monkeypatch
+):
     assert not _admits_during_a_reload(
-        server, settled_disk, monkeypatch,
-        lambda cookie: _bare_client(server).get("/_gate", headers=_with_cookie(cookie)).get_data(as_text=True) == "open")
+        server,
+        settled_disk,
+        monkeypatch,
+        lambda cookie: _document_is_signed_in(_document_for(server, cookie)),
+    )
 
 
-def test_a_revoked_cookie_is_not_admitted_by_the_socket_gate_during_a_reload(server, settled_disk, monkeypatch):
-    assert not _admits_during_a_reload(server, settled_disk, monkeypatch,
-                                       lambda cookie: _connect_gate(server, cookie))
+def test_a_revoked_cookie_is_not_admitted_by_the_session_gate_during_a_reload(
+    server, settled_disk, monkeypatch
+):
+    assert not _admits_during_a_reload(
+        server,
+        settled_disk,
+        monkeypatch,
+        lambda cookie: (
+            _bare_client(server)
+            .get("/_gate", headers=_with_cookie(cookie))
+            .get_data(as_text=True)
+            == "open"
+        ),
+    )
 
 
-def test_a_revoked_confirmation_is_not_admitted_during_a_reload(server, settled_disk, monkeypatch):
+def test_a_revoked_cookie_is_not_admitted_by_the_socket_gate_during_a_reload(
+    server, settled_disk, monkeypatch
+):
+    assert not _admits_during_a_reload(
+        server, settled_disk, monkeypatch, lambda cookie: _connect_gate(server, cookie)
+    )
+
+
+def test_a_revoked_confirmation_is_not_admitted_during_a_reload(
+    server, settled_disk, monkeypatch
+):
     def confirmed_cookie(app):
         client = app.test_client()
         assert _login(client).status_code == 204
-        assert client.post(ACCOUNT_URL + "/confirm", data={"password": PASSWORD},
-                           headers={"X-API-KEY": API_KEY}).status_code == 204
+        assert (
+            client.post(
+                ACCOUNT_URL + "/confirm",
+                data={"password": PASSWORD},
+                headers={"X-API-KEY": API_KEY},
+            ).status_code
+            == 204
+        )
         return _cookie_value(client)
 
     assert not _admits_during_a_reload(
-        server, settled_disk, monkeypatch,
-        lambda cookie: _bare_client(server).get("/_confirmation-gate", headers=_with_cookie(cookie)).status_code == 200,
-        make_cookie=confirmed_cookie)
+        server,
+        settled_disk,
+        monkeypatch,
+        lambda cookie: (
+            _bare_client(server)
+            .get("/_confirmation-gate", headers=_with_cookie(cookie))
+            .status_code
+            == 200
+        ),
+        make_cookie=confirmed_cookie,
+    )
 
 
 def test_a_response_never_renews_a_revoked_cookie_while_a_reload_exposes_its_number(
-        server, settled_disk, monkeypatch):
+    server, settled_disk, monkeypatch
+):
     from app import config
     from app.auth import generation
 
@@ -1234,7 +1405,9 @@ def test_a_response_never_renews_a_revoked_cookie_while_a_reload_exposes_its_num
     answered = {}
 
     def slow_response():
-        answered["response"] = _bare_client(server).get("/_slow-read", headers=_with_cookie(old))
+        answered["response"] = _bare_client(server).get(
+            "/_slow-read", headers=_with_cookie(old)
+        )
         checkpoint.set()
 
     reader = threading.Thread(target=slow_response, name="generation-reader")
@@ -1265,7 +1438,9 @@ def test_a_response_never_renews_a_revoked_cookie_while_a_reload_exposes_its_num
     assert _session_cookie_headers(answered["response"]) == []
 
 
-def test_the_generation_never_reads_lower_than_the_one_in_force_during_a_reload(server, settled_disk, monkeypatch):
+def test_the_generation_never_reads_lower_than_the_one_in_force_during_a_reload(
+    server, settled_disk, monkeypatch
+):
     """Straight at the reader: whatever it is asked while the reload runs, it never answers 0."""
     from app import config
     from app.auth import generation
@@ -1273,7 +1448,9 @@ def test_the_generation_never_reads_lower_than_the_one_in_force_during_a_reload(
 
     monkeypatch.setattr(config, "write_config", lambda *a, **k: False)
     revoke_all_sessions()
-    checkpoint = _observe_reader(monkeypatch, generation, "_advance_lock", "current_generation")
+    checkpoint = _observe_reader(
+        monkeypatch, generation, "_advance_lock", "current_generation"
+    )
     in_reload, release = threading.Event(), threading.Event()
 
     def hold_the_reload_open(settings_object):
@@ -1286,7 +1463,10 @@ def test_the_generation_never_reads_lower_than_the_one_in_force_during_a_reload(
     assert in_reload.wait(10)
 
     seen = []
-    reader = threading.Thread(target=lambda: seen.append(generation.current_generation()), name="generation-reader")
+    reader = threading.Thread(
+        target=lambda: seen.append(generation.current_generation()),
+        name="generation-reader",
+    )
     reader.start()
     assert checkpoint.wait(10)
     release.set()
@@ -1362,7 +1542,9 @@ def test_a_revocation_advances_and_saves_under_the_config_lock(server, monkeypat
     assert seen == {"advance": False, "write": False}
 
 
-def test_a_refused_save_takes_back_its_own_advance_and_nothing_else(server, saveable, settled_disk, monkeypatch):
+def test_a_refused_save_takes_back_its_own_advance_and_nothing_else(
+    server, saveable, settled_disk, monkeypatch
+):
     """A save that never reached the disk revokes nobody, even though a reload cannot go backwards."""
     from dynaconf.validator import ValidationError
 
@@ -1374,7 +1556,9 @@ def test_a_refused_save_takes_back_its_own_advance_and_nothing_else(server, save
     assert _generation() == 0
 
 
-def test_a_refused_save_keeps_a_revocation_that_landed_during_it(server, saveable, settled_disk, monkeypatch):
+def test_a_refused_save_keeps_a_revocation_that_landed_during_it(
+    server, saveable, settled_disk, monkeypatch
+):
     from dynaconf.validator import ValidationError
 
     from app.auth.generation import advance_session_generation
@@ -1391,8 +1575,9 @@ def test_a_refused_save_keeps_a_revocation_that_landed_during_it(server, saveabl
     assert _generation() == 2
 
 
-def test_a_save_reported_refused_after_its_file_landed_still_revokes(server, saveable, settled_disk,
-                                                                     monkeypatch, caplog):
+def test_a_save_reported_refused_after_its_file_landed_still_revokes(
+    server, saveable, settled_disk, monkeypatch, caplog
+):
     """The write can report failure after the file is already in place (a rename that
     fell back to a copy, then failed on the file's mode). The new password is on disk
     and in force then, so the advance that goes with it must stay."""
@@ -1405,7 +1590,9 @@ def test_a_save_reported_refused_after_its_file_landed_still_revokes(server, sav
     password_before = _live_auth().password
 
     def landed_then_refused(*_args, **_kwargs):
-        assert config._write_config() is True  # the file holds the new login and generation 1
+        assert (
+            config._write_config() is True
+        )  # the file holds the new login and generation 1
         return False  # and a step after it reports failure
 
     monkeypatch.setattr(saveable, "write_config", landed_then_refused)
@@ -1413,13 +1600,17 @@ def test_a_save_reported_refused_after_its_file_landed_still_revokes(server, sav
     with pytest.raises(ValidationError):
         _save(saveable, ("settings-auth-password", "a different password"))
 
-    assert _live_auth().password != password_before  # the new password is the one in force
+    assert (
+        _live_auth().password != password_before
+    )  # the new password is the one in force
     assert _generation() == 1
     assert not _document_embeds_key(_document_for(server, cookie))
     assert "reached the disk" in caplog.text
 
 
-def test_a_save_that_wrote_nothing_keeps_every_cookie(server, saveable, settled_disk, monkeypatch):
+def test_a_save_that_wrote_nothing_keeps_every_cookie(
+    server, saveable, settled_disk, monkeypatch
+):
     """The other half: when nothing landed, the login is unchanged and nobody is signed out."""
     from dynaconf.validator import ValidationError
 
@@ -1436,18 +1627,24 @@ def test_a_save_that_wrote_nothing_keeps_every_cookie(server, saveable, settled_
 
 
 @pytest.mark.parametrize("landed", ["the login only", "the generation only"])
-def test_a_refused_save_keeps_its_advance_when_either_half_reached_the_disk(server, saveable, settled_disk,
-                                                                          monkeypatch, landed):
+def test_a_refused_save_keeps_its_advance_when_either_half_reached_the_disk(
+    server, saveable, settled_disk, monkeypatch, landed
+):
     """The decision reads both the file's login and the file's generation, and either one is enough."""
     from dynaconf.validator import ValidationError
 
     from app import config
 
     cookie = _signed_in_cookie(server)
-    login_before = {name: _live_auth()[name] for name in ("type", "username", "password")}
+    login_before = {
+        name: _live_auth()[name] for name in ("type", "username", "password")
+    }
 
     def half_landed(*_args, **_kwargs):
-        mine = {name: _live_auth()[name] for name in ("type", "username", "password", "session_generation")}
+        mine = {
+            name: _live_auth()[name]
+            for name in ("type", "username", "password", "session_generation")
+        }
         try:
             if landed == "the login only":
                 _set_auth(session_generation=0)
@@ -1467,18 +1664,24 @@ def test_a_refused_save_keeps_its_advance_when_either_half_reached_the_disk(serv
     assert not _document_embeds_key(_document_for(server, cookie))
 
 
-def test_a_refused_save_whose_file_generation_is_unreadable_keeps_its_advance(server, saveable, settled_disk,
-                                                                            monkeypatch):
+def test_a_refused_save_whose_file_generation_is_unreadable_keeps_its_advance(
+    server, saveable, settled_disk, monkeypatch
+):
     """A file that cannot be read for its generation cannot show the advance missing: fail closed."""
     from dynaconf.validator import ValidationError
 
     from app import config
 
     cookie = _signed_in_cookie(server)
-    login_before = {name: _live_auth()[name] for name in ("type", "username", "password")}
+    login_before = {
+        name: _live_auth()[name] for name in ("type", "username", "password")
+    }
 
     def wrote_a_broken_number(*_args, **_kwargs):
-        mine = {name: _live_auth()[name] for name in ("type", "username", "password", "session_generation")}
+        mine = {
+            name: _live_auth()[name]
+            for name in ("type", "username", "password", "session_generation")
+        }
         try:
             _set_auth(session_generation="not a number", **login_before)
             assert config._write_config() is True
@@ -1495,7 +1698,9 @@ def test_a_refused_save_whose_file_generation_is_unreadable_keeps_its_advance(se
     assert not _document_embeds_key(_document_for(server, cookie))
 
 
-def test_a_metadata_save_that_wrote_nothing_takes_back_its_advance(server, saveable, settled_disk, monkeypatch):
+def test_a_metadata_save_that_wrote_nothing_takes_back_its_advance(
+    server, saveable, settled_disk, monkeypatch
+):
     """The strict-metadata path refuses in its own branch, and gives the advance back there too."""
     from app import config
 
@@ -1507,14 +1712,17 @@ def test_a_metadata_save_that_wrote_nothing_takes_back_its_advance(server, savea
     monkeypatch.setattr(saveable, "write_config", refuse)
 
     with pytest.raises(config.MetadataPersistenceError):
-        saveable._save_settings([("settings-auth-password", ["a different password"])], strict_metadata=True)
+        saveable._save_settings(
+            [("settings-auth-password", ["a different password"])], strict_metadata=True
+        )
 
     assert _generation() == 0
     assert _document_embeds_key(_document_for(server, cookie))
 
 
-def test_a_metadata_save_reported_refused_after_its_file_landed_still_revokes(server, saveable, settled_disk,
-                                                                              monkeypatch):
+def test_a_metadata_save_reported_refused_after_its_file_landed_still_revokes(
+    server, saveable, settled_disk, monkeypatch
+):
     from app import config
 
     cookie = _signed_in_cookie(server)
@@ -1526,13 +1734,17 @@ def test_a_metadata_save_reported_refused_after_its_file_landed_still_revokes(se
     monkeypatch.setattr(saveable, "write_config", landed_then_raised)
 
     with pytest.raises(config.MetadataPersistenceError):
-        saveable._save_settings([("settings-auth-password", ["a different password"])], strict_metadata=True)
+        saveable._save_settings(
+            [("settings-auth-password", ["a different password"])], strict_metadata=True
+        )
 
     assert _generation() == 1
     assert not _document_embeds_key(_document_for(server, cookie))
 
 
-def test_a_cookie_issued_during_a_refused_save_is_never_revived(server, saveable, settled_disk, monkeypatch):
+def test_a_cookie_issued_during_a_refused_save_is_never_revived(
+    server, saveable, settled_disk, monkeypatch
+):
     """The save's advance is in memory while it runs, so a sign-in with the new password
     in that window is stamped with the advanced number. When the save is refused the
     number goes back, and the same number must not be handed out again later."""
@@ -1568,7 +1780,8 @@ def test_a_cookie_issued_during_a_refused_save_is_never_revived(server, saveable
 
 @pytest.mark.parametrize("strict_metadata", [False, True])
 def test_two_refused_saves_in_a_row_leave_the_generation_where_it_was(
-        server, saveable, settled_disk, monkeypatch, strict_metadata):
+    server, saveable, settled_disk, monkeypatch, strict_metadata
+):
     """Advances skip numbers (the high-water mark), so a withdraw is not "one less".
 
     The first refused save advances 0 to 1 and a sign-in in its window is stamped 1.
@@ -1591,10 +1804,14 @@ def test_two_refused_saves_in_a_row_leave_the_generation_where_it_was(
     monkeypatch.setattr(saveable, "write_config", refuse_after_a_sign_in)
 
     for _ in range(2):
-        error = saveable.MetadataPersistenceError if strict_metadata else ValidationError
+        error = (
+            saveable.MetadataPersistenceError if strict_metadata else ValidationError
+        )
         with pytest.raises(error):
-            saveable._save_settings([("settings-auth-password", ["a different password"])],
-                                    strict_metadata=strict_metadata)
+            saveable._save_settings(
+                [("settings-auth-password", ["a different password"])],
+                strict_metadata=strict_metadata,
+            )
         assert _generation() == 0
 
     assert _document_embeds_key(_document_for(server, old))
@@ -1628,7 +1845,9 @@ def test_a_withdraw_leaves_a_number_somebody_else_moved_on_from(login_settings):
     assert _generation() == 2
 
 
-def test_an_advance_after_a_withdraw_skips_the_number_that_was_taken_back(login_settings):
+def test_an_advance_after_a_withdraw_skips_the_number_that_was_taken_back(
+    login_settings,
+):
     from app.auth import generation
 
     token = generation.advance_for_login_change()[1]
@@ -1663,7 +1882,8 @@ def test_the_next_number_follows_a_current_one_the_mark_has_never_seen(login_set
 @pytest.mark.parametrize("archive_format", ["yaml", "ini"])
 @pytest.mark.parametrize("archived_generation", [0, 9])
 def test_restoring_a_backup_never_revives_its_signed_browser_cookie(
-        server, settled_disk, monkeypatch, tmp_path, archive_format, archived_generation):
+    server, settled_disk, monkeypatch, tmp_path, archive_format, archived_generation
+):
     import configparser
     import sqlite3
 
@@ -1714,7 +1934,9 @@ def test_restoring_a_backup_never_revives_its_signed_browser_cookie(
     assert restored_generation > max(1, archived_generation, withdrawn.number)
     assert restored["general"]["flask_secret_key"] == signing_key
     assert restored["auth"]["apikey"] == archived["auth"]["apikey"]
-    assert _generation() == 1  # Staging reserves a number without changing the live settings.
+    assert (
+        _generation() == 1
+    )  # Staging reserves a number without changing the live settings.
 
     # Rebuild the app from the file as startup would, with the archived signing
     # key intact. The restored number, rather than a new key, rejects the cookie.
@@ -1724,17 +1946,25 @@ def test_restoring_a_backup_never_revives_its_signed_browser_cookie(
     restarted.register_blueprint(api_bp, url_prefix="/api")
     restarted.register_blueprint(ui.ui_bp)
     assert not _document_embeds_key(_document_for(restarted, archived_cookie))
-    assert _bare_client(restarted).get(STATUS_URL, headers={"X-API-KEY": API_KEY}).status_code == 200
+    assert (
+        _bare_client(restarted)
+        .get(STATUS_URL, headers={"X-API-KEY": API_KEY})
+        .status_code
+        == 200
+    )
     assert generation.advance_session_generation() > restored_generation
 
 
 class _Session(dict):
     """The part of a Flask session the cleanup hooks use: a mapping with a modified flag."""
+
     modified = False
 
 
 @pytest.mark.parametrize("carried", [True, 1.0, "1"])
-def test_opening_a_cookie_whose_generation_only_equals_the_number_clears_it(login_settings, carried):
+def test_opening_a_cookie_whose_generation_only_equals_the_number_clears_it(
+    login_settings, carried
+):
     """The cleanup runs before the gate does, and must not let a look-alike through either.
 
     Cleared, but not marked modified: a modified empty session turns the response into a
@@ -1769,7 +1999,9 @@ def test_opening_a_cookie_with_the_real_generation_keeps_it(login_settings):
 
 
 @pytest.mark.parametrize("carried", [True, 1.0, "1", 0])
-def test_a_session_whose_generation_is_not_the_number_is_not_written(login_settings, carried):
+def test_a_session_whose_generation_is_not_the_number_is_not_written(
+    login_settings, carried
+):
     from app.auth.generation import before_save_cleanup
 
     _set_auth(session_generation=1)
@@ -1889,7 +2121,9 @@ def _login_in_a_thread(app, password, completed=None):
     return worker, outcome
 
 
-def test_a_sign_in_checked_against_the_old_password_does_not_survive_the_change(server, saveable, monkeypatch):
+def test_a_sign_in_checked_against_the_old_password_does_not_survive_the_change(
+    server, saveable, monkeypatch
+):
     """The password was verified, then the password changed and the generation moved on.
 
     Stamping whatever number is current after the check gave credentials that were
@@ -1905,10 +2139,14 @@ def test_a_sign_in_checked_against_the_old_password_does_not_survive_the_change(
     worker.join(10)
 
     assert outcome["response"].status_code == 403
-    assert outcome["cookie"] is None or not _document_embeds_key(_document_for(server, outcome["cookie"]))
+    assert outcome["cookie"] is None or not _document_embeds_key(
+        _document_for(server, outcome["cookie"])
+    )
 
 
-def test_a_sign_in_checked_against_the_old_username_does_not_survive_the_change(server, saveable, monkeypatch):
+def test_a_sign_in_checked_against_the_old_username_does_not_survive_the_change(
+    server, saveable, monkeypatch
+):
     verifying, proceed = _pause_first_verification(monkeypatch)
     worker, outcome = _login_in_a_thread(server, PASSWORD)
     try:
@@ -1924,7 +2162,8 @@ def test_a_sign_in_checked_against_the_old_username_does_not_survive_the_change(
 
 @pytest.mark.parametrize("auth_type", ["form", "basic"])
 def test_a_real_password_confirmation_cannot_outlive_the_password_it_checked(
-        server, saveable, monkeypatch, auth_type):
+    server, saveable, monkeypatch, auth_type
+):
     from base64 import b64encode
 
     _set_auth(type=auth_type)
@@ -1935,12 +2174,15 @@ def test_a_real_password_confirmation_cannot_outlive_the_password_it_checked(
     if auth_type == "basic":
         encoded = b64encode(f"{USERNAME}:{PASSWORD}".encode()).decode()
         headers["Authorization"] = f"Basic {encoded}"
-    verifying, proceed = _pause_first_verification(monkeypatch, which=2 if auth_type == "basic" else 1)
+    verifying, proceed = _pause_first_verification(
+        monkeypatch, which=2 if auth_type == "basic" else 1
+    )
     answered = {}
 
     def confirm():
-        answered["response"] = client.post(ACCOUNT_URL + "/confirm", data={"password": PASSWORD},
-                                           headers=headers)
+        answered["response"] = client.post(
+            ACCOUNT_URL + "/confirm", data={"password": PASSWORD}, headers=headers
+        )
 
     worker = threading.Thread(target=confirm)
     worker.start()
@@ -1956,7 +2198,9 @@ def test_a_real_password_confirmation_cannot_outlive_the_password_it_checked(
 
 
 @pytest.mark.parametrize("auth_type", ["form", "basic"])
-def test_a_real_password_confirmation_keeps_its_window_without_a_login_change(server, auth_type):
+def test_a_real_password_confirmation_keeps_its_window_without_a_login_change(
+    server, auth_type
+):
     from base64 import b64encode
 
     _set_auth(type=auth_type)
@@ -1968,20 +2212,32 @@ def test_a_real_password_confirmation_keeps_its_window_without_a_login_change(se
         encoded = b64encode(f"{USERNAME}:{PASSWORD}".encode()).decode()
         headers["Authorization"] = f"Basic {encoded}"
 
-    assert client.post(ACCOUNT_URL + "/confirm", data={"password": PASSWORD}, headers=headers).status_code == 204
+    assert (
+        client.post(
+            ACCOUNT_URL + "/confirm", data={"password": PASSWORD}, headers=headers
+        ).status_code
+        == 204
+    )
     with client.session_transaction() as stored:
         assert stored["gen"] == 0
         assert time.time() < stored["password_confirmed_until"] <= time.time() + 600
 
 
-def test_a_basic_confirmation_gate_rechecks_the_cookie_after_slow_credentials(server, saveable, monkeypatch):
+def test_a_basic_confirmation_gate_rechecks_the_cookie_after_slow_credentials(
+    server, saveable, monkeypatch
+):
     from base64 import b64encode
 
     _set_auth(type="basic")
     client = server.test_client()
     encoded = b64encode(f"{USERNAME}:{PASSWORD}".encode()).decode()
     headers = {"X-API-KEY": API_KEY, "Authorization": f"Basic {encoded}"}
-    assert client.post(ACCOUNT_URL + "/confirm", data={"password": PASSWORD}, headers=headers).status_code == 204
+    assert (
+        client.post(
+            ACCOUNT_URL + "/confirm", data={"password": PASSWORD}, headers=headers
+        ).status_code
+        == 204
+    )
     verifying, proceed = _pause_first_verification(monkeypatch)
     answered = {}
 
@@ -2001,7 +2257,9 @@ def test_a_basic_confirmation_gate_rechecks_the_cookie_after_slow_credentials(se
     assert _session_cookie_headers(answered["response"]) == []
 
 
-def test_a_sign_in_that_overlaps_an_unrelated_revocation_still_succeeds(server, monkeypatch):
+def test_a_sign_in_that_overlaps_an_unrelated_revocation_still_succeeds(
+    server, monkeypatch
+):
     """A logout elsewhere moves the number but not the password: the sign-in is checked again."""
     from app.auth.generation import revoke_all_sessions
 
@@ -2018,7 +2276,9 @@ def test_a_sign_in_that_overlaps_an_unrelated_revocation_still_succeeds(server, 
     assert _document_embeds_key(_document_for(server, outcome["cookie"]))
 
 
-def test_a_sign_in_during_a_refused_password_save_is_not_kept(server, saveable, settled_disk, monkeypatch):
+def test_a_sign_in_during_a_refused_password_save_is_not_kept(
+    server, saveable, settled_disk, monkeypatch
+):
     """The proposed password is live in memory while the save runs, and gone when it is refused.
 
     A sign-in with it inside that window was stamped with the number the refused save
@@ -2048,7 +2308,9 @@ def test_a_sign_in_during_a_refused_password_save_is_not_kept(server, saveable, 
     saver.start()
     assert in_window.wait(10)
 
-    worker, outcome = _login_in_a_thread(server, "a different password", completed=checkpoint)
+    worker, outcome = _login_in_a_thread(
+        server, "a different password", completed=checkpoint
+    )
     assert checkpoint.wait(10)
     release.set()
     saver.join(10)
@@ -2057,11 +2319,14 @@ def test_a_sign_in_during_a_refused_password_save_is_not_kept(server, saveable, 
 
     assert refused == [True]
     assert outcome["response"].status_code == 403
-    assert outcome["cookie"] is None or not _document_embeds_key(_document_for(server, outcome["cookie"]))
+    assert outcome["cookie"] is None or not _document_embeds_key(
+        _document_for(server, outcome["cookie"])
+    )
 
 
-def test_a_password_hash_upgrade_does_not_overwrite_a_password_changed_since_the_check(server, saveable,
-                                                                                    monkeypatch):
+def test_a_password_hash_upgrade_does_not_overwrite_a_password_changed_since_the_check(
+    server, saveable, monkeypatch
+):
     """The upgrade stores a new hash of the password that was typed: only while that is still the stored one."""
     import hashlib
 
@@ -2141,7 +2406,9 @@ def test_the_document_is_never_stored_under_basic_auth(server, monkeypatch):
     _set_auth(type="basic")
     token = base64.b64encode(f"{USERNAME}:{PASSWORD}".encode()).decode()
 
-    response = _bare_client(server).get("/", headers={"Authorization": f"Basic {token}"})
+    response = _bare_client(server).get(
+        "/", headers={"Authorization": f"Basic {token}"}
+    )
 
     assert _document_embeds_key(response)
     assert "no-store" in response.headers["Cache-Control"]
@@ -2186,7 +2453,9 @@ def test_the_api_key_alone_opens_the_api(server):
 
 
 def test_a_wrong_api_key_is_refused(server):
-    response = _bare_client(server).get(STATUS_URL, headers={"X-API-KEY": API_KEY + "x"})
+    response = _bare_client(server).get(
+        STATUS_URL, headers={"X-API-KEY": API_KEY + "x"}
+    )
 
     assert response.status_code == 401
 
@@ -2207,7 +2476,9 @@ def test_a_signed_in_cookie_is_not_an_api_credential(server):
 def test_a_wrong_key_with_a_live_cookie_is_still_refused(server):
     cookie = _signed_in_cookie(server)
 
-    response = _bare_client(server).get(STATUS_URL, headers={**_with_cookie(cookie), "X-API-KEY": "nope"})
+    response = _bare_client(server).get(
+        STATUS_URL, headers={**_with_cookie(cookie), "X-API-KEY": "nope"}
+    )
 
     assert response.status_code == 401
 
@@ -2244,7 +2515,9 @@ def test_login_off_needs_no_cookie_and_sets_none(server, monkeypatch):
     assert "Set-Cookie" not in status.headers
 
 
-def test_basic_auth_still_wants_its_credentials_and_ignores_the_generation(server, monkeypatch):
+def test_basic_auth_still_wants_its_credentials_and_ignores_the_generation(
+    server, monkeypatch
+):
     import base64
 
     _set_auth(type="basic")
@@ -2253,11 +2526,15 @@ def test_basic_auth_still_wants_its_credentials_and_ignores_the_generation(serve
     token = base64.b64encode(f"{USERNAME}:{PASSWORD}".encode()).decode()
 
     assert client.get("/").status_code == 401
-    assert _document_embeds_key(client.get("/", headers={"Authorization": f"Basic {token}"}))
+    assert _document_embeds_key(
+        client.get("/", headers={"Authorization": f"Basic {token}"})
+    )
     assert client.get(STATUS_URL, headers={"X-API-KEY": API_KEY}).status_code == 200
 
 
-def test_basic_auth_logout_is_still_refused_and_revokes_nothing(server, monkeypatch, writes):
+def test_basic_auth_logout_is_still_refused_and_revokes_nothing(
+    server, monkeypatch, writes
+):
     _set_auth(type="basic")
 
     response = _logout(_bare_client(server))
@@ -2285,14 +2562,19 @@ def test_a_script_using_only_the_api_key_is_unaffected_by_revocations(server):
     _login(client)
     _logout(client)
 
-    assert _bare_client(server).get(STATUS_URL, headers={"X-API-KEY": API_KEY}).status_code == 200
+    assert (
+        _bare_client(server).get(STATUS_URL, headers={"X-API-KEY": API_KEY}).status_code
+        == 200
+    )
     assert _bare_client(server).get(f"{STATUS_URL}?apikey={API_KEY}").status_code == 200
 
 
 def _connect_gate(app, cookie, auth=None):
     from app.app import _authorize_socket_connection
 
-    with app.test_request_context("/api/socket.io/", headers=_with_cookie(cookie) if cookie else {}):
+    with app.test_request_context(
+        "/api/socket.io/", headers=_with_cookie(cookie) if cookie else {}
+    ):
         return _authorize_socket_connection(auth)
 
 
@@ -2334,7 +2616,14 @@ def test_anything_else_in_a_revoked_session_goes_with_it(server):
     copy = _cookie_value(client)
     _logout(client)
 
-    assert json.loads(_bare_client(server).get("/_keys", headers=_with_cookie(copy)).get_data(as_text=True)) == []
+    assert (
+        json.loads(
+            _bare_client(server)
+            .get("/_keys", headers=_with_cookie(copy))
+            .get_data(as_text=True)
+        )
+        == []
+    )
 
 
 def test_a_session_without_a_sign_in_still_works_after_a_revocation(server):

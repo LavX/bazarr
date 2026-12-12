@@ -153,5 +153,3 @@ export const SubtitleDownloadModal = withModal(
     title: "Download subtitles",
   },
 );
-
-export default SubtitleDownloadForm;

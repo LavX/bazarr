@@ -9,6 +9,7 @@ for every engine.
 
 Pure functions. Nothing here imports a translation service.
 """
+
 from __future__ import annotations
 
 import re
@@ -38,7 +39,9 @@ _ALLOWED_TAG = re.compile(r"</?[ibus]>", re.IGNORECASE)
 # A line break inside a cue is "\n". "\r" (an engine that answers with CRLF) and a tab are ordinary
 # whitespace in a subtitle, so they are not control characters here.
 _ALLOWED_WHITESPACE = frozenset("\n\r\t")
-_FORBIDDEN_FORMAT = frozenset("\u2028\u2029\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069")
+_FORBIDDEN_FORMAT = frozenset(
+    "\u2028\u2029\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069"
+)
 
 
 @dataclass(frozen=True)
@@ -61,7 +64,10 @@ class CheckResult:
 
 
 def length_limit(source_line: str) -> int:
-    return min(ABSOLUTE_LENGTH_LIMIT, max(MIN_LENGTH_LIMIT, MAX_LENGTH_FACTOR * len(source_line)))
+    return min(
+        ABSOLUTE_LENGTH_LIMIT,
+        max(MIN_LENGTH_LIMIT, MAX_LENGTH_FACTOR * len(source_line)),
+    )
 
 
 def _control_characters(text: str) -> list[str]:
@@ -100,7 +106,9 @@ def _disallowed_tags(source: str, text: str) -> list[str]:
     return found
 
 
-def check_line(source_line: str, output_line: str, index: int | None = None) -> list[Violation]:
+def check_line(
+    source_line: str, output_line: str, index: int | None = None
+) -> list[Violation]:
     """The violations of one output line against its input line."""
     problems = []
     if not isinstance(output_line, str):
@@ -108,21 +116,42 @@ def check_line(source_line: str, output_line: str, index: int | None = None) -> 
     if source_line.strip() and not output_line.strip():
         problems.append(Violation("empty", "a line with text came back empty", index))
     if len(output_line) > length_limit(source_line):
-        problems.append(Violation(
-            "too_long", f"a line is {len(output_line)} characters, over its limit of {length_limit(source_line)}", index))
+        problems.append(
+            Violation(
+                "too_long",
+                f"a line is {len(output_line)} characters, over its limit of {length_limit(source_line)}",
+                index,
+            )
+        )
     if _control_characters(output_line):
-        problems.append(Violation("control_character", "a line holds a control character", index))
+        problems.append(
+            Violation("control_character", "a line holds a control character", index)
+        )
     disallowed = _disallowed_tags(source_line, output_line)
     if disallowed:
-        problems.append(Violation("disallowed_tag", f"a line holds a tag that is not allowed: {disallowed[0]}", index))
+        problems.append(
+            Violation(
+                "disallowed_tag",
+                f"a line holds a tag that is not allowed: {disallowed[0]}",
+                index,
+            )
+        )
     return problems
 
 
-def check_output(source_lines: Sequence[str], output_lines: Sequence[str]) -> CheckResult:
+def check_output(
+    source_lines: Sequence[str], output_lines: Sequence[str]
+) -> CheckResult:
     """Check an engine's whole answer against the lines it was sent."""
     if len(source_lines) != len(output_lines):
-        return CheckResult((Violation(
-            "line_count", f"{len(output_lines)} lines came back for {len(source_lines)} sent"),))
+        return CheckResult(
+            (
+                Violation(
+                    "line_count",
+                    f"{len(output_lines)} lines came back for {len(source_lines)} sent",
+                ),
+            )
+        )
     violations: list[Violation] = []
     for index, (source_line, output_line) in enumerate(zip(source_lines, output_lines)):
         violations.extend(check_line(source_line, output_line, index))

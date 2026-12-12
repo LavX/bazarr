@@ -129,6 +129,7 @@ def persist_master_key(settings_obj=None) -> None:
         key = get_master_key(settings_obj)
         if key in _unpersisted_master_keys:
             from app.config import write_config
+
             try:
                 if write_config() is not True:
                     raise ValueError
@@ -207,7 +208,7 @@ def decrypt_secret(value, master_key: str = None) -> str:
     if master_key is None:
         master_key = get_master_key()
 
-    payload_text = value[len(SECRET_MARKER_PREFIX):]
+    payload_text = value[len(SECRET_MARKER_PREFIX) :]
 
     # Current format: Fernet (AES-128-CBC + HMAC-SHA256, authenticated).
     try:

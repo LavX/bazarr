@@ -27,7 +27,9 @@ CATALOG_SCOPES = frozenset({CATALOG_SCOPE_PROVIDERS, CATALOG_SCOPE_PLUGINS})
 
 OFFICIAL_CATALOG_SOURCE_ID = "official"
 OFFICIAL_CATALOG_SOURCE_NAME = "Official Bazarr Provider Catalog"
-DEFAULT_OFFICIAL_CATALOG_URL = "https://github.com/LavX/bazarr-provider-catalog/blob/main/catalog.json"
+DEFAULT_OFFICIAL_CATALOG_URL = (
+    "https://github.com/LavX/bazarr-provider-catalog/blob/main/catalog.json"
+)
 # A self-hosted build can point either official source at a fork of its catalog,
 # for example https://github.com/<owner>/bazarr-provider-catalog/blob/beta/catalog.json.
 # The fork then takes that official catalog's place: its entries are trusted, may
@@ -38,13 +40,17 @@ OFFICIAL_CATALOG_URL_ENV = "BAZARR_PROVIDER_HUB_CATALOG_URL"
 
 OFFICIAL_PLUGIN_CATALOG_SOURCE_ID = "official_plugins"
 OFFICIAL_PLUGIN_CATALOG_SOURCE_NAME = "Official Bazarr Plugin Catalog"
-DEFAULT_OFFICIAL_PLUGIN_CATALOG_URL = "https://github.com/LavX/bazarr-plugin-catalog/blob/main/catalog.json"
+DEFAULT_OFFICIAL_PLUGIN_CATALOG_URL = (
+    "https://github.com/LavX/bazarr-plugin-catalog/blob/main/catalog.json"
+)
 OFFICIAL_PLUGIN_CATALOG_URL_ENV = "BAZARR_PLUGIN_HUB_CATALOG_URL"
 
-OFFICIAL_CATALOG_SOURCE_IDS = frozenset({
-    OFFICIAL_CATALOG_SOURCE_ID,
-    OFFICIAL_PLUGIN_CATALOG_SOURCE_ID,
-})
+OFFICIAL_CATALOG_SOURCE_IDS = frozenset(
+    {
+        OFFICIAL_CATALOG_SOURCE_ID,
+        OFFICIAL_PLUGIN_CATALOG_SOURCE_ID,
+    }
+)
 _CATALOG_FILE_NAME = "catalog.json"
 
 
@@ -69,16 +75,23 @@ def _official_catalog_url(
         or parts[2] not in ("blob", "raw")
     ):
         # A typo must not stop Bazarr+ from starting; the upstream catalog keeps serving.
-        logger.error("%s must be a GitHub file URL such as "
-                     "https://github.com/<owner>/<repo>/blob/<branch>/catalog.json; using %s",
-                     env_var, default_url)
+        logger.error(
+            "%s must be a GitHub file URL such as "
+            "https://github.com/<owner>/<repo>/blob/<branch>/catalog.json; using %s",
+            env_var,
+            default_url,
+        )
         return default_url
     if len(parts) != 5 or parts[4] != _CATALOG_FILE_NAME:
         # The catalog sits at the root of its repository, so anything longer is a branch with a "/" in its
         # name, which the URL cannot tell apart from a folder: only its first part would be read as the branch.
-        logger.error("%s must name catalog.json at the root of a branch whose name has no \"/\"; to read a "
-                     "branch such as feat/<name>, point it at main and pick the branch with Dev mode on the "
-                     "official catalog source; using %s", env_var, default_url)
+        logger.error(
+            '%s must name catalog.json at the root of a branch whose name has no "/"; to read a '
+            "branch such as feat/<name>, point it at main and pick the branch with Dev mode on the "
+            "official catalog source; using %s",
+            env_var,
+            default_url,
+        )
         return default_url
     return url
 
@@ -89,17 +102,24 @@ def _catalog_repo(url: str) -> str:
 
 
 OFFICIAL_CATALOG_URL = _official_catalog_url(
-    env_var=OFFICIAL_CATALOG_URL_ENV, default_url=DEFAULT_OFFICIAL_CATALOG_URL)
+    env_var=OFFICIAL_CATALOG_URL_ENV, default_url=DEFAULT_OFFICIAL_CATALOG_URL
+)
 OFFICIAL_CATALOG_REPO = _catalog_repo(OFFICIAL_CATALOG_URL)
 # Whether the official provider source reads a fork.
 OFFICIAL_CATALOG_IS_FORK = (
-    OFFICIAL_CATALOG_REPO.casefold() != _catalog_repo(DEFAULT_OFFICIAL_CATALOG_URL).casefold())
+    OFFICIAL_CATALOG_REPO.casefold()
+    != _catalog_repo(DEFAULT_OFFICIAL_CATALOG_URL).casefold()
+)
 
 OFFICIAL_PLUGIN_CATALOG_URL = _official_catalog_url(
-    env_var=OFFICIAL_PLUGIN_CATALOG_URL_ENV, default_url=DEFAULT_OFFICIAL_PLUGIN_CATALOG_URL)
+    env_var=OFFICIAL_PLUGIN_CATALOG_URL_ENV,
+    default_url=DEFAULT_OFFICIAL_PLUGIN_CATALOG_URL,
+)
 OFFICIAL_PLUGIN_CATALOG_REPO = _catalog_repo(OFFICIAL_PLUGIN_CATALOG_URL)
 OFFICIAL_PLUGIN_CATALOG_IS_FORK = (
-    OFFICIAL_PLUGIN_CATALOG_REPO.casefold() != _catalog_repo(DEFAULT_OFFICIAL_PLUGIN_CATALOG_URL).casefold())
+    OFFICIAL_PLUGIN_CATALOG_REPO.casefold()
+    != _catalog_repo(DEFAULT_OFFICIAL_PLUGIN_CATALOG_URL).casefold()
+)
 
 
 def is_official_catalog_source(source_id: Any) -> bool:
@@ -107,7 +127,11 @@ def is_official_catalog_source(source_id: Any) -> bool:
 
 
 def official_catalog_source_id_for_kind(kind: str | None) -> str:
-    return OFFICIAL_CATALOG_SOURCE_ID if not kind or kind == SUBTITLE_PROVIDER else OFFICIAL_PLUGIN_CATALOG_SOURCE_ID
+    return (
+        OFFICIAL_CATALOG_SOURCE_ID
+        if not kind or kind == SUBTITLE_PROVIDER
+        else OFFICIAL_PLUGIN_CATALOG_SOURCE_ID
+    )
 
 
 def official_catalog_repo_for(source_id: Any) -> str:
@@ -120,6 +144,8 @@ def official_catalog_is_fork_for(source_id: Any) -> bool:
     if source_id == OFFICIAL_PLUGIN_CATALOG_SOURCE_ID:
         return OFFICIAL_PLUGIN_CATALOG_IS_FORK
     return OFFICIAL_CATALOG_IS_FORK
+
+
 # Catalog entries read from the snapshot bundled in the image carry this origin.
 ORIGIN_BUNDLED = "bundled"
 # The trust reason of an official source whose catalog came from that snapshot.
@@ -247,6 +273,7 @@ def default_state() -> dict[str, Any]:
 def _default_state_file() -> Path:
     try:
         from app.get_args import args
+
         return Path(args.config_dir) / "provider_hub" / "state.json"
     except Exception:
         return Path("provider_hub") / "state.json"
@@ -327,17 +354,25 @@ def _keep_corrupt_copy(current: Path, content: bytes | None = None) -> Path | No
         os.replace(partial, target)
         return target
     except OSError:
-        logger.exception("Provider Hub: could not keep a copy of the unreadable state document")
+        logger.exception(
+            "Provider Hub: could not keep a copy of the unreadable state document"
+        )
         return None
 
 
-def _unreadable(current: Path, reason: str, content: bytes | None = None) -> StateCorruptError:
+def _unreadable(
+    current: Path, reason: str, content: bytes | None = None
+) -> StateCorruptError:
     kept = _keep_corrupt_copy(current, content)
     logger.error(
         "Provider Hub: the state document %s is unreadable (%s). A copy was kept at %s and nothing was written.",
-        current, reason, kept,
+        current,
+        reason,
+        kept,
     )
-    return StateCorruptError(f"the Provider Hub state document is unreadable ({reason})")
+    return StateCorruptError(
+        f"the Provider Hub state document is unreadable ({reason})"
+    )
 
 
 class StateNotReadyError(RuntimeError):
@@ -392,6 +427,7 @@ def _lock_file(handle) -> bool:
         import fcntl
     except ImportError:
         import msvcrt
+
         handle.seek(0)
         try:
             msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
@@ -410,6 +446,7 @@ def _unlock_file(handle) -> None:
         import fcntl
     except ImportError:
         import msvcrt
+
         handle.seek(0)
         msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
         return
@@ -446,11 +483,17 @@ def process_lock(path: Path, wait: float = _SNAPSHOT_LOCK_WAIT):
                 held = True
                 break
             if time.monotonic() >= deadline:
-                logger.warning("Provider Hub: timed out waiting for the lock %s", path.name)
+                logger.warning(
+                    "Provider Hub: timed out waiting for the lock %s", path.name
+                )
                 break
             time.sleep(0.02)
     except OSError as error:
-        logger.warning("Provider Hub: could not take the lock %s: %s", path.name, type(error).__name__)
+        logger.warning(
+            "Provider Hub: could not take the lock %s: %s",
+            path.name,
+            type(error).__name__,
+        )
     if held:
         held_here[key] = 1
     try:
@@ -492,7 +535,9 @@ def _write_snapshot(data: dict[str, Any]) -> None:
     try:
         write_state_file(data, state_file())
     except Exception as error:
-        logger.warning("Could not refresh the Provider Hub state file: %s", type(error).__name__)
+        logger.warning(
+            "Could not refresh the Provider Hub state file: %s", type(error).__name__
+        )
 
 
 def sync_snapshot() -> bool:
@@ -536,7 +581,9 @@ def write_state_file(data: dict[str, Any], current: Path) -> None:
     written file, and the rename keeps a reader from ever seeing one.
     """
     current.parent.mkdir(parents=True, exist_ok=True)
-    handle, name = tempfile.mkstemp(dir=current.parent, prefix=current.name + ".", suffix=".tmp")
+    handle, name = tempfile.mkstemp(
+        dir=current.parent, prefix=current.name + ".", suffix=".tmp"
+    )
     try:
         with os.fdopen(handle, "w", encoding="utf-8") as stream:
             json.dump(data, stream, indent=2, sort_keys=True)
@@ -621,14 +668,22 @@ def _listed_ids(text: str | None) -> set[str]:
         document = json.loads(text or "{}")
     except ValueError:
         return set()
-    installations = document.get("installations") if isinstance(document, dict) else None
+    installations = (
+        document.get("installations") if isinstance(document, dict) else None
+    )
     return set(installations) if isinstance(installations, dict) else set()
 
 
-def _database_step(compute: Callable[[], dict[str, Any]], mutate: Callable[[dict[str, Any]], Any] | None,
-                   written: list[dict[str, Any]], *, whole: bool = False,
-                   recovered: list[Any] | None = None, stored_text: str | None = None,
-                   connection=None) -> tuple[str, Any, Any]:
+def _database_step(
+    compute: Callable[[], dict[str, Any]],
+    mutate: Callable[[dict[str, Any]], Any] | None,
+    written: list[dict[str, Any]],
+    *,
+    whole: bool = False,
+    recovered: list[Any] | None = None,
+    stored_text: str | None = None,
+    connection=None,
+) -> tuple[str, Any, Any]:
     """The step of one database write: the dict the callers see, changed by ``mutate``, stored as document and releases.
 
     ``compute`` builds that dict from the stored text (it may raise); the stored
@@ -643,15 +698,23 @@ def _database_step(compute: Callable[[], dict[str, Any]], mutate: Callable[[dict
     stays in the tables until it is discarded on purpose.
     """
     from . import secret_paths, state_store
+
     data = compute()
-    rows = (state_store.read_release_rows(include_history=True) if connection is None
-            else releases.read_rows(connection, manifests=releases.RELEASE_STATES))
+    rows = (
+        state_store.read_release_rows(include_history=True)
+        if connection is None
+        else releases.read_rows(connection, manifests=releases.RELEASE_STATES)
+    )
     if not whole:
         data = releases.compose(data, rows)
     if whole:
         listed = _listed_ids(stored_text)
     else:
-        listed = set(data["installations"]) if isinstance(data.get("installations"), dict) else set()
+        listed = (
+            set(data["installations"])
+            if isinstance(data.get("installations"), dict)
+            else set()
+        )
     result = None
     if mutate is not None:
         with _editing("database", data):
@@ -660,18 +723,27 @@ def _database_step(compute: Callable[[], dict[str, Any]], mutate: Callable[[dict
     if plan.deletes:
         removed = set(plan.deletes)
         for row in rows:
-            ran = row["state"] in {releases.ACTIVE, releases.RETIRED, releases.DRAINING} or row.get("retired_at")
+            ran = row["state"] in {
+                releases.ACTIVE,
+                releases.RETIRED,
+                releases.DRAINING,
+            } or row.get("retired_at")
             if row["id"] in removed and ran:
                 release = releases.release_of(row)
-                secret_paths.remember_manifest(data, release.plugin_id, release.manifest)
+                secret_paths.remember_manifest(
+                    data, release.plugin_id, release.manifest
+                )
         if secret_paths.HISTORY_FIELD in data:
             stored[secret_paths.HISTORY_FIELD] = data[secret_paths.HISTORY_FIELD]
     written.append(data)
     return json.dumps(stored, sort_keys=True), result, state_store.StepExtra(plan, data)
 
 
-def _commit_to_database(step: Callable[[str], tuple[str, Any]], written: list[dict[str, Any]],
-                        retry_on_conflict: bool) -> Any:
+def _commit_to_database(
+    step: Callable[[str], tuple[str, Any]],
+    written: list[dict[str, Any]],
+    retry_on_conflict: bool,
+) -> Any:
     """Store the document ``step`` computes, then refresh the state.json copy.
 
     The commit and the copy happen under ``snapshot_lock``, so the copy always
@@ -684,10 +756,16 @@ def _commit_to_database(step: Callable[[str], tuple[str, Any]], written: list[di
         if held:
             _write_snapshot(written[-1])
         else:
-            logger.warning("Provider Hub: the state file copy was not refreshed, another writer holds its lock")
+            logger.warning(
+                "Provider Hub: the state file copy was not refreshed, another writer holds its lock"
+            )
 
     result = state_store.update_document(
-        step, around=snapshot_lock, after_commit=publish, retry_on_conflict=retry_on_conflict)
+        step,
+        around=snapshot_lock,
+        after_commit=publish,
+        retry_on_conflict=retry_on_conflict,
+    )
     _bump_version()
     return result
 
@@ -742,7 +820,9 @@ def mutate_state(
             save_state(data, path)
             return result
         if _DATABASE_HELD:
-            raise StateNotReadyError("the Provider Hub state is read-only until the database is open")
+            raise StateNotReadyError(
+                "the Provider Hub state is read-only until the database is open"
+            )
 
         def step(text: str) -> tuple[str, Any, Any]:
             recovered: list[Any] = []
@@ -772,14 +852,20 @@ def mutate_state_with_settings(mutator):
         written = []
 
         def step(text, connection):
-            return _database_step(lambda: _normalized_state(_stored_document(text)),
-                                  lambda data: mutator(data, connection), written, connection=connection)
+            return _database_step(
+                lambda: _normalized_state(_stored_document(text)),
+                lambda data: mutator(data, connection),
+                written,
+                connection=connection,
+            )
 
         def publish(held):
             if held:
                 _write_snapshot(written[-1])
 
-        result = state_store.update_document_with_settings(step, around=snapshot_lock, after_commit=publish)
+        result = state_store.update_document_with_settings(
+            step, around=snapshot_lock, after_commit=publish
+        )
         if result:
             _bump_version()
         return result
@@ -800,7 +886,9 @@ def _read_document(current: Path) -> dict[str, Any] | None:
         # Every document this module writes carries the inventory. One without
         # it is damaged: normalising it would fill in an empty inventory that
         # reads as "nothing is installed" and is then saved as such.
-        raise _unreadable(current, "the installation inventory is missing or not an object")
+        raise _unreadable(
+            current, "the installation inventory is missing or not an object"
+        )
     return data
 
 
@@ -828,7 +916,9 @@ def mutate_state_checked(
             save_state(data, path)
             return result
         if _DATABASE_HELD:
-            raise StateNotReadyError("the Provider Hub state is read-only until the database is open")
+            raise StateNotReadyError(
+                "the Provider Hub state is read-only until the database is open"
+            )
 
         def step(text: str) -> tuple[str, Any, Any]:
             def compute() -> dict[str, Any]:
@@ -837,9 +927,16 @@ def mutate_state_checked(
             # The check runs on the document as stored, as before: the releases are
             # put back into it first, so a check that reads a row sees it whole.
             from . import state_store
+
             checked = _stored_document(text)
-            releases.compose(checked, [row for row in state_store.read_release_rows()
-                                       if row["state"] in releases.SLOT_STATES])
+            releases.compose(
+                checked,
+                [
+                    row
+                    for row in state_store.read_release_rows()
+                    if row["state"] in releases.SLOT_STATES
+                ],
+            )
             validate(checked)
             return _database_step(compute, mutator, written)
 
@@ -867,7 +964,9 @@ def _stored_document(text: str) -> dict[str, Any]:
     if not isinstance(data, dict):
         raise _unreadable(current, "the root is not an object", content)
     if not isinstance(data.get("installations"), dict):
-        raise _unreadable(current, "the installation inventory is missing or not an object", content)
+        raise _unreadable(
+            current, "the installation inventory is missing or not an object", content
+        )
     return data
 
 
@@ -895,6 +994,7 @@ def read_state_document(path: str | os.PathLike[str] | None = None) -> dict[str,
                 raise FileNotFoundError(str(current))
             return _stored_document(current.read_text(encoding="utf-8"))
         from . import state_store
+
         _revision, text, rows = state_store.read_state()
         return releases.compose(_stored_document(text), rows)
     current = Path(path) if path is not None else state_file()
@@ -909,6 +1009,7 @@ def load_state(path: str | os.PathLike[str] | None = None) -> dict[str, Any]:
         if _DATABASE_HELD:
             return _snapshot_state(strict=False)
         from . import state_store
+
         _revision, text, rows = state_store.read_state()
         return releases.compose(_parse_document(text, strict=False), rows)
     current = Path(path) if path is not None else state_file()
@@ -935,6 +1036,7 @@ def load_state_strict(path: str | os.PathLike[str] | None = None) -> dict[str, A
         if _DATABASE_HELD:
             return _snapshot_state(strict=True)
         from . import state_store
+
         _revision, text, rows = state_store.read_state()
         return releases.compose(_normalized_state(_stored_document(text)), rows)
     current = Path(path) if path is not None else state_file()
@@ -973,7 +1075,8 @@ def _normalized_state(data: dict[str, Any]) -> dict[str, Any]:
             )
             official["trusted"] = bool(official.get("trusted"))
             if official.get("trust_reason") == RELEASE_FLOOR_TRUST_REASON and (
-                official.get("dev_ref") or not isinstance(official.get("floor_seed"), dict)
+                official.get("dev_ref")
+                or not isinstance(official.get("floor_seed"), dict)
             ):
                 # The floor vouches for the release's own catalog only: a source
                 # on a dev_ref, or one the seed never marked, cannot hold it.
@@ -990,7 +1093,9 @@ def _normalized_state(data: dict[str, Any]) -> dict[str, Any]:
             source["trusted"] = False
             if source.get("scope") not in CATALOG_SCOPES:
                 source["scope"] = CATALOG_SCOPE_PROVIDERS
-            if spoofs_official_catalog_source(source.get("id")) or spoofs_official_catalog_source(source.get("name")):
+            if spoofs_official_catalog_source(
+                source.get("id")
+            ) or spoofs_official_catalog_source(source.get("name")):
                 source["name"] = source_id
         if "dev_ref" not in source:
             source["dev_ref"] = None
@@ -1041,19 +1146,28 @@ def _normalized_state(data: dict[str, Any]) -> dict[str, Any]:
                 and item.get("source_id") == OFFICIAL_CATALOG_SOURCE_ID
             ):
                 item["source_id"] = OFFICIAL_PLUGIN_CATALOG_SOURCE_ID
-    if TRANSLATOR_MIGRATION_SUPPRESSED in data and not isinstance(data[TRANSLATOR_MIGRATION_SUPPRESSED], dict):
+    if TRANSLATOR_MIGRATION_SUPPRESSED in data and not isinstance(
+        data[TRANSLATOR_MIGRATION_SUPPRESSED], dict
+    ):
         data[TRANSLATOR_MIGRATION_SUPPRESSED] = {}
     data.setdefault("plugin_envs", {})
     return data
 
 
-def save_state(data: dict[str, Any], path: str | os.PathLike[str] | None = None) -> None:
+def save_state(
+    data: dict[str, Any], path: str | os.PathLike[str] | None = None
+) -> None:
     with state_write_lock():
         if not _uses_file(path):
             if _DATABASE_HELD:
-                raise StateNotReadyError("the Provider Hub state is read-only until the database is open")
+                raise StateNotReadyError(
+                    "the Provider Hub state is read-only until the database is open"
+                )
+
             def step(_stored: str) -> tuple[str, Any, Any]:
-                return _database_step(lambda: data, None, [], whole=True, stored_text=_stored)
+                return _database_step(
+                    lambda: data, None, [], whole=True, stored_text=_stored
+                )
 
             _commit_to_database(step, [data], True)
             return
@@ -1062,8 +1176,9 @@ def save_state(data: dict[str, Any], path: str | os.PathLike[str] | None = None)
         _bump_version()
 
 
-def _installation_from_row(provider_id: str, item: dict[str, Any],
-                          manifest: dict[str, Any]) -> ProviderHubInstallation:
+def _installation_from_row(
+    provider_id: str, item: dict[str, Any], manifest: dict[str, Any]
+) -> ProviderHubInstallation:
     """One installation row as the typed record the callers walk."""
     return ProviderHubInstallation(
         provider_id=str(item.get("provider_id") or provider_id),
@@ -1082,7 +1197,8 @@ def _installation_from_row(provider_id: str, item: dict[str, Any],
         origin=str(item.get("origin") or "catalog"),
         source_id=item.get("source_id"),
         kind=kind_of(item),
-        needs_repair=bool(item.get("needs_repair", False)), active_data_key=item.get("active_data_key"),
+        needs_repair=bool(item.get("needs_repair", False)),
+        active_data_key=item.get("active_data_key"),
         active_signed_seed=item.get(releases.ACTIVE_SIGNED_SEED) is True,
     )
 
@@ -1106,8 +1222,12 @@ def active_installations(
             continue
         if kind is not None and kind_of(item) != kind:
             continue
-        if (item.get("state") != "active" or item.get("pending_restart") or item.get("blocked")
-                or provider_restore_pending(item)):
+        if (
+            item.get("state") != "active"
+            or item.get("pending_restart")
+            or item.get("blocked")
+            or provider_restore_pending(item)
+        ):
             continue
         manifest = item.get("manifest")
         if not isinstance(manifest, dict):
@@ -1167,8 +1287,12 @@ def running_installations(
         if kind is not None and kind_of(item) != kind:
             continue
         # A plugin held back at boot because what it relies on is not running does not run.
-        if (not item.get("active_version") or item.get("blocked") or provider_restore_pending(item)
-                or (kind_of(item) == TRANSLATOR and item.get(PENDING_HOOK))):
+        if (
+            not item.get("active_version")
+            or item.get("blocked")
+            or provider_restore_pending(item)
+            or (kind_of(item) == TRANSLATOR and item.get(PENDING_HOOK))
+        ):
             continue
         # A removal that waits for no restart was detached while Bazarr+ ran: its row stays until its calls are
         # done, and nothing reads it as running.

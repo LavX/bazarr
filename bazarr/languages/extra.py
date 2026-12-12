@@ -15,6 +15,7 @@ Registration touches several structures that are built once at import:
                                          ".cnr" (subzero.language builds these from the
                                          pre-patch matrix when imported before this runs).
 """
+
 from __future__ import annotations
 
 import logging

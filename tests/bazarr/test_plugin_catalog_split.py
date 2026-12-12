@@ -1,5 +1,6 @@
 # coding=utf-8
 """Dual-catalog split coverage: separate official provider and plugin catalogs, scoping, counters, revocations, migration, and floor seeding."""
+
 import json
 
 import pytest
@@ -14,7 +15,12 @@ from plugin_platform_helpers import (
 )
 from provider_hub_state_engines import hub_engine, hub_store  # noqa: F401
 from signed_feed_helpers import HEAD, OLDER, SignedWorld
-from test_provider_hub import _AdvertisementResponse, _FakeResponse, _git_advertisement, _manifest
+from test_provider_hub import (
+    _AdvertisementResponse,
+    _FakeResponse,
+    _git_advertisement,
+    _manifest,
+)
 from test_provider_hub_floor import _builder as _floor_builder
 from test_provider_hub_signing import Keys
 
@@ -31,10 +37,14 @@ def split_client(monkeypatch, tmp_path, service_kind):
             response.status_code = 200
             response._content = b"[]"
             return response
-        raise AssertionError(f"Unexpected network access during split catalog tests: {url}")
+        raise AssertionError(
+            f"Unexpected network access during split catalog tests: {url}"
+        )
 
     monkeypatch.setattr(requests.Session, "request", no_network)
-    monkeypatch.setattr("app.check_update._fetch_repo_releases", lambda *args, **kwargs: [])
+    monkeypatch.setattr(
+        "app.check_update._fetch_repo_releases", lambda *args, **kwargs: []
+    )
     from api import api_bp
     from app.config import settings
 
@@ -45,7 +55,9 @@ def split_client(monkeypatch, tmp_path, service_kind):
             write_state(
                 tmp_path / "state.json",
                 catalog_sources={
-                    "official": verified_official_source(last_checked_at="2026-01-01T00:00:00Z"),
+                    "official": verified_official_source(
+                        last_checked_at="2026-01-01T00:00:00Z"
+                    ),
                     "official_plugins": verified_official_source(
                         id="official_plugins",
                         name="Official Bazarr Plugin Catalog",
@@ -98,13 +110,21 @@ def test_default_and_normalized_state_seed_both_official_sources_and_backfill_cu
 
     defaults = default_state()
     sources = defaults["catalog_sources"]
-    assert set(sources) == {OFFICIAL_CATALOG_SOURCE_ID, OFFICIAL_PLUGIN_CATALOG_SOURCE_ID}
+    assert set(sources) == {
+        OFFICIAL_CATALOG_SOURCE_ID,
+        OFFICIAL_PLUGIN_CATALOG_SOURCE_ID,
+    }
     assert sources[OFFICIAL_CATALOG_SOURCE_ID]["scope"] == CATALOG_SCOPE_PROVIDERS
     assert sources[OFFICIAL_PLUGIN_CATALOG_SOURCE_ID]["scope"] == CATALOG_SCOPE_PLUGINS
 
     legacy = {
         "catalog_sources": {
-            "official": {"id": "official", "name": "Official", "type": "github", "url": "https://example.invalid"},
+            "official": {
+                "id": "official",
+                "name": "Official",
+                "type": "github",
+                "url": "https://example.invalid",
+            },
             "community_custom": {
                 "id": "community_custom",
                 "name": "Community",
@@ -116,53 +136,118 @@ def test_default_and_normalized_state_seed_both_official_sources_and_backfill_cu
         "installations": {},
     }
     normalized = _normalized_state(legacy)
-    assert normalized["catalog_sources"][OFFICIAL_CATALOG_SOURCE_ID]["scope"] == CATALOG_SCOPE_PROVIDERS
-    assert normalized["catalog_sources"][OFFICIAL_PLUGIN_CATALOG_SOURCE_ID]["scope"] == CATALOG_SCOPE_PLUGINS
-    assert normalized["catalog_sources"]["community_custom"]["scope"] == CATALOG_SCOPE_PROVIDERS
+    assert (
+        normalized["catalog_sources"][OFFICIAL_CATALOG_SOURCE_ID]["scope"]
+        == CATALOG_SCOPE_PROVIDERS
+    )
+    assert (
+        normalized["catalog_sources"][OFFICIAL_PLUGIN_CATALOG_SOURCE_ID]["scope"]
+        == CATALOG_SCOPE_PLUGINS
+    )
+    assert (
+        normalized["catalog_sources"]["community_custom"]["scope"]
+        == CATALOG_SCOPE_PROVIDERS
+    )
 
 
-def test_catalog_routes_and_source_mutations_are_scoped_and_official_delete_is_refused(split_client):
+def test_catalog_routes_and_source_mutations_are_scoped_and_official_delete_is_refused(
+    split_client,
+):
     headers = {"X-API-KEY": API_KEY}
 
-    provider_catalog = split_client.get("/api/provider-hub/catalog", headers=headers).get_json()
-    plugin_catalog = split_client.get("/api/plugins/catalog", headers=headers).get_json()
+    provider_catalog = split_client.get(
+        "/api/provider-hub/catalog", headers=headers
+    ).get_json()
+    plugin_catalog = split_client.get(
+        "/api/plugins/catalog", headers=headers
+    ).get_json()
     assert [src["id"] for src in provider_catalog["sources"]] == ["official"]
-    assert [entry["provider_id"] for entry in provider_catalog["entries"]] == ["providerhub"]
+    assert [entry["provider_id"] for entry in provider_catalog["entries"]] == [
+        "providerhub"
+    ]
     assert [src["id"] for src in plugin_catalog["sources"]] == ["official_plugins"]
-    assert [entry["provider_id"] for entry in plugin_catalog["entries"]] == ["exampleservice"]
+    assert [entry["provider_id"] for entry in plugin_catalog["entries"]] == [
+        "exampleservice"
+    ]
 
     add_provider = split_client.post(
         "/api/provider-hub/catalog/sources",
         headers=headers,
-        json={"name": "custom_providers", "url": "https://github.com/example/p-cat/blob/main/catalog.json"},
+        json={
+            "name": "custom_providers",
+            "url": "https://github.com/example/p-cat/blob/main/catalog.json",
+        },
     )
     add_plugin = split_client.post(
         "/api/plugins/catalog/sources",
         headers=headers,
-        json={"name": "custom_plugins", "url": "https://github.com/example/g-cat/blob/main/catalog.json"},
+        json={
+            "name": "custom_plugins",
+            "url": "https://github.com/example/g-cat/blob/main/catalog.json",
+        },
     )
-    assert add_provider.status_code == 200 and add_provider.get_json()["scope"] == "providers"
+    assert (
+        add_provider.status_code == 200
+        and add_provider.get_json()["scope"] == "providers"
+    )
     assert add_plugin.status_code == 200 and add_plugin.get_json()["scope"] == "plugins"
 
-    assert {src["id"] for src in split_client.get("/api/provider-hub/catalog", headers=headers).get_json()["sources"]} == {
+    assert {
+        src["id"]
+        for src in split_client.get(
+            "/api/provider-hub/catalog", headers=headers
+        ).get_json()["sources"]
+    } == {
         "official",
         "custom_providers",
     }
-    assert {src["id"] for src in split_client.get("/api/plugins/catalog", headers=headers).get_json()["sources"]} == {
+    assert {
+        src["id"]
+        for src in split_client.get("/api/plugins/catalog", headers=headers).get_json()[
+            "sources"
+        ]
+    } == {
         "official_plugins",
         "custom_plugins",
     }
 
-    assert split_client.delete("/api/provider-hub/catalog/sources/official", headers=headers).status_code == 404
-    assert split_client.delete("/api/plugins/catalog/sources/official_plugins", headers=headers).status_code == 404
-    assert split_client.delete("/api/plugins/catalog/sources/official", headers=headers).status_code == 404
-    assert split_client.delete("/api/plugins/catalog/sources/custom_plugins", headers=headers).status_code == 204
-    assert [src["id"] for src in split_client.get("/api/plugins/catalog", headers=headers).get_json()["sources"]] == [
+    assert (
+        split_client.delete(
+            "/api/provider-hub/catalog/sources/official", headers=headers
+        ).status_code
+        == 404
+    )
+    assert (
+        split_client.delete(
+            "/api/plugins/catalog/sources/official_plugins", headers=headers
+        ).status_code
+        == 404
+    )
+    assert (
+        split_client.delete(
+            "/api/plugins/catalog/sources/official", headers=headers
+        ).status_code
+        == 404
+    )
+    assert (
+        split_client.delete(
+            "/api/plugins/catalog/sources/custom_plugins", headers=headers
+        ).status_code
+        == 204
+    )
+    assert [
+        src["id"]
+        for src in split_client.get("/api/plugins/catalog", headers=headers).get_json()[
+            "sources"
+        ]
+    ] == [
         "official_plugins",
     ]
 
 
-def test_list_catalog_auto_refresh_only_refreshes_in_scope_sources(tmp_path, monkeypatch):
+def test_list_catalog_auto_refresh_only_refreshes_in_scope_sources(
+    tmp_path, monkeypatch
+):
     from provider_hub.service import list_catalog
 
     requested = []
@@ -170,8 +255,12 @@ def test_list_catalog_auto_refresh_only_refreshes_in_scope_sources(tmp_path, mon
     def fake_get(url, timeout, **_kwargs):
         requested.append(url)
         if url.endswith("/info/refs?service=git-upload-pack"):
-            return _AdvertisementResponse(_git_advertisement([("c" * 40, "refs/heads/main")]))
-        return _FakeResponse({"providers": [{"manifest": _manifest(provider_id="scopedhub")}]})
+            return _AdvertisementResponse(
+                _git_advertisement([("c" * 40, "refs/heads/main")])
+            )
+        return _FakeResponse(
+            {"providers": [{"manifest": _manifest(provider_id="scopedhub")}]}
+        )
 
     monkeypatch.setattr("provider_hub.service.requests.get", fake_get)
     monkeypatch.setenv("BAZARR_PROVIDER_HUB_STATE", str(tmp_path / "state.json"))
@@ -213,11 +302,17 @@ def test_plugin_hub_catalog_url_env_overrides_only_official_plugins():
     )
 
 
-def test_per_source_feed_counters_and_revocations_preserve_legacy_and_enforce_union(tmp_path, monkeypatch):
+def test_per_source_feed_counters_and_revocations_preserve_legacy_and_enforce_union(
+    tmp_path, monkeypatch
+):
     from provider_hub import catalog_feed, revocation
     from provider_hub.catalog_feed import ChannelRecord
     from provider_hub.service import _revocation_refusal
-    from provider_hub.state import OFFICIAL_CATALOG_SOURCE_ID, OFFICIAL_PLUGIN_CATALOG_SOURCE_ID, default_state
+    from provider_hub.state import (
+        OFFICIAL_CATALOG_SOURCE_ID,
+        OFFICIAL_PLUGIN_CATALOG_SOURCE_ID,
+        default_state,
+    )
 
     monkeypatch.setenv("BAZARR_PROVIDER_HUB_STATE", str(tmp_path / "state.json"))
 
@@ -225,15 +320,24 @@ def test_per_source_feed_counters_and_revocations_preserve_legacy_and_enforce_un
     counter_path = catalog_feed.counter_file()
     counter_path.parent.mkdir(parents=True, exist_ok=True)
     counter_path.write_text(
-        json.dumps({"schema_version": 1, "channels": {"main": {"signed_version": 7, "key_file_version": 1}}}),
+        json.dumps(
+            {
+                "schema_version": 1,
+                "channels": {"main": {"signed_version": 7, "key_file_version": 1}},
+            }
+        ),
         encoding="utf-8",
     )
     catalog_feed.write_counter_file(
         {"main": ChannelRecord(12, 2)},
         source_id=OFFICIAL_PLUGIN_CATALOG_SOURCE_ID,
     )
-    assert catalog_feed.read_counter_file(OFFICIAL_CATALOG_SOURCE_ID) == {"main": ChannelRecord(7, 1)}
-    assert catalog_feed.read_counter_file(OFFICIAL_PLUGIN_CATALOG_SOURCE_ID) == {"main": ChannelRecord(12, 2)}
+    assert catalog_feed.read_counter_file(OFFICIAL_CATALOG_SOURCE_ID) == {
+        "main": ChannelRecord(7, 1)
+    }
+    assert catalog_feed.read_counter_file(OFFICIAL_PLUGIN_CATALOG_SOURCE_ID) == {
+        "main": ChannelRecord(12, 2)
+    }
 
     # Per-source revocation mirrors combine across both official catalogs for runtime enforcement.
     mirror_path = revocation.mirror_path()
@@ -244,7 +348,13 @@ def test_per_source_feed_counters_and_revocations_preserve_legacy_and_enforce_un
                 "channels": {
                     "main": {
                         "signed_version": 4,
-                        "entries": [{"id": "badprovider", "version": "1.0.0", "reason": "Provider leak"}],
+                        "entries": [
+                            {
+                                "id": "badprovider",
+                                "version": "1.0.0",
+                                "reason": "Provider leak",
+                            }
+                        ],
                     }
                 },
             }
@@ -255,32 +365,54 @@ def test_per_source_feed_counters_and_revocations_preserve_legacy_and_enforce_un
         {
             "main": revocation.ChannelList(
                 signed_version=9,
-                entries=revocation.parse([{"id": "badplugin", "version": "2.0.0", "reason": "Plugin bug"}]),
+                entries=revocation.parse(
+                    [{"id": "badplugin", "version": "2.0.0", "reason": "Plugin bug"}]
+                ),
             )
         },
         source_id=OFFICIAL_PLUGIN_CATALOG_SOURCE_ID,
     )
     state = default_state()
-    enforced = {(item.plugin_id, item.version) for item in revocation.runtime_entries(state)}
+    enforced = {
+        (item.plugin_id, item.version) for item in revocation.runtime_entries(state)
+    }
     assert enforced == {("badprovider", "1.0.0"), ("badplugin", "2.0.0")}
     assert "Provider leak" in (_revocation_refusal(state, "badprovider", "1.0.0") or "")
     assert "Plugin bug" in (_revocation_refusal(state, "badplugin", "2.0.0") or "")
 
 
 def test_rc_migration_rebinds_non_provider_history_for_rollback_and_allows_legacy_ancestry_until_update(
-    hub_store, hub_engine, tmp_path, monkeypatch, service_kind  # noqa: F811
+    hub_store,  # noqa: F811
+    hub_engine,  # noqa: F811
+    tmp_path,
+    monkeypatch,
+    service_kind,
 ):
     from provider_hub import catalog_feed, releases, service, state, state_store
 
     root = tmp_path / "provider_hub"
     monkeypatch.setattr(state, "state_file", lambda: root / "state.json")
-    monkeypatch.setattr(catalog_feed, "counter_file", lambda: root / "plugins" / catalog_feed.COUNTER_FILE_NAME)
+    monkeypatch.setattr(
+        catalog_feed,
+        "counter_file",
+        lambda: root / "plugins" / catalog_feed.COUNTER_FILE_NAME,
+    )
     monkeypatch.setattr("provider_hub.consent.sandbox_status", lambda: {})
 
     prev = service_manifest("rcservice", "1.0.0")
-    prev["source"] = {"type": "github", "repo": "LavX/bazarr-provider-catalog", "ref": "main", "commit": OLDER}
+    prev["source"] = {
+        "type": "github",
+        "repo": "LavX/bazarr-provider-catalog",
+        "ref": "main",
+        "commit": OLDER,
+    }
     curr = service_manifest("rcservice", "2.0.0")
-    curr["source"] = {"type": "github", "repo": "LavX/bazarr-provider-catalog", "ref": "main", "commit": OLDER}
+    curr["source"] = {
+        "type": "github",
+        "repo": "LavX/bazarr-provider-catalog",
+        "ref": "main",
+        "commit": OLDER,
+    }
     bundles = {}
     interps = {}
     for manifest in (prev, curr):
@@ -313,10 +445,20 @@ def test_rc_migration_rebinds_non_provider_history_for_rollback_and_allows_legac
                 "active_path": bundles["1.0.0"],
                 "python_path": interps["1.0.0"],
                 "manifest": prev,
-                "previous_source": {"source_id": "official", "origin": "catalog", "source_bound": True},
+                "previous_source": {
+                    "source_id": "official",
+                    "origin": "catalog",
+                    "source_bound": True,
+                },
             }
         },
-        "kept_data": {"rcservice": {"kind": SERVICE_KIND, "source_id": "official", "origin": "catalog"}},
+        "kept_data": {
+            "rcservice": {
+                "kind": SERVICE_KIND,
+                "source_id": "official",
+                "origin": "catalog",
+            }
+        },
         "jobs": [],
     }
     state.save_state(doc)
@@ -334,7 +476,10 @@ def test_rc_migration_rebinds_non_provider_history_for_rollback_and_allows_legac
     assert row["source_id"] == "official_plugins"
     assert row["previous_source"]["source_id"] == "official_plugins"
     assert loaded["kept_data"]["rcservice"]["source_id"] == "official_plugins"
-    assert state_store.list_releases("rcservice", states=(releases.RETIRED,))[0].source_id == "official"
+    assert (
+        state_store.list_releases("rcservice", states=(releases.RETIRED,))[0].source_id
+        == "official"
+    )
 
     # Legacy OFFICIAL_CATALOG_REPO ancestry grace keeps trusted=True across an offline/split refresh
     # as long as OLDER is an ancestor on LavX/bazarr-provider-catalog.
@@ -353,7 +498,10 @@ def test_rc_migration_rebinds_non_provider_history_for_rollback_and_allows_legac
         confirmation_identity=preview["confirmation_identity"],
     )
     assert result.outcome == service.ACTIVATED and result.version == "1.0.0"
-    assert state.load_state()["installations"]["rcservice"]["source_id"] == "official_plugins"
+    assert (
+        state.load_state()["installations"]["rcservice"]["source_id"]
+        == "official_plugins"
+    )
 
 
 def test_plugin_catalog_floor_is_separate_from_provider_floor_and_seeds_signed_plugins(
@@ -361,7 +509,11 @@ def test_plugin_catalog_floor_is_separate_from_provider_floor_and_seeds_signed_p
 ):
     from provider_hub import floor, signing_roots
     from provider_hub.service import refresh_catalog
-    from provider_hub.state import OFFICIAL_PLUGIN_CATALOG_REPO, OFFICIAL_PLUGIN_CATALOG_SOURCE_ID, load_state
+    from provider_hub.state import (
+        OFFICIAL_PLUGIN_CATALOG_REPO,
+        OFFICIAL_PLUGIN_CATALOG_SOURCE_ID,
+        load_state,
+    )
 
     keys = Keys()
     monkeypatch.setattr(signing_roots, "SIGNING_ROOTS", dict(keys.roots))
@@ -370,7 +522,9 @@ def test_plugin_catalog_floor_is_separate_from_provider_floor_and_seeds_signed_p
     builder = _floor_builder()
     commit = HEAD
     payload = b"class Plugin: pass\n"
-    manifest = service_manifest("sampleplug", "1.0.0", file_payloads={"service.py": payload})
+    manifest = service_manifest(
+        "sampleplug", "1.0.0", file_payloads={"service.py": payload}
+    )
     from test_provider_hub_floor import _signed_files
 
     signed_map = _signed_files(
@@ -381,12 +535,18 @@ def test_plugin_catalog_floor_is_separate_from_provider_floor_and_seeds_signed_p
     )
     data = {
         "catalog.json": json.dumps(
-            {"schema_version": 2, "providers": [], "plugins": [{"manifest": manifest}]}, indent=1
+            {"schema_version": 2, "providers": [], "plugins": [{"manifest": manifest}]},
+            indent=1,
         ).encode(),
         "plugins/sampleplug/service.py": payload,
         **signed_map,
     }
-    lock = {"lock_version": 1, "repo": OFFICIAL_PLUGIN_CATALOG_REPO, "branch": "main", "commit": commit}
+    lock = {
+        "lock_version": 1,
+        "repo": OFFICIAL_PLUGIN_CATALOG_REPO,
+        "branch": "main",
+        "commit": commit,
+    }
     plugin_floor_dir = tmp_path / "plugin_catalog_floor"
     builder.write_floor(lock, data, plugin_floor_dir)
 
@@ -405,12 +565,20 @@ def test_plugin_catalog_floor_is_separate_from_provider_floor_and_seeds_signed_p
     src = after["catalog_sources"][OFFICIAL_PLUGIN_CATALOG_SOURCE_ID]
     assert src["catalog_status"] == floor.CATALOG_STATUS_BUNDLED
     assert src["trusted"] is True
-    entries = [e for e in after["catalog_entries"].values() if e["source"] == OFFICIAL_PLUGIN_CATALOG_SOURCE_ID]
+    entries = [
+        e
+        for e in after["catalog_entries"].values()
+        if e["source"] == OFFICIAL_PLUGIN_CATALOG_SOURCE_ID
+    ]
     assert [e["provider_id"] for e in entries] == ["sampleplug"]
 
 
 def test_pre_split_staged_rollback_and_abandoned_community_stage_preserve_official_plugins_ownership(
-    hub_store, hub_engine, tmp_path, monkeypatch, service_kind  # noqa: F811
+    hub_store,  # noqa: F811
+    hub_engine,  # noqa: F811
+    tmp_path,
+    monkeypatch,
+    service_kind,
 ):
     from provider_hub import catalog_feed, releases, service, state, state_store
     from provider_hub.kinds import ATTACH_ON_RESTART
@@ -418,7 +586,11 @@ def test_pre_split_staged_rollback_and_abandoned_community_stage_preserve_offici
     monkeypatch.setattr(service_kind, "attach_policy", ATTACH_ON_RESTART)
     root = tmp_path / "provider_hub"
     monkeypatch.setattr(state, "state_file", lambda: root / "state.json")
-    monkeypatch.setattr(catalog_feed, "counter_file", lambda: root / "plugins" / catalog_feed.COUNTER_FILE_NAME)
+    monkeypatch.setattr(
+        catalog_feed,
+        "counter_file",
+        lambda: root / "plugins" / catalog_feed.COUNTER_FILE_NAME,
+    )
     monkeypatch.setattr("provider_hub.consent.sandbox_status", lambda: {})
 
     prev = service_manifest("migratedsvc", "1.0.0")
@@ -470,18 +642,29 @@ def test_pre_split_staged_rollback_and_abandoned_community_stage_preserve_offici
 
     # Simulate a pre-split rollback binding hashed under "official" and written straight into DB + release row.
     pre_row = {**base_doc["installations"]["migratedsvc"], "source_id": "official"}
-    pre_state = {"catalog_sources": {"official": verified_official_source()}, **base_doc}
+    pre_state = {
+        "catalog_sources": {"official": verified_official_source()},
+        **base_doc,
+    }
     retired = state_store.list_releases("migratedsvc", states=(releases.RETIRED,))[0]
     active_slot = state_store.list_releases("migratedsvc", states=(releases.ACTIVE,))[0]
     active_identity = service._rollback_hash(
         (
             [pre_row.get(k) for k in service._ROLLBACK_ACTIVE_FIELDS],
-            (active_slot.id, active_slot.created_at, "official", active_slot.origin, active_slot.catalog_registration),
+            (
+                active_slot.id,
+                active_slot.created_at,
+                "official",
+                active_slot.origin,
+                active_slot.catalog_registration,
+            ),
         )
     )
     binding = {
         "release_id": retired.id,
-        "confirmation_identity": service._rollback_confirmation(pre_state, pre_row, retired, legacy_source="official"),
+        "confirmation_identity": service._rollback_confirmation(
+            pre_state, pre_row, retired, legacy_source="official"
+        ),
         "source_binding": service._rollback_source_binding(pre_state, pre_row),
         "active_identity": active_identity,
     }
@@ -533,7 +716,9 @@ def test_pre_split_staged_rollback_and_abandoned_community_stage_preserve_offici
     )
     state.save_state(comm_doc)
     after_abandon = state.load_state()
-    service._restore_active_source(after_abandon, "migratedsvc", after_abandon["installations"]["migratedsvc"])
+    service._restore_active_source(
+        after_abandon, "migratedsvc", after_abandon["installations"]["migratedsvc"]
+    )
     restored_row = after_abandon["installations"]["migratedsvc"]
     assert restored_row["source_id"] == "official_plugins"
     assert restored_row["trusted"] is True

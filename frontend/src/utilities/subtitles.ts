@@ -131,7 +131,7 @@ export function buildComparableSubtitleVariantKey(subtitle: Subtitle): string {
   const variants = modifiers
     .map((modifier) => modifier.toLowerCase())
     .filter((modifier) => !syncOutputLanguageModifiers.includes(modifier))
-    .sort();
+    .sort((a, b) => a.localeCompare(b));
 
   return [base, ...variants].join(":");
 }

@@ -1,7 +1,8 @@
 declare namespace FormType {
   interface ModifyItem {
     id: number[];
-    profileid: (number | null)[];
+    profileid?: (number | null)[];
+    whisper_fallback?: (boolean | null)[];
   }
 
   type SeriesAction = OneSeriesAction | SearchWantedAction | ScanWantedAction;
@@ -33,6 +34,10 @@ declare namespace FormType {
     language: string;
     hi: boolean;
     forced: boolean;
+  }
+
+  interface WhisperTranscribe extends Subtitle {
+    translate: boolean;
   }
 
   interface UploadSubtitle extends Subtitle {

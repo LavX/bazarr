@@ -16,6 +16,75 @@ ENGLISH = Language("eng")
 SPANISH = (Language("spa"), Language("spa", "MX"))
 
 
+_NON_WORD_ONLY_CHARS = frozenset("_-.:<>~\"'")
+_RTL_LEAD_CHARS = frozenset(".!?:'-,")
+
+
+def _strip_non_word_only(content):
+    if not content or any(c.isalnum() for c in content) or not any(c in _NON_WORD_ONLY_CHARS for c in content):
+        return content
+    if "_" in content:
+        start = content.find("_")
+        end = content.rfind("_") + 1
+        if any(c not in _NON_WORD_ONLY_CHARS for c in content[start:end]):
+            return content
+    return ""
+
+
+def _replace_spaces_in_numbers(match):
+    text = match.group(1)
+    idx = 0
+    while idx < len(text) and not text[idx].isspace():
+        idx += 1
+    while idx < len(text) and text[idx].isspace():
+        idx += 1
+    last_digit = -1
+    for pos in range(len(text) - 1, idx - 1, -1):
+        if text[pos].isdigit():
+            last_digit = pos
+            break
+    if last_digit == -1:
+        return text
+    body = text[:last_digit + 1]
+    suffix = text[last_digit + 1:]
+    return (body.replace(" ", "") if body.count(" ") == 1 else body) + suffix
+
+
+def _reverse_rtl_text(content):
+    n = len(content)
+    if n == 0:
+        return content
+    g2_end = 0
+    while g2_end < n - 1 and (content[g2_end].isspace() or content[g2_end] in _RTL_LEAD_CHARS):
+        g2_end += 1
+
+    def _split_rest(pos):
+        rest = content[pos:]
+        rn = len(rest)
+        k = rn
+        while k > 1 and rest[k - 1].isspace():
+            k -= 1
+        if k > 1 and rest[k - 1] == "-":
+            g5 = rest[k - 1:]
+            j = k - 1
+            while j > 1 and rest[j - 1].isspace():
+                j -= 1
+            return rest[:j], rest[j:k - 1], g5
+        return rest[:k], rest[k:], ""
+
+    g3, g4, g5 = _split_rest(g2_end)
+    if "\n" in g3 and g2_end > 0:
+        pos = g2_end
+        while pos > 0 and content[pos - 1] == "\n":
+            pos -= 1
+        if pos > 0:
+            g2_end = pos - 1
+            g3, g4, g5 = _split_rest(g2_end)
+    if "\n" in g3:
+        return content
+    return f"{g5}{g4}{g3}{content[:g2_end]}"
+
+
 class CommonFixes(SubtitleTextModification):
     identifier = "common"
     description = "Basic common fixes"
@@ -32,7 +101,7 @@ class CommonFixes(SubtitleTextModification):
         NReProcessor(re.compile(r'(?u)(\w|\b|\s|^)(-\s?-{1,2})'), r"\1—", name="CM_multidash"),
 
         # line = _/-/\s
-        NReProcessor(re.compile(r'(?u)(^\W*[-_.:<>~"\']+\W*$)'), "", name="CM_non_word_only"),
+        FuncProcessor(_strip_non_word_only, name="CM_non_word_only"),
 
         # remove >>
         NReProcessor(re.compile(r'(?u)^\s?>>\s*'), "", name="CM_leading_crocodiles"),
@@ -100,8 +169,8 @@ class CommonFixes(SubtitleTextModification):
         # fix spaces in numbers (allows for punctuation: ,.:' (comma/dot only fixed if after space, those may be
         # countdowns otherwise); don't break up ellipses
         NReProcessor(
-            re.compile(r'(?u)(\b[0-9]+[0-9:\']*(?<!\.\.)\s+(?!\.\.)[0-9,.:\'\s]*(?=[0-9]+)[0-9,.:\'])'),
-            lambda match: match.group(1).replace(" ", "") if match.group(1).count(" ") == 1 else match.group(1),
+            re.compile(r'(?u)(\b[0-9][0-9:\']*\s+(?!\.\.)[0-9,.:\']+(?:\s+[0-9,.:\']+)*)'),
+            _replace_spaces_in_numbers,
             name="CM_spaces_in_numbers"),
 
         # uppercase after dot
@@ -158,15 +227,11 @@ class ReverseRTL(SubtitleModification):
                        "Physically swap punctuation. Applicable to languages: hebrew, arabic, farsi, persian"
 
     processors = [
-        # new? (?u)(^([\s.!?]*)(.+?)(\s*)(-?\s*)$); \5\4\3\2
-        #NReProcessor(re.compile(r"(?u)((?=(?<=\b|^)|(?<=\s))([.!?-]+)([^.!?-]+)(?=\b|$|\s))"), r"\3\2",
-        #             name="CM_RTL_reverse")
-        NReProcessor(re.compile(r"(?u)(^([\s.!?:,'-]*)(.+?)(\s*)(-?\s*)$)"), r"\5\4\3\2",
-                     name="CM_RTL_reverse")
+        FuncProcessor(_reverse_rtl_text, name="CM_RTL_reverse")
     ]
 
 
-split_upper_re = re.compile(r"(\s*[.!?♪\-]\s*)")
+split_upper_re = re.compile(r"([.!?♪\-]\s*)")
 
 
 class FixUppercase(SubtitleModification):

@@ -1,4 +1,5 @@
 """Opaque UI result handles backed by the existing bounded subtitle store."""
+
 from __future__ import annotations
 
 import hmac
@@ -12,10 +13,16 @@ from compat.file_id_store import get_store
 def mint_result(subtitle, context: dict, search_id: str, ttl: int) -> tuple[str, float]:
     nonce = secrets.token_urlsafe(24)
     expires_at = time.time() + ttl
-    file_id = get_store().put({
-        "discover_nonce": nonce, "subtitle": subtitle,
-        "context": dict(context), "search_id": search_id, "expires_at": expires_at,
-    }, ttl_seconds=ttl)
+    file_id = get_store().put(
+        {
+            "discover_nonce": nonce,
+            "subtitle": subtitle,
+            "context": dict(context),
+            "search_id": search_id,
+            "expires_at": expires_at,
+        },
+        ttl_seconds=ttl,
+    )
     return f"d1.{file_id}.{nonce}", expires_at
 
 
@@ -42,7 +49,9 @@ def renew_result(result_id: str, ttl: int, *, shorten: bool = False) -> float | 
 
 
 def resolve_result(result_id: str, search_id: str | None = None) -> dict | None:
-    if not isinstance(result_id, str) or not re.fullmatch(r"d1\.[1-9][0-9]{0,19}\.[A-Za-z0-9_-]{32}", result_id):
+    if not isinstance(result_id, str) or not re.fullmatch(
+        r"d1\.[1-9][0-9]{0,19}\.[A-Za-z0-9_-]{32}", result_id
+    ):
         return None
     parts = result_id.split(".")
     if len(parts) != 3 or parts[0] != "d1":

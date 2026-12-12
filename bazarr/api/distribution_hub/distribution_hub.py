@@ -7,6 +7,7 @@ the endpoint's own enable/timeout settings. The data-plane (the
 OpenSubtitles-compat /api/v1/* endpoint) is untouched - this is the control
 plane that manages it.
 """
+
 from flask import request
 from flask_restx import Namespace, Resource
 
@@ -15,8 +16,8 @@ from app.config import settings, write_config
 from compat import keyring, meter, tiers, limits, stats
 
 api_ns_distribution_hub = Namespace(
-    'Distribution Hub',
-    description='Distribution Hub API keys, tiers, usage statistics')
+    "Distribution Hub", description="Distribution Hub API keys, tiers, usage statistics"
+)
 
 
 def _iso(dt):
@@ -42,8 +43,9 @@ def _public_key(rec: dict, with_usage: bool = True) -> dict:
     }
     if with_usage and rec.get("id"):
         out["usage"] = meter.usage_for_key(int(rec["id"]))
-        out["limits"] = {k: limits.effective_limits(rec, k)
-                         for k in ("search", "download")}
+        out["limits"] = {
+            k: limits.effective_limits(rec, k) for k in ("search", "download")
+        }
     return out
 
 
@@ -53,7 +55,8 @@ def _set(name: str, value) -> None:
 
 # ---------------------------------------------------------------- keys
 
-@api_ns_distribution_hub.route('distribution-hub/keys')
+
+@api_ns_distribution_hub.route("distribution-hub/keys")
 class DistributionHubKeys(Resource):
     @authenticate
     def get(self):
@@ -72,19 +75,21 @@ class DistributionHubKeys(Resource):
         if tier not in tiers.all_tiers():
             return {"message": f"unknown tier: {tier}"}, 400
         key_id, token = keyring.create(
-            name, tier=tier,
+            name,
+            tier=tier,
             custom_limits=body.get("custom_limits"),
             excluded_providers=body.get("excluded_providers"),
             allowed_providers=body.get("allowed_providers"),
             timeout_seconds=body.get("timeout_seconds"),
-            note=body.get("note"))
+            note=body.get("note"),
+        )
         rec = keyring.get(key_id)
         payload = _public_key(rec)
-        payload["token"] = token        # shown exactly once
+        payload["token"] = token  # shown exactly once
         return payload, 201
 
 
-@api_ns_distribution_hub.route('distribution-hub/keys/<int:key_id>')
+@api_ns_distribution_hub.route("distribution-hub/keys/<int:key_id>")
 class DistributionHubKey(Resource):
     @authenticate
     def get(self, key_id):
@@ -100,8 +105,16 @@ class DistributionHubKey(Resource):
             return {"message": "key not found"}, 404
         body = request.get_json(silent=True) or {}
         fields = {}
-        for k in ("name", "tier", "enabled", "timeout_seconds", "note",
-                  "custom_limits", "excluded_providers", "allowed_providers"):
+        for k in (
+            "name",
+            "tier",
+            "enabled",
+            "timeout_seconds",
+            "note",
+            "custom_limits",
+            "excluded_providers",
+            "allowed_providers",
+        ):
             if k in body:
                 fields[k] = body[k]
         if "tier" in fields and fields["tier"] not in tiers.all_tiers():
@@ -121,13 +134,15 @@ class DistributionHubKey(Resource):
         # re-seeded on next boot anyway). Disable it instead, or rotate the
         # shared secret via /distribution-hub/regenerate.
         if int(rec.get("is_legacy") or 0) == 1:
-            return {"message": "The legacy Default key cannot be deleted. "
-                    "Disable it, or rotate it via regenerate."}, 400
+            return {
+                "message": "The legacy Default key cannot be deleted. "
+                "Disable it, or rotate it via regenerate."
+            }, 400
         keyring.delete(key_id)
-        return '', 204
+        return "", 204
 
 
-@api_ns_distribution_hub.route('distribution-hub/keys/<int:key_id>/rotate')
+@api_ns_distribution_hub.route("distribution-hub/keys/<int:key_id>/rotate")
 class DistributionHubKeyRotate(Resource):
     @authenticate
     def post(self, key_id):
@@ -140,20 +155,22 @@ class DistributionHubKeyRotate(Resource):
         # restart, and the old shared token would still authorize. Rotate the
         # shared secret through /distribution-hub/regenerate instead.
         if int(rec.get("is_legacy") or 0) == 1:
-            return {"message": "The legacy Default key cannot be rotated here. "
-                    "Use regenerate to rotate the shared secret."}, 400
+            return {
+                "message": "The legacy Default key cannot be rotated here. "
+                "Use regenerate to rotate the shared secret."
+            }, 400
         token = keyring.rotate(key_id)
         return {"token": token, "key_prefix": keyring.get(key_id)["key_prefix"]}
 
 
 # ---------------------------------------------------------------- tiers
 
-@api_ns_distribution_hub.route('distribution-hub/tiers')
+
+@api_ns_distribution_hub.route("distribution-hub/tiers")
 class DistributionHubTiers(Resource):
     @authenticate
     def get(self):
-        return {"default_tier": tiers.default_tier_id(),
-                "tiers": tiers.all_tiers()}
+        return {"default_tier": tiers.default_tier_id(), "tiers": tiers.all_tiers()}
 
     @authenticate
     def put(self):
@@ -173,20 +190,20 @@ class DistributionHubTiers(Resource):
             _set("default_tier", default_tier)
         write_config()
         keyring.invalidate_cache()
-        return {"default_tier": tiers.default_tier_id(),
-                "tiers": tiers.all_tiers()}
+        return {"default_tier": tiers.default_tier_id(), "tiers": tiers.all_tiers()}
 
 
 # ---------------------------------------------------------------- stats
 
-@api_ns_distribution_hub.route('distribution-hub/stats/overview')
+
+@api_ns_distribution_hub.route("distribution-hub/stats/overview")
 class DistributionHubStatsOverview(Resource):
     @authenticate
     def get(self):
         return stats.overview()
 
 
-@api_ns_distribution_hub.route('distribution-hub/stats/timeseries')
+@api_ns_distribution_hub.route("distribution-hub/stats/timeseries")
 class DistributionHubStatsTimeseries(Resource):
     @authenticate
     def get(self):
@@ -197,12 +214,14 @@ class DistributionHubStatsTimeseries(Resource):
 
 # ---------------------------------------------------------------- providers
 
-@api_ns_distribution_hub.route('distribution-hub/providers')
+
+@api_ns_distribution_hub.route("distribution-hub/providers")
 class DistributionHubProviders(Resource):
     @authenticate
     def get(self):
         try:
             from app.get_providers import get_providers_sorted
+
             providers = get_providers_sorted() or []
         except Exception:
             providers = []
@@ -214,13 +233,20 @@ class DistributionHubProviders(Resource):
 
 # ---------------------------------------------------------------- settings
 
-_SETTINGS_FIELDS = ("enabled", "consent", "search_timeout_seconds",
-                    "search_rate_limit_enabled", "usage_retention_days",
-                    "default_tier", "downloads_per_window",
-                    "downloads_window_seconds", "serve_local_subs")
+_SETTINGS_FIELDS = (
+    "enabled",
+    "consent",
+    "search_timeout_seconds",
+    "search_rate_limit_enabled",
+    "usage_retention_days",
+    "default_tier",
+    "downloads_per_window",
+    "downloads_window_seconds",
+    "serve_local_subs",
+)
 
 
-@api_ns_distribution_hub.route('distribution-hub/settings')
+@api_ns_distribution_hub.route("distribution-hub/settings")
 class DistributionHubSettings(Resource):
     @authenticate
     def get(self):
@@ -230,6 +256,7 @@ class DistributionHubSettings(Resource):
         # the routes are not remounted until restart - surface that so the UI
         # can tell the user instead of silently serving the stub.
         import compat
+
         enabled = bool(ce.enabled)
         restart_required = enabled and not getattr(compat, "compat_active", False)
         return {
@@ -260,17 +287,18 @@ class DistributionHubSettings(Resource):
         return self.get()
 
 
-@api_ns_distribution_hub.route('distribution-hub/regenerate')
+@api_ns_distribution_hub.route("distribution-hub/regenerate")
 class DistributionHubRegenerate(Resource):
     @authenticate
     def post(self):
         from api.system.compat_admin import regenerate_all_secrets
+
         token = regenerate_all_secrets()
-        keyring.seed_legacy_key()   # re-point the Default key at the new token
+        keyring.seed_legacy_key()  # re-point the Default key at the new token
         return {"ok": True, "token": token}
 
 
-@api_ns_distribution_hub.route('distribution-hub/legacy-token')
+@api_ns_distribution_hub.route("distribution-hub/legacy-token")
 class DistributionHubLegacyToken(Resource):
     @authenticate
     def get(self):

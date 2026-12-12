@@ -98,6 +98,7 @@ def test_configure_sqlite_connection_applies_the_maintenance_pragmas():
 
         cursor = connection.cursor()
         try:
+
             def value(pragma):
                 cursor.execute(f"PRAGMA {pragma}")
                 return cursor.fetchone()[0]
@@ -190,11 +191,17 @@ def test_the_registered_listener_applies_the_pragmas_to_a_new_engine(tmp_path):
 
     import app.database  # noqa: F401  registers the connect listener
 
-    engine = create_engine(f"sqlite:///{tmp_path / 'bazarr.db'}",
-                           poolclass=NullPool, isolation_level="AUTOCOMMIT")
+    engine = create_engine(
+        f"sqlite:///{tmp_path / 'bazarr.db'}",
+        poolclass=NullPool,
+        isolation_level="AUTOCOMMIT",
+    )
     try:
         with engine.connect() as connection:
-            assert connection.execute(text("PRAGMA journal_mode")).scalar().lower() == "wal"
+            assert (
+                connection.execute(text("PRAGMA journal_mode")).scalar().lower()
+                == "wal"
+            )
             assert connection.execute(text("PRAGMA synchronous")).scalar() == 2  # FULL
             assert connection.execute(text("PRAGMA foreign_keys")).scalar() == 1
             assert connection.execute(text("PRAGMA busy_timeout")).scalar() == 60000

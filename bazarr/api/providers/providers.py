@@ -5,45 +5,62 @@ from flask_restx import Resource, Namespace, reqparse, fields, marshal
 from operator import itemgetter
 
 from app.config import settings, write_config
-from app.database import TableHistory, TableHistoryMovie, TableHistorySports, TableSourceHistory, database, select
+from app.database import (
+    TableHistory,
+    TableHistoryMovie,
+    TableHistorySports,
+    TableSourceHistory,
+    database,
+    select,
+)
 from app.get_providers import list_throttled_providers, reset_throttled_providers
 
 from ..utils import authenticate, False_Keys
 
-api_ns_providers = Namespace('Providers', description='Get and reset providers status')
+api_ns_providers = Namespace("Providers", description="Get and reset providers status")
 
 
-@api_ns_providers.route('providers')
+@api_ns_providers.route("providers")
 class Providers(Resource):
     get_request_parser = reqparse.RequestParser()
-    get_request_parser.add_argument('history', type=str, required=False, help='Provider name for history stats')
-    get_request_parser.add_argument('sources', type=str, help='Use 1 to include providers from source history.')
+    get_request_parser.add_argument(
+        "history", type=str, required=False, help="Provider name for history stats"
+    )
+    get_request_parser.add_argument(
+        "sources", type=str, help="Use 1 to include providers from source history."
+    )
 
-    get_response_model = api_ns_providers.model('MovieBlacklistGetResponse', {
-        'name': fields.String(),
-        'status': fields.String(),
-        'retry': fields.String(),
-    })
+    get_response_model = api_ns_providers.model(
+        "MovieBlacklistGetResponse",
+        {
+            "name": fields.String(),
+            "status": fields.String(),
+            "retry": fields.String(),
+        },
+    )
 
     @authenticate
-    @api_ns_providers.response(200, 'Success')
-    @api_ns_providers.response(401, 'Not Authenticated')
+    @api_ns_providers.response(200, "Success")
+    @api_ns_providers.response(401, "Not Authenticated")
     @api_ns_providers.doc(parser=get_request_parser)
     def get(self):
         """Get providers status"""
         args = self.get_request_parser.parse_args()
-        history = args.get('history')
+        history = args.get("history")
         if history and history not in False_Keys:
             providers = database.execute(
                 select(TableHistory.provider)
                 .where(TableHistory.provider and TableHistory.provider != "manual")
-                .distinct())\
-                .all()
+                .distinct()
+            ).all()
             providers += database.execute(
                 select(TableHistoryMovie.provider)
-                .where(TableHistoryMovie.provider and TableHistoryMovie.provider != "manual")
-                .distinct())\
-                .all()
+                .where(
+                    TableHistoryMovie.provider
+                    and TableHistoryMovie.provider != "manual"
+                )
+                .distinct()
+            ).all()
             # The statistics provider filter is built from this list, and the
             # metrics it filters include sports history. Without this arm a
             # provider that only ever delivered sports subtitles could not be
@@ -51,71 +68,79 @@ class Providers(Resource):
             providers += database.execute(
                 select(TableHistorySports.provider)
                 .where(TableHistorySports.provider != "manual")
-                .distinct())\
-                .all()
-            if args.get('sources') == '1':
+                .distinct()
+            ).all()
+            if args.get("sources") == "1":
                 providers += database.execute(
                     select(TableSourceHistory.provider)
-                    .where(TableSourceHistory.provider != "manual").distinct()).all()
+                    .where(TableSourceHistory.provider != "manual")
+                    .distinct()
+                ).all()
             providers_list = [x.provider for x in providers]
             providers_dicts = []
             for provider in providers_list:
-                if provider not in [x['name'] for x in providers_dicts]:
-                    providers_dicts.append({
-                        'name': provider,
-                        'status': 'History',
-                        'retry': '-'
-                    })
+                if provider not in [x["name"] for x in providers_dicts]:
+                    providers_dicts.append(
+                        {"name": provider, "status": "History", "retry": "-"}
+                    )
         else:
             throttled_providers = list_throttled_providers()
 
             providers_dicts = list()
             for provider in throttled_providers:
-                providers_dicts.append({
-                    "name": provider[0],
-                    "status": provider[1] if provider[1] is not None else "Good",
-                    "retry": provider[2] if provider[2] != "now" else "-"
-                })
-        return marshal(sorted(providers_dicts, key=itemgetter('name')), self.get_response_model, envelope='data')
+                providers_dicts.append(
+                    {
+                        "name": provider[0],
+                        "status": provider[1] if provider[1] is not None else "Good",
+                        "retry": provider[2] if provider[2] != "now" else "-",
+                    }
+                )
+        return marshal(
+            sorted(providers_dicts, key=itemgetter("name")),
+            self.get_response_model,
+            envelope="data",
+        )
 
     post_request_parser = reqparse.RequestParser()
-    post_request_parser.add_argument('action', type=str, required=True, help='Action to perform from ["reset"]')
+    post_request_parser.add_argument(
+        "action", type=str, required=True, help='Action to perform from ["reset"]'
+    )
 
     @authenticate
     @api_ns_providers.doc(parser=post_request_parser)
-    @api_ns_providers.response(204, 'Success')
-    @api_ns_providers.response(401, 'Not Authenticated')
-    @api_ns_providers.response(400, 'Unknown action')
+    @api_ns_providers.response(204, "Success")
+    @api_ns_providers.response(401, "Not Authenticated")
+    @api_ns_providers.response(400, "Unknown action")
     def post(self):
         """Reset providers status"""
         args = self.post_request_parser.parse_args()
-        action = args.get('action')
+        action = args.get("action")
 
-        if action == 'reset':
+        if action == "reset":
             reset_throttled_providers()
-            return '', 204
+            return "", 204
 
-        return 'Unknown action', 400
+        return "Unknown action", 400
 
 
-@api_ns_providers.route('providers/priorities')
+@api_ns_providers.route("providers/priorities")
 class ProviderPriorities(Resource):
     @authenticate
-    @api_ns_providers.response(200, 'Success')
-    @api_ns_providers.response(401, 'Not Authenticated')
+    @api_ns_providers.response(200, "Success")
+    @api_ns_providers.response(401, "Not Authenticated")
     def get(self):
         """Get provider priorities"""
         return settings.general.provider_priorities or {}
 
     @authenticate
-    @api_ns_providers.response(200, 'Success')
-    @api_ns_providers.response(401, 'Not Authenticated')
+    @api_ns_providers.response(200, "Success")
+    @api_ns_providers.response(401, "Not Authenticated")
     def post(self):
         """Set provider priorities"""
         priorities = request.json
         if not isinstance(priorities, dict):
-            return 'Invalid data format', 400
+            return "Invalid data format", 400
 
         settings.general.provider_priorities = priorities
         write_config()
-        return {'status': 'ok'}
+        return {"status": "ok"}

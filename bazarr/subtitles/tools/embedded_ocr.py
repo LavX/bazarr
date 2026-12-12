@@ -22,17 +22,36 @@ import tempfile
 import threading
 from contextlib import contextmanager
 
-from app.database import TableEpisodes, TableMovies, TableSourceItems, TableSportsEvents, database, select
+from app.database import (
+    TableEpisodes,
+    TableMovies,
+    TableSourceItems,
+    TableSportsEvents,
+    database,
+    select,
+)
 from app.jobs_queue import JobFailed, jobs_queue
 from languages.get_languages import alpha3_from_alpha2
 from subtitles.indexer.entries import entry_codec, normalize_codec
 from subtitles.new_subtitle import SubtitleFileExists
-from subtitles.tools.embedded_extract import (ExtractionError, NotExtractable, TrackNotFound, output_paths,
-                                              publication_scope, publish_new_subtitle, refuse_taken_name,
-                                              resolve_track)
+from subtitles.tools.embedded_extract import (
+    ExtractionError,
+    NotExtractable,
+    TrackNotFound,
+    output_paths,
+    publication_scope,
+    publish_new_subtitle,
+    refuse_taken_name,
+    resolve_track,
+)
 from utilities.helper import get_target_folder
-from subtitles.tools.embedded_streams import (TEXT_OUTPUT_EXTENSIONS, bitmap_family, codec_label, is_bitmap_codec,
-                                              is_ocr_codec)
+from subtitles.tools.embedded_streams import (
+    TEXT_OUTPUT_EXTENSIONS,
+    bitmap_family,
+    codec_label,
+    is_bitmap_codec,
+    is_ocr_codec,
+)
 from subtitles.tools.ocr.errors import OcrError
 
 logger = logging.getLogger(__name__)
@@ -48,7 +67,12 @@ PROVIDER_PREFIX = "ocr-"
 DEFAULT_CANVAS = {"pgs": (1920, 1080), "vobsub": (720, 576)}
 PROBE_TIMEOUT = 120
 
-_TABLES = {"movie": TableMovies, "episode": TableEpisodes, "sports": TableSportsEvents, "source": TableSourceItems}
+_TABLES = {
+    "movie": TableMovies,
+    "episode": TableEpisodes,
+    "sports": TableSportsEvents,
+    "source": TableSourceItems,
+}
 
 # One OCR run at a time in this process. A run keeps a core busy for minutes on
 # a NAS. A second run never waits for it inside its job: a waiting job would
@@ -57,8 +81,10 @@ _TABLES = {"movie": TableMovies, "episode": TableEpisodes, "sports": TableSports
 # included, would queue behind. So a request is refused while an OCR job is
 # queued or running, and a run that finds the slot taken anyway ends at once.
 _RUN_SLOT = threading.Lock()
-BUSY = ("Another OCR run is queued or running. Try again when it finishes, or use OCR Image Subtitles to read "
-        "several tracks one after another.")
+BUSY = (
+    "Another OCR run is queued or running. Try again when it finishes, or use OCR Image Subtitles to read "
+    "several tracks one after another."
+)
 
 
 class OcrBusy(ExtractionError):
@@ -78,14 +104,21 @@ def stored_codecs(track):
         session = handle()
     else:
         session = database
-    raw = session.execute(select(table.subtitles).where(table.id == track.local_id)).scalar()
+    raw = session.execute(
+        select(table.subtitles).where(table.id == track.local_id)
+    ).scalar()
     try:
         entries = ast.literal_eval(raw) if raw else []
     except (ValueError, SyntaxError):
         entries = []
-    return [entry_codec(entry) for entry in entries
-            if isinstance(entry, (list, tuple)) and len(entry) >= 2 and not entry[1]
-            and entry[0] == track.language_code]
+    return [
+        entry_codec(entry)
+        for entry in entries
+        if isinstance(entry, (list, tuple))
+        and len(entry) >= 2
+        and not entry[1]
+        and entry[0] == track.language_code
+    ]
 
 
 def _und_default_language():
@@ -111,14 +144,24 @@ def probed_codecs(track):
     from subtitles.tools.translate.batch import embedded_subtitle_tracks
     from utilities.video_analyzer import _title_is_forced, embedded_track_language
 
-    tracks = embedded_subtitle_tracks(track.video_path, track.media_type, track.arr_instance_id) or []
+    tracks = (
+        embedded_subtitle_tracks(
+            track.video_path, track.media_type, track.arr_instance_id
+        )
+        or []
+    )
     wanted = alpha3_from_alpha2(track.language)
     und_default = _und_default_language()
     matches = []
     for item in tracks:
-        if not item.get("format") or embedded_track_language(item, und_default) != wanted:
+        if (
+            not item.get("format")
+            or embedded_track_language(item, und_default) != wanted
+        ):
             continue
-        forced = bool(item.get("forced")) or _title_is_forced((item.get("name") or "").lower())
+        forced = bool(item.get("forced")) or _title_is_forced(
+            (item.get("name") or "").lower()
+        )
         hi = bool(item.get("hearing_impaired"))
         if forced == track.forced and hi == track.hi:
             matches.append(normalize_codec(item.get("format")))
@@ -141,20 +184,29 @@ def ocr_codec(track, requested=None):
     requested = normalize_codec(requested)
     if not codecs or (requested is not None and requested not in codecs):
         kind = f" {codec_label(requested)}" if requested else ""
-        raise TrackNotFound(f"No embedded {track.label}{kind} track is listed for this title. Scan the disk on "
-                            f"this title, then try again.")
-    codec = requested if requested is not None else next((found for found in codecs if is_ocr_codec(found)),
-                                                           codecs[0])
+        raise TrackNotFound(
+            f"No embedded {track.label}{kind} track is listed for this title. Scan the disk on "
+            f"this title, then try again."
+        )
+    codec = (
+        requested
+        if requested is not None
+        else next((found for found in codecs if is_ocr_codec(found)), codecs[0])
+    )
     if is_ocr_codec(codec):
         return codec
     if codec is None:
-        reason = (f"Bazarr+ does not know the format of this {track.label} track yet. Scan the disk on this "
-                  f"title, then try again.")
+        reason = (
+            f"Bazarr+ does not know the format of this {track.label} track yet. Scan the disk on this "
+            f"title, then try again."
+        )
     elif is_bitmap_codec(codec):
         reason = f"this {track.label} track is {codec_label(codec)}. Extract to file copies it out as it is."
     else:
-        reason = (f"this {track.label} track is {codec_label(codec)}, which is text already. Extract to file "
-                  f"writes it as an SRT.")
+        reason = (
+            f"this {track.label} track is {codec_label(codec)}, which is text already. Extract to file "
+            f"writes it as an SRT."
+        )
     raise NotExtractable(f"OCR reads PGS and VobSub tracks only, and {reason}")
 
 
@@ -168,14 +220,26 @@ def ocr_stream(track, codec):
     from subtitles.tools.translate.batch import embedded_subtitle_tracks
 
     family = bitmap_family(codec)
-    tracks = embedded_subtitle_tracks(track.video_path, track.media_type, track.arr_instance_id) or []
+    tracks = (
+        embedded_subtitle_tracks(
+            track.video_path, track.media_type, track.arr_instance_id
+        )
+        or []
+    )
     index = select_subtitle_stream(
-        tracks, alpha3_from_alpha2(track.language), hi=track.hi, forced=track.forced, exact=True,
+        tracks,
+        alpha3_from_alpha2(track.language),
+        hi=track.hi,
+        forced=track.forced,
+        exact=True,
         und_default_language=_und_default_language(),
-        accept=lambda found: is_ocr_codec(found) and bitmap_family(found) == family)
+        accept=lambda found: is_ocr_codec(found) and bitmap_family(found) == family,
+    )
     if index is None:
-        raise NotExtractable(f"The video has no {track.label} {codec_label(codec)} track to read. Scan the disk "
-                             f"on this title, then try again.")
+        raise NotExtractable(
+            f"The video has no {track.label} {codec_label(codec)} track to read. Scan the disk "
+            f"on this title, then try again."
+        )
     return index
 
 
@@ -188,11 +252,27 @@ def subtitle_canvas(video_path, stream_index, family, ffprobe=None):
             ffprobe = get_binary("ffprobe")
         except Exception:
             return DEFAULT_CANVAS[family]
-    command = [ffprobe, "-v", "error", "-select_streams", f"s:{stream_index}",
-               "-show_entries", "stream=width,height", "-of", "csv=p=0", video_path]
+    command = [
+        ffprobe,
+        "-v",
+        "error",
+        "-select_streams",
+        f"s:{stream_index}",
+        "-show_entries",
+        "stream=width,height",
+        "-of",
+        "csv=p=0",
+        video_path,
+    ]
     try:
-        completed = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, text=True,
-                                   errors="replace", timeout=PROBE_TIMEOUT)
+        completed = subprocess.run(
+            command,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=PROBE_TIMEOUT,
+        )
         width, height = (int(part) for part in completed.stdout.strip().split(",")[:2])
     except (OSError, subprocess.SubprocessError, ValueError):
         return DEFAULT_CANVAS[family]
@@ -272,8 +352,10 @@ def _reads_with_ocr(job):
     if func == "mass_batch_operation":
         return kwargs.get("action") == "ocr"
     if func == "translate_subtitles_file":
-        return (is_ocr_codec((kwargs.get("embedded_source") or {}).get("codec"))
-                and job.get("job_id") not in _OCR_PHASE_OVER)
+        return (
+            is_ocr_codec((kwargs.get("embedded_source") or {}).get("codec"))
+            and job.get("job_id") not in _OCR_PHASE_OVER
+        )
     return False
 
 
@@ -290,7 +372,10 @@ def ocr_job_waiting_or_running(exclude=None):
     with _ENQUEUE_LOCK:
         _OCR_PHASE_OVER.intersection_update(job.get("job_id") for job in jobs)
         for job in jobs:
-            if job.get("job_id") == exclude or job.get("status") not in ("pending", "running"):
+            if job.get("job_id") == exclude or job.get("status") not in (
+                "pending",
+                "running",
+            ):
                 continue
             if _reads_with_ocr(job):
                 return True
@@ -329,12 +414,16 @@ def refuse_unwritable_folder(folder):
     write access fails in seconds instead of after the whole run.
     """
     try:
-        handle, probe = tempfile.mkstemp(prefix=".bazarr-ocr-", suffix=".tmp", dir=folder)
+        handle, probe = tempfile.mkstemp(
+            prefix=".bazarr-ocr-", suffix=".tmp", dir=folder
+        )
         os.close(handle)
         os.remove(probe)
     except OSError as error:
-        raise ExtractionError(f"Bazarr+ cannot write subtitles into {folder} ({error.strerror or error}). "
-                              f"Nothing was read.") from error
+        raise ExtractionError(
+            f"Bazarr+ cannot write subtitles into {folder} ({error.strerror or error}). "
+            f"Nothing was read."
+        ) from error
 
 
 def ocr_engine():
@@ -363,41 +452,77 @@ def ocr_track(track, codec, *, progress=None, engine=None):
     with publication_scope(track) as (scoped, guard, sports_context):
         refuse_taken_name(scoped, TEXT_OUTPUT_EXTENSIONS)
         from app.config import settings
+
         configured = get_target_folder(scoped.video_path, create=True)
         custom = str(settings.general.subfolder_custom or "").strip()
         if settings.general.subfolder != "current" and custom and configured is None:
             # get_target_folder falls back to the video's folder after it fails to
             # create a configured one. Writing there would ignore the setting and
             # the path the request answered, so fail before anything is read.
-            wanted = custom if settings.general.subfolder == "absolute" else os.path.join(
-                os.path.dirname(scoped.video_path), custom)
+            wanted = (
+                custom
+                if settings.general.subfolder == "absolute"
+                else os.path.join(os.path.dirname(scoped.video_path), custom)
+            )
             refuse_unwritable_folder(wanted)
-        destination = output_paths(scoped.video_path, scoped.language, scoped.hi, scoped.forced,
-                                   TEXT_OUTPUT_EXTENSIONS, create=True)[0]
+        destination = output_paths(
+            scoped.video_path,
+            scoped.language,
+            scoped.hi,
+            scoped.forced,
+            TEXT_OUTPUT_EXTENSIONS,
+            create=True,
+        )[0]
         refuse_unwritable_folder(os.path.dirname(destination))
         with one_run_at_a_time():
             index = ocr_stream(scoped, codec)
             canvas = subtitle_canvas(scoped.video_path, index, bitmap_family(codec))
-            result = run_ocr(scoped.video_path, index, alpha3, engine or ocr_engine(), progress=report,
-                             canvas_size=canvas)
+            result = run_ocr(
+                scoped.video_path,
+                index,
+                alpha3,
+                engine or ocr_engine(),
+                progress=report,
+                canvas_size=canvas,
+            )
         report("write", 1, 1)
-        description = (f"{scoped.label} subtitles read from the {codec_label(codec)} track with OCR "
-                       f"({result.cues} cues, {result.dropped} empty).")
+        description = (
+            f"{scoped.label} subtitles read from the {codec_label(codec)} track with OCR "
+            f"({result.cues} cues, {result.dropped} empty)."
+        )
         try:
-            paths = publish_new_subtitle(scoped, [(destination, result.srt.encode("utf-8"))],
-                                         provider=PROVIDER_PREFIX + result.engine, description=description,
-                                         publication_guard=guard, sports_context=sports_context)
+            paths = publish_new_subtitle(
+                scoped,
+                [(destination, result.srt.encode("utf-8"))],
+                provider=PROVIDER_PREFIX + result.engine,
+                description=description,
+                publication_guard=guard,
+                sports_context=sports_context,
+            )
         except OSError as error:
-            if error.filename and os.path.dirname(error.filename) != os.path.dirname(destination):
+            if error.filename and os.path.dirname(error.filename) != os.path.dirname(
+                destination
+            ):
                 raise
             # Writing into a folder that was writable before the run: a disk
             # that filled up, or access that changed since.
-            raise ExtractionError(f"Bazarr+ could not write {destination} ({error.strerror or error}).") from error
+            raise ExtractionError(
+                f"Bazarr+ could not write {destination} ({error.strerror or error})."
+            ) from error
     return paths[0], result
 
 
-def ocr_embedded(media_type, media_id, arr_instance_id, language, hi=False, forced=False, codec=None, *,
-                 progress=None):
+def ocr_embedded(
+    media_type,
+    media_id,
+    arr_instance_id,
+    language,
+    hi=False,
+    forced=False,
+    codec=None,
+    *,
+    progress=None,
+):
     """ocr_track for the row a request or a mass item names."""
     track = resolve_track(media_type, media_id, arr_instance_id, language, hi, forced)
     # Re-read the row's listing at run time: a track hidden after the request was
@@ -419,19 +544,38 @@ def job_progress(job_id, language):
 
     def report(step, value, maximum):
         message = progress_message(step, value, maximum, pack=pack)
-        if step in ("recognise", "render", "segment") or (step == "pack" and maximum > 1):
-            jobs_queue.update_job_progress(job_id=job_id, progress_value=value, progress_max=maximum,
-                                           progress_message=message)
+        if step in ("recognise", "render", "segment") or (
+            step == "pack" and maximum > 1
+        ):
+            jobs_queue.update_job_progress(
+                job_id=job_id,
+                progress_value=value,
+                progress_max=maximum,
+                progress_message=message,
+            )
         elif step == "write":
-            jobs_queue.update_job_progress(job_id=job_id, progress_value="max", progress_message=message)
+            jobs_queue.update_job_progress(
+                job_id=job_id, progress_value="max", progress_message=message
+            )
         else:
-            jobs_queue.update_job_progress(job_id=job_id, progress_value=0, progress_message=message)
+            jobs_queue.update_job_progress(
+                job_id=job_id, progress_value=0, progress_message=message
+            )
 
     return report
 
 
-def ocr_embedded_track(media_type, media_id, arr_instance_id, language, hi=False, forced=False, codec=None,
-                       label=None, job_id=None):
+def ocr_embedded_track(
+    media_type,
+    media_id,
+    arr_instance_id,
+    language,
+    hi=False,
+    forced=False,
+    codec=None,
+    label=None,
+    job_id=None,
+):
     """OCR to text, as a queued job. Returns the job id when it queues one.
 
     Stopping the job stops the run at its next step (between cues, or within
@@ -442,14 +586,28 @@ def ocr_embedded_track(media_type, media_id, arr_instance_id, language, hi=False
     if not job_id:
         # No local may be assigned before this call: the queue re-invokes the
         # function with the frame's locals.
-        return jobs_queue.add_job_from_function(f"OCR to text: {label or language.upper()}", is_progress=True)
+        return jobs_queue.add_job_from_function(
+            f"OCR to text: {label or language.upper()}", is_progress=True
+        )
     try:
-        path, result = ocr_embedded(media_type, media_id, arr_instance_id, language, hi, forced, codec,
-                                    progress=job_progress(job_id, language))
+        path, result = ocr_embedded(
+            media_type,
+            media_id,
+            arr_instance_id,
+            language,
+            hi,
+            forced,
+            codec,
+            progress=job_progress(job_id, language),
+        )
     except SubtitleFileExists as error:
-        raise JobFailed(f"{error}. Delete it first to read this track with OCR.") from error
+        raise JobFailed(
+            f"{error}. Delete it first to read this track with OCR."
+        ) from error
     except (ExtractionError, OcrError) as error:
         raise JobFailed(str(error)) from error
-    jobs_queue.update_job_name(job_id=job_id,
-                               new_job_name=f"OCR to text: wrote {os.path.basename(path)} ({result.cues} cues)")
+    jobs_queue.update_job_name(
+        job_id=job_id,
+        new_job_name=f"OCR to text: wrote {os.path.basename(path)} ({result.cues} cues)",
+    )
     return path

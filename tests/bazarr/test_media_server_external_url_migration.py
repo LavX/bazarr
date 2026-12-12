@@ -1,4 +1,5 @@
 """The browser URL column: additive, idempotent, and reversible on both engines."""
+
 import importlib.util
 import os
 from pathlib import Path
@@ -26,21 +27,33 @@ CREATE TABLE media_server_instances (
 
 
 def _migration():
-    path = Path(__file__).parents[2] / "migrations/versions/f3b8d2a6c417_media_server_external_url.py"
-    spec = importlib.util.spec_from_file_location("media_server_external_url_migration", path)
+    path = (
+        Path(__file__).parents[2]
+        / "migrations/versions/f3b8d2a6c417_media_server_external_url.py"
+    )
+    spec = importlib.util.spec_from_file_location(
+        "media_server_external_url_migration", path
+    )
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
 
 
 def _columns(connection):
-    return [column["name"] for column in sa.inspect(connection).get_columns("media_server_instances")]
+    return [
+        column["name"]
+        for column in sa.inspect(connection).get_columns("media_server_instances")
+    ]
 
 
 def _exercise(connection):
     connection.execute(sa.text(BEFORE))
-    connection.execute(sa.text("INSERT INTO media_server_instances (id, kind, name, url) "
-                               "VALUES ('a', 'emby', 'A', 'http://emby.example')"))
+    connection.execute(
+        sa.text(
+            "INSERT INTO media_server_instances (id, kind, name, url) "
+            "VALUES ('a', 'emby', 'A', 'http://emby.example')"
+        )
+    )
     migration = _migration()
     assert (migration.revision, migration.down_revision) == (REVISION, PREVIOUS)
     context = MigrationContext.configure(connection, opts={"render_as_batch": True})
@@ -48,17 +61,33 @@ def _exercise(connection):
         migration.upgrade()
         migration.upgrade()
     assert _columns(connection).count("external_url") == 1
-    assert connection.execute(sa.text("SELECT external_url FROM media_server_instances")).scalar() is None
-    connection.execute(sa.text("UPDATE media_server_instances SET external_url = 'https://emby.example.com'"))
+    assert (
+        connection.execute(
+            sa.text("SELECT external_url FROM media_server_instances")
+        ).scalar()
+        is None
+    )
+    connection.execute(
+        sa.text(
+            "UPDATE media_server_instances SET external_url = 'https://emby.example.com'"
+        )
+    )
     with Operations.context(context):
         migration.downgrade()
         migration.downgrade()
     assert "external_url" not in _columns(connection)
-    assert connection.execute(sa.text("SELECT name FROM media_server_instances")).scalar() == "A"
+    assert (
+        connection.execute(sa.text("SELECT name FROM media_server_instances")).scalar()
+        == "A"
+    )
     with pytest.raises(sa.exc.IntegrityError):
         with connection.begin_nested():
-            connection.execute(sa.text("INSERT INTO media_server_instances (id, kind, name, url) "
-                                       "VALUES ('b', 'unknown', 'B', 'http://b.example')"))
+            connection.execute(
+                sa.text(
+                    "INSERT INTO media_server_instances (id, kind, name, url) "
+                    "VALUES ('b', 'unknown', 'B', 'http://b.example')"
+                )
+            )
 
 
 def test_sqlite_external_url_migration(tmp_path):
@@ -89,5 +118,10 @@ def test_postgres_external_url_migration():
 
 def test_a_fresh_schema_already_has_the_nullable_column():
     from app.database import TableMediaServerInstances
+
     column = TableMediaServerInstances.__table__.c.external_url
-    assert isinstance(column.type, sa.Text) and column.nullable is True and column.server_default is None
+    assert (
+        isinstance(column.type, sa.Text)
+        and column.nullable is True
+        and column.server_default is None
+    )

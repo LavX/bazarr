@@ -41,7 +41,9 @@ def watch_parent(parent):
 
 
 def start_parent_watch():
-    watch = threading.Thread(target=watch_parent, args=(os.getppid(),), name="parent-watch", daemon=True)
+    watch = threading.Thread(
+        target=watch_parent, args=(os.getppid(),), name="parent-watch", daemon=True
+    )
     if not hasattr(signal, "pthread_sigmask"):
         watch.start()
         return
@@ -71,8 +73,13 @@ def main():
     except ImportError as error:
         send({"ok": False, "error": "unavailable", "message": str(error)})
         return 0
-    send({"ok": True, "tesserocr": tesserocr.__version__,
-          "tesseract": tesserocr.tesseract_version().split()[1]})
+    send(
+        {
+            "ok": True,
+            "tesserocr": tesserocr.__version__,
+            "tesseract": tesserocr.tesseract_version().split()[1],
+        }
+    )
 
     api = None
     for line in sys.stdin:
@@ -81,8 +88,12 @@ def main():
             if request["op"] == "open":
                 if api is not None:
                     api.End()
-                api = tesserocr.PyTessBaseAPI(path=request["tessdata"], lang=request["language"],
-                                              psm=tesserocr.PSM.SINGLE_BLOCK, oem=tesserocr.OEM.LSTM_ONLY)
+                api = tesserocr.PyTessBaseAPI(
+                    path=request["tessdata"],
+                    lang=request["language"],
+                    psm=tesserocr.PSM.SINGLE_BLOCK,
+                    oem=tesserocr.OEM.LSTM_ONLY,
+                )
                 send({"ok": True})
             elif request["op"] == "read":
                 # The same BMP bytes tesserocr's SetImage makes from a PIL image.
@@ -99,7 +110,13 @@ def main():
             # Bazarr+ ends the run on any failed answer, so answer and leave:
             # os._exit skips both End() and the finalizer that would call it.
             try:
-                send({"ok": False, "error": "failed", "message": f"{type(error).__name__}: {error}"})
+                send(
+                    {
+                        "ok": False,
+                        "error": "failed",
+                        "message": f"{type(error).__name__}: {error}",
+                    }
+                )
             finally:
                 os._exit(1)
     if api is not None:

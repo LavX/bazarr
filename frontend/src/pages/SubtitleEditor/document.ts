@@ -1,4 +1,5 @@
 import { cueId } from "./parsers/uuid";
+import { stripTags } from "./stripTags";
 import type { Cue } from "./types";
 
 // ---------------------------------------------------------------------------
@@ -499,14 +500,7 @@ export interface CueWarning {
 // repeatedly until stable so that nested/overlapping sequences (e.g.
 // "<sc<script>ript>") cannot reintroduce a tag after a single pass.
 function stripMarkup(input: string): string {
-  const tagPattern = /<[^>]*>|\{\\[^}]*\}/g;
-  let previous: string;
-  let current = input;
-  do {
-    previous = current;
-    current = current.replace(tagPattern, "");
-  } while (current !== previous);
-  return current;
+  return stripTags(input);
 }
 
 export function computeCueWarnings(

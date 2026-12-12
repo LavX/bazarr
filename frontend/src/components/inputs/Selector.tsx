@@ -170,12 +170,12 @@ export function MultiSelector<T>({
   );
 
   const wrappedValue = useMemo(
-    () => value && value.map(labelRef.current),
+    () => value && value.map((item) => labelRef.current(item)),
     [value],
   );
 
   const wrappedDefaultValue = useMemo(
-    () => defaultValue && defaultValue.map(labelRef.current),
+    () => defaultValue && defaultValue.map((item) => labelRef.current(item)),
     [defaultValue],
   );
 

@@ -43,7 +43,9 @@ def verify_bundle_tree(manifest: ValidatedManifest, root: str | Path) -> None:
         try:
             resolved = file_path.resolve(strict=False)
         except OSError as error:
-            raise BundleValidationError(f"invalid bundle path: {relative_path}") from error
+            raise BundleValidationError(
+                f"invalid bundle path: {relative_path}"
+            ) from error
 
         if root not in (resolved, *resolved.parents):
             raise BundleValidationError(f"path escapes bundle root: {relative_path}")
@@ -67,7 +69,11 @@ def verify_bundle_tree(manifest: ValidatedManifest, root: str | Path) -> None:
         relative = path.relative_to(root).as_posix()
         if path.is_symlink():
             raise BundleValidationError(f"symlink not allowed: {relative}")
-        if not path.is_file() or relative == BUNDLE_MANIFEST_FILE or relative in declared:
+        if (
+            not path.is_file()
+            or relative == BUNDLE_MANIFEST_FILE
+            or relative in declared
+        ):
             continue
         # Schema 1 bundles hold Python modules only; schema 2 may hold any
         # declared file. Either way nothing undeclared may sit in a bundle.

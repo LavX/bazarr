@@ -18,21 +18,26 @@ def _redact(text, override_secret: str = None) -> str:
     here. Callers that handle override credentials must pass the override
     via `override_secret`."""
     out = str(text)
-    saved = ''
+    saved = ""
     try:
         candidate = settings.jellyfin.apikey
         if isinstance(candidate, str):
             saved = candidate
     except Exception:
         pass
-    if isinstance(override_secret, str) and override_secret and override_secret != saved:
+    if (
+        isinstance(override_secret, str)
+        and override_secret
+        and override_secret != saved
+    ):
         out = _redact_secret(out, override_secret)
     # _redact_secret also strips Token="..." form regardless of the secret.
     return _redact_secret(out, saved)
 
 
-def get_jellyfin_client(url: str = None, apikey: str = None,
-                        verify_ssl: bool = None) -> JellyfinClient:
+def get_jellyfin_client(
+    url: str = None, apikey: str = None, verify_ssl: bool = None
+) -> JellyfinClient:
     """Create a JellyfinClient from settings or explicit parameters.
 
     Falls back to saved settings ONLY when the argument is None ("caller
@@ -60,8 +65,9 @@ def get_jellyfin_client(url: str = None, apikey: str = None,
     return JellyfinClient(url, apikey, verify_ssl=verify_ssl)
 
 
-def jellyfin_test_connection(url: str = None, apikey: str = None,
-                             verify_ssl: bool = None) -> dict:
+def jellyfin_test_connection(
+    url: str = None, apikey: str = None, verify_ssl: bool = None
+) -> dict:
     """Test connectivity to a Jellyfin server. Returns server info or error.
 
     Error responses do NOT echo exception text back to the caller: a misbehaving
@@ -73,23 +79,27 @@ def jellyfin_test_connection(url: str = None, apikey: str = None,
         client = get_jellyfin_client(url, apikey, verify_ssl=verify_ssl)
         info = client.get_system_info()
         return {
-            'success': True,
-            'server_name': info.get('ServerName', ''),
-            'version': info.get('Version', ''),
+            "success": True,
+            "server_name": info.get("ServerName", ""),
+            "version": info.get("Version", ""),
         }
     except ValueError as e:
         # Configuration errors (missing url / apikey) are safe to surface:
         # they originate from our own code, not the server.
-        logger.error(f"Failed to connect to Jellyfin server: {_redact(e, override_secret=apikey)}")  # noqa: G004
+        logger.error(
+            f"Failed to connect to Jellyfin server: {_redact(e, override_secret=apikey)}"  # noqa: G004
+        )
         return {
-            'success': False,
-            'error_code': 'configuration',
+            "success": False,
+            "error_code": "configuration",
         }
     except Exception as e:
-        logger.error(f"Failed to connect to Jellyfin server: {_redact(e, override_secret=apikey)}")  # noqa: G004
+        logger.error(
+            f"Failed to connect to Jellyfin server: {_redact(e, override_secret=apikey)}"  # noqa: G004
+        )
         return {
-            'success': False,
-            'error_code': 'connection_failed',
+            "success": False,
+            "error_code": "connection_failed",
         }
 
 
@@ -103,29 +113,32 @@ def jellyfin_refresh_all_libraries() -> dict:
     "Refreshed 4 of 5 libraries" without leaking exception text.
     """
     result = {
-        'success': False,
-        'movies_total': 0,
-        'movies_refreshed': 0,
-        'series_total': 0,
-        'series_refreshed': 0,
+        "success": False,
+        "movies_total": 0,
+        "movies_refreshed": 0,
+        "series_total": 0,
+        "series_refreshed": 0,
     }
     try:
         client = get_jellyfin_client()
     except ValueError as e:
         logger.error(f"Jellyfin refresh-all aborted: {_redact(e)}")  # noqa: G004
-        return {**result, 'error_code': 'configuration'}
+        return {**result, "error_code": "configuration"}
     except Exception as e:
         logger.error(f"Jellyfin refresh-all aborted: {_redact(e)}")  # noqa: G004
-        return {**result, 'error_code': 'connection_failed'}
+        return {**result, "error_code": "connection_failed"}
 
     for is_movie in (True, False):
-        ids = (settings.jellyfin.movie_library_ids if is_movie
-               else settings.jellyfin.series_library_ids)
+        ids = (
+            settings.jellyfin.movie_library_ids
+            if is_movie
+            else settings.jellyfin.series_library_ids
+        )
         if not isinstance(ids, list):
             ids = [ids] if ids else []
         ids = [i for i in ids if i]
-        key_total = 'movies_total' if is_movie else 'series_total'
-        key_done = 'movies_refreshed' if is_movie else 'series_refreshed'
+        key_total = "movies_total" if is_movie else "series_total"
+        key_done = "movies_refreshed" if is_movie else "series_refreshed"
         result[key_total] = len(ids)
         for library_id in ids:
             try:
@@ -137,16 +150,20 @@ def jellyfin_refresh_all_libraries() -> dict:
                     f"{_redact(e)}"
                 )
 
-    refreshed = result['movies_refreshed'] + result['series_refreshed']
-    total = result['movies_total'] + result['series_total']
-    result['success'] = total > 0 and refreshed == total
+    refreshed = result["movies_refreshed"] + result["series_refreshed"]
+    total = result["movies_total"] + result["series_total"]
+    result["success"] = total > 0 and refreshed == total
     if total == 0:
-        result['error_code'] = 'no_libraries_configured'
+        result["error_code"] = "no_libraries_configured"
     return result
 
 
-def jellyfin_get_libraries(url: str = None, apikey: str = None,
-                           verify_ssl: bool = None, include_all: bool = False) -> dict:
+def jellyfin_get_libraries(
+    url: str = None,
+    apikey: str = None,
+    verify_ssl: bool = None,
+    include_all: bool = False,
+) -> dict:
     """Get movie/series libraries, or all types for a Sports selector.
 
     Returns a structured result so the API layer can distinguish "no
@@ -161,43 +178,66 @@ def jellyfin_get_libraries(url: str = None, apikey: str = None,
         client = get_jellyfin_client(url, apikey, verify_ssl=verify_ssl)
         libraries = client.get_libraries()
 
-        logger.debug(f"Jellyfin returned {len(libraries)} library folders: "  # noqa: G004
-                     f"{[(lib.get('Name'), lib.get('CollectionType')) for lib in libraries]}")
+        logger.debug(
+            f"Jellyfin returned {len(libraries)} library folders: "  # noqa: G004
+            f"{[(lib.get('Name'), lib.get('CollectionType')) for lib in libraries]}"
+        )
 
         return {
-            'libraries': [
+            "libraries": [
                 {
-                    'id': lib.get('ItemId', ''),
-                    'name': lib['Name'],
-                    'type': (lib.get('CollectionType') or '').lower(),
-                    **({'locations': [path for path in lib['Locations'] if isinstance(path, str)]}
-                       if isinstance(lib.get('Locations'), list) else {}),
+                    "id": lib.get("ItemId", ""),
+                    "name": lib["Name"],
+                    "type": (lib.get("CollectionType") or "").lower(),
+                    **(
+                        {
+                            "locations": [
+                                path
+                                for path in lib["Locations"]
+                                if isinstance(path, str)
+                            ]
+                        }
+                        if isinstance(lib.get("Locations"), list)
+                        else {}
+                    ),
                 }
                 for lib in libraries
-                if include_all or (lib.get('CollectionType') or '').lower() in ('movies', 'tvshows')
+                if include_all
+                or (lib.get("CollectionType") or "").lower() in ("movies", "tvshows")
             ],
-            'error_code': None,
+            "error_code": None,
         }
     except ValueError as e:
         # Configuration errors (missing url / apikey) - safe to surface as
         # a distinct error_code so the UI guides "configure URL/key first".
-        logger.error(f"Failed to get Jellyfin libraries: {_redact(e, override_secret=apikey)}")  # noqa: G004
-        return {'libraries': [], 'error_code': 'configuration'}
+        logger.error(
+            f"Failed to get Jellyfin libraries: {_redact(e, override_secret=apikey)}"  # noqa: G004
+        )
+        return {"libraries": [], "error_code": "configuration"}
     except Exception as e:
-        logger.error(f"Failed to get Jellyfin libraries: {_redact(e, override_secret=apikey)}")  # noqa: G004
-        return {'libraries': [], 'error_code': 'connection_failed'}
+        logger.error(
+            f"Failed to get Jellyfin libraries: {_redact(e, override_secret=apikey)}"  # noqa: G004
+        )
+        return {"libraries": [], "error_code": "connection_failed"}
 
 
-def _find_item(client: JellyfinClient, is_movie: bool, library_ids: list,
-               imdb_id: str = None, tmdb_id: str = None, tvdb_id: int = None,
-               title: str = None, year: int = None) -> dict | None:
+def _find_item(
+    client: JellyfinClient,
+    is_movie: bool,
+    library_ids: list,
+    imdb_id: str = None,
+    tmdb_id: str = None,
+    tvdb_id: int = None,
+    title: str = None,
+    year: int = None,
+) -> dict | None:
     """Find a Jellyfin item by provider IDs, with title fallback.
 
     Searches by year to narrow results, matches by provider IDs first,
     falls back to case-insensitive title match.
     Returns the full item dict (with Path, Id, ProviderIds) or None.
     """
-    item_type = 'Movie' if is_movie else 'Series'
+    item_type = "Movie" if is_movie else "Series"
 
     for library_id in library_ids:
         if not library_id:
@@ -205,13 +245,13 @@ def _find_item(client: JellyfinClient, is_movie: bool, library_ids: list,
 
         try:
             params = {
-                'parentId': library_id,
-                'recursive': 'true',
-                'includeItemTypes': item_type,
-                'fields': 'Path,ProviderIds',
+                "parentId": library_id,
+                "recursive": "true",
+                "includeItemTypes": item_type,
+                "fields": "Path,ProviderIds",
             }
             if year:
-                params['years'] = str(year)
+                params["years"] = str(year)
 
             items = client.get_items(params)
 
@@ -224,14 +264,18 @@ def _find_item(client: JellyfinClient, is_movie: bool, library_ids: list,
                 # following `.get()` would AttributeError, abort the loop,
                 # and the caller would fall back to a full-library refresh
                 # instead of finding the targeted item.
-                provider_ids = item.get('ProviderIds') or {}
-                if imdb_id and provider_ids.get('Imdb') == imdb_id:
+                provider_ids = item.get("ProviderIds") or {}
+                if imdb_id and provider_ids.get("Imdb") == imdb_id:
                     return item
-                if tmdb_id and provider_ids.get('Tmdb') == str(tmdb_id):
+                if tmdb_id and provider_ids.get("Tmdb") == str(tmdb_id):
                     return item
-                if tvdb_id and provider_ids.get('Tvdb') == str(tvdb_id):
+                if tvdb_id and provider_ids.get("Tvdb") == str(tvdb_id):
                     return item
-                if title and not title_match and item.get('Name', '').lower() == title.lower():
+                if (
+                    title
+                    and not title_match
+                    and item.get("Name", "").lower() == title.lower()
+                ):
                     title_match = item
 
             if title_match:
@@ -243,23 +287,33 @@ def _find_item(client: JellyfinClient, is_movie: bool, library_ids: list,
     return None
 
 
-def _find_episode(client: JellyfinClient, series_id: str, season: int,
-                  episode: int) -> str | None:
+def _find_episode(
+    client: JellyfinClient, series_id: str, season: int, episode: int
+) -> str | None:
     """Find a specific episode within a series by season and episode number."""
     try:
         episodes = client.get_episodes(series_id, season)
         for ep in episodes:
-            if ep.get('IndexNumber') == episode:
-                return ep['Id']
+            if ep.get("IndexNumber") == episode:
+                return ep["Id"]
     except Exception as e:
-        logger.debug(f"Error finding episode S{season:02d}E{episode:02d} in series {series_id}: {_redact(e)}")  # noqa: G004
+        logger.debug(
+            f"Error finding episode S{season:02d}E{episode:02d} in series {series_id}: {_redact(e)}"  # noqa: G004
+        )
 
     return None
 
 
-def jellyfin_refresh_item(imdb_id: str = None, is_movie: bool = True, season: int = None,
-                          episode: int = None, tmdb_id: str = None, tvdb_id: int = None,
-                          title: str = None, year: int = None) -> None:
+def jellyfin_refresh_item(
+    imdb_id: str = None,
+    is_movie: bool = True,
+    season: int = None,
+    episode: int = None,
+    tmdb_id: str = None,
+    tvdb_id: int = None,
+    title: str = None,
+    year: int = None,
+) -> None:
     """
     Refresh a specific item in Jellyfin after subtitle changes.
 
@@ -270,8 +324,11 @@ def jellyfin_refresh_item(imdb_id: str = None, is_movie: bool = True, season: in
     """
     try:
         client = get_jellyfin_client()
-        library_ids = (settings.jellyfin.movie_library_ids if is_movie
-                       else settings.jellyfin.series_library_ids)
+        library_ids = (
+            settings.jellyfin.movie_library_ids
+            if is_movie
+            else settings.jellyfin.series_library_ids
+        )
 
         if not isinstance(library_ids, list):
             library_ids = [library_ids] if library_ids else []
@@ -286,25 +343,45 @@ def jellyfin_refresh_item(imdb_id: str = None, is_movie: bool = True, season: in
             jellyfin_update_library(client, is_movie, library_ids)
             return
 
-        immediate = settings.jellyfin.get('refresh_method', 'immediate') == 'immediate'
+        immediate = settings.jellyfin.get("refresh_method", "immediate") == "immediate"
 
         if is_movie:
-            item = _find_item(client, is_movie=True, library_ids=library_ids,
-                              imdb_id=imdb_id, tmdb_id=tmdb_id, title=title, year=year)
+            item = _find_item(
+                client,
+                is_movie=True,
+                library_ids=library_ids,
+                imdb_id=imdb_id,
+                tmdb_id=tmdb_id,
+                title=title,
+                year=year,
+            )
             if item:
-                _refresh_or_report(client, immediate, item_id=item['Id'], path=item.get('Path'))
-                logger.info(f"Refreshed movie in Jellyfin: {item.get('Path', item['Id'])}")  # noqa: G004
+                _refresh_or_report(
+                    client, immediate, item_id=item["Id"], path=item.get("Path")
+                )
+                logger.info(
+                    f"Refreshed movie in Jellyfin: {item.get('Path', item['Id'])}"  # noqa: G004
+                )
                 return
         else:
-            series = _find_item(client, is_movie=False, library_ids=library_ids,
-                                imdb_id=imdb_id, tvdb_id=tvdb_id, title=title, year=year)
+            series = _find_item(
+                client,
+                is_movie=False,
+                library_ids=library_ids,
+                imdb_id=imdb_id,
+                tvdb_id=tvdb_id,
+                title=title,
+                year=year,
+            )
             if series and season is not None and episode is not None:
                 if immediate:
-                    episode_id = _find_episode(client, series['Id'], season, episode)
+                    episode_id = _find_episode(client, series["Id"], season, episode)
                     if episode_id:
                         client.refresh_item(episode_id)
-                        logger.info(f"Refreshed episode in Jellyfin (immediate): "  # noqa: G004
-                                    f"S{season:02d}E{episode:02d}")
+                        logger.info(
+                            f"Refreshed episode in Jellyfin (immediate): "  # noqa: G004
+                            f"S{season:02d}E{episode:02d}"
+                        )
                         return
                 else:
                     # Pass item_id alongside path so _refresh_or_report can
@@ -313,28 +390,36 @@ def jellyfin_refresh_item(imdb_id: str = None, is_movie: bool = True, season: in
                     # libraries / API-key permissions strip Path). Without
                     # the fallback the async branch silently no-ops and the
                     # episode never gets a refresh nudge.
-                    _refresh_or_report(client, immediate, item_id=series['Id'],
-                                       path=series.get('Path'))
-                    logger.info(f"Reported series update to Jellyfin (async): "  # noqa: G004
-                                f"{series.get('Path') or series['Id']} "
-                                f"S{season:02d}E{episode:02d}")
+                    _refresh_or_report(
+                        client, immediate, item_id=series["Id"], path=series.get("Path")
+                    )
+                    logger.info(
+                        f"Reported series update to Jellyfin (async): "  # noqa: G004
+                        f"{series.get('Path') or series['Id']} "
+                        f"S{season:02d}E{episode:02d}"
+                    )
                     return
 
         # Fallback: full library update
-        logger.warning(f"Item not found in Jellyfin (IMDB: {imdb_id}, TMDB: {tmdb_id}, TVDB: {tvdb_id}), "  # noqa: G004
-                       f"falling back to library update")
+        logger.warning(
+            f"Item not found in Jellyfin (IMDB: {imdb_id}, TMDB: {tmdb_id}, TVDB: {tvdb_id}), "  # noqa: G004
+            f"falling back to library update"
+        )
         jellyfin_update_library(client, is_movie, library_ids)
 
     except Exception as e:
-        logger.warning(f"Failed to refresh Jellyfin item, falling back to library update: {_redact(e)}")  # noqa: G004
+        logger.warning(
+            f"Failed to refresh Jellyfin item, falling back to library update: {_redact(e)}"  # noqa: G004
+        )
         try:
             jellyfin_update_library(get_jellyfin_client(), is_movie)
         except Exception:
             logger.error("Failed to refresh Jellyfin library as fallback")
 
 
-def _refresh_or_report(client: JellyfinClient, immediate: bool,
-                       item_id: str = None, path: str = None) -> None:
+def _refresh_or_report(
+    client: JellyfinClient, immediate: bool, item_id: str = None, path: str = None
+) -> None:
     """Execute the appropriate refresh method based on user setting."""
     if immediate and item_id:
         client.refresh_item(item_id)
@@ -344,8 +429,11 @@ def _refresh_or_report(client: JellyfinClient, immediate: bool,
         client.refresh_item(item_id)
 
 
-def jellyfin_update_library(client: JellyfinClient = None, is_movie_library: bool = True,
-                            library_ids: list = None) -> None:
+def jellyfin_update_library(
+    client: JellyfinClient = None,
+    is_movie_library: bool = True,
+    library_ids: list = None,
+) -> None:
     """
     Trigger a library refresh for configured libraries of the given type.
     Uses POST /Library/Media/Updated with library paths for a directory rescan.
@@ -355,8 +443,11 @@ def jellyfin_update_library(client: JellyfinClient = None, is_movie_library: boo
             client = get_jellyfin_client()
 
         if library_ids is None:
-            library_ids = (settings.jellyfin.movie_library_ids if is_movie_library
-                           else settings.jellyfin.series_library_ids)
+            library_ids = (
+                settings.jellyfin.movie_library_ids
+                if is_movie_library
+                else settings.jellyfin.series_library_ids
+            )
             if not isinstance(library_ids, list):
                 library_ids = [library_ids] if library_ids else []
 
@@ -375,11 +466,15 @@ def jellyfin_update_library(client: JellyfinClient = None, is_movie_library: boo
                 logger.info(f"Triggered refresh for Jellyfin library: {library_id}")  # noqa: G004
                 updated_count += 1
             except Exception as e:
-                logger.error(f"Failed to refresh Jellyfin library '{library_id}': {_redact(e)}")  # noqa: G004
+                logger.error(
+                    f"Failed to refresh Jellyfin library '{library_id}': {_redact(e)}"  # noqa: G004
+                )
                 continue
 
         if updated_count > 0:
-            logger.debug(f"Successfully triggered refresh for {updated_count} Jellyfin libraries")  # noqa: G004
+            logger.debug(
+                f"Successfully triggered refresh for {updated_count} Jellyfin libraries"  # noqa: G004
+            )
         else:
             logger.warning("Failed to refresh any Jellyfin libraries")
 
@@ -416,10 +511,14 @@ def jellyfin_update_sports_library() -> None:
             logger.info(f"Triggered refresh for Jellyfin sports library: {library_id}")  # noqa: G004
             updated_count += 1
         except Exception as e:
-            logger.error(f"Failed to refresh Jellyfin sports library '{library_id}': {_redact(e)}")  # noqa: G004
+            logger.error(
+                f"Failed to refresh Jellyfin sports library '{library_id}': {_redact(e)}"  # noqa: G004
+            )
             continue
 
     if updated_count > 0:
-        logger.debug(f"Successfully triggered refresh for {updated_count} Jellyfin sports libraries")  # noqa: G004
+        logger.debug(
+            f"Successfully triggered refresh for {updated_count} Jellyfin sports libraries"  # noqa: G004
+        )
     else:
         logger.warning("Failed to refresh any Jellyfin sports libraries")

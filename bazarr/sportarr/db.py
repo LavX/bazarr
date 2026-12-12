@@ -1,4 +1,5 @@
 """Real transactions for sports reconciliation on the AUTOCOMMIT app engine."""
+
 from contextlib import contextmanager
 from dataclasses import dataclass
 from sqlalchemy import Connection
@@ -18,13 +19,16 @@ def error_sqlstate(exc):
     other driver, so a check that reads one spelling fails without a sound on
     the other. SQLite errors carry neither.
     """
-    original = getattr(exc, 'orig', None)
-    return getattr(original, 'sqlstate', None) or getattr(original, 'pgcode', None)
+    original = getattr(exc, "orig", None)
+    return getattr(original, "sqlstate", None) or getattr(original, "pgcode", None)
 
 
 def needs_sports_transaction(database):
     bind = database.get_bind()
-    return not isinstance(bind, Connection) and bind.dialect._on_connect_isolation_level == 'AUTOCOMMIT'
+    return (
+        not isinstance(bind, Connection)
+        and bind.dialect._on_connect_isolation_level == "AUTOCOMMIT"
+    )
 
 
 @contextmanager
@@ -44,19 +48,21 @@ def sports_transaction(database, *, nowait=False, outcome=None):
                     outcome.rollback_confirmed = True
                 raise
         return
-    with engine.connect().execution_options(isolation_level='SERIALIZABLE') as connection:
+    with engine.connect().execution_options(
+        isolation_level="SERIALIZABLE"
+    ) as connection:
         timeout = None
-        if nowait and connection.dialect.name == 'sqlite':
-            timeout = connection.exec_driver_sql('PRAGMA busy_timeout').scalar_one()
-            connection.exec_driver_sql('PRAGMA busy_timeout=0')
+        if nowait and connection.dialect.name == "sqlite":
+            timeout = connection.exec_driver_sql("PRAGMA busy_timeout").scalar_one()
+            connection.exec_driver_sql("PRAGMA busy_timeout=0")
             connection.commit()
         try:
             with connection.begin() as transaction:
                 try:
-                    if connection.dialect.name == 'sqlite':
+                    if connection.dialect.name == "sqlite":
                         # SQLite's legacy driver does not begin a transaction for SELECT.
                         # Acquire the write lock before checking the owner, not at the first write.
-                        connection.exec_driver_sql('BEGIN IMMEDIATE')
+                        connection.exec_driver_sql("BEGIN IMMEDIATE")
                     with Session(bind=connection, expire_on_commit=False) as session:
                         yield session
                 except BaseException:
@@ -66,5 +72,5 @@ def sports_transaction(database, *, nowait=False, outcome=None):
                     raise
         finally:
             if timeout is not None:
-                connection.exec_driver_sql(f'PRAGMA busy_timeout={int(timeout)}')
+                connection.exec_driver_sql(f"PRAGMA busy_timeout={int(timeout)}")
                 connection.commit()

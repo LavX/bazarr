@@ -108,8 +108,6 @@ export function bitmapTrackNote(codec: string | null | undefined): string {
   return `Image-based track (${label}): the tools, Translate, View, Edit and Download need text, and OCR cannot read ${label} tracks. Extract to file copies it out as it is, for players.`;
 }
 
-export { OCR_TRANSLATE_NOTE };
-
 export const OCR_TOOLTIP =
   "Reads the image subtitles with Tesseract and writes an SRT next to the video. Italics are not preserved.";
 
@@ -218,7 +216,7 @@ export function useToolGroups() {
   );
 }
 
-export function useTools() {
+function useTools() {
   const groups = useToolGroups();
   return useMemo<ToolOptions[]>(() => groups.flatMap((g) => g.tools), [groups]);
 }

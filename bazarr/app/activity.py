@@ -42,9 +42,24 @@ ALIAS_RETENTION_SECONDS = 900
 _OUTCOME_RANK = {"success": 0, "unknown": 1, "partial": 2, "cancelled": 3, "failed": 4}
 
 _SCOPE_FIELDS = (
-    "scope_kind", "arr_instance_id", "media_type", "movie_id", "series_id", "episode_id",
-    "upstream_movie_id", "upstream_series_id", "upstream_episode_id", "season", "episode",
-    "title", "episode_title", "language", "source_language", "forced", "hi", "provider",
+    "scope_kind",
+    "arr_instance_id",
+    "media_type",
+    "movie_id",
+    "series_id",
+    "episode_id",
+    "upstream_movie_id",
+    "upstream_series_id",
+    "upstream_episode_id",
+    "season",
+    "episode",
+    "title",
+    "episode_title",
+    "language",
+    "source_language",
+    "forced",
+    "hi",
+    "provider",
 )
 
 _lock = RLock()
@@ -112,7 +127,9 @@ def _trim():
         _aliases.popitem(last=False)
 
 
-def register(activity_id, operation="other", scope_kind="unknown", ttl_seconds=None, **scope):
+def register(
+    activity_id, operation="other", scope_kind="unknown", ttl_seconds=None, **scope
+):
     """Record that ``activity_id`` is running, or refresh an existing record.
 
     ``ttl_seconds`` is for work this host submits and then stops watching. Such
@@ -158,7 +175,12 @@ def note_progress(activity_id, unit="item", value=None, total=None):
         return
     if not isinstance(value, int) or isinstance(value, bool) or value < 0:
         return
-    if not isinstance(total, int) or isinstance(total, bool) or total <= 0 or value > total:
+    if (
+        not isinstance(total, int)
+        or isinstance(total, bool)
+        or total <= 0
+        or value > total
+    ):
         return
     with _lock:
         observation = _active.get(activity_id)
@@ -187,16 +209,30 @@ def note_remote_submission(activity_id, service_id=None, remote_job_id=None):
         # No observed_at yet: submission is a local event, and stamping it with
         # local time would make the service's own first report look late.
         observation["remote"] = {
-            "service_id": str(service_id), "job_id": str(remote_job_id),
-            "phase": "submitted", "observed_at": None, "progress": None, "total": None,
+            "service_id": str(service_id),
+            "job_id": str(remote_job_id),
+            "phase": "submitted",
+            "observed_at": None,
+            "progress": None,
+            "total": None,
         }
         observation["updated_at"] = _now()
-        _aliases[(str(service_id), str(remote_job_id))] = (activity_id, time.monotonic())
+        _aliases[(str(service_id), str(remote_job_id))] = (
+            activity_id,
+            time.monotonic(),
+        )
         _trim()
 
 
-def note_remote_phase(activity_id=None, service_id=None, remote_job_id=None, phase=None,
-                      progress=None, total=None, observed_at=None):
+def note_remote_phase(
+    activity_id=None,
+    service_id=None,
+    remote_job_id=None,
+    phase=None,
+    progress=None,
+    total=None,
+    observed_at=None,
+):
     """Update the last observed remote phase. A late report never wins."""
     with _lock:
         if activity_id is None and service_id and remote_job_id:
@@ -218,8 +254,12 @@ def note_remote_phase(activity_id=None, service_id=None, remote_job_id=None, pha
         remote["total"] = _measure(total)
         observation["updated_at"] = _now()
         if remote["phase"] == "processing":
-            note_progress(activity_id, unit="percent", value=remote["progress"],
-                          total=remote["total"] if remote["total"] else 100)
+            note_progress(
+                activity_id,
+                unit="percent",
+                value=remote["progress"],
+                total=remote["total"] if remote["total"] else 100,
+            )
         else:
             observation["progress"] = None
 
@@ -264,11 +304,16 @@ def finish(activity_id, outcome=None, detail=None):
 
 
 def _detached(observation):
-    item = {key: value for key, value in observation.items()
-            if key not in ("monotonic", "expires_at")}
+    item = {
+        key: value
+        for key, value in observation.items()
+        if key not in ("monotonic", "expires_at")
+    }
     for key in ("created_at", "updated_at", "finished_at", "published_at"):
         item[key] = _iso(item.get(key))
-    item["age_seconds"] = max(0.0, round(time.monotonic() - observation["monotonic"], 3))
+    item["age_seconds"] = max(
+        0.0, round(time.monotonic() - observation["monotonic"], 3)
+    )
     progress = observation.get("progress")
     item["progress"] = dict(progress) if progress else None
     remote = observation.get("remote")
@@ -281,16 +326,23 @@ def snapshot(limit=MAX_ACTIVE):
     """Detached copies of the currently observed work, oldest first."""
     now = time.monotonic()
     with _lock:
-        for identity in [identity for identity, observation in _active.items()
-                         if observation["expires_at"] and observation["expires_at"] <= now]:
+        for identity in [
+            identity
+            for identity, observation in _active.items()
+            if observation["expires_at"] and observation["expires_at"] <= now
+        ]:
             del _active[identity]
-        return [_detached(observation) for observation in list(_active.values())[:limit]]
+        return [
+            _detached(observation) for observation in list(_active.values())[:limit]
+        ]
 
 
 def observed_publications(limit=MAX_RETAINED):
     """Detached copies of retained publication outcomes, oldest first."""
     with _lock:
-        return [_detached(observation) for observation in list(_retained.values())[:limit]]
+        return [
+            _detached(observation) for observation in list(_retained.values())[:limit]
+        ]
 
 
 def current_scheduler_run():

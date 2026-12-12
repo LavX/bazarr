@@ -9,6 +9,7 @@ session's own ``secrets`` object, for this request only.
 
 Pure functions. Nothing here touches a database, a worker or a setting.
 """
+
 from __future__ import annotations
 
 import json
@@ -27,10 +28,18 @@ COMPLETE = "complete"
 PARTIAL = "partial"
 
 
-def build_request(*, job_id: str, source: LanguageSpec, target: LanguageSpec, lines: Sequence[str],
-                  media: Mapping[str, Any] | None, engine_settings: Mapping[str, Any],
-                  connection: Mapping[str, Any] | None, checkpoints: Sequence[Mapping[str, Any]],
-                  budget: float | None) -> dict[str, Any]:
+def build_request(
+    *,
+    job_id: str,
+    source: LanguageSpec,
+    target: LanguageSpec,
+    lines: Sequence[str],
+    media: Mapping[str, Any] | None,
+    engine_settings: Mapping[str, Any],
+    connection: Mapping[str, Any] | None,
+    checkpoints: Sequence[Mapping[str, Any]],
+    budget: float | None,
+) -> dict[str, Any]:
     """The ``request`` argument of a translator ``translate`` call, without its secrets."""
     config: dict[str, Any] = {"settings": dict(engine_settings)}
     if connection is not None:
@@ -39,7 +48,9 @@ def build_request(*, job_id: str, source: LanguageSpec, target: LanguageSpec, li
         "job_id": job_id,
         "source": source.to_wire(),
         "target": target.to_wire(),
-        "lines": [{"position": position, "text": text} for position, text in enumerate(lines)],
+        "lines": [
+            {"position": position, "text": text} for position, text in enumerate(lines)
+        ],
         "media": dict(media or {}),
         "config": config,
         "checkpoints": [dict(item) for item in checkpoints],
@@ -57,9 +68,12 @@ def connection_wire(connection, settings: Mapping[str, Any]) -> dict[str, Any]:
         "id": str(connection.id),
         "type": connection.backend_type,
         "enabled": bool(connection.enabled),
-        "settings": {**dict(settings), "model": connection.model,
-                     "price_input_per_million": connection.price_input_per_million,
-                     "price_output_per_million": connection.price_output_per_million},
+        "settings": {
+            **dict(settings),
+            "model": connection.model,
+            "price_input_per_million": connection.price_input_per_million,
+            "price_output_per_million": connection.price_output_per_million,
+        },
     }
 
 
@@ -81,7 +95,11 @@ class EngineResult:
 
 
 def _invalid(message: str) -> AttemptFailure:
-    return AttemptFailure(INTERNAL, f"The plugin's answer is not valid: {message}", reason="invalid_result")
+    return AttemptFailure(
+        INTERNAL,
+        f"The plugin's answer is not valid: {message}",
+        reason="invalid_result",
+    )
 
 
 def unwrap(result, data: bytes = b"") -> Any:
@@ -113,7 +131,11 @@ def read_result(result, data: bytes, expected_lines: int) -> EngineResult:
         if not isinstance(item, Mapping):
             raise _invalid("a line is not an object")
         position, text = item.get("position"), item.get("text")
-        if isinstance(position, bool) or not isinstance(position, int) or not 0 <= position < expected_lines:
+        if (
+            isinstance(position, bool)
+            or not isinstance(position, int)
+            or not 0 <= position < expected_lines
+        ):
             raise _invalid("a line has a position outside the request")
         if not isinstance(text, str):
             raise _invalid("a line has no text")
@@ -121,16 +143,30 @@ def read_result(result, data: bytes, expected_lines: int) -> EngineResult:
             raise _invalid("a position came back twice")
         lines[position] = text
     missing = value.get("missing") or []
-    if (not isinstance(missing, list)
-            or any(isinstance(item, bool) or not isinstance(item, int) or not 0 <= item < expected_lines
-                   for item in missing)):
+    if not isinstance(missing, list) or any(
+        isinstance(item, bool)
+        or not isinstance(item, int)
+        or not 0 <= item < expected_lines
+        for item in missing
+    ):
         raise _invalid("its list of missing lines is not a list of positions")
-    models = [str(batch.get("model")) for batch in (value.get("batches") or [])
-              if isinstance(batch, Mapping) and batch.get("model")]
+    models = [
+        str(batch.get("model"))
+        for batch in (value.get("batches") or [])
+        if isinstance(batch, Mapping) and batch.get("model")
+    ]
     tokens = value.get("tokens")
     cost = value.get("cost")
     return EngineResult(
-        status=status, lines=lines, missing=sorted(set(missing)), model=str(value.get("model") or ""),
-        tokens=tokens if isinstance(tokens, int) and not isinstance(tokens, bool) and tokens >= 0 else 0,
-        cost=float(cost) if isinstance(cost, (int, float)) and not isinstance(cost, bool) and cost >= 0 else 0.0,
-        batch_models=models)
+        status=status,
+        lines=lines,
+        missing=sorted(set(missing)),
+        model=str(value.get("model") or ""),
+        tokens=tokens
+        if isinstance(tokens, int) and not isinstance(tokens, bool) and tokens >= 0
+        else 0,
+        cost=float(cost)
+        if isinstance(cost, (int, float)) and not isinstance(cost, bool) and cost >= 0
+        else 0.0,
+        batch_models=models,
+    )

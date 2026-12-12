@@ -6,6 +6,7 @@ limit of 0 means unlimited for that window. The tightest binding window wins
 the reported `remaining`/`reset`. If any window is exceeded the request is
 denied with the offending window named.
 """
+
 from __future__ import annotations
 import time
 from collections import namedtuple
@@ -41,7 +42,7 @@ def check(key_rec: dict, kind: str) -> Decision:
     for w in _ORDER:
         limit = limits_map[w]
         if limit <= 0:
-            continue                       # unlimited for this window
+            continue  # unlimited for this window
         used = meter.window_sum(key_id, kind, w)
         # The meter rolls on hour-aligned buckets, so the soonest the count can
         # change is the next hour boundary. For the hour window report that boundary
@@ -58,5 +59,5 @@ def check(key_rec: dict, kind: str) -> Decision:
         if binding is None or remaining < binding.remaining:
             binding = Decision(True, w, limit, remaining, reset)
     if binding is None:
-        return Decision(True, "none", 0, -1, now)   # fully unlimited
+        return Decision(True, "none", 0, -1, now)  # fully unlimited
     return binding

@@ -24,6 +24,7 @@ result is read back from ``/proc/self/status`` and anything non-zero is an error
 This module is loaded by file path from ``launcher.py`` and also imported by the
 host, so it uses no relative imports.
 """
+
 from __future__ import annotations
 
 import ctypes
@@ -98,7 +99,9 @@ def _error(what: str, err: int) -> OSError:
     return OSError(err, "%s failed: %s" % (what, errno.errorcode.get(err, err)))
 
 
-def _prctl(option: int, arg2: int = 0, arg3: int = 0, arg4: int = 0, arg5: int = 0) -> int:
+def _prctl(
+    option: int, arg2: int = 0, arg3: int = 0, arg4: int = 0, arg5: int = 0
+) -> int:
     """Raw prctl: returns the result, or a negative errno."""
     libc = _get_libc()
     ctypes.set_errno(0)
@@ -122,7 +125,9 @@ def supported() -> bool:
 def _syscall_numbers() -> tuple[int, int]:
     numbers = _SYSCALLS.get(platform.machine().lower())
     if numbers is None:
-        raise OSError(errno.ENOSYS, "no capability syscalls known for this architecture")
+        raise OSError(
+            errno.ENOSYS, "no capability syscalls known for this architecture"
+        )
     return numbers
 
 
@@ -223,9 +228,15 @@ def drop_all(status_path: str = STATUS_PATH) -> dict[str, bool]:
     wanted = ("CapEff", "CapPrm", "CapInh") + (("CapBnd",) if can_setpcap else ())
     for name in wanted:
         if name not in state:
-            raise OSError(errno.EIO, "%s is missing from %s; cannot confirm the capabilities were dropped" % (name, status_path))
+            raise OSError(
+                errno.EIO,
+                "%s is missing from %s; cannot confirm the capabilities were dropped"
+                % (name, status_path),
+            )
     for name in wanted + ("CapAmb",):
         if state.get(name, 0) != 0:
-            raise OSError(errno.EPERM, "%s is still %#x after dropping capabilities" % (name, state[name]))
+            raise OSError(
+                errno.EPERM,
+                "%s is still %#x after dropping capabilities" % (name, state[name]),
+            )
     return {"bounding_dropped": can_setpcap}
-

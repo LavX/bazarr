@@ -4,20 +4,20 @@ import os
 
 from threading import Thread
 
-bazarr_version = 'unknown'
+bazarr_version = "unknown"
 
 # Try to read version from VERSION file (authoritative for releases)
-version_file = os.path.join(os.path.dirname(__file__), '..', 'VERSION')
+version_file = os.path.join(os.path.dirname(__file__), "..", "VERSION")
 if os.path.isfile(version_file):
-    with open(version_file, 'r') as f:
+    with open(version_file, "r") as f:
         bazarr_version = f.readline()
-        bazarr_version = bazarr_version.rstrip('\n')
+        bazarr_version = bazarr_version.rstrip("\n")
 
 # Fall back to environment variable if VERSION file not found (dev/Docker setups)
-if bazarr_version == 'unknown' and "BAZARR_VERSION" in os.environ:
+if bazarr_version == "unknown" and "BAZARR_VERSION" in os.environ:
     bazarr_version = os.environ["BAZARR_VERSION"]
 
-os.environ["BAZARR_VERSION"] = bazarr_version.lstrip('v')
+os.environ["BAZARR_VERSION"] = bazarr_version.lstrip("v")
 
 import app.libs  # noqa: E402
 
@@ -26,13 +26,17 @@ from app.requirements import ensure_requirements  # noqa: E402
 
 ensure_requirements(args.no_update)
 
-from app.check_update import install_downloaded_update, check_releases, check_if_new_update  # noqa: E402
+from app.check_update import (  # noqa: E402
+    install_downloaded_update,
+    check_releases,
+    check_if_new_update,
+)
 from app.config import settings, configure_proxy_func, base_url  # noqa: E402, F401
 from init import *  # noqa: E402, F403
 import logging  # noqa: E402
 
 # Install downloaded update, unless updating is somebody else's job
-if bazarr_version != '':
+if bazarr_version != "":
     install_downloaded_update()
 
 # Check for new update and install latest
@@ -67,6 +71,7 @@ else:
 # already marked this run's workers and checked deferred data removals.
 try:
     from provider_hub.sandbox import sweep as sandbox_sweep
+
     sandbox_sweep.start_sweep_in_background(args.config_dir)
 except Exception:
     logging.exception("BAZARR cannot start the leftover plugin process sweep")
@@ -75,6 +80,7 @@ except Exception:
 # the first System > Status request.
 try:
     from provider_hub.sandbox import start_probe_in_background
+
     start_probe_in_background()
 except Exception:
     logging.exception("BAZARR cannot start the worker sandbox probe")
@@ -84,14 +90,12 @@ configure_proxy_func()
 get_announcements_to_file(startup=True)
 
 # Reset the updated once Bazarr have been restarted after an update
-database.execute(
-    update(System)
-    .values(updated='0'))
+database.execute(update(System).values(updated="0"))
 
 # Set the configured state based on config.yaml file existence
 database.execute(
-    update(System)
-    .values(configured=os.environ.get('BAZARR_CONFIGURED', '0')))
+    update(System).values(configured=os.environ.get("BAZARR_CONFIGURED", "0"))
+)
 
 # Load languages in database
 load_language_in_db()
@@ -106,11 +110,13 @@ logging.info("Interactive jobs queue started and waiting for tasks")
 # Look for a FlareSolverr container once, so the settings page can offer it.
 # This only fills a hint; nothing is saved or used until the user accepts it.
 from provider_hub.endpoints import start_flaresolverr_hint_probe  # noqa: E402
+
 start_flaresolverr_hint_probe()
 
 # Drop editor preview sessions left by the previous run and start the reaper
 # that stops preview encoders once nothing is watching them.
 from api.editor.editor import start_hls_housekeeping  # noqa: E402
+
 start_hls_housekeeping()
 
 if not args.no_signalr:
@@ -121,6 +127,7 @@ if not args.no_signalr:
     if settings.general.use_radarr:
         start_radarr_signalr()
     from sportarr.sse_client import refresh_sportarr_clients
+
     refresh_sportarr_clients()
 
 

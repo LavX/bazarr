@@ -20,6 +20,7 @@ import subtitles from "./subtitles";
 import system from "./system";
 import translation from "./translation";
 import utils from "./utils";
+import whisper from "./whisper";
 
 const api = {
   badges,
@@ -44,6 +45,7 @@ const api = {
   arrInstances,
   seerr,
   translation,
+  whisper,
 };
 
 export default api;

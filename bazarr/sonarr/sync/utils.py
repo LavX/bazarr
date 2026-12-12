@@ -18,7 +18,7 @@ def _api_get(suffix, v3_path, apikey_sonarr, arr_client):
     return sonarr_session().get(
         f"{url_api_sonarr()}{suffix}",
         timeout=int(settings.sonarr.http_timeout),
-        verify=get_ssl_verify('sonarr'),
+        verify=get_ssl_verify("sonarr"),
         headers=sonarr_headers(apikey_sonarr),
     )
 
@@ -33,12 +33,12 @@ def _safe_response_json(response, context, default=None):
     try:
         return response.json()
     except requests.exceptions.JSONDecodeError:
-        content = response.content or b''
+        content = response.content or b""
         logging.error(
             "BAZARR non-JSON response from Sonarr while %s: status=%s content_type=%s bytes=%s body_preview=%r",
             context,
             response.status_code,
-            response.headers.get('content-type', ''),
+            response.headers.get("content-type", ""),
             len(content),
             response.text[:200],
         )
@@ -56,7 +56,9 @@ def get_tags(arr_client=None):
     try:
         tagsDict = _api_get("tag", "/api/v3/tag", apikey_sonarr, arr_client)
     except requests.exceptions.ConnectionError:
-        logging.exception("BAZARR Error trying to get tags from Sonarr. Connection Error.")
+        logging.exception(
+            "BAZARR Error trying to get tags from Sonarr. Connection Error."
+        )
         return []
     except requests.exceptions.Timeout:
         logging.exception("BAZARR Error trying to get tags from Sonarr. Timeout Error.")
@@ -79,10 +81,14 @@ def get_series_from_sonarr_api(apikey_sonarr, sonarr_series_id=None, arr_client=
         logging.exception("BAZARR Error trying to get series from Sonarr. Http error.")
         return
     except requests.exceptions.ConnectionError:
-        logging.exception("BAZARR Error trying to get series from Sonarr. Connection Error.")
+        logging.exception(
+            "BAZARR Error trying to get series from Sonarr. Connection Error."
+        )
         return
     except requests.exceptions.Timeout:
-        logging.exception("BAZARR Error trying to get series from Sonarr. Timeout Error.")
+        logging.exception(
+            "BAZARR Error trying to get series from Sonarr. Timeout Error."
+        )
         return
     except requests.exceptions.RequestException:
         logging.exception("BAZARR Error trying to get series from Sonarr.")
@@ -93,7 +99,11 @@ def get_series_from_sonarr_api(apikey_sonarr, sonarr_series_id=None, arr_client=
     else:
         if r.status_code == 200:
             result = _safe_response_json(
-                r, f"getting series {sonarr_series_id}" if sonarr_series_id else "getting the series list")
+                r,
+                f"getting series {sonarr_series_id}"
+                if sonarr_series_id
+                else "getting the series list",
+            )
             if isinstance(result, dict):
                 return [result]
             return result
@@ -101,7 +111,9 @@ def get_series_from_sonarr_api(apikey_sonarr, sonarr_series_id=None, arr_client=
             return
 
 
-def get_episodes_from_sonarr_api(apikey_sonarr, series_id=None, episode_id=None, arr_client=None):
+def get_episodes_from_sonarr_api(
+    apikey_sonarr, series_id=None, episode_id=None, arr_client=None
+):
     if series_id:
         suffix = f"episode?seriesId={series_id}&includeEpisodeFile=true"
     elif episode_id:
@@ -113,29 +125,40 @@ def get_episodes_from_sonarr_api(apikey_sonarr, series_id=None, episode_id=None,
         r = _api_get(suffix, f"/api/v3/{suffix}", apikey_sonarr, arr_client)
         r.raise_for_status()
     except requests.exceptions.HTTPError:
-        logging.exception("BAZARR Error trying to get episodes from Sonarr. Http error.")
+        logging.exception(
+            "BAZARR Error trying to get episodes from Sonarr. Http error."
+        )
         return
     except requests.exceptions.ConnectionError:
-        logging.exception("BAZARR Error trying to get episodes from Sonarr. Connection Error.")
+        logging.exception(
+            "BAZARR Error trying to get episodes from Sonarr. Connection Error."
+        )
         return
     except requests.exceptions.Timeout:
-        logging.exception("BAZARR Error trying to get episodes from Sonarr. Timeout Error.")
+        logging.exception(
+            "BAZARR Error trying to get episodes from Sonarr. Timeout Error."
+        )
         return
     except requests.exceptions.RequestException:
         logging.exception("BAZARR Error trying to get episodes from Sonarr.")
         return
     except Exception as e:
-        logging.exception(f"Exception raised while getting episodes from Sonarr API: {e}")  # noqa: G004
+        logging.exception(
+            f"Exception raised while getting episodes from Sonarr API: {e}"  # noqa: G004
+        )
         return
     else:
         if r.status_code == 200:
             return _safe_response_json(
-                r, f"getting episodes series_id={series_id} episode_id={episode_id}")
+                r, f"getting episodes series_id={series_id} episode_id={episode_id}"
+            )
         else:
             return
 
 
-def get_episodesFiles_from_sonarr_api(apikey_sonarr, series_id=None, episode_file_id=None, arr_client=None):
+def get_episodesFiles_from_sonarr_api(
+    apikey_sonarr, series_id=None, episode_file_id=None, arr_client=None
+):
     if series_id:
         suffix = f"episodeFile?seriesId={series_id}"
     elif episode_file_id:
@@ -147,24 +170,34 @@ def get_episodesFiles_from_sonarr_api(apikey_sonarr, series_id=None, episode_fil
         r = _api_get(suffix, f"/api/v3/{suffix}", apikey_sonarr, arr_client)
         r.raise_for_status()
     except requests.exceptions.HTTPError:
-        logging.exception("BAZARR Error trying to get episodeFiles from Sonarr. Http error.")
+        logging.exception(
+            "BAZARR Error trying to get episodeFiles from Sonarr. Http error."
+        )
         return
     except requests.exceptions.ConnectionError:
-        logging.exception("BAZARR Error trying to get episodeFiles from Sonarr. Connection Error.")
+        logging.exception(
+            "BAZARR Error trying to get episodeFiles from Sonarr. Connection Error."
+        )
         return
     except requests.exceptions.Timeout:
-        logging.exception("BAZARR Error trying to get episodeFiles from Sonarr. Timeout Error.")
+        logging.exception(
+            "BAZARR Error trying to get episodeFiles from Sonarr. Timeout Error."
+        )
         return
     except requests.exceptions.RequestException:
         logging.exception("BAZARR Error trying to get episodeFiles from Sonarr.")
         return
     except Exception as e:
-        logging.exception(f"Exception raised while getting episodes from Sonarr API: {e}")  # noqa: G004
+        logging.exception(
+            f"Exception raised while getting episodes from Sonarr API: {e}"  # noqa: G004
+        )
         return
     else:
         if r.status_code == 200:
             return _safe_response_json(
-                r, f"getting episodeFiles series_id={series_id} episode_file_id={episode_file_id}")
+                r,
+                f"getting episodeFiles series_id={series_id} episode_file_id={episode_file_id}",
+            )
         else:
             return
 
@@ -179,16 +212,22 @@ def get_history_from_sonarr_api(apikey_sonarr, episode_id, arr_client=None):
         logging.exception("BAZARR Error trying to get history from Sonarr. Http error.")
         return
     except requests.exceptions.ConnectionError:
-        logging.exception("BAZARR Error trying to get history from Sonarr. Connection Error.")
+        logging.exception(
+            "BAZARR Error trying to get history from Sonarr. Connection Error."
+        )
         return
     except requests.exceptions.Timeout:
-        logging.exception("BAZARR Error trying to get history from Sonarr. Timeout Error.")
+        logging.exception(
+            "BAZARR Error trying to get history from Sonarr. Timeout Error."
+        )
         return
     except requests.exceptions.RequestException:
         logging.exception("BAZARR Error trying to get history from Sonarr.")
         return
     except Exception as e:
-        logging.exception(f"Exception raised while getting history from Sonarr API: {e}")  # noqa: G004
+        logging.exception(
+            f"Exception raised while getting history from Sonarr API: {e}"  # noqa: G004
+        )
         return
     else:
         if r.status_code == 200:

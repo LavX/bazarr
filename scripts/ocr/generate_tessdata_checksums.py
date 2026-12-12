@@ -23,31 +23,53 @@ import urllib.request
 
 REPOSITORY = "tesseract-ocr/tessdata_fast"
 TAG = "4.1.0"
-DEFAULT_OUTPUT = os.path.join(os.path.dirname(__file__), "..", "..", "bazarr", "subtitles", "tools", "ocr",
-                              "tessdata_checksums.py")
+DEFAULT_OUTPUT = os.path.join(
+    os.path.dirname(__file__),
+    "..",
+    "..",
+    "bazarr",
+    "subtitles",
+    "tools",
+    "ocr",
+    "tessdata_checksums.py",
+)
 
 
 def _get(url):
-    request = urllib.request.Request(url, headers={"User-Agent": "bazarr-tessdata-checksums"})
+    request = urllib.request.Request(
+        url, headers={"User-Agent": "bazarr-tessdata-checksums"}
+    )
     with urllib.request.urlopen(request, timeout=120) as response:
         return response.read()
 
 
 def tagged_packs(repository, tag):
-    tree = json.loads(_get(f"https://api.github.com/repos/{repository}/git/trees/{tag}"))
+    tree = json.loads(
+        _get(f"https://api.github.com/repos/{repository}/git/trees/{tag}")
+    )
     if tree.get("truncated"):
         raise SystemExit("The GitHub tree listing was truncated; cannot trust it")
-    return {entry["path"][:-len(".traineddata")]: (entry["size"], entry["sha"])
-            for entry in tree["tree"]
-            if entry["type"] == "blob" and entry["path"].endswith(".traineddata") and "/" not in entry["path"]}
+    return {
+        entry["path"][: -len(".traineddata")]: (entry["size"], entry["sha"])
+        for entry in tree["tree"]
+        if entry["type"] == "blob"
+        and entry["path"].endswith(".traineddata")
+        and "/" not in entry["path"]
+    }
 
 
 def checksum(repository, tag, name, size, blob_sha):
-    data = _get(f"https://raw.githubusercontent.com/{repository}/{tag}/{name}.traineddata")
+    data = _get(
+        f"https://raw.githubusercontent.com/{repository}/{tag}/{name}.traineddata"
+    )
     if len(data) != size:
-        raise SystemExit(f"{name}: downloaded {len(data)} bytes, the tag records {size}")
+        raise SystemExit(
+            f"{name}: downloaded {len(data)} bytes, the tag records {size}"
+        )
     if hashlib.sha1(b"blob %d\0" % size + data).hexdigest() != blob_sha:
-        raise SystemExit(f"{name}: the download does not match the tagged git blob {blob_sha}")
+        raise SystemExit(
+            f"{name}: the download does not match the tagged git blob {blob_sha}"
+        )
     return hashlib.sha256(data).hexdigest()
 
 
@@ -63,7 +85,9 @@ def render(repository, tag, rows):
         "# pack name -> (size in bytes, SHA-256)",
         "TESSDATA_CHECKSUMS = {",
     ]
-    lines += [f'    "{name}": ({size}, "{sha256}"),' for name, size, sha256 in sorted(rows)]
+    lines += [
+        f'    "{name}": ({size}, "{sha256}"),' for name, size, sha256 in sorted(rows)
+    ]
     lines += ["}", ""]
     return "\n".join(lines)
 
@@ -71,7 +95,9 @@ def render(repository, tag, rows):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--tag", default=TAG)
-    parser.add_argument("--only", help="comma-separated pack names, for a partial table")
+    parser.add_argument(
+        "--only", help="comma-separated pack names, for a partial table"
+    )
     parser.add_argument("--output", default=DEFAULT_OUTPUT)
     options = parser.parse_args(argv)
 
@@ -80,7 +106,9 @@ def main(argv=None):
     rows = []
     for name in wanted:
         size, blob_sha = packs[name]
-        rows.append((name, size, checksum(REPOSITORY, options.tag, name, size, blob_sha)))
+        rows.append(
+            (name, size, checksum(REPOSITORY, options.tag, name, size, blob_sha))
+        )
         print(f"{name}: {size} bytes", file=sys.stderr)
     with open(options.output, "w", encoding="utf-8") as handle:
         handle.write(render(REPOSITORY, options.tag, rows))

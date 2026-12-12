@@ -5,6 +5,7 @@ The application engine runs in AUTOCOMMIT on both backends, so ``rollback()`` on
 ``begin_nested`` fails on PostgreSQL. A write that must be all or nothing opens a connection of its own with
 a real transaction instead, the way the Sportarr library does.
 """
+
 import json
 from contextlib import contextmanager
 from hashlib import blake2b
@@ -23,7 +24,9 @@ def handle(session=None):
 
 def postgres_lock_unavailable(error):
     original = error.orig
-    return (getattr(original, 'sqlstate', None) or getattr(original, 'pgcode', None)) == '55P03'
+    return (
+        getattr(original, "sqlstate", None) or getattr(original, "pgcode", None)
+    ) == "55P03"
 
 
 @contextmanager
@@ -38,12 +41,14 @@ def source_transaction(session=None):
     # The engine is AUTOCOMMIT, so a transaction needs an isolation level of its own. PostgreSQL waits for a
     # concurrent writer at READ COMMITTED instead of failing the batch with a serialization error; SQLite has
     # one writer at a time whatever the level.
-    isolation = 'READ COMMITTED' if engine.dialect.name == 'postgresql' else 'SERIALIZABLE'
+    isolation = (
+        "READ COMMITTED" if engine.dialect.name == "postgresql" else "SERIALIZABLE"
+    )
     with engine.connect().execution_options(isolation_level=isolation) as connection:
         with connection.begin():
-            if connection.dialect.name == 'sqlite':
+            if connection.dialect.name == "sqlite":
                 # The legacy driver does not begin a transaction for a SELECT: take the write lock first.
-                connection.exec_driver_sql('BEGIN IMMEDIATE')
+                connection.exec_driver_sql("BEGIN IMMEDIATE")
             yield connection
 
 
@@ -52,8 +57,12 @@ def lock_source_release(connection, release):
 
     Take it before library row locks. SQLite already serializes all source write transactions.
     """
-    if connection.dialect.name == 'postgresql':
+    if connection.dialect.name == "postgresql":
         identity = tuple(str(value) if value is not None else None for value in release)
-        digest = blake2b(json.dumps(identity).encode('utf-8'), digest_size=8, person=b'source-exclusion')
-        key = int.from_bytes(digest.digest(), 'big', signed=True)
-        connection.execute(text('SELECT pg_advisory_xact_lock(:key)'), {'key': key})
+        digest = blake2b(
+            json.dumps(identity).encode("utf-8"),
+            digest_size=8,
+            person=b"source-exclusion",
+        )
+        key = int.from_bytes(digest.digest(), "big", signed=True)
+        connection.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": key})

@@ -1,5 +1,6 @@
 # coding=utf-8
 """Third-party custom plugins from community GitHub catalogs and local .zip packages."""
+
 from __future__ import annotations
 
 import io
@@ -81,7 +82,9 @@ def isolated_hub(tmp_path, monkeypatch):
     from subtitles.tools.translate.runtime import worker_binding
 
     monkeypatch.setattr("provider_hub.signing_roots.SIGNING_ROOTS", {})
-    monkeypatch.setenv("BAZARR_PROVIDER_HUB_STATE", str(write_state(tmp_path / "state.json")))
+    monkeypatch.setenv(
+        "BAZARR_PROVIDER_HUB_STATE", str(write_state(tmp_path / "state.json"))
+    )
     translator_kind.register_translator_kind()
     monkeypatch.setattr(consent, "sandbox_status", lambda: {})
     monkeypatch.setattr(
@@ -98,28 +101,40 @@ def isolated_hub(tmp_path, monkeypatch):
     for fn in ("plugin_changed", "plugin_kept", "plugin_installed", "discard_folders"):
         monkeypatch.setattr(worker_binding, fn, lambda *args, **kwargs: None)
     monkeypatch.setattr(worker_binding, "plugin_detached", lambda pid, grace: [])
-    monkeypatch.setattr(worker_binding, "sweep_removed_plugins", lambda *args, **kwargs: None)
-    monkeypatch.setattr(worker_binding.TranslatorWorkers, "smoke", lambda *args, **kwargs: None)
+    monkeypatch.setattr(
+        worker_binding, "sweep_removed_plugins", lambda *args, **kwargs: None
+    )
+    monkeypatch.setattr(
+        worker_binding.TranslatorWorkers, "smoke", lambda *args, **kwargs: None
+    )
     monkeypatch.setattr(service, "_previous_workers_stopped", lambda: True)
 
     env_path = tmp_path / "envs" / "custom"
     interpreter = service.python_executable(env_path)
     interpreter.parent.mkdir(parents=True)
     interpreter.write_text("", encoding="utf-8")
-    monkeypatch.setattr(service.PluginEnvironment, "install", lambda *args, **kwargs: env_path)
+    monkeypatch.setattr(
+        service.PluginEnvironment, "install", lambda *args, **kwargs: env_path
+    )
     monkeypatch.setattr(service, "_smoke_validate_worker", lambda *args, **kwargs: None)
     return SimpleNamespace(tmp_path=tmp_path, load_state=load_state)
 
 
-def test_community_catalog_installs_custom_translator_untrusted_behind_consent(isolated_hub, monkeypatch):
+def test_community_catalog_installs_custom_translator_untrusted_behind_consent(
+    isolated_hub, monkeypatch
+):
     from provider_hub import service
 
     manifest, payloads = _translator_manifest()
-    source_url = "https://github.com/example/bazarr-community-plugins/blob/main/catalog.json"
+    source_url = (
+        "https://github.com/example/bazarr-community-plugins/blob/main/catalog.json"
+    )
 
     def fake_get(url, timeout, **_kwargs):
         if url.endswith("/info/refs?service=git-upload-pack"):
-            return _AdvertisementResponse(_git_advertisement([("d" * 40, "refs/heads/main")]))
+            return _AdvertisementResponse(
+                _git_advertisement([("d" * 40, "refs/heads/main")])
+            )
         if "LavX/bazarr-provider-catalog" in url:
             return _FakeResponse({"providers": []})
         return _FakeResponse({"providers": [], "plugins": [{"manifest": manifest}]})
@@ -134,7 +149,9 @@ def test_community_catalog_installs_custom_translator_untrusted_behind_consent(i
     service.add_catalog_source("community", source_url)
     service.refresh_catalog()
 
-    summary = service.install_consent("community", "community_translator", "1.0.0", catalog_list="plugins")
+    summary = service.install_consent(
+        "community", "community_translator", "1.0.0", catalog_list="plugins"
+    )
     assert summary["plugin"]["id"] == "community_translator"
     assert summary["members"][0]["source"]["official"] is False
     assert summary["members"][0]["source"]["trusted"] is False
@@ -143,7 +160,10 @@ def test_community_catalog_installs_custom_translator_untrusted_behind_consent(i
         service.install_catalog_entry("community", "community_translator", "1.0.0")
 
     installed = service.install_catalog_entry(
-        "community", "community_translator", "1.0.0", consent_digest=summary["digest"],
+        "community",
+        "community_translator",
+        "1.0.0",
+        consent_digest=summary["digest"],
     )
     assert installed["state"] == "active"
     assert installed["origin"] == "catalog"
@@ -153,7 +173,9 @@ def test_community_catalog_installs_custom_translator_untrusted_behind_consent(i
 
 @pytest.mark.parametrize("manifest_name", ["plugin.json", "provider.json"])
 @pytest.mark.parametrize("source_mode", ["omitted", "local"])
-def test_local_zip_translator_lifecycle_and_consent(isolated_hub, manifest_name, source_mode):
+def test_local_zip_translator_lifecycle_and_consent(
+    isolated_hub, manifest_name, source_mode
+):
     from provider_hub import service
 
     manifest, payloads = _translator_manifest(
@@ -161,7 +183,9 @@ def test_local_zip_translator_lifecycle_and_consent(isolated_hub, manifest_name,
         omit_source=(source_mode == "omitted"),
         local_source=(source_mode == "local"),
     )
-    package = _make_zip(manifest, payloads, manifest_name=manifest_name, prefix="local_translator/")
+    package = _make_zip(
+        manifest, payloads, manifest_name=manifest_name, prefix="local_translator/"
+    )
 
     summary = service.local_install_consent(package)
     assert summary["plugin"] == {
@@ -194,7 +218,9 @@ def test_local_zip_translator_lifecycle_and_consent(isolated_hub, manifest_name,
 def test_local_zip_with_tampered_file_hash_is_refused(isolated_hub):
     from provider_hub import service
 
-    manifest, payloads = _translator_manifest(plugin_id="tampered_plugin", omit_source=True)
+    manifest, payloads = _translator_manifest(
+        plugin_id="tampered_plugin", omit_source=True
+    )
     bad_payloads = {"custom_translator.py": b"print('tampered')\n"}
     package = _make_zip(manifest, bad_payloads, manifest_name="plugin.json")
 
@@ -206,58 +232,84 @@ def test_reserved_ids_cannot_be_shadowed_by_community_or_local(isolated_hub):
     from provider_hub import service
     from provider_hub.state import mutate_state
 
-    mutate_state(lambda state: state["catalog_sources"].update({
-        "official": verified_official_source(),
-        "community": {
-            "id": "community",
-            "name": "community",
-            "type": "github",
-            "enabled": True,
-            "trusted": False,
-            "url": "https://github.com/example/community/blob/main/catalog.json",
-        },
-    }))
+    mutate_state(
+        lambda state: state["catalog_sources"].update(
+            {
+                "official": verified_official_source(),
+                "community": {
+                    "id": "community",
+                    "name": "community",
+                    "type": "github",
+                    "enabled": True,
+                    "trusted": False,
+                    "url": "https://github.com/example/community/blob/main/catalog.json",
+                },
+            }
+        )
+    )
 
-    for reserved_id in ("ai_translator", "google_translate", "flaresolverr", "lingarr", "opensubtitlescom"):
-        manifest, payloads = _translator_manifest(plugin_id=reserved_id, omit_source=True)
+    for reserved_id in (
+        "ai_translator",
+        "google_translate",
+        "flaresolverr",
+        "lingarr",
+        "opensubtitlescom",
+    ):
+        manifest, payloads = _translator_manifest(
+            plugin_id=reserved_id, omit_source=True
+        )
         package = _make_zip(manifest, payloads)
         with pytest.raises(service.ProviderHubInstallError):
             service.local_install_consent(package)
 
         cat_manifest, _ = _translator_manifest(plugin_id=reserved_id)
-        mutate_state(lambda state, mid=reserved_id, m=cat_manifest: state["catalog_entries"].update({
-            f"community:plugins:{mid}:1.0.0": {
-                "source": "community",
-                "source_name": "community",
-                "provider_id": mid,
-                "name": m["name"],
-                "version": "1.0.0",
-                "trusted": False,
-                "manifest": m,
-                "catalog_list": "plugins",
-            }
-        }))
+        mutate_state(
+            lambda state, mid=reserved_id, m=cat_manifest: state[
+                "catalog_entries"
+            ].update(
+                {
+                    f"community:plugins:{mid}:1.0.0": {
+                        "source": "community",
+                        "source_name": "community",
+                        "provider_id": mid,
+                        "name": m["name"],
+                        "version": "1.0.0",
+                        "trusted": False,
+                        "manifest": m,
+                        "catalog_list": "plugins",
+                    }
+                }
+            )
+        )
         with pytest.raises(service.ProviderHubInstallError):
-            service.install_consent("community", reserved_id, "1.0.0", catalog_list="plugins")
+            service.install_consent(
+                "community", reserved_id, "1.0.0", catalog_list="plugins"
+            )
 
     lingarr_official, _ = _translator_manifest(plugin_id="lingarr")
-    mutate_state(lambda state: state["catalog_entries"].update({
-        "official:plugins:lingarr:1.0.0": {
-            "source": "official",
-            "source_name": "official",
-            "provider_id": "lingarr",
-            "name": lingarr_official["name"],
-            "version": "1.0.0",
-            "trusted": True,
-            "manifest": lingarr_official,
-            "catalog_list": "plugins",
-        }
-    }))
+    mutate_state(
+        lambda state: state["catalog_entries"].update(
+            {
+                "official:plugins:lingarr:1.0.0": {
+                    "source": "official",
+                    "source_name": "official",
+                    "provider_id": "lingarr",
+                    "name": lingarr_official["name"],
+                    "version": "1.0.0",
+                    "trusted": True,
+                    "manifest": lingarr_official,
+                    "catalog_list": "plugins",
+                }
+            }
+        )
+    )
     with pytest.raises(service.ProviderHubInstallError, match="reserved"):
         service.install_consent("official", "lingarr", "1.0.0", catalog_list="plugins")
 
 
-def test_community_service_enables_disables_and_boots_without_trust(isolated_hub, monkeypatch):
+def test_community_service_enables_disables_and_boots_without_trust(
+    isolated_hub, monkeypatch
+):
     from provider_hub import managed_services
     from provider_hub.kinds.service import SERVICE_KIND, SERVICE_KIND_API
     from provider_hub.state import mutate_state
@@ -297,7 +349,9 @@ def test_community_service_enables_disables_and_boots_without_trust(isolated_hub
 
     registered.clear()
     mutate_state(lambda state: state["installations"].update({"custom_svc": row}))
-    monkeypatch.setattr(managed_services, "load_state", lambda: {"installations": {"custom_svc": row}})
+    monkeypatch.setattr(
+        managed_services, "load_state", lambda: {"installations": {"custom_svc": row}}
+    )
     monkeypatch.setattr(
         managed_services.oci,
         "offer_status",
@@ -308,7 +362,9 @@ def test_community_service_enables_disables_and_boots_without_trust(isolated_hub
     assert registered == [("custom_svc", "custom_svc")]
 
 
-def test_plugins_local_routes_require_consent_and_subtitle_hub_rejects_plugins(tmp_path, monkeypatch):
+def test_plugins_local_routes_require_consent_and_subtitle_hub_rejects_plugins(
+    tmp_path, monkeypatch
+):
     from flask import Flask
 
     from api import api_bp, password_confirm
@@ -320,19 +376,27 @@ def test_plugins_local_routes_require_consent_and_subtitle_hub_rejects_plugins(t
     monkeypatch.setitem(settings.auth, "apikey", "test-api-key")
     monkeypatch.setitem(settings.general, "flask_secret_key", "test-secret")
     monkeypatch.setattr(password_confirm, "password_confirmation_live", lambda: True)
-    monkeypatch.setenv("BAZARR_PROVIDER_HUB_STATE", str(write_state(tmp_path / "state.json")))
-    monkeypatch.setattr(service, "local_package_uploads_dir", lambda: tmp_path / "uploads")
+    monkeypatch.setenv(
+        "BAZARR_PROVIDER_HUB_STATE", str(write_state(tmp_path / "state.json"))
+    )
+    monkeypatch.setattr(
+        service, "local_package_uploads_dir", lambda: tmp_path / "uploads"
+    )
     translator_kind.register_translator_kind()
     monkeypatch.setattr(consent, "sandbox_status", lambda: {})
 
-    manifest, payloads = _translator_manifest(plugin_id="api_local_plugin", omit_source=True)
+    manifest, payloads = _translator_manifest(
+        plugin_id="api_local_plugin", omit_source=True
+    )
     package = _make_zip(manifest, payloads, manifest_name="plugin.json")
 
     queued = []
     monkeypatch.setattr(
         hub_jobs,
         "queue_install_local_plugin",
-        lambda path, filename=None, consent=None: queued.append((Path(path).read_bytes(), filename, consent)) or "job-plugin",
+        lambda path, filename=None, consent=None: (
+            queued.append((Path(path).read_bytes(), filename, consent)) or "job-plugin"
+        ),
     )
 
     app = Flask(__name__)
@@ -361,7 +425,10 @@ def test_plugins_local_routes_require_consent_and_subtitle_hub_rejects_plugins(t
 
     mismatch_resp = client.post(
         "/api/plugins/installations/local",
-        data={"file": (io.BytesIO(package), "custom.zip"), "consent": "sha256:" + "a" * 64},
+        data={
+            "file": (io.BytesIO(package), "custom.zip"),
+            "consent": "sha256:" + "a" * 64,
+        },
         content_type="multipart/form-data",
         headers=headers,
     )
@@ -377,11 +444,15 @@ def test_plugins_local_routes_require_consent_and_subtitle_hub_rejects_plugins(t
     assert ok_resp.get_json() == {"job_id": "job-plugin"}
     assert len(queued) == 1 and queued[0][2] == digest
 
-    with pytest.raises(service.ProviderHubInstallError, match="only contain a subtitle provider"):
+    with pytest.raises(
+        service.ProviderHubInstallError, match="only contain a subtitle provider"
+    ):
         service.stage_install_local(package, allow_non_provider=False)
 
 
-def test_local_subtitle_provider_registers_without_github_source(isolated_hub, monkeypatch):
+def test_local_subtitle_provider_registers_without_github_source(
+    isolated_hub, monkeypatch
+):
     from plugin_platform_helpers import provider_manifest_v2
     from provider_hub import registry, service
     from provider_hub.state import load_state
@@ -397,11 +468,16 @@ def test_local_subtitle_provider_registers_without_github_source(isolated_hub, m
         "    def list_subtitles(self, video, languages): return []\n"
         "    def download_subtitle(self, subtitle): pass\n"
     ).encode("utf-8")
-    manifest = provider_manifest_v2("local_custom_sub", "1.0.0", file_payloads={"provider.py": code})
+    manifest = provider_manifest_v2(
+        "local_custom_sub", "1.0.0", file_payloads={"provider.py": code}
+    )
     manifest.pop("source", None)
     package = _make_zip(manifest, {"provider.py": code}, manifest_name="provider.json")
 
-    monkeypatch.setattr("provider_hub.kinds.subtitle_provider.set_bazarr_provider_enabled", lambda pid, en: True)
+    monkeypatch.setattr(
+        "provider_hub.kinds.subtitle_provider.set_bazarr_provider_enabled",
+        lambda pid, en: True,
+    )
     try:
         installed = service.stage_install_local(package)
         assert installed["origin"] == "local"
@@ -430,28 +506,36 @@ def test_local_zip_with_unresolved_dependencies_is_refused(isolated_hub):
         service.stage_install_local(package)
 
 
-def test_cross_source_translator_overwrite_wipes_prior_store_config_and_recreates_instance(isolated_hub, monkeypatch):
+def test_cross_source_translator_overwrite_wipes_prior_store_config_and_recreates_instance(
+    isolated_hub, monkeypatch
+):
     from provider_hub import kinds, service
     from provider_hub.kinds import TRANSLATOR
     from provider_hub.state import load_state, mutate_state
 
     manifest, _ = _translator_manifest(plugin_id="shared_custom_id", version="1.0.0")
-    new_manifest, _ = _translator_manifest(plugin_id="shared_custom_id", version="2.0.0", omit_source=True)
-    mutate_state(lambda state: state["installations"].update({
-        "shared_custom_id": {
-            "provider_id": "shared_custom_id",
-            "kind": "translator",
-            "name": "Shared Custom",
-            "state": "active",
-            "active_version": "1.0.0",
-            "trusted": False,
-            "origin": "catalog",
-            "source_id": "community_a",
-            "source_bound": True,
-            "config": {"secret": "enc:prior-owner-secret"},
-            "manifest": manifest,
-        }
-    }))
+    new_manifest, _ = _translator_manifest(
+        plugin_id="shared_custom_id", version="2.0.0", omit_source=True
+    )
+    mutate_state(
+        lambda state: state["installations"].update(
+            {
+                "shared_custom_id": {
+                    "provider_id": "shared_custom_id",
+                    "kind": "translator",
+                    "name": "Shared Custom",
+                    "state": "active",
+                    "active_version": "1.0.0",
+                    "trusted": False,
+                    "origin": "catalog",
+                    "source_id": "community_a",
+                    "source_bound": True,
+                    "config": {"secret": "enc:prior-owner-secret"},
+                    "manifest": manifest,
+                }
+            }
+        )
+    )
 
     wiped = []
     ensured = []
@@ -461,7 +545,10 @@ def test_cross_source_translator_overwrite_wipes_prior_store_config_and_recreate
     monkeypatch.setattr(
         translator_kind,
         "after_removed",
-        lambda pid, keep_data=False: (wiped.append((pid, keep_data)), orig_after_removed(pid, keep_data=keep_data))[1],
+        lambda pid, keep_data=False: (
+            wiped.append((pid, keep_data)),
+            orig_after_removed(pid, keep_data=keep_data),
+        )[1],
     )
     monkeypatch.setattr(
         translator_kind,
@@ -480,48 +567,64 @@ def test_cross_source_translator_overwrite_wipes_prior_store_config_and_recreate
     assert ensured == ["shared_custom_id"]
 
 
-def test_detached_catalog_translator_reinstall_from_another_source_wipes_prior_store_data(isolated_hub, monkeypatch):
+def test_detached_catalog_translator_reinstall_from_another_source_wipes_prior_store_data(
+    isolated_hub, monkeypatch
+):
     from provider_hub import kinds, service
     from provider_hub.kinds import TRANSLATOR
     from provider_hub.state import mutate_state
 
     manifest, payloads = _translator_manifest(plugin_id="detached_tr", version="1.0.0")
-    new_manifest, new_payloads = _translator_manifest(plugin_id="detached_tr", version="2.0.0")
-    mutate_state(lambda state: state["installations"].update({
-        "detached_tr": {
-            "provider_id": "detached_tr",
-            "kind": "translator",
-            "name": "Detached Translator",
-            "state": "active",
-            "active_version": "1.0.0",
-            "trusted": False,
-            "origin": "catalog",
-            "source_id": None,
-            "source_bound": True,
-            "config": {"secret": "enc:old"},
-            "manifest": manifest,
-        },
-    }) or state["catalog_sources"].update({
-        "community_b": {
-            "id": "community_b",
-            "name": "Community B",
-            "type": "github",
-            "enabled": True,
-            "trusted": False,
-            "url": "https://github.com/example/community-b/blob/main/catalog.json",
-        }
-    }) or state["catalog_entries"].update({
-        "community_b:plugins:detached_tr:2.0.0": {
-            "source": "community_b",
-            "source_name": "Community B",
-            "provider_id": "detached_tr",
-            "name": new_manifest["name"],
-            "version": "2.0.0",
-            "trusted": False,
-            "manifest": new_manifest,
-            "catalog_list": "plugins",
-        }
-    }))
+    new_manifest, new_payloads = _translator_manifest(
+        plugin_id="detached_tr", version="2.0.0"
+    )
+    mutate_state(
+        lambda state: (
+            state["installations"].update(
+                {
+                    "detached_tr": {
+                        "provider_id": "detached_tr",
+                        "kind": "translator",
+                        "name": "Detached Translator",
+                        "state": "active",
+                        "active_version": "1.0.0",
+                        "trusted": False,
+                        "origin": "catalog",
+                        "source_id": None,
+                        "source_bound": True,
+                        "config": {"secret": "enc:old"},
+                        "manifest": manifest,
+                    },
+                }
+            )
+            or state["catalog_sources"].update(
+                {
+                    "community_b": {
+                        "id": "community_b",
+                        "name": "Community B",
+                        "type": "github",
+                        "enabled": True,
+                        "trusted": False,
+                        "url": "https://github.com/example/community-b/blob/main/catalog.json",
+                    }
+                }
+            )
+            or state["catalog_entries"].update(
+                {
+                    "community_b:plugins:detached_tr:2.0.0": {
+                        "source": "community_b",
+                        "source_name": "Community B",
+                        "provider_id": "detached_tr",
+                        "name": new_manifest["name"],
+                        "version": "2.0.0",
+                        "trusted": False,
+                        "manifest": new_manifest,
+                        "catalog_list": "plugins",
+                    }
+                }
+            )
+        )
+    )
 
     wiped = []
     ensured = []
@@ -531,17 +634,28 @@ def test_detached_catalog_translator_reinstall_from_another_source_wipes_prior_s
     monkeypatch.setattr(
         translator_kind,
         "after_removed",
-        lambda pid, keep_data=False: (wiped.append((pid, keep_data)), orig_after_removed(pid, keep_data=keep_data))[1],
+        lambda pid, keep_data=False: (
+            wiped.append((pid, keep_data)),
+            orig_after_removed(pid, keep_data=keep_data),
+        )[1],
     )
     monkeypatch.setattr(
         translator_kind,
         "on_installed",
         lambda pid: (ensured.append(pid), orig_on_installed(pid))[1],
     )
-    monkeypatch.setattr(service, "_fetch_github_bundle_file", lambda validated, path, **kw: new_payloads[path])
+    monkeypatch.setattr(
+        service,
+        "_fetch_github_bundle_file",
+        lambda validated, path, **kw: new_payloads[path],
+    )
 
-    digest = service.install_consent("community_b", "detached_tr", "2.0.0", catalog_list="plugins")["digest"]
-    installed = service.install_catalog_entry("community_b", "detached_tr", "2.0.0", consent_digest=digest)
+    digest = service.install_consent(
+        "community_b", "detached_tr", "2.0.0", catalog_list="plugins"
+    )["digest"]
+    installed = service.install_catalog_entry(
+        "community_b", "detached_tr", "2.0.0", consent_digest=digest
+    )
     assert installed["active_version"] == "2.0.0"
     assert installed["source_id"] == "community_b"
     assert wiped == [("detached_tr", False)]

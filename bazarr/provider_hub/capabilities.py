@@ -16,9 +16,13 @@ capability the host knows is delivered one of two ways:
 Nothing here raises into a caller. A capability that cannot be bound is reported as
 not ready, with a reason, and the search goes on without it.
 """
+
 from __future__ import annotations
 
+import base64
 import logging
+import math
+import os
 import re
 import threading
 from dataclasses import dataclass
@@ -33,6 +37,7 @@ logger = logging.getLogger(__name__)
 FLARESOLVERR = endpoints.FLARESOLVERR_CAPABILITY
 AI_HARNESS = endpoints.AI_HARNESS_CAPABILITY
 HOST_CAPTCHA = "host.captcha.v1"
+HOST_TRANSLATION = "host.translation.v1"
 
 DELIVERY_URL = "url"
 DELIVERY_CALL = "call"
@@ -51,10 +56,15 @@ CAPABILITIES: Mapping[str, str] = {
     FLARESOLVERR: DELIVERY_URL,
     AI_HARNESS: DELIVERY_URL,
     HOST_CAPTCHA: DELIVERY_CALL,
+    HOST_TRANSLATION: DELIVERY_CALL,
 }
 
 # Catalog manifests that predate ``requires`` say the same thing with a flag.
-_LEGACY_FLAGS = {"flaresolverr": FLARESOLVERR, "anti_captcha": HOST_CAPTCHA}
+_LEGACY_FLAGS = {
+    "flaresolverr": FLARESOLVERR,
+    "anti_captcha": HOST_CAPTCHA,
+    "host_translation": HOST_TRANSLATION,
+}
 
 
 @dataclass(frozen=True)
@@ -71,7 +81,12 @@ class Binding:
     health: dict[str, Any] | None = None
 
     def as_dict(self) -> dict[str, Any]:
-        found = {"capability": self.capability, "source": self.source, "ready": self.ready, "reason": self.reason}
+        found = {
+            "capability": self.capability,
+            "source": self.source,
+            "ready": self.ready,
+            "reason": self.reason,
+        }
         if self.external:
             found["external"] = True
         if self.health is not None:
@@ -80,7 +95,11 @@ class Binding:
 
 
 def _manifest_of(installation) -> dict:
-    manifest = installation.get("manifest") if isinstance(installation, dict) else getattr(installation, "manifest", None)
+    manifest = (
+        installation.get("manifest")
+        if isinstance(installation, dict)
+        else getattr(installation, "manifest", None)
+    )
     return manifest if isinstance(manifest, dict) else {}
 
 
@@ -92,7 +111,11 @@ def declared_capabilities(manifest) -> tuple[str, ...]:
     requires = manifest.get("requires")
     if isinstance(requires, (list, tuple)):
         for item in requires:
-            if isinstance(item, str) and _CAPABILITY_RE.match(item) and item in CAPABILITIES:
+            if (
+                isinstance(item, str)
+                and _CAPABILITY_RE.match(item)
+                and item in CAPABILITIES
+            ):
                 found.add(item)
     for flag, capability in _LEGACY_FLAGS.items():
         if manifest.get(flag) is True:
@@ -101,7 +124,11 @@ def declared_capabilities(manifest) -> tuple[str, ...]:
 
 
 def _trusted(installation) -> bool:
-    value = installation.get("trusted") if isinstance(installation, dict) else getattr(installation, "trusted", False)
+    value = (
+        installation.get("trusted")
+        if isinstance(installation, dict)
+        else getattr(installation, "trusted", False)
+    )
     return value is True
 
 
@@ -113,10 +140,10 @@ def _eligible(capability: str, installation) -> bool:
     """
     if capability == FLARESOLVERR:
         return endpoints.may_receive_flaresolverr(installation)
-    if capability == AI_HARNESS:
-        return _trusted(installation) and capability in declared_capabilities(_manifest_of(installation))
-    if capability == HOST_CAPTCHA:
-        return _trusted(installation) and capability in declared_capabilities(_manifest_of(installation))
+    if capability in (AI_HARNESS, HOST_CAPTCHA, HOST_TRANSLATION):
+        return _trusted(installation) and capability in declared_capabilities(
+            _manifest_of(installation)
+        )
     return False
 
 
@@ -124,19 +151,37 @@ def resolve(capability: str, installation, settings=None) -> Binding:
     """Whether and how the host can supply ``capability`` to this plugin. Never raises."""
     try:
         if not _eligible(capability, installation):
-            return Binding(capability, SOURCE_NONE, False, "This capability is only offered to trusted plugins.")
+            return Binding(
+                capability,
+                SOURCE_NONE,
+                False,
+                "This capability is only offered to trusted plugins.",
+            )
         if capability == FLARESOLVERR:
             # An address the user typed wins over a service Bazarr+ runs: detection and installs suggest, they never
             # take over.
             url, source = endpoints.flaresolverr_url_source(settings)
             if url:
-                return Binding(capability, source, True, external=True, health=service_health.last(capability, url))
+                return Binding(
+                    capability,
+                    source,
+                    True,
+                    external=True,
+                    health=service_health.last(capability, url),
+                )
             managed = leases.managed_service_for(capability)
             if managed is not None:
                 if managed.ready():
                     return Binding(capability, SOURCE_MANAGED, True)
-                return Binding(capability, SOURCE_MANAGED, False, "The managed FlareSolverr is not running yet.")
-            return Binding(capability, SOURCE_NONE, False, "No FlareSolverr address is set.")
+                return Binding(
+                    capability,
+                    SOURCE_MANAGED,
+                    False,
+                    "The managed FlareSolverr is not running yet.",
+                )
+            return Binding(
+                capability, SOURCE_NONE, False, "No FlareSolverr address is set."
+            )
         if capability == AI_HARNESS:
             url, source = endpoints.ai_harness_url_source(settings)
             if url:
@@ -145,13 +190,34 @@ def resolve(capability: str, installation, settings=None) -> Binding:
             if managed is not None:
                 if managed.ready():
                     return Binding(capability, SOURCE_MANAGED, True)
-                return Binding(capability, SOURCE_MANAGED, False, "The managed AI Harness is not running yet.")
-            return Binding(capability, SOURCE_NONE, False, "No AI Harness service is configured.")
+                return Binding(
+                    capability,
+                    SOURCE_MANAGED,
+                    False,
+                    "The managed AI Harness is not running yet.",
+                )
+            return Binding(
+                capability, SOURCE_NONE, False, "No AI Harness service is configured."
+            )
         if capability == HOST_CAPTCHA:
             from . import captcha
 
             if captcha.configured_vendor(settings) is None:
-                return Binding(capability, SOURCE_NONE, False, "No captcha service is set up.")
+                return Binding(
+                    capability, SOURCE_NONE, False, "No captcha service is set up."
+                )
+            return Binding(capability, SOURCE_HOST, True)
+        if capability == HOST_TRANSLATION:
+            from subtitles.tools.translate.availability import translation_available
+
+            availability = translation_available()
+            if not availability.available:
+                return Binding(
+                    capability,
+                    SOURCE_NONE,
+                    False,
+                    str(availability.reason or "No translator is configured."),
+                )
             return Binding(capability, SOURCE_HOST, True)
     except Exception:
         logger.exception("Could not resolve %s", capability)
@@ -161,14 +227,21 @@ def resolve(capability: str, installation, settings=None) -> Binding:
 def binding_report(installation, settings=None) -> list[dict[str, Any]]:
     """One entry per declared capability, for the plugin's card."""
     declared = declared_capabilities(_manifest_of(installation))
-    return [resolve(capability, installation, settings).as_dict() for capability in declared]
+    return [
+        resolve(capability, installation, settings).as_dict() for capability in declared
+    ]
 
 
 def ready_url_fields(installation, fields: set[str], settings=None) -> set[str]:
     """Which of these configuration fields can be filled by a service lease."""
     delivery = get_kind(kind_of(installation)).capability_delivery
-    return {key for capability, (key, shape) in delivery.items()
-            if shape == DELIVERY_URL and key in fields and resolve(capability, installation, settings).ready}
+    return {
+        key
+        for capability, (key, shape) in delivery.items()
+        if shape == DELIVERY_URL
+        and key in fields
+        and resolve(capability, installation, settings).ready
+    }
 
 
 def _provider_url_fields(raw: dict) -> list[tuple[str, str]]:
@@ -177,19 +250,31 @@ def _provider_url_fields(raw: dict) -> list[tuple[str, str]]:
     if not isinstance(properties, dict):
         return []
     delivery = get_kind(SUBTITLE_PROVIDER).capability_delivery
-    return [(capability, key) for capability, (key, shape) in delivery.items()
-            if shape == DELIVERY_URL and key in properties]
+    return [
+        (capability, key)
+        for capability, (key, shape) in delivery.items()
+        if shape == DELIVERY_URL and key in properties
+    ]
 
 
 def has_external_binding(plugin: PluginManifest, capability: str) -> bool:
     """Whether a configured external address can supply this provider's requirement."""
-    if plugin.kind != SUBTITLE_PROVIDER or capability != FLARESOLVERR or capability not in plugin.requires:
+    if (
+        plugin.kind != SUBTITLE_PROVIDER
+        or capability != FLARESOLVERR
+        or capability not in plugin.requires
+    ):
         return False
     try:
-        return (any(needed == capability for needed, _ in _provider_url_fields(plugin.raw))
-                and bool(endpoints.flaresolverr_url_source()[0]))
+        return any(
+            needed == capability for needed, _ in _provider_url_fields(plugin.raw)
+        ) and bool(endpoints.flaresolverr_url_source()[0])
     except Exception as error:
-        logger.warning("Could not read the external binding for %s (%s)", capability, type(error).__name__)
+        logger.warning(
+            "Could not read the external binding for %s (%s)",
+            capability,
+            type(error).__name__,
+        )
         return False
 
 
@@ -227,11 +312,15 @@ def _read_installations() -> dict[str, Any]:
         installations = state.load_state().get("installations")
         return installations if isinstance(installations, dict) else {}
     except Exception as error:
-        logger.warning("Could not read the plugin installations (%s)", type(error).__name__)
+        logger.warning(
+            "Could not read the plugin installations (%s)", type(error).__name__
+        )
         return {}
 
 
-def live_row(provider_id, *, installations: Mapping[str, Any] | None = None) -> dict | None:
+def live_row(
+    provider_id, *, installations: Mapping[str, Any] | None = None
+) -> dict | None:
     """The installation in force, from a fresh read or the snapshot held by one provider call."""
     try:
         if installations is None:
@@ -256,7 +345,376 @@ def live_trust(provider_id) -> bool:
     return row is not None and row.get("trusted") is True
 
 
-def host_call_handlers(installation) -> dict[str, Callable[[dict, float, threading.Event], dict]]:
+_VALID_SOURCE_PRIORITIES = frozenset(
+    {
+        "external_first",
+        "embedded_first",
+        "external_only",
+        "embedded_only",
+    }
+)
+
+
+class HostTranslationCallError(Exception):
+    """A refusal or validation error from ``host.translation.v1`` safe to return to the plugin."""
+
+    def __init__(self, code: str, message: str):
+        super().__init__(message)
+        self.code = code
+        self.message = message
+
+
+def _validate_existing_file(value: Any, field_name: str) -> str:
+    if not isinstance(value, str) or not value.strip() or "\x00" in value:
+        raise HostTranslationCallError(
+            "invalid", f"{field_name} must be a non-empty file path."
+        )
+    if not os.path.isfile(value):
+        raise HostTranslationCallError(
+            "invalid", f"{field_name} must point to an existing file."
+        )
+    return value
+
+
+def _optional_str(value: Any, field_name: str) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise HostTranslationCallError("invalid", f"{field_name} must be a string.")
+    return value
+
+
+def _parse_bool(value: Any, field_name: str, *, default: bool) -> bool:
+    if value is None:
+        return default
+    if not isinstance(value, bool):
+        raise HostTranslationCallError(
+            "invalid", f"{field_name} must be true or false."
+        )
+    return value
+
+
+def _parse_str_list(value: Any, field_name: str) -> list[str] | None:
+    if value is None:
+        return None
+    if isinstance(value, str):
+        return [part.strip() for part in value.split(",") if part.strip()]
+    if isinstance(value, (list, tuple)):
+        items: list[str] = []
+        for item in value:
+            if not isinstance(item, str):
+                raise HostTranslationCallError(
+                    "invalid", f"{field_name} entries must be strings."
+                )
+            cleaned = item.strip()
+            if cleaned:
+                items.append(cleaned)
+        return items
+    raise HostTranslationCallError(
+        "invalid", f"{field_name} must be a list of strings."
+    )
+
+
+def _parse_target_language(target_language: Any):
+    if not isinstance(target_language, dict):
+        raise HostTranslationCallError("invalid", "target_language must be an object.")
+    alpha3 = target_language.get("alpha3")
+    if not isinstance(alpha3, str) or not alpha3.strip():
+        raise HostTranslationCallError("invalid", "target_language.alpha3 is required.")
+    hi = target_language.get("hi")
+    if hi is not None and not isinstance(hi, bool):
+        raise HostTranslationCallError(
+            "invalid", "target_language.hi must be true or false."
+        )
+    forced = target_language.get("forced")
+    if forced is not None and not isinstance(forced, bool):
+        raise HostTranslationCallError(
+            "invalid", "target_language.forced must be true or false."
+        )
+    country = target_language.get("country_alpha2")
+    if country is not None and (not isinstance(country, str) or not country.strip()):
+        raise HostTranslationCallError(
+            "invalid", "target_language.country_alpha2 must be a string."
+        )
+
+    from .protocol import language_from_payload
+
+    try:
+        return language_from_payload(target_language)
+    except (ValueError, KeyError, TypeError) as exc:
+        raise HostTranslationCallError(
+            "invalid", "target_language is invalid."
+        ) from exc
+
+
+def _reconstruct_candidate(raw_candidate: Any):
+    from subtitles.tools.translate.provider_support import LocalSourceCandidate
+
+    if not isinstance(raw_candidate, dict):
+        raise HostTranslationCallError("invalid", "candidate must be an object.")
+    kind = raw_candidate.get("kind")
+    if kind not in ("external", "embedded"):
+        raise HostTranslationCallError(
+            "invalid", "candidate.kind must be 'external' or 'embedded'."
+        )
+    video_path = _validate_existing_file(
+        raw_candidate.get("video_path"), "candidate.video_path"
+    )
+    if kind == "external":
+        source_path: str | None = _validate_existing_file(
+            raw_candidate.get("source_path"), "candidate.source_path"
+        )
+        stream_index: int | None = None
+    else:
+        source_path = None
+        stream_index = raw_candidate.get("stream_index")
+        if type(stream_index) is not int or stream_index < 0:
+            raise HostTranslationCallError(
+                "invalid", "candidate.stream_index must be a non-negative integer."
+            )
+    codec = _optional_str(raw_candidate.get("codec"), "candidate.codec")
+    declared_lang = _optional_str(
+        raw_candidate.get("declared_lang"), "candidate.declared_lang"
+    )
+    detected_lang = _optional_str(
+        raw_candidate.get("detected_lang"), "candidate.detected_lang"
+    )
+    effective_lang = _optional_str(
+        raw_candidate.get("effective_lang"), "candidate.effective_lang"
+    )
+    hi = _parse_bool(raw_candidate.get("hi"), "candidate.hi", default=False)
+    ext_or_codec = (
+        _optional_str(raw_candidate.get("ext_or_codec"), "candidate.ext_or_codec") or ""
+    )
+    display_name = _optional_str(
+        raw_candidate.get("display_name"), "candidate.display_name"
+    ) or os.path.basename(video_path)
+    return LocalSourceCandidate(
+        kind=kind,
+        video_path=video_path,
+        source_path=source_path,
+        stream_index=stream_index,
+        codec=codec,
+        declared_lang=declared_lang,
+        detected_lang=detected_lang,
+        effective_lang=effective_lang,
+        hi=hi,
+        ext_or_codec=ext_or_codec,
+        display_name=display_name,
+    )
+
+
+def _reconstruct_video(raw_video: Any, fallback_video_path: str):
+    from subliminal_patch.core import Episode, Movie
+
+    if raw_video is None:
+        raw_video = {}
+    if not isinstance(raw_video, dict):
+        raise HostTranslationCallError("invalid", "video must be an object.")
+    original_path = raw_video.get("original_path") or fallback_video_path
+    _validate_existing_file(original_path, "video.original_path")
+    kind = raw_video.get("kind")
+    if kind not in (None, "", "movie", "episode"):
+        raise HostTranslationCallError(
+            "invalid", "video.kind must be 'movie' or 'episode'."
+        )
+    is_episode = kind == "episode" or (
+        not kind
+        and any(
+            raw_video.get(field) is not None
+            for field in ("series", "season", "episode")
+        )
+    )
+    if is_episode:
+        video = Episode(
+            name=original_path,
+            series=raw_video.get("series") or "",
+            season=raw_video.get("season"),
+            episode=raw_video.get("episode"),
+            title=raw_video.get("title"),
+            year=raw_video.get("year"),
+            imdb_id=raw_video.get("imdb_id"),
+            series_imdb_id=raw_video.get("series_imdb_id"),
+            tmdb_id=raw_video.get("tmdb_id"),
+            tvdb_id=raw_video.get("tvdb_id"),
+        )
+    else:
+        video = Movie(
+            name=original_path,
+            title=raw_video.get("title")
+            or os.path.splitext(os.path.basename(original_path))[0],
+            year=raw_video.get("year"),
+            imdb_id=raw_video.get("imdb_id"),
+            tmdb_id=raw_video.get("tmdb_id"),
+        )
+    video.original_path = original_path
+    return video
+
+
+def _parse_requested_timeout(value: Any) -> float:
+    if value is None:
+        return 600.0
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, (int, float))
+        or not math.isfinite(value)
+        or value <= 0
+    ):
+        raise HostTranslationCallError("invalid", "timeout must be a positive number.")
+    return float(min(value, 86400))
+
+
+def host_translation_call(
+    payload: Any,
+    timeout: float,
+    cancelled: threading.Event | None = None,
+    *,
+    allowed: Callable[[], bool] | None = None,
+) -> dict[str, Any]:
+    """Answer one ``host.translation.v1`` call from a trusted AutoTranslate worker."""
+    if allowed is not None and not allowed():
+        raise HostTranslationCallError(
+            "denied", "This plugin may not use the translation service."
+        )
+    if cancelled is not None and cancelled.is_set():
+        raise HostTranslationCallError("timeout", "The request ran out of time.")
+    remaining = float(timeout)
+    if remaining <= 0:
+        raise HostTranslationCallError("timeout", "The request ran out of time.")
+    if not isinstance(payload, dict):
+        raise HostTranslationCallError(
+            "invalid", "Translation call payload must be an object."
+        )
+
+    op = payload.get("op")
+    if op == "availability":
+        from subtitles.tools.translate.availability import translation_available
+
+        availability = translation_available()
+        return {
+            "available": bool(availability.available),
+            "reason": str(availability.reason) if availability.reason else None,
+        }
+
+    if op == "discover_sources":
+        from subtitles.tools.translate.provider_support import (
+            discover_translation_sources,
+        )
+
+        video_path = _validate_existing_file(payload.get("video_path"), "video_path")
+        target_language = _parse_target_language(payload.get("target_language"))
+        raw_priority = payload.get("source_priority")
+        source_priority = (
+            "external_first" if raw_priority in (None, "") else raw_priority
+        )
+        if (
+            not isinstance(source_priority, str)
+            or source_priority not in _VALID_SOURCE_PRIORITIES
+        ):
+            raise HostTranslationCallError("invalid", "source_priority is invalid.")
+        preferred_source_languages = _parse_str_list(
+            payload.get("preferred_source_languages"), "preferred_source_languages"
+        )
+        allow_any_source_language = _parse_bool(
+            payload.get("allow_any_source_language"),
+            "allow_any_source_language",
+            default=True,
+        )
+        verify_source_language = _parse_bool(
+            payload.get("verify_source_language"),
+            "verify_source_language",
+            default=True,
+        )
+        hi_fallback = _parse_bool(
+            payload.get("hi_fallback"), "hi_fallback", default=True
+        )
+        included_codecs = _parse_str_list(
+            payload.get("included_codecs"), "included_codecs"
+        )
+        # Never accept worker-supplied executable paths in the unsandboxed host;
+        # always resolve ffprobe from host-managed binaries.
+        candidates = discover_translation_sources(
+            video_path,
+            target_language,
+            source_priority=source_priority,
+            preferred_source_languages=preferred_source_languages,
+            allow_any_source_language=allow_any_source_language,
+            verify_source_language=verify_source_language,
+            hi_fallback=hi_fallback,
+            included_codecs=included_codecs,
+            ffprobe_path=None,
+        )
+        return {
+            "candidates": [
+                {
+                    "kind": item.kind,
+                    "video_path": item.video_path,
+                    "source_path": item.source_path,
+                    "stream_index": item.stream_index,
+                    "codec": item.codec,
+                    "declared_lang": item.declared_lang,
+                    "detected_lang": item.detected_lang,
+                    "effective_lang": item.effective_lang,
+                    "hi": bool(item.hi),
+                    "ext_or_codec": item.ext_or_codec,
+                    "display_name": item.display_name,
+                }
+                for item in candidates
+            ]
+        }
+
+    if op == "translate_candidate":
+        from subtitles.tools.translate.provider_support import (
+            translate_candidate_to_bytes,
+        )
+
+        candidate = _reconstruct_candidate(payload.get("candidate"))
+        video = _reconstruct_video(payload.get("video"), candidate.video_path)
+        target_language = _parse_target_language(payload.get("target_language"))
+        preferred_source_languages = _parse_str_list(
+            payload.get("preferred_source_languages"), "preferred_source_languages"
+        )
+        allow_any_source_language = _parse_bool(
+            payload.get("allow_any_source_language"),
+            "allow_any_source_language",
+            default=True,
+        )
+        verify_source_language = _parse_bool(
+            payload.get("verify_source_language"),
+            "verify_source_language",
+            default=True,
+        )
+        # Never accept worker-supplied executable paths in the unsandboxed host;
+        # always resolve ffmpeg from host-managed binaries.
+        requested_timeout = _parse_requested_timeout(payload.get("timeout"))
+        effective_timeout = min(requested_timeout, remaining)
+
+        outcome = translate_candidate_to_bytes(
+            candidate,
+            video,
+            target_language,
+            preferred_source_languages=preferred_source_languages,
+            allow_any_source_language=allow_any_source_language,
+            verify_source_language=verify_source_language,
+            ffmpeg_path=None,
+            timeout=effective_timeout,
+        )
+        if outcome is None:
+            return {"empty": True}
+        srt_bytes, engine_name = outcome
+        if not srt_bytes:
+            return {"empty": True}
+        return {
+            "srt_b64": base64.b64encode(srt_bytes).decode("ascii"),
+            "engine_name": str(engine_name or ""),
+        }
+
+    raise HostTranslationCallError("unsupported", "Unsupported translation operation.")
+
+
+def host_call_handlers(
+    installation,
+) -> dict[str, Callable[[dict, float, threading.Event], dict]]:
     """The functions that answer a worker's calls, for the ``call`` capabilities it may use.
 
     Built when a worker is made, for a plugin that declares the capability and is trusted then. Each call
@@ -264,24 +722,41 @@ def host_call_handlers(installation) -> dict[str, Callable[[dict, float, threadi
     re-reads the settings as well, so a key the user changes applies to the next call.
     """
     handlers: dict[str, Callable[[dict, float, threading.Event], dict]] = {}
+    provider_id = (
+        installation.get("provider_id")
+        if isinstance(installation, dict)
+        else getattr(installation, "provider_id", None)
+    )
+
+    def trusted_now() -> bool:
+        return live_trust(provider_id)
+
     if _eligible(HOST_CAPTCHA, installation):
         from . import captcha
-
-        provider_id = installation.get("provider_id") if isinstance(installation, dict) else getattr(
-            installation, "provider_id", None)
-
-        def trusted_now() -> bool:
-            return live_trust(provider_id)
 
         def solve(payload, timeout, cancelled):
             return captcha.solve_call(payload, timeout, cancelled, allowed=trusted_now)
 
         handlers[HOST_CAPTCHA] = solve
+    if _eligible(HOST_TRANSLATION, installation):
+
+        def translate(payload, timeout, cancelled):
+            return host_translation_call(
+                payload, timeout, cancelled, allowed=trusted_now
+            )
+
+        handlers[HOST_TRANSLATION] = translate
     return handlers
 
 
-def open_lease(capability: str, installation, settings=None, *, owner: str,
-               installations: Mapping[str, Any] | None = None) -> leases.Lease | None:
+def open_lease(
+    capability: str,
+    installation,
+    settings=None,
+    *,
+    owner: str,
+    installations: Mapping[str, Any] | None = None,
+) -> leases.Lease | None:
     """A lease on the service that provides ``capability``, for one holder, or None. Never raises.
 
     The same rules as ``resolve``: the plugin must be one the host may hand the capability to, an address the user
@@ -307,7 +782,10 @@ def open_lease(capability: str, installation, settings=None, *, owner: str,
 def _offered(capability: str, settings=None) -> bool:
     """Whether there is any service to lease for ``capability`` right now, judged without reading the state."""
     try:
-        if capability == FLARESOLVERR and endpoints.flaresolverr_url_source(settings)[0]:
+        if (
+            capability == FLARESOLVERR
+            and endpoints.flaresolverr_url_source(settings)[0]
+        ):
             return True
         return leases.has_managed(capability)
     except Exception:
@@ -322,7 +800,14 @@ class CallLeases:
     way the call ended. A provider with nothing to lease pays for nothing: no state is read and no lease is made.
     """
 
-    def __init__(self, provider_id: str, manifest: dict, wanted: "list[tuple[str, str]]", owner: str, settings=None):
+    def __init__(
+        self,
+        provider_id: str,
+        manifest: dict,
+        wanted: "list[tuple[str, str]]",
+        owner: str,
+        settings=None,
+    ):
         self._provider_id = provider_id
         self._manifest = manifest
         self._wanted = wanted
@@ -334,7 +819,9 @@ class CallLeases:
         self._installations: dict[str, Any] | None = None
 
     @classmethod
-    def for_provider(cls, provider_id: str, manifest, owner: str, settings=None) -> "CallLeases":
+    def for_provider(
+        cls, provider_id: str, manifest, owner: str, settings=None
+    ) -> "CallLeases":
         """The scope for a call of a provider running ``manifest`` (the validated manifest of its release), held by
         ``owner``. A manifest that names no key to fill, or none at all, gives a scope that does nothing."""
         raw = getattr(manifest, "raw", None)
@@ -365,8 +852,17 @@ class CallLeases:
         lease = None
         if row is not None:
             installation = {
-                "provider_id": self._provider_id, "manifest": self._manifest, "trusted": row.get("trusted") is True}
-            lease = open_lease(capability, installation, self._settings, owner=self._owner, installations=installations)
+                "provider_id": self._provider_id,
+                "manifest": self._manifest,
+                "trusted": row.get("trusted") is True,
+            }
+            lease = open_lease(
+                capability,
+                installation,
+                self._settings,
+                owner=self._owner,
+                installations=installations,
+            )
         with self._lock:
             if self._closed or capability in self._leases:
                 if lease is not None:
@@ -392,8 +888,12 @@ class CallLeases:
             try:
                 address = lease.url()
             except Exception as error:
-                logger.warning("The %s lease of %s could not give an address (%s)", capability,
-                               self._provider_id, type(error).__name__)
+                logger.warning(
+                    "The %s lease of %s could not give an address (%s)",
+                    capability,
+                    self._provider_id,
+                    type(error).__name__,
+                )
                 continue
             if filled is None:
                 filled = dict(config)

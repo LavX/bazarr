@@ -14,10 +14,17 @@ from flask import g, jsonify, make_response, request
 from app.config import settings
 
 
-_XREASON_ALLOWED = frozenset({
-    "auth", "not_found", "throttled", "compat-disabled",
-    "bad-request", "upstream", "internal",
-})
+_XREASON_ALLOWED = frozenset(
+    {
+        "auth",
+        "not_found",
+        "throttled",
+        "compat-disabled",
+        "bad-request",
+        "upstream",
+        "internal",
+    }
+)
 
 
 class CompatBootError(RuntimeError):
@@ -69,6 +76,7 @@ def validate_jwt(token: str | None) -> Tuple[bool, dict]:
     except pyjwt.PyJWTError:
         return False, {}
     from . import jwt_denylist
+
     jti = claims.get("jti")
     if jti and jwt_denylist.is_revoked(jti):
         return False, {}
@@ -78,6 +86,7 @@ def validate_jwt(token: str | None) -> Tuple[bool, dict]:
 def revoke_jwt(jti: str, exp: int) -> None:
     """Add a jti to the server-side revocation denylist. Called by /logout."""
     from . import jwt_denylist
+
     jwt_denylist.revoke(jti, exp)
 
 
@@ -102,8 +111,9 @@ def _hmac_sign(secret: bytes, payload_bytes: bytes) -> bytes:
     return hmac.new(secret, payload_bytes, hashlib.sha256).digest()
 
 
-def mint_file_id(provider: str, native_id: str, language: str, release_info: str,
-                 subtitle=None) -> int:
+def mint_file_id(
+    provider: str, native_id: str, language: str, release_info: str, subtitle=None
+) -> int:
     """Allocate a server-side-mapped integer file_id.
 
     OS.com-compat clients require `files[].file_id` to be an int, so we can't
@@ -118,18 +128,31 @@ def mint_file_id(provider: str, native_id: str, language: str, release_info: str
     reliable way to fetch content across providers.
     """
     from .file_id_store import get_store
+
     ttl = int(settings.compat_endpoint.file_id_ttl_seconds)
     release_hash = hashlib.sha1((release_info or "").encode()).hexdigest()[:10]
-    payload = {"p": provider, "i": str(native_id), "l": str(language),
-               "r": release_hash, "sub": subtitle}
+    payload = {
+        "p": provider,
+        "i": str(native_id),
+        "l": str(language),
+        "r": release_hash,
+        "sub": subtitle,
+    }
     return get_store().put(payload, ttl)
 
 
-def mint_local_file_id(*, path: str, lang: str, modifier: str | None,
-                       fmt: str, media_type: str, media_id: int,
-                       media_dir: str,
-                       allowed_roots: list[str] | None = None,
-                       sports: dict | None = None) -> int:
+def mint_local_file_id(
+    *,
+    path: str,
+    lang: str,
+    modifier: str | None,
+    fmt: str,
+    media_type: str,
+    media_id: int,
+    media_dir: str,
+    allowed_roots: list[str] | None = None,
+    sports: dict | None = None,
+) -> int:
     """Allocate a server-side-mapped int file_id for a locally-stored subtitle.
 
     Stash the resolved path + format + allowed-roots list so /download/stream
@@ -140,6 +163,7 @@ def mint_local_file_id(*, path: str, lang: str, modifier: str | None,
     caller doesn't pre-compute the list (back-compat).
     """
     from .file_id_store import get_store
+
     ttl = int(settings.compat_endpoint.file_id_ttl_seconds)
     roots = [str(r) for r in (allowed_roots or [media_dir])]
     payload = {
@@ -162,6 +186,7 @@ def mint_local_file_id(*, path: str, lang: str, modifier: str | None,
 def parse_file_id(fid) -> Tuple[bool, dict]:
     """Resolve an int (or digit string) file_id to its stored payload."""
     from .file_id_store import get_store
+
     return get_store().get(fid)
 
 
@@ -275,9 +300,16 @@ def _legacy_key_record() -> dict:
     Unlimited tier, no per-key exclusion/timeout. id=0 means "unkeyed" -
     metering against it is best-effort and limit checks short-circuit
     (Unlimited never reads the meter)."""
-    return {"id": 0, "name": "Default (legacy token)", "tier": "unlimited",
-            "custom_limits": None, "excluded_providers": None,
-            "timeout_seconds": None, "enabled": 1, "is_legacy": 1}
+    return {
+        "id": 0,
+        "name": "Default (legacy token)",
+        "tier": "unlimited",
+        "custom_limits": None,
+        "excluded_providers": None,
+        "timeout_seconds": None,
+        "enabled": 1,
+        "is_legacy": 1,
+    }
 
 
 def resolve_compat_key(api_key: str | None) -> dict | None:
@@ -291,6 +323,7 @@ def resolve_compat_key(api_key: str | None) -> dict | None:
     keyring_errored = False
     try:
         from . import keyring
+
         rec = keyring.resolve(api_key)
     except Exception:
         # Availability over strictness: a keyring/DB hiccup must not lock out
@@ -308,12 +341,15 @@ def resolve_compat_key(api_key: str | None) -> dict | None:
     if not validate_compat_token(api_key):
         return None
     import logging
+
     _log = logging.getLogger("bazarr.compat.auth")
     if keyring_errored:
         # Availability over strictness: a keyring/DB hiccup must not lock out
         # existing integrations. Degrade to unmetered Unlimited, but loudly.
-        _log.warning("compat keyring unavailable; serving legacy shared token "
-                     "as unmetered Unlimited (id=0) until the keyring recovers")
+        _log.warning(
+            "compat keyring unavailable; serving legacy shared token "
+            "as unmetered Unlimited (id=0) until the keyring recovers"
+        )
         return _legacy_key_record()
     # Keyring is healthy and did not resolve the token. If a legacy row has been
     # seeded, resolve() already considered it, so None means the operator
@@ -322,12 +358,15 @@ def resolve_compat_key(api_key: str | None) -> dict | None:
     # row exists (e.g. table created but not yet seeded this boot).
     try:
         from . import keyring
+
         if keyring.has_legacy_key():
             return None
     except Exception:
         pass
-    _log.info("legacy shared token accepted before keyring seed; serving as "
-              "unmetered Unlimited (id=0) until the Default key is seeded")
+    _log.info(
+        "legacy shared token accepted before keyring seed; serving as "
+        "unmetered Unlimited (id=0) until the Default key is seeded"
+    )
     return _legacy_key_record()
 
 
@@ -344,6 +383,7 @@ def compat_auth(require_jwt: bool = False):
     On success the resolved key record is stashed on `g.compat_key` for the
     route to meter and rate-limit against (Distribution Hub).
     """
+
     def decorator(fn):
         @wraps(fn)
         def wrapper(*args, **kwargs):
@@ -355,7 +395,7 @@ def compat_auth(require_jwt: bool = False):
                 return compat_error("Invalid API key", 403, "auth")
             g.compat_key = rec
             if require_jwt:
-                bearer = (request.headers.get("Authorization") or "")
+                bearer = request.headers.get("Authorization") or ""
                 if not bearer.startswith("Bearer "):
                     return compat_error("Authorization header required", 401, "auth")
                 ok, claims = validate_jwt(bearer[7:])
@@ -369,5 +409,7 @@ def compat_auth(require_jwt: bool = False):
                 if kid is not None and int(kid) != int(rec.get("id") or 0):
                     return compat_error("Token does not match API key", 401, "auth")
             return fn(*args, **kwargs)
+
         return wrapper
+
     return decorator

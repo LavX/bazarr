@@ -252,7 +252,7 @@ export function useEmbeddedTrackExtract() {
       showNotification(
         notification.info("Extracting to file", `Writing ${name}`),
       );
-      refreshWhenJobFinishes(client, result.job_id, () =>
+      return refreshWhenJobFinishes(client, result.job_id, () =>
         refreshSubtitleOwner(client, form),
       );
     },
@@ -279,7 +279,7 @@ export function useEmbeddedTrackOcr() {
           `Reading the track into ${name}. Follow it in Jobs.`,
         ),
       );
-      refreshWhenJobFinishes(client, result.job_id, () =>
+      return refreshWhenJobFinishes(client, result.job_id, () =>
         refreshSubtitleOwner(client, form),
       );
     },
@@ -633,15 +633,15 @@ export function useBatchAction() {
         });
       };
       const jobId = data?.job_id;
-      refreshWhenJobFinishes(client, jobId, () => {
+      return refreshWhenJobFinishes(client, jobId, () => {
         if (params.action === "translate" && typeof jobId === "number") {
           // A translate batch ends once it has queued one translation job per
           // item, so its own end says nothing about the tables. It publishes
           // those jobs' ids; refresh when they have ended too.
-          void waitForBatchChildren(client, jobId).then(refresh);
-        } else {
-          refresh();
+          return waitForBatchChildren(client, jobId).then(refresh);
         }
+        refresh();
+        return undefined;
       });
     },
   });

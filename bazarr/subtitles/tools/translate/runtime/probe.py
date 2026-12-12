@@ -16,6 +16,7 @@ the settings they were cut against in one pass, and the probe sends that snapsho
 model list is asked for with a draft the person has not saved, so it carries no stored secret at all: an engine
 that needs a key for its list answers nothing, and the page offers a text field instead of a list.
 """
+
 from __future__ import annotations
 
 import logging
@@ -36,7 +37,9 @@ _TOKEN_KEYS = ("input_tokens", "output_tokens")
 
 
 BUSY_TEST = "Other tests are running right now. Try the test again in a moment."
-UNSTARTED_TEST = "The translation engine could not take the test. Try again in a moment."
+UNSTARTED_TEST = (
+    "The translation engine could not take the test. Try again in a moment."
+)
 # The pool refuses to start more workers of a plugin that had several ended by force within the hour.
 PAUSED_TEST = "Tests of this engine are paused because earlier ones had to be stopped. Try again in about {minutes} minutes."
 
@@ -57,21 +60,39 @@ def worker_probe(request: ProbeRequest) -> Mapping[str, Any]:
         return {"ok": False, "sent": False, "message": OPEN_TEST}
     from .usage import worst_case_micros
 
-    meter = ProbeUsage(worst_case_micros(request.input_token_limit, request.output_token_limit,
-                                       request.price_input_per_million, request.price_output_per_million))
+    meter = ProbeUsage(
+        worst_case_micros(
+            request.input_token_limit,
+            request.output_token_limit,
+            request.price_input_per_million,
+            request.price_output_per_million,
+        )
+    )
     config_values = dict(request.values)
     if request.backend_type in ("openai_compatible", "anthropic", "openrouter"):
         configured_limit = config_values.get("max_tokens")
-        config_values["max_tokens"] = (min(request.output_token_limit, configured_limit)
-                                       if type(configured_limit) is int and configured_limit > 0
-                                       else request.output_token_limit)
+        config_values["max_tokens"] = (
+            min(request.output_token_limit, configured_limit)
+            if type(configured_limit) is int and configured_limit > 0
+            else request.output_token_limit
+        )
     config = {
         "settings": dict(request.engine_values),
-        "connection": {"id": str(request.connection_id), "type": request.backend_type, "enabled": True,
-                       "settings": {**config_values, "model": request.model,
-                                    "price_input_per_million": request.price_input_per_million,
-                                    "price_output_per_million": request.price_output_per_million}},
-        "limits": {"input_tokens": request.input_token_limit, "output_tokens": request.output_token_limit},
+        "connection": {
+            "id": str(request.connection_id),
+            "type": request.backend_type,
+            "enabled": True,
+            "settings": {
+                **config_values,
+                "model": request.model,
+                "price_input_per_million": request.price_input_per_million,
+                "price_output_per_million": request.price_output_per_million,
+            },
+        },
+        "limits": {
+            "input_tokens": request.input_token_limit,
+            "output_tokens": request.output_token_limit,
+        },
     }
     from . import ai_harness
 
@@ -81,46 +102,87 @@ def worker_probe(request: ProbeRequest) -> Mapping[str, Any]:
     probe_secrets = dict(request.secrets)
     try:
         with ai_harness.leased_connection(config.get("connection"), probe_secrets):
-            outcome = port.call(request.plugin_id, workers.TEST_OP, params, probe_secrets,
-                                timeout=request.timeout_seconds, context=meter)
-        value = None if meter.refused_before_send else wire.unwrap(outcome.result, outcome.data)
+            outcome = port.call(
+                request.plugin_id,
+                workers.TEST_OP,
+                params,
+                probe_secrets,
+                timeout=request.timeout_seconds,
+                context=meter,
+            )
+        value = (
+            None
+            if meter.refused_before_send
+            else wire.unwrap(outcome.result, outcome.data)
+        )
     except ai_harness.HarnessNotReadyError as error:
         return {"ok": False, "sent": False, "message": str(error)}
     except workers.NotSent as refused:
         if refused.code == "unverified_limit" and refused.retry_after:
             minutes = max(1, round(refused.retry_after / 60))
-            return {"ok": False, "sent": False, "message": PAUSED_TEST.format(minutes=minutes)}
-        return {"ok": False, "sent": False, "message": BUSY_TEST if refused.busy else UNSTARTED_TEST}
+            return {
+                "ok": False,
+                "sent": False,
+                "message": PAUSED_TEST.format(minutes=minutes),
+            }
+        return {
+            "ok": False,
+            "sent": False,
+            "message": BUSY_TEST if refused.busy else UNSTARTED_TEST,
+        }
     except RequestTimeout:
         if meter.refused_before_send:
             value = {"ok": False, "message": UNFINISHED_TEST}
         elif meter.reported and meter.hold is None:
-            logger.debug("The connection test ended after reporting usage: RequestTimeout")
+            logger.debug(
+                "The connection test ended after reporting usage: RequestTimeout"
+            )
             value = {"ok": False, "message": UNFINISHED_TEST}
         else:
-            return {"ok": False,
-                    "message": f"The back end did not answer within {round(request.timeout_seconds)} seconds."}
+            return {
+                "ok": False,
+                "message": f"The back end did not answer within {round(request.timeout_seconds)} seconds.",
+            }
     except (RequestError, AttemptFailure) as error:
         if not meter.refused_before_send:
             if not meter.reported or meter.hold is not None:
                 raise
-            logger.debug("The connection test ended after reporting usage: %s", type(error).__name__)
+            logger.debug(
+                "The connection test ended after reporting usage: %s",
+                type(error).__name__,
+            )
         value = {"ok": False, "message": UNFINISHED_TEST}
     if meter.refused_before_send:
-        return {"ok": False, "sent": False, "cost_refused": True,
-                "message": "The connection test's cost budget does not cover this request."}
+        return {
+            "ok": False,
+            "sent": False,
+            "cost_refused": True,
+            "message": "The connection test's cost budget does not cover this request.",
+        }
     if not isinstance(value, Mapping):
         value = {}
-    if (value.get("ok") is False and not meter.reserved_once and not meter.reported
-            and value.get("reason") == "budget_exhausted"):
+    if (
+        value.get("ok") is False
+        and not meter.reserved_once
+        and not meter.reported
+        and value.get("reason") == "budget_exhausted"
+    ):
         message = value.get("message") if isinstance(value.get("message"), str) else ""
         return {"ok": False, "sent": False, "cost_refused": True, "message": message}
-    if (value.get("ok") is False and not meter.reserved_once and not meter.reported
-            and value.get("code") == "auth_required"):
+    if (
+        value.get("ok") is False
+        and not meter.reserved_once
+        and not meter.reported
+        and value.get("code") == "auth_required"
+    ):
         message = value.get("message") if isinstance(value.get("message"), str) else ""
         return {"ok": False, "sent": False, "refused": True, "message": message}
-    answer: dict[str, Any] = {"ok": value.get("ok") is True,
-                              "message": value.get("message") if isinstance(value.get("message"), str) else ""}
+    answer: dict[str, Any] = {
+        "ok": value.get("ok") is True,
+        "message": value.get("message")
+        if isinstance(value.get("message"), str)
+        else "",
+    }
     for key in _TOKEN_KEYS:
         if key in value:
             answer[key] = value[key]
@@ -160,7 +222,9 @@ def _normalize_option_item(item: Any) -> Any:
     return out
 
 
-def worker_options(instance_id: int, backend_type: str, field_key: str, values: Mapping[str, Any]):
+def worker_options(
+    instance_id: int, backend_type: str, field_key: str, values: Mapping[str, Any]
+):
     """The live choices a plugin offers for an ``options`` field, as ``{"items": [...]}``, or None when it has none.
 
     ``values`` are the draft's declared, non-secret values: the service has checked them against the manifest.
@@ -180,9 +244,15 @@ def worker_options(instance_id: int, backend_type: str, field_key: str, values: 
     plugin_id = instance.plugin_id
     engine_settings = dict(store.settings_of(instance))
     if backend_type:
-        config: dict[str, Any] = {"settings": engine_settings,
-                                  "connection": {"id": "", "type": backend_type, "enabled": True,
-                                                 "settings": dict(values)}}
+        config: dict[str, Any] = {
+            "settings": engine_settings,
+            "connection": {
+                "id": "",
+                "type": backend_type,
+                "enabled": True,
+                "settings": dict(values),
+            },
+        }
     else:
         config = {"settings": {**engine_settings, **dict(values)}}
     from . import ai_harness
@@ -190,8 +260,13 @@ def worker_options(instance_id: int, backend_type: str, field_key: str, values: 
     options_secrets: dict[str, str] = {}
     try:
         with ai_harness.leased_connection(config.get("connection"), options_secrets):
-            outcome = port.call(plugin_id, workers.OPTIONS_OP, {"field": field_key, "config": config},
-                                options_secrets, timeout=35.0)
+            outcome = port.call(
+                plugin_id,
+                workers.OPTIONS_OP,
+                {"field": field_key, "config": config},
+                options_secrets,
+                timeout=35.0,
+            )
     except ai_harness.HarnessNotReadyError:
         return None
     except workers.NotSent:
@@ -200,4 +275,8 @@ def worker_options(instance_id: int, backend_type: str, field_key: str, values: 
         logger.debug("A model list could not be fetched: %s", type(error).__name__)
         return None
     items = wire.unwrap(outcome.result, outcome.data)
-    return {"items": [_normalize_option_item(item) for item in items]} if isinstance(items, list) else None
+    return (
+        {"items": [_normalize_option_item(item) for item in items]}
+        if isinstance(items, list)
+        else None
+    )

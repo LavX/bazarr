@@ -19,11 +19,19 @@ from utilities.security_guards import api_key_matches
 
 from .auth import is_session_authenticated
 from .auth.generation import (
-    LEGACY_UPGRADE_KEYS, before_save_cleanup, open_session_cleanup, session_cookie_must_expire)
+    LEGACY_UPGRADE_KEYS,
+    before_save_cleanup,
+    open_session_cleanup,
+    session_cookie_must_expire,
+)
 from .database import database
 from .get_args import args
 from .config import settings, base_url
-from .host_allowlist import HostAllowlistMiddleware, RAW_HOST_ENVIRON, front_refusal_notice
+from .host_allowlist import (
+    HostAllowlistMiddleware,
+    RAW_HOST_ENVIRON,
+    front_refusal_notice,
+)
 from .host_policy import APPROVAL_SEGMENT
 from .process_session import PROCESS_SESSION
 
@@ -33,15 +41,15 @@ socketio = SocketIO()
 # variable and polls /api/system/status until an answer carries the token back
 # in SUPERVISOR_TOKEN_HEADER. On a network namespace shared by two instances
 # that is how a supervisor tells its own backend from a neighbour's.
-SUPERVISOR_TOKEN_ENV = 'BAZARR_SUPERVISOR_TOKEN'
-SUPERVISOR_TOKEN_HEADER = 'X-Bazarr-Supervisor-Token'
+SUPERVISOR_TOKEN_ENV = "BAZARR_SUPERVISOR_TOKEN"
+SUPERVISOR_TOKEN_HEADER = "X-Bazarr-Supervisor-Token"
 # The supervisor also sets the address the backend binds, which is loopback.
-BACKEND_HOST_ENV = 'BAZARR_BACKEND_HOST'
+BACKEND_HOST_ENV = "BAZARR_BACKEND_HOST"
 
 
 def supervisor_token():
     """The token of the supervisor that started this process, or None."""
-    return os.environ.get(SUPERVISOR_TOKEN_ENV, '').strip() or None
+    return os.environ.get(SUPERVISOR_TOKEN_ENV, "").strip() or None
 
 
 class SupervisorTokenMiddleware:
@@ -62,8 +70,11 @@ class SupervisorTokenMiddleware:
             return self.wsgi_app(environ, start_response)
 
         def stamped_start_response(status, headers, exc_info=None):
-            headers = [(name, value) for name, value in headers
-                       if name.lower() != SUPERVISOR_TOKEN_HEADER.lower()]
+            headers = [
+                (name, value)
+                for name, value in headers
+                if name.lower() != SUPERVISOR_TOKEN_HEADER.lower()
+            ]
             headers.append((SUPERVISOR_TOKEN_HEADER, token))
             return start_response(status, headers, exc_info)
 
@@ -94,10 +105,10 @@ class SchemeAwareSessionInterface(SecureCookieSessionInterface):
     """
 
     def get_cookie_secure(self, app):
-        policy = app.config.get('SESSION_COOKIE_SECURE_POLICY', 'auto')
-        if policy == 'always':
+        policy = app.config.get("SESSION_COOKIE_SECURE_POLICY", "auto")
+        if policy == "always":
             return True
-        if policy == 'never':
+        if policy == "never":
             return False
         return bool(request and request.is_secure)
 
@@ -141,7 +152,9 @@ class SchemeAwareSessionInterface(SecureCookieSessionInterface):
             data = serializer.loads(value)
         except BadData:
             return False
-        return isinstance(data, dict) and any(key in data for key in LEGACY_UPGRADE_KEYS)
+        return isinstance(data, dict) and any(
+            key in data for key in LEGACY_UPGRADE_KEYS
+        )
 
     def save_session(self, app, session, response):
         if not session and session_cookie_must_expire(session):
@@ -168,10 +181,12 @@ def configure_session_cookie(app, config=settings):
     into Bazarr, which is what an external identity provider returning to a
     callback looks like, while still not riding along on a cross-site POST.
     """
-    app.config['SESSION_COOKIE_HTTPONLY'] = True
-    app.config['SESSION_COOKIE_SAMESITE'] = 'Lax'
-    app.config['SESSION_COOKIE_SECURE_POLICY'] = config.auth.cookie_secure
-    app.config['PERMANENT_SESSION_LIFETIME'] = timedelta(days=config.auth.session_lifetime_days)
+    app.config["SESSION_COOKIE_HTTPONLY"] = True
+    app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
+    app.config["SESSION_COOKIE_SECURE_POLICY"] = config.auth.cookie_secure
+    app.config["PERMANENT_SESSION_LIFETIME"] = timedelta(
+        days=config.auth.session_lifetime_days
+    )
     app.session_interface = SchemeAwareSessionInterface()
     return app
 
@@ -187,7 +202,7 @@ def trusted_proxy_value(config=settings):
     None rather than an empty string, because waitress reads an empty string
     as an address that matches nothing.
     """
-    value = str(config.general.trusted_proxy or '').strip()
+    value = str(config.general.trusted_proxy or "").strip()
     return value or None
 
 
@@ -215,8 +230,8 @@ def waitress_server_options():
     does not trust itself, so nothing is left unfiltered.
     """
     return {
-        'max_request_body_size': MAX_REQUEST_BODY_SIZE,
-        'clear_untrusted_proxy_headers': False,
+        "max_request_body_size": MAX_REQUEST_BODY_SIZE,
+        "clear_untrusted_proxy_headers": False,
     }
 
 
@@ -246,10 +261,10 @@ def socket_allowed_origins(config=settings):
     returns only when the operator turns CORS on deliberately, which is the
     same switch the HTTP routes obey.
     """
-    return '*' if cors_is_enabled(config) else None
+    return "*" if cors_is_enabled(config) else None
 
 
-@socketio.on('connect')
+@socketio.on("connect")
 def _authorize_socket_connection(auth=None):
     """Refuse a socket connection that cannot prove who it is.
 
@@ -275,28 +290,29 @@ def _authorize_socket_connection(auth=None):
     "refuse", not "carry on".
     """
     try:
-        if settings.auth.type == 'form' and is_session_authenticated():
+        if settings.auth.type == "form" and is_session_authenticated():
             return True
 
-        if settings.auth.type == 'basic':
+        if settings.auth.type == "basic":
             # Imported here: utilities.helper reads app.config at import time,
             # and pulling it in at module scope makes this module part of that
             # cycle.
             from utilities.helper import check_credentials
 
             credentials = request.authorization
-            if credentials and check_credentials(credentials.username, credentials.password, request,
-                                                 log_success=False):
+            if credentials and check_credentials(
+                credentials.username, credentials.password, request, log_success=False
+            ):
                 return True
 
-        supplied = (auth or {}).get('apiKey') if isinstance(auth, dict) else None
+        supplied = (auth or {}).get("apiKey") if isinstance(auth, dict) else None
         return api_key_matches(supplied, settings.auth.apikey)
     except Exception:
-        logging.exception('Socket authorization failed, refusing the connection')
+        logging.exception("Socket authorization failed, refusing the connection")
         return False
 
 
-@socketio.on('session')
+@socketio.on("session")
 def _report_process_session():
     """Answer which backend run this socket is connected to.
 
@@ -307,23 +323,23 @@ def _report_process_session():
     the client in or be mistaken for a data event. The reply is the whole
     protocol: the client compares it with the stamp it already holds.
     """
-    return {'session': PROCESS_SESSION}
+    return {"session": PROCESS_SESSION}
 
 
 def create_app():
     # Flask Setup
     app = Flask(__name__)
     app.request_class = CustomRequest
-    app.config['COMPRESS_ALGORITHM'] = 'gzip'
+    app.config["COMPRESS_ALGORITHM"] = "gzip"
     Compress(app)
     app.wsgi_app = ReverseProxied(app.wsgi_app)
 
     app.config["SECRET_KEY"] = settings.general.flask_secret_key
     configure_session_cookie(app)
-    app.config['JSONIFY_PRETTYPRINT_REGULAR'] = True
-    app.config['JSON_AS_ASCII'] = False
+    app.config["JSONIFY_PRETTYPRINT_REGULAR"] = True
+    app.config["JSON_AS_ASCII"] = False
 
-    app.config['RESTX_MASK_SWAGGER'] = False
+    app.config["RESTX_MASK_SWAGGER"] = False
 
     if cors_is_enabled():
         CORS(app)
@@ -334,9 +350,16 @@ def create_app():
         app.config["DEBUG"] = False
 
     from engineio.async_drivers import threading  # noqa: F401
-    socketio.init_app(app, path=f'{base_url.rstrip("/")}/api/socket.io',
-                      cors_allowed_origins=socket_allowed_origins(),
-                      async_mode='threading', allow_upgrades=False, transports='polling', engineio_logger=False)
+
+    socketio.init_app(
+        app,
+        path=f"{base_url.rstrip('/')}/api/socket.io",
+        cors_allowed_origins=socket_allowed_origins(),
+        async_mode="threading",
+        allow_upgrades=False,
+        transports="polling",
+        engineio_logger=False,
+    )
     # The request-host gate wraps the whole WSGI stack, the Socket.IO
     # transport included, and sits inside the supervisor token wrapper so a
     # refusal still carries the token the Docker supervisor relays. The
@@ -351,9 +374,14 @@ def create_app():
         app.wsgi_app,
         trusted_proxy=trusted_proxy_value(),
         trusted_proxy_count=1,
-        trusted_proxy_headers={'x-forwarded-host', 'x-forwarded-proto', 'x-forwarded-for'},
+        trusted_proxy_headers={
+            "x-forwarded-host",
+            "x-forwarded-proto",
+            "x-forwarded-for",
+        },
         clear_untrusted=True,
-        log_untrusted=False)
+        log_untrusted=False,
+    )
     app.wsgi_app = _raw_host_shim(app.wsgi_app)
     # Outermost, so it also covers what Flask-SocketIO's middleware answers.
     app.wsgi_app = SupervisorTokenMiddleware(app.wsgi_app)
@@ -361,22 +389,32 @@ def create_app():
     # The front listener in front of this backend reports the hostnames its
     # own request-host check refused here, authenticated with the token it
     # started this process with.
-    app.add_url_rule(f'{base_url}/_supervisor/host_refusal', 'front_refusal_notice',
-                     front_refusal_notice, methods=['POST'])
-    if base_url.rstrip('/'):
+    app.add_url_rule(
+        f"{base_url}/_supervisor/host_refusal",
+        "front_refusal_notice",
+        front_refusal_notice,
+        methods=["POST"],
+    )
+    if base_url.rstrip("/"):
         # A proxy that strips the install's base_url prefix leaves the
         # approval form at the root, so the same submission is served there
         # too; the blueprint below registers the prefixed path.
         from .ui import approve_refused_host
 
-        app.add_url_rule(f'/{APPROVAL_SEGMENT}', 'approve_refused_host_at_root',
-                         approve_refused_host, methods=['POST'])
+        app.add_url_rule(
+            f"/{APPROVAL_SEGMENT}",
+            "approve_refused_host_at_root",
+            approve_refused_host,
+            methods=["POST"],
+        )
 
     @app.errorhandler(404)
     def page_not_found(_):
         api_prefix = f"{base_url.rstrip('/')}/api/"
-        if request.path == api_prefix.rstrip('/') or request.path.startswith(api_prefix):
-            return jsonify({'message': 'Not Found'}), 404
+        if request.path == api_prefix.rstrip("/") or request.path.startswith(
+            api_prefix
+        ):
+            return jsonify({"message": "Not Found"}), 404
         return redirect(base_url, code=302)
 
     # This hook ensures that a connection is opened to handle any queries
@@ -392,7 +430,9 @@ def create_app():
         try:
             database.remove()
         except Exception:
-            logging.exception("BAZARR failed to remove database session at request teardown")
+            logging.exception(
+                "BAZARR failed to remove database session at request teardown"
+            )
 
     return app
 
@@ -404,9 +444,11 @@ def _raw_host_shim(wsgi_app):
     forwarded host of a trusted proxy, and the request-host gate wants both
     values, so this runs first and stores the original.
     """
+
     def shim(environ, start_response):
-        environ[RAW_HOST_ENVIRON] = environ.get('HTTP_HOST', '')
+        environ[RAW_HOST_ENVIRON] = environ.get("HTTP_HOST", "")
         return wsgi_app(environ, start_response)
+
     return shim
 
 
@@ -415,7 +457,7 @@ class ReverseProxied(object):
         self.app = app
 
     def __call__(self, environ, start_response):
-        scheme = environ.get('HTTP_X_FORWARDED_PROTO')
+        scheme = environ.get("HTTP_X_FORWARDED_PROTO")
         if scheme:
-            environ['wsgi.url_scheme'] = scheme
+            environ["wsgi.url_scheme"] = scheme
         return self.app(environ, start_response)

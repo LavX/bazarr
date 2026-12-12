@@ -12,7 +12,7 @@ from app.config import settings, empty_values, get_ssl_verify
 from constants import HEADERS
 from radarr.http_session import radarr_session
 
-region = make_region().configure('dogpile.cache.memory')
+region = make_region().configure("dogpile.cache.memory")
 
 
 class GetRadarrInfo:
@@ -22,43 +22,63 @@ class GetRadarrInfo:
         Call system/status API endpoint and get the Radarr version
         @return: str
         """
-        radarr_version = region.get("radarr_version", expiration_time=datetime.timedelta(seconds=60).total_seconds())
-        if radarr_version and radarr_version != 'unknown':
+        radarr_version = region.get(
+            "radarr_version",
+            expiration_time=datetime.timedelta(seconds=60).total_seconds(),
+        )
+        if radarr_version and radarr_version != "unknown":
             region.set("radarr_version", radarr_version)
             return radarr_version
         else:
-            radarr_version = ''
+            radarr_version = ""
         if settings.general.use_radarr:
             headers = {**HEADERS, "X-Api-Key": settings.radarr.apikey}
             try:
                 rv = f"{url_radarr()}/api/system/status"
-                radarr_json = radarr_session().get(rv, timeout=int(settings.radarr.http_timeout), verify=get_ssl_verify('radarr'),
-                                                   headers=headers).json()
-                if 'version' in radarr_json:
-                    radarr_version = radarr_json['version']
+                radarr_json = (
+                    radarr_session()
+                    .get(
+                        rv,
+                        timeout=int(settings.radarr.http_timeout),
+                        verify=get_ssl_verify("radarr"),
+                        headers=headers,
+                    )
+                    .json()
+                )
+                if "version" in radarr_json:
+                    radarr_version = radarr_json["version"]
                 else:
                     raise JSONDecodeError
             except JSONDecodeError:
                 try:
                     rv = f"{url_radarr()}/api/v3/system/status"
-                    radarr_version = radarr_session().get(rv, timeout=int(settings.radarr.http_timeout), verify=get_ssl_verify('radarr'),
-                                                          headers=headers).json()['version']
+                    radarr_version = (
+                        radarr_session()
+                        .get(
+                            rv,
+                            timeout=int(settings.radarr.http_timeout),
+                            verify=get_ssl_verify("radarr"),
+                            headers=headers,
+                        )
+                        .json()["version"]
+                    )
                 except (RequestException, JSONDecodeError, KeyError):
-                    logging.debug('BAZARR cannot get Radarr version')
-                    radarr_version = 'unknown'
+                    logging.debug("BAZARR cannot get Radarr version")
+                    radarr_version = "unknown"
             except Exception:
-                logging.debug('BAZARR cannot get Radarr version')
-                radarr_version = 'unknown'
-        logging.debug(f'BAZARR got this Radarr version from its API: {radarr_version}')  # noqa: G004
+                logging.debug("BAZARR cannot get Radarr version")
+                radarr_version = "unknown"
+        logging.debug(f"BAZARR got this Radarr version from its API: {radarr_version}")  # noqa: G004
         region.set("radarr_version", radarr_version)
         return radarr_version
 
     def semver(self):
         semver_version = None
-        if isinstance(self.version(), str) and self.version() not in ['', 'unknown']:
-            split_version = self.version().split('.')
+        if isinstance(self.version(), str) and self.version() not in ["", "unknown"]:
+            split_version = self.version().split(".")
             if len(split_version) >= 3 and all(
-                    split_version[i].isdigit() for i in range(len(split_version))):
+                split_version[i].isdigit() for i in range(len(split_version))
+            ):
                 semver_version = semver.Version(*split_version)
         return semver_version
 
@@ -68,18 +88,18 @@ class GetRadarrInfo:
         @return: bool
         """
         radarr_version = self.version()
-        if radarr_version.startswith('0.'):
+        if radarr_version.startswith("0."):
             return True
         else:
             return False
 
     def is_deprecated(self):
         """
-                Call self.version() and parse the result to determine if it's a deprecated version of Radarr
-                @return: bool
-                """
+        Call self.version() and parse the result to determine if it's a deprecated version of Radarr
+        @return: bool
+        """
         radarr_version = self.version()
-        if radarr_version.startswith(('0.', '3.')):
+        if radarr_version.startswith(("0.", "3.")):
             return True
         else:
             return False
@@ -109,7 +129,7 @@ def url_radarr():
 
 
 def url_api_radarr():
-    return url_radarr() + f'/api{"/v3" if not get_radarr_info.is_legacy() else ""}/'
+    return url_radarr() + f"/api{'/v3' if not get_radarr_info.is_legacy() else ''}/"
 
 
 def radarr_headers(apikey_radarr):

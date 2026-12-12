@@ -1,0 +1,83 @@
+name: Dependency Audit
+
+on:
+  push:
+    branches:
+      - development
+      - master
+    paths:
+      - requirements.txt
+      - postgres-requirements.txt
+      - dev-requirements.txt
+      - frontend/pnpm-lock.yaml
+      - frontend/package.json
+      - .github/workflows/dependency-audit.yml
+  pull_request:
+    branches:
+      - development
+      - master
+    paths:
+      - requirements.txt
+      - postgres-requirements.txt
+      - dev-requirements.txt
+      - frontend/pnpm-lock.yaml
+      - frontend/package.json
+      - .github/workflows/dependency-audit.yml
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+concurrency:
+  group: dependency-audit-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
+
+permissions:
+  contents: read
+
+jobs:
+  python-audit:
+    name: Python dependency audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.15"
+
+      - name: Audit Python runtime requirements
+        run: |
+          set -euo pipefail
+          python -m venv "$RUNNER_TEMP/audit-venv"
+          "$RUNNER_TEMP/audit-venv/bin/pip" install --quiet -r requirements.txt -r postgres-requirements.txt
+          "$RUNNER_TEMP/audit-venv/bin/pip" install --quiet --no-deps signalrcore==1.0.2
+          "$RUNNER_TEMP/audit-venv/bin/pip" install --quiet pip-audit
+          # PYSEC-2022-252 affects deep-translator==1.11.4, which has no upstream fix release.
+          "$RUNNER_TEMP/audit-venv/bin/pip-audit" --local --ignore-vuln PYSEC-2022-252
+
+  frontend-audit:
+    name: Frontend dependency audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Setup NodeJS
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version-file: frontend/.nvmrc
+
+      - name: Enable pnpm
+        run: corepack enable
+
+      - name: Audit frontend dependencies
+        run: pnpm audit --audit-level=high
+        working-directory: frontend

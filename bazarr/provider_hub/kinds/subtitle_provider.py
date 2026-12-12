@@ -7,6 +7,7 @@ the ``enabled_providers`` list, registration as a subliminal provider (see
 when a provider's configuration changes, and the settings-section overlay the
 pool reads a plugin's credentials from.
 """
+
 from __future__ import annotations
 
 import logging
@@ -43,7 +44,9 @@ def bazarr_enabled_providers() -> list[str]:
         return [str(item) for item in raw]
     if isinstance(raw, str):
         trimmed = raw.strip().strip("[]")
-        return [item.strip().strip("'\"") for item in trimmed.split(",") if item.strip()]
+        return [
+            item.strip().strip("'\"") for item in trimmed.split(",") if item.strip()
+        ]
     return []
 
 
@@ -78,14 +81,18 @@ def set_bazarr_provider_enabled(provider_id: str, enabled: bool) -> bool:
             current.append(provider_id)
         elif not enabled and provider_id in current:
             current = [item for item in current if item != provider_id]
-        elif not enabled or provider_id not in getattr(settings.general, "disabled_providers", []):
+        elif not enabled or provider_id not in getattr(
+            settings.general, "disabled_providers", []
+        ):
             return True
         previous = settings.general.enabled_providers
         previous_disabled = getattr(settings.general, "disabled_providers", [])
         try:
             settings.general.enabled_providers = current
             if enabled:
-                settings.general.disabled_providers = [item for item in previous_disabled if item != provider_id]
+                settings.general.disabled_providers = [
+                    item for item in previous_disabled if item != provider_id
+                ]
             saved = write_config()
         except Exception:
             logger.exception("Failed to sync enabled_providers for %s", provider_id)
@@ -115,14 +122,21 @@ def forget_credential_throttle(provider_id: str) -> None:
     """
     try:
         from app.get_providers import reset_throttled_provider
+
         reset_throttled_provider(provider_id)
     except Exception:
-        logger.exception("Failed to clear the throttle for %s after a configuration change", provider_id)
+        logger.exception(
+            "Failed to clear the throttle for %s after a configuration change",
+            provider_id,
+        )
     try:
         from compat.service import reset_compat_pool
+
         reset_compat_pool()
     except Exception:
-        logger.exception("Failed to reset the compat pool after configuring %s", provider_id)
+        logger.exception(
+            "Failed to reset the compat pool after configuring %s", provider_id
+        )
 
 
 def settings_section_plugin_ids() -> set[str]:
@@ -181,14 +195,20 @@ def overlay_provider_settings(properties, section, stored):
             continue
         if "default" in field and key not in config:
             config[key] = field["default"]
-        value = section.get(key) if hasattr(section, "get") else getattr(section, key, None)
+        value = (
+            section.get(key) if hasattr(section, "get") else getattr(section, key, None)
+        )
         if value not in (None, "", [], {}):
             config[key] = value
     return config
 
 
-def apply_settings_overlay(provider_configs: dict[str, dict[str, Any]], settings, reported: set[str],
-                           blocked: set[str]) -> None:
+def apply_settings_overlay(
+    provider_configs: dict[str, dict[str, Any]],
+    settings,
+    reported: set[str],
+    blocked: set[str],
+) -> None:
     """Overlay each running provider plugin's config with its settings section.
 
     ``reported`` is the caller's set of plugin ids already logged for claiming
@@ -235,13 +255,22 @@ def apply_settings_overlay(provider_configs: dict[str, dict[str, Any]], settings
                 # schema defaults still apply.
                 if installation.provider_id not in reported:
                     reported.add(installation.provider_id)
-                    logger.error("Refusing to read the %s settings section for Provider Hub plugin %s: "
-                                 "that section belongs to Bazarr, not to the plugin",
-                                 installation.provider_id, installation.provider_id)
+                    logger.error(
+                        "Refusing to read the %s settings section for Provider Hub plugin %s: "
+                        "that section belongs to Bazarr, not to the plugin",
+                        installation.provider_id,
+                        installation.provider_id,
+                    )
                 section = {}
             else:
-                section = settings.get(installation.provider_id, {}) if hasattr(settings, "get") else {}
-            config = overlay_provider_settings(properties, section, provider_configs.get(installation.provider_id, {}))
+                section = (
+                    settings.get(installation.provider_id, {})
+                    if hasattr(settings, "get")
+                    else {}
+                )
+            config = overlay_provider_settings(
+                properties, section, provider_configs.get(installation.provider_id, {})
+            )
             # Reserve any still-empty service field here. The worker gets the leased address per call.
             deliver(config, properties, installation, settings)
             provider_configs[installation.provider_id] = config
@@ -274,7 +303,9 @@ def own_settings_section_fields(provider_id: str) -> dict[str, Any]:
             if section != provider_id or not field or "." in field:
                 continue
             default = getattr(validator, "default", None)
-            if default is None or isinstance(default, (str, int, float, bool, list, dict)):
+            if default is None or isinstance(
+                default, (str, int, float, bool, list, dict)
+            ):
                 fields[str(name)] = default
     return fields
 
@@ -308,14 +339,22 @@ class SubtitleProviderKind(Kind):
     name = SUBTITLE_PROVIDER
     kind_apis = frozenset({SUBTITLE_PROVIDER_KIND_API})
     # FlareSolverr's address arrives in the provider's own ``flaresolverr_url`` field.
-    capability_delivery = MappingProxyType({"flaresolverr.v1": ("flaresolverr_url", "url")})
+    capability_delivery = MappingProxyType(
+        {"flaresolverr.v1": ("flaresolverr_url", "url")}
+    )
     attach_policy = ATTACH_LIVE
     detach_policy = DETACH_LIVE
     noun = "provider"
     keeps_data = True
 
-    def detach(self, plugin_id: str, *, withdraw: bool, grace: float | None = None,
-               release_key: str | None = None):
+    def detach(
+        self,
+        plugin_id: str,
+        *,
+        withdraw: bool,
+        grace: float | None = None,
+        release_key: str | None = None,
+    ):
         from provider_hub import registry
 
         if withdraw:
@@ -334,19 +373,29 @@ class SubtitleProviderKind(Kind):
             # already holds it finishes on it, the next one gets a pool built without the provider.
             reset_compat_pool()
         except Exception:
-            logger.exception("Failed to replace the compat pool after detaching %s", plugin_id)
+            logger.exception(
+                "Failed to replace the compat pool after detaching %s", plugin_id
+            )
         if withdraw:
             # The release is gone for good: a worker still finishing its calls asks the host for nothing more.
             registry.revoke_host_calls_of(plugin_id)
         drains = (
-            registry.retire_provider_instances(plugin_id, grace, release_key=release_key)
+            registry.retire_provider_instances(
+                plugin_id, grace, release_key=release_key
+            )
             if release_key is not None
             else registry.retire_provider_instances(plugin_id, grace)
         )
         return drains
 
-    def on_attached_live(self, plugin_id: str, previous_manifest: dict[str, Any] | None,
-                         manifest: dict[str, Any], *, draining: bool = False) -> None:
+    def on_attached_live(
+        self,
+        plugin_id: str,
+        previous_manifest: dict[str, Any] | None,
+        manifest: dict[str, Any],
+        *,
+        draining: bool = False,
+    ) -> None:
         from provider_hub import registry
 
         registry.register_provider_class(plugin_id)
@@ -355,9 +404,15 @@ class SubtitleProviderKind(Kind):
 
             reset_compat_pool()
         except Exception:
-            logger.exception("Failed to replace the compat pool after attaching %s", plugin_id)
+            logger.exception(
+                "Failed to replace the compat pool after attaching %s", plugin_id
+            )
         if previous_manifest is not None and not draining:
-            release_key = previous_manifest.get("bundle_sha256") if isinstance(previous_manifest, dict) else None
+            release_key = (
+                previous_manifest.get("bundle_sha256")
+                if isinstance(previous_manifest, dict)
+                else None
+            )
             registry.retire_provider_instances(plugin_id, release_key=release_key)
 
     def after_removed(self, plugin_id: str, keep_data: bool = False) -> None:
@@ -372,7 +427,9 @@ class SubtitleProviderKind(Kind):
         if not reset_own_settings_section(plugin_id):
             raise RuntimeError(f"the settings of {plugin_id} could not be cleared")
 
-    def on_installed(self, plugin_id: str, missing_required: Sequence[str] = ()) -> bool:
+    def on_installed(
+        self, plugin_id: str, missing_required: Sequence[str] = ()
+    ) -> bool:
         # A first install opts the provider into enabled_providers, so the new
         # plugin is search-eligible without a separate toggle. False means the
         # list could not be saved, which the core reports.
@@ -384,8 +441,11 @@ class SubtitleProviderKind(Kind):
         # provider the user already had enabled (a built-in this install
         # replaces) is never taken off the list.
         if missing_required:
-            logger.info("Not enabling %s after install: required settings are empty (%s)",
-                        plugin_id, ", ".join(missing_required))
+            logger.info(
+                "Not enabling %s after install: required settings are empty (%s)",
+                plugin_id,
+                ", ".join(missing_required),
+            )
             return True
         return set_bazarr_provider_enabled(plugin_id, True)
 
@@ -394,7 +454,9 @@ class SubtitleProviderKind(Kind):
 
     def set_enabled(self, installation: dict[str, Any], enabled: bool) -> bool:
         installation["enabled"] = bool(enabled)
-        return set_bazarr_provider_enabled(str(installation.get("provider_id") or ""), bool(enabled))
+        return set_bazarr_provider_enabled(
+            str(installation.get("provider_id") or ""), bool(enabled)
+        )
 
     def is_enabled(self, installation: dict[str, Any]) -> bool:
         # enabled_providers in config.yaml is the source of truth; the stored
@@ -404,7 +466,13 @@ class SubtitleProviderKind(Kind):
     def on_config_saved(self, plugin_id: str) -> None:
         forget_credential_throttle(plugin_id)
 
-    def validate_manifest(self, manifest: dict[str, Any], trusted: bool, *, allow_local_source: bool = False):
+    def validate_manifest(
+        self,
+        manifest: dict[str, Any],
+        trusted: bool,
+        *,
+        allow_local_source: bool = False,
+    ):
         # The provider validator, with the built-in shadow rule that depends
         # on whether the catalog is trusted. It returns what is staged.
         from provider_hub import service
@@ -412,11 +480,15 @@ class SubtitleProviderKind(Kind):
 
         return validate_manifest(
             manifest,
-            built_in_provider_ids=service._validation_built_in_provider_ids(manifest, trusted),
+            built_in_provider_ids=service._validation_built_in_provider_ids(
+                manifest, trusted
+            ),
             allow_local_source=allow_local_source,
         )
 
-    def smoke_test(self, validated, bundle_path, python_path, timeout=None, *, data_dir=None) -> None:
+    def smoke_test(
+        self, validated, bundle_path, python_path, timeout=None, *, data_dir=None
+    ) -> None:
         # Looked up at call time, so a test that patches the service function reaches it.
         from provider_hub import service
 
@@ -436,7 +508,9 @@ class SubtitleProviderKind(Kind):
         for client in live_workers(plugin_id):
             # Admission has closed and requests have drained. The idle stop
             # permits the existing client to start again when admission opens.
-            client.stop_if_idle(0, grace_seconds=min(1.0, max(0.0, deadline - time.monotonic())))
+            client.stop_if_idle(
+                0, grace_seconds=min(1.0, max(0.0, deadline - time.monotonic()))
+            )
             if not _client_gone(client, max(0.0, deadline - time.monotonic())):
                 return False
         return True

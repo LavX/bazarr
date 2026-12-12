@@ -7,6 +7,7 @@ a wildcard, so any page in any tab could open a long poll and read the whole
 live event stream, with no cookie and no API key. The rest of the application
 was gated; this channel was not.
 """
+
 from types import SimpleNamespace
 
 import pytest

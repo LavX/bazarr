@@ -19,9 +19,9 @@ def validate_page(start, length):
     unbounded query.
     """
     if start < 0:
-        raise ValueError('Invalid pagination')
+        raise ValueError("Invalid pagination")
     if length == -1:
         return None
     if length < 1:
-        raise ValueError('Invalid pagination')
+        raise ValueError("Invalid pagination")
     return length

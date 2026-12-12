@@ -24,9 +24,10 @@ The token set:
 
 Everything else is refused with 401 and the same body, whether the token is unknown, stale or malformed, and no
 route answers without a credential (there is no health route: Docker's health check only opens the port). The
-request path and the credential are never logged. Only ``POST /l/<token>/v1`` with a ``Content-Length`` up to the
-body cap is forwarded, to the one configured upstream, and only the ``Content-Type`` header goes with it. The
-reply is passed on only when the upstream states a ``Content-Length`` up to the response cap.
+The request path and the credential are never logged. Request bodies are streamed in fixed chunks up to the
+body cap to the one configured upstream, and only the ``Content-Type`` header goes with them. Upstream replies
+are forwarded up to the response cap (streaming directly when ``Content-Length`` is given, or bounded for
+``Transfer-Encoding: chunked``).
 
 When ``BAZARR_FRONT_ALLOW_NET`` is set, a connection is served only if it arrived on an address inside that
 network, and is closed before anything is read from it otherwise. The front sits on two networks, and this keeps
@@ -36,6 +37,7 @@ Time is bounded in wall-clock terms: a request head must arrive within ``HEAD_DE
 ``BODY_DEADLINE``, and a proxied exchange, reply included, within the configured upstream timeout. A peer that
 trickles bytes therefore cannot hold a connection slot for longer than that.
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -77,6 +79,7 @@ __all__ = [
     "MAX_LEASES",
     "ROUTE_PROFILE_AI_HARNESS",
     "ROUTE_PROFILE_FLARESOLVERR",
+    "ROUTE_PROFILE_WHISPER_GPU",
     "main",
     "token_digest",
 ]
@@ -95,12 +98,19 @@ ENV_UPSTREAM_TIMEOUT = "BAZARR_FRONT_UPSTREAM_TIMEOUT"
 ENV_ROUTE_PROFILE = "BAZARR_FRONT_ROUTE_PROFILE"
 ROUTE_PROFILE_FLARESOLVERR = "flaresolverr"
 ROUTE_PROFILE_AI_HARNESS = "ai_harness"
-_ROUTE_PROFILES = (ROUTE_PROFILE_FLARESOLVERR, ROUTE_PROFILE_AI_HARNESS)
+ROUTE_PROFILE_WHISPER_GPU = "whisper_gpu"
+_ROUTE_PROFILES = (
+    ROUTE_PROFILE_FLARESOLVERR,
+    ROUTE_PROFILE_AI_HARNESS,
+    ROUTE_PROFILE_WHISPER_GPU,
+)
 
 MAX_LEASES = 256
 DEFAULT_MAX_BODY = 1024 * 1024
+MAX_BODY_LIMIT = 512 * 1024 * 1024
 DEFAULT_MAX_RESPONSE = 32 * 1024 * 1024
 DEFAULT_UPSTREAM_TIMEOUT = 180.0
+MAX_UPSTREAM_TIMEOUT = 3600.0
 MAX_ADMIN_BODY = 64 * 1024
 MAX_CONCURRENT = 16
 MAX_ADMIN_CONCURRENT = 4
@@ -109,6 +119,8 @@ HEAD_DEADLINE = 10.0
 # The admin client is Bazarr+ itself and sends its whole head at once, so this listener gives a stranger less time.
 ADMIN_HEAD_DEADLINE = 2.0
 BODY_DEADLINE = 30.0
+MAX_BODY_DEADLINE = 600.0
+BODY_DEADLINE_RATE_BYTES_PER_SEC = 512 * 1024
 CHUNK = 64 * 1024
 
 _TOKEN_RE = re.compile(r"[A-Za-z0-9_-]{32,128}\Z")
@@ -122,9 +134,26 @@ _AI_HARNESS_ROUTES: tuple[tuple[str, "re.Pattern[str]"], ...] = (
     ("POST", re.compile(r"\A/v1/chat/completions\Z")),
     ("GET", re.compile(r"\A/auth/status\Z")),
     ("POST", re.compile(r"\A/auth/(?:claude|codex|opencode)/(?:start|token|sync)\Z")),
-    ("GET", re.compile(r"\A/auth/(?:claude|codex|opencode)/status/[A-Za-z0-9_-]{8,64}\Z")),
+    (
+        "GET",
+        re.compile(r"\A/auth/(?:claude|codex|opencode)/status/[A-Za-z0-9_-]{8,64}\Z"),
+    ),
     ("POST", re.compile(r"\A/auth/claude/code/[A-Za-z0-9_-]{8,64}\Z")),
     ("DELETE", re.compile(r"\A/auth/(?:claude|codex|opencode)\Z")),
+)
+_WHISPER_GPU_ROUTES: tuple[tuple[str, "re.Pattern[str]"], ...] = (
+    ("GET", re.compile(r"\A/health\Z")),
+    ("GET", re.compile(r"\A/v1/models\Z")),
+    ("GET", re.compile(r"\A/v1/registry\Z")),
+    (
+        "POST",
+        re.compile(
+            r"\A/v1/models/(?!.*\.\.)[A-Za-z0-9][A-Za-z0-9._-]{0,127}"
+            r"(?:/[A-Za-z0-9][A-Za-z0-9._-]{0,127})?\Z"
+        ),
+    ),
+    ("POST", re.compile(r"\A/v1/audio/transcriptions\Z")),
+    ("POST", re.compile(r"\A/v1/audio/translations\Z")),
 )
 _UPSTREAM_RE = re.compile(r"([A-Za-z0-9][A-Za-z0-9.-]{0,252}):([0-9]{1,5})\Z")
 _CONTENT_TYPE_RE = re.compile(r'[A-Za-z0-9!#$&^_.+/;=" -]{1,200}\Z')
@@ -170,19 +199,36 @@ class LeaseSet:
 class FrontConfig:
     """What the front is told at start, read from the environment. Raises ``ValueError`` on a bad value."""
 
-    def __init__(self, *, admin_sha256: str, upstream_host: str, upstream_port: int, port: int = FRONT_PORT,
-                 admin_port: int = ADMIN_PORT, allow_net: str | None = None, max_body: int = DEFAULT_MAX_BODY,
-                 max_response: int = DEFAULT_MAX_RESPONSE, upstream_timeout: float = DEFAULT_UPSTREAM_TIMEOUT,
-                 route_profile: str = ROUTE_PROFILE_FLARESOLVERR):
+    def __init__(
+        self,
+        *,
+        admin_sha256: str,
+        upstream_host: str,
+        upstream_port: int,
+        port: int = FRONT_PORT,
+        admin_port: int = ADMIN_PORT,
+        allow_net: str | None = None,
+        max_body: int = DEFAULT_MAX_BODY,
+        max_response: int = DEFAULT_MAX_RESPONSE,
+        upstream_timeout: float = DEFAULT_UPSTREAM_TIMEOUT,
+        route_profile: str = ROUTE_PROFILE_FLARESOLVERR,
+    ):
         if not _DIGEST_RE.fullmatch(admin_sha256 or ""):
             raise ValueError("the admin digest must be a lowercase sha256 hex string")
-        if not 1 <= upstream_port <= 65535 or not 0 <= port <= 65535 or not 0 <= admin_port <= 65535:
+        if (
+            not 1 <= upstream_port <= 65535
+            or not 0 <= port <= 65535
+            or not 0 <= admin_port <= 65535
+        ):
             raise ValueError("a port is out of range")
         if port and port == admin_port:
             raise ValueError("the proxy and admin ports must differ")
-        if not 1 <= max_body <= 64 * 1024 * 1024 or not 1 <= max_response <= 256 * 1024 * 1024:
+        if (
+            not 1 <= max_body <= MAX_BODY_LIMIT
+            or not 1 <= max_response <= 256 * 1024 * 1024
+        ):
             raise ValueError("a size cap is out of range")
-        if not 1 <= upstream_timeout <= 900:
+        if not 1 <= upstream_timeout <= MAX_UPSTREAM_TIMEOUT:
             raise ValueError("the upstream timeout is out of range")
         if route_profile not in _ROUTE_PROFILES:
             raise ValueError("route_profile is invalid")
@@ -191,7 +237,9 @@ class FrontConfig:
         self.upstream_port = upstream_port
         self.port = port
         self.admin_port = admin_port
-        self.allow_net = ipaddress.ip_network(allow_net, strict=False) if allow_net else None
+        self.allow_net = (
+            ipaddress.ip_network(allow_net, strict=False) if allow_net else None
+        )
         self.max_body = max_body
         self.max_response = max_response
         self.upstream_timeout = float(upstream_timeout)
@@ -212,8 +260,12 @@ class FrontConfig:
             allow_net=env.get(ENV_ALLOW_NET) or None,
             max_body=int(env.get(ENV_MAX_BODY) or DEFAULT_MAX_BODY),
             max_response=int(env.get(ENV_MAX_RESPONSE) or DEFAULT_MAX_RESPONSE),
-            upstream_timeout=float(env.get(ENV_UPSTREAM_TIMEOUT) or DEFAULT_UPSTREAM_TIMEOUT),
-            route_profile=(env.get(ENV_ROUTE_PROFILE) or ROUTE_PROFILE_FLARESOLVERR).strip(),
+            upstream_timeout=float(
+                env.get(ENV_UPSTREAM_TIMEOUT) or DEFAULT_UPSTREAM_TIMEOUT
+            ),
+            route_profile=(
+                env.get(ENV_ROUTE_PROFILE) or ROUTE_PROFILE_FLARESOLVERR
+            ).strip(),
         )
 
 
@@ -265,7 +317,9 @@ class _ClientDisconnectWatcher:
     def _watch(self) -> None:
         while not self._stop.is_set():
             try:
-                readable, _, errored = select.select([self._client_sock], [], [self._client_sock], 0.1)
+                readable, _, errored = select.select(
+                    [self._client_sock], [], [self._client_sock], 0.1
+                )
             except (OSError, ValueError):
                 if not self._stop.is_set():
                     self.disconnected = True
@@ -312,12 +366,16 @@ class _Handler(http.server.BaseHTTPRequestHandler):
     def version_string(self) -> str:
         return "front"
 
-    def send_error(self, code: int, message: str | None = None, explain: str | None = None) -> None:
+    def send_error(
+        self, code: int, message: str | None = None, explain: str | None = None
+    ) -> None:
         self._reply(code, b"{}")
 
     # ---------------------------------------------------------------- replies
 
-    def _reply(self, status: int, body: bytes, content_type: str = "application/json") -> None:
+    def _reply(
+        self, status: int, body: bytes, content_type: str = "application/json"
+    ) -> None:
         try:
             self.send_response(status)
             self.send_header("Content-Type", content_type)
@@ -345,15 +403,28 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             if target != ADMIN_PATH:
                 return self._unauthorized()
             return self._admin(server)
-        if server.config.route_profile == ROUTE_PROFILE_AI_HARNESS:
+        if server.config.route_profile in (
+            ROUTE_PROFILE_AI_HARNESS,
+            ROUTE_PROFILE_WHISPER_GPU,
+        ):
+            route_table = (
+                _WHISPER_GPU_ROUTES
+                if server.config.route_profile == ROUTE_PROFILE_WHISPER_GPU
+                else _AI_HARNESS_ROUTES
+            )
             matched = _AI_HARNESS_PATH_RE.fullmatch(target)
             if matched is None or not server.leases.allows(matched.group(1)):
                 return self._unauthorized()
             subpath = matched.group(2)
-            path_known = any(pat.fullmatch(subpath) is not None for _, pat in _AI_HARNESS_ROUTES)
+            path_known = any(
+                pat.fullmatch(subpath) is not None for _, pat in route_table
+            )
             if not path_known:
                 return self._reply(404, b'{"error": "not found"}')
-            allowed = any(m == self.command and pat.fullmatch(subpath) is not None for m, pat in _AI_HARNESS_ROUTES)
+            allowed = any(
+                m == self.command and pat.fullmatch(subpath) is not None
+                for m, pat in route_table
+            )
             if not allowed:
                 return self._reply(405, b"{}")
             return self._proxy(server, method=self.command, upstream_path=subpath)
@@ -380,8 +451,15 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         if not self._bearer_ok(server):
             return self._unauthorized()
         if self.command == "GET":
-            return self._reply(200, json.dumps({"count": len(server.leases),
-                                                "fingerprint": server.leases.fingerprint()}).encode())
+            return self._reply(
+                200,
+                json.dumps(
+                    {
+                        "count": len(server.leases),
+                        "fingerprint": server.leases.fingerprint(),
+                    }
+                ).encode(),
+            )
         if self.command != "PUT":
             return self._reply(405, b"{}")
         body = self._read_body(MAX_ADMIN_BODY)
@@ -390,8 +468,14 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         try:
             document = json.loads(body)
             tokens = document["tokens"]
-            if (not isinstance(tokens, list) or len(tokens) > MAX_LEASES
-                    or not all(isinstance(item, str) and _DIGEST_RE.fullmatch(item) for item in tokens)):
+            if (
+                not isinstance(tokens, list)
+                or len(tokens) > MAX_LEASES
+                or not all(
+                    isinstance(item, str) and _DIGEST_RE.fullmatch(item)
+                    for item in tokens
+                )
+            ):
                 raise ValueError("bad lease set")
         except (ValueError, KeyError, TypeError):
             return self._reply(400, b'{"error": "bad request"}')
@@ -400,8 +484,8 @@ class _Handler(http.server.BaseHTTPRequestHandler):
 
     # ---------------------------------------------------------------- proxy
 
-    def _read_body(self, cap: int) -> bytes | None:
-        """The request body, or None after a reply was sent. Needs a ``Content-Length`` within ``cap``."""
+    def _parse_content_length(self, cap: int) -> int | None:
+        """Validate ``Content-Length`` within ``cap``, or return None after sending 411/413."""
         if self.headers.get("Transfer-Encoding"):
             self._reply(411, b"{}")
             return None
@@ -413,82 +497,228 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         if length > cap:
             self._reply(413, b"{}")
             return None
-        deadline = _Deadline(BODY_DEADLINE, lambda: self.request)
-        try:
-            data = self.rfile.read(length) if length else b""
-        except (OSError, ValueError):
-            self.close_connection = True
+        return length
+
+    @staticmethod
+    def _body_deadline_for(length: int) -> float:
+        return min(
+            MAX_BODY_DEADLINE,
+            max(BODY_DEADLINE, length / BODY_DEADLINE_RATE_BYTES_PER_SEC),
+        )
+
+    def _read_exact(self, length: int) -> bytes | None:
+        """Read exactly ``length`` bytes from ``self.rfile``, or None on early EOF or error."""
+        if length <= 0:
+            return b""
+        buf = bytearray()
+        while len(buf) < length:
+            try:
+                chunk = self.rfile.read(length - len(buf))
+            except (OSError, ValueError):
+                return None
+            if not chunk:
+                return None
+            buf.extend(chunk)
+        return bytes(buf)
+
+    def _read_body(self, cap: int) -> bytes | None:
+        """The request body, or None after a reply was sent. Needs a ``Content-Length`` within ``cap``."""
+        length = self._parse_content_length(cap)
+        if length is None:
             return None
+        deadline = _Deadline(self._body_deadline_for(length), lambda: self.request)
+        try:
+            data = self._read_exact(length)
         finally:
             deadline.cancel()
-        if len(data) != length:
+        if data is None:
             self.close_connection = True
             return None
         return data
 
-    def _proxy(self, server: "FrontServer", *, method: str = "POST", upstream_path: str = "/v1") -> None:
+    def _proxy(
+        self, server: "FrontServer", *, method: str = "POST", upstream_path: str = "/v1"
+    ) -> None:
         config = server.config
-        body: bytes | None = b""
+        content_length = 0
+        first_chunk = b""
+        body_limit = BODY_DEADLINE
+        upload_started = time.monotonic()
         if method == "POST":
-            body = self._read_body(config.max_body)
-            if body is None:
+            parsed_length = self._parse_content_length(config.max_body)
+            if parsed_length is None:
                 return
+            content_length = parsed_length
+            body_limit = self._body_deadline_for(content_length)
+            upload_started = time.monotonic()
+            first_target = min(CHUNK, content_length)
+            if first_target > 0:
+                first_deadline = _Deadline(body_limit, lambda: self.request)
+                try:
+                    data = self._read_exact(first_target)
+                finally:
+                    first_deadline.cancel()
+                if data is None:
+                    self.close_connection = True
+                    return
+                first_chunk = data
         content_type = self.headers.get("Content-Type") or "application/json"
         if not _CONTENT_TYPE_RE.fullmatch(content_type):
             content_type = "application/json"
-        connection = http.client.HTTPConnection(config.upstream_host, config.upstream_port,
-                                                timeout=config.upstream_timeout)
+        connection = http.client.HTTPConnection(
+            config.upstream_host, config.upstream_port, timeout=config.upstream_timeout
+        )
         connection.set_debuglevel(0)
         # The whole exchange, reply included, is bounded: a daemon or a client that dribbles cannot hold the slot.
-        deadline = _Deadline(config.upstream_timeout, lambda: self.request, lambda: connection.sock)
+        deadline = _Deadline(
+            config.upstream_timeout, lambda: self.request, lambda: connection.sock
+        )
         watcher: _ClientDisconnectWatcher | None = None
         try:
             try:
-                headers = {
-                    "Host": "%s:%d" % (config.upstream_host, config.upstream_port),
-                    "Connection": "close",
-                }
+                connection.putrequest(
+                    method,
+                    upstream_path,
+                    skip_host=True,
+                    skip_accept_encoding=True,
+                )
+                connection.putheader(
+                    "Host", "%s:%d" % (config.upstream_host, config.upstream_port)
+                )
+                connection.putheader("Connection", "close")
                 if method == "POST":
-                    headers["Content-Type"] = content_type
-                    headers["Content-Length"] = str(len(body))
-                    connection.request(method, upstream_path, body=body, headers=headers)
-                else:
-                    connection.request(method, upstream_path, headers=headers)
-                watcher = _ClientDisconnectWatcher(self.request, lambda: connection.sock)
-                try:
-                    response = connection.getresponse()
-                finally:
-                    watcher.cancel()
+                    connection.putheader("Content-Type", content_type)
+                    connection.putheader("Content-Length", str(content_length))
+                connection.endheaders()
+                if first_chunk:
+                    connection.send(first_chunk)
             except (OSError, http.client.HTTPException):
+                return self._reply(502, b'{"error": "upstream unavailable"}')
+
+            remaining_upload = content_length - len(first_chunk)
+            first_chunk = b""
+            if remaining_upload > 0:
+                remaining_limit = max(
+                    0.1, body_limit - (time.monotonic() - upload_started)
+                )
+                upload_deadline = _Deadline(
+                    remaining_limit, lambda: self.request, lambda: connection.sock
+                )
+                try:
+                    while remaining_upload > 0:
+                        try:
+                            chunk = self.rfile.read(min(CHUNK, remaining_upload))
+                        except (OSError, ValueError):
+                            self.close_connection = True
+                            return
+                        if not chunk:
+                            self.close_connection = True
+                            return
+                        try:
+                            connection.send(chunk)
+                        except (OSError, http.client.HTTPException):
+                            return self._reply(
+                                502, b'{"error": "upstream unavailable"}'
+                            )
+                        remaining_upload -= len(chunk)
+                finally:
+                    upload_deadline.cancel()
+
+            try:
+                watcher = _ClientDisconnectWatcher(
+                    self.request, lambda: connection.sock
+                )
+                response = connection.getresponse()
+            except (OSError, http.client.HTTPException):
+                if watcher is not None:
+                    watcher.cancel()
                 if watcher is not None and watcher.disconnected:
                     self.close_connection = True
                     return
                 return self._reply(502, b'{"error": "upstream unavailable"}')
-            length = response.getheader("Content-Length")
+
             if not 200 <= response.status <= 599:
+                watcher.cancel()
                 return self._reply(502, b'{"error": "upstream reply refused"}')
-            if length is None or not (length.isascii() and length.isdigit()) or len(length) > 12 or int(length) > config.max_response:
+
+            cl_values = response.headers.get_all("Content-Length") or []
+            te_values = response.headers.get_all("Transfer-Encoding") or []
+            if len(cl_values) > 1 or (cl_values and te_values):
+                watcher.cancel()
                 return self._reply(502, b'{"error": "upstream reply refused"}')
-            remaining = int(length)
+
             upstream_type = response.getheader("Content-Type") or "application/json"
             if not _CONTENT_TYPE_RE.fullmatch(upstream_type):
                 upstream_type = "application/json"
+
+            if cl_values:
+                watcher.cancel()
+                length = cl_values[0].strip()
+                if (
+                    not (length.isascii() and length.isdigit())
+                    or len(length) > 12
+                    or int(length) > config.max_response
+                ):
+                    return self._reply(502, b'{"error": "upstream reply refused"}')
+                remaining = int(length)
+                try:
+                    self.send_response(response.status)
+                    self.send_header("Content-Type", upstream_type)
+                    self.send_header("Content-Length", str(remaining))
+                    self.send_header("Cache-Control", "no-store")
+                    self.send_header("Connection", "close")
+                    self.end_headers()
+                    while remaining > 0:
+                        chunk = response.read(min(CHUNK, remaining))
+                        if not chunk:
+                            break
+                        self.wfile.write(chunk)
+                        remaining -= len(chunk)
+                except (OSError, ValueError, http.client.HTTPException):
+                    pass
+                # A short body ends the connection, and the client sees the length it was promised go unmet.
+                self.close_connection = True
+                return
+
+            is_chunked = (
+                len(te_values) == 1
+                and te_values[0].strip().lower() == "chunked"
+                and bool(response.chunked)
+            )
+            if not is_chunked:
+                watcher.cancel()
+                return self._reply(502, b'{"error": "upstream reply refused"}')
+
+            buffered = bytearray()
+            try:
+                while True:
+                    allowance = config.max_response - len(buffered) + 1
+                    piece = response.read(min(CHUNK, allowance))
+                    if not piece:
+                        break
+                    buffered.extend(piece)
+                    if len(buffered) > config.max_response:
+                        watcher.cancel()
+                        return self._reply(502, b'{"error": "upstream reply refused"}')
+            except (OSError, http.client.HTTPException):
+                watcher.cancel()
+                if watcher.disconnected:
+                    self.close_connection = True
+                    return
+                return self._reply(502, b'{"error": "upstream unavailable"}')
+            watcher.cancel()
             try:
                 self.send_response(response.status)
                 self.send_header("Content-Type", upstream_type)
-                self.send_header("Content-Length", str(remaining))
+                self.send_header("Content-Length", str(len(buffered)))
                 self.send_header("Cache-Control", "no-store")
                 self.send_header("Connection", "close")
                 self.end_headers()
-                while remaining > 0:
-                    chunk = response.read(min(CHUNK, remaining))
-                    if not chunk:
-                        break
-                    self.wfile.write(chunk)
-                    remaining -= len(chunk)
-            except (OSError, ValueError, http.client.HTTPException):
+                view = memoryview(buffered)
+                for offset in range(0, len(view), CHUNK):
+                    self.wfile.write(view[offset : offset + CHUNK])
+            except (OSError, ValueError):
                 pass
-            # A short body ends the connection, and the client sees the length it was promised go unmet.
             self.close_connection = True
         finally:
             if watcher is not None:
@@ -511,14 +741,23 @@ class FrontServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
     daemon_threads = True
     request_queue_size = 32
 
-    def __init__(self, address: tuple[str, int], config: FrontConfig, leases: LeaseSet | None = None,
-                 *, role: str = ROLE_PROXY, clock=time.monotonic):
+    def __init__(
+        self,
+        address: tuple[str, int],
+        config: FrontConfig,
+        leases: LeaseSet | None = None,
+        *,
+        role: str = ROLE_PROXY,
+        clock=time.monotonic,
+    ):
         if role not in (ROLE_PROXY, ROLE_ADMIN):
             raise ValueError("role must be proxy or admin")
         self.role = role
         self.config = config
         self.leases = leases if leases is not None else LeaseSet()
-        self._slots = threading.BoundedSemaphore(MAX_ADMIN_CONCURRENT if role == ROLE_ADMIN else MAX_CONCURRENT)
+        self._slots = threading.BoundedSemaphore(
+            MAX_ADMIN_CONCURRENT if role == ROLE_ADMIN else MAX_CONCURRENT
+        )
         self._clock = clock
         self._refusal_lock = threading.Lock()
         self._refused = 0
@@ -549,7 +788,9 @@ class FrontServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
         if not self._slots.acquire(blocking=False):
             try:
                 request.settimeout(2.0)
-                request.sendall(b"HTTP/1.0 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                request.sendall(
+                    b"HTTP/1.0 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                )
             except OSError:
                 pass
             self.shutdown_request(request)
@@ -579,7 +820,11 @@ class FrontServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
             if now - self._last_logged < _REFUSAL_LOG_INTERVAL:
                 return
             count, self._refused, self._last_logged = self._refused, 0, now
-        print("front: %d unauthorized request(s), the latest from %s" % (count, peer), file=sys.stderr, flush=True)
+        print(
+            "front: %d unauthorized request(s), the latest from %s" % (count, peer),
+            file=sys.stderr,
+            flush=True,
+        )
 
 
 def main(environ: Mapping[str, str] | None = None) -> int:
@@ -602,8 +847,14 @@ def main(environ: Mapping[str, str] | None = None) -> int:
 
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
-    print("front: listening on %d and %d" % (config.port, config.admin_port), file=sys.stderr, flush=True)
-    threading.Thread(target=admin.serve_forever, name="front-admin", daemon=True).start()
+    print(
+        "front: listening on %d and %d" % (config.port, config.admin_port),
+        file=sys.stderr,
+        flush=True,
+    )
+    threading.Thread(
+        target=admin.serve_forever, name="front-admin", daemon=True
+    ).start()
     proxy.serve_forever()
     admin.shutdown()
     proxy.server_close()

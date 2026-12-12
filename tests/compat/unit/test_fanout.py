@@ -4,28 +4,46 @@ from unittest.mock import MagicMock
 import pytest
 
 
-@pytest.mark.parametrize("code,remote_class,expected", [
-    ("provider", "ConnectionError", "unreachable"),
-    ("provider", "ReadTimeout", "timeout"),
-    ("provider", "UnknownError", "error"),
-    ("internal", "ReadTimeout", "error"),
-])
-def test_worker_outcome_classification_does_not_change_legacy_exception(code, remote_class, expected):
+@pytest.mark.parametrize(
+    "code,remote_class,expected",
+    [
+        ("provider", "ConnectionError", "unreachable"),
+        ("provider", "ReadTimeout", "timeout"),
+        ("provider", "UnknownError", "error"),
+        ("internal", "ReadTimeout", "error"),
+    ],
+)
+def test_worker_outcome_classification_does_not_change_legacy_exception(
+    code, remote_class, expected
+):
     from provider_hub.worker import WorkerError, _raise_worker_error
     from subliminal_patch.core import provider_search_failure
 
     with pytest.raises(WorkerError) as raised:
-        _raise_worker_error({"code": code, "class_name": remote_class, "message": "ReadTimeout ConnectionError"})
+        _raise_worker_error(
+            {
+                "code": code,
+                "class_name": remote_class,
+                "message": "ReadTimeout ConnectionError",
+            }
+        )
     assert raised.value.code == code
     assert raised.value.remote_class_name == remote_class
     assert provider_search_failure("example", raised.value).status == expected
 
 
-@pytest.mark.parametrize("kind,expected", [
-    ("empty", "empty"), ("auth", "authentication_required"),
-    ("throttle", "cooldown"), ("connection", "unreachable"),
-    ("timeout", "timeout"), ("error", "error"), ("language", "skipped"),
-])
+@pytest.mark.parametrize(
+    "kind,expected",
+    [
+        ("empty", "empty"),
+        ("auth", "authentication_required"),
+        ("throttle", "cooldown"),
+        ("connection", "unreachable"),
+        ("timeout", "timeout"),
+        ("error", "error"),
+        ("language", "skipped"),
+    ],
+)
 def test_detailed_real_pool_preserves_provider_outcome(monkeypatch, kind, expected):
     from provider_hub.registry import HubProxyProvider
     from subliminal.exceptions import AuthenticationError
@@ -37,8 +55,13 @@ def test_detailed_real_pool_preserves_provider_outcome(monkeypatch, kind, expect
     from subzero.language import Language
     from requests.exceptions import ConnectionError, Timeout
 
-    failures = {"auth": AuthenticationError(), "throttle": APIThrottled(retry_after=120),
-                "connection": ConnectionError(), "timeout": Timeout(), "error": RuntimeError()}
+    failures = {
+        "auth": AuthenticationError(),
+        "throttle": APIThrottled(retry_after=120),
+        "connection": ConnectionError(),
+        "timeout": Timeout(),
+        "error": RuntimeError(),
+    }
 
     class FixtureProvider(HubProxyProvider):
         languages = {Language("fra") if kind == "language" else Language("eng")}
@@ -52,7 +75,9 @@ def test_detailed_real_pool_preserves_provider_outcome(monkeypatch, kind, expect
     pool = SZAsyncProviderPool(providers=["discover_outcome"], provider_configs={})
     outcomes = []
     list_all_subtitles_parallel(
-        [Movie("", "The Matrix", imdb_id="tt0133093")], {Language("eng")}, pool,
+        [Movie("", "The Matrix", imdb_id="tt0133093")],
+        {Language("eng")},
+        pool,
         on_outcome=lambda outcome, elapsed: outcomes.append(outcome),
     )
     assert len(outcomes) == 1
@@ -81,7 +106,9 @@ def test_list_all_subtitles_parallel_as_completed_short_circuits_slow():
     video = MagicMock()
     t0 = time.time()
     results = list_all_subtitles_parallel(
-        [video], set(), pool,
+        [video],
+        set(),
+        pool,
         per_provider_timeout=1,
         wall_timeout=2,
     )
@@ -108,8 +135,11 @@ def test_wall_timeout_strictly_honored_even_with_many_slow():
     video = MagicMock()
     t0 = time.time()
     list_all_subtitles_parallel(
-        [video], set(), pool,
-        per_provider_timeout=1, wall_timeout=1,
+        [video],
+        set(),
+        pool,
+        per_provider_timeout=1,
+        wall_timeout=1,
     )
     elapsed = time.time() - t0
     # Must be well under the 5s-per-provider wait; tolerate a bit of
@@ -140,13 +170,17 @@ def test_on_result_callback_fired_for_every_provider():
     pool.list_subtitles_provider.side_effect = list_fn
 
     calls = []
+
     def on_result(name, outcome, latency_ms):
         calls.append((name, outcome, latency_ms))
 
     video = MagicMock()
     list_all_subtitles_parallel(
-        [video], set(), pool,
-        per_provider_timeout=1, wall_timeout=3,
+        [video],
+        set(),
+        pool,
+        per_provider_timeout=1,
+        wall_timeout=3,
         on_result=on_result,
     )
     outcomes = {name: outcome for name, outcome, _ in calls}
@@ -174,13 +208,17 @@ def test_provider_exception_recorded_as_exception():
     pool.list_subtitles_provider.side_effect = list_fn
 
     calls = {}
+
     def on_result(name, outcome, latency_ms):
         calls[name] = outcome
 
     video = MagicMock()
     results = list_all_subtitles_parallel(
-        [video], set(), pool,
-        per_provider_timeout=5, wall_timeout=10,
+        [video],
+        set(),
+        pool,
+        per_provider_timeout=5,
+        wall_timeout=10,
         on_result=on_result,
     )
     assert calls["boom"] == "exception"
@@ -205,13 +243,17 @@ def test_excluded_providers_are_skipped_entirely():
     pool.list_subtitles_provider.side_effect = list_fn
 
     calls = {}
+
     def on_result(name, outcome, latency_ms):
         calls[name] = outcome
 
     video = MagicMock()
     list_all_subtitles_parallel(
-        [video], set(), pool,
-        per_provider_timeout=2, wall_timeout=3,
+        [video],
+        set(),
+        pool,
+        per_provider_timeout=2,
+        wall_timeout=3,
         exclude_providers={"skip"},
         on_result=on_result,
     )
@@ -232,8 +274,11 @@ def test_async_pool_tuple_shape_handled():
 
     video = MagicMock()
     results = list_all_subtitles_parallel(
-        [video], set(), pool,
-        per_provider_timeout=1, wall_timeout=2,
+        [video],
+        set(),
+        pool,
+        per_provider_timeout=1,
+        wall_timeout=2,
     )
     assert results[video] == [sub]
 
@@ -257,8 +302,11 @@ def test_pool_discarded_providers_respected():
 
     video = MagicMock()
     list_all_subtitles_parallel(
-        [video], set(), pool,
-        per_provider_timeout=1, wall_timeout=2,
+        [video],
+        set(),
+        pool,
+        per_provider_timeout=1,
+        wall_timeout=2,
     )
     assert invocations == ["live"]
 
@@ -272,8 +320,11 @@ def test_empty_providers_returns_empty_result():
 
     video = MagicMock()
     results = list_all_subtitles_parallel(
-        [video], set(), pool,
-        per_provider_timeout=1, wall_timeout=1,
+        [video],
+        set(),
+        pool,
+        per_provider_timeout=1,
+        wall_timeout=1,
     )
     assert dict(results) == {}
 
@@ -286,8 +337,11 @@ def test_empty_videos_returns_empty_result():
     pool.discarded_providers = set()
 
     results = list_all_subtitles_parallel(
-        [], set(), pool,
-        per_provider_timeout=1, wall_timeout=1,
+        [],
+        set(),
+        pool,
+        per_provider_timeout=1,
+        wall_timeout=1,
     )
     assert dict(results) == {}
     pool.list_subtitles_provider.assert_not_called()
@@ -306,12 +360,17 @@ def test_detailed_saturation_reports_each_provider_without_search(monkeypatch):
     pool = SimpleNamespace(providers=["first", "second"], discarded_providers=set())
     outcomes = []
     result = fanout.list_all_subtitles_parallel(
-        [Movie("", "A title")], set(), pool, wall_timeout=0.01,
+        [Movie("", "A title")],
+        set(),
+        pool,
+        wall_timeout=0.01,
         on_outcome=lambda outcome, elapsed: outcomes.append(outcome),
     )
     assert dict(result) == {}
     assert [(outcome.provider, outcome.status) for outcome in outcomes] == [
-        ("first", "saturated"), ("second", "saturated")]
+        ("first", "saturated"),
+        ("second", "saturated"),
+    ]
 
 
 def test_detailed_wall_timeout_does_not_accept_late_provider_rows(monkeypatch):
@@ -338,13 +397,18 @@ def test_detailed_wall_timeout_does_not_accept_late_provider_rows(monkeypatch):
     outcomes = []
     try:
         result = list_all_subtitles_parallel(
-            [Movie("", "The Matrix")], {Language("eng")}, pool, wall_timeout=0.05,
+            [Movie("", "The Matrix")],
+            {Language("eng")},
+            pool,
+            wall_timeout=0.05,
             on_outcome=lambda outcome, elapsed: outcomes.append(outcome),
         )
         # The provider was mid-search when the wall fired. It did not exceed a
         # deadline of its own, so it is reported as abandoned rather than as a
         # timeout the provider would be blamed for.
-        assert [(outcome.provider, outcome.status) for outcome in outcomes] == [("discover_slow", "abandoned")]
+        assert [(outcome.provider, outcome.status) for outcome in outcomes] == [
+            ("discover_slow", "abandoned")
+        ]
         release.set()
         assert finished.wait(2)
         assert dict(result) == {}

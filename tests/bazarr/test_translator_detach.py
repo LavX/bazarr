@@ -1,12 +1,16 @@
 """Detaching a translator plugin while Bazarr+ runs: a removed or revoked plugin takes no new job, the job its worker holds
 finishes (or is cut after the grace), and the worker goes."""
+
 import time
 
 import pytest
 
 from provider_hub.runtime import errors
 from provider_hub.runtime.pool import PoolUnavailable, WorkerDefinition
-from provider_hub.runtime.testing.fake_translator import fake_translator_command, fake_translator_env
+from provider_hub.runtime.testing.fake_translator import (
+    fake_translator_command,
+    fake_translator_env,
+)
 from subtitles.tools.translate.runtime import worker_binding, workers
 
 from test_translator_worker_binding import PLUGIN, _fast_session, _pool, _translate
@@ -25,9 +29,13 @@ def _wait(condition, seconds=20):
 def port():
     """A port on a real worker pool whose worker is a fake translator that holds its job until it is cancelled."""
     pool = _pool()
-    definition = WorkerDefinition(PLUGIN, kind="translator", command=fake_translator_command(),
-                                  env=fake_translator_env({"*": [{"wait_cancel": True}]}),
-                                  session_limits=_fast_session())
+    definition = WorkerDefinition(
+        PLUGIN,
+        kind="translator",
+        command=fake_translator_command(),
+        env=fake_translator_env({"*": [{"wait_cancel": True}]}),
+        session_limits=_fast_session(),
+    )
     yield workers.PoolWorkers(pool, lambda plugin_id: definition)
     pool.close()
 
@@ -85,9 +93,13 @@ def test_a_job_the_pool_took_as_the_plugin_was_detached_is_not_left_running_on_t
     cancels that job when it finds the plugin withdrawn."""
     pool = _pool()
     try:
-        definition = WorkerDefinition(PLUGIN, kind="translator", command=fake_translator_command(),
-                                      env=fake_translator_env({"*": [{"wait_cancel": True}]}),
-                                      session_limits=_fast_session())
+        definition = WorkerDefinition(
+            PLUGIN,
+            kind="translator",
+            command=fake_translator_command(),
+            env=fake_translator_env({"*": [{"wait_cancel": True}]}),
+            session_limits=_fast_session(),
+        )
         ports = []
 
         class DetachesWhileSubmitting:
@@ -100,7 +112,9 @@ def test_a_job_the_pool_took_as_the_plugin_was_detached_is_not_left_running_on_t
                 ports[0].detach(PLUGIN)
                 return pool.submit(*args, **kwargs)
 
-        port = workers.PoolWorkers(DetachesWhileSubmitting(), lambda plugin_id: definition)
+        port = workers.PoolWorkers(
+            DetachesWhileSubmitting(), lambda plugin_id: definition
+        )
         ports.append(port)
 
         with pytest.raises(PoolUnavailable):
@@ -141,17 +155,30 @@ def test_the_binding_detaches_through_the_port_and_does_nothing_unbound(monkeypa
     monkeypatch.setattr(worker_binding, "_port", None)
     assert worker_binding.plugin_detached(PLUGIN, 3.0) == []
     monkeypatch.setattr(worker_binding, "_port", Port())
-    assert worker_binding.plugin_detached(PLUGIN, 3.0) == ["thread"] and detached == [(PLUGIN, 3.0)]
+    assert worker_binding.plugin_detached(PLUGIN, 3.0) == ["thread"] and detached == [
+        (PLUGIN, 3.0)
+    ]
 
 
-def test_the_translator_kind_detaches_a_removal_but_only_retires_a_switch_off(monkeypatch):
+def test_the_translator_kind_detaches_a_removal_but_only_retires_a_switch_off(
+    monkeypatch,
+):
     from provider_hub.kinds import DETACH_LIVE
     from provider_hub.kinds.translator import TranslatorKind
 
     calls = []
-    monkeypatch.setattr(worker_binding, "plugin_detached", lambda plugin_id, grace=None: calls.append(
-        ("detached", plugin_id, grace)) or ["thread"])
-    monkeypatch.setattr(worker_binding, "plugin_changed", lambda plugin_id: calls.append(("changed", plugin_id)))
+    monkeypatch.setattr(
+        worker_binding,
+        "plugin_detached",
+        lambda plugin_id, grace=None: (
+            calls.append(("detached", plugin_id, grace)) or ["thread"]
+        ),
+    )
+    monkeypatch.setattr(
+        worker_binding,
+        "plugin_changed",
+        lambda plugin_id: calls.append(("changed", plugin_id)),
+    )
     kind = TranslatorKind()
 
     assert kind.detach_policy == DETACH_LIVE
@@ -164,7 +191,11 @@ def test_a_finished_removal_clears_the_folders_of_the_plugin_that_is_gone(monkey
     from provider_hub.kinds.translator import TranslatorKind
 
     swept = []
-    monkeypatch.setattr(worker_binding, "sweep_removed_plugins", lambda plugin_id: swept.append(plugin_id) or [])
+    monkeypatch.setattr(
+        worker_binding,
+        "sweep_removed_plugins",
+        lambda plugin_id: swept.append(plugin_id) or [],
+    )
 
     TranslatorKind().removal_finished(PLUGIN)
 
@@ -173,16 +204,31 @@ def test_a_finished_removal_clears_the_folders_of_the_plugin_that_is_gone(monkey
 
 @pytest.mark.parametrize("pending_restart, running", [(False, False), (True, True)])
 def test_a_removal_detached_live_is_not_a_running_installation_and_one_waiting_for_a_restart_still_is(
-        monkeypatch, pending_restart, running):
+    monkeypatch, pending_restart, running
+):
     """The binding reads the running installations: a removed row that waits for no restart was detached, so a start
     that arrives after the detach has no release to run. A removal that waits for the restart is still running."""
     from provider_hub.state import running_installations
 
-    monkeypatch.setattr("provider_hub.state.load_state", lambda path=None: {"installations": {
-        PLUGIN: {"provider_id": PLUGIN, "kind": "translator", "state": "removed", "active_version": "1.0.0",
-                 "pending_restart": pending_restart, "manifest": {"provider_id": PLUGIN}}}})
+    monkeypatch.setattr(
+        "provider_hub.state.load_state",
+        lambda path=None: {
+            "installations": {
+                PLUGIN: {
+                    "provider_id": PLUGIN,
+                    "kind": "translator",
+                    "state": "removed",
+                    "active_version": "1.0.0",
+                    "pending_restart": pending_restart,
+                    "manifest": {"provider_id": PLUGIN},
+                }
+            }
+        },
+    )
 
-    assert [item.provider_id for item in running_installations(kind="translator")] == ([PLUGIN] if running else [])
+    assert [item.provider_id for item in running_installations(kind="translator")] == (
+        [PLUGIN] if running else []
+    )
 
 
 def test_a_detach_with_no_grace_still_ends_at_the_ceiling_and_cuts_the_job(port):
@@ -198,7 +244,9 @@ def test_a_detach_with_no_grace_still_ends_at_the_ceiling_and_cuts_the_job(port)
     assert port.idle(PLUGIN)
 
 
-def test_a_worker_that_cannot_be_stopped_is_reported_once_and_looked_at_less_often_as_it_waits(caplog, monkeypatch):
+def test_a_worker_that_cannot_be_stopped_is_reported_once_and_looked_at_less_often_as_it_waits(
+    caplog, monkeypatch
+):
     import logging
 
     waits = []
@@ -210,13 +258,24 @@ def test_a_worker_that_cannot_be_stopped_is_reported_once_and_looked_at_less_oft
     port = workers.PoolWorkers(Pool(), lambda plugin_id: None)
     polls = iter([False] * 12 + [True])
     monkeypatch.setattr(port, "idle", lambda plugin_id: next(polls))
-    monkeypatch.setattr(port, "_worker_status", lambda plugin_id: {"state": "ready", "in_flight": 0})
+    monkeypatch.setattr(
+        port, "_worker_status", lambda plugin_id: {"state": "ready", "in_flight": 0}
+    )
     monkeypatch.setattr(time, "sleep", waits.append)
 
     with caplog.at_level(logging.WARNING):
         port._finish_detach(PLUGIN, PLUGIN, None)
 
-    assert len([record for record in caplog.records if "Could not stop the worker" in record.getMessage()]) == 1
+    assert (
+        len(
+            [
+                record
+                for record in caplog.records
+                if "Could not stop the worker" in record.getMessage()
+            ]
+        )
+        == 1
+    )
     assert waits[0] == 0.1 and waits[-1] == 2.0 and waits == sorted(waits)
 
 
@@ -232,7 +291,9 @@ def test_a_cut_that_failed_is_tried_again_until_the_worker_is_gone(monkeypatch):
     port = workers.PoolWorkers(Pool(), lambda plugin_id: None)
     state = {"idle": False}
     monkeypatch.setattr(port, "idle", lambda plugin_id: state["idle"])
-    monkeypatch.setattr(port, "_worker_status", lambda plugin_id: {"state": "busy", "in_flight": 1})
+    monkeypatch.setattr(
+        port, "_worker_status", lambda plugin_id: {"state": "busy", "in_flight": 1}
+    )
 
     def sleep(seconds):
         # The worker is gone once a stop has worked.

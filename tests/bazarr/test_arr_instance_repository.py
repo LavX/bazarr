@@ -5,6 +5,7 @@ The repository is the single place where per-instance Sonarr/Radarr API keys
 are encrypted at rest. arr_instances rows live outside config.yaml's Fernet
 encryption, so the key is encrypted here on write and decrypted on read.
 """
+
 import pytest
 
 
@@ -125,6 +126,7 @@ def test_to_safe_dict_never_exposes_api_key(schema_session):
 
 # --------------------------------------------------------------- update/delete
 
+
 def test_update_changes_fields_and_preserves_api_key_when_omitted(schema_session):
     repo = _repo(schema_session)
     inst = repo.create("sonarr", "Main", api_key="orig-key", port=8989)
@@ -166,8 +168,8 @@ def test_update_clears_api_key_only_with_clear_flag(schema_session):
 
 def test_set_default_demotes_previous_and_promotes_target(schema_session):
     repo = _repo(schema_session)
-    main = repo.create("sonarr", "Main", api_key="k")      # default
-    anime = repo.create("sonarr", "Anime", api_key="k")    # not default
+    main = repo.create("sonarr", "Main", api_key="k")  # default
+    anime = repo.create("sonarr", "Anime", api_key="k")  # not default
 
     repo.set_default(anime.id)
     schema_session.refresh(main)
@@ -202,8 +204,11 @@ def test_delete_refused_when_owned_media_rows_exist(schema_session):
 
     repo = _repo(schema_session)
     inst = repo.create("sonarr", "Main", api_key="k")
-    schema_session.execute(insert(TableShows).values(
-        sonarrSeriesId=1, path="/tv/show", title="Show", arr_instance_id=inst.id))
+    schema_session.execute(
+        insert(TableShows).values(
+            sonarrSeriesId=1, path="/tv/show", title="Show", arr_instance_id=inst.id
+        )
+    )
 
     with pytest.raises(ValueError):
         repo.delete(inst.id)
@@ -213,75 +218,166 @@ def test_delete_refused_when_owned_media_rows_exist(schema_session):
 def test_delete_with_remove_library_takes_the_owned_rows_along(schema_session):
     from sqlalchemy import func, insert, select
 
-    from app.database import TableEpisodes, TableMovies, TableMoviesRootfolder, TableShows
+    from app.database import (
+        TableEpisodes,
+        TableMovies,
+        TableMoviesRootfolder,
+        TableShows,
+    )
 
     repo = _repo(schema_session)
     inst = repo.create("sonarr", "Main", api_key="k", port=1)
     films = repo.create("radarr", "Films", api_key="k")
-    schema_session.execute(insert(TableShows).values(
-        id=5, sonarrSeriesId=1, path="/tv/show", title="Show", arr_instance_id=inst.id))
-    schema_session.execute(insert(TableEpisodes).values(
-        sonarrSeriesId=1, sonarrEpisodeId=2, series_id=5, path="/tv/show/e.mkv", title="E",
-        season=1, episode=1, arr_instance_id=inst.id))
-    schema_session.execute(insert(TableMovies).values(
-        radarrId=1, tmdbId="1", path="/m.mkv", title="M", arr_instance_id=films.id))
-    schema_session.execute(insert(TableMoviesRootfolder).values(
-        upstream_rootfolder_id=1, path="/movies", arr_instance_id=films.id))
-    assert repo.owned_row_counts(inst.id) == {"series": 1, "episodes": 1, "movies": 0,
-                                              "history": 0, "blacklist": 0, "root_folders": 0}
+    schema_session.execute(
+        insert(TableShows).values(
+            id=5,
+            sonarrSeriesId=1,
+            path="/tv/show",
+            title="Show",
+            arr_instance_id=inst.id,
+        )
+    )
+    schema_session.execute(
+        insert(TableEpisodes).values(
+            sonarrSeriesId=1,
+            sonarrEpisodeId=2,
+            series_id=5,
+            path="/tv/show/e.mkv",
+            title="E",
+            season=1,
+            episode=1,
+            arr_instance_id=inst.id,
+        )
+    )
+    schema_session.execute(
+        insert(TableMovies).values(
+            radarrId=1, tmdbId="1", path="/m.mkv", title="M", arr_instance_id=films.id
+        )
+    )
+    schema_session.execute(
+        insert(TableMoviesRootfolder).values(
+            upstream_rootfolder_id=1, path="/movies", arr_instance_id=films.id
+        )
+    )
+    assert repo.owned_row_counts(inst.id) == {
+        "series": 1,
+        "episodes": 1,
+        "movies": 0,
+        "history": 0,
+        "blacklist": 0,
+        "root_folders": 0,
+    }
 
     assert repo.delete(inst.id, remove_library=True) is True
 
     assert repo.get(inst.id) is None
-    assert schema_session.execute(select(func.count()).select_from(TableShows)).scalar() == 0
-    assert schema_session.execute(select(func.count()).select_from(TableEpisodes)).scalar() == 0
-    assert repo.owned_row_counts(films.id) == {"series": 0, "episodes": 0, "movies": 1,
-                                               "history": 0, "blacklist": 0, "root_folders": 1}
+    assert (
+        schema_session.execute(select(func.count()).select_from(TableShows)).scalar()
+        == 0
+    )
+    assert (
+        schema_session.execute(select(func.count()).select_from(TableEpisodes)).scalar()
+        == 0
+    )
+    assert repo.owned_row_counts(films.id) == {
+        "series": 0,
+        "episodes": 0,
+        "movies": 1,
+        "history": 0,
+        "blacklist": 0,
+        "root_folders": 1,
+    }
 
 
 def test_delete_with_remove_library_clears_the_hidden_embedded_tracks(schema_session):
     from sqlalchemy import insert, select
 
-    from app.database import TableEmbeddedTrackHidden, TableEpisodes, TableMovies, TableShows
+    from app.database import (
+        TableEmbeddedTrackHidden,
+        TableEpisodes,
+        TableMovies,
+        TableShows,
+    )
 
     repo = _repo(schema_session)
     shows = repo.create("sonarr", "Main", api_key="k", port=1)
     films = repo.create("radarr", "Films", api_key="k")
     other_films = repo.create("radarr", "Other", api_key="k", port=2)
-    schema_session.execute(insert(TableShows).values(
-        id=5, sonarrSeriesId=1, path="/tv/show", title="Show", arr_instance_id=shows.id))
-    episode_id = schema_session.execute(insert(TableEpisodes).values(
-        sonarrSeriesId=1, sonarrEpisodeId=2, series_id=5, path="/tv/show/e.mkv", title="E",
-        season=1, episode=1, arr_instance_id=shows.id)).inserted_primary_key[0]
-    movie_id = schema_session.execute(insert(TableMovies).values(
-        radarrId=1, tmdbId="1", path="/m.mkv", title="M",
-        arr_instance_id=films.id)).inserted_primary_key[0]
-    kept_id = schema_session.execute(insert(TableMovies).values(
-        radarrId=2, tmdbId="2", path="/k.mkv", title="K",
-        arr_instance_id=other_films.id)).inserted_primary_key[0]
-    schema_session.execute(insert(TableEmbeddedTrackHidden), [
-        {"media_type": "episode", "media_id": episode_id, "arr_instance_id": shows.id,
-         "language": "en"},
-        {"media_type": "movie", "media_id": movie_id, "arr_instance_id": films.id,
-         "language": "en"},
-        {"media_type": "movie", "media_id": kept_id, "arr_instance_id": other_films.id,
-         "language": "en"},
-    ])
+    schema_session.execute(
+        insert(TableShows).values(
+            id=5,
+            sonarrSeriesId=1,
+            path="/tv/show",
+            title="Show",
+            arr_instance_id=shows.id,
+        )
+    )
+    episode_id = schema_session.execute(
+        insert(TableEpisodes).values(
+            sonarrSeriesId=1,
+            sonarrEpisodeId=2,
+            series_id=5,
+            path="/tv/show/e.mkv",
+            title="E",
+            season=1,
+            episode=1,
+            arr_instance_id=shows.id,
+        )
+    ).inserted_primary_key[0]
+    movie_id = schema_session.execute(
+        insert(TableMovies).values(
+            radarrId=1, tmdbId="1", path="/m.mkv", title="M", arr_instance_id=films.id
+        )
+    ).inserted_primary_key[0]
+    kept_id = schema_session.execute(
+        insert(TableMovies).values(
+            radarrId=2,
+            tmdbId="2",
+            path="/k.mkv",
+            title="K",
+            arr_instance_id=other_films.id,
+        )
+    ).inserted_primary_key[0]
+    schema_session.execute(
+        insert(TableEmbeddedTrackHidden),
+        [
+            {
+                "media_type": "episode",
+                "media_id": episode_id,
+                "arr_instance_id": shows.id,
+                "language": "en",
+            },
+            {
+                "media_type": "movie",
+                "media_id": movie_id,
+                "arr_instance_id": films.id,
+                "language": "en",
+            },
+            {
+                "media_type": "movie",
+                "media_id": kept_id,
+                "arr_instance_id": other_films.id,
+                "language": "en",
+            },
+        ],
+    )
 
     assert repo.delete(shows.id, remove_library=True) is True
     assert repo.delete(films.id, remove_library=True) is True
 
     left = schema_session.execute(
-        select(TableEmbeddedTrackHidden.media_type, TableEmbeddedTrackHidden.media_id)).all()
+        select(TableEmbeddedTrackHidden.media_type, TableEmbeddedTrackHidden.media_id)
+    ).all()
     assert left == [("movie", kept_id)]
 
 
 # ----------------------------------------------- default invariant maintenance
 
+
 def test_disabling_the_default_promotes_another_enabled_instance(schema_session):
     repo = _repo(schema_session)
-    a = repo.create("sonarr", "A", api_key="k")   # default
-    b = repo.create("sonarr", "B", api_key="k")   # enabled, not default
+    a = repo.create("sonarr", "A", api_key="k")  # default
+    b = repo.create("sonarr", "B", api_key="k")  # enabled, not default
 
     repo.update(a.id, enabled=False)
     schema_session.refresh(a)
@@ -294,7 +390,7 @@ def test_disabling_the_default_promotes_another_enabled_instance(schema_session)
 
 def test_clearing_default_flag_promotes_another_enabled_instance(schema_session):
     repo = _repo(schema_session)
-    a = repo.create("sonarr", "A", api_key="k")   # default
+    a = repo.create("sonarr", "A", api_key="k")  # default
     b = repo.create("sonarr", "B", api_key="k")
 
     repo.update(a.id, is_default=False)
@@ -317,7 +413,7 @@ def test_disabling_the_only_instance_leaves_no_default_without_error(schema_sess
 
 def test_deleting_the_default_promotes_another_enabled_instance(schema_session):
     repo = _repo(schema_session)
-    a = repo.create("sonarr", "A", api_key="k")   # default
+    a = repo.create("sonarr", "A", api_key="k")  # default
     b = repo.create("sonarr", "B", api_key="k")
 
     repo.delete(a.id)

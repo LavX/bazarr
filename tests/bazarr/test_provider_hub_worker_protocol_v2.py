@@ -31,7 +31,10 @@ from provider_hub.runtime.errors import (
     WorkerExited,
 )
 from provider_hub.runtime.session import SessionLimits, WorkerSession
-from provider_hub.runtime.testing.fake_worker import fake_worker_command, fake_worker_env
+from provider_hub.runtime.testing.fake_worker import (
+    fake_worker_command,
+    fake_worker_env,
+)
 
 REPO = Path(__file__).parents[2]
 
@@ -61,7 +64,9 @@ def no_protocol_threads_left_behind():
         if not leaked:
             break
         time.sleep(0.05)
-    assert not leaked, "threads still alive after the test: %s" % [t.name for t in leaked]
+    assert not leaked, "threads still alive after the test: %s" % [
+        t.name for t in leaked
+    ]
 
 
 @pytest.fixture
@@ -71,7 +76,9 @@ def make_session():
     def make(config=None, **kwargs):
         kwargs.setdefault("kind", "translator")
         kwargs.setdefault("limits", fast_limits())
-        session = WorkerSession(fake_worker_command(), env=fake_worker_env(**(config or {})), **kwargs)
+        session = WorkerSession(
+            fake_worker_command(), env=fake_worker_env(**(config or {})), **kwargs
+        )
         sessions.append(session)
         return session
 
@@ -120,7 +127,9 @@ def submit_running(session, params, **kwargs):
         if message.get("message") == "started":
             started.set()
 
-    handle = session.submit("sleep", {**params, "announce": True}, on_progress=on_progress, **kwargs)
+    handle = session.submit(
+        "sleep", {**params, "announce": True}, on_progress=on_progress, **kwargs
+    )
     assert started.wait(8), "the worker never started the request"
     return handle
 
@@ -184,7 +193,9 @@ def test_oversized_length_prefix_is_refused_before_the_body_is_read():
 def test_caps_are_per_type_and_handshake_cap_is_small():
     big = b"x" * (frames.HANDSHAKE_CONTROL_BYTES + 1)
     header = frames.HEADER.pack(frames.FRAME_CONTROL, len(big))
-    reader = frames.FrameReader(io.BytesIO(header + big), {frames.FRAME_CONTROL: frames.HANDSHAKE_CONTROL_BYTES})
+    reader = frames.FrameReader(
+        io.BytesIO(header + big), {frames.FRAME_CONTROL: frames.HANDSHAKE_CONTROL_BYTES}
+    )
     with pytest.raises(frames.FrameTooLarge):
         reader.read_frame()
     data = frames.HEADER.pack(frames.FRAME_DATA, frames.MAX_DATA_BYTES + 1)
@@ -197,20 +208,29 @@ def test_unknown_type_truncation_and_legacy_first_byte():
         frames.FrameReader(io.BytesIO(b"\x09\x00\x00\x00\x00")).read_frame()
     assert unknown.value.code == frames.Codes.PROTOCOL_ERROR
     with pytest.raises(frames.MalformedFrame) as legacy:
-        frames.FrameReader(io.BytesIO(b'{"abi":"bazarr.provider-worker.v1"}\n')).read_frame()
+        frames.FrameReader(
+            io.BytesIO(b'{"abi":"bazarr.provider-worker.v1"}\n')
+        ).read_frame()
     assert legacy.value.code == frames.Codes.LEGACY_PROTOCOL
     with pytest.raises(frames.MalformedFrame):
-        frames.FrameReader(io.BytesIO(frames.HEADER.pack(frames.FRAME_CONTROL, 10) + b"abc")).read_frame()
+        frames.FrameReader(
+            io.BytesIO(frames.HEADER.pack(frames.FRAME_CONTROL, 10) + b"abc")
+        ).read_frame()
 
 
 _RES_HEAD = b'{"t":"res","id":1,"ok":true,'
 
 
-@pytest.mark.parametrize("sender, head", [
-    ("worker", _RES_HEAD),
-    ("host", b'{"t":"ack","cid":1,"ok":true,'),
-])
-@pytest.mark.parametrize("constant", [b"NaN", b"Infinity", b"-Infinity", b"1e999", b"-1e999"])
+@pytest.mark.parametrize(
+    "sender, head",
+    [
+        ("worker", _RES_HEAD),
+        ("host", b'{"t":"ack","cid":1,"ok":true,'),
+    ],
+)
+@pytest.mark.parametrize(
+    "constant", [b"NaN", b"Infinity", b"-Infinity", b"1e999", b"-1e999"]
+)
 @pytest.mark.parametrize("shape", ["flat", "nested", "in-list"])
 def test_non_finite_numbers_are_refused_on_both_sides(sender, head, constant, shape):
     value = {
@@ -233,7 +253,9 @@ def test_duplicate_keys_are_refused_at_any_depth():
     ):
         with pytest.raises(frames.MalformedFrame):
             frames.decode_control(body, "worker")
-    frames.decode_control(b'{"t":"hb","seq":1,"extra":{"a":1},"other":{"a":2}}', "worker")
+    frames.decode_control(
+        b'{"t":"hb","seq":1,"extra":{"a":1},"other":{"a":2}}', "worker"
+    )
 
 
 def test_nesting_is_bounded_and_deep_input_is_a_protocol_error():
@@ -283,21 +305,24 @@ def _deep(levels):
     return value
 
 
-@pytest.mark.parametrize("value, error", [
-    (_deep(frames.MAX_JSON_DEPTH + 1), frames.UnencodableFrame),
-    ({1: "a", "1": "b"}, TypeError),
-    ({1: "a"}, TypeError),
-    ({None: 1}, TypeError),
-    ({(1, 2): 1}, TypeError),
-    ({"x": float("nan")}, ValueError),
-    ({"x": [float("inf")]}, ValueError),
-    ({"x": float("-inf")}, ValueError),
-    ({"x": "\ud800"}, frames.UnencodableFrame),
-    ({"\udc00": 1}, frames.UnencodableFrame),
-    ({"x": object()}, TypeError),
-    ({"x": {1, 2}}, TypeError),
-    ({"x": b"bytes"}, TypeError),
-])
+@pytest.mark.parametrize(
+    "value, error",
+    [
+        (_deep(frames.MAX_JSON_DEPTH + 1), frames.UnencodableFrame),
+        ({1: "a", "1": "b"}, TypeError),
+        ({1: "a"}, TypeError),
+        ({None: 1}, TypeError),
+        ({(1, 2): 1}, TypeError),
+        ({"x": float("nan")}, ValueError),
+        ({"x": [float("inf")]}, ValueError),
+        ({"x": float("-inf")}, ValueError),
+        ({"x": "\ud800"}, frames.UnencodableFrame),
+        ({"\udc00": 1}, frames.UnencodableFrame),
+        ({"x": object()}, TypeError),
+        ({"x": {1, 2}}, TypeError),
+        ({"x": b"bytes"}, TypeError),
+    ],
+)
 def test_the_encoder_refuses_what_the_decoder_refuses(value, error):
     with pytest.raises(error):
         frames.encode_control({"t": "hb", "seq": 1, "extra": value})
@@ -319,11 +344,24 @@ def _random_value(rng, depth):
     if kind == 1:
         return rng.choice([True, False])
     if kind == 2:
-        return rng.randrange(-10**6, 10**6)
+        return rng.randrange(-(10**6), 10**6)
     if kind == 3:
-        return rng.choice([0.5, -2.25, 1e300, float("nan"), float("inf"), float("-inf"), -0.0])
+        return rng.choice(
+            [0.5, -2.25, 1e300, float("nan"), float("inf"), float("-inf"), -0.0]
+        )
     if kind in (4, 5):
-        return rng.choice(["", "a", "caf\u00e9", "\U0001f600", "\ud800", "\udfff", "line\nbreak", "\x00"])
+        return rng.choice(
+            [
+                "",
+                "a",
+                "caf\u00e9",
+                "\U0001f600",
+                "\ud800",
+                "\udfff",
+                "line\nbreak",
+                "\x00",
+            ]
+        )
     if kind == 6:
         return rng.choice([b"x", object(), {1, 2}])
     if kind == 7:
@@ -338,8 +376,10 @@ def _random_value(rng, depth):
         for _ in range(rng.choice([0, 0, 0, 40, 99, 100, 101, 120])):
             value = [value]
         return value
-    keys = [rng.choice(["a", "b", "1", "x\u00e9", 1, 2, True, None, 1.5, "\ud800", ("t",)])
-            for _ in range(rng.randrange(0, 4))]
+    keys = [
+        rng.choice(["a", "b", "1", "x\u00e9", 1, 2, True, None, 1.5, "\ud800", ("t",)])
+        for _ in range(rng.randrange(0, 4))
+    ]
     return {key: _random_value(rng, depth + 1) for key in keys}
 
 
@@ -379,39 +419,57 @@ def test_a_plugin_result_the_peer_would_refuse_fails_that_request_only(session):
             session.request("unencodable_result", {"kind": kind}, timeout=5)
         assert caught.value.code == frames.Codes.PLUGIN_ERROR
         assert session.alive
-    assert session.request("echo", {"after": True}, timeout=5).result["echo"] == {"after": True}
+    assert session.request("echo", {"after": True}, timeout=5).result["echo"] == {
+        "after": True
+    }
 
 
 @pytest.mark.parametrize("kind", ["deep", "duplicate_keys", "surrogate"])
-def test_a_host_call_result_the_worker_would_refuse_fails_that_call_only(make_session, kind):
+def test_a_host_call_result_the_worker_would_refuse_fails_that_call_only(
+    make_session, kind
+):
     results = {
         "deep": {"deep": _deep(frames.MAX_JSON_DEPTH + 1)},
         "duplicate_keys": {"x": {1: "a", "1": "b"}},
         "surrogate": {"x": "\ud800"},
     }
-    session = make_session(host_calls={"bad": lambda call: results[kind], "good": lambda call: {"ok": 1}})
+    session = make_session(
+        host_calls={"bad": lambda call: results[kind], "good": lambda call: {"ok": 1}}
+    )
     session.start()
     with pytest.raises(RequestFailed) as caught:
         session.request("call", {"name": "bad"}, timeout=5)
     assert caught.value.code == frames.Codes.HOST_CALL_FAILED
     assert session.alive
-    assert session.request("call", {"name": "good"}, timeout=5).result["ack"] == {"ok": 1}
+    assert session.request("call", {"name": "good"}, timeout=5).result["ack"] == {
+        "ok": 1
+    }
 
 
-@pytest.mark.parametrize("params", [
-    {"deep": _deep(frames.MAX_JSON_DEPTH + 1)}, {1: "a", "1": "b"}, {"x": "\ud800"}])
-def test_params_the_worker_would_refuse_are_refused_before_sending(make_session, params):
+@pytest.mark.parametrize(
+    "params",
+    [{"deep": _deep(frames.MAX_JSON_DEPTH + 1)}, {1: "a", "1": "b"}, {"x": "\ud800"}],
+)
+def test_params_the_worker_would_refuse_are_refused_before_sending(
+    make_session, params
+):
     session = make_session({"max_in_flight": 1})
     session.start()
     with pytest.raises((ValueError, TypeError)):
         session.submit("echo", params)
     assert session.in_flight == 0
     assert session.alive
-    assert session.request("echo", {"fine": True}, timeout=5).result["echo"] == {"fine": True}
+    assert session.request("echo", {"fine": True}, timeout=5).result["echo"] == {
+        "fine": True
+    }
 
 
-@pytest.mark.parametrize("kind", ["progress", "progress_data", "event", "call_params", "call_name"])
-def test_a_plugin_sending_a_schema_breaking_message_fails_only_its_own_request(make_session, kind):
+@pytest.mark.parametrize(
+    "kind", ["progress", "progress_data", "event", "call_params", "call_name"]
+)
+def test_a_plugin_sending_a_schema_breaking_message_fails_only_its_own_request(
+    make_session, kind
+):
     session = make_session(host_calls={"lookup": lambda call: {}})
     session.start()
     process = session.process
@@ -422,17 +480,24 @@ def test_a_plugin_sending_a_schema_breaking_message_fails_only_its_own_request(m
     # The session, the worker and an unrelated request in flight are untouched.
     assert session.alive and session.process is process and process.poll() is None
     assert other.wait(8).result == {"slept": 1.0}
-    assert session.request("echo", {"after": True}, timeout=5).result["echo"] == {"after": True}
+    assert session.request("echo", {"after": True}, timeout=5).result["echo"] == {
+        "after": True
+    }
 
 
-@pytest.mark.parametrize("op, params, kwargs", [
-    ("echo", [1], {}),
-    ("echo", "text", {}),
-    ("echo", {"ok": 1}, {"secrets": {"k": 5}}),
-    (5, {}, {}),
-    (None, {}, {}),
-])
-def test_a_request_the_worker_would_reject_is_refused_locally_and_others_survive(make_session, op, params, kwargs):
+@pytest.mark.parametrize(
+    "op, params, kwargs",
+    [
+        ("echo", [1], {}),
+        ("echo", "text", {}),
+        ("echo", {"ok": 1}, {"secrets": {"k": 5}}),
+        (5, {}, {}),
+        (None, {}, {}),
+    ],
+)
+def test_a_request_the_worker_would_reject_is_refused_locally_and_others_survive(
+    make_session, op, params, kwargs
+):
     session = make_session({"max_in_flight": 2})
     session.start()
     process = session.process
@@ -442,7 +507,9 @@ def test_a_request_the_worker_would_reject_is_refused_locally_and_others_survive
     assert session.in_flight == 1
     assert session.alive and process.poll() is None
     assert other.wait(8).result == {"slept": 0.5}
-    assert session.request("echo", {"after": True}, timeout=5).result["echo"] == {"after": True}
+    assert session.request("echo", {"after": True}, timeout=5).result["echo"] == {
+        "after": True
+    }
 
 
 def test_a_cancel_with_a_reason_that_is_not_text_still_cancels(session):
@@ -459,13 +526,17 @@ def test_a_huge_shutdown_grace_is_clamped_to_a_frame_the_worker_accepts(make_ses
     session = make_session()
     session.start()
     process = session.process
-    session.close(grace=10 ** 7)
+    session.close(grace=10**7)
     # A shutdown frame the worker rejected would have ended it with status 3.
     assert process.returncode == 0
 
 
-@pytest.mark.parametrize("reason", ["x" * 100_000, "bad \ud800 text", "\udfff", 5, None, ""])
-def test_a_cancel_reason_that_cannot_be_sent_as_given_still_cancels(make_session, reason):
+@pytest.mark.parametrize(
+    "reason", ["x" * 100_000, "bad \ud800 text", "\udfff", 5, None, ""]
+)
+def test_a_cancel_reason_that_cannot_be_sent_as_given_still_cancels(
+    make_session, reason
+):
     # A long grace: if the cancel frame were dropped, only the watchdog's kill
     # (after 20 seconds) would end the request, and it would end the session.
     session = make_session(limits=fast_limits(cancel_grace=20.0))
@@ -494,11 +565,15 @@ def test_a_secret_crossing_the_cancel_reason_limit_leaks_no_prefix(make_session,
     with pytest.raises(RequestCancelled) as caught:
         handle.wait(8)
     frame = next(d for d in sent if b'"cancel"' in d)
-    reason = frames.decode_control(frame[frames.HEADER.size:], "host")["reason"]
+    reason = frames.decode_control(frame[frames.HEADER.size :], "host")["reason"]
     assert len(reason) <= 200 and reason.startswith("p" * min(pad, 200))
-    for text in (str(caught.value), reason, frame[frames.HEADER.size:].decode("utf-8")):
+    for text in (
+        str(caught.value),
+        reason,
+        frame[frames.HEADER.size :].decode("utf-8"),
+    ):
         for start in range(len(SECRET) - 5):
-            assert SECRET[start:start + 6] not in text
+            assert SECRET[start : start + 6] not in text
 
 
 def test_a_host_error_text_that_cannot_be_sent_still_answers_the_call(make_session):
@@ -516,11 +591,27 @@ def test_a_host_error_text_that_cannot_be_sent_still_answers_the_call(make_sessi
     assert session.alive
 
 
-_SCHEMA_SAMPLES = [None, True, 0, -1, 7, 1.5, float("nan"), "", "text", [], [1], {}, {"a": 1}, 10 ** 9, "\ud800"]
+_SCHEMA_SAMPLES = [
+    None,
+    True,
+    0,
+    -1,
+    7,
+    1.5,
+    float("nan"),
+    "",
+    "text",
+    [],
+    [1],
+    {},
+    {"a": 1},
+    10**9,
+    "\ud800",
+]
 
 
 def _frame_fields(sender):
-    names = (frames.FROM_WORKER if sender == "worker" else frames.FROM_HOST)
+    names = frames.FROM_WORKER if sender == "worker" else frames.FROM_HOST
     for name in sorted(names):
         keys = set(frames._REQUIRED[name]) | set(frames._OPTIONAL.get(name, {}))
         yield name, sorted(keys | {"extra"})
@@ -555,14 +646,18 @@ def test_the_sender_check_names_the_problem_and_is_a_value_error():
     assert isinstance(caught.value, ValueError)
     assert "fraction" in str(caught.value)
     with pytest.raises(frames.UnencodableFrame):
-        frames.pack_control({"t": "req", "id": 1, "op": "x", "params": [1]}, sender="host")
+        frames.pack_control(
+            {"t": "req", "id": 1, "op": "x", "params": [1]}, sender="host"
+        )
     # A message that belongs to the other side is not this side's to send.
     with pytest.raises(frames.UnencodableFrame):
         frames.encode_control({"t": "req", "id": 1, "op": "x", "params": {}}, "worker")
 
 
 def test_writer_refuses_a_message_over_the_cap():
-    writer = frames.FrameWriter(io.BytesIO(), {frames.FRAME_CONTROL: 32, frames.FRAME_DATA: 64})
+    writer = frames.FrameWriter(
+        io.BytesIO(), {frames.FRAME_CONTROL: 32, frames.FRAME_DATA: 64}
+    )
     with pytest.raises(frames.FrameTooLarge):
         writer.write_control({"t": "hb", "seq": 1, "pad": "x" * 100})
 
@@ -597,16 +692,26 @@ def test_decode_control_rejects_bad_json():
 
 def test_protocol_negotiation_picks_highest_shared_major_and_lower_minor():
     assert frames.negotiate_protocol([{"major": 2, "minor": 5}]) == (2, 0)
-    assert frames.negotiate_protocol([{"major": 3, "minor": 0}, {"major": 2, "minor": 0}]) == (2, 0)
+    assert frames.negotiate_protocol(
+        [{"major": 3, "minor": 0}, {"major": 2, "minor": 0}]
+    ) == (2, 0)
     assert frames.negotiate_protocol([{"major": 3, "minor": 0}]) is None
-    assert frames.negotiate_protocol([{"major": 3, "minor": 1}, {"major": 2, "minor": 4}], {2: 9, 3: 0}) == (3, 0)
+    assert frames.negotiate_protocol(
+        [{"major": 3, "minor": 1}, {"major": 2, "minor": 4}], {2: 9, 3: 0}
+    ) == (3, 0)
     assert frames.negotiate_protocol([{"major": "2"}, "junk", {"major": True}]) is None
 
 
 def test_kind_negotiation_serves_an_older_major():
-    offered = [{"kind": "translator", "major": 1, "minor": 3}, {"kind": "ocr", "major": 2, "minor": 0}]
+    offered = [
+        {"kind": "translator", "major": 1, "minor": 3},
+        {"kind": "ocr", "major": 2, "minor": 0},
+    ]
     assert frames.negotiate_kind(offered, "translator", [(2, 0), (1, 1)]) == {
-        "kind": "translator", "major": 1, "minor": 1}
+        "kind": "translator",
+        "major": 1,
+        "minor": 1,
+    }
     assert frames.negotiate_kind(offered, "translator", [(2, 0)]) is None
     both = offered + [{"kind": "translator", "major": 2, "minor": 0}]
     assert frames.negotiate_kind(both, "translator", [(2, 0), (1, 1)])["major"] == 2
@@ -662,7 +767,9 @@ def test_kind_mismatch_is_refused(make_session):
 
 
 def test_worker_that_never_speaks_fails_the_handshake_quickly(make_session):
-    session = make_session({"no_hello": True}, limits=fast_limits(handshake_timeout=0.4))
+    session = make_session(
+        {"no_hello": True}, limits=fast_limits(handshake_timeout=0.4)
+    )
     started = time.monotonic()
     with pytest.raises(HandshakeError):
         session.start()
@@ -692,9 +799,13 @@ def v1_worker(tmp_path):
     runner = REPO / "bazarr/provider_hub/worker_runner.py"
     env = {
         "BAZARR_PROVIDER_HUB_BUNDLE": str(bundle),
-        "BAZARR_PROVIDER_HUB_MANIFEST": json.dumps({"entry_module": "provider", "entry_class": "Provider"}),
+        "BAZARR_PROVIDER_HUB_MANIFEST": json.dumps(
+            {"entry_module": "provider", "entry_class": "Provider"}
+        ),
     }
-    client = ProviderWorkerClient(worker_command(sys.executable, runner), cwd=bundle, env=env)
+    client = ProviderWorkerClient(
+        worker_command(sys.executable, runner), cwd=bundle, env=env
+    )
     yield client, runner, env
     client.stop()
 
@@ -702,14 +813,19 @@ def v1_worker(tmp_path):
 def test_v1_provider_worker_still_speaks_the_line_protocol(v1_worker):
     client, _runner, _env = v1_worker
     assert client.request("health", {}).payload == {"initialized": True}
-    result = client.request("search", {"video": {"name": "a"}, "languages": [], "config": {}})
+    result = client.request(
+        "search", {"video": {"name": "a"}, "languages": [], "config": {}}
+    )
     assert result.payload["candidates"][0]["id"] == "c1"
 
 
 def test_v1_runner_under_a_v2_session_fails_the_handshake_cleanly(v1_worker):
     _client, runner, env = v1_worker
     session = WorkerSession(
-        [sys.executable, "-I", "-B", str(runner)], env=env, limits=fast_limits(handshake_timeout=0.5))
+        [sys.executable, "-I", "-B", str(runner)],
+        env=env,
+        limits=fast_limits(handshake_timeout=0.5),
+    )
     try:
         with pytest.raises(HandshakeError):
             session.start()
@@ -795,38 +911,67 @@ def test_chunked_result_is_reassembled_and_checked(session):
 
 def test_honest_worker_refuses_a_result_over_the_request_bound(session):
     with pytest.raises(RequestFailed) as caught:
-        session.request("chunks", {"size": 500_000}, max_result_bytes=100_000, timeout=10)
+        session.request(
+            "chunks", {"size": 500_000}, max_result_bytes=100_000, timeout=10
+        )
     assert caught.value.code == frames.Codes.RESULT_TOO_LARGE
     assert session.request("echo", timeout=5).result["echo"] == {}
 
 
 def test_result_bound_by_the_request_is_enforced_and_the_session_survives(session):
     with pytest.raises(ResultTooLarge):
-        session.request("chunks", {"size": 500_000, "overshoot": True}, max_result_bytes=100_000, timeout=10)
-    assert session.request("echo", {"after": True}, timeout=5).result["echo"] == {"after": True}
+        session.request(
+            "chunks",
+            {"size": 500_000, "overshoot": True},
+            max_result_bytes=100_000,
+            timeout=10,
+        )
+    assert session.request("echo", {"after": True}, timeout=5).result["echo"] == {
+        "after": True
+    }
 
 
 def test_honest_worker_refuses_an_inline_result_over_the_request_bound(session):
     with pytest.raises(RequestFailed) as caught:
-        session.request("inline_blob", {"size": 5000}, max_result_bytes=1000, timeout=10)
+        session.request(
+            "inline_blob", {"size": 5000}, max_result_bytes=1000, timeout=10
+        )
     assert caught.value.code == frames.Codes.RESULT_TOO_LARGE
     assert session.request("echo", timeout=5).result["echo"] == {}
 
 
-def test_host_refuses_an_inline_result_over_the_request_bound_from_a_worker_that_sends_it_anyway(session):
+def test_host_refuses_an_inline_result_over_the_request_bound_from_a_worker_that_sends_it_anyway(
+    session,
+):
     with pytest.raises(ResultTooLarge):
-        session.request("inline_blob", {"size": 5000, "overshoot": True}, max_result_bytes=1000, timeout=10)
-    assert session.request("echo", {"after": True}, timeout=5).result["echo"] == {"after": True}
+        session.request(
+            "inline_blob",
+            {"size": 5000, "overshoot": True},
+            max_result_bytes=1000,
+            timeout=10,
+        )
+    assert session.request("echo", {"after": True}, timeout=5).result["echo"] == {
+        "after": True
+    }
 
 
 def test_an_inline_result_within_the_request_bound_is_delivered(session):
-    outcome = session.request("inline_blob", {"size": 100}, max_result_bytes=1000, timeout=10)
+    outcome = session.request(
+        "inline_blob", {"size": 100}, max_result_bytes=1000, timeout=10
+    )
     assert outcome.result == {"text": "y" * 100}
 
 
 def test_the_bound_counts_the_inline_part_and_the_data_together_on_the_host(session):
     # 600 data bytes and an inline part of about 20 bytes fit 700; 700 data bytes do not.
-    assert len(session.request("chunks", {"size": 600}, max_result_bytes=700, timeout=10).data) == 600
+    assert (
+        len(
+            session.request(
+                "chunks", {"size": 600}, max_result_bytes=700, timeout=10
+            ).data
+        )
+        == 600
+    )
     with pytest.raises(RequestFailed) as caught:
         session.request("chunks", {"size": 690}, max_result_bytes=700, timeout=10)
     assert caught.value.code == frames.Codes.RESULT_TOO_LARGE
@@ -835,8 +980,12 @@ def test_the_bound_counts_the_inline_part_and_the_data_together_on_the_host(sess
 def test_host_counts_the_inline_part_with_the_data_bytes_it_received(session):
     # 690 data bytes alone fit 700; with the inline reply that follows them they do not.
     with pytest.raises(ResultTooLarge):
-        session.request("chunks", {"size": 690, "overshoot": True}, max_result_bytes=700, timeout=10)
-    assert session.request("echo", {"after": True}, timeout=5).result["echo"] == {"after": True}
+        session.request(
+            "chunks", {"size": 690, "overshoot": True}, max_result_bytes=700, timeout=10
+        )
+    assert session.request("echo", {"after": True}, timeout=5).result["echo"] == {
+        "after": True
+    }
 
 
 def test_in_flight_limit_refuses_without_sending(make_session):
@@ -866,7 +1015,9 @@ def test_stdout_noise_cannot_corrupt_frames(make_session):
     lines = []
     session = make_session(on_stderr=lines.append)
     session.start()
-    assert session.request("spam", {"lines": 300}, timeout=10).result == {"spammed": True}
+    assert session.request("spam", {"lines": 300}, timeout=10).result == {
+        "spammed": True
+    }
     assert session.request("echo", timeout=5).result["echo"] == {}
     assert session.alive
     # print() and a raw write to fd 1 land on stderr, rate limited.
@@ -891,9 +1042,13 @@ def test_worker_calls_are_answered_in_order_before_the_worker_continues(make_ses
         log.append(("usage", call.params["units"]))
         return None
 
-    session = make_session(host_calls={"reserve": reserve, "checkpoint": checkpoint, "usage": usage})
+    session = make_session(
+        host_calls={"reserve": reserve, "checkpoint": checkpoint, "usage": usage}
+    )
     session.start()
-    handle = session.submit("translate", {"lines": ["a", "b", "c"], "target": "hu", "batch": 2}, timeout=10)
+    handle = session.submit(
+        "translate", {"lines": ["a", "b", "c"], "target": "hu", "batch": 2}, timeout=10
+    )
     outcome = handle.wait(10)
     assert outcome.result["lines"] == ["[hu] a", "[hu] b", "[hu] c"]
     assert log == [
@@ -938,9 +1093,20 @@ def test_host_call_registered_after_start_is_used(session):
 
 
 def test_failed_translation_reports_retry_hints(make_session):
-    session = make_session(host_calls={"reserve": lambda c: {}, "checkpoint": lambda c: {}, "usage": lambda c: {}})
+    session = make_session(
+        host_calls={
+            "reserve": lambda c: {},
+            "checkpoint": lambda c: {},
+            "usage": lambda c: {},
+        }
+    )
     session.start()
-    fail = {"code": "rate_limited", "message": "slow down", "retryable": True, "retry_after": 12}
+    fail = {
+        "code": "rate_limited",
+        "message": "slow down",
+        "retryable": True,
+        "retry_after": 12,
+    }
     with pytest.raises(RequestFailed) as caught:
         session.request("translate", {"lines": ["a", "b"], "fail": fail}, timeout=10)
     assert caught.value.code == "rate_limited"
@@ -1005,7 +1171,9 @@ def test_a_reply_landing_before_the_kill_spares_the_session(make_session):
         # is handled in the gap before the session is ended.
         if only is not None and not interleaved:
             interleaved.append(only.id)
-            session._on_result({"t": frames.RES, "id": only.id, "ok": True, "result": {"late": True}})
+            session._on_result(
+                {"t": frames.RES, "id": only.id, "ok": True, "result": {"late": True}}
+            )
         return real_fail(error, kill, only=only, **kwargs)
 
     session._fail = fail_after_the_reader_finishes
@@ -1045,7 +1213,9 @@ def test_a_silent_worker_is_killed_when_the_heartbeat_deadline_passes(make_sessi
 
 
 def test_a_busy_but_beating_worker_is_not_killed(session):
-    assert session.request("sleep", {"seconds": 1.5}, timeout=10).result == {"slept": 1.5}
+    assert session.request("sleep", {"seconds": 1.5}, timeout=10).result == {
+        "slept": 1.5
+    }
     assert session.alive
 
 
@@ -1078,7 +1248,9 @@ def test_worker_exit_mid_request_fails_every_request_in_flight(session):
 
 def test_sandbox_blocked_is_reported_as_an_event_and_an_error(make_session):
     events = []
-    session = make_session(on_event=lambda name, payload: events.append((name, payload)))
+    session = make_session(
+        on_event=lambda name, payload: events.append((name, payload))
+    )
     session.start()
     with pytest.raises(RequestFailed) as caught:
         session.request("blocked", {"target": "198.51.100.4:25"}, timeout=5)
@@ -1146,7 +1318,9 @@ def hostile_session(tmp_path, body, **limits):
     script.write_text(HOSTILE_PRELUDE + textwrap.dedent(body), encoding="utf-8")
     values = dict(max_in_flight=16, heartbeat_timeout=30.0)
     values.update(limits)
-    return WorkerSession([sys.executable, "-B", str(script)], limits=fast_limits(**values))
+    return WorkerSession(
+        [sys.executable, "-B", str(script)], limits=fast_limits(**values)
+    )
 
 
 STOPS_READING = """
@@ -1253,7 +1427,8 @@ def test_deeply_nested_json_before_the_handshake_ends_start_quickly(tmp_path):
         encoding="utf-8",
     )
     session = WorkerSession(
-        [sys.executable, "-B", str(script)], limits=fast_limits(handshake_timeout=20.0))
+        [sys.executable, "-B", str(script)], limits=fast_limits(handshake_timeout=20.0)
+    )
     try:
         started = time.monotonic()
         with pytest.raises(HandshakeError):
@@ -1292,12 +1467,16 @@ def test_a_slow_host_call_does_not_stall_another_requests_calls(make_session):
         release.wait(5)
         return {"slow": True}
 
-    session = make_session(host_calls={"slow": slow, "quick": lambda call: {"quick": True}})
+    session = make_session(
+        host_calls={"slow": slow, "quick": lambda call: {"quick": True}}
+    )
     session.start()
     slow_handle = session.submit("call", {"name": "slow"})
     assert entered.wait(5)
     started = time.monotonic()
-    assert session.request("call", {"name": "quick"}, timeout=5).result["ack"] == {"quick": True}
+    assert session.request("call", {"name": "quick"}, timeout=5).result["ack"] == {
+        "quick": True
+    }
     assert time.monotonic() - started < 1.5
     assert not slow_handle.done()
     release.set()
@@ -1328,7 +1507,9 @@ def test_calls_of_one_request_are_serialized_even_when_sent_back_to_back(make_se
         received.append(message["name"])
 
     session._on_call = counting
-    handle = session.submit("parallel_calls", {"names": ["first", "second"]}, timeout=10)
+    handle = session.submit(
+        "parallel_calls", {"names": ["first", "second"]}, timeout=10
+    )
     # The host has taken in both calls (the worker sends the second only after the
     # first is on the wire), and the first handler is still running.
     assert wait_until(lambda: received == ["first", "second"])
@@ -1348,7 +1529,13 @@ def test_calls_of_one_request_run_in_the_order_sent(make_session):
         order.append(call.params["done"])
         return {}
 
-    session = make_session(host_calls={"reserve": lambda c: {}, "checkpoint": checkpoint, "usage": lambda c: {}})
+    session = make_session(
+        host_calls={
+            "reserve": lambda c: {},
+            "checkpoint": checkpoint,
+            "usage": lambda c: {},
+        }
+    )
     session.start()
     session.request("translate", {"lines": list("abcdef"), "batch": 1}, timeout=10)
     assert order == [1, 2, 3, 4, 5, 6]
@@ -1376,14 +1563,18 @@ def test_host_scrubs_secrets_from_error_text_and_traceback(session):
 
 def test_host_scrubs_secrets_from_progress(session):
     seen = []
-    session.request("progress_secret", secrets={"key": SECRET}, on_progress=seen.append, timeout=5)
+    session.request(
+        "progress_secret", secrets={"key": SECRET}, on_progress=seen.append, timeout=5
+    )
     assert seen
     assert SECRET not in json.dumps(seen)
 
 
 def test_worker_scrubs_secrets_before_cutting_the_traceback(session):
     with pytest.raises(RequestFailed) as caught:
-        session.request("leak_error", {"tail": 7990}, secrets={"key": SECRET}, timeout=5)
+        session.request(
+            "leak_error", {"tail": 7990}, secrets={"key": SECRET}, timeout=5
+        )
     traceback_text = caught.value.traceback
     assert len(traceback_text) <= 8000
     # A cut-then-scrub order would leave the end of the secret behind.
@@ -1391,7 +1582,9 @@ def test_worker_scrubs_secrets_before_cutting_the_traceback(session):
     assert SECRET[-9:] not in str(caught.value)
 
 
-def test_a_secret_straddling_the_stderr_display_limit_does_not_leak_a_prefix(make_session):
+def test_a_secret_straddling_the_stderr_display_limit_does_not_leak_a_prefix(
+    make_session,
+):
     lines = []
     session = make_session(on_stderr=lines.append)
     session.start()
@@ -1409,7 +1602,7 @@ def test_an_error_from_a_later_request_cannot_leak_an_earlier_requests_secret(se
         session.request("leak_seen_error", {"pad": 4096 - 10, "tail": 50}, timeout=5)
     for text in (str(caught.value), caught.value.traceback):
         for start in range(len(SECRET) - 5):
-            assert SECRET[start:start + 6] not in text
+            assert SECRET[start : start + 6] not in text
 
 
 def test_chunked_result_without_a_checksum_is_a_protocol_error(session):
@@ -1424,7 +1617,9 @@ def test_chunked_result_without_a_chunk_count_is_a_protocol_error(session):
     assert session.alive
 
 
-def test_chunked_result_with_the_right_counts_but_a_wrong_checksum_is_a_protocol_error(session):
+def test_chunked_result_with_the_right_counts_but_a_wrong_checksum_is_a_protocol_error(
+    session,
+):
     with pytest.raises(ProtocolViolation) as caught:
         session.request("chunks", {"size": 1000, "bad_sha": True}, timeout=5)
     assert "checksum" in str(caught.value)
@@ -1438,14 +1633,19 @@ def test_chunked_result_with_the_right_counts_but_a_wrong_checksum_is_a_protocol
         ('"chunks": 1', "without a byte count"),
     ],
 )
-def test_result_data_that_disagrees_with_its_reply_is_a_protocol_error(tmp_path, reply, expected):
-    body = with_reader("""
+def test_result_data_that_disagrees_with_its_reply_is_a_protocol_error(
+    tmp_path, reply, expected
+):
+    body = with_reader(
+        """
     rid = next_request()
     out.write_data(rid, b"abc")
     sha = __import__("hashlib").sha256(b"abc").hexdigest()
     out.write_control({"t": "res", "id": rid, "ok": True, "result": {}, "sha256": sha, %s})
     time.sleep(30)
-    """ % reply)
+    """
+        % reply
+    )
     session = hostile_session(tmp_path, body)
     try:
         session.start()
@@ -1472,6 +1672,7 @@ def recording_calls():
         def handler(call):
             log.append((name, dict(call.params)))
             return {}
+
         return handler
 
     return log, {name: record(name) for name in ("reserve", "checkpoint", "usage")}
@@ -1487,7 +1688,11 @@ def test_fake_fails_at_the_requested_batch(make_session):
     session.start()
     fail = {"code": "provider_down", "message": "no", "retryable": True}
     with pytest.raises(RequestFailed) as caught:
-        session.request("translate", {"lines": list("abcdef"), "batch": 2, "fail": fail, "fail_at_batch": 2}, timeout=10)
+        session.request(
+            "translate",
+            {"lines": list("abcdef"), "batch": 2, "fail": fail, "fail_at_batch": 2},
+            timeout=10,
+        )
     assert caught.value.code == "provider_down"
     assert names(log) == ["reserve", "checkpoint", "checkpoint"]
 
@@ -1497,7 +1702,9 @@ def test_fake_dies_after_reserve_before_any_usage(make_session):
     session = make_session(host_calls=calls)
     session.start()
     with pytest.raises(WorkerExited) as caught:
-        session.request("translate", {"lines": list("abc"), "die_after": "reserve"}, timeout=10)
+        session.request(
+            "translate", {"lines": list("abc"), "die_after": "reserve"}, timeout=10
+        )
     assert caught.value.exit_code == 9
     assert names(log) == ["reserve"]
 
@@ -1507,7 +1714,11 @@ def test_fake_dies_after_the_work_and_before_usage(make_session):
     session = make_session(host_calls=calls)
     session.start()
     with pytest.raises(WorkerExited):
-        session.request("translate", {"lines": list("abcd"), "batch": 2, "die_after": "work"}, timeout=10)
+        session.request(
+            "translate",
+            {"lines": list("abcd"), "batch": 2, "die_after": "work"},
+            timeout=10,
+        )
     assert names(log) == ["reserve", "checkpoint", "checkpoint"]
 
 
@@ -1518,7 +1729,12 @@ def test_fake_reports_partial_usage_on_failure(make_session):
     with pytest.raises(RequestFailed):
         session.request(
             "translate",
-            {"lines": list("abcd"), "batch": 2, "fail": {"code": "x"}, "usage_on_failure": True},
+            {
+                "lines": list("abcd"),
+                "batch": 2,
+                "fail": {"code": "x"},
+                "usage_on_failure": True,
+            },
             timeout=10,
         )
     assert log[-1] == ("usage", {"units": 2, "target": "xx", "partial": True})
@@ -1529,7 +1745,9 @@ def test_fake_reports_partial_usage_on_cancel(make_session):
     session = make_session(host_calls=calls)
     session.start()
     handle = session.submit(
-        "translate", {"lines": list("abcdefgh"), "batch": 2, "delay": 0.3, "usage_on_failure": True})
+        "translate",
+        {"lines": list("abcdefgh"), "batch": 2, "delay": 0.3, "usage_on_failure": True},
+    )
     assert wait_until(lambda: "checkpoint" in names(log))
     handle.cancel("user")
     with pytest.raises(RequestCancelled):
@@ -1550,7 +1768,11 @@ def test_fake_reports_partial_usage_when_a_checkpoint_is_refused(make_session):
     session = make_session(host_calls=calls)
     session.start()
     with pytest.raises(RequestFailed):
-        session.request("translate", {"lines": list("abcd"), "batch": 2, "usage_on_failure": True}, timeout=10)
+        session.request(
+            "translate",
+            {"lines": list("abcd"), "batch": 2, "usage_on_failure": True},
+            timeout=10,
+        )
     assert names(log) == ["reserve", "checkpoint", "usage"]
     assert log[-1] == ("usage", {"units": 2, "target": "xx", "partial": True})
 
@@ -1563,7 +1785,8 @@ def test_fake_script_gives_each_attempt_its_own_outcome(make_session):
         {},
     ]
     session = make_session(
-        {"script": script}, host_calls=calls, limits=fast_limits(max_in_flight=1))
+        {"script": script}, host_calls=calls, limits=fast_limits(max_in_flight=1)
+    )
     session.start()
     with pytest.raises(RequestFailed) as first:
         session.request("translate", {"lines": ["a", "b"]}, timeout=10)
@@ -1703,7 +1926,9 @@ def test_secret_rotation_does_not_forget_a_secret_of_an_active_request(make_sess
     first = "sk-first-0123456789abcdef"
     active = session.submit("leak", {"after": 1.0}, secrets={"key": first}, timeout=10)
     for index in range(80):
-        session.request("echo", secrets={"key": "sk-other-%04d-padding" % index}, timeout=5)
+        session.request(
+            "echo", secrets={"key": "sk-other-%04d-padding" % index}, timeout=5
+        )
     active.wait(8)
     assert wait_until(lambda: any("leaked" in line for line in lines))
     assert not any(first in line for line in lines)
@@ -1720,7 +1945,12 @@ def test_session_asks_to_be_replaced_at_the_secret_cap(make_session):
         session.submit("echo", secrets={"key": "one-more-secret"})
     assert caught.value.code == frames.Codes.RECYCLE_REQUIRED
     assert session.recycle_needed
-    assert session.request("echo", secrets={"key": "secret-value-1"}, timeout=5).result["echo"] == {}
+    assert (
+        session.request("echo", secrets={"key": "secret-value-1"}, timeout=5).result[
+            "echo"
+        ]
+        == {}
+    )
 
 
 def test_host_call_failure_is_logged_without_the_raw_exception(make_session, caplog):
@@ -1755,24 +1985,31 @@ def test_a_host_handler_error_that_cannot_be_formatted_still_gets_an_ack(make_se
     def broken(call):
         raise Unprintable()
 
-    session = make_session(host_calls={"broken": broken, "good": lambda call: {"ok": 1}})
+    session = make_session(
+        host_calls={"broken": broken, "good": lambda call: {"ok": 1}}
+    )
     session.start()
     with pytest.raises(RequestFailed) as caught:
         session.request("call", {"name": "broken"}, timeout=5)
     assert caught.value.code == frames.Codes.HOST_CALL_FAILED
     assert "host handler failed" in str(caught.value)
-    assert session.request("call", {"name": "good"}, timeout=5).result["ack"] == {"ok": 1}
+    assert session.request("call", {"name": "good"}, timeout=5).result["ack"] == {
+        "ok": 1
+    }
     assert wait_until(lambda: not session._call_queues and session._call_pending == 0)
 
 
 def test_an_unknown_result_id_is_not_written_to_the_log(tmp_path, caplog):
     secret_id = 4815162342
-    body = with_reader("""
+    body = with_reader(
+        """
     rid = next_request()
     out.write_control({"t": "res", "id": %d, "ok": True, "result": {}})
     out.write_control({"t": "res", "id": rid, "ok": True, "result": {"done": True}})
     time.sleep(30)
-    """ % secret_id)
+    """
+        % secret_id
+    )
     session = hostile_session(tmp_path, body)
     caplog.set_level("DEBUG", logger="provider_hub.runtime.session")
     try:
@@ -1820,7 +2057,9 @@ def test_one_slot_worker_accepts_the_next_request_at_once(make_session):
     session = make_session({"max_in_flight": 1})
     session.start()
     for index in range(60):
-        assert session.request("echo", {"n": index}, timeout=5).result["echo"] == {"n": index}
+        assert session.request("echo", {"n": index}, timeout=5).result["echo"] == {
+            "n": index
+        }
 
 
 # ------------------------------------------- worker text, encoding and shutdown
@@ -1853,11 +2092,18 @@ def test_unknown_message_name_is_never_echoed_in_the_violation(tmp_path):
 
 def test_error_code_echoing_a_secret_is_not_passed_on(session):
     with pytest.raises(RequestFailed) as caught:
-        session.request("raw_error", {"code": SECRET}, secrets={"key": SECRET}, timeout=5)
+        session.request(
+            "raw_error", {"code": SECRET}, secrets={"key": SECRET}, timeout=5
+        )
     assert SECRET not in caught.value.code
     assert caught.value.code == frames.Codes.PLUGIN_ERROR
     with pytest.raises(RequestFailed) as odd:
-        session.request("raw_error", {"code": "not a code!" * 20}, secrets={"key": SECRET}, timeout=5)
+        session.request(
+            "raw_error",
+            {"code": "not a code!" * 20},
+            secrets={"key": SECRET},
+            timeout=5,
+        )
     assert odd.value.code == frames.Codes.PLUGIN_ERROR
 
 
@@ -1871,20 +2117,28 @@ def test_error_code_echoing_a_secret_is_not_passed_on(session):
     ids=["nan", "oversized", "not-json"],
 )
 def test_unsendable_host_call_result_becomes_a_failure_ack(make_session, result):
-    session = make_session(host_calls={"bad": lambda call: result, "good": lambda call: {"ok": 1}})
+    session = make_session(
+        host_calls={"bad": lambda call: result, "good": lambda call: {"ok": 1}}
+    )
     session.start()
     with pytest.raises(RequestFailed) as caught:
         session.request("call", {"name": "bad"}, timeout=5)
     assert caught.value.code == frames.Codes.HOST_CALL_FAILED
-    assert session.request("call", {"name": "good"}, timeout=5).result["ack"] == {"ok": 1}
+    assert session.request("call", {"name": "good"}, timeout=5).result["ack"] == {
+        "ok": 1
+    }
     assert wait_until(lambda: not session._call_queues and session._call_pending == 0)
 
 
-def test_a_result_that_cannot_be_encoded_gets_an_error_reply_and_the_channel_lives(session):
+def test_a_result_that_cannot_be_encoded_gets_an_error_reply_and_the_channel_lives(
+    session,
+):
     with pytest.raises(RequestFailed) as caught:
         session.request("nan_result", timeout=5)
     assert caught.value.code == frames.Codes.PLUGIN_ERROR
-    assert session.request("echo", {"after": 1}, timeout=5).result["echo"] == {"after": 1}
+    assert session.request("echo", {"after": 1}, timeout=5).result["echo"] == {
+        "after": 1
+    }
 
 
 def test_params_that_cannot_be_encoded_do_not_leak_a_slot(make_session):
@@ -1895,7 +2149,9 @@ def test_params_that_cannot_be_encoded_do_not_leak_a_slot(make_session):
     with pytest.raises(ValueError):
         session.submit("echo", {"n": float("nan")})
     assert session.in_flight == 0
-    assert session.request("echo", {"fine": True}, timeout=5).result["echo"] == {"fine": True}
+    assert session.request("echo", {"fine": True}, timeout=5).result["echo"] == {
+        "fine": True
+    }
 
 
 def test_shutdown_still_delivers_acks_to_cleanup_calls(make_session):
@@ -1904,7 +2160,9 @@ def test_shutdown_still_delivers_acks_to_cleanup_calls(make_session):
     session.start()
     process = session.process
     handle = session.submit(
-        "translate", {"lines": list("abcdefgh"), "batch": 2, "delay": 0.3, "usage_on_failure": True})
+        "translate",
+        {"lines": list("abcdefgh"), "batch": 2, "delay": 0.3, "usage_on_failure": True},
+    )
     assert wait_until(lambda: "checkpoint" in names(log))
     started = time.monotonic()
     session.close(grace=4.0)
@@ -1940,7 +2198,14 @@ def test_requests_during_shutdown_are_refused(tmp_path):
     host_in = frames.FrameReader(os.fdopen(worker_to_host_r, "rb"))
     host_out = frames.FrameWriter(os.fdopen(host_to_worker_w, "wb"))
     assert frames.decode_control(host_in.read_frame()[1], "worker")["t"] == "hello"
-    host_out.write_control({"t": "welcome", "protocol": {"major": 2, "minor": 0}, "limits": {}, "session": "t"})
+    host_out.write_control(
+        {
+            "t": "welcome",
+            "protocol": {"major": 2, "minor": 0},
+            "limits": {},
+            "session": "t",
+        }
+    )
     host_out.write_control({"t": "req", "id": 1, "op": "hold", "params": {}})
     host_out.write_control({"t": "shutdown"})
     host_out.write_control({"t": "req", "id": 2, "op": "late", "params": {}})
@@ -1948,7 +2213,9 @@ def test_requests_during_shutdown_are_refused(tmp_path):
     assert refused["id"] == 2
     assert refused["error"]["code"] == frames.Codes.SHUTTING_DOWN
     gate.set()
-    seen = [frames.decode_control(host_in.read_frame()[1], "worker")["t"] for _ in range(2)]
+    seen = [
+        frames.decode_control(host_in.read_frame()[1], "worker")["t"] for _ in range(2)
+    ]
     assert seen == ["res", "bye"]
     thread.join(5)
     assert status == [0]
@@ -1974,7 +2241,9 @@ def test_each_line_of_a_multiline_secret_is_redacted_from_stderr(make_session):
 
 def test_multiline_secret_is_redacted_from_error_text_too(session):
     with pytest.raises(RequestFailed) as caught:
-        session.request("leak_error", {"tail": 5}, secrets={"key": PEM_SECRET}, timeout=5)
+        session.request(
+            "leak_error", {"tail": 5}, secrets={"key": PEM_SECRET}, timeout=5
+        )
     for part in PEM_SECRET.splitlines():
         assert part not in str(caught.value)
         assert part not in caught.value.traceback
@@ -1993,10 +2262,17 @@ def test_short_lines_of_a_multiline_secret_are_redacted_from_stderr(make_session
 
 
 @pytest.mark.parametrize("part", [0, 1])
-def test_a_single_short_line_of_a_multiline_secret_is_scrubbed_from_error_text(session, part):
+def test_a_single_short_line_of_a_multiline_secret_is_scrubbed_from_error_text(
+    session, part
+):
     line = SHORT_LINES_SECRET.splitlines()[part]
     with pytest.raises(RequestFailed) as caught:
-        session.request("leak_error", {"tail": 5, "part": part}, secrets={"key": SHORT_LINES_SECRET}, timeout=5)
+        session.request(
+            "leak_error",
+            {"tail": 5, "part": part},
+            secrets={"key": SHORT_LINES_SECRET},
+            timeout=5,
+        )
     assert line not in str(caught.value)
     assert line not in caught.value.traceback
 
@@ -2008,7 +2284,7 @@ def test_a_request_is_always_queued_before_its_cancel(make_session, monkeypatch)
     real_put = session._outbox.put_nowait
 
     def record(data):
-        message = json.loads(data[frames.HEADER.size:])
+        message = json.loads(data[frames.HEADER.size :])
         if message["t"] in (frames.REQ, frames.CANCEL):
             queued.append(message["t"])
         real_put(data)
@@ -2050,8 +2326,13 @@ def test_close_racing_start_ends_the_worker_that_was_spawned():
         started.set()
         time.sleep(0.4)
         process = subprocess.Popen(
-            fake_worker_command(), env={**os.environ, **fake_worker_env()},
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
+            fake_worker_command(),
+            env={**os.environ, **fake_worker_env()},
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            start_new_session=True,
+        )
         processes.append(process)
         return process
 
@@ -2101,11 +2382,14 @@ NUMERIC_SECRET = "4815162342"
 
 @pytest.mark.parametrize("field", ["bytes", "chunks"])
 def test_a_count_mismatch_does_not_echo_a_numeric_secret(tmp_path, field):
-    body = with_reader("""
+    body = with_reader(
+        """
     rid = next_request()
     out.write_control({"t": "res", "id": rid, "ok": True, "result": {}, "%s": 4815162342})
     time.sleep(30)
-    """ % field)
+    """
+        % field
+    )
     session = hostile_session(tmp_path, body)
     try:
         session.start()
@@ -2133,7 +2417,9 @@ def test_numbers_that_spell_a_secret_are_dropped_from_every_worker_field(tmp_pat
     try:
         session.start()
         with pytest.raises(RequestFailed) as caught:
-            session.submit("x", secrets={"pin": NUMERIC_SECRET}, on_progress=seen.append).wait(8)
+            session.submit(
+                "x", secrets={"pin": NUMERIC_SECRET}, on_progress=seen.append
+            ).wait(8)
         heartbeat = session.last_heartbeat
         rss = session.rss_kb
     finally:
@@ -2157,18 +2443,24 @@ def test_callback_failures_are_logged_without_the_raw_exception(make_session, ca
     session = make_session(on_event=bad_event)
     session.start()
     caplog.set_level("DEBUG", logger="provider_hub.runtime.session")
-    session.request("progress_secret", secrets={"key": SECRET}, on_progress=bad_progress, timeout=5)
+    session.request(
+        "progress_secret", secrets={"key": SECRET}, on_progress=bad_progress, timeout=5
+    )
     with pytest.raises(RequestFailed):
         session.request("blocked", secrets={"key": SECRET}, timeout=5)
     records = [r for r in caplog.records if "callback failed" in r.getMessage()]
-    assert {"progress", "event"} <= {r.getMessage().split(" callback failed")[0].split()[-1] for r in records}
+    assert {"progress", "event"} <= {
+        r.getMessage().split(" callback failed")[0].split()[-1] for r in records
+    }
     for record in records:
         assert SECRET not in record.getMessage()
         assert record.exc_info is None
         assert not record.exc_text
 
 
-def test_a_success_after_the_deadline_is_a_timeout_before_the_watchdog_ticks(make_session):
+def test_a_success_after_the_deadline_is_a_timeout_before_the_watchdog_ticks(
+    make_session,
+):
     session = make_session(limits=fast_limits(tick=30.0, heartbeat_timeout=60.0))
     session.start()
     with pytest.raises(RequestTimeout):
@@ -2176,7 +2468,9 @@ def test_a_success_after_the_deadline_is_a_timeout_before_the_watchdog_ticks(mak
     assert session.alive
 
 
-def test_a_cancelled_reply_after_the_deadline_is_a_timeout_before_the_watchdog_ticks(tmp_path):
+def test_a_cancelled_reply_after_the_deadline_is_a_timeout_before_the_watchdog_ticks(
+    tmp_path,
+):
     body = with_reader("""
     rid = next_request()
     time.sleep(0.6)
@@ -2192,7 +2486,9 @@ def test_a_cancelled_reply_after_the_deadline_is_a_timeout_before_the_watchdog_t
         session.close(grace=0.3)
 
 
-def test_a_reply_that_breaks_the_reader_does_not_strand_its_request(make_session, monkeypatch):
+def test_a_reply_that_breaks_the_reader_does_not_strand_its_request(
+    make_session, monkeypatch
+):
     session = make_session()
     session.start()
 
@@ -2204,7 +2500,9 @@ def test_a_reply_that_breaks_the_reader_does_not_strand_its_request(make_session
         session.submit("raise").wait(8)
 
 
-def test_a_watchdog_that_crashes_ends_the_session_instead_of_dying_quietly(make_session, monkeypatch):
+def test_a_watchdog_that_crashes_ends_the_session_instead_of_dying_quietly(
+    make_session, monkeypatch
+):
     session = make_session()
     session.start()
 
@@ -2243,12 +2541,19 @@ def test_a_writer_that_breaks_ends_the_session_instead_of_dying_quietly(tmp_path
     script.write_text(HOSTILE_PRELUDE + "time.sleep(30)\n", encoding="utf-8")
 
     def spawn():
-        process = subprocess.Popen([sys.executable, "-B", str(script)], stdin=subprocess.PIPE,
-                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
+        process = subprocess.Popen(
+            [sys.executable, "-B", str(script)],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            start_new_session=True,
+        )
         process.stdin = _BreaksOnSecondWrite(process.stdin)
         return process
 
-    session = WorkerSession(spawn=spawn, limits=fast_limits(max_in_flight=16, heartbeat_timeout=30.0))
+    session = WorkerSession(
+        spawn=spawn, limits=fast_limits(max_in_flight=16, heartbeat_timeout=30.0)
+    )
     try:
         session.start()
         with pytest.raises(SessionError):
@@ -2258,7 +2563,9 @@ def test_a_writer_that_breaks_ends_the_session_instead_of_dying_quietly(tmp_path
         session.close(grace=0.3)
 
 
-def test_requests_are_finished_even_when_the_kill_itself_fails(make_session, monkeypatch):
+def test_requests_are_finished_even_when_the_kill_itself_fails(
+    make_session, monkeypatch
+):
     session = make_session()
     session.start()
     handle = session.submit("sleep", {"seconds": 30})
@@ -2306,7 +2613,9 @@ def test_a_hello_landing_as_the_handshake_times_out_is_not_killed(tmp_path):
         session.close(grace=0.3)
 
 
-def test_an_outbox_that_drained_after_it_was_judged_full_does_not_end_the_session(make_session, monkeypatch):
+def test_an_outbox_that_drained_after_it_was_judged_full_does_not_end_the_session(
+    make_session, monkeypatch
+):
     session = make_session()
     session.start()
     real_put = session._put
@@ -2332,7 +2641,9 @@ def test_a_queued_host_call_does_not_start_once_the_session_is_closed(make_sessi
     ran = []
     session = make_session(host_calls={"h": lambda call: ran.append(call.name) or {}})
     session.start()
-    session._call_queues[7] = deque([{"t": "call", "cid": 1, "name": "h", "params": {}, "id": 7}])
+    session._call_queues[7] = deque(
+        [{"t": "call", "cid": 1, "name": "h", "params": {}, "id": 7}]
+    )
     session._call_pending = 1
     session._closed = True
     try:
@@ -2343,10 +2654,13 @@ def test_a_queued_host_call_does_not_start_once_the_session_is_closed(make_sessi
     assert ran == []
 
 
-def test_a_call_queued_behind_a_slow_one_is_refused_once_its_request_has_finished(tmp_path):
+def test_a_call_queued_behind_a_slow_one_is_refused_once_its_request_has_finished(
+    tmp_path,
+):
     marker = tmp_path / "acks.json"
     started_file = tmp_path / "slow-started"
-    body = with_reader("""
+    body = with_reader(
+        """
     rid = next_request()
     out.write_control({"t": "call", "cid": 1, "id": rid, "name": "slow", "params": {}})
     # Nothing else is sent until the host says its handler is running.
@@ -2366,7 +2680,9 @@ def test_a_call_queued_behind_a_slow_one_is_refused_once_its_request_has_finishe
                 acks[message["cid"]] = message
     open(%r, "w").write(__import__("json").dumps(acks))
     time.sleep(30)
-    """ % (str(started_file), str(marker)))
+    """
+        % (str(started_file), str(marker))
+    )
     release = threading.Event()
     started = threading.Event()
     ran = []
@@ -2379,7 +2695,9 @@ def test_a_call_queued_behind_a_slow_one_is_refused_once_its_request_has_finishe
 
     session = hostile_session(tmp_path, body)
     session.register_host_call("slow", slow)
-    session.register_host_call("checkpoint", lambda call: ran.append(call.request_id) or {})
+    session.register_host_call(
+        "checkpoint", lambda call: ran.append(call.request_id) or {}
+    )
     try:
         session.start()
         handle = session.submit("x")
@@ -2396,7 +2714,9 @@ def test_a_call_queued_behind_a_slow_one_is_refused_once_its_request_has_finishe
             assert acks[cid]["error"]["code"] == frames.Codes.INVALID_REQUEST
         assert ran == []
         # Nothing stays counted against the cap and no queue is left behind.
-        assert wait_until(lambda: session._call_pending == 0 and not session._call_queues)
+        assert wait_until(
+            lambda: session._call_pending == 0 and not session._call_queues
+        )
         assert session.alive
     finally:
         release.set()
@@ -2405,7 +2725,8 @@ def test_a_call_queued_behind_a_slow_one_is_refused_once_its_request_has_finishe
 
 def test_a_call_pipelined_behind_a_rejected_hello_never_runs(tmp_path):
     script = tmp_path / "pipelined.py"
-    script.write_text(textwrap.dedent("""
+    script.write_text(
+        textwrap.dedent("""
         import sys, time
         sys.path.insert(0, %r)
         import frames
@@ -2414,16 +2735,23 @@ def test_a_call_pipelined_behind_a_rejected_hello_never_runs(tmp_path):
         out.write_control({"t": "hello", "protocols": [{"major": 99, "minor": 0}], "kinds": []})
         out.write_control({"t": "call", "cid": 1, "name": "poke", "params": {}})
         time.sleep(30)
-    """) % str(RUNTIME_DIR), encoding="utf-8")
+    """)
+        % str(RUNTIME_DIR),
+        encoding="utf-8",
+    )
     ran = []
-    session = WorkerSession([sys.executable, "-B", str(script)], limits=fast_limits(heartbeat_timeout=30.0))
+    session = WorkerSession(
+        [sys.executable, "-B", str(script)], limits=fast_limits(heartbeat_timeout=30.0)
+    )
     session.register_host_call("poke", lambda call: ran.append(call.name) or {})
     try:
         with pytest.raises(HandshakeError) as caught:
             session.start()
         assert caught.value.code == frames.Codes.VERSION_MISMATCH
         # The reader is finished (start() joined it): any handler thread would exist by now.
-        assert wait_until(lambda: not [t for t in threading.enumerate() if "-calls-" in t.name])
+        assert wait_until(
+            lambda: not [t for t in threading.enumerate() if "-calls-" in t.name]
+        )
         assert ran == []
         assert session._call_pending == 0 and not session._call_queues
     finally:
@@ -2441,20 +2769,32 @@ class ChannelHarness:
         to_worker_r, to_worker_w = os.pipe()
         from_worker_r, from_worker_w = os.pipe()
         self.channel = worker_channel.WorkerChannel(
-            handler, kinds=[{"kind": "translator", "major": 1, "minor": 0}],
-            stdin=os.fdopen(to_worker_r, "rb", buffering=0), stdout=os.fdopen(from_worker_w, "wb"),
-            redirect_stdout=False, **kwargs)
+            handler,
+            kinds=[{"kind": "translator", "major": 1, "minor": 0}],
+            stdin=os.fdopen(to_worker_r, "rb", buffering=0),
+            stdout=os.fdopen(from_worker_w, "wb"),
+            redirect_stdout=False,
+            **kwargs,
+        )
         self.to_worker = os.fdopen(to_worker_w, "wb")
         self.host_out = frames.FrameWriter(self.to_worker)
         self.from_worker = os.fdopen(from_worker_r, "rb")
         self.messages = []
         self.status = []
-        self.thread = threading.Thread(target=lambda: self.status.append(self.channel.run()), daemon=True)
+        self.thread = threading.Thread(
+            target=lambda: self.status.append(self.channel.run()), daemon=True
+        )
 
     def start(self):
-        self.host_out.write_control({
-            "t": "welcome", "protocol": {"major": 2, "minor": 0}, "kind": None,
-            "limits": {"heartbeat_interval_ms": 50, **self._welcome_limits}, "session": "test"})
+        self.host_out.write_control(
+            {
+                "t": "welcome",
+                "protocol": {"major": 2, "minor": 0},
+                "kind": None,
+                "limits": {"heartbeat_interval_ms": 50, **self._welcome_limits},
+                "session": "test",
+            }
+        )
         self.thread.start()
         collector = threading.Thread(target=self._collect, daemon=True)
         collector.start()
@@ -2508,7 +2848,9 @@ def test_the_channel_lock_can_be_taken_again_by_the_thread_that_holds_it():
 
 
 def _reply_to(harness, request):
-    harness.host_out.write_control({"t": "req", "id": 1, "op": "x", "params": {}, **request})
+    harness.host_out.write_control(
+        {"t": "req", "id": 1, "op": "x", "params": {}, **request}
+    )
     assert wait_until(lambda: any(m["t"] == "res" for m in harness.messages))
     return next(m for m in harness.messages if m["t"] == "res")
 
@@ -2518,7 +2860,10 @@ def test_an_inline_result_over_the_request_bound_is_refused_like_a_chunked_one()
     harness.start()
     try:
         reply = _reply_to(harness, {"max_result_bytes": 1000})
-        assert reply["ok"] is False and reply["error"]["code"] == frames.Codes.RESULT_TOO_LARGE
+        assert (
+            reply["ok"] is False
+            and reply["error"]["code"] == frames.Codes.RESULT_TOO_LARGE
+        )
     finally:
         harness.finish()
 
@@ -2531,7 +2876,10 @@ def test_the_bound_counts_the_inline_part_and_the_data_together():
     harness.start()
     try:
         reply = _reply_to(harness, {"max_result_bytes": 1000})
-        assert reply["ok"] is False and reply["error"]["code"] == frames.Codes.RESULT_TOO_LARGE
+        assert (
+            reply["ok"] is False
+            and reply["error"]["code"] == frames.Codes.RESULT_TOO_LARGE
+        )
     finally:
         harness.finish()
 
@@ -2547,21 +2895,33 @@ def test_a_result_within_the_bound_goes_through():
 
 
 def test_a_request_without_a_bound_gets_the_limit_from_the_welcome():
-    harness = ChannelHarness(lambda operation: {"text": "y" * 5000}, welcome_limits={"max_result_bytes": 1000})
+    harness = ChannelHarness(
+        lambda operation: {"text": "y" * 5000},
+        welcome_limits={"max_result_bytes": 1000},
+    )
     harness.start()
     try:
         reply = _reply_to(harness, {})
-        assert reply["ok"] is False and reply["error"]["code"] == frames.Codes.RESULT_TOO_LARGE
+        assert (
+            reply["ok"] is False
+            and reply["error"]["code"] == frames.Codes.RESULT_TOO_LARGE
+        )
     finally:
         harness.finish()
 
 
 def test_a_request_cannot_raise_the_bound_above_the_welcome_limit():
-    harness = ChannelHarness(lambda operation: {"text": "y" * 5000}, welcome_limits={"max_result_bytes": 1000})
+    harness = ChannelHarness(
+        lambda operation: {"text": "y" * 5000},
+        welcome_limits={"max_result_bytes": 1000},
+    )
     harness.start()
     try:
         reply = _reply_to(harness, {"max_result_bytes": 10_000_000})
-        assert reply["ok"] is False and reply["error"]["code"] == frames.Codes.RESULT_TOO_LARGE
+        assert (
+            reply["ok"] is False
+            and reply["error"]["code"] == frames.Codes.RESULT_TOO_LARGE
+        )
     finally:
         harness.finish()
 
@@ -2654,7 +3014,9 @@ def test_run_releases_its_streams_and_reader_while_the_peer_keeps_its_end_open()
     harness = ChannelHarness(lambda operation: {}, heartbeat_interval=0.05)
     harness.start()
     channel = harness.channel
-    assert wait_until(lambda: channel._reader_thread is not None and channel._reader_thread.is_alive())
+    assert wait_until(
+        lambda: channel._reader_thread is not None and channel._reader_thread.is_alive()
+    )
     reader = channel._reader_thread
     try:
         harness.host_out.write_control({"t": "shutdown"})
@@ -2692,13 +3054,19 @@ def no_pipe_select(monkeypatch):
     return _NoSelect
 
 
-def test_the_channel_serves_a_request_and_shuts_down_where_select_cannot_wait_on_pipes(no_pipe_select):
-    harness = ChannelHarness(lambda operation: {"echo": operation.params}, heartbeat_interval=0.05)
+def test_the_channel_serves_a_request_and_shuts_down_where_select_cannot_wait_on_pipes(
+    no_pipe_select,
+):
+    harness = ChannelHarness(
+        lambda operation: {"echo": operation.params}, heartbeat_interval=0.05
+    )
     harness.start()
     channel = harness.channel
     try:
         assert channel._input.interruptible is False
-        harness.host_out.write_control({"t": "req", "id": 1, "op": "x", "params": {"a": 1}})
+        harness.host_out.write_control(
+            {"t": "req", "id": 1, "op": "x", "params": {"a": 1}}
+        )
         assert wait_until(lambda: any(m["t"] == "res" for m in harness.messages))
         reply = next(m for m in harness.messages if m["t"] == "res")
         assert reply["ok"] is True and reply["result"] == {"echo": {"a": 1}}
@@ -2717,7 +3085,9 @@ def test_the_channel_serves_a_request_and_shuts_down_where_select_cannot_wait_on
 
 def test_a_failed_handshake_returns_where_select_cannot_wait_on_pipes(no_pipe_select):
     harness = ChannelHarness(lambda operation: {})
-    harness.host_out.write_control({"t": "reject", "code": "version_mismatch", "message": "no"})
+    harness.host_out.write_control(
+        {"t": "reject", "code": "version_mismatch", "message": "no"}
+    )
     harness.thread.start()
     try:
         harness.thread.join(5)
@@ -2755,7 +3125,9 @@ def _high_fd(fd, floor=1100):
     return high
 
 
-@pytest.mark.skipif(os.name != "posix", reason="descriptor numbers and rlimits are POSIX")
+@pytest.mark.skipif(
+    os.name != "posix", reason="descriptor numbers and rlimits are POSIX"
+)
 def test_the_wakeable_input_works_with_descriptors_past_the_select_limit(monkeypatch):
     import resource
 
@@ -2783,7 +3155,9 @@ def test_the_wakeable_input_works_with_descriptors_past_the_select_limit(monkeyp
             os.write(write_fd, b"abc")
             assert wake.read(10) == b"abc"
             got = []
-            reader = threading.Thread(target=lambda: got.append(wake.read(10)), daemon=True)
+            reader = threading.Thread(
+                target=lambda: got.append(wake.read(10)), daemon=True
+            )
             reader.start()
             time.sleep(0.2)
             assert reader.is_alive()
@@ -2798,7 +3172,9 @@ def test_the_wakeable_input_works_with_descriptors_past_the_select_limit(monkeyp
 
 
 @pytest.mark.skipif(not hasattr(os, "killpg"), reason="process groups are POSIX")
-def test_a_group_is_signalled_once_and_only_while_its_leader_is_unreaped(make_session, monkeypatch):
+def test_a_group_is_signalled_once_and_only_while_its_leader_is_unreaped(
+    make_session, monkeypatch
+):
     session = make_session()
     session.start()
     process = session.process
@@ -2835,7 +3211,9 @@ def test_concurrent_closes_signal_the_group_only_once(make_session, monkeypatch)
         return real(pgid, sig)
 
     monkeypatch.setattr(os, "killpg", recording)
-    threads = [threading.Thread(target=session.close, kwargs={"grace": 2.0}) for _ in range(4)]
+    threads = [
+        threading.Thread(target=session.close, kwargs={"grace": 2.0}) for _ in range(4)
+    ]
     for thread in threads:
         thread.start()
     for thread in threads:
@@ -2847,7 +3225,9 @@ def test_concurrent_closes_signal_the_group_only_once(make_session, monkeypatch)
 
 @pytest.mark.skipif(not hasattr(os, "killpg"), reason="process groups are POSIX")
 @pytest.mark.parametrize("reaper", ["popen", "waitpid"])
-def test_a_worker_reaped_by_someone_else_is_never_signalled(make_session, monkeypatch, reaper):
+def test_a_worker_reaped_by_someone_else_is_never_signalled(
+    make_session, monkeypatch, reaper
+):
     session = make_session()
     session.start()
     process = session.process
@@ -2895,19 +3275,26 @@ class _ReapingProcess:
 
 @pytest.mark.skipif(not hasattr(os, "killpg"), reason="process groups are POSIX")
 @pytest.mark.parametrize("how", ["no-waitid", "waitid-fails"])
-def test_the_group_is_signalled_before_any_poll_that_could_reap_the_leader(monkeypatch, how):
+def test_the_group_is_signalled_before_any_poll_that_could_reap_the_leader(
+    monkeypatch, how
+):
     session = WorkerSession(["worker"])
     process = _ReapingProcess()
-    session._process_mark = session_module._start_mark(process.pid)  # what a spawn records
+    session._process_mark = session_module._start_mark(
+        process.pid
+    )  # what a spawn records
     if how == "no-waitid":
         monkeypatch.delattr(os, "waitid", raising=False)
     else:
+
         def failing(*args, **kwargs):
             raise OSError(22, "invalid argument")
 
         monkeypatch.setattr(os, "waitid", failing, raising=False)
     calls = []
-    monkeypatch.setattr(os, "killpg", lambda pgid, sig: calls.append((pgid, sig, process.returncode)))
+    monkeypatch.setattr(
+        os, "killpg", lambda pgid, sig: calls.append((pgid, sig, process.returncode))
+    )
     session._end_group(process)
     # Signalled while the leader was still unreaped, and nothing polled first.
     assert calls == [(process.pid, signal.SIGKILL, None)]
@@ -2921,10 +3308,13 @@ def test_the_group_is_signalled_before_any_poll_that_could_reap_the_leader(monke
 @pytest.mark.skipif(not hasattr(os, "killpg"), reason="process groups are POSIX")
 @pytest.mark.parametrize("ending", ["close", "worker-exits"])
 @pytest.mark.parametrize("how", ["no-waitid", "waitid-fails"])
-def test_a_surviving_descendant_is_killed_when_the_exit_is_found_without_waitid(make_session, monkeypatch, how, ending):
+def test_a_surviving_descendant_is_killed_when_the_exit_is_found_without_waitid(
+    make_session, monkeypatch, how, ending
+):
     if how == "no-waitid":
         monkeypatch.delattr(os, "waitid", raising=False)
     else:
+
         def failing(*args, **kwargs):
             raise OSError(22, "invalid argument")
 
@@ -2948,10 +3338,14 @@ def test_a_surviving_descendant_is_killed_when_the_exit_is_found_without_waitid(
     # Nothing is left blocked on the pipes the descendant held.
     ours = list(session._threads)
     assert ours
-    assert wait_until(lambda: not [t.name for t in ours if t.is_alive()]), [t.name for t in ours if t.is_alive()]
+    assert wait_until(lambda: not [t.name for t in ours if t.is_alive()]), [
+        t.name for t in ours if t.is_alive()
+    ]
 
 
-def test_a_healthy_worker_is_not_probed_with_signal_zero_where_that_would_kill_it(make_session, monkeypatch):
+def test_a_healthy_worker_is_not_probed_with_signal_zero_where_that_would_kill_it(
+    make_session, monkeypatch
+):
     session = make_session()
     session.start()
     process = session.process
@@ -2960,7 +3354,11 @@ def test_a_healthy_worker_is_not_probed_with_signal_zero_where_that_would_kill_i
     monkeypatch.delattr(os, "waitid", raising=False)
     kills = []
     real_kill = os.kill
-    monkeypatch.setattr(os, "kill", lambda pid, sig: kills.append((pid, sig)) if sig == 0 else real_kill(pid, sig))
+    monkeypatch.setattr(
+        os,
+        "kill",
+        lambda pid, sig: kills.append((pid, sig)) if sig == 0 else real_kill(pid, sig),
+    )
     assert session.alive
     assert session._exited(process) is False
     assert session._wait_exit(process, 0.1) is False
@@ -2971,11 +3369,15 @@ def test_a_healthy_worker_is_not_probed_with_signal_zero_where_that_would_kill_i
     assert process.returncode is None
     monkeypatch.undo()
     assert pid_alive(process.pid)
-    assert session.request("echo", {"still": True}, timeout=5).result["echo"] == {"still": True}
+    assert session.request("echo", {"still": True}, timeout=5).result["echo"] == {
+        "still": True
+    }
 
 
 @pytest.mark.skipif(not hasattr(os, "killpg"), reason="process groups are POSIX")
-def test_close_ends_the_group_where_a_zombie_cannot_be_told_from_a_live_process(make_session, monkeypatch):
+def test_close_ends_the_group_where_a_zombie_cannot_be_told_from_a_live_process(
+    make_session, monkeypatch
+):
     # No waitid, and no /proc: kill(pid, 0) answers yes for a zombie, and for a stranger that took
     # the pid. Nothing else reaps the child, so it is taken for ours and its group is ended.
     monkeypatch.delattr(os, "waitid", raising=False)
@@ -3009,16 +3411,26 @@ def test_run_returns_and_its_threads_leave_while_a_write_is_blocked_on_a_full_pi
     channel = worker_channel.WorkerChannel(
         lambda operation: worker_channel.OperationResult({}, b"x" * (4 * 1024 * 1024)),
         kinds=[{"kind": "translator", "major": 1, "minor": 0}],
-        stdin=os.fdopen(to_worker_r, "rb", buffering=0), stdout=os.fdopen(from_worker_w, "wb"),
-        redirect_stdout=False, heartbeat_interval=30)
+        stdin=os.fdopen(to_worker_r, "rb", buffering=0),
+        stdout=os.fdopen(from_worker_w, "wb"),
+        redirect_stdout=False,
+        heartbeat_interval=30,
+    )
     host_in = os.fdopen(to_worker_w, "wb")
     host_out = frames.FrameWriter(host_in)
     from_worker = os.fdopen(from_worker_r, "rb")
     status = []
     runner = threading.Thread(target=lambda: status.append(channel.run()), daemon=True)
     try:
-        host_out.write_control({"t": "welcome", "protocol": {"major": 2, "minor": 0}, "kind": None,
-                                "limits": {"heartbeat_interval_ms": 30000}, "session": "t"})
+        host_out.write_control(
+            {
+                "t": "welcome",
+                "protocol": {"major": 2, "minor": 0},
+                "kind": None,
+                "limits": {"heartbeat_interval_ms": 30000},
+                "session": "t",
+            }
+        )
         runner.start()
         # Read the hello and then never read again: the pipe fills up.
         hello = frames.FrameReader(from_worker).read_frame()
@@ -3054,7 +3466,9 @@ def test_the_wakeable_input_is_used_on_posix():
 
 def test_a_failed_handshake_also_releases_the_streams():
     harness = ChannelHarness(lambda operation: {})
-    harness.host_out.write_control({"t": "reject", "code": "version_mismatch", "message": "no"})
+    harness.host_out.write_control(
+        {"t": "reject", "code": "version_mismatch", "message": "no"}
+    )
     harness.thread.start()
     try:
         harness.thread.join(5)
@@ -3076,7 +3490,7 @@ def recording_outbox(session):
     real_put = session._outbox.put_nowait
 
     def record(data):
-        queued.append(json.loads(data[frames.HEADER.size:])["t"])
+        queued.append(json.loads(data[frames.HEADER.size :])["t"])
         real_put(data)
 
     session._outbox.put_nowait = record
@@ -3090,7 +3504,7 @@ def test_a_request_cannot_be_queued_ahead_of_the_welcome(make_session):
     in_welcome = threading.Event()
 
     def slow_welcome(data):
-        if json.loads(data[frames.HEADER.size:])["t"] == frames.WELCOME:
+        if json.loads(data[frames.HEADER.size :])["t"] == frames.WELCOME:
             in_welcome.set()
             time.sleep(0.4)
         return real_put(data)
@@ -3124,7 +3538,7 @@ def test_nothing_is_published_when_the_welcome_could_not_be_queued(make_session)
     real_put = session._put
 
     def refuse_welcome(data):
-        if json.loads(data[frames.HEADER.size:])["t"] == frames.WELCOME:
+        if json.loads(data[frames.HEADER.size :])["t"] == frames.WELCOME:
             return session_module._FULL
         return real_put(data)
 
@@ -3138,7 +3552,9 @@ def test_nothing_is_published_when_the_welcome_could_not_be_queued(make_session)
 def test_close_during_the_handshake_queues_no_frame_ahead_of_the_welcome(tmp_path):
     script = tmp_path / "silent.py"
     script.write_text("import time\ntime.sleep(30)\n", encoding="utf-8")
-    session = WorkerSession([sys.executable, "-B", str(script)], limits=fast_limits(handshake_timeout=20.0))
+    session = WorkerSession(
+        [sys.executable, "-B", str(script)], limits=fast_limits(handshake_timeout=20.0)
+    )
     queued = recording_outbox(session)
     outcome = []
 
@@ -3202,7 +3618,9 @@ def test_a_cancel_stops_a_result_that_is_being_streamed():
         assert 1 not in harness.channel._operations
         assert 1 in harness.channel._transmitting
         harness.host_out.write_control({"t": "cancel", "id": 1, "reason": "enough"})
-        assert wait_until(lambda: any(m["t"] == "res" for m in harness.messages), timeout=8)
+        assert wait_until(
+            lambda: any(m["t"] == "res" for m in harness.messages), timeout=8
+        )
         reply = next(m for m in harness.messages if m["t"] == "res")
         assert reply["ok"] is False and reply["error"]["code"] == frames.Codes.CANCELLED
         assert len(worker.written) < 6
@@ -3219,19 +3637,37 @@ def test_a_slot_is_free_for_the_next_request_while_a_result_streams():
     try:
         harness.host_out.write_control({"t": "req", "id": 1, "op": "big", "params": {}})
         assert worker.first_chunk.wait(5)
-        harness.host_out.write_control({"t": "req", "id": 2, "op": "quick", "params": {}})
-        assert wait_until(lambda: any(m["t"] == "res" and m["id"] == 2 for m in harness.messages), timeout=8)
+        harness.host_out.write_control(
+            {"t": "req", "id": 2, "op": "quick", "params": {}}
+        )
+        assert wait_until(
+            lambda: any(m["t"] == "res" and m["id"] == 2 for m in harness.messages),
+            timeout=8,
+        )
         second = next(m for m in harness.messages if m["t"] == "res" and m["id"] == 2)
         assert second["ok"] is True
         # A reused id is still refused while the first one is on the wire.
-        harness.host_out.write_control({"t": "req", "id": 1, "op": "quick", "params": {}})
+        harness.host_out.write_control(
+            {"t": "req", "id": 1, "op": "quick", "params": {}}
+        )
         assert wait_until(
-            lambda: any(m["t"] == "res" and m["id"] == 1 and not m["ok"] for m in harness.messages), timeout=8)
-        refused = next(m for m in harness.messages if m["t"] == "res" and m["id"] == 1 and not m["ok"])
+            lambda: any(
+                m["t"] == "res" and m["id"] == 1 and not m["ok"]
+                for m in harness.messages
+            ),
+            timeout=8,
+        )
+        refused = next(
+            m
+            for m in harness.messages
+            if m["t"] == "res" and m["id"] == 1 and not m["ok"]
+        )
         assert refused["error"]["code"] == frames.Codes.INVALID_REQUEST
         # The first stream was held the whole time: it is still on the wire.
         assert 1 in harness.channel._transmitting
-        assert not any(m["t"] == "res" and m["id"] == 1 and m["ok"] for m in harness.messages)
+        assert not any(
+            m["t"] == "res" and m["id"] == 1 and m["ok"] for m in harness.messages
+        )
     finally:
         worker.release.set()
         harness.finish()
@@ -3239,8 +3675,11 @@ def test_a_slot_is_free_for_the_next_request_while_a_result_streams():
 
 def test_a_session_cancels_a_streaming_result_inside_the_grace(tmp_path):
     session = WorkerSession(
-        fake_worker_command(), env=fake_worker_env(), kind="translator",
-        limits=fast_limits(cancel_grace=5.0))
+        fake_worker_command(),
+        env=fake_worker_env(),
+        kind="translator",
+        limits=fast_limits(cancel_grace=5.0),
+    )
     session.start()
     received = []
     real_on_data = session._on_data
@@ -3254,7 +3693,10 @@ def test_a_session_cancels_a_streaming_result_inside_the_grace(tmp_path):
     try:
         process = session.process
         handle = session.submit(
-            "chunks", {"size": frames.DEFAULT_CHUNK_BYTES * 3, "pause_file": str(paused)}, timeout=30)
+            "chunks",
+            {"size": frames.DEFAULT_CHUNK_BYTES * 3, "pause_file": str(paused)},
+            timeout=30,
+        )
         # The worker has sent one chunk and waits for a cancel before the next.
         assert wait_until(paused.exists, timeout=8)
         handle.cancel("enough")
@@ -3284,15 +3726,22 @@ def test_shutdown_drains_for_the_graced_time_the_host_asked_for():
         harness.host_out.write_control({"t": "req", "id": 1, "op": "x", "params": {}})
         assert wait_until(lambda: 1 in harness.channel._operations)
         harness.host_out.write_control({"t": "shutdown", "grace_ms": 10_000})
-        assert wait_until(lambda: any(m["t"] == "call" for m in harness.messages), timeout=12)
+        assert wait_until(
+            lambda: any(m["t"] == "call" for m in harness.messages), timeout=12
+        )
         call = next(m for m in harness.messages if m["t"] == "call")
-        harness.host_out.write_control({"t": "ack", "cid": call["cid"], "ok": True, "result": {"settled": True}})
-        assert wait_until(lambda: any(m["t"] == "bye" for m in harness.messages), timeout=8)
+        harness.host_out.write_control(
+            {"t": "ack", "cid": call["cid"], "ok": True, "result": {"settled": True}}
+        )
+        assert wait_until(
+            lambda: any(m["t"] == "bye" for m in harness.messages), timeout=8
+        )
         assert usage == [{"settled": True}]
         reply = next(m for m in harness.messages if m["t"] == "res")
         assert reply["id"] == 1 and reply["ok"] is True
         assert harness.messages.index(reply) < next(
-            i for i, m in enumerate(harness.messages) if m["t"] == "bye")
+            i for i, m in enumerate(harness.messages) if m["t"] == "bye"
+        )
     finally:
         harness.finish()
 
@@ -3315,7 +3764,9 @@ def test_shutdown_without_a_grace_uses_the_channels_own_budget():
         harness.finish()
 
 
-@pytest.mark.parametrize("grace_ms", [-1, True, "5000", 1.5, frames.MAX_SHUTDOWN_GRACE_MS + 1])
+@pytest.mark.parametrize(
+    "grace_ms", [-1, True, "5000", 1.5, frames.MAX_SHUTDOWN_GRACE_MS + 1]
+)
 def test_a_shutdown_grace_outside_its_bounds_is_malformed(grace_ms):
     with pytest.raises(frames.MalformedFrame):
         frames.validate_message({"t": "shutdown", "grace_ms": grace_ms}, "host")
@@ -3328,7 +3779,9 @@ def test_a_shutdown_grace_outside_its_bounds_is_malformed(grace_ms):
 
 
 @pytest.mark.parametrize("label", ["reader", "stderr", "writer", "watchdog"])
-def test_a_thread_that_cannot_start_leaves_nothing_behind(make_session, monkeypatch, label):
+def test_a_thread_that_cannot_start_leaves_nothing_behind(
+    make_session, monkeypatch, label
+):
     session = make_session()
     real_start = threading.Thread.start
 
@@ -3346,7 +3799,9 @@ def test_a_thread_that_cannot_start_leaves_nothing_behind(make_session, monkeypa
     assert not pid_alive(process.pid)
     assert not session.alive
     assert process.stdin.closed and process.stdout.closed and process.stderr.closed
-    assert wait_until(lambda: not [t for t in threading.enumerate() if t.name.startswith("worker-")])
+    assert wait_until(
+        lambda: not [t for t in threading.enumerate() if t.name.startswith("worker-")]
+    )
 
 
 def test_a_reader_that_cannot_be_built_leaves_nothing_behind(make_session, monkeypatch):
@@ -3365,7 +3820,9 @@ def test_a_reader_that_cannot_be_built_leaves_nothing_behind(make_session, monke
     assert not session.alive
 
 
-def test_a_host_call_whose_thread_cannot_start_is_answered_and_gives_its_slot_back(make_session, monkeypatch):
+def test_a_host_call_whose_thread_cannot_start_is_answered_and_gives_its_slot_back(
+    make_session, monkeypatch
+):
     session = make_session(host_calls={"h": lambda call: {}})
     session.start()
     real_start = threading.Thread.start
@@ -3395,9 +3852,15 @@ def test_a_channel_whose_reader_thread_cannot_start_stops_its_heartbeat(monkeypa
         return real_start(self)
 
     monkeypatch.setattr(threading.Thread, "start", start)
-    harness.host_out.write_control({
-        "t": "welcome", "protocol": {"major": 2, "minor": 0}, "kind": None,
-        "limits": {"heartbeat_interval_ms": 50}, "session": "test"})
+    harness.host_out.write_control(
+        {
+            "t": "welcome",
+            "protocol": {"major": 2, "minor": 0},
+            "kind": None,
+            "limits": {"heartbeat_interval_ms": 50},
+            "session": "test",
+        }
+    )
     harness.thread.start()
     try:
         harness.thread.join(5)
@@ -3443,8 +3906,17 @@ def test_frame_validation_refuses_secrets_that_are_not_a_flat_text_mapping(secre
 
 def test_frame_validation_accepts_flat_text_secrets_and_none():
     for secrets in ({}, {"a": "x", "b": "line1\nline2"}, None):
-        message = {"t": frames.REQ, "id": 1, "op": "x", "params": {}, "secrets": secrets}
-        assert frames.decode_control(json.dumps(message).encode(), "host")["secrets"] == secrets
+        message = {
+            "t": frames.REQ,
+            "id": 1,
+            "op": "x",
+            "params": {},
+            "secrets": secrets,
+        }
+        assert (
+            frames.decode_control(json.dumps(message).encode(), "host")["secrets"]
+            == secrets
+        )
 
 
 def test_a_secret_that_is_not_text_never_reaches_the_worker_unredacted(session):
@@ -3470,7 +3942,10 @@ time.sleep(30)
 
 def test_a_raw_oversized_error_reply_is_cut_after_redaction(tmp_path):
     secret = "sk-oversize-0123456789"
-    body = with_reader("SECRET = %r" % secret + OVERSIZED_ERROR % {"message": session_module._MESSAGE_LIMIT})
+    body = with_reader(
+        "SECRET = %r" % secret
+        + OVERSIZED_ERROR % {"message": session_module._MESSAGE_LIMIT}
+    )
     session = hostile_session(tmp_path, body)
     try:
         session.start()
@@ -3481,7 +3956,11 @@ def test_a_raw_oversized_error_reply_is_cut_after_redaction(tmp_path):
         assert len(error.class_name) <= session_module._CLASS_NAME_LIMIT
         assert len(error.traceback) <= session_module._TRACEBACK_LIMIT
         for text in (str(error), error.class_name, error.traceback):
-            assert secret not in text and secret[:8] not in text and secret[-8:] not in text
+            assert (
+                secret not in text
+                and secret[:8] not in text
+                and secret[-8:] not in text
+            )
     finally:
         session.close(grace=0.3)
 
@@ -3489,13 +3968,16 @@ def test_a_raw_oversized_error_reply_is_cut_after_redaction(tmp_path):
 def test_a_secret_straddling_the_cut_is_replaced_whole(tmp_path):
     secret = "sk-straddle-0123456789"
     cut = session_module._MESSAGE_LIMIT
-    body = with_reader("""
+    body = with_reader(
+        """
     SECRET = %r
     rid = next_request()
     out.write_control({"t": "res", "id": rid, "ok": False, "error": {
         "code": "plugin_error", "message": "m" * (%d - 5) + SECRET + "tail"}})
     time.sleep(30)
-    """ % (secret, cut))
+    """
+        % (secret, cut)
+    )
     session = hostile_session(tmp_path, body)
     try:
         session.start()
@@ -3549,7 +4031,8 @@ def test_progress_heartbeat_and_sandbox_fields_are_bounded(tmp_path):
 
 def test_the_hello_description_is_bounded(tmp_path):
     script = tmp_path / "bighello.py"
-    script.write_text(textwrap.dedent("""
+    script.write_text(
+        textwrap.dedent("""
         import sys, time
         sys.path.insert(0, %r)
         import frames
@@ -3559,8 +4042,13 @@ def test_the_hello_description_is_bounded(tmp_path):
                            "worker": {"name": "w" * 20000, "list": list(range(2000))}})
         inp.read_frame()
         time.sleep(30)
-    """) % str(RUNTIME_DIR), encoding="utf-8")
-    session = WorkerSession([sys.executable, "-B", str(script)], limits=fast_limits(heartbeat_timeout=30.0))
+    """)
+        % str(RUNTIME_DIR),
+        encoding="utf-8",
+    )
+    session = WorkerSession(
+        [sys.executable, "-B", str(script)], limits=fast_limits(heartbeat_timeout=30.0)
+    )
     try:
         welcome = session.start()
         assert len(welcome.worker["name"]) <= session_module._FIELD_LIMIT
@@ -3597,7 +4085,11 @@ def spellings(secret):
 
 
 def spelled_in(secret, texts):
-    return sorted(form for form in spellings(secret) if form and any(form in text for text in texts))
+    return sorted(
+        form
+        for form in spellings(secret)
+        if form and any(form in text for text in texts)
+    )
 
 
 def raisers(secret):
@@ -3609,8 +4101,12 @@ def raisers(secret):
         "fstring": lambda: ValueError(f"cannot use {secret!r} here"),
         "ascii": lambda: ValueError(ascii(secret)),
         "json": lambda: ValueError(json.dumps({"key": secret})),
-        "url": lambda: ValueError("GET /x?k=" + urllib.parse.quote(secret, safe="") + " failed"),
-        "url-plus": lambda: ValueError("GET /x?k=" + urllib.parse.quote_plus(secret) + " failed"),
+        "url": lambda: ValueError(
+            "GET /x?k=" + urllib.parse.quote(secret, safe="") + " failed"
+        ),
+        "url-plus": lambda: ValueError(
+            "GET /x?k=" + urllib.parse.quote_plus(secret) + " failed"
+        ),
     }
 
 
@@ -3623,11 +4119,17 @@ def test_a_worker_error_reply_hides_every_escaped_spelling_of_a_secret(secret, h
     harness = ChannelHarness(handler)
     harness.start()
     try:
-        harness.host_out.write_control({"t": "req", "id": 1, "op": "x", "params": {}, "secrets": {"key": secret}})
+        harness.host_out.write_control(
+            {"t": "req", "id": 1, "op": "x", "params": {}, "secrets": {"key": secret}}
+        )
         assert wait_until(lambda: any(m["t"] == "res" for m in harness.messages))
         error = next(m for m in harness.messages if m["t"] == "res")["error"]
         assert error["code"] == frames.Codes.PLUGIN_ERROR
-        texts = [error["message"], error.get("traceback", ""), error.get("class_name", "")]
+        texts = [
+            error["message"],
+            error.get("traceback", ""),
+            error.get("class_name", ""),
+        ]
         assert spelled_in(secret, texts) == []
     finally:
         harness.finish()
@@ -3641,7 +4143,9 @@ def test_a_secret_spelled_out_in_a_worker_error_reply_is_cut_before_the_limit(se
     harness = ChannelHarness(handler)
     harness.start()
     try:
-        harness.host_out.write_control({"t": "req", "id": 1, "op": "x", "params": {}, "secrets": {"key": secret}})
+        harness.host_out.write_control(
+            {"t": "req", "id": 1, "op": "x", "params": {}, "secrets": {"key": secret}}
+        )
         assert wait_until(lambda: any(m["t"] == "res" for m in harness.messages))
         error = next(m for m in harness.messages if m["t"] == "res")["error"]
         assert len(error["message"]) <= 4096
@@ -3651,7 +4155,8 @@ def test_a_secret_spelled_out_in_a_worker_error_reply_is_cut_before_the_limit(se
 
 
 def escaped_error_script(secret):
-    return with_reader("""
+    return with_reader(
+        """
     import json, urllib.parse
     SECRET = %r
     rid = next_request()
@@ -3661,11 +4166,15 @@ def escaped_error_script(secret):
         "code": "plugin_error", "message": " | ".join(spelled), "class_name": spelled[0],
         "traceback": "\\n".join(spelled)}})
     time.sleep(30)
-    """ % secret)
+    """
+        % secret
+    )
 
 
 @pytest.mark.parametrize("secret", ESCAPED_SECRETS)
-def test_the_host_hides_every_escaped_spelling_of_a_secret_in_a_worker_error(tmp_path, secret):
+def test_the_host_hides_every_escaped_spelling_of_a_secret_in_a_worker_error(
+    tmp_path, secret
+):
     session = hostile_session(tmp_path, escaped_error_script(secret))
     try:
         session.start()
@@ -3679,14 +4188,17 @@ def test_the_host_hides_every_escaped_spelling_of_a_secret_in_a_worker_error(tmp
 
 def test_the_host_hides_an_escaped_secret_in_progress_and_stderr(tmp_path):
     secret = "pa\\ss\twd'9"
-    body = with_reader("""
+    body = with_reader(
+        """
     SECRET = %r
     rid = next_request()
     print(repr(SECRET), file=sys.stderr, flush=True)
     out.write_control({"t": "progress", "id": rid, "message": repr(SECRET), "data": {"k": [ascii(SECRET)]}})
     out.write_control({"t": "res", "id": rid, "ok": True, "result": {}})
     time.sleep(30)
-    """ % secret)
+    """
+        % secret
+    )
     lines, seen = [], []
     session = hostile_session(tmp_path, body)
     session._on_stderr = lines.append
@@ -3715,12 +4227,15 @@ def test_secret_spellings_do_not_count_against_the_distinct_secret_limit(make_se
 
 # A handler that exits the interpreter's way
 
+
 def op_message(op_id, op="x", **extra):
     return dict({"t": "req", "id": op_id, "op": op, "params": {}}, **extra)
 
 
 def reply_for(harness, op_id):
-    assert wait_until(lambda: any(m["t"] == "res" and m["id"] == op_id for m in harness.messages))
+    assert wait_until(
+        lambda: any(m["t"] == "res" and m["id"] == op_id for m in harness.messages)
+    )
     return next(m for m in harness.messages if m["t"] == "res" and m["id"] == op_id)
 
 
@@ -3738,7 +4253,11 @@ def test_a_handler_that_calls_sys_exit_gets_an_error_reply_and_frees_its_slot():
         assert reply["ok"] is False
         assert reply["error"]["code"] == frames.Codes.PLUGIN_ERROR
         assert reply["error"]["class_name"] == "SystemExit"
-        assert wait_until(lambda: not harness.channel._operations and not harness.channel._transmitting)
+        assert wait_until(
+            lambda: (
+                not harness.channel._operations and not harness.channel._transmitting
+            )
+        )
         # One slot, and the channel is still serving: the exit ended that request only.
         harness.host_out.write_control(op_message(2))
         assert reply_for(harness, 2)["result"] == {"fine": 2}
@@ -3760,26 +4279,40 @@ def test_a_handler_that_raises_a_base_exception_subclass_is_answered():
         harness.host_out.write_control(op_message(1))
         reply = reply_for(harness, 1)
         assert reply["ok"] is False and reply["error"]["class_name"] == "Stop"
-        assert wait_until(lambda: not harness.channel._operations and not harness.channel._transmitting)
+        assert wait_until(
+            lambda: (
+                not harness.channel._operations and not harness.channel._transmitting
+            )
+        )
     finally:
         harness.finish()
 
 
 def test_a_sys_exit_inside_a_streamed_reply_is_answered_and_forgotten(monkeypatch):
-    harness = ChannelHarness(lambda operation: worker_channel.OperationResult({}, b"payload"))
-    monkeypatch.setattr(harness.channel._writer, "write_data", lambda *a, **k: sys.exit(2))
+    harness = ChannelHarness(
+        lambda operation: worker_channel.OperationResult({}, b"payload")
+    )
+    monkeypatch.setattr(
+        harness.channel._writer, "write_data", lambda *a, **k: sys.exit(2)
+    )
     harness.start()
     try:
         harness.host_out.write_control(op_message(1))
         reply = reply_for(harness, 1)
         assert reply["ok"] is False and reply["error"]["class_name"] == "SystemExit"
-        assert wait_until(lambda: not harness.channel._operations and not harness.channel._transmitting)
+        assert wait_until(
+            lambda: (
+                not harness.channel._operations and not harness.channel._transmitting
+            )
+        )
     finally:
         harness.finish()
 
 
 @pytest.mark.parametrize("exit_type", [KeyboardInterrupt, GeneratorExit])
-def test_an_interrupt_in_a_handler_is_answered_then_raised_again_after_cleanup(exit_type):
+def test_an_interrupt_in_a_handler_is_answered_then_raised_again_after_cleanup(
+    exit_type,
+):
     def handler(operation):
         raise exit_type()
 
@@ -3791,7 +4324,9 @@ def test_an_interrupt_in_a_handler_is_answered_then_raised_again_after_cleanup(e
         with pytest.raises(exit_type):
             harness.channel._run_operation(operation)
         reply = reply_for(harness, 1)
-        assert reply["ok"] is False and reply["error"]["class_name"] == exit_type.__name__
+        assert (
+            reply["ok"] is False and reply["error"]["class_name"] == exit_type.__name__
+        )
         assert not harness.channel._operations and not harness.channel._transmitting
     finally:
         harness.finish()
@@ -3799,7 +4334,9 @@ def test_an_interrupt_in_a_handler_is_answered_then_raised_again_after_cleanup(e
 
 @pytest.mark.parametrize("exit_type", [KeyboardInterrupt, GeneratorExit])
 @pytest.mark.parametrize("where", ["error-text", "result"])
-def test_an_interrupt_while_building_the_reply_still_ends_in_a_terminal_reply(exit_type, where):
+def test_an_interrupt_while_building_the_reply_still_ends_in_a_terminal_reply(
+    exit_type, where
+):
     class BadText(Exception):
         def __str__(self):
             raise exit_type()
@@ -3833,7 +4370,9 @@ def test_an_interrupt_while_building_the_reply_still_ends_in_a_terminal_reply(ex
         harness.finish()
 
 
-def test_an_operation_that_cannot_even_get_its_fixed_reply_closes_the_channel(monkeypatch):
+def test_an_operation_that_cannot_even_get_its_fixed_reply_closes_the_channel(
+    monkeypatch,
+):
     class BadText(Exception):
         def __str__(self):
             raise KeyboardInterrupt()
@@ -3847,7 +4386,11 @@ def test_an_operation_that_cannot_even_get_its_fixed_reply_closes_the_channel(mo
         operation = worker_channel.Operation(harness.channel, op_message(1))
         harness.channel._operations[1] = operation
         # Every write fails: the only honest thing left is to end the channel.
-        monkeypatch.setattr(harness.channel, "_send", lambda message: (_ for _ in ()).throw(KeyboardInterrupt()))
+        monkeypatch.setattr(
+            harness.channel,
+            "_send",
+            lambda message: (_ for _ in ()).throw(KeyboardInterrupt()),
+        )
         with pytest.raises(KeyboardInterrupt):
             harness.channel._run_operation(operation)
         assert harness.channel._closed.is_set()
@@ -3869,7 +4412,9 @@ def test_a_heartbeat_thread_that_dies_ends_the_channel(monkeypatch):
         harness.finish()
 
 
-def test_a_reader_thread_that_hits_a_system_exit_ends_the_channel_with_a_failure(monkeypatch):
+def test_a_reader_thread_that_hits_a_system_exit_ends_the_channel_with_a_failure(
+    monkeypatch,
+):
     harness = ChannelHarness(lambda operation: {})
     harness.start()
     monkeypatch.setattr(harness.channel, "_dispatch", lambda message: sys.exit(1))
@@ -3883,12 +4428,16 @@ def test_a_reader_thread_that_hits_a_system_exit_ends_the_channel_with_a_failure
 
 
 def test_a_host_call_handler_that_calls_sys_exit_fails_that_call_only(make_session):
-    session = make_session(host_calls={"quit": lambda call: sys.exit(1), "good": lambda call: {"ok": 1}})
+    session = make_session(
+        host_calls={"quit": lambda call: sys.exit(1), "good": lambda call: {"ok": 1}}
+    )
     session.start()
     with pytest.raises(RequestFailed) as caught:
         session.request("call", {"name": "quit"}, timeout=5)
     assert caught.value.code == frames.Codes.HOST_CALL_FAILED
-    assert session.request("call", {"name": "good"}, timeout=5).result["ack"] == {"ok": 1}
+    assert session.request("call", {"name": "good"}, timeout=5).result["ack"] == {
+        "ok": 1
+    }
     assert wait_until(lambda: not session._call_queues and session._call_pending == 0)
 
 
@@ -3905,8 +4454,12 @@ def test_callbacks_that_call_sys_exit_do_not_stop_the_session(make_session):
 
     session = make_session(on_stderr=stderr_exit, on_event=event_exit)
     session.start()
-    assert session.request("progress_secret", secrets={"key": "sk-abc-123"},
-                           on_progress=lambda message: sys.exit(1), timeout=5)
+    assert session.request(
+        "progress_secret",
+        secrets={"key": "sk-abc-123"},
+        on_progress=lambda message: sys.exit(1),
+        timeout=5,
+    )
     with pytest.raises(RequestFailed):
         session.request("blocked", timeout=5)
     session.request("leak", secrets={"key": PEM_SECRET}, timeout=5)
@@ -3927,12 +4480,19 @@ def test_a_writer_that_exits_the_thread_ends_the_session(tmp_path):
             return self._stream.write(data)
 
     def spawn():
-        process = subprocess.Popen([sys.executable, "-B", str(script)], stdin=subprocess.PIPE,
-                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
+        process = subprocess.Popen(
+            [sys.executable, "-B", str(script)],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            start_new_session=True,
+        )
         process.stdin = ExitsOnSecondWrite(process.stdin)
         return process
 
-    session = WorkerSession(spawn=spawn, limits=fast_limits(max_in_flight=16, heartbeat_timeout=30.0))
+    session = WorkerSession(
+        spawn=spawn, limits=fast_limits(max_in_flight=16, heartbeat_timeout=30.0)
+    )
     try:
         session.start()
         with pytest.raises(SessionError):
@@ -3953,6 +4513,7 @@ def test_a_watchdog_that_exits_the_thread_ends_the_session(make_session, monkeyp
 
 
 # A rejection reaches the worker before the worker is ended
+
 
 class _SlowStdin:
     """A worker stdin that is slow to take a frame and notes each frame it took whole."""
@@ -3978,23 +4539,34 @@ class _SlowStdin:
 
 def test_a_rejected_worker_receives_the_rejection_before_it_is_ended(tmp_path):
     script = tmp_path / "rejected.py"
-    script.write_text(textwrap.dedent("""
+    script.write_text(
+        textwrap.dedent("""
         import sys, time
         sys.path.insert(0, %r)
         import frames
         out = frames.FrameWriter(sys.stdout.buffer)
         out.write_control({"t": "hello", "protocols": [{"major": 2, "minor": 0}], "kinds": []})
         time.sleep(30)
-    """) % str(RUNTIME_DIR), encoding="utf-8")
+    """)
+        % str(RUNTIME_DIR),
+        encoding="utf-8",
+    )
     delivered = []
 
     def spawn():
-        process = subprocess.Popen([sys.executable, "-B", str(script)], stdin=subprocess.PIPE,
-                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
+        process = subprocess.Popen(
+            [sys.executable, "-B", str(script)],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            start_new_session=True,
+        )
         process.stdin = _SlowStdin(process.stdin, delivered)
         return process
 
-    session = WorkerSession(spawn=spawn, kind="translator", limits=fast_limits(heartbeat_timeout=30.0))
+    session = WorkerSession(
+        spawn=spawn, kind="translator", limits=fast_limits(heartbeat_timeout=30.0)
+    )
     try:
         with pytest.raises(HandshakeError) as caught:
             session.start()
@@ -4003,7 +4575,10 @@ def test_a_rejected_worker_receives_the_rejection_before_it_is_ended(tmp_path):
         assert len(delivered) == 1
         ftype, body = frames.FrameReader(io.BytesIO(delivered[0])).read_frame()
         message = frames.decode_control(body, "host")
-        assert message["t"] == frames.REJECT and message["code"] == frames.Codes.VERSION_MISMATCH
+        assert (
+            message["t"] == frames.REJECT
+            and message["code"] == frames.Codes.VERSION_MISMATCH
+        )
     finally:
         session.close(grace=0.3)
 
@@ -4027,12 +4602,18 @@ def test_a_stray_thread_cannot_act_for_an_operation_that_has_returned():
             operation.call("checkpoint", {})
         assert caught.value.code == frames.Codes.INVALID_REQUEST
         time.sleep(0.3)
-        assert [m["t"] for m in harness.messages if m["t"] in ("progress", "call", "sandbox_blocked")] == []
+        assert [
+            m["t"]
+            for m in harness.messages
+            if m["t"] in ("progress", "call", "sandbox_blocked")
+        ] == []
     finally:
         harness.finish()
 
 
-def test_a_group_found_gone_after_the_session_ended_it_is_not_reported_lost(monkeypatch):
+def test_a_group_found_gone_after_the_session_ended_it_is_not_reported_lost(
+    monkeypatch,
+):
     """Our own reap makes the leader vanish; only a reap by somebody else loses the group."""
     session = WorkerSession(["worker"])
     process = _ReapingProcess()
@@ -4056,7 +4637,14 @@ def test_a_group_found_gone_after_the_session_ended_it_is_not_reported_lost(monk
 def _launcher_session(tmp_path, config=None, **kwargs):
     """A session whose worker is the real sandbox launcher around the fake worker."""
     from provider_hub.runtime import testing
-    from provider_hub.sandbox import Limits, RuntimeSpec, SandboxPolicy, SandboxProbe, clean_env, spawn_worker
+    from provider_hub.sandbox import (
+        Limits,
+        RuntimeSpec,
+        SandboxPolicy,
+        SandboxProbe,
+        clean_env,
+        spawn_worker,
+    )
 
     data = tmp_path / "data"
     data.mkdir(exist_ok=True)
@@ -4065,22 +4653,40 @@ def _launcher_session(tmp_path, config=None, **kwargs):
     declared = SandboxProbe(abi=0, verified=False, reason="test: declared mode")
 
     def spawn():
-        policy = SandboxPolicy.for_interpreter(sys.executable, read_only=[runtime_dir], read_write=[data])
+        policy = SandboxPolicy.for_interpreter(
+            sys.executable, read_only=[runtime_dir], read_write=[data]
+        )
         spec = RuntimeSpec(
-            interpreter=command[0], args=tuple(command[1:]), cwd=str(data),
-            env=clean_env(home=data, tmpdir=data, extra=fake_worker_env(**(config or {}))),
-            policy=policy, limits=Limits(), term_grace=1.0)
+            interpreter=command[0],
+            args=tuple(command[1:]),
+            cwd=str(data),
+            env=clean_env(
+                home=data, tmpdir=data, extra=fake_worker_env(**(config or {}))
+            ),
+            policy=policy,
+            limits=Limits(),
+            term_grace=1.0,
+        )
         return spawn_worker(spec, probe=declared)
 
-    return WorkerSession(spawn=spawn, kind="translator", limits=fast_limits(**kwargs), name="launcher-session")
+    return WorkerSession(
+        spawn=spawn,
+        kind="translator",
+        limits=fast_limits(**kwargs),
+        name="launcher-session",
+    )
 
 
-linux_only = pytest.mark.skipif(not sys.platform.startswith("linux"), reason="the launcher is Linux only")
+linux_only = pytest.mark.skipif(
+    not sys.platform.startswith("linux"), reason="the launcher is Linux only"
+)
 
 
 @linux_only
 @pytest.mark.parametrize("ending", ["close", "ignored-cancel"])
-def test_a_launcher_worker_is_ended_by_the_launcher_not_by_a_group_kill(tmp_path, monkeypatch, ending):
+def test_a_launcher_worker_is_ended_by_the_launcher_not_by_a_group_kill(
+    tmp_path, monkeypatch, ending
+):
     """The launcher's own cleanup must finish: it reaches a child that left the group with setsid."""
     session = _launcher_session(tmp_path, {"stubborn": True})
     session.start()
@@ -4089,15 +4695,21 @@ def test_a_launcher_worker_is_ended_by_the_launcher_not_by_a_group_kill(tmp_path
     assert pid_alive(child)
     kills = []
     real = os.killpg
-    monkeypatch.setattr(os, "killpg", lambda pgid, sig: (kills.append((pgid, sig)), real(pgid, sig))[1])
+    monkeypatch.setattr(
+        os, "killpg", lambda pgid, sig: (kills.append((pgid, sig)), real(pgid, sig))[1]
+    )
     if ending == "close":
         session.close(grace=0.3)
     else:
-        handle = session.submit("sleep", {"seconds": 30, "ignore_cancel": True}, timeout=0.3)
+        handle = session.submit(
+            "sleep", {"seconds": 30, "ignore_cancel": True}, timeout=0.3
+        )
         with pytest.raises(RequestTimeout):
             handle.wait()
         session.close(grace=0.3)
-    assert wait_until(lambda: not pid_alive(child), timeout=10), "the setsid child outlived the session"
+    assert wait_until(lambda: not pid_alive(child), timeout=10), (
+        "the setsid child outlived the session"
+    )
     # The launcher left on its own after its cleanup; nobody killed it first.
     assert launcher.returncode is not None and launcher.returncode != -signal.SIGKILL
     assert (launcher.pid, signal.SIGKILL) not in kills
@@ -4156,8 +4768,12 @@ class _GroupSignallingProcess(_OwnTreeProcess):
 
 
 @pytest.mark.skipif(not hasattr(os, "killpg"), reason="process groups are POSIX")
-@pytest.mark.parametrize("answer,expected", [(True, True), (None, True), (False, False)])
-def test_a_process_with_its_own_group_signal_is_asked_to_send_it(monkeypatch, answer, expected):
+@pytest.mark.parametrize(
+    "answer,expected", [(True, True), (None, True), (False, False)]
+)
+def test_a_process_with_its_own_group_signal_is_asked_to_send_it(
+    monkeypatch, answer, expected
+):
     session = WorkerSession(["worker"])
     process = _GroupSignallingProcess(answer)
     calls = []
@@ -4171,11 +4787,15 @@ def test_a_process_with_its_own_group_signal_is_asked_to_send_it(monkeypatch, an
     assert process.signals == [signal.SIGTERM]
 
 
-def test_a_done_callback_runs_once_whether_it_was_added_before_or_after_the_finish(session):
+def test_a_done_callback_runs_once_whether_it_was_added_before_or_after_the_finish(
+    session,
+):
     handle = session.submit("sleep", {"seconds": 0.3})
     early, late, broken = [], [], []
     handle.add_done_callback(lambda: early.append(handle.done()))
-    handle.add_done_callback(lambda: broken.append(1) or (_ for _ in ()).throw(RuntimeError("boom")))
+    handle.add_done_callback(
+        lambda: broken.append(1) or (_ for _ in ()).throw(RuntimeError("boom"))
+    )
     assert not handle.done()
     handle.wait(10)
     assert wait_until(lambda: early == [True] and broken == [1])
@@ -4246,13 +4866,24 @@ def test_a_reap_that_cannot_wait_out_the_teardown_gives_up_instead_of_reaping():
         tearer.join(10)
 
 
-@pytest.mark.skipif(not hasattr(os, "waitid") or os.name != "posix", reason="needs waitid")
-def test_a_probe_overtaken_by_the_process_objects_own_reap_does_not_lose_the_group(monkeypatch):
+@pytest.mark.skipif(
+    not hasattr(os, "waitid") or os.name != "posix", reason="needs waitid"
+)
+def test_a_probe_overtaken_by_the_process_objects_own_reap_does_not_lose_the_group(
+    monkeypatch,
+):
     from provider_hub.sandbox import WorkerProcess
 
-    process = WorkerProcess([sys.executable, "-c", "pass"], start_new_session=True,
-                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    while os.waitid(os.P_PID, process.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is None:
+    process = WorkerProcess(
+        [sys.executable, "-c", "pass"],
+        start_new_session=True,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    while (
+        os.waitid(os.P_PID, process.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is None
+    ):
         time.sleep(0.01)
     session = WorkerSession(["worker"])
     session.process = process
@@ -4307,7 +4938,9 @@ def test_the_leader_is_not_reaped_between_the_flag_and_the_group_signal(monkeypa
     order = []
     session = WorkerSession(["worker"])
     process = _OrderedProcess(order)
-    session._process_mark = session_module._start_mark(process.pid)  # what a spawn records
+    session._process_mark = session_module._start_mark(
+        process.pid
+    )  # what a spawn records
     in_step = threading.Event()
 
     def pausing_signal(target, sig):
@@ -4334,8 +4967,13 @@ def test_the_leader_is_not_reaped_between_the_flag_and_the_group_signal(monkeypa
 
 
 def _bare_child():
-    process = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], start_new_session=True,
-                               stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    process = subprocess.Popen(
+        [sys.executable, "-c", "import time; time.sleep(60)"],
+        start_new_session=True,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
     session = WorkerSession(["worker"])
     session.process = process
     session._process_mark = session_module._start_mark(process.pid)
@@ -4370,7 +5008,9 @@ def test_a_process_that_took_the_childs_pid_is_not_ours_without_waitid(monkeypat
     session, process = _bare_child()
     try:
         # The pid is alive and a perfectly good process, but it started later than the child did.
-        monkeypatch.setattr(session_module, "_proc_fields", lambda pid: (b"S", b"999999999999"))
+        monkeypatch.setattr(
+            session_module, "_proc_fields", lambda pid: (b"S", b"999999999999")
+        )
         with session._group_lock:
             assert session._ours(process) is False
         assert session._group_lost is True
@@ -4381,7 +5021,9 @@ def test_a_process_that_took_the_childs_pid_is_not_ours_without_waitid(monkeypat
 
 
 @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="reads /proc")
-def test_a_bare_child_with_no_saved_identity_is_unknown_when_a_stranger_has_its_pid(monkeypatch):
+def test_a_bare_child_with_no_saved_identity_is_unknown_when_a_stranger_has_its_pid(
+    monkeypatch,
+):
     # The start time could not be read at spawn; the child is then reaped by somebody else and a
     # stranger takes the pid. Nothing can tell them apart, so no group signal and no confirmed teardown.
     monkeypatch.delattr(os, "waitid", raising=False)
@@ -4389,11 +5031,17 @@ def test_a_bare_child_with_no_saved_identity_is_unknown_when_a_stranger_has_its_
     session._process_mark = None
     sent = []
     real_killpg = os.killpg
-    monkeypatch.setattr(os, "killpg", lambda pgid, sig: (sent.append((pgid, sig)), real_killpg(pgid, sig))[1])
+    monkeypatch.setattr(
+        os,
+        "killpg",
+        lambda pgid, sig: (sent.append((pgid, sig)), real_killpg(pgid, sig))[1],
+    )
     try:
         os.kill(process.pid, signal.SIGKILL)
         os.waitpid(process.pid, 0)
-        monkeypatch.setattr(session_module, "_proc_fields", lambda pid: (b"S", b"999999999999"))
+        monkeypatch.setattr(
+            session_module, "_proc_fields", lambda pid: (b"S", b"999999999999")
+        )
         assert session_module._probe(process, None) == session_module._UNKNOWN
         with session._group_lock:
             assert session._ours(process) is False
@@ -4415,9 +5063,15 @@ def test_proc_is_detected_by_looking_for_it_not_by_the_platform_name(monkeypatch
     # hides /proc is a host without it.
     assert session_module._has_proc() is True
     real_isdir = os.path.isdir
-    monkeypatch.setattr(os.path, "isdir", lambda path: False if path == "/proc/self" else real_isdir(path))
+    monkeypatch.setattr(
+        os.path,
+        "isdir",
+        lambda path: False if path == "/proc/self" else real_isdir(path),
+    )
     assert session_module._has_proc() is False
-    assert session_module._start_mark(os.getpid()) is None, "no /proc: no start time to record"
+    assert session_module._start_mark(os.getpid()) is None, (
+        "no /proc: no start time to record"
+    )
 
 
 def _blind_host(monkeypatch):
@@ -4432,7 +5086,11 @@ def _blind_host(monkeypatch):
 def _record_group_signals(monkeypatch):
     sent = []
     real_killpg = os.killpg
-    monkeypatch.setattr(os, "killpg", lambda pgid, sig: (sent.append((pgid, sig)), real_killpg(pgid, sig))[1])
+    monkeypatch.setattr(
+        os,
+        "killpg",
+        lambda pgid, sig: (sent.append((pgid, sig)), real_killpg(pgid, sig))[1],
+    )
     return sent
 
 
@@ -4445,7 +5103,9 @@ _GROUP_AND_EXIT = (
 
 
 @pytest.mark.skipif(not hasattr(os, "killpg"), reason="process groups are POSIX")
-def test_a_live_child_is_proven_ours_by_waitpid_with_neither_waitid_nor_proc(monkeypatch):
+def test_a_live_child_is_proven_ours_by_waitpid_with_neither_waitid_nor_proc(
+    monkeypatch,
+):
     _blind_host(monkeypatch)
     session, process = _bare_child()
     try:
@@ -4487,7 +5147,9 @@ def test_a_pid_alone_proves_nothing_with_neither_waitid_nor_proc(monkeypatch):
 
 
 @pytest.mark.skipif(not hasattr(os, "killpg"), reason="process groups are POSIX")
-def test_a_child_reaped_by_somebody_else_is_not_signalled_with_neither_waitid_nor_proc(monkeypatch):
+def test_a_child_reaped_by_somebody_else_is_not_signalled_with_neither_waitid_nor_proc(
+    monkeypatch,
+):
     # An outside reaper collects the child without telling Popen, and the pid is then reused. Signal 0
     # would answer yes for the stranger; waitpid says ECHILD, so no group signal is sent.
     _blind_host(monkeypatch)
@@ -4498,7 +5160,13 @@ def test_a_child_reaped_by_somebody_else_is_not_signalled_with_neither_waitid_no
         os.waitpid(process.pid, 0)
         assert process.returncode is None  # Popen was not told
         real_kill = os.kill
-        monkeypatch.setattr(os, "kill", lambda pid, sig: None if pid == process.pid and sig == 0 else real_kill(pid, sig))
+        monkeypatch.setattr(
+            os,
+            "kill",
+            lambda pid, sig: (
+                None if pid == process.pid and sig == 0 else real_kill(pid, sig)
+            ),
+        )
         assert session_module._probe(process, None) == session_module._GONE
         with session._group_lock:
             assert session._ours(process) is False
@@ -4513,8 +5181,13 @@ def test_a_child_reaped_by_somebody_else_is_not_signalled_with_neither_waitid_no
 def _exited_leader_with_a_member(monkeypatch):
     """A bare child that left a member of its group behind and exited, on a blind host."""
     _blind_host(monkeypatch)
-    process = subprocess.Popen([sys.executable, "-c", _GROUP_AND_EXIT % "0.3"], start_new_session=True,
-                               stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    process = subprocess.Popen(
+        [sys.executable, "-c", _GROUP_AND_EXIT % "0.3"],
+        start_new_session=True,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+    )
     session = WorkerSession(["worker"])
     session.process = process
     member = int(process.stdout.readline())
@@ -4529,7 +5202,9 @@ def _kill_quietly(pid):
 
 
 @pytest.mark.skipif(not hasattr(os, "killpg"), reason="process groups are POSIX")
-def test_a_probe_that_collects_the_child_grants_no_group_signal_to_a_later_teardown(monkeypatch):
+def test_a_probe_that_collects_the_child_grants_no_group_signal_to_a_later_teardown(
+    monkeypatch,
+):
     session, process, member = _exited_leader_with_a_member(monkeypatch)
     sent = _record_group_signals(monkeypatch)
     try:
@@ -4548,7 +5223,9 @@ def test_a_probe_that_collects_the_child_grants_no_group_signal_to_a_later_teard
 
 
 @pytest.mark.skipif(not hasattr(os, "killpg"), reason="process groups are POSIX")
-def test_a_teardown_that_polls_and_collects_the_child_sends_no_group_signal(monkeypatch):
+def test_a_teardown_that_polls_and_collects_the_child_sends_no_group_signal(
+    monkeypatch,
+):
     session, process, member = _exited_leader_with_a_member(monkeypatch)
     sent = _record_group_signals(monkeypatch)
     try:
@@ -4582,12 +5259,19 @@ def test_the_teardown_that_collects_the_child_sends_no_group_signal(monkeypatch)
 
 
 @pytest.mark.skipif(not hasattr(os, "killpg"), reason="process groups are POSIX")
-def test_a_reaped_last_member_is_not_signalled_even_when_its_group_number_is_reused(monkeypatch):
+def test_a_reaped_last_member_is_not_signalled_even_when_its_group_number_is_reused(
+    monkeypatch,
+):
     # The leader is the group's only member, so reaping it frees the group number at once. A stranger
     # then takes it as a group leader; a group signal after our own reap would hit that stranger.
     _blind_host(monkeypatch)
-    process = subprocess.Popen([sys.executable, "-c", "pass"], start_new_session=True,
-                               stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    process = subprocess.Popen(
+        [sys.executable, "-c", "pass"],
+        start_new_session=True,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
     session = WorkerSession(["worker"])
     session.process = process
     strangers = []
@@ -4595,7 +5279,9 @@ def test_a_reaped_last_member_is_not_signalled_even_when_its_group_number_is_reu
 
     def reused(pgid, sig):
         if pgid == process.pid:
-            strangers.append(sig)  # a group of somebody else's: this must never be reached
+            strangers.append(
+                sig
+            )  # a group of somebody else's: this must never be reached
             return None
         return real_killpg(pgid, sig)
 
@@ -4611,7 +5297,9 @@ def test_a_reaped_last_member_is_not_signalled_even_when_its_group_number_is_reu
 
 @pytest.mark.skipif(not hasattr(os, "killpg"), reason="process groups are POSIX")
 @pytest.mark.parametrize("anchored", [True, False])
-def test_a_worker_handle_is_stopped_and_cleaned_with_neither_waitid_nor_proc(monkeypatch, anchored):
+def test_a_worker_handle_is_stopped_and_cleaned_with_neither_waitid_nor_proc(
+    monkeypatch, anchored
+):
     from provider_hub.sandbox import WorkerProcess, spawn as sandbox_spawn
 
     _blind_host(monkeypatch)
@@ -4619,7 +5307,10 @@ def test_a_worker_handle_is_stopped_and_cleaned_with_neither_waitid_nor_proc(mon
         monkeypatch.setattr(sandbox_spawn, "_start_anchor", lambda: None)
     process = sandbox_spawn._start_plain(
         [sys.executable, "-c", "import time; time.sleep(60)"],
-        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
     assert isinstance(process, WorkerProcess)
     try:
         # waitpid(WNOHANG) answering 0 proves it is ours and unreaped.
@@ -4638,7 +5329,9 @@ def test_a_worker_handle_is_stopped_and_cleaned_with_neither_waitid_nor_proc(mon
 
 @pytest.mark.skipif(not hasattr(os, "killpg"), reason="process groups are POSIX")
 @pytest.mark.parametrize("anchored", [True, False])
-def test_a_worker_handle_reaped_by_somebody_else_is_lost_with_neither_waitid_nor_proc(monkeypatch, anchored):
+def test_a_worker_handle_reaped_by_somebody_else_is_lost_with_neither_waitid_nor_proc(
+    monkeypatch, anchored
+):
     from provider_hub.sandbox import spawn as sandbox_spawn
 
     _blind_host(monkeypatch)
@@ -4646,7 +5339,10 @@ def test_a_worker_handle_reaped_by_somebody_else_is_lost_with_neither_waitid_nor
         monkeypatch.setattr(sandbox_spawn, "_start_anchor", lambda: None)
     process = sandbox_spawn._start_plain(
         [sys.executable, "-c", "import time; time.sleep(60)"],
-        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
     sent = _record_group_signals(monkeypatch)
     pids = [process.pid] + ([process._anchor.pid] if anchored else [])
     try:
@@ -4657,7 +5353,11 @@ def test_a_worker_handle_reaped_by_somebody_else_is_lost_with_neither_waitid_nor
         sent.clear()
         # The pids now answer signal 0 for a stranger; waitpid says ECHILD for both.
         real_kill = os.kill
-        monkeypatch.setattr(os, "kill", lambda pid, sig: None if pid in pids and sig == 0 else real_kill(pid, sig))
+        monkeypatch.setattr(
+            os,
+            "kill",
+            lambda pid, sig: None if pid in pids and sig == 0 else real_kill(pid, sig),
+        )
         assert process.signal_group(signal.SIGCONT) is None
         process.stop(0.3)
         assert [sig for pgid, sig in sent if pgid in pids] == [], sent
@@ -4667,7 +5367,9 @@ def test_a_worker_handle_reaped_by_somebody_else_is_lost_with_neither_waitid_nor
 
 
 @pytest.mark.skipif(not hasattr(os, "killpg"), reason="process groups are POSIX")
-def test_a_probe_that_collects_a_worker_leaves_its_group_alone_and_proves_the_exit(monkeypatch):
+def test_a_probe_that_collects_a_worker_leaves_its_group_alone_and_proves_the_exit(
+    monkeypatch,
+):
     process, member = _exited_worker_with_a_member(monkeypatch)
     sent = _record_group_signals(monkeypatch)
     try:
@@ -4684,7 +5386,9 @@ def test_a_probe_that_collects_a_worker_leaves_its_group_alone_and_proves_the_ex
 
 
 @pytest.mark.skipif(not hasattr(os, "killpg"), reason="process groups are POSIX")
-def test_an_exit_probe_does_not_run_while_another_thread_is_between_its_check_and_its_signal(monkeypatch):
+def test_an_exit_probe_does_not_run_while_another_thread_is_between_its_check_and_its_signal(
+    monkeypatch,
+):
     # On a blind host the probe can collect the leader. A thread that holds the group lock between its
     # ownership check and its group signal must not have that happen under it.
     session = WorkerSession(["worker"])
@@ -4718,7 +5422,9 @@ def test_an_exit_probe_does_not_run_while_another_thread_is_between_its_check_an
 
 
 @pytest.mark.skipif(not hasattr(os, "killpg"), reason="process groups are POSIX")
-def test_a_failed_waitid_and_no_proc_sends_no_group_signal_after_collecting_the_leader(monkeypatch):
+def test_a_failed_waitid_and_no_proc_sends_no_group_signal_after_collecting_the_leader(
+    monkeypatch,
+):
     from provider_hub.sandbox import spawn as sandbox_spawn
 
     _blind_host(monkeypatch)
@@ -4732,7 +5438,10 @@ def test_a_failed_waitid_and_no_proc_sends_no_group_signal_after_collecting_the_
     monkeypatch.setattr(sandbox_spawn, "_start_anchor", lambda: None)
     process = sandbox_spawn._start_plain(
         [sys.executable, "-c", _GROUP_AND_EXIT % "0.3"],
-        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+    )
     member = int(process.stdout.readline())
     sent = _record_group_signals(monkeypatch)
     try:
@@ -4749,18 +5458,25 @@ def test_a_failed_waitid_and_no_proc_sends_no_group_signal_after_collecting_the_
 
 @pytest.mark.skipif(not hasattr(os, "killpg"), reason="process groups are POSIX")
 @pytest.mark.parametrize("how", ["no-waitid", "failed-waitid"])
-def test_a_reaped_last_member_of_a_worker_is_not_signalled_even_when_its_group_number_is_reused(monkeypatch, how):
+def test_a_reaped_last_member_of_a_worker_is_not_signalled_even_when_its_group_number_is_reused(
+    monkeypatch, how
+):
     from provider_hub.sandbox import spawn as sandbox_spawn
 
     _blind_host(monkeypatch)
     if how == "failed-waitid":
+
         def failing(*args, **kwargs):
             raise OSError(errno.ENOSYS, "Function not implemented")
 
         monkeypatch.setattr(os, "waitid", failing, raising=False)
     monkeypatch.setattr(sandbox_spawn, "_start_anchor", lambda: None)
-    process = sandbox_spawn._start_plain([sys.executable, "-c", "pass"], stdin=subprocess.DEVNULL,
-                                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    process = sandbox_spawn._start_plain(
+        [sys.executable, "-c", "pass"],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
     strangers = []
     real_killpg = os.killpg
 
@@ -4787,11 +5503,16 @@ def test_the_anchor_survives_a_group_wide_polite_signal(monkeypatch):
 
     process = sandbox_spawn._start_plain(
         [sys.executable, "-c", "import time; time.sleep(60)"],
-        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
     anchor = process._anchor
     assert anchor is not None
     try:
-        time.sleep(0.5)  # the anchor's interpreter has started and installed its handlers
+        time.sleep(
+            0.5
+        )  # the anchor's interpreter has started and installed its handlers
         for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
             os.killpg(anchor.pid, sig)
         assert process.wait(timeout=10) is not None  # the leader is ended by them
@@ -4808,7 +5529,10 @@ def test_a_reaped_anchor_is_not_signalled_and_the_teardown_is_not_stuck(monkeypa
     _blind_host(monkeypatch)
     process = sandbox_spawn._start_plain(
         [sys.executable, "-c", "import time; time.sleep(60)"],
-        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
     anchor = process._anchor
     assert anchor is not None
     strangers = []
@@ -4840,11 +5564,14 @@ def test_a_reaped_anchor_is_not_signalled_and_the_teardown_is_not_stuck(monkeypa
 
 @pytest.mark.skipif(not hasattr(os, "killpg"), reason="process groups are POSIX")
 @pytest.mark.parametrize("how", ["no-waitid", "failed-waitid"])
-def test_the_first_polite_signal_goes_to_the_whole_group_where_our_probe_reaps_a_leaver(monkeypatch, how):
+def test_the_first_polite_signal_goes_to_the_whole_group_where_our_probe_reaps_a_leaver(
+    monkeypatch, how
+):
     from provider_hub.sandbox import spawn as sandbox_spawn
 
     _blind_host(monkeypatch)
     if how == "failed-waitid":
+
         def failing(*args, **kwargs):
             raise OSError(errno.EPERM, "Operation not permitted")
 
@@ -4858,14 +5585,20 @@ def test_the_first_polite_signal_goes_to_the_whole_group_where_our_probe_reaps_a
         "print(child.pid, flush=True)\n"
         "time.sleep(60)\n"
     )
-    process = sandbox_spawn._start_plain([sys.executable, "-c", script], stdin=subprocess.DEVNULL,
-                                         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    process = sandbox_spawn._start_plain(
+        [sys.executable, "-c", script],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+    )
     member = int(process.stdout.readline())
     time.sleep(0.3)  # both interpreters are up and ignore nothing
     try:
         process.stop(2.0)
         assert process.returncode is not None
-        assert wait_until(lambda: not pid_alive(member), timeout=5), "the member outlived the group's first signal"
+        assert wait_until(lambda: not pid_alive(member), timeout=5), (
+            "the member outlived the group's first signal"
+        )
         assert process.group_cleaned is True
     finally:
         monkeypatch.undo()
@@ -4879,12 +5612,17 @@ def _exited_worker_with_a_member(monkeypatch):
     monkeypatch.setattr(sandbox_spawn, "_start_anchor", lambda: None)
     process = sandbox_spawn._start_plain(
         [sys.executable, "-c", _GROUP_AND_EXIT % "0.3"],
-        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+    )
     return process, int(process.stdout.readline())
 
 
 @pytest.mark.skipif(not hasattr(os, "killpg"), reason="process groups are POSIX")
-def test_a_worker_handle_collected_by_a_probe_is_never_signalled_by_a_later_stop(monkeypatch):
+def test_a_worker_handle_collected_by_a_probe_is_never_signalled_by_a_later_stop(
+    monkeypatch,
+):
     process, member = _exited_worker_with_a_member(monkeypatch)
     sent = _record_group_signals(monkeypatch)
     try:
@@ -4902,7 +5640,9 @@ def test_a_worker_handle_collected_by_a_probe_is_never_signalled_by_a_later_stop
 
 
 @pytest.mark.skipif(not hasattr(os, "killpg"), reason="process groups are POSIX")
-def test_the_stop_that_collects_a_worker_sends_no_group_signal_and_repeated_stops_send_nothing(monkeypatch):
+def test_the_stop_that_collects_a_worker_sends_no_group_signal_and_repeated_stops_send_nothing(
+    monkeypatch,
+):
     process, member = _exited_worker_with_a_member(monkeypatch)
     sent = _record_group_signals(monkeypatch)
     try:
@@ -4920,7 +5660,12 @@ def test_the_stop_that_collects_a_worker_sends_no_group_signal_and_repeated_stop
 
 @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="reads /proc")
 def test_a_started_session_records_its_childs_start_time():
-    session = WorkerSession(fake_worker_command(), env=fake_worker_env(), kind="translator", limits=fast_limits())
+    session = WorkerSession(
+        fake_worker_command(),
+        env=fake_worker_env(),
+        kind="translator",
+        limits=fast_limits(),
+    )
     session.start()
     try:
         assert session._process_mark == session_module._start_mark(session.process.pid)
@@ -4930,12 +5675,16 @@ def test_a_started_session_records_its_childs_start_time():
 
 
 @pytest.mark.skipif(not hasattr(os, "killpg"), reason="process groups are POSIX")
-def test_close_ends_a_stubborn_worker_where_the_platform_cannot_tell_ownership(make_session, monkeypatch):
+def test_close_ends_a_stubborn_worker_where_the_platform_cannot_tell_ownership(
+    make_session, monkeypatch
+):
     # Neither waitid nor /proc, and a worker that ignores both the shutdown frame and SIGTERM:
     # close() ends and reaps the child, and the group goes with it.
     monkeypatch.delattr(os, "waitid", raising=False)
     monkeypatch.setattr(session_module, "_has_proc", lambda: False)
-    session = make_session({"stubborn": True}, limits=fast_limits(kill_grace=3.0, term_grace=0.3))
+    session = make_session(
+        {"stubborn": True}, limits=fast_limits(kill_grace=3.0, term_grace=0.3)
+    )
     session.start()
     process = session.process
     child = session.request("fork", {"inherit": True}, timeout=5).result["child"]
@@ -4961,7 +5710,9 @@ def test_exited_and_ours_both_record_an_unknown_answer_the_same_way(monkeypatch)
     for how in ("exited", "ours"):
         session = WorkerSession(["worker"])
         process = _ReapingProcess()
-        monkeypatch.setattr(session_module, "_probe", lambda proc, mark=None: session_module._UNKNOWN)
+        monkeypatch.setattr(
+            session_module, "_probe", lambda proc, mark=None: session_module._UNKNOWN
+        )
         if how == "exited":
             session._exited(process)
         else:
@@ -4971,7 +5722,9 @@ def test_exited_and_ours_both_record_an_unknown_answer_the_same_way(monkeypatch)
     for how in ("exited", "ours"):
         session = WorkerSession(["worker"])
         process = _ReapingProcess()
-        monkeypatch.setattr(session_module, "_probe", lambda proc, mark=None: session_module._GONE)
+        monkeypatch.setattr(
+            session_module, "_probe", lambda proc, mark=None: session_module._GONE
+        )
         if how == "exited":
             session._exited(process)
         else:
@@ -4983,19 +5736,27 @@ def test_exited_and_ours_both_record_an_unknown_answer_the_same_way(monkeypatch)
 
 @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="reads /proc")
 @pytest.mark.parametrize("mode", ["waitid-missing", "waitid-fails"])
-def test_a_stop_during_the_proc_probe_is_not_read_as_somebody_elses_reap(monkeypatch, mode):
+def test_a_stop_during_the_proc_probe_is_not_read_as_somebody_elses_reap(
+    monkeypatch, mode
+):
     import builtins
 
     from provider_hub.sandbox import WorkerProcess
 
-    process = WorkerProcess([sys.executable, "-c", "import time; time.sleep(60)"], start_new_session=True,
-                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    process = WorkerProcess(
+        [sys.executable, "-c", "import time; time.sleep(60)"],
+        start_new_session=True,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
     session = WorkerSession(["worker"])
     session.process = process
     session._process_mark = session_module._start_mark(process.pid)
     if mode == "waitid-missing":
         monkeypatch.delattr(os, "waitid", raising=False)
     else:
+
         def failing(*args, **kwargs):
             raise OSError(errno.EPERM, "Operation not permitted")
 
@@ -5006,7 +5767,10 @@ def test_a_stop_during_the_proc_probe_is_not_read_as_somebody_elses_reap(monkeyp
 
     def pausing_open(path, *args, **kwargs):
         # The probe is about to read the child's /proc entry; the pool's stop() reaps it in this window.
-        if str(path) == "/proc/%d/stat" % process.pid and threading.current_thread().name == "prober":
+        if (
+            str(path) == "/proc/%d/stat" % process.pid
+            and threading.current_thread().name == "prober"
+        ):
             first.append(True)
             inside.set()
             time.sleep(0.4)
@@ -5014,7 +5778,9 @@ def test_a_stop_during_the_proc_probe_is_not_read_as_somebody_elses_reap(monkeyp
 
     monkeypatch.setattr(builtins, "open", pausing_open)
     results = []
-    prober = threading.Thread(target=lambda: results.append(session._exited(process)), name="prober")
+    prober = threading.Thread(
+        target=lambda: results.append(session._exited(process)), name="prober"
+    )
     prober.start()
     assert inside.wait(5)
     stopper = threading.Thread(target=process.stop, args=(0.5,))
@@ -5029,11 +5795,18 @@ def test_a_stop_during_the_proc_probe_is_not_read_as_somebody_elses_reap(monkeyp
 
 
 @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="reads /proc")
-def test_a_contract_process_that_cannot_tell_is_unknown_to_the_session_not_asked_again(monkeypatch):
+def test_a_contract_process_that_cannot_tell_is_unknown_to_the_session_not_asked_again(
+    monkeypatch,
+):
     from provider_hub.sandbox import WorkerProcess, spawn as sandbox_spawn
 
-    process = WorkerProcess([sys.executable, "-c", "import time; time.sleep(60)"], start_new_session=True,
-                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    process = WorkerProcess(
+        [sys.executable, "-c", "import time; time.sleep(60)"],
+        start_new_session=True,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
     try:
         monkeypatch.delattr(os, "waitid", raising=False)
 

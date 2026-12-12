@@ -11,6 +11,7 @@ Results live in memory and are tied to the address they were measured against by
 changed shows no result until it is tested, and no address is kept here.
 An address with credentials stays untested because the probe only supports credential-free URLs.
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -70,13 +71,19 @@ def _public(result: Mapping[str, Any]) -> dict[str, Any]:
     return out
 
 
-def record(capability: str, address: str, result: Mapping[str, Any]) -> dict[str, Any] | None:
+def record(
+    capability: str, address: str, result: Mapping[str, Any]
+) -> dict[str, Any] | None:
     """Keep the check's answer. A credentialed address refused by Test stays untested."""
     if result.get("code") == "invalid_address" and _has_userinfo(address):
         return None
     public = _public(result)
     with _lock:
-        _records[capability] = {"key": _key(capability, address), "result": public, "at": time.monotonic()}
+        _records[capability] = {
+            "key": _key(capability, address),
+            "result": public,
+            "at": time.monotonic(),
+        }
     return dict(public)
 
 
@@ -92,7 +99,11 @@ def last(capability: str, address: str) -> dict[str, Any] | None:
 def _stale(capability: str, address: str) -> bool:
     with _lock:
         held = _records.get(capability)
-    return held is None or held["key"] != _key(capability, address) or time.monotonic() - held["at"] >= FRESH_SECONDS
+    return (
+        held is None
+        or held["key"] != _key(capability, address)
+        or time.monotonic() - held["at"] >= FRESH_SECONDS
+    )
 
 
 def note_use(capability: str, address: str) -> threading.Thread | None:
@@ -111,13 +122,21 @@ def note_use(capability: str, address: str) -> threading.Thread | None:
             running = _flights.get(capability)
             if running is not None and running.is_alive():
                 return None
-            thread = threading.Thread(target=_run, args=(capability, address, check),
-                                      name=f"hub-health-{capability}", daemon=True)
+            thread = threading.Thread(
+                target=_run,
+                args=(capability, address, check),
+                name=f"hub-health-{capability}",
+                daemon=True,
+            )
             _flights[capability] = thread
         thread.start()
         return thread
     except Exception as error:
-        logger.warning("Could not start the health check of %s (%s)", capability, type(error).__name__)
+        logger.warning(
+            "Could not start the health check of %s (%s)",
+            capability,
+            type(error).__name__,
+        )
         return None
 
 
@@ -126,7 +145,9 @@ def _run(capability: str, address: str, check: Callable[[str], dict]) -> None:
         record(capability, address, check(address))
     except Exception as error:
         # Only the kind of failure is logged: the address may carry what the user typed.
-        logger.warning("The health check of %s failed (%s)", capability, type(error).__name__)
+        logger.warning(
+            "The health check of %s failed (%s)", capability, type(error).__name__
+        )
         record(capability, address, {"ok": False, "code": "unreachable"})
 
 

@@ -16,15 +16,3 @@ export function useIsMovieActionRunning() {
     }) > 0
   );
 }
-
-export function useIsSeriesActionRunning() {
-  return (
-    useIsMutating({
-      mutationKey: [QueryKeys.Actions, QueryKeys.Series],
-    }) > 0
-  );
-}
-
-export function useIsAnyMutationRunning() {
-  return useIsMutating() > 0;
-}

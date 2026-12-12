@@ -23,6 +23,7 @@ The read and the mutator run outside the write transaction. A mutator may
 reach the network, and on SQLite an open write transaction would hold the
 database lock against every other writer for that long.
 """
+
 from __future__ import annotations
 
 import json
@@ -91,9 +92,16 @@ _private_engine: Any = None
 # Top-level keys of the state document whose contents the store understands.
 # A string under any other key is something this code did not put there, so it
 # is treated as a possible credential.
-_STRUCTURAL_KEYS = frozenset({
-    "catalog_sources", "catalog_entries", "installations", "jobs", "plugin_secret_paths", "plugin_envs",
-})
+_STRUCTURAL_KEYS = frozenset(
+    {
+        "catalog_sources",
+        "catalog_entries",
+        "installations",
+        "jobs",
+        "plugin_secret_paths",
+        "plugin_envs",
+    }
+)
 
 
 def _document_strings(node: Any):
@@ -129,7 +137,11 @@ def rendered_forms(value: str, depth: int = 2) -> set[str]:
     that is itself quoted. Not covered: a rendering that splits the value (a
     line wrap) or transforms it (a case change, a hash).
     """
-    forms = {value, json.dumps(value)[1:-1], json.dumps(value, ensure_ascii=False)[1:-1]}
+    forms = {
+        value,
+        json.dumps(value)[1:-1],
+        json.dumps(value, ensure_ascii=False)[1:-1],
+    }
     for _level in range(depth):
         for form in set(forms):
             forms.add(repr(form)[1:-1])
@@ -157,14 +169,18 @@ def _set_local_values(values: set[str]) -> None:
     two, so the pattern stays small whatever the document holds.
     """
     global _local_state, _last_local_input
-    wanted = frozenset(value for value in values if len(value) >= _MIN_LOCAL_VALUE_LENGTH)
+    wanted = frozenset(
+        value for value in values if len(value) >= _MIN_LOCAL_VALUE_LENGTH
+    )
     if wanted == _last_local_input:
         return
     cleaned: set[str] = set()
     for value in sorted(wanted, key=len, reverse=True)[:_MAX_LOCAL_VALUES]:
         cleaned |= rendered_forms(value, depth=1 if len(value) > _LONG_VALUE else 2)
     ordered = sorted(cleaned, key=len, reverse=True)
-    regex = re.compile("|".join(re.escape(value) for value in ordered)) if ordered else None
+    regex = (
+        re.compile("|".join(re.escape(value) for value in ordered)) if ordered else None
+    )
     _local_state = (frozenset(cleaned), regex)
     _last_local_input = wanted
 
@@ -218,28 +234,47 @@ def register_document_secrets(document: str, parsed: Any = None) -> None:
         installations = data.get("installations")
         if isinstance(installations, dict):
             from secret_store.registry import installation_secret_fields
+
             for provider_id, row in installations.items():
                 config = row.get("config") if isinstance(row, dict) else None
                 if not isinstance(config, dict):
                     continue
                 local.update(_document_strings(config))
-                wanted = {str(field).lower()
-                          for field in installation_secret_fields(provider_id, row, data.get("plugin_secret_paths"))}
+                wanted = {
+                    str(field).lower()
+                    for field in installation_secret_fields(
+                        provider_id, row, data.get("plugin_secret_paths")
+                    )
+                }
                 for field, value in config.items():
-                    if isinstance(field, str) and field.lower() in wanted and isinstance(value, str):
+                    if (
+                        isinstance(field, str)
+                        and field.lower() in wanted
+                        and isinstance(value, str)
+                    ):
                         secret.add(value)
         for key, value in data.items():
             if key not in _STRUCTURAL_KEYS:
                 local.update(_document_strings(value))
         _set_local_values({value.strip() for value in local if value.strip()})
-        secret = {value.strip() for value in secret if value.strip() and not value.startswith("enc:")}
+        secret = {
+            value.strip()
+            for value in secret
+            if value.strip() and not value.startswith("enc:")
+        }
         if secret:
             from secret_store import scrub
+
             # Added to the shared set without replacing it: a refresh that is
             # collecting, or the next publish of any other set, keeps these.
             scrub.add_declared_secret_values(secret)
-    except Exception:  # never let the scrub registration stand in the way of storing state
-        logger.debug("Could not register the state document's credential values for scrubbing", exc_info=False)
+    except (
+        Exception
+    ):  # never let the scrub registration stand in the way of storing state
+        logger.debug(
+            "Could not register the state document's credential values for scrubbing",
+            exc_info=False,
+        )
 
 
 class _SecretTextFilter(logging.Filter):
@@ -277,7 +312,9 @@ class _SecretTextFilter(logging.Filter):
             exception_text = logging.Formatter().formatException(record.exc_info)
         if scrub_text is None:
             if record.levelno >= logging.WARNING or record.exc_info or record.exc_text:
-                record.msg = "a database operation reported a problem; the details are withheld"
+                record.msg = (
+                    "a database operation reported a problem; the details are withheld"
+                )
                 record.args = ()
                 record.exc_info = record.exc_text = record.stack_info = None
             return True
@@ -307,7 +344,9 @@ def _install_log_filter() -> None:
     if len(registry) == _filtered_logger_count:
         return
     for name, candidate in list(registry.items()):
-        if (name == "sqlalchemy" or name.startswith("sqlalchemy.")) and isinstance(candidate, logging.Logger):
+        if (name == "sqlalchemy" or name.startswith("sqlalchemy.")) and isinstance(
+            candidate, logging.Logger
+        ):
             if _log_filter not in candidate.filters:
                 candidate.addFilter(_log_filter)
     _filtered_logger_count = len(registry)
@@ -348,18 +387,30 @@ def _build_private_engine():
     from sqlalchemy.pool import NullPool
     from app.config import settings
     from app.get_args import args
+
     configured = os.getenv("POSTGRES_ENABLED")
-    postgresql = configured.lower() == "true" if configured else settings.postgresql.enabled
+    postgresql = (
+        configured.lower() == "true" if configured else settings.postgresql.enabled
+    )
     if postgresql:
         from app.postgres_url import postgres_engine_url
-        return sa.create_engine(postgres_engine_url(settings), poolclass=NullPool,
-                                isolation_level="AUTOCOMMIT", hide_parameters=True)
+
+        return sa.create_engine(
+            postgres_engine_url(settings),
+            poolclass=NullPool,
+            isolation_level="AUTOCOMMIT",
+            hide_parameters=True,
+        )
     # The startup code creates this folder after the settings are loaded, which
     # on a first start is after the first read of the state.
     database_dir = os.path.join(args.config_dir, "db")
     os.makedirs(database_dir, exist_ok=True)
-    created = sa.create_engine(f'sqlite:///{os.path.join(database_dir, "bazarr.db")}',
-                               poolclass=NullPool, isolation_level="AUTOCOMMIT", hide_parameters=True)
+    created = sa.create_engine(
+        f"sqlite:///{os.path.join(database_dir, 'bazarr.db')}",
+        poolclass=NullPool,
+        isolation_level="AUTOCOMMIT",
+        hide_parameters=True,
+    )
 
     @sa.event.listens_for(created, "connect")
     def _configure(dbapi_connection, _record):
@@ -400,6 +451,7 @@ def reset() -> None:
 
 def legacy_state_path() -> Path:
     from .state import _default_state_file
+
     return _default_state_file()
 
 
@@ -411,7 +463,11 @@ def _insert_if_absent(values: dict[str, Any], dialect_name: str):
         from sqlalchemy.dialects.postgresql import insert
     else:  # pragma: no cover - the app runs on SQLite or PostgreSQL only
         return sa.insert(_state_table).values(**values)
-    return insert(_state_table).values(**values).on_conflict_do_nothing(index_elements=["id"])
+    return (
+        insert(_state_table)
+        .values(**values)
+        .on_conflict_do_nothing(index_elements=["id"])
+    )
 
 
 def _legacy_document(path: Path | None) -> str:
@@ -427,6 +483,7 @@ def _legacy_document(path: Path | None) -> str:
     if path is None or not path.exists():
         return EMPTY_DOCUMENT
     from .state import _read_document
+
     data = _read_document(path)
     return json.dumps(data, sort_keys=True)
 
@@ -440,20 +497,26 @@ def import_legacy_state(connection, path: Path | None) -> bool:
     """
     hide_parameters(connection)
     present = connection.execute(
-        sa.select(_state_table.c.id).where(_state_table.c.id == ROW_ID)).first()
+        sa.select(_state_table.c.id).where(_state_table.c.id == ROW_ID)
+    ).first()
     if present is not None:
         # The row is the state. The file is not opened, so a copy that is
         # corrupt or unreadable cannot block a database that is fine.
         return False
     document = _legacy_document(path)
     register_document_secrets(document)
-    result = connection.execute(_insert_if_absent({
-        "id": ROW_ID,
-        "schema_version": SCHEMA_VERSION,
-        "revision": 1,
-        "document": document,
-        "updated_at": datetime.now(),
-    }, connection.dialect.name))
+    result = connection.execute(
+        _insert_if_absent(
+            {
+                "id": ROW_ID,
+                "schema_version": SCHEMA_VERSION,
+                "revision": 1,
+                "document": document,
+                "updated_at": datetime.now(),
+            },
+            connection.dialect.name,
+        )
+    )
     return result.rowcount == 1
 
 
@@ -499,12 +562,17 @@ def read_transaction(bind):
             yield connection
 
 
-_DRIVER_MODULES = frozenset({"sqlite3", "_sqlite3", "psycopg2", "psycopg", "_psycopg", "psycopg_pool"})
+_DRIVER_MODULES = frozenset(
+    {"sqlite3", "_sqlite3", "psycopg2", "psycopg", "_psycopg", "psycopg_pool"}
+)
 
 
 def _is_driver_error(error: BaseException) -> bool:
     """Whether ``error`` came from SQLAlchemy or the database driver, whose text can quote the document."""
-    return isinstance(error, sa.exc.SQLAlchemyError) or type(error).__module__.split(".")[0] in _DRIVER_MODULES
+    return (
+        isinstance(error, sa.exc.SQLAlchemyError)
+        or type(error).__module__.split(".")[0] in _DRIVER_MODULES
+    )
 
 
 def _sanitized(function):
@@ -529,7 +597,9 @@ def _sanitized(function):
 
 def _describe(error: BaseException) -> str:
     original = getattr(error, "orig", None) or error
-    code = getattr(original, "pgcode", None) or getattr(original, "sqlite_errorname", None)
+    code = getattr(original, "pgcode", None) or getattr(
+        original, "sqlite_errorname", None
+    )
     return f"the Plugin Hub state could not be stored ({type(original).__name__}{', ' + code if code else ''})"
 
 
@@ -543,7 +613,10 @@ def _create_table(bind) -> None:
     database is down), and is sanitized like everything else.
     """
     failure = None
-    for create in (lambda: _state_table.create(bind, checkfirst=True), lambda: releases.create_tables(bind)):
+    for create in (
+        lambda: _state_table.create(bind, checkfirst=True),
+        lambda: releases.create_tables(bind),
+    ):
         try:
             create()
         except Exception as error:
@@ -560,8 +633,11 @@ def _create_table(bind) -> None:
 
 
 def _backfill_legacy_registrations(connection) -> None:
-    stored = connection.execute(sa.select(_state_table.c.revision, _state_table.c.document)
-                                .where(_state_table.c.id == ROW_ID).with_for_update()).first()
+    stored = connection.execute(
+        sa.select(_state_table.c.revision, _state_table.c.document)
+        .where(_state_table.c.id == ROW_ID)
+        .with_for_update()
+    ).first()
     if stored is None:
         return
     try:
@@ -573,7 +649,9 @@ def _backfill_legacy_registrations(connection) -> None:
     rows = releases.read_rows(connection, manifests=releases.RELEASE_STATES)
     plan = releases.backfill_legacy_registrations(document, rows)
     if plan:
-        _commit_document(connection, stored.revision, json.dumps(document, sort_keys=True))
+        _commit_document(
+            connection, stored.revision, json.dumps(document, sort_keys=True)
+        )
         releases.apply_plan(connection, plan)
 
 
@@ -596,8 +674,10 @@ def ensure_ready(bind=None) -> None:
         def import_row():
             with write_transaction(bind) as connection:
                 if import_legacy_state(connection, legacy_state_path()):
-                    logger.info("Imported the Plugin Hub state from %s into the database",
-                                legacy_state_path())
+                    logger.info(
+                        "Imported the Plugin Hub state from %s into the database",
+                        legacy_state_path(),
+                    )
                 _backfill_legacy_registrations(connection)
 
         _sanitized(import_row)
@@ -612,8 +692,10 @@ def read_document(bind=None) -> tuple[int, str]:
     def fetch():
         with bind.connect() as connection:
             return connection.execute(
-                sa.select(_state_table.c.revision, _state_table.c.document)
-                .where(_state_table.c.id == ROW_ID)).first()
+                sa.select(_state_table.c.revision, _state_table.c.document).where(
+                    _state_table.c.id == ROW_ID
+                )
+            ).first()
 
     row = _sanitized(fetch)
     if row is None:
@@ -634,8 +716,10 @@ def read_state(bind=None) -> tuple[int, str, list[dict[str, Any]]]:
     def fetch():
         with read_transaction(bind) as connection:
             first = connection.execute(
-                sa.select(_state_table.c.revision, _state_table.c.document)
-                .where(_state_table.c.id == ROW_ID)).first()
+                sa.select(_state_table.c.revision, _state_table.c.document).where(
+                    _state_table.c.id == ROW_ID
+                )
+            ).first()
             if first is None:
                 return None
             return first[0], first[1], releases.read_rows(connection)
@@ -646,7 +730,9 @@ def read_state(bind=None) -> tuple[int, str, list[dict[str, Any]]]:
     return int(found[0]), found[1], found[2]
 
 
-def read_release_rows(bind=None, *, plugin_id: str | None = None, include_history: bool = False) -> list[dict[str, Any]]:
+def read_release_rows(
+    bind=None, *, plugin_id: str | None = None, include_history: bool = False
+) -> list[dict[str, Any]]:
     """Every stored release with its bindings, the active and staged ones with their manifests.
 
     The ones a write needs to settle slots against: it also needs the draining,
@@ -657,22 +743,31 @@ def read_release_rows(bind=None, *, plugin_id: str | None = None, include_histor
 
     def fetch():
         with bind.connect() as connection:
-            manifests = releases.RELEASE_STATES if include_history else releases.SLOT_STATES
-            return releases.read_rows(connection, plugin_id=plugin_id, manifests=manifests)
+            manifests = (
+                releases.RELEASE_STATES if include_history else releases.SLOT_STATES
+            )
+            return releases.read_rows(
+                connection, plugin_id=plugin_id, manifests=manifests
+            )
 
     return _sanitized(fetch)
 
 
-def list_releases(plugin_id: str | None = None, *, states: tuple[str, ...] | None = None,
-                  bind=None) -> list[releases.Release]:
+def list_releases(
+    plugin_id: str | None = None, *, states: tuple[str, ...] | None = None, bind=None
+) -> list[releases.Release]:
     """The releases of one plugin, or of all, as typed records with their manifests. Oldest first."""
     bind = bind if bind is not None else engine()
     ensure_ready(bind)
 
     def fetch():
         with bind.connect() as connection:
-            return releases.read_rows(connection, states=states, plugin_id=plugin_id,
-                                      manifests=releases.RELEASE_STATES)
+            return releases.read_rows(
+                connection,
+                states=states,
+                plugin_id=plugin_id,
+                manifests=releases.RELEASE_STATES,
+            )
 
     return [releases.release_of(row) for row in _sanitized(fetch)]
 
@@ -696,16 +791,25 @@ def _commit_document(connection, read_revision: int, document: str) -> None:
     result = connection.execute(
         sa.update(_state_table)
         .where(_state_table.c.id == ROW_ID, _state_table.c.revision == read_revision)
-        .values(document=document, revision=read_revision + 1,
-                schema_version=SCHEMA_VERSION, updated_at=datetime.now()))
+        .values(
+            document=document,
+            revision=read_revision + 1,
+            schema_version=SCHEMA_VERSION,
+            updated_at=datetime.now(),
+        )
+    )
     if result.rowcount != 1:
         raise _StaleRevision()
 
 
-def update_document(step: Callable[[str], tuple], bind=None, *,
-                    around: Callable[[], Any] | None = None,
-                    after_commit: Callable[[Any], None] | None = None,
-                    retry_on_conflict: bool = True) -> Any:
+def update_document(
+    step: Callable[[str], tuple],
+    bind=None,
+    *,
+    around: Callable[[], Any] | None = None,
+    after_commit: Callable[[Any], None] | None = None,
+    retry_on_conflict: bool = True,
+) -> Any:
     """Read the document, let ``step`` compute the next one, store it.
 
     ``step`` gets the stored text and returns ``(new_text, result)``, or
@@ -722,7 +826,7 @@ def update_document(step: Callable[[str], tuple], bind=None, *,
     across processes: the commit and that step happen inside it together.
     """
     bind = bind if bind is not None else engine()
-    for attempt in ((1, 2) if retry_on_conflict else (1,)):
+    for attempt in (1, 2) if retry_on_conflict else (1,):
         revision, text = read_document(bind)
         outcome = step(text)
         new_text, result = outcome[0], outcome[1]
@@ -733,7 +837,7 @@ def update_document(step: Callable[[str], tuple], bind=None, *,
             register_document_secrets(new_text, extra.composed)
 
         def commit():
-            with (around() if around is not None else nullcontext()) as held:
+            with around() if around is not None else nullcontext() as held:
                 with write_transaction(bind) as connection:
                     _commit_document(connection, revision, new_text)
                     if extra is not None:
@@ -744,10 +848,14 @@ def update_document(step: Callable[[str], tuple], bind=None, *,
         try:
             _sanitized(commit)
         except _StaleRevision:
-            logger.debug("The Plugin Hub state changed during a write (attempt %d)", attempt)
+            logger.debug(
+                "The Plugin Hub state changed during a write (attempt %d)", attempt
+            )
             continue
         return result
-    raise StateConflictError("the Plugin Hub state kept changing under a write; nothing was saved")
+    raise StateConflictError(
+        "the Plugin Hub state kept changing under a write; nothing was saved"
+    )
 
 
 def update_document_with_settings(step, *, around, after_commit):
@@ -760,7 +868,9 @@ def update_document_with_settings(step, *, around, after_commit):
             with write_transaction(bind) as connection:
                 revision, document = connection.execute(
                     sa.select(_state_table.c.revision, _state_table.c.document)
-                    .where(_state_table.c.id == ROW_ID).with_for_update()).one()
+                    .where(_state_table.c.id == ROW_ID)
+                    .with_for_update()
+                ).one()
                 new_text, result, extra = step(document, connection)
                 if not result:
                     return result
@@ -800,7 +910,9 @@ def change_releases(change: Callable[[Any], Any], bind=None) -> Any:
             except _StaleRevision:
                 continue
             return outcome[0]
-    raise StateConflictError("the Plugin Hub state kept changing under a write; nothing was saved")
+    raise StateConflictError(
+        "the Plugin Hub state kept changing under a write; nothing was saved"
+    )
 
 
 # The states a release can be moved to outside a document write. A release in a slot is changed through the
@@ -808,15 +920,24 @@ def change_releases(change: Callable[[Any], Any], bind=None) -> Any:
 _MOVABLE_TO = (releases.DRAINING, releases.RETIRED, releases.FAILED)
 
 
-def transition_release(release_id: int, target: str, *, error: str | None = None, bind=None) -> bool:
+def transition_release(
+    release_id: int, target: str, *, error: str | None = None, bind=None
+) -> bool:
     """Move one release to another state, if the model allows it. Returns whether anything changed.
 
     Only ``draining``, ``retired`` and ``failed`` can be asked for here: making a release active or staged
     changes the installation row, so it goes through ``mutate_state``.
     """
     if target not in _MOVABLE_TO:
-        raise releases.ReleaseTransitionError(f"a release cannot be made {target} outside a write of the state")
-    return change_releases(lambda connection: releases.set_state(connection, release_id, target, error=error), bind)
+        raise releases.ReleaseTransitionError(
+            f"a release cannot be made {target} outside a write of the state"
+        )
+    return change_releases(
+        lambda connection: releases.set_state(
+            connection, release_id, target, error=error
+        ),
+        bind,
+    )
 
 
 def retire_draining(bind=None) -> int:
@@ -830,7 +951,9 @@ def retire_draining(bind=None) -> int:
 
     def retire(connection):
         moved = 0
-        for row in releases.read_rows(connection, states=(releases.DRAINING,), manifests=()):
+        for row in releases.read_rows(
+            connection, states=(releases.DRAINING,), manifests=()
+        ):
             moved += bool(releases.set_state(connection, row["id"], releases.RETIRED))
         return moved
 
@@ -840,6 +963,7 @@ def retire_draining(bind=None) -> int:
 def _listed_in(text: str) -> set[str]:
     """The plugin ids the stored document lists. A document that is not readable raises ``StateCorruptError``."""
     from .state import _stored_document
+
     return set(_stored_document(text)["installations"])
 
 
@@ -864,10 +988,16 @@ def discard_orphan_releases(plugin_ids, bind=None) -> int:
     wanted = set(plugin_ids)
 
     def discard(connection):
-        listed = _listed_in(connection.execute(
-            sa.select(_state_table.c.document).where(_state_table.c.id == ROW_ID)).scalar())
-        ids = [row["id"] for row in releases.read_rows(connection, manifests=()) if row["plugin_id"] in wanted
-               and row["plugin_id"] not in listed]
+        listed = _listed_in(
+            connection.execute(
+                sa.select(_state_table.c.document).where(_state_table.c.id == ROW_ID)
+            ).scalar()
+        )
+        ids = [
+            row["id"]
+            for row in releases.read_rows(connection, manifests=())
+            if row["plugin_id"] in wanted and row["plugin_id"] not in listed
+        ]
         if ids:
             releases.apply_plan(connection, releases.Plan(deletes=ids))
         return len(ids)

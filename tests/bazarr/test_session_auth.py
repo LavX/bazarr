@@ -8,6 +8,7 @@ log download, the backup download (config.yaml plus the database) and both
 cover-image proxies. These tests pin the value check and the login endpoint's
 half of the contract so the pair cannot drift apart again.
 """
+
 from types import SimpleNamespace
 
 import pytest

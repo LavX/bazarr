@@ -91,9 +91,7 @@ def test_video_fromname_movie():
 
 
 def test_video_fromname_movie_edition():
-    video = Video.fromname(
-        "Some.Flick.2022.Directors.Cut.1080p.BluRay.x264-FOO.mkv"
-    )
+    video = Video.fromname("Some.Flick.2022.Directors.Cut.1080p.BluRay.x264-FOO.mkv")
 
     assert video.edition == "Director's Cut"
 
@@ -103,9 +101,7 @@ def test_video_fromname_movie_edition():
 # and with the video side always empty that fired for every edition-less
 # subtitle. These pin the scoring input rather than the attribute alone.
 def test_edition_less_subtitle_does_not_match_edition_tagged_movie():
-    video = Video.fromname(
-        "Some.Flick.2022.Directors.Cut.1080p.BluRay.x264-FOO.mkv"
-    )
+    video = Video.fromname("Some.Flick.2022.Directors.Cut.1080p.BluRay.x264-FOO.mkv")
     matches = subtitle.guess_matches(
         video, guessit("Some.Flick.2022.1080p.BluRay.x264-FOO.mkv")
     )
@@ -114,9 +110,7 @@ def test_edition_less_subtitle_does_not_match_edition_tagged_movie():
 
 
 def test_same_edition_subtitle_still_matches_edition_tagged_movie():
-    video = Video.fromname(
-        "Some.Flick.2022.Directors.Cut.1080p.BluRay.x264-FOO.mkv"
-    )
+    video = Video.fromname("Some.Flick.2022.Directors.Cut.1080p.BluRay.x264-FOO.mkv")
     matches = subtitle.guess_matches(
         video, guessit("Some.Flick.2022.Directors.Cut.1080p.BluRay.x264-BAR.mkv")
     )

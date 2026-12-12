@@ -88,7 +88,10 @@ def patch_signalrcore_reconnect():
     from signalrcore.transport.base_transport import TransportState
     from signalrcore.transport.websockets.websocket_transport import WebsocketTransport
 
-    if not getattr(WebsocketTransport.handle_reconnect, "_bazarr_reconnect_patch", False):
+    if not getattr(
+        WebsocketTransport.handle_reconnect, "_bazarr_reconnect_patch", False
+    ):
+
         def handle_reconnect(self) -> bool:
             lock = self.__dict__.setdefault("_bazarr_reconnect_lock", threading.Lock())
             wakeup = _bazarr_retry_wakeup(self)
@@ -120,8 +123,12 @@ def patch_signalrcore_reconnect():
                                 pass
                             return True
                         if _wait_for_handshake(
-                                self, wakeup,
-                                timeout=getattr(self.reconnection_handler, "sleep_time", None)):
+                            self,
+                            wakeup,
+                            timeout=getattr(
+                                self.reconnection_handler, "sleep_time", None
+                            ),
+                        ):
                             _reset_backoff(self)
                         else:
                             _abandon_client(self._client)
@@ -130,13 +137,20 @@ def patch_signalrcore_reconnect():
                     lock.release()
 
                 client = getattr(self, "_client", None)
-                if self.manually_closing or client is None or not client.is_connection_closed():
+                if (
+                    self.manually_closing
+                    or client is None
+                    or not client.is_connection_closed()
+                ):
                     return True
 
         handle_reconnect._bazarr_reconnect_patch = True
         WebsocketTransport.handle_reconnect = handle_reconnect
 
-    if not getattr(WebsocketTransport.deferred_reconnect, "_bazarr_deferred_reconnect_patch", False):
+    if not getattr(
+        WebsocketTransport.deferred_reconnect, "_bazarr_deferred_reconnect_patch", False
+    ):
+
         def deferred_reconnect(self, sleep_time):
             wakeup = _bazarr_retry_wakeup(self)
             while not self.manually_closing:
@@ -156,8 +170,10 @@ def patch_signalrcore_reconnect():
                         pass
                     return
                 if _wait_for_handshake(
-                        self, wakeup,
-                        timeout=getattr(self.reconnection_handler, "sleep_time", None)):
+                    self,
+                    wakeup,
+                    timeout=getattr(self.reconnection_handler, "sleep_time", None),
+                ):
                     _reset_backoff(self)
                     return
                 _abandon_client(self._client)
@@ -172,6 +188,7 @@ def patch_signalrcore_stop():
     from signalrcore.transport.websockets.websocket_transport import WebsocketTransport
 
     if not getattr(WebsocketTransport.stop, "_bazarr_stop_patch", False):
+
         def stop(self):
             self.manually_closing = True
             _bazarr_retry_wakeup(self).set()
@@ -191,6 +208,7 @@ def patch_signalrcore_stop():
         WebsocketTransport.stop = stop
 
     if not getattr(WebsocketTransport._set_state, "_bazarr_state_patch", False):
+
         def _set_state(self, new_state):
             if new_state == self.state:
                 return
@@ -202,7 +220,8 @@ def patch_signalrcore_stop():
                 _reset_backoff(self)
 
             self.logger.debug(
-                "Transport state changed: %s -> %s", old_state.name, new_state.name)
+                "Transport state changed: %s -> %s", old_state.name, new_state.name
+            )
 
             was_connecting = old_state == TransportState.connecting
             was_connected = old_state == TransportState.connected
@@ -225,18 +244,14 @@ def build_signalr_connection(url, headers):
     from signalrcore.hub_connection_builder import HubConnectionBuilder
     from signalrcore.protocol.json_hub_protocol import JsonHubProtocol
 
-    builder = HubConnectionBuilder() \
-        .with_url(url,
-                  options={
-                      "verify_ssl": False,
-                      "headers": headers
-                  }) \
-        .with_hub_protocol(JsonHubProtocol()) \
-        .with_automatic_reconnect({
-            "type": "raw",
-            "keep_alive_interval": 5,
-            "max_attempts": None
-        })
+    builder = (
+        HubConnectionBuilder()
+        .with_url(url, options={"verify_ssl": False, "headers": headers})
+        .with_hub_protocol(JsonHubProtocol())
+        .with_automatic_reconnect(
+            {"type": "raw", "keep_alive_interval": 5, "max_attempts": None}
+        )
+    )
     # The stock raw handler waits one fixed interval between attempts, which
     # left the feed down for minutes after the arr was back.
     builder.reconnection_handler = _make_reconnection_handler()

@@ -1,43 +1,9 @@
-import { useEffect } from "react";
-import {
-  QueryClient,
-  useMutation,
-  useQuery,
-  useQueryClient,
-} from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { invalidateEpisodeHistory } from "@/apis/queries/episodeHistory";
 import { usePaginationQuery } from "@/apis/queries/hooks";
 import { QueryKeys } from "@/apis/queries/keys";
 import api from "@/apis/raw";
 import { refreshWhenJobFinishes } from "./jobWatch";
-
-function cacheSeries(client: QueryClient, series: Item.Series[]) {
-  series.forEach((item) => {
-    // Key by the canonical local id (#156); id == sonarrSeriesId single-instance.
-    client.setQueryData([QueryKeys.Series, item.id], item);
-  });
-}
-
-export function useSeriesByIds(ids: number[]) {
-  const client = useQueryClient();
-
-  const query = useQuery({
-    // Discriminate from the single-item [Series, id] key used by useSeriesById:
-    // a single-element ids array would otherwise collide and overwrite the cached
-    // Item.Series object with an Item.Series[] array. QueryKeys.Range marks this
-    // as a multi-id list query (same convention as the pagination range key).
-    queryKey: [QueryKeys.Series, QueryKeys.Range, ...ids],
-    queryFn: () => api.series.series(ids),
-  });
-
-  useEffect(() => {
-    if (query.isSuccess && query.data) {
-      cacheSeries(client, query.data);
-    }
-  }, [query.isSuccess, query.data, client]);
-
-  return query;
-}
 
 export function useSeriesById(id: number) {
   return useQuery({
@@ -48,23 +14,6 @@ export function useSeriesById(id: number) {
       return response.length > 0 ? response[0] : undefined;
     },
   });
-}
-
-export function useSeries() {
-  const client = useQueryClient();
-
-  const query = useQuery({
-    queryKey: [QueryKeys.Series, QueryKeys.All],
-    queryFn: () => api.series.series(),
-  });
-
-  useEffect(() => {
-    if (query.isSuccess && query.data) {
-      cacheSeries(client, query.data);
-    }
-  }, [query.isSuccess, query.data, client]);
-
-  return query;
 }
 
 export function useSeriesPagination(fetchAll = false, includeScores = false) {

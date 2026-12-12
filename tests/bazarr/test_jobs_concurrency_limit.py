@@ -42,13 +42,16 @@ EDITOR_TRANSLATION = ("subtitles.tools.translate.editor", "translate_editor_line
 DISCOVER_DOWNLOAD = ("discover.download", "run_download_job")
 MASS_OPERATION = ("subtitles.mass_operations", "mass_batch_operation")
 # What Discover names a download: title, language, provider and file.
-LOST_IN_TRANSLATION = "Lost in Translation (2003) · en · opensubtitles · Lost.in.Translation.2003.en.srt"
+LOST_IN_TRANSLATION = (
+    "Lost in Translation (2003) · en · opensubtitles · Lost.in.Translation.2003.en.srt"
+)
 
 
 def _feed(queue, name, job, index, **options):
     module, func = job
-    return queue.feed_jobs_pending_queue(job_name=name, module=module, func=func,
-                                         kwargs={"index": index}, **options)
+    return queue.feed_jobs_pending_queue(
+        job_name=name, module=module, func=func, kwargs={"index": index}, **options
+    )
 
 
 def _enqueue(queue, count, name="Job"):
@@ -132,8 +135,9 @@ def test_a_translation_counts_against_the_general_limit_too(queue, monkeypatch):
     monkeypatch.setattr(settings.translator, "openrouter_max_concurrent", 5)
 
     _feed(queue, "Translating something", TRANSLATION, 0)
-    queue.feed_jobs_pending_queue(job_name="Syncing series", module="tests.fake",
-                                  func="work", kwargs={"index": 1})
+    queue.feed_jobs_pending_queue(
+        job_name="Syncing series", module="tests.fake", func="work", kwargs={"index": 1}
+    )
 
     assert queue._reserve_next_job() is not None
     assert queue._reserve_next_job() is None, (
@@ -141,7 +145,9 @@ def test_a_translation_counts_against_the_general_limit_too(queue, monkeypatch):
     )
 
 
-def test_the_translation_lane_still_caps_translations_below_the_general_limit(queue, monkeypatch):
+def test_the_translation_lane_still_caps_translations_below_the_general_limit(
+    queue, monkeypatch
+):
     """The lane is a sub-limit, not a parallel gate: it can only ever admit
     fewer translations than the general cap would, never more."""
     from app.config import settings
@@ -153,7 +159,9 @@ def test_the_translation_lane_still_caps_translations_below_the_general_limit(qu
         _feed(queue, f"Translating {index}", TRANSLATION, index)
 
     assert queue._reserve_next_job() is not None
-    assert queue._reserve_next_job() is None, "the translation lane admitted a second one"
+    assert queue._reserve_next_job() is None, (
+        "the translation lane admitted a second one"
+    )
 
 
 def _one_translation_at_a_time(monkeypatch):
@@ -163,7 +171,9 @@ def _one_translation_at_a_time(monkeypatch):
     monkeypatch.setattr(settings.translator, "openrouter_max_concurrent", 1)
 
 
-def test_a_download_named_after_a_translation_is_not_held_by_the_lane(queue, monkeypatch):
+def test_a_download_named_after_a_translation_is_not_held_by_the_lane(
+    queue, monkeypatch
+):
     """A Discover download for "Lost in Translation" is not a translation.
 
     The lane used to be picked by the word in the job name, so this download
@@ -173,24 +183,31 @@ def test_a_download_named_after_a_translation_is_not_held_by_the_lane(queue, mon
     _one_translation_at_a_time(monkeypatch)
     _feed(queue, "Translating Example (EN to HU)", TRANSLATION, 0)
     _feed(queue, LOST_IN_TRANSLATION, DISCOVER_DOWNLOAD, 1)
-    queue.feed_jobs_pending_queue(job_name="Syncing series", module="tests.fake", func="work",
-                                  kwargs={"index": 2})
+    queue.feed_jobs_pending_queue(
+        job_name="Syncing series", module="tests.fake", func="work", kwargs={"index": 2}
+    )
 
     assert queue._reserve_next_job().func == "translate_subtitles_file"
     download = queue._reserve_next_job()
     assert download is not None and download.func == "run_download_job", (
         "the download waited for the translation lane"
     )
-    assert queue._reserve_next_job() is not None, "the job behind the download stayed blocked"
+    assert queue._reserve_next_job() is not None, (
+        "the job behind the download stayed blocked"
+    )
 
 
-def test_a_running_download_named_after_a_translation_takes_no_translation_slot(queue, monkeypatch):
+def test_a_running_download_named_after_a_translation_takes_no_translation_slot(
+    queue, monkeypatch
+):
     _one_translation_at_a_time(monkeypatch)
     _feed(queue, LOST_IN_TRANSLATION, DISCOVER_DOWNLOAD, 0)
     _feed(queue, "Translating Example (EN to HU)", TRANSLATION, 1)
 
     assert queue._reserve_next_job().func == "run_download_job"
-    assert queue._reserve_next_job() is not None, "the download used up the only translation slot"
+    assert queue._reserve_next_job() is not None, (
+        "the download used up the only translation slot"
+    )
 
 
 def test_an_editor_translation_is_in_the_lane_whatever_its_name(queue, monkeypatch):
@@ -199,7 +216,9 @@ def test_an_editor_translation_is_in_the_lane_whatever_its_name(queue, monkeypat
     _feed(queue, "Example in the editor", EDITOR_TRANSLATION, 1)
 
     assert queue._reserve_next_job() is not None
-    assert queue._reserve_next_job() is None, "a second translation ran beside the first"
+    assert queue._reserve_next_job() is None, (
+        "a second translation ran beside the first"
+    )
 
 
 def test_a_renamed_running_translation_keeps_its_slot(queue, monkeypatch):
@@ -207,12 +226,21 @@ def test_a_renamed_running_translation_keeps_its_slot(queue, monkeypatch):
     renamed "Failed ..." before it leaves the running queue. The slot it holds
     must not go to the next translation until it has actually finished."""
     _one_translation_at_a_time(monkeypatch)
-    _feed(queue, "Translating Example in the editor (English to Hungarian)", EDITOR_TRANSLATION, 0)
+    _feed(
+        queue,
+        "Translating Example in the editor (English to Hungarian)",
+        EDITOR_TRANSLATION,
+        0,
+    )
     running = queue._reserve_next_job()
-    queue.update_job_name(running.job_id, "Failed Example in the editor (English to Hungarian)")
+    queue.update_job_name(
+        running.job_id, "Failed Example in the editor (English to Hungarian)"
+    )
     _feed(queue, "Translating Other (EN to DE)", TRANSLATION, 1)
 
-    assert queue._reserve_next_job() is None, "the renamed translation lost its slot while running"
+    assert queue._reserve_next_job() is None, (
+        "the renamed translation lost its slot while running"
+    )
 
 
 def test_a_retried_translation_stays_in_the_lane(queue, monkeypatch):
@@ -232,7 +260,7 @@ def test_a_retried_translation_stays_in_the_lane(queue, monkeypatch):
 
 
 def test_the_mass_translate_job_does_not_hold_a_translation_slot(queue, monkeypatch):
-    """"Translating Subtitles (N items)" only queues one translation job per
+    """ "Translating Subtitles (N items)" only queues one translation job per
     item, and those are what the lane caps. The parent holding a slot as well
     left one fewer for the translations it had just queued."""
     _one_translation_at_a_time(monkeypatch)
@@ -240,7 +268,9 @@ def test_the_mass_translate_job_does_not_hold_a_translation_slot(queue, monkeypa
     _feed(queue, "Translating Subtitles (3 items)", MASS_OPERATION, 1)
 
     assert queue._reserve_next_job() is not None
-    assert queue._reserve_next_job() is not None, "the batch job waited for the translation lane"
+    assert queue._reserve_next_job() is not None, (
+        "the batch job waited for the translation lane"
+    )
 
 
 def test_the_translator_status_counts_the_same_jobs_the_lane_does(queue, monkeypatch):
@@ -254,10 +284,15 @@ def test_the_translator_status_counts_the_same_jobs_the_lane_does(queue, monkeyp
     from api.translator import translator as api_mod
 
     monkeypatch.setattr(api_mod, "jobs_queue", queue)
-    monkeypatch.setattr(api_mod.settings.translator, "openrouter_url", "http://translator:8765")
+    monkeypatch.setattr(
+        api_mod.settings.translator, "openrouter_url", "http://translator:8765"
+    )
     monkeypatch.setattr(api_mod, "get_translator_auth_headers", lambda: {})
-    monkeypatch.setattr(api_mod.requests, "get",
-                        lambda url, **kwargs: SimpleNamespace(status_code=200, json=lambda: {}))
+    monkeypatch.setattr(
+        api_mod.requests,
+        "get",
+        lambda url, **kwargs: SimpleNamespace(status_code=200, json=lambda: {}),
+    )
     _one_translation_at_a_time(monkeypatch)
 
     _feed(queue, "Translating Example (EN to HU)", TRANSLATION, 0)
@@ -268,7 +303,9 @@ def test_the_translator_status_counts_the_same_jobs_the_lane_does(queue, monkeyp
     _feed(queue, "Translating Subtitles (3 items)", MASS_OPERATION, 3)
 
     with Flask(__name__).test_request_context("/api/translator/status"):
-        body, status = api_mod.TranslatorStatus.get.__wrapped__(api_mod.TranslatorStatus())
+        body, status = api_mod.TranslatorStatus.get.__wrapped__(
+            api_mod.TranslatorStatus()
+        )
 
     assert status == 200
     assert body["bazarr_queue"] == {"pending": 1, "running": 1}
@@ -289,16 +326,32 @@ def test_every_translation_job_names_a_function_its_module_defines():
     for module, func in sorted(TRANSLATION_JOBS):
         path = source.joinpath(*module.split(".")).with_suffix(".py")
         assert path.is_file(), f"{module} is no longer a module"
-        defined = {node.name for node in ast.parse(path.read_text(encoding="utf-8")).body
-                   if isinstance(node, ast.FunctionDef)}
+        defined = {
+            node.name
+            for node in ast.parse(path.read_text(encoding="utf-8")).body
+            if isinstance(node, ast.FunctionDef)
+        }
         assert func in defined, f"{module} no longer defines {func}"
 
-    editor = ast.parse((source / "subtitles" / "tools" / "translate" / "editor.py").read_text(encoding="utf-8"))
-    constants = {node.targets[0].id: node.value.value for node in editor.body
-                 if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name)
-                 and isinstance(node.value, ast.Constant)}
-    queued_as = (constants.get("EDITOR_TRANSLATION_MODULE"), constants.get("EDITOR_TRANSLATION_FUNC"))
-    assert queued_as in TRANSLATION_JOBS, "the editor queues its translations outside the lane"
+    editor = ast.parse(
+        (source / "subtitles" / "tools" / "translate" / "editor.py").read_text(
+            encoding="utf-8"
+        )
+    )
+    constants = {
+        node.targets[0].id: node.value.value
+        for node in editor.body
+        if isinstance(node, ast.Assign)
+        and isinstance(node.targets[0], ast.Name)
+        and isinstance(node.value, ast.Constant)
+    }
+    queued_as = (
+        constants.get("EDITOR_TRANSLATION_MODULE"),
+        constants.get("EDITOR_TRANSLATION_FUNC"),
+    )
+    assert queued_as in TRANSLATION_JOBS, (
+        "the editor queues its translations outside the lane"
+    )
 
 
 def test_a_forced_job_bypasses_the_limit_without_double_counting(queue, monkeypatch):
@@ -332,9 +385,16 @@ class _IdleThread:
 
 
 def _enqueue_lane(queue, count, lane, name="Search", first=0):
-    return [queue.feed_jobs_pending_queue(job_name=f"{name} {index}", module="tests.fake", func="work",
-                                          kwargs={"index": index, "lane": lane}, lane=lane)
-            for index in range(first, first + count)]
+    return [
+        queue.feed_jobs_pending_queue(
+            job_name=f"{name} {index}",
+            module="tests.fake",
+            func="work",
+            kwargs={"index": index, "lane": lane},
+            lane=lane,
+        )
+        for index in range(first, first + count)
+    ]
 
 
 def test_a_user_started_search_waits_its_turn_once_the_lane_is_full(queue, monkeypatch):
@@ -354,7 +414,10 @@ def test_a_user_started_search_waits_its_turn_once_the_lane_is_full(queue, monke
     assert len(queue.jobs_running_queue) == limit
     waiting = [job for job in queue.jobs_pending_queue]
     assert [job.job_id for job in waiting] == job_ids[limit:]
-    assert all(job.status == "pending" and "other requests" in job.progress_message for job in waiting)
+    assert all(
+        job.status == "pending" and "other requests" in job.progress_message
+        for job in waiting
+    )
 
     # A slot frees: the next press starts the job that was told to wait.
     queue.jobs_running_queue.popleft()
@@ -363,7 +426,9 @@ def test_a_user_started_search_waits_its_turn_once_the_lane_is_full(queue, monke
     assert queue.force_start_pending_job(job_ids[limit + 1], True) is False
 
 
-def test_a_waiting_search_still_runs_in_its_turn_through_the_normal_queue(queue, monkeypatch):
+def test_a_waiting_search_still_runs_in_its_turn_through_the_normal_queue(
+    queue, monkeypatch
+):
     from app.config import settings
     from app.jobs_queue import LANE_LIMITS, USER_SEARCH_LANE
 
@@ -385,10 +450,17 @@ def _fill_search_lane_with_a_library_backlog(queue, monkeypatch):
     monkeypatch.setattr(settings.general, "concurrent_jobs", 4)
     monkeypatch.setattr("app.jobs_queue.Thread", _IdleThread)
     searches = _enqueue_lane(queue, LANE_LIMITS[USER_SEARCH_LANE] + 1, USER_SEARCH_LANE)
-    for job_id in searches[:LANE_LIMITS[USER_SEARCH_LANE]]:
+    for job_id in searches[: LANE_LIMITS[USER_SEARCH_LANE]]:
         queue.force_start_pending_job(job_id, True)
-    library = [queue.feed_jobs_pending_queue(job_name=f"Library {index}", module="tests.fake", func="work",
-                                             kwargs={"library": index}) for index in range(3)]
+    library = [
+        queue.feed_jobs_pending_queue(
+            job_name=f"Library {index}",
+            module="tests.fake",
+            func="work",
+            kwargs={"library": index},
+        )
+        for index in range(3)
+    ]
     waiting = searches[-1]
     # The fifth search was queued before the library jobs only in id; moving it to the back
     # makes it sit behind them, the way a search forced after a backlog built up does.
@@ -397,8 +469,12 @@ def _fill_search_lane_with_a_library_backlog(queue, monkeypatch):
     return searches, library, waiting
 
 
-def test_a_waiting_search_starts_before_the_library_backlog_when_a_slot_frees(queue, monkeypatch):
-    searches, library, waiting = _fill_search_lane_with_a_library_backlog(queue, monkeypatch)
+def test_a_waiting_search_starts_before_the_library_backlog_when_a_slot_frees(
+    queue, monkeypatch
+):
+    searches, library, waiting = _fill_search_lane_with_a_library_backlog(
+        queue, monkeypatch
+    )
 
     queue.jobs_running_queue.popleft()
     job = queue._reserve_next_job()
@@ -408,18 +484,28 @@ def test_a_waiting_search_starts_before_the_library_backlog_when_a_slot_frees(qu
     assert job.progress_message == ""
 
 
-def test_a_waiting_search_is_not_started_while_its_lane_is_still_full(queue, monkeypatch):
-    searches, library, waiting = _fill_search_lane_with_a_library_backlog(queue, monkeypatch)
+def test_a_waiting_search_is_not_started_while_its_lane_is_still_full(
+    queue, monkeypatch
+):
+    searches, library, waiting = _fill_search_lane_with_a_library_backlog(
+        queue, monkeypatch
+    )
 
     # The general limit is full as well, so the library backlog waits too.
     assert queue._reserve_next_job() is None
-    assert len([job for job in queue.jobs_running_queue if job.lane == "user_search"]) == 4
+    assert (
+        len([job for job in queue.jobs_running_queue if job.lane == "user_search"]) == 4
+    )
 
 
-def test_waiting_searches_start_oldest_first_and_never_beyond_the_lane_cap(queue, monkeypatch):
+def test_waiting_searches_start_oldest_first_and_never_beyond_the_lane_cap(
+    queue, monkeypatch
+):
     from app.jobs_queue import LANE_LIMITS, USER_SEARCH_LANE
 
-    searches, library, waiting = _fill_search_lane_with_a_library_backlog(queue, monkeypatch)
+    searches, library, waiting = _fill_search_lane_with_a_library_backlog(
+        queue, monkeypatch
+    )
     second = _enqueue_lane(queue, 1, USER_SEARCH_LANE, name="Later", first=50)[0]
     assert queue.force_start_pending_job(second, True) is False
 
@@ -428,16 +514,22 @@ def test_waiting_searches_start_oldest_first_and_never_beyond_the_lane_cap(queue
     # The lane is full again, so the later search keeps waiting and says so, even with room overall.
     monkeypatch.setattr("app.config.settings.general.concurrent_jobs", 10)
     assert queue._reserve_next_job().job_id == library[0]
-    running_in_lane = [job for job in queue.jobs_running_queue if job.lane == USER_SEARCH_LANE]
+    running_in_lane = [
+        job for job in queue.jobs_running_queue if job.lane == USER_SEARCH_LANE
+    ]
     assert len(running_in_lane) <= LANE_LIMITS[USER_SEARCH_LANE]
     later = next(job for job in queue.jobs_pending_queue if job.job_id == second)
     assert "other requests" in later.progress_message
 
 
-def test_a_waiting_search_that_is_removed_leaves_the_next_one_to_start(queue, monkeypatch):
+def test_a_waiting_search_that_is_removed_leaves_the_next_one_to_start(
+    queue, monkeypatch
+):
     from app.jobs_queue import USER_SEARCH_LANE
 
-    searches, library, waiting = _fill_search_lane_with_a_library_backlog(queue, monkeypatch)
+    searches, library, waiting = _fill_search_lane_with_a_library_backlog(
+        queue, monkeypatch
+    )
     second = _enqueue_lane(queue, 1, USER_SEARCH_LANE, name="Later", first=50)[0]
     queue.force_start_pending_job(second, True)
 
@@ -448,20 +540,26 @@ def test_a_waiting_search_that_is_removed_leaves_the_next_one_to_start(queue, mo
     assert all(job.job_id != waiting for job in queue.jobs_pending_queue)
 
 
-def test_a_waiting_search_never_started_by_a_press_is_left_to_the_normal_order(queue, monkeypatch):
+def test_a_waiting_search_never_started_by_a_press_is_left_to_the_normal_order(
+    queue, monkeypatch
+):
     """Only a job somebody pressed Start on is promoted: a lane job still plain-pending keeps its place."""
     from app.config import settings
     from app.jobs_queue import USER_SEARCH_LANE
 
     monkeypatch.setattr(settings.general, "concurrent_jobs", 4)
     monkeypatch.setattr("app.jobs_queue.Thread", _IdleThread)
-    library = queue.feed_jobs_pending_queue(job_name="Library", module="tests.fake", func="work", kwargs={"x": 1})
+    library = queue.feed_jobs_pending_queue(
+        job_name="Library", module="tests.fake", func="work", kwargs={"x": 1}
+    )
     _enqueue_lane(queue, 1, USER_SEARCH_LANE)
 
     assert queue._reserve_next_job().job_id == library
 
 
-def test_other_lanes_and_unlaned_jobs_are_not_held_by_a_full_search_lane(queue, monkeypatch):
+def test_other_lanes_and_unlaned_jobs_are_not_held_by_a_full_search_lane(
+    queue, monkeypatch
+):
     from app.config import settings
     from app.jobs_queue import LANE_LIMITS, USER_ACTION_LANE, USER_SEARCH_LANE
 
@@ -470,7 +568,9 @@ def test_other_lanes_and_unlaned_jobs_are_not_held_by_a_full_search_lane(queue, 
     for job_id in _enqueue_lane(queue, LANE_LIMITS[USER_SEARCH_LANE], USER_SEARCH_LANE):
         queue.force_start_pending_job(job_id, True)
     action = _enqueue_lane(queue, 1, USER_ACTION_LANE, name="Retry")[0]
-    plain = queue.feed_jobs_pending_queue(job_name="Plain", module="tests.fake", func="work", kwargs={"plain": True})
+    plain = queue.feed_jobs_pending_queue(
+        job_name="Plain", module="tests.fake", func="work", kwargs={"plain": True}
+    )
 
     assert queue.force_start_pending_job(action, True) is True
     assert queue.force_start_pending_job(plain, True) is True
@@ -511,7 +611,9 @@ class _RealSearches:
         self.entered = []
         self.stop_consumer = threading.Event()
         monkeypatch.setattr(manual, "manual_search", self._search)
-        monkeypatch.setattr("app.get_providers.get_providers_sorted", lambda: ["opensubtitles"])
+        monkeypatch.setattr(
+            "app.get_providers.get_providers_sorted", lambda: ["opensubtitles"]
+        )
 
     def _search(self, path, *args, **kwargs):
         with self.counter:
@@ -536,7 +638,9 @@ class _RealSearches:
             return original()
 
         self.queue._reserve_next_job = reserve
-        self.consumer = threading.Thread(target=self.queue.consume_jobs_pending_queue, daemon=True)
+        self.consumer = threading.Thread(
+            target=self.queue.consume_jobs_pending_queue, daemon=True
+        )
         self.consumer.start()
 
     def press_search(self, count):
@@ -549,12 +653,24 @@ class _RealSearches:
         def press(index):
             gate.wait(5)
             try:
-                ids.append(self.manual.queue_manual_search(f"/movies/m{index}.mkv", 1, "None", f"Movie {index}",
-                                                           "movie", f"Movie {index}"))
-            except Exception as error:  # pragma: no cover - the assertion below reports it
+                ids.append(
+                    self.manual.queue_manual_search(
+                        f"/movies/m{index}.mkv",
+                        1,
+                        "None",
+                        f"Movie {index}",
+                        "movie",
+                        f"Movie {index}",
+                    )
+                )
+            except (
+                Exception
+            ) as error:  # pragma: no cover - the assertion below reports it
                 errors.append(error)
 
-        threads = [threading.Thread(target=press, args=(index,)) for index in range(count)]
+        threads = [
+            threading.Thread(target=press, args=(index,)) for index in range(count)
+        ]
         for thread in threads:
             thread.start()
         for thread in threads:
@@ -579,12 +695,20 @@ class _RealSearches:
 
     def finish(self):
         self.release.set()
-        self.wait_for(lambda: not self.queue.jobs_running_queue and not self.queue.jobs_pending_queue)
+        self.wait_for(
+            lambda: (
+                not self.queue.jobs_running_queue and not self.queue.jobs_pending_queue
+            )
+        )
         self.stop_consumer.set()
         self.consumer.join(5)
 
     def running_in_lane(self):
-        return [job for job in list(self.queue.jobs_running_queue) if job.lane == "user_search"]
+        return [
+            job
+            for job in list(self.queue.jobs_running_queue)
+            if job.lane == "user_search"
+        ]
 
 
 @pytest.fixture
@@ -592,11 +716,15 @@ def searches(monkeypatch):
     from app import jobs_queue as queue_module
     from subtitles import manual
 
-    monkeypatch.setattr(queue_module.JobsQueue, "_flush_progress_loop", lambda self: None)
+    monkeypatch.setattr(
+        queue_module.JobsQueue, "_flush_progress_loop", lambda self: None
+    )
     monkeypatch.setattr(queue_module, "event_stream", lambda *args, **kwargs: None)
     # The consumer sleeps half a second when it has nothing to start; a short nap keeps the test quick
     # without changing which job it picks.
-    monkeypatch.setattr(queue_module, "sleep", lambda seconds: __import__("time").sleep(0.01))
+    monkeypatch.setattr(
+        queue_module, "sleep", lambda seconds: __import__("time").sleep(0.01)
+    )
     queue = queue_module.JobsQueue()
     monkeypatch.setattr(manual, "jobs_queue", queue)
     harness = _RealSearches(queue, manual, monkeypatch)
@@ -606,7 +734,9 @@ def searches(monkeypatch):
 
 
 @pytest.mark.parametrize("general_limit", [8, 4, 1])
-def test_five_searches_pressed_at_once_never_run_more_than_the_lane_allows(searches, monkeypatch, general_limit):
+def test_five_searches_pressed_at_once_never_run_more_than_the_lane_allows(
+    searches, monkeypatch, general_limit
+):
     """A library search press is a job fed to pending and then forced to start. The consumer that runs the
     backlog used to admit a waiting search on the general limit alone, so with room overall every press ran."""
     from app.config import settings
@@ -616,19 +746,28 @@ def test_five_searches_pressed_at_once_never_run_more_than_the_lane_allows(searc
     cap = LANE_LIMITS[USER_SEARCH_LANE]
 
     ids = searches.press_search(cap + 3)
-    searches.wait_for(lambda: searches.inside >= min(cap, max(general_limit, 1)) and len(searches.entered) >= 1)
+    searches.wait_for(
+        lambda: (
+            searches.inside >= min(cap, max(general_limit, 1))
+            and len(searches.entered) >= 1
+        )
+    )
     searches.settle()
 
     assert searches.peak <= cap
     assert len(searches.running_in_lane()) <= cap
     # The press is a person waiting, so the cap, not the general limit, decides how many run at once.
     assert len(searches.running_in_lane()) == cap
-    waiting = [job for job in list(searches.queue.jobs_pending_queue) if job.job_id in ids]
+    waiting = [
+        job for job in list(searches.queue.jobs_pending_queue) if job.job_id in ids
+    ]
     assert len(waiting) == 3
     assert all(job.progress_message == LANE_FULL_MESSAGE for job in waiting)
 
 
-def test_a_search_waiting_for_the_lane_starts_when_one_ends_and_all_of_them_finish(searches, monkeypatch):
+def test_a_search_waiting_for_the_lane_starts_when_one_ends_and_all_of_them_finish(
+    searches, monkeypatch
+):
     from app.config import settings
     from app.jobs_queue import LANE_LIMITS, USER_SEARCH_LANE
 
@@ -641,13 +780,22 @@ def test_a_search_waiting_for_the_lane_starts_when_one_ends_and_all_of_them_fini
 
     searches.release.set()
     assert searches.wait_for(lambda: len(searches.entered) == cap + 2)
-    assert searches.wait_for(lambda: all(job.status == "completed" for job in list(searches.queue.jobs_completed_queue))
-                             and len(searches.queue.jobs_completed_queue) == cap + 2)
+    assert searches.wait_for(
+        lambda: (
+            all(
+                job.status == "completed"
+                for job in list(searches.queue.jobs_completed_queue)
+            )
+            and len(searches.queue.jobs_completed_queue) == cap + 2
+        )
+    )
     assert searches.peak == cap
     assert sorted(job.job_id for job in searches.queue.jobs_completed_queue) == ids
 
 
-def test_a_library_job_is_not_held_behind_searches_waiting_for_their_lane(searches, monkeypatch):
+def test_a_library_job_is_not_held_behind_searches_waiting_for_their_lane(
+    searches, monkeypatch
+):
     from app.config import settings
     from app.jobs_queue import LANE_LIMITS, USER_SEARCH_LANE
 
@@ -665,10 +813,16 @@ def test_a_library_job_is_not_held_behind_searches_waiting_for_their_lane(search
     module = types.ModuleType("tests_fake_library_work")
     module.work = lambda **kwargs: ran.append(True)
     monkeypatch.setitem(sys.modules, "tests_fake_library_work", module)
-    searches.queue.feed_jobs_pending_queue(job_name="Library scan", module="tests_fake_library_work", func="work",
-                                           kwargs={"scan": 1})
+    searches.queue.feed_jobs_pending_queue(
+        job_name="Library scan",
+        module="tests_fake_library_work",
+        func="work",
+        kwargs={"scan": 1},
+    )
 
-    assert searches.wait_for(lambda: ran, timeout=3), "the library job waited behind searches that wait for the lane"
+    assert searches.wait_for(lambda: ran, timeout=3), (
+        "the library job waited behind searches that wait for the lane"
+    )
     assert searches.peak == cap
 
 
@@ -676,6 +830,7 @@ def test_a_library_job_is_not_held_behind_searches_waiting_for_their_lane(search
 # Move to top or bottom, Empty) change it. Iterating a deque another thread changes raises, and nothing
 # above the consumer caught that, so the one thread that starts queued jobs ended and they never ran
 # again until the process restarted.
+
 
 class _RealConsumer:
     """The real queue and the real consumer loop, on a queue whose search lane is full so the scan walks it all."""
@@ -693,8 +848,14 @@ class _RealConsumer:
         self.deaths = []
         self.stop = threading.Event()
         for index in range(4):
-            running = Job(job_id=9000 + index, job_name=f"running {index}", module="m", func="f", kwargs={},
-                          lane=USER_SEARCH_LANE)
+            running = Job(
+                job_id=9000 + index,
+                job_name=f"running {index}",
+                module="m",
+                func="f",
+                kwargs={},
+                lane=USER_SEARCH_LANE,
+            )
             running.status = "running"
             queue.jobs_running_queue.append(running)
         self.ids = _enqueue_lane(queue, pending, USER_SEARCH_LANE)
@@ -727,7 +888,6 @@ class _RealConsumer:
         sys.setswitchinterval(self._previous_interval)
 
 
-
 @pytest.fixture
 def consumer(queue, monkeypatch):
     made = []
@@ -756,7 +916,9 @@ def test_the_consumer_survives_the_queue_being_edited_while_it_scans(consumer):
 
     # And it still starts work: a lane slot frees and a waiting search takes it.
     queue.jobs_running_queue.popleft()
-    assert _wait_until(lambda: len(queue.jobs_running_queue) == 4), "queued jobs no longer start"
+    assert _wait_until(lambda: len(queue.jobs_running_queue) == 4), (
+        "queued jobs no longer start"
+    )
 
 
 def test_the_consumer_carries_on_after_an_error_in_one_pass(queue, monkeypatch, caplog):
@@ -793,14 +955,20 @@ def test_the_consumer_carries_on_after_an_error_in_one_pass(queue, monkeypatch, 
         thread = threading.Thread(target=consume, daemon=True)
         thread.start()
         try:
-            assert _wait_until(lambda: len(queue.jobs_running_queue) == 3), f"the consumer did not recover: {deaths}"
+            assert _wait_until(lambda: len(queue.jobs_running_queue) == 3), (
+                f"the consumer did not recover: {deaths}"
+            )
         finally:
             stop.set()
             thread.join(5)
 
     assert not deaths
     # Five failures in a row make one log entry with the traceback, not five.
-    errors = [record for record in caplog.records if record.levelno >= logging.ERROR and record.exc_info]
+    errors = [
+        record
+        for record in caplog.records
+        if record.levelno >= logging.ERROR and record.exc_info
+    ]
     assert len(errors) == 1
 
 
@@ -820,14 +988,18 @@ def _lane_with_one_older_waiter(queue, monkeypatch):
 
     monkeypatch.setattr(settings.general, "concurrent_jobs", 8)
     monkeypatch.setattr("app.jobs_queue.Thread", _IdleThread)
-    held = _enqueue_lane(queue, LANE_LIMITS[USER_SEARCH_LANE], USER_SEARCH_LANE, name="Held")
+    held = _enqueue_lane(
+        queue, LANE_LIMITS[USER_SEARCH_LANE], USER_SEARCH_LANE, name="Held"
+    )
     assert all(queue.force_start_pending_job(job_id, True) for job_id in held)
     older, fresh = _enqueue_lane(queue, 2, USER_SEARCH_LANE, name="Waiting", first=20)
     assert queue.force_start_pending_job(older, True) is False
     return held, older, fresh
 
 
-def test_a_fresh_press_does_not_take_the_slot_of_a_search_that_has_waited_longer(queue, monkeypatch):
+def test_a_fresh_press_does_not_take_the_slot_of_a_search_that_has_waited_longer(
+    queue, monkeypatch
+):
     held, older, fresh = _lane_with_one_older_waiter(queue, monkeypatch)
 
     queue.jobs_running_queue.popleft()  # one search ends and frees its slot
@@ -844,7 +1016,9 @@ def test_a_fresh_press_does_not_take_the_slot_of_a_search_that_has_waited_longer
     assert queue._reserve_next_job().job_id == fresh
 
 
-def test_a_press_starts_with_the_older_searches_when_there_is_room_for_all_of_them(queue, monkeypatch):
+def test_a_press_starts_with_the_older_searches_when_there_is_room_for_all_of_them(
+    queue, monkeypatch
+):
     held, older, fresh = _lane_with_one_older_waiter(queue, monkeypatch)
 
     queue.jobs_running_queue.popleft()
@@ -890,7 +1064,10 @@ class _CantStartThread:
 
     def start(self):
         type(self).attempts.append(1)
-        if type(self).failures is not None and len(type(self).attempts) > type(self).failures:
+        if (
+            type(self).failures is not None
+            and len(type(self).attempts) > type(self).failures
+        ):
             return
         raise RuntimeError("can't start new thread")
 
@@ -905,7 +1082,9 @@ def cant_start(monkeypatch):
     return Refusing
 
 
-def test_a_pressed_search_whose_thread_cannot_start_fails_and_frees_its_slots(queue, monkeypatch, cant_start):
+def test_a_pressed_search_whose_thread_cannot_start_fails_and_frees_its_slots(
+    queue, monkeypatch, cant_start
+):
     from app.config import settings
     from app.jobs_queue import USER_SEARCH_LANE
 
@@ -922,23 +1101,34 @@ def test_a_pressed_search_whose_thread_cannot_start_fails_and_frees_its_slots(qu
     assert failed.error["message"]
 
 
-def test_a_search_that_cannot_start_announces_its_failure(queue, monkeypatch, cant_start):
+def test_a_search_that_cannot_start_announces_its_failure(
+    queue, monkeypatch, cant_start
+):
     from app.config import settings
     from app.jobs_queue import USER_SEARCH_LANE
 
     events = []
-    monkeypatch.setattr("app.jobs_queue._job_event", lambda action, payload: events.append((action, payload)))
+    monkeypatch.setattr(
+        "app.jobs_queue._job_event",
+        lambda action, payload: events.append((action, payload)),
+    )
     monkeypatch.setattr(settings.general, "concurrent_jobs", 4)
     job_id = _enqueue_lane(queue, 1, USER_SEARCH_LANE)[0]
 
     queue.force_start_pending_job(job_id, True)
 
-    assert any(action == "update" and payload.get("job_id") == job_id and payload.get("status") == "failed"
-               and payload.get("error", {}).get("reason") == "could_not_start"
-               for action, payload in events)
+    assert any(
+        action == "update"
+        and payload.get("job_id") == job_id
+        and payload.get("status") == "failed"
+        and payload.get("error", {}).get("reason") == "could_not_start"
+        for action, payload in events
+    )
 
 
-def test_repeated_thread_failures_never_fill_the_lane_or_the_general_limit(queue, monkeypatch, cant_start):
+def test_repeated_thread_failures_never_fill_the_lane_or_the_general_limit(
+    queue, monkeypatch, cant_start
+):
     from app.config import settings
     from app.jobs_queue import LANE_LIMITS, USER_SEARCH_LANE
 
@@ -956,7 +1146,9 @@ def test_repeated_thread_failures_never_fill_the_lane_or_the_general_limit(queue
     assert queue.force_start_pending_job(fresh, True) is True
 
 
-def test_one_thread_failure_does_not_stop_the_other_searches_a_press_starts(queue, monkeypatch, cant_start):
+def test_one_thread_failure_does_not_stop_the_other_searches_a_press_starts(
+    queue, monkeypatch, cant_start
+):
     from app.config import settings
     from app.jobs_queue import USER_SEARCH_LANE
 
@@ -973,7 +1165,9 @@ def test_one_thread_failure_does_not_stop_the_other_searches_a_press_starts(queu
     assert [job.job_id for job in queue.jobs_running_queue] == [fresh]
 
 
-def test_the_consumer_fails_a_job_whose_thread_cannot_start_and_goes_on(queue, monkeypatch, cant_start):
+def test_the_consumer_fails_a_job_whose_thread_cannot_start_and_goes_on(
+    queue, monkeypatch, cant_start
+):
     import threading
     from app.config import settings
 
@@ -993,16 +1187,24 @@ def test_the_consumer_fails_a_job_whose_thread_cannot_start_and_goes_on(queue, m
     consumer = threading.Thread(target=queue.consume_jobs_pending_queue, daemon=True)
     consumer.start()
     try:
-        assert _wait_until(lambda: len(queue.jobs_failed_queue) == 3 and len(queue.jobs_running_queue) == 2)
+        assert _wait_until(
+            lambda: (
+                len(queue.jobs_failed_queue) == 3 and len(queue.jobs_running_queue) == 2
+            )
+        )
     finally:
         stop.set()
         consumer.join(5)
 
-    assert all(job.error["reason"] == "could_not_start" for job in queue.jobs_failed_queue)
+    assert all(
+        job.error["reason"] == "could_not_start" for job in queue.jobs_failed_queue
+    )
     assert not queue.jobs_pending_queue
 
 
-def test_a_press_starts_waiters_in_the_order_the_consumer_would_when_one_was_moved(queue, monkeypatch):
+def test_a_press_starts_waiters_in_the_order_the_consumer_would_when_one_was_moved(
+    queue, monkeypatch
+):
     """Move to bottom is the person's own ordering. A press must honour it exactly as the consumer does,
     or a search sent to the back is still the first one a press lets in."""
     held, older, fresh = _lane_with_one_older_waiter(queue, monkeypatch)
@@ -1020,7 +1222,9 @@ def test_a_press_starts_waiters_in_the_order_the_consumer_would_when_one_was_mov
     assert queue._reserve_next_job().job_id == older
 
 
-def test_a_press_agrees_with_the_consumer_on_who_is_next_after_a_move_to_the_top(queue, monkeypatch):
+def test_a_press_agrees_with_the_consumer_on_who_is_next_after_a_move_to_the_top(
+    queue, monkeypatch
+):
     held, older, fresh = _lane_with_one_older_waiter(queue, monkeypatch)
     middle = _enqueue_lane(queue, 1, "user_search", name="Middle", first=40)[0]
     assert queue.force_start_pending_job(middle, True) is False
@@ -1033,35 +1237,48 @@ def test_a_press_agrees_with_the_consumer_on_who_is_next_after_a_move_to_the_top
     assert older not in [job.job_id for job in queue.jobs_running_queue]
 
 
-def test_a_press_in_one_lane_never_starts_the_waiters_of_another_lane_past_their_cap(queue, monkeypatch):
+def test_a_press_in_one_lane_never_starts_the_waiters_of_another_lane_past_their_cap(
+    queue, monkeypatch
+):
     from app.config import settings
     from app.jobs_queue import LANE_LIMITS, USER_ACTION_LANE, USER_SEARCH_LANE
 
     monkeypatch.setattr(settings.general, "concurrent_jobs", 8)
     monkeypatch.setattr("app.jobs_queue.Thread", _IdleThread)
-    held = _enqueue_lane(queue, LANE_LIMITS[USER_SEARCH_LANE], USER_SEARCH_LANE, name="Held")
+    held = _enqueue_lane(
+        queue, LANE_LIMITS[USER_SEARCH_LANE], USER_SEARCH_LANE, name="Held"
+    )
     assert all(queue.force_start_pending_job(job_id, True) for job_id in held)
-    waiting_search = _enqueue_lane(queue, 1, USER_SEARCH_LANE, name="Waiting", first=20)[0]
+    waiting_search = _enqueue_lane(
+        queue, 1, USER_SEARCH_LANE, name="Waiting", first=20
+    )[0]
     assert queue.force_start_pending_job(waiting_search, True) is False
     action = _enqueue_lane(queue, 1, USER_ACTION_LANE, name="Retry", first=30)[0]
 
     assert queue.force_start_pending_job(action, True) is True
 
     assert [job.job_id for job in queue.jobs_pending_queue] == [waiting_search]
-    assert len([job for job in queue.jobs_running_queue if job.lane == USER_SEARCH_LANE]) == \
-        LANE_LIMITS[USER_SEARCH_LANE]
+    assert (
+        len([job for job in queue.jobs_running_queue if job.lane == USER_SEARCH_LANE])
+        == LANE_LIMITS[USER_SEARCH_LANE]
+    )
     assert action in [job.job_id for job in queue.jobs_running_queue]
 
 
 @pytest.mark.parametrize("destination", ["sideways", "", None, "TOP"])
-def test_a_move_to_a_destination_that_does_not_exist_leaves_the_job_where_it_was(queue, destination):
+def test_a_move_to_a_destination_that_does_not_exist_leaves_the_job_where_it_was(
+    queue, destination
+):
     ids = _enqueue_lane(queue, 3, "user_search")
     order = [job.job_id for job in queue.jobs_pending_queue]
 
     assert queue.move_job_in_pending_queue(ids[1], destination) is False
 
     assert [job.job_id for job in queue.jobs_pending_queue] == order
-    assert next(job for job in queue.jobs_pending_queue if job.job_id == ids[1]).status == "pending"
+    assert (
+        next(job for job in queue.jobs_pending_queue if job.job_id == ids[1]).status
+        == "pending"
+    )
 
 
 def test_moving_a_job_holds_the_queue_lock_while_the_queue_changes(queue):
@@ -1105,4 +1322,6 @@ def test_moving_a_job_holds_the_queue_lock_while_the_queue_changes(queue):
     assert queue.move_job_in_pending_queue(ids[2], "bottom") is True
 
     assert len(Probing.held_during) == 4  # a remove and an add for each move
-    assert all(Probing.held_during), "the pending queue was changed without the queue lock"
+    assert all(Probing.held_during), (
+        "the pending queue was changed without the queue lock"
+    )

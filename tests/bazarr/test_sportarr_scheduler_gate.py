@@ -42,12 +42,16 @@ def test_no_jobs_are_registered_while_the_toggle_is_off(schema_session, monkeypa
     assert scheduler.jobs == {}
 
 
-def test_turning_the_toggle_off_removes_jobs_already_registered(schema_session, monkeypatch):
+def test_turning_the_toggle_off_removes_jobs_already_registered(
+    schema_session, monkeypatch
+):
     from app.config import settings
     from arr_instances.repository import ArrInstanceRepository
     from sportarr.scheduler import configure_sports_jobs
 
-    instance = ArrInstanceRepository(schema_session).create("sportarr", "Main", api_key="k")
+    instance = ArrInstanceRepository(schema_session).create(
+        "sportarr", "Main", api_key="k"
+    )
     monkeypatch.setattr(settings.compat_endpoint, "enabled", False)
     scheduler = FakeScheduler()
 
@@ -60,7 +64,9 @@ def test_turning_the_toggle_off_removes_jobs_already_registered(schema_session, 
     assert scheduler.jobs == {}
 
 
-def test_reconcile_enables_the_flag_once_for_an_existing_install(schema_session, monkeypatch):
+def test_reconcile_enables_the_flag_once_for_an_existing_install(
+    schema_session, monkeypatch
+):
     from app import config
     from app.config import settings
     from arr_instances.repository import ArrInstanceRepository
@@ -68,8 +74,9 @@ def test_reconcile_enables_the_flag_once_for_an_existing_install(schema_session,
     from sportarr import scheduler as sportarr_scheduler
 
     refresh_calls = []
-    monkeypatch.setattr(sportarr_scheduler, "refresh_sports_runtime",
-                        lambda: refresh_calls.append(True))
+    monkeypatch.setattr(
+        sportarr_scheduler, "refresh_sports_runtime", lambda: refresh_calls.append(True)
+    )
     monkeypatch.setattr(config, "write_config", lambda: None)
     monkeypatch.setattr(settings.general, "use_sportarr", False)
     monkeypatch.setattr(settings.sportarr, "enable_reconciled", False)
@@ -89,15 +96,18 @@ def test_reconcile_enables_the_flag_once_for_an_existing_install(schema_session,
     assert refresh_calls == []
 
 
-def test_reconcile_leaves_the_flag_off_when_no_instance_exists(schema_session, monkeypatch):
+def test_reconcile_leaves_the_flag_off_when_no_instance_exists(
+    schema_session, monkeypatch
+):
     from app import config
     from app.config import settings
     from arr_instances.service import reconcile_sportarr_enable_flag
     from sportarr import scheduler as sportarr_scheduler
 
     refresh_calls = []
-    monkeypatch.setattr(sportarr_scheduler, "refresh_sports_runtime",
-                        lambda: refresh_calls.append(True))
+    monkeypatch.setattr(
+        sportarr_scheduler, "refresh_sports_runtime", lambda: refresh_calls.append(True)
+    )
     monkeypatch.setattr(config, "write_config", lambda: None)
     monkeypatch.setattr(settings.general, "use_sportarr", False)
     monkeypatch.setattr(settings.sportarr, "enable_reconciled", False)
@@ -118,8 +128,9 @@ def test_reconcile_ignores_a_disabled_instance(schema_session, monkeypatch):
     from sportarr import scheduler as sportarr_scheduler
 
     refresh_calls = []
-    monkeypatch.setattr(sportarr_scheduler, "refresh_sports_runtime",
-                        lambda: refresh_calls.append(True))
+    monkeypatch.setattr(
+        sportarr_scheduler, "refresh_sports_runtime", lambda: refresh_calls.append(True)
+    )
     monkeypatch.setattr(config, "write_config", lambda: None)
     monkeypatch.setattr(settings.general, "use_sportarr", False)
     monkeypatch.setattr(settings.sportarr, "enable_reconciled", False)
@@ -131,28 +142,30 @@ def test_reconcile_ignores_a_disabled_instance(schema_session, monkeypatch):
     assert settings.general.use_sportarr is False
 
 
-def test_master_off_hub_index_is_local_only_and_tracks_runtime_toggles(schema_session, monkeypatch):
+def test_master_off_hub_index_is_local_only_and_tracks_runtime_toggles(
+    schema_session, monkeypatch
+):
     from app.config import settings
     from arr_instances.repository import ArrInstanceRepository
     from sportarr.scheduler import configure_sports_jobs
 
     repo = ArrInstanceRepository(schema_session)
-    owner = repo.create('sportarr', 'One')
-    disabled = repo.create('sportarr', 'Disabled')
+    owner = repo.create("sportarr", "One")
+    disabled = repo.create("sportarr", "Disabled")
     repo.update(disabled.id, enabled=False)
-    monkeypatch.setattr(settings.general, 'use_sportarr', False)
-    monkeypatch.setattr(settings.compat_endpoint, 'enabled', True)
-    monkeypatch.setattr(settings.compat_endpoint, 'serve_local_subs', True)
+    monkeypatch.setattr(settings.general, "use_sportarr", False)
+    monkeypatch.setattr(settings.compat_endpoint, "enabled", True)
+    monkeypatch.setattr(settings.compat_endpoint, "serve_local_subs", True)
     scheduler = FakeScheduler()
     configure_sports_jobs(scheduler, schema_session)
-    assert set(scheduler.jobs) == {f'refresh_recording_index_{owner.id}'}
-    for key in ('enabled', 'serve_local_subs'):
+    assert set(scheduler.jobs) == {f"refresh_recording_index_{owner.id}"}
+    for key in ("enabled", "serve_local_subs"):
         monkeypatch.setattr(settings.compat_endpoint, key, False)
         configure_sports_jobs(scheduler, schema_session)
         assert scheduler.jobs == {}
         monkeypatch.setattr(settings.compat_endpoint, key, True)
         configure_sports_jobs(scheduler, schema_session)
-        assert set(scheduler.jobs) == {f'refresh_recording_index_{owner.id}'}
+        assert set(scheduler.jobs) == {f"refresh_recording_index_{owner.id}"}
     repo.update(owner.id, enabled=False)
     configure_sports_jobs(scheduler, schema_session)
     assert scheduler.jobs == {}

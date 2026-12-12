@@ -86,7 +86,7 @@ export const MarketplacePanel: FunctionComponent<
   <Stack gap="md">
     <Header
       title="Browse the catalog"
-      description="Translators, translator back ends and services from your configured catalogs. Subtitle providers are in the Subtitle Hub."
+      description="Translators, translator back ends, transcribers, and services from your configured catalogs. Subtitle providers are in the Subtitle Hub."
       action={localAction}
     />
     {rows.length > 0 ? (

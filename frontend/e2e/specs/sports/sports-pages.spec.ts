@@ -8,6 +8,7 @@
  * pointed at a port nothing answers on, so no library is ever reached.
  */
 import { expect, test } from "@e2e/fixtures";
+import { expectAccessible } from "@e2e/lib/a11y";
 import { appPath } from "@e2e/lib/base";
 import { completeOnboarding } from "@e2e/lib/shared";
 import { skipWhatsNew } from "@e2e/lib/whatsNew";
@@ -156,6 +157,7 @@ test.describe(
       await expect(page).toHaveTitle(/Sports Excluded - /);
       // The excluded page's own empty state, the leagues table being empty.
       await expect(page.getByText("Nothing Excluded for Sports")).toBeVisible();
+      await expectAccessible(page, { label: "Excluded Sports page" });
     });
   },
 );

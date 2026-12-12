@@ -19,6 +19,7 @@ These are higher-cost tests that exercise crypto + registry + migration
 together; the simpler unit suites already prove each piece in
 isolation.
 """
+
 import logging
 import sys
 from unittest.mock import MagicMock, patch  # noqa: F401
@@ -65,12 +66,34 @@ class _FakeSettings:
     on each section, with a `get` that returns the section if present."""
 
     _sections = (
-        "general", "auth", "compat_endpoint", "sonarr", "radarr", "plex",
-        "jellyfin", "translator", "proxy", "postgresql", "opensubtitles",
-        "opensubtitlescom", "addic7ed", "legendasdivx", "legendasnet",
-        "deathbycaptcha", "napisy24", "titlovi", "titulky",
-        "karagarga", "assrt", "betaseries", "jimaku", "subdl", "subsource",
-        "subx", "subsro", "omdb",
+        "general",
+        "auth",
+        "compat_endpoint",
+        "sonarr",
+        "radarr",
+        "plex",
+        "jellyfin",
+        "translator",
+        "proxy",
+        "postgresql",
+        "opensubtitles",
+        "opensubtitlescom",
+        "addic7ed",
+        "legendasdivx",
+        "legendasnet",
+        "deathbycaptcha",
+        "napisy24",
+        "titlovi",
+        "titulky",
+        "karagarga",
+        "assrt",
+        "betaseries",
+        "jimaku",
+        "subdl",
+        "subsource",
+        "subx",
+        "subsro",
+        "omdb",
     )
 
     def __init__(self, data):
@@ -161,6 +184,7 @@ def test_e2e_first_save_persists_master_key_alongside_ciphertext():
     # That same master must successfully decrypt the ciphertext we
     # produced (otherwise the disk file is unrecoverable).
     from secret_store.crypto import decrypt_secret
+
     decrypted = decrypt_secret(
         encrypted["sonarr"]["apikey"],
         master_key=persisted_master,
@@ -177,17 +201,21 @@ def test_has_plaintext_secrets_on_disk_detects_clear_text_credential():
     from secret_store.migration import has_plaintext_secrets_on_disk
 
     # Mixed shape: one clear-text password, one already-encrypted token.
-    settings = _FakeSettings({
-        "sonarr": {"apikey": "still-clear-text-from-an-edit"},
-        "compat_endpoint": {"token": SECRET_MARKER_PREFIX + "ignored"},
-    })
+    settings = _FakeSettings(
+        {
+            "sonarr": {"apikey": "still-clear-text-from-an-edit"},
+            "compat_endpoint": {"token": SECRET_MARKER_PREFIX + "ignored"},
+        }
+    )
     assert has_plaintext_secrets_on_disk(settings) is True
 
     # All ciphertext / empty -> nothing to migrate.
-    fully_encrypted = _FakeSettings({
-        "sonarr": {"apikey": encrypt_secret("real-apikey")},
-        "compat_endpoint": {"token": encrypt_secret("real-token")},
-    })
+    fully_encrypted = _FakeSettings(
+        {
+            "sonarr": {"apikey": encrypt_secret("real-apikey")},
+            "compat_endpoint": {"token": encrypt_secret("real-token")},
+        }
+    )
     assert has_plaintext_secrets_on_disk(fully_encrypted) is False
 
     # Empty values are not flagged - empty stays empty, no migration.
@@ -199,9 +227,12 @@ def test_has_plaintext_secrets_on_disk_detects_clear_text_in_list():
     """Same trigger for USER_VISIBLE_SECRET_LISTS - a single plaintext
     list element flips the bit."""
     from secret_store.migration import has_plaintext_secrets_on_disk
-    settings = _FakeSettings({
-        "translator": {"gemini_keys": [encrypt_secret("g1"), "still-plain"]},
-    })
+
+    settings = _FakeSettings(
+        {
+            "translator": {"gemini_keys": [encrypt_secret("g1"), "still-plain"]},
+        }
+    )
     assert has_plaintext_secrets_on_disk(settings) is True
 
 
@@ -241,10 +272,12 @@ def test_e2e_master_key_change_is_detected_and_isolates_failure():
     encrypted_apikey = encrypt_secret("real-sonarr-key")
     encrypted_radarr = encrypt_secret("real-radarr-key")
 
-    settings = _FakeSettings({
-        "sonarr": {"apikey": encrypted_apikey},
-        "radarr": {"apikey": encrypted_radarr},
-    })
+    settings = _FakeSettings(
+        {
+            "sonarr": {"apikey": encrypted_apikey},
+            "radarr": {"apikey": encrypted_radarr},
+        }
+    )
 
     # Simulate boot under a different master key by patching get_master_key
     # to return something else.
@@ -261,7 +294,9 @@ def test_e2e_master_key_change_is_detected_and_isolates_failure():
     assert settings.sonarr.apikey == ""
     assert settings.radarr.apikey == ""
     assert {issue["object"] for issue in decrypt_failure_issues()} == {
-        "sonarr.apikey", "radarr.apikey"}
+        "sonarr.apikey",
+        "radarr.apikey",
+    }
 
 
 def test_e2e_partial_corruption_isolated_to_one_field():
@@ -269,10 +304,12 @@ def test_e2e_partial_corruption_isolated_to_one_field():
     good = encrypt_secret("good-sonarr")
     bad = SECRET_MARKER_PREFIX + "tampered-payload-here"
 
-    settings = _FakeSettings({
-        "sonarr": {"apikey": bad},
-        "radarr": {"apikey": good},
-    })
+    settings = _FakeSettings(
+        {
+            "sonarr": {"apikey": bad},
+            "radarr": {"apikey": good},
+        }
+    )
     decrypt_settings_in_place(settings)
 
     assert settings.sonarr.apikey == ""  # withheld, never sent as the credential
@@ -293,8 +330,8 @@ def test_e2e_api_serializer_masks_only_system_secrets():
         "sonarr": {"apikey": "user-can-see-this-too"},
         "compat_endpoint": {
             "token": "user-pastes-this-into-vlsub",  # USER_VISIBLE
-            "jwt_secret": "internal-signing-key",     # SYSTEM
-            "file_id_secret": "",                      # SYSTEM, empty
+            "jwt_secret": "internal-signing-key",  # SYSTEM
+            "file_id_secret": "",  # SYSTEM, empty
         },
         "general": {
             "flask_secret_key": "session-signing",
@@ -335,11 +372,13 @@ def test_e2e_api_serializer_masks_only_system_secrets():
 def _legacy_plex_encrypt(plaintext: str, legacy_key: str) -> str:
     """Reproduces the legacy api/plex/security.py:TokenManager.encrypt
     output shape: URLSafeSerializer.dumps of a dict, NO marker prefix."""
-    return URLSafeSerializer(legacy_key).dumps({
-        "token": plaintext,
-        "salt": "deterministic-salt-for-tests",
-        "timestamp": 1700000000,
-    })
+    return URLSafeSerializer(legacy_key).dumps(
+        {
+            "token": plaintext,
+            "salt": "deterministic-salt-for-tests",
+            "timestamp": 1700000000,
+        }
+    )
 
 
 def test_legacy_plex_migration_recovers_plaintext():
@@ -355,14 +394,16 @@ def test_legacy_plex_migration_recovers_plaintext():
     legacy_apikey = _legacy_plex_encrypt(plaintext_apikey, legacy_key)
     legacy_token = _legacy_plex_encrypt(plaintext_token, legacy_key)
 
-    settings = _FakeSettings({
-        "plex": {
-            "apikey": legacy_apikey,
-            "token": legacy_token,
-            "encryption_key": legacy_key,
-            "apikey_encrypted": True,
-        },
-    })
+    settings = _FakeSettings(
+        {
+            "plex": {
+                "apikey": legacy_apikey,
+                "token": legacy_token,
+                "encryption_key": legacy_key,
+                "apikey_encrypted": True,
+            },
+        }
+    )
 
     migrate_legacy_plex_encryption(settings)
 
@@ -382,14 +423,18 @@ def test_legacy_plex_migration_does_not_import_the_api_package(monkeypatch, capl
     so the migration must decode the legacy payload without it. Blocking
     the api package reproduces the startup import failure."""
     legacy_key = "legacy-plex-encryption-key-pre-unification"
-    settings = _FakeSettings({
-        "plex": {
-            "apikey": _legacy_plex_encrypt("real-plex-apikey-12345", legacy_key),
-            "token": _legacy_plex_encrypt("real-plex-oauth-token-67890", legacy_key),
-            "encryption_key": legacy_key,
-            "apikey_encrypted": True,
-        },
-    })
+    settings = _FakeSettings(
+        {
+            "plex": {
+                "apikey": _legacy_plex_encrypt("real-plex-apikey-12345", legacy_key),
+                "token": _legacy_plex_encrypt(
+                    "real-plex-oauth-token-67890", legacy_key
+                ),
+                "encryption_key": legacy_key,
+                "apikey_encrypted": True,
+            },
+        }
+    )
     for name in ("api", "api.plex", "api.plex.security"):
         monkeypatch.setitem(sys.modules, name, None)
 
@@ -407,9 +452,11 @@ def test_legacy_plex_migration_skips_when_flag_unset():
     migration must not try to legacy-decrypt plaintext - that would
     URLSafeSerializer.loads() a non-payload and raise, replacing real
     creds with garbage."""
-    settings = _FakeSettings({
-        "plex": {"apikey": "fresh-install-plaintext", "apikey_encrypted": False},
-    })
+    settings = _FakeSettings(
+        {
+            "plex": {"apikey": "fresh-install-plaintext", "apikey_encrypted": False},
+        }
+    )
     migrate_legacy_plex_encryption(settings)
     assert settings.plex.apikey == "fresh-install-plaintext"
 
@@ -429,18 +476,20 @@ def test_legacy_plex_migration_recovers_oauth_token_without_apikey_flag():
     plaintext_token = "real-plex-oauth-token-from-myplex-account"
     legacy_token = _legacy_plex_encrypt(plaintext_token, legacy_key)
 
-    settings = _FakeSettings({
-        "plex": {
-            # apikey path NOT used by this OAuth install
-            "apikey": "",
-            # OAuth token IS encrypted under the legacy scheme
-            "token": legacy_token,
-            "encryption_key": legacy_key,
-            # Critically: NO apikey_encrypted=True flag, because OAuth
-            # never wrote it.
-            "apikey_encrypted": False,
-        },
-    })
+    settings = _FakeSettings(
+        {
+            "plex": {
+                # apikey path NOT used by this OAuth install
+                "apikey": "",
+                # OAuth token IS encrypted under the legacy scheme
+                "token": legacy_token,
+                "encryption_key": legacy_key,
+                # Critically: NO apikey_encrypted=True flag, because OAuth
+                # never wrote it.
+                "apikey_encrypted": False,
+            },
+        }
+    )
 
     migrate_legacy_plex_encryption(settings)
 
@@ -453,13 +502,15 @@ def test_legacy_plex_migration_handles_missing_encryption_key():
     an inconsistent state. The migration must clear the flag (so it
     doesn't retry forever) and surface a warning, leaving the bytes
     alone so the operator can fix from Settings."""
-    settings = _FakeSettings({
-        "plex": {
-            "apikey": "<unreadable-without-key>",
-            "apikey_encrypted": True,
-            "encryption_key": "",
-        },
-    })
+    settings = _FakeSettings(
+        {
+            "plex": {
+                "apikey": "<unreadable-without-key>",
+                "apikey_encrypted": True,
+                "encryption_key": "",
+            },
+        }
+    )
     migrate_legacy_plex_encryption(settings)
     # Flag cleared, value left for operator to manually rotate.
     assert settings.plex.apikey_encrypted is False
@@ -472,23 +523,33 @@ def test_legacy_plex_migration_already_unified_is_passthrough():
     legacy migration must NOT try to legacy-decrypt unified ciphertext
     - that would corrupt it."""
     unified_cipher = encrypt_secret("real-plex-key")
-    settings = _FakeSettings({
-        "plex": {
-            "apikey": unified_cipher,
-            "apikey_encrypted": True,  # somehow stuck
-            "encryption_key": "irrelevant",
-        },
-    })
+    settings = _FakeSettings(
+        {
+            "plex": {
+                "apikey": unified_cipher,
+                "apikey_encrypted": True,  # somehow stuck
+                "encryption_key": "irrelevant",
+            },
+        }
+    )
     migrate_legacy_plex_encryption(settings)
     assert settings.plex.apikey == unified_cipher  # left unchanged
     assert settings.plex.apikey_encrypted is False  # flag cleared
 
 
-def test_write_only_token_first_save_and_reload_preserve_plaintext_only_in_memory(stable_master_key):
+def test_write_only_token_first_save_and_reload_preserve_plaintext_only_in_memory(
+    stable_master_key,
+):
     from dynaconf import Dynaconf
     from secret_store import has_plaintext_secrets_on_disk
-    initial = {"general": {"secrets_encryption_key": stable_master_key},
-               "discover": {"tmdb_access_token": "synthetic-write-only-token", "locale": "en-US"}}
+
+    initial = {
+        "general": {"secrets_encryption_key": stable_master_key},
+        "discover": {
+            "tmdb_access_token": "synthetic-write-only-token",
+            "locale": "en-US",
+        },
+    }
     live = Dynaconf(environments=False)
     live.update(initial)
     assert has_plaintext_secrets_on_disk(live)
@@ -597,7 +658,8 @@ def _prepare_save(monkeypatch):
 
 
 def test_reentering_a_failed_secret_clears_the_descriptor_and_the_health_issue(
-        monkeypatch, plugin_secret_registry, real_master_key):
+    monkeypatch, plugin_secret_registry, real_master_key
+):
     """A save that carries a new value ends the decrypt failure: the API
     stops reporting decrypt_failed, the health issue goes away, and the
     credential decrypts after a restart instead of resurrecting the old
@@ -614,8 +676,12 @@ def test_reentering_a_failed_secret_clears_the_descriptor_and_the_health_issue(
         assert descriptor["decrypt_failed"] is True
 
         config.save_settings(
-            [(f"settings-{provider_id}-api_token", ["unit-reentered-token-0123456789"])])
-        assert config.settings[provider_id]["api_token"] == "unit-reentered-token-0123456789"
+            [(f"settings-{provider_id}-api_token", ["unit-reentered-token-0123456789"])]
+        )
+        assert (
+            config.settings[provider_id]["api_token"]
+            == "unit-reentered-token-0123456789"
+        )
         assert migration.decrypt_failure_paths() == frozenset()
         assert migration.decrypt_failure_issues() == []
         descriptor = config.get_settings()[provider_id]["__secret_fields"]["api_token"]
@@ -625,14 +691,18 @@ def test_reentering_a_failed_secret_clears_the_descriptor_and_the_health_issue(
 
         # A restart boots the re-entered credential, not the old ciphertext.
         config.restore_persisted_settings()
-        assert config.settings[provider_id]["api_token"] == "unit-reentered-token-0123456789"
+        assert (
+            config.settings[provider_id]["api_token"]
+            == "unit-reentered-token-0123456789"
+        )
         assert migration.decrypt_failure_paths() == frozenset()
     finally:
         _remove_settings_section(provider_id)
 
 
 def test_clearing_a_failed_secret_clears_it_on_disk_and_across_a_restart(
-        monkeypatch, plugin_secret_registry, real_master_key):
+    monkeypatch, plugin_secret_registry, real_master_key
+):
     """Clear on a failed credential is a real clear: the save carries the
     explicit empty value, the recoverable ciphertext is not preserved over
     it, and nothing comes back after a restart."""
@@ -664,7 +734,8 @@ def test_clearing_a_failed_secret_clears_it_on_disk_and_across_a_restart(
 
 
 def test_reentering_then_clearing_in_one_process_does_not_resurrect_the_key(
-        monkeypatch, plugin_secret_registry, real_master_key):
+    monkeypatch, plugin_secret_registry, real_master_key
+):
     """The re-enter-then-clear sequence in one process ends with the
     credential gone: the failure was ended by the first save, so the
     second save's clear is not overwritten with the old ciphertext."""
@@ -677,7 +748,8 @@ def test_reentering_then_clearing_in_one_process_does_not_resurrect_the_key(
     try:
         ciphertext = _boot_with_failed_secret(provider_id)
         config.save_settings(
-            [(f"settings-{provider_id}-api_token", ["unit-reentered-token-0123456789"])])
+            [(f"settings-{provider_id}-api_token", ["unit-reentered-token-0123456789"])]
+        )
         config.save_settings([(f"settings-{provider_id}-api_token", [""])])
         config.restore_persisted_settings()
         assert config.settings[provider_id]["api_token"] == ""
@@ -691,7 +763,8 @@ def test_reentering_then_clearing_in_one_process_does_not_resurrect_the_key(
 
 
 def test_an_unrelated_save_keeps_a_failed_credentials_ciphertext(
-        monkeypatch, plugin_secret_registry, real_master_key):
+    monkeypatch, plugin_secret_registry, real_master_key
+):
     """The preserve pass runs through write_config, not just when a test
     calls it directly: a save that does not touch the failed credential
     keeps its recoverable ciphertext on disk, and a restart still withholds
@@ -718,7 +791,8 @@ def test_an_unrelated_save_keeps_a_failed_credentials_ciphertext(
 
 
 def test_numeric_and_boolean_looking_tokens_stay_text_and_mask(
-        monkeypatch, plugin_secret_registry, real_master_key):
+    monkeypatch, plugin_secret_registry, real_master_key
+):
     """A credential that looks like a number or a boolean is stored as the
     text that was typed: the numeric and boolean casts do not turn it into a
     value that neither encrypts at rest nor masks in the API."""
@@ -760,7 +834,8 @@ def test_numeric_and_boolean_looking_tokens_stay_text_and_mask(
 
 
 def test_save_settings_drops_the_secret_fields_descriptor_key(
-        monkeypatch, plugin_secret_registry, real_master_key):
+    monkeypatch, plugin_secret_registry, real_master_key
+):
     """The descriptor key the settings API adds is an answer, never a
     setting: echoing it back does not store it, so _get_settings cannot
     hand back whatever was written under that name."""
@@ -769,11 +844,15 @@ def test_save_settings_drops_the_secret_fields_descriptor_key(
     config = _prepare_save(monkeypatch)
 
     try:
-        config.save_settings([
-            (f"settings-{provider_id}-__secret_fields",
-             [{"api_token": {"configured": True, "last_four": "nope"}}]),
-            (f"settings-{provider_id}-region", ["eu"]),
-        ])
+        config.save_settings(
+            [
+                (
+                    f"settings-{provider_id}-__secret_fields",
+                    [{"api_token": {"configured": True, "last_four": "nope"}}],
+                ),
+                (f"settings-{provider_id}-region", ["eu"]),
+            ]
+        )
         assert config.settings[provider_id]["region"] == "eu"
         assert "__secret_fields" not in config.settings[provider_id]
         with open(config.config_yaml_file, encoding="utf-8") as handle:
@@ -784,7 +863,9 @@ def test_save_settings_drops_the_secret_fields_descriptor_key(
         _remove_settings_section(provider_id)
 
 
-def test_settings_api_hides_plugin_secret_and_returns_descriptor(plugin_secret_registry, real_master_key):
+def test_settings_api_hides_plugin_secret_and_returns_descriptor(
+    plugin_secret_registry, real_master_key
+):
     """The settings API never returns a plugin secret in plaintext. It returns
     an empty value plus a per-section descriptor that says the secret is
     configured and, for a long one, how it ends."""
@@ -809,7 +890,9 @@ def test_settings_api_hides_plugin_secret_and_returns_descriptor(plugin_secret_r
         _remove_settings_section("e2ehub")
 
 
-def test_settings_api_reads_empty_collections_as_not_configured(plugin_secret_registry, real_master_key):
+def test_settings_api_reads_empty_collections_as_not_configured(
+    plugin_secret_registry, real_master_key
+):
     """An empty list or dict an earlier write left at a registered secret
     path reads exactly like an empty string: the payload carries an empty
     value, never the raw collection, and no descriptor entry claims a
@@ -817,7 +900,9 @@ def test_settings_api_reads_empty_collections_as_not_configured(plugin_secret_re
     as present."""
     from app.config import get_settings, settings
 
-    plugin_secret_registry.reset_plugin_secret_paths({"e2ehub.api_token", "e2ehub.endpoints"})
+    plugin_secret_registry.reset_plugin_secret_paths(
+        {"e2ehub.api_token", "e2ehub.endpoints"}
+    )
     settings.set("e2ehub", {"api_token": [], "endpoints": {}, "region": "eu"})
     try:
         result = get_settings()
@@ -831,7 +916,9 @@ def test_settings_api_reads_empty_collections_as_not_configured(plugin_secret_re
         _remove_settings_section("e2ehub")
 
 
-def test_settings_api_descriptor_flags_decrypt_failure(plugin_secret_registry, real_master_key):
+def test_settings_api_descriptor_flags_decrypt_failure(
+    plugin_secret_registry, real_master_key
+):
     """A plugin secret whose decryption failed reports configured plus
     decrypt_failed, so the form asks for the key again instead of showing
     the credential as absent. The live value is the withheld empty string,
@@ -858,7 +945,9 @@ def test_settings_api_descriptor_flags_decrypt_failure(plugin_secret_registry, r
         _remove_settings_section("e2ehub")
 
 
-def test_settings_api_masks_a_short_secret_without_last_four(plugin_secret_registry, real_master_key):
+def test_settings_api_masks_a_short_secret_without_last_four(
+    plugin_secret_registry, real_master_key
+):
     """A secret shorter than 16 characters is configured but its last four
     characters are not exposed (four characters of a short secret would be a
     large fraction of it)."""
@@ -875,7 +964,8 @@ def test_settings_api_masks_a_short_secret_without_last_four(plugin_secret_regis
 
 
 def test_settings_save_semantics_for_plugin_secrets(
-        monkeypatch, plugin_secret_registry, real_master_key):
+    monkeypatch, plugin_secret_registry, real_master_key
+):
     """Absent keeps the stored value, an explicit clear clears it, and a new
     value replaces it and lands on disk encrypted at rest."""
     from app import config
@@ -891,7 +981,9 @@ def test_settings_save_semantics_for_plugin_secrets(
 
     try:
         # Replace: a new value lands in the live settings, encrypted at rest.
-        config.save_settings([(f"settings-{provider_id}-api_token", ["unit-first-value"])])
+        config.save_settings(
+            [(f"settings-{provider_id}-api_token", ["unit-first-value"])]
+        )
         assert config.settings[provider_id]["api_token"] == "unit-first-value"
         with open(config.config_yaml_file, encoding="utf-8") as handle:
             on_disk = handle.read()
@@ -911,7 +1003,8 @@ def test_settings_save_semantics_for_plugin_secrets(
 
 
 def test_settings_save_keeps_a_boolean_toggle_a_boolean(
-        monkeypatch, tmp_path, plugin_secret_registry, real_master_key):
+    monkeypatch, tmp_path, plugin_secret_registry, real_master_key
+):
     """A boolean field a version once marked secret stays a toggle after a
     later version drops the flag: the path is still a registered credential,
     so the submitted text would otherwise sit stored as the truthy string
@@ -925,22 +1018,28 @@ def test_settings_save_keeps_a_boolean_toggle_a_boolean(
     state_file.parent.mkdir(parents=True)
     # The path persisted when version 1 marked the field secret; version 2
     # is active now and declares the same field boolean without the flag.
-    state_file.write_text(json_module.dumps({
-        "plugin_secret_paths": ["flaghub.use_solver"],
-        "installations": {
-            "flaghub": {
-                "provider_id": "flaghub",
-                "state": "active",
-                "active_version": "2.0.0",
-                "manifest": {
-                    "provider_id": "flaghub",
-                    "version": "2.0.0",
-                    "config_schema": {"properties": {
-                        "use_solver": {"type": "boolean"}}},
+    state_file.write_text(
+        json_module.dumps(
+            {
+                "plugin_secret_paths": ["flaghub.use_solver"],
+                "installations": {
+                    "flaghub": {
+                        "provider_id": "flaghub",
+                        "state": "active",
+                        "active_version": "2.0.0",
+                        "manifest": {
+                            "provider_id": "flaghub",
+                            "version": "2.0.0",
+                            "config_schema": {
+                                "properties": {"use_solver": {"type": "boolean"}}
+                            },
+                        },
+                    },
                 },
-            },
-        },
-    }), encoding="utf-8")
+            }
+        ),
+        encoding="utf-8",
+    )
     monkeypatch.setenv("BAZARR_PROVIDER_HUB_STATE", str(state_file))
     plugin_secret_registry.reset_plugin_secret_paths({"flaghub.use_solver"})
 
@@ -954,7 +1053,8 @@ def test_settings_save_keeps_a_boolean_toggle_a_boolean(
 
 
 def test_settings_save_refused_when_a_secret_cannot_be_encrypted(
-        monkeypatch, plugin_secret_registry, real_master_key):
+    monkeypatch, plugin_secret_registry, real_master_key
+):
     """A credential that cannot be encrypted is not stored: the save is
     refused and the live settings return to what is on disk."""
     from app import config
@@ -980,7 +1080,9 @@ def test_settings_save_refused_when_a_secret_cannot_be_encrypted(
 
     try:
         with pytest.raises(_SaveRefused) as refused:
-            config.save_settings([(f"settings-{provider_id}-api_token", ["unit-refused-value"])])
+            config.save_settings(
+                [(f"settings-{provider_id}-api_token", ["unit-refused-value"])]
+            )
         # The refusal carries the actual cause (the swallowed encryption
         # failure), not just the fact that no save happened.
         assert isinstance(refused.value.__cause__, RuntimeError)
@@ -994,7 +1096,8 @@ def test_settings_save_refused_when_a_secret_cannot_be_encrypted(
 
 
 def test_first_boot_encrypts_leftover_plugin_secret_and_api_hides_it(
-        plugin_secret_registry, real_master_key):
+    plugin_secret_registry, real_master_key
+):
     """A plaintext token left in the section of a plugin that has no
     installation row is registered at boot, encrypted by the forced rewrite,
     restored to the live settings on the next boot, and absent from the
@@ -1012,8 +1115,10 @@ def test_first_boot_encrypts_leftover_plugin_secret_and_api_hides_it(
         assert plugin_secret_registry.is_plugin_secret("ghostplugin.api_token")
 
         # write_config snapshots the live plaintext and encrypts it at rest.
-        snapshot = {"general": {"secrets_encryption_key": "unit-master"},
-                    "ghostplugin": dict(settings.ghostplugin)}
+        snapshot = {
+            "general": {"secrets_encryption_key": "unit-master"},
+            "ghostplugin": dict(settings.ghostplugin),
+        }
         on_disk = encrypt_settings_dict(snapshot)
         assert is_encrypted(on_disk["ghostplugin"]["api_token"])
 
@@ -1025,7 +1130,9 @@ def test_first_boot_encrypts_leftover_plugin_secret_and_api_hides_it(
         # The settings API shows the descriptor, never the value.
         result = get_settings()
         assert result["ghostplugin"]["api_token"] == ""
-        assert result["ghostplugin"]["__secret_fields"]["api_token"]["configured"] is True
+        assert (
+            result["ghostplugin"]["__secret_fields"]["api_token"]["configured"] is True
+        )
         assert token not in json_module.dumps(result)
     finally:
         _remove_settings_section("ghostplugin")
@@ -1062,19 +1169,27 @@ def test_a_fresh_process_boot_loads_the_registry_before_the_secret_pass(tmp_path
         encoding="utf-8",
     )
     state_file = config_dir / "provider_hub" / "state.json"
-    state_file.write_text(json_module.dumps({
-        "installations": {
-            "bootvault": {
-                "provider_id": "bootvault",
-                "state": "active",
-                "manifest": {
-                    "provider_id": "bootvault",
-                    "config_schema": {"properties": {
-                        "api_token": {"type": "string", "secret": True}}},
+    state_file.write_text(
+        json_module.dumps(
+            {
+                "installations": {
+                    "bootvault": {
+                        "provider_id": "bootvault",
+                        "state": "active",
+                        "manifest": {
+                            "provider_id": "bootvault",
+                            "config_schema": {
+                                "properties": {
+                                    "api_token": {"type": "string", "secret": True}
+                                }
+                            },
+                        },
+                    },
                 },
-            },
-        },
-    }), encoding="utf-8")
+            }
+        ),
+        encoding="utf-8",
+    )
 
     worktree_root = os.path.dirname(os.path.dirname(os.path.dirname(__file__)))
     child_code = (
@@ -1096,14 +1211,19 @@ def test_a_fresh_process_boot_loads_the_registry_before_the_secret_pass(tmp_path
         "}))\n"
     )
     environment = dict(os.environ)
-    environment.update({
-        "BAZARR_CONFIG_DIR": str(config_dir),
-        # NO_CLI makes get_args parse the config directory without the
-        # command line, and --no-update is passed by that branch itself.
-        "NO_CLI": "true",
-        "PYTHONPATH": (os.path.join(worktree_root, "bazarr")
-                       + os.pathsep + os.path.join(worktree_root, "custom_libs")),
-    })
+    environment.update(
+        {
+            "BAZARR_CONFIG_DIR": str(config_dir),
+            # NO_CLI makes get_args parse the config directory without the
+            # command line, and --no-update is passed by that branch itself.
+            "NO_CLI": "true",
+            "PYTHONPATH": (
+                os.path.join(worktree_root, "bazarr")
+                + os.pathsep
+                + os.path.join(worktree_root, "custom_libs")
+            ),
+        }
+    )
     completed = subprocess.run(
         [system_path.executable, "-c", child_code],
         capture_output=True,
@@ -1137,9 +1257,15 @@ def test_a_fresh_process_boot_loads_the_registry_before_the_secret_pass(tmp_path
     # see memory equal to disk and skip the file entirely.
     from dynaconf import Dynaconf
 
-    on_disk = {k.lower(): v for k, v in Dynaconf(
-        settings_file=str(config_dir / "config" / "config.yaml"),
-        core_loaders=["YAML"]).as_dict().items()}
+    on_disk = {
+        k.lower(): v
+        for k, v in Dynaconf(
+            settings_file=str(config_dir / "config" / "config.yaml"),
+            core_loaders=["YAML"],
+        )
+        .as_dict()
+        .items()
+    }
     disk_plugin = on_disk["bootplugin"]["api_token"]
     disk_vault = on_disk["bootvault"]["api_token"]
     assert isinstance(disk_plugin, str) and is_encrypted(disk_plugin)
@@ -1175,33 +1301,49 @@ def test_a_numeric_plugin_token_is_rewritten_encrypted_on_disk(tmp_path):
         "  api_token: 12345678901234567\n",
         encoding="utf-8",
     )
-    (config_dir / "provider_hub" / "state.json").write_text(json_module.dumps({
-        "installations": {
-            "bootnum": {
-                "provider_id": "bootnum",
-                "state": "active",
-                "manifest": {
-                    "provider_id": "bootnum",
-                    "config_schema": {"properties": {
-                        "api_token": {"type": "string", "secret": True}}},
+    (config_dir / "provider_hub" / "state.json").write_text(
+        json_module.dumps(
+            {
+                "installations": {
+                    "bootnum": {
+                        "provider_id": "bootnum",
+                        "state": "active",
+                        "manifest": {
+                            "provider_id": "bootnum",
+                            "config_schema": {
+                                "properties": {
+                                    "api_token": {"type": "string", "secret": True}
+                                }
+                            },
+                        },
+                    },
                 },
-            },
-        },
-    }), encoding="utf-8")
+            }
+        ),
+        encoding="utf-8",
+    )
 
     worktree_root = os.path.dirname(os.path.dirname(os.path.dirname(__file__)))
     environment = dict(os.environ)
-    environment.update({
-        "BAZARR_CONFIG_DIR": str(config_dir),
-        "NO_CLI": "true",
-        "PYTHONPATH": (os.path.join(worktree_root, "bazarr")
-                       + os.pathsep + os.path.join(worktree_root, "custom_libs")),
-    })
+    environment.update(
+        {
+            "BAZARR_CONFIG_DIR": str(config_dir),
+            "NO_CLI": "true",
+            "PYTHONPATH": (
+                os.path.join(worktree_root, "bazarr")
+                + os.pathsep
+                + os.path.join(worktree_root, "custom_libs")
+            ),
+        }
+    )
 
     # First boot: the file is written out fully, the token encrypted.
     completed = subprocess.run(
         [system_path.executable, "-c", "import app.config  # noqa: F401"],
-        capture_output=True, text=True, env=environment, timeout=120,
+        capture_output=True,
+        text=True,
+        env=environment,
+        timeout=120,
     )
     assert completed.returncode == 0, completed.stderr
 
@@ -1209,22 +1351,29 @@ def test_a_numeric_plugin_token_is_rewritten_encrypted_on_disk(tmp_path):
     # next boot sees memory equal to disk everywhere but this one value.
     stored = yaml.safe_load(config_file.read_text(encoding="utf-8"))
     stored["bootnum"]["api_token"] = 12345678901234567
-    config_file.write_text(yaml.safe_dump(stored, default_flow_style=False),
-                           encoding="utf-8")
+    config_file.write_text(
+        yaml.safe_dump(stored, default_flow_style=False), encoding="utf-8"
+    )
 
     # Second boot: only the plaintext detection forcing the rewrite can
     # cover the number now.
     completed = subprocess.run(
         [system_path.executable, "-c", "import app.config  # noqa: F401"],
-        capture_output=True, text=True, env=environment, timeout=120,
+        capture_output=True,
+        text=True,
+        env=environment,
+        timeout=120,
     )
     assert completed.returncode == 0, completed.stderr
 
     from dynaconf import Dynaconf
 
-    on_disk = {k.lower(): v for k, v in Dynaconf(
-        settings_file=str(config_file),
-        core_loaders=["YAML"]).as_dict().items()}
+    on_disk = {
+        k.lower(): v
+        for k, v in Dynaconf(settings_file=str(config_file), core_loaders=["YAML"])
+        .as_dict()
+        .items()
+    }
     token = on_disk["bootnum"]["api_token"]
     assert isinstance(token, str) and is_encrypted(token)
     assert "12345678901234567" not in config_file.read_text(encoding="utf-8")
@@ -1252,38 +1401,56 @@ def test_a_boot_that_cannot_encrypt_the_disk_credentials_refuses_to_complete(tmp
         "general:\n"
         "  secrets_encryption_key: 'unit-refusal-boot-master-key'\n"
         "bootvault:\n"
-        "  api_token: \"\\ud800\"\n",
+        '  api_token: "\\ud800"\n',
         encoding="utf-8",
     )
-    (config_dir / "provider_hub" / "state.json").write_text(json_module.dumps({
-        "installations": {
-            "bootvault": {
-                "provider_id": "bootvault",
-                "state": "active",
-                "manifest": {
-                    "provider_id": "bootvault",
-                    "config_schema": {"properties": {
-                        "api_token": {"type": "string", "secret": True}}},
+    (config_dir / "provider_hub" / "state.json").write_text(
+        json_module.dumps(
+            {
+                "installations": {
+                    "bootvault": {
+                        "provider_id": "bootvault",
+                        "state": "active",
+                        "manifest": {
+                            "provider_id": "bootvault",
+                            "config_schema": {
+                                "properties": {
+                                    "api_token": {"type": "string", "secret": True}
+                                }
+                            },
+                        },
+                    },
                 },
-            },
-        },
-    }), encoding="utf-8")
+            }
+        ),
+        encoding="utf-8",
+    )
 
     worktree_root = os.path.dirname(os.path.dirname(os.path.dirname(__file__)))
     environment = dict(os.environ)
-    environment.update({
-        "BAZARR_CONFIG_DIR": str(config_dir),
-        "NO_CLI": "true",
-        "PYTHONPATH": (os.path.join(worktree_root, "bazarr")
-                       + os.pathsep + os.path.join(worktree_root, "custom_libs")),
-    })
+    environment.update(
+        {
+            "BAZARR_CONFIG_DIR": str(config_dir),
+            "NO_CLI": "true",
+            "PYTHONPATH": (
+                os.path.join(worktree_root, "bazarr")
+                + os.pathsep
+                + os.path.join(worktree_root, "custom_libs")
+            ),
+        }
+    )
     completed = subprocess.run(
         [system_path.executable, "-c", "import app.config  # noqa: F401"],
-        capture_output=True, text=True, env=environment, timeout=120,
+        capture_output=True,
+        text=True,
+        env=environment,
+        timeout=120,
     )
     assert completed.returncode != 0, (
         "the boot completed with the plaintext credential on disk\n"
-        + completed.stdout + completed.stderr)
+        + completed.stdout
+        + completed.stderr
+    )
     assert "could not be encrypted" in completed.stderr
 
     # Nothing was rewritten: the plaintext credential stays on disk for the
@@ -1315,8 +1482,9 @@ def test_a_boot_that_cannot_persist_a_replacement_api_key_refuses_to_complete(tm
     # The stored API key is proper ciphertext under a master key this boot
     # does not hold, and it is the only secret on disk: no plaintext
     # migration is pending anywhere.
-    stored_key = encrypt_secret("unit-replacement-real-key",
-                                master_key="unit-replacement-other-master-key")
+    stored_key = encrypt_secret(
+        "unit-replacement-real-key", master_key="unit-replacement-other-master-key"
+    )
     config_file = config_dir / "config" / "config.yaml"
     config_file.write_text(
         "general:\n"
@@ -1325,18 +1493,28 @@ def test_a_boot_that_cannot_persist_a_replacement_api_key_refuses_to_complete(tm
         f"  apikey: '{stored_key}'\n",
         encoding="utf-8",
     )
-    (config_dir / "provider_hub" / "state.json").write_text(json_module.dumps({
-        "installations": {},
-    }), encoding="utf-8")
+    (config_dir / "provider_hub" / "state.json").write_text(
+        json_module.dumps(
+            {
+                "installations": {},
+            }
+        ),
+        encoding="utf-8",
+    )
 
     worktree_root = os.path.dirname(os.path.dirname(os.path.dirname(__file__)))
     environment = dict(os.environ)
-    environment.update({
-        "BAZARR_CONFIG_DIR": str(config_dir),
-        "NO_CLI": "true",
-        "PYTHONPATH": (os.path.join(worktree_root, "bazarr")
-                       + os.pathsep + os.path.join(worktree_root, "custom_libs")),
-    })
+    environment.update(
+        {
+            "BAZARR_CONFIG_DIR": str(config_dir),
+            "NO_CLI": "true",
+            "PYTHONPATH": (
+                os.path.join(worktree_root, "bazarr")
+                + os.pathsep
+                + os.path.join(worktree_root, "custom_libs")
+            ),
+        }
+    )
     # The config write path fails after the replacement key was minted.
     # The writer is broken before the boot, so the from-import inside
     # app.config binds the broken one.
@@ -1349,13 +1527,20 @@ def test_a_boot_that_cannot_persist_a_replacement_api_key_refuses_to_complete(tm
     )
     completed = subprocess.run(
         [system_path.executable, "-c", child_code],
-        capture_output=True, text=True, env=environment, timeout=120,
+        capture_output=True,
+        text=True,
+        env=environment,
+        timeout=120,
     )
     assert completed.returncode != 0, (
         "the boot completed serving a replacement API key nothing on disk holds\n"
-        + completed.stdout + completed.stderr)
-    assert "replacement API key minted for the stored one that could not be " \
-           "decrypted was not persisted" in completed.stderr
+        + completed.stdout
+        + completed.stderr
+    )
+    assert (
+        "replacement API key minted for the stored one that could not be "
+        "decrypted was not persisted" in completed.stderr
+    )
     # The refusal stands on the replacement key alone, not on the pending
     # migration wording: no plaintext migration was pending.
     assert "could not be encrypted" not in completed.stderr
@@ -1390,8 +1575,8 @@ def test_an_empty_api_key_never_authenticates_after_a_decrypt_failure(monkeypatc
     # The post-boot state of a failed decrypt: the stored key is withheld
     # as an empty string.
     monkeypatch.setattr(
-        api_utils, "settings",
-        SimpleNamespace(auth=SimpleNamespace(apikey="")))
+        api_utils, "settings", SimpleNamespace(auth=SimpleNamespace(apikey=""))
+    )
     client = flask_app.test_client()
     # Two empty strings would satisfy compare_digest; the guards refuse
     # both the empty presented key and the empty stored one by rule.
@@ -1404,11 +1589,17 @@ def test_an_empty_api_key_never_authenticates_after_a_decrypt_failure(monkeypatc
     # The gate still opens for a real key: the refusal above is the empty
     # stored secret's, not a broken probe.
     monkeypatch.setattr(
-        api_utils, "settings",
-        SimpleNamespace(auth=SimpleNamespace(apikey="unit-real-key-123456789")))
+        api_utils,
+        "settings",
+        SimpleNamespace(auth=SimpleNamespace(apikey="unit-real-key-123456789")),
+    )
     client = flask_app.test_client()
-    assert client.get(
-        "/probe", headers={"X-API-KEY": "unit-real-key-123456789"}).status_code == 200
+    assert (
+        client.get(
+            "/probe", headers={"X-API-KEY": "unit-real-key-123456789"}
+        ).status_code
+        == 200
+    )
 
 
 def test_has_plaintext_secrets_on_disk_detects_a_coerced_number():
@@ -1423,9 +1614,11 @@ def test_has_plaintext_secrets_on_disk_detects_a_coerced_number():
         has_plaintext_secrets_on_disk,
     )
 
-    settings = _DynamicSettings({
-        "coercedhub": {"api_token": 12345678901234567, "flag": True},
-    })
+    settings = _DynamicSettings(
+        {
+            "coercedhub": {"api_token": 12345678901234567, "flag": True},
+        }
+    )
     # Without the registration these are just plugin fields nobody covers.
     assert has_plaintext_secrets_on_disk(settings) is False
 
@@ -1451,7 +1644,8 @@ def test_has_plaintext_secrets_on_disk_detects_a_coerced_number():
 
 
 def test_a_sentinel_string_typed_into_a_credential_is_stored_as_the_literal_text(
-        monkeypatch, plugin_secret_registry, real_master_key):
+    monkeypatch, plugin_secret_registry, real_master_key
+):
     """A registered credential is identified before the generic
     normalizations, so a literal 'null' typed into a secret is the secret:
     it never becomes the None that means 'clear this setting'."""
@@ -1473,7 +1667,8 @@ def test_a_sentinel_string_typed_into_a_credential_is_stored_as_the_literal_text
 
 
 def test_a_secret_field_named_like_a_dict_setting_stays_text(
-        monkeypatch, plugin_secret_registry, real_master_key):
+    monkeypatch, plugin_secret_registry, real_master_key
+):
     """A plugin secret whose field name collides with a dict-typed setting
     ('tiers') is stored as the typed text: the JSON conversion exists for
     ordinary settings, and letting it parse the credential would store a
@@ -1497,7 +1692,8 @@ def test_a_secret_field_named_like_a_dict_setting_stays_text(
 
 
 def test_a_repeated_credential_key_refusal_leaves_nothing_applied(
-        monkeypatch, plugin_secret_registry, real_master_key):
+    monkeypatch, plugin_secret_registry, real_master_key
+):
     """A repeated form key for a credential arrives as a list and is
     refused. The refusal runs before anything is applied, so the items
     earlier in the same request are not left applied in memory, waiting
@@ -1511,10 +1707,15 @@ def test_a_repeated_credential_key_refusal_leaves_nothing_applied(
     try:
         before_region = config.settings.get(provider_id, {}).get("region")
         with pytest.raises(ValidationError):
-            config.save_settings([
-                (f"settings-{provider_id}-region", ["us"]),
-                (f"settings-{provider_id}-api_token", ["rejected-secret-first", "rejected-secret-second"]),
-            ])
+            config.save_settings(
+                [
+                    (f"settings-{provider_id}-region", ["us"]),
+                    (
+                        f"settings-{provider_id}-api_token",
+                        ["rejected-secret-first", "rejected-secret-second"],
+                    ),
+                ]
+            )
         assert config.settings.get(provider_id, {}).get("region") == before_region
         assert config.settings.get(provider_id, {}).get("api_token", "") == ""
         with open(config.config_yaml_file, encoding="utf-8") as handle:
@@ -1524,7 +1725,8 @@ def test_a_repeated_credential_key_refusal_leaves_nothing_applied(
 
 
 def test_a_removed_plugins_numeric_token_is_hidden_by_the_settings_api(
-        plugin_secret_registry, real_master_key):
+    plugin_secret_registry, real_master_key
+):
     """A removed plugin's numeric token, once the scan has registered its
     path, is a stored credential like any other: the settings API returns
     an empty value and a descriptor, never the number."""
@@ -1548,14 +1750,19 @@ def test_a_removed_plugins_numeric_token_is_hidden_by_the_settings_api(
 
 
 def test_plex_sign_out_clears_a_failed_tokens_ciphertext_from_disk(
-        monkeypatch, real_master_key):
+    monkeypatch, real_master_key
+):
     """Signing out is a purposeful clear: with plex.token failing to
     decrypt at boot, the logout ends the failure itself, so no recoverable
     ciphertext is preserved on disk and no health issue keeps asking for
     an account the user just signed out of."""
     from api.plex import oauth
-    from app.config import (config_yaml_file, restore_persisted_settings,
-                            settings, write_config)
+    from app.config import (
+        config_yaml_file,
+        restore_persisted_settings,
+        settings,
+        write_config,
+    )
     from secret_store import migration
     from secret_store.crypto import SECRET_MARKER_PREFIX
 
@@ -1575,8 +1782,8 @@ def test_plex_sign_out_clears_a_failed_tokens_ciphertext_from_disk(
         # The endpoint's own gate runs when post() is called directly, so
         # the request carries the live key the same browser session would.
         with Flask(__name__).test_request_context(
-                "/", method="POST",
-                headers={"X-API-KEY": settings.auth.apikey}):
+            "/", method="POST", headers={"X-API-KEY": settings.auth.apikey}
+        ):
             response = oauth.PlexLogout().post()
         assert response == {"success": True}
         # The failure is over and the ciphertext is not preserved.
@@ -1593,7 +1800,8 @@ def test_plex_sign_out_clears_a_failed_tokens_ciphertext_from_disk(
 
 
 def test_ensure_secrets_over_a_failed_token_clears_the_health_issue(
-        monkeypatch, real_master_key):
+    monkeypatch, real_master_key
+):
     """A compat token that failed to decrypt at boot is withheld as empty,
     which the generator reads as missing: the regenerated token replaces
     it, the write lands, and the failure (and its health issue) is over
@@ -1630,18 +1838,27 @@ def _boot_child(tmp_path, config_text, child_code):
 
     worktree_root = os.path.dirname(os.path.dirname(os.path.dirname(__file__)))
     environment = dict(os.environ)
-    environment.update({
-        "BAZARR_CONFIG_DIR": str(config_dir),
-        "NO_CLI": "true",
-        "PYTHONPATH": (os.path.join(worktree_root, "bazarr")
-                       + os.pathsep + os.path.join(worktree_root, "custom_libs")),
-    })
+    environment.update(
+        {
+            "BAZARR_CONFIG_DIR": str(config_dir),
+            "NO_CLI": "true",
+            "PYTHONPATH": (
+                os.path.join(worktree_root, "bazarr")
+                + os.pathsep
+                + os.path.join(worktree_root, "custom_libs")
+            ),
+        }
+    )
     completed = subprocess.run(
         [system_path.executable, "-c", child_code],
-        capture_output=True, text=True, env=environment, timeout=120,
+        capture_output=True,
+        text=True,
+        env=environment,
+        timeout=120,
     )
     assert completed.returncode == 0, completed.stderr
     import json as json_module
+
     return config_dir, json_module.loads(completed.stdout.strip().splitlines()[-1])
 
 
@@ -1720,11 +1937,13 @@ def test_an_undecryptable_api_key_is_replaced_and_keeps_the_ui_working(tmp_path)
     assert live != ciphertext
     assert result["failures"] == []
     # The health notice says the key was replaced and what to do about it.
-    assert result["notices"] == [{
-        "object": "auth.apikey",
-        "issue": "The stored API key could not be decrypted and was replaced. Update the "
-                 "tools and scripts that use the API key.",
-    }]
+    assert result["notices"] == [
+        {
+            "object": "auth.apikey",
+            "issue": "The stored API key could not be decrypted and was replaced. Update the "
+            "tools and scripts that use the API key.",
+        }
+    ]
     # The API accepts the new key, by header and by query, and an empty
     # presented key is still refused.
     assert result["accepted"] == 200
@@ -1739,9 +1958,15 @@ def test_an_undecryptable_api_key_is_replaced_and_keeps_the_ui_working(tmp_path)
     # of the minted key (not the tampered bytes), under the same master key.
     from dynaconf import Dynaconf
 
-    on_disk = {k.lower(): v for k, v in Dynaconf(
-        settings_file=str(config_dir / "config" / "config.yaml"),
-        core_loaders=["YAML"]).as_dict().items()}
+    on_disk = {
+        k.lower(): v
+        for k, v in Dynaconf(
+            settings_file=str(config_dir / "config" / "config.yaml"),
+            core_loaders=["YAML"],
+        )
+        .as_dict()
+        .items()
+    }
     stored = on_disk["auth"]["apikey"]
     assert isinstance(stored, str) and is_encrypted(stored)
     assert stored != ciphertext
@@ -1780,14 +2005,17 @@ class _ScanOnlySettings:
     in-process test stays scoped to the sections the test hands it."""
 
     def __init__(self, sections):
-        self._sections = {str(name).lower(): values for name, values in sections.items()}
+        self._sections = {
+            str(name).lower(): values for name, values in sections.items()
+        }
 
     def as_dict(self):
         return self._sections
 
 
 def test_a_failed_scan_withholds_a_new_plaintext_leftover_from_the_api(
-        monkeypatch, plugin_secret_registry, real_master_key):
+    monkeypatch, plugin_secret_registry, real_master_key
+):
     """A removed plugin's plaintext token first found on a boot whose
     leftover scan cannot run (here the manifest module is broken) is never
     handed out: the fallback cannot register it safely without the reserved
@@ -1805,14 +2033,19 @@ def test_a_failed_scan_withholds_a_new_plaintext_leftover_from_the_api(
         # The manifest module cannot be imported, which is what stops the
         # scan and takes the reserved-section list with it.
         monkeypatch.setitem(sys.modules, "provider_hub.manifest", None)
-        registry.load_plugin_secret_paths(_ScanOnlySettings({
-            "ghostplugin": {"api_token": token, "region": "unit-region"},
-            "sonarr": {"apikey": "unit-sonarr-key"},
-        }))
+        registry.load_plugin_secret_paths(
+            _ScanOnlySettings(
+                {
+                    "ghostplugin": {"api_token": token, "region": "unit-region"},
+                    "sonarr": {"apikey": "unit-sonarr-key"},
+                }
+            )
+        )
 
         assert not registry.is_plugin_secret("ghostplugin.api_token")
-        assert registry.hidden_leftover_paths() == frozenset({
-            "ghostplugin.api_token", "ghostplugin.region"})
+        assert registry.hidden_leftover_paths() == frozenset(
+            {"ghostplugin.api_token", "ghostplugin.region"}
+        )
         result = get_settings()
         assert result["ghostplugin"]["api_token"] == ""
         assert result["ghostplugin"]["region"] == ""
@@ -1825,7 +2058,8 @@ def test_a_failed_scan_withholds_a_new_plaintext_leftover_from_the_api(
 
 
 def test_a_failed_scan_then_a_failed_enumeration_refuses_the_boot(
-        monkeypatch, plugin_secret_registry, real_master_key):
+    monkeypatch, plugin_secret_registry, real_master_key
+):
     """A scan that cannot run hands its leftovers to the fallback, and a
     fallback that cannot read the settings sections has no candidate it
     can vouch for and none to hide either: a loader that returned quietly
@@ -1855,7 +2089,8 @@ def test_a_failed_scan_then_a_failed_enumeration_refuses_the_boot(
 
 
 def test_a_malformed_persisted_path_never_breaks_settings_saves(
-        tmp_path, monkeypatch, plugin_secret_registry, real_master_key):
+    tmp_path, monkeypatch, plugin_secret_registry, real_master_key
+):
     """A malformed persisted set in state.json (a bare string where the
     list belongs) is validated away at load: its characters are not
     registered one at a time (a path with no dot would make every settings
@@ -1868,10 +2103,15 @@ def test_a_malformed_persisted_path_never_breaks_settings_saves(
 
     state_file = tmp_path / "provider_hub" / "state.json"
     state_file.parent.mkdir(parents=True)
-    state_file.write_text(json_module.dumps({
-        "installations": {},
-        "plugin_secret_paths": "bogus",
-    }), encoding="utf-8")
+    state_file.write_text(
+        json_module.dumps(
+            {
+                "installations": {},
+                "plugin_secret_paths": "bogus",
+            }
+        ),
+        encoding="utf-8",
+    )
     monkeypatch.setenv("BAZARR_PROVIDER_HUB_STATE", str(state_file))
 
     registry.load_plugin_secret_paths(_ScanOnlySettings({}))
@@ -1885,7 +2125,8 @@ def test_a_malformed_persisted_path_never_breaks_settings_saves(
 
 
 def test_a_registered_secret_named_like_an_array_setting_saves_as_text(
-        monkeypatch, plugin_secret_registry, real_master_key):
+    monkeypatch, plugin_secret_registry, real_master_key
+):
     """A registered credential whose field name collides with an array-typed
     setting is still a scalar credential: the single-element form unwraps
     independently of the array-keys list, none of the array conversions
@@ -1900,10 +2141,12 @@ def test_a_registered_secret_named_like_an_array_setting_saves_as_text(
     try:
         # The repeated form shape unwraps and stores as the typed text, and
         # an ordinary field in the same request is applied with it.
-        config.save_settings([
-            (f"settings-{provider_id}-region", ["us"]),
-            (f"settings-{provider_id}-path_mappings", ["unit-path-token"]),
-        ])
+        config.save_settings(
+            [
+                (f"settings-{provider_id}-region", ["us"]),
+                (f"settings-{provider_id}-path_mappings", ["unit-path-token"]),
+            ]
+        )
         assert config.settings[provider_id]["region"] == "us"
         assert config.settings[provider_id]["path_mappings"] == "unit-path-token"
         with open(config.config_yaml_file, encoding="utf-8") as handle:
@@ -1911,23 +2154,28 @@ def test_a_registered_secret_named_like_an_array_setting_saves_as_text(
         assert "unit-path-token" not in on_disk
 
         # A direct scalar goes through none of the array conversions either.
-        config.save_settings([(f"settings-{provider_id}-path_mappings", "unit-direct-text")])
+        config.save_settings(
+            [(f"settings-{provider_id}-path_mappings", "unit-direct-text")]
+        )
         assert config.settings[provider_id]["path_mappings"] == "unit-direct-text"
 
         # A list with more than one element is refused, and the refusal is
         # atomic: the ordinary field earlier in the request is not applied.
         with pytest.raises(ValidationError):
-            config.save_settings([
-                (f"settings-{provider_id}-region", ["eu"]),
-                (f"settings-{provider_id}-path_mappings", ["first", "second"]),
-            ])
+            config.save_settings(
+                [
+                    (f"settings-{provider_id}-region", ["eu"]),
+                    (f"settings-{provider_id}-path_mappings", ["first", "second"]),
+                ]
+            )
         assert config.settings[provider_id]["region"] == "us"
     finally:
         _remove_settings_section(provider_id)
 
 
 def test_plex_sign_in_clears_a_failed_credentials_records_like_sign_out(
-        monkeypatch, real_master_key):
+    monkeypatch, real_master_key
+):
     """Signing in replaces the account's credentials, so a boot that
     withheld them stops asking: the sign-in branch clears the decrypt
     failures of the paths it sets, exactly as the sign-out branch does, and
@@ -1935,24 +2183,46 @@ def test_plex_sign_in_clears_a_failed_credentials_records_like_sign_out(
     from types import SimpleNamespace
 
     from api.plex import oauth
-    from app.config import (config_yaml_file, restore_persisted_settings,
-                            settings, write_config)
+    from app.config import (
+        config_yaml_file,
+        restore_persisted_settings,
+        settings,
+        write_config,
+    )
     from secret_store import migration
     from secret_store.crypto import SECRET_MARKER_PREFIX
 
     original = dict(settings.plex)
     original_use_plex = settings.general.use_plex
     monkeypatch.setattr(oauth, "sync_plex_account", lambda **_kwargs: None)
-    monkeypatch.setattr(oauth, "validate_plex_token", lambda _token: {
-        "id": 1, "username": "unit-user", "email": "unit-user@example.com"})
-    monkeypatch.setattr(oauth, "requests", SimpleNamespace(
-        get=lambda *_args, **_kwargs: SimpleNamespace(
-            status_code=200,
-            raise_for_status=lambda: None,
-            json=lambda: {"authToken": "unit-new-auth-token"})))
-    monkeypatch.setattr(oauth, "pin_cache", SimpleNamespace(
-        get=lambda _pin_id: {"client_id": "unit-client-id", "state_token": None},
-        delete=lambda _pin_id: None))
+    monkeypatch.setattr(
+        oauth,
+        "validate_plex_token",
+        lambda _token: {
+            "id": 1,
+            "username": "unit-user",
+            "email": "unit-user@example.com",
+        },
+    )
+    monkeypatch.setattr(
+        oauth,
+        "requests",
+        SimpleNamespace(
+            get=lambda *_args, **_kwargs: SimpleNamespace(
+                status_code=200,
+                raise_for_status=lambda: None,
+                json=lambda: {"authToken": "unit-new-auth-token"},
+            )
+        ),
+    )
+    monkeypatch.setattr(
+        oauth,
+        "pin_cache",
+        SimpleNamespace(
+            get=lambda _pin_id: {"client_id": "unit-client-id", "state_token": None},
+            delete=lambda _pin_id: None,
+        ),
+    )
 
     apikey_ciphertext = SECRET_MARKER_PREFIX + "tampered-by-a-signin-test"
     token_ciphertext = SECRET_MARKER_PREFIX + "tampered-token-by-a-signin-test"
@@ -1971,8 +2241,8 @@ def test_plex_sign_in_clears_a_failed_credentials_records_like_sign_out(
         # The endpoint's own gate runs when get() is called directly, so the
         # request carries the live key the same browser session would.
         with Flask(__name__).test_request_context(
-                "/", method="GET",
-                headers={"X-API-KEY": settings.auth.apikey}):
+            "/", method="GET", headers={"X-API-KEY": settings.auth.apikey}
+        ):
             response = oauth.PlexPinCheck().get("unit-pin-id")
         assert response["data"]["authenticated"] is True
 

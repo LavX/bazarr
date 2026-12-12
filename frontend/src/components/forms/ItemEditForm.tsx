@@ -1,4 +1,4 @@
-import { FunctionComponent, useMemo } from "react";
+import { FunctionComponent, useMemo, useState } from "react";
 import {
   Button,
   Center,
@@ -11,11 +11,19 @@ import {
 import { useForm } from "@mantine/form";
 import { showNotification } from "@mantine/notifications";
 import { UseMutationResult } from "@tanstack/react-query";
-import { useLanguageProfiles } from "@/apis/hooks";
+import { useLanguageProfiles, useSystemSettings } from "@/apis/hooks";
 import { MultiSelector, Selector } from "@/components/inputs";
 import { useModals, withModal } from "@/modules/modals";
 import { notification } from "@/modules/notification";
 import { GetItemId, useSelectorOptions } from "@/utilities";
+import {
+  choiceToWhisperOverride,
+  getEffectiveWhisperRule,
+  getInheritedWhisperRule,
+  WhisperOverrideChoice,
+  WhisperOverrideSelect,
+  whisperOverrideToChoice,
+} from "./WhisperOverrideForm";
 
 interface Props {
   mutation: UseMutationResult<void, unknown, FormType.ModifyItem, unknown>;
@@ -39,6 +47,28 @@ const ItemEditFormBody: FunctionComponent<FormBodyProps> = ({
 }) => {
   const { isPending, mutate } = mutation;
   const modals = useModals();
+  const { data: settings } = useSystemSettings();
+
+  const isSource =
+    item !== null &&
+    "origin" in item &&
+    (item as { origin?: string }).origin === "source";
+  const mediaType =
+    item !== null && "sonarrSeriesId" in item ? "series" : "movie";
+
+  const [whisperChoice, setWhisperChoice] = useState<WhisperOverrideChoice>(
+    () => whisperOverrideToChoice(item?.whisper_fallback),
+  );
+
+  const inheritedWhisperRule = getInheritedWhisperRule(settings, mediaType);
+  const nextWhisperOverride = choiceToWhisperOverride(whisperChoice);
+  const effectiveWhisperRule = getEffectiveWhisperRule(
+    nextWhisperOverride,
+    inheritedWhisperRule,
+    nextWhisperOverride === (item?.whisper_fallback ?? null)
+      ? item?.effective_whisper_fallback
+      : undefined,
+  );
 
   const profileOptions = useSelectorOptions(
     profiles,
@@ -75,13 +105,22 @@ const ItemEditFormBody: FunctionComponent<FormBodyProps> = ({
           const itemId = GetItemId(item);
           if (itemId) {
             mutate(
-              { id: [itemId], profileid: [profile?.profileId ?? null] },
+              {
+                id: [itemId],
+                profileid: [profile?.profileId ?? null],
+                ...(!isSource
+                  ? {
+                      // eslint-disable-next-line camelcase
+                      whisper_fallback: [nextWhisperOverride],
+                    }
+                  : {}),
+              },
               {
                 onSuccess: () => {
                   showNotification(
                     notification.info(
-                      "Profile Saved",
-                      "Languages profile updated successfully",
+                      "Item Saved",
+                      "Item settings updated successfully",
                     ),
                   );
                   onComplete?.();
@@ -91,7 +130,7 @@ const ItemEditFormBody: FunctionComponent<FormBodyProps> = ({
                   showNotification(
                     notification.error(
                       "Save Failed",
-                      "Could not update languages profile",
+                      "Could not update item settings",
                     ),
                   );
                 },
@@ -118,6 +157,15 @@ const ItemEditFormBody: FunctionComponent<FormBodyProps> = ({
           clearable
           label="Languages Profile"
         ></Selector>
+        {!isSource && (
+          <WhisperOverrideSelect
+            value={whisperChoice}
+            onChange={setWhisperChoice}
+            inheritedEnabled={inheritedWhisperRule}
+            effectiveEnabled={effectiveWhisperRule}
+            disabled={isOverlayVisible}
+          />
+        )}
         <Divider></Divider>
         <Group justify="right">
           <Button

@@ -263,9 +263,9 @@ interface TranslatorStatusPanelProps {
   enabled?: boolean;
 }
 
-export const TranslatorStatusPanel: FunctionComponent<
-  TranslatorStatusPanelProps
-> = ({ enabled = true }) => {
+const TranslatorStatusPanel: FunctionComponent<TranslatorStatusPanelProps> = ({
+  enabled = true,
+}) => {
   const [, setRetryKey] = useState(0);
 
   const {

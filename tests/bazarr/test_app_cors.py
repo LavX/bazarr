@@ -7,6 +7,7 @@ non-empty dict is truthy. CORS was therefore enabled on every install
 regardless of the setting, so every route answered with
 Access-Control-Allow-Origin: *, the unauthenticated login endpoint included.
 """
+
 from types import SimpleNamespace
 
 import pytest
@@ -50,5 +51,7 @@ def test_the_predicate_reads_the_flag_not_the_section():
     """A truthy section must not be mistaken for a truthy flag."""
     from app.app import cors_is_enabled
 
-    assert cors_is_enabled(SimpleNamespace(cors=SimpleNamespace(enabled=False))) is False
+    assert (
+        cors_is_enabled(SimpleNamespace(cors=SimpleNamespace(enabled=False))) is False
+    )
     assert cors_is_enabled(SimpleNamespace(cors=SimpleNamespace(enabled=True))) is True

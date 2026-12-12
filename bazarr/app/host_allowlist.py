@@ -22,11 +22,23 @@ import threading
 import time
 
 from .config import settings
-from .host_policy import (ALLOWED_HOSTS_ENV, APPROVAL_SEGMENT, DAY_SECONDS, HOUR_SECONDS,
-                          REFUSED_REASON, BoundedRefusalRecorder, effective_host, entries_from_environ,
-                          normalize_entries, allows_all_hosts,
-                          record_completed_windows, record_notice_accounted, record_notice_receipt,
-                          record_summary_emission, refused_hostnames)
+from .host_policy import (
+    ALLOWED_HOSTS_ENV,
+    APPROVAL_SEGMENT,
+    DAY_SECONDS,
+    HOUR_SECONDS,
+    REFUSED_REASON,
+    BoundedRefusalRecorder,
+    effective_host,
+    entries_from_environ,
+    normalize_entries,
+    allows_all_hosts,
+    record_completed_windows,
+    record_notice_accounted,
+    record_notice_receipt,
+    record_summary_emission,
+    refused_hostnames,
+)
 
 # The refusal status: the frontend never renders it as the app.
 REFUSED_STATUS = 421
@@ -35,7 +47,7 @@ REFUSED_STATUS = 421
 CODE_BYTES = 8
 
 # The logger that writes the approval code to the console and nowhere else.
-CODE_LOGGER_NAME = 'bazarr.host_approval'
+CODE_LOGGER_NAME = "bazarr.host_approval"
 
 # The acknowledgement of a front listener's report carries this backend's own
 # accounting on these headers: the times of the refusal lines its hour has
@@ -49,20 +61,20 @@ CODE_LOGGER_NAME = 'bazarr.host_approval'
 # names on its side, because the two processes share no imports. The
 # per-host pace travels as two parallel lists, the same shape the report's
 # newest names use, because a hostname itself is not a safe separator.
-HOUR_LINES_HEADER = 'X-Bazarr-Hour-Lines'
-HOUR_LINE_IDS_HEADER = 'X-Bazarr-Hour-Line-Ids'
-HOUR_HOSTS_HEADER = 'X-Bazarr-Hour-Hosts'
-HOUR_HOST_LINES_HEADER = 'X-Bazarr-Hour-Host-Lines'
-SUPPRESSED_HEADER = 'X-Bazarr-Suppressed'
-SUPPRESSED_SINCE_HEADER = 'X-Bazarr-Suppressed-Since'
-SUPPRESSED_ID_HEADER = 'X-Bazarr-Suppressed-Id'
-SUPPRESSED_IDS_HEADER = 'X-Bazarr-Suppressed-Ids'
-SUPPRESSED_COUNTS_HEADER = 'X-Bazarr-Suppressed-Counts'
-COMPLETED_WINDOWS_HEADER = 'X-Bazarr-Completed-Windows'
+HOUR_LINES_HEADER = "X-Bazarr-Hour-Lines"
+HOUR_LINE_IDS_HEADER = "X-Bazarr-Hour-Line-Ids"
+HOUR_HOSTS_HEADER = "X-Bazarr-Hour-Hosts"
+HOUR_HOST_LINES_HEADER = "X-Bazarr-Hour-Host-Lines"
+SUPPRESSED_HEADER = "X-Bazarr-Suppressed"
+SUPPRESSED_SINCE_HEADER = "X-Bazarr-Suppressed-Since"
+SUPPRESSED_ID_HEADER = "X-Bazarr-Suppressed-Id"
+SUPPRESSED_IDS_HEADER = "X-Bazarr-Suppressed-Ids"
+SUPPRESSED_COUNTS_HEADER = "X-Bazarr-Suppressed-Counts"
+COMPLETED_WINDOWS_HEADER = "X-Bazarr-Completed-Windows"
 
 # Where the shim in app.py keeps the Host header the request arrived with,
 # before the forwarded-header middleware replaces environ['HTTP_HOST'].
-RAW_HOST_ENVIRON = 'bazarr.raw_host'
+RAW_HOST_ENVIRON = "bazarr.raw_host"
 
 
 def check_active(config=settings):
@@ -72,13 +84,15 @@ def check_active(config=settings):
     valid credential, and the gate the check closes is not the one that
     matters.
     """
-    auth_type = getattr(getattr(config, 'auth', None), 'type', None)
-    return auth_type not in ('form', 'basic')
+    auth_type = getattr(getattr(config, "auth", None), "type", None)
+    return auth_type not in ("form", "basic")
 
 
 def approval_path(config=settings):
     """The full path of the approval endpoint, under the install's base_url."""
-    configured = (getattr(getattr(config, 'general', None), 'base_url', '') or '').rstrip('/')
+    configured = (
+        getattr(getattr(config, "general", None), "base_url", "") or ""
+    ).rstrip("/")
     return f"{configured}/{APPROVAL_SEGMENT}"
 
 
@@ -92,7 +106,7 @@ def approval_paths(config=settings):
 
 
 def _configured_hosts(config):
-    hosts = getattr(getattr(config, 'general', None), 'allowed_hosts', None)
+    hosts = getattr(getattr(config, "general", None), "allowed_hosts", None)
     return list(hosts) if isinstance(hosts, (list, tuple)) else []
 
 
@@ -101,9 +115,9 @@ def _is_api_path(path, config):
     # which a prefix-stripping proxy leaves it at: the same root path the
     # approval form is served at, so a refused root API request gets the
     # API's own refusal and not the page, exactly as under the prefix.
-    base = (getattr(getattr(config, 'general', None), 'base_url', '') or '').rstrip('/')
-    for prefix in (f'{base}/api', '/api'):
-        if path == prefix or path.startswith(prefix + '/'):
+    base = (getattr(getattr(config, "general", None), "base_url", "") or "").rstrip("/")
+    for prefix in (f"{base}/api", "/api"):
+        if path == prefix or path.startswith(prefix + "/"):
             return True
     return False
 
@@ -120,17 +134,19 @@ def host_page(host, *, also=None, message=None, config=settings):
     slot: the recovery pages answer with their problem in the error
     paragraph, not rendered as a second hostname.
     """
-    shown = html.escape(host or '')
-    named = shown if shown else 'a request that carried no hostname'
-    forwarded = html.escape(also) if also else ''
+    shown = html.escape(host or "")
+    named = shown if shown else "a request that carried no hostname"
+    forwarded = html.escape(also) if also else ""
     if also:
-        named += f' (and its forwarded hostname {forwarded})'
+        named += f" (and its forwarded hostname {forwarded})"
     action = html.escape(approval_path(config))
-    message_html = f'<p class="error">{html.escape(message)}</p>' if message else ''
-    code_note = ('The code is printed to the console Bazarr+ runs in: the terminal, '
-                 '<code>docker logs</code> for a container, or <code>journalctl</code> for a '
-                 'service. It never appears in bazarr.log, and it is replaced after each use '
-                 'and by every restart: use the most recent line.')
+    message_html = f'<p class="error">{html.escape(message)}</p>' if message else ""
+    code_note = (
+        "The code is printed to the console Bazarr+ runs in: the terminal, "
+        "<code>docker logs</code> for a container, or <code>journalctl</code> for a "
+        "service. It never appears in bazarr.log, and it is replaced after each use "
+        "and by every restart: use the most recent line."
+    )
     if also:
         # Two refused hostnames are two entries, and the composite display
         # string that names the arrival is never one of them: an entry that
@@ -141,19 +157,21 @@ def host_page(host, *, also=None, message=None, config=settings):
         # carries the first and a request for the second answers with its
         # own refusal page and code.
         instruction = (
-            f'To answer it, add <code>{shown}</code> and <code>{forwarded}</code> to '
-            '<code>general.allowed_hosts</code> in config.yaml (a file edited by hand applies '
-            f'after a restart), or set <code>{ALLOWED_HOSTS_ENV}={shown},{forwarded}</code> in '
-            'the environment, or enter the one-time approval code below. The code approves one '
-            f'hostname per submission: the form below carries <code>{shown}</code>, and a '
-            f'request for <code>{forwarded}</code> answers with its own refusal page and code. '
-            f'{code_note}')
+            f"To answer it, add <code>{shown}</code> and <code>{forwarded}</code> to "
+            "<code>general.allowed_hosts</code> in config.yaml (a file edited by hand applies "
+            f"after a restart), or set <code>{ALLOWED_HOSTS_ENV}={shown},{forwarded}</code> in "
+            "the environment, or enter the one-time approval code below. The code approves one "
+            f"hostname per submission: the form below carries <code>{shown}</code>, and a "
+            f"request for <code>{forwarded}</code> answers with its own refusal page and code. "
+            f"{code_note}"
+        )
     else:
         instruction = (
-            f'To answer it, add <code>{named}</code> to <code>general.allowed_hosts</code> '
-            'in config.yaml (a file edited by hand applies after a restart), or set '
-            f'<code>{ALLOWED_HOSTS_ENV}</code> in the environment, or enter the one-time '
-            f'approval code below. {code_note}')
+            f"To answer it, add <code>{named}</code> to <code>general.allowed_hosts</code> "
+            "in config.yaml (a file edited by hand applies after a restart), or set "
+            f"<code>{ALLOWED_HOSTS_ENV}</code> in the environment, or enter the one-time "
+            f"approval code below. {code_note}"
+        )
     return f"""<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -185,14 +203,14 @@ recognizes. This one arrived for <code>{named}</code>.</p>
 def host_json(host, also=None):
     """The JSON refusal the API and the socket path receive."""
     body = {
-        'code': REFUSED_REASON,
-        'host': host,
-        'message': 'Bazarr+ does not answer requests for hostnames it does not recognize while no login is '
-                   f'configured. Allow the hostname under Settings > General > Allowed Hosts, set '
-                   f'{ALLOWED_HOSTS_ENV}, or use the approval code on the refused-host page.',
+        "code": REFUSED_REASON,
+        "host": host,
+        "message": "Bazarr+ does not answer requests for hostnames it does not recognize while no login is "
+        f"configured. Allow the hostname under Settings > General > Allowed Hosts, set "
+        f"{ALLOWED_HOSTS_ENV}, or use the approval code on the refused-host page.",
     }
     if also:
-        body['also_refused'] = also
+        body["also_refused"] = also
     return json.dumps(body)
 
 
@@ -208,7 +226,9 @@ def _console_logger():
     logger.setLevel(logging.INFO)
     if not logger.handlers:
         handler = logging.StreamHandler()
-        handler.setFormatter(logging.Formatter('%(asctime)s %(levelname)s: %(message)s'))
+        handler.setFormatter(
+            logging.Formatter("%(asctime)s %(levelname)s: %(message)s")
+        )
         logger.addHandler(handler)
     return logger
 
@@ -246,9 +266,10 @@ class _ApprovalCode:
             return False
         self._announced = now
         _console_logger().info(
-            'Bazarr+ approval code for refused hostnames: %s. Enter it on the refused-host page to allow '
-            'this hostname. It is replaced after each use and appears only here, never in bazarr.log.',
-            self._code)
+            "Bazarr+ approval code for refused hostnames: %s. Enter it on the refused-host page to allow "
+            "this hostname. It is replaced after each use and appears only here, never in bazarr.log.",
+            self._code,
+        )
         return True
 
     def announce(self):
@@ -270,8 +291,8 @@ class _ApprovalCode:
             code = self._code
             if not code or not supplied:
                 return False
-            supplied_bytes = str(supplied).strip().encode('utf-8')
-            if not secrets.compare_digest(supplied_bytes, code.encode('utf-8')):
+            supplied_bytes = str(supplied).strip().encode("utf-8")
+            if not secrets.compare_digest(supplied_bytes, code.encode("utf-8")):
                 return False
             self._code = secrets.token_hex(CODE_BYTES)
             self._announced = 0.0
@@ -286,10 +307,14 @@ _approval_code = _ApprovalCode()
 def _log_suppressed_summary(summary):
     """One line for the refusals past the hour's log ceiling, by window."""
     count, opened, closed, _window_id = summary
-    opened_at = time.strftime('%H:%M', time.localtime(opened))
-    closed_at = time.strftime('%H:%M', time.localtime(closed))
-    logging.info('BAZARR suppressed %d host-refusal log lines between %s and %s.',
-                 count, opened_at, closed_at)
+    opened_at = time.strftime("%H:%M", time.localtime(opened))
+    closed_at = time.strftime("%H:%M", time.localtime(closed))
+    logging.info(
+        "BAZARR suppressed %d host-refusal log lines between %s and %s.",
+        count,
+        opened_at,
+        closed_at,
+    )
 
 
 def _flush_suppressed_summary(recorder=None):
@@ -371,8 +396,9 @@ def start_summary_flushes():
         if _summary_flushes is not None:
             return False
         recorder, stop = _refusals, threading.Event()
-        thread = threading.Thread(target=_summary_flush_loop, args=(recorder, stop),
-                                   daemon=True)
+        thread = threading.Thread(
+            target=_summary_flush_loop, args=(recorder, stop), daemon=True
+        )
         _summary_flushes = (thread, stop, recorder)
         thread.start()
     return True
@@ -410,11 +436,25 @@ def verify_approval_code(supplied):
     return _approval_code.verify(supplied)
 
 
-def record_refusal(host, config=settings, line_at=None, hour_lines=None, hour_line_ids=None,
-                   suppressed=0, suppressed_since=None, suppressed_id=None, mirrored=0,
-                   mirrored_since=None, mirrored_id=None, mirrored_ids=None,
-                   mirrored_counts=None, recent=None, refused_at=None,
-                   notice=None, notice_counted=False):
+def record_refusal(
+    host,
+    config=settings,
+    line_at=None,
+    hour_lines=None,
+    hour_line_ids=None,
+    suppressed=0,
+    suppressed_since=None,
+    suppressed_id=None,
+    mirrored=0,
+    mirrored_since=None,
+    mirrored_id=None,
+    mirrored_ids=None,
+    mirrored_counts=None,
+    recent=None,
+    refused_at=None,
+    notice=None,
+    notice_counted=False,
+):
     """Record a refused hostname and keep a code on the console.
 
     The backend's own refusals call this, and so does the report the front
@@ -514,7 +554,9 @@ def record_refusal(host, config=settings, line_at=None, hour_lines=None, hour_li
     if hour_lines:
         _refusals.merge_hour_lines(hour_lines, hour_line_ids)
     _refusals.merge_summary(suppressed, suppressed_since, suppressed_id)
-    _refusals.merge_summary(mirrored, mirrored_since, mirrored_id, mirrored_ids, mirrored_counts)
+    _refusals.merge_summary(
+        mirrored, mirrored_since, mirrored_id, mirrored_ids, mirrored_counts
+    )
     if recent:
         named = []
         for name, stamp in recent:
@@ -562,10 +604,13 @@ def record_refusal(host, config=settings, line_at=None, hour_lines=None, hour_li
         # reached it first.
         accounted = record_notice_accounted(notice, time.time())
     if accounted:
-        if _refusals.note(shown, line_at, refused_at,
-                          counted_elsewhere=notice_counted):
-            logging.warning('BAZARR refused a request for an unrecognized host: %s. Allow it under '
-                            'Settings > General > Allowed Hosts, or set %s.', shown, ALLOWED_HOSTS_ENV)
+        if _refusals.note(shown, line_at, refused_at, counted_elsewhere=notice_counted):
+            logging.warning(
+                "BAZARR refused a request for an unrecognized host: %s. Allow it under "
+                "Settings > General > Allowed Hosts, or set %s.",
+                shown,
+                ALLOWED_HOSTS_ENV,
+            )
     _flush_suppressed_summary()
     # Announce the code so a refused hostname has one in the console to
     # use; the announcement itself repeats at most once an hour.
@@ -621,11 +666,14 @@ def front_refusal_notice(config=settings):
     from flask import request
 
     from .app import SUPERVISOR_TOKEN_HEADER, supervisor_token
+
     expected = supervisor_token()
-    supplied = request.headers.get(SUPERVISOR_TOKEN_HEADER, '')
-    if not expected or not secrets.compare_digest(supplied.encode('utf-8'), expected.encode('utf-8')):
-        return '', 403
-    notice_id = request.form.get('notice', '').strip()
+    supplied = request.headers.get(SUPERVISOR_TOKEN_HEADER, "")
+    if not expected or not secrets.compare_digest(
+        supplied.encode("utf-8"), expected.encode("utf-8")
+    ):
+        return "", 403
+    notice_id = request.form.get("notice", "").strip()
     if notice_id:
         # The receipt is written before the notice is processed, on the
         # token that matched: it proves the notice reached a backend that
@@ -641,46 +689,52 @@ def front_refusal_notice(config=settings):
     # console that already counted the refusal the notice carries says so
     # without leaning on the line times the hour can roll away while the
     # notice waits for its answer.
-    notice_counted = request.form.get('notice_counted', '').strip() == '1'
-    logged = request.form.get('logged', '')
+    notice_counted = request.form.get("notice_counted", "").strip() == "1"
+    logged = request.form.get("logged", "")
     try:
         line_at = float(logged) if logged else None
     except ValueError:
         line_at = None
     spent = []
-    for stamp in request.form.get('hour_lines', '').split(','):
+    for stamp in request.form.get("hour_lines", "").split(","):
         try:
             spent.append(float(stamp))
         except ValueError:
             pass
-    spent_ids = [line_id for line_id in request.form.get('hour_lines_ids', '').split(',')
-                 if line_id]
-    suppressed = request.form.get('suppressed', '')
+    spent_ids = [
+        line_id
+        for line_id in request.form.get("hour_lines_ids", "").split(",")
+        if line_id
+    ]
+    suppressed = request.form.get("suppressed", "")
     try:
         held_back = int(suppressed) if suppressed else 0
     except ValueError:
         held_back = 0
-    suppressed_since = request.form.get('suppressed_since', '')
+    suppressed_since = request.form.get("suppressed_since", "")
     try:
         window_opens = float(suppressed_since) if suppressed_since else None
     except ValueError:
         window_opens = None
-    window_id = request.form.get('suppressed_id', '') or None
-    mirrored = request.form.get('mirrored', '')
+    window_id = request.form.get("suppressed_id", "") or None
+    mirrored = request.form.get("mirrored", "")
     try:
         mirrored_back = int(mirrored) if mirrored else 0
     except ValueError:
         mirrored_back = 0
-    mirrored_since = request.form.get('mirrored_since', '')
+    mirrored_since = request.form.get("mirrored_since", "")
     try:
         mirrored_opens = float(mirrored_since) if mirrored_since else None
     except ValueError:
         mirrored_opens = None
-    mirrored_id = request.form.get('mirrored_id', '') or None
-    mirrored_ids = [window_id for window_id
-                    in request.form.get('mirrored_ids', '').split(',') if window_id]
+    mirrored_id = request.form.get("mirrored_id", "") or None
+    mirrored_ids = [
+        window_id
+        for window_id in request.form.get("mirrored_ids", "").split(",")
+        if window_id
+    ]
     mirrored_counts = []
-    for value in request.form.get('mirrored_counts', '').split(','):
+    for value in request.form.get("mirrored_counts", "").split(","):
         try:
             mirrored_counts.append(int(value))
         except ValueError:
@@ -695,38 +749,55 @@ def front_refusal_notice(config=settings):
         # alone: the counts stay whole and no constituent of the window
         # goes unnamed beyond the one the wire could vouch for.
         mirrored_ids, mirrored_counts = [mirrored_id], []
-    recent_names = [name for name in request.form.get('recent', '').split(',') if name]
+    recent_names = [name for name in request.form.get("recent", "").split(",") if name]
     recent_times = []
-    for stamp in request.form.get('recent_at', '').split(','):
+    for stamp in request.form.get("recent_at", "").split(","):
         try:
             recent_times.append(float(stamp))
         except ValueError:
             recent_times.append(None)
-    recent = [(name, stamp) for name, stamp in zip(recent_names, recent_times)
-              if stamp is not None]
-    pending = request.form.get('refused_at', '')
+    recent = [
+        (name, stamp)
+        for name, stamp in zip(recent_names, recent_times)
+        if stamp is not None
+    ]
+    pending = request.form.get("refused_at", "")
     try:
         pending_at = float(pending) if pending else None
     except ValueError:
         pending_at = None
-    record_refusal(request.form.get('host', ''), config=config, line_at=line_at,
-                   hour_lines=spent, hour_line_ids=spent_ids, suppressed=held_back,
-                   suppressed_since=window_opens,
-                   suppressed_id=window_id, mirrored=mirrored_back, mirrored_since=mirrored_opens,
-                   mirrored_id=mirrored_id, mirrored_ids=mirrored_ids,
-                   mirrored_counts=mirrored_counts, recent=recent, refused_at=pending_at,
-                   notice=notice_id or None, notice_counted=notice_counted)
+    record_refusal(
+        request.form.get("host", ""),
+        config=config,
+        line_at=line_at,
+        hour_lines=spent,
+        hour_line_ids=spent_ids,
+        suppressed=held_back,
+        suppressed_since=window_opens,
+        suppressed_id=window_id,
+        mirrored=mirrored_back,
+        mirrored_since=mirrored_opens,
+        mirrored_id=mirrored_id,
+        mirrored_ids=mirrored_ids,
+        mirrored_counts=mirrored_counts,
+        recent=recent,
+        refused_at=pending_at,
+        notice=notice_id or None,
+        notice_counted=notice_counted,
+    )
     headers = {}
     times = _refusals.hour_line_times()
     if times:
-        headers[HOUR_LINES_HEADER] = ','.join(str(stamp) for stamp in times)
+        headers[HOUR_LINES_HEADER] = ",".join(str(stamp) for stamp in times)
     line_ids = _refusals.hour_line_ids()
     if line_ids:
-        headers[HOUR_LINE_IDS_HEADER] = ','.join(line_ids)
+        headers[HOUR_LINE_IDS_HEADER] = ",".join(line_ids)
     hour_hosts = _refusals.hour_line_hosts()
     if hour_hosts:
-        headers[HOUR_HOSTS_HEADER] = ','.join(host for host, _stamp in hour_hosts)
-        headers[HOUR_HOST_LINES_HEADER] = ','.join(str(stamp) for _host, stamp in hour_hosts)
+        headers[HOUR_HOSTS_HEADER] = ",".join(host for host, _stamp in hour_hosts)
+        headers[HOUR_HOST_LINES_HEADER] = ",".join(
+            str(stamp) for _host, stamp in hour_hosts
+        )
     held = _refusals.hour_suppressed_window()
     if held is not None:
         headers[SUPPRESSED_HEADER] = str(held[0])
@@ -734,13 +805,15 @@ def front_refusal_notice(config=settings):
         if held[2] is not None:
             headers[SUPPRESSED_ID_HEADER] = held[2]
         if held[3]:
-            headers[SUPPRESSED_IDS_HEADER] = ','.join(held[3])
+            headers[SUPPRESSED_IDS_HEADER] = ",".join(held[3])
             if held[4]:
-                headers[SUPPRESSED_COUNTS_HEADER] = ','.join(str(value) for value in held[4])
+                headers[SUPPRESSED_COUNTS_HEADER] = ",".join(
+                    str(value) for value in held[4]
+                )
     completed = _refusals.completed_windows()
     if completed:
-        headers[COMPLETED_WINDOWS_HEADER] = ','.join(completed)
-    return '', 204, headers
+        headers[COMPLETED_WINDOWS_HEADER] = ",".join(completed)
+    return "", 204, headers
 
 
 def health_issues(config=settings):
@@ -758,19 +831,25 @@ def health_issues(config=settings):
     issues = []
     entries = normalize_entries(_configured_hosts(config)) + entries_from_environ()
     if allows_all_hosts(entries):
-        issues.append({
-            'object': 'Allowed hosts',
-            'issue': 'Every hostname is answered while no login is configured, because the allowed hosts '
-                     'list holds a lone "*". Remove it to answer recognized hostnames only.'})
+        issues.append(
+            {
+                "object": "Allowed hosts",
+                "issue": "Every hostname is answered while no login is configured, because the allowed hosts "
+                'list holds a lone "*". Remove it to answer recognized hostnames only.',
+            }
+        )
     refused = _refusals.recent(DAY_SECONDS)
     if refused:
-        shown = ', '.join(refused[:3])
-        more = f' and {len(refused) - 3} more' if len(refused) > 3 else ''
-        issues.append({
-            'object': 'Refused request hosts',
-            'issue': f'{len(refused)} hostname(s) were refused in the last day: {shown}{more}. Allow a '
-                     'hostname under Settings > General > Allowed Hosts, or set '
-                     f'{ALLOWED_HOSTS_ENV}, to answer it.'})
+        shown = ", ".join(refused[:3])
+        more = f" and {len(refused) - 3} more" if len(refused) > 3 else ""
+        issues.append(
+            {
+                "object": "Refused request hosts",
+                "issue": f"{len(refused)} hostname(s) were refused in the last day: {shown}{more}. Allow a "
+                "hostname under Settings > General > Allowed Hosts, or set "
+                f"{ALLOWED_HOSTS_ENV}, to answer it.",
+            }
+        )
     return issues
 
 
@@ -798,8 +877,9 @@ class HostAllowlistMiddleware:
     def __call__(self, environ, start_response):
         if not check_active(self.config):
             return self.wsgi_app(environ, start_response)
-        if (environ.get('REQUEST_METHOD') == 'POST'
-                and environ.get('PATH_INFO', '') in approval_paths(self.config)):
+        if environ.get("REQUEST_METHOD") == "POST" and environ.get(
+            "PATH_INFO", ""
+        ) in approval_paths(self.config):
             return self.wsgi_app(environ, start_response)
         entries = _configured_hosts(self.config)
         # The raw host is read by presence, not truthiness: the header the
@@ -807,8 +887,8 @@ class HostAllowlistMiddleware:
         # for a Host header the request did not carry at all.
         raw_host = environ.get(RAW_HOST_ENVIRON)
         if raw_host is None:
-            raw_host = environ.get('HTTP_HOST', '')
-        host = environ.get('HTTP_HOST', '')
+            raw_host = environ.get("HTTP_HOST", "")
+        host = environ.get("HTTP_HOST", "")
         refused = refused_hostnames(raw_host, host, entries)
         if not refused:
             return self.wsgi_app(environ, start_response)
@@ -824,15 +904,19 @@ class HostAllowlistMiddleware:
         record_refusal(shown, config=self.config)
         if also:
             record_refusal(also, config=self.config)
-        if _is_api_path(environ.get('PATH_INFO', ''), self.config):
+        if _is_api_path(environ.get("PATH_INFO", ""), self.config):
             body = host_json(shown, also=also)
-            content_type = 'application/json'
+            content_type = "application/json"
         else:
             body = host_page(shown, also=also, config=self.config)
-            content_type = 'text/html; charset=utf-8'
-        data = body.encode('utf-8')
-        start_response(f'{REFUSED_STATUS} Misdirected Request',
-                       [('Content-Type', content_type),
-                        ('Content-Length', str(len(data))),
-                        ('Cache-Control', 'no-store')])
+            content_type = "text/html; charset=utf-8"
+        data = body.encode("utf-8")
+        start_response(
+            f"{REFUSED_STATUS} Misdirected Request",
+            [
+                ("Content-Type", content_type),
+                ("Content-Length", str(len(data))),
+                ("Cache-Control", "no-store"),
+            ],
+        )
         return [data]

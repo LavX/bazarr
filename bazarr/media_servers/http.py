@@ -17,13 +17,23 @@ class MediaServerError(Exception):
 
 
 def validate_server_url(url: str) -> str:
-    if not isinstance(url, str) or not url or any(char.isspace() or ord(char) < 32 for char in url):
+    if (
+        not isinstance(url, str)
+        or not url
+        or any(char.isspace() or ord(char) < 32 for char in url)
+    ):
         raise MediaServerError("invalid_url")
     try:
         parsed = urlsplit(url)
-        if (parsed.scheme not in ("http", "https") or not parsed.hostname
-                or parsed.username is not None or parsed.password is not None
-                or "?" in url or "#" in url or "\\" in url):
+        if (
+            parsed.scheme not in ("http", "https")
+            or not parsed.hostname
+            or parsed.username is not None
+            or parsed.password is not None
+            or "?" in url
+            or "#" in url
+            or "\\" in url
+        ):
             raise ValueError
         parsed.port
     except ValueError:
@@ -42,7 +52,15 @@ def parse_verify_ssl(value) -> bool:
 class MediaServerHTTP:
     RESPONSE_LIMIT = 2 * 1024 * 1024
 
-    def __init__(self, url: str, *, verify_ssl: bool = True, headers=None, timeout=(3, 10), guard=None):
+    def __init__(
+        self,
+        url: str,
+        *,
+        verify_ssl: bool = True,
+        headers=None,
+        timeout=(3, 10),
+        guard=None,
+    ):
         self.url = validate_server_url(url)
         self.verify_ssl = parse_verify_ssl(verify_ssl)
         self.timeout = timeout
@@ -63,17 +81,32 @@ class MediaServerHTTP:
     def __exit__(self, *_args):
         self.close()
 
-    def _exchange(self, method, path, *, params=None, json=None, read_body=lambda status: True):
+    def _exchange(
+        self, method, path, *, params=None, json=None, read_body=lambda status: True
+    ):
         """One bounded exchange: the status and the body, with redirects refused."""
         if self.guard is not None:
             self.guard()
         # API paths are local to this validated base, including any proxy prefix.
-        if not isinstance(path, str) or not path.startswith("/") or path.startswith("//") or "?" in path or "#" in path:
+        if (
+            not isinstance(path, str)
+            or not path.startswith("/")
+            or path.startswith("//")
+            or "?" in path
+            or "#" in path
+        ):
             raise MediaServerError("invalid_url")
         try:
-            with self.session.request(method, self.url + path, params=params, json=json,
-                                      timeout=self.timeout, verify=self.verify_ssl,
-                                      allow_redirects=False, stream=True) as response:
+            with self.session.request(
+                method,
+                self.url + path,
+                params=params,
+                json=json,
+                timeout=self.timeout,
+                verify=self.verify_ssl,
+                allow_redirects=False,
+                stream=True,
+            ) as response:
                 status = response.status_code
                 if 300 <= status < 400:
                     raise MediaServerError("redirect_denied")
@@ -101,7 +134,11 @@ class MediaServerHTTP:
             raise MediaServerError("timeout") from None
         except requests.exceptions.ConnectionError as error:
             # Requests wraps urllib3 read timeouts raised during iter_content.
-            code = "timeout" if error.args and isinstance(error.args[0], ReadTimeoutError) else "connection_error"
+            code = (
+                "timeout"
+                if error.args and isinstance(error.args[0], ReadTimeoutError)
+                else "connection_error"
+            )
             raise MediaServerError(code) from None
         except requests.exceptions.RequestException:
             raise MediaServerError("connection_error") from None
@@ -109,22 +146,39 @@ class MediaServerHTTP:
     def request_result(self, method, path, *, params=None, json=None):
         return self._exchange(method, path, params=params, json=json)
 
-    def _request(self, method, path, *, params=None, json=None, success_statuses=(200,)):
-        status, body = self._exchange(method, path, params=params, json=json,
-                                       read_body=lambda status: status in success_statuses)
+    def _request(
+        self, method, path, *, params=None, json=None, success_statuses=(200,)
+    ):
+        status, body = self._exchange(
+            method,
+            path,
+            params=params,
+            json=json,
+            read_body=lambda status: status in success_statuses,
+        )
         if status not in success_statuses:
             code = {401: "unauthorized", 403: "forbidden", 404: "not_found"}.get(status)
-            raise MediaServerError(code or ("server_error" if status >= 500 else "request_rejected"))
+            raise MediaServerError(
+                code or ("server_error" if status >= 500 else "request_rejected")
+            )
         return body
 
-    def request_json(self, method, path, *, params=None, json=None, success_statuses=(200,)):
-        body = self._request(method, path, params=params, json=json, success_statuses=success_statuses)
+    def request_json(
+        self, method, path, *, params=None, json=None, success_statuses=(200,)
+    ):
+        body = self._request(
+            method, path, params=params, json=json, success_statuses=success_statuses
+        )
         try:
             return json_module.loads(body)
         except (ValueError, UnicodeError, RecursionError):
             raise MediaServerError("invalid_response") from None
 
-    def request_empty(self, method, path, *, params=None, json=None, success_statuses=(200, 204)):
-        body = self._request(method, path, params=params, json=json, success_statuses=success_statuses)
+    def request_empty(
+        self, method, path, *, params=None, json=None, success_statuses=(200, 204)
+    ):
+        body = self._request(
+            method, path, params=params, json=json, success_statuses=success_statuses
+        )
         if body:
             raise MediaServerError("invalid_response")

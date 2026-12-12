@@ -42,10 +42,14 @@ def test_every_jobs_event_is_stamped_with_the_session(captured_events):
     assert queue.move_job_in_pending_queue(job_id, "bottom") is True
     assert queue.remove_job_from_pending_queue(job_id) is True
 
-    actions = [(event["action"], event["payload"]["job_id"]) for event in captured_events]
+    actions = [
+        (event["action"], event["payload"]["job_id"]) for event in captured_events
+    ]
     assert actions == [("update", job_id), ("update", job_id), ("delete", job_id)]
     assert {event["type"] for event in captured_events} == {"jobs"}
-    assert all(event["payload"]["session"] == PROCESS_SESSION for event in captured_events)
+    assert all(
+        event["payload"]["session"] == PROCESS_SESSION for event in captured_events
+    )
 
 
 def test_the_jobs_list_and_the_api_send_the_session(captured_events):

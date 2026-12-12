@@ -31,15 +31,19 @@ from threading import Lock, RLock, local
 from typing import Any, Iterable, Mapping
 
 from .crypto import decrypt_secret
-from .registry import (SYSTEM_SECRETS, USER_VISIBLE_SECRET_LISTS, at_rest_secret_paths,
-                       installation_secret_fields)
+from .registry import (
+    SYSTEM_SECRETS,
+    USER_VISIBLE_SECRET_LISTS,
+    at_rest_secret_paths,
+    installation_secret_fields,
+)
 
 logger = logging.getLogger(__name__)
 
 # What a masked credential reads as. The settings serializer masks the same
 # way, so a value masked here and a value withheld there are recognisably
 # both "a secret was configured here".
-MASK = '***'
+MASK = "***"
 
 # A credential of this many characters or more is masked wherever its text
 # appears. Exact masking replaces the value as a substring, so a password of
@@ -54,7 +58,9 @@ MASK = '***'
 MIN_CREDENTIAL_LENGTH = 6
 
 
-def mask_credential_refusal(path: str, submitted: Any, stored: Any = None) -> str | None:
+def mask_credential_refusal(
+    path: str, submitted: Any, stored: Any = None
+) -> str | None:
     """Why a submitted credential is refused because it is the mask text, or None.
 
     ``path`` is the ``section.field`` the value is stored under and is named in
@@ -69,18 +75,21 @@ def mask_credential_refusal(path: str, submitted: Any, stored: Any = None) -> st
         return None
     if stored is not None and str(stored).strip() == MASK:
         return None
-    return f'{path} cannot be {MASK}: that text stands for a hidden value. Enter the value itself'
+    return f"{path} cannot be {MASK}: that text stands for a hidden value. Enter the value itself"
 
-_BEARER_RE = re.compile(r'(?i)\b(Bearer\s+)([A-Za-z0-9\-._~+/=]{8,})')
-_GOOG_API_KEY_RE = re.compile(r'(?i)(x-goog-api-key["\']?\s*[:=]\s*["\']?)([A-Za-z0-9\-_]{8,})')
-_GOOGLE_KEY_RE = re.compile(r'\bAIza[0-9A-Za-z\-_]{35}\b')
-_OPENROUTER_KEY_RE = re.compile(r'\bsk-or-v1-[0-9a-fA-F]{64}\b')
+
+_BEARER_RE = re.compile(r"(?i)\b(Bearer\s+)([A-Za-z0-9\-._~+/=]{8,})")
+_GOOG_API_KEY_RE = re.compile(
+    r'(?i)(x-goog-api-key["\']?\s*[:=]\s*["\']?)([A-Za-z0-9\-_]{8,})'
+)
+_GOOGLE_KEY_RE = re.compile(r"\bAIza[0-9A-Za-z\-_]{35}\b")
+_OPENROUTER_KEY_RE = re.compile(r"\bsk-or-v1-[0-9a-fA-F]{64}\b")
 # Ciphertext is skipped by the value layer because it is not a plaintext
 # credential. A service that echoes the request, or an error body that quotes
 # the stored value, still carries it, so the shape is masked wherever it is
 # logged, stored on a job or returned by an endpoint. The token length floor
 # leaves the bare marker in prose alone.
-_ENC_CIPHERTEXT_RE = re.compile(r'\benc:(?:v1:)?[A-Za-z0-9_\-+/=.]{16,}')
+_ENC_CIPHERTEXT_RE = re.compile(r"\benc:(?:v1:)?[A-Za-z0-9_\-+/=.]{16,}")
 
 
 def _mask_bearer(match):
@@ -92,24 +101,26 @@ def _mask_bearer(match):
     prose word that long after "Bearer" does not exist in practice.
     """
     token = match.group(2)
-    if len(token) < 16 and not any(character.isdigit() or character in '-._~+/=' for character in token):
+    if len(token) < 16 and not any(
+        character.isdigit() or character in "-._~+/=" for character in token
+    ):
         return match.group(0)
     return match.group(1) + MASK
 
 
 # The path a provider POSTs to when it reaches a managed daemon through the authenticating front: the lease
 # token sits in it. Masked by shape, so a token that was never registered (or was released) is covered too.
-_LEASE_URL_RE = re.compile(r'(/l/)[A-Za-z0-9_-]{32,128}(/v1\b)')
+_LEASE_URL_RE = re.compile(r"(/l/)[A-Za-z0-9_-]{32,128}(/v1\b)")
 
 # Every pattern with what replaces its match: a replacement string keeps the
 # label a value sits behind, so a scrubbed line still says what leaked.
 _PATTERNS = (
     (_BEARER_RE, _mask_bearer),
-    (_GOOG_API_KEY_RE, r'\1' + MASK),
+    (_GOOG_API_KEY_RE, r"\1" + MASK),
     (_GOOGLE_KEY_RE, MASK),
     (_OPENROUTER_KEY_RE, MASK),
     (_ENC_CIPHERTEXT_RE, MASK),
-    (_LEASE_URL_RE, r'\1' + MASK + r'\2'),
+    (_LEASE_URL_RE, r"\1" + MASK + r"\2"),
 )
 
 # The exact credential values currently masked, with the regex that masks the
@@ -118,8 +129,12 @@ _PATTERNS = (
 # tuple. Published by a single assignment in register_secret_values: a reader
 # that caught the new set with the old regex would return the credential
 # unchanged, which is exactly the leak this layer exists to prevent.
-_VALUE_STATE: 'tuple[frozenset[str], re.Pattern[str] | None, frozenset[str], tuple[str, ...]]' = (
-    frozenset(), None, frozenset(), ())
+_VALUE_STATE: "tuple[frozenset[str], re.Pattern[str] | None, frozenset[str], tuple[str, ...]]" = (
+    frozenset(),
+    None,
+    frozenset(),
+    (),
+)
 
 # What the last settings and Provider Hub collection found, what the last
 # database collection found (the instance keys that live only in the database),
@@ -134,7 +149,7 @@ _DATABASE_VALUES: frozenset[str] = frozenset()
 # tell the ones added before it started collecting (which it may drop if the
 # database no longer holds them) from the ones added during it (which it must
 # keep). The mapping is replaced, never changed in place.
-_ADDED_VALUES: 'dict[str, int]' = {}
+_ADDED_VALUES: "dict[str, int]" = {}
 _ADDED_SEQUENCE = 0
 # The declared Provider Hub secrets the state store reports as it writes a state
 # document. No refresh replaces or prunes them: they stay until clear_secret_values.
@@ -146,7 +161,14 @@ _RUNTIME_VALUES: frozenset[str] = frozenset()
 
 def _registered_union() -> frozenset[str]:
     """Every credential the sets above hold. Called with the publish lock held."""
-    return _COLLECTED | _DATABASE_VALUES | _ADDED_VALUES.keys() | _DECLARED_VALUES | _RUNTIME_VALUES
+    return (
+        _COLLECTED
+        | _DATABASE_VALUES
+        | _ADDED_VALUES.keys()
+        | _DECLARED_VALUES
+        | _RUNTIME_VALUES
+    )
+
 
 # Publishing the union of the sets above. A leaf lock: whoever holds it only
 # builds a regex from values already in memory and takes no other lock, so it can
@@ -165,7 +187,7 @@ def _publish() -> int:
 # boot migration; masking a non-secret field because it happens to repeat a
 # credential's text would hand the plugin the mask as its value. The
 # migration is what covers those containers.
-_CREDENTIAL_CONTAINERS = frozenset({'config'})
+_CREDENTIAL_CONTAINERS = frozenset({"config"})
 
 # The state fields that carry free text: what a worker, a provider or a raised
 # error said. An exact credential value is masked only in these, because the
@@ -173,11 +195,24 @@ _CREDENTIAL_CONTAINERS = frozenset({'config'})
 # provider id ("opensubtitles") would otherwise rename the installation and
 # its manifest to the mask on the next boot. The pattern shapes are masked
 # everywhere: no identifier is shaped like a Bearer token or an API key.
-_STATE_TEXT_FIELDS = frozenset({
-    'message', 'error', 'last_error', 'detail', 'details', 'reason',
-    'stderr', 'stdout', 'output', 'traceback', 'activity', 'notes',
-    'trust_note', 'log',
-})
+_STATE_TEXT_FIELDS = frozenset(
+    {
+        "message",
+        "error",
+        "last_error",
+        "detail",
+        "details",
+        "reason",
+        "stderr",
+        "stdout",
+        "output",
+        "traceback",
+        "activity",
+        "notes",
+        "trust_note",
+        "log",
+    }
+)
 
 # Refreshes are serialized so the registration order matches the collection
 # order: a slow refresh that started before a settings write must not publish
@@ -213,7 +248,7 @@ def register_secret_values(values: Iterable[Any]) -> int:
         if not isinstance(value, str):
             continue
         text = value.strip()
-        if text and text != MASK and not text.startswith('enc:v1:'):
+        if text and text != MASK and not text.startswith("enc:v1:"):
             cleaned.add(text)
     registered = frozenset(cleaned)
     # Longest first: a credential that contains another is masked whole
@@ -229,10 +264,19 @@ def register_secret_values(values: Iterable[Any]) -> int:
         quoted = repr(value)[1:-1]
         if quoted:
             spellings.add(quoted)
-    long_values = sorted((value for value in spellings if len(value) >= MIN_CREDENTIAL_LENGTH),
-                         key=len, reverse=True)
-    short_values = frozenset(value for value in spellings if len(value) < MIN_CREDENTIAL_LENGTH)
-    regex = re.compile('|'.join(re.escape(value) for value in long_values)) if long_values else None
+    long_values = sorted(
+        (value for value in spellings if len(value) >= MIN_CREDENTIAL_LENGTH),
+        key=len,
+        reverse=True,
+    )
+    short_values = frozenset(
+        value for value in spellings if len(value) < MIN_CREDENTIAL_LENGTH
+    )
+    regex = (
+        re.compile("|".join(re.escape(value) for value in long_values))
+        if long_values
+        else None
+    )
     _VALUE_STATE = (registered, regex, short_values, tuple(long_values))
     return len(registered)
 
@@ -251,21 +295,21 @@ def register_secret_values(values: Iterable[Any]) -> int:
 _SHORT_CONTEXT_RE = re.compile(
     r'(?P<after>(?P<pre>(?:[=:]|\b(?i:basic|bearer|digest|token)\s+)\s*|(?m:^)[ \t]*(?:-[ \t]+)+)(?:\\*["\'])?)'
     r'|(?P<quote>(?<!\\)\\*["\'])'
-    r'|(?P<user>(?<=://))'
+    r"|(?P<user>(?<=://))"
 )
 
 # What may follow a short credential for it to be a whole token: whitespace and
 # control characters, quotes and brackets, and the separators of a query string,
 # a URL, a list or a pipe. A "." or a ":" counts only when no word character
 # follows it, so "abc." ends a sentence and "abc.example" and "10:30:45" do not.
-_SHORT_END_CHARS = frozenset('"\'&;,@()[]{}<>%+=!?#|/\\$^')
+_SHORT_END_CHARS = frozenset("\"'&;,@()[]{}<>%+=!?#|/\\$^")
 _SHORT_MAX_LENGTH = MIN_CREDENTIAL_LENGTH - 1
 
 # After the user of a URL: a colon starts a port or a password, and only a
 # password is followed by an at sign before the path or the next space. The run
 # it scans holds no "/", so it cannot contain another "://" and the scans of one
 # text never overlap: the total work stays linear without a fixed limit.
-_USERINFO_TAIL_RE = re.compile(r'[^@/\s]*@')
+_USERINFO_TAIL_RE = re.compile(r"[^@/\s]*@")
 
 
 def _ends_token(text: str, index: int) -> bool:
@@ -274,17 +318,19 @@ def _ends_token(text: str, index: int) -> bool:
     character = text[index]
     if character.isspace() or ord(character) < 32 or ord(character) == 127:
         return True
-    if character in '.:':
-        return index + 1 >= len(text) or not (text[index + 1].isalnum() or text[index + 1] == '_')
+    if character in ".:":
+        return index + 1 >= len(text) or not (
+            text[index + 1].isalnum() or text[index + 1] == "_"
+        )
     return character in _SHORT_END_CHARS
 
 
 def _ends_url_user(text: str, index: int) -> bool:
     if index >= len(text):
         return False
-    if text[index] == '@':
+    if text[index] == "@":
         return True
-    return text[index] == ':' and _USERINFO_TAIL_RE.match(text, index + 1) is not None
+    return text[index] == ":" and _USERINFO_TAIL_RE.match(text, index + 1) is not None
 
 
 def _short_ends(text: str, start: int, values: frozenset[str]):
@@ -293,15 +339,17 @@ def _short_ends(text: str, start: int, values: frozenset[str]):
     At most ``_SHORT_MAX_LENGTH`` slices are looked up in the set, so the cost
     does not depend on how many credentials are registered."""
     for length in range(min(_SHORT_MAX_LENGTH, len(text) - start), 0, -1):
-        if text[start:start + length] in values:
+        if text[start : start + length] in values:
             yield start + length
 
 
 # The delimiters that open, split and close a YAML flow list ("key: [a, b]"). A
 # "[" counts as the start of one only after "=" or ":", so a bracket in prose or
 # in an array index does not make a comma an item separator.
-_FLOW_TOKEN_RE = re.compile(r'(?P<open>[=:]\s*\[)|(?P<bracket>\[)|(?P<close>\])|(?P<comma>,)')
-_BLANKS = ' \t\r\n'
+_FLOW_TOKEN_RE = re.compile(
+    r"(?P<open>[=:]\s*\[)|(?P<bracket>\[)|(?P<close>\])|(?P<comma>,)"
+)
+_BLANKS = " \t\r\n"
 
 
 # A quoted flow item to its closing quote, on the same line. A backslash escapes
@@ -316,7 +364,7 @@ _QUOTED_ITEM_RES = {
 # What may follow the closing quote of a flow item: blanks, then the comma or the
 # bracket that ends it. A quote that is followed by anything else did not close
 # an item, so nothing after it is skipped.
-_AFTER_ITEM_RE = re.compile(r'[ \t\r\n]*[,\]]')
+_AFTER_ITEM_RE = re.compile(r"[ \t\r\n]*[,\]]")
 
 
 def _flow_item_starts(text: str) -> list[int]:
@@ -332,13 +380,13 @@ def _flow_item_starts(text: str) -> list[int]:
     for match in _FLOW_TOKEN_RE.finditer(text):
         if match.start() < skip_until:
             continue
-        if match.group('close') is not None:
+        if match.group("close") is not None:
             if stack:
                 stack.pop()
             continue
-        if match.group('open') is not None:
+        if match.group("open") is not None:
             stack.append(True)
-        elif match.group('bracket') is not None:
+        elif match.group("bracket") is not None:
             # A list inside a flow list is a flow list; any other bracket is not.
             stack.append(bool(stack and stack[-1]))
         if not (stack and stack[-1]):
@@ -372,14 +420,18 @@ def _short_spans(text: str, values: frozenset[str]) -> list[tuple[int, int]]:
         match = _SHORT_CONTEXT_RE.search(text, search_from)
         if match is None:
             break
-        if match.group('after') is not None:
-            starts = [match.end('pre'), match.end()] if match.end('pre') != match.end() else [match.end()]
+        if match.group("after") is not None:
+            starts = (
+                [match.end("pre"), match.end()]
+                if match.end("pre") != match.end()
+                else [match.end()]
+            )
             closes = _ends_token
-        elif match.group('user') is not None:
+        elif match.group("user") is not None:
             starts = [match.end()]
             closes = _ends_url_user
         else:
-            quote = match.group('quote')
+            quote = match.group("quote")
             starts = [match.end()]
             closes = lambda t, i, quote=quote: t.startswith(quote, i)  # noqa: E731
         found = None
@@ -393,11 +445,18 @@ def _short_spans(text: str, values: frozenset[str]) -> list[tuple[int, int]]:
         search_from = match.start() + 1
         if found is not None:
             spans.append(found)
-    if '[' in text:
+    if "[" in text:
         for start in _flow_item_starts(text):
-            quoted = start < len(text) and text[start] in '"\''
-            for begin in ([start, start + 1] if quoted else [start]):
-                end = next((end for end in _short_ends(text, begin, values) if _ends_token(text, end)), None)
+            quoted = start < len(text) and text[start] in "\"'"
+            for begin in [start, start + 1] if quoted else [start]:
+                end = next(
+                    (
+                        end
+                        for end in _short_ends(text, begin, values)
+                        if _ends_token(text, end)
+                    ),
+                    None,
+                )
                 if end is not None:
                     spans.append((begin, end))
                     break
@@ -423,7 +482,12 @@ def _merge_spans(spans: list[tuple[int, int]]) -> list[tuple[int, int]]:
 def clear_secret_values() -> None:
     """Forget every registered value, so tests and a torn-down boot leave no
     stale credential masked."""
-    global _COLLECTED, _DATABASE_VALUES, _ADDED_VALUES, _DECLARED_VALUES, _RUNTIME_VALUES
+    global \
+        _COLLECTED, \
+        _DATABASE_VALUES, \
+        _ADDED_VALUES, \
+        _DECLARED_VALUES, \
+        _RUNTIME_VALUES
     _COLLECTED = frozenset()
     _DATABASE_VALUES = frozenset()
     _ADDED_VALUES = {}
@@ -465,7 +529,7 @@ def scrub_text(text: str) -> str:
         pieces.append(MASK)
         position = end
     pieces.append(text[position:])
-    return ''.join(pieces)
+    return "".join(pieces)
 
 
 def scrub_leaf(text: str) -> str:
@@ -563,7 +627,7 @@ def collect_settings_secret_values(settings_obj) -> set[str]:
     values: set[str] = set()
     for path in at_rest_secret_paths() | USER_VISIBLE_SECRET_LISTS | SYSTEM_SECRETS:
         text = str(path)
-        section, _, key = text.partition('.')
+        section, _, key = text.partition(".")
         if not section or not key:
             continue
         value = _read_setting(settings_obj, section, key)
@@ -583,15 +647,17 @@ def collect_translator_secret_values(settings_obj) -> set[str]:
     from the translation modules. A database error raises, so the caller keeps
     the set it already registered instead of publishing one without these.
     """
-    if _read_setting(settings_obj, 'translator', 'runtime_v2') is not True:
+    if _read_setting(settings_obj, "translator", "runtime_v2") is not True:
         return set()
-    database_module = sys.modules.get('app.database')
-    if database_module is None or not hasattr(database_module, 'init_db'):
+    database_module = sys.modules.get("app.database")
+    if database_module is None or not hasattr(database_module, "init_db"):
         return set()
     from subtitles.tools.translate.runtime import runtime_v2_enabled
+
     if not runtime_v2_enabled():
         return set()
     from subtitles.tools.translate.runtime.store import collect_secret_values
+
     return collect_secret_values()
 
 
@@ -611,6 +677,7 @@ def collect_hub_secret_values(state=None) -> set[str]:
     values: set[str] = set()
     if state is None:
         from provider_hub.state import load_state_strict
+
         state = load_state_strict()
     installations = state.get("installations") if isinstance(state, dict) else None
     if not isinstance(installations, dict):
@@ -621,12 +688,15 @@ def collect_hub_secret_values(state=None) -> set[str]:
     for provider_id, installation in installations.items():
         if not isinstance(installation, dict):
             continue
-        config = installation.get('config')
+        config = installation.get("config")
         if not isinstance(config, dict):
             continue
-        wanted = {str(field).lower()
-                  for field in installation_secret_fields(provider_id, installation,
-                                                          state.get('plugin_secret_paths'))}
+        wanted = {
+            str(field).lower()
+            for field in installation_secret_fields(
+                provider_id, installation, state.get("plugin_secret_paths")
+            )
+        }
         for stored_field, stored_value in config.items():
             if not isinstance(stored_field, str) or stored_field.lower() not in wanted:
                 continue
@@ -635,8 +705,11 @@ def collect_hub_secret_values(state=None) -> set[str]:
             try:
                 plaintext = decrypt_secret(stored_value)
             except Exception as error:
-                logger.warning("A stored Provider Hub credential could not be decrypted "
-                               "to register it for scrubbing: %s", type(error).__name__)
+                logger.warning(
+                    "A stored Provider Hub credential could not be decrypted "
+                    "to register it for scrubbing: %s",
+                    type(error).__name__,
+                )
                 continue
             if isinstance(plaintext, str) and plaintext:
                 values.add(plaintext)
@@ -662,7 +735,7 @@ def refresh_secret_values(settings_obj=None, state=None) -> int:
     """
     global _COLLECTED
     with _refresh_lock:
-        if getattr(_refresh_local, 'depth', 0):
+        if getattr(_refresh_local, "depth", 0):
             return len(_VALUE_STATE[0])
         _refresh_local.depth = 1
         try:
@@ -672,8 +745,10 @@ def refresh_secret_values(settings_obj=None, state=None) -> int:
             values |= collect_hub_secret_values(state)
             values |= collect_translator_secret_values(settings_obj)
         except Exception as error:
-            logger.warning("The credential values to scrub could not be collected: %s",
-                           type(error).__name__)
+            logger.warning(
+                "The credential values to scrub could not be collected: %s",
+                type(error).__name__,
+            )
             return len(_VALUE_STATE[0])
         finally:
             _refresh_local.depth = 0
@@ -717,7 +792,11 @@ def add_database_secret_values(values: Iterable[Any]) -> int:
     that has committed must not fail over it."""
     global _ADDED_VALUES, _ADDED_SEQUENCE
     try:
-        added = frozenset(value.strip() for value in values or () if isinstance(value, str) and value.strip())
+        added = frozenset(
+            value.strip()
+            for value in values or ()
+            if isinstance(value, str) and value.strip()
+        )
         if not added:
             return len(_VALUE_STATE[0])
         with _publish_lock:
@@ -725,7 +804,10 @@ def add_database_secret_values(values: Iterable[Any]) -> int:
             _ADDED_VALUES = {**_ADDED_VALUES, **dict.fromkeys(added, _ADDED_SEQUENCE)}
             return register_secret_values(_registered_union())
     except Exception as error:
-        logger.warning("The instance keys to scrub could not be registered: %s", type(error).__name__)
+        logger.warning(
+            "The instance keys to scrub could not be registered: %s",
+            type(error).__name__,
+        )
         return len(_VALUE_STATE[0])
 
 
@@ -738,14 +820,21 @@ def add_declared_secret_values(values: Iterable[Any]) -> int:
     being undone by it: no refresh replaces or prunes these. Never raises."""
     global _DECLARED_VALUES
     try:
-        declared = frozenset(value.strip() for value in values or () if isinstance(value, str) and value.strip())
+        declared = frozenset(
+            value.strip()
+            for value in values or ()
+            if isinstance(value, str) and value.strip()
+        )
         if not declared:
             return len(_VALUE_STATE[0])
         with _publish_lock:
             _DECLARED_VALUES = _DECLARED_VALUES | declared
             return register_secret_values(_registered_union())
     except Exception as error:
-        logger.warning("The declared secrets to scrub could not be registered: %s", type(error).__name__)
+        logger.warning(
+            "The declared secrets to scrub could not be registered: %s",
+            type(error).__name__,
+        )
         return len(_VALUE_STATE[0])
 
 
@@ -756,14 +845,21 @@ def add_runtime_secret_values(values: Iterable[Any]) -> int:
     refresh in the middle never lets one through. Takes only the leaf publish lock. Never raises."""
     global _RUNTIME_VALUES
     try:
-        fresh = frozenset(value.strip() for value in values or () if isinstance(value, str) and value.strip())
+        fresh = frozenset(
+            value.strip()
+            for value in values or ()
+            if isinstance(value, str) and value.strip()
+        )
         if not fresh:
             return len(_VALUE_STATE[0])
         with _publish_lock:
             _RUNTIME_VALUES = _RUNTIME_VALUES | fresh
             return register_secret_values(_registered_union())
     except Exception as error:
-        logger.warning("The runtime secrets to scrub could not be registered: %s", type(error).__name__)
+        logger.warning(
+            "The runtime secrets to scrub could not be registered: %s",
+            type(error).__name__,
+        )
         return len(_VALUE_STATE[0])
 
 
@@ -771,14 +867,21 @@ def remove_runtime_secret_values(values: Iterable[Any]) -> int:
     """Stop masking runtime secrets that are gone. A value that is also held by another set stays masked there."""
     global _RUNTIME_VALUES
     try:
-        gone = frozenset(value.strip() for value in values or () if isinstance(value, str) and value.strip())
+        gone = frozenset(
+            value.strip()
+            for value in values or ()
+            if isinstance(value, str) and value.strip()
+        )
         if not gone:
             return len(_VALUE_STATE[0])
         with _publish_lock:
             _RUNTIME_VALUES = _RUNTIME_VALUES - gone
             return register_secret_values(_registered_union())
     except Exception as error:
-        logger.warning("The runtime secrets to scrub could not be released: %s", type(error).__name__)
+        logger.warning(
+            "The runtime secrets to scrub could not be released: %s",
+            type(error).__name__,
+        )
         return len(_VALUE_STATE[0])
 
 
@@ -800,14 +903,21 @@ def refresh_database_secret_values(session=None) -> int:
                 from app.database import database as session
             values = collect_database_secret_values(session)
         except Exception as error:
-            logger.warning("The instance keys to scrub could not be collected: %s", type(error).__name__)
+            logger.warning(
+                "The instance keys to scrub could not be collected: %s",
+                type(error).__name__,
+            )
             return len(_VALUE_STATE[0])
         with _publish_lock:
             _DATABASE_VALUES = frozenset(values)
             # What the database holds is now in the set above, so the keys added
             # before this collection started are done with. A key added while it
             # was reading may not have been visible to it, and stays.
-            _ADDED_VALUES = {value: order for value, order in _ADDED_VALUES.items() if order > started}
+            _ADDED_VALUES = {
+                value: order
+                for value, order in _ADDED_VALUES.items()
+                if order > started
+            }
             return register_secret_values(_registered_union())
 
 
@@ -835,7 +945,9 @@ def scrub_state_secrets(state) -> bool:
             for key, value in list(node.items()):
                 if key in _CREDENTIAL_CONTAINERS:
                     continue
-                text_field = in_text or (isinstance(key, str) and key in _STATE_TEXT_FIELDS)
+                text_field = in_text or (
+                    isinstance(key, str) and key in _STATE_TEXT_FIELDS
+                )
                 if isinstance(value, str):
                     if is_sealed_state_field((*path, key), value):
                         continue
@@ -867,11 +979,23 @@ def scrub_state_secrets(state) -> bool:
 # config echo, the display names, and any field a later writer adds) takes the
 # exact registered values, so a new free-text field fails closed. Keys are never
 # rewritten, so a masked value still sits behind its own name.
-_JOB_STRUCTURAL_FIELDS = frozenset({
-    'id', 'action', 'state', 'target_kind', 'target_id', 'source_id',
-    'from_version', 'to_version', 'duration_ms',
-    'created_at', 'started_at', 'completed_at', 'updated_at',
-})
+_JOB_STRUCTURAL_FIELDS = frozenset(
+    {
+        "id",
+        "action",
+        "state",
+        "target_kind",
+        "target_id",
+        "source_id",
+        "from_version",
+        "to_version",
+        "duration_ms",
+        "created_at",
+        "started_at",
+        "completed_at",
+        "updated_at",
+    }
+)
 
 
 def scrub_job_secrets(job) -> bool:
@@ -914,10 +1038,13 @@ def _sync_state_file_copy() -> None:
     """Make the state.json copy match the scrubbed database, best effort."""
     try:
         from provider_hub.state import sync_snapshot
+
         sync_snapshot()
     except Exception as error:
-        logger.warning("The Provider Hub state file could not be refreshed after the "
-                       "scrub: %s", type(error).__name__)
+        logger.warning(
+            "The Provider Hub state file could not be refreshed after the scrub: %s",
+            type(error).__name__,
+        )
 
 
 def scrub_persisted_secrets(state=None) -> bool:
@@ -933,20 +1060,27 @@ def scrub_persisted_secrets(state=None) -> bool:
     if state is None:
         try:
             from provider_hub.state import load_state
+
             state = load_state()
         except Exception as error:
-            logger.warning("The Provider Hub state could not be read to scrub the "
-                           "stored diagnostics: %s", type(error).__name__)
+            logger.warning(
+                "The Provider Hub state could not be read to scrub the "
+                "stored diagnostics: %s",
+                type(error).__name__,
+            )
             return False
     if not scrub_state_secrets(state):
         _sync_state_file_copy()
         return False
     try:
         from provider_hub.state import mutate_state
+
         mutate_state(lambda current: scrub_state_secrets(current))
         _sync_state_file_copy()
     except Exception as error:
-        logger.warning("The scrubbed Provider Hub state could not be written: %s",
-                       type(error).__name__)
+        logger.warning(
+            "The scrubbed Provider Hub state could not be written: %s",
+            type(error).__name__,
+        )
         return False
     return True

@@ -19,6 +19,7 @@ A name that mentions a proxy is refused here, in ``clean_env`` and in ``RuntimeS
 The CA bundle is only ever a file the sandbox profile grants read access to, so
 pointing the variables at it can never name a path the worker cannot open.
 """
+
 from __future__ import annotations
 
 import os
@@ -40,9 +41,18 @@ __all__ = [
 # Names the policy fills in itself. ``extra`` may not override them.
 TEMP_VARIABLES = ("TMPDIR", "TMP", "TEMP")
 CA_BUNDLE_VARIABLES = ("SSL_CERT_FILE", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE")
-_OWNED = frozenset((
-    "PATH", "LANG", "HOME", "TZ", "PYTHONNOUSERSITE", "PYTHONDONTWRITEBYTECODE", *TEMP_VARIABLES, *CA_BUNDLE_VARIABLES,
-))
+_OWNED = frozenset(
+    (
+        "PATH",
+        "LANG",
+        "HOME",
+        "TZ",
+        "PYTHONNOUSERSITE",
+        "PYTHONDONTWRITEBYTECODE",
+        *TEMP_VARIABLES,
+        *CA_BUNDLE_VARIABLES,
+    )
+)
 
 # System bundles in the order Debian, Fedora, Alpine and others use them. Only
 # those inside a path the sandbox profile reads are offered.
@@ -58,7 +68,10 @@ _TZ_RE = re.compile(r"\A[A-Za-z0-9_+\-:,./<>]{1,64}\Z")
 
 
 def _granted(path: str) -> bool:
-    return any(path == base or path.startswith(base.rstrip("/") + "/") for base in SYSTEM_READ_PATHS)
+    return any(
+        path == base or path.startswith(base.rstrip("/") + "/")
+        for base in SYSTEM_READ_PATHS
+    )
 
 
 def _readable_bundle(path: str) -> bool:
@@ -123,7 +136,10 @@ def worker_environment(
     if zone is not None:
         env["TZ"] = zone
     if ca_bundle is not None and not _readable_bundle(os.fspath(ca_bundle)):
-        raise PolicyError("the CA bundle is not a readable file the sandbox profile grants: %s" % (ca_bundle,))
+        raise PolicyError(
+            "the CA bundle is not a readable file the sandbox profile grants: %s"
+            % (ca_bundle,)
+        )
     bundle = ca_bundle if ca_bundle is not None else find_ca_bundle()
     if bundle:
         for name in CA_BUNDLE_VARIABLES:

@@ -28,8 +28,9 @@ from copy import deepcopy
 from typing import Any, Dict
 
 from . import crypto as _crypto  # module reference so test patches on
-                                  # _crypto.get_master_key apply uniformly
-                                  # across this module's call sites
+
+# _crypto.get_master_key apply uniformly
+# across this module's call sites
 from .crypto import decrypt_secret, encrypt_secret, is_encrypted
 from .registry import (
     USER_VISIBLE_SECRET_LISTS,
@@ -153,7 +154,7 @@ def decrypt_failure_issues() -> list[dict[str, str]]:
         {
             "object": path,
             "issue": "The stored credential could not be decrypted (the master key may have "
-                     "changed). Re-enter this credential in Settings and save.",
+            "changed). Re-enter this credential in Settings and save.",
         }
         for path in sorted(_FAILED_DECRYPT_PATHS)
     ]
@@ -226,11 +227,17 @@ def migrate_legacy_plex_encryption(settings_obj) -> None:
     if plex is None:
         return
 
-    legacy_key = plex.get("encryption_key", "") if hasattr(plex, "get") \
+    legacy_key = (
+        plex.get("encryption_key", "")
+        if hasattr(plex, "get")
         else getattr(plex, "encryption_key", "")
+    )
 
-    apikey_encrypted = bool(plex.get("apikey_encrypted", False)) \
-        if hasattr(plex, "get") else bool(getattr(plex, "apikey_encrypted", False))
+    apikey_encrypted = (
+        bool(plex.get("apikey_encrypted", False))
+        if hasattr(plex, "get")
+        else bool(getattr(plex, "apikey_encrypted", False))
+    )
 
     if not legacy_key:
         # Without the key we can't decrypt anything. Clear the flag if it
@@ -253,8 +260,9 @@ def migrate_legacy_plex_encryption(settings_obj) -> None:
     serializer = URLSafeSerializer(legacy_key)
     migrated_any = False
     for field in _PLEX_LEGACY_FIELDS:
-        ciphertext = plex.get(field, "") if hasattr(plex, "get") \
-            else getattr(plex, field, "")
+        ciphertext = (
+            plex.get(field, "") if hasattr(plex, "get") else getattr(plex, field, "")
+        )
         if not ciphertext:
             continue
         if is_encrypted(ciphertext):
@@ -324,8 +332,11 @@ def has_plaintext_secrets_on_disk(settings_obj) -> bool:
             section_obj = getattr(settings_obj, section, None)
             if section_obj is None:
                 continue
-            current = section_obj.get(key) if hasattr(section_obj, "get") \
+            current = (
+                section_obj.get(key)
+                if hasattr(section_obj, "get")
                 else getattr(section_obj, key, None)
+            )
             if isinstance(current, str) and current and not is_encrypted(current):
                 return True
             # isinstance(True, int) is True, so the bool check has to come
@@ -335,7 +346,10 @@ def has_plaintext_secrets_on_disk(settings_obj) -> bool:
             # holds a real toggle, and coercing its False to text would
             # store the truthy string, so it is not plaintext to fix.
             if isinstance(current, (bool, int, float)):
-                if isinstance(current, bool) and path in manifest_boolean_secret_paths():
+                if (
+                    isinstance(current, bool)
+                    and path in manifest_boolean_secret_paths()
+                ):
                     continue
                 return True
             if isinstance(current, (list, dict)):
@@ -356,8 +370,11 @@ def has_plaintext_secrets_on_disk(settings_obj) -> bool:
             section_obj = getattr(settings_obj, section, None)
             if section_obj is None:
                 continue
-            current = section_obj.get(key) if hasattr(section_obj, "get") \
+            current = (
+                section_obj.get(key)
+                if hasattr(section_obj, "get")
                 else getattr(section_obj, key, None)
+            )
             if isinstance(current, list):
                 for item in current:
                     if isinstance(item, str) and item and not is_encrypted(item):
@@ -398,8 +415,11 @@ def decrypt_settings_in_place(settings_obj) -> None:
             section_obj = getattr(settings_obj, section, None)
             if section_obj is None:
                 continue
-            current = section_obj.get(key) if hasattr(section_obj, "get") \
+            current = (
+                section_obj.get(key)
+                if hasattr(section_obj, "get")
                 else getattr(section_obj, key, None)
+            )
             if isinstance(current, str) and is_encrypted(current):
                 try:
                     decrypted = decrypt_secret(current)
@@ -423,7 +443,10 @@ def decrypt_settings_in_place(settings_obj) -> None:
                 # carry the same credential. A field the active manifest
                 # declares boolean is a toggle and keeps its value, whether
                 # or not it is a secret.
-                if isinstance(current, bool) and path in manifest_boolean_secret_paths():
+                if (
+                    isinstance(current, bool)
+                    and path in manifest_boolean_secret_paths()
+                ):
                     continue
                 section_obj[key] = _coerced_secret_text(current)
         except Exception as e:
@@ -438,8 +461,11 @@ def decrypt_settings_in_place(settings_obj) -> None:
             section_obj = getattr(settings_obj, section, None)
             if section_obj is None:
                 continue
-            current = section_obj.get(key) if hasattr(section_obj, "get") \
+            current = (
+                section_obj.get(key)
+                if hasattr(section_obj, "get")
                 else getattr(section_obj, key, None)
+            )
             if not isinstance(current, list):
                 continue
             # Re-walked on every pass: what this pass fails to decrypt is the
@@ -538,7 +564,8 @@ def encrypt_settings_dict(plaintext_dict: Dict[str, Any]) -> Dict[str, Any]:
             # values, so the rewrite must cover them too or it would
             # never converge.
             out[section_key][attr] = encrypt_secret(
-                _coerced_secret_text(value), master_key=master_key)
+                _coerced_secret_text(value), master_key=master_key
+            )
         elif value is not None and not isinstance(value, (str, list, dict)):
             # A typed token an older save coerced into a number (a token
             # like 001234567890123456): stored as the typed text from
@@ -568,15 +595,19 @@ def encrypt_settings_dict(plaintext_dict: Dict[str, Any]) -> Dict[str, Any]:
             continue
         if isinstance(value, list):
             out[section_key][attr] = [
-                encrypt_secret(v, master_key=master_key) if isinstance(v, str) and v else v
+                encrypt_secret(v, master_key=master_key)
+                if isinstance(v, str) and v
+                else v
                 for v in value
             ]
     return out
 
 
-def preserve_recoverable_ciphertexts(encrypted_payload: Dict[str, Any],
-                                     plaintext_snapshot: Dict[str, Any],
-                                     on_disk_dict: Dict[str, Any]) -> None:
+def preserve_recoverable_ciphertexts(
+    encrypted_payload: Dict[str, Any],
+    plaintext_snapshot: Dict[str, Any],
+    on_disk_dict: Dict[str, Any],
+) -> None:
     """Keep the recoverable ciphertext of every path that failed to decrypt
     at boot, unless a new value replaces it.
 
@@ -622,7 +653,9 @@ def preserve_recoverable_ciphertexts(encrypted_payload: Dict[str, Any],
             # The payload's freshly encrypted list, plus the withheld
             # ciphertext elements.
             try:
-                payload_key, payload_attr, payload_value = _read_section_key(encrypted_payload, path)
+                payload_key, payload_attr, payload_value = _read_section_key(
+                    encrypted_payload, path
+                )
             except (KeyError, ValueError):
                 continue
             if not isinstance(payload_value, list):

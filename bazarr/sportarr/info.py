@@ -10,7 +10,7 @@ from app.database import database
 from arr_instances.repository import ArrInstanceRepository
 
 
-region = make_region().configure('dogpile.cache.memory')
+region = make_region().configure("dogpile.cache.memory")
 
 
 class GetSportarrInfo:
@@ -36,22 +36,26 @@ class GetSportarrInfo:
         if cached:
             return cached
 
-        sportarr_version = ''
+        sportarr_version = ""
         if settings.general.use_sportarr:
-            sportarr_version = 'unknown'
+            sportarr_version = "unknown"
             try:
                 from arr_instances.resolution import client_for_instance
 
-                default = ArrInstanceRepository(database).get_default('sportarr')
+                default = ArrInstanceRepository(database).get_default("sportarr")
                 if default is not None:
-                    client = client_for_instance(database, default.id, enabled_only=False)
+                    client = client_for_instance(
+                        database, default.id, enabled_only=False
+                    )
                     if client is not None:
                         result = client.test_connection()
                         if result.get("ok") and result.get("version"):
                             sportarr_version = result["version"]
             except Exception:
-                logging.debug('BAZARR cannot get Sportarr version')
-        logging.debug('BAZARR got this Sportarr version from its API: %s', sportarr_version)
+                logging.debug("BAZARR cannot get Sportarr version")
+        logging.debug(
+            "BAZARR got this Sportarr version from its API: %s", sportarr_version
+        )
         region.set("sportarr_version", sportarr_version)
         return sportarr_version
 

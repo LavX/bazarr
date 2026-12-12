@@ -12,10 +12,19 @@ from types import SimpleNamespace
 
 import pytest
 import requests
-from subliminal.exceptions import (AuthenticationError, ConfigurationError, DownloadLimitExceeded,
-                                   ServiceUnavailable)
-from subliminal_patch.exceptions import (ForbiddenError, IPAddressBlocked, ParseResponseError,
-                                         SearchLimitReached, TooManyRequests)
+from subliminal.exceptions import (
+    AuthenticationError,
+    ConfigurationError,
+    DownloadLimitExceeded,
+    ServiceUnavailable,
+)
+from subliminal_patch.exceptions import (
+    ForbiddenError,
+    IPAddressBlocked,
+    ParseResponseError,
+    SearchLimitReached,
+    TooManyRequests,
+)
 from provider_hub.worker import WorkerError
 
 from subliminal_patch import core
@@ -133,12 +142,12 @@ def test_excluded_download_neither_throttles_nor_discards(registry):
     pool = core.SZProviderPool(
         ["alpha"],
         {},
-        throttle_callback=lambda name, exc, ids=None, language=None: throttled.append(name),
+        throttle_callback=lambda name, exc, ids=None, language=None: throttled.append(
+            name
+        ),
         adoption_gate=lambda name: False,
     )
-    subtitle = type(
-        "FakeSubtitle", (), {"provider_name": "beta", "language": None}
-    )()
+    subtitle = type("FakeSubtitle", (), {"provider_name": "beta", "language": None})()
 
     assert pool.download_subtitle(subtitle) is False
     assert throttled == []
@@ -150,7 +159,9 @@ def test_excluded_search_neither_throttles_nor_discards(registry):
     pool = core.SZProviderPool(
         ["alpha"],
         {},
-        throttle_callback=lambda name, exc, ids=None, language=None: throttled.append(name),
+        throttle_callback=lambda name, exc, ids=None, language=None: throttled.append(
+            name
+        ),
         adoption_gate=lambda name: False,
     )
     video = type("FakeVideo", (), {})()
@@ -166,49 +177,84 @@ def test_excluded_search_neither_throttles_nor_discards(registry):
 
 @pytest.mark.parametrize("sports", [False, True])
 @pytest.mark.parametrize("error_type", [core.APIThrottled, OSError])
-@pytest.mark.parametrize("callback_kind", ["legacy", "context", "keyword_only", "kwargs", "varargs", "positional_only"])
+@pytest.mark.parametrize(
+    "callback_kind",
+    ["legacy", "context", "keyword_only", "kwargs", "varargs", "positional_only"],
+)
 @pytest.mark.parametrize("operation", ["search", "download"])
-def test_provider_errors_keep_legacy_and_context_throttle_callbacks(monkeypatch, sports, error_type, callback_kind, operation):
+def test_provider_errors_keep_legacy_and_context_throttle_callbacks(
+    monkeypatch, sports, error_type, callback_kind, operation
+):
     from types import SimpleNamespace
     from subzero.language import Language
 
     language = Language("eng")
     error = error_type("fixture provider error")
+
     class Provider(_FakeProvider):
         languages = {language}
+
         def list_subtitles(self, video, languages):
             raise error
+
         def download_subtitle(self, subtitle):
             raise error
+
     monkeypatch.setattr(core, "provider_registry", {"alpha": Provider})
     calls = []
+
     def legacy(name, exc, ids=None, language=None):
         calls.append((name, exc, ids, language, None))
+
     def context(name, exc, ids=None, language=None, sports_context=None):
         calls.append((name, exc, ids, language, sports_context))
+
     def keyword_only(name, exc, *, ids=None, language=None, sports_context=None):
         calls.append((name, exc, ids, language, sports_context))
+
     def varargs(name, exc, *sports_context, ids=None, language=None):
         assert sports_context == ()
         calls.append((name, exc, ids, language, None))
+
     def positional_only(name, exc, sports_context=None, /, ids=None, language=None):
         assert sports_context is None
         calls.append((name, exc, ids, language, None))
+
     def keywords(name, exc, **kwargs):
-        calls.append((name, exc, kwargs["ids"], kwargs["language"], kwargs.get("sports_context")))
-    pool = core.SZProviderPool(["alpha"], {}, throttle_callback={
-        "legacy": legacy, "context": context, "keyword_only": keyword_only,
-        "kwargs": keywords, "varargs": varargs, "positional_only": positional_only}[callback_kind])
+        calls.append(
+            (name, exc, kwargs["ids"], kwargs["language"], kwargs.get("sports_context"))
+        )
+
+    pool = core.SZProviderPool(
+        ["alpha"],
+        {},
+        throttle_callback={
+            "legacy": legacy,
+            "context": context,
+            "keyword_only": keyword_only,
+            "kwargs": keywords,
+            "varargs": varargs,
+            "positional_only": positional_only,
+        }[callback_kind],
+    )
     video = SimpleNamespace(sports_context="owned fixture" if sports else None)
     if operation == "search":
         result = pool.list_subtitles_provider("alpha", video, {language}, detailed=True)
         assert result.status != "success"
     else:
-        subtitle = SimpleNamespace(provider_name="alpha", language=language, sports_context=video.sports_context)
+        subtitle = SimpleNamespace(
+            provider_name="alpha",
+            language=language,
+            sports_context=video.sports_context,
+        )
         assert pool.download_subtitle(subtitle) is False
     assert len(calls) == 1
     assert calls[0][0:2] == ("alpha", error)
-    assert calls[0][-1] == ("owned fixture" if sports and callback_kind in ("context", "keyword_only", "kwargs") else None)
+    assert calls[0][-1] == (
+        "owned fixture"
+        if sports and callback_kind in ("context", "keyword_only", "kwargs")
+        else None
+    )
 
 
 @pytest.mark.parametrize("operation", ["search", "download"])
@@ -234,16 +280,29 @@ def test_a_provider_failure_names_the_instance_of_its_video(monkeypatch, operati
 
     monkeypatch.setattr(core, "provider_registry", {"alpha": Provider})
     calls = []
-    pool = core.SZProviderPool(["alpha"], {}, throttle_callback=lambda name, exc, ids=None, language=None:
-                               calls.append(ids))
+    pool = core.SZProviderPool(
+        ["alpha"],
+        {},
+        throttle_callback=lambda name, exc, ids=None, language=None: calls.append(ids),
+    )
     item = dict(radarrId=7, arr_instance_id=4, sports_context=None)
     if operation == "search":
-        pool.list_subtitles_provider("alpha", SimpleNamespace(**item), {language}, detailed=True)
+        pool.list_subtitles_provider(
+            "alpha", SimpleNamespace(**item), {language}, detailed=True
+        )
     else:
-        pool.download_subtitle(SimpleNamespace(provider_name="alpha", language=language, **item))
+        pool.download_subtitle(
+            SimpleNamespace(provider_name="alpha", language=language, **item)
+        )
 
-    assert calls == [{"radarrId": 7, "sonarrSeriesId": None, "sonarrEpisodeId": None,
-                      "arr_instance_id": 4}]
+    assert calls == [
+        {
+            "radarrId": 7,
+            "sonarrSeriesId": None,
+            "sonarrEpisodeId": None,
+            "arr_instance_id": 4,
+        }
+    ]
 
 
 def test_a_listed_subtitle_carries_the_instance_of_its_video(monkeypatch):
@@ -253,8 +312,13 @@ def test_a_listed_subtitle_carries_the_instance_of_its_video(monkeypatch):
     from subzero.language import Language
 
     language = Language("eng")
-    listed = SimpleNamespace(id="fixture-sub", language=language, hearing_impaired=False,
-                             provider_name="alpha", release_info="")
+    listed = SimpleNamespace(
+        id="fixture-sub",
+        language=language,
+        hearing_impaired=False,
+        provider_name="alpha",
+        release_info="",
+    )
 
     class Provider(_FakeProvider):
         languages = {language}
@@ -264,7 +328,9 @@ def test_a_listed_subtitle_carries_the_instance_of_its_video(monkeypatch):
 
     monkeypatch.setattr(core, "provider_registry", {"alpha": Provider})
     pool = core.SZProviderPool(["alpha"], {})
-    video = SimpleNamespace(radarrId=7, arr_instance_id=4, sports_context=None, fps=None)
+    video = SimpleNamespace(
+        radarrId=7, arr_instance_id=4, sports_context=None, fps=None
+    )
 
     assert pool.list_subtitles_provider("alpha", video, {language}) == [listed]
     assert (listed.radarrId, listed.arr_instance_id) == (7, 4)
@@ -272,9 +338,11 @@ def test_a_listed_subtitle_carries_the_instance_of_its_video(monkeypatch):
 
 def test_throttle_callback_internal_typeerror_is_not_retried():
     calls = []
+
     def callback(name, exc, ids=None, language=None):
         calls.append(name)
         raise TypeError("inside callback")
+
     pool = core.SZProviderPool([], {}, throttle_callback=callback)
     with pytest.raises(TypeError, match="inside callback"):
         pool.throttle_callback("alpha", OSError(), sports_context=object())
@@ -286,6 +354,7 @@ def test_throttle_callback_internal_typeerror_is_not_retried():
 # remaining bookkeeping must still run, and the callback's failure must be
 # logged rather than lost.
 
+
 class _CallbackBroke(Exception):
     pass
 
@@ -294,20 +363,30 @@ def _raising_callback(calls, error_type=_CallbackBroke):
     def callback(name, exc, ids=None, language=None):
         calls.append((name, exc))
         raise error_type("throttle callback fixture failure")
+
     return callback
 
 
 def _callback_failures(caplog):
-    return [record for record in caplog.records
-            if record.name == core.logger.name and record.getMessage().startswith("Throttle callback failed")]
+    return [
+        record
+        for record in caplog.records
+        if record.name == core.logger.name
+        and record.getMessage().startswith("Throttle callback failed")
+    ]
 
 
-@pytest.mark.parametrize("error, status", [
-    (core.APIThrottled("fixture throttle"), "cooldown"),
-    (requests.ConnectionError("fixture unreachable"), "unreachable"),
-    (RuntimeError("fixture failure"), "error"),
-])
-def test_raising_throttle_callback_keeps_the_search_failure(monkeypatch, caplog, error, status):
+@pytest.mark.parametrize(
+    "error, status",
+    [
+        (core.APIThrottled("fixture throttle"), "cooldown"),
+        (requests.ConnectionError("fixture unreachable"), "unreachable"),
+        (RuntimeError("fixture failure"), "error"),
+    ],
+)
+def test_raising_throttle_callback_keeps_the_search_failure(
+    monkeypatch, caplog, error, status
+):
     from types import SimpleNamespace
 
     language = core.Language("eng")
@@ -324,7 +403,9 @@ def test_raising_throttle_callback_keeps_the_search_failure(monkeypatch, caplog,
     calls = []
     # A TypeError inside the callback is the case the adapter must not retry
     # without sports_context, so it doubles as the not-retried check here.
-    pool = core.SZProviderPool(["alpha"], {}, throttle_callback=_raising_callback(calls, TypeError))
+    pool = core.SZProviderPool(
+        ["alpha"], {}, throttle_callback=_raising_callback(calls, TypeError)
+    )
     video = SimpleNamespace(sports_context="owned fixture")
 
     with caplog.at_level("ERROR", logger=core.logger.name):
@@ -341,7 +422,9 @@ def test_raising_throttle_callback_keeps_the_search_failure(monkeypatch, caplog,
     assert failures[0].getMessage().rstrip().endswith("TypeError")
 
 
-def test_raising_throttle_callback_still_discards_the_failed_search_provider(monkeypatch):
+def test_raising_throttle_callback_still_discards_the_failed_search_provider(
+    monkeypatch,
+):
     from types import SimpleNamespace
 
     language = core.Language("eng")
@@ -354,21 +437,32 @@ def test_raising_throttle_callback_still_discards_the_failed_search_provider(mon
 
     monkeypatch.setattr(core, "provider_registry", {"alpha": Provider})
     calls = []
-    pool = core.SZProviderPool(["alpha"], {}, throttle_callback=_raising_callback(calls))
+    pool = core.SZProviderPool(
+        ["alpha"], {}, throttle_callback=_raising_callback(calls)
+    )
 
     assert pool.list_subtitles(SimpleNamespace(), {language}) == []
     assert "alpha" in pool.discarded_providers
     assert len(calls) == 1
 
 
-@pytest.mark.parametrize("error, attempts, discarded, recorded", [
-    (requests.ConnectionError("fixture unreachable"), core.DOWNLOAD_TRIES, True, True),
-    (core.rarfile.BadRarFile("fixture archive"), 1, False, False),
-    (core.MustGetBlacklisted("fixture-id", "movie"), 1, False, False),
-    (RuntimeError("fixture failure"), 1, True, True),
-])
-def test_raising_throttle_callback_keeps_the_download_outcome(monkeypatch, caplog, error, attempts, discarded,
-                                                              recorded):
+@pytest.mark.parametrize(
+    "error, attempts, discarded, recorded",
+    [
+        (
+            requests.ConnectionError("fixture unreachable"),
+            core.DOWNLOAD_TRIES,
+            True,
+            True,
+        ),
+        (core.rarfile.BadRarFile("fixture archive"), 1, False, False),
+        (core.MustGetBlacklisted("fixture-id", "movie"), 1, False, False),
+        (RuntimeError("fixture failure"), 1, True, True),
+    ],
+)
+def test_raising_throttle_callback_keeps_the_download_outcome(
+    monkeypatch, caplog, error, attempts, discarded, recorded
+):
     from types import SimpleNamespace
 
     downloads = []
@@ -381,8 +475,12 @@ def test_raising_throttle_callback_keeps_the_download_outcome(monkeypatch, caplo
     monkeypatch.setattr(core, "provider_registry", {"alpha": Provider})
     monkeypatch.setattr(core, "DOWNLOAD_RETRY_SLEEP", 0)
     calls = []
-    pool = core.SZProviderPool(["alpha"], {}, throttle_callback=_raising_callback(calls))
-    subtitle = SimpleNamespace(provider_name="alpha", language=core.Language("eng"), sports_context=None)
+    pool = core.SZProviderPool(
+        ["alpha"], {}, throttle_callback=_raising_callback(calls)
+    )
+    subtitle = SimpleNamespace(
+        provider_name="alpha", language=core.Language("eng"), sports_context=None
+    )
 
     with caplog.at_level("ERROR", logger=core.logger.name):
         assert pool.download_subtitle(subtitle) is False
@@ -442,18 +540,22 @@ def _reraise_the_provider_error(exc):
     raise exc
 
 
-@pytest.mark.parametrize("raise_from_callback, logged_types", [
-    (_raise_plain, ["_CallbackBroke"]),
-    (_raise_while_handling_its_own_error, ["KeyError", "_CallbackBroke"]),
-    (_raise_from_its_own_error, ["KeyError", "_CallbackBroke"]),
-    (_raise_from_the_provider_error, ["_CallbackBroke"]),
-    (_raise_with_the_provider_message, ["_CallbackBroke"]),
-    (_raise_with_the_provider_message_in_a_note, ["_CallbackBroke"]),
-    (_raise_a_group_holding_the_provider_error, ["ExceptionGroup"]),
-    (_reraise_the_provider_error, []),
-])
-def test_raising_throttle_callback_log_leaves_out_the_provider_message(monkeypatch, caplog, raise_from_callback,
-                                                                        logged_types):
+@pytest.mark.parametrize(
+    "raise_from_callback, logged_types",
+    [
+        (_raise_plain, ["_CallbackBroke"]),
+        (_raise_while_handling_its_own_error, ["KeyError", "_CallbackBroke"]),
+        (_raise_from_its_own_error, ["KeyError", "_CallbackBroke"]),
+        (_raise_from_the_provider_error, ["_CallbackBroke"]),
+        (_raise_with_the_provider_message, ["_CallbackBroke"]),
+        (_raise_with_the_provider_message_in_a_note, ["_CallbackBroke"]),
+        (_raise_a_group_holding_the_provider_error, ["ExceptionGroup"]),
+        (_reraise_the_provider_error, []),
+    ],
+)
+def test_raising_throttle_callback_log_leaves_out_the_provider_message(
+    monkeypatch, caplog, raise_from_callback, logged_types
+):
     from types import SimpleNamespace
 
     # The connection error handler names only the provider, so the callback
@@ -470,7 +572,9 @@ def test_raising_throttle_callback_log_leaves_out_the_provider_message(monkeypat
     monkeypatch.setattr(core, "provider_registry", {"alpha": Provider})
     monkeypatch.setattr(core, "DOWNLOAD_TRIES", 1)
     pool = core.SZProviderPool(["alpha"], {}, throttle_callback=callback)
-    subtitle = SimpleNamespace(provider_name="alpha", language=core.Language("eng"), sports_context=None)
+    subtitle = SimpleNamespace(
+        provider_name="alpha", language=core.Language("eng"), sports_context=None
+    )
 
     with caplog.at_level("ERROR", logger=core.logger.name):
         assert pool.download_subtitle(subtitle) is False
@@ -494,11 +598,16 @@ def test_raising_throttle_callback_log_leaves_out_the_provider_message(monkeypat
     assert str(error) == "https://example.invalid/sub?token=fixture-secret"
 
 
-@pytest.mark.parametrize("error", [
-    requests.Timeout("fixture timeout"),
-    RuntimeError("fixture teardown failure"),
-])
-def test_raising_throttle_callback_still_drops_the_torn_down_provider(monkeypatch, caplog, error):
+@pytest.mark.parametrize(
+    "error",
+    [
+        requests.Timeout("fixture timeout"),
+        RuntimeError("fixture teardown failure"),
+    ],
+)
+def test_raising_throttle_callback_still_drops_the_torn_down_provider(
+    monkeypatch, caplog, error
+):
     terminated = []
 
     class Provider(_FakeProvider):
@@ -508,7 +617,9 @@ def test_raising_throttle_callback_still_drops_the_torn_down_provider(monkeypatc
 
     monkeypatch.setattr(core, "provider_registry", {"alpha": Provider})
     calls = []
-    pool = core.SZProviderPool(["alpha"], {}, throttle_callback=_raising_callback(calls))
+    pool = core.SZProviderPool(
+        ["alpha"], {}, throttle_callback=_raising_callback(calls)
+    )
     pool["alpha"]
 
     with caplog.at_level("ERROR", logger=core.logger.name):
@@ -520,7 +631,9 @@ def test_raising_throttle_callback_still_drops_the_torn_down_provider(monkeypatc
     assert len(_callback_failures(caplog)) == 1
 
 
-def test_update_terminates_every_removed_provider_when_a_teardown_callback_raises(monkeypatch):
+def test_update_terminates_every_removed_provider_when_a_teardown_callback_raises(
+    monkeypatch,
+):
     terminated = []
 
     class Provider(_FakeProvider):
@@ -528,14 +641,25 @@ def test_update_terminates_every_removed_provider_when_a_teardown_callback_raise
             terminated.append(self)
             raise RuntimeError("fixture teardown failure")
 
-    monkeypatch.setattr(core, "provider_registry", {"alpha": Provider, "beta": Provider, "gamma": Provider})
+    monkeypatch.setattr(
+        core,
+        "provider_registry",
+        {"alpha": Provider, "beta": Provider, "gamma": Provider},
+    )
     calls = []
-    pool = core.SZProviderPool(["alpha", "beta", "gamma"], {"gamma": {"token": "old"}},
-                               throttle_callback=_raising_callback(calls))
+    pool = core.SZProviderPool(
+        ["alpha", "beta", "gamma"],
+        {"gamma": {"token": "old"}},
+        throttle_callback=_raising_callback(calls),
+    )
     removed = {pool["alpha"], pool["beta"]}
 
-    pool.update(["gamma"], {"gamma": {"token": "new"}}, [("gamma", "fixture-id")],
-                {"must_contain": [], "must_not_contain": []})
+    pool.update(
+        ["gamma"],
+        {"gamma": {"token": "new"}},
+        [("gamma", "fixture-id")],
+        {"must_contain": [], "must_not_contain": []},
+    )
 
     assert set(terminated) == removed
     assert sorted(name for name, _ in calls) == ["alpha", "beta"]
@@ -547,7 +671,9 @@ def test_update_terminates_every_removed_provider_when_a_teardown_callback_raise
     assert ("gamma", "fixture-id") in pool.blacklist
 
 
-def test_raising_throttle_callback_on_config_restart_keeps_restarting(monkeypatch, caplog):
+def test_raising_throttle_callback_on_config_restart_keeps_restarting(
+    monkeypatch, caplog
+):
     init_error = ConnectionError("fixture restart failure")
 
     class Provider(_FakeProvider):
@@ -556,15 +682,22 @@ def test_raising_throttle_callback_on_config_restart_keeps_restarting(monkeypatc
                 raise init_error
             super().initialize()
 
-    monkeypatch.setattr(core, "provider_registry", {"alpha": Provider, "beta": Provider})
+    monkeypatch.setattr(
+        core, "provider_registry", {"alpha": Provider, "beta": Provider}
+    )
     calls = []
-    pool = core.SZProviderPool(["alpha", "beta"], {"alpha": {"token": "old"}, "beta": {"token": "old"}},
-                               throttle_callback=_raising_callback(calls))
+    pool = core.SZProviderPool(
+        ["alpha", "beta"],
+        {"alpha": {"token": "old"}, "beta": {"token": "old"}},
+        throttle_callback=_raising_callback(calls),
+    )
     pool["alpha"]
     old_beta = pool["beta"]
 
     with caplog.at_level("ERROR", logger=core.logger.name):
-        pool.provider_configs.update({"alpha": {"token": "broken"}, "beta": {"token": "new"}})
+        pool.provider_configs.update(
+            {"alpha": {"token": "broken"}, "beta": {"token": "new"}}
+        )
 
     assert calls == [("alpha", init_error)]
     assert len(_callback_failures(caplog)) == 1
@@ -599,9 +732,13 @@ def test_teardown_drops_the_provider_even_when_terminate_aborts(monkeypatch):
 # exactly once: the message stays a single clean line, and the traceback text
 # reaches the log through the record, where the file sinks' redaction sees it.
 
+
 def _pool_error_records(caplog):
-    return [record for record in caplog.records
-            if record.name == core.logger.name and record.levelname == "ERROR"]
+    return [
+        record
+        for record in caplog.records
+        if record.name == core.logger.name and record.levelname == "ERROR"
+    ]
 
 
 def test_a_language_reverse_failure_records_its_traceback_once(monkeypatch, caplog):
@@ -648,7 +785,9 @@ class _MatchComputationFails:
 
 
 @pytest.mark.parametrize("path", ["prioritized_listing", "scoring"])
-def test_a_match_computation_failure_records_its_traceback_once(monkeypatch, caplog, path):
+def test_a_match_computation_failure_records_its_traceback_once(
+    monkeypatch, caplog, path
+):
     """The "Match computation failed" handlers used to bury format_exc() in
     an error message instead of attaching the traceback to the record."""
     from types import SimpleNamespace
@@ -664,13 +803,18 @@ def test_a_match_computation_failure_records_its_traceback_once(monkeypatch, cap
 
     monkeypatch.setattr(core, "provider_registry", {"alpha": Provider})
     pool = core.SZProviderPool(["alpha"], {})
-    video = SimpleNamespace(radarrId=7, arr_instance_id=4, sports_context=None, fps=None)
+    video = SimpleNamespace(
+        radarrId=7, arr_instance_id=4, sports_context=None, fps=None
+    )
 
     with caplog.at_level("ERROR", logger=core.logger.name):
         if path == "prioritized_listing":
             assert pool.list_subtitles_prioritized(video, {language}) == [broken]
         else:
-            assert core.SZProviderPool._score_subtitles([broken], video, {language}, "no") == []
+            assert (
+                core.SZProviderPool._score_subtitles([broken], video, {language}, "no")
+                == []
+            )
 
     failures = _pool_error_records(caplog)
     assert len(failures) == 1
@@ -687,6 +831,7 @@ def test_a_match_computation_failure_records_its_traceback_once(monkeypatch, cap
 
 # The pool rechecks a provider it already holds just before it calls it, so a
 # provider that went on backoff after the search started is not called again.
+
 
 class _Candidate:
     hash_verifiable = False
@@ -712,6 +857,7 @@ class _Candidate:
 def _raising(error):
     def call(*args, **kwargs):
         raise error
+
     return call
 
 
@@ -742,21 +888,27 @@ def _gated_pool(monkeypatch, download=None, usable=None):
     throttled = []
     usable = usable if usable is not None else {"alpha": True, "beta": True}
     pool = core.SZProviderPool(
-        ["alpha", "beta"], {},
+        ["alpha", "beta"],
+        {},
         throttle_callback=lambda name, error, **context: throttled.append(name),
-        adoption_gate=lambda name: usable[name])
+        adoption_gate=lambda name: usable[name],
+    )
     pool["alpha"], pool["beta"]
     return pool, calls, throttled, usable
 
 
-def test_a_held_provider_on_backoff_is_neither_searched_nor_downloaded_from(monkeypatch):
+def test_a_held_provider_on_backoff_is_neither_searched_nor_downloaded_from(
+    monkeypatch,
+):
     pool, calls, throttled, usable = _gated_pool(monkeypatch)
     usable["alpha"] = False
     language = core.Language("eng")
     subtitle = _Candidate("alpha", "a1")
 
     assert pool.list_subtitles_provider("alpha", object(), {language}) is None
-    detailed = pool.list_subtitles_provider("alpha", object(), {language}, detailed=True)
+    detailed = pool.list_subtitles_provider(
+        "alpha", object(), {language}, detailed=True
+    )
     assert (detailed.status, detailed.reason) == ("skipped", "provider_excluded")
     assert pool.download_subtitle(subtitle) is False
     assert subtitle.skip_reason == "provider_excluded"
@@ -765,35 +917,61 @@ def test_a_held_provider_on_backoff_is_neither_searched_nor_downloaded_from(monk
 
 
 @pytest.mark.parametrize("busy", [True, False])
-def test_a_busy_or_excluded_provider_costs_the_round_one_attempt(monkeypatch, caplog, busy):
+def test_a_busy_or_excluded_provider_costs_the_round_one_attempt(
+    monkeypatch, caplog, busy
+):
     pool, calls, throttled, usable = _gated_pool(
-        monkeypatch, download=core.ProviderBusyError("alpha") if busy else None)
+        monkeypatch, download=core.ProviderBusyError("alpha") if busy else None
+    )
     if not busy:
         usable["alpha"] = False
     video = core.Episode("/m/Show.S01E01.mkv", "Show", 1, 1)
-    candidates = [_Candidate("alpha", f"a{n}") for n in (1, 2, 3)] + [_Candidate("beta", "b1")]
+    candidates = [_Candidate("alpha", f"a{n}") for n in (1, 2, 3)] + [
+        _Candidate("beta", "b1")
+    ]
 
     with caplog.at_level("INFO", logger=core.logger.name):
-        downloaded = pool.download_best_subtitles(candidates, video, {core.Language("eng")}, min_score=1)
+        downloaded = pool.download_best_subtitles(
+            candidates, video, {core.Language("eng")}, min_score=1
+        )
 
     assert [subtitle.id for subtitle in downloaded] == ["b1"]
     assert calls == ([("download", "a1")] if busy else []) + [("download", "b1")]
     assert "alpha" not in pool.discarded_providers
     assert throttled == []
-    assert len([r for r in caplog.records if "remaining candidates of provider 'alpha'" in r.getMessage()]) == 1
+    assert (
+        len(
+            [
+                r
+                for r in caplog.records
+                if "remaining candidates of provider 'alpha'" in r.getMessage()
+            ]
+        )
+        == 1
+    )
 
 
-@pytest.mark.parametrize("error, listed", [
-    (core.ProviderBusyError("alpha"), []),
-    (core.ProviderExcludedWhileQueuedError("alpha"), None),
-])
+@pytest.mark.parametrize(
+    "error, listed",
+    [
+        (core.ProviderBusyError("alpha"), []),
+        (core.ProviderExcludedWhileQueuedError("alpha"), None),
+    ],
+)
 def test_a_refused_turn_is_not_a_provider_failure(monkeypatch, error, listed):
     pool, calls, throttled, usable = _gated_pool(monkeypatch)
     pool.initialized_providers["alpha"].list_subtitles = _raising(error)
     language = core.Language("eng")
 
-    assert pool.list_subtitles_provider("alpha", object(), {language}, discard_on_failure=True) == listed
-    detailed = pool.list_subtitles_provider("alpha", object(), {language}, detailed=True)
+    assert (
+        pool.list_subtitles_provider(
+            "alpha", object(), {language}, discard_on_failure=True
+        )
+        == listed
+    )
+    detailed = pool.list_subtitles_provider(
+        "alpha", object(), {language}, detailed=True
+    )
     assert detailed.status == "skipped"
     assert detailed.reason == ("provider_busy" if listed == [] else "provider_excluded")
     assert throttled == []
@@ -802,13 +980,18 @@ def test_a_refused_turn_is_not_a_provider_failure(monkeypatch, error, listed):
 
 
 @pytest.mark.parametrize("operation", ["search", "download"])
-def test_the_outcome_is_reported_after_the_throttle_and_the_discard(monkeypatch, operation):
-    pool, calls, throttled, usable = _gated_pool(monkeypatch, download=RuntimeError("fixture failure"))
+def test_the_outcome_is_reported_after_the_throttle_and_the_discard(
+    monkeypatch, operation
+):
+    pool, calls, throttled, usable = _gated_pool(
+        monkeypatch, download=RuntimeError("fixture failure")
+    )
     events = []
     provider = pool.initialized_providers["alpha"]
     provider.list_subtitles = _raising(RuntimeError("fixture failure"))
-    provider.outcome_recorded = lambda: events.append(("recorded", list(throttled),
-                                                       "alpha" in pool.discarded_providers))
+    provider.outcome_recorded = lambda: events.append(
+        ("recorded", list(throttled), "alpha" in pool.discarded_providers)
+    )
 
     if operation == "search":
         pool.list_subtitles(object(), {core.Language("eng")})
@@ -833,7 +1016,9 @@ def test_a_provider_rebuilt_by_a_config_change_stays_gated(monkeypatch):
 
 
 def test_a_connection_error_that_records_a_backoff_keeps_its_retries(monkeypatch):
-    pool, calls, throttled, usable = _gated_pool(monkeypatch, download=requests.ConnectionError("fixture"))
+    pool, calls, throttled, usable = _gated_pool(
+        monkeypatch, download=requests.ConnectionError("fixture")
+    )
     pool.throttle_callback = lambda name, error, **context: usable.update({name: False})
 
     assert pool.download_subtitle(_Candidate("alpha", "a1")) is False
@@ -916,8 +1101,11 @@ _EXPECTED_SEARCH_FAILURES = [
 
 
 def _loud_records(caplog):
-    return [record for record in caplog.records
-            if record.name == core.logger.name and record.levelno >= logging.WARNING]
+    return [
+        record
+        for record in caplog.records
+        if record.name == core.logger.name and record.levelno >= logging.WARNING
+    ]
 
 
 def _searching_provider(monkeypatch, error):
@@ -958,21 +1146,31 @@ def _failing_provider(monkeypatch, error):
 def _run_operation(pool, operation, language):
     if operation == "search":
         return pool.list_subtitles_provider("alpha", SimpleNamespace(), {language})
-    return pool.download_subtitle(SimpleNamespace(provider_name="alpha", language=language,
-                                                   sports_context=None))
+    return pool.download_subtitle(
+        SimpleNamespace(provider_name="alpha", language=language, sports_context=None)
+    )
 
 
-@pytest.mark.parametrize("error", _EXPECTED_SEARCH_FAILURES,
-                         ids=lambda error: type(error).__name__)
+@pytest.mark.parametrize(
+    "error", _EXPECTED_SEARCH_FAILURES, ids=lambda error: type(error).__name__
+)
 def test_an_expected_search_failure_logs_no_line_of_its_own(monkeypatch, caplog, error):
     language = _searching_provider(monkeypatch, error)
     calls = []
-    pool = core.SZProviderPool(["alpha"], {},
-                               throttle_callback=lambda name, exc, **context: calls.append(name) or True)
+    pool = core.SZProviderPool(
+        ["alpha"],
+        {},
+        throttle_callback=lambda name, exc, **context: calls.append(name) or True,
+    )
 
     with caplog.at_level("DEBUG", logger=core.logger.name):
-        detailed = pool.list_subtitles_provider("alpha", SimpleNamespace(), {language}, detailed=True,
-                                                discard_on_failure=True)
+        detailed = pool.list_subtitles_provider(
+            "alpha",
+            SimpleNamespace(),
+            {language},
+            detailed=True,
+            discard_on_failure=True,
+        )
 
     assert calls == ["alpha"]
     assert (detailed.provider, detailed.subtitles) == ("alpha", [])
@@ -985,12 +1183,17 @@ def test_an_api_throttled_search_logs_no_line_of_its_own(monkeypatch, caplog):
     record for the one event, so the one line is the callback's alone."""
     _searching_provider(monkeypatch, core.APIThrottled("fixture throttle"))
     calls = []
-    pool = core.SZProviderPool(["alpha"], {},
-                               throttle_callback=lambda name, exc, **context: calls.append(name) or True)
+    pool = core.SZProviderPool(
+        ["alpha"],
+        {},
+        throttle_callback=lambda name, exc, **context: calls.append(name) or True,
+    )
     language = core.Language("eng")
 
     with caplog.at_level("DEBUG", logger=core.logger.name):
-        assert pool.list_subtitles_provider("alpha", SimpleNamespace(), {language}) is None
+        assert (
+            pool.list_subtitles_provider("alpha", SimpleNamespace(), {language}) is None
+        )
 
     assert calls == ["alpha"]
     assert _loud_records(caplog) == []
@@ -1037,14 +1240,22 @@ def _downloading_provider(monkeypatch, error):
     return downloads
 
 
-@pytest.mark.parametrize("error", _GENERIC_DOWNLOAD_FAILURES,
-                         ids=lambda error: type(error).__name__)
-def test_an_expected_download_failure_logs_no_line_of_its_own(monkeypatch, caplog, error):
+@pytest.mark.parametrize(
+    "error", _GENERIC_DOWNLOAD_FAILURES, ids=lambda error: type(error).__name__
+)
+def test_an_expected_download_failure_logs_no_line_of_its_own(
+    monkeypatch, caplog, error
+):
     downloads = _downloading_provider(monkeypatch, error)
     calls = []
-    pool = core.SZProviderPool(["alpha"], {},
-                               throttle_callback=lambda name, exc, **context: calls.append(name) or True)
-    subtitle = SimpleNamespace(provider_name="alpha", language=core.Language("eng"), sports_context=None)
+    pool = core.SZProviderPool(
+        ["alpha"],
+        {},
+        throttle_callback=lambda name, exc, **context: calls.append(name) or True,
+    )
+    subtitle = SimpleNamespace(
+        provider_name="alpha", language=core.Language("eng"), sports_context=None
+    )
 
     with caplog.at_level("DEBUG", logger=core.logger.name):
         assert pool.download_subtitle(subtitle) is False
@@ -1063,24 +1274,32 @@ def _announcing_pool(monkeypatch, error, callback):
     monkeypatch.setattr(core, "DOWNLOAD_RETRY_SLEEP", 0)
     events = []
     pool = core.SZProviderPool(
-        ["alpha"], {},
-        throttle_callback=lambda name, exc, **context: events.append(("throttle", context.get("announce")))
-        or callback(),
-        throttle_announce=lambda name, exc, operation=None: events.append(("announce", name, exc, operation)))
+        ["alpha"],
+        {},
+        throttle_callback=lambda name, exc, **context: (
+            events.append(("throttle", context.get("announce"))) or callback()
+        ),
+        throttle_announce=lambda name, exc, operation=None: events.append(
+            ("announce", name, exc, operation)
+        ),
+    )
     return pool, downloads, events
 
 
 def test_a_retried_connection_error_announces_once_after_the_retries(monkeypatch):
     error = requests.exceptions.ConnectionError("fixture connection")
     pool, downloads, events = _announcing_pool(monkeypatch, error, lambda: True)
-    subtitle = SimpleNamespace(provider_name="alpha", language=core.Language("eng"), sports_context=None)
+    subtitle = SimpleNamespace(
+        provider_name="alpha", language=core.Language("eng"), sports_context=None
+    )
 
     assert pool.download_subtitle(subtitle) is False
     assert len(downloads) == core.DOWNLOAD_TRIES
     # Every attempt still records its backoff, so the backoff is unchanged;
     # only the announce, with the last exception, is new.
-    assert events == [("throttle", False)] * core.DOWNLOAD_TRIES + \
-                     [("announce", "alpha", error, "download")]
+    assert events == [("throttle", False)] * core.DOWNLOAD_TRIES + [
+        ("announce", "alpha", error, "download")
+    ]
 
 
 def test_a_download_that_recovers_still_announces_the_backoff_in_force(monkeypatch):
@@ -1099,11 +1318,22 @@ def test_a_download_that_recovers_still_announces_the_backoff_in_force(monkeypat
     monkeypatch.setattr(core, "provider_registry", {"alpha": Provider})
     events = []
     pool = core.SZProviderPool(
-        ["alpha"], {},
-        throttle_callback=lambda name, exc, **context: events.append(("throttle", context.get("announce"))) or True,
-        throttle_announce=lambda name, exc, operation=None: events.append(("announce", name, exc, operation)))
-    subtitle = SimpleNamespace(provider_name="alpha", language=core.Language("eng"), sports_context=None,
-                               is_valid=lambda: True, normalize=lambda: None)
+        ["alpha"],
+        {},
+        throttle_callback=lambda name, exc, **context: (
+            events.append(("throttle", context.get("announce"))) or True
+        ),
+        throttle_announce=lambda name, exc, operation=None: events.append(
+            ("announce", name, exc, operation)
+        ),
+    )
+    subtitle = SimpleNamespace(
+        provider_name="alpha",
+        language=core.Language("eng"),
+        sports_context=None,
+        is_valid=lambda: True,
+        normalize=lambda: None,
+    )
 
     assert pool.download_subtitle(subtitle) is True
     assert len(downloads) == 2
@@ -1111,13 +1341,20 @@ def test_a_download_that_recovers_still_announces_the_backoff_in_force(monkeypat
 
 
 @pytest.mark.parametrize("callback_result", [None, False])
-def test_a_download_that_records_nothing_announces_nothing(monkeypatch, callback_result):
+def test_a_download_that_records_nothing_announces_nothing(
+    monkeypatch, callback_result
+):
     """The announce reads the deadline the download's own attempts recorded,
     so a callback that recorded nothing leaves nothing to announce even when
     the table has an older entry for the provider."""
-    pool, _downloads, events = _announcing_pool(monkeypatch, requests.exceptions.ConnectionError("fixture"),
-                                                 lambda: callback_result)
-    subtitle = SimpleNamespace(provider_name="alpha", language=core.Language("eng"), sports_context=None)
+    pool, _downloads, events = _announcing_pool(
+        monkeypatch,
+        requests.exceptions.ConnectionError("fixture"),
+        lambda: callback_result,
+    )
+    subtitle = SimpleNamespace(
+        provider_name="alpha", language=core.Language("eng"), sports_context=None
+    )
 
     assert pool.download_subtitle(subtitle) is False
     assert events == [("throttle", False)] * core.DOWNLOAD_TRIES
@@ -1130,17 +1367,25 @@ def test_a_throttle_callback_that_raises_records_nothing_to_announce(monkeypatch
         raise _CallbackBroke("throttle callback fixture failure")
 
     pool, _downloads, events = _announcing_pool(monkeypatch, error, callback)
-    subtitle = SimpleNamespace(provider_name="alpha", language=core.Language("eng"), sports_context=None)
+    subtitle = SimpleNamespace(
+        provider_name="alpha", language=core.Language("eng"), sports_context=None
+    )
 
     assert pool.download_subtitle(subtitle) is False
     assert [event for event in events if event[0] == "announce"] == []
 
 
-@pytest.mark.parametrize("second_error", [
-    core.MustGetBlacklisted("fixture-id", "movie"),
-    TooManyRequests("fixture rate"),
-], ids=["blacklist_demand", "count_gated_rate_limit"])
-def test_the_announce_names_the_exception_that_recorded_the_backoff(monkeypatch, second_error):
+@pytest.mark.parametrize(
+    "second_error",
+    [
+        core.MustGetBlacklisted("fixture-id", "movie"),
+        TooManyRequests("fixture rate"),
+    ],
+    ids=["blacklist_demand", "count_gated_rate_limit"],
+)
+def test_the_announce_names_the_exception_that_recorded_the_backoff(
+    monkeypatch, second_error
+):
     """An attempt whose callback recorded nothing must not have its exception
     announced as the backoff an earlier attempt recorded: the words and the
     class in the line belong to the exception whose call recorded, or the
@@ -1162,17 +1407,27 @@ def test_the_announce_names_the_exception_that_recorded_the_backoff(monkeypatch,
         return exc is first_error
 
     pool = core.SZProviderPool(
-        ["alpha"], {},
+        ["alpha"],
+        {},
         throttle_callback=callback,
-        throttle_announce=lambda name, exc, operation=None: events.append(("announce", name, exc)))
-    subtitle = SimpleNamespace(provider_name="alpha", language=core.Language("eng"), sports_context=None)
+        throttle_announce=lambda name, exc, operation=None: events.append(
+            ("announce", name, exc)
+        ),
+    )
+    subtitle = SimpleNamespace(
+        provider_name="alpha", language=core.Language("eng"), sports_context=None
+    )
 
     assert pool.download_subtitle(subtitle) is False
     assert len(downloads) == 2, "the second failure should have ended the retries"
-    assert [event for event in events if event[0] == "announce"] == [("announce", "alpha", first_error)]
+    assert [event for event in events if event[0] == "announce"] == [
+        ("announce", "alpha", first_error)
+    ]
 
 
-def test_a_broken_announce_callback_does_not_take_the_download_down(monkeypatch, caplog):
+def test_a_broken_announce_callback_does_not_take_the_download_down(
+    monkeypatch, caplog
+):
     error = requests.exceptions.ConnectionError("fixture connection")
     downloads = _downloading_provider(monkeypatch, error)
     monkeypatch.setattr(core, "DOWNLOAD_RETRY_SLEEP", 0)
@@ -1180,17 +1435,25 @@ def test_a_broken_announce_callback_does_not_take_the_download_down(monkeypatch,
     def broken_announce(name, exc, operation=None):
         raise _CallbackBroke("announce fixture failure")
 
-    pool = core.SZProviderPool(["alpha"], {},
-                               throttle_callback=lambda name, exc, **context: True,
-                               throttle_announce=broken_announce)
-    subtitle = SimpleNamespace(provider_name="alpha", language=core.Language("eng"), sports_context=None)
+    pool = core.SZProviderPool(
+        ["alpha"],
+        {},
+        throttle_callback=lambda name, exc, **context: True,
+        throttle_announce=broken_announce,
+    )
+    subtitle = SimpleNamespace(
+        provider_name="alpha", language=core.Language("eng"), sports_context=None
+    )
 
     with caplog.at_level("ERROR", logger=core.logger.name):
         assert pool.download_subtitle(subtitle) is False
 
     assert len(downloads) == core.DOWNLOAD_TRIES
-    failures = [record for record in caplog.records
-                if record.getMessage().startswith("Throttle announce failed")]
+    failures = [
+        record
+        for record in caplog.records
+        if record.getMessage().startswith("Throttle announce failed")
+    ]
     assert len(failures) == 1
 
 
@@ -1202,14 +1465,24 @@ def test_the_handler_tells_the_callback_which_operation_failed(monkeypatch, oper
     language, _downloads = _failing_provider(monkeypatch, error)
     received = []
 
-    def callback(name, exc, ids=None, language=None, sports_context=None, operation=None, announce=None):
+    def callback(
+        name,
+        exc,
+        ids=None,
+        language=None,
+        sports_context=None,
+        operation=None,
+        announce=None,
+    ):
         received.append((operation, announce))
         return True
 
     pool = core.SZProviderPool(["alpha"], {}, throttle_callback=callback)
     _run_operation(pool, operation, language)
 
-    assert received == [("search", True) if operation == "search" else ("download", False)]
+    assert received == [
+        ("search", True) if operation == "search" else ("download", False)
+    ]
 
 
 def test_the_legacy_adapter_forwards_only_the_keywords_the_caller_passed():
@@ -1234,10 +1507,12 @@ def test_the_legacy_adapter_forwards_only_the_keywords_the_caller_passed():
     assert seen[-1] == ("alpha", "download", True)
 
 
-_PLUGIN_TRACEBACK = ('Traceback (most recent call last):\n'
-                     '  File "provider.py", line 3, in search\n'
-                     '    raise KeyError("fixture plugin defect")\n'
-                     "KeyError: 'fixture plugin defect'\n")
+_PLUGIN_TRACEBACK = (
+    "Traceback (most recent call last):\n"
+    '  File "provider.py", line 3, in search\n'
+    '    raise KeyError("fixture plugin defect")\n'
+    "KeyError: 'fixture plugin defect'\n"
+)
 
 # The remote class, the message its failure carries, and the envelope fields.
 # Constructed per test, so a run against a worker boundary without the fields
@@ -1249,20 +1524,39 @@ _PLUGIN_TRACEBACK = ('Traceback (most recent call last):\n'
 _PLUGIN_UNEXPECTED_FAILURES = [
     ("KeyError", "plugin fixture failure", {"remote_traceback": _PLUGIN_TRACEBACK}),
     ("RuntimeError", "plugin fixture failure", {"remote_traceback": _PLUGIN_TRACEBACK}),
-    ("BSPlayerServiceError", "plugin fixture failure", {"remote_traceback": _PLUGIN_TRACEBACK}),
-    ("PermissionError", "[Errno 13] Permission denied",
-     {"remote_errno": 13, "remote_traceback": _PLUGIN_TRACEBACK}),
-    ("PermissionError", "[WinError 5] Access is denied",
-     {"remote_errno": 5, "remote_traceback": _PLUGIN_TRACEBACK}),
+    (
+        "BSPlayerServiceError",
+        "plugin fixture failure",
+        {"remote_traceback": _PLUGIN_TRACEBACK},
+    ),
+    (
+        "PermissionError",
+        "[Errno 13] Permission denied",
+        {"remote_errno": 13, "remote_traceback": _PLUGIN_TRACEBACK},
+    ),
+    (
+        "PermissionError",
+        "[WinError 5] Access is denied",
+        {"remote_errno": 5, "remote_traceback": _PLUGIN_TRACEBACK},
+    ),
 ]
 
 
-@pytest.mark.parametrize("remote_name,message,fields", _PLUGIN_UNEXPECTED_FAILURES,
-                         ids=["KeyError", "RuntimeError", "BSPlayerServiceError", "PermissionError-errno-13",
-                              "PermissionError-winerror-5"])
+@pytest.mark.parametrize(
+    "remote_name,message,fields",
+    _PLUGIN_UNEXPECTED_FAILURES,
+    ids=[
+        "KeyError",
+        "RuntimeError",
+        "BSPlayerServiceError",
+        "PermissionError-errno-13",
+        "PermissionError-winerror-5",
+    ],
+)
 @pytest.mark.parametrize("operation", ["search", "download"])
-def test_a_plugins_unexpected_failure_carries_the_plugins_traceback(monkeypatch, caplog, operation,
-                                                                    remote_name, message, fields):
+def test_a_plugins_unexpected_failure_carries_the_plugins_traceback(
+    monkeypatch, caplog, operation, remote_name, message, fields
+):
     """The host's own traceback ends in the transport for every plugin and
     every cause, so the record carries the plugin's instead, and no exc_info:
     one line, naming the plugin's class, message and frame."""
@@ -1280,14 +1574,18 @@ def test_a_plugins_unexpected_failure_carries_the_plugins_traceback(monkeypatch,
     assert record.exc_info is None
     record_message = record.getMessage()
     assert "\n" not in record_message
-    assert record_message == (f"Unexpected error in provider 'alpha': {error.remote_class_name}: "
-                              f"{message}. Plugin traceback: {_PLUGIN_TRACEBACK!r}")
+    assert record_message == (
+        f"Unexpected error in provider 'alpha': {error.remote_class_name}: "
+        f"{message}. Plugin traceback: {_PLUGIN_TRACEBACK!r}"
+    )
     assert "provider.py" in record_message
     assert "_raise_worker_error" not in caplog.text
 
 
 @pytest.mark.parametrize("operation", ["search", "download"])
-def test_a_plugin_failure_without_a_traceback_field_names_class_and_message(monkeypatch, caplog, operation):
+def test_a_plugin_failure_without_a_traceback_field_names_class_and_message(
+    monkeypatch, caplog, operation
+):
     """An older worker, or a transport that lost the field, still gets its one
     ERROR record; there is simply no traceback to carry."""
     error = _plugin_error("KeyError")
@@ -1300,21 +1598,32 @@ def test_a_plugin_failure_without_a_traceback_field_names_class_and_message(monk
     failures = _pool_error_records(caplog)
     assert len(failures) == 1
     assert failures[0].exc_info is None
-    assert failures[0].getMessage() == "Unexpected error in provider 'alpha': KeyError: plugin fixture failure"
+    assert (
+        failures[0].getMessage()
+        == "Unexpected error in provider 'alpha': KeyError: plugin fixture failure"
+    )
     assert "Traceback" not in caplog.text
 
 
-@pytest.mark.parametrize("fields", [
-    {"remote_traceback": _PLUGIN_TRACEBACK},
-    {},
-], ids=["with_traceback", "without_traceback"])
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"remote_traceback": _PLUGIN_TRACEBACK},
+        {},
+    ],
+    ids=["with_traceback", "without_traceback"],
+)
 @pytest.mark.parametrize("operation", ["search", "download"])
-def test_a_multiline_plugin_message_stays_one_log_line(monkeypatch, caplog, operation, fields):
+def test_a_multiline_plugin_message_stays_one_log_line(
+    monkeypatch, caplog, operation, fields
+):
     """A plugin supplies its class name and its message, and with no exc_info
     there is no formatter standing between the record and the file, so an
     embedded newline would split the one line across several physical ones.
     Both fields reach the log escaped."""
-    error = _plugin_error("Key\nError", "first line\nsecond line\r\nthird line", **fields)
+    error = _plugin_error(
+        "Key\nError", "first line\nsecond line\r\nthird line", **fields
+    )
     language, _downloads = _failing_provider(monkeypatch, error)
     pool = core.SZProviderPool(["alpha"], {})
 
@@ -1355,7 +1664,9 @@ def test_a_rebuilt_class_keeps_the_plugins_traceback(monkeypatch, caplog, operat
     plugin's own traceback is still the informative one, so the record takes
     it from the cause and attaches no host exc_info."""
     error = ParseResponseError("plugin fixture failure")
-    error.__cause__ = _plugin_error("ParseResponseError", remote_traceback=_PLUGIN_TRACEBACK)
+    error.__cause__ = _plugin_error(
+        "ParseResponseError", remote_traceback=_PLUGIN_TRACEBACK
+    )
     language, _downloads = _failing_provider(monkeypatch, error)
     pool = core.SZProviderPool(["alpha"], {})
 
@@ -1367,18 +1678,26 @@ def test_a_rebuilt_class_keeps_the_plugins_traceback(monkeypatch, caplog, operat
     record = failures[0]
     assert record.exc_info is None
     message = record.getMessage()
-    assert message == (f"Unexpected error in provider 'alpha': ParseResponseError: plugin fixture failure. "
-                       f"Plugin traceback: {_PLUGIN_TRACEBACK!r}")
+    assert message == (
+        f"Unexpected error in provider 'alpha': ParseResponseError: plugin fixture failure. "
+        f"Plugin traceback: {_PLUGIN_TRACEBACK!r}"
+    )
     assert "provider.py" in message
 
 
-@pytest.mark.parametrize("error", [
-    KeyError("fixture defect"),
-    ParseResponseError("fixture markup change"),
-    BrokenPipeError("fixture pipe"),
-], ids=lambda error: type(error).__name__)
+@pytest.mark.parametrize(
+    "error",
+    [
+        KeyError("fixture defect"),
+        ParseResponseError("fixture markup change"),
+        BrokenPipeError("fixture pipe"),
+    ],
+    ids=lambda error: type(error).__name__,
+)
 @pytest.mark.parametrize("operation", ["search", "download"])
-def test_an_unexpected_failure_keeps_one_error_record_with_one_traceback(monkeypatch, caplog, operation, error):
+def test_an_unexpected_failure_keeps_one_error_record_with_one_traceback(
+    monkeypatch, caplog, operation, error
+):
     """A genuinely unexpected exception is a defect worth reading: one ERROR
     record, the traceback attached once through exc_info, and never pasted
     into the message a second time. The built-in ConnectionError subclasses
@@ -1400,7 +1719,9 @@ def test_an_unexpected_failure_keeps_one_error_record_with_one_traceback(monkeyp
     assert caplog.text.count("Traceback (most recent call last)") == 1
 
 
-def test_a_config_change_during_construction_replaces_the_instance_built_with_the_old_one(monkeypatch):
+def test_a_config_change_during_construction_replaces_the_instance_built_with_the_old_one(
+    monkeypatch,
+):
     import threading
 
     entered = threading.Event()
@@ -1443,10 +1764,14 @@ def test_a_config_change_during_construction_replaces_the_instance_built_with_th
     assert pool.initialized_providers["alpha"] is stored
 
 
-def test_a_provider_discarded_from_another_thread_during_update_waits_for_the_walk(monkeypatch):
+def test_a_provider_discarded_from_another_thread_during_update_waits_for_the_walk(
+    monkeypatch,
+):
     import threading
 
-    monkeypatch.setattr(core, "provider_registry", {"alpha": _FakeProvider, "beta": _FakeProvider})
+    monkeypatch.setattr(
+        core, "provider_registry", {"alpha": _FakeProvider, "beta": _FakeProvider}
+    )
     pool = core.SZProviderPool(["alpha", "beta"], {})
     seen = {}
 
@@ -1468,6 +1793,10 @@ def test_a_provider_discarded_from_another_thread_during_update_waits_for_the_wa
     pool.update(["alpha", "beta"], {}, [], {"must_contain": [], "must_not_contain": []})
     seen["late"].join(5)
 
-    assert seen == {"walked_under_the_pool_lock": True, "late_discard_waited": True, "late": seen["late"]}
+    assert seen == {
+        "walked_under_the_pool_lock": True,
+        "late_discard_waited": True,
+        "late": seen["late"],
+    }
     # The late discard landed after the walk, so the next update removes beta.
     assert "beta" in pool.discarded_providers

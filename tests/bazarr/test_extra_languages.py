@@ -2,6 +2,7 @@
 bundled data snapshot, so Language("cnr") raises. register_extra_languages() registers it
 at startup so it resolves like any other language.
 """
+
 import pytest
 from babelfish.exceptions import LanguageReverseError
 
@@ -49,7 +50,9 @@ def test_montenegrin_alpha3b_is_unset_matching_babelfish_convention():
 
     register_extra_languages()
 
-    entry = next((e for e in babelfish_language.LANGUAGE_MATRIX if e.alpha3 == "cnr"), None)
+    entry = next(
+        (e for e in babelfish_language.LANGUAGE_MATRIX if e.alpha3 == "cnr"), None
+    )
     assert entry is not None
     assert entry.alpha3b == ""
     assert entry.alpha3t == ""
@@ -69,7 +72,9 @@ def test_register_extra_languages_refreshes_subzero_suffix_list():
     assert "cnr" in sl.FULL_LANGUAGE_LIST
     # Exercise the actual suffix-stripping path the matcher uses.
     stripped = sl.ENDSWITH_LANGUAGECODE_RE.sub(
-        lambda m: "" if str(m.group(1)).lower() in sl.FULL_LANGUAGE_LIST else m.group(0),
+        lambda m: (
+            "" if str(m.group(1)).lower() in sl.FULL_LANGUAGE_LIST else m.group(0)
+        ),
         "Movie.cnr",
     )
     assert stripped == "Movie"

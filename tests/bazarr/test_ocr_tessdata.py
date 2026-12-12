@@ -29,14 +29,19 @@ class _Response:
 
     def iter_content(self, size):
         for start in range(0, len(self.body), size):
-            yield self.body[start:start + size]
+            yield self.body[start : start + size]
 
 
 @pytest.fixture
 def fake_table(monkeypatch):
-    table = {"hun": (len(PACK), hashlib.sha256(PACK).hexdigest()),
-             "eng": (len(PACK), hashlib.sha256(PACK).hexdigest()),
-             "chi_sim": (1, "x"), "chi_tra": (1, "x"), "por": (1, "x"), "deu": (1, "x")}
+    table = {
+        "hun": (len(PACK), hashlib.sha256(PACK).hexdigest()),
+        "eng": (len(PACK), hashlib.sha256(PACK).hexdigest()),
+        "chi_sim": (1, "x"),
+        "chi_tra": (1, "x"),
+        "por": (1, "x"),
+        "deu": (1, "x"),
+    }
     monkeypatch.setattr(tessdata, "TESSDATA_CHECKSUMS", table)
     return table
 
@@ -53,10 +58,19 @@ def no_network(monkeypatch):
     return calls
 
 
-@pytest.mark.parametrize("code,pack", [
-    ("hun", "hun"), ("HUN ", "hun"), ("ger", "deu"), ("deu", "deu"), ("zho", "chi_sim"), ("chi", "chi_sim"),
-    ("zht", "chi_tra"), ("pob", "por"),
-])
+@pytest.mark.parametrize(
+    "code,pack",
+    [
+        ("hun", "hun"),
+        ("HUN ", "hun"),
+        ("ger", "deu"),
+        ("deu", "deu"),
+        ("zho", "chi_sim"),
+        ("chi", "chi_sim"),
+        ("zht", "chi_tra"),
+        ("pob", "por"),
+    ],
+)
 def test_language_codes_map_to_tessdata_pack_names(fake_table, code, pack):
     assert tessdata.pack_name(code) == pack
 
@@ -68,7 +82,9 @@ def test_bokmal_and_nynorsk_tracks_read_with_the_norwegian_pack(code):
 
 
 @pytest.mark.parametrize("code", ["xxx", "", None, "und", "tlh"])
-def test_unknown_language_fails_before_any_download(fake_table, no_network, tmp_path, code):
+def test_unknown_language_fails_before_any_download(
+    fake_table, no_network, tmp_path, code
+):
     with pytest.raises(LanguagePackError, match="No OCR language pack"):
         tessdata.ensure_pack(code, str(tmp_path))
     assert no_network == []
@@ -84,32 +100,51 @@ def test_custom_language_codes_match_bazarr_custom_languages():
 
 def test_download_is_verified_and_lands_atomically(fake_table, monkeypatch, tmp_path):
     seen = []
-    monkeypatch.setattr(tessdata.requests, "get", lambda url, **kw: seen.append((url, kw)) or _Response(PACK))
+    monkeypatch.setattr(
+        tessdata.requests,
+        "get",
+        lambda url, **kw: seen.append((url, kw)) or _Response(PACK),
+    )
     progress = []
 
-    assert tessdata.ensure_pack("hun", str(tmp_path), progress=lambda *a: progress.append(a)) == "hun"
+    assert (
+        tessdata.ensure_pack(
+            "hun", str(tmp_path), progress=lambda *a: progress.append(a)
+        )
+        == "hun"
+    )
 
     assert (tmp_path / "hun.traineddata").read_bytes() == PACK
     assert [p.name for p in tmp_path.iterdir()] == ["hun.traineddata"]
-    assert seen[0][0] == ("https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/"
-                          f"{tessdata.TESSDATA_TAG}/hun.traineddata")
+    assert seen[0][0] == (
+        "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/"
+        f"{tessdata.TESSDATA_TAG}/hun.traineddata"
+    )
     assert seen[0][1]["timeout"] == tessdata.DOWNLOAD_TIMEOUT
     assert progress[-1] == ("pack", len(PACK), len(PACK))
 
 
 @pytest.mark.parametrize("body", [PACK[:-1] + b"!", PACK + b"extra", PACK[:10]])
-def test_checksum_mismatch_is_refused_and_the_partial_removed(fake_table, monkeypatch, tmp_path, body):
+def test_checksum_mismatch_is_refused_and_the_partial_removed(
+    fake_table, monkeypatch, tmp_path, body
+):
     monkeypatch.setattr(tessdata.requests, "get", lambda url, **kw: _Response(body))
 
-    with pytest.raises(LanguagePackError, match="does not match its checksum") as caught:
+    with pytest.raises(
+        LanguagePackError, match="does not match its checksum"
+    ) as caught:
         tessdata.ensure_pack("hun", str(tmp_path))
 
     assert str(tmp_path) in str(caught.value)
     assert list(tmp_path.iterdir()) == []
 
 
-@pytest.mark.parametrize("failure", [requests.ConnectionError("unreachable"), requests.Timeout("slow")])
-def test_offline_failure_names_the_url_and_the_folder(fake_table, monkeypatch, tmp_path, failure):
+@pytest.mark.parametrize(
+    "failure", [requests.ConnectionError("unreachable"), requests.Timeout("slow")]
+)
+def test_offline_failure_names_the_url_and_the_folder(
+    fake_table, monkeypatch, tmp_path, failure
+):
     def offline(url, **kw):
         raise failure
 
@@ -126,20 +161,26 @@ def test_offline_failure_names_the_url_and_the_folder(fake_table, monkeypatch, t
 
 
 def test_http_error_is_reported_like_offline(fake_table, monkeypatch, tmp_path):
-    monkeypatch.setattr(tessdata.requests, "get", lambda url, **kw: _Response(b"", status=404))
+    monkeypatch.setattr(
+        tessdata.requests, "get", lambda url, **kw: _Response(b"", status=404)
+    )
 
     with pytest.raises(LanguagePackError, match="Download that file and place it in"):
         tessdata.ensure_pack("hun", str(tmp_path))
 
 
-def test_hand_placed_pack_with_the_right_checksum_is_used_without_a_download(fake_table, no_network, tmp_path):
+def test_hand_placed_pack_with_the_right_checksum_is_used_without_a_download(
+    fake_table, no_network, tmp_path
+):
     (tmp_path / "hun.traineddata").write_bytes(PACK)
 
     assert tessdata.ensure_pack("hun", str(tmp_path)) == "hun"
     assert no_network == []
 
 
-def test_hand_placed_pack_with_the_wrong_checksum_is_replaced(fake_table, monkeypatch, tmp_path):
+def test_hand_placed_pack_with_the_wrong_checksum_is_replaced(
+    fake_table, monkeypatch, tmp_path
+):
     (tmp_path / "hun.traineddata").write_bytes(b"tessdata_best, not fast")
     monkeypatch.setattr(tessdata.requests, "get", lambda url, **kw: _Response(PACK))
 
@@ -167,9 +208,13 @@ def test_committed_table_covers_the_pinned_tag():
     assert table.TESSDATA_TAG == "4.1.0"
     assert len(table.TESSDATA_CHECKSUMS) == 125
     assert table.TESSDATA_CHECKSUMS["hun"] == (
-        5296273, "35067e7cfe102dcdc953f9a758fdfaa6296b17a1ee6d874ee780fa306430b9fb")
+        5296273,
+        "35067e7cfe102dcdc953f9a758fdfaa6296b17a1ee6d874ee780fa306430b9fb",
+    )
     assert table.TESSDATA_CHECKSUMS["eng"] == (
-        4113088, "7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2")
+        4113088,
+        "7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2",
+    )
     for size, sha256 in table.TESSDATA_CHECKSUMS.values():
         assert size > 0 and len(sha256) == 64
 
@@ -179,12 +224,21 @@ def test_generator_renders_the_table_module(tmp_path):
 
     root = os.path.join(os.path.dirname(__file__), "..", "..")
     spec = importlib.util.spec_from_file_location(
-        "generate_tessdata_checksums", os.path.join(root, "scripts", "ocr", "generate_tessdata_checksums.py"))
+        "generate_tessdata_checksums",
+        os.path.join(root, "scripts", "ocr", "generate_tessdata_checksums.py"),
+    )
     generator = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(generator)
-    source = generator.render("tesseract-ocr/tessdata_fast", "4.1.0", [("hun", 3, "a" * 64), ("eng", 2, "b" * 64)])
+    source = generator.render(
+        "tesseract-ocr/tessdata_fast",
+        "4.1.0",
+        [("hun", 3, "a" * 64), ("eng", 2, "b" * 64)],
+    )
 
     namespace = {}
     exec(compile(source, "tessdata_checksums.py", "exec"), namespace)
-    assert namespace["TESSDATA_CHECKSUMS"] == {"eng": (2, "b" * 64), "hun": (3, "a" * 64)}
+    assert namespace["TESSDATA_CHECKSUMS"] == {
+        "eng": (2, "b" * 64),
+        "hun": (3, "a" * 64),
+    }
     assert list(namespace["TESSDATA_CHECKSUMS"]) == ["eng", "hun"]

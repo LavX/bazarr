@@ -8,6 +8,7 @@ registry entry or settings section that lands here without anyone deciding it
 should would silently take an id away from the catalog. Each check below reads
 what the application itself reads and fails naming the id or file that moved.
 """
+
 from pathlib import Path
 
 import subliminal_patch.providers  # importing it registers every built-in module
@@ -15,74 +16,20 @@ import subliminal_patch.providers  # importing it registers every built-in modul
 # The pin. Shrinking it is how a built-in is retired (move the id to
 # RETIRED_BUILT_IN_PROVIDER_IDS in provider_hub/migration.py); growing it means a
 # provider was added as a built-in, which should be a catalog plugin instead.
-PINNED_BUILT_IN_PROVIDER_IDS = frozenset({
-    "addic7ed",
-    "animekalesi",
-    "animesubinfo",
-    "animetosho",
-    "assrt",
-    # Host-native special provider coupled to Bazarr+'s translation runtime.
-    "autotranslate",
-    "avistaz",
-    "betaseries",
-    "bsplayer",
-    "cinemaz",
-    "embeddedsubtitles",
-    "gestdown",
-    "greeksubs",
-    "greeksubtitles",
-    "hdbits",
-    "jimaku",
-    "karagarga",
-    "ktuvit",
-    "legendasdivx",
-    "legendasnet",
-    "napiprojekt",
-    "napisy24",
-    "nekur",
-    "opensubtitles",
-    "opensubtitlescom",
-    "pipocas",
-    "prijevodionline",
-    "regielive",
-    "shooter",
-    "soustitreseu",
-    "subclub",
-    "subdl",
-    "subf2m",
-    "subs4free",
-    "subs4series",
-    "subsarr",
-    "subsource",
-    "subsro",
-    "subssabbz",
-    "subsunacs",
-    "subsynchro",
-    "subtis",
-    "subtitrarinoi",
-    "subtitriid",
-    "subtitulamostv",
-    "subx",
-    "supersubtitles",
-    "titlovi",
-    "titrari",
-    "titulky",
-    "turkcealtyaziorg",
-    "tvsubtitles",
-    "whisperai",
-    "wizdom",
-    "yavkanet",
-    "yifysubtitles",
-    "zimuku",
-})
+PINNED_BUILT_IN_PROVIDER_IDS = frozenset(
+    {
+        # Host-native special provider coupled to Bazarr+'s translation runtime.
+        "autotranslate",
+    }
+)
 
 # Modules in the providers directory that the registration loop imports but that
 # define no provider of their own.
-PINNED_PROVIDER_HELPER_MODULES = frozenset({
-    "_agent_list",
-    "avistaz_network",
-    "opensubtitles_scraper",
-})
+PINNED_PROVIDER_HELPER_MODULES = frozenset(
+    {
+        "_agent_list",
+    }
+)
 
 # Files the registration loop in subliminal_patch/providers/__init__.py skips.
 _REGISTRATION_SKIPPED_FILES = frozenset({"__init__.py", "mixins.py", "utils.py"})
@@ -90,36 +37,38 @@ _REGISTRATION_SKIPPED_FILES = frozenset({"__init__.py", "mixins.py", "utils.py"}
 # Bazarr's own settings sections, the ones reserved_settings_sections() keeps any
 # plugin from claiming. A provider's settings section must not be added here: it
 # belongs to the catalog plugin, which declares its own config_schema.
-PINNED_RESERVED_SETTINGS_SECTIONS = frozenset({
-    "anidb",
-    "anticaptcha",
-    "auth",
-    "backup",
-    "captchaai",
-    "compat_endpoint",
-    "cors",
-    "deathbycaptcha",
-    "discover",
-    "emby",
-    "endpoints",
-    "general",
-    "jellyfin",
-    "log",
-    "media_sources",
-    "ocr",
-    "omdb",
-    "plex",
-    "postgresql",
-    "proxy",
-    "radarr",
-    "seerr",
-    "silo",
-    "sonarr",
-    "sportarr",
-    "subsync",
-    "translator",
-    "twocaptcha",
-})
+PINNED_RESERVED_SETTINGS_SECTIONS = frozenset(
+    {
+        "anidb",
+        "anticaptcha",
+        "auth",
+        "backup",
+        "captchaai",
+        "compat_endpoint",
+        "cors",
+        "deathbycaptcha",
+        "discover",
+        "emby",
+        "endpoints",
+        "general",
+        "jellyfin",
+        "log",
+        "media_sources",
+        "ocr",
+        "omdb",
+        "plex",
+        "postgresql",
+        "proxy",
+        "radarr",
+        "seerr",
+        "silo",
+        "sonarr",
+        "sportarr",
+        "subsync",
+        "translator",
+        "twocaptcha",
+    }
+)
 
 _CATALOG_HINT = (
     "New providers ship as catalog plugins, not built-ins. If this change is "
@@ -155,15 +104,21 @@ def test_registry_holds_exactly_the_pinned_built_in_ids():
 
 
 def test_hub_built_in_id_set_is_the_pin_plus_retired_ids():
-    # The set the Provider Hub install and trust checks actually consult, which also
-    # carries the migration allowlist. Retired ids are pinned by their own tests.
-    from provider_hub.migration import RETIRED_BUILT_IN_PROVIDER_IDS
+    # The set the Provider Hub install and trust checks actually consult, which
+    # unions MIGRATED_BUILT_IN_PROVIDER_IDS so untrusted catalogs cannot claim
+    # migrated ids even after their built-in modules are deleted. Retired ids are
+    # pinned by their own tests.
+    from provider_hub.migration import (
+        MIGRATED_BUILT_IN_PROVIDER_IDS,
+        RETIRED_BUILT_IN_PROVIDER_IDS,
+    )
     from provider_hub.service import _built_in_provider_ids
 
     built_in = _built_in_provider_ids() - RETIRED_BUILT_IN_PROVIDER_IDS
+    expected = PINNED_BUILT_IN_PROVIDER_IDS | MIGRATED_BUILT_IN_PROVIDER_IDS
 
-    assert built_in == PINNED_BUILT_IN_PROVIDER_IDS, _diff_message(
-        "provider_hub built-in provider ids", built_in, PINNED_BUILT_IN_PROVIDER_IDS
+    assert built_in == expected, _diff_message(
+        "provider_hub built-in provider ids", built_in, expected
     )
 
 
@@ -177,14 +132,18 @@ def test_providers_directory_holds_only_pinned_modules():
     pinned = PINNED_BUILT_IN_PROVIDER_IDS | PINNED_PROVIDER_HELPER_MODULES
     stems = {Path(name).stem for name in files}
 
-    unexpected = sorted(str(files[name]) for name in files if Path(name).stem not in pinned)
+    unexpected = sorted(
+        str(files[name]) for name in files if Path(name).stem not in pinned
+    )
     assert not unexpected, (
         "provider module file(s) not on the pin, each would register as a built-in:\n  "
         + "\n  ".join(unexpected)
         + "\n"
         + _CATALOG_HINT
     )
-    assert stems == pinned, _diff_message(f"provider modules in {providers_dir}", stems, pinned)
+    assert stems == pinned, _diff_message(
+        f"provider modules in {providers_dir}", stems, pinned
+    )
 
 
 def test_reserved_settings_sections_match_the_pin():

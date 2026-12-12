@@ -118,7 +118,7 @@ Server notes before setup:
 | **Statistics & Setup Wizard** | Basic History chart | System > Statistics with 5 cross-filtered tabs (Activity, Providers, Quality, Distribution, Translator) and an intent-driven `/setup` wizard. |
 | **Provider Priority & Scoring** | Simultaneous only, fixed | Toggle sequential priority order with early stop, per-provider score modifiers, release-info scoring, and release-type mismatch warnings. |
 | **Security & Zero Telemetry** | MD5, GA4/UA tracking | AES encryption at rest for all secrets, PBKDF2-SHA256 (600k iterations), CSRF/SSRF/brute-force protection, step-up password confirmation, log secret scrubbing, and all telemetry removed. |
-| **Runtime & Distribution** | Python 3.8-3.13, 3rd-party images | Python 3.14, multi-arch `ghcr.io/lavx/bazarr` images (`linux/amd64`, `linux/arm64`), and first-class PostgreSQL. |
+| **Runtime & Distribution** | Python 3.8-3.13, 3rd-party images | Python 3.15, multi-arch `ghcr.io/lavx/bazarr` images (`linux/amd64`, `linux/arm64`), and first-class PostgreSQL. |
 
 ---
 
@@ -175,7 +175,7 @@ docker pull ghcr.io/lavx/bazarr:latest
 
 ### Option 3: Run without Docker
 
-Requires Python 3.14 and the Node.js version pinned in [`frontend/.nvmrc`](frontend/.nvmrc) (use `nvm install` inside `frontend/`).
+Requires Python 3.15 and the Node.js version pinned in [`frontend/.nvmrc`](frontend/.nvmrc) (use `nvm install` inside `frontend/`).
 
 ```bash
 git clone https://github.com/LavX/bazarr.git

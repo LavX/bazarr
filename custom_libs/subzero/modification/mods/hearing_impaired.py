@@ -91,6 +91,106 @@ def spanning_lyric_entry(visible_lines, source_entry, alignment):
     return None
 
 
+_MUSIC_LEAD_CHARS = frozenset("->~")
+
+
+def _music_sub(entry):
+    if not entry or not _MUSIC_SYMBOL_RE.search(entry):
+        return entry
+    n = len(entry)
+    music_chars = _LYRIC_NOTES | _LEGACY_LYRIC_MARKS
+
+    # Single O(n) pass for Branch 1 line starts and Branch 2 line-end candidates.
+    b1_starts = []
+    b2_candidates = []
+    last_non_ws = -1
+    i = 0
+    while i < n:
+        if entry[i] == "\n":
+            k = last_non_ws + 1
+            if k >= 2 and entry[k - 1] in music_chars:
+                b2_candidates.append((i, k - 1))
+        if i == 0 or entry[i - 1] == "\n":
+            run_starts = [i]
+            j = i
+            while j < n and (entry[j] in _MUSIC_LEAD_CHARS or entry[j].isspace()):
+                if entry[j] == "\n":
+                    k = last_non_ws + 1
+                    if k >= 2 and entry[k - 1] in music_chars:
+                        b2_candidates.append((j, k - 1))
+                    if j + 1 < n:
+                        run_starts.append(j + 1)
+                if not entry[j].isspace():
+                    last_non_ws = j
+                j += 1
+            if j < n and entry[j] in music_chars and j + 1 < n:
+                b1_starts.extend(run_starts)
+            if j < n:
+                if not entry[j].isspace():
+                    last_non_ws = j
+                i = j + 1
+            else:
+                i = n
+            continue
+        if not entry[i].isspace():
+            last_non_ws = i
+        i += 1
+    k = last_non_ws + 1
+    if k >= 2 and entry[k - 1] in music_chars:
+        b2_candidates.append((n, k - 1))
+
+    b3_end = -1
+    b3_note_idx = -1
+    for pos in range(n - 1, 1, -1):
+        if entry[pos] in (")", "]") and entry[pos - 1] in music_chars:
+            b3_end = pos + 1
+            b3_note_idx = pos - 1
+            break
+    out = []
+    pos = 0
+    b1_idx = 0
+    while pos < n:
+        while b1_idx < len(b1_starts) and b1_starts[b1_idx] < pos:
+            b1_idx += 1
+        if b1_idx < len(b1_starts) and b1_starts[b1_idx] == pos:
+            break
+        matched_b2 = -1
+        for le, note_idx in reversed(b2_candidates):
+            if note_idx >= pos + 1:
+                matched_b2 = le
+                break
+        if matched_b2 != -1:
+            pos = matched_b2
+            continue
+        if b3_end != -1 and b3_note_idx >= pos + 1:
+            pos = b3_end
+            continue
+        if b1_idx < len(b1_starts):
+            out.append(entry[pos:b1_starts[b1_idx]])
+            break
+        out.append(entry[pos:])
+        break
+    return "".join(out)
+
+
+def _music_fullmatch(entry):
+    if not entry or not _MUSIC_SYMBOL_RE.search(entry):
+        return False
+    n = len(entry)
+    music_chars = _LYRIC_NOTES | _LEGACY_LYRIC_MARKS
+    j = 0
+    while j < n and (entry[j] in _MUSIC_LEAD_CHARS or entry[j].isspace()):
+        j += 1
+    if j < n and entry[j] in music_chars and j + 1 < n:
+        return True
+    k = n
+    while k > 0 and entry[k - 1].isspace():
+        k -= 1
+    if k >= 2 and entry[k - 1] in music_chars:
+        return True
+    return n >= 3 and entry[-1] in (")", "]") and entry[-2] in music_chars
+
+
 class MusicEntryProcessor(NReProcessor):
     """Removes music-note lines (the HI_music processor), unless the mod was asked
     to keep them via the keep_lyrics arg (remove_HI(keep_lyrics=1)).
@@ -129,8 +229,15 @@ class MusicEntryProcessor(NReProcessor):
             opening, closing = _lyric_boundaries(entry)
             marked = opening in _LYRIC_NOTES or closing in _LYRIC_NOTES
             # Use visible text only to decide whether to remove the whole line.
-            if marked and self.pattern.fullmatch(entry):
+            if marked and (self.pattern.fullmatch(entry) if self.pattern is not None else _music_fullmatch(entry)):
                 return ""
+            return content
+        if self.pattern is None:
+            ret = _music_sub(entry)
+            if not ret:
+                raise EmptyEntryError()
+            if ret != entry:
+                return ret
             return content
         return super(MusicEntryProcessor, self).process(content, debug=debug, entry=entry, **kwargs)
 
@@ -189,7 +296,7 @@ class HearingImpaired(SubtitleTextModification):
 
         # all caps line (at least 4 consecutive uppercase chars,only remove if line matches common HI cues, otherwise keep)
         CapsCueProcessor(
-            re.compile(r'(?u)(^(?=.*[A-ZÀ-Ž&+]{4,})[A-ZÀ-Ž-_\s&+]+$)'),
+            re.compile(r'(?u)(^[A-ZÀ-Ž\-_\s&+]+$)'),
             lambda m: "" if any(
                 cue in m.group(1)
                 for cue in [
@@ -225,8 +332,7 @@ class HearingImpaired(SubtitleTextModification):
                      "", name="HI_music_symbols_only"),
 
         # remove music entries (song lyrics); skipped when keep_lyrics is set
-        MusicEntryProcessor(re.compile(r'(?ums)(^[-\s>~]*[*#¶♫♪]+\s*.+|.+\s*[*#¶♫♪]+\s*$|.+\s*[*#¶♫♪]+[)\]])'),
-                            "", name="HI_music", entry=True),
+        MusicEntryProcessor(None, "", name="HI_music", entry=True),
     ]
 
 

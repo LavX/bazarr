@@ -36,11 +36,13 @@ def _checkpoint(job_id):
     build and the smoke test. The service calls this between its steps, where
     stopping leaves nothing half installed.
     """
+
     def checkpoint(message):
         try:
             jobs_queue.update_job_progress(job_id=job_id, progress_message=message)
         except JobCancelled as error:
             raise service.ProviderHubStopped(str(error)) from error
+
     return checkpoint
 
 
@@ -49,13 +51,20 @@ def _enqueue(label, func, kwargs):
     # follows instead. The queue names it in the same step that matches it, so
     # it is not lost when that job finishes a moment later.
     return jobs_queue.feed_jobs_pending_queue(
-        job_name=label, module=JOB_MODULE, func=func, kwargs=kwargs, is_progress=False,
-        return_existing=True)
+        job_name=label,
+        module=JOB_MODULE,
+        func=func,
+        kwargs=kwargs,
+        is_progress=False,
+        return_existing=True,
+    )
 
 
 def _noun(source_id, provider_id, version, entry_key=None):
     """What the job list calls the plugin: "provider" for a subtitle provider, else "plugin"."""
-    entry = service._held_catalog_entry(service.load_state(), source_id, provider_id, version, entry_key)
+    entry = service._held_catalog_entry(
+        service.load_state(), source_id, provider_id, version, entry_key
+    )
     kind = catalog_kind_of(entry) if entry else SUBTITLE_PROVIDER
     try:
         return get_kind(kind).noun
@@ -63,8 +72,15 @@ def _noun(source_id, provider_id, version, entry_key=None):
         return "plugin"
 
 
-def queue_install(source_id, provider_id, version, name=None, entry_key=None, consent=None,
-                  catalog_registration=None):
+def queue_install(
+    source_id,
+    provider_id,
+    version,
+    name=None,
+    entry_key=None,
+    consent=None,
+    catalog_registration=None,
+):
     """Queue the install of the entry ``source_id`` lists for ``provider_id``.
 
     The job carries the reference, not a manifest: it installs what the source
@@ -72,15 +88,23 @@ def queue_install(source_id, provider_id, version, name=None, entry_key=None, co
     that was resolved, for a source that lists one id and version twice. ``consent`` is the digest of
     the summary the person agreed to; the job refuses to install a set that no longer matches it.
     """
-    kwargs = {"source_id": source_id, "provider_id": provider_id, "version": version, "name": name}
+    kwargs = {
+        "source_id": source_id,
+        "provider_id": provider_id,
+        "version": version,
+        "name": name,
+    }
     if entry_key is not None:
         kwargs["entry_key"] = entry_key
     if consent is not None:
         kwargs["consent"] = consent
     if catalog_registration is not None:
         kwargs["catalog_registration"] = catalog_registration
-    return _enqueue(f"Installing {_noun(source_id, provider_id, version, entry_key)} {name or provider_id}",
-                    "install_provider", kwargs)
+    return _enqueue(
+        f"Installing {_noun(source_id, provider_id, version, entry_key)} {name or provider_id}",
+        "install_provider",
+        kwargs,
+    )
 
 
 def _discard_abandoned_packages():
@@ -91,9 +115,14 @@ def _discard_abandoned_packages():
     """
     with _queued_packages_lock:
         with jobs_queue._queue_lock:
-            waiting = {job.kwargs.get("package_path")
-                       for job in (*jobs_queue.jobs_pending_queue, *jobs_queue.jobs_running_queue)
-                       if job.module == JOB_MODULE and job.func == "install_local_provider"}
+            waiting = {
+                job.kwargs.get("package_path")
+                for job in (
+                    *jobs_queue.jobs_pending_queue,
+                    *jobs_queue.jobs_running_queue,
+                )
+                if job.module == JOB_MODULE and job.func == "install_local_provider"
+            }
         for package_path in _queued_packages - waiting:
             service.discard_local_package(package_path)
         _queued_packages.intersection_update(waiting)
@@ -102,9 +131,16 @@ def _discard_abandoned_packages():
 def queue_install_local(package_path, filename=None):
     """Queue the install of a subtitle provider package the upload route spooled to disk."""
     _discard_abandoned_packages()
-    label = f"Installing provider package {filename}" if filename else "Installing provider package"
-    job_id = _enqueue(label, "install_local_provider",
-                      {"package_path": str(package_path), "filename": filename})
+    label = (
+        f"Installing provider package {filename}"
+        if filename
+        else "Installing provider package"
+    )
+    job_id = _enqueue(
+        label,
+        "install_local_provider",
+        {"package_path": str(package_path), "filename": filename},
+    )
     with _queued_packages_lock:
         _queued_packages.add(str(package_path))
     return job_id
@@ -113,8 +149,17 @@ def queue_install_local(package_path, filename=None):
 def queue_install_local_plugin(package_path, filename=None, *, consent=None):
     """Queue the install of a plugin package the upload route spooled to disk."""
     _discard_abandoned_packages()
-    label = f"Installing plugin package {filename}" if filename else "Installing plugin package"
-    kwargs = {"package_path": str(package_path), "filename": filename, "allow_non_provider": True, "noun": "plugin"}
+    label = (
+        f"Installing plugin package {filename}"
+        if filename
+        else "Installing plugin package"
+    )
+    kwargs = {
+        "package_path": str(package_path),
+        "filename": filename,
+        "allow_non_provider": True,
+        "noun": "plugin",
+    }
     if consent is not None:
         kwargs["consent"] = consent
     job_id = _enqueue(label, "install_local_provider", kwargs)
@@ -128,19 +173,30 @@ def queue_uninstall(provider_id, name=None, keep_data=True):
     # A removal keeps what the plugin stored unless it is asked to delete it. Only the other answer is carried.
     if not keep_data:
         kwargs["keep_data"] = False
-    return _enqueue(f"Uninstalling provider {name or provider_id}", "uninstall_provider", kwargs)
+    return _enqueue(
+        f"Uninstalling provider {name or provider_id}", "uninstall_provider", kwargs
+    )
 
 
 def queue_update(provider_id, name=None, consent=None):
-    kwargs = {"provider_id": provider_id, "name": name, "catalog_binding": service.update_catalog_binding(provider_id)}
+    kwargs = {
+        "provider_id": provider_id,
+        "name": name,
+        "catalog_binding": service.update_catalog_binding(provider_id),
+    }
     if consent is not None:
         kwargs["consent"] = consent
-    return _enqueue(f"Updating provider {name or provider_id}", "update_provider", kwargs)
+    return _enqueue(
+        f"Updating provider {name or provider_id}", "update_provider", kwargs
+    )
 
 
 def queue_repair(provider_id, name=None):
-    return _enqueue(f"Repairing provider {name or provider_id}", "repair_provider",
-                    {"provider_id": provider_id, "name": name})
+    return _enqueue(
+        f"Repairing provider {name or provider_id}",
+        "repair_provider",
+        {"provider_id": provider_id, "name": name},
+    )
 
 
 def queue_catalog_refresh():
@@ -151,18 +207,36 @@ def _finish_progress(job_id, message):
     """Replace the last intermediate step text with a clear completion message."""
     if job_id is None:
         return
-    jobs_queue.update_job_progress(job_id=job_id, progress_message=message, allow_cancelled=True)
+    jobs_queue.update_job_progress(
+        job_id=job_id, progress_message=message, allow_cancelled=True
+    )
 
 
-def install_provider(source_id, provider_id, version, name=None, job_id=None, entry_key=None, consent=None,
-                     catalog_registration=None):
+def install_provider(
+    source_id,
+    provider_id,
+    version,
+    name=None,
+    job_id=None,
+    entry_key=None,
+    consent=None,
+    catalog_registration=None,
+):
     label = name or provider_id
     try:
-        result = service.install_catalog_entry(source_id, provider_id, version,
-                                               checkpoint=_checkpoint(job_id), entry_key=entry_key,
-                                               consent_digest=consent,
-                                               **({"expected_registration": catalog_registration}
-                                                  if catalog_registration is not None else {}))
+        result = service.install_catalog_entry(
+            source_id,
+            provider_id,
+            version,
+            checkpoint=_checkpoint(job_id),
+            entry_key=entry_key,
+            consent_digest=consent,
+            **(
+                {"expected_registration": catalog_registration}
+                if catalog_registration is not None
+                else {}
+            ),
+        )
     except service.ProviderHubStopped as stopped:
         raise JobCancelled(str(stopped)) from stopped
     except Exception as error:
@@ -177,8 +251,15 @@ def install_provider(source_id, provider_id, version, name=None, job_id=None, en
     return result
 
 
-def install_local_provider(package_path, filename=None, job_id=None, *, consent=None,
-                           allow_non_provider=False, noun="provider"):
+def install_local_provider(
+    package_path,
+    filename=None,
+    job_id=None,
+    *,
+    consent=None,
+    allow_non_provider=False,
+    noun="provider",
+):
     label = filename or "the uploaded package"
     try:
         kwargs = {"checkpoint": _checkpoint(job_id)}
@@ -198,13 +279,17 @@ def install_local_provider(package_path, filename=None, job_id=None, *, consent=
     if isinstance(installation, dict):
         name = installation.get("name") or installation.get("provider_id")
     if name:
-        jobs_queue.update_job_name(job_id=job_id, new_job_name=f"Installing {noun} {name}")
+        jobs_queue.update_job_name(
+            job_id=job_id, new_job_name=f"Installing {noun} {name}"
+        )
     if isinstance(installation, dict) and installation.get("needs_restart"):
         staged_ver = installation.get("staged_version")
         suffix = f" v{staged_ver}" if staged_ver else ""
         _finish_progress(job_id, f"Staged{suffix}; restart Bazarr+ to apply")
     elif isinstance(installation, dict) and installation.get("active_version"):
-        _finish_progress(job_id, f"Installed and activated v{installation['active_version']}")
+        _finish_progress(
+            job_id, f"Installed and activated v{installation['active_version']}"
+        )
     else:
         _finish_progress(job_id, "Installed")
     return installation
@@ -230,7 +315,9 @@ def uninstall_provider(provider_id, name=None, keep_data=True, job_id=None):
 def repair_provider(provider_id, name=None, job_id=None):
     label = name or provider_id
     try:
-        result = service.repair_installation_environment(provider_id, checkpoint=_checkpoint(job_id))
+        result = service.repair_installation_environment(
+            provider_id, checkpoint=_checkpoint(job_id)
+        )
     except service.ProviderHubStopped as stopped:
         raise JobCancelled(str(stopped)) from stopped
     except Exception as error:
@@ -239,7 +326,9 @@ def repair_provider(provider_id, name=None, job_id=None):
     return result
 
 
-def update_provider(provider_id, name=None, job_id=None, consent=None, catalog_binding=None):
+def update_provider(
+    provider_id, name=None, job_id=None, consent=None, catalog_binding=None
+):
     label = name or provider_id
     provider = service.get_provider(provider_id, redact=False)
     if not provider:
@@ -249,8 +338,12 @@ def update_provider(provider_id, name=None, job_id=None, consent=None, catalog_b
         # always been accepted and ignored.
         return service.get_provider(provider_id)
     try:
-        result = service.apply_update(provider_id, checkpoint=_checkpoint(job_id), consent_digest=consent,
-                                      expected_catalog_binding=catalog_binding)
+        result = service.apply_update(
+            provider_id,
+            checkpoint=_checkpoint(job_id),
+            consent_digest=consent,
+            expected_catalog_binding=catalog_binding,
+        )
     except service.ProviderHubStopped as stopped:
         raise JobCancelled(str(stopped)) from stopped
     except Exception as error:
@@ -263,7 +356,10 @@ def update_provider(provider_id, name=None, job_id=None, consent=None, catalog_b
     if result.get("last_error"):
         raise JobFailed(f"Could not update {label}: {result['last_error']}")
     if result.get("needs_restart") and result.get("staged_version"):
-        _finish_progress(job_id, f"Staged update v{result['staged_version']}; restart Bazarr+ to apply")
+        _finish_progress(
+            job_id,
+            f"Staged update v{result['staged_version']}; restart Bazarr+ to apply",
+        )
     elif result.get("active_version"):
         _finish_progress(job_id, f"Updated to v{result['active_version']}")
     else:
@@ -291,10 +387,14 @@ def refresh_catalog(job_id=None):
     except service.ProviderHubStopped as stopped:
         raise JobCancelled(str(stopped)) from stopped
     except Exception as error:
-        raise JobFailed(f"Could not refresh the provider catalog: {reason_of(error)}") from error
+        raise JobFailed(
+            f"Could not refresh the provider catalog: {reason_of(error)}"
+        ) from error
     failed = failed_catalog_sources()
     if failed:
-        raise JobFailed(f"Could not refresh the provider catalog from {', '.join(failed)}")
+        raise JobFailed(
+            f"Could not refresh the provider catalog from {', '.join(failed)}"
+        )
     if isinstance(result, dict) and "entries" in result:
         _finish_progress(job_id, f"Refreshed ({result['entries']} entries)")
     else:

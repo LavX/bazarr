@@ -342,5 +342,3 @@ export const TwoPointFitModal = withModal(
     title: "Two-Point Fit",
   },
 );
-
-export default TwoPointFitForm;

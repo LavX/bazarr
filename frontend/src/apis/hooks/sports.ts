@@ -157,23 +157,6 @@ export function useSportsLeaguesPagination(
   );
 }
 
-export function useSportsLeagues(owner?: number, page = 1) {
-  const { arrEnabled, instances } = useSportsAvailability();
-  return useQuery({
-    queryKey: [
-      QueryKeys.Sports,
-      "leagues",
-      owner,
-      page,
-      instances.map((instance) => instance.id),
-    ],
-    queryFn: () => sports.list(owner, (page - 1) * 100),
-    enabled:
-      arrEnabled &&
-      (owner === undefined ||
-        instances.some((instance) => instance.id === owner)),
-  });
-}
 export function useSportsLeague(id: number, owner?: number) {
   const { arrEnabled, instances } = useSportsAvailability();
   return useQuery({
@@ -454,7 +437,10 @@ export function useSportsWantedPagination(
   // /system/languages/audio lands; the signature changes when the catalogue
   // does, re-fetching the rows through the real map instead of caching
   // unmapped names until the next refetch.
-  const nameToCodeSignature = Array.from(nameToCode.entries()).sort();
+  const nameToCodeSignature = Array.from(nameToCode.entries()).sort(
+    ([aKey, aVal], [bKey, bVal]) =>
+      aKey.localeCompare(bKey) || aVal.localeCompare(bVal),
+  );
   return useSportsActivityPagination<SportsWantedRow>(
     "wanted",
     filters,
@@ -652,4 +638,43 @@ export function useSportsJob(
         }
       : undefined;
   return { data, isError: detail.isError };
+}
+
+export function useSportsEventWhisperOverride() {
+  const client = useQueryClient();
+
+  return useMutation({
+    mutationKey: [QueryKeys.Sports, "whisper-override"],
+    mutationFn: ({
+      eventId,
+      whisperFallback,
+      owner,
+    }: {
+      eventId: number;
+      whisperFallback: boolean | null;
+      owner?: number;
+    }) => sports.setWhisperFallback(eventId, whisperFallback, owner),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: [QueryKeys.Sports] });
+    },
+  });
+}
+
+export function useSportsEventWhisperTranscribe() {
+  const client = useQueryClient();
+
+  return useMutation({
+    mutationKey: [QueryKeys.Sports, "whisper-transcribe"],
+    mutationFn: ({
+      event,
+      form,
+    }: {
+      event: Pick<SportsEventReference, "id" | "arr_instance_id">;
+      form: FormType.WhisperTranscribe;
+    }) => sports.transcribeWithWhisper(event, form),
+    onSuccess: (data) =>
+      refreshWhenJobFinishes(client, data?.job_id, () => {
+        void client.invalidateQueries({ queryKey: [QueryKeys.Sports] });
+      }),
+  });
 }

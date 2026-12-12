@@ -37,16 +37,16 @@ def test_an_all_page_size_above_a_thousand_is_served():
     assert validate_page(0, 12000) == 12000
 
 
-@pytest.mark.parametrize('length', [0, -2])
+@pytest.mark.parametrize("length", [0, -2])
 def test_a_length_that_is_neither_a_page_nor_fetch_all_is_refused(length):
     """-1 is the only negative that means anything. 0 would silently return an
     empty page forever."""
-    with pytest.raises(ValueError, match='Invalid pagination'):
+    with pytest.raises(ValueError, match="Invalid pagination"):
         validate_page(0, length)
 
 
 def test_a_negative_start_is_refused_even_when_fetching_everything():
-    with pytest.raises(ValueError, match='Invalid pagination'):
+    with pytest.raises(ValueError, match="Invalid pagination"):
         validate_page(-1, -1)
 
 
@@ -59,5 +59,5 @@ def test_every_sports_reader_uses_the_shared_definition():
 
     for module in (history, library, workflows):
         source = inspect.getsource(module)
-        assert 'validate_page(start, length)' in source
-        assert '1 <= length <= 1000' not in source
+        assert "validate_page(start, length)" in source
+        assert "1 <= length <= 1000" not in source

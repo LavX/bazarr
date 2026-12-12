@@ -1,5 +1,6 @@
 # coding=utf-8
 """Run synchronous subtitle provider clients in the resident worker pool."""
+
 import atexit
 import threading
 
@@ -19,7 +20,9 @@ def provider_worker_pool() -> WorkerPool:
     with _lock:
         if _pool is None:
             _pool = WorkerPool(
-                PoolLimits(max_resident=settings.general.provider_hub_max_resident_workers),
+                PoolLimits(
+                    max_resident=settings.general.provider_hub_max_resident_workers
+                ),
                 config_dir=args.config_dir,
             )
             atexit.register(_pool.close)
@@ -47,7 +50,9 @@ class ProviderRuntime:
     def in_flight(self):
         # A reply can have left the transport before ordinary lookup publishes
         # its throttle/discard. An idle stop would discard that client's gate.
-        return int(self.client._lock.locked() or getattr(self.client, "outcome_pending", False))
+        return int(
+            self.client._lock.locked() or getattr(self.client, "outcome_pending", False)
+        )
 
     @property
     def alive(self):
@@ -58,7 +63,11 @@ class ProviderRuntime:
         if self.client._closed:
             return False
         process = self.process
-        return process is None or self.exit_code is not None or not self.client._has_exited(process)
+        return (
+            process is None
+            or self.exit_code is not None
+            or not self.client._has_exited(process)
+        )
 
     @property
     def teardown_confirmed(self):

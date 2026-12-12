@@ -59,7 +59,13 @@ class MovieApi extends BaseApi {
   }
 
   async modify(form: FormType.ModifyItem) {
-    await this.post("", { id: form.id, profileid: form.profileid });
+    await this.postRaw("", {
+      id: form.id,
+      ...(form.profileid !== undefined ? { profileid: form.profileid } : {}),
+      ...(form.whisper_fallback !== undefined
+        ? { whisper_fallback: form.whisper_fallback }
+        : {}),
+    });
   }
 
   async wanted(
@@ -165,6 +171,23 @@ class MovieApi extends BaseApi {
       radarrid,
       arr_instance_id: arrInstanceId,
     });
+  }
+
+  async transcribeWithWhisper(
+    radarrid: number,
+    form: FormType.WhisperTranscribe,
+    arrInstanceId?: number,
+  ) {
+    const response = await this.postRaw<{
+      queued: boolean;
+      job_id: number | null;
+      session?: string;
+    }>("/whisper", {
+      radarrid,
+      arr_instance_id: arrInstanceId,
+      ...form,
+    });
+    return response.data;
   }
 }
 

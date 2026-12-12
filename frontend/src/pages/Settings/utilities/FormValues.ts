@@ -73,7 +73,6 @@ export function useFormActions() {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type HookType = (value: any) => unknown;
 
-export type FormKey = keyof FormValues;
 export type FormValues = {
   // Settings that saved to the backend
   settings: LooseObject;

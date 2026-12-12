@@ -24,9 +24,10 @@ from .host_allowlist import announce_code
 
 app = create_app()
 from compat import register as register_compat  # noqa: E402
+
 register_compat(app, base_url=base_url)
-app.register_blueprint(api_bp, url_prefix=base_url.rstrip('/') + '/api')
-app.register_blueprint(ui_bp, url_prefix=base_url.rstrip('/'))
+app.register_blueprint(api_bp, url_prefix=base_url.rstrip("/") + "/api")
+app.register_blueprint(ui_bp, url_prefix=base_url.rstrip("/"))
 
 
 class Server:
@@ -34,7 +35,7 @@ class Server:
         # Mute DeprecationWarning
         warnings.simplefilter("ignore", DeprecationWarning)
         # Mute Insecure HTTPS requests made to Sonarr and Radarr
-        warnings.filterwarnings('ignore', message='Unverified HTTPS request')
+        warnings.filterwarnings("ignore", message="Unverified HTTPS request")
         # Mute Python3 BrokenPipeError
         warnings.simplefilter("ignore", BrokenPipeError)
 
@@ -42,7 +43,9 @@ class Server:
         self.connected = False
         # docker/supervisor.py pins the backend to loopback: it is the only
         # client, and general.ip is the address of the whole install.
-        self.address = os.environ.get(BACKEND_HOST_ENV, '').strip() or str(settings.general.ip)
+        self.address = os.environ.get(BACKEND_HOST_ENV, "").strip() or str(
+            settings.general.ip
+        )
         self.port = int(args.port) if args.port else int(settings.general.port)
         self.interrupted = False
         self._close_lock = RLock()
@@ -74,16 +77,20 @@ class Server:
             # The server passes no proxy options of its own, so a trusted
             # proxy's headers reach the app, which clears them for every
             # other peer itself.
-            self.server = create_server(app,
-                                        host=self.address,
-                                        port=self.port,
-                                        threads=settings.general.web_server_threads,
-                                        **waitress_server_options())
+            self.server = create_server(
+                app,
+                host=self.address,
+                port=self.port,
+                threads=settings.general.web_server_threads,
+                **waitress_server_options(),
+            )
             self.connected = True
         except OSError as error:
             if error.errno == errno.EADDRNOTAVAIL:
-                logging.exception("BAZARR cannot bind to specified IP, trying with 0.0.0.0")
-                self.address = '0.0.0.0'
+                logging.exception(
+                    "BAZARR cannot bind to specified IP, trying with 0.0.0.0"
+                )
+                self.address = "0.0.0.0"
                 self.connected = False
                 super(Server, self).__init__()
             elif error.errno == errno.EADDRINUSE:
@@ -91,21 +98,27 @@ class Server:
                     # Under the supervisor 6767 is the front listener, or on a
                     # shared network another instance. Exit: the supervisor
                     # restarts the backend on a fresh port.
-                    logging.exception("BAZARR cannot bind to TCP port %s because it's already in use, exiting...",
-                                      self.port)
+                    logging.exception(
+                        "BAZARR cannot bind to TCP port %s because it's already in use, exiting...",
+                        self.port,
+                    )
                     self.shutdown(EXIT_PORT_ALREADY_IN_USE_ERROR)
                 elif self.port != 6767:
-                    logging.exception("BAZARR cannot bind to specified TCP port, trying with default (6767)")
+                    logging.exception(
+                        "BAZARR cannot bind to specified TCP port, trying with default (6767)"
+                    )
                     self.port = 6767
                     self.connected = False
                     super(Server, self).__init__()
                 else:
-                    logging.exception("BAZARR cannot bind to default TCP port (6767) because it's already in use, "
-                                      "exiting...")
+                    logging.exception(
+                        "BAZARR cannot bind to default TCP port (6767) because it's already in use, "
+                        "exiting..."
+                    )
                     self.shutdown(EXIT_PORT_ALREADY_IN_USE_ERROR)
             elif error.errno in [errno.ENOLINK, errno.EAFNOSUPPORT]:
                 logging.exception("BAZARR cannot bind to IPv6 (*), trying with 0.0.0.0")
-                self.address = '0.0.0.0'
+                self.address = "0.0.0.0"
                 self.connected = False
                 super(Server, self).__init__()
             else:
@@ -121,7 +134,9 @@ class Server:
 
     def start(self) -> int | None:
         """Run the listener and return its exit status, or None if another caller owns exit."""
-        self.server.print_listen("BAZARR is started and waiting for requests on: http://{}:{}")
+        self.server.print_listen(
+            "BAZARR is started and waiting for requests on: http://{}:{}"
+        )
         signal.signal(signal.SIGINT, self.interrupt_handler)
         signal.signal(signal.SIGTERM, self.interrupt_handler)
         try:
@@ -154,6 +169,7 @@ class Server:
         # the streams first meant a restart appeared to hang: the server was
         # still accepting requests that blocked on the stream manager's lock.
         from sportarr.sse_client import stop_sportarr_clients
+
         # ffmpeg renders for OCR run in sessions of their own, so the terminal's
         # Ctrl+C does not reach them; end them here. Nothing to end, and nothing
         # to import, when OCR never ran.
@@ -177,7 +193,9 @@ class Server:
                     pass
         # Translator workers run in processes of their own. Nothing to end, and nothing to import, when the
         # translation runtime was never bound to them.
-        translator_binding = sys.modules.get("subtitles.tools.translate.runtime.worker_binding")
+        translator_binding = sys.modules.get(
+            "subtitles.tools.translate.runtime.worker_binding"
+        )
         if translator_binding:
             try:
                 translator_binding.shutdown()

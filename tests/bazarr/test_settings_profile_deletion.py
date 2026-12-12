@@ -11,6 +11,7 @@ fields that changed, so an unchanged "enabled" checkbox is not in the request:
 the cleanup switches the default off, the form puts the new profile id back, and
 the user ends up with a default profile selected and defaults disabled.
 """
+
 import json
 import os
 import uuid
@@ -23,14 +24,24 @@ from app.database import TableLanguagesProfiles
 
 
 def _profile(session, profile_id, name):
-    session.execute(insert(TableLanguagesProfiles).values(
-        profileId=profile_id, name=name, items="[]", cutoff=None))
+    session.execute(
+        insert(TableLanguagesProfiles).values(
+            profileId=profile_id, name=name, items="[]", cutoff=None
+        )
+    )
 
 
 def _profile_payload(profile_id, name):
-    return {"profileId": profile_id, "name": name, "items": [], "cutoff": None,
-            "mustContain": [], "mustNotContain": [], "originalFormat": False,
-            "tag": None}
+    return {
+        "profileId": profile_id,
+        "name": name,
+        "items": [],
+        "cutoff": None,
+        "mustContain": [],
+        "mustNotContain": [],
+        "originalFormat": False,
+        "tag": None,
+    }
 
 
 def _settings_endpoint(session, monkeypatch):
@@ -43,29 +54,38 @@ def _settings_endpoint(session, monkeypatch):
     from subtitles.indexer import sports
 
     # Import this HTTP boundary without starting unrelated API startup jobs.
-    root = Path(__file__).resolve().parents[2] / 'bazarr' / 'api'
-    for name in ('api', 'api.system'):
+    root = Path(__file__).resolve().parents[2] / "bazarr" / "api"
+    for name in ("api", "api.system"):
         package = ModuleType(name)
-        package.__path__ = [str(root if name == 'api' else root / 'system')]
+        package.__path__ = [str(root if name == "api" else root / "system")]
         monkeypatch.setitem(sys.modules, name, package)
-    monkeypatch.setitem(sys.modules, 'app.scheduler', SimpleNamespace(scheduler=None))
-    for name, path in [('api.utils', root / 'utils.py'), ('api.system.settings', root / 'system/settings.py')]:
+    monkeypatch.setitem(sys.modules, "app.scheduler", SimpleNamespace(scheduler=None))
+    for name, path in [
+        ("api.utils", root / "utils.py"),
+        ("api.system.settings", root / "system/settings.py"),
+    ]:
         spec = importlib.util.spec_from_file_location(name, path)
         endpoint = importlib.util.module_from_spec(spec)
         monkeypatch.setitem(sys.modules, name, endpoint)
         spec.loader.exec_module(endpoint)
-    monkeypatch.setattr(db_module, 'database', session)
-    monkeypatch.setattr(sports, 'database', session)
-    monkeypatch.setattr(sports, 'notify', lambda *a: None)
+    monkeypatch.setattr(db_module, "database", session)
+    monkeypatch.setattr(sports, "database", session)
+    monkeypatch.setattr(sports, "notify", lambda *a: None)
 
     monkeypatch.setattr(endpoint, "database", session)
     monkeypatch.setattr(endpoint, "event_stream", lambda *a, **kw: None)
     # A job id, as the real helper returns for a queued recalculation.
-    monkeypatch.setattr(endpoint, "queue_missing_subtitles_recalculation", lambda *a, **kw: 1)
-    monkeypatch.setattr(endpoint.TableLanguagesProfiles, "__table__",
-                        endpoint.TableLanguagesProfiles.__table__)
+    monkeypatch.setattr(
+        endpoint, "queue_missing_subtitles_recalculation", lambda *a, **kw: 1
+    )
+    monkeypatch.setattr(
+        endpoint.TableLanguagesProfiles,
+        "__table__",
+        endpoint.TableLanguagesProfiles.__table__,
+    )
 
     from arr_instances import resolution
+
     monkeypatch.setattr(resolution, "database", session, raising=False)
 
     def _call(form):
@@ -100,20 +120,30 @@ def app_session(request, tmp_path):
         if not url:
             pytest.skip("Set BAZARR_PG_TEST_URL to exercise PostgreSQL")
         schema = "settings_rows_" + uuid.uuid4().hex
-        admin = sa.create_engine(url, isolation_level="AUTOCOMMIT", hide_parameters=True)
+        admin = sa.create_engine(
+            url, isolation_level="AUTOCOMMIT", hide_parameters=True
+        )
         with admin.connect() as connection:
             connection.exec_driver_sql(f'CREATE SCHEMA "{schema}"')
-        engine = sa.create_engine(url, isolation_level="AUTOCOMMIT", hide_parameters=True,
-                                  connect_args={"options": f"-csearch_path={schema}"})
+        engine = sa.create_engine(
+            url,
+            isolation_level="AUTOCOMMIT",
+            hide_parameters=True,
+            connect_args={"options": f"-csearch_path={schema}"},
+        )
     else:
-        engine = sa.create_engine(f"sqlite:///{tmp_path / 'bazarr.db'}", poolclass=NullPool,
-                                  isolation_level="AUTOCOMMIT")
+        engine = sa.create_engine(
+            f"sqlite:///{tmp_path / 'bazarr.db'}",
+            poolclass=NullPool,
+            isolation_level="AUTOCOMMIT",
+        )
 
         @sa.event.listens_for(engine, "connect")
         def _enforce_foreign_keys(dbapi_connection, _record):
             cursor = dbapi_connection.cursor()
             cursor.execute("PRAGMA foreign_keys=ON")
             cursor.close()
+
     session = scoped_session(sessionmaker(bind=engine, expire_on_commit=False))
     try:
         Base.metadata.create_all(engine)
@@ -128,7 +158,8 @@ def app_session(request, tmp_path):
 
 
 def test_replacing_the_default_profile_while_deleting_the_old_one(
-        schema_session, post_settings):
+    schema_session, post_settings
+):
     from app.config import settings
 
     _profile(schema_session, 3, "Old")
@@ -140,22 +171,26 @@ def test_replacing_the_default_profile_while_deleting_the_old_one(
     try:
         # Exactly what the frontend sends: profile 3 is gone from the list, the
         # new id is staged, and the untouched enable checkbox is not submitted.
-        post_settings({
-            "languages-profiles": json.dumps([_profile_payload(4, "New")]),
-            "settings-general-serie_default_profile": "4",
-        })
+        post_settings(
+            {
+                "languages-profiles": json.dumps([_profile_payload(4, "New")]),
+                "settings-general-serie_default_profile": "4",
+            }
+        )
 
         assert settings.general.serie_default_profile == 4
         assert settings.general.serie_default_enabled is True, (
             "the replacement profile was kept but defaults were switched off, so "
-            "newly synced series silently stop receiving a profile")
+            "newly synced series silently stop receiving a profile"
+        )
     finally:
         settings.general.serie_default_enabled = False
-        settings.general.serie_default_profile = ''
+        settings.general.serie_default_profile = ""
 
 
 def test_deleting_the_default_without_replacing_it_still_turns_it_off(
-        schema_session, post_settings):
+    schema_session, post_settings
+):
     """The case the cleanup exists for has to keep working."""
     from app.config import settings
 
@@ -168,10 +203,10 @@ def test_deleting_the_default_without_replacing_it_still_turns_it_off(
         post_settings({"languages-profiles": json.dumps([])})
 
         assert settings.general.serie_default_enabled is False
-        assert settings.general.serie_default_profile in ('', None)
+        assert settings.general.serie_default_profile in ("", None)
     finally:
         settings.general.serie_default_enabled = False
-        settings.general.serie_default_profile = ''
+        settings.general.serie_default_profile = ""
 
 
 # ---------------------------------------------------------------------------
@@ -182,14 +217,19 @@ def test_deleting_the_default_without_replacing_it_still_turns_it_off(
 # with 503 or 406 still kept them.
 # ---------------------------------------------------------------------------
 
+
 def _seed_rows(session):
     from app.database import TableSettingsLanguages, TableSettingsNotifier
 
     _profile(session, 3, "Old")
-    session.execute(insert(TableSettingsLanguages).values(
-        code3="eng", code2="en", enabled=0, name="English"))
-    session.execute(insert(TableSettingsNotifier).values(
-        name="Discord", enabled=0, url=None))
+    session.execute(
+        insert(TableSettingsLanguages).values(
+            code3="eng", code2="en", enabled=0, name="English"
+        )
+    )
+    session.execute(
+        insert(TableSettingsNotifier).values(name="Discord", enabled=0, url=None)
+    )
     session.commit()
 
 
@@ -198,24 +238,33 @@ def _rows(session):
     from app.database import TableSettingsLanguages, TableSettingsNotifier
 
     return {
-        "profiles": sorted(session.execute(
-            select(TableLanguagesProfiles.profileId, TableLanguagesProfiles.name)).all()),
-        "languages": session.execute(select(TableSettingsLanguages.enabled)).scalars().all(),
+        "profiles": sorted(
+            session.execute(
+                select(TableLanguagesProfiles.profileId, TableLanguagesProfiles.name)
+            ).all()
+        ),
+        "languages": session.execute(select(TableSettingsLanguages.enabled))
+        .scalars()
+        .all(),
         "notifiers": session.execute(
-            select(TableSettingsNotifier.enabled, TableSettingsNotifier.url)).all(),
+            select(TableSettingsNotifier.enabled, TableSettingsNotifier.url)
+        ).all(),
     }
 
 
 _ROW_FORM = {
     "languages-enabled": "en",
     "languages-profiles": json.dumps([_profile_payload(4, "New")]),
-    "notifications-providers": json.dumps({"name": "Discord", "enabled": True,
-                                           "url": "discord://token"}),
+    "notifications-providers": json.dumps(
+        {"name": "Discord", "enabled": True, "url": "discord://token"}
+    ),
 }
 
 
 @pytest.mark.parametrize("failure", ["persistence", "validation"])
-def test_a_refused_save_writes_no_database_rows(schema_session, post_settings, monkeypatch, failure):
+def test_a_refused_save_writes_no_database_rows(
+    schema_session, post_settings, monkeypatch, failure
+):
     import sys
     from dynaconf.validator import ValidationError
     from app.config import MetadataPersistenceError
@@ -234,15 +283,21 @@ def test_a_refused_save_writes_no_database_rows(schema_session, post_settings, m
     _body, status = post_settings(dict(_ROW_FORM))
 
     assert status == (503 if failure == "persistence" else 406)
-    assert _rows(schema_session) == before, "a refused save kept part of what it submitted"
+    assert _rows(schema_session) == before, (
+        "a refused save kept part of what it submitted"
+    )
 
 
-@pytest.mark.parametrize("error_name, code", [
-    ("MetadataFollowupError", "discover_settings_refresh_failed"),
-    ("SettingsFollowupError", "settings_refresh_failed"),
-])
-def test_a_save_whose_refresh_fails_still_writes_its_rows(schema_session, post_settings, monkeypatch,
-                                                          error_name, code):
+@pytest.mark.parametrize(
+    "error_name, code",
+    [
+        ("MetadataFollowupError", "discover_settings_refresh_failed"),
+        ("SettingsFollowupError", "settings_refresh_failed"),
+    ],
+)
+def test_a_save_whose_refresh_fails_still_writes_its_rows(
+    schema_session, post_settings, monkeypatch, error_name, code
+):
     """The configuration reached the disk there, so the rows go with it.
 
     That holds for any save, not only one that changed the metadata settings.
@@ -258,7 +313,9 @@ def test_a_save_whose_refresh_fails_still_writes_its_rows(schema_session, post_s
 
     monkeypatch.setattr(endpoint, "save_settings", saved_then_failed)
     events = []
-    monkeypatch.setattr(endpoint, "event_stream", lambda *args, **_kwargs: events.append(args))
+    monkeypatch.setattr(
+        endpoint, "event_stream", lambda *args, **_kwargs: events.append(args)
+    )
 
     body, status = post_settings(dict(_ROW_FORM))
 
@@ -267,12 +324,16 @@ def test_a_save_whose_refresh_fails_still_writes_its_rows(schema_session, post_s
     assert "synthetic" not in body["message"]
     # Other open pages reload the settings, as they do after any written save.
     assert events[-1] == ("settings",)
-    assert _rows(schema_session) == {"profiles": [(4, "New")], "languages": [1],
-                                     "notifiers": [(1, "discord://token")]}
+    assert _rows(schema_session) == {
+        "profiles": [(4, "New")],
+        "languages": [1],
+        "notifiers": [(1, "discord://token")],
+    }
 
 
-def test_a_saved_failure_is_reported_as_saved_when_its_broadcast_fails(schema_session, post_settings,
-                                                                     monkeypatch):
+def test_a_saved_failure_is_reported_as_saved_when_its_broadcast_fails(
+    schema_session, post_settings, monkeypatch
+):
     """The settings event after a written save is best effort.
 
     Raised through, it took the place of the saved-with-a-failed-refresh answer, and
@@ -298,8 +359,11 @@ def test_a_saved_failure_is_reported_as_saved_when_its_broadcast_fails(schema_se
 
     assert status == 503
     assert body["code"] == "settings_refresh_failed"
-    assert _rows(schema_session) == {"profiles": [(4, "New")], "languages": [1],
-                                     "notifiers": [(1, "discord://token")]}
+    assert _rows(schema_session) == {
+        "profiles": [(4, "New")],
+        "languages": [1],
+        "notifiers": [(1, "discord://token")],
+    }
 
 
 def test_a_saved_request_writes_its_rows(schema_session, post_settings, monkeypatch):
@@ -309,9 +373,12 @@ def test_a_saved_request_writes_its_rows(schema_session, post_settings, monkeypa
     _seed_rows(schema_session)
     monkeypatch.setattr(endpoint, "save_settings", lambda _items: None)
 
-    assert post_settings(dict(_ROW_FORM)) == ('', 204)
-    assert _rows(schema_session) == {"profiles": [(4, "New")], "languages": [1],
-                                     "notifiers": [(1, "discord://token")]}
+    assert post_settings(dict(_ROW_FORM)) == ("", 204)
+    assert _rows(schema_session) == {
+        "profiles": [(4, "New")],
+        "languages": [1],
+        "notifiers": [(1, "discord://token")],
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -323,7 +390,11 @@ def test_a_saved_request_writes_its_rows(schema_session, post_settings, monkeypa
 # the save was kept.
 # ---------------------------------------------------------------------------
 
-_ALL_ROWS = {"profiles": [(4, "New")], "languages": [1], "notifiers": [(1, "discord://token")]}
+_ALL_ROWS = {
+    "profiles": [(4, "New")],
+    "languages": [1],
+    "notifiers": [(1, "discord://token")],
+}
 
 
 def _refusing_events(monkeypatch, endpoint, refused):
@@ -352,12 +423,16 @@ def _recording_queue(monkeypatch, endpoint, fails=False):
     return queued
 
 
-@pytest.mark.parametrize("error_name, code", [
-    ("MetadataFollowupError", "discover_settings_refresh_failed"),
-    ("SettingsFollowupError", "settings_refresh_failed"),
-])
-def test_a_saved_failure_keeps_its_answer_and_rows_while_events_fail(app_session, monkeypatch,
-                                                                     error_name, code):
+@pytest.mark.parametrize(
+    "error_name, code",
+    [
+        ("MetadataFollowupError", "discover_settings_refresh_failed"),
+        ("SettingsFollowupError", "settings_refresh_failed"),
+    ],
+)
+def test_a_saved_failure_keeps_its_answer_and_rows_while_events_fail(
+    app_session, monkeypatch, error_name, code
+):
     import sys
     from app import config
 
@@ -380,14 +455,19 @@ def test_a_saved_failure_keeps_its_answer_and_rows_while_events_fail(app_session
     assert queued == [True], "the recalculation for the saved profiles was never queued"
 
 
-@pytest.mark.parametrize("refused, queue_fails", [
-    (None, False),
-    ({"languages"}, False),
-    ({"settings"}, False),
-    (set(), True),
-], ids=["every-event", "languages-event", "settings-event", "recalculation-queue"])
-def test_a_save_whose_announcement_fails_is_reported_as_saved(app_session, monkeypatch,
-                                                             refused, queue_fails):
+@pytest.mark.parametrize(
+    "refused, queue_fails",
+    [
+        (None, False),
+        ({"languages"}, False),
+        ({"settings"}, False),
+        (set(), True),
+    ],
+    ids=["every-event", "languages-event", "settings-event", "recalculation-queue"],
+)
+def test_a_save_whose_announcement_fails_is_reported_as_saved(
+    app_session, monkeypatch, refused, queue_fails
+):
     """The configuration and every row are written, so the answer says so.
 
     Each step after the rows runs whichever other one fails, as the refresh after
@@ -409,11 +489,16 @@ def test_a_save_whose_announcement_fails_is_reported_as_saved(app_session, monke
     assert "synthetic" not in body["message"]
     assert _rows(app_session) == _ALL_ROWS
     assert queued == [True]
-    assert sent == [kind for kind in ("languages", "settings") if refused is not None and kind not in refused]
+    assert sent == [
+        kind
+        for kind in ("languages", "settings")
+        if refused is not None and kind not in refused
+    ]
 
 
-def test_a_refused_save_keeps_its_answer_while_events_fail(schema_session, post_settings, monkeypatch,
-                                                          caplog):
+def test_a_refused_save_keeps_its_answer_while_events_fail(
+    schema_session, post_settings, monkeypatch, caplog
+):
     import logging
     import sys
     from dynaconf.validator import ValidationError
@@ -429,10 +514,17 @@ def test_a_refused_save_keeps_its_answer_while_events_fail(schema_session, post_
     _refusing_events(monkeypatch, endpoint, None)
 
     with caplog.at_level(logging.ERROR):
-        assert post_settings(dict(_ROW_FORM)) == ("Unable to save settings to disk", 406)
+        assert post_settings(dict(_ROW_FORM)) == (
+            "Unable to save settings to disk",
+            406,
+        )
     assert _rows(schema_session) == before
     # The failed event is logged, and the log does not contradict the answer.
-    logged = [record.getMessage() for record in caplog.records if record.levelno >= logging.ERROR]
+    logged = [
+        record.getMessage()
+        for record in caplog.records
+        if record.levelno >= logging.ERROR
+    ]
     assert logged, "the failed settings event was not logged"
     assert not any("were saved" in message for message in logged), logged
 
@@ -443,6 +535,7 @@ def test_a_refused_save_keeps_its_answer_while_events_fail(schema_session, post_
 # queue_missing_subtitles_recalculation() never raises: it logs a failure and
 # returns None instead of a job id. The answer has to hear of it all the same.
 # ---------------------------------------------------------------------------
+
 
 @pytest.fixture
 def real_recalculation(post_settings, monkeypatch):
@@ -455,14 +548,18 @@ def real_recalculation(post_settings, monkeypatch):
     monkeypatch.setattr(missing_refresh, "jobs_queue", queue)
     monkeypatch.setattr(jobs_queue_module, "event_stream", lambda **_kwargs: None)
     endpoint = sys.modules["api.system.settings"]
-    monkeypatch.setattr(endpoint, "queue_missing_subtitles_recalculation",
-                        missing_refresh.queue_missing_subtitles_recalculation)
+    monkeypatch.setattr(
+        endpoint,
+        "queue_missing_subtitles_recalculation",
+        missing_refresh.queue_missing_subtitles_recalculation,
+    )
     monkeypatch.setattr(endpoint, "save_settings", lambda _items: None)
     return missing_refresh, queue
 
 
-def test_a_recalculation_the_queue_refused_is_reported(schema_session, post_settings,
-                                                       real_recalculation, monkeypatch):
+def test_a_recalculation_the_queue_refused_is_reported(
+    schema_session, post_settings, real_recalculation, monkeypatch
+):
     _missing_refresh, queue = real_recalculation
     _seed_rows(schema_session)
 
@@ -478,15 +575,19 @@ def test_a_recalculation_the_queue_refused_is_reported(schema_session, post_sett
     assert _rows(schema_session) == _ALL_ROWS
 
 
-def test_a_queued_or_folded_recalculation_is_reported_as_applied(schema_session, post_settings,
-                                                                 real_recalculation):
+def test_a_queued_or_folded_recalculation_is_reported_as_applied(
+    schema_session, post_settings, real_recalculation
+):
     missing_refresh, queue = real_recalculation
     _seed_rows(schema_session)
 
-    assert post_settings(dict(_ROW_FORM)) == ('', 204)
+    assert post_settings(dict(_ROW_FORM)) == ("", 204)
     # A second save finds the first recalculation still pending and joins it.
-    assert post_settings(dict(_ROW_FORM)) == ('', 204)
+    assert post_settings(dict(_ROW_FORM)) == ("", 204)
 
     [job] = list(queue.jobs_pending_queue)
-    assert (job.module, job.func) == (missing_refresh.JOB_MODULE, missing_refresh.JOB_FUNC)
+    assert (job.module, job.func) == (
+        missing_refresh.JOB_MODULE,
+        missing_refresh.JOB_FUNC,
+    )
     assert _rows(schema_session) == _ALL_ROWS

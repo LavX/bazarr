@@ -1,4 +1,5 @@
 """The forced-search request column: additive, idempotent, reversible on both engines."""
+
 import ast
 import importlib.util
 import os
@@ -20,7 +21,9 @@ ROOT = Path(__file__).parents[2]
 
 def _migration():
     path = ROOT / "migrations/versions/a5e2c8d19f73_episode_forced_search_flag.py"
-    spec = importlib.util.spec_from_file_location("episode_forced_search_migration", path)
+    spec = importlib.util.spec_from_file_location(
+        "episode_forced_search_migration", path
+    )
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -34,20 +37,36 @@ def _shape(connection):
     """What a schema comparison cares about: columns, indexes and foreign keys."""
     inspector = sa.inspect(connection)
     # Sorted by name: an added column lands last, a fresh table has its ORM order.
-    columns = sorted((c["name"], str(c["type"]), c["nullable"], c["default"])
-                     for c in inspector.get_columns("table_episodes"))
-    indexes = sorted((i["name"], tuple(i["column_names"]), bool(i["unique"]),
-                      str((i.get("dialect_options") or {}).get("postgresql_where")
-                          or (i.get("dialect_options") or {}).get("sqlite_where")))
-                     for i in inspector.get_indexes("table_episodes"))
-    foreign_keys = sorted((tuple(f["constrained_columns"]), f["referred_table"],
-                           (f.get("options") or {}).get("ondelete"))
-                          for f in inspector.get_foreign_keys("table_episodes"))
+    columns = sorted(
+        (c["name"], str(c["type"]), c["nullable"], c["default"])
+        for c in inspector.get_columns("table_episodes")
+    )
+    indexes = sorted(
+        (
+            i["name"],
+            tuple(i["column_names"]),
+            bool(i["unique"]),
+            str(
+                (i.get("dialect_options") or {}).get("postgresql_where")
+                or (i.get("dialect_options") or {}).get("sqlite_where")
+            ),
+        )
+        for i in inspector.get_indexes("table_episodes")
+    )
+    foreign_keys = sorted(
+        (
+            tuple(f["constrained_columns"]),
+            f["referred_table"],
+            (f.get("options") or {}).get("ondelete"),
+        )
+        for f in inspector.get_foreign_keys("table_episodes")
+    )
     return columns, indexes, foreign_keys
 
 
 def _build(connection):
     from app.database import Base
+
     Base.metadata.create_all(connection)
 
 
@@ -60,12 +79,19 @@ def _drop_column(connection):
 def _exercise(connection, reference):
     _build(connection)
     _drop_column(connection)
-    connection.execute(sa.text("INSERT INTO table_shows (id, title, path, \"sonarrSeriesId\") "
-                               "VALUES (1, 'S', '/tv', 5)"))
-    connection.execute(sa.text(
-        "INSERT INTO table_episodes "
-        "(id, series_id, \"sonarrSeriesId\", \"sonarrEpisodeId\", title, path, season, episode) "
-        "VALUES (1, 1, 5, 51, 'E', '/tv/e.mkv', 1, 1)"))
+    connection.execute(
+        sa.text(
+            'INSERT INTO table_shows (id, title, path, "sonarrSeriesId") '
+            "VALUES (1, 'S', '/tv', 5)"
+        )
+    )
+    connection.execute(
+        sa.text(
+            "INSERT INTO table_episodes "
+            '(id, series_id, "sonarrSeriesId", "sonarrEpisodeId", title, path, season, episode) '
+            "VALUES (1, 1, 5, 51, 'E', '/tv/e.mkv', 1, 1)"
+        )
+    )
     before = _shape(connection)
     assert COLUMN not in _columns(connection)
 
@@ -85,21 +111,29 @@ def _exercise(connection, reference):
     indexes = {i[0]: i for i in _shape(connection)[1]}
     assert indexes[INDEX][1] == ("id",)
     assert "forced_search_requested_at IS NOT NULL" in indexes[INDEX][3]
-    row = connection.execute(sa.text(f"SELECT title, {COLUMN} FROM table_episodes WHERE id = 1")).one()
+    row = connection.execute(
+        sa.text(f"SELECT title, {COLUMN} FROM table_episodes WHERE id = 1")
+    ).one()
     assert tuple(row) == ("E", None)
 
-    connection.execute(sa.text(f"UPDATE table_episodes SET {COLUMN} = '2026-11-07 10:00:00'"))
+    connection.execute(
+        sa.text(f"UPDATE table_episodes SET {COLUMN} = '2026-11-07 10:00:00'")
+    )
     with Operations.context(context):
         migration.downgrade()
         migration.downgrade()
     assert COLUMN not in _columns(connection)
     assert _shape(connection) == before
-    assert connection.execute(sa.text("SELECT title FROM table_episodes")).scalar() == "E"
+    assert (
+        connection.execute(sa.text("SELECT title FROM table_episodes")).scalar() == "E"
+    )
     # The cascade from the series is still in place after the downgrade.
     if connection.dialect.name == "sqlite":
         connection.execute(sa.text("PRAGMA foreign_keys = ON"))
     connection.execute(sa.text("DELETE FROM table_shows WHERE id = 1"))
-    assert connection.execute(sa.text("SELECT COUNT(*) FROM table_episodes")).scalar() == 0
+    assert (
+        connection.execute(sa.text("SELECT COUNT(*) FROM table_episodes")).scalar() == 0
+    )
 
 
 @contextmanager
@@ -155,7 +189,9 @@ def test_upgrading_a_schema_that_is_already_current_changes_nothing(tmp_path):
         _build(connection)
         before = _shape(connection)
         migration = _migration()
-        with Operations.context(MigrationContext.configure(connection, opts={"render_as_batch": True})):
+        with Operations.context(
+            MigrationContext.configure(connection, opts={"render_as_batch": True})
+        ):
             migration.upgrade()
         assert _shape(connection) == before
 
@@ -168,7 +204,11 @@ def test_the_migration_is_on_the_one_chain():
     for path in (ROOT / "migrations/versions").glob("*.py"):
         revision, down = None, ()
         for node in ast.parse(path.read_text(encoding="utf-8")).body:
-            if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+            if (
+                isinstance(node, ast.Assign)
+                and len(node.targets) == 1
+                and isinstance(node.targets[0], ast.Name)
+            ):
                 if node.targets[0].id == "revision":
                     revision = ast.literal_eval(node.value)
                 elif node.targets[0].id == "down_revision":
@@ -176,7 +216,9 @@ def test_the_migration_is_on_the_one_chain():
                     down = value if isinstance(value, tuple) else (value,)
         if revision:
             parents_of[revision] = tuple(item for item in down if item)
-    heads = set(parents_of) - {parent for parents in parents_of.values() for parent in parents}
+    heads = set(parents_of) - {
+        parent for parents in parents_of.values() for parent in parents
+    }
     assert len(heads) == 1, f"expected a single head, found {sorted(heads)}"
     reachable, pending = set(), [heads.pop()]
     while pending:
@@ -189,5 +231,10 @@ def test_the_migration_is_on_the_one_chain():
 
 def test_a_fresh_schema_already_has_the_nullable_column():
     from app.database import TableEpisodes
+
     column = TableEpisodes.__table__.c[COLUMN]
-    assert isinstance(column.type, sa.DateTime) and column.nullable is True and column.server_default is None
+    assert (
+        isinstance(column.type, sa.DateTime)
+        and column.nullable is True
+        and column.server_default is None
+    )

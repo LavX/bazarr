@@ -1,4 +1,5 @@
 """Bounded shared SRT bytes and literal cue previews for exact Discover results."""
+
 from __future__ import annotations
 
 from collections import OrderedDict
@@ -85,7 +86,10 @@ class DownloadFailure(ValueError):
         self.reason = reason
         self.detail = str(detail)[:500]
         # A retry only helps if the provider can be asked again.
-        self.retryable = reason not in ("expired_handle", "archive_no_match", "invalid_subtitle") and not paused
+        self.retryable = (
+            reason not in ("expired_handle", "archive_no_match", "invalid_subtitle")
+            and not paused
+        )
         self.message = FAILURE_MESSAGES["provider_paused" if paused else reason]
         super().__init__(self.message)
 
@@ -167,7 +171,9 @@ def _make_room(size, *, ticket):
     every other entry is a short-lived copy that can be fetched again, so those
     go first. Only a new ticket may evict an older one.
     """
-    while _cache and (len(_cache) >= CACHE_MAX_ENTRIES or _cache_bytes + size > CACHE_MAX_BYTES):
+    while _cache and (
+        len(_cache) >= CACHE_MAX_ENTRIES or _cache_bytes + size > CACHE_MAX_BYTES
+    ):
         victim = next((key for key in _cache if key[1] != "job"), None)
         if victim is None:
             if not ticket:
@@ -193,7 +199,9 @@ def _normalize(content):
         raise ValueError("Subtitle has no dialogue")
     if any(event.start < 0 or event.end <= event.start for event in parsed):
         raise ValueError("Invalid subtitle timing")
-    srt = _drop_empty_cues(text if parsed.format == "srt" else parsed.to_string("srt")).encode("utf-8")
+    srt = _drop_empty_cues(
+        text if parsed.format == "srt" else parsed.to_string("srt")
+    ).encode("utf-8")
     if len(srt) > SUBTITLE_MAX_BYTES:
         raise ValueError("Oversized normalized subtitle")
     # Validate the promised SRT representation as well as the source format.
@@ -215,7 +223,10 @@ def _filename(record):
         title = secure_filename(context["query"])[:120].strip("._") or "release-query"
     else:
         identity = context.get("imdb_id") or f"tmdb-{context.get('tmdb_id')}"
-        title = secure_filename(context.get("title") or identity)[:120].strip("._") or identity
+        title = (
+            secure_filename(context.get("title") or identity)[:120].strip("._")
+            or identity
+        )
         if context["media_type"] == "episode":
             title += f".S{context['season']:02d}E{context['episode']:02d}"
         elif context.get("year"):
@@ -223,8 +234,12 @@ def _filename(record):
     language = secure_filename(context["language"])
     forced = getattr(subtitle, "_reported_forced", None)
     scope = ".forced" if forced is True else ".full" if forced is False else ""
-    release = secure_filename(getattr(subtitle, "release_info", None) or "")[:120].strip("._")
-    provider = secure_filename(getattr(subtitle, "provider_name", None) or "")[:60].strip("._")
+    release = secure_filename(getattr(subtitle, "release_info", None) or "")[
+        :120
+    ].strip("._")
+    provider = secure_filename(getattr(subtitle, "provider_name", None) or "")[
+        :60
+    ].strip("._")
     # A release name usually already carries the title and the episode or year.
     # Repeating them reads as a bug in the saved file, so keep the identity
     # prefix only when the release does not already state it.
@@ -283,6 +298,7 @@ def _require_current_copy(context):
     present and the change touches the hashed first or last 64 KiB.
     """
     from .library import require_copy_revision
+
     try:
         require_copy_revision(context)
     except ValueError:
@@ -297,7 +313,10 @@ _TIMING = re.compile(
 
 
 def _blocks(text):
-    return re.split(r"\n[ \t]*\n+", text.lstrip("\ufeff").replace("\r\n", "\n").replace("\r", "\n").strip("\n"))
+    return re.split(
+        r"\n[ \t]*\n+",
+        text.lstrip("\ufeff").replace("\r\n", "\n").replace("\r", "\n").strip("\n"),
+    )
 
 
 def _is_empty_cue(block):
@@ -305,8 +324,11 @@ def _is_empty_cue(block):
     lines = block.split("\n")
     if lines and lines[0].strip().isdigit():
         lines.pop(0)
-    return (len(lines) >= 1 and _TIMING.fullmatch(lines[0]) is not None
-            and not "\n".join(lines[1:]).strip())
+    return (
+        len(lines) >= 1
+        and _TIMING.fullmatch(lines[0]) is not None
+        and not "\n".join(lines[1:]).strip()
+    )
 
 
 def _drop_empty_cues(text):
@@ -347,7 +369,7 @@ def _cues(content):
             raise ValueError("Empty SRT cue")
         total += 1
         if len(cues) < PREVIEW_MAX_CUES and characters < PREVIEW_MAX_CHARACTERS:
-            visible = literal[:PREVIEW_MAX_CHARACTERS - characters]
+            visible = literal[: PREVIEW_MAX_CHARACTERS - characters]
             cues.append({"start_ms": start, "end_ms": end, "text": visible})
             characters += len(visible)
             truncated = truncated or len(visible) < len(literal)
@@ -362,8 +384,11 @@ def _provider_paused(name):
     """Whether the pool will refuse this provider on the next attempt."""
     try:
         from app.get_providers import provider_is_usable
+
         pool = service._get_compat_pool()
-        return name in getattr(pool, "discarded_providers", ()) or not provider_is_usable(name)
+        return name in getattr(
+            pool, "discarded_providers", ()
+        ) or not provider_is_usable(name)
     except Exception:
         return False
 
@@ -373,8 +398,11 @@ def _provider_bytes(subtitle):
     try:
         content = service._fetch_subtitle_bytes(subtitle)
     except Exception as error:
-        raise DownloadFailure("timeout" if isinstance(error, TimeoutError) else "provider_error", error,
-                              paused=_provider_paused(name)) from error
+        raise DownloadFailure(
+            "timeout" if isinstance(error, TimeoutError) else "provider_error",
+            error,
+            paused=_provider_paused(name),
+        ) from error
     if not content:
         # The pool reports a candidate it rejected, which for Provider Hub is an
         # archive without a member for this language or episode, only as an
@@ -386,10 +414,18 @@ def _provider_bytes(subtitle):
         error = getattr(subtitle, "download_error", None)
         if error is not None:
             import requests
+
             timed_out = isinstance(error, (TimeoutError, requests.Timeout))
-            raise DownloadFailure("timeout" if timed_out else "provider_error", f"{type(error).__name__}: {error}",
-                                  paused=_provider_paused(name))
-        raise DownloadFailure("provider_error", "provider returned no subtitle content", paused=_provider_paused(name))
+            raise DownloadFailure(
+                "timeout" if timed_out else "provider_error",
+                f"{type(error).__name__}: {error}",
+                paused=_provider_paused(name),
+            )
+        raise DownloadFailure(
+            "provider_error",
+            "provider returned no subtitle content",
+            paused=_provider_paused(name),
+        )
     try:
         return _normalize(content)
     except Exception as error:
@@ -405,8 +441,11 @@ def _fetch(key, flight, record, result_id, search_id, authority, deadline):
         # and result handles must never race through the same mutable instance.
         subtitle = deepcopy(record["subtitle"])
         context = record["context"]
-        artifact = _Artifact(_provider_bytes(subtitle), _filename(record),
-                             context if context.get("copy", {}).get("source_id") is not None else None)
+        artifact = _Artifact(
+            _provider_bytes(subtitle),
+            _filename(record),
+            context if context.get("copy", {}).get("source_id") is not None else None,
+        )
         deadline = max(deadline, flight.deadline)
         with _locked(deadline):
             current = _record(result_id, search_id, authority)
@@ -414,16 +453,25 @@ def _fetch(key, flight, record, result_id, search_id, authority, deadline):
                 raise TimeoutError("Subtitle retrieval timed out")
             _prune(authority.scope)
             if _make_room(len(artifact.content), ticket=False):
-                _cache[key] = (min(time.monotonic() + CACHE_TTL_SECONDS,
-                                   time.monotonic() + current["expires_at"] - time.time()), artifact)
+                _cache[key] = (
+                    min(
+                        time.monotonic() + CACHE_TTL_SECONDS,
+                        time.monotonic() + current["expires_at"] - time.time(),
+                    ),
+                    artifact,
+                )
                 _cache_bytes += len(artifact.content)
             flight.artifact = artifact
     except Exception as error:
         # A fixed classification for every caller. The underlying text rides
         # along as detail for the log and is never put in a response.
-        flight.error = (ExpiredResultError("Discover result expired") if isinstance(error, ExpiredResultError)
-                        else UnauthorizedResultError("Authentication changed") if isinstance(error, UnauthorizedResultError)
-                        else classify_failure(error))
+        flight.error = (
+            ExpiredResultError("Discover result expired")
+            if isinstance(error, ExpiredResultError)
+            else UnauthorizedResultError("Authentication changed")
+            if isinstance(error, UnauthorizedResultError)
+            else classify_failure(error)
+        )
     finally:
         with _lock:
             # A flight retired at its deadline may have been replaced by a new
@@ -435,12 +483,22 @@ def _fetch(key, flight, record, result_id, search_id, authority, deadline):
 
 
 def _artifact(result_id, search_id, authority, wait_seconds=None):
-    deadline = time.monotonic() + (FETCH_WAIT_SECONDS if wait_seconds is None else wait_seconds)
+    deadline = time.monotonic() + (
+        FETCH_WAIT_SECONDS if wait_seconds is None else wait_seconds
+    )
     record = _record(result_id, search_id, authority)
     _require_current_copy(record["context"])
     validated = time.monotonic()
-    context = hashlib.sha256(json.dumps(record["context"], sort_keys=True, separators=(",", ":")).encode()).digest()
-    key = (authority.scope, result_id, search_id, context, record["subtitle"].provider_name)
+    context = hashlib.sha256(
+        json.dumps(record["context"], sort_keys=True, separators=(",", ":")).encode()
+    ).digest()
+    key = (
+        authority.scope,
+        result_id,
+        search_id,
+        context,
+        record["subtitle"].provider_name,
+    )
     with _locked(deadline):
         _record(result_id, search_id, authority)
         if time.monotonic() >= deadline:
@@ -466,13 +524,27 @@ def _artifact(result_id, search_id, authority, wait_seconds=None):
             if flight is not None:
                 flight.deadline = max(flight.deadline, deadline)
             else:
-                if (len(_inflight) >= FETCH_MAX_CONCURRENT
-                        or len(_inflight) + len(_abandoned) >= FETCH_MAX_THREADS):
+                if (
+                    len(_inflight) >= FETCH_MAX_CONCURRENT
+                    or len(_inflight) + len(_abandoned) >= FETCH_MAX_THREADS
+                ):
                     raise TimeoutError("Subtitle retrieval busy")
                 flight = _Flight(deadline=deadline)
                 _inflight[key] = flight
-                Thread(target=_fetch, args=(key, flight, record, result_id, search_id, authority, deadline),
-                       daemon=True, name="discover-subtitle").start()
+                Thread(
+                    target=_fetch,
+                    args=(
+                        key,
+                        flight,
+                        record,
+                        result_id,
+                        search_id,
+                        authority,
+                        deadline,
+                    ),
+                    daemon=True,
+                    name="discover-subtitle",
+                ).start()
     if flight is not None:
         if not flight.ready.wait(max(0, deadline - time.monotonic())):
             _record(result_id, search_id, authority)
@@ -505,10 +577,19 @@ def _artifact(result_id, search_id, authority, wait_seconds=None):
 def _job_label(record):
     context = record["context"]
     subtitle = record["subtitle"]
-    title = context.get("query") if context.get("mode") == "release" else (context.get("title") or context.get("imdb_id"))
+    title = (
+        context.get("query")
+        if context.get("mode") == "release"
+        else (context.get("title") or context.get("imdb_id"))
+    )
     if context.get("media_type") == "episode" and context.get("season") is not None:
         title = f"{title} S{context['season']:02d}E{context['episode']:02d}"
-    parts = (title, context.get("language"), getattr(subtitle, "provider_name", None), _filename(record))
+    parts = (
+        title,
+        context.get("language"),
+        getattr(subtitle, "provider_name", None),
+        _filename(record),
+    )
     return " · ".join(str(part) for part in parts if part)
 
 
@@ -516,7 +597,9 @@ def _ticket_key(scope, job_id):
     return (scope, "job", int(job_id))
 
 
-def enqueue_download(result_id: str, search_id: str, *, authority: ResultAuthority) -> int:
+def enqueue_download(
+    result_id: str, search_id: str, *, authority: ResultAuthority
+) -> int:
     """Validate the exact result now and queue its retrieval as a standard job.
 
     Returns the job id, which is also the ticket the finished file is fetched
@@ -524,16 +607,26 @@ def enqueue_download(result_id: str, search_id: str, *, authority: ResultAuthori
     answers with that job rather than queueing a second one.
     """
     from app.jobs_queue import jobs_queue
+
     record = _record(result_id, search_id, authority)
     _require_current_copy(record["context"])
     # The job already queued or running for this click is named in the same
     # step that matches it, so it is still there to follow if it has just
     # finished.
     return jobs_queue.feed_jobs_pending_queue(
-        job_name=_job_label(record), module=__name__, func="run_download_job",
-        kwargs={"result_id": result_id, "search_id": search_id, "authority": authority,
-                "provider": getattr(record["subtitle"], "provider_name", None), "filename": _filename(record)},
-        retryable=True, return_existing=True)
+        job_name=_job_label(record),
+        module=__name__,
+        func="run_download_job",
+        kwargs={
+            "result_id": result_id,
+            "search_id": search_id,
+            "authority": authority,
+            "provider": getattr(record["subtitle"], "provider_name", None),
+            "filename": _filename(record),
+        },
+        retryable=True,
+        return_existing=True,
+    )
 
 
 def _store_ticket(job_id, scope, artifact):
@@ -566,18 +659,34 @@ def fetch_ticket(job_id, *, authority: ResultAuthority) -> tuple[bytes, str]:
 def _fail(error, provider, filename):
     """Log one classified WARNING and end the job with the reason the user sees."""
     from app.jobs_queue import JobFailed
+
     failure = classify_failure(error)
-    logging.warning("Discover download failed: reason=%s provider=%s filename=%s: %s",
-                    failure.reason, provider, filename, failure.detail or type(error).__name__,
-                    exc_info=logging.getLogger().isEnabledFor(logging.DEBUG))
+    logging.warning(
+        "Discover download failed: reason=%s provider=%s filename=%s: %s",
+        failure.reason,
+        provider,
+        filename,
+        failure.detail or type(error).__name__,
+        exc_info=logging.getLogger().isEnabledFor(logging.DEBUG),
+    )
     # A retry repeats the same checks and the same file, so it is only offered
     # when something outside the result could have changed.
-    raise JobFailed(failure.message, reason=failure.reason, retryable=failure.retryable,
-                    returned_value={"ticket": None, "filename": filename, "reason": failure.reason,
-                                    "message": failure.message}) from None
+    raise JobFailed(
+        failure.message,
+        reason=failure.reason,
+        retryable=failure.retryable,
+        returned_value={
+            "ticket": None,
+            "filename": filename,
+            "reason": failure.reason,
+            "message": failure.message,
+        },
+    ) from None
 
 
-def run_download_job(result_id, search_id, authority, provider=None, filename=None, job_id=None):
+def run_download_job(
+    result_id, search_id, authority, provider=None, filename=None, job_id=None
+):
     """The job body: fetch the exact result and keep its file for the ticket.
 
     It re-runs every handle, scope and copy check itself, because the reader's
@@ -586,29 +695,55 @@ def run_download_job(result_id, search_id, authority, provider=None, filename=No
     so the log can name it even when the handle has expired since.
     """
     from app.jobs_queue import jobs_queue
+
     try:
-        artifact = _artifact(result_id, search_id, authority, wait_seconds=JOB_WAIT_SECONDS)
+        artifact = _artifact(
+            result_id, search_id, authority, wait_seconds=JOB_WAIT_SECONDS
+        )
         if not authority.is_current():
             raise UnauthorizedResultError("Authentication changed")
     except Exception as error:
         _fail(error, provider, filename)
     # Stop in the drawer only flags the job; honour it before offering Save.
     # This raises JobCancelled, which the queue records as cancelled.
-    jobs_queue.update_job_progress(job_id=job_id, progress_message="Keeping the file for saving")
+    jobs_queue.update_job_progress(
+        job_id=job_id, progress_message="Keeping the file for saving"
+    )
     try:
         _store_ticket(job_id, authority.scope, artifact)
     except Exception as error:
         _fail(error, provider, filename)
-    jobs_queue.update_job_progress(job_id=job_id, progress_message="Ready to save", allow_cancelled=True)
-    jobs_queue.set_job_action(job_id, {"kind": "discover.save", "label": "Save", "ticket": job_id,
-                                       "filename": artifact.filename})
-    return {"ticket": job_id, "filename": artifact.filename, "size": len(artifact.content)}
+    jobs_queue.update_job_progress(
+        job_id=job_id, progress_message="Ready to save", allow_cancelled=True
+    )
+    jobs_queue.set_job_action(
+        job_id,
+        {
+            "kind": "discover.save",
+            "label": "Save",
+            "ticket": job_id,
+            "filename": artifact.filename,
+        },
+    )
+    return {
+        "ticket": job_id,
+        "filename": artifact.filename,
+        "size": len(artifact.content),
+    }
 
 
-def preview_result(result_id: str, search_id: str, *, authority: ResultAuthority) -> dict:
+def preview_result(
+    result_id: str, search_id: str, *, authority: ResultAuthority
+) -> dict:
     """Project bounded literal cues from exactly the bytes offered by download."""
     artifact = _artifact(result_id, search_id, authority)
     cues, total, truncated = _cues(artifact.content)
     _record(result_id, search_id, authority)
-    return {"result_id": result_id, "search_id": search_id, "filename": artifact.filename,
-            "cues": cues, "total_cues": total, "truncated": truncated}
+    return {
+        "result_id": result_id,
+        "search_id": search_id,
+        "filename": artifact.filename,
+        "cues": cues,
+        "total_cues": total,
+        "truncated": truncated,
+    }

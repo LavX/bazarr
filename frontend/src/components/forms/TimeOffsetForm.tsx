@@ -122,5 +122,3 @@ const TimeOffsetForm: FunctionComponent<Props> = ({ selections, onSubmit }) => {
 export const TimeOffsetModal = withModal(TimeOffsetForm, "time-offset", {
   title: "Change Time",
 });
-
-export default TimeOffsetForm;

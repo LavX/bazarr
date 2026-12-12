@@ -1,4 +1,5 @@
 """Global weekly metadata feeds, independent of local media and provider search."""
+
 from copy import deepcopy
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
@@ -80,7 +81,9 @@ def _images(config, rows):
 
 def _load(config, media_type, deadline):
     kind = {"all": "all", "movie": "movie", "series": "tv"}[media_type]
-    raw = metadata._request(config, f"/trending/{kind}/week", {"language": config.locale, "page": 1})
+    raw = metadata._request(
+        config, f"/trending/{kind}/week", {"language": config.locale, "page": 1}
+    )
     rows = raw.get("results")
     if not isinstance(rows, list):
         raise metadata.UpstreamFailure()
@@ -100,15 +103,32 @@ def _load(config, media_type, deadline):
             raise metadata.UpstreamFailure()
         adapted = dict(row)
         if row_kind == "tv":
-            adapted.update(title=row.get("name"), release_date=row.get("first_air_date"))
+            adapted.update(
+                title=row.get("name"), release_date=row.get("first_air_date")
+            )
         title = metadata._movie(adapted, images)
         source_id = f"tmdb:{'show' if row_kind == 'tv' else 'movie'}:{title['id']}"
         if source_id in seen:
             continue
         seen.add(source_id)
-        items.append({"source_id": source_id, "id": title["id"], "rank": rank,
-                      "media_type": "series" if row_kind == "tv" else "movie",
-                      **{key: title[key] for key in ("title", "year", "overview", "poster_url", "backdrop_url")}})
+        items.append(
+            {
+                "source_id": source_id,
+                "id": title["id"],
+                "rank": rank,
+                "media_type": "series" if row_kind == "tv" else "movie",
+                **{
+                    key: title[key]
+                    for key in (
+                        "title",
+                        "year",
+                        "overview",
+                        "poster_url",
+                        "backdrop_url",
+                    )
+                },
+            }
+        )
     return items
 
 
@@ -116,20 +136,36 @@ def _fetch(key, config, media_type, job):
     try:
         items = _load(config, media_type, job.deadline)
         stored = time.monotonic()
-        if stored >= job.deadline or metadata.configuration().revision != config.revision:
+        if (
+            stored >= job.deadline
+            or metadata.configuration().revision != config.revision
+        ):
             raise metadata.UpstreamFailure()
         fetched = _now()
         with _lock:
-            _cache[key] = {"items": items, "time": stored, "fetched_at": fetched.isoformat(),
-                           "expires_at": (fetched + timedelta(seconds=FRESH_SECONDS)).isoformat(),
-                           "stale_until": (fetched + timedelta(seconds=STALE_SECONDS)).isoformat(),
-                           "retry_at": 0, "failure": None}
+            _cache[key] = {
+                "items": items,
+                "time": stored,
+                "fetched_at": fetched.isoformat(),
+                "expires_at": (fetched + timedelta(seconds=FRESH_SECONDS)).isoformat(),
+                "stale_until": (fetched + timedelta(seconds=STALE_SECONDS)).isoformat(),
+                "retry_at": 0,
+                "failure": None,
+            }
         job.status = "live"
     except Exception as error:
-        job.status = error.status if isinstance(error, metadata.UpstreamFailure) else "unavailable"
+        job.status = (
+            error.status
+            if isinstance(error, metadata.UpstreamFailure)
+            else "unavailable"
+        )
         with _lock:
             previous = _cache.get(key, {})
-            _cache[key] = {**previous, "retry_at": time.monotonic() + RETRY_SECONDS, "failure": job.status}
+            _cache[key] = {
+                **previous,
+                "retry_at": time.monotonic() + RETRY_SECONDS,
+                "failure": job.status,
+            }
     finally:
         with _lock:
             _jobs.pop(key, None)
@@ -148,26 +184,50 @@ def trending(media_type="all"):
     config = metadata.configuration()
     key = ("tmdb", config.revision, config.locale, "trending", "week", media_type, 1)
     attempted = _now().isoformat()
-    result = {"source": "tmdb", "period": "week", "scope": "global", "media_type": media_type,
-              "revision": config.revision, "locale": config.locale, "configured": bool(config.token),
-              "status": "unconfigured", "service_status": None, "items": [], "fetched_at": None,
-              "expires_at": None, "stale_until": None, "last_success": None, "attempted_at": attempted}
+    result = {
+        "source": "tmdb",
+        "period": "week",
+        "scope": "global",
+        "media_type": media_type,
+        "revision": config.revision,
+        "locale": config.locale,
+        "configured": bool(config.token),
+        "status": "unconfigured",
+        "service_status": None,
+        "items": [],
+        "fetched_at": None,
+        "expires_at": None,
+        "stale_until": None,
+        "last_success": None,
+        "attempted_at": attempted,
+    }
     if not config.token:
         return result
     creator = False
     with _lock:
         previous = _cache.get(key, {})
-        fresh = "time" in previous and time.monotonic() < previous["time"] + FRESH_SECONDS
+        fresh = (
+            "time" in previous and time.monotonic() < previous["time"] + FRESH_SECONDS
+        )
         job = _jobs.get(key)
-        if not fresh and time.monotonic() >= previous.get("retry_at", 0) and job is None and len(_jobs) < MAX_JOBS:
+        if (
+            not fresh
+            and time.monotonic() >= previous.get("retry_at", 0)
+            and job is None
+            and len(_jobs) < MAX_JOBS
+        ):
             job = _Job(deadline)
             _jobs[key] = job
             creator = True
         elif not fresh and job is None and len(_jobs) >= MAX_JOBS:
             result["retry_after_ms"] = 1000
     if creator:
-        worker = threading.Thread(target=_fetch, args=(key, config, media_type, job), daemon=True,
-                                  name="discover-trending")
+        worker = threading.Thread(
+            target=_fetch,
+            args=(key, config, media_type, job),
+            daemon=True,
+            name="discover-trending",
+        )
         try:
             worker.start()
         except RuntimeError:
@@ -178,15 +238,33 @@ def trending(media_type="all"):
         job.done.wait(max(0, deadline - time.monotonic()))
     current = metadata.configuration()
     if current.revision != config.revision:
-        return {**result, "revision": current.revision, "locale": current.locale,
-                "configured": bool(current.token), "status": "unavailable" if current.token else "unconfigured"}
+        return {
+            **result,
+            "revision": current.revision,
+            "locale": current.locale,
+            "configured": bool(current.token),
+            "status": "unavailable" if current.token else "unconfigured",
+        }
     with _lock:
         entry = deepcopy(_cache.get(key, {}))
-    status = "cached" if fresh else (job.status if job and job.done.is_set() else entry.get("failure") or "unavailable")
+    status = (
+        "cached"
+        if fresh
+        else (
+            job.status
+            if job and job.done.is_set()
+            else entry.get("failure") or "unavailable"
+        )
+    )
     usable = "time" in entry and time.monotonic() < entry["time"] + STALE_SECONDS
     result.update(status=status, last_success=entry.get("fetched_at"))
     if usable and status != "authentication_failed":
-        result.update({key: entry[key] for key in ("items", "fetched_at", "expires_at", "stale_until")})
+        result.update(
+            {
+                key: entry[key]
+                for key in ("items", "fetched_at", "expires_at", "stale_until")
+            }
+        )
         result["status"] = "live" if status == "live" and creator else "cached"
         result["service_status"] = "unavailable" if status == "unavailable" else None
         if not result["items"]:
@@ -211,17 +289,31 @@ def _digital_progress(job, items, coverage):
         previous = job.payload or {}
         fetched = _now()
         job.payload = {
-            "items": sorted(deepcopy(items), key=lambda item: (-date.fromisoformat(item["release_date"]).toordinal(), item["id"])),
+            "items": sorted(
+                deepcopy(items),
+                key=lambda item: (
+                    -date.fromisoformat(item["release_date"]).toordinal(),
+                    item["id"],
+                ),
+            ),
             "coverage": deepcopy(coverage),
             "time": previous.get("time", time.monotonic()),
             "fetched_at": previous.get("fetched_at", fetched.isoformat()),
-            "expires_at": previous.get("expires_at", (fetched + timedelta(seconds=FRESH_SECONDS)).isoformat()),
-            "stale_until": previous.get("stale_until", (fetched + timedelta(seconds=STALE_SECONDS)).isoformat()),
+            "expires_at": previous.get(
+                "expires_at", (fetched + timedelta(seconds=FRESH_SECONDS)).isoformat()
+            ),
+            "stale_until": previous.get(
+                "stale_until", (fetched + timedelta(seconds=STALE_SECONDS)).isoformat()
+            ),
         }
 
 
 def _regional_release(raw, identity, region, start, end):
-    if raw.get("id") != identity or type(raw.get("id")) is not int or not isinstance(raw.get("results"), list):
+    if (
+        raw.get("id") != identity
+        or type(raw.get("id")) is not int
+        or not isinstance(raw.get("results"), list)
+    ):
         raise metadata.UpstreamFailure()
     found = False
     qualifying = []
@@ -235,13 +327,20 @@ def _regional_release(raw, identity, region, start, end):
         if not isinstance(records, list):
             raise metadata.UpstreamFailure()
         for record in records:
-            if not isinstance(record, dict) or type(record.get("type")) is not int or record["type"] not in range(1, 7):
+            if (
+                not isinstance(record, dict)
+                or type(record.get("type")) is not int
+                or record["type"] not in range(1, 7)
+            ):
                 raise metadata.UpstreamFailure()
             if record["type"] != 4:
                 continue
             value = record.get("release_date")
             try:
-                if not isinstance(value, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})?)?", value):
+                if not isinstance(value, str) or not re.fullmatch(
+                    r"\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})?)?",
+                    value,
+                ):
                     raise ValueError()
                 datetime.fromisoformat(value)
                 day = date.fromisoformat(value[:10])
@@ -255,18 +354,33 @@ def _regional_release(raw, identity, region, start, end):
 
 
 def _load_digital(config, region, start, end, job):
-    raw = metadata._request(config, "/discover/movie", {
-        "language": config.locale, "region": region, "with_release_type": 4,
-        "release_date.gte": start.isoformat(), "release_date.lte": end.isoformat(),
-        "sort_by": "popularity.desc", "page": 1,
-    })
+    raw = metadata._request(
+        config,
+        "/discover/movie",
+        {
+            "language": config.locale,
+            "region": region,
+            "with_release_type": 4,
+            "release_date.gte": start.isoformat(),
+            "release_date.lte": end.isoformat(),
+            "sort_by": "popularity.desc",
+            "page": 1,
+        },
+    )
     rows = raw.get("results")
     if not isinstance(rows, list):
         raise metadata.UpstreamFailure()
-    coverage = {"candidate_limit": MAX_ITEMS, "candidates": 0, "checked": 0,
-                "missing_region": 0, "failed": 0,
-                "truncated": len(rows) > MAX_ITEMS or type(raw.get("total_pages")) is not int or raw["total_pages"] not in (0, 1),
-                "complete": False}
+    coverage = {
+        "candidate_limit": MAX_ITEMS,
+        "candidates": 0,
+        "checked": 0,
+        "missing_region": 0,
+        "failed": 0,
+        "truncated": len(rows) > MAX_ITEMS
+        or type(raw.get("total_pages")) is not int
+        or raw["total_pages"] not in (0, 1),
+        "complete": False,
+    }
     candidates = {}
     rejected = set()
     unidentified = 0
@@ -303,16 +417,41 @@ def _load_digital(config, region, start, end, job):
             if qualified:
                 day, original = qualified
                 title = metadata._movie(row, images)
-                items.append({**{key: title[key] for key in ("source_id", "id", "media_type", "title", "year", "overview", "poster_url", "backdrop_url")},
-                              "region": region, "release_type": "digital", "release_date": day,
-                              "provenance": {"source": "tmdb", "path": f"/movie/{identity}/release_dates",
-                                             "region": region, "type": 4, "release_date": original}})
+                items.append(
+                    {
+                        **{
+                            key: title[key]
+                            for key in (
+                                "source_id",
+                                "id",
+                                "media_type",
+                                "title",
+                                "year",
+                                "overview",
+                                "poster_url",
+                                "backdrop_url",
+                            )
+                        },
+                        "region": region,
+                        "release_type": "digital",
+                        "release_date": day,
+                        "provenance": {
+                            "source": "tmdb",
+                            "path": f"/movie/{identity}/release_dates",
+                            "region": region,
+                            "type": 4,
+                            "release_date": original,
+                        },
+                    }
+                )
         except metadata.UpstreamFailure as error:
             if error.status == "authentication_failed":
                 raise
             coverage["failed"] += 1
         _digital_progress(job, items, coverage)
-    coverage["complete"] = not (coverage["truncated"] or coverage["missing_region"] or coverage["failed"])
+    coverage["complete"] = not (
+        coverage["truncated"] or coverage["missing_region"] or coverage["failed"]
+    )
     _digital_progress(job, items, coverage)
 
 
@@ -323,21 +462,44 @@ def _seal_digital(key, job, status):
     job.sealed = True
     previous = _cache.get(key, {})
     payload = deepcopy(job.payload)
-    if payload is not None and status != "authentication_failed" and not job.admission_failed:
+    if (
+        payload is not None
+        and status != "authentication_failed"
+        and not job.admission_failed
+    ):
         coverage = payload["coverage"]
-        coverage["failed"] = max(coverage["failed"], coverage["candidates"] - coverage["checked"])
-        coverage["complete"] = not (coverage["failed"] or coverage["missing_region"] or coverage["truncated"])
-        _cache[key] = {**payload, "failure": None,
-                       "service_status": "unavailable" if status == "unavailable" or coverage["failed"] else None,
-                       "retry_at": time.monotonic() + PARTIAL_SECONDS if coverage["failed"] else 0}
+        coverage["failed"] = max(
+            coverage["failed"], coverage["candidates"] - coverage["checked"]
+        )
+        coverage["complete"] = not (
+            coverage["failed"] or coverage["missing_region"] or coverage["truncated"]
+        )
+        _cache[key] = {
+            **payload,
+            "failure": None,
+            "service_status": "unavailable"
+            if status == "unavailable" or coverage["failed"]
+            else None,
+            "retry_at": time.monotonic() + PARTIAL_SECONDS if coverage["failed"] else 0,
+        }
         job.status = "live"
     else:
         status = "unavailable" if status == "live" else status
         # Failure coverage belongs to this attempt, not the retained payload.
         # Never promote failed admission timestamps into a successful cache age.
-        failure_coverage = payload["coverage"] if payload is not None and job.admission_failed and status != "authentication_failed" else None
-        _cache[key] = {**previous, "failure": status, "failure_coverage": failure_coverage,
-                       "retry_at": time.monotonic() + RETRY_SECONDS}
+        failure_coverage = (
+            payload["coverage"]
+            if payload is not None
+            and job.admission_failed
+            and status != "authentication_failed"
+            else None
+        )
+        _cache[key] = {
+            **previous,
+            "failure": status,
+            "failure_coverage": failure_coverage,
+            "retry_at": time.monotonic() + RETRY_SECONDS,
+        }
         job.status = status
 
 
@@ -346,7 +508,11 @@ def _fetch_digital(key, config, region, start, end, job):
     try:
         _load_digital(config, region, start, end, job)
     except Exception as error:
-        status = error.status if isinstance(error, metadata.UpstreamFailure) else "unavailable"
+        status = (
+            error.status
+            if isinstance(error, metadata.UpstreamFailure)
+            else "unavailable"
+        )
     finally:
         current = metadata.configuration()
         with _lock:
@@ -367,6 +533,7 @@ def digital_releases(region="US", today=None):
     failures. The caller and all hydration share one 12-second budget.
     """
     from babelfish import Country
+
     try:
         if not isinstance(region, str) or not re.fullmatch(r"[A-Z]{2}", region):
             raise ValueError()
@@ -379,24 +546,62 @@ def digital_releases(region="US", today=None):
     start = end - timedelta(days=29)
     deadline = time.monotonic() + CALL_SECONDS
     config = metadata.configuration()
-    key = ("tmdb", config.revision, config.locale, "digital", region, start.isoformat(), end.isoformat(), 4, 1)
-    result = {"source": "tmdb", "region": region, "release_type": "digital",
-              "window": {"start": start.isoformat(), "end": end.isoformat()},
-              "revision": config.revision, "locale": config.locale, "configured": bool(config.token),
-              "status": "unconfigured", "service_status": None, "items": [],
-              "coverage": {"candidate_limit": MAX_ITEMS, "candidates": 0, "checked": 0,
-                           "missing_region": 0, "failed": 0, "truncated": False, "complete": False},
-              "fetched_at": None, "expires_at": None, "stale_until": None, "last_success": None,
-              "attempted_at": _now().isoformat()}
+    key = (
+        "tmdb",
+        config.revision,
+        config.locale,
+        "digital",
+        region,
+        start.isoformat(),
+        end.isoformat(),
+        4,
+        1,
+    )
+    result = {
+        "source": "tmdb",
+        "region": region,
+        "release_type": "digital",
+        "window": {"start": start.isoformat(), "end": end.isoformat()},
+        "revision": config.revision,
+        "locale": config.locale,
+        "configured": bool(config.token),
+        "status": "unconfigured",
+        "service_status": None,
+        "items": [],
+        "coverage": {
+            "candidate_limit": MAX_ITEMS,
+            "candidates": 0,
+            "checked": 0,
+            "missing_region": 0,
+            "failed": 0,
+            "truncated": False,
+            "complete": False,
+        },
+        "fetched_at": None,
+        "expires_at": None,
+        "stale_until": None,
+        "last_success": None,
+        "attempted_at": _now().isoformat(),
+    }
     if not config.token:
         return result
     creator = False
     with _lock:
         previous = _cache.get(key, {})
-        fresh = ("time" in previous and not previous.get("failure")
-                 and time.monotonic() < previous["time"] + (PARTIAL_SECONDS if previous.get("service_status") else FRESH_SECONDS))
+        fresh = (
+            "time" in previous
+            and not previous.get("failure")
+            and time.monotonic()
+            < previous["time"]
+            + (PARTIAL_SECONDS if previous.get("service_status") else FRESH_SECONDS)
+        )
         job = _jobs.get(key)
-        if not fresh and time.monotonic() >= previous.get("retry_at", 0) and job is None and len(_jobs) < MAX_JOBS:
+        if (
+            not fresh
+            and time.monotonic() >= previous.get("retry_at", 0)
+            and job is None
+            and len(_jobs) < MAX_JOBS
+        ):
             job = _DigitalJob(deadline)
             _jobs[key] = job
             creator = True
@@ -404,8 +609,12 @@ def digital_releases(region="US", today=None):
             result["retry_after_ms"] = 1000
     if creator:
         try:
-            threading.Thread(target=_fetch_digital, args=(key, config, region, start, end, job),
-                             daemon=True, name="discover-digital").start()
+            threading.Thread(
+                target=_fetch_digital,
+                args=(key, config, region, start, end, job),
+                daemon=True,
+                name="discover-digital",
+            ).start()
         except RuntimeError:
             with _lock:
                 _seal_digital(key, job, "unavailable")
@@ -415,20 +624,47 @@ def digital_releases(region="US", today=None):
         job.done.wait(max(0, deadline - time.monotonic()))
     current = metadata.configuration()
     if current.revision != config.revision:
-        return {**result, "revision": current.revision, "locale": current.locale,
-                "configured": bool(current.token), "status": "unavailable" if current.token else "unconfigured"}
+        return {
+            **result,
+            "revision": current.revision,
+            "locale": current.locale,
+            "configured": bool(current.token),
+            "status": "unavailable" if current.token else "unconfigured",
+        }
     with _lock:
         if job and not job.done.is_set() and time.monotonic() >= job.deadline:
             _seal_digital(key, job, "unavailable")
         entry = deepcopy(_cache.get(key, {}))
-    status = entry.get("failure") or ("live" if creator and job and job.status == "live" else "cached")
+    status = entry.get("failure") or (
+        "live" if creator and job and job.status == "live" else "cached"
+    )
     usable = "time" in entry and time.monotonic() < entry["time"] + STALE_SECONDS
-    result.update(status=status if status != "cached" else "unavailable", last_success=entry.get("fetched_at"))
+    result.update(
+        status=status if status != "cached" else "unavailable",
+        last_success=entry.get("fetched_at"),
+    )
     if usable and status != "authentication_failed":
-        result.update({name: entry[name] for name in ("items", "coverage", "fetched_at", "expires_at", "stale_until")})
-        result["status"] = ("live" if status == "live" else "cached") if entry["items"] else "empty"
-        result["service_status"] = "unavailable" if status == "unavailable" else entry.get("service_status")
-    elif status != "authentication_failed" and entry.get("failure_coverage") is not None:
+        result.update(
+            {
+                name: entry[name]
+                for name in (
+                    "items",
+                    "coverage",
+                    "fetched_at",
+                    "expires_at",
+                    "stale_until",
+                )
+            }
+        )
+        result["status"] = (
+            ("live" if status == "live" else "cached") if entry["items"] else "empty"
+        )
+        result["service_status"] = (
+            "unavailable" if status == "unavailable" else entry.get("service_status")
+        )
+    elif (
+        status != "authentication_failed" and entry.get("failure_coverage") is not None
+    ):
         result.update(coverage=entry["failure_coverage"], service_status="unavailable")
     return result
 
@@ -447,11 +683,21 @@ class _RecentJob(_Job):
 
 
 def _recent_coverage():
-    return {"show_limit": RECENT_SHOWS, "shows": 0, "shows_checked": 0,
-            "season_limit": RECENT_SEASONS, "seasons": 0, "seasons_checked": 0,
-            "episode_limit": RECENT_RECORDS, "output_limit": RECENT_OUTPUT,
-            "episodes_checked": 0, "missing_dates": 0, "failed": 0,
-            "truncated": False, "complete": False}
+    return {
+        "show_limit": RECENT_SHOWS,
+        "shows": 0,
+        "shows_checked": 0,
+        "season_limit": RECENT_SEASONS,
+        "seasons": 0,
+        "seasons_checked": 0,
+        "episode_limit": RECENT_RECORDS,
+        "output_limit": RECENT_OUTPUT,
+        "episodes_checked": 0,
+        "missing_dates": 0,
+        "failed": 0,
+        "truncated": False,
+        "complete": False,
+    }
 
 
 def _recent_deadline(job):
@@ -471,13 +717,21 @@ def _recent_record(config, path, job, coverage, admit):
     freshness window without even reaching the source again.
     """
     _recent_deadline(job)
+
     def load():
         _recent_deadline(job)
-        raw = metadata._request(config, path, {"language": config.locale, **({"page": 1} if "trending" in path else {})})
+        raw = metadata._request(
+            config,
+            path,
+            {"language": config.locale, **({"page": 1} if "trending" in path else {})},
+        )
         _recent_deadline(job)
         admit(raw)
         return raw
-    raw, status, fetched, availability, _valid_until = metadata._cached(config, ("recent-source", path), load)
+
+    raw, status, fetched, availability, _valid_until = metadata._cached(
+        config, ("recent-source", path), load
+    )
     _recent_deadline(job)
     fetched = datetime.fromisoformat(fetched)
     job.source_time = min(job.source_time or fetched, fetched)
@@ -492,11 +746,20 @@ def _recent_progress(job, items, coverage):
         fetched = job.source_time or _now()
         # Composition does not make an older source observation newer.
         age = max(0, (_now() - fetched).total_seconds())
-        job.payload = {"items": sorted(deepcopy(items), key=lambda item: (-date.fromisoformat(item["air_date"]).toordinal(), item["source_id"])),
-                       "coverage": deepcopy(coverage), "time": time.monotonic() - age,
-                       "fetched_at": fetched.isoformat(),
-                       "expires_at": (fetched + timedelta(seconds=FRESH_SECONDS)).isoformat(),
-                       "stale_until": (fetched + timedelta(seconds=STALE_SECONDS)).isoformat()}
+        job.payload = {
+            "items": sorted(
+                deepcopy(items),
+                key=lambda item: (
+                    -date.fromisoformat(item["air_date"]).toordinal(),
+                    item["source_id"],
+                ),
+            ),
+            "coverage": deepcopy(coverage),
+            "time": time.monotonic() - age,
+            "fetched_at": fetched.isoformat(),
+            "expires_at": (fetched + timedelta(seconds=FRESH_SECONDS)).isoformat(),
+            "stale_until": (fetched + timedelta(seconds=STALE_SECONDS)).isoformat(),
+        }
 
 
 def _recent_trending_shape(raw):
@@ -505,15 +768,24 @@ def _recent_trending_shape(raw):
 
 
 def _recent_show_shape(raw, identity):
-    if (not isinstance(raw, dict) or type(raw.get("id")) is not int or raw["id"] != identity
-            or not isinstance(raw.get("seasons"), list)):
+    if (
+        not isinstance(raw, dict)
+        or type(raw.get("id")) is not int
+        or raw["id"] != identity
+        or not isinstance(raw.get("seasons"), list)
+    ):
         raise metadata.UpstreamFailure()
 
 
 def _recent_season_shape(raw, season, season_id):
-    if (not isinstance(raw, dict) or type(raw.get("id")) is not int or raw["id"] != season_id
-            or type(raw.get("season_number")) is not int or raw["season_number"] != season
-            or not isinstance(raw.get("episodes"), list)):
+    if (
+        not isinstance(raw, dict)
+        or type(raw.get("id")) is not int
+        or raw["id"] != season_id
+        or type(raw.get("season_number")) is not int
+        or raw["season_number"] != season
+        or not isinstance(raw.get("episodes"), list)
+    ):
         raise metadata.UpstreamFailure()
 
 
@@ -522,20 +794,28 @@ def _recent_shows(config, job, coverage):
     key = ("tmdb", config.revision, config.locale, "trending", "week", "series", 1)
     with _lock:
         entry = deepcopy(_cache.get(key, {}))
-    if ("time" in entry and not entry.get("failure")
-            and time.monotonic() < entry["time"] + FRESH_SECONDS):
+    if (
+        "time" in entry
+        and not entry.get("failure")
+        and time.monotonic() < entry["time"] + FRESH_SECONDS
+    ):
         job.source_time = datetime.fromisoformat(entry["fetched_at"])
         coverage["truncated"] = True  # That DTO does not establish pagination.
         # The homepage feed already resolved these posters, so there is no
         # artwork left to hydrate on this path.
         return entry["items"], {}
-    raw = _recent_record(config, "/trending/tv/week", job, coverage, _recent_trending_shape)
+    raw = _recent_record(
+        config, "/trending/tv/week", job, coverage, _recent_trending_shape
+    )
     # After the cache as well as before it, matching the show and season paths.
     # The key has one producer today, which is not an invariant worth resting on.
     _recent_trending_shape(raw)
     rows = raw["results"]
-    coverage["truncated"] = (len(rows) > MAX_ITEMS or type(raw.get("total_pages")) is not int
-                             or raw["total_pages"] not in (0, 1))
+    coverage["truncated"] = (
+        len(rows) > MAX_ITEMS
+        or type(raw.get("total_pages")) is not int
+        or raw["total_pages"] not in (0, 1)
+    )
     shows = {}
     artwork = {}
     rejected = set()
@@ -592,8 +872,11 @@ def _recent_seasons(raw, identity, coverage):
     coverage["truncated"] |= len(rows) > RECENT_RECORDS
     seasons = {}
     for row in rows[:RECENT_RECORDS]:
-        if (not isinstance(row, dict) or not metadata._positive_id(row.get("id"))
-                or not metadata._number(row.get("season_number"))):
+        if (
+            not isinstance(row, dict)
+            or not metadata._positive_id(row.get("id"))
+            or not metadata._number(row.get("season_number"))
+        ):
             coverage["failed"] += 1
             continue
         number = row["season_number"]
@@ -601,7 +884,7 @@ def _recent_seasons(raw, identity, coverage):
             coverage["failed"] += 1
         seasons.setdefault(number, row["id"])
     numbers = sorted((number for number in seasons if number != 0), reverse=True)
-    chosen = numbers[:RECENT_SEASONS - (0 in seasons)] + ([0] if 0 in seasons else [])
+    chosen = numbers[: RECENT_SEASONS - (0 in seasons)] + ([0] if 0 in seasons else [])
     coverage["truncated"] |= len(chosen) < len(seasons)
     return [(number, seasons[number]) for number in chosen]
 
@@ -616,7 +899,9 @@ def _recent_episodes(raw, show, season, season_id, start, end, coverage):
     for row in rows[:RECENT_RECORDS]:
         coverage["episodes_checked"] += 1
         try:
-            item = metadata._source_episode(row, str(show["id"]), str(season), season_id)
+            item = metadata._source_episode(
+                row, str(show["id"]), str(season), season_id
+            )
         except metadata.UpstreamFailure:
             coverage["failed"] += 1
             continue
@@ -637,11 +922,22 @@ def _recent_episodes(raw, show, season, season_id, start, end, coverage):
             continue
         if not start.isoformat() <= item["air_date"] <= end.isoformat():
             continue
-        result.append({**item, "show_title": show["title"], "show_year": show["year"],
-                       "poster_url": show["poster_url"],
-                       "identity_status": "conflict" if identity in conflicts else "unverified",
-                       "provenance": {"source": "tmdb", "path": f"/tv/{show['id']}/season/{season}",
-                                      "air_date": item["air_date"]}})
+        result.append(
+            {
+                **item,
+                "show_title": show["title"],
+                "show_year": show["year"],
+                "poster_url": show["poster_url"],
+                "identity_status": "conflict"
+                if identity in conflicts
+                else "unverified",
+                "provenance": {
+                    "source": "tmdb",
+                    "path": f"/tv/{show['id']}/season/{season}",
+                    "air_date": item["air_date"],
+                },
+            }
+        )
     return result
 
 
@@ -653,14 +949,21 @@ def _load_recent(config, start, end, job):
     # Before the seasons, so the episodes a partially covered run does collect
     # carry their show's poster. Hydration is still optional: it resolves at
     # most one cached configuration request and never discards a show.
-    _recent_artwork(config, job, {show["id"]: show for show in shows[:RECENT_SHOWS]}, artwork)
+    _recent_artwork(
+        config, job, {show["id"]: show for show in shows[:RECENT_SHOWS]}, artwork
+    )
     items = {}
     _recent_progress(job, [], coverage)
     for show in shows[:RECENT_SHOWS]:
         _recent_deadline(job)
         try:
-            raw = _recent_record(config, f"/tv/{show['id']}", job, coverage,
-                                 lambda body: _recent_show_shape(body, show["id"]))
+            raw = _recent_record(
+                config,
+                f"/tv/{show['id']}",
+                job,
+                coverage,
+                lambda body: _recent_show_shape(body, show["id"]),
+            )
             seasons = _recent_seasons(raw, show["id"], coverage)
             coverage["shows_checked"] += 1
         except metadata.UpstreamFailure as error:
@@ -673,9 +976,16 @@ def _load_recent(config, start, end, job):
         for number, identity in seasons:
             _recent_deadline(job)
             try:
-                raw = _recent_record(config, f"/tv/{show['id']}/season/{number}", job, coverage,
-                                     lambda body: _recent_season_shape(body, number, identity))
-                records = _recent_episodes(raw, show, number, identity, start, end, coverage)
+                raw = _recent_record(
+                    config,
+                    f"/tv/{show['id']}/season/{number}",
+                    job,
+                    coverage,
+                    lambda body: _recent_season_shape(body, number, identity),
+                )
+                records = _recent_episodes(
+                    raw, show, number, identity, start, end, coverage
+                )
                 coverage["seasons_checked"] += 1
                 for item in records:
                     old = items.get(item["source_id"])
@@ -691,11 +1001,15 @@ def _load_recent(config, start, end, job):
                     raise
                 coverage["failed"] += 1
             _recent_progress(job, list(items.values()), coverage)
-    coverage["complete"] = not (coverage["truncated"] or coverage["failed"] or coverage["missing_dates"])
+    coverage["complete"] = not (
+        coverage["truncated"] or coverage["failed"] or coverage["missing_dates"]
+    )
     # Once more for a show whose poster the earlier pass could not resolve, and
     # then carry whatever each show ended up with onto its episodes, whichever
     # producer resolved it, never overwriting an item's own poster with nothing.
-    _recent_artwork(config, job, {show["id"]: show for show in shows[:RECENT_SHOWS]}, artwork)
+    _recent_artwork(
+        config, job, {show["id"]: show for show in shows[:RECENT_SHOWS]}, artwork
+    )
     by_show = {show["id"]: show for show in shows}
     for item in items.values():
         poster = (by_show.get(item["show_id"]) or {}).get("poster_url")
@@ -711,25 +1025,33 @@ def _seal_recent(key, job, status):
     previous = _cache.get(key, {})
     payload = deepcopy(job.payload)
     # A wholly failed hydration is not a newer successful empty observation.
-    usable_progress = payload is not None and (payload["coverage"]["seasons_checked"]
-                                               or (status == "live" and not payload["coverage"]["failed"]))
+    usable_progress = payload is not None and (
+        payload["coverage"]["seasons_checked"]
+        or (status == "live" and not payload["coverage"]["failed"])
+    )
     if usable_progress and status != "authentication_failed":
         coverage = payload["coverage"]
         if status != "live":
             coverage["failed"] += 1
             coverage["complete"] = False
-        _cache[key] = {**payload, "failure": None,
-                       "service_status": "unavailable" if coverage["failed"] else None,
-                       "retry_at": time.monotonic() + PARTIAL_SECONDS if coverage["failed"] else 0}
+        _cache[key] = {
+            **payload,
+            "failure": None,
+            "service_status": "unavailable" if coverage["failed"] else None,
+            "retry_at": time.monotonic() + PARTIAL_SECONDS if coverage["failed"] else 0,
+        }
         job.status = "live"
     else:
         failure_coverage = deepcopy(payload["coverage"]) if payload else None
         if failure_coverage is not None:
             failure_coverage["failed"] = max(1, failure_coverage["failed"])
             failure_coverage["complete"] = False
-        _cache[key] = {**previous, "failure": status if status != "live" else "unavailable",
-                       "failure_coverage": failure_coverage,
-                       "retry_at": time.monotonic() + RETRY_SECONDS}
+        _cache[key] = {
+            **previous,
+            "failure": status if status != "live" else "unavailable",
+            "failure_coverage": failure_coverage,
+            "retry_at": time.monotonic() + RETRY_SECONDS,
+        }
         job.status = _cache[key]["failure"]
 
 
@@ -738,7 +1060,11 @@ def _fetch_recent(key, config, start, end, job):
     try:
         _load_recent(config, start, end, job)
     except Exception as error:
-        status = error.status if isinstance(error, metadata.UpstreamFailure) else "unavailable"
+        status = (
+            error.status
+            if isinstance(error, metadata.UpstreamFailure)
+            else "unavailable"
+        )
     finally:
         current = metadata.configuration()
         with _lock:
@@ -765,22 +1091,52 @@ def recent_episodes(today=None):
     start = end - timedelta(days=29)
     config = metadata.configuration()
     deadline = time.monotonic() + CALL_SECONDS
-    key = ("tmdb", config.revision, config.locale, "recent-episodes", "week", start.isoformat(), end.isoformat())
-    result = {"source": "tmdb", "period": "week", "scope": "trending_shows",
-              "window": {"start": start.isoformat(), "end": end.isoformat()},
-              "revision": config.revision, "locale": config.locale, "configured": bool(config.token),
-              "status": "unconfigured", "service_status": None, "items": [], "coverage": _recent_coverage(),
-              "fetched_at": None, "expires_at": None, "stale_until": None, "last_success": None,
-              "attempted_at": _now().isoformat()}
+    key = (
+        "tmdb",
+        config.revision,
+        config.locale,
+        "recent-episodes",
+        "week",
+        start.isoformat(),
+        end.isoformat(),
+    )
+    result = {
+        "source": "tmdb",
+        "period": "week",
+        "scope": "trending_shows",
+        "window": {"start": start.isoformat(), "end": end.isoformat()},
+        "revision": config.revision,
+        "locale": config.locale,
+        "configured": bool(config.token),
+        "status": "unconfigured",
+        "service_status": None,
+        "items": [],
+        "coverage": _recent_coverage(),
+        "fetched_at": None,
+        "expires_at": None,
+        "stale_until": None,
+        "last_success": None,
+        "attempted_at": _now().isoformat(),
+    }
     if not config.token:
         return result
     creator = False
     with _lock:
         previous = _cache.get(key, {})
-        fresh = ("time" in previous and not previous.get("failure")
-                 and time.monotonic() < previous["time"] + (PARTIAL_SECONDS if previous.get("service_status") else FRESH_SECONDS))
+        fresh = (
+            "time" in previous
+            and not previous.get("failure")
+            and time.monotonic()
+            < previous["time"]
+            + (PARTIAL_SECONDS if previous.get("service_status") else FRESH_SECONDS)
+        )
         job = _jobs.get(key)
-        if not fresh and time.monotonic() >= previous.get("retry_at", 0) and job is None and len(_jobs) < MAX_JOBS:
+        if (
+            not fresh
+            and time.monotonic() >= previous.get("retry_at", 0)
+            and job is None
+            and len(_jobs) < MAX_JOBS
+        ):
             job = _RecentJob(deadline)
             _jobs[key] = job
             creator = True
@@ -788,8 +1144,12 @@ def recent_episodes(today=None):
             result["retry_after_ms"] = 1000
     if creator:
         try:
-            threading.Thread(target=_fetch_recent, args=(key, config, start, end, job),
-                             daemon=True, name="discover-recent").start()
+            threading.Thread(
+                target=_fetch_recent,
+                args=(key, config, start, end, job),
+                daemon=True,
+                name="discover-recent",
+            ).start()
         except RuntimeError:
             with _lock:
                 _seal_recent(key, job, "unavailable")
@@ -799,19 +1159,49 @@ def recent_episodes(today=None):
         job.done.wait(max(0, deadline - time.monotonic()))
     current = metadata.configuration()
     if current.revision != config.revision:
-        return {**result, "revision": current.revision, "locale": current.locale,
-                "configured": bool(current.token), "status": "unavailable" if current.token else "unconfigured"}
+        return {
+            **result,
+            "revision": current.revision,
+            "locale": current.locale,
+            "configured": bool(current.token),
+            "status": "unavailable" if current.token else "unconfigured",
+        }
     with _lock:
         if job and not job.done.is_set() and time.monotonic() >= job.deadline:
             _seal_recent(key, job, "unavailable")
         entry = deepcopy(_cache.get(key, {}))
-    status = entry.get("failure") or ("live" if creator and job and job.status == "live" else "cached")
-    result.update(status=status if status != "cached" else "unavailable", last_success=entry.get("fetched_at"))
-    if ("time" in entry and time.monotonic() < entry["time"] + STALE_SECONDS
-            and status != "authentication_failed"):
-        result.update({name: entry[name] for name in ("items", "coverage", "fetched_at", "expires_at", "stale_until")})
-        result["status"] = ("live" if status == "live" else "cached") if entry["items"] else "empty"
-        result["service_status"] = "unavailable" if status == "unavailable" else entry.get("service_status")
-    elif status != "authentication_failed" and entry.get("failure_coverage") is not None:
+    status = entry.get("failure") or (
+        "live" if creator and job and job.status == "live" else "cached"
+    )
+    result.update(
+        status=status if status != "cached" else "unavailable",
+        last_success=entry.get("fetched_at"),
+    )
+    if (
+        "time" in entry
+        and time.monotonic() < entry["time"] + STALE_SECONDS
+        and status != "authentication_failed"
+    ):
+        result.update(
+            {
+                name: entry[name]
+                for name in (
+                    "items",
+                    "coverage",
+                    "fetched_at",
+                    "expires_at",
+                    "stale_until",
+                )
+            }
+        )
+        result["status"] = (
+            ("live" if status == "live" else "cached") if entry["items"] else "empty"
+        )
+        result["service_status"] = (
+            "unavailable" if status == "unavailable" else entry.get("service_status")
+        )
+    elif (
+        status != "authentication_failed" and entry.get("failure_coverage") is not None
+    ):
         result.update(coverage=entry["failure_coverage"], service_status="unavailable")
     return result

@@ -9,8 +9,14 @@ import time
 import warnings
 
 from logging.handlers import TimedRotatingFileHandler
-from literals import (LOG_BACKUP_COUNT_DEFAULT, LOG_BACKUP_COUNT_MAX, LOG_BACKUP_COUNT_MIN,
-                      LOG_MAX_FILE_SIZE_MB_DEFAULT, LOG_MAX_FILE_SIZE_MB_MAX, LOG_MAX_FILE_SIZE_MB_MIN)
+from literals import (
+    LOG_BACKUP_COUNT_DEFAULT,
+    LOG_BACKUP_COUNT_MAX,
+    LOG_BACKUP_COUNT_MIN,
+    LOG_MAX_FILE_SIZE_MB_DEFAULT,
+    LOG_MAX_FILE_SIZE_MB_MAX,
+    LOG_MAX_FILE_SIZE_MB_MIN,
+)
 from secret_store.scrub import scrub_text
 from utilities.central import get_log_file_path
 
@@ -26,16 +32,23 @@ fh = None
 
 class FileHandlerFormatter(logging.Formatter):
     """Formatter that removes apikey from logs."""
+
     # Bare "key=" too: 2Captcha-compatible captcha vendors carry the account
     # key as ?key=... on res.php polling, and urllib3 logs request targets.
     # "token" covers api_token, access_token and X-Plex-Token. The value runs
     # to the next delimiter (&, whitespace, a quote, the log's | or the
     # backslash of an escaped newline), so a Gemini, OpenRouter or dotted
     # token with -, _ or . in it goes whole rather than up to its first dash.
-    APIKEY_RE = re.compile(r'((?:api)?key|token)(?:=|%3D)([^\s&\'"|\\]+)', re.IGNORECASE)
-    IPv4_RE = re.compile(r'\b(?<!Failed\sauthentication\sfrom\s)(?:(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])\.)'
-                         r'{3}(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])\b')
-    PLEX_URL_RE = re.compile(r'(?:https?://)?[0-9\-]+\.[a-f0-9]+\.plex\.direct(?::\d+)?')
+    APIKEY_RE = re.compile(
+        r'((?:api)?key|token)(?:=|%3D)([^\s&\'"|\\]+)', re.IGNORECASE
+    )
+    IPv4_RE = re.compile(
+        r"\b(?<!Failed\sauthentication\sfrom\s)(?:(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])\.)"
+        r"{3}(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])\b"
+    )
+    PLEX_URL_RE = re.compile(
+        r"(?:https?://)?[0-9\-]{1,63}\.[a-f0-9]{1,63}\.plex\.direct(?::\d{1,5})?"
+    )
 
     def formatException(self, exc_info):
         """
@@ -45,42 +58,51 @@ class FileHandlerFormatter(logging.Formatter):
         return repr(result)  # or format into one line however you want to
 
     def formatApikey(self, s):
-        return re.sub(self.APIKEY_RE, r'\1=(removed)', s)
+        return re.sub(self.APIKEY_RE, r"\1=(removed)", s)
 
     def formatIPv4(self, s):
-        return re.sub(self.IPv4_RE, '***.***.***.***', s)
+        return re.sub(self.IPv4_RE, "***.***.***.***", s)
 
     def formatPlexUrl(self, s):
+        if ".plex.direct" not in s:
+            return s
+
         def sanitize_plex_url(match):
             url = match.group(0)
             # Extract protocol and port for reconstruction
-            if '://' in url:
-                protocol = url.split('://')[0] + '://'
-                domain_part = url.split('://')[1]
+            if "://" in url:
+                protocol = url.split("://")[0] + "://"
+                domain_part = url.split("://")[1]
             else:
-                protocol = ''
+                protocol = ""
                 domain_part = url
-            
+
             # Extract port if present
-            if ':' in domain_part and domain_part.split(':')[-1].isdigit():
-                port = ':' + domain_part.split(':')[-1]
-                domain_part = domain_part.rsplit(':', 1)[0]
+            if ":" in domain_part and domain_part.split(":")[-1].isdigit():
+                port = ":" + domain_part.split(":")[-1]
+                domain_part = domain_part.rsplit(":", 1)[0]
             else:
-                port = ''
-            
+                port = ""
+
             # Extract the part before .plex.direct
-            if '.plex.direct' in domain_part:
-                plex_prefix = domain_part.replace('.plex.direct', '')
+            if ".plex.direct" in domain_part:
+                plex_prefix = domain_part.replace(".plex.direct", "")
                 # Show first 4 and last 4 characters with asterisks in between
                 if len(plex_prefix) > 8:
-                    sanitized_domain = f"{plex_prefix[:4]}{'*' * 6}{plex_prefix[-4:]}.plex.direct"
+                    sanitized_domain = (
+                        f"{plex_prefix[:4]}{'*' * 6}{plex_prefix[-4:]}.plex.direct"
+                    )
                 else:
-                    sanitized_domain = f"***{plex_prefix[-4:]}.plex.direct" if len(plex_prefix) >= 4 else "***.plex.direct"
+                    sanitized_domain = (
+                        f"***{plex_prefix[-4:]}.plex.direct"
+                        if len(plex_prefix) >= 4
+                        else "***.plex.direct"
+                    )
             else:
                 sanitized_domain = domain_part
-            
+
             return f"{protocol}{sanitized_domain}{port}"
-        
+
         return re.sub(self.PLEX_URL_RE, sanitize_plex_url, s)
 
     def format(self, record):
@@ -104,7 +126,7 @@ class FileHandlerFormatter(logging.Formatter):
         finally:
             record.msg, record.args = original
         if record.exc_text:
-            s = s.replace('\n', '') + '|'
+            s = s.replace("\n", "") + "|"
 
         s = self.formatApikey(s)
         s = self.formatIPv4(s)
@@ -115,11 +137,11 @@ class FileHandlerFormatter(logging.Formatter):
 
 class NoExceptionFormatter(FileHandlerFormatter):
     def format(self, record):
-        record.exc_text = ''  # ensure formatException gets called
+        record.exc_text = ""  # ensure formatException gets called
         return super(NoExceptionFormatter, self).format(record)
 
     def formatException(self, record):
-        return ''
+        return ""
 
 
 class CoverStreamAborted(Exception):
@@ -154,14 +176,11 @@ class UnwantedWaitressMessageFilter(logging.Filter):
 
         unwantedMessages = [
             "Exception while serving /api/socket.io/",
-            ['Session is disconnected', 'Session not found'],
-
+            ["Session is disconnected", "Session not found"],
             "Exception while serving /api/socket.io/",
             ["'Session is disconnected'", "'Session not found'"],
-
             "Exception while serving /api/socket.io/",
             ['"Session is disconnected"', '"Session not found"'],
-
             "Exception when servicing %r",
             [],
         ]
@@ -172,7 +191,10 @@ class UnwantedWaitressMessageFilter(logging.Filter):
             if record.msg == unwantedMessages[i]:
                 exceptionTuple = record.exc_info
                 if exceptionTuple is not None:
-                    if len(unwantedMessages[i+1]) == 0 or str(exceptionTuple[1]) in unwantedMessages[i+1]:
+                    if (
+                        len(unwantedMessages[i + 1]) == 0
+                        or str(exceptionTuple[1]) in unwantedMessages[i + 1]
+                    ):
                         wanted = False
                         break
 
@@ -191,7 +213,11 @@ class ExpiredSocketSessionFilter(logging.Filter):
     # How engineio words that poll: a session it has never heard of, and the
     # KeyError it raises for one it has closed but not yet dropped, or one gone
     # by the time it looks it up. All three share one log-once key.
-    EXPIRED_SESSION_PREFIXES = ("Invalid session ", "'Session is disconnected' ", "'Session not found' ")
+    EXPIRED_SESSION_PREFIXES = (
+        "Invalid session ",
+        "'Session is disconnected' ",
+        "'Session not found' ",
+    )
 
     def __init__(self, debug=False):
         super().__init__()
@@ -201,7 +227,9 @@ class ExpiredSocketSessionFilter(logging.Filter):
         # engineio formats this message itself. The raw msg is read so that a
         # record whose arguments do not fit its format still reaches the handler,
         # which reports that, instead of raising into engineio here.
-        return self.debug or not str(record.msg).startswith(self.EXPIRED_SESSION_PREFIXES)
+        return self.debug or not str(record.msg).startswith(
+            self.EXPIRED_SESSION_PREFIXES
+        )
 
 
 def _install_filter(logger_name, filter_class, debug):
@@ -214,8 +242,10 @@ def _install_filter(logger_name, filter_class, debug):
     """
     target = logging.getLogger(logger_name)
     for existing in list(target.filters):
-        if (type(existing).__module__, type(existing).__qualname__) == (filter_class.__module__,
-                                                                        filter_class.__qualname__):
+        if (type(existing).__module__, type(existing).__qualname__) == (
+            filter_class.__module__,
+            filter_class.__qualname__,
+        ):
             target.removeFilter(existing)
     target.addFilter(filter_class(debug))
 
@@ -235,25 +265,25 @@ def _install_filter(logger_name, filter_class, debug):
 # from exactly the install that has to be read. Genuinely foreign libraries keep the
 # floor they already had, and no floor here is lower than the one it replaces.
 LOGGER_LEVELS = {
-    'alembic.runtime.migration': (logging.CRITICAL, logging.DEBUG),
-    'apprise': (logging.WARNING, logging.DEBUG),
-    'apscheduler': (logging.WARNING, logging.DEBUG),
-    'engineio.server': (logging.ERROR, logging.DEBUG),
-    'ffsubsync.aligners': (logging.ERROR, logging.DEBUG),
-    'ffsubsync.ffsubsync': (logging.ERROR, logging.DEBUG),
-    'ffsubsync.speech_transformers': (logging.ERROR, logging.DEBUG),
-    'ffsubsync.subtitle_parser': (logging.ERROR, logging.DEBUG),
-    'ga4mp.ga4mp': (logging.ERROR, logging.WARNING),
+    "alembic.runtime.migration": (logging.CRITICAL, logging.DEBUG),
+    "apprise": (logging.WARNING, logging.DEBUG),
+    "apscheduler": (logging.WARNING, logging.DEBUG),
+    "engineio.server": (logging.ERROR, logging.DEBUG),
+    "ffsubsync.aligners": (logging.ERROR, logging.DEBUG),
+    "ffsubsync.ffsubsync": (logging.ERROR, logging.DEBUG),
+    "ffsubsync.speech_transformers": (logging.ERROR, logging.DEBUG),
+    "ffsubsync.subtitle_parser": (logging.ERROR, logging.DEBUG),
+    "ga4mp.ga4mp": (logging.ERROR, logging.WARNING),
     # Debug-only upstream, so in a normal install it inherits the root level. Spelled
     # out at INFO to keep that, rather than let a future root change move it.
-    'git': (logging.INFO, logging.DEBUG),
-    'SignalRCoreClient': (logging.CRITICAL, logging.WARNING),
-    'socketio.server': (logging.ERROR, logging.DEBUG),
-    'srt': (logging.ERROR, logging.DEBUG),
-    'subliminal': (logging.CRITICAL, logging.DEBUG),
-    'subliminal_patch': (logging.INFO, logging.DEBUG),
-    'subzero': (logging.WARNING, logging.DEBUG),
-    'websocket': (logging.CRITICAL, logging.WARNING),
+    "git": (logging.INFO, logging.DEBUG),
+    "SignalRCoreClient": (logging.CRITICAL, logging.WARNING),
+    "socketio.server": (logging.ERROR, logging.DEBUG),
+    "srt": (logging.ERROR, logging.DEBUG),
+    "subliminal": (logging.CRITICAL, logging.DEBUG),
+    "subliminal_patch": (logging.INFO, logging.DEBUG),
+    "subzero": (logging.WARNING, logging.DEBUG),
+    "websocket": (logging.CRITICAL, logging.WARNING),
 }
 
 # Loggers Bazarr+ does not own that emit a line per event rather than a line per
@@ -264,9 +294,9 @@ LOGGER_LEVELS = {
 # untouched, so a transport or scheduler fault still surfaces. log.verbose_loggers
 # names the exceptions for someone debugging that transport on purpose.
 LOGGER_LEVEL_CEILINGS = {
-    'apscheduler': logging.WARNING,
-    'engineio.server': logging.WARNING,
-    'socketio.server': logging.WARNING,
+    "apscheduler": logging.WARNING,
+    "engineio.server": logging.WARNING,
+    "socketio.server": logging.WARNING,
 }
 
 
@@ -276,9 +306,9 @@ def _verbose_loggers():
     Ships empty. A single name read back from the config file as a string is split
     on commas and whitespace so a one-name list still lifts exactly that name.
     """
-    configured = settings.get('log.verbose_loggers') or []
+    configured = settings.get("log.verbose_loggers") or []
     if isinstance(configured, str):
-        configured = re.split(r'[,\s]+', configured)
+        configured = re.split(r"[,\s]+", configured)
     return {str(name).strip() for name in configured if str(name).strip()}
 
 
@@ -303,7 +333,7 @@ def resolve_logger_levels(debug=False):
 
 
 def configure_logging(debug=False):
-    warnings.simplefilter('ignore', category=ResourceWarning)
+    warnings.simplefilter("ignore", category=ResourceWarning)
 
     if debug:
         log_level = logging.DEBUG
@@ -317,7 +347,8 @@ def configure_logging(debug=False):
     # Console logging
     ch = logging.StreamHandler()
     cf = (debug and FileHandlerFormatter or NoExceptionFormatter)(
-        '%(asctime)-15s - %(name)-32s (%(thread)x) :  %(levelname)s (%(module)s:%(lineno)d) - %(message)s')
+        "%(asctime)-15s - %(name)-32s (%(thread)x) :  %(levelname)s (%(module)s:%(lineno)d) - %(message)s"
+    )
     ch.setFormatter(cf)
 
     ch.setLevel(logging.DEBUG)
@@ -326,10 +357,16 @@ def configure_logging(debug=False):
     # File Logging
     global fh
     max_bytes, backup_count = log_rotation_limits()
-    fh = SizeAndTimeRotatingFileHandler(get_log_file_path(), maxBytes=max_bytes, backupCount=backup_count,
-                                        delay=True, encoding='utf-8')
-    f = FileHandlerFormatter('%(asctime)s|%(levelname)-8s|%(name)-32s|%(message)s|',
-                             '%Y-%m-%d %H:%M:%S')
+    fh = SizeAndTimeRotatingFileHandler(
+        get_log_file_path(),
+        maxBytes=max_bytes,
+        backupCount=backup_count,
+        delay=True,
+        encoding="utf-8",
+    )
+    f = FileHandlerFormatter(
+        "%(asctime)s|%(levelname)-8s|%(name)-32s|%(message)s|", "%Y-%m-%d %H:%M:%S"
+    )
     fh.setFormatter(f)
     fh.setLevel(logging.DEBUG)
     logger.addHandler(fh)
@@ -338,10 +375,10 @@ def configure_logging(debug=False):
         logging.getLogger(name).setLevel(level)
 
     if debug:
-        logging.debug('Bazarr version: %s', os.environ["BAZARR_VERSION"])
-        logging.debug('Bazarr branch: %s', settings.general.branch)
-        logging.debug('Operating system: %s', platform.platform())
-        logging.debug('Python version: %s', platform.python_version())
+        logging.debug("Bazarr version: %s", os.environ["BAZARR_VERSION"])
+        logging.debug("Bazarr branch: %s", settings.general.branch)
+        logging.debug("Operating system: %s", platform.platform())
+        logging.debug("Python version: %s", platform.python_version())
 
     logging.getLogger("waitress").setLevel(logging.INFO)
     _install_filter("waitress", UnwantedWaitressMessageFilter, debug)
@@ -352,6 +389,7 @@ def configure_logging(debug=False):
     logging.getLogger("rebulk").setLevel(logging.WARNING)
     logging.getLogger("stevedore.extension").setLevel(logging.CRITICAL)
     logging.getLogger("plexapi").setLevel(logging.ERROR)
+
 
 def _bounded_setting(key, default, lowest, highest):
     """An integer setting held inside its bounds, or its default when unreadable.
@@ -373,10 +411,18 @@ def _bounded_setting(key, default, lowest, highest):
 
 def log_rotation_limits():
     """(max bytes of the live file, rolled files to keep), from log.* settings."""
-    max_file_size_mb = _bounded_setting('log.max_file_size_mb', LOG_MAX_FILE_SIZE_MB_DEFAULT,
-                                        LOG_MAX_FILE_SIZE_MB_MIN, LOG_MAX_FILE_SIZE_MB_MAX)
-    backup_count = _bounded_setting('log.backup_count', LOG_BACKUP_COUNT_DEFAULT,
-                                    LOG_BACKUP_COUNT_MIN, LOG_BACKUP_COUNT_MAX)
+    max_file_size_mb = _bounded_setting(
+        "log.max_file_size_mb",
+        LOG_MAX_FILE_SIZE_MB_DEFAULT,
+        LOG_MAX_FILE_SIZE_MB_MIN,
+        LOG_MAX_FILE_SIZE_MB_MAX,
+    )
+    backup_count = _bounded_setting(
+        "log.backup_count",
+        LOG_BACKUP_COUNT_DEFAULT,
+        LOG_BACKUP_COUNT_MIN,
+        LOG_BACKUP_COUNT_MAX,
+    )
     return max_file_size_mb * 1024 * 1024, backup_count
 
 
@@ -399,8 +445,9 @@ def apply_log_rotation_settings():
 
 def empty_file(filename):
     # Open the log file in write mode to clear its contents
-    with open(filename, 'w'):
+    with open(filename, "w"):
         pass  # Just opening and closing the file will clear it
+
 
 def empty_log():
     # Under the handler's lock throughout, including the note, so no other thread's
@@ -411,9 +458,11 @@ def empty_log():
     try:
         if not handler.roll_before_emptying():
             # Truncating now would delete the only copy of those records.
-            raise OSError(f'{handler.baseFilename} could not be rolled aside, so it was not emptied')
+            raise OSError(
+                f"{handler.baseFilename} could not be rolled aside, so it was not emptied"
+            )
         empty_file(get_log_file_path())
-        logging.info('BAZARR Log file emptied')
+        logging.info("BAZARR Log file emptied")
         handler.note_emptied()
     finally:
         handler.release()
@@ -458,10 +507,26 @@ class SizeAndTimeRotatingFileHandler(TimedRotatingFileHandler):
 
     clock = staticmethod(time.time)
 
-    def __init__(self, filename, maxBytes=0, backupCount=0, encoding=None, delay=False, utc=False,
-                 errors=None):
-        super().__init__(filename, when='midnight', interval=1, backupCount=backupCount,
-                         encoding=encoding, delay=delay, utc=utc, errors=errors)
+    def __init__(
+        self,
+        filename,
+        maxBytes=0,
+        backupCount=0,
+        encoding=None,
+        delay=False,
+        utc=False,
+        errors=None,
+    ):
+        super().__init__(
+            filename,
+            when="midnight",
+            interval=1,
+            backupCount=backupCount,
+            encoding=encoding,
+            delay=delay,
+            utc=utc,
+            errors=errors,
+        )
         self.maxBytes = maxBytes
         # Size the live file must reach before a size roll is tried again after a
         # failed one; 0 when the last roll did not fail.
@@ -477,8 +542,9 @@ class SizeAndTimeRotatingFileHandler(TimedRotatingFileHandler):
         # Warnings a roll left for the top of the live file it started.
         self._notices = []
         base_name = os.path.basename(self.baseFilename)
-        self._rolled_name = re.compile(re.escape(base_name) + r'\.(\d{4}-\d{2}-\d{2})(?:\.([1-9]\d*))?',
-                                       re.ASCII)
+        self._rolled_name = re.compile(
+            re.escape(base_name) + r"\.(\d{4}-\d{2}-\d{2})(?:\.([1-9]\d*))?", re.ASCII
+        )
 
     def _now(self):
         return int(self.clock())
@@ -514,27 +580,40 @@ class SizeAndTimeRotatingFileHandler(TimedRotatingFileHandler):
         on the live file's day whenever and however often the file rolls on size.
         """
         last_second = self.rolloverAt - 1
-        return time.strftime(self.suffix, time.gmtime(last_second) if self.utc else time.localtime(last_second))
+        return time.strftime(
+            self.suffix,
+            time.gmtime(last_second) if self.utc else time.localtime(last_second),
+        )
 
     def _matching_names(self):
         directory = os.path.dirname(self.baseFilename)
         for file_name in os.listdir(directory):
             match = self._rolled_name.fullmatch(file_name)
             if match:
-                yield match.group(1), int(match.group(2) or 0), os.path.join(directory, file_name)
+                yield (
+                    match.group(1),
+                    int(match.group(2) or 0),
+                    os.path.join(directory, file_name),
+                )
 
     def rolled_files(self):
         """Every file this handler has rolled, as (day, number, path), oldest first."""
-        return sorted(entry for entry in self._matching_names() if os.path.isfile(entry[2]))
+        return sorted(
+            entry for entry in self._matching_names() if os.path.isfile(entry[2])
+        )
 
     def _next_rolled_name(self):
         day = self._day_of_current_file()
         # Any entry holding a name counts, not only regular files: a directory in
         # the way would otherwise refuse the same rename on every roll.
-        numbers = [number for rolled_day, number, _ in self._matching_names() if rolled_day == day]
-        name = f'{self.baseFilename}.{day}'
+        numbers = [
+            number
+            for rolled_day, number, _ in self._matching_names()
+            if rolled_day == day
+        ]
+        name = f"{self.baseFilename}.{day}"
         if numbers:
-            name = f'{name}.{max(numbers) + 1}'
+            name = f"{name}.{max(numbers) + 1}"
         return name
 
     def getFilesToDelete(self):
@@ -550,15 +629,19 @@ class SizeAndTimeRotatingFileHandler(TimedRotatingFileHandler):
             stale = self.getFilesToDelete()
         except OSError as error:
             folder = os.path.dirname(self.baseFilename)
-            failed[folder] = (f'could not list {folder} to delete the log files past log.backup_count ({error}). '
-                              f'Each roll tries again')
+            failed[folder] = (
+                f"could not list {folder} to delete the log files past log.backup_count ({error}). "
+                f"Each roll tries again"
+            )
             stale = []
         for path in stale:
             try:
                 os.remove(path)
             except OSError as error:
-                failed[path] = (f'could not delete {path}, a log file past log.backup_count ({error}). It stays '
-                                f'in the log folder, and each roll tries again')
+                failed[path] = (
+                    f"could not delete {path}, a log file past log.backup_count ({error}). It stays "
+                    f"in the log folder, and each roll tries again"
+                )
         for path, problem in failed.items():
             if path not in self._prune_failures:
                 self._report_prune_failure(problem)
@@ -568,8 +651,8 @@ class SizeAndTimeRotatingFileHandler(TimedRotatingFileHandler):
     def _report_prune_failure(self, problem):
         # stderr now, since logging from inside a roll would re-enter it, and the
         # live file once the roll is over, which is where anyone looks.
-        sys.stderr.write(f'Bazarr {problem}.\n')
-        self._notices.append(f'BAZARR {problem}.')
+        sys.stderr.write(f"Bazarr {problem}.\n")
+        self._notices.append(f"BAZARR {problem}.")
 
     def emit(self, record):
         """Roll when due, and write any notice the roll left ahead of the record."""
@@ -579,8 +662,18 @@ class SizeAndTimeRotatingFileHandler(TimedRotatingFileHandler):
             notices, self._notices = self._notices, []
             for notice in notices:
                 # Straight to the file: through a logger it would come back here.
-                logging.FileHandler.emit(self, logging.LogRecord(
-                    logging.getLogger().name, logging.WARNING, __file__, 0, notice, (), None))
+                logging.FileHandler.emit(
+                    self,
+                    logging.LogRecord(
+                        logging.getLogger().name,
+                        logging.WARNING,
+                        __file__,
+                        0,
+                        notice,
+                        (),
+                        None,
+                    ),
+                )
             logging.FileHandler.emit(self, record)
         except Exception:
             self.handleError(record)
@@ -589,9 +682,11 @@ class SizeAndTimeRotatingFileHandler(TimedRotatingFileHandler):
         # stderr rather than a log record: logging from here would re-enter the roll.
         if not self._failure_reported:
             self._failure_reported = True
-            sys.stderr.write(f'Bazarr could not roll {self.baseFilename} ({error}). Logging continues in that '
-                             f'file, and the roll is tried again at midnight or after another '
-                             f'{self.maxBytes} bytes.\n')
+            sys.stderr.write(
+                f"Bazarr could not roll {self.baseFilename} ({error}). Logging continues in that "
+                f"file, and the roll is tried again at midnight or after another "
+                f"{self.maxBytes} bytes.\n"
+            )
 
     def roll_before_emptying(self):
         """Roll the live file so emptying it keeps its records, unless it holds nothing new.

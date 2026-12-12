@@ -18,6 +18,7 @@ What exists today, in one place:
   ``TranslatorFactory.create_translator``, as the old path did, with no connections, no cost and history rows
   that name the plugin id ``lingarr``.
 """
+
 from __future__ import annotations
 
 import logging
@@ -43,9 +44,21 @@ LAST_FOUR_MIN_LENGTH = 16
 
 # The schema the Translation page draws: the same shape a manifest's fields take.
 LINGARR_FIELDS: tuple[Mapping[str, Any], ...] = (
-    {"key": URL_KEY, "type": "text", "label": "Lingarr URL", "required": True, "destination": True,
-     "placeholder": DEFAULT_URL, "help": "The address Bazarr+ reaches your Lingarr at."},
-    {"key": TOKEN_KEY, "type": "secret", "label": "API token", "help": "Only when your Lingarr asks for one."},
+    {
+        "key": URL_KEY,
+        "type": "text",
+        "label": "Lingarr URL",
+        "required": True,
+        "destination": True,
+        "placeholder": DEFAULT_URL,
+        "help": "The address Bazarr+ reaches your Lingarr at.",
+    },
+    {
+        "key": TOKEN_KEY,
+        "type": "secret",
+        "label": "API token",
+        "help": "Only when your Lingarr asks for one.",
+    },
 )
 
 
@@ -60,7 +73,8 @@ class LegacyEngine:
 
 
 LEGACY_ENGINES: Mapping[str, LegacyEngine] = {
-    LINGARR_PLUGIN_ID: LegacyEngine(LINGARR_PLUGIN_ID, "Lingarr", "lingarr")}
+    LINGARR_PLUGIN_ID: LegacyEngine(LINGARR_PLUGIN_ID, "Lingarr", "lingarr")
+}
 
 
 def legacy_engine_for(plugin_id: str | None) -> LegacyEngine | None:
@@ -106,7 +120,11 @@ class ConfigLingarr:
         from secret_store.scrub import mask_credential_refusal
 
         section = settings.translator
-        if token is not None and not restoring and mask_credential_refusal(TOKEN_KEY, token, self.token() or None):
+        if (
+            token is not None
+            and not restoring
+            and mask_credential_refusal(TOKEN_KEY, token, self.token() or None)
+        ):
             logger.error("The Lingarr token cannot be the mask text")
             return False
         previous = (section.lingarr_url, section.lingarr_token)
@@ -136,7 +154,10 @@ def request_target(config: ConfigLingarr | None = None) -> tuple[str, str]:
         return config.url().rstrip("/"), config.token()
 
 
-def configured(config: ConfigLingarr | None = None, instance_settings: Mapping[str, Any] | None = None) -> bool:
+def configured(
+    config: ConfigLingarr | None = None,
+    instance_settings: Mapping[str, Any] | None = None,
+) -> bool:
     """Whether Lingarr may serve a job: the person has set its address. The token is optional, as it always was.
 
     The shipped default address alone does not count, because nothing has been set up yet. An address that

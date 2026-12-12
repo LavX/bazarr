@@ -220,12 +220,42 @@ def mediainfo_data():
     """
     return {
         "subtitle": [
-            {"language": Language("spa", "MX"), "format": "SubRip", "forced": False, "hearing_impaired": False},
-            {"language": Language("spa", "ES"), "format": "SubRip", "forced": False, "hearing_impaired": False},
-            {"language": Language("fra", "CA"), "format": "SubRip", "forced": False, "hearing_impaired": False},
-            {"language": Language("por", "BR"), "format": "SubRip", "forced": False, "hearing_impaired": False},
-            {"language": Language.fromietf("zh-Hans"), "format": "SubRip", "forced": False, "hearing_impaired": False},
-            {"language": Language.fromietf("zh-Hant"), "format": "SubRip", "forced": False, "hearing_impaired": False},
+            {
+                "language": Language("spa", "MX"),
+                "format": "SubRip",
+                "forced": False,
+                "hearing_impaired": False,
+            },
+            {
+                "language": Language("spa", "ES"),
+                "format": "SubRip",
+                "forced": False,
+                "hearing_impaired": False,
+            },
+            {
+                "language": Language("fra", "CA"),
+                "format": "SubRip",
+                "forced": False,
+                "hearing_impaired": False,
+            },
+            {
+                "language": Language("por", "BR"),
+                "format": "SubRip",
+                "forced": False,
+                "hearing_impaired": False,
+            },
+            {
+                "language": Language.fromietf("zh-Hans"),
+                "format": "SubRip",
+                "forced": False,
+                "hearing_impaired": False,
+            },
+            {
+                "language": Language.fromietf("zh-Hant"),
+                "format": "SubRip",
+                "forced": False,
+                "hearing_impaired": False,
+            },
         ],
         "audio": [
             {"language": Language("por", "BR"), "format": "E-AC-3"},
@@ -236,11 +266,13 @@ def mediainfo_data():
 
 def test_embedded_subs_reader(mediainfo_data, video_file):
     from unittest.mock import patch
-    with patch(
-        "utilities.video_analyzer.parse_video_metadata",
-        return_value={"mediainfo": mediainfo_data},
-    ), patch(
-        "utilities.video_analyzer.alpha3_from_alpha2", return_value=None
+
+    with (
+        patch(
+            "utilities.video_analyzer.parse_video_metadata",
+            return_value={"mediainfo": mediainfo_data},
+        ),
+        patch("utilities.video_analyzer.alpha3_from_alpha2", return_value=None),
     ):
         result = video_analyzer.embedded_subs_reader(video_file, 1e6)
         assert ["spl", False, False, "SubRip"] in result
@@ -249,8 +281,12 @@ def test_embedded_subs_reader(mediainfo_data, video_file):
 
 
 # What knowit reports for a readable file that carries no subtitle stream.
-NO_SUBTITLE_STREAMS = {"ffprobe": {"video": [{"codec": "h264"}], "audio": [{"codec": "aac"}]}, "mediainfo": {},
-                       "file_id": None, "file_size": 1e6}
+NO_SUBTITLE_STREAMS = {
+    "ffprobe": {"video": [{"codec": "h264"}], "audio": [{"codec": "aac"}]},
+    "mediainfo": {},
+    "file_id": None,
+    "file_size": 1e6,
+}
 
 
 def test_embedded_subs_reader_raises_when_the_file_could_not_be_read(video_file):
@@ -258,49 +294,77 @@ def test_embedded_subs_reader_raises_when_the_file_could_not_be_read(video_file)
     missing. Read as an empty track list, the indexers stored the listing
     without any embedded track and every embedded language became wanted."""
     from unittest.mock import patch
+
     with patch("utilities.video_analyzer.alpha3_from_alpha2", return_value=None):
         with patch("utilities.video_analyzer.parse_video_metadata", return_value=None):
             with pytest.raises(OSError):
                 video_analyzer.embedded_subs_reader(video_file, 1e6)
         # A file read without any subtitle stream is still an empty list.
-        with patch("utilities.video_analyzer.parse_video_metadata", return_value=NO_SUBTITLE_STREAMS):
+        with patch(
+            "utilities.video_analyzer.parse_video_metadata",
+            return_value=NO_SUBTITLE_STREAMS,
+        ):
             assert video_analyzer.embedded_subs_reader(video_file, 1e6) == []
 
 
-
 @pytest.mark.parametrize("parser", ["ffprobe", "mediainfo"])
-def test_an_empty_parser_result_is_a_failed_read_and_is_not_cached(video_file, monkeypatch, parser):
+def test_an_empty_parser_result_is_a_failed_read_and_is_not_cached(
+    video_file, monkeypatch, parser
+):
     """knowit answers {} when the selected provider cannot load. Wrapped and
     cached, that empty result read as a file without tracks, so the indexers
     erased the stored embedded entries and every later cached read did again."""
     from unittest.mock import patch
     from utilities import binaries
 
-    monkeypatch.setattr(video_analyzer.settings.general, "embedded_subtitles_parser", parser)
+    monkeypatch.setattr(
+        video_analyzer.settings.general, "embedded_subtitles_parser", parser
+    )
     monkeypatch.setattr(binaries, "get_binary", lambda name: f"/usr/bin/{name}")
     writes = []
-    monkeypatch.setattr(video_analyzer.database, "execute", lambda *a, **kw: writes.append(a))
+    monkeypatch.setattr(
+        video_analyzer.database, "execute", lambda *a, **kw: writes.append(a)
+    )
     with patch("utilities.video_analyzer.alpha3_from_alpha2", return_value=None):
         with patch("utilities.video_analyzer.know", return_value={}):
-            assert video_analyzer.parse_video_metadata(video_file, 1e6, movie_file_id=7, use_cache=False) is None
+            assert (
+                video_analyzer.parse_video_metadata(
+                    video_file, 1e6, movie_file_id=7, use_cache=False
+                )
+                is None
+            )
             with pytest.raises(OSError):
-                video_analyzer.embedded_subs_reader(video_file, 1e6, movie_file_id=7, use_cache=False)
+                video_analyzer.embedded_subs_reader(
+                    video_file, 1e6, movie_file_id=7, use_cache=False
+                )
         assert writes == []
 
         # A readable file without subtitle streams is a good read: cached, and
         # an empty track list.
-        with patch("utilities.video_analyzer.know", return_value=NO_SUBTITLE_STREAMS["ffprobe"]):
-            assert video_analyzer.embedded_subs_reader(video_file, 1e6, movie_file_id=7, use_cache=False) == []
+        with patch(
+            "utilities.video_analyzer.know", return_value=NO_SUBTITLE_STREAMS["ffprobe"]
+        ):
+            assert (
+                video_analyzer.embedded_subs_reader(
+                    video_file, 1e6, movie_file_id=7, use_cache=False
+                )
+                == []
+            )
         assert len(writes) == 1
 
 
 def test_embedded_audio_reader(mediainfo_data, video_file):
     from unittest.mock import patch
-    with patch(
-        "utilities.video_analyzer.parse_video_metadata",
-        return_value={"mediainfo": mediainfo_data},
-    ), patch(
-        "utilities.video_analyzer.language_from_alpha3", side_effect=lambda alpha3: alpha3
+
+    with (
+        patch(
+            "utilities.video_analyzer.parse_video_metadata",
+            return_value={"mediainfo": mediainfo_data},
+        ),
+        patch(
+            "utilities.video_analyzer.language_from_alpha3",
+            side_effect=lambda alpha3: alpha3,
+        ),
     ):
         result = video_analyzer.embedded_audio_reader(video_file, 1e6)
         assert {"pob", "por"} == set(result)
@@ -318,15 +382,15 @@ def test_embedded_audio_reader(mediainfo_data, video_file):
         ("", False),
         ("English", False),
         ("English SDH", False),
-        ("enforced", False),       # must not match inside another word
+        ("enforced", False),  # must not match inside another word
         ("Reinforced track", False),
-        ("Non-Forced", False),     # negated form, distinguishes the full track
+        ("Non-Forced", False),  # negated form, distinguishes the full track
         ("Not Forced", False),
         ("Unforced", False),
         ("English Non-Forced", False),
         ("English_Forced", True),  # underscore-separated title
         ("eng_forced", True),
-        ("Non_Forced", False),     # negated, underscore-separated
+        ("Non_Forced", False),  # negated, underscore-separated
         ("English_Non_Forced", False),
     ],
 )
@@ -346,25 +410,53 @@ def test_embedded_subs_reader_forced_from_title(video_file):
 
     data = {
         "subtitle": [
-            {"language": Language("eng"), "format": "SubRip", "forced": False,
-             "hearing_impaired": False, "name": "Forced"},
-            {"language": Language("eng"), "format": "SubRip", "forced": False,
-             "hearing_impaired": False, "name": ""},
-            {"language": Language("eng"), "format": "SubRip", "forced": False,
-             "hearing_impaired": True, "name": "SDH"},
+            {
+                "language": Language("eng"),
+                "format": "SubRip",
+                "forced": False,
+                "hearing_impaired": False,
+                "name": "Forced",
+            },
+            {
+                "language": Language("eng"),
+                "format": "SubRip",
+                "forced": False,
+                "hearing_impaired": False,
+                "name": "",
+            },
+            {
+                "language": Language("eng"),
+                "format": "SubRip",
+                "forced": False,
+                "hearing_impaired": True,
+                "name": "SDH",
+            },
         ],
         "audio": [],
     }
-    with patch(
-        "utilities.video_analyzer.parse_video_metadata",
-        return_value={"mediainfo": data},
-    ), patch(
-        "utilities.video_analyzer.alpha3_from_alpha2", return_value=None
+    with (
+        patch(
+            "utilities.video_analyzer.parse_video_metadata",
+            return_value={"mediainfo": data},
+        ),
+        patch("utilities.video_analyzer.alpha3_from_alpha2", return_value=None),
     ):
         result = video_analyzer.embedded_subs_reader(video_file, 1e6)
-        assert ["eng", True, False, "SubRip", "Forced"] in result   # forced derived from title
+        assert [
+            "eng",
+            True,
+            False,
+            "SubRip",
+            "Forced",
+        ] in result  # forced derived from title
         assert ["eng", False, False, "SubRip"] in result  # plain track stays non-forced
-        assert ["eng", False, True, "SubRip", "SDH"] in result   # hi untouched by the forced heuristic
+        assert [
+            "eng",
+            False,
+            True,
+            "SubRip",
+            "SDH",
+        ] in result  # hi untouched by the forced heuristic
 
 
 def test_embedded_subs_reader_disposition_forced_preserved(video_file):
@@ -373,16 +465,22 @@ def test_embedded_subs_reader_disposition_forced_preserved(video_file):
 
     data = {
         "subtitle": [
-            {"language": Language("eng"), "format": "SubRip", "forced": True,
-             "hearing_impaired": False, "name": "English"},
+            {
+                "language": Language("eng"),
+                "format": "SubRip",
+                "forced": True,
+                "hearing_impaired": False,
+                "name": "English",
+            },
         ],
         "audio": [],
     }
-    with patch(
-        "utilities.video_analyzer.parse_video_metadata",
-        return_value={"mediainfo": data},
-    ), patch(
-        "utilities.video_analyzer.alpha3_from_alpha2", return_value=None
+    with (
+        patch(
+            "utilities.video_analyzer.parse_video_metadata",
+            return_value={"mediainfo": data},
+        ),
+        patch("utilities.video_analyzer.alpha3_from_alpha2", return_value=None),
     ):
         result = video_analyzer.embedded_subs_reader(video_file, 1e6)
         assert ["eng", True, False, "SubRip", "English"] in result
@@ -404,21 +502,23 @@ _LANGUAGES_TABLE = [
 def real_languages_table(monkeypatch):
     import languages.get_languages as get_languages
 
-    monkeypatch.setattr(get_languages, "languages_dict", _LANGUAGES_TABLE, raising=False)
+    monkeypatch.setattr(
+        get_languages, "languages_dict", _LANGUAGES_TABLE, raising=False
+    )
 
 
 @pytest.mark.parametrize(
     "value,expected",
     [
-        (Language("eng"), "eng"),   # normal knowit value keeps working
-        (Language("und"), "und"),   # knowit's fallback object
-        ("eng", "eng"),             # bare valid alpha3 string is accepted
-        ("ger", "deu"),             # bibliographic code normalizes to terminological
-        (" GER ", "deu"),           # case and padding from a replayed cache
-        ("und", "und"),             # string und resolves like the object does
-        ("english", None),          # full names are not codes
-        ("eng-US", None),           # IETF-ish tags are not codes
-        ("banana", None),           # junk is rejected
+        (Language("eng"), "eng"),  # normal knowit value keeps working
+        (Language("und"), "und"),  # knowit's fallback object
+        ("eng", "eng"),  # bare valid alpha3 string is accepted
+        ("ger", "deu"),  # bibliographic code normalizes to terminological
+        (" GER ", "deu"),  # case and padding from a replayed cache
+        ("und", "und"),  # string und resolves like the object does
+        ("english", None),  # full names are not codes
+        ("eng-US", None),  # IETF-ish tags are not codes
+        ("banana", None),  # junk is rejected
         ("", None),
         (None, None),
     ],
@@ -441,7 +541,9 @@ def test_embedded_audio_reader_accepts_alpha3_string(real_languages_table, video
         assert result == ["English"]
 
 
-def test_embedded_audio_reader_normalizes_bibliographic_string(real_languages_table, video_file):
+def test_embedded_audio_reader_normalizes_bibliographic_string(
+    real_languages_table, video_file
+):
     """A bibliographic tag (ger) must resolve to the same language a
     Language object would have produced (deu -> German)."""
     from unittest.mock import patch
@@ -456,7 +558,9 @@ def test_embedded_audio_reader_normalizes_bibliographic_string(real_languages_ta
 
 
 @pytest.mark.parametrize("bad_value", ["banana", "english", "eng-US"])
-def test_embedded_audio_reader_drops_invalid_string(real_languages_table, video_file, bad_value):
+def test_embedded_audio_reader_drops_invalid_string(
+    real_languages_table, video_file, bad_value
+):
     """A string that is not exactly a known three-letter code still drops
     the track; prefix matches like 'english' must not slip through."""
     from unittest.mock import patch
@@ -470,7 +574,9 @@ def test_embedded_audio_reader_drops_invalid_string(real_languages_table, video_
         assert result == []
 
 
-def test_embedded_audio_reader_custom_language_string_no_crash(real_languages_table, video_file):
+def test_embedded_audio_reader_custom_language_string_no_crash(
+    real_languages_table, video_file
+):
     """A string code that maps onto a CustomLanguage (por) must not crash in
     language_found, which expects a Language object."""
     from unittest.mock import patch
@@ -491,16 +597,22 @@ def test_embedded_subs_reader_accepts_alpha3_string(real_languages_table, video_
 
     data = {
         "subtitle": [
-            {"language": "eng", "format": "SubRip", "forced": False,
-             "hearing_impaired": False, "name": ""},
+            {
+                "language": "eng",
+                "format": "SubRip",
+                "forced": False,
+                "hearing_impaired": False,
+                "name": "",
+            },
         ],
         "audio": [],
     }
-    with patch(
-        "utilities.video_analyzer.parse_video_metadata",
-        return_value={"mediainfo": data},
-    ), patch(
-        "utilities.video_analyzer.alpha3_from_alpha2", return_value=None
+    with (
+        patch(
+            "utilities.video_analyzer.parse_video_metadata",
+            return_value={"mediainfo": data},
+        ),
+        patch("utilities.video_analyzer.alpha3_from_alpha2", return_value=None),
     ):
         result = video_analyzer.embedded_subs_reader(video_file, 1e6)
         assert ["eng", False, False, "SubRip"] in result
@@ -513,22 +625,30 @@ def test_embedded_subs_reader_invalid_string_ignored(real_languages_table, video
 
     data = {
         "subtitle": [
-            {"language": "banana", "format": "SubRip", "forced": False,
-             "hearing_impaired": False, "name": ""},
+            {
+                "language": "banana",
+                "format": "SubRip",
+                "forced": False,
+                "hearing_impaired": False,
+                "name": "",
+            },
         ],
         "audio": [],
     }
-    with patch(
-        "utilities.video_analyzer.parse_video_metadata",
-        return_value={"mediainfo": data},
-    ), patch(
-        "utilities.video_analyzer.alpha3_from_alpha2", return_value=None
+    with (
+        patch(
+            "utilities.video_analyzer.parse_video_metadata",
+            return_value={"mediainfo": data},
+        ),
+        patch("utilities.video_analyzer.alpha3_from_alpha2", return_value=None),
     ):
         result = video_analyzer.embedded_subs_reader(video_file, 1e6)
         assert result == []
 
 
-def test_embedded_subs_reader_unusable_string_not_claimed_by_und_default(real_languages_table, video_file):
+def test_embedded_subs_reader_unusable_string_not_claimed_by_und_default(
+    real_languages_table, video_file
+):
     """A garbage language tag must NOT be absorbed by the undefined-language
     default: that default is for tracks with no tag at all. A track without a
     tag still takes it."""
@@ -536,18 +656,28 @@ def test_embedded_subs_reader_unusable_string_not_claimed_by_und_default(real_la
 
     data = {
         "subtitle": [
-            {"language": "banana", "format": "SubRip", "forced": False,
-             "hearing_impaired": False, "name": ""},
-            {"format": "SubRip", "forced": False,
-             "hearing_impaired": False, "name": ""},
+            {
+                "language": "banana",
+                "format": "SubRip",
+                "forced": False,
+                "hearing_impaired": False,
+                "name": "",
+            },
+            {
+                "format": "SubRip",
+                "forced": False,
+                "hearing_impaired": False,
+                "name": "",
+            },
         ],
         "audio": [],
     }
-    with patch(
-        "utilities.video_analyzer.parse_video_metadata",
-        return_value={"mediainfo": data},
-    ), patch(
-        "utilities.video_analyzer.alpha3_from_alpha2", return_value="spa"
+    with (
+        patch(
+            "utilities.video_analyzer.parse_video_metadata",
+            return_value={"mediainfo": data},
+        ),
+        patch("utilities.video_analyzer.alpha3_from_alpha2", return_value="spa"),
     ):
         result = video_analyzer.embedded_subs_reader(video_file, 1e6)
         assert result == [["spa", False, False, "SubRip"]]

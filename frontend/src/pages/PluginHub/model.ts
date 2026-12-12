@@ -27,12 +27,14 @@ export type TypeFilter =
   | "all"
   | "translator"
   | "translator_backend"
+  | "transcriber"
   | "service";
 
 export const TYPE_FILTERS: Array<{ value: TypeFilter; label: string }> = [
   { value: "all", label: "All" },
   { value: "translator", label: "Translator" },
   { value: "translator_backend", label: "Translator back end" },
+  { value: "transcriber", label: "Transcriber" },
   { value: "service", label: "Service" },
 ];
 
@@ -102,6 +104,8 @@ export const KIND_PURPOSE: Record<TypeFilter, string> = {
     "Translators turn subtitle lines into another language. The AI Subtitle Translator and Google Translate are translators.",
   translator_backend:
     "Translator back ends give the AI Subtitle Translator another way to reach a model, for example through a command line tool you already use.",
+  transcriber:
+    "Transcribers generate subtitles directly from video audio, such as WhisperAI.",
   service:
     "Services are helpers other plugins can call, for example FlareSolverr, which gets providers past browser checks.",
 };

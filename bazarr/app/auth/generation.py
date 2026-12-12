@@ -43,7 +43,7 @@ from typing import NamedTuple
 from flask import has_request_context, session
 
 # The key the generation is stored under inside the signed cookie.
-GENERATION_KEY = 'gen'
+GENERATION_KEY = "gen"
 
 # Serialises advances so two concurrent revocations land on two numbers. It also
 # guards every read of the number: a reload of the settings from disk holds it
@@ -86,7 +86,7 @@ def current_generation():
     from app.config import settings
 
     with _advance_lock:
-        value = settings.auth.get('session_generation', 0)
+        value = settings.auth.get("session_generation", 0)
     if isinstance(value, bool) or not isinstance(value, int) or value < 0:
         return None
     return value
@@ -162,6 +162,7 @@ class Advance(NamedTuple):
     advances skip numbers (see _issued_high_water), so "one less" is not where
     the advance began.
     """
+
     number: int
     previous: object
 
@@ -175,7 +176,7 @@ def _advance_locked():
     global _issued_high_water
     from app.config import settings
 
-    previous = settings.auth.get('session_generation', 0)
+    previous = settings.auth.get("session_generation", 0)
     new = max(current_generation() or 0, _issued_high_water) + 1
     settings.auth.session_generation = new
     _issued_high_water = new
@@ -205,9 +206,11 @@ def generation_for_restore(restored_generation):
     global _issued_high_water
 
     if type(restored_generation) is not int or restored_generation < 0:
-        raise ValueError('The backup session generation must be a non-negative integer')
+        raise ValueError("The backup session generation must be a non-negative integer")
     with _advance_lock:
-        new = max(current_generation() or 0, _issued_high_water, restored_generation) + 1
+        new = (
+            max(current_generation() or 0, _issued_high_water, restored_generation) + 1
+        )
         _issued_high_water = new
         return new
 
@@ -226,8 +229,11 @@ def advance_for_login_change():
     from .session import SESSION_KEY
 
     with _advance_lock:
-        was_in_force = (has_request_context() and session.get(SESSION_KEY) is True
-                        and session_generation_is_current())
+        was_in_force = (
+            has_request_context()
+            and session.get(SESSION_KEY) is True
+            and session_generation_is_current()
+        )
         return was_in_force, _advance_locked()
 
 
@@ -304,13 +310,19 @@ def revoke_all_sessions():
         new = advance_session_generation()
         try:
             if write_config() is not True:
-                logging.error('Session generation %s is in force but could not be saved; '
-                              'it is lost at the next restart unless a later settings save '
-                              'writes it', new)
+                logging.error(
+                    "Session generation %s is in force but could not be saved; "
+                    "it is lost at the next restart unless a later settings save "
+                    "writes it",
+                    new,
+                )
         except Exception:
-            logging.exception('Session generation %s is in force but could not be saved; '
-                              'it is lost at the next restart unless a later settings save '
-                              'writes it', new)
+            logging.exception(
+                "Session generation %s is in force but could not be saved; "
+                "it is lost at the next restart unless a later settings save "
+                "writes it",
+                new,
+            )
     return new
 
 
@@ -348,7 +360,7 @@ def keep_current_session_signed_in(was_in_force, advance):
 
 # Session keys that older releases stored. _pw_for_upgrade held the admin's
 # plaintext password, and browsers that declined the upgrade still carry it.
-LEGACY_UPGRADE_KEYS = ('_pw_for_upgrade', '_upgrade_token')
+LEGACY_UPGRADE_KEYS = ("_pw_for_upgrade", "_upgrade_token")
 
 
 def session_cookie_must_expire(session_object):
@@ -357,7 +369,7 @@ def session_cookie_must_expire(session_object):
     The response then deletes the session cookie instead of renewing it, unless
     the request itself wrote a new session, which replaces the cookie as usual.
     """
-    return bool(getattr(session_object, 'expire_cookie_on_save', False))
+    return bool(getattr(session_object, "expire_cookie_on_save", False))
 
 
 def open_session_cleanup(session_object):

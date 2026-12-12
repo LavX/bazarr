@@ -67,7 +67,11 @@ def normalize_endpoint_url(value) -> str:
         return ""
     text = value.strip()
     # Parsers can disagree about backslashes and silently discard whitespace or controls.
-    if not text or "\\" in text or any(char.isspace() or ord(char) < 32 for char in text):
+    if (
+        not text
+        or "\\" in text
+        or any(char.isspace() or ord(char) < 32 for char in text)
+    ):
         return ""
     try:
         parts = urlsplit(text)
@@ -159,7 +163,9 @@ def ai_harness_token(settings=None) -> str:
         try:
             raw = str(decrypt_secret(raw) or "").strip()
         except ValueError:
-            logger.warning("Stored AI Harness external bearer token could not be decrypted")
+            logger.warning(
+                "Stored AI Harness external bearer token could not be decrypted"
+            )
             return ""
     if len(raw) >= 8:
         from secret_store.scrub import add_runtime_secret_values
@@ -179,15 +185,24 @@ def may_receive_flaresolverr(installation) -> bool:
     that anyone trusts it: it only keeps the address away from plugins that
     never asked for it.
     """
-    trusted = installation.get("trusted") if isinstance(installation, dict) else getattr(installation, "trusted", False)
+    trusted = (
+        installation.get("trusted")
+        if isinstance(installation, dict)
+        else getattr(installation, "trusted", False)
+    )
     if trusted is True:
         return True
-    manifest = installation.get("manifest") if isinstance(installation, dict) else getattr(installation, "manifest", None)
+    manifest = (
+        installation.get("manifest")
+        if isinstance(installation, dict)
+        else getattr(installation, "manifest", None)
+    )
     if not isinstance(manifest, dict):
         return False
     requires = manifest.get("requires")
     return manifest.get("flaresolverr") is True or (
-        isinstance(requires, (list, tuple)) and FLARESOLVERR_CAPABILITY in requires)
+        isinstance(requires, (list, tuple)) and FLARESOLVERR_CAPABILITY in requires
+    )
 
 
 def _read_json_object(response, limit: int, deadline: float | None = None):
@@ -210,7 +225,9 @@ def _read_json_object(response, limit: int, deadline: float | None = None):
     chunks, size = [], 0
     for chunk in response.iter_content(limit if deadline is None else 1):
         if deadline is not None and time.monotonic() > deadline:
-            raise requests.exceptions.ReadTimeout("the answer was still arriving at the deadline")
+            raise requests.exceptions.ReadTimeout(
+                "the answer was still arriving at the deadline"
+            )
         chunks.append(chunk)
         size += len(chunk)
         if size > limit:
@@ -223,17 +240,28 @@ def _read_json_object(response, limit: int, deadline: float | None = None):
 
 
 def _is_flaresolverr_index(payload) -> bool:
-    return isinstance(payload, dict) and "flaresolverr" in str(payload.get("msg", "")).casefold()
+    return (
+        isinstance(payload, dict)
+        and "flaresolverr" in str(payload.get("msg", "")).casefold()
+    )
 
 
-def _fetch_index(session, url: str, timeout, headers=None, verify=True, deadline: float | None = None):
+def _fetch_index(
+    session, url: str, timeout, headers=None, verify=True, deadline: float | None = None
+):
     """GET the service root and return its JSON object, or None when the answer is not one.
 
     Connection problems propagate as ``requests`` exceptions. The one probe
     behind both the sibling hint and the Test of a typed address.
     """
-    response = session.get(url, timeout=timeout, allow_redirects=False, stream=True,
-                           headers=headers, verify=verify)
+    response = session.get(
+        url,
+        timeout=timeout,
+        allow_redirects=False,
+        stream=True,
+        headers=headers,
+        verify=verify,
+    )
     try:
         return _read_json_object(response, SIBLING_PROBE_MAX_BYTES, deadline)
     finally:
@@ -298,10 +326,16 @@ def _join_or_start_probe() -> tuple[dict, threading.Thread | None]:
         existing = _probe_flight
         if existing is not None:
             return existing, None
-        flight = {"settled": threading.Event(), "recorded": False, "started_at": time.monotonic()}
+        flight = {
+            "settled": threading.Event(),
+            "recorded": False,
+            "started_at": time.monotonic(),
+        }
         _probe_flight = flight
 
-    deadline = threading.Timer(SIBLING_PROBE_DEADLINE_SECONDS, _settle, args=(flight, None))
+    deadline = threading.Timer(
+        SIBLING_PROBE_DEADLINE_SECONDS, _settle, args=(flight, None)
+    )
     deadline.name = "flaresolverr-deadline"
     deadline.daemon = True
 
@@ -331,7 +365,11 @@ def detect_flaresolverr_sibling(refresh: bool = False) -> str | None:
     """
     with _sibling_lock:
         checked_at = _sibling_cache["checked_at"]
-        if not refresh and checked_at is not None and time.monotonic() - checked_at < SIBLING_CACHE_SECONDS:
+        if (
+            not refresh
+            and checked_at is not None
+            and time.monotonic() - checked_at < SIBLING_CACHE_SECONDS
+        ):
             return _sibling_cache["url"]
     flight, _thread = _join_or_start_probe()
     flight["settled"].wait(SIBLING_PROBE_DEADLINE_SECONDS + 5.0)
@@ -359,7 +397,9 @@ def sibling_hint() -> tuple[str | None, bool]:
     """
     with _sibling_lock:
         checked_at = _sibling_cache["checked_at"]
-    fresh = checked_at is not None and time.monotonic() - checked_at < SIBLING_CACHE_SECONDS
+    fresh = (
+        checked_at is not None and time.monotonic() - checked_at < SIBLING_CACHE_SECONDS
+    )
     if not fresh:
         schedule_sibling_refresh()
     # Answer and flight state are read together, after scheduling: a refresh
@@ -368,7 +408,10 @@ def sibling_hint() -> tuple[str | None, bool]:
     with _sibling_lock:
         checked_at = _sibling_cache["checked_at"]
         url = _sibling_cache["url"]
-        fresh = checked_at is not None and time.monotonic() - checked_at < SIBLING_CACHE_SECONDS
+        fresh = (
+            checked_at is not None
+            and time.monotonic() - checked_at < SIBLING_CACHE_SECONDS
+        )
         active = _probe_flight is not None
         # The deadline recorded a negative while the network call is still out;
         # the real answer is yet to come, so the page must keep asking.
@@ -402,7 +445,9 @@ def flaresolverr_status(settings=None, refresh: bool = False) -> dict:
         "url": url,
         "source": source,
         # Once an address is in use there is nothing to accept.
-        "detected": detected if detected and not same_flaresolverr_service(detected, url) else None,
+        "detected": detected
+        if detected and not same_flaresolverr_service(detected, url)
+        else None,
         "detecting": detecting,
         # Whether the sibling answered at all, even when it is the address
         # already in use and so has nothing left to offer.
@@ -434,19 +479,35 @@ ADDRESS_TEST_MESSAGES = {
     "unresolved": "The host name could not be resolved.",
     "timeout": "The address did not answer in time.",
     "tls": "The secure connection failed. Check the certificate, or use http.",
-    "invalid_address": ("Not a usable address. Use http or https with a host, an optional port and path, "
-                        "and no credentials, query or fragment."),
+    "invalid_address": (
+        "Not a usable address. Use http or https with a host, an optional port and path, "
+        "and no credentials, query or fragment."
+    ),
     "empty": "Type an address to test.",
     "failed": "The test could not be completed.",
 }
-ADDRESS_TEST_CODES = ("ok", "not_flaresolverr", "unreachable", "timeout", "tls", "invalid_address")
+ADDRESS_TEST_CODES = (
+    "ok",
+    "not_flaresolverr",
+    "unreachable",
+    "timeout",
+    "tls",
+    "invalid_address",
+)
 
 
-def _address_result(code: str, message_key: str | None = None, version: str | None = None) -> dict:
+def _address_result(
+    code: str, message_key: str | None = None, version: str | None = None
+) -> dict:
     message = ADDRESS_TEST_MESSAGES[message_key or code]
     if code == "ok" and version:
         message = f"FlareSolverr {version} answered."
-    return {"ok": code == "ok", "code": code, "message": message, "version": version if code == "ok" else None}
+    return {
+        "ok": code == "ok",
+        "code": code,
+        "message": message,
+        "version": version if code == "ok" else None,
+    }
 
 
 def _flaresolverr_root_path(path: str) -> str:
@@ -539,12 +600,17 @@ def _tracking_adapter(tracker: _SocketTracker):
     class Adapter(HTTPAdapter):
         def init_poolmanager(self, *args, **kwargs):
             super().init_poolmanager(*args, **kwargs)
-            self.poolmanager.pool_classes_by_scheme = {"http": Pool, "https": SecurePool}
+            self.poolmanager.pool_classes_by_scheme = {
+                "http": Pool,
+                "https": SecurePool,
+            }
 
     return Adapter(max_retries=0)
 
 
-def _attempt_flaresolverr(base, ip, hostname, pin, deadline, version_of, tracker) -> tuple[dict, bool]:
+def _attempt_flaresolverr(
+    base, ip, hostname, pin, deadline, version_of, tracker
+) -> tuple[dict, bool]:
     """Probe the root, then the /v1 endpoint, through one resolved address.
 
     Returns the result and whether the next address is worth trying: only when
@@ -579,7 +645,9 @@ def _attempt_flaresolverr(base, ip, hostname, pin, deadline, version_of, tracker
             # authentication, the body is never echoed, and only a regex-bounded
             # version string and fixed sentences come back.
             url, headers = _build_request_url(base, "", ip, hostname, pin)
-            index = _fetch_index(session, url, timeout, headers=headers, deadline=deadline)
+            index = _fetch_index(
+                session, url, timeout, headers=headers, deadline=deadline
+            )
             if not _is_flaresolverr_index(index):
                 return _address_result("not_flaresolverr"), False
             version = version_of(index)
@@ -590,21 +658,34 @@ def _attempt_flaresolverr(base, ip, hostname, pin, deadline, version_of, tracker
             url, headers = _build_request_url(base, "/v1", ip, hostname, pin)
             # sessions.list only reads: it names the browser sessions that are
             # open and starts nothing.
-            response = session.post(url, json={"cmd": "sessions.list"}, timeout=timeout,
-                                    allow_redirects=False, stream=True, headers=headers, verify=True)
+            response = session.post(
+                url,
+                json={"cmd": "sessions.list"},
+                timeout=timeout,
+                allow_redirects=False,
+                stream=True,
+                headers=headers,
+                verify=True,
+            )
             try:
-                answer = _read_json_object(response, ADDRESS_TEST_V1_MAX_BYTES, deadline)
+                answer = _read_json_object(
+                    response, ADDRESS_TEST_V1_MAX_BYTES, deadline
+                )
             finally:
                 response.close()
             if not isinstance(answer, dict) or answer.get("status") != "ok":
                 return _address_result("not_flaresolverr", "v1_not_flaresolverr"), False
             return _address_result("ok", version=version or version_of(answer)), False
     except requests.exceptions.SSLError as error:
-        logger.debug("FlareSolverr address test: TLS failure (%s)", type(error).__name__)
+        logger.debug(
+            "FlareSolverr address test: TLS failure (%s)", type(error).__name__
+        )
         return _address_result("tls"), False
     except requests.exceptions.ConnectTimeout as error:
         # Nothing answered at this address; another one the name resolves to may.
-        logger.debug("FlareSolverr address test: connect timeout (%s)", type(error).__name__)
+        logger.debug(
+            "FlareSolverr address test: connect timeout (%s)", type(error).__name__
+        )
         return _address_result("timeout"), True
     except requests.Timeout as error:
         logger.debug("FlareSolverr address test: timeout (%s)", type(error).__name__)
@@ -612,10 +693,19 @@ def _attempt_flaresolverr(base, ip, hostname, pin, deadline, version_of, tracker
     except requests.ConnectionError as error:
         # A body that stalls mid-read reaches here wrapped as a connection error.
         stalled = any(isinstance(arg, ReadTimeoutError) for arg in error.args)
-        logger.debug("FlareSolverr address test: %s", "read timeout" if stalled else type(error).__name__)
-        return (_address_result("timeout"), False) if stalled else (_address_result("unreachable"), True)
+        logger.debug(
+            "FlareSolverr address test: %s",
+            "read timeout" if stalled else type(error).__name__,
+        )
+        return (
+            (_address_result("timeout"), False)
+            if stalled
+            else (_address_result("unreachable"), True)
+        )
     except requests.RequestException as error:
-        logger.debug("FlareSolverr address test: request failed (%s)", type(error).__name__)
+        logger.debug(
+            "FlareSolverr address test: request failed (%s)", type(error).__name__
+        )
         return _address_result("unreachable"), False
     except Exception as error:
         # Last resort, as the sibling tester has: an address that parses but
@@ -655,7 +745,12 @@ def check_flaresolverr_address(address) -> dict:
     """
     import socket
 
-    from app.ui import _BlockedTarget, _handshake_version, _resolve_and_validate_constrained, _validate_test_base_url
+    from app.ui import (
+        _BlockedTarget,
+        _handshake_version,
+        _resolve_and_validate_constrained,
+        _validate_test_base_url,
+    )
 
     text = address.strip() if isinstance(address, str) else ""
     if not text:
@@ -671,8 +766,10 @@ def check_flaresolverr_address(address) -> dict:
     except socket.gaierror:
         return _address_result("unreachable", "unresolved")
     except ValueError as error:
-        logger.debug("FlareSolverr address test: refused (%s)",
-                     error.code if isinstance(error, _BlockedTarget) else type(error).__name__)
+        logger.debug(
+            "FlareSolverr address test: refused (%s)",
+            error.code if isinstance(error, _BlockedTarget) else type(error).__name__,
+        )
         return _address_result("invalid_address")
 
     def version_of(payload):
@@ -691,7 +788,9 @@ def check_flaresolverr_address(address) -> dict:
         for ip in candidates:
             if time.monotonic() >= deadline:
                 return _address_result("timeout")
-            result, try_next = _attempt_flaresolverr(base, ip, hostname, pin, deadline, version_of, tracker)
+            result, try_next = _attempt_flaresolverr(
+                base, ip, hostname, pin, deadline, version_of, tracker
+            )
             timed_out = timed_out or result["code"] == "timeout"
             # A dual-stack name can answer on one family only: try the next
             # address only when this one could not be connected to at all.
@@ -712,9 +811,13 @@ def check_flaresolverr_address(address) -> dict:
         finally:
             tracker.release()
 
-    worker = threading.Thread(target=work, name="flaresolverr-address-test", daemon=True)
+    worker = threading.Thread(
+        target=work, name="flaresolverr-address-test", daemon=True
+    )
     worker.start()
-    worker.join(max(0.0, deadline - time.monotonic()) + ADDRESS_TEST_ANSWER_MARGIN_SECONDS)
+    worker.join(
+        max(0.0, deadline - time.monotonic()) + ADDRESS_TEST_ANSWER_MARGIN_SECONDS
+    )
     if worker.is_alive():
         # Blocked somewhere a timeout cannot reach. Answer now, and cut its
         # connections so a blocked read ends at once.
@@ -753,4 +856,7 @@ def _record_health_of_address_in_use(address, result: dict, settings=None) -> No
 
             service_health.record(FLARESOLVERR_CAPABILITY, in_use, result)
     except Exception as error:
-        logger.warning("Could not keep the result of a FlareSolverr test (%s)", type(error).__name__)
+        logger.warning(
+            "Could not keep the result of a FlareSolverr test (%s)",
+            type(error).__name__,
+        )

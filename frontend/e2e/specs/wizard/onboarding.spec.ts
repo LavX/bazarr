@@ -4,6 +4,7 @@
  * nothing a test leaves behind changes where the next one starts.
  */
 import { expect, test } from "@e2e/fixtures";
+import { expectAccessible } from "@e2e/lib/a11y";
 import { appPath } from "@e2e/lib/base";
 import { expectFitsViewport, WIZARD_VIEWPORT } from "@e2e/lib/fit";
 import {
@@ -34,6 +35,7 @@ test.describe("onboarding wizard", { tag: ["@stateful", "@wizard"] }, () => {
       page.getByRole("radio", { name: INTENT.discover }),
     ).toBeVisible();
     await expectFitsViewport(page, "the intent step");
+    await expectAccessible(page, { label: "Onboarding intent step" });
   });
 
   test("an untouched Sonarr step writes nothing", async ({ page, api }) => {

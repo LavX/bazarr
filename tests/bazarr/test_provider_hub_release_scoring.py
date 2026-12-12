@@ -63,9 +63,11 @@ class _LeanSubtitle:
 def _score(subtitle, video):
     from subliminal_patch.score import compute_score
 
-    matches = (subtitle.get_matches(video)
-               if getattr(subtitle, "matches_need_video", False) or not subtitle.matches
-               else subtitle.matches)
+    matches = (
+        subtitle.get_matches(video)
+        if getattr(subtitle, "matches_need_video", False) or not subtitle.matches
+        else subtitle.matches
+    )
     return compute_score(matches, subtitle, video, "don't prefer")[0]
 
 
@@ -85,7 +87,8 @@ def test_the_download_scorer_recomputes_for_a_candidate_that_asks_for_it():
     mismatching = _LeanSubtitle(OTHER_RELEASE, matches_need_video=True)
 
     scored = SZProviderPool._score_subtitles(
-        [matching, mismatching], video, [Language("eng")], "don't prefer")
+        [matching, mismatching], video, [Language("eng")], "don't prefer"
+    )
 
     assert [s for s, *_ in scored][0] is matching, (
         "the candidate matching the video's source, resolution and release group "
@@ -102,7 +105,9 @@ def test_a_candidate_that_does_not_ask_is_scored_on_what_it_arrived_with():
     video = _video()
     ordinary = _LeanSubtitle(VIDEO_RELEASE, matches_need_video=False)
 
-    SZProviderPool._score_subtitles([ordinary], video, [Language("eng")], "don't prefer")
+    SZProviderPool._score_subtitles(
+        [ordinary], video, [Language("eng")], "don't prefer"
+    )
 
     assert ordinary.get_matches_calls == 0
 
@@ -120,10 +125,13 @@ def test_recomputing_twice_gives_the_same_answer():
     assert first == second
 
 
-@pytest.mark.parametrize("release_info,expected", [
-    (VIDEO_RELEASE, True),
-    (OTHER_RELEASE, False),
-])
+@pytest.mark.parametrize(
+    "release_info,expected",
+    [
+        (VIDEO_RELEASE, True),
+        (OTHER_RELEASE, False),
+    ],
+)
 def test_release_information_is_what_separates_the_candidates(release_info, expected):
     video = _video()
     subtitle = _LeanSubtitle(release_info, matches_need_video=True)
@@ -152,16 +160,24 @@ def test_display_metadata_cannot_replace_the_release_information_scoring_reads()
     that separate one candidate from another."""
     from provider_hub.protocol import candidate_from_worker
 
-    subtitle = candidate_from_worker("hub-provider", {
-        "id": "abc",
-        "language": {"alpha3": "eng"},
-        "provider_payload": {"provider": "hub-provider"},
-        "release_info": VIDEO_RELEASE,
-        "display": {"release_info": "Season 1 (English)", "release": "pretty label"},
-    })
+    subtitle = candidate_from_worker(
+        "hub-provider",
+        {
+            "id": "abc",
+            "language": {"alpha3": "eng"},
+            "provider_payload": {"provider": "hub-provider"},
+            "release_info": VIDEO_RELEASE,
+            "display": {
+                "release_info": "Season 1 (English)",
+                "release": "pretty label",
+            },
+        },
+    )
 
     assert subtitle.release_info == VIDEO_RELEASE, (
-        'a cosmetic display value replaced the release information the scorer '
-        f'reads; got {subtitle.release_info!r}')
+        "a cosmetic display value replaced the release information the scorer "
+        f"reads; got {subtitle.release_info!r}"
+    )
     assert getattr(subtitle, "release", None) == "pretty label", (
-        'genuinely cosmetic display keys must still come through')
+        "genuinely cosmetic display keys must still come through"
+    )

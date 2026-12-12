@@ -13,7 +13,13 @@ from sqlalchemy import select
 
 from app.config import settings
 from app.database import database, TableSportsEvents, TableSportsFileIndex
-from sportarr.connection import check_cancelled, connection_identity, owner_sync_lock, revalidate, sync_waiting
+from sportarr.connection import (
+    check_cancelled,
+    connection_identity,
+    owner_sync_lock,
+    revalidate,
+    sync_waiting,
+)
 from sportarr.db import sports_transaction
 from sportarr.sync.leagues import require_sportarr
 from utilities.path_mappings import apply_sports_mapping, read_sports_mappings
@@ -30,20 +36,37 @@ class _RecordingChanged(ValueError):
 def basename(value):
     if not isinstance(value, str):
         return ""
-    return unicodedata.normalize("NFC", value.replace("\\", "/").rsplit("/", 1)[-1].strip()).casefold()
+    return unicodedata.normalize(
+        "NFC", value.replace("\\", "/").rsplit("/", 1)[-1].strip()
+    ).casefold()
 
 
 def connection_fingerprint(instance):
-    return hashlib.sha256(repr((connection_identity(instance), read_sports_mappings(instance.path_mappings))).encode()).hexdigest()
+    return hashlib.sha256(
+        repr(
+            (
+                connection_identity(instance),
+                read_sports_mappings(instance.path_mappings),
+            )
+        ).encode()
+    ).hexdigest()
 
 
 def file_stat(value):
-    return [value.st_dev, value.st_ino, value.st_size, value.st_mtime_ns, value.st_ctime_ns]
+    return [
+        value.st_dev,
+        value.st_ino,
+        value.st_size,
+        value.st_mtime_ns,
+        value.st_ctime_ns,
+    ]
 
 
 def recording_hash(path, expected, cancel=None):
     """Two bounded reads from one verified regular-file descriptor."""
-    descriptor = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0))
+    descriptor = os.open(
+        path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0)
+    )
     with os.fdopen(descriptor, "rb") as stream:
         before = os.fstat(stream.fileno())
         if not stat.S_ISREG(before.st_mode) or file_stat(before) != expected:
@@ -55,7 +78,10 @@ def recording_hash(path, expected, cancel=None):
             stream.seek(max(0, before.st_size - 65536))
             blocks.append(stream.read(65536))
         for block in blocks:
-            value += sum(item[0] for item in struct.iter_unpack("<Q", block[:len(block) // 8 * 8]))
+            value += sum(
+                item[0]
+                for item in struct.iter_unpack("<Q", block[: len(block) // 8 * 8])
+            )
         if file_stat(os.fstat(stream.fileno())) != expected:
             raise _RecordingChanged("Sports recording changed during indexing")
     check_cancelled(cancel)
@@ -64,9 +90,14 @@ def recording_hash(path, expected, cancel=None):
 
 def _verify_file(path, physical_path, expected):
     try:
-        unchanged = file_stat(os.stat(path)) == expected and os.path.realpath(path) == physical_path
+        unchanged = (
+            file_stat(os.stat(path)) == expected
+            and os.path.realpath(path) == physical_path
+        )
     except OSError as exc:
-        raise _RecordingChanged("Sports recording became unavailable during indexing") from exc
+        raise _RecordingChanged(
+            "Sports recording became unavailable during indexing"
+        ) from exc
     if not unchanged:
         raise _RecordingChanged("Sports recording changed during indexing")
 
@@ -81,12 +112,23 @@ def refresh_recording(event_id, arr_instance_id, *, session=None, cancel=None):
     if row is None or row.arr_instance_id != arr_instance_id:
         return
     identity = (row.file_id, row.path, row.sceneName)
-    mapped = apply_sports_mapping(row.path, read_sports_mappings(instance.path_mappings))
-    values = dict(event_id=event_id, arr_instance_id=arr_instance_id,
-                  file_id=row.file_id, original_path=row.path, scene_name=row.sceneName,
-                  connection=fingerprint, original_name=basename(row.path),
-                  mapped_name=basename(mapped), release_name=basename(row.sceneName),
-                  physical_path=os.path.realpath(mapped), stamp=None, moviehash=None)
+    mapped = apply_sports_mapping(
+        row.path, read_sports_mappings(instance.path_mappings)
+    )
+    values = dict(
+        event_id=event_id,
+        arr_instance_id=arr_instance_id,
+        file_id=row.file_id,
+        original_path=row.path,
+        scene_name=row.sceneName,
+        connection=fingerprint,
+        original_name=basename(row.path),
+        mapped_name=basename(mapped),
+        release_name=basename(row.sceneName),
+        physical_path=os.path.realpath(mapped),
+        stamp=None,
+        moviehash=None,
+    )
     cached = session.get(TableSportsFileIndex, event_id, populate_existing=True)
     unstable = False
     try:
@@ -95,33 +137,45 @@ def refresh_recording(event_id, arr_instance_id, *, session=None, cancel=None):
         if not stat.S_ISREG(physical.st_mode):
             raise OSError("Sports recording is not a regular file")
         stamp = file_stat(physical)
-        values['stamp'] = json.dumps(stamp)
-        same = (cached is not None and cached.file_id == row.file_id and cached.original_path == row.path
-                and cached.connection == fingerprint and cached.physical_path == values['physical_path']
-                and cached.stamp == values['stamp'] and cached.moviehash is not None)
-        values['moviehash'] = cached.moviehash if same else recording_hash(values['physical_path'], stamp, cancel)
-        _verify_file(mapped, values['physical_path'], stamp)
+        values["stamp"] = json.dumps(stamp)
+        same = (
+            cached is not None
+            and cached.file_id == row.file_id
+            and cached.original_path == row.path
+            and cached.connection == fingerprint
+            and cached.physical_path == values["physical_path"]
+            and cached.stamp == values["stamp"]
+            and cached.moviehash is not None
+        )
+        values["moviehash"] = (
+            cached.moviehash
+            if same
+            else recording_hash(values["physical_path"], stamp, cancel)
+        )
+        _verify_file(mapped, values["physical_path"], stamp)
     except _RecordingChanged:
         unstable = True
     except OSError:
         # An unavailable/non-regular recording is a completed negative result.
         # It is retried by the periodic job, but cannot hold other hashes hostage.
-        values['stamp'] = values['moviehash'] = None
+        values["stamp"] = values["moviehash"] = None
     check_cancelled(cancel)
     with sports_transaction(session) as transaction:
         current_owner = revalidate(transaction, arr_instance_id, expected, cancel)
         if connection_fingerprint(current_owner) != fingerprint:
             raise ValueError("Sports mapping changed during recording indexing")
-        current = transaction.get(TableSportsEvents, event_id, populate_existing=True, with_for_update=True)
+        current = transaction.get(
+            TableSportsEvents, event_id, populate_existing=True, with_for_update=True
+        )
         if current is None:
             return
         if current.arr_instance_id != arr_instance_id:
             raise ValueError("Sports recording owner changed during indexing")
         if (current.file_id, current.path, current.sceneName) != identity:
             raise ValueError("Sports recording changed during indexing")
-        if not unstable and values['stamp'] is not None:
+        if not unstable and values["stamp"] is not None:
             try:
-                _verify_file(mapped, values['physical_path'], stamp)
+                _verify_file(mapped, values["physical_path"], stamp)
             except _RecordingChanged:
                 unstable = True
         indexed = transaction.get(TableSportsFileIndex, event_id)
@@ -141,7 +195,9 @@ def refresh_recording(event_id, arr_instance_id, *, session=None, cancel=None):
 
 
 def indexing_enabled():
-    return settings.general.use_sportarr or (settings.compat_endpoint.enabled and settings.compat_endpoint.serve_local_subs)
+    return settings.general.use_sportarr or (
+        settings.compat_endpoint.enabled and settings.compat_endpoint.serve_local_subs
+    )
 
 
 class _IndexSignal:
@@ -149,7 +205,9 @@ class _IndexSignal:
         self.parent = parent
 
     def is_set(self):
-        return not indexing_enabled() or self.parent is not None and self.parent.is_set()
+        return (
+            not indexing_enabled() or self.parent is not None and self.parent.is_set()
+        )
 
 
 def _scan(arr_instance_id, event_ids, session, cancel, cursor, step_aside):
@@ -161,11 +219,17 @@ def _scan(arr_instance_id, event_ids, session, cancel, cursor, step_aside):
     while True:
         check_cancelled(cancel)
         require_sportarr(session, arr_instance_id)
-        query = select(TableSportsEvents.id).where(TableSportsEvents.arr_instance_id == arr_instance_id,
-                                                   TableSportsEvents.id > cursor)
+        query = select(TableSportsEvents.id).where(
+            TableSportsEvents.arr_instance_id == arr_instance_id,
+            TableSportsEvents.id > cursor,
+        )
         if event_ids is not None:
             query = query.where(TableSportsEvents.id.in_(event_ids))
-        ids = session.execute(query.order_by(TableSportsEvents.id).limit(200)).scalars().all()
+        ids = (
+            session.execute(query.order_by(TableSportsEvents.id).limit(200))
+            .scalars()
+            .all()
+        )
         if not ids:
             return None
         for event_id in ids:
@@ -173,12 +237,19 @@ def _scan(arr_instance_id, event_ids, session, cancel, cursor, step_aside):
                 return cursor
             for _ in range(2):
                 check_cancelled(cancel)
-                if refresh_recording(event_id, arr_instance_id, session=session, cancel=cancel) is not False:
+                if (
+                    refresh_recording(
+                        event_id, arr_instance_id, session=session, cancel=cancel
+                    )
+                    is not False
+                ):
                     break
             cursor = event_id
 
 
-def refresh_recording_index(arr_instance_id, event_ids=None, *, session=None, cancel=None, scheduled=False):
+def refresh_recording_index(
+    arr_instance_id, event_ids=None, *, session=None, cancel=None, scheduled=False
+):
     """Restart-safe keyset scan. No recording bytes are read in request threads.
 
     The scheduled scan checks between recordings whether a sync is queued for
@@ -199,7 +270,10 @@ def refresh_recording_index(arr_instance_id, event_ids=None, *, session=None, ca
             cursor = _scan(arr_instance_id, event_ids, session, cancel, cursor, True)
         if cursor is None:
             return
-        logging.debug('Sports recording index for instance %s paused for a Sportarr sync.', arr_instance_id)
+        logging.debug(
+            "Sports recording index for instance %s paused for a Sportarr sync.",
+            arr_instance_id,
+        )
         # Resume only once the sync holds the lock, or has given up waiting.
         while sync_waiting(arr_instance_id):
             check_cancelled(cancel)

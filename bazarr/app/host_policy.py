@@ -24,19 +24,19 @@ from pathlib import Path
 
 # The environment variable that carries extra allowed hosts, comma-separated,
 # for an operator who cannot reach the UI or edit config.yaml.
-ALLOWED_HOSTS_ENV = 'BAZARR_ALLOWED_HOSTS'
+ALLOWED_HOSTS_ENV = "BAZARR_ALLOWED_HOSTS"
 
 # Local-only suffixes: no public DNS zone can serve a name under them, so a
 # request that arrives for one is not a request some other site redirected.
-LOCAL_ONLY_SUFFIXES = ('.local', '.lan', '.home.arpa', '.internal', '.localhost')
+LOCAL_ONLY_SUFFIXES = (".local", ".lan", ".home.arpa", ".internal", ".localhost")
 
 # The path the refusal page's form posts to, relative to the install's
 # base_url. Both layers must leave it open for a refused hostname, because
 # approving one is the whole point of the path.
-APPROVAL_SEGMENT = 'host-approval'
+APPROVAL_SEGMENT = "host-approval"
 
 # The reason code the JSON refusal carries under the API and the socket path.
-REFUSED_REASON = 'host_not_allowed'
+REFUSED_REASON = "host_not_allowed"
 
 # A hostname is at most 253 characters long; a longer input cannot be one.
 MAX_HOSTNAME_LENGTH = 253
@@ -102,11 +102,11 @@ def mint_notice_id():
 # other layer reads it back before it hands a paid window to a backend that
 # restarted, so a restart that loses every in-memory record loses no proof
 # of payment and the pair never folds paid lines in twice.
-COMPLETED_WINDOWS_RECORD = 'host-refusal-completed-windows.json'
-COMPLETED_WINDOWS_RECORD_FILE_ENV = 'BAZARR_REFUSAL_COMPLETIONS_FILE'
+COMPLETED_WINDOWS_RECORD = "host-refusal-completed-windows.json"
+COMPLETED_WINDOWS_RECORD_FILE_ENV = "BAZARR_REFUSAL_COMPLETIONS_FILE"
 # The lock that serializes updates of the record: a file beside the record,
 # in whatever directory resolved the record itself.
-COMPLETED_WINDOWS_RECORD_LOCK_SUFFIX = '.lock'
+COMPLETED_WINDOWS_RECORD_LOCK_SUFFIX = ".lock"
 
 
 def completed_windows_record_path(environ=None):
@@ -119,13 +119,13 @@ def completed_windows_record_path(environ=None):
     the same file, restarts and all.
     """
     environ = os.environ if environ is None else environ
-    override = environ.get(COMPLETED_WINDOWS_RECORD_FILE_ENV, '').strip()
+    override = environ.get(COMPLETED_WINDOWS_RECORD_FILE_ENV, "").strip()
     if override:
         return override
-    config_dir = environ.get('BAZARR_CONFIG_DIR', '').strip()
+    config_dir = environ.get("BAZARR_CONFIG_DIR", "").strip()
     if not config_dir:
-        config_dir = str(Path(__file__).resolve().parents[2] / 'data')
-    return str(Path(config_dir) / 'config' / COMPLETED_WINDOWS_RECORD)
+        config_dir = str(Path(__file__).resolve().parents[2] / "data")
+    return str(Path(config_dir) / "config" / COMPLETED_WINDOWS_RECORD)
 
 
 def _read_completed_windows_record(path):
@@ -167,11 +167,15 @@ def _prune_completed_windows_record(record, now):
             if now - entry < CARRY_RETENTION_SECONDS:
                 pruned[window_id] = entry
         elif isinstance(entry, dict):
-            ids = entry.get('ids')
+            ids = entry.get("ids")
             key = tuple(ids) if isinstance(ids, list) else (window_id,)
             claims.setdefault(key, []).append(window_id)
-    ordered = sorted(claims.items(), key=lambda claim: min(
-        record[window_id].get('claimed', 0.0) for window_id in claim[1]))
+    ordered = sorted(
+        claims.items(),
+        key=lambda claim: min(
+            record[window_id].get("claimed", 0.0) for window_id in claim[1]
+        ),
+    )
     for _ids, window_ids in ordered[-REFUSED_HOSTS_LIMIT:]:
         for window_id in window_ids:
             pruned[window_id] = record[window_id]
@@ -210,7 +214,9 @@ def record_completed_windows(window_ids, paid_at, path=None):
     lock_handle = None
     try:
         record_path.parent.mkdir(parents=True, exist_ok=True)
-        lock_handle = open(str(record_path) + COMPLETED_WINDOWS_RECORD_LOCK_SUFFIX, 'a+')
+        lock_handle = open(
+            str(record_path) + COMPLETED_WINDOWS_RECORD_LOCK_SUFFIX, "a+"
+        )
         # flock is the serialization: the operating system holds the lock
         # to the open file and releases it when its holder closes it or
         # dies, so a process that crashes mid-update leaves no lock behind.
@@ -218,6 +224,7 @@ def record_completed_windows(window_ids, paid_at, path=None):
         # write is: a platform or a directory it cannot be taken in
         # proceeds as one unlocked update rather than proving no payment.
         import fcntl
+
         fcntl.flock(lock_handle.fileno(), fcntl.LOCK_EX)
     except Exception:
         if lock_handle is not None:
@@ -225,13 +232,15 @@ def record_completed_windows(window_ids, paid_at, path=None):
             lock_handle = None
     try:
         record = _prune_completed_windows_record(
-            _read_completed_windows_record(path), paid_at)
+            _read_completed_windows_record(path), paid_at
+        )
         for window_id in window_ids:
             record[window_id] = paid_at
-        fd, tmp = tempfile.mkstemp(dir=str(record_path.parent),
-                                   prefix=f".{record_path.name}.")
+        fd, tmp = tempfile.mkstemp(
+            dir=str(record_path.parent), prefix=f".{record_path.name}."
+        )
         try:
-            with os.fdopen(fd, 'w') as record_file:
+            with os.fdopen(fd, "w") as record_file:
                 json.dump(record, record_file)
             os.replace(tmp, path)
         except BaseException:
@@ -341,8 +350,11 @@ def claim_summary_payment(window_ids, paid_at, path=None, ownership=None):
     lock_handle = None
     try:
         record_path.parent.mkdir(parents=True, exist_ok=True)
-        lock_handle = open(str(record_path) + COMPLETED_WINDOWS_RECORD_LOCK_SUFFIX, 'a+')
+        lock_handle = open(
+            str(record_path) + COMPLETED_WINDOWS_RECORD_LOCK_SUFFIX, "a+"
+        )
         import fcntl
+
         fcntl.flock(lock_handle.fileno(), fcntl.LOCK_EX)
     except Exception:
         if lock_handle is not None:
@@ -357,12 +369,17 @@ def claim_summary_payment(window_ids, paid_at, path=None, ownership=None):
                 if ownership is None:
                     record[window_id] = paid_at
                 else:
-                    record[window_id] = {'count': ownership[0], 'opened': ownership[1],
-                                         'ids': list(window_ids), 'claimed': paid_at}
-            fd, tmp = tempfile.mkstemp(dir=str(record_path.parent),
-                                       prefix=f".{record_path.name}.")
+                    record[window_id] = {
+                        "count": ownership[0],
+                        "opened": ownership[1],
+                        "ids": list(window_ids),
+                        "claimed": paid_at,
+                    }
+            fd, tmp = tempfile.mkstemp(
+                dir=str(record_path.parent), prefix=f".{record_path.name}."
+            )
             try:
-                with os.fdopen(fd, 'w') as record_file:
+                with os.fdopen(fd, "w") as record_file:
                     json.dump(record, record_file)
                 os.replace(tmp, path)
             except BaseException:
@@ -405,8 +422,11 @@ def release_summary_claim(window_ids, path=None):
     lock_handle = None
     try:
         record_path.parent.mkdir(parents=True, exist_ok=True)
-        lock_handle = open(str(record_path) + COMPLETED_WINDOWS_RECORD_LOCK_SUFFIX, 'a+')
+        lock_handle = open(
+            str(record_path) + COMPLETED_WINDOWS_RECORD_LOCK_SUFFIX, "a+"
+        )
         import fcntl
+
         fcntl.flock(lock_handle.fileno(), fcntl.LOCK_EX)
     except Exception:
         if lock_handle is not None:
@@ -418,10 +438,11 @@ def release_summary_claim(window_ids, path=None):
         if held:
             for window_id in held:
                 record.pop(window_id, None)
-            fd, tmp = tempfile.mkstemp(dir=str(record_path.parent),
-                                       prefix=f".{record_path.name}.")
+            fd, tmp = tempfile.mkstemp(
+                dir=str(record_path.parent), prefix=f".{record_path.name}."
+            )
             try:
-                with os.fdopen(fd, 'w') as record_file:
+                with os.fdopen(fd, "w") as record_file:
                     json.dump(record, record_file)
                 os.replace(tmp, path)
             except BaseException:
@@ -447,9 +468,9 @@ def release_summary_claim(window_ids, path=None):
 # layer reads the newest moment back before it pays, holding its own
 # line until the hour since the last one has run, so the pair keeps its
 # ceiling of one summary an hour however the traffic split the counts.
-SUMMARY_EMISSIONS_RECORD = 'host-refusal-summary-emissions.json'
-SUMMARY_EMISSIONS_RECORD_FILE_ENV = 'BAZARR_REFUSAL_SUMMARY_EMISSIONS_FILE'
-SUMMARY_EMISSIONS_RECORD_LOCK_SUFFIX = '.lock'
+SUMMARY_EMISSIONS_RECORD = "host-refusal-summary-emissions.json"
+SUMMARY_EMISSIONS_RECORD_FILE_ENV = "BAZARR_REFUSAL_SUMMARY_EMISSIONS_FILE"
+SUMMARY_EMISSIONS_RECORD_LOCK_SUFFIX = ".lock"
 
 
 def summary_emissions_record_path(environ=None):
@@ -461,13 +482,13 @@ def summary_emissions_record_path(environ=None):
     always meet the same file, restarts and all.
     """
     environ = os.environ if environ is None else environ
-    override = environ.get(SUMMARY_EMISSIONS_RECORD_FILE_ENV, '').strip()
+    override = environ.get(SUMMARY_EMISSIONS_RECORD_FILE_ENV, "").strip()
     if override:
         return override
-    config_dir = environ.get('BAZARR_CONFIG_DIR', '').strip()
+    config_dir = environ.get("BAZARR_CONFIG_DIR", "").strip()
     if not config_dir:
-        config_dir = str(Path(__file__).resolve().parents[2] / 'data')
-    return str(Path(config_dir) / 'config' / SUMMARY_EMISSIONS_RECORD)
+        config_dir = str(Path(__file__).resolve().parents[2] / "data")
+    return str(Path(config_dir) / "config" / SUMMARY_EMISSIONS_RECORD)
 
 
 def _read_summary_emissions_record(path):
@@ -505,8 +526,11 @@ def record_summary_emission(emitted_at, path=None):
     lock_handle = None
     try:
         record_path.parent.mkdir(parents=True, exist_ok=True)
-        lock_handle = open(str(record_path) + SUMMARY_EMISSIONS_RECORD_LOCK_SUFFIX, 'a+')
+        lock_handle = open(
+            str(record_path) + SUMMARY_EMISSIONS_RECORD_LOCK_SUFFIX, "a+"
+        )
         import fcntl
+
         fcntl.flock(lock_handle.fileno(), fcntl.LOCK_EX)
     except Exception:
         if lock_handle is not None:
@@ -515,11 +539,14 @@ def record_summary_emission(emitted_at, path=None):
     try:
         record = _read_summary_emissions_record(path)
         record.append(emitted_at)
-        record = [stamp for stamp in record if emitted_at - stamp < CARRY_RETENTION_SECONDS]
-        fd, tmp = tempfile.mkstemp(dir=str(record_path.parent),
-                                   prefix=f".{record_path.name}.")
+        record = [
+            stamp for stamp in record if emitted_at - stamp < CARRY_RETENTION_SECONDS
+        ]
+        fd, tmp = tempfile.mkstemp(
+            dir=str(record_path.parent), prefix=f".{record_path.name}."
+        )
         try:
-            with os.fdopen(fd, 'w') as record_file:
+            with os.fdopen(fd, "w") as record_file:
                 json.dump(record, record_file)
             os.replace(tmp, path)
         except BaseException:
@@ -558,8 +585,7 @@ def summary_ceiling_blocks(now, path=None):
     path = summary_emissions_record_path() if path is None else path
     emissions = _read_summary_emissions_record(path)
     newest = max(emissions) if emissions else None
-    return (newest is not None
-            and 0 <= now - newest < HOUR_SECONDS)
+    return newest is not None and 0 <= now - newest < HOUR_SECONDS
 
 
 def reserve_summary_emission(now, path=None):
@@ -616,8 +642,11 @@ def reserve_summary_emission(now, path=None):
     lock_handle = None
     try:
         record_path.parent.mkdir(parents=True, exist_ok=True)
-        lock_handle = open(str(record_path) + SUMMARY_EMISSIONS_RECORD_LOCK_SUFFIX, 'a+')
+        lock_handle = open(
+            str(record_path) + SUMMARY_EMISSIONS_RECORD_LOCK_SUFFIX, "a+"
+        )
         import fcntl
+
         fcntl.flock(lock_handle.fileno(), fcntl.LOCK_EX)
     except Exception:
         if lock_handle is not None:
@@ -627,15 +656,17 @@ def reserve_summary_emission(now, path=None):
     try:
         record = _read_summary_emissions_record(path)
         newest = max(record) if record else None
-        if (newest is not None
-                and -HOUR_SECONDS <= stamp - newest < HOUR_SECONDS):
+        if newest is not None and -HOUR_SECONDS <= stamp - newest < HOUR_SECONDS:
             return None
         record.append(stamp)
-        record = [moment for moment in record if stamp - moment < CARRY_RETENTION_SECONDS]
-        fd, tmp = tempfile.mkstemp(dir=str(record_path.parent),
-                                   prefix=f".{record_path.name}.")
+        record = [
+            moment for moment in record if stamp - moment < CARRY_RETENTION_SECONDS
+        ]
+        fd, tmp = tempfile.mkstemp(
+            dir=str(record_path.parent), prefix=f".{record_path.name}."
+        )
         try:
-            with os.fdopen(fd, 'w') as record_file:
+            with os.fdopen(fd, "w") as record_file:
                 json.dump(record, record_file)
             os.replace(tmp, path)
         except BaseException:
@@ -659,9 +690,9 @@ def reserve_summary_emission(now, path=None):
 # layer reserves the per-host and the total allowance here, under the
 # lock, before it logs, and a refused reservation holds the line back
 # the way the hour's own cap does.
-SPENT_REFUSAL_LINES_RECORD = 'host-refusal-spent-lines.json'
-SPENT_REFUSAL_LINES_RECORD_FILE_ENV = 'BAZARR_REFUSAL_SPENT_LINES_FILE'
-SPENT_REFUSAL_LINES_RECORD_LOCK_SUFFIX = '.lock'
+SPENT_REFUSAL_LINES_RECORD = "host-refusal-spent-lines.json"
+SPENT_REFUSAL_LINES_RECORD_FILE_ENV = "BAZARR_REFUSAL_SPENT_LINES_FILE"
+SPENT_REFUSAL_LINES_RECORD_LOCK_SUFFIX = ".lock"
 
 
 def spent_refusal_lines_record_path(environ=None):
@@ -673,13 +704,13 @@ def spent_refusal_lines_record_path(environ=None):
     always meet the same file, restarts and all.
     """
     environ = os.environ if environ is None else environ
-    override = environ.get(SPENT_REFUSAL_LINES_RECORD_FILE_ENV, '').strip()
+    override = environ.get(SPENT_REFUSAL_LINES_RECORD_FILE_ENV, "").strip()
     if override:
         return override
-    config_dir = environ.get('BAZARR_CONFIG_DIR', '').strip()
+    config_dir = environ.get("BAZARR_CONFIG_DIR", "").strip()
     if not config_dir:
-        config_dir = str(Path(__file__).resolve().parents[2] / 'data')
-    return str(Path(config_dir) / 'config' / SPENT_REFUSAL_LINES_RECORD)
+        config_dir = str(Path(__file__).resolve().parents[2] / "data")
+    return str(Path(config_dir) / "config" / SPENT_REFUSAL_LINES_RECORD)
 
 
 def _read_spent_refusal_lines_record(path):
@@ -690,13 +721,22 @@ def _read_spent_refusal_lines_record(path):
             record = json.load(record_file)
         if not isinstance(record, dict):
             return {}, []
-        hosts = record.get('hosts')
-        times = record.get('times')
-        hosts = ({name: stamp for name, stamp in hosts.items()
-                  if isinstance(name, str) and isinstance(stamp, (int, float))}
-                 if isinstance(hosts, dict) else {})
-        times = ([stamp for stamp in times if isinstance(stamp, (int, float))]
-                 if isinstance(times, list) else [])
+        hosts = record.get("hosts")
+        times = record.get("times")
+        hosts = (
+            {
+                name: stamp
+                for name, stamp in hosts.items()
+                if isinstance(name, str) and isinstance(stamp, (int, float))
+            }
+            if isinstance(hosts, dict)
+            else {}
+        )
+        times = (
+            [stamp for stamp in times if isinstance(stamp, (int, float))]
+            if isinstance(times, list)
+            else []
+        )
         return hosts, times
     except Exception:
         return {}, []
@@ -749,8 +789,11 @@ def reserve_refusal_line(host, now, path=None):
     lock_handle = None
     try:
         record_path.parent.mkdir(parents=True, exist_ok=True)
-        lock_handle = open(str(record_path) + SPENT_REFUSAL_LINES_RECORD_LOCK_SUFFIX, 'a+')
+        lock_handle = open(
+            str(record_path) + SPENT_REFUSAL_LINES_RECORD_LOCK_SUFFIX, "a+"
+        )
         import fcntl
+
         fcntl.flock(lock_handle.fileno(), fcntl.LOCK_EX)
     except Exception:
         if lock_handle is not None:
@@ -759,20 +802,24 @@ def reserve_refusal_line(host, now, path=None):
     stamp = now() if callable(now) else now
     try:
         hosts, times = _read_spent_refusal_lines_record(path)
-        hosts = {name: moment for name, moment in hosts.items()
-                 if -HOUR_SECONDS <= stamp - moment < HOUR_SECONDS}
-        times = [moment for moment in times
-                if -HOUR_SECONDS <= stamp - moment < HOUR_SECONDS]
-        if (hosts.get(host) is not None
-                or len(times) >= REFUSAL_LOG_LINES_PER_HOUR):
+        hosts = {
+            name: moment
+            for name, moment in hosts.items()
+            if -HOUR_SECONDS <= stamp - moment < HOUR_SECONDS
+        }
+        times = [
+            moment for moment in times if -HOUR_SECONDS <= stamp - moment < HOUR_SECONDS
+        ]
+        if hosts.get(host) is not None or len(times) >= REFUSAL_LOG_LINES_PER_HOUR:
             return None
         hosts[host] = stamp
         times.append(stamp)
-        fd, tmp = tempfile.mkstemp(dir=str(record_path.parent),
-                                   prefix=f".{record_path.name}.")
+        fd, tmp = tempfile.mkstemp(
+            dir=str(record_path.parent), prefix=f".{record_path.name}."
+        )
         try:
-            with os.fdopen(fd, 'w') as record_file:
-                json.dump({'hosts': hosts, 'times': times}, record_file)
+            with os.fdopen(fd, "w") as record_file:
+                json.dump({"hosts": hosts, "times": times}, record_file)
             os.replace(tmp, path)
         except BaseException:
             os.unlink(tmp)
@@ -805,9 +852,9 @@ def reserve_refusal_line(host, now, path=None):
 # and replaces the file in one step, and one complete update is held
 # against the next on the lock file beside the record, so neither write
 # can erase the other's fact and a read always meets one whole record.
-NOTICE_RECEIPTS_RECORD = 'host-refusal-notice-receipts.json'
-NOTICE_RECEIPTS_RECORD_FILE_ENV = 'BAZARR_REFUSAL_NOTICE_RECEIPTS_FILE'
-NOTICE_RECEIPTS_RECORD_LOCK_SUFFIX = '.lock'
+NOTICE_RECEIPTS_RECORD = "host-refusal-notice-receipts.json"
+NOTICE_RECEIPTS_RECORD_FILE_ENV = "BAZARR_REFUSAL_NOTICE_RECEIPTS_FILE"
+NOTICE_RECEIPTS_RECORD_LOCK_SUFFIX = ".lock"
 
 # The two layers that can hold the naming of one refusal: the backend at
 # its own accounting, and the console at the line a failed delivery wrote
@@ -817,8 +864,8 @@ NOTICE_RECEIPTS_RECORD_LOCK_SUFFIX = '.lock'
 # backend's bars the console alone, because a backend that restarts holds
 # none of the one before it and names the refusal in its own record's
 # right.
-NOTICE_ACCOUNTED_BY_BACKEND = 'backend'
-NOTICE_ACCOUNTED_BY_CONSOLE = 'console'
+NOTICE_ACCOUNTED_BY_BACKEND = "backend"
+NOTICE_ACCOUNTED_BY_CONSOLE = "console"
 
 
 def notice_receipts_record_path(environ=None):
@@ -830,13 +877,13 @@ def notice_receipts_record_path(environ=None):
     always meet the same file, restarts and all.
     """
     environ = os.environ if environ is None else environ
-    override = environ.get(NOTICE_RECEIPTS_RECORD_FILE_ENV, '').strip()
+    override = environ.get(NOTICE_RECEIPTS_RECORD_FILE_ENV, "").strip()
     if override:
         return override
-    config_dir = environ.get('BAZARR_CONFIG_DIR', '').strip()
+    config_dir = environ.get("BAZARR_CONFIG_DIR", "").strip()
     if not config_dir:
-        config_dir = str(Path(__file__).resolve().parents[2] / 'data')
-    return str(Path(config_dir) / 'config' / NOTICE_RECEIPTS_RECORD)
+        config_dir = str(Path(__file__).resolve().parents[2] / "data")
+    return str(Path(config_dir) / "config" / NOTICE_RECEIPTS_RECORD)
 
 
 def _read_notice_receipts_record(path):
@@ -871,7 +918,7 @@ def _notice_record_resolved(record, notice_id):
     entry = record.get(notice_id)
     if not isinstance(entry, dict):
         return True
-    return isinstance(entry.get('resolved'), (int, float))
+    return isinstance(entry.get("resolved"), (int, float))
 
 
 def _prune_notice_record(record, now):
@@ -906,19 +953,25 @@ def _prune_notice_record(record, now):
     for notice_id, entry in record.items():
         if not isinstance(entry, dict):
             continue
-        resolved = entry.get('resolved')
+        resolved = entry.get("resolved")
         if isinstance(resolved, (int, float)):
             if now - resolved < CARRY_RETENTION_SECONDS:
                 resolutions.append((resolved, notice_id, entry))
             continue
-        received = entry.get('received')
-        accounted = entry.get('accounted')
-        if ((isinstance(received, (int, float)) and now - received < CARRY_RETENTION_SECONDS)
-                or isinstance(accounted, (int, float))):
+        received = entry.get("received")
+        accounted = entry.get("accounted")
+        if (
+            isinstance(received, (int, float))
+            and now - received < CARRY_RETENTION_SECONDS
+        ) or isinstance(accounted, (int, float)):
             pruned[notice_id] = entry
     resolutions.sort(key=lambda resolution: resolution[0])
-    pruned.update({notice_id: entry
-                   for _resolved, notice_id, entry in resolutions[-REFUSED_HOSTS_LIMIT:]})
+    pruned.update(
+        {
+            notice_id: entry
+            for _resolved, notice_id, entry in resolutions[-REFUSED_HOSTS_LIMIT:]
+        }
+    )
     return pruned
 
 
@@ -929,10 +982,11 @@ def _store_notice_record(path, record):
     record_path = Path(path)
     try:
         record_path.parent.mkdir(parents=True, exist_ok=True)
-        fd, tmp = tempfile.mkstemp(dir=str(record_path.parent),
-                                   prefix=f".{record_path.name}.")
+        fd, tmp = tempfile.mkstemp(
+            dir=str(record_path.parent), prefix=f".{record_path.name}."
+        )
         try:
-            with os.fdopen(fd, 'w') as record_file:
+            with os.fdopen(fd, "w") as record_file:
                 json.dump(record, record_file)
             os.replace(tmp, path)
         except BaseException:
@@ -977,8 +1031,9 @@ def _record_notice_fact(notice_id, key, stamp, path):
     lock_handle = None
     try:
         record_path.parent.mkdir(parents=True, exist_ok=True)
-        lock_handle = open(str(record_path) + NOTICE_RECEIPTS_RECORD_LOCK_SUFFIX, 'a+')
+        lock_handle = open(str(record_path) + NOTICE_RECEIPTS_RECORD_LOCK_SUFFIX, "a+")
         import fcntl
+
         fcntl.flock(lock_handle.fileno(), fcntl.LOCK_EX)
     except Exception:
         if lock_handle is not None:
@@ -987,7 +1042,7 @@ def _record_notice_fact(notice_id, key, stamp, path):
     try:
         record = _read_notice_receipts_record(path)
         entry = _notice_record_entry(record, notice_id)
-        if isinstance(entry.get('resolved'), (int, float)):
+        if isinstance(entry.get("resolved"), (int, float)):
             # The notice is resolved and its resolution is on the record:
             # no fact of its delivery can land for it any more, because
             # nothing will ever carry the notice again and nothing will
@@ -1021,11 +1076,12 @@ def record_notice_receipt(notice_id, received_at, path=None):
     if not notice_id:
         return
     path = notice_receipts_record_path() if path is None else path
-    _record_notice_fact(notice_id, 'received', received_at, path)
+    _record_notice_fact(notice_id, "received", received_at, path)
 
 
-def record_notice_accounted(notice_id, accounted_at, path=None,
-                             claimant=NOTICE_ACCOUNTED_BY_BACKEND):
+def record_notice_accounted(
+    notice_id, accounted_at, path=None, claimant=NOTICE_ACCOUNTED_BY_BACKEND
+):
     """Retain the outcome of one notice's accounting, and answer whether
     the naming of its refusal is this claimant's to deliver.
 
@@ -1076,26 +1132,29 @@ def record_notice_accounted(notice_id, accounted_at, path=None,
     lock_handle = None
     try:
         record_path.parent.mkdir(parents=True, exist_ok=True)
-        lock_handle = open(str(record_path) + NOTICE_RECEIPTS_RECORD_LOCK_SUFFIX, 'a+')
+        lock_handle = open(str(record_path) + NOTICE_RECEIPTS_RECORD_LOCK_SUFFIX, "a+")
         import fcntl
+
         fcntl.flock(lock_handle.fileno(), fcntl.LOCK_EX)
     except Exception:
         if lock_handle is not None:
             lock_handle.close()
             lock_handle = None
+    claimed = True
     try:
         record = _read_notice_receipts_record(path)
         entry = _notice_record_entry(record, notice_id)
-        if isinstance(entry.get('resolved'), (int, float)):
+        if isinstance(entry.get("resolved"), (int, float)):
             # The notice's life ended at the answer that resolved it or at
             # the eviction that dropped it, and the naming of its refusal
             # belongs to whoever named it first: the late accounting of a
             # delivery the queue already gave up on names it nowhere again.
-            return False
-        if (isinstance(entry.get('accounted'), (int, float))
-                and (claimant == NOTICE_ACCOUNTED_BY_CONSOLE
-                     or entry.get('accounted_by', NOTICE_ACCOUNTED_BY_BACKEND)
-                     == NOTICE_ACCOUNTED_BY_CONSOLE)):
+            claimed = False
+        elif isinstance(entry.get("accounted"), (int, float)) and (
+            claimant == NOTICE_ACCOUNTED_BY_CONSOLE
+            or entry.get("accounted_by", NOTICE_ACCOUNTED_BY_BACKEND)
+            == NOTICE_ACCOUNTED_BY_CONSOLE
+        ):
             # The naming of this notice's refusal is assigned already, at
             # the console whose failed delivery wrote the line or whose
             # held-back count joined a window, or at another recorder of
@@ -1109,17 +1168,18 @@ def record_notice_accounted(notice_id, accounted_at, path=None,
             # failing on it, because the recorder that named the refusal
             # first is gone with its restart and the fresh one names the
             # refusal in its own record's right.
-            return False
-        entry['accounted'] = accounted_at
-        entry['accounted_by'] = claimant
-        record[notice_id] = entry
-        _store_notice_record(path, _prune_notice_record(record, accounted_at))
+            claimed = False
+        else:
+            entry["accounted"] = accounted_at
+            entry["accounted_by"] = claimant
+            record[notice_id] = entry
+            _store_notice_record(path, _prune_notice_record(record, accounted_at))
     except Exception:
         pass
     finally:
         if lock_handle is not None:
             lock_handle.close()
-    return True
+    return claimed
 
 
 def notice_named_elsewhere(notice_id, path=None):
@@ -1150,7 +1210,7 @@ def notice_named_elsewhere(notice_id, path=None):
     path = notice_receipts_record_path() if path is None else path
     record = _read_notice_receipts_record(path)
     entry = _notice_record_entry(record, notice_id)
-    return isinstance(entry.get('accounted'), (int, float))
+    return isinstance(entry.get("accounted"), (int, float))
 
 
 def trim_notice_record(notice_id, path=None):
@@ -1202,8 +1262,9 @@ def trim_notice_record(notice_id, path=None):
     lock_handle = None
     try:
         record_path.parent.mkdir(parents=True, exist_ok=True)
-        lock_handle = open(str(record_path) + NOTICE_RECEIPTS_RECORD_LOCK_SUFFIX, 'a+')
+        lock_handle = open(str(record_path) + NOTICE_RECEIPTS_RECORD_LOCK_SUFFIX, "a+")
         import fcntl
+
         fcntl.flock(lock_handle.fileno(), fcntl.LOCK_EX)
     except Exception:
         if lock_handle is not None:
@@ -1213,8 +1274,8 @@ def trim_notice_record(notice_id, path=None):
         stamp = time.time()
         record = _read_notice_receipts_record(path)
         entry = _notice_record_entry(record, notice_id)
-        resolution = {'resolved': stamp}
-        if isinstance(entry.get('accounted'), (int, float)):
+        resolution = {"resolved": stamp}
+        if isinstance(entry.get("accounted"), (int, float)):
             # The naming of the refusal already stands on the record, the
             # backend's accounting or the console's own failure naming,
             # under the lock this trim holds: the assignment survives the
@@ -1222,7 +1283,7 @@ def trim_notice_record(notice_id, path=None):
             # answer at its failure names the refusal nowhere a second
             # time, and the pair keeps the one naming whichever side of
             # the eviction the backend's processing landed on.
-            resolution['accounted'] = entry['accounted']
+            resolution["accounted"] = entry["accounted"]
         record[notice_id] = resolution
         _store_notice_record(path, _prune_notice_record(record, stamp))
     except Exception:
@@ -1246,7 +1307,7 @@ def notice_receipt_has(notice_id, path=None):
     if _notice_record_resolved(record, notice_id):
         return False
     entry = _notice_record_entry(record, notice_id)
-    return isinstance(entry.get('received'), (int, float))
+    return isinstance(entry.get("received"), (int, float))
 
 
 def notice_accounted_has(notice_id, path=None):
@@ -1266,7 +1327,7 @@ def notice_accounted_has(notice_id, path=None):
     if _notice_record_resolved(record, notice_id):
         return False
     entry = _notice_record_entry(record, notice_id)
-    return isinstance(entry.get('accounted'), (int, float))
+    return isinstance(entry.get("accounted"), (int, float))
 
 
 def resolve_abandoned_notices(live_ids, path=None):
@@ -1308,8 +1369,9 @@ def resolve_abandoned_notices(live_ids, path=None):
     lock_handle = None
     try:
         record_path.parent.mkdir(parents=True, exist_ok=True)
-        lock_handle = open(str(record_path) + NOTICE_RECEIPTS_RECORD_LOCK_SUFFIX, 'a+')
+        lock_handle = open(str(record_path) + NOTICE_RECEIPTS_RECORD_LOCK_SUFFIX, "a+")
         import fcntl
+
         fcntl.flock(lock_handle.fileno(), fcntl.LOCK_EX)
     except Exception:
         if lock_handle is not None:
@@ -1319,21 +1381,24 @@ def resolve_abandoned_notices(live_ids, path=None):
         stamp = time.time()
         record = _read_notice_receipts_record(path)
         for notice_id, entry in list(record.items()):
-            if (notice_id in live or not isinstance(entry, dict)
-                    or isinstance(entry.get('resolved'), (int, float))):
+            if (
+                notice_id in live
+                or not isinstance(entry, dict)
+                or isinstance(entry.get("resolved"), (int, float))
+            ):
                 # The notice is a live holder's own, or its life ended
                 # on a resolution already: the reconciliation decides
                 # neither, and the prune bounds the resolutions the
                 # same way it bounds the console's own.
                 continue
-            resolution = {'resolved': stamp}
-            if isinstance(entry.get('accounted'), (int, float)):
+            resolution = {"resolved": stamp}
+            if isinstance(entry.get("accounted"), (int, float)):
                 # The naming of the refusal stands with the notice's
                 # end, the one exception the console's own trim keeps:
                 # a late write for the abandoned notice meets the
                 # assignment beside the resolution and names the
                 # refusal nowhere a second time.
-                resolution['accounted'] = entry['accounted']
+                resolution["accounted"] = entry["accounted"]
             record[notice_id] = resolution
         _store_notice_record(path, _prune_notice_record(record, stamp))
     except Exception:
@@ -1350,22 +1415,22 @@ def effective_host(host):
     dot dropped, so ``Bazarr.Local:6767`` and ``bazarr.local`` compare equal
     and an operator can paste either form into the allowlist.
     """
-    host = str(host or '').strip().lower()
+    host = str(host or "").strip().lower()
     if not host:
-        return ''
-    if host.startswith('['):
-        end = host.find(']')
+        return ""
+    if host.startswith("["):
+        end = host.find("]")
         if end != -1:
             return host[1:end]
         return host
-    if host.count(':') == 1:
-        name, _, port = host.rpartition(':')
+    if host.count(":") == 1:
+        name, _, port = host.rpartition(":")
         if port.isdigit() and name:
             host = name
     # The port goes first, then one trailing dot: the dot is the zone root
     # ("bazarr.example.com."), and "name.:8443" otherwise keeps its dot and
     # never matches the entry an operator pasted.
-    if host.endswith('.'):
+    if host.endswith("."):
         host = host[:-1]
     return host
 
@@ -1387,9 +1452,9 @@ def in_default_set(host):
     """
     if not host:
         return False
-    if host == 'localhost' or _is_address(host):
+    if host == "localhost" or _is_address(host):
         return True
-    if '.' not in host:
+    if "." not in host:
         return True
     return host.endswith(LOCAL_ONLY_SUFFIXES)
 
@@ -1402,7 +1467,7 @@ def normalize_entries(entries):
     one entry the same way the environment variable does.
     """
     if isinstance(entries, str):
-        entries = entries.split(',')
+        entries = entries.split(",")
     if not isinstance(entries, (list, tuple)):
         return []
     normalized = []
@@ -1418,10 +1483,10 @@ def normalize_entries(entries):
 def entries_from_environ(environ=None):
     """The entries of BAZARR_ALLOWED_HOSTS, normalized."""
     environ = os.environ if environ is None else environ
-    raw = environ.get(ALLOWED_HOSTS_ENV, '')
+    raw = environ.get(ALLOWED_HOSTS_ENV, "")
     if not raw:
         return []
-    return normalize_entries([part for part in raw.split(',')])
+    return normalize_entries([part for part in raw.split(",")])
 
 
 def allows_all_hosts(entries):
@@ -1431,7 +1496,7 @@ def allows_all_hosts(entries):
     back; the health page names it, because an install that answers every
     hostname while no login is configured is worth a warning.
     """
-    return '*' in entries
+    return "*" in entries
 
 
 def host_matches(host, entry):
@@ -1441,7 +1506,7 @@ def host_matches(host, entry):
     domain. The bare domain itself is not covered: an operator who wants both
     adds both.
     """
-    if entry.startswith('*.'):
+    if entry.startswith("*."):
         return host.endswith(entry[1:])
     return host == entry
 
@@ -1485,8 +1550,8 @@ def refused_hostnames(raw, effective, configured_entries, environ=None):
 
 # One label of a hostname: letters, digits and inner hyphens, at most 63
 # characters, neither starting nor ending in a hyphen.
-_HOSTNAME_LABEL = r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?'
-_APPROVABLE_HOSTNAME = re.compile(rf'^(?:{_HOSTNAME_LABEL})(?:\.{_HOSTNAME_LABEL})*$')
+_HOSTNAME_LABEL = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
+_APPROVABLE_HOSTNAME = re.compile(rf"^(?:{_HOSTNAME_LABEL})(?:\.{_HOSTNAME_LABEL})*$")
 
 
 def is_approvable_host(host):
@@ -1496,7 +1561,7 @@ def is_approvable_host(host):
     whitespace, punctuation or text that is not a hostname) is refused, so the
     form can only ever add a name the allowlist can match.
     """
-    host = str(host or '').strip().lower()
+    host = str(host or "").strip().lower()
     if not host or len(host) > MAX_HOSTNAME_LENGTH:
         return False
     if _is_address(host):
@@ -1520,10 +1585,10 @@ def peer_is_trusted_proxy(remote, trusted_proxy=None):
     """
     if not remote:
         return False
-    spec = '127.0.0.1' if trusted_proxy is None else str(trusted_proxy).strip()
-    if not spec or spec.count(','):
+    spec = "127.0.0.1" if trusted_proxy is None else str(trusted_proxy).strip()
+    if not spec or spec.count(","):
         return False
-    if spec == '*':
+    if spec == "*":
         return True
     return str(remote) == spec
 
@@ -1590,16 +1655,30 @@ class BoundedRefusalRecorder:
         self._line_ids = []  # the identity of each spent line, parallel to its time
         self._suppressed = 0
         self._window_opens = None  # when the current suppressed count started
-        self._window_id = None  # the current window's travelling ID, the earliest window it counts
-        self._local_window_id = None  # the stable identity of the counts this layer's own refusals add
+        self._window_id = (
+            None  # the current window's travelling ID, the earliest window it counts
+        )
+        self._local_window_id = (
+            None  # the stable identity of the counts this layer's own refusals add
+        )
         self._window_ids = []  # every ID the current window counts, its own and each folded-in one
-        self._window_counts = OrderedDict()  # window ID -> the counts it contributed to the current window
+        self._window_counts = (
+            OrderedDict()
+        )  # window ID -> the counts it contributed to the current window
         self._counted_windows = OrderedDict()  # window ID -> when it was counted here
         self._completed_windows = OrderedDict()  # window ID -> when it was paid here
-        self._first_failures = OrderedDict()  # host -> when its first failed notice counted
-        self._named_notices = OrderedDict()  # host -> the notice whose line was written here
-        self._folded_paces = OrderedDict()  # host -> the backend line whose fold holds its pace
-        self._notice_accounted = OrderedDict()  # notice identity -> when its refusal was named here
+        self._first_failures = (
+            OrderedDict()
+        )  # host -> when its first failed notice counted
+        self._named_notices = (
+            OrderedDict()
+        )  # host -> the notice whose line was written here
+        self._folded_paces = (
+            OrderedDict()
+        )  # host -> the backend line whose fold holds its pace
+        self._notice_accounted = (
+            OrderedDict()
+        )  # notice identity -> when its refusal was named here
 
     def _count_suppressed(self, now):
         """Count one held-back line into the window, minting its stable ID.
@@ -1629,7 +1708,9 @@ class BoundedRefusalRecorder:
             if self._window_id is None:
                 self._window_id = self._local_window_id
         self._suppressed += 1
-        self._window_counts[self._local_window_id] = self._window_counts.get(self._local_window_id, 0) + 1
+        self._window_counts[self._local_window_id] = (
+            self._window_counts.get(self._local_window_id, 0) + 1
+        )
 
     def _keep_newest_hosts(self):
         """Order the record by the refusal stamps and keep the newest bound.
@@ -1641,8 +1722,7 @@ class BoundedRefusalRecorder:
         and not a genuinely newer one an earlier report happened to name
         first.
         """
-        self._hosts = OrderedDict(
-            sorted(self._hosts.items(), key=lambda item: item[1]))
+        self._hosts = OrderedDict(sorted(self._hosts.items(), key=lambda item: item[1]))
         while len(self._hosts) > REFUSED_HOSTS_LIMIT:
             self._hosts.popitem(last=False)
 
@@ -1729,7 +1809,10 @@ class BoundedRefusalRecorder:
                 # owes the refusal one naming and this count is already
                 # made.
                 return False
-            if host in self._last_lines or len(self._line_times) >= REFUSAL_LOG_LINES_PER_HOUR:
+            if (
+                host in self._last_lines
+                or len(self._line_times) >= REFUSAL_LOG_LINES_PER_HOUR
+            ):
                 self._count_suppressed(now)
                 return False
             granted = reserve_refusal_line(host, self._now)
@@ -1939,8 +2022,7 @@ class BoundedRefusalRecorder:
         now = self._now()
         with self._lock:
             self._prune(now)
-            if (notice_id is not None
-                    and self._named_notices.get(host) == notice_id):
+            if notice_id is not None and self._named_notices.get(host) == notice_id:
                 # The line this hour's pace has forgotten was written for
                 # this very notice, and the notice is unchanged: its
                 # refusal is named here once already, and a rolled hour
@@ -1962,8 +2044,7 @@ class BoundedRefusalRecorder:
                 # the mark holds the notice's retries to the one count.
                 # A retry of a notice that already counted reads the
                 # mark and counts nothing.
-                if (host not in self._first_failures
-                        and host in self._folded_paces):
+                if host not in self._first_failures and host in self._folded_paces:
                     self._first_failures[host] = now
                     self._count_suppressed(now)
                 return False
@@ -2108,8 +2189,11 @@ class BoundedRefusalRecorder:
             self._notice_accounted[notice_id] = now
             while len(self._notice_accounted) > REFUSED_HOSTS_LIMIT:
                 recorded = _read_notice_receipts_record(notice_receipts_record_path())
-                resolved = [known_id for known_id in self._notice_accounted
-                            if _notice_record_resolved(recorded, known_id)]
+                resolved = [
+                    known_id
+                    for known_id in self._notice_accounted
+                    if _notice_record_resolved(recorded, known_id)
+                ]
                 if not resolved:
                     self._notice_accounted.popitem(last=False)
                     break
@@ -2117,15 +2201,23 @@ class BoundedRefusalRecorder:
             return True
 
     def _prune(self, now):
-        spent = [(stamp, line_id) for stamp, line_id in zip(self._line_times, self._line_ids)
-                 if now - stamp < HOUR_SECONDS]
+        spent = [
+            (stamp, line_id)
+            for stamp, line_id in zip(self._line_times, self._line_ids)
+            if now - stamp < HOUR_SECONDS
+        ]
         self._line_times = [stamp for stamp, _line_id in spent]
         self._line_ids = [line_id for _stamp, line_id in spent]
         self._last_lines = OrderedDict(
-            (name, stamp) for name, stamp in self._last_lines.items() if now - stamp < HOUR_SECONDS)
+            (name, stamp)
+            for name, stamp in self._last_lines.items()
+            if now - stamp < HOUR_SECONDS
+        )
         self._folded_paces = OrderedDict(
-            (name, stamp) for name, stamp in self._folded_paces.items()
-            if now - stamp < HOUR_SECONDS)
+            (name, stamp)
+            for name, stamp in self._folded_paces.items()
+            if now - stamp < HOUR_SECONDS
+        )
         # The first failures are not on the hourly roll: a mark lives
         # exactly as long as the pending notice it was counted for, and
         # the console clears it when the notice resolves, at the
@@ -2143,11 +2235,15 @@ class BoundedRefusalRecorder:
         # the console's hold of the same copy, and once no backend remembers
         # the ID, the console can no longer re-carry the copy either.
         self._counted_windows = OrderedDict(
-            (window_id, stamp) for window_id, stamp in self._counted_windows.items()
-            if now - stamp < CARRY_RETENTION_SECONDS)
+            (window_id, stamp)
+            for window_id, stamp in self._counted_windows.items()
+            if now - stamp < CARRY_RETENTION_SECONDS
+        )
         self._completed_windows = OrderedDict(
-            (window_id, stamp) for window_id, stamp in self._completed_windows.items()
-            if now - stamp < CARRY_RETENTION_SECONDS)
+            (window_id, stamp)
+            for window_id, stamp in self._completed_windows.items()
+            if now - stamp < CARRY_RETENTION_SECONDS
+        )
         # The accounted notices are not on the hourly roll at all: a
         # delivery whose answer was lost is retried under the notice's own
         # identity, and the retry can cross an hour, the carry span both
@@ -2240,8 +2336,7 @@ class BoundedRefusalRecorder:
                 return None
             if now - self._window_opens < HOUR_SECONDS:
                 return None
-            if (self._window_ids
-                    and not claim_summary_payment(self._window_ids, now)):
+            if self._window_ids and not claim_summary_payment(self._window_ids, now):
                 # The one payment decision on the record the two processes
                 # share went partly to the other layer: it took some of
                 # these counts into the one summary line it wrote and
@@ -2352,11 +2447,17 @@ class BoundedRefusalRecorder:
                 self._window_opens = now
             window_ids = list(self._window_ids)
             if self._window_id is not None:
-                window_ids = ([self._window_id]
-                              + [known_id for known_id in window_ids
-                                 if known_id != self._window_id])
+                window_ids = [self._window_id] + [
+                    known_id for known_id in window_ids if known_id != self._window_id
+                ]
             counts = [self._window_counts.get(window_id, 0) for window_id in window_ids]
-            return self._suppressed, self._window_opens, self._window_id, window_ids, counts
+            return (
+                self._suppressed,
+                self._window_opens,
+                self._window_id,
+                window_ids,
+                counts,
+            )
 
     def completed_windows(self):
         """The IDs of the windows this layer has logged and cleared.
@@ -2441,7 +2542,9 @@ class BoundedRefusalRecorder:
                 self._counted_windows.pop(local_window_id, None)
             return count, opened, window_id
 
-    def merge_summary(self, count, opened, window_id=None, folded_ids=None, folded_counts=None):
+    def merge_summary(
+        self, count, opened, window_id=None, folded_ids=None, folded_counts=None
+    ):
         """Fold a suppressed window another layer carried into this one.
 
         The window that opened first keeps its place, so the lines one layer
@@ -2492,9 +2595,11 @@ class BoundedRefusalRecorder:
         if not count or opened is None:
             return
         if folded_ids and folded_counts and len(folded_ids) == len(folded_counts):
-            constituents = [(known_id, known_count)
-                            for known_id, known_count in zip(folded_ids, folded_counts)
-                            if known_id]
+            constituents = [
+                (known_id, known_count)
+                for known_id, known_count in zip(folded_ids, folded_counts)
+                if known_id
+            ]
         elif window_id is not None:
             constituents = [(window_id, count)]
         else:
@@ -2537,7 +2642,9 @@ class BoundedRefusalRecorder:
                     self._completed_windows[known_id] = self._now()
                     continue
                 self._counted_windows[known_id] = self._now()
-                self._window_counts[known_id] = self._window_counts.get(known_id, 0) + known_count
+                self._window_counts[known_id] = (
+                    self._window_counts.get(known_id, 0) + known_count
+                )
                 if known_id not in self._window_ids:
                     self._window_ids.append(known_id)
                 fresh_counts += known_count
@@ -2555,5 +2662,8 @@ class BoundedRefusalRecorder:
         """The refused hosts of the window, newest first."""
         now = self._now()
         with self._lock:
-            return [host for host, stamp in reversed(self._hosts.items())
-                    if now - stamp < within_seconds]
+            return [
+                host
+                for host, stamp in reversed(self._hosts.items())
+                if now - stamp < within_seconds
+            ]

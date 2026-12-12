@@ -1340,11 +1340,19 @@ const VideoPreview = forwardRef<VideoPreviewHandle, VideoPreviewProps>(
       const fsEl = document.fullscreenElement ?? doc.webkitFullscreenElement;
       if (!fsEl) {
         const node = el as HTMLDivElement & {
-          webkitRequestFullscreen?: () => void;
+          webkitRequestFullscreen?: () => Promise<void> | void;
         };
-        (node.requestFullscreen ?? node.webkitRequestFullscreen)?.call(node);
+        void Promise.resolve(
+          (node.requestFullscreen ?? node.webkitRequestFullscreen)?.call(node),
+        ).catch(() => {
+          /* ignored */
+        });
       } else {
-        (document.exitFullscreen ?? doc.webkitExitFullscreen)?.call(document);
+        void Promise.resolve(
+          (document.exitFullscreen ?? doc.webkitExitFullscreen)?.call(document),
+        ).catch(() => {
+          /* ignored */
+        });
       }
     }, []);
 
