@@ -8,9 +8,11 @@ overrides:
   cross-spawn: ^7.1.1
   esbuild: ^0.28.1
   eslint-plugin-react-hooks>eslint: $eslint
-  fast-uri: ^3.1.8
+  fast-uri: ^3.1.9
   follow-redirects: ^1.16.2
+  glob@>=9 <15: ^14.0.6
   minimatch@<6>brace-expansion: ^2.1.7
+  minimatch@>=7 <12: ^11.0.8
   postcss-selector-parser: ^7.1.6
   serialize-javascript: ^7.0.4
   sharp: ^0.35.5

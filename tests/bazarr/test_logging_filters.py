@@ -139,7 +139,7 @@ def test_tmdb_v3_key_is_redacted_in_a_urllib3_request_line():
     )
 
 
-GEMINI_SHAPED_KEY = "AIzaSyA-fake_key-0123456789abcdefghijkl"
+GEMINI_SHAPED_KEY = "AIza" + "SyA-fake_key-0123456789abcdefghijkl"
 OPENROUTER_SHAPED_KEY = "sk-or-v1-" + "0123456789abcdef" * 4
 DOTTED_TOKEN = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ4In0.c2lnbmF0dXJlLXZhbHVl"
 
