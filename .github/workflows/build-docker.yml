@@ -116,9 +116,10 @@ jobs:
               # A release is tagged on master, which is never merged back, so a
               # development branch has no release tag in its history and
               # `git describe` names an older one. package_info is bumped on the
-              # branch itself when a release is cut: count from its version.
-              PACKAGE_VERSION="$(sed -nE 's/^packageversion=.*[[:space:]]v?([0-9]+(\.[0-9]+)+)[[:space:]]*$/\1/p' package_info 2>/dev/null | head -n 1 || true)"
-              PACKAGE_BUMP="$(git log -1 --format=%H -- package_info 2>/dev/null || true)"
+              # branch itself when a release is cut: count from the last commit that
+              # changed its version, so an edit to its other lines keeps the count.
+              PACKAGE_VERSION="$(sed -nE 's/^packageversion=.*[[:space:]]v?([0-9]+(\.[0-9]+)+(-[0-9A-Za-z.]+)?)[[:space:]]*$/\1/p' package_info 2>/dev/null | head -n 1 || true)"
+              PACKAGE_BUMP="$(git log -1 --format=%H -G '^packageversion=' -- package_info 2>/dev/null || true)"
               if [ -n "${PACKAGE_VERSION}" ] && [ -n "${PACKAGE_BUMP}" ]; then
                 DESCRIBE="v${PACKAGE_VERSION}-$(git rev-list --count "${PACKAGE_BUMP}..HEAD")-g$(git rev-parse --short=7 HEAD)"
               else
