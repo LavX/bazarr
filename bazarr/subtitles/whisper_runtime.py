@@ -68,6 +68,32 @@ _WHISPER_GPU_ANY_CAPABILITY = "whisper_gpu.v1"
 _LEGACY_DEFAULT_ENDPOINT = "http://127.0.0.1:9000"
 _WHISPER_SETTINGS_FILENAME = "whisper_settings.json"
 _HEAVY_TRANSCRIBER_OPS = frozenset({"transcribe", "download_model"})
+_MEDIA_TOOL_TRANSCRIBER_OPS = frozenset({"transcribe", "test", "detect_language"})
+_LOCAL_MODEL_SLUG_RE = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9._-]{0,63}\Z")
+_SILERO_VAD_MODEL_ID = "silero-vad"
+_SILERO_VAD_FILENAME = "ggml-silero-v5.1.2.bin"
+_SILERO_VAD_ONNX_MODEL_ID = "silero-vad-onnx"
+_SILERO_VAD_ONNX_FILENAME = "silero_vad.onnx"
+_DEFAULT_LOCAL_PARAKEET_MODEL = "parakeet-tdt-0.6b-v3-int8"
+_PARAKEET_MODEL_FILES: dict[str, tuple[str, ...]] = {
+    _DEFAULT_LOCAL_PARAKEET_MODEL: (
+        "encoder.int8.onnx",
+        "decoder.int8.onnx",
+        "joiner.int8.onnx",
+        "tokens.txt",
+    ),
+}
+_VALID_GGML_MAGICS: frozenset[bytes] = frozenset(
+    {
+        b"lmgg",
+        b"fmgg",
+        b"tjgg",
+        b"ggml",
+        b"ggmf",
+        b"ggjt",
+        b"GGUF",
+    }
+)
 
 NON_SECRET_CONFIG_KEYS = frozenset(DEFAULT_WHISPER_CONFIG)
 ALL_CONFIG_KEYS = NON_SECRET_CONFIG_KEYS | frozenset({"api_key"})
@@ -145,7 +171,9 @@ def _load_installations() -> dict[str, Any]:
         return {}
 
 
-def whisper_installation(plugin_id: str = WHISPER_PLUGIN_ID) -> dict[str, Any] | None:
+def whisper_installation(
+    plugin_id: str = WHISPER_PLUGIN_ID, *, exact: bool = False
+) -> dict[str, Any] | None:
     """Return the installed transcriber plugin row (preferring ``whisper``)."""
     installations = _load_installations()
     direct = installations.get(plugin_id)
@@ -155,6 +183,8 @@ def whisper_installation(plugin_id: str = WHISPER_PLUGIN_ID) -> dict[str, Any] |
         and direct.get("state") != "removed"
     ):
         return direct
+    if exact:
+        return None
     for candidate_id in sorted(installations):
         row = installations[candidate_id]
         if (
@@ -1376,6 +1406,14 @@ def save_whisper_settings(payload: Mapping[str, Any]) -> dict[str, Any]:
     if patch:
         with _SETTINGS_LOCK:
             stored = dict(_load_canonical_settings())
+            if "endpoint" in patch and "api_key" not in patch:
+                old_endpoint = str(
+                    stored.get("endpoint")
+                    or DEFAULT_WHISPER_CONFIG.get("endpoint")
+                    or ""
+                )
+                if _origin_of(old_endpoint) != _origin_of(str(patch["endpoint"] or "")):
+                    stored.pop("api_key", None)
             for key, value in patch.items():
                 if key == "api_key":
                     if value == "":
@@ -1623,6 +1661,110 @@ def _secret_files_for_policy(config_dir: Path) -> list[Path]:
         return []
 
 
+def _resolve_ffmpeg_execute_files(cfg: Mapping[str, Any] | None) -> list[Path]:
+    """Return lexical candidate paths for an explicit ffmpeg_path (and sibling ffprobe)."""
+    if not isinstance(cfg, Mapping):
+        return []
+    ff_raw = str(cfg.get("ffmpeg_path") or "").strip()
+    if not ff_raw or "\x00" in ff_raw or ff_raw.lower() in {"ffmpeg", "ffmpeg.exe"}:
+        return []
+    ff_path = Path(ff_raw)
+    if not ff_path.is_absolute() or ff_path.name.lower() not in {
+        "ffmpeg",
+        "ffmpeg.exe",
+    }:
+        return []
+    probe_name = "ffprobe.exe" if ff_path.name.lower().endswith(".exe") else "ffprobe"
+    return [ff_path, ff_path.with_name(probe_name)]
+
+
+def _is_path_inside(path: Path, roots: Iterable[Path]) -> bool:
+    try:
+        real_target = os.path.realpath(path)
+    except OSError:
+        return False
+    for root in roots:
+        try:
+            real_root = os.path.realpath(root)
+        except OSError:
+            continue
+        if not real_root or real_root == "/":
+            continue
+        if real_target == real_root or real_target.startswith(
+            real_root.rstrip("/") + "/"
+        ):
+            return True
+    return False
+
+
+def _is_valid_cached_file(
+    path: Path, models_root: Path, *, check_ggml_magic: bool = False
+) -> bool:
+    """Return True when ``path`` is a regular non-symlink cached asset under ``models_root``."""
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return False
+    if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode) or st.st_size <= 0:
+        return False
+    real_target = os.path.realpath(path)
+    real_root = os.path.realpath(models_root)
+    if not real_root or real_root == "/":
+        return False
+    if not real_target.startswith(real_root.rstrip("/") + "/"):
+        return False
+    if check_ggml_magic:
+        try:
+            with open(real_target, "rb") as handle:
+                header = handle.read(4)
+        except OSError:
+            return False
+        if len(header) < 4 or header not in _VALID_GGML_MAGICS:
+            return False
+    return True
+
+
+def _missing_local_assets(config: Mapping[str, Any], models_dir: Path) -> list[str]:
+    """Return local model / VAD asset IDs that must be downloaded before offline transcription."""
+    api_mode = str(config.get("api_mode") or "local").strip().lower()
+    vad_enabled = _coerce_bool(config.get("vad_filter"), default=True)
+    missing: list[str] = []
+    if api_mode == "local":
+        custom_path = str(config.get("custom_model_path") or "").strip()
+        if not custom_path:
+            model_name = (
+                str(config.get("model") or DEFAULT_WHISPER_CONFIG["model"]).strip()
+                or DEFAULT_WHISPER_CONFIG["model"]
+            )
+            if not model_name.startswith("custom/") and _LOCAL_MODEL_SLUG_RE.match(
+                model_name
+            ):
+                model_file = models_dir / f"ggml-{model_name}.bin"
+                if not _is_valid_cached_file(
+                    model_file, models_dir, check_ggml_magic=True
+                ):
+                    missing.append(model_name)
+        if vad_enabled:
+            vad_file = models_dir / "vad" / _SILERO_VAD_FILENAME
+            if not _is_valid_cached_file(vad_file, models_dir, check_ggml_magic=True):
+                missing.append(_SILERO_VAD_MODEL_ID)
+    elif api_mode == "local_parakeet":
+        model_name = str(config.get("model") or "").strip()
+        if model_name not in _PARAKEET_MODEL_FILES:
+            model_name = _DEFAULT_LOCAL_PARAKEET_MODEL
+        model_dir = models_dir / "parakeet" / model_name
+        if any(
+            not _is_valid_cached_file(model_dir / fname, models_dir)
+            for fname in _PARAKEET_MODEL_FILES[model_name]
+        ):
+            missing.append(model_name)
+        if vad_enabled:
+            vad_file = models_dir / "vad" / _SILERO_VAD_ONNX_FILENAME
+            if not _is_valid_cached_file(vad_file, models_dir):
+                missing.append(_SILERO_VAD_ONNX_MODEL_ID)
+    return missing
+
+
 def _worker_spec(
     resolved: ResolvedTranscriber,
     data: Path,
@@ -1632,6 +1774,7 @@ def _worker_spec(
     include_media: bool = False,
     video_path: str | os.PathLike[str] | None = None,
     extra_read_files: Iterable[str | os.PathLike[str]] = (),
+    extra_execute_files: Iterable[str | os.PathLike[str]] = (),
 ):
     from app.get_args import args
     from provider_hub.provider_roots import (
@@ -1646,8 +1789,10 @@ def _worker_spec(
         PROVIDER_LIMITS,
         RuntimeSpec,
         SandboxPolicy,
+        _trace,
         provider_tree_grants,
     )
+    from provider_hub.state import provider_hub_dir
 
     del include_media  # Media access is scoped to single video_path via read_files.
 
@@ -1701,12 +1846,68 @@ def _worker_spec(
         *_secret_files_for_policy(config_dir),
         *backups,
     ]
+    hub_dir = provider_hub_dir()
+    writable_roots = (
+        os.path.normpath(os.path.abspath(os.fspath(data))),
+        os.path.normpath(os.path.abspath(os.fspath(temp))),
+        os.path.realpath(os.fspath(data)),
+        os.path.realpath(os.fspath(temp)),
+    )
+    disallowed_exec_roots = [config_dir, hub_dir, *protected, data, temp]
+    allowed_exec_roots = [managed_binaries]
+
+    def _can_grant_exec(candidate: Path) -> tuple[bool, str | None]:
+        lexical = os.path.normpath(os.path.abspath(os.fspath(candidate)))
+        resolved_target, tainted = _trace(lexical, writable_roots)
+        if tainted:
+            return False, None
+        for form in (Path(lexical), Path(resolved_target)):
+            if _is_path_inside(form, disallowed_exec_roots) and not _is_path_inside(
+                form, allowed_exec_roots
+            ):
+                return False, None
+        try:
+            st = os.stat(resolved_target)
+        except OSError:
+            return False, None
+        if not stat.S_ISREG(st.st_mode):
+            return False, None
+        if os.name != "nt" and not (st.st_mode & 0o111):
+            return False, None
+        return True, resolved_target
+
+    execute_files: list[Path] = []
+    seen_exec_real: set[str] = set()
+    for item in extra_execute_files:
+        if not str(item).strip():
+            continue
+        candidate = Path(os.fspath(item))
+        ok, resolved_target = _can_grant_exec(candidate)
+        if not ok or resolved_target is None:
+            continue
+        if resolved_target not in seen_exec_real:
+            seen_exec_real.add(resolved_target)
+            execute_files.append(candidate)
+        if candidate.name.lower() in {"ffmpeg", "ffmpeg.exe"}:
+            resolved_path = Path(resolved_target)
+            if resolved_path != candidate:
+                probe_name = (
+                    "ffprobe.exe"
+                    if candidate.name.lower().endswith(".exe")
+                    else "ffprobe"
+                )
+                sibling = resolved_path.with_name(probe_name)
+                sib_ok, sib_real = _can_grant_exec(sibling)
+                if sib_ok and sib_real is not None and sib_real not in seen_exec_real:
+                    seen_exec_real.add(sib_real)
+                    execute_files.append(sibling)
 
     policy = SandboxPolicy.for_interpreter(
         resolved.interpreter,
         read_only=extra_ro,
         read_write=[data, temp],
         read_files=read_files,
+        execute_files=execute_files,
         connect_ports=ports,
         reserved_ports=_reserved_ports(),
         protected_paths=protected,
@@ -1818,27 +2019,13 @@ def _ports_for_transcriber_op(
     return frozenset(_ports_of(origins) - _reserved_ports())
 
 
-def call_transcriber(
-    op: str,
-    params: dict[str, Any],
-    *,
-    secrets: Mapping[str, str] | None = None,
-    endpoint_hint: str | None = None,
-    timeout: float = 60.0,
-    include_media: bool = False,
-    video_path: str | os.PathLike[str] | None = None,
-    on_progress: Callable[[dict[str, Any]], None] | None = None,
-    cancel_check: Callable[[], bool] | None = None,
+def _require_resolved_transcriber(
     plugin_id: str | None = None,
-    _skip_op_lock: bool = False,
-) -> Any:
-    """Execute one operation against the active WhisperAI transcriber worker."""
-    from app.get_args import args
-    from provider_hub.runtime.pool import launcher_spawn
-    from provider_hub.runtime.session import SessionLimits, WorkerSession
-    from provider_hub.state import provider_hub_dir
-
-    installation = whisper_installation(plugin_id or WHISPER_PLUGIN_ID)
+    *,
+    exact: bool = False,
+) -> tuple[str, ResolvedTranscriber]:
+    """Validate installation liveness and resolve the active transcriber release."""
+    installation = whisper_installation(plugin_id or WHISPER_PLUGIN_ID, exact=exact)
     if installation is None:
         raise WhisperRuntimeError(
             "WhisperAI plugin is not installed.", code="unavailable", status_code=503
@@ -1869,23 +2056,38 @@ def call_transcriber(
             code="unavailable",
             status_code=503,
         )
+    return pid, resolved
+
+
+def call_transcriber(
+    op: str,
+    params: dict[str, Any],
+    *,
+    secrets: Mapping[str, str] | None = None,
+    endpoint_hint: str | None = None,
+    timeout: float = 60.0,
+    include_media: bool = False,
+    video_path: str | os.PathLike[str] | None = None,
+    on_progress: Callable[[dict[str, Any]], None] | None = None,
+    cancel_check: Callable[[], bool] | None = None,
+    plugin_id: str | None = None,
+    _skip_op_lock: bool = False,
+) -> Any:
+    """Execute one operation against the active WhisperAI transcriber worker."""
+    from app.get_args import args
+    from provider_hub.runtime.pool import launcher_spawn
+    from provider_hub.runtime.session import SessionLimits, WorkerSession
+    from provider_hub.state import provider_hub_dir
+
+    pid, resolved = _require_resolved_transcriber(
+        plugin_id, exact=plugin_id is not None
+    )
 
     plugin_run_dir = provider_hub_dir() / "run" / pid
     data_dir = plugin_run_dir / "data"
     config_dir = Path(args.config_dir)
 
     cfg = params.get("config") or (params.get("request") or {}).get("config")
-    extra_read_files: list[Path] = []
-    if (
-        isinstance(cfg, Mapping)
-        and str(cfg.get("api_mode") or "local").strip().lower() == "local"
-    ):
-        custom_path = str(cfg.get("custom_model_path") or "").strip()
-        if custom_path:
-            validated_model = _validate_custom_model_path(
-                custom_path, _allowed_custom_model_roots(data_dir, config_dir)
-            )
-            extra_read_files.append(validated_model)
 
     if video_path is None and op == "transcribe":
         req_obj = params.get("request")
@@ -1917,6 +2119,30 @@ def call_transcriber(
     session = None
     session_key = f"{pid}:{call_dir.name}"
     try:
+        if cancel_check and cancel_check():
+            raise WhisperRuntimeError(
+                "WhisperAI transcription cancelled.",
+                code="cancelled",
+                status_code=499,
+            )
+        if lock_acquired:
+            # Re-check exact installation, withdrawal, and active release after
+            # waiting for the lock so disabling, removing, or revoking this plugin
+            # stops queued work without switching to a different plugin.
+            _, resolved = _require_resolved_transcriber(pid, exact=True)
+
+        extra_read_files: list[Path] = []
+        extra_execute_files: list[Path] = []
+        if op in _MEDIA_TOOL_TRANSCRIBER_OPS and isinstance(cfg, Mapping):
+            if str(cfg.get("api_mode") or "local").strip().lower() == "local":
+                custom_path = str(cfg.get("custom_model_path") or "").strip()
+                if custom_path:
+                    validated_model = _validate_custom_model_path(
+                        custom_path, _allowed_custom_model_roots(data_dir, config_dir)
+                    )
+                    extra_read_files.append(validated_model)
+            extra_execute_files = _resolve_ffmpeg_execute_files(cfg)
+
         spawn = launcher_spawn(
             lambda: _worker_spec(
                 resolved,
@@ -1926,12 +2152,19 @@ def call_transcriber(
                 include_media=include_media,
                 video_path=video_path,
                 extra_read_files=extra_read_files,
+                extra_execute_files=extra_execute_files,
             ),
             require_sandbox=False,
         )
         limits = SessionLimits(handshake_timeout=min(30.0, max(5.0, float(timeout))))
         session = WorkerSession(spawn=spawn, kind=TRANSCRIBER, limits=limits, name=pid)
         with _POOL_LOCK:
+            if pid in _WITHDRAWN_PLUGINS:
+                raise WhisperRuntimeError(
+                    "WhisperAI plugin is not active.",
+                    code="unavailable",
+                    status_code=503,
+                )
             _ACTIVE_SESSIONS[session_key] = session
         session.start()
         handle = session.submit(
@@ -2022,9 +2255,11 @@ def _merge_draft_config_and_secrets(
     return merged, secrets
 
 
-def _require_live_transcriber(plugin_id: str = WHISPER_PLUGIN_ID) -> str:
+def _require_live_transcriber(
+    plugin_id: str = WHISPER_PLUGIN_ID, *, exact: bool = False
+) -> str:
     """Verify the WhisperAI transcriber plugin is installed and active before opening a GPU lease."""
-    installation = whisper_installation(plugin_id)
+    installation = whisper_installation(plugin_id, exact=exact)
     if installation is None:
         raise WhisperRuntimeError(
             "WhisperAI plugin is not installed.", code="unavailable", status_code=503
@@ -2275,7 +2510,8 @@ def transcribe_video(
         )
     config, secrets = _effective_config_and_secrets(installation)
     timeout = max(30, int(config.get("transcription_timeout_seconds") or 3600))
-    if str(config.get("api_mode") or "").strip().lower() == "managed_gpu":
+    api_mode = str(config.get("api_mode") or "local").strip().lower()
+    if api_mode == "managed_gpu":
         pid = _require_live_transcriber()
         sid = _resolve_target_gpu_service_id(str(config.get("gpu_service_id") or ""))
         op_lock = _plugin_op_lock(pid)
@@ -2289,6 +2525,13 @@ def transcribe_video(
                 )
             lock_acquired = op_lock.acquire(timeout=0.25)
         try:
+            if cancel_check and cancel_check():
+                raise WhisperRuntimeError(
+                    "WhisperAI transcription cancelled.",
+                    code="cancelled",
+                    status_code=499,
+                )
+            _require_live_transcriber(pid, exact=True)
             with _open_managed_gpu_lease({**config, "gpu_service_id": sid}) as lease:
                 lease_url = lease.url()
                 service_id = lease.service_id or sid
@@ -2316,8 +2559,79 @@ def transcribe_video(
                     video_path=video_path,
                     on_progress=on_progress,
                     cancel_check=cancel_check,
+                    plugin_id=pid,
                     _skip_op_lock=True,
                 )
+        finally:
+            op_lock.release()
+    if api_mode in {"local", "local_parakeet"}:
+        from provider_hub.state import provider_hub_dir
+
+        pid = _require_live_transcriber()
+        op_lock = _plugin_op_lock(pid)
+        lock_acquired = False
+        while not lock_acquired:
+            if cancel_check and cancel_check():
+                raise WhisperRuntimeError(
+                    "WhisperAI transcription cancelled.",
+                    code="cancelled",
+                    status_code=499,
+                )
+            lock_acquired = op_lock.acquire(timeout=0.25)
+        try:
+            if cancel_check and cancel_check():
+                raise WhisperRuntimeError(
+                    "WhisperAI transcription cancelled.",
+                    code="cancelled",
+                    status_code=499,
+                )
+            _require_live_transcriber(pid, exact=True)
+            models_dir = provider_hub_dir() / "run" / pid / "data" / "models"
+            for asset in _missing_local_assets(config, models_dir):
+                if cancel_check and cancel_check():
+                    raise WhisperRuntimeError(
+                        "WhisperAI transcription cancelled.",
+                        code="cancelled",
+                        status_code=499,
+                    )
+                call_transcriber(
+                    "download_model",
+                    {"model": asset, "config": config},
+                    secrets=None,
+                    timeout=max(600, timeout),
+                    include_media=False,
+                    on_progress=on_progress,
+                    cancel_check=cancel_check,
+                    plugin_id=pid,
+                    _skip_op_lock=True,
+                )
+            if cancel_check and cancel_check():
+                raise WhisperRuntimeError(
+                    "WhisperAI transcription cancelled.",
+                    code="cancelled",
+                    status_code=499,
+                )
+            local_request: dict[str, Any] = {
+                "video_path": str(video_path),
+                "language": str(target_language),
+                "audio_languages": list(audio_languages or []),
+                "config": config,
+            }
+            if task in {"transcribe", "translate"}:
+                local_request["task"] = task
+            return call_transcriber(
+                "transcribe",
+                {"request": local_request},
+                secrets=None,
+                endpoint_hint="",
+                timeout=timeout + 30,
+                include_media=True,
+                video_path=video_path,
+                on_progress=on_progress,
+                cancel_check=cancel_check,
+                plugin_id=pid,
+                _skip_op_lock=True,
+            )
         finally:
             op_lock.release()
     request_payload: dict[str, Any] = {

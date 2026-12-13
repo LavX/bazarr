@@ -627,18 +627,26 @@ class HubProxyProvider(Provider):
             return False
 
     def list_subtitles(self, video, languages):
+        from .capabilities import extract_video_ownership, host_video_ownership
+
         timeout = self._request_timeout()
         status_generation = runtime_status.generation(self.provider_name)
         status_configuration_generation = runtime_status.configuration_generation(
             self.provider_name
         )
+        video_ownership = extract_video_ownership(video)
+        if (
+            video_ownership is not None
+            and getattr(video, "source_context", None) is not None
+        ):
+            video_ownership["arr_instance_id"] = None
         request = {
             "provider": self.provider_name,
             "config": self.config,
             "video": video_to_payload(video),
             "languages": [language_to_payload(item) for item in languages],
         }
-        with self._operation() as call:
+        with self._operation() as call, host_video_ownership(video_ownership):
             request["config"] = call.config(self.config)
             result = self._gated_request(
                 "search",
@@ -660,6 +668,9 @@ class HubProxyProvider(Provider):
                     self._official_catalog_ids_allowed
                 )
             subtitle.source_context = getattr(video, "source_context", None)
+            subtitle._host_video_ownership = (
+                dict(video_ownership) if video_ownership is not None else None
+            )
             # Request context belongs to this candidate, separate from provider
             # display metadata and opaque payloads used for scoring and download.
             subtitle._requested_archive_context = {
@@ -723,23 +734,38 @@ class HubProxyProvider(Provider):
                 ),
             )
 
+        from .capabilities import host_video_ownership
+
+        raw_ownership = getattr(subtitle, "_host_video_ownership", None)
+        video_ownership = (
+            dict(raw_ownership) if isinstance(raw_ownership, dict) else None
+        )
         source_context = getattr(subtitle, "source_context", None)
-        if source_context is not None and self._source_media_permission() is not None:
-            self._gated_request(
-                "download",
-                request,
-                timeout,
-                source_context=source_context,
-                consume_source_reply=consume,
-            )
-        else:
-            result = self._gated_request("download", request, timeout)
-            consume(
-                result,
-                lambda payload, timeout: self._worker().select_archive_member(
-                    payload, timeout=timeout
-                ),
-            )
+        if video_ownership is not None:
+            if source_context is not None:
+                video_ownership["arr_instance_id"] = None
+            elif getattr(subtitle, "arr_instance_id", None) is not None:
+                video_ownership["arr_instance_id"] = subtitle.arr_instance_id
+        with host_video_ownership(video_ownership):
+            if (
+                source_context is not None
+                and self._source_media_permission() is not None
+            ):
+                self._gated_request(
+                    "download",
+                    request,
+                    timeout,
+                    source_context=source_context,
+                    consume_source_reply=consume,
+                )
+            else:
+                result = self._gated_request("download", request, timeout)
+                consume(
+                    result,
+                    lambda payload, timeout: self._worker().select_archive_member(
+                        payload, timeout=timeout
+                    ),
+                )
         return True
 
 

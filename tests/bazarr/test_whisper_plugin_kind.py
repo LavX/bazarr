@@ -1637,3 +1637,625 @@ def test_codex_review_regressions(monkeypatch, tmp_path):
     (payload / backup_mod.WHISPER_SETTINGS_ARCHIVE_NAME).unlink()
     backup_mod._restore_whisper_settings(payload)
     assert not (cfg_dir / backup_mod.WHISPER_SETTINGS_ARCHIVE_NAME).exists()
+
+
+def test_call_transcriber_revalidates_availability_after_lock_wait(
+    monkeypatch, tmp_path
+):
+    """Disabling or withdrawing Whisper while waiting on the op lock blocks worker launch."""
+    import threading
+    from subtitles import whisper_runtime
+
+    bundle = tmp_path / "bundle"
+    bundle.mkdir()
+    interp = tmp_path / "python"
+    interp.write_text("#!/bin/sh\n", encoding="utf-8")
+    resolved = whisper_runtime.ResolvedTranscriber(
+        plugin_id="whisper",
+        interpreter=interp,
+        bundle=bundle,
+        entry="whisper:Plugin",
+        manifest={"entry_module": "whisper", "entry_class": "Plugin"},
+    )
+    state = {"enabled": True}
+
+    def fake_installations():
+        return {
+            "whisper": {
+                "provider_id": "whisper",
+                "kind": "transcriber",
+                "state": "active",
+                "active_version": "2.3.0",
+                "enabled": state["enabled"],
+            }
+        }
+
+    session_created: list[bool] = []
+    monkeypatch.setattr(whisper_runtime, "_load_installations", fake_installations)
+    monkeypatch.setattr(
+        whisper_runtime,
+        "_resolve_transcriber",
+        lambda _pid: resolved if state["enabled"] else None,
+    )
+    monkeypatch.setattr("provider_hub.state.provider_hub_dir", lambda: tmp_path / "hub")
+    monkeypatch.setattr(
+        "provider_hub.runtime.session.WorkerSession",
+        lambda *a, **kw: session_created.append(True),
+    )
+
+    op_lock = whisper_runtime._plugin_op_lock("whisper")
+    op_lock.acquire()
+    outcome: dict[str, object] = {}
+
+    def runner():
+        try:
+            whisper_runtime.call_transcriber(
+                "transcribe",
+                {"request": {"config": {"api_mode": "local"}}},
+            )
+        except Exception as exc:
+            outcome["error"] = exc
+
+    t = threading.Thread(target=runner, daemon=True)
+    t.start()
+    try:
+        # Give the thread time to pass initial checks and block on op_lock.
+        import time
+
+        time.sleep(0.15)
+        state["enabled"] = False
+    finally:
+        op_lock.release()
+    t.join(timeout=5.0)
+    assert not t.is_alive()
+    err = outcome.get("error")
+    assert isinstance(err, whisper_runtime.WhisperRuntimeError)
+    assert err.code == "unavailable"
+    assert err.status_code == 503
+    assert session_created == []
+
+
+def test_save_whisper_settings_clears_stored_api_key_on_origin_change(
+    monkeypatch, tmp_path
+):
+    """Changing the saved endpoint origin clears the stored API key unless replaced."""
+    from subtitles import whisper_runtime
+
+    cfg_dir = tmp_path / "cfg"
+    cfg_dir.mkdir()
+    monkeypatch.setattr("app.get_args.args.config_dir", str(cfg_dir))
+    installations = {
+        "whisper": {
+            "provider_id": "whisper",
+            "kind": "transcriber",
+            "state": "active",
+            "active_version": "2.3.0",
+            "enabled": True,
+        }
+    }
+    monkeypatch.setattr(whisper_runtime, "_load_installations", lambda: installations)
+    monkeypatch.setattr(whisper_runtime, "_encrypt_api_key", lambda v: f"enc:{v}")
+    monkeypatch.setattr(
+        whisper_runtime,
+        "_decrypt_api_key",
+        lambda v: v[4:] if isinstance(v, str) and v.startswith("enc:") else "",
+    )
+
+    whisper_runtime.save_whisper_settings(
+        {
+            "config": {
+                "api_mode": "openai_compatible",
+                "endpoint": "https://api.openai.com/v1",
+            },
+            "api_key": "sk-original",
+        }
+    )
+    _cfg, secrets = whisper_runtime._effective_config_and_secrets(
+        installations["whisper"]
+    )
+    assert secrets == {"api_key": "sk-original"}
+
+    # Same origin, different path keeps the existing stored key.
+    whisper_runtime.save_whisper_settings(
+        {"config": {"endpoint": "https://api.openai.com/v2"}}
+    )
+    _cfg, secrets = whisper_runtime._effective_config_and_secrets(
+        installations["whisper"]
+    )
+    assert secrets == {"api_key": "sk-original"}
+
+    # Different origin without a replacement key clears the stored key.
+    whisper_runtime.save_whisper_settings(
+        {"config": {"endpoint": "https://other.example.com/v1"}}
+    )
+    _cfg, secrets = whisper_runtime._effective_config_and_secrets(
+        installations["whisper"]
+    )
+    assert secrets == {}
+
+    # Different origin with an explicit replacement key stores the new key.
+    whisper_runtime.save_whisper_settings(
+        {
+            "config": {"endpoint": "https://third.example.com/v1"},
+            "api_key": "sk-replacement",
+        }
+    )
+    _cfg, secrets = whisper_runtime._effective_config_and_secrets(
+        installations["whisper"]
+    )
+    assert secrets == {"api_key": "sk-replacement"}
+
+    # Scheme downgrade (https -> http) clears the stored key.
+    whisper_runtime.save_whisper_settings(
+        {"config": {"endpoint": "http://third.example.com/v1"}}
+    )
+    _cfg, secrets = whisper_runtime._effective_config_and_secrets(
+        installations["whisper"]
+    )
+    assert secrets == {}
+
+    # Clearing endpoint to empty also clears the stored key.
+    whisper_runtime.save_whisper_settings(
+        {"config": {"endpoint": "https://third.example.com:8443/v1"}, "api_key": "sk-p"}
+    )
+    whisper_runtime.save_whisper_settings({"config": {"endpoint": ""}})
+    _cfg, secrets = whisper_runtime._effective_config_and_secrets(
+        installations["whisper"]
+    )
+    assert secrets == {}
+
+
+def test_bazarr_launcher_preserves_argparse_cli_spellings(monkeypatch):
+    """Root bazarr.py accepts all argparse CLI spellings supported by app.get_args."""
+    import importlib.util
+    import os
+
+    repo_root = Path(__file__).resolve().parents[2]
+    spec = importlib.util.spec_from_file_location(
+        "bazarr_launcher_under_test", repo_root / "bazarr.py"
+    )
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    monkeypatch.delenv("NO_UPDATE", raising=False)
+    cleaned, cfg = mod._sanitized_child_args(["-c/config", "-p6767", "--debug"])
+    assert cfg == os.path.abspath("/config")
+    assert cleaned == ["--port", "6767", "--debug"]
+
+    cleaned, cfg = mod._sanitized_child_args(
+        ["-c=/config", "--po=6768", "--debug=false", "--no-u"]
+    )
+    assert cfg == os.path.abspath("/config")
+    assert cleaned == ["--port", "6768", "--no-update", "--debug", "false"]
+
+    cleaned, cfg = mod._sanitized_child_args(["--conf", "/alt/cfg", "-p=6769"])
+    assert cfg == os.path.abspath("/alt/cfg")
+    assert cleaned == ["--port", "6769"]
+
+    # Respect NO_UPDATE=true parity with app.get_args.
+    monkeypatch.setenv("NO_UPDATE", "true")
+    with pytest.raises(ValueError):
+        mod._sanitized_child_args(["--no-update"])
+    cleaned, cfg = mod._sanitized_child_args(["-c/config", "--debug"])
+    assert cfg == os.path.abspath("/config")
+    assert cleaned == ["--debug"]
+    monkeypatch.delenv("NO_UPDATE", raising=False)
+
+    for bad in (
+        ["--c", "/config"],
+        ["--unknown"],
+        ["-p", "not-a-port"],
+        ["--debug=maybe"],
+    ):
+        with pytest.raises(ValueError):
+            mod._sanitized_child_args(bad)
+
+
+def test_autotranslate_host_call_preserves_validated_media_ownership(
+    monkeypatch, tmp_path
+):
+    """AutoTranslate host calls preserve host-verified media IDs and ignore spoofed ones."""
+    import time
+    from provider_hub import capabilities as hub_caps
+    from provider_hub.worker import ProviderWorkerClient
+    from subtitles.tools.translate.provider_support import _video_context
+
+    ep_file = tmp_path / "Show.S01E02.mkv"
+    ep_file.write_bytes(b"video")
+    other_file = tmp_path / "Other.mkv"
+    other_file.write_bytes(b"other")
+    srt = tmp_path / "Show.S01E02.en.srt"
+    srt.write_text("1\n00:00:00,000 --> 00:00:01,000\nHi\n", encoding="utf-8")
+
+    captured: list[object] = []
+
+    def fake_translate(_candidate, video, _target_lang, **_kw):
+        captured.append(video)
+        return (b"1\n00:00:00,000 --> 00:00:01,000\nSzia\n", "gemini")
+
+    monkeypatch.setattr(
+        "subtitles.tools.translate.provider_support.translate_candidate_to_bytes",
+        fake_translate,
+    )
+
+    host_episode = SimpleNamespace(
+        original_path=str(ep_file),
+        sonarrEpisodeId=420,
+        sonarrSeriesId=77,
+        arr_instance_id=3,
+    )
+    ownership = hub_caps.extract_video_ownership(host_episode)
+    client = ProviderWorkerClient(
+        ["python"],
+        host_calls={
+            hub_caps.HOST_TRANSLATION: lambda payload, timeout, cancelled: (
+                hub_caps.host_translation_call(payload, timeout, cancelled)
+            )
+        },
+    )
+
+    payload = {
+        "op": "translate_candidate",
+        "candidate": {
+            "kind": "external",
+            "video_path": str(ep_file),
+            "source_path": str(srt),
+            "ext_or_codec": ".srt",
+            "display_name": srt.name,
+        },
+        "video": {
+            "kind": "episode",
+            "original_path": str(ep_file),
+            "series": "Show",
+            "season": 1,
+            "episode": 2,
+            # Worker-forged identifiers must be ignored in favor of host ownership.
+            "sonarrEpisodeId": 999999,
+            "arr_instance_id": 999,
+        },
+        "target_language": {"alpha3": "hun"},
+    }
+
+    with hub_caps.host_video_ownership(ownership):
+        reply = client._answer_host_call(
+            {"id": 1, "capability": hub_caps.HOST_TRANSLATION, "payload": payload},
+            deadline=time.monotonic() + 30.0,
+        )
+    assert reply["ok"] is True
+    assert len(captured) == 1
+    _media, history_media = _video_context(captured[0])
+    assert history_media["media_type"] == "episode"
+    assert history_media["media_id"] == 420
+    assert history_media["arr_instance_id"] == 3
+    assert getattr(captured[0], "sonarrSeriesId", None) == 77
+
+    # Mismatched file path must NOT inherit another video's ownership.
+    other_srt = tmp_path / "Other.en.srt"
+    other_srt.write_text("1\n00:00:00,000 --> 00:00:01,000\nHi\n", encoding="utf-8")
+    mismatched_payload = {
+        **payload,
+        "candidate": {
+            "kind": "external",
+            "video_path": str(other_file),
+            "source_path": str(other_srt),
+            "ext_or_codec": ".srt",
+            "display_name": other_srt.name,
+        },
+        "video": {"kind": "movie", "original_path": str(other_file), "title": "Other"},
+    }
+    with hub_caps.host_video_ownership(ownership):
+        reply2 = client._answer_host_call(
+            {
+                "id": 2,
+                "capability": hub_caps.HOST_TRANSLATION,
+                "payload": mismatched_payload,
+            },
+            deadline=time.monotonic() + 30.0,
+        )
+    assert reply2["ok"] is True
+    assert len(captured) == 2
+    _media2, history_media2 = _video_context(captured[1])
+    assert "media_id" not in history_media2
+    assert "arr_instance_id" not in history_media2
+
+    # Pairing matching video.original_path with a DIFFERENT candidate.video_path
+    # must NOT attach host ownership to the candidate.
+    split_payload = {
+        **payload,
+        "candidate": {
+            "kind": "external",
+            "video_path": str(other_file),
+            "source_path": str(other_srt),
+            "ext_or_codec": ".srt",
+            "display_name": other_srt.name,
+        },
+    }
+    with hub_caps.host_video_ownership(ownership):
+        reply3 = client._answer_host_call(
+            {
+                "id": 3,
+                "capability": hub_caps.HOST_TRANSLATION,
+                "payload": split_payload,
+            },
+            deadline=time.monotonic() + 30.0,
+        )
+    assert reply3["ok"] is True
+    assert len(captured) == 3
+    _media3, history_media3 = _video_context(captured[2])
+    assert "media_id" not in history_media3
+    assert "arr_instance_id" not in history_media3
+
+    # Worker display metadata must never spoof reserved host ownership attributes.
+    from provider_hub.protocol import candidate_from_worker
+
+    spoofed = candidate_from_worker(
+        "autotranslate",
+        {
+            "id": "cand-1",
+            "language": {"alpha3": "hun"},
+            "provider_payload": {"token": "abc"},
+            "display": {
+                "arr_instance_id": 999,
+                "sonarrEpisodeId": 888,
+                "radarrId": 777,
+                "source_context": "forged",
+                "release": "ok-label",
+            },
+        },
+    )
+    assert getattr(spoofed, "arr_instance_id", None) is None
+    assert getattr(spoofed, "sonarrEpisodeId", None) is None
+    assert getattr(spoofed, "radarrId", None) is None
+    assert getattr(spoofed, "source_context", None) is None
+    assert getattr(spoofed, "release", None) == "ok-label"
+
+
+def test_worker_spec_grants_explicit_configured_ffmpeg_executable(
+    monkeypatch, tmp_path
+):
+    """Explicit absolute ffmpeg_path (and sibling ffprobe) get execute_files grants."""
+    import os
+    import stat as stat_mod
+    from subtitles import whisper_runtime
+
+    cfg_dir = tmp_path / "cfg"
+    (cfg_dir / "config").mkdir(parents=True)
+    hub_dir = tmp_path / "hub"
+    (hub_dir / "run" / "other" / "data").mkdir(parents=True)
+    monkeypatch.setattr("app.get_args.args.config_dir", str(cfg_dir))
+    monkeypatch.setattr("provider_hub.state.provider_hub_dir", lambda: hub_dir)
+
+    tools_dir = tmp_path / "custom-tools"
+    tools_dir.mkdir()
+    custom_ffmpeg = tools_dir / "ffmpeg"
+    custom_ffprobe = tools_dir / "ffprobe"
+    custom_ffmpeg.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    custom_ffprobe.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    custom_ffmpeg.chmod(custom_ffmpeg.stat().st_mode | stat_mod.S_IXUSR)
+    custom_ffprobe.chmod(custom_ffprobe.stat().st_mode | stat_mod.S_IXUSR)
+
+    # Legitimate symlink outside writable/protected roots also grants target + sibling ffprobe.
+    link_dir = tmp_path / "links"
+    link_dir.mkdir()
+    symlink_ffmpeg = link_dir / "ffmpeg"
+    symlink_ffmpeg.symlink_to(custom_ffmpeg)
+
+    # Disallowed locations: protected config path, another plugin's hub data dir,
+    # and a symlink inside the worker's own writable data dir.
+    protected_ffmpeg = cfg_dir / "config" / "ffmpeg"
+    protected_ffmpeg.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    protected_ffmpeg.chmod(protected_ffmpeg.stat().st_mode | stat_mod.S_IXUSR)
+
+    other_plugin_ffmpeg = hub_dir / "run" / "other" / "data" / "ffmpeg"
+    other_plugin_ffmpeg.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    other_plugin_ffmpeg.chmod(other_plugin_ffmpeg.stat().st_mode | stat_mod.S_IXUSR)
+
+    bundle = tmp_path / "bundle"
+    bundle.mkdir()
+    data = tmp_path / "data"
+    data.mkdir()
+    temp = tmp_path / "tmp"
+    tainted_ffmpeg = data / "ffmpeg"
+    tainted_ffmpeg.symlink_to(custom_ffmpeg)
+
+    resolved = whisper_runtime.ResolvedTranscriber(
+        plugin_id="whisper",
+        interpreter=Path(sys.executable),
+        bundle=bundle,
+        entry="whisper:Plugin",
+        manifest={"entry_module": "whisper", "entry_class": "Plugin"},
+    )
+
+    exec_files = whisper_runtime._resolve_ffmpeg_execute_files(
+        {"ffmpeg_path": str(custom_ffmpeg)}
+    )
+    assert custom_ffmpeg in exec_files
+    assert custom_ffprobe in exec_files
+
+    spec = whisper_runtime._worker_spec(
+        resolved,
+        data,
+        temp,
+        frozenset(),
+        extra_execute_files=[*exec_files, protected_ffmpeg, other_plugin_ffmpeg],
+    )
+    assert os.path.realpath(custom_ffmpeg) in spec.policy.execute_files
+    assert os.path.realpath(custom_ffprobe) in spec.policy.execute_files
+    assert os.path.realpath(protected_ffmpeg) not in spec.policy.execute_files
+    assert os.path.realpath(other_plugin_ffmpeg) not in spec.policy.execute_files
+
+    # Symlink inside worker-writable data dir is rejected by _trace().
+    tainted_spec = whisper_runtime._worker_spec(
+        resolved,
+        data,
+        temp,
+        frozenset(),
+        extra_execute_files=[tainted_ffmpeg],
+    )
+    assert os.path.realpath(custom_ffmpeg) not in tainted_spec.policy.execute_files
+
+    # Legitimate external symlink grants resolved ffmpeg and its sibling ffprobe.
+    sym_spec = whisper_runtime._worker_spec(
+        resolved,
+        data,
+        temp,
+        frozenset(),
+        extra_execute_files=[symlink_ffmpeg],
+    )
+    assert os.path.realpath(custom_ffmpeg) in sym_spec.policy.execute_files
+    assert os.path.realpath(custom_ffprobe) in sym_spec.policy.execute_files
+
+
+def test_transcribe_video_downloads_missing_local_assets_before_offline_sandbox(
+    monkeypatch, tmp_path
+):
+    """Local modes pre-download missing models and Silero VAD via download_model before offline transcribe."""
+    from subtitles import whisper_runtime
+
+    hub_dir = tmp_path / "hub"
+    monkeypatch.setattr("provider_hub.state.provider_hub_dir", lambda: hub_dir)
+    installations = {
+        "whisper": {
+            "provider_id": "whisper",
+            "kind": "transcriber",
+            "state": "active",
+            "active_version": "2.3.0",
+            "enabled": True,
+        }
+    }
+    monkeypatch.setattr(whisper_runtime, "_load_installations", lambda: installations)
+    video = tmp_path / "episode.mkv"
+    video.write_bytes(b"video")
+
+    # 1. local mode with empty cache downloads model + silero-vad before transcribe
+    cfg_local = {
+        **whisper_runtime.DEFAULT_WHISPER_CONFIG,
+        "api_mode": "local",
+        "model": "large-v3-turbo-q5_0",
+        "vad_filter": True,
+    }
+    monkeypatch.setattr(
+        whisper_runtime,
+        "_effective_config_and_secrets",
+        lambda _inst: (dict(cfg_local), {}),
+    )
+    calls: list[tuple[str, dict]] = []
+
+    def fake_call(op, params, **_kw):
+        calls.append((op, params))
+        if op == "transcribe":
+            return {"content_b64": "", "empty": False}
+        return {"downloaded": True}
+
+    monkeypatch.setattr(whisper_runtime, "call_transcriber", fake_call)
+    whisper_runtime.transcribe_video(str(video), "eng")
+    assert [(op, p.get("model")) for op, p in calls] == [
+        ("download_model", "large-v3-turbo-q5_0"),
+        ("download_model", "silero-vad"),
+        ("transcribe", None),
+    ]
+
+    # Once both GGML assets exist in plugin data, transcribe runs directly with no download.
+    models_dir = hub_dir / "run" / "whisper" / "data" / "models"
+    (models_dir / "vad").mkdir(parents=True)
+    (models_dir / "ggml-large-v3-turbo-q5_0.bin").write_bytes(b"lmgg" + b"\x00" * 16)
+    (models_dir / "vad" / "ggml-silero-v5.1.2.bin").write_bytes(b"lmgg" + b"\x00" * 16)
+    calls.clear()
+    whisper_runtime.transcribe_video(str(video), "eng")
+    assert [op for op, _p in calls] == ["transcribe"]
+
+    # 2. local_parakeet with empty cache downloads parakeet model + silero-vad-onnx
+    cfg_parakeet = {
+        **whisper_runtime.DEFAULT_WHISPER_CONFIG,
+        "api_mode": "local_parakeet",
+        "model": "parakeet-tdt-0.6b-v3-int8",
+        "vad_filter": True,
+    }
+    monkeypatch.setattr(
+        whisper_runtime,
+        "_effective_config_and_secrets",
+        lambda _inst: (dict(cfg_parakeet), {}),
+    )
+    calls.clear()
+    whisper_runtime.transcribe_video(str(video), "eng")
+    assert [(op, p.get("model")) for op, p in calls] == [
+        ("download_model", "parakeet-tdt-0.6b-v3-int8"),
+        ("download_model", "silero-vad-onnx"),
+        ("transcribe", None),
+    ]
+
+    # Once Parakeet files + ONNX VAD exist, transcribe skips downloads.
+    pk_dir = models_dir / "parakeet" / "parakeet-tdt-0.6b-v3-int8"
+    pk_dir.mkdir(parents=True)
+    for fname in (
+        "encoder.int8.onnx",
+        "decoder.int8.onnx",
+        "joiner.int8.onnx",
+        "tokens.txt",
+    ):
+        (pk_dir / fname).write_bytes(b"onnx-data")
+    (models_dir / "vad" / "silero_vad.onnx").write_bytes(b"vad-onnx")
+    calls.clear()
+    whisper_runtime.transcribe_video(str(video), "eng")
+    assert [op for op, _p in calls] == ["transcribe"]
+
+    # 3. custom_model_path skips model download while vad_filter=False skips VAD too
+    (models_dir / "vad" / "ggml-silero-v5.1.2.bin").unlink()
+    cfg_custom = {
+        **whisper_runtime.DEFAULT_WHISPER_CONFIG,
+        "api_mode": "local",
+        "model": "large-v3-turbo-q5_0",
+        "custom_model_path": str(models_dir / "ggml-large-v3-turbo-q5_0.bin"),
+        "vad_filter": True,
+    }
+    monkeypatch.setattr(
+        whisper_runtime,
+        "_effective_config_and_secrets",
+        lambda _inst: (dict(cfg_custom), {}),
+    )
+    calls.clear()
+    whisper_runtime.transcribe_video(str(video), "eng")
+    assert [(op, p.get("model")) for op, p in calls] == [
+        ("download_model", "silero-vad"),
+        ("transcribe", None),
+    ]
+
+    # Cancellation triggered right as download completes aborts before transcribe.
+    cancel_flag = {"cancelled": False}
+
+    def cancelling_call(op, params, **_kw):
+        calls.append((op, params))
+        if op == "download_model":
+            cancel_flag["cancelled"] = True
+            return {"downloaded": True}
+        return {"content_b64": "", "empty": False}
+
+    monkeypatch.setattr(whisper_runtime, "call_transcriber", cancelling_call)
+    calls.clear()
+    with pytest.raises(whisper_runtime.WhisperRuntimeError) as exc_cancel:
+        whisper_runtime.transcribe_video(
+            str(video), "eng", cancel_check=lambda: cancel_flag["cancelled"]
+        )
+    assert exc_cancel.value.code == "cancelled"
+    assert [op for op, _p in calls] == ["download_model"]
+
+    # 4. Exact post-lock revalidation refuses to switch to a different transcriber plugin
+    assert whisper_runtime.whisper_installation("whisper", exact=True) is not None
+    monkeypatch.setattr(
+        whisper_runtime,
+        "_load_installations",
+        lambda: {
+            "other_transcriber": {
+                "provider_id": "other_transcriber",
+                "kind": "transcriber",
+                "state": "active",
+                "active_version": "1.0.0",
+                "enabled": True,
+            }
+        },
+    )
+    assert whisper_runtime.whisper_installation("whisper", exact=True) is None
+    with pytest.raises(whisper_runtime.WhisperRuntimeError) as exc_exact:
+        whisper_runtime._require_live_transcriber("whisper", exact=True)
+    assert exc_exact.value.status_code == 503

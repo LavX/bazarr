@@ -245,6 +245,14 @@ _RESERVED_DISPLAY_ATTRS = frozenset(
         # Class marker the forced hearing-impaired gate reads. A worker display of
         # {"hub_proxy": false} would shadow it on the instance and skip the gate.
         "hub_proxy",
+        # Host-owned media and routing context: a worker must never forge these
+        # through display metadata.
+        "arr_instance_id",
+        "source_context",
+        "sports_context",
+        "radarrId",
+        "sonarrSeriesId",
+        "sonarrEpisodeId",
     }
 )
 
