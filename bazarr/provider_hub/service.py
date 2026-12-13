@@ -106,6 +106,7 @@ from .state import (
     provider_hub_dir,
     running_installations,
     spoofs_official_catalog_source,
+    upstream_official_catalog_name,
 )
 from . import env_registry, transport
 from .bundled_wheels import declared_wheels
@@ -4719,7 +4720,10 @@ def _with_origin(provider: dict[str, Any], state: dict[str, Any]) -> dict[str, A
 
     The stored ``source_id`` is authoritative once the install is bound; the name
     comes from Bazarr+'s own source record, never from the manifest. An install
-    that is not bound, or whose source is gone, has no source name.
+    that is not bound, or whose source is gone, has no source name, with one
+    exception: an install the official source trusted, demoted only because the
+    official source now reads a fork, is named after the upstream catalog it came
+    from.
     """
     result = dict(provider)
     if result.get("origin") != "local":
@@ -4728,6 +4732,16 @@ def _with_origin(provider: dict[str, Any], state: dict[str, Any]) -> dict[str, A
     source = (state.get("catalog_sources") or {}).get(source_id) if source_id else None
     result["source_id"] = source_id
     result["source_name"] = source.get("name") if isinstance(source, dict) else None
+    if source_id is None and str(result.get("trust_note") or "").startswith(
+        _FOREIGN_REPO_NOTE
+    ):
+        # Only the trust recheck writes this note, and only on an install the
+        # official source had trusted, so the manifest it names was verified then.
+        manifest = result.get("manifest")
+        origin = manifest.get("source") if isinstance(manifest, dict) else None
+        result["source_name"] = upstream_official_catalog_name(
+            origin.get("repo") if isinstance(origin, dict) else None
+        )
     # An install from the development source says so, and is never shown as official.
     result["development_source"] = dev_source.is_dev_source(source_id, source)
     return result

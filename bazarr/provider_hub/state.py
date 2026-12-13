@@ -229,6 +229,22 @@ def official_plugin_catalog_source() -> dict[str, Any]:
     }
 
 
+def upstream_official_catalog_name(repo: Any) -> str | None:
+    """The name of the upstream official catalog that ``repo`` is, naming the repository, or None.
+
+    For code that came from upstream's official catalog while the official source reads a fork, which
+    is official code all the same, only not from the source this host reads now.
+    """
+    for url, name in (
+        (DEFAULT_OFFICIAL_CATALOG_URL, OFFICIAL_CATALOG_SOURCE_NAME),
+        (DEFAULT_OFFICIAL_PLUGIN_CATALOG_URL, OFFICIAL_PLUGIN_CATALOG_SOURCE_NAME),
+    ):
+        upstream = _catalog_repo(url)
+        if isinstance(repo, str) and repo.casefold() == upstream.casefold():
+            return f"{name} ({upstream})"
+    return None
+
+
 def spoofs_official_catalog_source(value: Any) -> bool:
     normalized = str(value or "").strip().casefold()
     return normalized in {

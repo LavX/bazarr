@@ -12781,6 +12781,19 @@ def test_a_forked_official_catalog_is_fetched_and_trusted_from_the_fork(
     assert state["installations"]["forkhub"]["trusted"] is True
     # An install whose code names another repository is still not trusted.
     assert state["installations"]["upstreamhub"]["trusted"] is False
+    # It is shown as coming from the upstream catalog, not from an unknown source,
+    # and it is not bound to the official source, which reads the fork.
+    from provider_hub.service import get_provider
+
+    shown = get_provider("upstreamhub")
+    assert shown["source_id"] is None
+    assert (
+        shown["source_name"]
+        == "Official Bazarr Provider Catalog (LavX/bazarr-provider-catalog)"
+    )
+    assert get_provider("forkhub")["source_name"] == (
+        f"Official Bazarr Provider Catalog (fork: {_FORK_CATALOG_REPO})"
+    )
 
 
 def test_a_forked_official_catalog_is_named_after_the_fork(tmp_path, monkeypatch):
