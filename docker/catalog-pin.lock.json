@@ -1,6 +1,6 @@
 {
-  "branch": "beta",
-  "commit": "a0b473f2c5e1b365d9bb44c988e152bde3accdf8",
+  "branch": "main",
+  "commit": "60f42d6ee4dd473d5cce85b0cfa3a83e5f58c443",
   "files": {
     "catalog.json": "4cfbc103857239ab1a7b65c63503a0edeb26b00717bdbfff707d8e5515039511",
     "providers/addic7ed/provider.py": "ba59a39937b7148576a5205471685f14e96ce54749b4d3e9ed485ba305acff05",
@@ -83,8 +83,8 @@
   "lock_version": 1,
   "opaque_files": {
     "keys/catalog-signing-keys.json": "cad7a1d557a3f2c3f8237a00b4be520266e1c19f04a293cef98ecec72d985925",
-    "signed/beta/catalog.json": "dea93fd47b0fc63e314a1a4d9e81db510504ab3ae9816429d8d81b3d075cc605",
-    "signed/beta/catalog.json.sig": "3ec2421c0b553836ba39a6912a388bb31e7ad1daef5c23a611605981328f0daa"
+    "signed/main/catalog.json": "a78dc41f87d85fa0da6f95b3406dfc480d68b6329ac8cf92bf5500d303f12b29",
+    "signed/main/catalog.json.sig": "82112d6a6c28454e14b56e63ccf70e38c406a48ab72eb389546c53febea1d396"
   },
   "repo": "LavX/bazarr-provider-catalog"
 }

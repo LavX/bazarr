@@ -1,6 +1,6 @@
 {
-  "branch": "beta",
-  "commit": "657d469ae4ea37a94f153e4ea8014c211c7eaf64",
+  "branch": "main",
+  "commit": "26caba41b8dd5f080fe1afe78de148e03728c6f6",
   "files": {
     "catalog.json": "b7f05e51cfc1a564cb145ac7ba67ff5701e51681f3b62c85c200352fcc8e78fb",
     "plugins/ai_harness/README.md": "9769e5c4a344e0d6d701d6a2ea07313101bbc2cf5e9aaac293cda87c01b2fca0",
@@ -23,8 +23,8 @@
   "lock_version": 1,
   "opaque_files": {
     "keys/catalog-signing-keys.json": "ae18463ffa35c4a65ab17cdbcb4782217803477da9a538925a251e2382e17b81",
-    "signed/beta/catalog.json": "d00505c6778515cc144097673f3993192f7d5b6a159cb46f24e2652525a0de47",
-    "signed/beta/catalog.json.sig": "8493d6139f15e79f83a37e20eacbb25667f8e1a63b725e2fe3fb34c962f81a45"
+    "signed/main/catalog.json": "6e2bc47af47dfab971d9190422cbdb16883d9f0dcbdf7e3972f5525aff44e660",
+    "signed/main/catalog.json.sig": "3e543d92d0dd544336f66a31557eb590d4dd815fe6e25a9f2b310c8b4575fb64"
   },
   "repo": "LavX/bazarr-plugin-catalog"
 }
