@@ -460,7 +460,16 @@ def _usable_floor(source_id: str = OFFICIAL_CATALOG_SOURCE_ID) -> Floor | None:
     try:
         return load_floor(source_id=source_id)
     except FloorRepositoryError as error:
-        if hub_state.official_catalog_is_fork_for(source_id):
+        upstream = hub_state._catalog_repo(
+            hub_state.DEFAULT_OFFICIAL_PLUGIN_CATALOG_URL
+            if source_id == hub_state.OFFICIAL_PLUGIN_CATALOG_SOURCE_ID
+            else hub_state.DEFAULT_OFFICIAL_CATALOG_URL
+        )
+        if (
+            hub_state.official_catalog_is_fork_for(source_id)
+            and isinstance(error.repo, str)
+            and error.repo.casefold() == upstream.casefold()
+        ):
             # The image carries upstream's snapshot and the official source reads a fork, so it is not the
             # source's own catalog. Every caller asks again (seeding, revocations, each signed check), and
             # the same warning was logged on each call: said once, since the operator chose the fork. A

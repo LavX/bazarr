@@ -3486,3 +3486,21 @@ def test_a_snapshot_of_a_third_repository_is_still_warned_about(
 
     records = [r for r in caplog.records if r.name == floor.logger.name]
     assert [r.levelno for r in records] == [logging.WARNING]
+
+
+def test_a_fork_still_warns_about_a_snapshot_of_a_third_repository(
+    tmp_path, monkeypatch, caplog
+):
+    """Fork mode only silences upstream's snapshot; a third repository still warns."""
+    import logging
+
+    fork = "someone/bazarr-provider-catalog"
+    root = _write_snapshot(tmp_path / "catalog_floor", repo="third/party-catalog")
+    monkeypatch.setenv("BAZARR_CATALOG_FLOOR", str(root))
+    floor = _read_fork(monkeypatch, fork)
+
+    with caplog.at_level(logging.INFO, logger=floor.logger.name):
+        assert floor._usable_floor() is None
+
+    records = [r for r in caplog.records if r.name == floor.logger.name]
+    assert [r.levelno for r in records] == [logging.WARNING]

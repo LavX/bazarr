@@ -2282,3 +2282,69 @@ def test_direct_gpu_auto_model_download_is_cancellable(tmp_path, monkeypatch):
     assert exc_info.value.code == "cancelled"
     assert exc_info.value.status_code == 499
     assert any("/models/" in url for url in cancellable_urls)
+
+
+def test_open_cancellable_request_cancels_promptly_when_body_stalls():
+    import http.server
+    import threading
+    import time
+    import urllib.request
+
+    from subtitles import whisper_runtime
+
+    headers_sent = threading.Event()
+    release_server = threading.Event()
+
+    class _StalledBodyHandler(http.server.BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, *_args):
+            pass
+
+        def do_POST(self):
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain")
+            self.send_header("Content-Length", "1024")
+            self.end_headers()
+            self.wfile.write(b"partial")
+            self.wfile.flush()
+            headers_sent.set()
+            release_server.wait(5.0)
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _StalledBodyHandler)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    cancel_flag = threading.Event()
+
+    def _trigger_cancel():
+        headers_sent.wait(2.0)
+        time.sleep(0.05)
+        cancel_flag.set()
+
+    canceller = threading.Thread(target=_trigger_cancel, daemon=True)
+    canceller.start()
+    started = time.monotonic()
+    try:
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{port}/v1/audio/transcriptions",
+            data=b"hello",
+            method="POST",
+        )
+        with pytest.raises(whisper_runtime.WhisperRuntimeError) as exc_info:
+            whisper_runtime._open_cancellable_request(
+                req,
+                req_timeout=5.0,
+                service_id="whisper_gpu_cuda",
+                cancel_check=cancel_flag.is_set,
+                remaining_seconds=lambda: 5.0,
+            )
+        elapsed = time.monotonic() - started
+        assert exc_info.value.code == "cancelled"
+        assert elapsed < 1.5, (
+            f"stalled body cancellation waited for socket timeout ({elapsed:.2f}s)"
+        )
+    finally:
+        release_server.set()
+        server.shutdown()
+        server.server_close()
