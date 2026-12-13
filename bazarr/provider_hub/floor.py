@@ -85,6 +85,16 @@ class FloorError(Exception):
     """The snapshot is missing a piece, malformed, or names something it must not."""
 
 
+class FloorRepositoryError(FloorError):
+    """floor.json names a repository other than the catalog the source reads."""
+
+    def __init__(self, repo: Any):
+        super().__init__(
+            "floor.json names a repository other than the official catalog"
+        )
+        self.repo = repo
+
+
 class FloorIntegrityError(FloorError, BundleValidationError):
     """A snapshot file does not hash to the value floor.json records for it."""
 
@@ -219,15 +229,11 @@ def _parse_meta(
         raise FloorError("floor.json has an unsupported lock_version")
     repo, branch, commit = meta.get("repo"), meta.get("branch"), meta.get("commit")
     if not isinstance(repo, str) or repo not in _OFFICIAL_REPOS:
-        raise FloorError(
-            "floor.json names a repository other than the official catalog"
-        )
+        raise FloorRepositoryError(repo)
     if expected_source_id is not None and repo != official_catalog_repo_for(
         expected_source_id
     ):
-        raise FloorError(
-            "floor.json names a repository other than the official catalog"
-        )
+        raise FloorRepositoryError(repo)
     if not isinstance(branch, str) or not branch:
         raise FloorError("floor.json has no branch")
     if not isinstance(commit, str) or not _SHA1.match(commit):
@@ -451,22 +457,27 @@ def _usable_floor(source_id: str = OFFICIAL_CATALOG_SOURCE_ID) -> Floor | None:
     """The snapshot for ``source_id`` when it can be used, else None (and a logged reason)."""
     from . import state as hub_state
 
-    if hub_state.official_catalog_is_fork_for(source_id):
-        # The snapshot is the upstream catalog's, and the official source reads a fork instead, so it is
-        # never the source's own catalog. Every caller asks again (seeding, revocations, each signed check),
-        # and loading it only to refuse it logged the same warning on each call: said once, as a choice.
-        with _fork_noted_lock:
-            first = source_id not in _fork_noted
-            _fork_noted.add(source_id)
-        if first:
-            logger.info(
-                "The bundled catalog for %s is not used: the official source reads the fork %s",
-                source_id,
-                hub_state.official_catalog_repo_for(source_id),
-            )
-        return None
     try:
         return load_floor(source_id=source_id)
+    except FloorRepositoryError as error:
+        if hub_state.official_catalog_is_fork_for(source_id):
+            # The image carries upstream's snapshot and the official source reads a fork, so it is not the
+            # source's own catalog. Every caller asks again (seeding, revocations, each signed check), and
+            # the same warning was logged on each call: said once, since the operator chose the fork. A
+            # fork's own image names the fork in floor.json, passes, and is used as before.
+            with _fork_noted_lock:
+                first = source_id not in _fork_noted
+                _fork_noted.add(source_id)
+            if first:
+                logger.info(
+                    "The bundled catalog for %s is not used: it is %s's, and the official source reads the fork %s",
+                    source_id,
+                    error.repo,
+                    hub_state.official_catalog_repo_for(source_id),
+                )
+            return None
+        logger.warning("The bundled catalog for %s is not used: %s", source_id, error)
+        return None
     except FloorError as error:
         logger.warning("The bundled catalog for %s is not used: %s", source_id, error)
         return None
