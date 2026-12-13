@@ -11,6 +11,7 @@ import mediaSources from "./mediaSources";
 import movies from "./movies";
 import plex from "./plex";
 import plugins from "./plugins";
+import pluginSettings from "./pluginSettings";
 import providerHub from "./providerHub";
 import providers from "./providers";
 import seerr from "./seerr";
@@ -20,7 +21,6 @@ import subtitles from "./subtitles";
 import system from "./system";
 import translation from "./translation";
 import utils from "./utils";
-import whisper from "./whisper";
 
 const api = {
   badges,
@@ -41,11 +41,11 @@ const api = {
   plex,
   providerHub,
   plugins,
+  pluginSettings,
   distributionHub,
   arrInstances,
   seerr,
   translation,
-  whisper,
 };
 
 export default api;

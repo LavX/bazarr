@@ -20,8 +20,9 @@ const pluginsKey = [QueryKeys.Plugins];
 export const CONSENT = "consent";
 
 /**
- * An install or an update changes what the plugin routes list, what the Subtitle Hub lists, and the
- * engines the Translation page offers, so all three are asked again once one has settled.
+ * An install or an update changes what the plugin routes list, what the Subtitle Hub lists, the engines
+ * the Translation page offers and the plugin settings pages, so all of them are asked again once one has
+ * settled.
  */
 function useRefreshAfterChange() {
   const client = useQueryClient();
@@ -34,7 +35,7 @@ function useRefreshAfterChange() {
     });
     void client.invalidateQueries({ queryKey: [QueryKeys.ProviderHub] });
     void client.invalidateQueries({ queryKey: [QueryKeys.Translation] });
-    void client.invalidateQueries({ queryKey: [QueryKeys.Whisper] });
+    void client.invalidateQueries({ queryKey: [QueryKeys.PluginSettings] });
     void client.invalidateQueries({
       queryKey: [QueryKeys.System, "status"],
     });
