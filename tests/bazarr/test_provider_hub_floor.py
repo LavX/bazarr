@@ -106,7 +106,12 @@ def _catalog(version="1.0.0", with_plugin=True):
 
 
 def _write_snapshot(
-    dest, catalog=None, commit=FLOOR_COMMIT, extra=None, read_only=True
+    dest,
+    catalog=None,
+    commit=FLOOR_COMMIT,
+    extra=None,
+    read_only=True,
+    repo=OFFICIAL_REPO,
 ):
     """A snapshot written by the real builder, so the reader sees the real layout."""
     builder = _builder()
@@ -118,7 +123,7 @@ def _write_snapshot(
     data.update(extra or {})
     lock = {
         "lock_version": 1,
-        "repo": OFFICIAL_REPO,
+        "repo": repo,
         "branch": "main",
         "commit": commit,
     }
@@ -3409,3 +3414,75 @@ def test_ai_translator_seed_activates_at_boot_without_overriding_selection(
         )
     )
     assert not startup.start_ai_translator_from_seed()
+
+
+def test_a_fork_skips_the_upstream_snapshot_and_says_so_once(
+    snapshot, monkeypatch, caplog
+):
+    """With the official source pointed at a fork, the snapshot (upstream's catalog) was
+    loaded and refused on every call, each time logging that floor.json names another
+    repository: hundreds of warnings for a choice the operator made. It is skipped as
+    before, and said once."""
+    import logging
+
+    fork = "someone/bazarr-provider-catalog"
+    floor = _read_fork(monkeypatch, fork)
+
+    with caplog.at_level(logging.INFO, logger=floor.logger.name):
+        for _ in range(3):
+            assert floor._usable_floor() is None
+        assert floor.baked_revocation_lists() == {}
+
+    records = [r for r in caplog.records if r.name == floor.logger.name]
+    assert [r.levelno for r in records] == [logging.INFO]
+    assert fork in records[0].getMessage()
+    assert OFFICIAL_REPO in records[0].getMessage()
+
+
+def _read_fork(monkeypatch, fork):
+    from provider_hub import floor, state
+
+    monkeypatch.setattr(state, "OFFICIAL_CATALOG_REPO", fork)
+    monkeypatch.setattr(state, "OFFICIAL_CATALOG_IS_FORK", True)
+    monkeypatch.setattr(
+        floor, "_OFFICIAL_REPOS", {fork, state.OFFICIAL_PLUGIN_CATALOG_REPO}
+    )
+    monkeypatch.setattr(floor, "_fork_noted", set(), raising=False)
+    return floor
+
+
+def test_a_fork_that_built_its_own_image_still_reads_its_own_snapshot(
+    tmp_path, monkeypatch, caplog
+):
+    """A fork can build its image from a catalog pin naming its own repository. That
+    snapshot is the source's own catalog and is used exactly as upstream's is."""
+    import logging
+
+    fork = "someone/bazarr-provider-catalog"
+    root = _write_snapshot(tmp_path / "catalog_floor", repo=fork)
+    monkeypatch.setenv("BAZARR_CATALOG_FLOOR", str(root))
+    floor = _read_fork(monkeypatch, fork)
+
+    with caplog.at_level(logging.INFO, logger=floor.logger.name):
+        snapshot = floor._usable_floor()
+
+    assert snapshot is not None and snapshot.repo == fork
+    assert not [r for r in caplog.records if "is not used" in r.getMessage()]
+
+
+def test_a_snapshot_of_a_third_repository_is_still_warned_about(
+    tmp_path, monkeypatch, caplog
+):
+    """Only the official source reading a fork makes upstream's snapshot expected; any
+    other repository in floor.json is still a fault worth a warning."""
+    import logging
+
+    root = _write_snapshot(tmp_path / "catalog_floor", repo="someone/else")
+    monkeypatch.setenv("BAZARR_CATALOG_FLOOR", str(root))
+    from provider_hub import floor
+
+    with caplog.at_level(logging.INFO, logger=floor.logger.name):
+        assert floor._usable_floor() is None
+
+    records = [r for r in caplog.records if r.name == floor.logger.name]
+    assert [r.levelno for r in records] == [logging.WARNING]
