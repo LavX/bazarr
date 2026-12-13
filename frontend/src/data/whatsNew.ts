@@ -104,6 +104,37 @@ const clockworkSlides: WhatsNewSlide[] = [
 ];
 
 export const whatsNew: Record<string, WhatsNewSlide[]> = {
+  "2.8.1": [
+    {
+      title: "Managed WhisperAI and GPU containers",
+      body: "WhisperAI moves to Plugin Hub with its own Settings page, managed local models (large-v3-turbo, Parakeet TDT v3 and Silero VAD) and optional NVIDIA CUDA or AMD/Intel Vulkan GPU containers.",
+      icon: faWandMagicSparkles,
+      cta: { label: "Open Plugin Hub", to: "/plugin-hub" },
+    },
+    {
+      title: "Per-item WhisperAI fallback overrides",
+      body: "Control per movie or series whether WhisperAI runs automatically as a fallback, transcribes on demand or stays off, with optional automatic translation right after transcription.",
+      icon: faSliders,
+      cta: { label: "Open your series", to: "/series" },
+    },
+    {
+      title: "Full catalog migration and fallback priority",
+      body: "Auto Translate and all remaining legacy providers now ship through the signed official catalog. Regular subtitle providers run ahead of Auto Translate and WhisperAI by default.",
+      icon: faStore,
+      cta: { label: "Open Providers", to: "/settings/providers" },
+    },
+    {
+      title: "Phone bottom sheets and iOS polish",
+      body: "Long action menus open as scrollable bottom sheets on phones, pages keep safe-area spacing at the bottom and the iOS status bar stays opaque.",
+      icon: faLayerGroup,
+      cta: { label: "Open your movies", to: "/movies" },
+    },
+    {
+      title: "Python 3.15 runtime and stability fixes",
+      body: "Bazarr+ moves to Python 3.15, fixes long-title cache filename crashes, restores NULL-tag and legacy Excluded language-profile matching, and patches dependency and regex security findings.",
+      icon: faShieldHalved,
+    },
+  ],
   "2.8.0": [
     {
       title: "Watch the Bazarr+ 2.8.0 Cortex preview",
