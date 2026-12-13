@@ -146,6 +146,22 @@ def official_catalog_is_fork_for(source_id: Any) -> bool:
     return OFFICIAL_CATALOG_IS_FORK
 
 
+def official_catalog_source_name(source_id: Any) -> str:
+    """The name the official source is shown under, naming the fork it reads when it reads one.
+
+    Every entry and installation from the source is shown as "from <this name>", so a fork read under the
+    upstream name passed its code off as the upstream catalog's.
+    """
+    name = (
+        OFFICIAL_PLUGIN_CATALOG_SOURCE_NAME
+        if source_id == OFFICIAL_PLUGIN_CATALOG_SOURCE_ID
+        else OFFICIAL_CATALOG_SOURCE_NAME
+    )
+    if official_catalog_is_fork_for(source_id):
+        return f"{name} (fork: {official_catalog_repo_for(source_id)})"
+    return name
+
+
 # Catalog entries read from the snapshot bundled in the image carry this origin.
 ORIGIN_BUNDLED = "bundled"
 # The trust reason of an official source whose catalog came from that snapshot.
@@ -184,7 +200,7 @@ class ProviderHubInstallation:
 def official_catalog_source() -> dict[str, Any]:
     return {
         "id": OFFICIAL_CATALOG_SOURCE_ID,
-        "name": OFFICIAL_CATALOG_SOURCE_NAME,
+        "name": official_catalog_source_name(OFFICIAL_CATALOG_SOURCE_ID),
         "type": "github",
         "scope": CATALOG_SCOPE_PROVIDERS,
         "url": OFFICIAL_CATALOG_URL,
@@ -200,7 +216,7 @@ def official_catalog_source() -> dict[str, Any]:
 def official_plugin_catalog_source() -> dict[str, Any]:
     return {
         "id": OFFICIAL_PLUGIN_CATALOG_SOURCE_ID,
-        "name": OFFICIAL_PLUGIN_CATALOG_SOURCE_NAME,
+        "name": official_catalog_source_name(OFFICIAL_PLUGIN_CATALOG_SOURCE_ID),
         "type": "github",
         "scope": CATALOG_SCOPE_PLUGINS,
         "url": OFFICIAL_PLUGIN_CATALOG_URL,
@@ -218,8 +234,10 @@ def spoofs_official_catalog_source(value: Any) -> bool:
     return normalized in {
         OFFICIAL_CATALOG_SOURCE_ID.casefold(),
         OFFICIAL_CATALOG_SOURCE_NAME.casefold(),
+        official_catalog_source_name(OFFICIAL_CATALOG_SOURCE_ID).casefold(),
         OFFICIAL_PLUGIN_CATALOG_SOURCE_ID.casefold(),
         OFFICIAL_PLUGIN_CATALOG_SOURCE_NAME.casefold(),
+        official_catalog_source_name(OFFICIAL_PLUGIN_CATALOG_SOURCE_ID).casefold(),
     }
 
 
@@ -1082,11 +1100,7 @@ def _normalized_state(data: dict[str, Any]) -> dict[str, Any]:
                 # on a dev_ref, or one the seed never marked, cannot hold it.
                 official["trusted"] = False
             official["id"] = source_id
-            official["name"] = (
-                OFFICIAL_PLUGIN_CATALOG_SOURCE_NAME
-                if source_id == OFFICIAL_PLUGIN_CATALOG_SOURCE_ID
-                else OFFICIAL_CATALOG_SOURCE_NAME
-            )
+            official["name"] = official_catalog_source_name(source_id)
             sources[source_id] = official
         else:
             source["official"] = False

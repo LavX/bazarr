@@ -12783,6 +12783,44 @@ def test_a_forked_official_catalog_is_fetched_and_trusted_from_the_fork(
     assert state["installations"]["upstreamhub"]["trusted"] is False
 
 
+def test_a_forked_official_catalog_is_named_after_the_fork(tmp_path, monkeypatch):
+    """Every entry and installation is shown as "from <source name>". A fork kept the
+    upstream name, so its code was shown as coming from the upstream catalog."""
+    from provider_hub.state import (
+        OFFICIAL_CATALOG_SOURCE_NAME,
+        OFFICIAL_PLUGIN_CATALOG_SOURCE_NAME,
+        load_state,
+        save_state,
+        spoofs_official_catalog_source,
+    )
+
+    # A state saved before the switch, under the upstream name.
+    _hub_state(tmp_path, monkeypatch)
+    monkeypatch.setattr("provider_hub.state.OFFICIAL_CATALOG_REPO", _FORK_CATALOG_REPO)
+    monkeypatch.setattr("provider_hub.state.OFFICIAL_CATALOG_IS_FORK", True)
+    forked = f"{OFFICIAL_CATALOG_SOURCE_NAME} (fork: {_FORK_CATALOG_REPO})"
+
+    state = load_state()
+    assert state["catalog_sources"]["official"]["name"] == forked
+    # Only the forked catalog says so.
+    assert (
+        state["catalog_sources"]["official_plugins"]["name"]
+        == OFFICIAL_PLUGIN_CATALOG_SOURCE_NAME
+    )
+    # A community source cannot take the fork's name either.
+    assert spoofs_official_catalog_source(forked)
+    state["catalog_sources"].update(_community_source("community"))
+    state["catalog_sources"]["community"]["name"] = forked
+    save_state(state)
+    assert load_state()["catalog_sources"]["community"]["name"] == "community"
+
+    monkeypatch.setattr("provider_hub.state.OFFICIAL_CATALOG_IS_FORK", False)
+    assert (
+        load_state()["catalog_sources"]["official"]["name"]
+        == OFFICIAL_CATALOG_SOURCE_NAME
+    )
+
+
 @pytest.mark.parametrize("latched", [False, True])
 def test_a_forked_official_catalog_is_read_as_it_is_and_not_through_the_inherited_signed_feed(
     tmp_path, monkeypatch, service_kind, latched
