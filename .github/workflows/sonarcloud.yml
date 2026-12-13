@@ -78,13 +78,17 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  backend-coverage-core:
-    name: SonarCloud Backend Coverage (core & suites)
+  backend-coverage-non-isolation:
+    name: SonarCloud Backend Coverage (${{ matrix.job }})
     if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
       contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        job: [backend-core, backend-suites]
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -113,27 +117,20 @@ jobs:
           pip install --no-deps signalrcore==1.0.2
           pip install -r dev-requirements.txt pyjwt
 
-      - name: Run core and suite tests with coverage
+      - name: Run ${{ matrix.job }} tests with coverage
         run: |
           mkdir -p .coverage-shards .coverage-merged
-          mapfile -t compat_tests < <(python3 .github/scripts/run_isolation_shard.py --list-covered | grep '^tests/compat/' || true)
-          mapfile -t main_tests < <(python3 .github/scripts/run_isolation_shard.py --list-covered | grep -v '^tests/compat/' || true)
-          if [ "${#compat_tests[@]}" -gt 0 ]; then
-            COVERAGE_FILE=.coverage-shards/.coverage.compat \
-              pytest -n auto --dist loadfile --cov=bazarr --cov=custom_libs/subzero --cov-report= -q "${compat_tests[@]}"
-          fi
-          if [ "${#main_tests[@]}" -gt 0 ]; then
-            COVERAGE_FILE=.coverage-shards/.coverage.main \
-              pytest -n auto --dist loadfile --cov=bazarr --cov=custom_libs/subzero --cov-report= -q "${main_tests[@]}"
-          fi
+          python3 .github/scripts/run_isolation_shard.py \
+            --run-job-coverage "${{ matrix.job }}" \
+            --coverage-dir .coverage-shards
           coverage combine --keep .coverage-shards/.coverage.*
-          mv .coverage .coverage-merged/.coverage.shard-core
+          mv .coverage ".coverage-merged/.coverage.shard-${{ matrix.job }}"
 
-      - name: Upload Python core coverage
+      - name: Upload Python ${{ matrix.job }} coverage
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: sonar-py-cov-core
-          path: .coverage-merged/.coverage.shard-core
+          name: sonar-py-cov-${{ matrix.job }}
+          path: ".coverage-merged/.coverage.shard-${{ matrix.job }}"
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 1
@@ -213,7 +210,7 @@ jobs:
 
   sonarcloud:
     name: SonarCloud Scan
-    needs: [frontend-coverage-shards, backend-coverage-core, backend-coverage-isolation]
+    needs: [frontend-coverage-shards, backend-coverage-non-isolation, backend-coverage-isolation]
     if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -281,8 +278,8 @@ jobs:
       - name: Merge Python Cobertura coverage
         run: |
           count=$(find .coverage-download -maxdepth 1 -name '.coverage.shard-*' | wc -l)
-          if [ "$count" -ne 5 ]; then
-            echo "Expected 5 Python coverage shards, found $count"
+          if [ "$count" -ne 6 ]; then
+            echo "Expected 6 Python coverage shards, found $count"
             exit 1
           fi
           pip install --quiet coverage

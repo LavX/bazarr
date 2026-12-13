@@ -123,20 +123,33 @@ def _extract_pytest_targets(script: str, repo_root: pathlib.Path) -> set[str]:
     return covered
 
 
+def discover_job_steps(
+    job_name: str,
+    repo_root: pathlib.Path = REPO_ROOT,
+    workflow_path: pathlib.Path = WORKFLOW_PATH,
+) -> list[list[str]]:
+    """Return one sorted list of test files per pytest step in ``job_name``."""
+    workflow = yaml.safe_load(workflow_path.read_text(encoding="utf-8"))
+    job = workflow.get("jobs", {}).get(job_name)
+    if not isinstance(job, dict):
+        raise RuntimeError(f"Expected job {job_name!r} in {workflow_path}")
+    groups: list[list[str]] = []
+    for step in job.get("steps") or []:
+        if isinstance(step, dict) and isinstance(step.get("run"), str):
+            targets = sorted(_extract_pytest_targets(step["run"], repo_root))
+            if targets:
+                groups.append(targets)
+    return groups
+
+
 def discover_covered_files(
     repo_root: pathlib.Path = REPO_ROOT,
     workflow_path: pathlib.Path = WORKFLOW_PATH,
 ) -> set[str]:
-    workflow = yaml.safe_load(workflow_path.read_text(encoding="utf-8"))
-    jobs = workflow.get("jobs", {})
     covered: set[str] = set()
     for job_name in NON_ISOLATION_JOBS:
-        job = jobs.get(job_name)
-        if not isinstance(job, dict):
-            raise RuntimeError(f"Expected job {job_name!r} in {workflow_path}")
-        for step in job.get("steps") or []:
-            if isinstance(step, dict) and isinstance(step.get("run"), str):
-                covered |= _extract_pytest_targets(step["run"], repo_root)
+        for group in discover_job_steps(job_name, repo_root, workflow_path):
+            covered.update(group)
     return covered
 
 
@@ -361,14 +374,45 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--workers", type=int, default=None)
     parser.add_argument("--list", action="store_true")
     parser.add_argument("--list-covered", action="store_true")
+    parser.add_argument("--run-job-coverage", default=None)
     parser.add_argument("--coverage-dir", type=pathlib.Path, default=None)
     args = parser.parse_args(argv)
     if args.list_covered:
         for path in sorted(discover_covered_files()):
             print(path)
         return 0
+    if args.run_job_coverage:
+        if args.coverage_dir is None:
+            parser.error("--coverage-dir is required with --run-job-coverage")
+        args.coverage_dir.mkdir(parents=True, exist_ok=True)
+        groups = discover_job_steps(args.run_job_coverage)
+        for idx, group in enumerate(groups):
+            env = dict(os.environ)
+            env["COVERAGE_FILE"] = str(
+                args.coverage_dir / f".coverage.{args.run_job_coverage}.{idx}"
+            )
+            cmd = [
+                sys.executable,
+                "-m",
+                "pytest",
+                "-n",
+                "auto",
+                "--dist",
+                "loadfile",
+                "--cov=bazarr",
+                "--cov=custom_libs/subzero",
+                "--cov-report=",
+                "-q",
+                *group,
+            ]
+            proc = subprocess.run(cmd, cwd=REPO_ROOT, env=env)
+            if proc.returncode != 0:
+                return proc.returncode
+        return 0
     if args.shard is None or args.total is None:
-        parser.error("--shard and --total are required unless --list-covered is passed")
+        parser.error(
+            "--shard and --total are required unless --list-covered or --run-job-coverage is passed"
+        )
     if args.list:
         for path in shard_files(args.shard, args.total):
             print(path)
