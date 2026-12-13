@@ -1,0 +1,140 @@
+name: SonarCloud
+
+on:
+  push:
+    branches:
+      - development
+      - master
+  pull_request:
+    branches:
+      - development
+      - master
+    types: [opened, synchronize, reopened]
+  workflow_dispatch:
+
+concurrency:
+  group: sonarcloud-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
+
+permissions:
+  contents: read
+
+env:
+  UI_DIRECTORY: ./frontend
+
+jobs:
+  frontend-coverage-shards:
+    name: SonarCloud Frontend Coverage ${{ matrix.shard }}/3
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Cache frontend node_modules
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: "${{ env.UI_DIRECTORY }}/node_modules"
+          key: ${{ runner.os }}-node-${{ hashFiles('frontend/.nvmrc') }}-modules-${{ hashFiles('frontend/pnpm-lock.yaml', 'frontend/pnpm-workspace.yaml') }}
+          restore-keys: ${{ runner.os }}-node-${{ hashFiles('frontend/.nvmrc') }}-modules-
+
+      - name: Setup NodeJS
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version-file: "${{ env.UI_DIRECTORY }}/.nvmrc"
+
+      - name: Enable pnpm
+        run: corepack enable
+
+      - name: Install frontend dependencies
+        run: pnpm install --frozen-lockfile
+        working-directory: ${{ env.UI_DIRECTORY }}
+
+      - name: Run frontend coverage shard ${{ matrix.shard }}/3
+        run: >-
+          pnpm exec vitest run --shard=${{ matrix.shard }}/3
+          --reporter=blob --reporter=default
+          --outputFile.blob=.vitest-reports/blob-${{ matrix.shard }}.json
+          --coverage --coverage.reporter=text-summary
+          --coverage.thresholds.lines=0 --coverage.thresholds.statements=0
+          --coverage.thresholds.functions=0 --coverage.thresholds.branches=0
+        working-directory: ${{ env.UI_DIRECTORY }}
+
+      - name: Upload coverage shard
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: sonar-vitest-blob-${{ matrix.shard }}
+          path: "${{ env.UI_DIRECTORY }}/.vitest-reports"
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 1
+
+  sonarcloud:
+    name: SonarCloud Scan
+    needs: [frontend-coverage-shards]
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Cache frontend node_modules
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: "${{ env.UI_DIRECTORY }}/node_modules"
+          key: ${{ runner.os }}-node-${{ hashFiles('frontend/.nvmrc') }}-modules-${{ hashFiles('frontend/pnpm-lock.yaml', 'frontend/pnpm-workspace.yaml') }}
+          restore-keys: ${{ runner.os }}-node-${{ hashFiles('frontend/.nvmrc') }}-modules-
+
+      - name: Setup NodeJS
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version-file: "${{ env.UI_DIRECTORY }}/.nvmrc"
+
+      - name: Enable pnpm
+        run: corepack enable
+
+      - name: Install frontend dependencies
+        run: pnpm install --frozen-lockfile
+        working-directory: ${{ env.UI_DIRECTORY }}
+
+      - name: Download coverage shards
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: sonar-vitest-blob-*
+          path: "${{ env.UI_DIRECTORY }}/.vitest-reports"
+          merge-multiple: true
+
+      - name: Merge frontend LCOV coverage
+        run: |
+          count=$(find .vitest-reports -name 'blob-*.json' | wc -l)
+          if [ "$count" -ne 3 ]; then
+            echo "Expected 3 shard reports, found $count"
+            exit 1
+          fi
+          pnpm exec vitest run --merge-reports=.vitest-reports \
+            --coverage --coverage.reporter=lcov \
+            --coverage.thresholds.lines=0 --coverage.thresholds.statements=0 \
+            --coverage.thresholds.functions=0 --coverage.thresholds.branches=0
+          sed -i 's|^SF:src/|SF:frontend/src/|' coverage/lcov.info
+        working-directory: ${{ env.UI_DIRECTORY }}
+
+      - name: Run SonarCloud Scan
+        uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
