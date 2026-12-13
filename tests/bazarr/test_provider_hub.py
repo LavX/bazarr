@@ -12781,6 +12781,57 @@ def test_a_forked_official_catalog_is_fetched_and_trusted_from_the_fork(
     assert state["installations"]["forkhub"]["trusted"] is True
     # An install whose code names another repository is still not trusted.
     assert state["installations"]["upstreamhub"]["trusted"] is False
+    # It is shown as coming from the upstream catalog, not from an unknown source,
+    # and it is not bound to the official source, which reads the fork.
+    from provider_hub.service import get_provider
+
+    shown = get_provider("upstreamhub")
+    assert shown["source_id"] is None
+    assert (
+        shown["source_name"]
+        == "Official Bazarr Provider Catalog (LavX/bazarr-provider-catalog)"
+    )
+    assert get_provider("forkhub")["source_name"] == (
+        f"Official Bazarr Provider Catalog (fork: {_FORK_CATALOG_REPO})"
+    )
+
+
+def test_a_forked_official_catalog_is_named_after_the_fork(tmp_path, monkeypatch):
+    """Every entry and installation is shown as "from <source name>". A fork kept the
+    upstream name, so its code was shown as coming from the upstream catalog."""
+    from provider_hub.state import (
+        OFFICIAL_CATALOG_SOURCE_NAME,
+        OFFICIAL_PLUGIN_CATALOG_SOURCE_NAME,
+        load_state,
+        save_state,
+        spoofs_official_catalog_source,
+    )
+
+    # A state saved before the switch, under the upstream name.
+    _hub_state(tmp_path, monkeypatch)
+    monkeypatch.setattr("provider_hub.state.OFFICIAL_CATALOG_REPO", _FORK_CATALOG_REPO)
+    monkeypatch.setattr("provider_hub.state.OFFICIAL_CATALOG_IS_FORK", True)
+    forked = f"{OFFICIAL_CATALOG_SOURCE_NAME} (fork: {_FORK_CATALOG_REPO})"
+
+    state = load_state()
+    assert state["catalog_sources"]["official"]["name"] == forked
+    # Only the forked catalog says so.
+    assert (
+        state["catalog_sources"]["official_plugins"]["name"]
+        == OFFICIAL_PLUGIN_CATALOG_SOURCE_NAME
+    )
+    # A community source cannot take the fork's name either.
+    assert spoofs_official_catalog_source(forked)
+    state["catalog_sources"].update(_community_source("community"))
+    state["catalog_sources"]["community"]["name"] = forked
+    save_state(state)
+    assert load_state()["catalog_sources"]["community"]["name"] == "community"
+
+    monkeypatch.setattr("provider_hub.state.OFFICIAL_CATALOG_IS_FORK", False)
+    assert (
+        load_state()["catalog_sources"]["official"]["name"]
+        == OFFICIAL_CATALOG_SOURCE_NAME
+    )
 
 
 @pytest.mark.parametrize("latched", [False, True])
