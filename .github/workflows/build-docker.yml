@@ -113,7 +113,18 @@ jobs:
             if [ -n "${TAG_ON_HEAD}" ]; then
               VERSION="${TAG_ON_HEAD}"
             else
-              DESCRIBE="$(git describe --tags --match 'v*' --abbrev=7 2>/dev/null || true)"
+              # A release is tagged on master, which is never merged back, so a
+              # development branch has no release tag in its history and
+              # `git describe` names an older one. package_info is bumped on the
+              # branch itself when a release is cut: count from the last commit that
+              # changed its version, so an edit to its other lines keeps the count.
+              PACKAGE_VERSION="$(sed -nE 's/^packageversion=.*[[:space:]]v?([0-9]+(\.[0-9]+)+(-[0-9A-Za-z.]+)?)[[:space:]]*$/\1/p' package_info 2>/dev/null | head -n 1 || true)"
+              PACKAGE_BUMP="$(git log -1 --format=%H -G '^packageversion=' -- package_info 2>/dev/null || true)"
+              if [ -n "${PACKAGE_VERSION}" ] && [ -n "${PACKAGE_BUMP}" ]; then
+                DESCRIBE="v${PACKAGE_VERSION}-$(git rev-list --count "${PACKAGE_BUMP}..HEAD")-g$(git rev-parse --short=7 HEAD)"
+              else
+                DESCRIBE="$(git describe --tags --match 'v*' --abbrev=7 2>/dev/null || true)"
+              fi
               if [[ "${DESCRIBE}" =~ ^v([0-9]+(\.[0-9]+)+(-[0-9A-Za-z.-]+)?)-([0-9]+)-g([0-9a-f]+)$ ]]; then
                 VERSION="v${BASH_REMATCH[1]}-dev.${BASH_REMATCH[4]}.g${BASH_REMATCH[5]}"
               elif [[ "${DESCRIBE}" =~ ^v([0-9]+(\.[0-9]+)+(-[0-9A-Za-z.-]+)?)$ ]]; then
