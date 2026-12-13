@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import collections
+import contextvars
 import errno
 import json
 import logging
@@ -1825,7 +1826,13 @@ class ProviderWorkerClient:
 
         # On a thread of its own so a vendor that never answers cannot hold the request past its
         # deadline; the reply is then a timeout and the read after it ends the worker.
-        thread = threading.Thread(target=run, name="provider-host-call", daemon=True)
+        call_context = contextvars.copy_context()
+        thread = threading.Thread(
+            target=call_context.run,
+            args=(run,),
+            name="provider-host-call",
+            daemon=True,
+        )
         thread.start()
         thread.join(remaining)
         if thread.is_alive() or time.monotonic() >= deadline:

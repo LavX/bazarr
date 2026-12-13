@@ -59,6 +59,7 @@ class HubWorkerSubtitle(Subtitle):
         self.score_without_hash = None
         self.score_out_of = None
         self.ai_translated = False
+        self._host_video_ownership: dict[str, Any] | None = None
 
     # The worker sends a lean set of identifier matches, so the download scorer
     # must recompute against the video instead of reusing it: see get_matches.
@@ -245,6 +246,14 @@ _RESERVED_DISPLAY_ATTRS = frozenset(
         # Class marker the forced hearing-impaired gate reads. A worker display of
         # {"hub_proxy": false} would shadow it on the instance and skip the gate.
         "hub_proxy",
+        # Host-owned media and routing context: a worker must never forge these
+        # through display metadata.
+        "arr_instance_id",
+        "source_context",
+        "sports_context",
+        "radarrId",
+        "sonarrSeriesId",
+        "sonarrEpisodeId",
     }
 )
 

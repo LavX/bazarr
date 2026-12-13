@@ -1,5 +1,6 @@
 # coding=utf-8
 
+import argparse
 import os
 import platform
 import signal
@@ -101,60 +102,76 @@ _BOOL_VALUES = {
     "off": "false",
     "0": "false",
 }
-_BOOL_FLAGS = {
-    "--no-update": "--no-update",
-    "--debug": "--debug",
-    "--release-update": "--release-update",
-    "--dev": "--dev",
-    "--no-tasks": "--no-tasks",
-    "--no-signalr": "--no-signalr",
-    "--create-db-revision": "--create-db-revision",
-}
+_BOOL_FLAGS = (
+    ("--no-update", "no_update"),
+    ("--debug", "debug"),
+    ("--release-update", "release_update"),
+    ("--dev", "dev"),
+    ("--no-tasks", "no_tasks"),
+    ("--no-signalr", "no_signalr"),
+    ("--create-db-revision", "create_db_revision"),
+)
+
+
+class _StrictArgumentParser(argparse.ArgumentParser):
+    def error(self, message):
+        raise ValueError(message)
+
+
+def _parse_bool_arg(value):
+    norm = _BOOL_VALUES.get(str(value).lower())
+    if norm is None:
+        raise argparse.ArgumentTypeError(f"invalid truth value {value!r}")
+    return norm
+
+
+def _build_child_arg_parser(*, no_update=False):
+    parser = _StrictArgumentParser(add_help=False, allow_abbrev=True)
+    parser.add_argument("-h", "--help", action="store_true", default=argparse.SUPPRESS)
+    parser.add_argument(
+        "-c", "--config", type=str, dest="config_dir", default=argparse.SUPPRESS
+    )
+    parser.add_argument(
+        "-p", "--port", type=int, dest="port", default=argparse.SUPPRESS
+    )
+    for flag, dest in _BOOL_FLAGS:
+        if no_update and flag == "--no-update":
+            continue
+        parser.add_argument(
+            flag,
+            dest=dest,
+            type=_parse_bool_arg,
+            const="true",
+            nargs="?",
+            default=argparse.SUPPRESS,
+        )
+    return parser
+
+
+_CHILD_ARG_PARSER_DEFAULT = _build_child_arg_parser(no_update=False)
+_CHILD_ARG_PARSER_NO_UPDATE = _build_child_arg_parser(no_update=True)
 
 
 def _sanitized_child_args(argv):
     """Validate Bazarr CLI arguments, routing --config via BAZARR_CONFIG_DIR."""
+    no_update = os.environ.get("NO_UPDATE", "false").strip() == "true"
+    parser = _CHILD_ARG_PARSER_NO_UPDATE if no_update else _CHILD_ARG_PARSER_DEFAULT
+    parsed = parser.parse_args(list(argv))
+    values = vars(parsed)
     cleaned = []
     config_dir = None
-    idx = 0
-    while idx < len(argv):
-        token = argv[idx]
-        if token in ("-h", "--help"):
-            cleaned.append("--help")
-            idx += 1
-        elif token in ("-c", "--config"):
-            if idx + 1 >= len(argv):
-                raise ValueError(f"Missing value for {token}")
-            config_dir = os.path.abspath(argv[idx + 1])
-            idx += 2
-        elif token.startswith("--config="):
-            config_dir = os.path.abspath(token.split("=", 1)[1])
-            idx += 1
-        elif token in ("-p", "--port"):
-            if idx + 1 >= len(argv):
-                raise ValueError(f"Missing value for {token}")
-            cleaned.extend(["--port", str(int(argv[idx + 1]))])
-            idx += 2
-        elif token.startswith("--port="):
-            cleaned.extend(["--port", str(int(token.split("=", 1)[1]))])
-            idx += 1
-        elif token in _BOOL_FLAGS:
-            canonical = _BOOL_FLAGS[token]
-            if idx + 1 < len(argv) and argv[idx + 1].lower() in _BOOL_VALUES:
-                cleaned.extend([canonical, _BOOL_VALUES[argv[idx + 1].lower()]])
-                idx += 2
+    if values.get("help"):
+        cleaned.append("--help")
+    if "config_dir" in values:
+        config_dir = os.path.abspath(values["config_dir"])
+    if "port" in values:
+        cleaned.extend(["--port", str(int(values["port"]))])
+    for flag, dest in _BOOL_FLAGS:
+        if dest in values:
+            if values[dest] == "true":
+                cleaned.append(flag)
             else:
-                cleaned.append(canonical)
-                idx += 1
-        elif "=" in token and token.split("=", 1)[0] in _BOOL_FLAGS:
-            flag, raw_val = token.split("=", 1)
-            norm = _BOOL_VALUES.get(raw_val.lower())
-            if norm is None:
-                raise ValueError(f"Invalid boolean value for {flag}: {raw_val!r}")
-            cleaned.extend([_BOOL_FLAGS[flag], norm])
-            idx += 1
-        else:
-            raise ValueError(f"Unrecognized Bazarr argument: {token!r}")
+                cleaned.extend([flag, "false"])
     return cleaned, config_dir
 
 

@@ -20,6 +20,8 @@ not ready, with a reason, and the search goes on without it.
 from __future__ import annotations
 
 import base64
+import contextlib
+import contextvars
 import logging
 import math
 import os
@@ -504,7 +506,43 @@ def _reconstruct_candidate(raw_candidate: Any):
     )
 
 
-def _reconstruct_video(raw_video: Any, fallback_video_path: str):
+_HOST_VIDEO_OWNERSHIP: contextvars.ContextVar[Mapping[str, Any] | None] = (
+    contextvars.ContextVar("provider_hub_host_video_ownership", default=None)
+)
+
+
+def extract_video_ownership(video: Any) -> dict[str, Any] | None:
+    """Capture host-verified media ownership identifiers from a Bazarr Video."""
+    original_path = getattr(video, "original_path", None) or getattr(
+        video, "name", None
+    )
+    if not isinstance(original_path, str) or not original_path.strip():
+        return None
+    return {
+        "original_path": os.path.realpath(original_path),
+        "sonarrEpisodeId": getattr(video, "sonarrEpisodeId", None),
+        "sonarrSeriesId": getattr(video, "sonarrSeriesId", None),
+        "radarrId": getattr(video, "radarrId", None),
+        "arr_instance_id": getattr(video, "arr_instance_id", None),
+    }
+
+
+@contextlib.contextmanager
+def host_video_ownership(ownership: Mapping[str, Any] | None):
+    """Bind host-verified video ownership for host calls during one worker request."""
+    token = _HOST_VIDEO_OWNERSHIP.set(ownership)
+    try:
+        yield
+    finally:
+        _HOST_VIDEO_OWNERSHIP.reset(token)
+
+
+def _reconstruct_video(
+    raw_video: Any,
+    fallback_video_path: str,
+    *,
+    ownership: Mapping[str, Any] | None = None,
+):
     from subliminal_patch.core import Episode, Movie
 
     if raw_video is None:
@@ -548,6 +586,24 @@ def _reconstruct_video(raw_video: Any, fallback_video_path: str):
             tmdb_id=raw_video.get("tmdb_id"),
         )
     video.original_path = original_path
+    if isinstance(ownership, Mapping):
+        expected_path = ownership.get("original_path")
+        if (
+            isinstance(expected_path, str)
+            and expected_path
+            and os.path.realpath(original_path) == expected_path
+            and os.path.realpath(fallback_video_path) == expected_path
+        ):
+            if is_episode:
+                if ownership.get("sonarrEpisodeId") is not None:
+                    setattr(video, "sonarrEpisodeId", ownership["sonarrEpisodeId"])
+                if ownership.get("sonarrSeriesId") is not None:
+                    setattr(video, "sonarrSeriesId", ownership["sonarrSeriesId"])
+            else:
+                if ownership.get("radarrId") is not None:
+                    setattr(video, "radarrId", ownership["radarrId"])
+            if ownership.get("arr_instance_id") is not None:
+                setattr(video, "arr_instance_id", ownership["arr_instance_id"])
     return video
 
 
@@ -570,6 +626,7 @@ def host_translation_call(
     cancelled: threading.Event | None = None,
     *,
     allowed: Callable[[], bool] | None = None,
+    video_ownership: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Answer one ``host.translation.v1`` call from a trusted AutoTranslate worker."""
     if allowed is not None and not allowed():
@@ -669,7 +726,16 @@ def host_translation_call(
         )
 
         candidate = _reconstruct_candidate(payload.get("candidate"))
-        video = _reconstruct_video(payload.get("video"), candidate.video_path)
+        effective_ownership = (
+            video_ownership
+            if video_ownership is not None
+            else _HOST_VIDEO_OWNERSHIP.get()
+        )
+        video = _reconstruct_video(
+            payload.get("video"),
+            candidate.video_path,
+            ownership=effective_ownership,
+        )
         target_language = _parse_target_language(payload.get("target_language"))
         preferred_source_languages = _parse_str_list(
             payload.get("preferred_source_languages"), "preferred_source_languages"
