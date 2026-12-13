@@ -1830,6 +1830,7 @@ def call_transcriber(
     on_progress: Callable[[dict[str, Any]], None] | None = None,
     cancel_check: Callable[[], bool] | None = None,
     plugin_id: str | None = None,
+    _skip_op_lock: bool = False,
 ) -> Any:
     """Execute one operation against the active WhisperAI transcriber worker."""
     from app.get_args import args
@@ -1875,7 +1876,10 @@ def call_transcriber(
 
     cfg = params.get("config") or (params.get("request") or {}).get("config")
     extra_read_files: list[Path] = []
-    if isinstance(cfg, Mapping):
+    if (
+        isinstance(cfg, Mapping)
+        and str(cfg.get("api_mode") or "local").strip().lower() == "local"
+    ):
         custom_path = str(cfg.get("custom_model_path") or "").strip()
         if custom_path:
             validated_model = _validate_custom_model_path(
@@ -1892,7 +1896,11 @@ def call_transcriber(
         op, cfg if isinstance(cfg, Mapping) else None, endpoint_hint
     )
 
-    op_lock = _plugin_op_lock(pid) if op in _HEAVY_TRANSCRIBER_OPS else None
+    op_lock = (
+        _plugin_op_lock(pid)
+        if not _skip_op_lock and op in _HEAVY_TRANSCRIBER_OPS
+        else None
+    )
     lock_acquired = False
     if op_lock is not None:
         while not lock_acquired:
@@ -2014,8 +2022,31 @@ def _merge_draft_config_and_secrets(
     return merged, secrets
 
 
+def _require_live_transcriber(plugin_id: str = WHISPER_PLUGIN_ID) -> str:
+    """Verify the WhisperAI transcriber plugin is installed and active before opening a GPU lease."""
+    installation = whisper_installation(plugin_id)
+    if installation is None:
+        raise WhisperRuntimeError(
+            "WhisperAI plugin is not installed.", code="unavailable", status_code=503
+        )
+    pid = str(installation.get("provider_id") or WHISPER_PLUGIN_ID)
+    if not installation.get("enabled", True):
+        raise WhisperRuntimeError(
+            "WhisperAI plugin is disabled in Plugin Hub.",
+            code="unavailable",
+            status_code=503,
+        )
+    if not _is_installation_live(installation):
+        raise WhisperRuntimeError(
+            "WhisperAI plugin is not active.",
+            code="unavailable",
+            status_code=503,
+        )
+    return pid
+
+
 def _test_managed_gpu_via_plugin(
-    config: Mapping[str, Any], secrets: Mapping[str, str], timeout: int
+    config: Mapping[str, Any], timeout: int
 ) -> dict[str, Any]:
     """Check host GPU container readiness, then delegate connection probing to the WhisperAI plugin worker."""
     sid = _resolve_target_gpu_service_id(str(config.get("gpu_service_id") or ""))
@@ -2050,15 +2081,21 @@ def _test_managed_gpu_via_plugin(
             "prepare": prep,
         }
 
+    _require_live_transcriber()
     try:
         with _open_managed_gpu_lease({**config, "gpu_service_id": sid}) as lease:
             lease_url = lease.url()
             service_id = lease.service_id or sid
-            gpu_cfg = {**config, "endpoint": lease_url, "gpu_service_id": service_id}
+            gpu_cfg = {
+                **config,
+                "endpoint": lease_url,
+                "gpu_service_id": service_id,
+                "custom_model_path": "",
+            }
             result = call_transcriber(
                 "test",
                 {"config": gpu_cfg},
-                secrets=secrets,
+                secrets=None,
                 endpoint_hint=lease_url,
                 timeout=max(timeout, 30) + 15,
                 include_media=False,
@@ -2092,7 +2129,7 @@ def test_whisper_connection(draft: Mapping[str, Any] | None = None) -> dict[str,
     config, secrets = _merge_draft_config_and_secrets(draft)
     timeout = max(5, min(int(config.get("response_timeout_seconds") or 30), 120))
     if str(config.get("api_mode") or "").strip().lower() == "managed_gpu":
-        return _test_managed_gpu_via_plugin(config, secrets, timeout)
+        return _test_managed_gpu_via_plugin(config, timeout)
     return call_transcriber(
         "test",
         {"config": config},
@@ -2136,14 +2173,20 @@ def list_whisper_models(draft: Mapping[str, Any] | None = None) -> list[dict[str
                 code="unavailable",
                 status_code=503,
             )
+        _require_live_transcriber()
         with _open_managed_gpu_lease({**config, "gpu_service_id": sid}) as lease:
             lease_url = lease.url()
             service_id = lease.service_id or sid
-            gpu_cfg = {**config, "endpoint": lease_url, "gpu_service_id": service_id}
+            gpu_cfg = {
+                **config,
+                "endpoint": lease_url,
+                "gpu_service_id": service_id,
+                "custom_model_path": "",
+            }
             result = call_transcriber(
                 "options",
                 {"field": "model", "config": gpu_cfg},
-                secrets=secrets,
+                secrets=None,
                 endpoint_hint=lease_url,
                 timeout=max(timeout, 30) + 15,
                 include_media=False,
@@ -2233,30 +2276,50 @@ def transcribe_video(
     config, secrets = _effective_config_and_secrets(installation)
     timeout = max(30, int(config.get("transcription_timeout_seconds") or 3600))
     if str(config.get("api_mode") or "").strip().lower() == "managed_gpu":
+        pid = _require_live_transcriber()
         sid = _resolve_target_gpu_service_id(str(config.get("gpu_service_id") or ""))
-        with _open_managed_gpu_lease({**config, "gpu_service_id": sid}) as lease:
-            lease_url = lease.url()
-            service_id = lease.service_id or sid
-            gpu_cfg = {**config, "endpoint": lease_url, "gpu_service_id": service_id}
-            gpu_request: dict[str, Any] = {
-                "video_path": str(video_path),
-                "language": str(target_language),
-                "audio_languages": list(audio_languages or []),
-                "config": gpu_cfg,
-            }
-            if task in {"transcribe", "translate"}:
-                gpu_request["task"] = task
-            return call_transcriber(
-                "transcribe",
-                {"request": gpu_request},
-                secrets=secrets,
-                endpoint_hint=lease_url,
-                timeout=timeout + 30,
-                include_media=True,
-                video_path=video_path,
-                on_progress=on_progress,
-                cancel_check=cancel_check,
-            )
+        op_lock = _plugin_op_lock(pid)
+        lock_acquired = False
+        while not lock_acquired:
+            if cancel_check and cancel_check():
+                raise WhisperRuntimeError(
+                    "WhisperAI transcription cancelled.",
+                    code="cancelled",
+                    status_code=499,
+                )
+            lock_acquired = op_lock.acquire(timeout=0.25)
+        try:
+            with _open_managed_gpu_lease({**config, "gpu_service_id": sid}) as lease:
+                lease_url = lease.url()
+                service_id = lease.service_id or sid
+                gpu_cfg = {
+                    **config,
+                    "endpoint": lease_url,
+                    "gpu_service_id": service_id,
+                    "custom_model_path": "",
+                }
+                gpu_request: dict[str, Any] = {
+                    "video_path": str(video_path),
+                    "language": str(target_language),
+                    "audio_languages": list(audio_languages or []),
+                    "config": gpu_cfg,
+                }
+                if task in {"transcribe", "translate"}:
+                    gpu_request["task"] = task
+                return call_transcriber(
+                    "transcribe",
+                    {"request": gpu_request},
+                    secrets=None,
+                    endpoint_hint=lease_url,
+                    timeout=timeout + 30,
+                    include_media=True,
+                    video_path=video_path,
+                    on_progress=on_progress,
+                    cancel_check=cancel_check,
+                    _skip_op_lock=True,
+                )
+        finally:
+            op_lock.release()
     request_payload: dict[str, Any] = {
         "video_path": str(video_path),
         "language": str(target_language),

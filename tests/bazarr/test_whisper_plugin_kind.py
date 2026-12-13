@@ -745,7 +745,7 @@ def test_managed_gpu_mode_delegates_through_plugin_worker_with_lease(
     )
 
     def fake_call(op, params, **kw):
-        worker_calls.append((op, params, kw.get("endpoint_hint")))
+        worker_calls.append((op, params, kw.get("endpoint_hint"), kw.get("secrets")))
         if op == "test":
             return {
                 "ok": True,
@@ -761,7 +761,14 @@ def test_managed_gpu_mode_delegates_through_plugin_worker_with_lease(
     monkeypatch.setattr(whisper_runtime, "call_transcriber", fake_call)
 
     ok_res = whisper_runtime.test_whisper_connection(
-        {"config": {"api_mode": "managed_gpu", "gpu_service_id": "whisper_gpu_cuda"}}
+        {
+            "config": {
+                "api_mode": "managed_gpu",
+                "gpu_service_id": "whisper_gpu_cuda",
+                "custom_model_path": "/nonexistent/stale-local.bin",
+            },
+            "api_key": "sk-cloud-secret",
+        }
     )
     assert ok_res["ok"] is True
     assert ok_res["pending"] is False
@@ -769,7 +776,14 @@ def test_managed_gpu_mode_delegates_through_plugin_worker_with_lease(
     assert ok_res["models_count"] == 1
 
     models = whisper_runtime.list_whisper_models(
-        {"config": {"api_mode": "managed_gpu", "gpu_service_id": "whisper_gpu_cuda"}}
+        {
+            "config": {
+                "api_mode": "managed_gpu",
+                "gpu_service_id": "whisper_gpu_cuda",
+                "custom_model_path": "/nonexistent/stale-local.bin",
+            },
+            "api_key": "sk-cloud-secret",
+        }
     )
     assert models == [{"value": "Systran/faster-whisper-large-v3", "label": "Large-v3"}]
 
@@ -779,11 +793,30 @@ def test_managed_gpu_mode_delegates_through_plugin_worker_with_lease(
 
     assert [c[0] for c in worker_calls] == ["test", "options", "transcribe"]
     assert all(c[2] == "http://127.0.0.1:41888/l/secret-token/v1" for c in worker_calls)
+    assert all(c[3] is None for c in worker_calls)
+    assert worker_calls[0][1]["config"]["custom_model_path"] == ""
+    assert worker_calls[1][1]["config"]["custom_model_path"] == ""
     assert (
         worker_calls[2][1]["request"]["config"]["endpoint"]
         == "http://127.0.0.1:41888/l/secret-token/v1"
     )
+    assert worker_calls[2][1]["request"]["config"]["custom_model_path"] == ""
     assert closed == [True, True, True]
+
+    # When whisper transcriber is absent, managed_gpu fails BEFORE opening a GPU lease.
+    lease_opened: list[bool] = []
+    monkeypatch.setattr(
+        whisper_runtime,
+        "_open_managed_gpu_lease",
+        lambda _cfg: lease_opened.append(True) or _FakeLease(),
+    )
+    monkeypatch.setattr(
+        whisper_runtime, "_load_installations", lambda: {"whisper_gpu_cuda": gpu_row}
+    )
+    with pytest.raises(whisper_runtime.WhisperRuntimeError) as exc_missing:
+        whisper_runtime.transcribe_video(str(video), "eng")
+    assert exc_missing.value.status_code == 503
+    assert lease_opened == []
     assert 41888 in whisper_runtime._ports_for_transcriber_op(
         "transcribe",
         {"api_mode": "managed_gpu"},

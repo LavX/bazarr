@@ -1177,7 +1177,10 @@ const SettingsWhisperAIView: FunctionComponent = () => {
                     onClick={handleTest}
                     loading={testMutation.isPending}
                     disabled={
-                      !activeGpuService || managedContainersAvailable === false
+                      nonGpuBlocked ||
+                      testMutation.isPending ||
+                      !activeGpuService ||
+                      managedContainersAvailable === false
                     }
                   >
                     Test GPU Container
