@@ -155,17 +155,12 @@ def shard_files(
     files: list[str] | None = None,
     repo_root: pathlib.Path = REPO_ROOT,
     workflow_path: pathlib.Path = WORKFLOW_PATH,
-    *,
-    all_tests: bool = False,
 ) -> list[str]:
     if total < 1 or shard < 1 or shard > total:
         raise ValueError(f"Invalid shard {shard}/{total}")
-    if files is not None:
-        isolation = files
-    elif all_tests:
-        isolation = sorted(discover_all_test_files(repo_root))
-    else:
-        isolation = discover_isolation_files(repo_root, workflow_path)
+    isolation = (
+        discover_isolation_files(repo_root, workflow_path) if files is None else files
+    )
 
     # Balance shards by file size (LPT greedy bin-packing) so large database
     # suites are spread evenly across CI shards instead of clumping by prefix.
@@ -229,7 +224,6 @@ def run_shard(
     workflow_path: pathlib.Path = WORKFLOW_PATH,
     workers: int | None = None,
     *,
-    all_tests: bool = False,
     coverage_dir: pathlib.Path | None = None,
 ) -> int:
     targets = shard_files(
@@ -237,7 +231,6 @@ def run_shard(
         total,
         repo_root=repo_root,
         workflow_path=workflow_path,
-        all_tests=all_tests,
     )
     if not targets:
         print(f"Shard {shard}/{total}: 0 isolated test files assigned.")
@@ -256,7 +249,21 @@ def run_shard(
         effective_workers = max(1, requested_workers)
 
     def _pytest_cmd(rel_path: str) -> list[str]:
-        cmd = [
+        if coverage_dir is not None:
+            return [
+                sys.executable,
+                "-m",
+                "coverage",
+                "run",
+                "--source=bazarr,custom_libs/subzero",
+                "-m",
+                "pytest",
+                rel_path,
+                "-p",
+                "no:cacheprovider",
+                "-q",
+            ]
+        return [
             sys.executable,
             "-m",
             "pytest",
@@ -265,15 +272,6 @@ def run_shard(
             "no:cacheprovider",
             "-q",
         ]
-        if coverage_dir is not None:
-            cmd.extend(
-                [
-                    "--cov=bazarr",
-                    "--cov=custom_libs/subzero",
-                    "--cov-report=",
-                ]
-            )
-        return cmd
 
     def _cov_env(base_env: dict[str, str], index: int) -> dict[str, str]:
         if coverage_dir is None:
@@ -358,22 +356,27 @@ def run_shard(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--shard", type=int, required=True)
-    parser.add_argument("--total", type=int, required=True)
+    parser.add_argument("--shard", type=int, required=False, default=None)
+    parser.add_argument("--total", type=int, required=False, default=None)
     parser.add_argument("--workers", type=int, default=None)
     parser.add_argument("--list", action="store_true")
-    parser.add_argument("--all-tests", action="store_true")
+    parser.add_argument("--list-covered", action="store_true")
     parser.add_argument("--coverage-dir", type=pathlib.Path, default=None)
     args = parser.parse_args(argv)
+    if args.list_covered:
+        for path in sorted(discover_covered_files()):
+            print(path)
+        return 0
+    if args.shard is None or args.total is None:
+        parser.error("--shard and --total are required unless --list-covered is passed")
     if args.list:
-        for path in shard_files(args.shard, args.total, all_tests=args.all_tests):
+        for path in shard_files(args.shard, args.total):
             print(path)
         return 0
     return run_shard(
         args.shard,
         args.total,
         workers=args.workers,
-        all_tests=args.all_tests,
         coverage_dir=args.coverage_dir,
     )
 
