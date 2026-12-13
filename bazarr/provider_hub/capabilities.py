@@ -564,7 +564,7 @@ def _reconstruct_video(
         )
     )
     if is_episode:
-        video: Any = Episode(
+        video = Episode(
             name=original_path,
             series=raw_video.get("series") or "",
             season=raw_video.get("season"),
@@ -596,14 +596,14 @@ def _reconstruct_video(
         ):
             if is_episode:
                 if ownership.get("sonarrEpisodeId") is not None:
-                    video.sonarrEpisodeId = ownership["sonarrEpisodeId"]
+                    setattr(video, "sonarrEpisodeId", ownership["sonarrEpisodeId"])
                 if ownership.get("sonarrSeriesId") is not None:
-                    video.sonarrSeriesId = ownership["sonarrSeriesId"]
+                    setattr(video, "sonarrSeriesId", ownership["sonarrSeriesId"])
             else:
                 if ownership.get("radarrId") is not None:
-                    video.radarrId = ownership["radarrId"]
+                    setattr(video, "radarrId", ownership["radarrId"])
             if ownership.get("arr_instance_id") is not None:
-                video.arr_instance_id = ownership["arr_instance_id"]
+                setattr(video, "arr_instance_id", ownership["arr_instance_id"])
     return video
 
 
