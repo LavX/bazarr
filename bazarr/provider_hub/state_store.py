@@ -317,14 +317,14 @@ class _SecretTextFilter(logging.Filter):
                 )
                 record.args = ()
                 record.exc_info = record.exc_text = record.stack_info = None
-            return True
-        scrubbed = _mask_local(scrub_text(message))
-        if scrubbed != message or record.args:
-            record.msg = scrubbed
-            record.args = ()
-        if exception_text:
-            record.exc_text = _mask_local(scrub_text(exception_text))
-            record.exc_info = None
+        else:
+            scrubbed = _mask_local(scrub_text(message))
+            if scrubbed != message or record.args:
+                record.msg = scrubbed
+                record.args = ()
+            if exception_text:
+                record.exc_text = _mask_local(scrub_text(exception_text))
+                record.exc_info = None
         return True
 
 
@@ -872,12 +872,12 @@ def update_document_with_settings(step, *, around, after_commit):
                     .with_for_update()
                 ).one()
                 new_text, result, extra = step(document, connection)
-                if not result:
-                    return result
-                register_document_secrets(new_text, extra.composed)
-                _commit_document(connection, revision, new_text)
-                releases.apply_plan(connection, extra.plan)
-            after_commit(held)
+                if result:
+                    register_document_secrets(new_text, extra.composed)
+                    _commit_document(connection, revision, new_text)
+                    releases.apply_plan(connection, extra.plan)
+            if result:
+                after_commit(held)
         return result
 
     return _sanitized(commit)

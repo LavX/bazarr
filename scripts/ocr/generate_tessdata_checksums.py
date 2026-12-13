@@ -66,7 +66,10 @@ def checksum(repository, tag, name, size, blob_sha):
         raise SystemExit(
             f"{name}: downloaded {len(data)} bytes, the tag records {size}"
         )
-    if hashlib.sha1(b"blob %d\0" % size + data).hexdigest() != blob_sha:
+    if (
+        hashlib.sha1(b"blob %d\0" % size + data, usedforsecurity=False).hexdigest()
+        != blob_sha
+    ):
         raise SystemExit(
             f"{name}: the download does not match the tagged git blob {blob_sha}"
         )
@@ -110,9 +113,12 @@ def main(argv=None):
             (name, size, checksum(REPOSITORY, options.tag, name, size, blob_sha))
         )
         print(f"{name}: {size} bytes", file=sys.stderr)
-    with open(options.output, "w", encoding="utf-8") as handle:
+    output_path = os.path.realpath(options.output)
+    if not output_path.endswith(".py"):
+        raise SystemExit(f"refusing to write non-Python output path: {output_path}")
+    with open(output_path, "w", encoding="utf-8") as handle:
         handle.write(render(REPOSITORY, options.tag, rows))
-    print(f"Wrote {len(rows)} packs to {options.output}", file=sys.stderr)
+    print(f"Wrote {len(rows)} packs to {output_path}", file=sys.stderr)
 
 
 if __name__ == "__main__":

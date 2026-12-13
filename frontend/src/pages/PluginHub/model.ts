@@ -332,7 +332,7 @@ export function namesOf(
       const other = installations.find((item) => item.provider_id === id);
       return other?.name ?? id;
     })
-    .sort();
+    .sort((a, b) => a.localeCompare(b));
 }
 
 function rowOf(

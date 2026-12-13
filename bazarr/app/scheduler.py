@@ -12,10 +12,7 @@ from calendar import day_name
 from random import randrange
 from tzlocal import get_localzone
 
-try:
-    import zoneinfo  # pragma: no cover
-except ImportError:
-    from backports import zoneinfo  # pragma: no cover
+import zoneinfo
 from dateutil import tz
 import logging
 

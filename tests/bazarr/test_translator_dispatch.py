@@ -2222,7 +2222,8 @@ def test_concurrent_jobs_wait_for_a_single_slot_worker_instead_of_failing(env):
 
     def run_second():
         try:
-            assert slot_held.wait(timeout=5.0)
+            if not slot_held.wait(timeout=5.0):
+                raise TimeoutError("timed out waiting for slot_held")
             outcome = env.dispatcher(poll=0.02, sleep=time.sleep).run(
                 make_spec(
                     source_key="/media/film/b.en.srt",

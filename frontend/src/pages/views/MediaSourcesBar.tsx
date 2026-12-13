@@ -63,7 +63,10 @@ const KIND_META: Record<
 type RemovalTarget = { source: MediaSource; library?: SourceLibrary };
 
 function pathBasename(path: string): string {
-  const normalized = path.replaceAll("\\", "/").replace(/\/+$/, "");
+  let normalized = path.replaceAll("\\", "/");
+  while (normalized.endsWith("/")) {
+    normalized = normalized.slice(0, -1);
+  }
   const idx = normalized.lastIndexOf("/");
   return idx >= 0 ? normalized.slice(idx + 1) : normalized;
 }

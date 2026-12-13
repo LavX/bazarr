@@ -698,7 +698,7 @@ def _extracted_key(video_path: str) -> str:
     except Exception:
         import hashlib
 
-        return hashlib.md5(video_path.encode("utf-8", errors="ignore")).hexdigest()
+        return hashlib.sha256(video_path.encode("utf-8", errors="ignore")).hexdigest()
 
 
 def extract_embedded_stream(

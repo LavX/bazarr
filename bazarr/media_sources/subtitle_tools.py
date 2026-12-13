@@ -29,6 +29,7 @@ SOURCE_SUBTITLE_EDITED_ACTION = 10
 class SourceToolError(ValueError):
     def __init__(self, message, status):
         super().__init__(message)
+        self.message = str(message)
         self.status = status
 
 

@@ -442,7 +442,7 @@ def write_mirror(
 
 # --- matching --------------------------------------------------------------------------------------------
 
-_CORE_RE = re.compile(r"^v?(\d+(?:\.\d+)*)(.*)$", re.IGNORECASE)
+_CORE_RE = re.compile(r"^v?(\d++(?:\.\d++)*+)(.*)$", re.IGNORECASE)
 _STAGE_RE = re.compile(r"^(alpha|a|beta|b|preview|pre|rc|c)[-_.]?(\d+)?$")
 _STAGES = {
     "alpha": "a",

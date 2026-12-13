@@ -6,9 +6,15 @@ function stripTagsOnce(text: string): string {
   const len = text.length;
   let out = "";
   let pos = 0;
+  let lt = text.indexOf("<", 0);
+  let brace = text.indexOf("{\\", 0);
   while (pos < len) {
-    const lt = text.indexOf("<", pos);
-    let brace = text.indexOf("{\\", pos);
+    if (lt !== -1 && lt < pos) {
+      lt = text.indexOf("<", pos);
+    }
+    if (brace !== -1 && brace < pos) {
+      brace = text.indexOf("{\\", pos);
+    }
     if (lt === -1 && brace === -1) {
       out += text.slice(pos);
       break;
@@ -23,24 +29,8 @@ function stripTagsOnce(text: string): string {
         // No '>' remains anywhere ahead; no <...> tag can match from here on.
         out += text.slice(next, next + 1);
         pos = next + 1;
-        // Continue only for any {\...} tags after this '<'.
-        while (pos < len) {
-          brace = text.indexOf("{\\", pos);
-          if (brace === -1) {
-            out += text.slice(pos);
-            pos = len;
-            break;
-          }
-          out += text.slice(pos, brace);
-          const closeBrace = text.indexOf("}", brace + 2);
-          if (closeBrace === -1) {
-            out += text.slice(brace);
-            pos = len;
-            break;
-          }
-          pos = closeBrace + 1;
-        }
-        break;
+        lt = -1;
+        continue;
       }
       pos = close + 1;
     } else {
@@ -49,23 +39,8 @@ function stripTagsOnce(text: string): string {
         // No '}' remains anywhere ahead; no {\...} tag can match from here on.
         out += text.slice(next, next + 2);
         pos = next + 2;
-        while (pos < len) {
-          const nextLt = text.indexOf("<", pos);
-          if (nextLt === -1) {
-            out += text.slice(pos);
-            pos = len;
-            break;
-          }
-          out += text.slice(pos, nextLt);
-          const closeLt = text.indexOf(">", nextLt + 1);
-          if (closeLt === -1) {
-            out += text.slice(nextLt);
-            pos = len;
-            break;
-          }
-          pos = closeLt + 1;
-        }
-        break;
+        brace = -1;
+        continue;
       }
       pos = closeBrace + 1;
     }

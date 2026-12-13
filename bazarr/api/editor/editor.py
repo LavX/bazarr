@@ -191,7 +191,7 @@ def _resolve_video_path(media_type, media_id, arr_instance_id=None):
         try:
             source, _ = tool_item(media_id, arr_instance_id)
         except SourceToolError as error:
-            return str(error), error.status
+            return error.message, error.status
         return source.path
 
     if media_type == "episode":
@@ -403,7 +403,7 @@ def _resolve_source_stream(media_id, arr_instance_id):
     try:
         source, _ = tool_item(media_id, arr_instance_id)
     except SourceToolError as error:
-        return None, None, (str(error), error.status)
+        return None, None, (error.message, error.status)
     stamp = source_video_stamp(source.path)
     if stamp is None:
         return None, None, ("Video file not accessible", 404)

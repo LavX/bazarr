@@ -1063,8 +1063,8 @@ def test_two_threads_entering_by_each_helper_do_not_wait_on_each_other_for_ever(
 
     def run(name, outer, inner):
         try:
-            if name == "second":
-                assert entered["first"].wait(timeout=10)
+            if name == "second" and not entered["first"].wait(timeout=10):
+                raise TimeoutError("timed out waiting for first thread to enter")
             entered[name].set()
             with outer(session):
                 if name == "first":

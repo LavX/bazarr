@@ -647,9 +647,17 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                 watcher.cancel()
                 return self._reply(502, b'{"error": "upstream reply refused"}')
 
-            upstream_type = response.getheader("Content-Type") or "application/json"
-            if not _CONTENT_TYPE_RE.fullmatch(upstream_type):
-                upstream_type = "application/json"
+            raw_upstream_type = response.getheader("Content-Type") or "application/json"
+            upstream_type = (
+                raw_upstream_type
+                if (
+                    "\r" not in raw_upstream_type
+                    and "\n" not in raw_upstream_type
+                    and _CONTENT_TYPE_RE.fullmatch(raw_upstream_type)
+                )
+                else "application/json"
+            )
+            upstream_type = upstream_type.replace("\r", "").replace("\n", "")
 
             if cl_values:
                 watcher.cancel()
