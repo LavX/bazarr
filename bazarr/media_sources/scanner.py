@@ -495,11 +495,15 @@ def _admission_transaction(session, guard, outer_releases=None, *, holders=()):
                 lock=True,
                 foreign=guard.snapshots(holders),
             )
-        yield connection, releases
-        if outer_releases is None:
-            for holder, found, alias in releases:
-                if not guard.can_release(holder, found, alias):
-                    raise _ForeignClaimChanged
+        completed = False
+        try:
+            yield connection, releases
+            completed = True
+        finally:
+            if completed and outer_releases is None:
+                for holder, found, alias in releases:
+                    if not guard.can_release(holder, found, alias):
+                        raise _ForeignClaimChanged
     if outer_releases is not None:
         outer_releases.extend(releases)
 

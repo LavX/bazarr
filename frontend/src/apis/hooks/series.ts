@@ -35,11 +35,11 @@ export function useSeriesModification() {
 
     onSuccess: (_, form) => {
       form.id.forEach((v) => {
-        client.invalidateQueries({
+        void client.invalidateQueries({
           queryKey: [QueryKeys.Series, v],
         });
       });
-      client.invalidateQueries({
+      void client.invalidateQueries({
         queryKey: [QueryKeys.Series],
       });
     },

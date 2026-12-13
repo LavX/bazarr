@@ -123,20 +123,33 @@ def _extract_pytest_targets(script: str, repo_root: pathlib.Path) -> set[str]:
     return covered
 
 
+def discover_job_steps(
+    job_name: str,
+    repo_root: pathlib.Path = REPO_ROOT,
+    workflow_path: pathlib.Path = WORKFLOW_PATH,
+) -> list[list[str]]:
+    """Return one sorted list of test files per pytest step in ``job_name``."""
+    workflow = yaml.safe_load(workflow_path.read_text(encoding="utf-8"))
+    job = workflow.get("jobs", {}).get(job_name)
+    if not isinstance(job, dict):
+        raise RuntimeError(f"Expected job {job_name!r} in {workflow_path}")
+    groups: list[list[str]] = []
+    for step in job.get("steps") or []:
+        if isinstance(step, dict) and isinstance(step.get("run"), str):
+            targets = sorted(_extract_pytest_targets(step["run"], repo_root))
+            if targets:
+                groups.append(targets)
+    return groups
+
+
 def discover_covered_files(
     repo_root: pathlib.Path = REPO_ROOT,
     workflow_path: pathlib.Path = WORKFLOW_PATH,
 ) -> set[str]:
-    workflow = yaml.safe_load(workflow_path.read_text(encoding="utf-8"))
-    jobs = workflow.get("jobs", {})
     covered: set[str] = set()
     for job_name in NON_ISOLATION_JOBS:
-        job = jobs.get(job_name)
-        if not isinstance(job, dict):
-            raise RuntimeError(f"Expected job {job_name!r} in {workflow_path}")
-        for step in job.get("steps") or []:
-            if isinstance(step, dict) and isinstance(step.get("run"), str):
-                covered |= _extract_pytest_targets(step["run"], repo_root)
+        for group in discover_job_steps(job_name, repo_root, workflow_path):
+            covered.update(group)
     return covered
 
 
@@ -223,13 +236,20 @@ def run_shard(
     repo_root: pathlib.Path = REPO_ROOT,
     workflow_path: pathlib.Path = WORKFLOW_PATH,
     workers: int | None = None,
+    *,
+    coverage_dir: pathlib.Path | None = None,
 ) -> int:
     targets = shard_files(
-        shard, total, repo_root=repo_root, workflow_path=workflow_path
+        shard,
+        total,
+        repo_root=repo_root,
+        workflow_path=workflow_path,
     )
     if not targets:
         print(f"Shard {shard}/{total}: 0 isolated test files assigned.")
         return 0
+    if coverage_dir is not None:
+        coverage_dir.mkdir(parents=True, exist_ok=True)
     requested_workers = (
         workers if workers is not None else min(4, max(1, os.cpu_count() or 1))
     )
@@ -241,25 +261,50 @@ def run_shard(
         db_urls = [base_pg_url] * max(1, requested_workers)
         effective_workers = max(1, requested_workers)
 
+    def _pytest_cmd(rel_path: str) -> list[str]:
+        if coverage_dir is not None:
+            return [
+                sys.executable,
+                "-m",
+                "coverage",
+                "run",
+                "--source=bazarr,custom_libs/subzero",
+                "-m",
+                "pytest",
+                rel_path,
+                "-p",
+                "no:cacheprovider",
+                "-q",
+            ]
+        return [
+            sys.executable,
+            "-m",
+            "pytest",
+            rel_path,
+            "-p",
+            "no:cacheprovider",
+            "-q",
+        ]
+
+    def _cov_env(base_env: dict[str, str], index: int) -> dict[str, str]:
+        if coverage_dir is None:
+            return base_env
+        env = dict(base_env)
+        env["COVERAGE_FILE"] = str(coverage_dir / f".coverage.s{shard}.{index}")
+        return env
+
     print(
         f"Shard {shard}/{total}: running {len(targets)} isolated test file(s) "
         f"with {effective_workers} worker(s).",
         flush=True,
     )
     if effective_workers == 1:
-        for rel_path in targets:
+        for index, rel_path in enumerate(targets):
             print(f"::group::{rel_path}", flush=True)
             proc = subprocess.run(
-                [
-                    sys.executable,
-                    "-m",
-                    "pytest",
-                    rel_path,
-                    "-p",
-                    "no:cacheprovider",
-                    "-q",
-                ],
+                _pytest_cmd(rel_path),
                 cwd=repo_root,
+                env=_cov_env(dict(os.environ), index),
             )
             print("::endgroup::", flush=True)
             if proc.returncode != 0:
@@ -271,9 +316,9 @@ def run_shard(
                 return proc.returncode
         return 0
 
-    work_q: queue.Queue[str] = queue.Queue()
-    for rel_path in targets:
-        work_q.put(rel_path)
+    work_q: queue.Queue[tuple[int, str]] = queue.Queue()
+    for index, rel_path in enumerate(targets):
+        work_q.put((index, rel_path))
     print_lock = threading.Lock()
     first_failure: list[int] = []
     stop_event = threading.Event()
@@ -284,22 +329,14 @@ def run_shard(
             env["BAZARR_PG_TEST_URL"] = worker_db_url
         while not stop_event.is_set():
             try:
-                rel_path = work_q.get_nowait()
+                index, rel_path = work_q.get_nowait()
             except queue.Empty:
                 return
             started = time.monotonic()
             proc = subprocess.run(
-                [
-                    sys.executable,
-                    "-m",
-                    "pytest",
-                    rel_path,
-                    "-p",
-                    "no:cacheprovider",
-                    "-q",
-                ],
+                _pytest_cmd(rel_path),
                 cwd=repo_root,
-                env=env,
+                env=_cov_env(env, index),
                 capture_output=True,
                 text=True,
             )
@@ -332,16 +369,60 @@ def run_shard(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--shard", type=int, required=True)
-    parser.add_argument("--total", type=int, required=True)
+    parser.add_argument("--shard", type=int, required=False, default=None)
+    parser.add_argument("--total", type=int, required=False, default=None)
     parser.add_argument("--workers", type=int, default=None)
     parser.add_argument("--list", action="store_true")
+    parser.add_argument("--list-covered", action="store_true")
+    parser.add_argument("--run-job-coverage", default=None)
+    parser.add_argument("--coverage-dir", type=pathlib.Path, default=None)
     args = parser.parse_args(argv)
+    if args.list_covered:
+        for path in sorted(discover_covered_files()):
+            print(path)
+        return 0
+    if args.run_job_coverage:
+        if args.coverage_dir is None:
+            parser.error("--coverage-dir is required with --run-job-coverage")
+        args.coverage_dir.mkdir(parents=True, exist_ok=True)
+        groups = discover_job_steps(args.run_job_coverage)
+        for idx, group in enumerate(groups):
+            env = dict(os.environ)
+            env["COVERAGE_FILE"] = str(
+                args.coverage_dir / f".coverage.{args.run_job_coverage}.{idx}"
+            )
+            cmd = [
+                sys.executable,
+                "-m",
+                "pytest",
+                "-n",
+                "auto",
+                "--dist",
+                "loadfile",
+                "--cov=bazarr",
+                "--cov=custom_libs/subzero",
+                "--cov-report=",
+                "-q",
+                *group,
+            ]
+            proc = subprocess.run(cmd, cwd=REPO_ROOT, env=env)
+            if proc.returncode != 0:
+                return proc.returncode
+        return 0
+    if args.shard is None or args.total is None:
+        parser.error(
+            "--shard and --total are required unless --list-covered or --run-job-coverage is passed"
+        )
     if args.list:
         for path in shard_files(args.shard, args.total):
             print(path)
         return 0
-    return run_shard(args.shard, args.total, workers=args.workers)
+    return run_shard(
+        args.shard,
+        args.total,
+        workers=args.workers,
+        coverage_dir=args.coverage_dir,
+    )
 
 
 if __name__ == "__main__":

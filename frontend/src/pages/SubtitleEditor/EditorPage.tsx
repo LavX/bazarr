@@ -638,7 +638,7 @@ export default function EditorPage() {
       // Refetch content so we pick up the etag and confirm the file is
       // indexed in the DB (needed for subsequent PUT saves). The key without
       // the source reaches the file's entry and the track's.
-      queryClient.invalidateQueries({
+      void queryClient.invalidateQueries({
         queryKey: [
           QueryKeys.Subtitles,
           "content",
@@ -666,7 +666,7 @@ export default function EditorPage() {
           exact: true,
         });
         requestAnimationFrame(() => {
-          navigate(editorPath(createdLanguage), { replace: true });
+          void navigate(editorPath(createdLanguage), { replace: true });
         });
       }
     },
@@ -942,7 +942,7 @@ export default function EditorPage() {
       if (docState.dirty) {
         setPendingLangSwitch(targetLang);
       } else {
-        navigate(editorPath(targetLang), {
+        void navigate(editorPath(targetLang), {
           replace: true,
         });
       }
@@ -956,7 +956,7 @@ export default function EditorPage() {
       const target = pendingSaveNavRef.current;
       pendingSaveNavRef.current = null;
       requestAnimationFrame(() => {
-        navigate(editorPath(target), {
+        void navigate(editorPath(target), {
           replace: true,
         });
       });
@@ -976,7 +976,7 @@ export default function EditorPage() {
     setPendingLangSwitch(null);
     // Defer navigation so React processes MARK_SAVED first (dirty=false), avoiding the blocker
     requestAnimationFrame(() => {
-      navigate(editorPath(pendingLangSwitch), {
+      void navigate(editorPath(pendingLangSwitch), {
         replace: true,
       });
     });
@@ -1004,7 +1004,7 @@ export default function EditorPage() {
             setSaveAsLang(null);
             dispatch({ type: "MARK_SAVED" });
             requestAnimationFrame(() => {
-              navigate(editorPath(targetLang), { replace: true });
+              void navigate(editorPath(targetLang), { replace: true });
             });
           },
           onError: (err) => {
@@ -1102,7 +1102,7 @@ export default function EditorPage() {
             autoClose: 2000,
           });
           requestAnimationFrame(() => {
-            navigate(editorPath(lang), { replace: true });
+            void navigate(editorPath(lang), { replace: true });
           });
         },
         onError: (err) => {
@@ -2608,7 +2608,9 @@ export default function EditorPage() {
                   }}
                   value={referenceLanguage ?? ""}
                   onChange={(e) => {
-                    if (e.target.value) handleLoadReference(e.target.value);
+                    if (e.target.value) {
+                      void handleLoadReference(e.target.value);
+                    }
                   }}
                 >
                   <option value="">Select language...</option>

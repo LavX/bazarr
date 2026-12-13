@@ -305,9 +305,9 @@ const EventSubtitleBadge: FunctionComponent<{
         }
         onAction={async (action) => {
           if (action === "view") {
-            navigate(editorUrl("preview"));
+            void navigate(editorUrl("preview"));
           } else if (action === "edit") {
-            navigate(editorUrl("edit"));
+            void navigate(editorUrl("edit"));
           } else if (action === "compare-sync") {
             setCompareOpened(true);
           } else if (action === "search") {

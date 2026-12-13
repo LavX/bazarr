@@ -554,15 +554,20 @@ def save_sports_subtitle(
                 from sportarr.artifacts import validate_replacement_state
 
                 validate_replacement_state(replacement_state, publication_destination)
-            yield session, check
-            # Keep the owner and event locked over both the write and the old-file removal.
-            _remove_superseded_sports_subtitle(
-                path,
-                previous_artifact,
-                written_paths,
-                pending_upgrade,
-                on_publish=lambda removed: changes.append(("delete", removed)),
-            )
+            completed = False
+            try:
+                yield session, check
+                completed = True
+            finally:
+                if completed:
+                    # Keep the owner and event locked over both the write and the old-file removal.
+                    _remove_superseded_sports_subtitle(
+                        path,
+                        previous_artifact,
+                        written_paths,
+                        pending_upgrade,
+                        on_publish=lambda removed: changes.append(("delete", removed)),
+                    )
         pending_upgrade = False
         pending_replacement = False
 

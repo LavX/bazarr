@@ -78,12 +78,142 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  sonarcloud:
-    name: SonarCloud Scan
-    needs: [frontend-coverage-shards]
+  backend-coverage-non-isolation:
+    name: SonarCloud Backend Coverage (${{ matrix.job }})
     if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        job: [backend-core, backend-suites]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Python 3.15
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.15"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            dev-requirements.txt
+            postgres-requirements.txt
+
+      - name: Install ffmpeg and a RAR extractor
+        uses: ./.github/actions/apt-packages
+        timeout-minutes: 10
+        with:
+          packages: ffmpeg unar
+
+      - name: Install Python dependencies
+        run: |
+          pip install -r requirements.txt
+          pip install --no-deps signalrcore==1.0.2
+          pip install -r dev-requirements.txt pyjwt
+
+      - name: Run ${{ matrix.job }} tests with coverage
+        run: |
+          mkdir -p .coverage-shards .coverage-merged
+          python3 .github/scripts/run_isolation_shard.py \
+            --run-job-coverage "${{ matrix.job }}" \
+            --coverage-dir .coverage-shards
+          coverage combine --keep .coverage-shards/.coverage.*
+          mv .coverage ".coverage-merged/.coverage.shard-${{ matrix.job }}"
+
+      - name: Upload Python ${{ matrix.job }} coverage
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: sonar-py-cov-${{ matrix.job }}
+          path: ".coverage-merged/.coverage.shard-${{ matrix.job }}"
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 1
+
+  backend-coverage-isolation:
+    name: SonarCloud Backend Coverage (isolation ${{ matrix.shard }}/4)
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: postgres  # pragma: allowlist secret
+          POSTGRES_DB: bazarr_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Python 3.15
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.15"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            dev-requirements.txt
+            postgres-requirements.txt
+
+      - name: Install ffmpeg and a RAR extractor
+        uses: ./.github/actions/apt-packages
+        timeout-minutes: 10
+        with:
+          packages: ffmpeg unar
+
+      - name: Install Python dependencies
+        run: |
+          pip install -r requirements.txt
+          pip install --no-deps signalrcore==1.0.2
+          pip install -r dev-requirements.txt -r postgres-requirements.txt pyjwt
+
+      - name: Run isolation coverage shard ${{ matrix.shard }}/4
+        env:
+          BAZARR_PG_TEST_URL: postgresql+psycopg2://postgres:postgres@localhost:5432/bazarr_test  # pragma: allowlist secret
+        run: |
+          python3 .github/scripts/run_isolation_shard.py \
+            --shard "${{ matrix.shard }}" \
+            --total 4 \
+            --coverage-dir .coverage-shards
+          mkdir -p .coverage-merged
+          coverage combine --keep .coverage-shards/.coverage.*
+          mv .coverage ".coverage-merged/.coverage.shard-${{ matrix.shard }}"
+
+      - name: Upload Python isolation coverage shard
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: sonar-py-cov-${{ matrix.shard }}
+          path: ".coverage-merged/.coverage.shard-${{ matrix.shard }}"
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 1
+
+  sonarcloud:
+    name: SonarCloud Scan
+    needs: [frontend-coverage-shards, backend-coverage-non-isolation, backend-coverage-isolation]
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: read
     steps:
@@ -112,7 +242,7 @@ jobs:
         run: pnpm install --frozen-lockfile
         working-directory: ${{ env.UI_DIRECTORY }}
 
-      - name: Download coverage shards
+      - name: Download frontend coverage shards
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           pattern: sonar-vitest-blob-*
@@ -133,8 +263,34 @@ jobs:
           sed -i 's|^SF:src/|SF:frontend/src/|' coverage/lcov.info
         working-directory: ${{ env.UI_DIRECTORY }}
 
+      - name: Set up Python for coverage merge
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.15"
+
+      - name: Download Python coverage shards
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: sonar-py-cov-*
+          path: .coverage-download
+          merge-multiple: true
+
+      - name: Merge Python Cobertura coverage
+        run: |
+          count=$(find .coverage-download -maxdepth 1 -name '.coverage.shard-*' | wc -l)
+          if [ "$count" -ne 6 ]; then
+            echo "Expected 6 Python coverage shards, found $count"
+            exit 1
+          fi
+          pip install --quiet coverage
+          coverage combine .coverage-download
+          coverage xml -o coverage.xml
+          rm -rf .coverage .coverage-download
+
       - name: Run SonarCloud Scan
         uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
+        with:
+          args: -Dsonar.ws.timeout=300
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
