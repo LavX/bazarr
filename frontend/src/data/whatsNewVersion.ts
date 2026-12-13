@@ -5,4 +5,4 @@
  * without pulling in bundled media, and so the wizard never has to parse the
  * fork's `version + YYMMDD` runtime string.
  */
-export const latestWhatsNewVersion = "2.8.0";
+export const latestWhatsNewVersion = "2.8.1";

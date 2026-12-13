@@ -129,3 +129,29 @@ describe("v2.8.0 Cortex slides", () => {
     expect(pluginHub!.body.toLowerCase()).toContain("without restarting");
   });
 });
+
+describe("v2.8.1 patch slides", () => {
+  const slides = getWhatsNewSlides("2.8.1");
+
+  it("keeps the patch tour concise with no placeholders", () => {
+    expect(slides.length).toBeGreaterThan(0);
+    expect(slides.length).toBeLessThanOrEqual(6);
+    slides.forEach((slide) => {
+      expect(slide.title).not.toContain("PLACEHOLDER");
+      expect(slide.body).not.toContain("PLACEHOLDER");
+      expect(slide.body.trim().split(/\s+/).length).toBeLessThanOrEqual(45);
+    });
+  });
+
+  it("highlights WhisperAI plugins, catalog migration and mobile fixes", () => {
+    const whisper = slides.find((slide) => slide.cta?.to === "/plugin-hub");
+    expect(whisper).toBeDefined();
+    expect(whisper!.body).toContain("WhisperAI");
+
+    const providers = slides.find(
+      (slide) => slide.cta?.to === "/settings/providers",
+    );
+    expect(providers).toBeDefined();
+    expect(providers!.body).toContain("Auto Translate");
+  });
+});
