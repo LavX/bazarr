@@ -542,9 +542,19 @@ class RefreshDispatcher:
                 # Every rung this destination has missed, so it holds no such file.
                 raise MediaServerError("item_missing")
             _rung, result, expected = resolved
-            if result != {"status": expected}:
+            allowed = (
+                expected
+                if isinstance(expected, (tuple, set, frozenset))
+                else (expected,)
+            )
+            if (
+                not isinstance(result, dict)
+                or set(result.keys()) != {"status"}
+                or not isinstance(result["status"], str)
+                or result["status"] not in allowed
+            ):
                 raise MediaServerError("invalid_response")
-            return expected
+            return result["status"]
 
     def _ladder(self, client, server, event, mapped, guard, coalesce):
         """The rungs this destination declared it can climb, in ladder order.
@@ -647,7 +657,7 @@ class RefreshDispatcher:
                     lambda: client.refresh_file(
                         mapped["library_id"], mapped["path"], ensure_current=guard
                     ),
-                    "confirmed",
+                    ("confirmed", "requested"),
                 ),
                 resolution.LIBRARY: (
                     lambda: client.refresh_library(

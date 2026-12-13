@@ -16,7 +16,12 @@ import dns.asyncresolver
 import dns.exception
 
 from media_servers.http import MediaServerError, MediaServerHTTP
-from media_servers.paths import is_media_path, map_media_path, media_paths_equal
+from media_servers.paths import (
+    is_media_path,
+    map_media_path,
+    media_parent_path,
+    media_paths_equal,
+)
 
 
 _ACTIVE = {"accepted", "running"}
@@ -34,6 +39,9 @@ _SNAPSHOT_LIMIT = 500
 _OBSERVED_LIMIT = 2048
 _POST_LIMIT = 3
 _NATIVE_INT_MAX = 2**63 - 1
+_WS_PROTOCOL = "silo.events.v2"
+_WS_TICKET_PREFIX = "silo.ticket."
+_TICKET_TOKEN = re.compile(r"[!#$%&'*+\-.^_`|~0-9A-Za-z]+")
 _RFC3339 = re.compile(
     r"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d{1,9}))?(Z|[+-]\d{2}:\d{2})"
 )
@@ -422,10 +430,56 @@ async def _listen(ws, state):
         state.changed.set()
 
 
-async def _post_scan(session, url, library_id, video_path, verify_ssl):
+async def _read_bounded_json(response):
+    if response.content_length is not None:
+        if response.content_length < 0:
+            raise MediaServerError("invalid_response")
+        if response.content_length > MediaServerHTTP.RESPONSE_LIMIT:
+            raise MediaServerError("response_too_large")
+    body = bytearray()
+    async for chunk in response.content.iter_chunked(8192):
+        if len(body) + len(chunk) > MediaServerHTTP.RESPONSE_LIMIT:
+            raise MediaServerError("response_too_large")
+        body.extend(chunk)
+    return _decode_json(body)
+
+
+async def _mint_ws_ticket(session, url, auth_header, verify_ssl):
+    """Mint a single-use v2 events socket ticket, or return None on 403.
+
+    Silo v2 restricts /api/v2/events/ws-ticket to login sessions and narrowly
+    scoped monitoring keys that cannot trigger scans, so an unscoped admin API
+    key receives 403. Returning None lets the caller submit the path scan
+    directly without claiming realtime observation.
+    """
     async with session.post(
-        url + "/api/v1/scan",
-        json={"library_id": library_id, "path": video_path},
+        url + "/api/v2/events/ws-ticket",
+        headers={"Authorization": auth_header},
+        ssl=verify_ssl,
+        allow_redirects=False,
+    ) as response:
+        if response.status == 403:
+            return None
+        if response.status != 200:
+            raise MediaServerError(_status_error(response.status))
+        result = await _read_bounded_json(response)
+        ticket = result.get("ticket") if isinstance(result, dict) else None
+        if (
+            not isinstance(result, dict)
+            or result.get("protocol") != _WS_PROTOCOL
+            or not isinstance(ticket, str)
+            or not _TICKET_TOKEN.fullmatch(ticket)
+        ):
+            raise MediaServerError("invalid_response")
+        return ticket
+
+
+async def _post_scan(session, url, auth_header, library_id, video_path, verify_ssl):
+    library_id_str = str(library_id)
+    async with session.post(
+        url + "/api/v2/scan",
+        headers={"Authorization": auth_header},
+        json={"library_id": library_id_str, "path": video_path},
         ssl=verify_ssl,
         allow_redirects=False,
     ) as response:
@@ -433,25 +487,16 @@ async def _post_scan(session, url, library_id, video_path, verify_ssl):
             raise _Unscannable()
         if response.status != 202:
             raise MediaServerError(_status_error(response.status))
-        if (
-            response.content_length is not None
-            and response.content_length > MediaServerHTTP.RESPONSE_LIMIT
-        ):
-            raise MediaServerError("response_too_large")
-        body = bytearray()
-        async for chunk in response.content.iter_chunked(8192):
-            if len(body) + len(chunk) > MediaServerHTTP.RESPONSE_LIMIT:
-                raise MediaServerError("response_too_large")
-            body.extend(chunk)
-        result = _decode_json(body)
+        result = await _read_bounded_json(response)
+        mode = result.get("mode") if isinstance(result, dict) else None
         if (
             not isinstance(result, dict)
             or result.get("status") != "accepted"
-            or result.get("mode") != "file"
-            or type(result.get("library_id")) is not int
-            or result["library_id"] != library_id
+            or mode not in {"file", "subtree"}
+            or result.get("library_id") != library_id_str
         ):
             raise MediaServerError("invalid_response")
+        return mode
 
 
 def _clean_completion(row):
@@ -484,7 +529,7 @@ def _causal_completion(run, boundary):
     )
 
 
-async def _submit_and_observe(session, http, state, ensure_current=None):
+async def _submit_and_observe(session, http, auth_header, state, ensure_current=None):
     for _attempt in range(_POST_LIMIT):
         await state.wait_idle()
         if ensure_current:
@@ -493,8 +538,18 @@ async def _submit_and_observe(session, http, state, ensure_current=None):
         boundary = state.watermark
         if boundary is None:
             raise MediaServerError("observation_incomplete")
-        await _post_scan(
-            session, http.url, state.library_id, state.video_path, http.verify_ssl
+        accepted_mode = await _post_scan(
+            session,
+            http.url,
+            auth_header,
+            state.library_id,
+            state.video_path,
+            http.verify_ssl,
+        )
+        target_path = (
+            state.video_path
+            if accepted_mode == "file"
+            else media_parent_path(state.video_path)
         )
         while True:
             state.check()
@@ -509,8 +564,8 @@ async def _submit_and_observe(session, http, state, ensure_current=None):
                 if run["accepted"] > baseline
                 and run["accepted_time"] is not None
                 and run["accepted_time"] > boundary
-                and run["row"]["mode"] == "file"
-                and media_paths_equal(run["row"]["path"], state.video_path)
+                and run["row"]["mode"] == accepted_mode
+                and media_paths_equal(run["row"]["path"], target_path)
             ]
             if len(candidates) > 1:
                 raise MediaServerError("observation_incomplete")
@@ -532,6 +587,7 @@ async def _submit_and_observe(session, http, state, ensure_current=None):
 
 
 async def _refresh(http, library_id, video_path, timeout, ensure_current=None):
+    auth_header = http.session.headers["Authorization"]
     trace = aiohttp.TraceConfig()
     trace.on_request_redirect.append(_reject_redirect)
     network_timeout = aiohttp.ClientTimeout(
@@ -539,10 +595,7 @@ async def _refresh(http, library_id, video_path, timeout, ensure_current=None):
     )
     connector = aiohttp.TCPConnector(resolver=_NativeResolver(), use_dns_cache=False)
     async with aiohttp.ClientSession(
-        headers={
-            "Authorization": http.session.headers["Authorization"],
-            "Accept": "application/json",
-        },
+        headers={"Accept": "application/json"},
         trust_env=False,
         cookie_jar=aiohttp.DummyCookieJar(),
         timeout=network_timeout,
@@ -555,18 +608,43 @@ async def _refresh(http, library_id, video_path, timeout, ensure_current=None):
         async with asyncio.timeout(timeout):
             if ensure_current:
                 ensure_current()
+            ticket = await _mint_ws_ticket(
+                session, http.url, auth_header, http.verify_ssl
+            )
+            if ticket is None:
+                if ensure_current:
+                    ensure_current()
+                await _post_scan(
+                    session,
+                    http.url,
+                    auth_header,
+                    library_id,
+                    video_path,
+                    http.verify_ssl,
+                )
+                if ensure_current:
+                    ensure_current()
+                return {"status": "requested"}
+            if ensure_current:
+                ensure_current()
             ws = await session.ws_connect(
-                http.url + "/api/v1/events/ws",
+                http.url + "/api/v2/events/ws",
                 params={"channels": "scans"},
+                protocols=(_WS_PROTOCOL, _WS_TICKET_PREFIX + ticket),
                 ssl=http.verify_ssl,
                 max_msg_size=MediaServerHTTP.RESPONSE_LIMIT,
                 timeout=aiohttp.ClientWSTimeout(ws_close=0),
             )
+            if ws.protocol != _WS_PROTOCOL:
+                await ws.close()
+                raise MediaServerError("observation_incomplete")
             state = _Observation(library_id, video_path)
             await _handshake(ws, state)
             listener = asyncio.create_task(_listen(ws, state))
             try:
-                result = await _submit_and_observe(session, http, state, ensure_current)
+                result = await _submit_and_observe(
+                    session, http, auth_header, state, ensure_current
+                )
             finally:
                 listener.cancel()
                 await asyncio.gather(listener, return_exceptions=True)
@@ -610,19 +688,22 @@ def refresh_library(http, library_id, *, ensure_current=None, coalesce=None):
     rather than one per video.
     """
     native_id = native_library_id(library_id)
+    native_id_str = str(native_id)
     if ensure_current:
         ensure_current()
     if coalesce is not None and coalesce(native_id):
         return {"status": "requested"}
     result = http.request_json(
-        "POST", "/api/v1/scan", json={"library_id": native_id}, success_statuses=(202,)
+        "POST",
+        "/api/v2/scan",
+        json={"library_id": native_id_str},
+        success_statuses=(202,),
     )
     if (
         not isinstance(result, dict)
         or result.get("status") != "accepted"
         or result.get("mode") != "library"
-        or type(result.get("library_id")) is not int
-        or result["library_id"] != native_id
+        or result.get("library_id") != native_id_str
     ):
         raise MediaServerError("invalid_response")
     if ensure_current:

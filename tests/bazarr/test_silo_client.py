@@ -6,30 +6,30 @@ from test_media_server_http import http_fixture as http_fixture
 
 
 HEALTH = {"server_id": "synthetic-server", "server_name": "Native Silo", "status": "ok"}
-LIBRARIES = [
+LIBRARY_ROWS = [
     {
-        "id": 7,
+        "id": "7",
         "name": "Movies",
         "type": "movies",
         "paths": ["/media/movies"],
         "enabled": True,
     },
     {
-        "id": 8,
+        "id": "8",
         "name": "Shows",
         "type": "series",
         "paths": ["/media/shows"],
         "enabled": True,
     },
     {
-        "id": 9,
+        "id": "9",
         "name": "Music",
         "type": "music",
         "paths": ["/media/music"],
         "enabled": True,
     },
     {
-        "id": 10,
+        "id": "10",
         "name": "Offline",
         "type": "movies",
         "paths": ["/offline"],
@@ -38,13 +38,14 @@ LIBRARIES = [
     # Silo has no sports kind: a Sports folder is a mixed library, because the
     # recordings are neither a movie nor a series library on their own.
     {
-        "id": 11,
+        "id": "11",
         "name": "Sports",
         "type": "mixed",
         "paths": ["/media/sports"],
         "enabled": True,
     },
 ]
+LIBRARIES = {"items": LIBRARY_ROWS}
 
 
 def test_native_test_requires_authenticated_libraries_and_omits_absent_version(
@@ -63,7 +64,7 @@ def test_native_test_requires_authenticated_libraries_and_omits_absent_version(
     }
     assert [record["path"] for record in records] == [
         "/reverse/silo/api/v1/health",
-        "/reverse/silo/api/v1/libraries",
+        "/reverse/silo/api/v2/libraries",
     ]
     assert records[1]["headers"]["Authorization"] == "Bearer synthetic-key"
 
@@ -138,15 +139,17 @@ def test_a_video_library_kind_is_normalised_the_way_silo_normalises_it(
         [
             (
                 200,
-                [
-                    {
-                        "id": 7,
-                        "name": "Library",
-                        "type": stored,
-                        "paths": ["/media"],
-                        "enabled": True,
-                    }
-                ],
+                {
+                    "items": [
+                        {
+                            "id": "7",
+                            "name": "Library",
+                            "type": stored,
+                            "paths": ["/media"],
+                            "enabled": True,
+                        }
+                    ]
+                },
                 {},
             )
         ]
@@ -186,15 +189,17 @@ def test_a_control_character_does_not_become_a_video_kind(http_fixture, stored):
         [
             (
                 200,
-                [
-                    {
-                        "id": 7,
-                        "name": "Library",
-                        "type": stored,
-                        "paths": ["/media"],
-                        "enabled": True,
-                    }
-                ],
+                {
+                    "items": [
+                        {
+                            "id": "7",
+                            "name": "Library",
+                            "type": stored,
+                            "paths": ["/media"],
+                            "enabled": True,
+                        }
+                    ]
+                },
                 {},
             )
         ]
@@ -225,16 +230,18 @@ def test_invalid_health_is_rejected(http_fixture, body):
 @pytest.mark.parametrize(
     "body",
     [
-        {"libraries": LIBRARIES},
+        {"libraries": LIBRARY_ROWS},
+        LIBRARY_ROWS,
         None,
-        [None],
-        [{**LIBRARIES[0], "id": "7"}],
-        [{**LIBRARIES[0], "id": True}],
-        [{**LIBRARIES[0], "paths": "/media"}],
-        [{**LIBRARIES[0], "paths": [3]}],
-        [{**LIBRARIES[0], "enabled": "true"}],
-        [{**LIBRARIES[0], "type": None}],
-        [LIBRARIES[0], LIBRARIES[0]],
+        {"items": [None]},
+        {"items": [{**LIBRARY_ROWS[0], "id": 7}]},
+        {"items": [{**LIBRARY_ROWS[0], "id": "0007"}]},
+        {"items": [{**LIBRARY_ROWS[0], "id": True}]},
+        {"items": [{**LIBRARY_ROWS[0], "paths": "/media"}]},
+        {"items": [{**LIBRARY_ROWS[0], "paths": [3]}]},
+        {"items": [{**LIBRARY_ROWS[0], "enabled": "true"}]},
+        {"items": [{**LIBRARY_ROWS[0], "type": None}]},
+        {"items": [LIBRARY_ROWS[0], LIBRARY_ROWS[0]]},
     ],
 )
 def test_invalid_native_libraries_are_not_success_or_partial_data(http_fixture, body):
@@ -285,7 +292,7 @@ def test_library_errors_and_redirects_are_sanitized_without_following(http_fixtu
 
 # ------------------------------------------------------------- library rung
 
-ACCEPTED = {"status": "accepted", "mode": "library", "library_id": 7}
+ACCEPTED = {"status": "accepted", "mode": "library", "library_id": "7"}
 
 
 def test_declared_rungs_stop_at_the_path_because_silo_publishes_no_identifiers():
@@ -305,8 +312,8 @@ def test_library_rung_submits_one_whole_library_scan(http_fixture):
     with SiloClient(base + "/silo", "synthetic-key") as client:
         assert client.refresh_library("0007") == {"status": "requested"}
     assert records[0]["method"] == "POST"
-    assert records[0]["path"] == "/silo/api/v1/scan"
-    assert json.loads(records[0]["body"]) == {"library_id": 7}
+    assert records[0]["path"] == "/silo/api/v2/scan"
+    assert json.loads(records[0]["body"]) == {"library_id": "7"}
     assert records[0]["headers"]["Authorization"] == "Bearer synthetic-key"
 
 
@@ -315,7 +322,7 @@ def test_a_library_already_scanned_in_this_pass_is_not_scanned_again(http_fixtur
     from silo.client import SiloClient
 
     base, records = http_fixture(
-        [(202, ACCEPTED, {}), (202, {**ACCEPTED, "library_id": 8}, {})]
+        [(202, ACCEPTED, {}), (202, {**ACCEPTED, "library_id": "8"}, {})]
     )
     scanned = set()
 
@@ -333,8 +340,8 @@ def test_a_library_already_scanned_in_this_pass_is_not_scanned_again(http_fixtur
     from json import loads
 
     assert [loads(record["body"]) for record in records] == [
-        {"library_id": 7},
-        {"library_id": 8},
+        {"library_id": "7"},
+        {"library_id": "8"},
     ]
 
 
@@ -343,11 +350,11 @@ def test_a_library_already_scanned_in_this_pass_is_not_scanned_again(http_fixtur
     [
         {**ACCEPTED, "status": "queued"},
         {**ACCEPTED, "mode": "file"},
-        {**ACCEPTED, "library_id": 8},
-        {**ACCEPTED, "library_id": "7"},
+        {**ACCEPTED, "library_id": "8"},
+        {**ACCEPTED, "library_id": 7},
         [ACCEPTED],
     ],
-    ids=["status", "mode", "other-library", "string-id", "shape"],
+    ids=["status", "mode", "other-library", "int-id", "shape"],
 )
 def test_a_scan_this_did_not_ask_for_is_never_accepted(http_fixture, body):
     from media_servers.http import MediaServerError
@@ -423,21 +430,30 @@ def test_library_scan_is_bracketed_by_the_revision_guard(http_fixture):
     assert calls == [0, 1]
 
 
-def test_catalog_item_exists_is_200_true_404_false_and_anything_else_raises(
+def test_catalog_item_exists_checks_admin_catalog_items_and_rejects_errors(
     http_fixture,
 ):
     from media_servers.http import MediaServerError
     from silo.client import SiloClient
 
     base, records = http_fixture(
-        [(200, {"content_id": "movie-tmdb-1"}, {}), (404, b"", {}), (401, b"", {})]
+        [
+            (200, {"items": [{"content_id": "movie-tmdb-1"}]}, {}),
+            (200, {"items": []}, {}),
+            (200, {"items": [{"content_id": "movie-tmdb-other"}]}, {}),
+            (401, b"", {}),
+            (200, {"items": "bad"}, {}),
+        ]
     )
     with SiloClient(base, "synthetic-key") as client:
         assert client.catalog_item_exists("movie-tmdb-1") is True
         assert client.catalog_item_exists("movie-tmdb-2") is False
+        assert client.catalog_item_exists("movie-tmdb-2") is False
         with pytest.raises(MediaServerError, match="unauthorized"):
             client.catalog_item_exists("movie-tmdb-3")
-    assert records[0]["path"] == "/api/v1/catalog/items/movie-tmdb-1"
+        with pytest.raises(MediaServerError, match="invalid_response"):
+            client.catalog_item_exists("movie-tmdb-4")
+    assert records[0]["path"] == "/api/v2/admin/catalog/items?content_ids=movie-tmdb-1"
     assert records[0]["headers"]["Authorization"] == "Bearer synthetic-key"
 
 
@@ -446,7 +462,12 @@ def test_locate_tries_silos_own_precedence_and_embeds_the_series_anchor(http_fix
     from silo.client import SiloClient
 
     base, records = http_fixture(
-        [(404, b"", {}), (200, {}, {}), (200, {}, {}), (200, {}, {})]
+        [
+            (200, {"items": []}, {}),
+            (200, {"items": [{"content_id": "movie-imdb-tt1"}]}, {}),
+            (200, {"items": [{"content_id": "series-tvdb-78874"}]}, {}),
+            (200, {"items": [{"content_id": "episode-tvdb-78874-1-1"}]}, {}),
+        ]
     )
     with SiloClient(base, "synthetic-key") as client:
         assert (
@@ -460,11 +481,11 @@ def test_locate_tries_silos_own_precedence_and_embeds_the_series_anchor(http_fix
         assert client.locate(
             "episode", MediaMetadata(tvdb_id=78874, season=1, episode=1)
         ) == ("episode-tvdb-78874-1-1")
-    assert [record["path"].rsplit("/", 1)[1] for record in records] == [
-        "movie-tmdb-19",
-        "movie-imdb-tt1",
-        "series-tvdb-78874",
-        "episode-tvdb-78874-1-1",
+    assert [record["path"] for record in records] == [
+        "/api/v2/admin/catalog/items?content_ids=movie-tmdb-19",
+        "/api/v2/admin/catalog/items?content_ids=movie-imdb-tt1",
+        "/api/v2/admin/catalog/items?content_ids=series-tvdb-78874",
+        "/api/v2/admin/catalog/items?content_ids=episode-tvdb-78874-1-1",
     ]
 
 

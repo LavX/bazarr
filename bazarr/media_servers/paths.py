@@ -44,6 +44,11 @@ def media_paths_equal(left, right):
         return False
 
 
+def media_parent_path(value: str) -> str:
+    """The parent directory of a media path in its own flavor."""
+    return str(_media_path(value).parent)
+
+
 def is_media_path(value) -> bool:
     """Whether this is a path a media server could hold a file at.
 

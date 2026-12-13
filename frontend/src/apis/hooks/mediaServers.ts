@@ -143,10 +143,14 @@ export function useDeleteMediaServerInstance(
     },
     onSuccess: async (scope) => {
       await client.cancelQueries({ queryKey: itemKey(kind, id) });
-      client.removeQueries({ queryKey: itemKey(kind, id) });
-      void client.invalidateQueries({
+      client.setQueryData<MediaServerInstance[]>(
+        mediaServerInstancesKey(kind),
+        (rows) => rows?.filter((row) => row.id !== id),
+      );
+      await client.invalidateQueries({
         queryKey: mediaServerInstancesKey(kind),
       });
+      client.removeQueries({ queryKey: itemKey(kind, id) });
       // A removed destination is no longer one a Play on menu can offer.
       void client.invalidateQueries({ queryKey: mediaServerLinksKey });
       if (isServerSourceKind(kind)) {
