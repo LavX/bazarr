@@ -126,8 +126,8 @@ jobs:
             COVERAGE_FILE=.coverage-shards/.coverage.main \
               pytest -n auto --dist loadfile --cov=bazarr --cov=custom_libs/subzero --cov-report= -q "${main_tests[@]}"
           fi
-          COVERAGE_FILE=.coverage-merged/.coverage.shard-core \
-            coverage combine --keep .coverage-shards
+          coverage combine --keep .coverage-shards/.coverage.*
+          mv .coverage .coverage-merged/.coverage.shard-core
 
       - name: Upload Python core coverage
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -199,8 +199,8 @@ jobs:
             --total 4 \
             --coverage-dir .coverage-shards
           mkdir -p .coverage-merged
-          COVERAGE_FILE=".coverage-merged/.coverage.shard-${{ matrix.shard }}" \
-            coverage combine --keep .coverage-shards
+          coverage combine --keep .coverage-shards/.coverage.*
+          mv .coverage ".coverage-merged/.coverage.shard-${{ matrix.shard }}"
 
       - name: Upload Python isolation coverage shard
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
