@@ -176,9 +176,16 @@ def _get_compat_pool(*, restore_available=False):
                 language_equals=[],
             )
         elif restore_available:
+            # This pool lives for the process and is never update()d, so a
+            # discard (a provider failure, which also records a backoff) lasted
+            # until a restart: the backoff ran out and the provider was still
+            # skipped by every search, while the provider list reported it
+            # healthy. Discards the adoption gate no longer upholds are lifted
+            # first, so the provider is restored below like any other.
+            _compat_pool.readmit_discarded()
             # A cold pool can omit a configured provider while it is throttled.
-            # Restore availability without update() clearing unrelated discards
-            # or retiring initialized members that another search is using.
+            # Restore availability without update() retiring initialized
+            # members that another search is using.
             missing = [
                 name
                 for name in get_providers_sorted() or []
