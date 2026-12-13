@@ -443,8 +443,28 @@ def load_floor(
     return floor
 
 
+_fork_noted: set[str] = set()
+_fork_noted_lock = threading.Lock()
+
+
 def _usable_floor(source_id: str = OFFICIAL_CATALOG_SOURCE_ID) -> Floor | None:
     """The snapshot for ``source_id`` when it can be used, else None (and a logged reason)."""
+    from . import state as hub_state
+
+    if hub_state.official_catalog_is_fork_for(source_id):
+        # The snapshot is the upstream catalog's, and the official source reads a fork instead, so it is
+        # never the source's own catalog. Every caller asks again (seeding, revocations, each signed check),
+        # and loading it only to refuse it logged the same warning on each call: said once, as a choice.
+        with _fork_noted_lock:
+            first = source_id not in _fork_noted
+            _fork_noted.add(source_id)
+        if first:
+            logger.info(
+                "The bundled catalog for %s is not used: the official source reads the fork %s",
+                source_id,
+                hub_state.official_catalog_repo_for(source_id),
+            )
+        return None
     try:
         return load_floor(source_id=source_id)
     except FloorError as error:

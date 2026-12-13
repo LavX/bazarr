@@ -3409,3 +3409,50 @@ def test_ai_translator_seed_activates_at_boot_without_overriding_selection(
         )
     )
     assert not startup.start_ai_translator_from_seed()
+
+
+def test_a_fork_skips_the_upstream_snapshot_and_says_so_once(
+    snapshot, monkeypatch, caplog
+):
+    """With the official source pointed at a fork, the snapshot (upstream's catalog) was
+    loaded and refused on every call, each time logging that floor.json names another
+    repository: hundreds of warnings for a choice the operator made. It is skipped as
+    before, and said once."""
+    import logging
+
+    from provider_hub import floor, state
+
+    fork = "someone/bazarr-provider-catalog"
+    monkeypatch.setattr(state, "OFFICIAL_CATALOG_REPO", fork)
+    monkeypatch.setattr(state, "OFFICIAL_CATALOG_IS_FORK", True)
+    monkeypatch.setattr(
+        floor, "_OFFICIAL_REPOS", {fork, state.OFFICIAL_PLUGIN_CATALOG_REPO}
+    )
+    monkeypatch.setattr(floor, "_fork_noted", set(), raising=False)
+
+    with caplog.at_level(logging.INFO, logger=floor.logger.name):
+        for _ in range(3):
+            assert floor._usable_floor() is None
+        assert floor.baked_revocation_lists() == {}
+
+    records = [r for r in caplog.records if r.name == floor.logger.name]
+    assert [r.levelno for r in records] == [logging.INFO]
+    assert fork in records[0].getMessage()
+
+
+def test_the_plugin_catalog_snapshot_is_still_read_when_only_the_provider_catalog_is_a_fork(
+    snapshot, monkeypatch
+):
+    from provider_hub import floor, state
+
+    monkeypatch.setattr(state, "OFFICIAL_CATALOG_IS_FORK", True)
+    monkeypatch.setattr(state, "OFFICIAL_PLUGIN_CATALOG_IS_FORK", False)
+    monkeypatch.setattr(floor, "_fork_noted", set(), raising=False)
+    calls = []
+    monkeypatch.setattr(
+        floor, "load_floor", lambda source_id=None, **kw: calls.append(source_id)
+    )
+
+    floor._usable_floor(state.OFFICIAL_PLUGIN_CATALOG_SOURCE_ID)
+    floor._usable_floor(state.OFFICIAL_CATALOG_SOURCE_ID)
+    assert calls == [state.OFFICIAL_PLUGIN_CATALOG_SOURCE_ID]
