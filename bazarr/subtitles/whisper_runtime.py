@@ -2553,15 +2553,36 @@ def _cancellable_http_opener(
     )
 
 
+def _response_socket(resp: Any) -> Any:
+    fp = getattr(resp, "fp", None)
+    raw = getattr(fp, "raw", None)
+    return getattr(raw, "_sock", None)
+
+
 def _abort_http_holder(conn_lock: threading.Lock, holder: dict[str, Any]) -> None:
     with conn_lock:
         conn = holder.get("conn")
         resp = holder.get("resp")
+        resp_sock = holder.get("resp_sock")
+    sockets: list[Any] = []
     if conn is not None:
-        sock = getattr(conn, "sock", None)
-        if sock is not None:
-            with contextlib.suppress(OSError):
-                sock.shutdown(socket.SHUT_RDWR)
+        conn_sock = getattr(conn, "sock", None)
+        if conn_sock is not None:
+            sockets.append(conn_sock)
+        conn_resp = getattr(conn, "_HTTPConnection__response", None)
+        if resp is None and conn_resp is not None:
+            resp = conn_resp
+    if resp_sock is None and resp is not None:
+        resp_sock = _response_socket(resp)
+    if resp_sock is not None:
+        sockets.append(resp_sock)
+    # Shut down every underlying socket before closing conn or resp:
+    # HTTPConnection.close() calls response.close(), which otherwise blocks on
+    # BufferedReader's lock until the socket timeout expires.
+    for sock in sockets:
+        with contextlib.suppress(OSError):
+            sock.shutdown(socket.SHUT_RDWR)
+    if conn is not None:
         with contextlib.suppress(OSError, http.client.HTTPException):
             conn.close()
     if resp is not None:
@@ -2581,7 +2602,13 @@ def _open_cancellable_request(
     done = threading.Event()
     abort_requested = threading.Event()
     conn_lock = threading.Lock()
-    holder: dict[str, Any] = {"conn": None, "resp": None, "data": None, "exc": None}
+    holder: dict[str, Any] = {
+        "conn": None,
+        "resp": None,
+        "resp_sock": None,
+        "data": None,
+        "exc": None,
+    }
 
     def _abort() -> None:
         abort_requested.set()
@@ -2603,6 +2630,9 @@ def _open_cancellable_request(
             resp = opener.open(req, timeout=req_timeout)
             with conn_lock:
                 holder["resp"] = resp
+                holder["resp_sock"] = _response_socket(resp)
+            if abort_requested.is_set():
+                _abort()
             try:
                 holder["data"] = _read_bounded_response(resp, _MAX_RESPONSE_BYTES)
             finally:
