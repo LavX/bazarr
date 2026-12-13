@@ -7,7 +7,7 @@ from media_servers import resolution
 from media_servers.http import MediaServerError, MediaServerHTTP
 from typing import Callable
 
-from .scans import refresh_file, refresh_library
+from .scans import native_library_id, refresh_file, refresh_library
 
 # Silo anchors a content id on the first provider tag it holds, in a frozen
 # precedence per type. Series ids from Bazarr carry no tmdb, so tvdb and imdb.
@@ -138,16 +138,23 @@ class SiloClient:
         }
 
     def get_libraries(self) -> list[dict]:
-        rows = self.http.request_json("GET", "/api/v1/libraries")
-        if not isinstance(rows, list):
+        payload = self.http.request_json("GET", "/api/v2/libraries")
+        if not isinstance(payload, dict) or not isinstance(payload.get("items"), list):
             raise MediaServerError("invalid_response")
         result, seen = [], set()
-        for row in rows:
+        for row in payload["items"]:
+            if not isinstance(row, dict):
+                raise MediaServerError("invalid_response")
+            raw_id = row.get("id")
+            if not isinstance(raw_id, str):
+                raise MediaServerError("invalid_response")
+            try:
+                native_id = native_library_id(raw_id)
+            except MediaServerError:
+                raise MediaServerError("invalid_response") from None
             if (
-                not isinstance(row, dict)
-                or type(row.get("id")) is not int
-                or row["id"] <= 0
-                or row["id"] in seen
+                raw_id != str(native_id)
+                or native_id in seen
                 or not isinstance(row.get("name"), str)
                 or not row["name"]
                 or not isinstance(row.get("type"), str)
@@ -156,12 +163,12 @@ class SiloClient:
                 or type(row.get("enabled")) is not bool
             ):
                 raise MediaServerError("invalid_response")
-            seen.add(row["id"])
+            seen.add(native_id)
             kind = _library_kind(row["type"])
             if row["enabled"] and kind:
                 result.append(
                     {
-                        "id": str(row["id"]),
+                        "id": raw_id,
                         "name": row["name"],
                         "type": kind,
                         "paths": row["paths"],
@@ -197,18 +204,19 @@ class SiloClient:
         )
 
     def catalog_item_exists(self, content_id: str) -> bool:
-        status, _body = self.http.request_result(
-            "GET", f"/api/v1/catalog/items/{content_id}"
+        payload = self.http.request_json(
+            "GET",
+            "/api/v2/admin/catalog/items",
+            params={"content_ids": content_id},
         )
-        if status == 200:
-            return True
-        if status == 404:
-            return False
-        raise MediaServerError(
-            {401: "unauthorized", 403: "forbidden"}.get(
-                status, "server_error" if status >= 500 else "request_rejected"
-            )
-        )
+        if not isinstance(payload, dict) or not isinstance(payload.get("items"), list):
+            raise MediaServerError("invalid_response")
+        for row in payload["items"]:
+            if not isinstance(row, dict) or not isinstance(row.get("content_id"), str):
+                raise MediaServerError("invalid_response")
+            if row["content_id"] == content_id:
+                return True
+        return False
 
     def locate(
         self,

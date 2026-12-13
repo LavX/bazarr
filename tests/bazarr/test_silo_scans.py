@@ -77,6 +77,8 @@ class NativeService:
         on_post=None,
         ws_status=None,
         post_reply=None,
+        ticket_reply=None,
+        ws_protocols=("silo.events.v2",),
         prefix="",
         tls_context=None,
         before_ws=None,
@@ -88,6 +90,8 @@ class NativeService:
         self.on_post = on_post
         self.ws_status = ws_status
         self.post_reply = post_reply
+        self.ticket_reply = ticket_reply
+        self.ws_protocols = ws_protocols
         self.prefix = prefix
         self.tls_context = tls_context
         self.before_ws = before_ws
@@ -199,9 +203,28 @@ class NativeService:
         path = request.path.removeprefix(self.prefix)
         if path == "/capture":
             return web.Response(status=500)
-        if request.headers.get("Authorization") != "Bearer synthetic-key":
-            return web.Response(status=401)
-        if path == "/api/v1/events/ws":
+        if path == "/api/v2/events/ws-ticket":
+            if request.headers.get("Authorization") != "Bearer synthetic-key":
+                return web.Response(status=401)
+            if self.ticket_reply:
+                status, body = self.ticket_reply
+                if status in {301, 302, 307, 308}:
+                    return web.Response(
+                        status=status, headers={"Location": self.url + "/capture"}
+                    )
+                if isinstance(body, bytes):
+                    return web.Response(status=status, body=body)
+                return web.json_response(body, status=status)
+            return web.json_response(
+                {
+                    "ticket": "synthetic-ticket",
+                    "expires_in": 30,
+                    "max_connection_seconds": 300,
+                    "protocol": "silo.events.v2",
+                },
+                status=200,
+            )
+        if path == "/api/v2/events/ws":
             if self.before_ws:
                 self.started.set()
                 await self.before_ws(self)
@@ -209,7 +232,14 @@ class NativeService:
                 return web.Response(
                     status=self.ws_status, headers={"Location": self.url + "/capture"}
                 )
-            self.ws = web.WebSocketResponse(autoping=False)
+            protocols = [
+                item.strip()
+                for item in request.headers.get("Sec-WebSocket-Protocol", "").split(",")
+                if item.strip()
+            ]
+            if protocols != ["silo.events.v2", "silo.ticket.synthetic-ticket"]:
+                return web.Response(status=400)
+            self.ws = web.WebSocketResponse(autoping=False, protocols=self.ws_protocols)
             await self.ws.prepare(request)
             frames = (
                 self.handshake
@@ -244,7 +274,9 @@ class NativeService:
             finally:
                 self.ws_closed.set()
             return self.ws
-        if path == "/api/v1/scan":
+        if request.headers.get("Authorization") != "Bearer synthetic-key":
+            return web.Response(status=401)
+        if path == "/api/v2/scan":
             record["json"] = await request.json()
             self.posts.append(record["json"])
             self.sequence.append("post")
@@ -266,7 +298,7 @@ class NativeService:
                     return web.Response(status=status, body=body)
                 return web.json_response(body, status=status)
             return web.json_response(
-                {"status": "accepted", "mode": "file", "library_id": 7}, status=202
+                {"status": "accepted", "mode": "file", "library_id": "7"}, status=202
             )
         return web.Response(status=404)
 
@@ -372,11 +404,13 @@ def test_fresh_clean_scan_confirms_even_with_zero_metadata_updates(
     monkeypatch.setenv("HTTPS_PROXY", "http://127.0.0.1:1")
     monkeypatch.setenv("NO_PROXY", "")
     assert refresh(server) == {"status": "confirmed"}
-    assert server.posts == [{"library_id": 7, "path": "/media/Movie.mkv"}]
+    assert server.posts == [{"library_id": "7", "path": "/media/Movie.mkv"}]
     assert [r["path"] for r in server.records] == [
-        "/reverse/silo/api/v1/events/ws?channels=scans",
-        "/reverse/silo/api/v1/scan",
+        "/reverse/silo/api/v2/events/ws-ticket",
+        "/reverse/silo/api/v2/events/ws?channels=scans",
+        "/reverse/silo/api/v2/scan",
     ]
+    assert "Authorization" not in server.records[1]["headers"]
     assert server.ws_closed.wait(1)
 
 
@@ -573,10 +607,10 @@ def test_capped_500_row_snapshot_is_unknown_even_when_rows_are_unrelated(silo_fi
 @pytest.mark.parametrize(
     ("status", "body"),
     [
-        (200, {"status": "accepted", "mode": "file", "library_id": 7}),
-        (202, {"status": "accepted", "mode": "library", "library_id": 7}),
-        (202, {"status": "accepted", "mode": "file", "library_id": 8}),
-        (202, {"status": "accepted", "mode": "file", "library_id": "7"}),
+        (200, {"status": "accepted", "mode": "file", "library_id": "7"}),
+        (202, {"status": "accepted", "mode": "library", "library_id": "7"}),
+        (202, {"status": "accepted", "mode": "file", "library_id": "8"}),
+        (202, {"status": "accepted", "mode": "file", "library_id": 7}),
         (202, b"not-json"),
     ],
 )
@@ -620,7 +654,7 @@ def test_a_rejected_scan_request_is_a_failure_not_a_path_silo_cannot_place(
 
 
 def test_a_refused_event_stream_handshake_is_never_a_missing_file(silo_fixture):
-    """The file scan is observed over /api/v1/events/ws. A handshake the server
+    """The file scan is observed over /api/v2/events/ws. A handshake the server
     refuses breaks every per-file refresh, and it has to surface as one."""
     from media_servers.http import MediaServerError
 
@@ -628,7 +662,7 @@ def test_a_refused_event_stream_handshake_is_never_a_missing_file(silo_fixture):
     with pytest.raises(MediaServerError) as error:
         refresh(server)
     assert str(error.value) == "request_rejected"
-    assert all("/api/v1/scan" not in record["path"] for record in server.records)
+    assert all("/api/v2/scan" not in record["path"] for record in server.records)
 
 
 @pytest.mark.parametrize("endpoint", ["ws", "post"])
@@ -882,7 +916,7 @@ def test_tls_verification_applies_to_ws_and_post(silo_fixture, native_tls_contex
         refresh(server)
     assert server.records == []
     assert refresh(server, verify_ssl=False) == {"status": "confirmed"}
-    assert server.posts == [{"library_id": 7, "path": "/media/Movie.mkv"}]
+    assert server.posts == [{"library_id": "7", "path": "/media/Movie.mkv"}]
 
 
 @pytest.mark.parametrize(
@@ -994,7 +1028,7 @@ def test_native_hostname_uses_configured_async_dns_and_search_domains(
     server.url = server.url.replace("127.0.0.1", "native-silo")
     assert refresh(server) == {"status": "confirmed"}
     assert ("native-silo.fixture.test.", 1) in queries
-    assert server.posts == [{"library_id": 7, "path": "/media/Movie.mkv"}]
+    assert server.posts == [{"library_id": "7", "path": "/media/Movie.mkv"}]
 
 
 def test_stalled_async_dns_obeys_deadline_and_closes_its_socket(
@@ -1037,7 +1071,7 @@ def test_ipv6_literal_connects_without_dns_or_an_executor(silo_fixture, monkeypa
 
     monkeypatch.setattr(socket, "getaddrinfo", forbid_threaded_lookup)
     assert refresh(server) == {"status": "confirmed"}
-    assert server.posts == [{"library_id": 7, "path": "/media/Movie.mkv"}]
+    assert server.posts == [{"library_id": "7", "path": "/media/Movie.mkv"}]
 
 
 def test_barrier_time_is_not_reset_when_the_http_post_starts(silo_fixture):
@@ -1059,7 +1093,7 @@ def test_barrier_time_is_not_reset_when_the_http_post_starts(silo_fixture):
     with pytest.raises(MediaServerError, match="^timeout$"):
         refresh(server, timeout=0.3)
     assert time.monotonic() - started < 0.45
-    assert server.posts == [{"library_id": 7, "path": "/media/Movie.mkv"}]
+    assert server.posts == [{"library_id": "7", "path": "/media/Movie.mkv"}]
     assert server.ws_closed.wait(1)
 
 
@@ -1144,7 +1178,7 @@ def test_old_buffered_completion_never_confirms_an_unobserved_new_run(silo_fixtu
     )
     server = silo_fixture(
         handshake=frames,
-        post_reply=(202, {"status": "accepted", "mode": "file", "library_id": 7}),
+        post_reply=(202, {"status": "accepted", "mode": "file", "library_id": "7"}),
     )
     with pytest.raises(MediaServerError, match="^timeout$"):
         refresh(server, timeout=0.08)
@@ -1363,4 +1397,139 @@ def test_equal_times_in_different_offsets_are_ambiguous(silo_fixture):
 
     server = silo_fixture(handshake=frames, on_post=trailing)
     assert refresh(server) == {"status": "confirmed"}
+    assert len(server.posts) == 2
+
+
+@pytest.mark.parametrize("mode", ["file", "subtree"])
+def test_ws_ticket_403_falls_back_to_direct_v2_path_scan_and_returns_requested(
+    silo_fixture, mode
+):
+    server = silo_fixture(
+        ticket_reply=(403, {"status": 403, "detail": "monitoring scope required"}),
+        post_reply=(202, {"status": "accepted", "mode": mode, "library_id": "7"}),
+    )
+    assert refresh(server) == {"status": "requested"}
+    assert server.posts == [{"library_id": "7", "path": PATH}]
+    assert [r["path"] for r in server.records] == [
+        "/api/v2/events/ws-ticket",
+        "/api/v2/scan",
+    ]
+
+
+def test_ws_ticket_403_with_400_scan_still_returns_none_for_library_fallback(
+    silo_fixture,
+):
+    server = silo_fixture(
+        ticket_reply=(403, {"status": 403}),
+        post_reply=(400, {"status": 400}),
+    )
+    assert refresh(server) is None
+
+
+def test_ws_ticket_403_with_403_scan_raises_forbidden(silo_fixture):
+    from media_servers.http import MediaServerError
+
+    server = silo_fixture(
+        ticket_reply=(403, {"status": 403}),
+        post_reply=(403, {"status": 403}),
+    )
+    with pytest.raises(MediaServerError, match="^forbidden$"):
+        refresh(server)
+
+
+@pytest.mark.parametrize(
+    ("reply", "expected"),
+    [
+        ((401, {}), "unauthorized"),
+        ((307, b""), "redirect_denied"),
+        ((500, {}), "server_error"),
+        ((200, {"ticket": "ok", "protocol": "wrong"}), "invalid_response"),
+        (
+            (200, {"ticket": "bad ticket,injected", "protocol": "silo.events.v2"}),
+            "invalid_response",
+        ),
+        ((200, b"not-json"), "invalid_response"),
+    ],
+)
+def test_ws_ticket_non_403_errors_never_submit_a_scan(silo_fixture, reply, expected):
+    from media_servers.http import MediaServerError
+
+    server = silo_fixture(ticket_reply=reply)
+    with pytest.raises(MediaServerError, match=f"^{expected}$"):
+        refresh(server)
+    assert server.posts == []
+    assert all("/capture" not in r["path"] for r in server.records)
+
+
+def test_observed_subtree_scan_confirms_when_directory_covers_video_path(silo_fixture):
+    video = "/media/movies/Film (2020)/Film.mkv"
+    subtree = "/media/movies/Film (2020)"
+
+    async def emit_subtree(server):
+        await server.send(scan_event(run_row(mode="subtree", path=subtree)))
+        await server.complete(mode="subtree", path=subtree)
+
+    server = silo_fixture(
+        on_post=emit_subtree,
+        post_reply=(202, {"status": "accepted", "mode": "subtree", "library_id": "7"}),
+    )
+    assert refresh(server, path=video) == {"status": "confirmed"}
+    assert server.posts == [{"library_id": "7", "path": video}]
+
+
+def test_ws_upgrade_without_silo_events_v2_subprotocol_fails_before_scan(silo_fixture):
+    from media_servers.http import MediaServerError
+
+    server = silo_fixture(ws_protocols=())
+    with pytest.raises(MediaServerError, match="^observation_incomplete$"):
+        refresh(server)
+    assert server.posts == []
+
+
+def test_revision_invalidation_after_ws_ticket_prevents_ws_upgrade(silo_fixture):
+    from media_servers.http import MediaServerError
+    from silo.client import SiloClient
+
+    calls = 0
+
+    def guard():
+        nonlocal calls
+        calls += 1
+        if calls > 1:
+            raise MediaServerError("configuration_changed")
+
+    server = silo_fixture()
+    with (
+        SiloClient(server.url, "synthetic-key") as client,
+        pytest.raises(MediaServerError, match="^configuration_changed$"),
+    ):
+        client.refresh_file("7", PATH, timeout=1, ensure_current=guard)
+    assert [r["path"] for r in server.records] == ["/api/v2/events/ws-ticket"]
+    assert server.posts == []
+
+
+def test_ancestor_subtree_scan_acts_as_barrier_not_candidate_for_widened_file_scan(
+    silo_fixture,
+):
+    video = "/media/movies/Film (2020)/Film.mkv"
+    subtree = "/media/movies/Film (2020)"
+    ancestor = "/media/movies"
+
+    async def ancestor_then_clean(server):
+        if len(server.posts) == 1:
+            await server.send(
+                scan_event(run_row("ancestor", mode="subtree", path=ancestor))
+            )
+            await server.complete("ancestor", mode="subtree", path=ancestor)
+        else:
+            await server.send(
+                scan_event(run_row("trailing", mode="subtree", path=subtree))
+            )
+            await server.complete("trailing", mode="subtree", path=subtree)
+
+    server = silo_fixture(
+        on_post=ancestor_then_clean,
+        post_reply=(202, {"status": "accepted", "mode": "subtree", "library_id": "7"}),
+    )
+    assert refresh(server, path=video) == {"status": "confirmed"}
     assert len(server.posts) == 2

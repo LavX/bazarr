@@ -1013,15 +1013,17 @@ def test_a_sports_publication_reaches_a_mixed_silo_library(
         [
             (
                 200,
-                [
-                    {
-                        "id": 7,
-                        "name": "Sports",
-                        "type": stored,
-                        "paths": ["/media"],
-                        "enabled": True,
-                    }
-                ],
+                {
+                    "items": [
+                        {
+                            "id": "7",
+                            "name": "Sports",
+                            "type": stored,
+                            "paths": ["/media"],
+                            "enabled": True,
+                        }
+                    ]
+                },
                 {},
             )
         ]
@@ -1047,10 +1049,65 @@ def test_a_sports_publication_reaches_a_mixed_silo_library(
     )
     dispatcher.notify(movie_event(media_type="sports"))
     assert dispatcher.wait_idle(5)
-    assert [record["path"] for record in records] == ["/api/v1/libraries"]
+    assert [record["path"] for record in records] == ["/api/v2/libraries"]
     assert dispatcher.status(IDS["silo"]) == {
         "pending": 0,
         "state": "confirmed",
+        "error_code": None,
+    }
+    assert dispatched == [("7", "/media/A.mkv")]
+
+
+def test_silo_path_rung_accepts_requested_status_for_api_key_scans(
+    http_fixture, monkeypatch
+):
+    from media_servers.dispatcher import NativeConfiguration, RefreshDispatcher
+    from silo.client import SiloClient
+
+    base, records = http_fixture(
+        [
+            (
+                200,
+                {
+                    "items": [
+                        {
+                            "id": "7",
+                            "name": "Movies",
+                            "type": "movies",
+                            "paths": ["/media"],
+                            "enabled": True,
+                        }
+                    ]
+                },
+                {},
+            )
+        ]
+    )
+    settings = native_settings()
+    settings.silo.url = base
+    snapshots = [
+        snapshot for snapshot in native_snapshots(settings) if snapshot.kind == "silo"
+    ]
+    dispatched = []
+
+    def refresh_file(_self, library_id, path, **_kwargs):
+        dispatched.append((library_id, path))
+        return {"status": "requested"}
+
+    monkeypatch.setattr(SiloClient, "refresh_file", refresh_file)
+    dispatcher = RefreshDispatcher(
+        NativeConfiguration(settings, snapshots=snapshots),
+        client_factory=lambda _kind, snapshot: SiloClient(
+            snapshot.url, snapshot.apikey, snapshot.verify_ssl
+        ),
+        metadata_factory=lambda _event: None,
+    )
+    dispatcher.notify(movie_event())
+    assert dispatcher.wait_idle(5)
+    assert [record["path"] for record in records] == ["/api/v2/libraries"]
+    assert dispatcher.status(IDS["silo"]) == {
+        "pending": 0,
+        "state": "requested",
         "error_code": None,
     }
     assert dispatched == [("7", "/media/A.mkv")]
@@ -1072,15 +1129,17 @@ def test_a_library_kind_silo_does_not_call_video_never_reaches_a_refresh(
         [
             (
                 200,
-                [
-                    {
-                        "id": 7,
-                        "name": "Library",
-                        "type": stored,
-                        "paths": ["/media"],
-                        "enabled": True,
-                    }
-                ],
+                {
+                    "items": [
+                        {
+                            "id": "7",
+                            "name": "Library",
+                            "type": stored,
+                            "paths": ["/media"],
+                            "enabled": True,
+                        }
+                    ]
+                },
                 {},
             )
         ]
@@ -1106,7 +1165,7 @@ def test_a_library_kind_silo_does_not_call_video_never_reaches_a_refresh(
     )
     dispatcher.notify(movie_event(media_type=media_type))
     assert dispatcher.wait_idle(5)
-    assert [record["path"] for record in records] == ["/api/v1/libraries"]
+    assert [record["path"] for record in records] == ["/api/v2/libraries"]
     assert dispatcher.status(IDS["silo"]) == {
         "pending": 1,
         "state": "unconfirmed",

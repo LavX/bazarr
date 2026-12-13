@@ -307,8 +307,9 @@ def test_play_on_workers_follow_destination_lifecycle(
 
     def send(_session, request, **_kwargs):
         url = urlsplit(request.url)
-        assert url.path.startswith("/prefix/api/v1/catalog/items/movie-tmdb-")
-        content_id = url.path.rsplit("/", 1)[-1]
+        assert url.path == "/prefix/api/v2/admin/catalog/items"
+        assert url.query.startswith("content_ids=movie-tmdb-")
+        content_id = url.query.split("=", 1)[-1]
         wire.append((url.hostname, content_id))
         if url.hostname == "a.example" and content_id in (
             "movie-tmdb-2",
@@ -321,7 +322,7 @@ def test_play_on_workers_follow_destination_lifecycle(
             release.wait()
         response = requests.Response()
         response.status_code = 200
-        response._content = json.dumps({"content_id": content_id}).encode()
+        response._content = json.dumps({"items": [{"content_id": content_id}]}).encode()
         response._content_consumed = True
         return response
 
@@ -784,15 +785,17 @@ def test_silo_saved_library_probes_keep_destination_credentials_and_library_ids(
             [
                 (
                     200,
-                    [
-                        {
-                            "id": index,
-                            "name": name,
-                            "type": "movies",
-                            "paths": [f"/media/{name}"],
-                            "enabled": True,
-                        }
-                    ],
+                    {
+                        "items": [
+                            {
+                                "id": str(index),
+                                "name": name,
+                                "type": "movies",
+                                "paths": [f"/media/{name}"],
+                                "enabled": True,
+                            }
+                        ]
+                    },
                     {},
                 )
             ]
@@ -811,7 +814,7 @@ def test_silo_saved_library_probes_keep_destination_credentials_and_library_ids(
         assert response.json["error_code"] is None
         assert records[0]["headers"]["Authorization"] == "Bearer opaque-" + name
         assert [(row["method"], row["path"]) for row in records] == [
-            ("GET", "/api/v1/libraries")
+            ("GET", "/api/v2/libraries")
         ]
 
 
@@ -1157,15 +1160,17 @@ def test_a_saved_library_probe_with_the_key_typed_again_goes_to_the_new_address(
         [
             (
                 200,
-                [
-                    {
-                        "id": 7,
-                        "name": "Movies",
-                        "type": "movies",
-                        "paths": ["/media"],
-                        "enabled": True,
-                    }
-                ],
+                {
+                    "items": [
+                        {
+                            "id": "7",
+                            "name": "Movies",
+                            "type": "movies",
+                            "paths": ["/media"],
+                            "enabled": True,
+                        }
+                    ]
+                },
                 {},
             )
         ]

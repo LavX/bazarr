@@ -30,7 +30,7 @@ def test_silo_endpoints_use_unsaved_body_only(
     assert response.status_code == 200
     assert response.json.get("success", True) is True
     assert response.json.get("error_code") is None
-    assert records[-1]["path"] == "/unsaved/api/v1/libraries"
+    assert records[-1]["path"] == "/unsaved/api/v2/libraries"
     assert records[-1]["headers"]["Authorization"] == "Bearer synthetic-unsaved-key"
 
 

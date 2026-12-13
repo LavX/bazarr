@@ -1158,7 +1158,10 @@ def test_silo_confirms_the_content_id_it_builds(http_fixture, monkeypatch):
     from media_servers import links
 
     base, records = http_fixture(
-        [(404, b"", {}), (200, {"content_id": "movie-imdb-tt0017136"}, {})]
+        [
+            (200, {"items": []}, {}),
+            (200, {"items": [{"content_id": "movie-imdb-tt0017136"}]}, {}),
+        ]
     )
     _stub_row(monkeypatch)
     silo = snap("silo", "S", url=base, **SILO_A)
@@ -1167,8 +1170,8 @@ def test_silo_confirms_the_content_id_it_builds(http_fixture, monkeypatch):
         == f"{base}/item/movie-imdb-tt0017136"
     )
     assert [record["path"] for record in records] == [
-        "/api/v1/catalog/items/movie-tmdb-19",
-        "/api/v1/catalog/items/movie-imdb-tt0017136",
+        "/api/v2/admin/catalog/items?content_ids=movie-tmdb-19",
+        "/api/v2/admin/catalog/items?content_ids=movie-imdb-tt0017136",
     ]
     assert records[0]["headers"]["Authorization"] == "Bearer synthetic-key"
 
