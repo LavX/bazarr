@@ -46,6 +46,8 @@ from typing import Any, Callable, Mapping, Sequence
 
 from secret_store.scrub import scrub_text
 
+from ..service_spec import is_allowed_cache_volume_target
+
 logger = logging.getLogger(__name__)
 
 __all__ = [
@@ -102,6 +104,8 @@ _IMAGE_SEGMENT_RE = re.compile(r"[a-z0-9][a-z0-9._:-]*\Z")
 _ID = r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}"
 _CACHE_VOLUME_NAME_PAT = r"bazarr-plus-[0-9a-f]{8}-[a-z][a-z0-9_]{1,63}-cache"
 CACHE_VOLUME_NAME_RE = re.compile(rf"^{_CACHE_VOLUME_NAME_PAT}\Z")
+# The cache target the built-in legacy GPU specs use. Any target ``is_allowed_cache_volume_target`` accepts is
+# allowed; this set stays for callers that name the legacy target.
 ALLOWED_CACHE_VOLUME_TARGETS = frozenset({"/home/ubuntu/.cache/huggingface"})
 ALLOWED_GPU_DEVICES = frozenset({"/dev/dri", "/dev/kfd"})
 _RENDER_NODE_RE = re.compile(r"^/dev/dri/renderD[0-9]{1,6}\Z")
@@ -351,7 +355,7 @@ def is_valid_cache_volume_mount(mount: Any, *, strict_keys: bool = True) -> bool
         not isinstance(source, str)
         or CACHE_VOLUME_NAME_RE.fullmatch(source) is None
         or not isinstance(target, str)
-        or target not in ALLOWED_CACHE_VOLUME_TARGETS
+        or not is_allowed_cache_volume_target(target)
     ):
         return False
     if "ReadOnly" in mount and mount["ReadOnly"] is not None:
