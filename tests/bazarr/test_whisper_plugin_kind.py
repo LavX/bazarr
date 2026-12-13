@@ -601,77 +601,78 @@ def test_gpu_container_specs_audit_and_front_route_profile():
     assert fcfg.route_profile == "whisper_gpu"
 
 
-def test_managed_gpu_mode_standalone_direct_lease_and_async_pull(monkeypatch):
-    assert whisper_runtime._sanitize_config_patch(
-        {"api_mode": "managed_gpu", "gpu_service_id": "whisper_gpu_cuda"}
-    ) == {"api_mode": "managed_gpu", "gpu_service_id": "whisper_gpu_cuda"}
-    with pytest.raises(ValueError):
-        whisper_runtime._sanitize_config_patch({"gpu_service_id": "unknown_gpu"})
+def test_managed_gpu_mode_delegates_through_plugin_worker_with_lease(
+    monkeypatch, tmp_path
+):
+    """Managed GPU mode requires the WhisperAI plugin, opens a host lease, and delegates to call_transcriber."""
+    from flask import Flask
+    from flask_restx import Api
+    from api.whisper import api_ns_whisper
+    from subtitles import whisper_runtime
 
-    friendly = whisper_runtime._friendly_gpu_error(
-        RuntimeError(
-            'could not select device driver "nvidia" with capabilities: [[gpu]]'
-        ),
-        "whisper_gpu_cuda",
-    )
-    assert "NVIDIA Container Toolkit" in friendly
-    assert "Vulkan" in friendly
-
-    cuda_row = {
+    gpu_row = {
         "provider_id": "whisper_gpu_cuda",
         "kind": "service",
+        "enabled": True,
         "state": "active",
         "active_version": "0.9.0",
-        "enabled": True,
-        "manifest": {
-            "id": "whisper_gpu_cuda",
-            "kind": "service",
-            "runtime": {
-                "artifact": "oci",
-                "process": "daemon",
-                "image": "ghcr.io/speaches-ai/speaches",
-                "index_digest": "sha256:" + "1" * 64,
-            },
-        },
         "config": {},
     }
-    monkeypatch.setattr(
-        whisper_runtime, "_load_installations", lambda: {"whisper_gpu_cuda": cuda_row}
-    )
-    monkeypatch.setattr(
-        whisper_runtime,
-        "_effective_config_and_secrets",
-        lambda inst: (whisper_runtime._default_config_for_installation(inst), {}),
-    )
+    whisper_row = {
+        "provider_id": "whisper",
+        "kind": "transcriber",
+        "enabled": True,
+        "state": "active",
+        "active_version": "2.3.0",
+        "config": {"api_mode": "managed_gpu", "gpu_service_id": "whisper_gpu_cuda"},
+    }
+    gpu_status_unpulled = {
+        "managed_containers_available": True,
+        "managed_containers_reason": "",
+        "gpu_services": [
+            {
+                "id": "whisper_gpu_cuda",
+                "name": "Whisper GPU (NVIDIA CUDA)",
+                "capability": "whisper_gpu_cuda.v1",
+                "installed": True,
+                "enabled": True,
+                "active": True,
+                "ready": True,
+                "image_present": False,
+                "prepare": whisper_runtime._default_prepare_entry(
+                    "whisper_gpu_cuda", False
+                ),
+                "version": "0.9.0",
+            }
+        ],
+    }
     monkeypatch.setattr(
         whisper_runtime,
         "whisper_gpu_services_status",
-        lambda include_image_inspect=False: {
-            "managed_containers_available": True,
-            "managed_containers_reason": "",
-            "gpu_services": [
-                {
-                    "id": "whisper_gpu_cuda",
-                    "name": "Whisper GPU (NVIDIA CUDA)",
-                    "capability": "whisper_gpu_cuda.v1",
-                    "installed": True,
-                    "enabled": True,
-                    "active": True,
-                    "ready": True,
-                    "image_present": False,
-                    "prepare": whisper_runtime._default_prepare_entry(
-                        "whisper_gpu_cuda", False
-                    ),
-                    "version": "0.9.0",
-                }
-            ],
-        },
+        lambda include_image_inspect=False: gpu_status_unpulled,
+    )
+
+    # Without the WhisperAI plugin, GPU service alone is not available (must install WhisperAI).
+    monkeypatch.setattr(
+        whisper_runtime, "_load_installations", lambda: {"whisper_gpu_cuda": gpu_row}
     )
     assert whisper_runtime.whisper_plugin_installed() is True
+    avail_no_plugin = whisper_runtime.whisper_availability()
+    assert avail_no_plugin["available"] is False
+    assert avail_no_plugin["transcriber_plugin_installed"] is False
+    assert "WhisperAI plugin is required" in avail_no_plugin["reason"]
+
+    # With both WhisperAI and the GPU service installed, availability is True.
+    monkeypatch.setattr(
+        whisper_runtime,
+        "_load_installations",
+        lambda: {"whisper": whisper_row, "whisper_gpu_cuda": gpu_row},
+    )
     avail = whisper_runtime.whisper_availability()
     assert avail["available"] is True
-    assert avail["transcriber_plugin_installed"] is False
+    assert avail["transcriber_plugin_installed"] is True
 
+    # Pending pull returns immediately without invoking the worker.
     prep_calls: list[str | None] = []
 
     def fake_prepare(sid=None):
@@ -707,13 +708,15 @@ def test_managed_gpu_mode_standalone_direct_lease_and_async_pull(monkeypatch):
     assert pending_res["ok"] is False
     assert prep_calls == ["whisper_gpu_cuda"]
 
+    # Once image is ready, test / options / transcribe open the lease and delegate to call_transcriber.
     closed: list[bool] = []
+    worker_calls: list[tuple[str, dict, str | None]] = []
 
     class _FakeLease:
         service_id = "whisper_gpu_cuda"
 
         def url(self):
-            return "http://172.30.0.2:8080/l/secret-token/v1"
+            return "http://127.0.0.1:41888/l/secret-token/v1"
 
         def __enter__(self):
             return self
@@ -740,27 +743,52 @@ def test_managed_gpu_mode_standalone_direct_lease_and_async_pull(monkeypatch):
     monkeypatch.setattr(
         whisper_runtime, "_open_managed_gpu_lease", lambda _cfg: _FakeLease()
     )
-    monkeypatch.setattr(
-        whisper_runtime,
-        "_direct_gpu_fetch_models",
-        lambda url, timeout: [
-            {
-                "value": "Systran/faster-whisper-large-v3",
-                "label": "Systran/faster-whisper-large-v3",
+
+    def fake_call(op, params, **kw):
+        worker_calls.append((op, params, kw.get("endpoint_hint")))
+        if op == "test":
+            return {
+                "ok": True,
+                "api_mode": "managed_gpu",
+                "server": "Managed GPU Container (whisper_gpu_cuda)",
+                "models_count": 1,
+                "message": "Connected",
             }
-        ],
-    )
-    monkeypatch.setattr(
-        whisper_runtime, "_direct_probe_ffmpeg", lambda _p: "ffmpeg version 7.1"
-    )
+        if op == "options":
+            return [{"value": "Systran/faster-whisper-large-v3", "label": "Large-v3"}]
+        return {"content_b64": "", "empty": True}
+
+    monkeypatch.setattr(whisper_runtime, "call_transcriber", fake_call)
+
     ok_res = whisper_runtime.test_whisper_connection(
         {"config": {"api_mode": "managed_gpu", "gpu_service_id": "whisper_gpu_cuda"}}
     )
     assert ok_res["ok"] is True
     assert ok_res["pending"] is False
-    assert ok_res["api_mode"] == "managed_gpu"
+    assert ok_res["service_id"] == "whisper_gpu_cuda"
     assert ok_res["models_count"] == 1
-    assert closed == [True]
+
+    models = whisper_runtime.list_whisper_models(
+        {"config": {"api_mode": "managed_gpu", "gpu_service_id": "whisper_gpu_cuda"}}
+    )
+    assert models == [{"value": "Systran/faster-whisper-large-v3", "label": "Large-v3"}]
+
+    video = tmp_path / "movie.mkv"
+    video.write_bytes(b"video")
+    whisper_runtime.transcribe_video(str(video), "eng")
+
+    assert [c[0] for c in worker_calls] == ["test", "options", "transcribe"]
+    assert all(c[2] == "http://127.0.0.1:41888/l/secret-token/v1" for c in worker_calls)
+    assert (
+        worker_calls[2][1]["request"]["config"]["endpoint"]
+        == "http://127.0.0.1:41888/l/secret-token/v1"
+    )
+    assert closed == [True, True, True]
+    assert 41888 in whisper_runtime._ports_for_transcriber_op(
+        "transcribe",
+        {"api_mode": "managed_gpu"},
+        "http://127.0.0.1:41888/l/secret-token/v1",
+    )
 
     app = Flask(__name__)
     api = Api(app)
@@ -777,76 +805,6 @@ def test_managed_gpu_mode_standalone_direct_lease_and_async_pull(monkeypatch):
         ).status_code
         == 200
     )
-
-
-def test_direct_gpu_transcribe_forwards_vad_filter(monkeypatch, tmp_path):
-    """Managed GPU transcription must forward vad_filter ('true'/'false') to Speaches."""
-    video = tmp_path / "sample.mkv"
-    video.write_bytes(b"fake-video")
-    captured_bodies: list[bytes] = []
-
-    class _FakeLease:
-        service_id = "whisper_gpu_cuda"
-
-        def url(self):
-            return "http://127.0.0.1:41234/v1"
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *_exc):
-            return None
-
-    class _FakeResp:
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *_exc):
-            return None
-
-        def read(self, n=-1):
-            del n
-            return b"1\n00:00:00,000 --> 00:00:01,000\nHello\n"
-
-    class _FakeOpener:
-        def open(self, req, timeout=None):
-            del timeout
-            data = req.data
-            captured_bodies.append(
-                data if isinstance(data, (bytes, bytearray)) else b"".join(data)
-            )
-            return _FakeResp()
-
-    monkeypatch.setattr(
-        whisper_runtime,
-        "_direct_extract_audio",
-        lambda *_a, **_kw: ("audio.flac", "audio/flac", b"fLaC"),
-    )
-    monkeypatch.setattr(
-        whisper_runtime, "_open_managed_gpu_lease", lambda _cfg: _FakeLease()
-    )
-    monkeypatch.setattr(whisper_runtime, "_direct_http_opener", lambda: _FakeOpener())
-
-    whisper_runtime._direct_gpu_transcribe(
-        str(video),
-        "en",
-        audio_languages=["en"],
-        task="transcribe",
-        config={"api_mode": "managed_gpu", "vad_filter": True},
-        timeout=60,
-    )
-    whisper_runtime._direct_gpu_transcribe(
-        str(video),
-        "en",
-        audio_languages=["en"],
-        task="transcribe",
-        config={"api_mode": "managed_gpu", "vad_filter": False},
-        timeout=60,
-    )
-
-    assert len(captured_bodies) == 2
-    assert b'name="vad_filter"\r\n\r\ntrue\r\n' in captured_bodies[0]
-    assert b'name="vad_filter"\r\n\r\nfalse\r\n' in captured_bodies[1]
 
 
 def test_prepare_whisper_gpu_service_no_deadlock_while_pulling(monkeypatch):
@@ -1040,7 +998,7 @@ def test_canonical_whisper_settings_store_encryption_migration_and_availability_
     assert settings_file.is_file()
     assert "migrated-key-456" not in settings_file.read_text(encoding="utf-8")
 
-    # Availability fallback when whisper transcriber is disabled but GPU service is live+ready
+    # When whisper transcriber is disabled, even managed_gpu is unavailable until whisper is re-enabled
     settings_file.write_text(
         json.dumps({"api_mode": "managed_gpu", "gpu_service_id": "whisper_gpu_cuda"}),
         encoding="utf-8",
@@ -1051,9 +1009,18 @@ def test_canonical_whisper_settings_store_encryption_migration_and_availability_
         "_load_installations",
         lambda: {"whisper": disabled_whisper, "whisper_gpu_cuda": cuda_row},
     )
+    avail_disabled = whisper_runtime.whisper_availability()
+    assert avail_disabled["available"] is False
+
+    # Re-enabling whisper makes managed_gpu available when GPU service is live+ready
+    monkeypatch.setattr(
+        whisper_runtime,
+        "_load_installations",
+        lambda: {"whisper": legacy_whisper_row, "whisper_gpu_cuda": cuda_row},
+    )
     avail = whisper_runtime.whisper_availability()
     assert avail["available"] is True
-    assert avail["plugin_id"] == "whisper_gpu_cuda"
+    assert avail["plugin_id"] == "whisper"
 
     # Unavailable when managed_containers_available is False or ready is False
     monkeypatch.setattr(
@@ -1110,265 +1077,6 @@ def test_canonical_whisper_settings_store_encryption_migration_and_availability_
     )
     unavail_ready = whisper_runtime.whisper_availability()
     assert unavail_ready["available"] is False
-
-
-def test_gpu_model_defaults_auto_install_on_404_and_vulkan_params(
-    monkeypatch, tmp_path
-):
-    import io
-    import urllib.error
-
-    assert (
-        whisper_runtime._default_gpu_model("whisper_gpu_cuda")
-        == "deepdml/faster-whisper-large-v3-turbo-ct2"
-    )
-    assert (
-        whisper_runtime._default_gpu_model("whisper_gpu_vulkan")
-        == "handy-computer/whisper-large-v3-turbo-gguf"
-    )
-
-    video = tmp_path / "clip.mkv"
-    video.write_bytes(b"fake")
-    requests_seen: list[tuple[str, str, bytes]] = []
-    progress_msgs: list[str] = []
-
-    class _FakeLease:
-        def __init__(self, sid):
-            self.service_id = sid
-
-        def url(self):
-            return "http://127.0.0.1:41234/v1"
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *_exc):
-            return None
-
-    class _FakeResp:
-        def __init__(self, payload: bytes):
-            self._payload = payload
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *_exc):
-            return None
-
-        def read(self, n=-1):
-            return self._payload if n < 0 else self._payload[:n]
-
-    attempt_count = {"transcribe": 0}
-
-    class _AutoInstallOpener:
-        def open(self, req, timeout=None):
-            del timeout
-            raw = (
-                req.data
-                if isinstance(req.data, (bytes, bytearray))
-                else b"".join(req.data)
-            )
-            requests_seen.append((req.get_method(), req.full_url, bytes(raw)))
-            if req.full_url.endswith("/audio/transcriptions"):
-                attempt_count["transcribe"] += 1
-                if attempt_count["transcribe"] == 1:
-                    raise urllib.error.HTTPError(
-                        req.full_url,
-                        404,
-                        "Not Found",
-                        hdrs=None,  # type: ignore[arg-type]
-                        fp=io.BytesIO(
-                            b'{"detail":"Model is not installed locally. You can download the model using POST /v1/models"}'
-                        ),
-                    )
-                return _FakeResp(b"1\n00:00:00,000 --> 00:00:02,000\nAuto installed\n")
-            if "/models/" in req.full_url:
-                return _FakeResp(b'{"status":"downloaded"}')
-            raise AssertionError(f"Unexpected URL: {req.full_url}")
-
-    monkeypatch.setattr(
-        whisper_runtime,
-        "_direct_extract_audio",
-        lambda *_a, **_kw: ("audio.flac", "audio/flac", b"fLaC"),
-    )
-    monkeypatch.setattr(
-        whisper_runtime,
-        "_open_managed_gpu_lease",
-        lambda _cfg: _FakeLease("whisper_gpu_cuda"),
-    )
-    monkeypatch.setattr(
-        whisper_runtime, "_direct_http_opener", lambda: _AutoInstallOpener()
-    )
-
-    res = whisper_runtime._direct_gpu_transcribe(
-        str(video),
-        "eng",
-        audio_languages=["English"],
-        task=None,
-        config={"api_mode": "managed_gpu"},
-        timeout=120,
-        on_progress=lambda p: progress_msgs.append(str(p.get("message") or "")),
-    )
-    assert res["model"] == "deepdml/faster-whisper-large-v3-turbo-ct2"
-    assert res["task"] == "transcribe"
-    assert res["input_language"] == "en"
-    assert attempt_count["transcribe"] == 2
-    assert any(
-        m == "POST"
-        and url.endswith("/v1/models/deepdml/faster-whisper-large-v3-turbo-ct2")
-        for m, url, _ in requests_seen
-    )
-    assert any(
-        "Downloading GPU model (deepdml/faster-whisper-large-v3-turbo-ct2)..." in msg
-        for msg in progress_msgs
-    )
-
-    # Vulkan: omits vad_filter and sets without_timestamps=false for faster-whisper models
-    vk_bodies: list[bytes] = []
-
-    class _VulkanOpener:
-        def open(self, req, timeout=None):
-            del timeout
-            raw = (
-                req.data
-                if isinstance(req.data, (bytes, bytearray))
-                else b"".join(req.data)
-            )
-            vk_bodies.append(bytes(raw))
-            return _FakeResp(b"1\n00:00:00,000 --> 00:00:01,000\nVulkan ok\n")
-
-    monkeypatch.setattr(
-        whisper_runtime,
-        "_open_managed_gpu_lease",
-        lambda _cfg: _FakeLease("whisper_gpu_vulkan"),
-    )
-    monkeypatch.setattr(whisper_runtime, "_direct_http_opener", lambda: _VulkanOpener())
-    whisper_runtime._direct_gpu_transcribe(
-        str(video),
-        "hun",
-        audio_languages=["Hungarian"],
-        task="transcribe",
-        config={
-            "api_mode": "managed_gpu",
-            "model": "Systran/faster-whisper-large-v3",
-            "vad_filter": True,
-        },
-        timeout=120,
-    )
-    assert len(vk_bodies) == 1
-    assert b'name="vad_filter"' not in vk_bodies[0]
-    assert b'name="without_timestamps"\r\n\r\nfalse\r\n' in vk_bodies[0]
-    assert b'name="language"\r\n\r\nhu\r\n' in vk_bodies[0]
-
-
-def test_resolve_safe_ffmpeg_rejects_arbitrary_binaries(tmp_path):
-    with pytest.raises(whisper_runtime.WhisperRuntimeError) as exc_sh:
-        whisper_runtime._resolve_safe_ffmpeg("/bin/sh")
-    assert exc_sh.value.code == "invalid_config"
-    assert exc_sh.value.status_code == 400
-
-    # Symlink named ffmpeg pointing to a non-ffmpeg binary must be rejected
-    fake_sh = tmp_path / "sh"
-    fake_sh.write_text("#!/bin/sh\n", encoding="utf-8")
-    fake_sh.chmod(0o755)
-    bad_link = tmp_path / "ffmpeg"
-    bad_link.symlink_to(fake_sh)
-    with pytest.raises(whisper_runtime.WhisperRuntimeError) as exc_link:
-        whisper_runtime._resolve_safe_ffmpeg(str(bad_link))
-    assert exc_link.value.status_code == 400
-
-    # Relative path rejected in both sanitizer and resolver
-    with pytest.raises(ValueError):
-        whisper_runtime._sanitize_config_patch({"ffmpeg_path": "./ffmpeg"})
-    with pytest.raises(ValueError):
-        whisper_runtime._sanitize_config_patch({"ffmpeg_path": "/bin/sh"})
-
-    # Regular executable named ffmpeg is accepted
-    real_dir = tmp_path / "bin"
-    real_dir.mkdir()
-    good_ff = real_dir / "ffmpeg"
-    good_ff.write_text("#!/bin/sh\necho ffmpeg version 7.1\n", encoding="utf-8")
-    good_ff.chmod(0o755)
-    assert whisper_runtime._resolve_safe_ffmpeg(str(good_ff)) == str(good_ff)
-
-
-def test_normalize_whisper_language_and_turbo_parakeet_translate_guard(tmp_path):
-    expected = {
-        "eng": "en",
-        "hun": "hu",
-        "fra": "fr",
-        "deu": "de",
-        "fre": "fr",
-        "ger": "de",
-        "dut": "nl",
-        "cze": "cs",
-        "chi": "zh",
-        "rum": "ro",
-        "slo": "sk",
-        "gre": "el",
-        "alb": "sq",
-        "arm": "hy",
-        "baq": "eu",
-        "bur": "my",
-        "geo": "ka",
-        "ice": "is",
-        "mac": "mk",
-        "mao": "mi",
-        "may": "ms",
-        "per": "fa",
-        "tib": "bo",
-        "wel": "cy",
-        "pob": "pt",
-        "pb": "pt",
-        "zht": "zh",
-        "zhe": "zh",
-        "zt": "zh",
-        "spl": "es",
-        "mx": "es",
-        "ea": "es",
-        "nb": "no",
-        "English": "en",
-        "Hungarian": "hu",
-        "Brazilian Portuguese": "pt",
-        "en-US": "en",
-    }
-    for raw, code in expected.items():
-        assert whisper_runtime._normalize_whisper_language(raw) == code, raw
-
-    video = tmp_path / "movie.mkv"
-    video.write_bytes(b"video")
-
-    # Turbo translate must be rejected with HTTP 400 invalid_config
-    with pytest.raises(whisper_runtime.WhisperRuntimeError) as exc_turbo:
-        whisper_runtime._direct_gpu_transcribe(
-            str(video),
-            "eng",
-            audio_languages=["Japanese"],
-            task=None,
-            config={
-                "api_mode": "managed_gpu",
-                "model": "deepdml/faster-whisper-large-v3-turbo-ct2",
-            },
-            timeout=60,
-        )
-    assert exc_turbo.value.code == "invalid_config"
-    assert exc_turbo.value.status_code == 400
-
-    # Parakeet translate must also be rejected with HTTP 400 invalid_config
-    with pytest.raises(whisper_runtime.WhisperRuntimeError) as exc_para:
-        whisper_runtime._direct_gpu_transcribe(
-            str(video),
-            "en",
-            audio_languages=["fr"],
-            task="translate",
-            config={
-                "api_mode": "managed_gpu",
-                "model": "handy-computer/parakeet-tdt-0.6b-v3-gguf",
-            },
-            timeout=60,
-        )
-    assert exc_para.value.code == "invalid_config"
-    assert exc_para.value.status_code == 400
 
 
 def test_transcriber_enforcement_sandbox_ports_and_concurrency(monkeypatch, tmp_path):
@@ -1564,159 +1272,6 @@ def test_transcriber_enforcement_sandbox_ports_and_concurrency(monkeypatch, tmp_
     assert max_seen == 1
 
 
-def test_streaming_multipart_opus_fallback_cancel_and_srt_validation(
-    monkeypatch, tmp_path
-):
-    import http.server
-    import threading
-    import urllib.request
-
-    # 1. Real localhost HTTP server streaming multipart body from disk
-    audio_file = tmp_path / "audio.flac"
-    audio_file.write_bytes(b"fLaC" + b"A" * (128 * 1024))
-    received_bytes: list[bytes] = []
-    received_length: list[int] = []
-
-    class _Handler(http.server.BaseHTTPRequestHandler):
-        def do_POST(self):
-            length = int(self.headers.get("Content-Length") or "0")
-            received_length.append(length)
-            received_bytes.append(self.rfile.read(length))
-            self.send_response(200)
-            self.end_headers()
-            self.wfile.write(b"1\n00:00:00,000 --> 00:00:01,000\nStreamed ok\n")
-
-        def log_message(self, *_args):
-            pass
-
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
-    port = server.server_address[1]
-    srv_thread = threading.Thread(target=server.serve_forever, daemon=True)
-    srv_thread.start()
-    try:
-        body = whisper_runtime._StreamingMultipartBody(
-            {"model": "test-model", "response_format": "srt"},
-            file_field="file",
-            filename="audio.flac",
-            mime_type="audio/flac",
-            file_source=audio_file,
-        )
-        req = urllib.request.Request(
-            f"http://127.0.0.1:{port}/v1/audio/transcriptions",
-            data=body,  # type: ignore[arg-type]
-            headers={
-                "Content-Type": body.content_type,
-                "Content-Length": str(len(body)),
-            },
-            method="POST",
-        )
-        with whisper_runtime._direct_http_opener().open(req, timeout=10) as resp:
-            out = whisper_runtime._read_bounded_response(resp)
-        assert b"-->" in out
-        assert received_length == [len(body)]
-        assert b"fLaC" + b"A" * 1024 in received_bytes[0]
-    finally:
-        server.shutdown()
-        server.server_close()
-
-    # 2. SRT validation rejects JSON/HTML HTTP 200 bodies
-    with pytest.raises(whisper_runtime.WhisperRuntimeError) as exc_json:
-        whisper_runtime._validate_srt_response(b'{"error":"bad gateway"}')
-    assert exc_json.value.status_code == 502
-
-    with pytest.raises(whisper_runtime.WhisperRuntimeError) as exc_html:
-        whisper_runtime._validate_srt_response(b"<html><body>502</body></html>")
-    assert exc_html.value.status_code == 502
-
-    # Empty response is allowed (no speech detected)
-    whisper_runtime._validate_srt_response(b"")
-    whisper_runtime._validate_srt_response(b"   \n")
-
-    # 3. _direct_select_audio_stream chooses matching language stream
-    fake_probe_out = json.dumps(
-        {
-            "streams": [
-                {
-                    "index": 1,
-                    "tags": {"language": "jpn"},
-                    "disposition": {"default": 1},
-                },
-                {
-                    "index": 2,
-                    "tags": {"language": "fre"},
-                    "disposition": {"default": 0},
-                },
-            ]
-        }
-    )
-    monkeypatch.setattr(
-        whisper_runtime, "_resolve_safe_ffprobe", lambda _ff: "/usr/bin/ffprobe"
-    )
-    monkeypatch.setattr(
-        whisper_runtime.subprocess,
-        "run",
-        lambda *_a, **_kw: SimpleNamespace(
-            returncode=0, stdout=fake_probe_out, stderr=""
-        ),
-    )
-    assert (
-        whisper_runtime._direct_select_audio_stream(
-            "/media/demo.mkv", "/usr/bin/ffmpeg", preferred_languages=["fr"]
-        )
-        == 2
-    )
-
-    # 4. _direct_extract_audio re-extracts as OGG Opus when output exceeds limit
-    extracted_cmds: list[list[str]] = []
-
-    class _FakePopen:
-        def __init__(self, cmd, **_kw):
-            extracted_cmds.append(list(cmd))
-            out_path = Path(cmd[-1])
-            if out_path.suffix == ".flac":
-                out_path.write_bytes(b"X" * 2048)
-            else:
-                out_path.write_bytes(b"OggS" + b"Y" * 128)
-            self.returncode = 0
-
-        def poll(self):
-            return self.returncode
-
-        def terminate(self):
-            self.returncode = -15
-
-        def kill(self):
-            self.returncode = -9
-
-        def wait(self, timeout=None):
-            del timeout
-            return self.returncode
-
-    monkeypatch.setattr(whisper_runtime, "_MAX_DIRECT_AUDIO_BYTES", 1024)
-    monkeypatch.setattr(
-        whisper_runtime, "_resolve_safe_ffmpeg", lambda _p: "/usr/bin/ffmpeg"
-    )
-    monkeypatch.setattr(
-        whisper_runtime, "_direct_select_audio_stream", lambda *_a, **_kw: 2
-    )
-    monkeypatch.setattr(whisper_runtime.subprocess, "Popen", _FakePopen)
-
-    work_dir = tmp_path / "extract_work"
-    fname, mime, out_path = whisper_runtime._direct_extract_audio(
-        str(tmp_path / "v.mkv"),
-        "ffmpeg",
-        audio_format="flac",
-        timeout_seconds=60,
-        work_dir=work_dir,
-    )
-    assert fname == "audio.ogg"
-    assert mime == "audio/ogg"
-    assert out_path.is_file()
-    assert len(extracted_cmds) == 2
-    assert "-map" in extracted_cmds[0] and "0:2" in extracted_cmds[0]
-    assert "libopus" in extracted_cmds[1]
-
-
 def test_gpu_prepare_invalidation_draft_validation_and_fast_status(
     monkeypatch, tmp_path
 ):
@@ -1870,13 +1425,7 @@ def test_gpu_prepare_invalidation_draft_validation_and_fast_status(
         )
     assert exc_unpulled.value.status_code == 503
 
-    # 6. _direct_gpu_test calls _direct_probe_ffmpeg only ONCE on pending branch
-    probe_calls: list[str] = []
-    monkeypatch.setattr(
-        whisper_runtime,
-        "_direct_probe_ffmpeg",
-        lambda p: probe_calls.append(p) or "ffmpeg version 7.1",
-    )
+    # 6. test_whisper_connection returns pending=True immediately while GPU image is pulling
     monkeypatch.setattr(
         whisper_runtime,
         "prepare_whisper_gpu_service",
@@ -1887,11 +1436,16 @@ def test_gpu_prepare_invalidation_draft_validation_and_fast_status(
             }
         },
     )
-    pending = whisper_runtime._direct_gpu_test(
-        {"gpu_service_id": "whisper_gpu_cuda", "ffmpeg_path": "ffmpeg"}, 30
+    pending = whisper_runtime.test_whisper_connection(
+        {
+            "config": {
+                "api_mode": "managed_gpu",
+                "gpu_service_id": "whisper_gpu_cuda",
+                "ffmpeg_path": "ffmpeg",
+            }
+        }
     )
     assert pending["pending"] is True
-    assert len(probe_calls) == 1
 
     # 7. status.py fallback includes transcriber_plugin_installed: False
     monkeypatch.setattr(
@@ -2010,53 +1564,6 @@ def test_codex_review_regressions(monkeypatch, tmp_path):
     # 3. Gemini fence cleaner strips trailing newline after closing fence
     assert _clean_json_string('```json\n[{"index": 1}]\n```\n') == '[{"index": 1}]'
 
-    # 4. Audio stream picker ranks preferred language ahead of default disposition
-    monkeypatch.setattr(whisper_runtime, "_resolve_safe_ffprobe", lambda _p: "ffprobe")
-    monkeypatch.setattr(
-        whisper_runtime.subprocess,
-        "run",
-        lambda *_a, **_kw: SimpleNamespace(
-            returncode=0,
-            stdout=json.dumps(
-                {
-                    "streams": [
-                        {
-                            "index": 0,
-                            "tags": {"language": "eng"},
-                            "disposition": {"default": 1},
-                        },
-                        {
-                            "index": 1,
-                            "tags": {"language": "fra"},
-                            "disposition": {"default": 0},
-                        },
-                    ]
-                }
-            ),
-        ),
-    )
-    assert (
-        whisper_runtime._direct_select_audio_stream(
-            str(video), "ffmpeg", preferred_languages=["fr", "en"]
-        )
-        == 1
-    )
-
-    # 5. Direct GPU transcribe rejects non-English target absent from audio tracks
-    with pytest.raises(whisper_runtime.WhisperRuntimeError) as exc_lang:
-        whisper_runtime._direct_gpu_transcribe(
-            str(video),
-            "fra",
-            audio_languages=["eng"],
-            task=None,
-            config={
-                "api_mode": "managed_gpu",
-                "model": "Systran/faster-whisper-large-v3",
-            },
-            timeout=60,
-        )
-    assert exc_lang.value.code == "unsupported_language"
-
     # 6. _config_owner_installation picks active GPU service when transcriber is disabled
     monkeypatch.setattr(
         whisper_runtime,
@@ -2097,254 +1604,3 @@ def test_codex_review_regressions(monkeypatch, tmp_path):
     (payload / backup_mod.WHISPER_SETTINGS_ARCHIVE_NAME).unlink()
     backup_mod._restore_whisper_settings(payload)
     assert not (cfg_dir / backup_mod.WHISPER_SETTINGS_ARCHIVE_NAME).exists()
-
-
-def test_direct_gpu_cancel_tears_down_in_flight_socket_before_headers(
-    monkeypatch, tmp_path
-):
-    """Cancelling while the GPU server is still transcribing (pre-headers) must abort the TCP socket."""
-    import http.server
-    import select
-    import threading
-    import time
-
-    request_arrived = threading.Event()
-    client_disconnected = threading.Event()
-    release_server = threading.Event()
-
-    class _SlowGpuHandler(http.server.BaseHTTPRequestHandler):
-        def log_message(self, format, *args):
-            del format, args
-
-        def do_POST(self):
-            content_length = int(self.headers.get("Content-Length") or "0")
-            if content_length:
-                self.rfile.read(content_length)
-            request_arrived.set()
-            # Block before sending headers (mimics Speaches/transcribe.cpp mid-transcription),
-            # watching for peer FIN/RST on the socket.
-            deadline = time.monotonic() + 10.0
-            while not release_server.is_set() and time.monotonic() < deadline:
-                readable, _, _ = select.select([self.connection], [], [], 0.05)
-                if readable:
-                    try:
-                        peek = self.connection.recv(1)
-                    except OSError:
-                        peek = b""
-                    if peek == b"":
-                        client_disconnected.set()
-                        return
-            if not client_disconnected.is_set():
-                self.send_response(200)
-                self.end_headers()
-
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _SlowGpuHandler)
-    port = server.server_address[1]
-    srv_thread = threading.Thread(target=server.serve_forever, daemon=True)
-    srv_thread.start()
-
-    try:
-        video = tmp_path / "clip.mkv"
-        video.write_bytes(b"00")
-        cancelled = threading.Event()
-
-        class _LoopbackLease:
-            service_id = "whisper_gpu_cuda"
-
-            def __enter__(self):
-                return self
-
-            def __exit__(self, *exc):
-                return False
-
-            def url(self):
-                return f"http://127.0.0.1:{port}/v1"
-
-        monkeypatch.setattr(
-            whisper_runtime,
-            "_direct_extract_audio",
-            lambda *_a, **_kw: ("audio.flac", "audio/flac", b"fLaC"),
-        )
-        monkeypatch.setattr(
-            whisper_runtime, "_open_managed_gpu_lease", lambda _cfg: _LoopbackLease()
-        )
-
-        def _trigger_cancel() -> None:
-            if request_arrived.wait(5.0):
-                cancelled.set()
-
-        canceller = threading.Thread(target=_trigger_cancel, daemon=True)
-        canceller.start()
-
-        started = time.monotonic()
-        with pytest.raises(whisper_runtime.WhisperRuntimeError) as exc_info:
-            whisper_runtime._direct_gpu_transcribe(
-                str(video),
-                "eng",
-                audio_languages=["eng"],
-                task="transcribe",
-                config={
-                    "api_mode": "managed_gpu",
-                    "model": "Systran/faster-whisper-large-v3",
-                },
-                timeout=30,
-                cancel_check=cancelled.is_set,
-            )
-        elapsed = time.monotonic() - started
-        assert exc_info.value.code == "cancelled"
-        assert exc_info.value.status_code == 499
-        assert elapsed < 5.0
-        assert client_disconnected.wait(2.0), (
-            "Server did not observe socket teardown after cancellation"
-        )
-    finally:
-        release_server.set()
-        server.shutdown()
-        server.server_close()
-
-
-def test_direct_gpu_auto_model_download_is_cancellable(tmp_path, monkeypatch):
-    import io
-    import urllib.error
-
-    from subtitles import whisper_runtime
-
-    video = tmp_path / "movie.mkv"
-    video.write_bytes(b"vid")
-    cancellable_urls: list[str] = []
-
-    class _FakeLease:
-        service_id = "whisper_gpu_cuda"
-
-        def url(self):
-            return "http://127.0.0.1:9999/v1"
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *_a):
-            return False
-
-    def _fake_cancellable(req, **_kw):
-        cancellable_urls.append(req.full_url)
-        if req.full_url.endswith("/audio/transcriptions"):
-            raise urllib.error.HTTPError(
-                req.full_url,
-                404,
-                "Not Found",
-                hdrs=None,  # type: ignore[arg-type]
-                fp=io.BytesIO(
-                    b'{"detail":"Model is not installed locally. You can download the model using POST /v1/models"}'
-                ),
-            )
-        if "/models/" in req.full_url:
-            raise whisper_runtime.WhisperRuntimeError(
-                "WhisperAI transcription cancelled.",
-                code="cancelled",
-                status_code=499,
-            )
-        raise AssertionError(f"Unexpected URL: {req.full_url}")
-
-    monkeypatch.setattr(
-        whisper_runtime,
-        "_direct_extract_audio",
-        lambda *_a, **_kw: ("audio.flac", "audio/flac", b"fLaC"),
-    )
-    monkeypatch.setattr(
-        whisper_runtime,
-        "_open_managed_gpu_lease",
-        lambda _cfg: _FakeLease(),
-    )
-    monkeypatch.setattr(
-        whisper_runtime,
-        "_open_cancellable_request",
-        _fake_cancellable,
-    )
-    monkeypatch.setattr(
-        whisper_runtime,
-        "_direct_http_opener",
-        lambda: (_ for _ in ()).throw(
-            AssertionError("model download bypassed _open_cancellable_request")
-        ),
-    )
-
-    with pytest.raises(whisper_runtime.WhisperRuntimeError) as exc_info:
-        whisper_runtime._direct_gpu_transcribe(
-            str(video),
-            "eng",
-            audio_languages=["eng"],
-            task="transcribe",
-            config={"api_mode": "managed_gpu"},
-            timeout=60,
-            cancel_check=lambda: False,
-        )
-
-    assert exc_info.value.code == "cancelled"
-    assert exc_info.value.status_code == 499
-    assert any("/models/" in url for url in cancellable_urls)
-
-
-def test_open_cancellable_request_cancels_promptly_when_body_stalls():
-    import http.server
-    import threading
-    import time
-    import urllib.request
-
-    from subtitles import whisper_runtime
-
-    headers_sent = threading.Event()
-    release_server = threading.Event()
-
-    class _StalledBodyHandler(http.server.BaseHTTPRequestHandler):
-        protocol_version = "HTTP/1.1"
-
-        def log_message(self, *_args):
-            pass
-
-        def do_POST(self):
-            self.send_response(200)
-            self.send_header("Content-Type", "text/plain")
-            self.send_header("Content-Length", "1024")
-            self.end_headers()
-            self.wfile.write(b"partial")
-            self.wfile.flush()
-            headers_sent.set()
-            release_server.wait(5.0)
-
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _StalledBodyHandler)
-    port = server.server_address[1]
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    cancel_flag = threading.Event()
-
-    def _trigger_cancel():
-        headers_sent.wait(2.0)
-        time.sleep(0.05)
-        cancel_flag.set()
-
-    canceller = threading.Thread(target=_trigger_cancel, daemon=True)
-    canceller.start()
-    started = time.monotonic()
-    try:
-        req = urllib.request.Request(
-            f"http://127.0.0.1:{port}/v1/audio/transcriptions",
-            data=b"hello",
-            method="POST",
-        )
-        with pytest.raises(whisper_runtime.WhisperRuntimeError) as exc_info:
-            whisper_runtime._open_cancellable_request(
-                req,
-                req_timeout=5.0,
-                service_id="whisper_gpu_cuda",
-                cancel_check=cancel_flag.is_set,
-                remaining_seconds=lambda: 5.0,
-            )
-        elapsed = time.monotonic() - started
-        assert exc_info.value.code == "cancelled"
-        assert elapsed < 1.5, (
-            f"stalled body cancellation waited for socket timeout ({elapsed:.2f}s)"
-        )
-    finally:
-        release_server.set()
-        server.shutdown()
-        server.server_close()

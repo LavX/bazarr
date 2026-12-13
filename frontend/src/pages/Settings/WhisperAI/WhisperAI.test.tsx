@@ -1282,9 +1282,7 @@ describe("WhisperAI dynamic Settings route and page", () => {
     await user.click(modeSelect);
     await user.click(await screen.findByText(/Built-in Local Whisper/i));
 
-    expect(
-      await screen.findByText(/WhisperAI Plugin Needed for This Mode/i),
-    ).toBeVisible();
+    expect(await screen.findByText(/WhisperAI Plugin Required/i)).toBeVisible();
     expect(screen.getByRole("button", { name: /^Save$/i })).toBeDisabled();
     expect(
       screen.getByRole("button", { name: /Test Local Engine/i }),

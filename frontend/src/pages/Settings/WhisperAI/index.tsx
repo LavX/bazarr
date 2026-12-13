@@ -400,7 +400,7 @@ const SettingsWhisperAIView: FunctionComponent = () => {
   const isManagedGpuMode = config.api_mode === "managed_gpu";
   const isOpenAiMode = config.api_mode === "openai_compatible";
   const transcriberInstalled = data?.transcriber_plugin_installed !== false;
-  const nonGpuBlocked = !transcriberInstalled && !isManagedGpuMode;
+  const nonGpuBlocked = !transcriberInstalled;
 
   const { data: liveGpuStatus } = useWhisperGpuStatus(
     config.gpu_service_id || undefined,
@@ -1118,14 +1118,13 @@ const SettingsWhisperAIView: FunctionComponent = () => {
                   : "Connect to a remote GPU server (NVIDIA CUDA via speaches:latest-cuda or whisper-asr-webservice:latest-gpu, AMD/Intel via whisper.cpp Vulkan/ROCm/OpenVINO, or cloud APIs like Groq/OpenAI)."}
           </Message>
 
-          {!transcriberInstalled && !isManagedGpuMode && (
-            <Alert color="blue" title="WhisperAI Plugin Needed for This Mode">
+          {!transcriberInstalled && (
+            <Alert color="blue" title="WhisperAI Plugin Required">
               <Stack gap="xs">
                 <Text size="sm">
-                  You currently have a standalone GPU container plugin
-                  installed. Managed GPU Container mode works out of the box;
-                  install the WhisperAI plugin from Plugin Hub if you also want
-                  local CPU or external server modes.
+                  Install the WhisperAI plugin from Plugin Hub to run
+                  transcription (including Managed GPU Container mode, local CPU
+                  engines, and external Whisper servers).
                 </Text>
                 <Group>
                   <Button
@@ -1774,7 +1773,8 @@ const SettingsWhisperAIView: FunctionComponent = () => {
                   loading={modelsMutation.isPending}
                   disabled={
                     isManagedGpuMode
-                      ? !activeGpuService ||
+                      ? nonGpuBlocked ||
+                        !activeGpuService ||
                         gpuImageMissing ||
                         isGpuBusy ||
                         managedContainersAvailable === false
