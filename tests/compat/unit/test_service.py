@@ -29,7 +29,11 @@ def test_title_search_cache_is_separate_from_hub_and_title_year_context():
     assert title != build_key(*args, query="1917", matching_mode="title", year=2020)
 
 
-def test_pool_restoration_is_opt_in_lazy_and_preserves_discards(monkeypatch):
+def test_pool_restoration_is_opt_in_lazy_and_preserves_discards_the_gate_upholds(
+    monkeypatch,
+):
+    import datetime as dt
+    from app import get_providers
     from app.config import settings
     from provider_hub.registry import HubProxyProvider
     from subliminal_patch.extensions import provider_registry
@@ -51,7 +55,19 @@ def test_pool_restoration_is_opt_in_lazy_and_preserves_discards(monkeypatch):
     )
     monkeypatch.setattr(service, "get_provider_language_hook", lambda: None)
     pool = service._get_compat_pool()
+    # Discarded with the backoff its failure recorded, which is still running.
     pool.discarded_providers.add(names[1])
+    monkeypatch.setattr(
+        get_providers,
+        "tp",
+        {
+            names[1]: (
+                "RuntimeError",
+                dt.datetime.now() + dt.timedelta(minutes=10),
+                "10 minutes",
+            )
+        },
+    )
     available.extend(names)
     settings.general.enabled_providers = list(available)
     # Legacy Hub acquisition does not reconcile or initialize any providers.
@@ -347,6 +363,84 @@ def test_the_throttled_provider_really_stops_receiving_requests(monkeypatch, tmp
         "tt0133093", None, None, [Language("eng")], "movie", timeout_seconds=8
     )
     assert len(asked) == 1, "a provider serving out its backoff was asked again"
+
+
+def test_a_provider_discarded_by_a_failed_download_is_searched_again_once_its_backoff_ends(
+    monkeypatch, tmp_path
+):
+    """A failed download discards the provider as well as recording its
+    backoff. This pool is never update()d, the only thing that lifted a
+    discard, so the provider stayed out of every search until a restart: its
+    ten minutes ran out and the provider list called it healthy while no
+    search asked it again."""
+    import datetime as dt
+    from app import get_providers
+    from app.config import settings
+    from provider_hub.registry import HubProxyProvider
+    from subliminal.video import Movie
+    from subliminal_patch.extensions import provider_registry
+    from subzero.language import Language
+
+    asked = []
+    name = "compat_discarded_download"
+    cls = type(
+        "DiscardedDownloadFixtureProvider",
+        (HubProxyProvider,),
+        {
+            "provider_name": name,
+            "languages": {Language("eng")},
+            "list_subtitles": lambda self, video, languages: asked.append(video) or [],
+        },
+    )
+    monkeypatch.setitem(provider_registry, name, cls)
+    pool = _isolated_compat_pool(monkeypatch, tmp_path, [name])
+    monkeypatch.setattr(settings.compat_endpoint, "serve_local_subs", False)
+    monkeypatch.setattr(
+        service,
+        "_build_video",
+        lambda *args, **kwargs: Movie(
+            "/no/such/file.mkv", "The Matrix", imdb_id="tt0133093"
+        ),
+    )
+
+    def fanout():
+        service._do_fanout(
+            "tt0133093", None, None, [Language("eng")], "movie", timeout_seconds=8
+        )
+
+    # What download_subtitle leaves behind when the provider raises.
+    pool.discarded_providers.add(name)
+    get_providers.tp[name] = (
+        "APIThrottled",
+        dt.datetime.now() + dt.timedelta(minutes=10),
+        "10 minutes",
+    )
+    fanout()
+    assert asked == [], "a provider serving out its backoff was asked"
+    assert name in pool.discarded_providers
+
+    get_providers.tp[name] = (
+        "APIThrottled",
+        dt.datetime.now() - dt.timedelta(seconds=1),
+        "10 minutes",
+    )
+    fanout()
+    assert len(asked) == 1, "the provider stayed discarded after its backoff ended"
+    assert name not in pool.discarded_providers
+
+
+def test_a_discard_a_disabled_provider_left_is_not_lifted(monkeypatch, tmp_path):
+    """Only the gate lifts a discard: a provider the user switched off keeps it."""
+    from app.config import settings
+
+    name = _fixture_provider(
+        monkeypatch, "compat_discarded_disabled", RuntimeError("upstream returned 500")
+    )
+    pool = _isolated_compat_pool(monkeypatch, tmp_path, [name])
+    pool.discarded_providers.add(name)
+    monkeypatch.setattr(settings.general, "disabled_providers", [name])
+    assert service._get_compat_pool(restore_available=True) is pool
+    assert name in pool.discarded_providers
 
 
 def test_a_search_in_flight_cannot_re_throttle_credentials_that_were_just_corrected(

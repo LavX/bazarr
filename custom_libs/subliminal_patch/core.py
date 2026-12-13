@@ -1079,6 +1079,34 @@ class SZProviderPool(ProviderPool):
             if not preserve_discard:
                 self.discarded_providers.discard(name)
 
+    def readmit_discarded(self):
+        """Lift the discards of the providers the adoption gate admits again, and return their names.
+
+        A discard is meant to last one run: the library pools lift it on the next ``update``. A pool that is
+        never updated keeps it for its whole life instead, long after the backoff that came with it ran out.
+        The gate decides, so a provider still serving out a backoff, disabled or withdrawn stays discarded;
+        a gate that fails keeps the discard as well.
+        """
+        with self._store_lock:
+            discarded = tuple(self.discarded_providers)
+        readmitted = []
+        for name in discarded:
+            try:
+                usable = self.adoption_gate is None or bool(self.adoption_gate(name))
+            except Exception:
+                logger.warning('Admission check for discarded provider %r failed, keeping it discarded', name,
+                               exc_info=True)
+                continue
+            if not usable:
+                continue
+            with self._store_lock:
+                if name in self.discarded_providers:
+                    self.discarded_providers.discard(name)
+                    readmitted.append(name)
+        for name in readmitted:
+            logger.info('Provider %r is no longer discarded: it is enabled and serves no backoff', name)
+        return readmitted
+
     def retire_provider(self, name, accept=None):
         """Terminate an initialized provider without throttling its name.
 
