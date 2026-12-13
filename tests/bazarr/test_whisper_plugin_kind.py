@@ -2259,3 +2259,183 @@ def test_transcribe_video_downloads_missing_local_assets_before_offline_sandbox(
     with pytest.raises(whisper_runtime.WhisperRuntimeError) as exc_exact:
         whisper_runtime._require_live_transcriber("whisper", exact=True)
     assert exc_exact.value.status_code == 503
+
+
+def test_whisper_runtime_codex_p2_edge_branches(monkeypatch, tmp_path):
+    """Cover edge branches for ffmpeg grants, cached asset checks, and cancellation."""
+    import stat as stat_mod
+    from subtitles import whisper_runtime
+
+    # _resolve_ffmpeg_execute_files rejects non-mappings, bare defaults, and non-ffmpeg names
+    assert whisper_runtime._resolve_ffmpeg_execute_files(None) == []
+    assert (
+        whisper_runtime._resolve_ffmpeg_execute_files({"ffmpeg_path": "ffmpeg"}) == []
+    )
+    assert (
+        whisper_runtime._resolve_ffmpeg_execute_files(
+            {"ffmpeg_path": "/usr/local/bin/not-ffmpeg"}
+        )
+        == []
+    )
+
+    # _is_path_inside ignores filesystem root "/"
+    sample_file = tmp_path / "sample.bin"
+    sample_file.write_bytes(b"NOPE1234")
+    assert whisper_runtime._is_path_inside(sample_file, [Path("/")]) is False
+
+    # _is_valid_cached_file rejects symlinks, out-of-root files, root "/", and bad GGML magic
+    models_dir = tmp_path / "models"
+    models_dir.mkdir()
+    bad_magic = models_dir / "ggml-bad.bin"
+    bad_magic.write_bytes(b"NOPE1234")
+    link_file = models_dir / "ggml-link.bin"
+    link_file.symlink_to(bad_magic)
+    assert whisper_runtime._is_valid_cached_file(link_file, models_dir) is False
+    assert whisper_runtime._is_valid_cached_file(sample_file, models_dir) is False
+    assert whisper_runtime._is_valid_cached_file(bad_magic, Path("/")) is False
+    assert (
+        whisper_runtime._is_valid_cached_file(
+            bad_magic, models_dir, check_ggml_magic=True
+        )
+        is False
+    )
+
+    # _missing_local_assets normalizes unknown Parakeet model names to default
+    assert whisper_runtime._missing_local_assets(
+        {"api_mode": "local_parakeet", "model": "unknown-model", "vad_filter": False},
+        models_dir,
+    ) == [whisper_runtime._DEFAULT_LOCAL_PARAKEET_MODEL]
+
+    # _worker_spec skips blank, missing, directory, and non-executable extra_execute_files
+    cfg_dir = tmp_path / "cfg"
+    (cfg_dir / "config").mkdir(parents=True)
+    hub_dir = tmp_path / "hub"
+    hub_dir.mkdir()
+    monkeypatch.setattr("app.get_args.args.config_dir", str(cfg_dir))
+    monkeypatch.setattr("provider_hub.state.provider_hub_dir", lambda: hub_dir)
+    non_exec = tmp_path / "ffmpeg"
+    non_exec.write_text("#!/bin/sh\n", encoding="utf-8")
+    non_exec.chmod(stat_mod.S_IRUSR | stat_mod.S_IWUSR)
+    sub_dir = tmp_path / "a_dir"
+    sub_dir.mkdir()
+    bundle = tmp_path / "bundle"
+    bundle.mkdir()
+    resolved = whisper_runtime.ResolvedTranscriber(
+        plugin_id="whisper",
+        interpreter=Path(sys.executable),
+        bundle=bundle,
+        entry="whisper:Plugin",
+        manifest={"entry_module": "whisper", "entry_class": "Plugin"},
+    )
+    spec = whisper_runtime._worker_spec(
+        resolved,
+        tmp_path / "data",
+        tmp_path / "tmp",
+        frozenset(),
+        extra_execute_files=["", tmp_path / "missing-bin", sub_dir, non_exec],
+    )
+    assert spec.policy.execute_files == ()
+
+    # call_transcriber honors immediate cancellation, custom_model_path validation,
+    # and post-session withdrawal guard.
+    installations = {
+        "whisper": {
+            "provider_id": "whisper",
+            "kind": "transcriber",
+            "state": "active",
+            "active_version": "2.3.0",
+            "enabled": True,
+        }
+    }
+    monkeypatch.setattr(whisper_runtime, "_load_installations", lambda: installations)
+    monkeypatch.setattr(whisper_runtime, "_resolve_transcriber", lambda _pid: resolved)
+
+    with pytest.raises(whisper_runtime.WhisperRuntimeError) as exc_c1:
+        whisper_runtime.call_transcriber(
+            "test",
+            {"config": {"api_mode": "local"}},
+            cancel_check=lambda: True,
+        )
+    assert exc_c1.value.code == "cancelled"
+
+    data_models = hub_dir / "run" / "whisper" / "data" / "models"
+    data_models.mkdir(parents=True)
+    custom_model = data_models / "custom.bin"
+    custom_model.write_bytes(b"lmgg" + b"\x00" * 16)
+
+    def _withdraw_on_session(*_a, **_kw):
+        whisper_runtime._WITHDRAWN_PLUGINS.add("whisper")
+        return SimpleNamespace(close=lambda: None)
+
+    monkeypatch.setattr(
+        "provider_hub.runtime.session.WorkerSession", _withdraw_on_session
+    )
+    try:
+        with pytest.raises(whisper_runtime.WhisperRuntimeError) as exc_w:
+            whisper_runtime.call_transcriber(
+                "test",
+                {
+                    "config": {
+                        "api_mode": "local",
+                        "custom_model_path": str(custom_model),
+                    }
+                },
+            )
+        assert exc_w.value.code == "unavailable"
+    finally:
+        whisper_runtime._WITHDRAWN_PLUGINS.discard("whisper")
+
+    # transcribe_video honors cancel_check in both managed_gpu and local modes
+    video = tmp_path / "v.mkv"
+    video.write_bytes(b"v")
+    for mode in ("managed_gpu", "local"):
+        cfg_mode = {
+            **whisper_runtime.DEFAULT_WHISPER_CONFIG,
+            "api_mode": mode,
+            "gpu_service_id": "whisper_gpu_cuda",
+        }
+        monkeypatch.setattr(
+            whisper_runtime,
+            "_effective_config_and_secrets",
+            lambda _inst, m=cfg_mode: (dict(m), {}),
+        )
+        # Cancel immediately after lock acquisition (first check False, second True)
+        ticks = {"n": 0}
+
+        def _cancel_after_lock():
+            ticks["n"] += 1
+            return ticks["n"] >= 2
+
+        with pytest.raises(whisper_runtime.WhisperRuntimeError) as exc_m:
+            whisper_runtime.transcribe_video(
+                str(video), "eng", cancel_check=_cancel_after_lock
+            )
+        assert exc_m.value.code == "cancelled"
+
+        # Cancel immediately before lock acquisition (first check True)
+        with pytest.raises(whisper_runtime.WhisperRuntimeError) as exc_m0:
+            whisper_runtime.transcribe_video(
+                str(video), "eng", cancel_check=lambda: True
+            )
+        assert exc_m0.value.code == "cancelled"
+
+    # Also test cancel firing right before downloading a missing local asset
+    cfg_local = {
+        **whisper_runtime.DEFAULT_WHISPER_CONFIG,
+        "api_mode": "local",
+        "vad_filter": True,
+    }
+    monkeypatch.setattr(
+        whisper_runtime,
+        "_effective_config_and_secrets",
+        lambda _inst: (dict(cfg_local), {}),
+    )
+    ticks_dl = {"n": 0}
+
+    def _cancel_at_dl():
+        ticks_dl["n"] += 1
+        return ticks_dl["n"] >= 3
+
+    with pytest.raises(whisper_runtime.WhisperRuntimeError) as exc_dl:
+        whisper_runtime.transcribe_video(str(video), "eng", cancel_check=_cancel_at_dl)
+    assert exc_dl.value.code == "cancelled"
