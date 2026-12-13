@@ -145,7 +145,7 @@ jobs:
                 sha: $sha
               }
             }')
-          curl -fsSL \
+          curl --proto '=https' --tlsv1.2 -fsSL \
             -X POST \
             -H "Accept: application/vnd.github+json" \
             -H "Authorization: Bearer ${CATALOG_DISPATCH_TOKEN}" \

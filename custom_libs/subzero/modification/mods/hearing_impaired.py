@@ -5,7 +5,11 @@ import re
 
 from subzero.language import Language
 from subzero.modification.markup import LINE_BREAK
-from subzero.modification.mods import SubtitleTextModification, empty_line_post_processors, TAG
+from subzero.modification.mods import (
+    SubtitleTextModification,
+    empty_line_post_processors,
+    TAG,
+)
 from subzero.modification.exc import EmptyEntryError
 from subzero.modification.processors.re_processor import NReProcessor
 from subzero.modification import registry
@@ -18,7 +22,9 @@ class FullBracketEntryProcessor(NReProcessor):
     def process(self, content, debug=False, **kwargs):
         entry = kwargs.get("entry")
         if entry:
-            rep_content = super(FullBracketEntryProcessor, self).process(entry, debug=debug, **kwargs)
+            rep_content = super(FullBracketEntryProcessor, self).process(
+                entry, debug=debug, **kwargs
+            )
             if not rep_content.strip():
                 raise EmptyEntryError()
         return content
@@ -35,18 +41,20 @@ class CapsCueProcessor(NReProcessor):
 
 # Any alphanumeric content (letters incl. non-Latin/CJK, or digits) marks a line
 # as real content rather than pure decoration.
-_HI_CONTENT_RE = re.compile(r'[^\W_]', re.UNICODE)
-_MUSIC_SYMBOL_RE = re.compile(r'[*#¶♫♪]')
+_HI_CONTENT_RE = re.compile(r"[^\W_]", re.UNICODE)
+_MUSIC_SYMBOL_RE = re.compile(r"[*#¶♫♪]")
 _LYRIC_NOTES = frozenset("¶♫♪")
 _LEGACY_LYRIC_MARKS = frozenset("*#")
 _LYRIC_START_RE = re.compile(r"^[-\s>~]*([¶♫♪]+|[*#](?=\s))")
-_LYRIC_END_RE = re.compile(r"([¶♫♪]+|(?<=\s)[*#])[)\]]?$")
+_LYRIC_END_RE = re.compile(r"(?<![¶♫♪])([¶♫♪]+|(?<=\s)[*#])[)\]]?$")
 _BRACKET_SPAN = r"(?:-[ \t]*)?(?:\[[^\[\]]+\]|\([^()]+\))"
 _BRACKET_GAP = rf"(?:[ \t]|{re.escape(LINE_BREAK)})*"
-_BRACKETED_CUE_RE = re.compile(rf"{_BRACKET_GAP}{_BRACKET_SPAN}(?:{_BRACKET_GAP}{_BRACKET_SPAN})*{_BRACKET_GAP}")
+_BRACKETED_CUE_RE = re.compile(
+    rf"{_BRACKET_GAP}{_BRACKET_SPAN}(?:{_BRACKET_GAP}{_BRACKET_SPAN})*{_BRACKET_GAP}"
+)
 # SSA/ASS override tags ({\i1}, {\an8}, {\c&H..&}, ...) carry letters/digits that
 # must not be mistaken for lyric content when testing a line.
-_OVERRIDE_TAG_RE = re.compile(r'\{[^}]*\}')
+_OVERRIDE_TAG_RE = re.compile(r"\{[^}]*\}")
 
 
 def is_bracketed_cue(entry):
@@ -68,11 +76,15 @@ def _spanning_lyric_mark(lines):
         return None
     opening, first_end = _lyric_boundaries(lines[0])
     last_start, closing = _lyric_boundaries(lines[-1])
-    if (opening is not None and opening == closing
-            and first_end is None and last_start is None
-            and _HI_CONTENT_RE.search(lines[0]) is not None
-            and _HI_CONTENT_RE.search(lines[-1]) is not None
-            and not any(any(_lyric_boundaries(line)) for line in lines[1:-1])):
+    if (
+        opening is not None
+        and opening == closing
+        and first_end is None
+        and last_start is None
+        and _HI_CONTENT_RE.search(lines[0]) is not None
+        and _HI_CONTENT_RE.search(lines[-1]) is not None
+        and not any(any(_lyric_boundaries(line)) for line in lines[1:-1])
+    ):
         return opening
     return None
 
@@ -85,8 +97,9 @@ def spanning_lyric_entry(visible_lines, source_entry, alignment):
         # Verify the same delimiters in the source. Only visible text can
         # establish that they surround words and no independent lyric lines.
         source_lines = source_entry.removeprefix(alignment).split(LINE_BREAK)
-        if (_lyric_boundaries(source_lines[0]) == (mark, None)
-                and _lyric_boundaries(source_lines[-1]) == (None, mark)):
+        if _lyric_boundaries(source_lines[0]) == (mark, None) and _lyric_boundaries(
+            source_lines[-1]
+        ) == (None, mark):
             return source_entry
     return None
 
@@ -166,7 +179,7 @@ def _music_sub(entry):
             pos = b3_end
             continue
         if b1_idx < len(b1_starts):
-            out.append(entry[pos:b1_starts[b1_idx]])
+            out.append(entry[pos : b1_starts[b1_idx]])
             break
         out.append(entry[pos:])
         break
@@ -209,7 +222,16 @@ class MusicEntryProcessor(NReProcessor):
     subtitle convention and are removed earlier by HI_brackets.
     See https://github.com/LavX/bazarr/issues/225
     """
-    def process(self, content, debug=False, keep_lyrics=None, line_scoped=False, entry=None, **kwargs):
+
+    def process(
+        self,
+        content,
+        debug=False,
+        keep_lyrics=None,
+        line_scoped=False,
+        entry=None,
+        **kwargs,
+    ):
         if keep_lyrics:
             text = content or ""
             # Only music-note lines are in this processor's scope; leave anything
@@ -221,7 +243,7 @@ class MusicEntryProcessor(NReProcessor):
             # keep music-note lines with alphanumeric content, drop pure
             # symbol/punctuation decoration. Strip override tags first so their
             # letters/digits (e.g. {\i1}) are not counted as content.
-            stripped = _OVERRIDE_TAG_RE.sub('', text)
+            stripped = _OVERRIDE_TAG_RE.sub("", text)
             return content if _HI_CONTENT_RE.search(stripped) else ""
         if entry is None:
             return content
@@ -229,7 +251,11 @@ class MusicEntryProcessor(NReProcessor):
             opening, closing = _lyric_boundaries(entry)
             marked = opening in _LYRIC_NOTES or closing in _LYRIC_NOTES
             # Use visible text only to decide whether to remove the whole line.
-            if marked and (self.pattern.fullmatch(entry) if self.pattern is not None else _music_fullmatch(entry)):
+            if marked and (
+                self.pattern.fullmatch(entry)
+                if self.pattern is not None
+                else _music_fullmatch(entry)
+            ):
                 return ""
             return content
         if self.pattern is None:
@@ -239,7 +265,9 @@ class MusicEntryProcessor(NReProcessor):
             if ret != entry:
                 return ret
             return content
-        return super(MusicEntryProcessor, self).process(content, debug=debug, entry=entry, **kwargs)
+        return super(MusicEntryProcessor, self).process(
+            content, debug=debug, entry=entry, **kwargs
+        )
 
 
 class HearingImpaired(SubtitleTextModification):
@@ -252,85 +280,126 @@ class HearingImpaired(SubtitleTextModification):
 
     processors = [
         # full bracket entry, single or multiline; starting with brackets and ending with brackets
-        FullBracketEntryProcessor(re.compile(r'(?sux)^-?%(t)s[([].+(?=[^)\]]{3,}).+[)\]]%(t)s$' % {"t": TAG}),
-                                  "", name="HI_brackets_full"),
-
+        FullBracketEntryProcessor(
+            re.compile(r"(?sux)^-?%(t)s[([].+(?=[^)\]]{3,}).+[)\]]%(t)s$" % {"t": TAG}),
+            "",
+            name="HI_brackets_full",
+        ),
         # uppercase text before colon (at least 3 uppercase chars); at start or after a sentence,
         # possibly with a dash in front; ignore anything ending with a quote
-        NReProcessor(re.compile(r'(?u)(?:(?<=^)|(?<=[.\-!?\"\'])\s)([\s\->~]*(?=[A-ZÀ-Ž&+]\s*[A-ZÀ-Ž&+]\s*[A-ZÀ-Ž&+])'
-                                r'[A-zÀ-ž-_0-9\s\"\'&+()\[\],:]+:(?![\"\'’ʼ❜‘‛”“‟„])(?:\s+|$))(?![0-9])'), "",
-                     name="HI_before_colon_caps"),
-
+        NReProcessor(
+            re.compile(
+                r"(?u)(?:(?<=^)|(?<=[.\-!?\"\'])\s)([\s\->~]*(?=[A-ZÀ-Ž&+]\s*[A-ZÀ-Ž&+]\s*[A-ZÀ-Ž&+])"
+                r"[A-zÀ-ž-_0-9\s\"\'&+()\[\],:]+:(?![\"\'’ʼ❜‘‛”“‟„])(?:\s+|$))(?![0-9])"
+            ),
+            "",
+            name="HI_before_colon_caps",
+        ),
         # any text before colon (at least 3 chars); at start or after a sentence,
         # possibly with a dash in front; try not breaking actual sentences with a colon at the end by not matching if
         # a space is inside the text; ignore anything ending with a quote
-        NReProcessor(re.compile(r'(?u)(?:(?<=^)|(?<=[.\-!?\"]))([\s\->~]*((?=[A-zÀ-ž&+]\s*[A-zÀ-ž&+]\s*[A-zÀ-ž&+])'
-                                r'[A-zÀ-ž-_0-9\s\"\'&+()\[\]]+:)(?![\"’ʼ❜‘‛”“‟„])\s*)(?![0-9]|//)'),
-                     lambda match:
-                     match.group(1) if (match.group(2).count(" ") > 0 or match.group(1).count("-") > 0)
-                     else "" if not match.group(1).startswith(" ") else " ",
-                     name="HI_before_colon_noncaps"),
-
+        NReProcessor(
+            re.compile(
+                r"(?u)(?:(?<=^)|(?<=[.\-!?\"]))([\s\->~]*((?=[A-zÀ-ž&+]\s*[A-zÀ-ž&+]\s*[A-zÀ-ž&+])"
+                r"[A-zÀ-ž-_0-9\s\"\'&+()\[\]]+:)(?![\"’ʼ❜‘‛”“‟„])\s*)(?![0-9]|//)"
+            ),
+            lambda match: (
+                match.group(1)
+                if (match.group(2).count(" ") > 0 or match.group(1).count("-") > 0)
+                else ""
+                if not match.group(1).startswith(" ")
+                else " "
+            ),
+            name="HI_before_colon_noncaps",
+        ),
         # brackets (only remove if at least 3 chars in brackets, allow numbers and spaces inside brackets)
-        NReProcessor(re.compile(r'(?sux)-?%(t)s["\']*\[(?=[^\[\]]{3,})[A-Za-zÀ-ž0-9\s\'".:-_&+]+[)\]]["\']*[\s:]*%(t)s' %
-                                {"t": TAG}), "", name="HI_brackets"),
-
-        #NReProcessor(re.compile(r'(?sux)-?%(t)s[([]%(t)s(?=[A-zÀ-ž"\'.]{3,})[^([)\]]+%(t)s$' % {"t": TAG}),
+        NReProcessor(
+            re.compile(
+                r'(?sux)-?%(t)s["\']*\[(?=[^\[\]]{3,})[A-Za-zÀ-ž0-9\s\'".:-_&+]+[)\]]["\']*[\s:]*%(t)s'
+                % {"t": TAG}
+            ),
+            "",
+            name="HI_brackets",
+        ),
+        # NReProcessor(re.compile(r'(?sux)-?%(t)s[([]%(t)s(?=[A-zÀ-ž"\'.]{3,})[^([)\]]+%(t)s$' % {"t": TAG}),
         #             "", name="HI_bracket_open_start"),
-
-        #NReProcessor(re.compile(r'(?sux)-?%(t)s(?=[A-zÀ-ž"\'.]{3,})[^([)\]]+[)\]][\s:]*%(t)s' % {"t": TAG}), "",
+        # NReProcessor(re.compile(r'(?sux)-?%(t)s(?=[A-zÀ-ž"\'.]{3,})[^([)\]]+[)\]][\s:]*%(t)s' % {"t": TAG}), "",
         #             name="HI_bracket_open_end"),
-
         # text before colon (and possible dash in front), max 11 chars after the first whitespace (if any)
         # NReProcessor(re.compile(r'(?u)(^[A-z\-\'"_]+[\w\s]{0,11}:[^0-9{2}][\s]*)'), "", name="HI_before_colon"),
-
         # starting text before colon (at least 3 chars)
-        #NReProcessor(re.compile(r'(?u)(\b|^)([\s-]*(?=[A-zÀ-ž-_0-9"\']{3,})[A-zÀ-ž-_0-9"\']+:\s*)'), "",
+        # NReProcessor(re.compile(r'(?u)(\b|^)([\s-]*(?=[A-zÀ-ž-_0-9"\']{3,})[A-zÀ-ž-_0-9"\']+:\s*)'), "",
         #             name="HI_before_colon"),
-
-
         # text in brackets at start, after optional dash, before colon or at end of line
         # fixme: may be too aggressive
-        #NReProcessor(re.compile(r'(?um)(^-?\s?[([][A-zÀ-ž-_\s]{3,}[)\]](?:(?=$)|:\s*))'), "",
+        # NReProcessor(re.compile(r'(?um)(^-?\s?[([][A-zÀ-ž-_\s]{3,}[)\]](?:(?=$)|:\s*))'), "",
         #             name="HI_brackets_special"),
-
         # all caps line (at least 4 consecutive uppercase chars,only remove if line matches common HI cues, otherwise keep)
         CapsCueProcessor(
-            re.compile(r'(?u)(^[A-ZÀ-Ž\-_\s&+]+$)'),
-            lambda m: "" if any(
-                cue in m.group(1)
-                for cue in [
-                    "LAUGH", "APPLAU", "CHEER", "MUSIC", "GASP", "SIGHS", "GROAN", "COUGH", "SCREAM", "SHOUT", "WHISPER",
-                    "PHONE", "DOOR", "KNOCK", "FOOTSTEP", "THUNDER", "EXPLOSION", "GUNSHOT", "SIREN"
-                ]
-            ) else m.group(1),
+            re.compile(r"(?u)(^[A-ZÀ-Ž\-_\s&+]+$)"),
+            lambda m: (
+                ""
+                if any(
+                    cue in m.group(1)
+                    for cue in [
+                        "LAUGH",
+                        "APPLAU",
+                        "CHEER",
+                        "MUSIC",
+                        "GASP",
+                        "SIGHS",
+                        "GROAN",
+                        "COUGH",
+                        "SCREAM",
+                        "SHOUT",
+                        "WHISPER",
+                        "PHONE",
+                        "DOOR",
+                        "KNOCK",
+                        "FOOTSTEP",
+                        "THUNDER",
+                        "EXPLOSION",
+                        "GUNSHOT",
+                        "SIREN",
+                    ]
+                )
+                else m.group(1)
+            ),
             name="HI_all_caps",
-            supported=lambda p: not p.mostly_uppercase
+            supported=lambda p: not p.mostly_uppercase,
         ),
-
         # remove MAN:
-        NReProcessor(re.compile(r'(?suxi)(\b(?:WO)MAN:\s*)'), "", name="HI_remove_man"),
-
+        NReProcessor(re.compile(r"(?suxi)(\b(?:WO)MAN:\s*)"), "", name="HI_remove_man"),
         # dash in front
         # NReProcessor(re.compile(r'(?u)^\s*-\s*'), "", name="HI_starting_dash"),
-
         # all caps at start before new sentence
-        CapsCueProcessor(re.compile(r'(?u)^(?=[A-ZÀ-Ž]{4,})[A-ZÀ-Ž-_\s]+\s([A-ZÀ-Ž][a-zà-ž].+)'), r"\1",
-                         name="HI_starting_upper_then_sentence", supported=lambda p: not p.mostly_uppercase),
-
+        CapsCueProcessor(
+            re.compile(r"(?u)^(?=[A-ZÀ-Ž]{4,})[A-ZÀ-Ž-_\s]+\s([A-ZÀ-Ž][a-zà-ž].+)"),
+            r"\1",
+            name="HI_starting_upper_then_sentence",
+            supported=lambda p: not p.mostly_uppercase,
+        ),
         # remove normal and Japanese parentheses only for Japanese subtitles
-        NReProcessor(re.compile(r'(?u)（.+）|\(.+\)'), "",
-                     name="JP_parentheses",
-                     # https://en.wikipedia.org/wiki/Japanese_punctuation#Parentheses
-                     supported=lambda p: p.language == JAPANESE),
+        NReProcessor(
+            re.compile(r"(?u)（.+）|\(.+\)"),
+            "",
+            name="JP_parentheses",
+            # https://en.wikipedia.org/wiki/Japanese_punctuation#Parentheses
+            supported=lambda p: p.language == JAPANESE,
+        ),
     ]
 
     post_processors = empty_line_post_processors
     last_processors = [
         # remove music symbols
-        NReProcessor(re.compile(r'(?u)(^%(t)s[*#¶♫♪\s]*%(t)s[*#¶♫♪\s]+%(t)s[*#¶♫♪\s]*%(t)s$)' % {"t": TAG}),
-                     "", name="HI_music_symbols_only"),
-
+        NReProcessor(
+            re.compile(
+                r"(?u)(^%(t)s[*#¶♫♪\s]*%(t)s[*#¶♫♪\s]+%(t)s[*#¶♫♪\s]*%(t)s$)"
+                % {"t": TAG}
+            ),
+            "",
+            name="HI_music_symbols_only",
+        ),
         # remove music entries (song lyrics); skipped when keep_lyrics is set
         MusicEntryProcessor(None, "", name="HI_music", entry=True),
     ]

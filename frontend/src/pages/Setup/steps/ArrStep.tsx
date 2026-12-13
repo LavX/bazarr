@@ -98,13 +98,14 @@ function splitAddress(value: string): SplitAddress | null {
   const rest = schemeMatch ? trimmed.slice(schemeMatch[0].length) : trimmed;
   const cut = rest.search(/[/?#]/);
   const authority = cut < 0 ? rest : rest.slice(0, cut);
-  const path =
-    cut < 0
-      ? ""
-      : rest
-          .slice(cut)
-          .replace(/[?#].*$/, "")
-          .replace(/\/+$/, "");
+  let path = cut < 0 ? "" : rest.slice(cut);
+  const queryOrHash = path.search(/[?#]/);
+  if (queryOrHash >= 0) {
+    path = path.slice(0, queryOrHash);
+  }
+  while (path.endsWith("/")) {
+    path = path.slice(0, -1);
+  }
   const hostPort = authority.slice(authority.lastIndexOf("@") + 1);
   const portMatch = /^(\[[^\]]*\]|[^:]*):(\d{1,5})$/.exec(hostPort);
   const portNumber = portMatch ? Number(portMatch[2]) : NaN;

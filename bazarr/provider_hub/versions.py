@@ -54,7 +54,7 @@ def version_key(version: Any) -> tuple[Any, ...] | None:
             tokens.append((0, int(token)))
         else:
             tokens.append((1, token.lower()))
-    return (0, tuple(tokens))
+    return (0, tuple(tokens), ())
 
 
 def host_version_key(version: Any) -> tuple[Any, ...] | None:

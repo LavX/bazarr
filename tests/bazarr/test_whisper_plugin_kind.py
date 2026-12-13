@@ -2201,3 +2201,84 @@ def test_direct_gpu_cancel_tears_down_in_flight_socket_before_headers(
         release_server.set()
         server.shutdown()
         server.server_close()
+
+
+def test_direct_gpu_auto_model_download_is_cancellable(tmp_path, monkeypatch):
+    import io
+    import urllib.error
+
+    from subtitles import whisper_runtime
+
+    video = tmp_path / "movie.mkv"
+    video.write_bytes(b"vid")
+    cancellable_urls: list[str] = []
+
+    class _FakeLease:
+        service_id = "whisper_gpu_cuda"
+
+        def url(self):
+            return "http://127.0.0.1:9999/v1"
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_a):
+            return False
+
+    def _fake_cancellable(req, **_kw):
+        cancellable_urls.append(req.full_url)
+        if req.full_url.endswith("/audio/transcriptions"):
+            raise urllib.error.HTTPError(
+                req.full_url,
+                404,
+                "Not Found",
+                hdrs=None,  # type: ignore[arg-type]
+                fp=io.BytesIO(
+                    b'{"detail":"Model is not installed locally. You can download the model using POST /v1/models"}'
+                ),
+            )
+        if "/models/" in req.full_url:
+            raise whisper_runtime.WhisperRuntimeError(
+                "WhisperAI transcription cancelled.",
+                code="cancelled",
+                status_code=499,
+            )
+        raise AssertionError(f"Unexpected URL: {req.full_url}")
+
+    monkeypatch.setattr(
+        whisper_runtime,
+        "_direct_extract_audio",
+        lambda *_a, **_kw: ("audio.flac", "audio/flac", b"fLaC"),
+    )
+    monkeypatch.setattr(
+        whisper_runtime,
+        "_open_managed_gpu_lease",
+        lambda _cfg: _FakeLease(),
+    )
+    monkeypatch.setattr(
+        whisper_runtime,
+        "_open_cancellable_request",
+        _fake_cancellable,
+    )
+    monkeypatch.setattr(
+        whisper_runtime,
+        "_direct_http_opener",
+        lambda: (_ for _ in ()).throw(
+            AssertionError("model download bypassed _open_cancellable_request")
+        ),
+    )
+
+    with pytest.raises(whisper_runtime.WhisperRuntimeError) as exc_info:
+        whisper_runtime._direct_gpu_transcribe(
+            str(video),
+            "eng",
+            audio_languages=["eng"],
+            task="transcribe",
+            config={"api_mode": "managed_gpu"},
+            timeout=60,
+            cancel_check=lambda: False,
+        )
+
+    assert exc_info.value.code == "cancelled"
+    assert exc_info.value.status_code == 499
+    assert any("/models/" in url for url in cancellable_urls)

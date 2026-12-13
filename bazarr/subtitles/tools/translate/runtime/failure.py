@@ -19,6 +19,7 @@ Pure functions and small value types. Nothing here touches a database.
 
 from __future__ import annotations
 
+import math
 from typing import Any
 
 # The shared vocabulary, as the plugins send it.
@@ -143,7 +144,7 @@ def retries_later(error_class: str) -> bool:
 def _retry_after(value: Any) -> float | None:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    return float(value) if value == value and 0 < value < float("inf") else None
+    return float(value) if math.isfinite(value) and value > 0 else None
 
 
 # Pool codes (provider_hub.runtime.pool.PoolCodes) that mean the worker that serves a connection could not be

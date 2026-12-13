@@ -85,8 +85,9 @@ function* dialogueRows(eventSections: string[][], strict: boolean) {
       ? formatColumns(firstFormat.trim().replace(/^Format:\s*/, ""))
       : [];
     for (const line of lines) {
-      if (strict && /^\s*Format\b/i.test(line)) {
-        const declaration = line.match(/^\s*Format\s*:\s*(.*)$/i);
+      const trimmedLine = line.trimStart();
+      if (strict && /^Format\b/i.test(trimmedLine)) {
+        const declaration = /^Format[ \t]*:[ \t]*(.*)$/i.exec(trimmedLine);
         columns = declaration ? formatColumns(declaration[1]) : [];
         if (
           !columns.includes("start") ||
@@ -108,8 +109,8 @@ function* dialogueRows(eventSections: string[][], strict: boolean) {
         continue;
       }
       if (strict) {
-        if (!/^\s*Dialogue\b/i.test(line)) continue;
-        const dialogue = line.match(/^\s*Dialogue\s*:\s*([^\r\n]*)$/i);
+        if (!/^Dialogue\b/i.test(trimmedLine)) continue;
+        const dialogue = /^Dialogue[ \t]*:[ \t]*([^\r\n]*)$/i.exec(trimmedLine);
         if (!dialogue || columns.length === 0) {
           throw new Error("Invalid ASS event format");
         }
@@ -267,7 +268,9 @@ export const assParser: SubtitleParser = {
       strict &&
       !cues.length &&
       (!/^\[(?:Script Info|V4\+? Styles|Events)\][ \t]*$/im.test(text.trim()) ||
-        /^\s*Dialogue\s*:/im.test(text))
+        text
+          .split(/\r?\n/)
+          .some((line) => /^Dialogue[ \t]*:/i.test(line.trimStart())))
     ) {
       throw new Error("Invalid ASS document");
     }

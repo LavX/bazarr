@@ -3357,13 +3357,25 @@ def _direct_gpu_transcribe(
                         install_req = urllib.request.Request(
                             install_url, data=b"", method="POST"
                         )
+                        install_timeout = max(30.0, _remaining_seconds())
                         try:
-                            with _direct_http_opener().open(
-                                install_req, timeout=max(30.0, _remaining_seconds())
-                            ) as install_resp:
-                                _read_bounded_response(
-                                    install_resp, _MAX_RESPONSE_BYTES
+                            if cancel_check is None:
+                                with _direct_http_opener().open(
+                                    install_req, timeout=install_timeout
+                                ) as install_resp:
+                                    _read_bounded_response(
+                                        install_resp, _MAX_RESPONSE_BYTES
+                                    )
+                            else:
+                                _open_cancellable_request(
+                                    install_req,
+                                    req_timeout=install_timeout,
+                                    service_id=service_id,
+                                    cancel_check=cancel_check,
+                                    remaining_seconds=_remaining_seconds,
                                 )
+                        except WhisperRuntimeError:
+                            raise
                         except urllib.error.HTTPError as iexc:
                             idetail = (
                                 iexc.read(512).decode("utf-8", errors="replace").strip()
