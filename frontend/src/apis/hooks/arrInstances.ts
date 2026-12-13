@@ -158,7 +158,7 @@ export function useCreateArrInstance({
         color: "green",
         message: `Instance "${created.name}" created`,
       });
-      client.invalidateQueries({ queryKey: arrKey });
+      void client.invalidateQueries({ queryKey: arrKey });
     },
     onError: (error) => {
       if (inlineErrors) {
@@ -347,9 +347,9 @@ export function useApplyArrInstanceDefaultProfile() {
                 result.updated === 1 ? "" : "s"
               }`,
       });
-      client.invalidateQueries({ queryKey: [QueryKeys.Series] });
-      client.invalidateQueries({ queryKey: [QueryKeys.Movies] });
-      client.invalidateQueries({ queryKey: [QueryKeys.Sports] });
+      void client.invalidateQueries({ queryKey: [QueryKeys.Series] });
+      void client.invalidateQueries({ queryKey: [QueryKeys.Movies] });
+      void client.invalidateQueries({ queryKey: [QueryKeys.Sports] });
     },
     onError: (error) =>
       showNotification({

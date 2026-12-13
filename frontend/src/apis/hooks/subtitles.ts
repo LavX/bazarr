@@ -155,10 +155,10 @@ export function useSubtitleAction() {
           // when this mutation fires. It does NOT reach the [Episodes, localId]
           // entries primed by cacheEpisodes, which are read directly rather than
           // through a query, so nothing there needs invalidating.
-          client.invalidateQueries({
+          void client.invalidateQueries({
             queryKey: [QueryKeys.Episodes, id],
           });
-          client.invalidateQueries({
+          void client.invalidateQueries({
             queryKey: [QueryKeys.Series],
           });
           return invalidateEpisodeHistory(client, {
@@ -170,7 +170,7 @@ export function useSubtitleAction() {
           // this one root, as the batch hook already invalidates them. Falling
           // through to the Movies prefix refreshed nothing here: it matched no
           // sports query and left the lists stale until the socket event arrived.
-          client.invalidateQueries({
+          void client.invalidateQueries({
             queryKey: [QueryKeys.Sports],
           });
         } else {
@@ -183,7 +183,7 @@ export function useSubtitleAction() {
           // covers [Movies, History] and every per-movie entry. The separate
           // history invalidation this replaces was needed only while the first
           // key was [Movies, id].
-          client.invalidateQueries({
+          void client.invalidateQueries({
             queryKey: [QueryKeys.Movies],
           });
         }
@@ -338,7 +338,7 @@ export function useEpisodeSubtitleModification() {
       // Invalidate by prefix. Series queries are cached under the canonical
       // LOCAL series id, while seriesId here is the upstream one, so a key
       // built from it never matched a series cache entry.
-      client.invalidateQueries({
+      void client.invalidateQueries({
         queryKey: [QueryKeys.Series],
       });
       return invalidateEpisodeHistory(client, param);
@@ -361,7 +361,7 @@ export function useEpisodeSubtitleModification() {
       // upstream seriesId never matched, because series queries are cached
       // under the LOCAL id; it was redundant as well as wrong, since this
       // prefix already covers every series query.
-      client.invalidateQueries({
+      void client.invalidateQueries({
         queryKey: [QueryKeys.Series],
       });
       return invalidateEpisodeHistory(client, param);
@@ -395,7 +395,7 @@ export function useMovieSubtitleModification() {
       // Invalidate by prefix. Movie queries are cached under the canonical
       // LOCAL id, while radarrId here is the upstream one, so a key built from
       // it never matched a movie cache entry.
-      client.invalidateQueries({
+      void client.invalidateQueries({
         queryKey: [QueryKeys.Movies],
       });
     },
@@ -415,7 +415,7 @@ export function useMovieSubtitleModification() {
       // Invalidate by prefix. Movie queries are cached under the canonical
       // LOCAL id, while radarrId here is the upstream one, so a key built from
       // it never matched a movie cache entry.
-      client.invalidateQueries({
+      void client.invalidateQueries({
         queryKey: [QueryKeys.Movies],
       });
     },
@@ -435,7 +435,7 @@ export function useMovieSubtitleModification() {
       // Invalidate by prefix. Movie queries are cached under the canonical
       // LOCAL id, while radarrId here is the upstream one, so a key built from
       // it never matched a movie cache entry.
-      client.invalidateQueries({
+      void client.invalidateQueries({
         queryKey: [QueryKeys.Movies],
       });
     },
@@ -848,7 +848,7 @@ export function usePromoteSyncSubtitle() {
       ),
     onSuccess: (_, params) => {
       if (params.mediaType === "episode") {
-        client.invalidateQueries({ queryKey: [QueryKeys.Series] });
+        void client.invalidateQueries({ queryKey: [QueryKeys.Series] });
         void invalidateEpisodeHistory(client, {
           episodeId: params.mediaId,
           arrInstanceId: params.arrInstanceId,
@@ -857,15 +857,15 @@ export function usePromoteSyncSubtitle() {
         // Same reason as useSubtitleAction: every sports query hangs off this
         // one root, while the Movies prefix that used to take this branch
         // matched none of them.
-        client.invalidateQueries({ queryKey: [QueryKeys.Sports] });
+        void client.invalidateQueries({ queryKey: [QueryKeys.Sports] });
       } else {
-        client.invalidateQueries({ queryKey: [QueryKeys.Movies] });
+        void client.invalidateQueries({ queryKey: [QueryKeys.Movies] });
       }
       // Also refresh the general history statistics.
-      client.invalidateQueries({
+      void client.invalidateQueries({
         queryKey: [QueryKeys.System, QueryKeys.History],
       });
-      client.invalidateQueries({
+      void client.invalidateQueries({
         queryKey: [
           QueryKeys.Subtitles,
           "content",
@@ -908,7 +908,7 @@ export function useSubtitleCreate() {
       ),
     onSuccess: (_, params) => {
       if (params.mediaType === "episode") {
-        client.invalidateQueries({ queryKey: [QueryKeys.Series] });
+        void client.invalidateQueries({ queryKey: [QueryKeys.Series] });
         return invalidateEpisodeHistory(client, {
           episodeId: params.mediaId,
           arrInstanceId: params.arrInstanceId,
@@ -917,9 +917,9 @@ export function useSubtitleCreate() {
         // Same reason as useSubtitleAction: every sports query hangs off this
         // one root, while the Movies prefix that used to take this branch
         // matched none of them.
-        client.invalidateQueries({ queryKey: [QueryKeys.Sports] });
+        void client.invalidateQueries({ queryKey: [QueryKeys.Sports] });
       } else {
-        client.invalidateQueries({ queryKey: [QueryKeys.Movies] });
+        void client.invalidateQueries({ queryKey: [QueryKeys.Movies] });
       }
     },
   });

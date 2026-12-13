@@ -328,7 +328,7 @@ export const Subtitle: FunctionComponent<Props> = ({
                 body: combineRequestForSubtitle(subtitle) ?? {},
               });
             } else if (action === "view") {
-              navigate(
+              void navigate(
                 subtitleEditorUrl(
                   "preview",
                   "episode",
@@ -338,7 +338,7 @@ export const Subtitle: FunctionComponent<Props> = ({
                 ),
               );
             } else if (action === "edit") {
-              navigate(
+              void navigate(
                 subtitleEditorUrl(
                   "edit",
                   "episode",
@@ -410,7 +410,7 @@ export const Subtitle: FunctionComponent<Props> = ({
         arrInstanceId={arrInstanceId}
         onAction={async (action) => {
           if (action === "view") {
-            navigate(
+            void navigate(
               subtitleEditorUrl(
                 "preview",
                 "episode",
@@ -420,7 +420,7 @@ export const Subtitle: FunctionComponent<Props> = ({
               ),
             );
           } else if (action === "edit") {
-            navigate(
+            void navigate(
               subtitleEditorUrl(
                 "edit",
                 "episode",

@@ -974,10 +974,12 @@ class TranslatorStore:
         another connection that cannot see what is not committed yet.
         """
         outermost = not inside_write_transaction(self._session)
-        with write_transaction(self._session):
-            yield self
-        if outermost:
-            self._refresh_scrubbing()
+        try:
+            with write_transaction(self._session):
+                yield self
+        finally:
+            if outermost:
+                self._refresh_scrubbing()
 
     def _scrub_after_commit(self) -> None:
         if not inside_write_transaction(self._session):

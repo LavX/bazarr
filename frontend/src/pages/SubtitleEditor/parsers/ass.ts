@@ -87,8 +87,13 @@ function* dialogueRows(eventSections: string[][], strict: boolean) {
     for (const line of lines) {
       const trimmedLine = line.trimStart();
       if (strict && /^Format\b/i.test(trimmedLine)) {
-        const declaration = /^Format[ \t]*:[ \t]*(.*)$/i.exec(trimmedLine);
-        columns = declaration ? formatColumns(declaration[1]) : [];
+        const colonIndex = trimmedLine.indexOf(":");
+        const prefix =
+          colonIndex >= 0 ? trimmedLine.slice(0, colonIndex).trim() : "";
+        columns =
+          prefix.toLowerCase() === "format"
+            ? formatColumns(trimmedLine.slice(colonIndex + 1).trim())
+            : [];
         if (
           !columns.includes("start") ||
           !columns.includes("end") ||
@@ -110,11 +115,17 @@ function* dialogueRows(eventSections: string[][], strict: boolean) {
       }
       if (strict) {
         if (!/^Dialogue\b/i.test(trimmedLine)) continue;
-        const dialogue = /^Dialogue[ \t]*:[ \t]*([^\r\n]*)$/i.exec(trimmedLine);
-        if (!dialogue || columns.length === 0) {
+        const colonIndex = trimmedLine.indexOf(":");
+        const prefix =
+          colonIndex >= 0 ? trimmedLine.slice(0, colonIndex).trim() : "";
+        if (prefix.toLowerCase() !== "dialogue" || columns.length === 0) {
           throw new Error("Invalid ASS event format");
         }
-        yield { columns, line, afterPrefix: dialogue[1] };
+        const afterPrefix = trimmedLine
+          .slice(colonIndex + 1)
+          .replace(/^[ \t]+/, "")
+          .replace(/[\r\n].*$/, "");
+        yield { columns, line, afterPrefix };
       } else if (line.trim().startsWith("Dialogue:")) {
         yield {
           columns,

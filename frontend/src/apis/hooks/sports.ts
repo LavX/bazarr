@@ -417,7 +417,7 @@ function useSportsActivityPagination<T extends object>(
         param.length,
       );
       return {
-        data: response.data.map(map as (row: unknown) => T),
+        data: response.data.map((row) => (map as (item: unknown) => T)(row)),
         total: response.total,
       };
     },
