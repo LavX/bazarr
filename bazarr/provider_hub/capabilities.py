@@ -564,7 +564,7 @@ def _reconstruct_video(
         )
     )
     if is_episode:
-        video = Episode(
+        video: Any = Episode(
             name=original_path,
             series=raw_video.get("series") or "",
             season=raw_video.get("season"),

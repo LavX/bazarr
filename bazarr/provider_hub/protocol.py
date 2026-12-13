@@ -59,6 +59,7 @@ class HubWorkerSubtitle(Subtitle):
         self.score_without_hash = None
         self.score_out_of = None
         self.ai_translated = False
+        self._host_video_ownership: dict[str, Any] | None = None
 
     # The worker sends a lean set of identifier matches, so the download scorer
     # must recompute against the video instead of reusing it: see get_matches.
