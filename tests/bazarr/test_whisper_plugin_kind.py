@@ -15,6 +15,8 @@ from flask_restx import Api
 from subzero.language import Language
 
 from api.whisper import api_ns_whisper
+from provider_hub import plugin_host
+from provider_hub import settings_schema
 from provider_hub.kinds import TRANSCRIBER, get_kind, kind_for_api
 from provider_hub.kinds.transcriber import TRANSCRIBER_KIND_API
 from provider_hub.manifest import validate_plugin_bundle
@@ -89,7 +91,7 @@ def test_transcriber_kind_and_sdk_are_registered(monkeypatch):
     assert kind.attach_policy == "live"
     assert kind.detach_policy == "live"
 
-    monkeypatch.syspath_prepend(str(whisper_runtime._sdk_root()))
+    monkeypatch.syspath_prepend(str(plugin_host._sdk_root()))
     sdk_spec = get_sdk_kind(TRANSCRIBER_KIND_API)
     assert sdk_spec is not None
     assert sdk_spec.wire_kind == "transcriber"
@@ -152,7 +154,7 @@ def test_migrate_legacy_whisper_settings_moves_endpoint_and_cleans_waterfall(
     monkeypatch.setattr("app.config.write_config", lambda: written.append(True))
 
     assert whisper_runtime.migrate_legacy_whisper_settings("whisper") is True
-    saved_file = tmp_path / "whisper_settings.json"
+    saved_file = tmp_path / "plugin_settings" / "whisper.json"
     assert saved_file.is_file()
     stored = json.loads(saved_file.read_text(encoding="utf-8"))
     assert stored == {
@@ -195,6 +197,7 @@ def test_fresh_install_does_not_falsely_migrate_default_endpoint(monkeypatch, tm
     monkeypatch.setattr("app.config.settings", fake_settings)
 
     assert whisper_runtime.migrate_legacy_whisper_settings("whisper") is False
+    assert not (tmp_path / "plugin_settings" / "whisper.json").exists()
     assert not (tmp_path / "whisper_settings.json").exists()
 
 
@@ -210,12 +213,12 @@ def test_local_mode_is_available_without_endpoint(monkeypatch):
         "config": {},
     }
     monkeypatch.setattr(
-        whisper_runtime, "_load_installations", lambda: {"whisper": installation}
+        plugin_host, "load_installations", lambda: {"whisper": installation}
     )
     monkeypatch.setattr(
-        whisper_runtime,
-        "_effective_config_and_secrets",
-        lambda _inst: (dict(whisper_runtime.DEFAULT_WHISPER_CONFIG), {}),
+        plugin_host,
+        "effective_config",
+        lambda _ctx: (dict(whisper_runtime.DEFAULT_WHISPER_CONFIG), {}),
     )
     avail = whisper_runtime.whisper_availability()
     assert avail["installed"] is True
@@ -226,9 +229,9 @@ def test_local_mode_is_available_without_endpoint(monkeypatch):
 
     # Built-in Parakeet TDT v3 mode is also available without an external endpoint
     monkeypatch.setattr(
-        whisper_runtime,
-        "_effective_config_and_secrets",
-        lambda _inst: (
+        plugin_host,
+        "effective_config",
+        lambda _ctx: (
             {
                 **whisper_runtime.DEFAULT_WHISPER_CONFIG,
                 "api_mode": "local_parakeet",
@@ -240,9 +243,9 @@ def test_local_mode_is_available_without_endpoint(monkeypatch):
     parakeet_avail = whisper_runtime.whisper_availability()
     assert parakeet_avail["configured"] is True
     assert parakeet_avail["available"] is True
-    assert whisper_runtime._sanitize_config_patch({"api_mode": "local_parakeet"}) == {
-        "api_mode": "local_parakeet"
-    }
+    assert settings_schema.sanitize_config_patch(
+        whisper_runtime._LEGACY_PAGE, {"api_mode": "local_parakeet"}
+    ) == {"api_mode": "local_parakeet"}
 
 
 def test_whisper_availability_and_fallback_via_plugin(monkeypatch):
@@ -257,12 +260,12 @@ def test_whisper_availability_and_fallback_via_plugin(monkeypatch):
         "config": {"endpoint": "http://127.0.0.1:9000", "api_mode": "whisper_asr"},
     }
     monkeypatch.setattr(
-        whisper_runtime, "_load_installations", lambda: {"whisper": installation}
+        plugin_host, "load_installations", lambda: {"whisper": installation}
     )
     monkeypatch.setattr(
-        whisper_runtime,
-        "_effective_config_and_secrets",
-        lambda _inst: (
+        plugin_host,
+        "effective_config",
+        lambda _ctx: (
             {
                 **whisper_runtime.DEFAULT_WHISPER_CONFIG,
                 "endpoint": "http://127.0.0.1:9000",
@@ -393,33 +396,41 @@ def test_whisper_api_routes_settings_test_and_models(monkeypatch):
 
 
 def test_custom_model_path_and_custom_download_forwarding(monkeypatch):
-    sanitized = whisper_runtime._sanitize_config_patch(
-        {"custom_model_path": "  /models/ggml-distil-large-v3.bin  "}
+    sanitized = settings_schema.sanitize_config_patch(
+        whisper_runtime._LEGACY_PAGE,
+        {"custom_model_path": "  /models/ggml-distil-large-v3.bin  "},
     )
     assert sanitized["custom_model_path"] == "/models/ggml-distil-large-v3.bin"
     with pytest.raises(ValueError):
-        whisper_runtime._sanitize_config_patch(
-            {"custom_model_path": "/models/bad\x00.bin"}
+        settings_schema.sanitize_config_patch(
+            whisper_runtime._LEGACY_PAGE,
+            {"custom_model_path": "/models/bad\x00.bin"},
         )
 
-    calls: list[tuple[str, dict, dict]] = []
+    installation = {
+        "provider_id": "whisper",
+        "kind": TRANSCRIBER,
+        "state": "active",
+        "active_version": "2.4.0",
+        "enabled": True,
+        "manifest": _sample_whisper_manifest(),
+        "config": {},
+    }
     monkeypatch.setattr(
-        whisper_runtime,
-        "_merge_draft_config_and_secrets",
-        lambda draft: (
-            {
-                **whisper_runtime.DEFAULT_WHISPER_CONFIG,
-                **((draft or {}).get("config") or {}),
-            },
-            {},
-        ),
+        plugin_host, "load_installations", lambda: {"whisper": installation}
     )
+    monkeypatch.setattr(
+        plugin_host,
+        "effective_config",
+        lambda _ctx: (dict(whisper_runtime.DEFAULT_WHISPER_CONFIG), {}),
+    )
+    calls: list[tuple[str, dict, dict]] = []
 
-    def fake_call(op, params, **kwargs):
+    def fake_call(pid, op, params, **kwargs):
         calls.append((op, params, kwargs))
         return {"ok": True, "model": "custom/distil-large-v3", "downloaded": True}
 
-    monkeypatch.setattr(whisper_runtime, "call_transcriber", fake_call)
+    monkeypatch.setattr(plugin_host, "call_plugin", fake_call)
 
     whisper_runtime.test_whisper_connection(
         {
@@ -430,7 +441,7 @@ def test_custom_model_path_and_custom_download_forwarding(monkeypatch):
         }
     )
     assert calls[-1][0] == "test"
-    assert calls[-1][2]["include_media"] is True
+    assert calls[-1][1]["config"]["custom_model_path"] == "/models/ggml-distil.bin"
 
     url = "https://huggingface.co/distil-whisper/distil-large-v3-ggml/resolve/main/ggml-distil-large-v3.bin"
     whisper_runtime.download_whisper_model(
@@ -601,21 +612,49 @@ def test_gpu_container_specs_audit_and_front_route_profile():
     assert fcfg.route_profile == "whisper_gpu"
 
 
+def _fake_prepare_entry(service_id: str, image_present: bool | None) -> dict:
+    return {
+        "service_id": service_id,
+        "phase": "idle",
+        "image_present": image_present,
+        "downloaded_bytes": 0,
+        "total_bytes": 0,
+        "percent": 100 if image_present else None,
+        "layers_done": 0,
+        "layers_total": 0,
+        "message": (
+            "Container image is cached locally and ready to start."
+            if image_present
+            else "Container image has not been pulled yet."
+        ),
+        "error": "",
+        "updated_at": 0.0,
+    }
+
+
 def test_managed_gpu_mode_delegates_through_plugin_worker_with_lease(
     monkeypatch, tmp_path
 ):
-    """Managed GPU mode requires the WhisperAI plugin, opens a host lease, and delegates to call_transcriber."""
+    """Managed GPU mode requires the WhisperAI plugin, opens a host lease, and delegates to plugin_host."""
+    from contextlib import contextmanager
     from flask import Flask
     from flask_restx import Api
     from api.whisper import api_ns_whisper
+    from provider_hub import managed_services
     from subtitles import whisper_runtime
 
+    monkeypatch.setattr("app.get_args.args", SimpleNamespace(config_dir=str(tmp_path)))
     gpu_row = {
         "provider_id": "whisper_gpu_cuda",
         "kind": "service",
         "enabled": True,
         "state": "active",
         "active_version": "0.9.0",
+        "manifest": {
+            "id": "whisper_gpu_cuda",
+            "kind": "service",
+            "provides": ["whisper_gpu.v1", "whisper_gpu_cuda.v1"],
+        },
         "config": {},
     }
     whisper_row = {
@@ -624,48 +663,52 @@ def test_managed_gpu_mode_delegates_through_plugin_worker_with_lease(
         "enabled": True,
         "state": "active",
         "active_version": "2.3.0",
+        "manifest": _sample_whisper_manifest(),
         "config": {"api_mode": "managed_gpu", "gpu_service_id": "whisper_gpu_cuda"},
     }
-    gpu_status_unpulled = {
-        "managed_containers_available": True,
-        "managed_containers_reason": "",
-        "gpu_services": [
-            {
-                "id": "whisper_gpu_cuda",
-                "name": "Whisper GPU (NVIDIA CUDA)",
-                "capability": "whisper_gpu_cuda.v1",
-                "installed": True,
-                "enabled": True,
-                "active": True,
-                "ready": True,
-                "image_present": False,
-                "prepare": whisper_runtime._default_prepare_entry(
-                    "whisper_gpu_cuda", False
-                ),
-                "version": "0.9.0",
-            }
-        ],
+    svc_row_unpulled = {
+        "id": "whisper_gpu_cuda",
+        "name": "Whisper GPU (NVIDIA CUDA)",
+        "capabilities": ["whisper_gpu.v1", "whisper_gpu_cuda.v1"],
+        "installed": True,
+        "enabled": True,
+        "active": True,
+        "ready": True,
+        "image_present": False,
+        "prepare": _fake_prepare_entry("whisper_gpu_cuda", False),
+        "version": "0.9.0",
     }
     monkeypatch.setattr(
-        whisper_runtime,
-        "whisper_gpu_services_status",
-        lambda include_image_inspect=False: gpu_status_unpulled,
+        managed_services,
+        "list_managed_services_for_capability",
+        lambda _cap, include_image_inspect=False: {
+            "managed_containers_available": True,
+            "managed_containers_reason": "",
+            "services": [svc_row_unpulled],
+        },
+        raising=False,
+    )
+    monkeypatch.setattr(
+        managed_services,
+        "get_managed_service_status",
+        lambda sid, include_image_inspect=True: svc_row_unpulled,
+        raising=False,
     )
 
     # Without the WhisperAI plugin, GPU service alone is not available (must install WhisperAI).
     monkeypatch.setattr(
-        whisper_runtime, "_load_installations", lambda: {"whisper_gpu_cuda": gpu_row}
+        plugin_host, "load_installations", lambda: {"whisper_gpu_cuda": gpu_row}
     )
     assert whisper_runtime.whisper_plugin_installed() is True
     avail_no_plugin = whisper_runtime.whisper_availability()
     assert avail_no_plugin["available"] is False
     assert avail_no_plugin["transcriber_plugin_installed"] is False
-    assert "WhisperAI plugin is required" in avail_no_plugin["reason"]
+    assert "transcriber plugin is required" in avail_no_plugin["reason"]
 
     # With both WhisperAI and the GPU service installed, availability is True.
     monkeypatch.setattr(
-        whisper_runtime,
-        "_load_installations",
+        plugin_host,
+        "load_installations",
         lambda: {"whisper": whisper_row, "whisper_gpu_cuda": gpu_row},
     )
     avail = whisper_runtime.whisper_availability()
@@ -673,34 +716,30 @@ def test_managed_gpu_mode_delegates_through_plugin_worker_with_lease(
     assert avail["transcriber_plugin_installed"] is True
 
     # Pending pull returns immediately without invoking the worker.
-    prep_calls: list[str | None] = []
+    prep_calls: list[str] = []
 
-    def fake_prepare(sid=None):
+    def fake_prepare(sid):
         prep_calls.append(sid)
         return {
-            "managed_containers_available": True,
-            "managed_containers_reason": "",
-            "gpu_services": [],
-            "selected": {
-                "id": "whisper_gpu_cuda",
+            **svc_row_unpulled,
+            "prepare": {
+                "service_id": "whisper_gpu_cuda",
+                "phase": "pulling",
                 "image_present": False,
-                "prepare": {
-                    "service_id": "whisper_gpu_cuda",
-                    "phase": "pulling",
-                    "image_present": False,
-                    "downloaded_bytes": 100,
-                    "total_bytes": 1000,
-                    "percent": 10,
-                    "layers_done": 1,
-                    "layers_total": 5,
-                    "message": "Pulling GPU image: 100 B / 1000 B (10%)",
-                    "error": "",
-                    "updated_at": 1.0,
-                },
+                "downloaded_bytes": 100,
+                "total_bytes": 1000,
+                "percent": 10,
+                "layers_done": 1,
+                "layers_total": 5,
+                "message": "Pulling GPU image: 100 B / 1000 B (10%)",
+                "error": "",
+                "updated_at": 1.0,
             },
         }
 
-    monkeypatch.setattr(whisper_runtime, "prepare_whisper_gpu_service", fake_prepare)
+    monkeypatch.setattr(
+        managed_services, "prepare_managed_service", fake_prepare, raising=False
+    )
     pending_res = whisper_runtime.test_whisper_connection(
         {"config": {"api_mode": "managed_gpu", "gpu_service_id": "whisper_gpu_cuda"}}
     )
@@ -708,9 +747,9 @@ def test_managed_gpu_mode_delegates_through_plugin_worker_with_lease(
     assert pending_res["ok"] is False
     assert prep_calls == ["whisper_gpu_cuda"]
 
-    # Once image is ready, test / options / transcribe open the lease and delegate to call_transcriber.
+    # Once image is ready, test / options / transcribe open the lease and delegate to call_plugin.
     closed: list[bool] = []
-    worker_calls: list[tuple[str, dict, str | None]] = []
+    worker_calls: list[tuple[str, dict, str | None, object]] = []
 
     class _FakeLease:
         service_id = "whisper_gpu_cuda"
@@ -718,33 +757,33 @@ def test_managed_gpu_mode_delegates_through_plugin_worker_with_lease(
         def url(self):
             return "http://127.0.0.1:41888/l/secret-token/v1"
 
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *_exc):
+    @contextmanager
+    def fake_lease(_ctx, _sid):
+        try:
+            yield _FakeLease()
+        finally:
             closed.append(True)
 
+    svc_row_ready = {
+        **svc_row_unpulled,
+        "image_present": True,
+        "prepare": _fake_prepare_entry("whisper_gpu_cuda", True),
+    }
     monkeypatch.setattr(
-        whisper_runtime,
-        "get_whisper_gpu_status",
-        lambda sid=None: {
-            "managed_containers_available": True,
-            "managed_containers_reason": "",
-            "gpu_services": [],
-            "selected": {
-                "id": "whisper_gpu_cuda",
-                "image_present": True,
-                "prepare": whisper_runtime._default_prepare_entry(
-                    "whisper_gpu_cuda", True
-                ),
-            },
-        },
+        managed_services,
+        "get_managed_service_status",
+        lambda sid, include_image_inspect=True: svc_row_ready,
+        raising=False,
     )
     monkeypatch.setattr(
-        whisper_runtime, "_open_managed_gpu_lease", lambda _cfg: _FakeLease()
+        managed_services,
+        "mark_managed_service_ready",
+        lambda sid: svc_row_ready,
+        raising=False,
     )
+    monkeypatch.setattr(plugin_host, "service_lease", fake_lease)
 
-    def fake_call(op, params, **kw):
+    def fake_call(_pid, op, params, **kw):
         worker_calls.append((op, params, kw.get("endpoint_hint"), kw.get("secrets")))
         if op == "test":
             return {
@@ -758,7 +797,7 @@ def test_managed_gpu_mode_delegates_through_plugin_worker_with_lease(
             return [{"value": "Systran/faster-whisper-large-v3", "label": "Large-v3"}]
         return {"content_b64": "", "empty": True}
 
-    monkeypatch.setattr(whisper_runtime, "call_transcriber", fake_call)
+    monkeypatch.setattr(plugin_host, "call_plugin", fake_call)
 
     ok_res = whisper_runtime.test_whisper_connection(
         {
@@ -805,24 +844,30 @@ def test_managed_gpu_mode_delegates_through_plugin_worker_with_lease(
 
     # When whisper transcriber is absent, managed_gpu fails BEFORE opening a GPU lease.
     lease_opened: list[bool] = []
+
+    @contextmanager
+    def tracking_lease(_ctx, _sid):
+        lease_opened.append(True)
+        yield _FakeLease()
+
+    monkeypatch.setattr(plugin_host, "service_lease", tracking_lease)
     monkeypatch.setattr(
-        whisper_runtime,
-        "_open_managed_gpu_lease",
-        lambda _cfg: lease_opened.append(True) or _FakeLease(),
-    )
-    monkeypatch.setattr(
-        whisper_runtime, "_load_installations", lambda: {"whisper_gpu_cuda": gpu_row}
+        plugin_host, "load_installations", lambda: {"whisper_gpu_cuda": gpu_row}
     )
     with pytest.raises(whisper_runtime.WhisperRuntimeError) as exc_missing:
         whisper_runtime.transcribe_video(str(video), "eng")
     assert exc_missing.value.status_code == 503
     assert lease_opened == []
-    assert 41888 in whisper_runtime._ports_for_transcriber_op(
-        "transcribe",
-        {"api_mode": "managed_gpu"},
-        "http://127.0.0.1:41888/l/secret-token/v1",
+    assert 41888 in plugin_host.call_ports(
+        network=False,
+        endpoint_hints=["http://127.0.0.1:41888/l/secret-token/v1"],
     )
 
+    monkeypatch.setattr(
+        plugin_host,
+        "load_installations",
+        lambda: {"whisper": whisper_row, "whisper_gpu_cuda": gpu_row},
+    )
     app = Flask(__name__)
     api = Api(app)
     api.add_namespace(api_ns_whisper, "/api")
@@ -840,75 +885,61 @@ def test_managed_gpu_mode_delegates_through_plugin_worker_with_lease(
     )
 
 
-def test_prepare_whisper_gpu_service_no_deadlock_while_pulling(monkeypatch):
-    """Regression test for _GPU_PREPARE_LOCK self-deadlock when phase == 'pulling'."""
-    import threading
+def test_prepare_whisper_gpu_service_delegates_to_managed_services(monkeypatch):
+    """prepare_whisper_gpu_service delegates to managed_services.prepare_managed_service."""
+    from provider_hub import managed_services
 
-    cuda_row = {
-        "provider_id": "whisper_gpu_cuda",
-        "kind": "service",
+    whisper_row = {
+        "provider_id": "whisper",
+        "kind": "transcriber",
         "state": "active",
-        "active_version": "0.8.3",
+        "active_version": "2.4.0",
         "enabled": True,
-        "manifest": {
-            "id": "whisper_gpu_cuda",
-            "kind": "service",
-            "runtime": {
-                "artifact": "oci",
-                "process": "daemon",
-                "image": "ghcr.io/speaches-ai/speaches",
-                "index_digest": "sha256:" + "1" * 64,
-            },
-        },
+        "manifest": _sample_whisper_manifest(),
         "config": {},
     }
+    pulling_row = {
+        "id": "whisper_gpu_cuda",
+        "name": "Whisper GPU (NVIDIA CUDA)",
+        "installed": True,
+        "enabled": True,
+        "active": True,
+        "ready": True,
+        "image_present": False,
+        "prepare": {
+            "service_id": "whisper_gpu_cuda",
+            "phase": "pulling",
+            "image_present": False,
+            "percent": 42,
+            "message": "Pulling GPU image...",
+            "error": "",
+        },
+    }
+    prepared: list[str] = []
     monkeypatch.setattr(
-        whisper_runtime, "_load_installations", lambda: {"whisper_gpu_cuda": cuda_row}
+        plugin_host, "load_installations", lambda: {"whisper": whisper_row}
     )
     monkeypatch.setattr(
-        "provider_hub.runtime.oci.offer_status",
-        lambda: SimpleNamespace(available=True, reason=""),
+        managed_services,
+        "list_managed_services_for_capability",
+        lambda _cap, include_image_inspect=False: {
+            "managed_containers_available": True,
+            "managed_containers_reason": "",
+            "services": [pulling_row],
+        },
+        raising=False,
     )
     monkeypatch.setattr(
-        "provider_hub.runtime.docker_api.endpoint_from_env", lambda _env: None
-    )
-    monkeypatch.setattr(
-        "provider_hub.leases.managed_service_for",
-        lambda _cap, installations=None: SimpleNamespace(service_id="whisper_gpu_cuda"),
+        managed_services,
+        "prepare_managed_service",
+        lambda sid: prepared.append(sid) or pulling_row,
+        raising=False,
     )
 
-    whisper_runtime._set_gpu_prepare_state(
-        "whisper_gpu_cuda",
-        phase="pulling",
-        image_present=False,
-        percent=42,
-        message="Pulling GPU image...",
-        error="",
-    )
-    result_box: list[dict] = []
-    err_box: list[BaseException] = []
-
-    def _call():
-        try:
-            result_box.append(
-                whisper_runtime.prepare_whisper_gpu_service("whisper_gpu_cuda")
-            )
-        except BaseException as exc:
-            err_box.append(exc)
-
-    t = threading.Thread(target=_call, daemon=True)
-    t.start()
-    t.join(timeout=3.0)
-    try:
-        assert not t.is_alive(), (
-            "prepare_whisper_gpu_service deadlocked on _GPU_PREPARE_LOCK"
-        )
-        assert not err_box
-        assert result_box
-        assert result_box[0]["selected"]["prepare"]["phase"] == "pulling"
-        assert result_box[0]["selected"]["prepare"]["percent"] == 42
-    finally:
-        whisper_runtime._invalidate_gpu_prepare_state("whisper_gpu_cuda", cancel=True)
+    result = whisper_runtime.prepare_whisper_gpu_service("whisper_gpu_cuda")
+    assert prepared == ["whisper_gpu_cuda"]
+    assert result["selected"]["prepare"]["phase"] == "pulling"
+    assert result["selected"]["prepare"]["percent"] == 42
 
 
 def test_canonical_whisper_settings_store_encryption_migration_and_availability_fallback(
@@ -916,6 +947,7 @@ def test_canonical_whisper_settings_store_encryption_migration_and_availability_
 ):
     import os
     import stat
+    from provider_hub import managed_services
 
     monkeypatch.setattr("app.get_args.args", SimpleNamespace(config_dir=str(tmp_path)))
     fake_settings = SimpleNamespace(
@@ -935,35 +967,37 @@ def test_canonical_whisper_settings_store_encryption_migration_and_availability_
         "state": "active",
         "active_version": "0.8.3",
         "enabled": True,
-        "manifest": {"id": "whisper_gpu_cuda", "kind": "service"},
+        "manifest": {
+            "id": "whisper_gpu_cuda",
+            "kind": "service",
+            "provides": ["whisper_gpu.v1", "whisper_gpu_cuda.v1"],
+        },
         "config": {},
     }
     monkeypatch.setattr(
-        whisper_runtime, "_load_installations", lambda: {"whisper_gpu_cuda": cuda_row}
+        plugin_host, "load_installations", lambda: {"whisper_gpu_cuda": cuda_row}
     )
+    svc_ready = {
+        "id": "whisper_gpu_cuda",
+        "name": "Whisper GPU (NVIDIA CUDA)",
+        "capabilities": ["whisper_gpu.v1", "whisper_gpu_cuda.v1"],
+        "installed": True,
+        "enabled": True,
+        "active": True,
+        "ready": True,
+        "image_present": True,
+        "prepare": _fake_prepare_entry("whisper_gpu_cuda", True),
+        "version": "0.8.3",
+    }
     monkeypatch.setattr(
-        whisper_runtime,
-        "whisper_gpu_services_status",
-        lambda include_image_inspect=False: {
+        managed_services,
+        "list_managed_services_for_capability",
+        lambda _cap, include_image_inspect=False: {
             "managed_containers_available": True,
             "managed_containers_reason": "",
-            "gpu_services": [
-                {
-                    "id": "whisper_gpu_cuda",
-                    "name": "Whisper GPU (NVIDIA CUDA)",
-                    "capability": "whisper_gpu_cuda.v1",
-                    "installed": True,
-                    "enabled": True,
-                    "active": True,
-                    "ready": True,
-                    "image_present": True,
-                    "prepare": whisper_runtime._default_prepare_entry(
-                        "whisper_gpu_cuda", True
-                    ),
-                    "version": "0.8.3",
-                }
-            ],
+            "services": [svc_ready],
         },
+        raising=False,
     )
 
     update_provider_calls = []
@@ -973,7 +1007,7 @@ def test_canonical_whisper_settings_store_encryption_migration_and_availability_
     )
     plugin_changed_calls = []
     monkeypatch.setattr(
-        whisper_runtime,
+        plugin_host,
         "plugin_changed",
         lambda pid: plugin_changed_calls.append(pid),
     )
@@ -996,7 +1030,7 @@ def test_canonical_whisper_settings_store_encryption_migration_and_availability_
     assert saved["config"]["gpu_service_id"] == "whisper_gpu_cuda"
     assert saved["use_whisper_fallback"] is True
 
-    settings_file = tmp_path / "whisper_settings.json"
+    settings_file = tmp_path / "plugin_settings" / "whisper.json"
     assert settings_file.is_file()
     if os.name != "nt":
         assert stat.S_IMODE(settings_file.stat().st_mode) == 0o600
@@ -1004,7 +1038,9 @@ def test_canonical_whisper_settings_store_encryption_migration_and_availability_
     assert "super-secret-token-123" not in raw_disk
     assert "enc:v1:" in raw_disk
 
-    # Auto-migration once on first read when whisper_settings.json does not exist
+    # Auto-migration once on first read from legacy whisper_settings.json
+    legacy_file = tmp_path / "whisper_settings.json"
+    legacy_file.write_text(raw_disk, encoding="utf-8")
     settings_file.unlink()
     legacy_whisper_row = {
         "provider_id": "whisper",
@@ -1020,11 +1056,21 @@ def test_canonical_whisper_settings_store_encryption_migration_and_availability_
         },
     }
     monkeypatch.setattr(
-        whisper_runtime,
-        "_load_installations",
+        plugin_host,
+        "load_installations",
         lambda: {"whisper": legacy_whisper_row},
     )
-    eff_cfg, eff_sec = whisper_runtime._effective_config_and_secrets(legacy_whisper_row)
+    migrated_cfg, migrated_sec = plugin_host.effective_config(
+        plugin_host.context("whisper")
+    )
+    assert migrated_cfg["gpu_service_id"] == "whisper_gpu_cuda"
+    assert migrated_sec["api_key"] == "super-secret-token-123"
+    assert settings_file.is_file()
+
+    # Auto-migration from legacy installation row config when neither file exists
+    settings_file.unlink()
+    legacy_file.unlink()
+    eff_cfg, eff_sec = plugin_host.effective_config(plugin_host.context("whisper"))
     assert eff_cfg["api_mode"] == "openai_compatible"
     assert eff_cfg["endpoint"] == "https://migrated.example.com/v1"
     assert eff_sec["api_key"] == "migrated-key-456"
@@ -1038,8 +1084,8 @@ def test_canonical_whisper_settings_store_encryption_migration_and_availability_
     )
     disabled_whisper = {**legacy_whisper_row, "enabled": False}
     monkeypatch.setattr(
-        whisper_runtime,
-        "_load_installations",
+        plugin_host,
+        "load_installations",
         lambda: {"whisper": disabled_whisper, "whisper_gpu_cuda": cuda_row},
     )
     avail_disabled = whisper_runtime.whisper_availability()
@@ -1047,8 +1093,8 @@ def test_canonical_whisper_settings_store_encryption_migration_and_availability_
 
     # Re-enabling whisper makes managed_gpu available when GPU service is live+ready
     monkeypatch.setattr(
-        whisper_runtime,
-        "_load_installations",
+        plugin_host,
+        "load_installations",
         lambda: {"whisper": legacy_whisper_row, "whisper_gpu_cuda": cuda_row},
     )
     avail = whisper_runtime.whisper_availability()
@@ -1057,56 +1103,28 @@ def test_canonical_whisper_settings_store_encryption_migration_and_availability_
 
     # Unavailable when managed_containers_available is False or ready is False
     monkeypatch.setattr(
-        whisper_runtime,
-        "whisper_gpu_services_status",
-        lambda include_image_inspect=False: {
+        managed_services,
+        "list_managed_services_for_capability",
+        lambda _cap, include_image_inspect=False: {
             "managed_containers_available": False,
             "managed_containers_reason": "Docker socket missing",
-            "gpu_services": [
-                {
-                    "id": "whisper_gpu_cuda",
-                    "name": "Whisper GPU (NVIDIA CUDA)",
-                    "capability": "whisper_gpu_cuda.v1",
-                    "installed": True,
-                    "enabled": True,
-                    "active": True,
-                    "ready": True,
-                    "image_present": None,
-                    "prepare": whisper_runtime._default_prepare_entry(
-                        "whisper_gpu_cuda", None
-                    ),
-                    "version": "0.8.3",
-                }
-            ],
+            "services": [svc_ready],
         },
+        raising=False,
     )
     unavail_host = whisper_runtime.whisper_availability()
     assert unavail_host["available"] is False
     assert "Docker socket missing" in unavail_host["reason"]
 
     monkeypatch.setattr(
-        whisper_runtime,
-        "whisper_gpu_services_status",
-        lambda include_image_inspect=False: {
+        managed_services,
+        "list_managed_services_for_capability",
+        lambda _cap, include_image_inspect=False: {
             "managed_containers_available": True,
             "managed_containers_reason": "",
-            "gpu_services": [
-                {
-                    "id": "whisper_gpu_cuda",
-                    "name": "Whisper GPU (NVIDIA CUDA)",
-                    "capability": "whisper_gpu_cuda.v1",
-                    "installed": True,
-                    "enabled": True,
-                    "active": True,
-                    "ready": False,
-                    "image_present": True,
-                    "prepare": whisper_runtime._default_prepare_entry(
-                        "whisper_gpu_cuda", True
-                    ),
-                    "version": "0.8.3",
-                }
-            ],
+            "services": [{**svc_ready, "ready": False}],
         },
+        raising=False,
     )
     unavail_ready = whisper_runtime.whisper_availability()
     assert unavail_ready["available"] is False
@@ -1137,27 +1155,27 @@ def test_transcriber_enforcement_sandbox_ports_and_concurrency(monkeypatch, tmp_
     ):
         bad_inst = {**base_inst, **bad_patch}
         monkeypatch.setattr(
-            whisper_runtime,
-            "_load_installations",
+            plugin_host,
+            "load_installations",
             lambda inst=bad_inst: {"whisper": inst},
         )
-        assert whisper_runtime._resolve_transcriber("whisper") is None
+        assert plugin_host.resolve_worker("whisper") is None
         with pytest.raises(whisper_runtime.WhisperRuntimeError) as exc:
             whisper_runtime.call_transcriber("test", {"config": {}})
         assert exc.value.status_code == 503
 
     monkeypatch.setattr(
-        whisper_runtime, "_load_installations", lambda: {"whisper": base_inst}
+        plugin_host, "load_installations", lambda: {"whisper": base_inst}
     )
     whisper_runtime._WITHDRAWN_PLUGINS.add("whisper")
     try:
-        assert whisper_runtime._resolve_transcriber("whisper") is None
+        assert plugin_host.resolve_worker("whisper") is None
         with pytest.raises(whisper_runtime.WhisperRuntimeError):
             whisper_runtime.call_transcriber("test", {"config": {}})
     finally:
         whisper_runtime._WITHDRAWN_PLUGINS.discard("whisper")
 
-    # 2. custom_model_path validation
+    # 2. read_file (custom_model_path) validation
     data_dir = tmp_path / "run" / "whisper" / "data"
     data_dir.mkdir(parents=True)
     good_model = data_dir / "custom.gguf"
@@ -1171,15 +1189,15 @@ def test_transcriber_enforcement_sandbox_ports_and_concurrency(monkeypatch, tmp_
 
     roots = (data_dir,)
     assert (
-        whisper_runtime._validate_custom_model_path(str(good_model), roots)
+        plugin_host.validate_read_file(str(good_model), roots, (".bin", ".gguf"))
         == good_model
     )
     for bad in (str(outside_model), str(bad_ext), str(sym_model), "/etc/passwd"):
         with pytest.raises(whisper_runtime.WhisperRuntimeError) as exc_m:
-            whisper_runtime._validate_custom_model_path(bad, roots)
+            plugin_host.validate_read_file(bad, roots, (".bin", ".gguf"))
         assert exc_m.value.status_code == 400
 
-    # 3. _worker_spec: read_files (not read_only), protected _secret_files, PATH prepend, 0o700, no symlink data/temp
+    # 3. worker_spec: read_files (not read_only), protected _secret_files, PATH prepend, 0o700, no symlink data/temp
     cfg_dir = tmp_path / "cfg"
     (cfg_dir / "config").mkdir(parents=True)
     (cfg_dir / "db").mkdir(parents=True)
@@ -1198,13 +1216,13 @@ def test_transcriber_enforcement_sandbox_ports_and_concurrency(monkeypatch, tmp_
         bundle=bundle_dir,
         entry="whisper:WhisperPlugin",
         manifest=_sample_whisper_manifest(),
+        kind=TRANSCRIBER,
     )
-    spec = whisper_runtime._worker_spec(
+    spec = plugin_host.worker_spec(
         resolved,
         data_dir,
         temp_dir,
         frozenset(),
-        include_media=True,
         video_path=video_file,
         extra_read_files=[good_model],
     )
@@ -1219,30 +1237,14 @@ def test_transcriber_enforcement_sandbox_ports_and_concurrency(monkeypatch, tmp_
     sym_temp = tmp_path / "sym_tmp"
     sym_temp.symlink_to(temp_dir)
     with pytest.raises(whisper_runtime.WhisperRuntimeError):
-        whisper_runtime._worker_spec(resolved, data_dir, sym_temp, frozenset())
+        plugin_host.worker_spec(resolved, data_dir, sym_temp, frozenset())
 
     # 4. Ports omitted for delete_model and local ops
-    assert (
-        whisper_runtime._ports_for_transcriber_op("delete_model", {}, None)
-        == frozenset()
+    assert plugin_host.call_ports(network=False, endpoint_hints=[]) == frozenset()
+    assert 9000 in plugin_host.call_ports(
+        network=False, endpoint_hints=["http://127.0.0.1:9000"]
     )
-    assert (
-        whisper_runtime._ports_for_transcriber_op(
-            "transcribe", {"api_mode": "local"}, None
-        )
-        == frozenset()
-    )
-    assert (
-        whisper_runtime._ports_for_transcriber_op(
-            "transcribe", {"api_mode": "local_parakeet"}, None
-        )
-        == frozenset()
-    )
-    assert 9000 in whisper_runtime._ports_for_transcriber_op(
-        "transcribe",
-        {"api_mode": "whisper_asr", "endpoint": "http://127.0.0.1:9000"},
-        None,
-    )
+    assert {80, 443} <= plugin_host.call_ports(network=True, endpoint_hints=[])
 
     # 5. Per-plugin lock serializes heavy ops (max_in_flight == 1)
     active_count = 0
@@ -1278,7 +1280,7 @@ def test_transcriber_enforcement_sandbox_ports_and_concurrency(monkeypatch, tmp_
         def close(self):
             pass
 
-    monkeypatch.setattr(whisper_runtime, "_resolve_transcriber", lambda _pid: resolved)
+    monkeypatch.setattr(plugin_host, "resolve_worker", lambda _pid, _row=None: resolved)
     monkeypatch.setattr(
         "provider_hub.runtime.pool.launcher_spawn", lambda fn, **_kw: fn
     )
@@ -1309,88 +1311,71 @@ def test_gpu_prepare_invalidation_draft_validation_and_fast_status(
     monkeypatch, tmp_path
 ):
     from api.system import status as status_api
+    from provider_hub import managed_services
 
-    # 1. Fast path in whisper_gpu_services_status skips Docker inspect_image
-    inspect_calls = []
-    monkeypatch.setattr(
-        whisper_runtime,
-        "_inspect_gpu_image_present",
-        lambda *_a, **_kw: inspect_calls.append(True) or True,
-    )
-    cuda_row = {
-        "provider_id": "whisper_gpu_cuda",
-        "kind": "service",
+    whisper_row = {
+        "provider_id": "whisper",
+        "kind": TRANSCRIBER,
         "state": "active",
-        "active_version": "0.8.3",
+        "active_version": "2.4.0",
         "enabled": True,
-        "manifest": {
-            "id": "whisper_gpu_cuda",
-            "kind": "service",
-            "runtime": {
-                "artifact": "oci",
-                "process": "daemon",
-                "image": "ghcr.io/speaches-ai/speaches",
-                "index_digest": "sha256:" + "1" * 64,
-            },
-        },
+        "manifest": _sample_whisper_manifest(),
         "config": {},
     }
     monkeypatch.setattr(
-        whisper_runtime, "_load_installations", lambda: {"whisper_gpu_cuda": cuda_row}
+        plugin_host, "load_installations", lambda: {"whisper": whisper_row}
     )
+
+    # 1. Fast path in whisper_gpu_services_status forwards include_image_inspect=False
+    seen_inspect: list[bool] = []
+    svc_unpulled = {
+        "id": "whisper_gpu_cuda",
+        "name": "Whisper GPU (NVIDIA CUDA)",
+        "installed": True,
+        "enabled": True,
+        "active": True,
+        "ready": True,
+        "image_present": False,
+        "prepare": _fake_prepare_entry("whisper_gpu_cuda", False),
+    }
+
+    def fake_list(_cap, include_image_inspect=False):
+        seen_inspect.append(bool(include_image_inspect))
+        return {
+            "managed_containers_available": True,
+            "managed_containers_reason": "",
+            "services": [svc_unpulled],
+        }
+
     monkeypatch.setattr(
-        "provider_hub.runtime.oci.offer_status",
-        lambda: SimpleNamespace(available=True, reason=""),
-    )
-    monkeypatch.setattr(
-        "provider_hub.leases.managed_service_for",
-        lambda _cap, installations=None: SimpleNamespace(service_id="whisper_gpu_cuda"),
+        managed_services,
+        "list_managed_services_for_capability",
+        fake_list,
+        raising=False,
     )
     whisper_runtime.whisper_gpu_services_status(include_image_inspect=False)
-    assert inspect_calls == []
+    assert seen_inspect == [False]
 
-    # 2. Stale _GPU_PREPARE_STATE invalidated when image_present is False (outside pulling)
-    whisper_runtime._set_gpu_prepare_state(
-        "whisper_gpu_cuda", phase="ready", image_present=True, percent=100
-    )
+    # 2. plugin_detached delegates prepare cancellation to managed_services.invalidate_managed_service_prepare
+    invalidated: list[tuple[str, bool]] = []
     monkeypatch.setattr(
-        whisper_runtime, "_inspect_gpu_image_present", lambda *_a, **_kw: False
+        managed_services,
+        "invalidate_managed_service_prepare",
+        lambda sid, cancel=False: invalidated.append((sid, bool(cancel))),
+        raising=False,
     )
-    monkeypatch.setattr(
-        "provider_hub.runtime.docker_api.endpoint_from_env",
-        lambda _env: SimpleNamespace(url="unix:///var/run/docker.sock"),
-    )
-    monkeypatch.setattr(
-        "provider_hub.runtime.docker_api.DockerClient", lambda _ep: object()
-    )
-    st = whisper_runtime.whisper_gpu_services_status(include_image_inspect=True)
-    cuda_svc = next(s for s in st["gpu_services"] if s["id"] == "whisper_gpu_cuda")
-    assert cuda_svc["prepare"]["phase"] == "idle"
-    assert cuda_svc["prepare"]["image_present"] is False
-
-    # Error state resets percent to None
-    err_entry = whisper_runtime._set_gpu_prepare_state(
-        "whisper_gpu_cuda", phase="error", error="boom"
-    )
-    assert err_entry["percent"] is None
-
-    # plugin_detached cancels prepare event and clears state
-    ev = whisper_runtime.threading.Event()
-    with whisper_runtime._GPU_PREPARE_LOCK:
-        whisper_runtime._GPU_PREPARE_CANCEL["whisper_gpu_cuda"] = ev
     whisper_runtime.plugin_detached("whisper_gpu_cuda")
     try:
-        assert ev.is_set()
-        assert "whisper_gpu_cuda" not in whisper_runtime._GPU_PREPARE_STATE
+        assert invalidated == [("whisper_gpu_cuda", True)]
     finally:
         whisper_runtime._WITHDRAWN_PLUGINS.discard("whisper_gpu_cuda")
 
     # 3. Draft sanitization & origin mismatch drops saved api_key
     monkeypatch.setattr("app.get_args.args", SimpleNamespace(config_dir=str(tmp_path)))
     monkeypatch.setattr(
-        whisper_runtime,
-        "_effective_config_and_secrets",
-        lambda _inst: (
+        plugin_host,
+        "effective_config",
+        lambda _ctx: (
             {
                 **whisper_runtime.DEFAULT_WHISPER_CONFIG,
                 "api_mode": "openai_compatible",
@@ -1399,24 +1384,21 @@ def test_gpu_prepare_invalidation_draft_validation_and_fast_status(
             {"api_key": "stored-secret"},
         ),
     )
-    with pytest.raises(ValueError):
-        whisper_runtime._merge_draft_config_and_secrets({"config": {"threads": True}})
-    with pytest.raises(ValueError):
-        whisper_runtime._merge_draft_config_and_secrets(
-            {"config": {"threads": ["bad"]}}
-        )
-    with pytest.raises(ValueError):
-        whisper_runtime._merge_draft_config_and_secrets(
-            {"config": {"temperature": float("nan")}}
-        )
+    ctx = plugin_host.context("whisper")
+    with pytest.raises(plugin_host.PluginHostError):
+        plugin_host.merge_draft(ctx, {"config": {"threads": True}})
+    with pytest.raises(plugin_host.PluginHostError):
+        plugin_host.merge_draft(ctx, {"config": {"threads": ["bad"]}})
+    with pytest.raises(plugin_host.PluginHostError):
+        plugin_host.merge_draft(ctx, {"config": {"temperature": float("nan")}})
 
     # Same origin keeps saved api_key; different origin drops it
-    _, same_sec = whisper_runtime._merge_draft_config_and_secrets(
-        {"config": {"endpoint": "https://good.example.com/v2"}}
+    _, same_sec = plugin_host.merge_draft(
+        ctx, {"config": {"endpoint": "https://good.example.com/v2"}}
     )
     assert same_sec.get("api_key") == "stored-secret"
-    _, diff_sec = whisper_runtime._merge_draft_config_and_secrets(
-        {"config": {"endpoint": "https://evil.example.com/v1"}}
+    _, diff_sec = plugin_host.merge_draft(
+        ctx, {"config": {"endpoint": "https://evil.example.com/v1"}}
     )
     assert "api_key" not in diff_sec
 
@@ -1432,20 +1414,10 @@ def test_gpu_prepare_invalidation_draft_validation_and_fast_status(
 
     # 5. list_whisper_models fails fast with 503 when GPU image is unpulled or pulling
     monkeypatch.setattr(
-        whisper_runtime,
-        "get_whisper_gpu_status",
-        lambda sid=None: {
-            "managed_containers_available": True,
-            "managed_containers_reason": "",
-            "gpu_services": [],
-            "selected": {
-                "id": "whisper_gpu_cuda",
-                "image_present": False,
-                "prepare": whisper_runtime._default_prepare_entry(
-                    "whisper_gpu_cuda", False
-                ),
-            },
-        },
+        managed_services,
+        "get_managed_service_status",
+        lambda sid, include_image_inspect=True: svc_unpulled,
+        raising=False,
     )
     with pytest.raises(whisper_runtime.WhisperRuntimeError) as exc_unpulled:
         whisper_runtime.list_whisper_models(
@@ -1460,14 +1432,13 @@ def test_gpu_prepare_invalidation_draft_validation_and_fast_status(
 
     # 6. test_whisper_connection returns pending=True immediately while GPU image is pulling
     monkeypatch.setattr(
-        whisper_runtime,
-        "prepare_whisper_gpu_service",
-        lambda sid=None: {
-            "selected": {
-                "id": sid,
-                "prepare": {"phase": "pulling", "message": "Pulling..."},
-            }
+        managed_services,
+        "prepare_managed_service",
+        lambda sid: {
+            **svc_unpulled,
+            "prepare": {"phase": "pulling", "message": "Pulling..."},
         },
+        raising=False,
     )
     pending = whisper_runtime.test_whisper_connection(
         {
@@ -1597,10 +1568,10 @@ def test_codex_review_regressions(monkeypatch, tmp_path):
     # 3. Gemini fence cleaner strips trailing newline after closing fence
     assert _clean_json_string('```json\n[{"index": 1}]\n```\n') == '[{"index": 1}]'
 
-    # 6. _config_owner_installation picks active GPU service when transcriber is disabled
+    # 6. Disabled transcriber reports unavailable even when a GPU service is active
     monkeypatch.setattr(
-        whisper_runtime,
-        "_load_installations",
+        plugin_host,
+        "load_installations",
         lambda: {
             "whisper": {
                 "provider_id": "whisper",
@@ -1615,11 +1586,13 @@ def test_codex_review_regressions(monkeypatch, tmp_path):
                 "state": "active",
                 "active_version": "0.9.0",
                 "enabled": True,
+                "manifest": {"provides": ["whisper_gpu.v1"]},
             },
         },
     )
-    owner = whisper_runtime._config_owner_installation()
-    assert owner is not None and owner["provider_id"] == "whisper_gpu_cuda"
+    avail = whisper_runtime.whisper_availability()
+    assert avail["installed"] is True
+    assert avail["available"] is False
 
     # 7. Backup restore helper restores and clears whisper_settings.json
     cfg_dir = tmp_path / "cfg"
@@ -1671,11 +1644,11 @@ def test_call_transcriber_revalidates_availability_after_lock_wait(
         }
 
     session_created: list[bool] = []
-    monkeypatch.setattr(whisper_runtime, "_load_installations", fake_installations)
+    monkeypatch.setattr(plugin_host, "load_installations", fake_installations)
     monkeypatch.setattr(
-        whisper_runtime,
-        "_resolve_transcriber",
-        lambda _pid: resolved if state["enabled"] else None,
+        plugin_host,
+        "resolve_worker",
+        lambda _pid, _row=None: resolved if state["enabled"] else None,
     )
     monkeypatch.setattr("provider_hub.state.provider_hub_dir", lambda: tmp_path / "hub")
     monkeypatch.setattr(
@@ -1683,7 +1656,7 @@ def test_call_transcriber_revalidates_availability_after_lock_wait(
         lambda *a, **kw: session_created.append(True),
     )
 
-    op_lock = whisper_runtime._plugin_op_lock("whisper")
+    op_lock = plugin_host.op_lock("whisper")
     op_lock.acquire()
     outcome: dict[str, object] = {}
 
@@ -1733,13 +1706,17 @@ def test_save_whisper_settings_clears_stored_api_key_on_origin_change(
             "enabled": True,
         }
     }
-    monkeypatch.setattr(whisper_runtime, "_load_installations", lambda: installations)
-    monkeypatch.setattr(whisper_runtime, "_encrypt_api_key", lambda v: f"enc:{v}")
+    monkeypatch.setattr(plugin_host, "load_installations", lambda: installations)
+    monkeypatch.setattr(plugin_host, "encrypt_secret", lambda v: f"enc:{v}")
     monkeypatch.setattr(
-        whisper_runtime,
-        "_decrypt_api_key",
+        plugin_host,
+        "decrypt_secret",
         lambda v: v[4:] if isinstance(v, str) and v.startswith("enc:") else "",
     )
+
+    def _secrets():
+        _, sec = plugin_host.effective_config(plugin_host.context("whisper"))
+        return sec
 
     whisper_runtime.save_whisper_settings(
         {
@@ -1750,28 +1727,19 @@ def test_save_whisper_settings_clears_stored_api_key_on_origin_change(
             "api_key": "sk-original",
         }
     )
-    _cfg, secrets = whisper_runtime._effective_config_and_secrets(
-        installations["whisper"]
-    )
-    assert secrets == {"api_key": "sk-original"}
+    assert _secrets() == {"api_key": "sk-original"}
 
     # Same origin, different path keeps the existing stored key.
     whisper_runtime.save_whisper_settings(
         {"config": {"endpoint": "https://api.openai.com/v2"}}
     )
-    _cfg, secrets = whisper_runtime._effective_config_and_secrets(
-        installations["whisper"]
-    )
-    assert secrets == {"api_key": "sk-original"}
+    assert _secrets() == {"api_key": "sk-original"}
 
     # Different origin without a replacement key clears the stored key.
     whisper_runtime.save_whisper_settings(
         {"config": {"endpoint": "https://other.example.com/v1"}}
     )
-    _cfg, secrets = whisper_runtime._effective_config_and_secrets(
-        installations["whisper"]
-    )
-    assert secrets == {}
+    assert _secrets() == {}
 
     # Different origin with an explicit replacement key stores the new key.
     whisper_runtime.save_whisper_settings(
@@ -1780,29 +1748,20 @@ def test_save_whisper_settings_clears_stored_api_key_on_origin_change(
             "api_key": "sk-replacement",
         }
     )
-    _cfg, secrets = whisper_runtime._effective_config_and_secrets(
-        installations["whisper"]
-    )
-    assert secrets == {"api_key": "sk-replacement"}
+    assert _secrets() == {"api_key": "sk-replacement"}
 
     # Scheme downgrade (https -> http) clears the stored key.
     whisper_runtime.save_whisper_settings(
         {"config": {"endpoint": "http://third.example.com/v1"}}
     )
-    _cfg, secrets = whisper_runtime._effective_config_and_secrets(
-        installations["whisper"]
-    )
-    assert secrets == {}
+    assert _secrets() == {}
 
     # Clearing endpoint to empty also clears the stored key.
     whisper_runtime.save_whisper_settings(
         {"config": {"endpoint": "https://third.example.com:8443/v1"}, "api_key": "sk-p"}
     )
     whisper_runtime.save_whisper_settings({"config": {"endpoint": ""}})
-    _cfg, secrets = whisper_runtime._effective_config_and_secrets(
-        installations["whisper"]
-    )
-    assert secrets == {}
+    assert _secrets() == {}
 
 
 def test_bazarr_launcher_preserves_argparse_cli_spellings(monkeypatch):
@@ -2065,15 +2024,19 @@ def test_worker_spec_grants_explicit_configured_ffmpeg_executable(
         bundle=bundle,
         entry="whisper:Plugin",
         manifest={"entry_module": "whisper", "entry_class": "Plugin"},
+        kind=TRANSCRIBER,
     )
 
-    exec_files = whisper_runtime._resolve_ffmpeg_execute_files(
-        {"ffmpeg_path": str(custom_ffmpeg)}
+    ctx = plugin_host.PluginContext(
+        "whisper", TRANSCRIBER, None, whisper_runtime._LEGACY_PAGE
+    )
+    _, exec_files = plugin_host.field_grants(
+        ctx, {"ffmpeg_path": str(custom_ffmpeg)}, data
     )
     assert custom_ffmpeg in exec_files
     assert custom_ffprobe in exec_files
 
-    spec = whisper_runtime._worker_spec(
+    spec = plugin_host.worker_spec(
         resolved,
         data,
         temp,
@@ -2086,7 +2049,7 @@ def test_worker_spec_grants_explicit_configured_ffmpeg_executable(
     assert os.path.realpath(other_plugin_ffmpeg) not in spec.policy.execute_files
 
     # Symlink inside worker-writable data dir is rejected by _trace().
-    tainted_spec = whisper_runtime._worker_spec(
+    tainted_spec = plugin_host.worker_spec(
         resolved,
         data,
         temp,
@@ -2096,12 +2059,13 @@ def test_worker_spec_grants_explicit_configured_ffmpeg_executable(
     assert os.path.realpath(custom_ffmpeg) not in tainted_spec.policy.execute_files
 
     # Legitimate external symlink grants resolved ffmpeg and its sibling ffprobe.
-    sym_spec = whisper_runtime._worker_spec(
+    sym_spec = plugin_host.worker_spec(
         resolved,
         data,
         temp,
         frozenset(),
         extra_execute_files=[symlink_ffmpeg],
+        companion_names={str(symlink_ffmpeg): ("ffprobe", "ffprobe.exe")},
     )
     assert os.path.realpath(custom_ffmpeg) in sym_spec.policy.execute_files
     assert os.path.realpath(custom_ffprobe) in sym_spec.policy.execute_files
@@ -2124,7 +2088,7 @@ def test_transcribe_video_downloads_missing_local_assets_before_offline_sandbox(
             "enabled": True,
         }
     }
-    monkeypatch.setattr(whisper_runtime, "_load_installations", lambda: installations)
+    monkeypatch.setattr(plugin_host, "load_installations", lambda: installations)
     video = tmp_path / "episode.mkv"
     video.write_bytes(b"video")
 
@@ -2136,19 +2100,19 @@ def test_transcribe_video_downloads_missing_local_assets_before_offline_sandbox(
         "vad_filter": True,
     }
     monkeypatch.setattr(
-        whisper_runtime,
-        "_effective_config_and_secrets",
-        lambda _inst: (dict(cfg_local), {}),
+        plugin_host,
+        "effective_config",
+        lambda _ctx: (dict(cfg_local), {}),
     )
     calls: list[tuple[str, dict]] = []
 
-    def fake_call(op, params, **_kw):
+    def fake_call(_pid, op, params, **_kw):
         calls.append((op, params))
         if op == "transcribe":
             return {"content_b64": "", "empty": False}
         return {"downloaded": True}
 
-    monkeypatch.setattr(whisper_runtime, "call_transcriber", fake_call)
+    monkeypatch.setattr(plugin_host, "call_plugin", fake_call)
     whisper_runtime.transcribe_video(str(video), "eng")
     assert [(op, p.get("model")) for op, p in calls] == [
         ("download_model", "large-v3-turbo-q5_0"),
@@ -2173,9 +2137,9 @@ def test_transcribe_video_downloads_missing_local_assets_before_offline_sandbox(
         "vad_filter": True,
     }
     monkeypatch.setattr(
-        whisper_runtime,
-        "_effective_config_and_secrets",
-        lambda _inst: (dict(cfg_parakeet), {}),
+        plugin_host,
+        "effective_config",
+        lambda _ctx: (dict(cfg_parakeet), {}),
     )
     calls.clear()
     whisper_runtime.transcribe_video(str(video), "eng")
@@ -2210,9 +2174,9 @@ def test_transcribe_video_downloads_missing_local_assets_before_offline_sandbox(
         "vad_filter": True,
     }
     monkeypatch.setattr(
-        whisper_runtime,
-        "_effective_config_and_secrets",
-        lambda _inst: (dict(cfg_custom), {}),
+        plugin_host,
+        "effective_config",
+        lambda _ctx: (dict(cfg_custom), {}),
     )
     calls.clear()
     whisper_runtime.transcribe_video(str(video), "eng")
@@ -2224,14 +2188,14 @@ def test_transcribe_video_downloads_missing_local_assets_before_offline_sandbox(
     # Cancellation triggered right as download completes aborts before transcribe.
     cancel_flag = {"cancelled": False}
 
-    def cancelling_call(op, params, **_kw):
+    def cancelling_call(_pid, op, params, **_kw):
         calls.append((op, params))
         if op == "download_model":
             cancel_flag["cancelled"] = True
             return {"downloaded": True}
         return {"content_b64": "", "empty": False}
 
-    monkeypatch.setattr(whisper_runtime, "call_transcriber", cancelling_call)
+    monkeypatch.setattr(plugin_host, "call_plugin", cancelling_call)
     calls.clear()
     with pytest.raises(whisper_runtime.WhisperRuntimeError) as exc_cancel:
         whisper_runtime.transcribe_video(
@@ -2243,8 +2207,8 @@ def test_transcribe_video_downloads_missing_local_assets_before_offline_sandbox(
     # 4. Exact post-lock revalidation refuses to switch to a different transcriber plugin
     assert whisper_runtime.whisper_installation("whisper", exact=True) is not None
     monkeypatch.setattr(
-        whisper_runtime,
-        "_load_installations",
+        plugin_host,
+        "load_installations",
         lambda: {
             "other_transcriber": {
                 "provider_id": "other_transcriber",
@@ -2257,56 +2221,64 @@ def test_transcribe_video_downloads_missing_local_assets_before_offline_sandbox(
     )
     assert whisper_runtime.whisper_installation("whisper", exact=True) is None
     with pytest.raises(whisper_runtime.WhisperRuntimeError) as exc_exact:
-        whisper_runtime._require_live_transcriber("whisper", exact=True)
+        plugin_host.require_live("whisper")
     assert exc_exact.value.status_code == 503
 
 
 def test_whisper_runtime_codex_p2_edge_branches(monkeypatch, tmp_path):
-    """Cover edge branches for ffmpeg grants, cached asset checks, and cancellation."""
+    """Cover edge branches for executable grants, cached asset checks, and cancellation."""
     import stat as stat_mod
     from subtitles import whisper_runtime
 
-    # _resolve_ffmpeg_execute_files rejects non-mappings, bare defaults, and non-ffmpeg names
-    assert whisper_runtime._resolve_ffmpeg_execute_files(None) == []
-    assert (
-        whisper_runtime._resolve_ffmpeg_execute_files({"ffmpeg_path": "ffmpeg"}) == []
+    ctx = plugin_host.PluginContext(
+        "whisper", TRANSCRIBER, None, whisper_runtime._LEGACY_PAGE
     )
-    assert (
-        whisper_runtime._resolve_ffmpeg_execute_files(
-            {"ffmpeg_path": "/usr/local/bin/not-ffmpeg"}
-        )
-        == []
+    data_stub = tmp_path / "data_stub"
+    data_stub.mkdir()
+
+    # field_grants skips bare defaults and non-declared executable names
+    assert plugin_host.field_grants(ctx, {"ffmpeg_path": "ffmpeg"}, data_stub) == (
+        [],
+        [],
     )
+    assert plugin_host.field_grants(
+        ctx, {"ffmpeg_path": "/usr/local/bin/not-ffmpeg"}, data_stub
+    ) == ([], [])
 
     # _is_path_inside ignores filesystem root "/"
     sample_file = tmp_path / "sample.bin"
     sample_file.write_bytes(b"NOPE1234")
-    assert whisper_runtime._is_path_inside(sample_file, [Path("/")]) is False
+    assert plugin_host._is_path_inside(sample_file, [Path("/")]) is False
 
-    # _is_valid_cached_file rejects symlinks, out-of-root files, root "/", and bad GGML magic
+    # _valid_cached_file rejects symlinks, out-of-root files, root "/", and bad GGML magic
     models_dir = tmp_path / "models"
     models_dir.mkdir()
     bad_magic = models_dir / "ggml-bad.bin"
     bad_magic.write_bytes(b"NOPE1234")
     link_file = models_dir / "ggml-link.bin"
     link_file.symlink_to(bad_magic)
-    assert whisper_runtime._is_valid_cached_file(link_file, models_dir) is False
-    assert whisper_runtime._is_valid_cached_file(sample_file, models_dir) is False
-    assert whisper_runtime._is_valid_cached_file(bad_magic, Path("/")) is False
+    assert plugin_host._valid_cached_file(link_file, models_dir) is False
+    assert plugin_host._valid_cached_file(sample_file, models_dir) is False
+    assert plugin_host._valid_cached_file(bad_magic, Path("/")) is False
     assert (
-        whisper_runtime._is_valid_cached_file(
-            bad_magic, models_dir, check_ggml_magic=True
-        )
-        is False
+        plugin_host._valid_cached_file(bad_magic, models_dir, ggml_magic=True) is False
     )
 
-    # _missing_local_assets normalizes unknown Parakeet model names to default
-    assert whisper_runtime._missing_local_assets(
-        {"api_mode": "local_parakeet", "model": "unknown-model", "vad_filter": False},
-        models_dir,
-    ) == [whisper_runtime._DEFAULT_LOCAL_PARAKEET_MODEL]
+    # missing_local_assets normalizes unknown Parakeet model names to default
+    assert [
+        asset
+        for asset, _act in plugin_host.missing_local_assets(
+            ctx,
+            {
+                "api_mode": "local_parakeet",
+                "model": "unknown-model",
+                "vad_filter": False,
+            },
+            models_dir,
+        )
+    ] == ["parakeet-tdt-0.6b-v3-int8"]
 
-    # _worker_spec skips blank, missing, directory, and non-executable extra_execute_files
+    # worker_spec skips blank, missing, directory, and non-executable extra_execute_files
     cfg_dir = tmp_path / "cfg"
     (cfg_dir / "config").mkdir(parents=True)
     hub_dir = tmp_path / "hub"
@@ -2326,8 +2298,9 @@ def test_whisper_runtime_codex_p2_edge_branches(monkeypatch, tmp_path):
         bundle=bundle,
         entry="whisper:Plugin",
         manifest={"entry_module": "whisper", "entry_class": "Plugin"},
+        kind=TRANSCRIBER,
     )
-    spec = whisper_runtime._worker_spec(
+    spec = plugin_host.worker_spec(
         resolved,
         tmp_path / "data",
         tmp_path / "tmp",
@@ -2347,8 +2320,8 @@ def test_whisper_runtime_codex_p2_edge_branches(monkeypatch, tmp_path):
             "enabled": True,
         }
     }
-    monkeypatch.setattr(whisper_runtime, "_load_installations", lambda: installations)
-    monkeypatch.setattr(whisper_runtime, "_resolve_transcriber", lambda _pid: resolved)
+    monkeypatch.setattr(plugin_host, "load_installations", lambda: installations)
+    monkeypatch.setattr(plugin_host, "resolve_worker", lambda _pid, _row=None: resolved)
 
     with pytest.raises(whisper_runtime.WhisperRuntimeError) as exc_c1:
         whisper_runtime.call_transcriber(
@@ -2395,9 +2368,9 @@ def test_whisper_runtime_codex_p2_edge_branches(monkeypatch, tmp_path):
             "gpu_service_id": "whisper_gpu_cuda",
         }
         monkeypatch.setattr(
-            whisper_runtime,
-            "_effective_config_and_secrets",
-            lambda _inst, m=cfg_mode: (dict(m), {}),
+            plugin_host,
+            "effective_config",
+            lambda _ctx, m=cfg_mode: (dict(m), {}),
         )
         # Cancel immediately after lock acquisition (first check False, second True)
         ticks = {"n": 0}
@@ -2426,9 +2399,9 @@ def test_whisper_runtime_codex_p2_edge_branches(monkeypatch, tmp_path):
         "vad_filter": True,
     }
     monkeypatch.setattr(
-        whisper_runtime,
-        "_effective_config_and_secrets",
-        lambda _inst: (dict(cfg_local), {}),
+        plugin_host,
+        "effective_config",
+        lambda _ctx: (dict(cfg_local), {}),
     )
     ticks_dl = {"n": 0}
 

@@ -184,6 +184,8 @@ class PluginManifest:
     # For an (oci, daemon) service only: the validated declarative container spec, or None for a manifest
     # written before service_spec existed (the host then falls back to its legacy built-in specs).
     service_spec: ServiceSpec | None = None
+    # The validated declarative settings page (settings_schema.SettingsPage), or None when none is declared.
+    settings_page: Any = None
 
     def archive_for(self, plat: str) -> ArchiveAsset | None:
         """Return the pinned archive asset for ``plat``, or None if not declared."""
@@ -751,6 +753,17 @@ def _settings(
     return settings_version, fields, tuple(backend_endpoints), tuple(backend_fields)
 
 
+def _settings_page(manifest: dict[str, Any], plugin_id: str, kind_api: str) -> Any:
+    """The validated ``settings_page``, or None when the manifest declares none."""
+    if manifest.get("settings_page") is None:
+        return None
+    from .settings_schema import parse_settings_page
+
+    return parse_settings_page(
+        manifest["settings_page"], plugin_id=plugin_id, kind_api=kind_api
+    )
+
+
 def parse_plugin_manifest(manifest: Any) -> PluginManifest:
     """Validate the shared envelope of a schema 1 or 2 manifest."""
     from .kinds import SUBTITLE_PROVIDER
@@ -857,6 +870,7 @@ def parse_plugin_manifest(manifest: Any) -> PluginManifest:
         archives=archives,
         memory_request=memory_request,
         service_spec=service_spec,
+        settings_page=_settings_page(manifest, plugin_id, kind_api),
     )
 
 

@@ -651,3 +651,128 @@ class PluginsJob(Resource):
         if not job:
             return "Job not found", 404
         return job
+
+
+# Universal settings pages: every route below runs from the plugin's declared ``settings_page`` alone.
+
+
+def _host_call(fn, *args):
+    from provider_hub import plugin_host
+
+    try:
+        return {"data": fn(*args)}
+    except plugin_host.PluginHostError as error:
+        return {
+            "message": error.message,
+            "code": error.code,
+            "field_errors": error.field_errors,
+        }, error.status_code
+    except ValueError as error:
+        return {
+            "message": str(error),
+            "code": "invalid_config",
+            "field_errors": dict(getattr(error, "field_errors", {}) or {}),
+        }, 400
+
+
+def _json_body(required=True):
+    payload = request.get_json(silent=True)
+    if payload is None and not required:
+        return {}
+    if not isinstance(payload, dict):
+        return None
+    return payload
+
+
+def _bad_body():
+    return {
+        "message": "Request body must be a JSON object.",
+        "code": "invalid_config",
+        "field_errors": {},
+    }, 400
+
+
+@api_ns_plugins.route("plugins/settings-pages")
+class PluginsSettingsPages(Resource):
+    @authenticate
+    @api_ns_plugins.response(200, "Success")
+    @api_ns_plugins.response(401, "Not Authenticated")
+    def get(self):
+        from provider_hub import plugin_host
+
+        return _host_call(plugin_host.list_settings_pages)
+
+
+@api_ns_plugins.route("plugins/<string:plugin_id>/settings")
+class PluginSettings(Resource):
+    @authenticate
+    @api_ns_plugins.response(200, "Success")
+    @api_ns_plugins.response(401, "Not Authenticated")
+    @api_ns_plugins.response(404, "Plugin or settings page not found")
+    def get(self, plugin_id):
+        from provider_hub import plugin_host
+
+        return _host_call(plugin_host.get_plugin_settings, plugin_id)
+
+    @authenticate
+    @api_ns_plugins.response(200, "Success")
+    @api_ns_plugins.response(400, "Invalid settings")
+    @api_ns_plugins.response(401, "Not Authenticated")
+    @api_ns_plugins.response(404, "Plugin or settings page not found")
+    def post(self, plugin_id):
+        from provider_hub import plugin_host
+
+        payload = _json_body()
+        if payload is None:
+            return _bad_body()
+        return _host_call(plugin_host.save_plugin_settings, plugin_id, payload)
+
+
+@api_ns_plugins.route("plugins/<string:plugin_id>/test")
+class PluginSettingsTest(Resource):
+    @authenticate
+    @api_ns_plugins.response(200, "Success")
+    @api_ns_plugins.response(400, "Invalid settings")
+    @api_ns_plugins.response(401, "Not Authenticated")
+    @api_ns_plugins.response(404, "Plugin or settings page not found")
+    def post(self, plugin_id):
+        from provider_hub import plugin_host
+
+        payload = _json_body(required=False)
+        if payload is None:
+            return _bad_body()
+        return _host_call(plugin_host.test_plugin, plugin_id, payload)
+
+
+@api_ns_plugins.route("plugins/<string:plugin_id>/options")
+class PluginSettingsOptions(Resource):
+    @authenticate
+    @api_ns_plugins.response(200, "Success")
+    @api_ns_plugins.response(400, "Invalid field or settings")
+    @api_ns_plugins.response(401, "Not Authenticated")
+    @api_ns_plugins.response(404, "Plugin or settings page not found")
+    def post(self, plugin_id):
+        from provider_hub import plugin_host
+
+        payload = _json_body()
+        if payload is None or not isinstance(payload.get("field"), str):
+            return _bad_body()
+        return _host_call(
+            plugin_host.list_plugin_options, plugin_id, payload["field"], payload
+        )
+
+
+@api_ns_plugins.route("plugins/<string:plugin_id>/actions/<string:action_id>")
+class PluginSettingsAction(Resource):
+    @authenticate
+    @api_ns_plugins.response(200, "Success")
+    @api_ns_plugins.response(400, "Invalid action input")
+    @api_ns_plugins.response(401, "Not Authenticated")
+    @api_ns_plugins.response(404, "Plugin, settings page or action not found")
+    def post(self, plugin_id, action_id):
+        from provider_hub import plugin_host
+
+        payload = _json_body(required=False)
+        if payload is None:
+            return _bad_body()
+        return _host_call(plugin_host.run_plugin_action, plugin_id, action_id, payload)

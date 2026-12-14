@@ -51,6 +51,7 @@ POSTGRES_ARCHIVE_NAME = "bazarr_postgres.dump"
 POSTGRES_FAILED_ARCHIVE_NAME = f"{POSTGRES_ARCHIVE_NAME}.failed"
 _CONFIG_ARCHIVE_NAMES = ("config.yaml", "config.ini")
 WHISPER_SETTINGS_ARCHIVE_NAME = "whisper_settings.json"
+PLUGIN_SETTINGS_ARCHIVE_DIR = "plugin_settings"
 _DATABASE_ARCHIVE_NAMES = (
     SQLITE_ARCHIVE_NAME,
     POSTGRES_ARCHIVE_NAME,
@@ -670,6 +671,9 @@ def _clear_restore_directory(stage, payload):
         datadir.remove(retired)
         folders.rename(retired)
         datadir.sync_directory(payload)
+    plugin_settings_dir = payload / PLUGIN_SETTINGS_ARCHIVE_DIR
+    if plugin_settings_dir.exists() or plugin_settings_dir.is_symlink():
+        datadir.remove(plugin_settings_dir)
     (stage / _PLUGIN_RESTORE_PHASE).unlink(missing_ok=True)
     datadir.sync_directory(stage)
     _remove_retired_restore(retired)
@@ -710,6 +714,7 @@ def _safe_extract(zip_obj, dest_path):
     """Extract a ZIP archive while rejecting entries that escape `dest_path`."""
     dest_real = os.path.realpath(dest_path)
     plugin_prefix = datadir.ARCHIVE_DIR + "/"
+    plugin_settings_prefix = PLUGIN_SETTINGS_ARCHIVE_DIR + "/"
     members = zip_obj.namelist()
     for member in members:
         if member.startswith(plugin_prefix):
@@ -723,6 +728,17 @@ def _safe_extract(zip_obj, dest_path):
                 )
             ):
                 raise BadZipFile("Unsafe plugin data path in backup archive")
+        elif member.startswith(plugin_settings_prefix):
+            parts = member.rstrip("/").split("/")
+            if (
+                len(parts) > 2
+                or "\\" in member
+                or any(
+                    part in ("", ".", "..") or PureWindowsPath(part).drive
+                    for part in parts
+                )
+            ):
+                raise BadZipFile("Unsafe plugin settings path in backup archive")
         member_real = os.path.realpath(os.path.join(dest_real, member))
         if member_real != dest_real and not member_real.startswith(dest_real + os.sep):
             raise BadZipFile(f"Unsafe path in backup archive: {member}")
@@ -877,6 +893,7 @@ def _write_backup(job_id):
             )
             if os.path.isfile(whisper_settings_file):
                 backupZip.write(whisper_settings_file, WHISPER_SETTINGS_ARCHIVE_NAME)
+            _write_plugin_settings_backup(backupZip, Path(args.config_dir))
             datadir.write_backup(backupZip, config_dir=args.config_dir)
     except Exception:
         # Half an archive is worse than none: it lists as a backup and refuses
@@ -1335,11 +1352,33 @@ def _restore_from_archive(stage, payload):
     return True
 
 
+def _write_plugin_settings_backup(backup_zip: ZipFile, config_dir: Path) -> None:
+    """Include per-plugin encrypted settings JSON files from ``<config_dir>/plugin_settings``."""
+    from provider_hub.plugin_manifest import PLUGIN_ID_RE
+
+    settings_root = config_dir / PLUGIN_SETTINGS_ARCHIVE_DIR
+    if not settings_root.is_dir() or settings_root.is_symlink():
+        return
+    for entry in sorted(settings_root.iterdir(), key=lambda p: p.name):
+        if (
+            entry.is_symlink()
+            or not entry.is_file()
+            or entry.suffix != ".json"
+            or not PLUGIN_ID_RE.match(entry.stem)
+        ):
+            continue
+        backup_zip.write(
+            os.fspath(entry), f"{PLUGIN_SETTINGS_ARCHIVE_DIR}/{entry.name}"
+        )
+
+
 def _restore_whisper_settings(payload: Path) -> None:
-    """Restore or clear canonical WhisperAI settings alongside config.yaml."""
+    """Restore or clear canonical WhisperAI and per-plugin settings alongside config.yaml."""
+    from provider_hub.plugin_manifest import PLUGIN_ID_RE
+
     src = payload / WHISPER_SETTINGS_ARCHIVE_NAME
     dst = Path(args.config_dir) / WHISPER_SETTINGS_ARCHIVE_NAME
-    if src.is_file():
+    if src.is_file() and not src.is_symlink():
         staged = dst.with_suffix(".json.restore")
         shutil.copy2(src, staged)
         try:
@@ -1349,6 +1388,42 @@ def _restore_whisper_settings(payload: Path) -> None:
         os.replace(staged, dst)
     else:
         dst.unlink(missing_ok=True)
+
+    src_dir = payload / PLUGIN_SETTINGS_ARCHIVE_DIR
+    dst_dir = Path(args.config_dir) / PLUGIN_SETTINGS_ARCHIVE_DIR
+    if dst_dir.is_symlink():
+        return
+    if src_dir.is_dir() and not src_dir.is_symlink():
+        dst_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        restored: set[str] = set()
+        for entry in sorted(src_dir.iterdir(), key=lambda p: p.name):
+            if (
+                entry.is_symlink()
+                or not entry.is_file()
+                or entry.suffix != ".json"
+                or not PLUGIN_ID_RE.match(entry.stem)
+            ):
+                continue
+            target = dst_dir / entry.name
+            staged = dst_dir / f".{entry.name}.restore"
+            shutil.copy2(entry, staged)
+            try:
+                os.chmod(staged, 0o600)
+            except OSError:
+                pass
+            os.replace(staged, target)
+            restored.add(entry.name)
+        for existing in list(dst_dir.iterdir()):
+            if (
+                existing.suffix == ".json"
+                and not existing.is_symlink()
+                and existing.name not in restored
+            ):
+                existing.unlink(missing_ok=True)
+    elif dst_dir.is_dir():
+        for existing in list(dst_dir.iterdir()):
+            if existing.suffix == ".json" and not existing.is_symlink():
+                existing.unlink(missing_ok=True)
 
 
 def _finish_plugin_database_restore(
@@ -1442,6 +1517,7 @@ def prepare_restore(filename):
             *_OLD_RESTORE_STATE,
             *_CONFIG_ARCHIVE_NAMES,
             WHISPER_SETTINGS_ARCHIVE_NAME,
+            PLUGIN_SETTINGS_ARCHIVE_DIR,
             *_DATABASE_ARCHIVE_NAMES,
             *_PLUGIN_ARCHIVE_NAMES,
         )
