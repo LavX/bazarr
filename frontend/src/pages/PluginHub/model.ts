@@ -155,16 +155,25 @@ export interface SandboxFacts {
   network?: string;
 }
 
+/** Whether a plugin runs inside the Python Landlock worker sandbox. */
+function usesWorkerSandbox(
+  runtimeArtifact: string | null | undefined,
+): boolean {
+  return runtimeArtifact !== "oci" && runtimeArtifact !== "archive";
+}
+
 /**
  * Whether this host holds a plugin to a permission. The same rule the server applies to the
- * consent summary: only the network and the two folder permissions can be enforced, and only while
- * plugin workers actually run sandboxed. A probe that has not answered marks everything declared.
+ * consent summary: only the network and the two folder permissions can be enforced on Python
+ * plugin workers, and only while workers actually run sandboxed. Managed OCI containers and native
+ * archive daemons do not run inside the Landlock worker sandbox.
  */
 export function permissionMark(
   name: string,
   sandbox: SandboxFacts | null | undefined,
+  runtimeArtifact?: string | null,
 ): PluginPermissionMark {
-  if (!sandbox?.workers_sandboxed) {
+  if (!usesWorkerSandbox(runtimeArtifact) || !sandbox?.workers_sandboxed) {
     return "declared";
   }
   if (name === "network") {
@@ -193,8 +202,15 @@ export interface ManifestFacts {
   endpoints: string[];
   /** A program or container the plugin runs, from its runtime. */
   binaries: PluginBinary[];
+  /** Runtime artifact kind from the manifest (e.g. "oci", "archive", "python"), or null. */
+  runtimeArtifact: string | null;
   /** Whether a settings field lets the person point the plugin at an address of their own. */
   hasDestinationField: boolean;
+}
+
+function runtimeArtifactOf(manifest: Record<string, unknown>): string | null {
+  const runtime = manifest.runtime as { artifact?: unknown } | undefined;
+  return typeof runtime?.artifact === "string" ? runtime.artifact : null;
 }
 
 /** The programs or containers a manifest's runtime starts: an archive's own program or a managed image. */
@@ -252,19 +268,27 @@ export function manifestFacts(
       typeof extension?.capability === "string" ? extension.capability : null,
     endpoints: strings(manifest.endpoints),
     binaries: binariesOf(manifest),
+    runtimeArtifact: runtimeArtifactOf(manifest),
     hasDestinationField: hasDestinationField(manifest),
   };
 }
 
 /**
- * What a card says about a host that does not hold a plugin to its permissions, in neutral words and never as
- * protection that was not earned. Null when the plugin asks for nothing, or while the status has not answered.
+ * What a card says about a host that does not hold a Python worker plugin to its permissions, in
+ * neutral words and never as protection that was not earned. Null when the plugin asks for nothing,
+ * runs as an isolated OCI container, runs sandboxed, or while the status has not answered.
  */
 export function sandboxNote(
   permissions: string[],
   sandbox: (SandboxFacts & { label?: string; pending?: boolean }) | undefined,
+  runtimeArtifact?: string | null,
 ): string | null {
-  if (permissions.length === 0 || !sandbox || sandbox.workers_sandboxed) {
+  if (
+    permissions.length === 0 ||
+    !sandbox ||
+    sandbox.workers_sandboxed ||
+    runtimeArtifact === "oci"
+  ) {
     return null;
   }
   return (
