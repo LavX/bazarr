@@ -1550,15 +1550,15 @@ def execute(
     op: str,
     build_params: Callable[[dict[str, Any]], dict[str, Any]],
     *,
-    config: Mapping[str, Any],
-    secrets: Mapping[str, str],
-    timeout: float,
+    config: Mapping[str, Any] | None = None,
+    secrets: Mapping[str, str] | None = None,
+    timeout: float | Callable[[Mapping[str, Any]], float] = 3630.0,
     video_path: str | os.PathLike[str] | None = None,
     on_progress: Callable[[dict[str, Any]], None] | None = None,
     cancel_check: Callable[[], bool] | None = None,
     heavy: bool = True,
 ) -> Any:
-    """Run a kind's main operation: lock, revalidate, then lease the service or fetch local assets first."""
+    """Run a kind's main operation: lock, revalidate, reload settings, then lease or fetch assets."""
     ctx = context(plugin_id)
     require_live(plugin_id)
     lock_cm = held_op_lock(plugin_id, cancel_check) if heavy else _null_lock()
@@ -1567,18 +1567,34 @@ def execute(
             raise _cancelled()
         require_live(plugin_id)
         ctx = context(plugin_id)
-        if ctx.page.service_selected(config):
-            service_id = resolve_service_id(ctx, config)
+        if config is None or secrets is None:
+            fresh_config, fresh_secrets = effective_config(ctx)
+            active_config: Mapping[str, Any] = (
+                fresh_config if config is None else config
+            )
+            active_secrets: Mapping[str, str] = (
+                fresh_secrets if secrets is None else secrets
+            )
+        else:
+            active_config = config
+            active_secrets = secrets
+        effective_timeout = (
+            float(timeout(active_config)) if callable(timeout) else float(timeout)
+        )
+        if ctx.page.service_selected(active_config):
+            service_id = resolve_service_id(ctx, active_config)
             with service_lease(ctx, service_id) as lease:
                 url = lease.url()
-                cfg = leased_config(ctx, config, url, lease.service_id or service_id)
+                cfg = leased_config(
+                    ctx, active_config, url, lease.service_id or service_id
+                )
                 return call_plugin(
                     plugin_id,
                     op,
                     build_params(cfg),
                     secrets=None,
                     endpoint_hint=url,
-                    timeout=timeout,
+                    timeout=effective_timeout,
                     video_path=video_path,
                     on_progress=on_progress,
                     cancel_check=cancel_check,
@@ -1586,15 +1602,17 @@ def execute(
                     skip_op_lock=True,
                 )
         _, data_dir = plugin_dirs(plugin_id)
-        for asset, action in missing_local_assets(ctx, config, data_dir / "models"):
+        for asset, action in missing_local_assets(
+            ctx, active_config, data_dir / "models"
+        ):
             if cancel_check and cancel_check():
                 raise _cancelled()
             call_plugin(
                 plugin_id,
                 action.op,
-                method_params(ctx, action.op, {"model": asset}, config),
+                method_params(ctx, action.op, {"model": asset}, active_config),
                 secrets=None,
-                timeout=max(600.0, float(timeout)),
+                timeout=max(600.0, effective_timeout),
                 on_progress=on_progress,
                 cancel_check=cancel_check,
                 heavy=action.heavy,
@@ -1607,10 +1625,10 @@ def execute(
         return call_plugin(
             plugin_id,
             op,
-            build_params(dict(config)),
-            secrets=_secrets_for(ctx, config, secrets),
-            endpoint_hint=_origin_hint(ctx, config),
-            timeout=timeout,
+            build_params(dict(active_config)),
+            secrets=_secrets_for(ctx, active_config, active_secrets),
+            endpoint_hint=_origin_hint(ctx, active_config),
+            timeout=effective_timeout,
             video_path=video_path,
             on_progress=on_progress,
             cancel_check=cancel_check,

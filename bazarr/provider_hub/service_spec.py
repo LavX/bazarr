@@ -112,12 +112,18 @@ CACHE_VOLUME_ROOTS = (
     "/data",
     "/models",
     "/root/.cache",
-    "/tmp/cache",
+    "/tmp/cache",  # NOSONAR - container-internal mount path, not host /tmp
     "/var/cache",
 )
 _HOME_ROOT = "/home"
 
-TMPFS_ROOTS = ("/tmp", "/run", "/var/tmp", "/var/run", "/var/cache")
+TMPFS_ROOTS = (
+    "/tmp",  # NOSONAR - container-internal tmpfs target, not host /tmp
+    "/run",
+    "/var/tmp",  # NOSONAR - container-internal tmpfs target, not host /var/tmp
+    "/var/run",
+    "/var/cache",
+)
 TMPFS_MAX_ENTRIES = 4
 TMPFS_SIZE_RE = re.compile(r"^([1-9][0-9]{0,3})[mM]\Z")
 TMPFS_MAX_MB = 2048
@@ -148,7 +154,9 @@ DEFAULT_MEMORY_MB = 1536
 DEFAULT_PIDS_LIMIT = 512
 DEFAULT_STARTUP_TIMEOUT = 120
 DEFAULT_IDLE_TIMEOUT = 600
-DEFAULT_TMPFS: tuple[tuple[str, int], ...] = (("/tmp", 256),)
+DEFAULT_TMPFS: tuple[tuple[str, int], ...] = (
+    ("/tmp", 256),  # NOSONAR - container-internal tmpfs target, not host /tmp
+)
 
 
 def _is_safe_abs_path(value: Any) -> bool:

@@ -770,9 +770,6 @@ def transcribe_video(
         raise WhisperRuntimeError(
             "WhisperAI plugin is not installed.", code="unavailable", status_code=503
         )
-    ctx = plugin_host.context(pid)
-    config, secrets = plugin_host.effective_config(ctx)
-    timeout = max(30, int(config.get("transcription_timeout_seconds") or 3600))
 
     def build(cfg: dict[str, Any]) -> dict[str, Any]:
         request: dict[str, Any] = {
@@ -785,13 +782,16 @@ def transcribe_video(
             request["task"] = task
         return {"request": request}
 
+    def compute_timeout(cfg: Mapping[str, Any]) -> float:
+        return float(
+            max(30, int(cfg.get("transcription_timeout_seconds") or 3600)) + 30
+        )
+
     return plugin_host.execute(
         pid,
         "transcribe",
         build,
-        config=config,
-        secrets=secrets,
-        timeout=timeout + 30,
+        timeout=compute_timeout,
         video_path=video_path,
         on_progress=on_progress,
         cancel_check=cancel_check,

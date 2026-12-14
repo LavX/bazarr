@@ -245,7 +245,7 @@ export const PluginSettingsForm: FunctionComponent<PluginSettingsFormProps> = ({
       keys.delete(field.key);
       return JSON.stringify(
         Array.from(keys)
-          .sort()
+          .sort((a, b) => a.localeCompare(b))
           .map((key) => [key, state[key] ?? null]),
       );
     },

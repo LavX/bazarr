@@ -1166,3 +1166,103 @@ def test_verifier_security_and_edge_regressions(monkeypatch, tmp_path):
     )
     assert resp.status_code == 200
     assert resp.get_json()["data"]["gpu_services"] == []
+
+
+def test_execute_reloads_config_and_secrets_after_lock_wait(monkeypatch, tmp_path):
+    """Queued execute() reloads current config and secrets after acquiring the op lock."""
+    import threading
+    import time
+    from provider_hub import plugin_host
+    from provider_hub.kinds import TRANSCRIBER
+    from subtitles import whisper_runtime
+
+    cfg_dir = tmp_path / "cfg"
+    cfg_dir.mkdir()
+    monkeypatch.setattr("app.get_args.args", SimpleNamespace(config_dir=str(cfg_dir)))
+    monkeypatch.setattr("secret_store.crypto.persist_master_key", lambda *a, **kw: None)
+    monkeypatch.setattr(
+        "app.config.settings",
+        SimpleNamespace(
+            general=SimpleNamespace(
+                secrets_encryption_key="queued-reload-master-key",
+                use_whisper_fallback=False,
+                use_whisper_fallback_series=False,
+            )
+        ),
+    )
+
+    manifest = _build_acme_bundle(tmp_path / "bundle")
+    installations = {
+        "acme_transcriber": {
+            "provider_id": "acme_transcriber",
+            "kind": TRANSCRIBER,
+            "state": "active",
+            "active_version": "1.0.0",
+            "enabled": True,
+            "active_path": str(tmp_path / "bundle"),
+            "python_path": sys.executable,
+            "manifest": manifest,
+            "config": {},
+        }
+    }
+    monkeypatch.setattr(plugin_host, "load_installations", lambda: installations)
+    plugin_host.save_plugin_settings(
+        "acme_transcriber",
+        {
+            "config": {
+                "engine_mode": "remote",
+                "server_url": "https://old.example.com/v1",
+            },
+            "secrets": {"token": "sk-old-token"},
+        },
+    )
+
+    seen: list[dict[str, object]] = []
+
+    def spy_call(_pid, op, params, **kw):
+        seen.append(
+            {
+                "op": op,
+                "config": (params.get("request") or {}).get("config"),
+                "secrets": kw.get("secrets"),
+                "endpoint_hint": kw.get("endpoint_hint"),
+            }
+        )
+        return {"content_b64": "", "empty": False}
+
+    monkeypatch.setattr(plugin_host, "call_plugin", spy_call)
+
+    op_lock = plugin_host.op_lock("acme_transcriber")
+    op_lock.acquire()
+    errors: list[BaseException] = []
+
+    def runner():
+        try:
+            whisper_runtime.transcribe_video(str(tmp_path / "demo.mkv"), "eng")
+        except BaseException as exc:
+            errors.append(exc)
+
+    thread = threading.Thread(target=runner, daemon=True)
+    thread.start()
+    try:
+        time.sleep(0.15)
+        # User changes endpoint origin and clears secret while transcription is queued.
+        plugin_host.save_plugin_settings(
+            "acme_transcriber",
+            {
+                "config": {
+                    "engine_mode": "remote",
+                    "server_url": "https://new.example.com/v1",
+                },
+            },
+        )
+    finally:
+        op_lock.release()
+
+    thread.join(timeout=5.0)
+    assert not thread.is_alive()
+    assert errors == []
+    assert len(seen) == 1
+    assert seen[0]["endpoint_hint"] == "https://new.example.com/v1"
+    assert seen[0]["secrets"] is None
+    assert (seen[0]["config"] or {}).get("server_url") == "https://new.example.com/v1"
