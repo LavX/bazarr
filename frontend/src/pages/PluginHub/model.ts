@@ -155,16 +155,11 @@ export interface SandboxFacts {
   network?: string;
 }
 
-/** Whether a plugin runs as a managed OCI container rather than a Landlock Python worker. */
-function isOciContainer(binaries: PluginBinary[] | undefined): boolean {
-  return Boolean(binaries?.some((item) => item.artifact === "oci"));
-}
-
 /** Whether a plugin runs inside the Python Landlock worker sandbox. */
-function usesWorkerSandbox(binaries: PluginBinary[] | undefined): boolean {
-  return !binaries?.some(
-    (item) => item.artifact === "oci" || item.artifact === "archive",
-  );
+function usesWorkerSandbox(
+  runtimeArtifact: string | null | undefined,
+): boolean {
+  return runtimeArtifact !== "oci" && runtimeArtifact !== "archive";
 }
 
 /**
@@ -176,9 +171,9 @@ function usesWorkerSandbox(binaries: PluginBinary[] | undefined): boolean {
 export function permissionMark(
   name: string,
   sandbox: SandboxFacts | null | undefined,
-  binaries?: PluginBinary[],
+  runtimeArtifact?: string | null,
 ): PluginPermissionMark {
-  if (!usesWorkerSandbox(binaries) || !sandbox?.workers_sandboxed) {
+  if (!usesWorkerSandbox(runtimeArtifact) || !sandbox?.workers_sandboxed) {
     return "declared";
   }
   if (name === "network") {
@@ -207,8 +202,15 @@ export interface ManifestFacts {
   endpoints: string[];
   /** A program or container the plugin runs, from its runtime. */
   binaries: PluginBinary[];
+  /** Runtime artifact kind from the manifest (e.g. "oci", "archive", "python"), or null. */
+  runtimeArtifact: string | null;
   /** Whether a settings field lets the person point the plugin at an address of their own. */
   hasDestinationField: boolean;
+}
+
+function runtimeArtifactOf(manifest: Record<string, unknown>): string | null {
+  const runtime = manifest.runtime as { artifact?: unknown } | undefined;
+  return typeof runtime?.artifact === "string" ? runtime.artifact : null;
 }
 
 /** The programs or containers a manifest's runtime starts: an archive's own program or a managed image. */
@@ -266,6 +268,7 @@ export function manifestFacts(
       typeof extension?.capability === "string" ? extension.capability : null,
     endpoints: strings(manifest.endpoints),
     binaries: binariesOf(manifest),
+    runtimeArtifact: runtimeArtifactOf(manifest),
     hasDestinationField: hasDestinationField(manifest),
   };
 }
@@ -278,13 +281,13 @@ export function manifestFacts(
 export function sandboxNote(
   permissions: string[],
   sandbox: (SandboxFacts & { label?: string; pending?: boolean }) | undefined,
-  binaries?: PluginBinary[],
+  runtimeArtifact?: string | null,
 ): string | null {
   if (
     permissions.length === 0 ||
     !sandbox ||
     sandbox.workers_sandboxed ||
-    isOciContainer(binaries)
+    runtimeArtifact === "oci"
   ) {
     return null;
   }
