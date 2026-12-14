@@ -96,9 +96,11 @@ def _active_job_ids() -> set[int]:
         return set()
 
 
-def _purge_stale_action_secrets(now: float) -> None:
-    """Drop expired entries and entries whose job is no longer pending or running."""
-    active = _active_job_ids()
+def _purge_stale_action_secrets_locked(now: float, active: set[int]) -> None:
+    """Drop expired entries and entries whose job is no longer pending or running.
+
+    Caller must hold ``_EPHEMERAL_SECRETS_LOCK``.
+    """
     stale = [
         key
         for key, (ts, _val) in _EPHEMERAL_SECRETS.items()
@@ -108,20 +110,15 @@ def _purge_stale_action_secrets(now: float) -> None:
         _EPHEMERAL_SECRETS.pop(key, None)
 
 
-def _stash_action_secrets(job_id, secrets):
-    if not isinstance(job_id, int) or not isinstance(secrets, dict):
-        return
+def _clean_action_secrets(secrets) -> dict[str, str] | None:
+    if not isinstance(secrets, dict):
+        return None
     cleaned = {
         str(key): value.strip()
         for key, value in secrets.items()
         if isinstance(value, str) and value.strip()
     }
-    if not cleaned:
-        return
-    now = time.monotonic()
-    with _EPHEMERAL_SECRETS_LOCK:
-        _purge_stale_action_secrets(now)
-        _EPHEMERAL_SECRETS[job_id] = (now, cleaned)
+    return cleaned or None
 
 
 def _discard_action_secrets(job_id):
@@ -137,7 +134,8 @@ def _take_action_secrets(job_id):
         entry = (
             _EPHEMERAL_SECRETS.pop(job_id, None) if isinstance(job_id, int) else None
         )
-        _purge_stale_action_secrets(now)
+        # Keep lock order consistent: _EPHEMERAL_SECRETS_LOCK -> jobs_queue._queue_lock.
+        _purge_stale_action_secrets_locked(now, _active_job_ids())
     if entry is None:
         return None
     ts, secrets = entry
@@ -357,13 +355,22 @@ def queue_plugin_action(
         "payload": safe_payload,
         "label": action_label,
     }
-    job_id = _enqueue(job_name, "run_plugin_action_job", job_kwargs)
-    if isinstance(job_id, int) and draft_secrets:
-        _stash_action_secrets(job_id, draft_secrets)
-        setter = getattr(jobs_queue, "set_pending_remove_callback", None)
-        if callable(setter):
-            setter(job_id, lambda: _discard_action_secrets(job_id))
-    return job_id
+    cleaned_secrets = _clean_action_secrets(draft_secrets)
+    if cleaned_secrets:
+        # Hold _EPHEMERAL_SECRETS_LOCK across enqueue + stash so an immediately
+        # starting worker thread can never call _take_action_secrets(job_id)
+        # before the draft secrets are registered for job_id.
+        with _EPHEMERAL_SECRETS_LOCK:
+            job_id = _enqueue(job_name, "run_plugin_action_job", job_kwargs)
+            if isinstance(job_id, int):
+                now = time.monotonic()
+                _purge_stale_action_secrets_locked(now, _active_job_ids())
+                _EPHEMERAL_SECRETS[job_id] = (now, cleaned_secrets)
+                setter = getattr(jobs_queue, "set_pending_remove_callback", None)
+                if callable(setter):
+                    setter(job_id, lambda: _discard_action_secrets(job_id))
+        return job_id
+    return _enqueue(job_name, "run_plugin_action_job", job_kwargs)
 
 
 def _finish_progress(job_id, message):

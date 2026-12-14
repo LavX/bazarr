@@ -2228,10 +2228,15 @@ def test_prepare_service_job_tracks_pull_progress_and_cancels(queue, monkeypatch
     assert stopped["status"] == "cancelled"
     assert cancelled_ids == [("whisper_gpu_cuda", True)]
 
-    # Removing a pending prepare job before it starts also cancels the underlying prepare.
+    # Removing or clearing a pending prepare job before it starts also cancels the underlying prepare.
     cancelled_ids.clear()
     pending_id = hub_jobs.queue_prepare_service("whisper_gpu_cuda", name="Whisper GPU")
     assert queue.remove_job_from_pending_queue(pending_id) is True
+    assert cancelled_ids == [("whisper_gpu_cuda", True)]
+
+    cancelled_ids.clear()
+    hub_jobs.queue_prepare_service("whisper_gpu_cuda", name="Whisper GPU")
+    assert queue.empty_jobs_queue("pending") is True
     assert cancelled_ids == [("whisper_gpu_cuda", True)]
 
 
