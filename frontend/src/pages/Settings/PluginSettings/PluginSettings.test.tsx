@@ -908,4 +908,77 @@ describe("Schema-driven plugin settings", () => {
     expect(await screen.findByText("Remote Tuning")).toBeVisible();
     expect(screen.getByLabelText("Retry Count")).toHaveValue("2");
   });
+
+  it("re-tests when a cached service finishes starting directly from idle to ready", async () => {
+    let phase: "idle" | "ready" = "idle";
+    const status = (): LinkedServices => ({
+      capability: "acme_gpu.v1",
+      managed_containers_available: true,
+      managed_containers_reason: "",
+      services: [
+        {
+          id: "acme_gpu",
+          name: "Acme GPU",
+          version: "0.4.0",
+          installed: true,
+          enabled: true,
+          active: true,
+          ready: phase === "ready",
+          image_present: true,
+          prepare: {
+            service_id: "acme_gpu",
+            phase,
+            image_present: true,
+            downloaded_bytes: 0,
+            total_bytes: 0,
+            percent: null,
+            layers_done: 0,
+            layers_total: 0,
+            message: "",
+            error: "",
+            updated_at: 0,
+          },
+        },
+      ],
+    });
+    let testCalls = 0;
+    server.use(
+      http.get(settingsUrl, () =>
+        HttpResponse.json({
+          data: payload({
+            config: { mode: "managed", service_id: "acme_gpu", model: "m" },
+            linked_services: status(),
+          }),
+        }),
+      ),
+      http.post(actionUrl("service_status"), () =>
+        HttpResponse.json({ data: status() }),
+      ),
+      http.post(`/api/plugins/${PLUGIN}/test`, () => {
+        testCalls += 1;
+        if (testCalls === 1) {
+          // Simulates a cached service starting in <1.5s so the next poll jumps from idle straight to ready.
+          phase = "ready";
+          return HttpResponse.json({
+            data: { ok: false, pending: true, service_id: "acme_gpu" },
+          });
+        }
+        return HttpResponse.json({
+          data: { ok: true, message: "Fast-start service ready." },
+        });
+      }),
+    );
+
+    const user = userEvent.setup();
+    customRender(<PluginSettingsView pluginId={PLUGIN} />);
+
+    expect(await screen.findByText("Image Cached")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: /Test Acme/i }));
+    expect(
+      await screen.findByText("Fast-start service ready.", undefined, {
+        timeout: 10000,
+      }),
+    ).toBeVisible();
+    expect(testCalls).toBe(2);
+  }, 15000);
 });

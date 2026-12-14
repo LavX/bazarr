@@ -73,8 +73,8 @@ export const HelpTip: FunctionComponent<{
   return (
     <Stack gap={6}>
       {prose && <Text size="xs">{prose}</Text>}
-      {commands.map((command) => (
-        <Group key={command} gap="xs" align="center" wrap="nowrap">
+      {commands.map((command, idx) => (
+        <Group key={`${idx}-${command}`} gap="xs" align="center" wrap="nowrap">
           <Code
             block
             style={{

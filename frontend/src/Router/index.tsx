@@ -502,7 +502,9 @@ export function useRoutes(): CustomRouteObject[] {
       (pluginSettingsPages ?? []).map((page) => ({
         path: `plugins/${encodeURIComponent(page.plugin_id)}`,
         name: page.title || page.plugin_id,
-        element: <PluginSettingsView></PluginSettingsView>,
+        element: (
+          <PluginSettingsView pluginId={page.plugin_id}></PluginSettingsView>
+        ),
       })),
     [pluginSettingsPages],
   );

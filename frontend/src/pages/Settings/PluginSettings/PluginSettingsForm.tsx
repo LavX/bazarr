@@ -390,11 +390,11 @@ export const PluginSettingsForm: FunctionComponent<PluginSettingsFormProps> = ({
     prevPhase.current = { serviceId: activeServiceId, phase: activePhase };
     const sameService =
       prev.serviceId !== "" && prev.serviceId === activeServiceId;
-    if (
-      sameService &&
-      (prev.phase === "pulling" || prev.phase === "starting") &&
-      activePhase === "ready"
-    ) {
+    const readyAfterWait =
+      prev.phase === "pulling" ||
+      prev.phase === "starting" ||
+      (servicePolling && prev.phase !== "ready");
+    if (sameService && readyAfterWait && activePhase === "ready") {
       setServicePolling(false);
       if (schema.test_action) {
         handleTest();
@@ -408,6 +408,7 @@ export const PluginSettingsForm: FunctionComponent<PluginSettingsFormProps> = ({
     handleTest,
     schema.test_action,
     serviceBusy,
+    servicePolling,
   ]);
 
   const originField = schema.origin_field;
