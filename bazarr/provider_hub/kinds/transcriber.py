@@ -162,6 +162,29 @@ class TranscriberKind(Kind):
         _retire_worker(plugin_id)
         _emit_settings_update()
 
+    # Optional plugin-host hooks (provider_hub.plugin_host): a fallback page for an older manifest without
+    # ``settings_page``, the store it used before per-plugin files, and the automatic-fallback switches.
+    def legacy_settings_page(self, plugin_id: str) -> dict[str, Any] | None:
+        from subtitles import whisper_runtime
+
+        return whisper_runtime.legacy_settings_page(plugin_id)
+
+    def legacy_settings_filename(self, plugin_id: str) -> str | None:
+        from subtitles import whisper_runtime
+
+        return whisper_runtime.legacy_settings_filename(plugin_id)
+
+    def host_flags(self) -> dict[str, Any]:
+        from subtitles import whisper_runtime
+
+        return whisper_runtime.host_flags()
+
+    def save_host_flags(self, values: dict[str, bool]) -> None:
+        from subtitles import whisper_runtime
+
+        whisper_runtime.save_host_flags(values)
+        _emit_settings_update()
+
     def set_enabled(self, installation: dict[str, Any], enabled: bool) -> bool:
         installation["enabled"] = bool(enabled)
         plugin_id = str(installation.get("provider_id") or "")
