@@ -266,7 +266,7 @@ export const ServicePickerField: FunctionComponent<ServicePickerFieldProps> = ({
               {linked?.managed_containers_reason ||
                 "Managed containers are not available on this host."}
             </Text>
-            <SetupGuideLink url="https://bazarr.lavx.hu/guides/managed-services.html" />
+            <SetupGuideLink url="https://lavx.github.io/bazarr/guides/managed-services.html" />
           </Stack>
         </Alert>
       )}

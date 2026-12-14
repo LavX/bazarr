@@ -1239,7 +1239,7 @@ describe("Schema-driven plugin settings", () => {
           gpu_help:
             "Install nvidia-container-toolkit on the Docker host: `sudo nvidia-ctk runtime configure --runtime=docker`",
           help_url:
-            "https://bazarr.lavx.hu/guides/managed-services.html#whisper-gpu-nvidia",
+            "https://lavx.github.io/bazarr/guides/managed-services.html#whisper-gpu-nvidia",
           prepare: {
             service_id: "acme_gpu",
             phase: "idle",
@@ -1276,7 +1276,7 @@ describe("Schema-driven plugin settings", () => {
     const guideLink = await screen.findByRole("link", { name: /Setup guide/i });
     expect(guideLink).toHaveAttribute(
       "href",
-      "https://bazarr.lavx.hu/guides/managed-services.html#whisper-gpu-nvidia",
+      "https://lavx.github.io/bazarr/guides/managed-services.html#whisper-gpu-nvidia",
     );
     await user.click(screen.getByRole("button", { name: /Host setup help/i }));
     expect(
