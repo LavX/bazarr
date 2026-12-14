@@ -48,6 +48,21 @@ REVIEWED_UPSTREAM_REVISIONS = {
     "0124f9e278fb",
     # Indexes on the tables the revision above created. Nightly only.
     "537e9b4d10e3",
+    # Normalizes failedAttempts into table_failed_subtitle_attempts and drops
+    # failedAttempts from table_episodes and table_movies.
+    "e6cbb0f6f9b1",
+    # Normalizes missing_subtitles into table_missing_subtitles.
+    "f1d8a9c2b347",
+    # Replaces missing_subtitles with missing_subtitles_calculated and drops
+    # missing_subtitles from table_episodes and table_movies.
+    "9c2f6a8d4b10",
+    # Adds profileType to table_languages_profiles (NOT NULL DEFAULT 'basic').
+    "a4c7e1f29b03",
+    # Adds nullable tmdbId to table_shows.
+    "ca7df64674ee",
+    # Adds lookup indexes on table_episodes.tvdbId, table_shows.imdbId,
+    # table_movies.imdbId, and table_movies.movie_file_id (Bazarr 1.6.3).
+    "3b8e5d1a7f20",
 }
 
 # Tables that say this is a Bazarr database rather than something else that
@@ -60,6 +75,14 @@ _SPLIT_SUBTITLE_TABLES = (
     ("table_episodes", "table_episodes_subtitles", "sonarrEpisodeId"),
     ("table_movies", "table_movies_subtitles", "radarrId"),
 )
+
+# (item table, media_type value in shared normalized tables, join column)
+_SHARED_MEDIA_STATE_TARGETS = (
+    ("table_episodes", "series", "sonarrEpisodeId"),
+    ("table_movies", "movie", "radarrId"),
+)
+_MISSING_SUBTITLES_TABLE = "table_missing_subtitles"
+_FAILED_ATTEMPTS_TABLE = "table_failed_subtitle_attempts"
 
 _REVISION_ASSIGNMENT = re.compile(r"^revision = ['\"]([^'\"]+)['\"]", re.M)
 
@@ -382,6 +405,292 @@ def retire_split_subtitle_tables(connection, folded_tables):
     return dropped
 
 
+def legacy_missing_subtitles_value(languages, *, calculated=True):
+    """Build the legacy ``missing_subtitles`` text value from normalized languages.
+
+    Returns ``str(deduped_languages)`` when missing languages exist, ``"[]"``
+    when the item has been calculated with nothing missing, or ``None`` when
+    upstream had not calculated missing subtitles for that item yet.
+    """
+    deduped = []
+    seen = set()
+    for language in languages:
+        if language is None or language in seen:
+            continue
+        seen.add(language)
+        deduped.append(language)
+    if deduped:
+        return str(deduped)
+    return "[]" if calculated else None
+
+
+def legacy_failed_attempts_value(rows):
+    """Build the legacy ``failedAttempts`` text value from normalized retry rows.
+
+    Each row carries ``language``, ``initial_attempt_at``, and
+    ``latest_attempt_at``. Bazarr+'s adaptive search module stores a sorted
+    list of ``[language, timestamp]`` pairs, keeping the earliest and latest
+    timestamps per language.
+    """
+    attempts = []
+    for row in rows:
+        language = row.get("language")
+        initial = row.get("initial_attempt_at")
+        latest = row.get("latest_attempt_at")
+        if not language or initial is None:
+            continue
+        initial_ts = float(initial)
+        attempts.append([language, initial_ts])
+        if latest is not None:
+            latest_ts = float(latest)
+            if latest_ts != initial_ts:
+                attempts.append([language, latest_ts])
+    if not attempts:
+        return None
+    attempts.sort(key=lambda item: (item[0], item[1]))
+    return str(attempts)
+
+
+def restore_legacy_missing_subtitles_columns(connection):
+    """Put ``missing_subtitles`` back and fold ``table_missing_subtitles`` into it.
+
+    Upstream revision ``f1d8a9c2b347`` normalizes missing languages into
+    ``table_missing_subtitles`` and ``9c2f6a8d4b10`` drops the legacy
+    ``missing_subtitles`` text column. Bazarr+'s wanted partial index migration
+    (``b8d2c5f1a604``) and indexer both read ``missing_subtitles`` directly, so
+    this runs before Alembic as well as during post-upgrade recovery.
+    """
+    written = []
+    existing_tables = set(sa.inspect(connection).get_table_names())
+    has_split_table = _MISSING_SUBTITLES_TABLE in existing_tables
+
+    for item_table, media_type, join_column in _SHARED_MEDIA_STATE_TARGETS:
+        if item_table not in existing_tables:
+            continue
+
+        item_columns = _table_columns(connection, item_table)
+        restored_column = False
+        if "missing_subtitles" not in item_columns:
+            connection.execute(
+                sa.text(f"ALTER TABLE {item_table} ADD COLUMN missing_subtitles TEXT")
+            )
+            restored_column = True
+            logging.info(
+                "BAZARR restored the %s.missing_subtitles column dropped by upstream",
+                item_table,
+            )
+
+        if not has_split_table:
+            continue
+
+        rows_by_item = {}
+        for row in connection.execute(
+            sa.text(
+                f"SELECT media_id, language FROM {_MISSING_SUBTITLES_TABLE} "
+                "WHERE media_type = :media_type ORDER BY media_id, id"
+            ),
+            {"media_type": media_type},
+        ).mappings():
+            rows_by_item.setdefault(row["media_id"], []).append(row["language"])
+
+        has_calculated = "missing_subtitles_calculated" in item_columns
+        if has_calculated:
+            select_sql = (
+                f'SELECT "{join_column}", missing_subtitles_calculated '
+                f"FROM {item_table}"
+            )
+            item_rows = [
+                (row[0], bool(row[1]))
+                for row in connection.execute(sa.text(select_sql))
+            ]
+        else:
+            select_sql = f'SELECT "{join_column}" FROM {item_table}'
+            item_rows = [
+                (row[0], False) for row in connection.execute(sa.text(select_sql))
+            ]
+
+        for item_id, calculated in item_rows:
+            languages = rows_by_item.get(item_id, [])
+            if not languages and not restored_column and not has_calculated:
+                # Neither column drop nor calculated flag: preserve existing value.
+                continue
+            connection.execute(
+                sa.text(
+                    f"UPDATE {item_table} SET missing_subtitles = :missing "
+                    f'WHERE "{join_column}" = :item_id'
+                ),
+                {
+                    "missing": legacy_missing_subtitles_value(
+                        languages, calculated=calculated
+                    ),
+                    "item_id": item_id,
+                },
+            )
+
+        written.append(item_table)
+        logging.info(
+            "BAZARR folded %s rows from %s (%s) back into %s.missing_subtitles",
+            sum(len(v) for v in rows_by_item.values()),
+            _MISSING_SUBTITLES_TABLE,
+            media_type,
+            item_table,
+        )
+
+    return written
+
+
+def restore_legacy_failed_attempts_columns(connection):
+    """Put ``failedAttempts`` back and fold ``table_failed_subtitle_attempts`` into it.
+
+    Upstream revision ``e6cbb0f6f9b1`` moves adaptive-search retry windows out
+    of ``table_episodes.failedAttempts`` and ``table_movies.failedAttempts``
+    and drops both columns. Restoring and folding them preserves retry backoff
+    state across upstream adoption.
+    """
+    written = []
+    existing_tables = set(sa.inspect(connection).get_table_names())
+    has_split_table = _FAILED_ATTEMPTS_TABLE in existing_tables
+
+    for item_table, media_type, join_column in _SHARED_MEDIA_STATE_TARGETS:
+        if item_table not in existing_tables:
+            continue
+
+        item_columns = _table_columns(connection, item_table)
+        if "failedAttempts" not in item_columns:
+            connection.execute(
+                sa.text(f'ALTER TABLE {item_table} ADD COLUMN "failedAttempts" TEXT')
+            )
+            logging.info(
+                "BAZARR restored the %s.failedAttempts column dropped by upstream",
+                item_table,
+            )
+
+        if not has_split_table:
+            continue
+
+        rows_by_item = {}
+        for row in connection.execute(
+            sa.text(
+                "SELECT media_id, language, initial_attempt_at, latest_attempt_at "
+                f"FROM {_FAILED_ATTEMPTS_TABLE} "
+                "WHERE media_type = :media_type ORDER BY media_id, language"
+            ),
+            {"media_type": media_type},
+        ).mappings():
+            rows_by_item.setdefault(row["media_id"], []).append(row)
+
+        item_ids = [
+            row[0]
+            for row in connection.execute(
+                sa.text(f'SELECT "{join_column}" FROM {item_table}')
+            )
+        ]
+
+        for item_id in item_ids:
+            value = legacy_failed_attempts_value(rows_by_item.get(item_id, []))
+            if value is None:
+                continue
+            connection.execute(
+                sa.text(
+                    f'UPDATE {item_table} SET "failedAttempts" = :attempts '
+                    f'WHERE "{join_column}" = :item_id'
+                ),
+                {"attempts": value, "item_id": item_id},
+            )
+
+        written.append(item_table)
+        logging.info(
+            "BAZARR folded %s rows from %s (%s) back into %s.failedAttempts",
+            sum(len(v) for v in rows_by_item.values()),
+            _FAILED_ATTEMPTS_TABLE,
+            media_type,
+            item_table,
+        )
+
+    return written
+
+
+def _retire_shared_media_state_table(
+    connection, split_table, folded_tables, column_name
+):
+    """Drop a shared upstream media-state table once all present targets are folded."""
+    existing_tables = set(sa.inspect(connection).get_table_names())
+    if split_table not in existing_tables:
+        return False
+
+    present_targets = [
+        target for target in _SHARED_MEDIA_STATE_TARGETS if target[0] in existing_tables
+    ]
+    if not present_targets or any(
+        item_table not in folded_tables for item_table, _, _ in present_targets
+    ):
+        logging.warning(
+            "BAZARR keeping %s: not all item tables were folded into %s",
+            split_table,
+            column_name,
+        )
+        return False
+
+    matched_clauses = [
+        f"(media_type = '{media_type}' AND media_id IN "
+        f'(SELECT "{join_column}" FROM {item_table}))'
+        for item_table, media_type, join_column in present_targets
+    ]
+    orphan_clause = f"NOT ({' OR '.join(matched_clauses)})"
+    orphans = connection.execute(
+        sa.text(f"SELECT count(*) FROM {split_table} WHERE {orphan_clause}")
+    ).scalar()
+    if orphans:
+        archive_table = f"orphaned_{split_table}"
+        columns = [
+            column["name"] for column in sa.inspect(connection).get_columns(split_table)
+        ]
+        column_list = ", ".join(f'"{name}"' for name in columns)
+        connection.execute(sa.text(f"DROP TABLE IF EXISTS {archive_table}"))
+        connection.execute(
+            sa.text(
+                f"CREATE TABLE {archive_table} AS SELECT {column_list} "
+                f"FROM {split_table} WHERE {orphan_clause}"
+            )
+        )
+        logging.warning(
+            "BAZARR %s rows in %s did not match any existing episode or movie, so nothing "
+            "folded them across. They have been copied to %s, which nothing reads and "
+            "nothing references, so they can be inspected or discarded at your leisure.",
+            orphans,
+            split_table,
+            archive_table,
+        )
+
+    connection.execute(sa.text(f"DROP TABLE {split_table}"))
+    logging.info(
+        "BAZARR dropped %s, its contents are now in %s",
+        split_table,
+        column_name,
+    )
+    return True
+
+
+def retire_split_missing_subtitles_table(connection, folded_tables):
+    """Drop ``table_missing_subtitles`` after its rows are folded into item tables."""
+    return _retire_shared_media_state_table(
+        connection,
+        _MISSING_SUBTITLES_TABLE,
+        folded_tables,
+        "missing_subtitles",
+    )
+
+
+def retire_split_failed_attempts_table(connection, folded_tables):
+    """Drop ``table_failed_subtitle_attempts`` after its rows are folded into item tables."""
+    return _retire_shared_media_state_table(
+        connection,
+        _FAILED_ATTEMPTS_TABLE,
+        folded_tables,
+        "failedAttempts",
+    )
+
+
 def restore_missing_model_indexes(engine, metadata=None):
     """Create the model-declared indexes a table is missing.
 
@@ -474,11 +783,23 @@ def repair_missing_columns_after_upgrade(connection):
     fork's own migrations are about to create changes what they see, and on
     PostgreSQL the local-id PK cutover in particular wants to build its own.
 
+    If a previous release partially adopted an upstream 1.6+ database (stamping
+    the shared ancestor without folding ``table_missing_subtitles`` or
+    ``table_failed_subtitle_attempts``), fold and retire those leftover tables
+    before the generic column repair adds empty columns over them.
+
     The indexes a migration had to skip are made by
     ``restore_missing_model_indexes``, which the caller runs AFTER this has
     committed. It cannot share this transaction: on PostgreSQL one index that
     cannot be built would abort it and take these columns down with it.
     """
+    existing_tables = set(sa.inspect(connection).get_table_names())
+    if _MISSING_SUBTITLES_TABLE in existing_tables:
+        folded_missing = restore_legacy_missing_subtitles_columns(connection)
+        retire_split_missing_subtitles_table(connection, folded_missing)
+    if _FAILED_ATTEMPTS_TABLE in existing_tables:
+        folded_failed = restore_legacy_failed_attempts_columns(connection)
+        retire_split_failed_attempts_table(connection, folded_failed)
     return restore_missing_model_columns(connection)
 
 
@@ -582,17 +903,24 @@ def adopt_upstream_database(connection, migrations_directory=None):
             revision,
         )
 
-    # Only the subtitle columns are touched here, not every gap the models
-    # know about. This runs before Alembic, and pre-creating columns that this
-    # fork's own migrations are about to add changes what those migrations see.
-    # The general repair happens afterwards instead, once the chain has had its
-    # turn: see repair_missing_columns_after_upgrade.
+    # Only the legacy columns upstream split into separate tables are touched
+    # here, not every gap the models know about. This runs before Alembic, and
+    # pre-creating columns that this fork's own migrations are about to add
+    # changes what those migrations see. The general repair happens afterwards
+    # instead, once the chain has had its turn: see
+    # repair_missing_columns_after_upgrade.
     #
-    # These two cannot wait, though. The split tables have to be gone before
-    # the local-id PK cutover, whose foreign keys they break, and their
-    # contents have to be folded across before they go.
+    # These cannot wait, though. The split subtitle tables carry foreign keys
+    # that break the local-id PK cutover, and b8d2c5f1a604 creates partial
+    # wanted indexes over missing_subtitles during the Alembic chain. Folding
+    # failedAttempts here too keeps all three upstream splits consistent and
+    # lossless before the cutover rebuilds the item tables.
     folded = restore_legacy_subtitle_columns(connection)
     retire_split_subtitle_tables(connection, folded)
+    folded_missing = restore_legacy_missing_subtitles_columns(connection)
+    retire_split_missing_subtitles_table(connection, folded_missing)
+    folded_failed = restore_legacy_failed_attempts_columns(connection)
+    retire_split_failed_attempts_table(connection, folded_failed)
 
     connection.execute(
         sa.text(
@@ -647,11 +975,18 @@ __all__ = [
     "adopt_upstream_database",
     "explain_unknown_revision",
     "known_revisions",
+    "legacy_failed_attempts_value",
+    "legacy_missing_subtitles_value",
     "legacy_subtitle_value",
     "looks_like_a_bazarr_database",
     "repair_missing_columns_after_upgrade",
-    "restore_missing_model_columns",
-    "retire_split_subtitle_tables",
+    "restore_legacy_failed_attempts_columns",
+    "restore_legacy_missing_subtitles_columns",
     "restore_legacy_subtitle_columns",
+    "restore_missing_model_columns",
+    "restore_missing_model_indexes",
+    "retire_split_failed_attempts_table",
+    "retire_split_missing_subtitles_table",
+    "retire_split_subtitle_tables",
     "stamped_revision",
 ]
