@@ -230,6 +230,15 @@ def _prepare_worker_databases(base_url: str, workers: int) -> list[str]:
     return urls
 
 
+def _safe_coverage_dir(raw: pathlib.Path, repo_root: pathlib.Path) -> pathlib.Path:
+    """Resolve ``raw`` and ensure it remains inside ``repo_root``."""
+    root = repo_root.resolve()
+    candidate = (raw if raw.is_absolute() else root / raw).resolve()
+    if candidate != root and not candidate.is_relative_to(root):
+        raise ValueError(f"coverage_dir must stay within repository root {root}: {raw}")
+    return candidate
+
+
 def run_shard(
     shard: int,
     total: int,
@@ -248,8 +257,10 @@ def run_shard(
     if not targets:
         print(f"Shard {shard}/{total}: 0 isolated test files assigned.")
         return 0
+    safe_cov_dir: pathlib.Path | None = None
     if coverage_dir is not None:
-        coverage_dir.mkdir(parents=True, exist_ok=True)
+        safe_cov_dir = _safe_coverage_dir(coverage_dir, repo_root)
+        safe_cov_dir.mkdir(parents=True, exist_ok=True)
     requested_workers = (
         workers if workers is not None else min(4, max(1, os.cpu_count() or 1))
     )
@@ -287,10 +298,10 @@ def run_shard(
         ]
 
     def _cov_env(base_env: dict[str, str], index: int) -> dict[str, str]:
-        if coverage_dir is None:
+        if safe_cov_dir is None:
             return base_env
         env = dict(base_env)
-        env["COVERAGE_FILE"] = str(coverage_dir / f".coverage.s{shard}.{index}")
+        env["COVERAGE_FILE"] = str(safe_cov_dir / f".coverage.s{shard}.{index}")
         return env
 
     print(
@@ -382,14 +393,19 @@ def main(argv: list[str] | None = None) -> int:
             print(path)
         return 0
     if args.run_job_coverage:
+        if args.run_job_coverage not in NON_ISOLATION_JOBS:
+            parser.error(
+                f"--run-job-coverage must be one of: {', '.join(NON_ISOLATION_JOBS)}"
+            )
         if args.coverage_dir is None:
             parser.error("--coverage-dir is required with --run-job-coverage")
-        args.coverage_dir.mkdir(parents=True, exist_ok=True)
+        safe_cov_dir = _safe_coverage_dir(args.coverage_dir, REPO_ROOT)
+        safe_cov_dir.mkdir(parents=True, exist_ok=True)
         groups = discover_job_steps(args.run_job_coverage)
         for idx, group in enumerate(groups):
             env = dict(os.environ)
             env["COVERAGE_FILE"] = str(
-                args.coverage_dir / f".coverage.{args.run_job_coverage}.{idx}"
+                safe_cov_dir / f".coverage.{args.run_job_coverage}.{idx}"
             )
             cmd = [
                 sys.executable,
