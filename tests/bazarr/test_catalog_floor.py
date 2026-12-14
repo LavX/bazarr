@@ -1416,9 +1416,11 @@ def test_the_dockerfile_verifies_the_signed_feed_with_the_applications_own_verif
 
 def test_dockerfile_catalog_floor_copies_every_module_needed_to_import_seed(tmp_path):
     """The isolated /opt/provider_hub tree copied by Dockerfile can import seed and parse v2 manifests."""
+    from pathlib import Path
     import re
     import shutil
     import subprocess
+    import sys
 
     text = _dockerfile()
     stage = text[text.index("AS catalog-floor") : text.index("AS production")]
