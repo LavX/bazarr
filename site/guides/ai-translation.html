@@ -123,7 +123,7 @@
         <li><strong>Gemini:</strong> connect directly with a Google Gemini API key.</li>
         <li><strong>CLI AI Harnesses (Claude Code, Codex CLI, OpenCode):</strong> run <code>claude -p</code>, <code>codex exec</code>, or <code>opencode run</code> inside the isolated <a href="managed-services.html#ai-harness">AI Harness container service</a> (either Bazarr-managed via Plugin Hub or standalone via <code>AI_HARNESS_URL</code>).</li>
         <li><strong>Google Translate:</strong> runs as a seeded offline-ready plugin from the image floor without requiring an API key.</li>
-        <li><strong>Lingarr (legacy engine):</strong> existing Lingarr setups continue working on their v2.7 path during v2.8.0.</li>
+        <li><strong>Lingarr (legacy engine):</strong> existing Lingarr setups continue working on their v2.7 path during v2.8.</li>
       </ul>
 
       <h2 id="getting-an-api-key">Setting up connections and failover</h2>
@@ -165,11 +165,11 @@
       </figure>
 
       <div class="note">
-        <strong>Upgrading from v2.7 or needing the legacy path?</strong> Active legacy sidecar jobs drain safely on upgrade, and OpenRouter, Gemini and Google Translate settings migrate automatically. If you need the v2.7 path temporarily during v2.8.0, set <code>translator.runtime_v2: false</code> in <code>config.yaml</code> and restart (removed in v2.9.0).
+        <strong>Upgrading from v2.7 or needing the legacy path?</strong> Active legacy sidecar jobs drain safely on upgrade, and OpenRouter, Gemini and Google Translate settings migrate automatically. If you need the v2.7 path temporarily during v2.8, set <code>translator.runtime_v2: false</code> in <code>config.yaml</code> and restart (removed in v2.9.0).
       </div>
 
-      <h2 id="auto-translate">Built-in Auto Translate provider <span class="badge-new" aria-label="New in v2.8">v2.8</span></h2>
-      <p>Bazarr+ ships a built-in <strong>Auto Translate</strong> search provider (id <code>autotranslate</code>) under <strong>Subtitle Hub &gt; My Providers</strong>. By default, fallback providers sit at the tail of the search order (regular providers first, then <strong>Auto Translate</strong>, then <strong>WhisperAI</strong>) in both priority-waterfall mode and score-only mode. You can also drag <strong>Auto Translate</strong> above lower-quality providers (such as Subtitlecat) so Bazarr+ translates an existing on-disk subtitle or embedded text track before falling back to external machine-translated uploads.</p>
+      <h2 id="auto-translate">Auto Translate provider <span class="badge-new" aria-label="Updated in v2.8.1">v2.8.1</span></h2>
+      <p><strong>Auto Translate</strong> (id <code>autotranslate</code>) is an official catalog search provider installed from <strong>Subtitle Hub &gt; Marketplace</strong> (and migrated automatically on startup if already enabled from v2.8.0). By default, fallback providers sit at the tail of the search order (regular providers first, then <strong>Auto Translate</strong>, then <strong>WhisperAI</strong>) in both priority-waterfall mode and score-only mode. You can also drag <strong>Auto Translate</strong> above lower-quality providers (such as Subtitlecat) so Bazarr+ translates an existing on-disk subtitle or embedded text track before falling back to external machine-translated uploads.</p>
       <ul>
         <li><strong>Source preference:</strong> choose <strong>External subtitles first</strong> (default), <strong>Embedded tracks first</strong>, <strong>External subtitles only</strong>, or <strong>Embedded tracks only</strong>.</li>
         <li><strong>Preferred languages and detection:</strong> list ISO 639-1 codes in <strong>Preferred source languages</strong> (default <code>en</code>), optionally fall back to any other detected language, and leave <strong>Detect and verify source language from subtitle text</strong> on so mislabelled tracks or tracks already in the target language are skipped cleanly.</li>
@@ -192,11 +192,15 @@
 
       <p>To set up <strong>provider-first fallback</strong> with Auto Translate:</p>
       <ol>
-        <li>Open <strong>Subtitle Hub &gt; My Providers</strong>, add <strong>Auto Translate</strong>, and keep <strong>Use Provider Priority</strong> enabled. By default, Auto Translate runs after all regular providers and ahead of WhisperAI; drag it higher only if you want it ahead of a lower-quality scraper such as Subtitlecat.</li>
+        <li>Install <strong>Auto Translate</strong> from <strong>Subtitle Hub &gt; Marketplace</strong> (if not already installed), add it under <strong>Subtitle Hub &gt; My Providers</strong>, and keep <strong>Use Provider Priority</strong> enabled. By default, Auto Translate runs after all regular providers and ahead of WhisperAI; drag it higher only if you want it ahead of a lower-quality scraper such as Subtitlecat.</li>
         <li>In <strong>Settings &gt; Languages</strong>, edit your language profile and leave <strong>Translate From</strong> blank on the target language so Bazarr+ does not trigger immediate post-download translation before checking providers.</li>
         <li>Place your source language (for example English) above the target language in the profile so a source track is already on disk or embedded before the target language search reaches Auto Translate.</li>
         <li>Configure your translator engine and monthly spending caps under <strong>Translation</strong>; Auto Translate uses the same active engine, failover order, and budget limits.</li>
       </ol>
+
+      <div class="note">
+        <strong>Need speech-to-text when no source subtitle exists?</strong> Install <strong>WhisperAI</strong> from <a href="provider-hub.html">Plugin Hub</a> (filtered to <strong>Transcriber</strong>) for local CPU models (<code>large-v3-turbo</code>, Parakeet TDT v3, Silero VAD) or external endpoints, or install a managed <a href="managed-services.html#whisper-gpu">Whisper GPU container</a> (NVIDIA CUDA or AMD / Intel Vulkan). Configure global and per-media-type fallback in <strong>Settings &gt; WhisperAI</strong> and override Whisper fallback per series, movie, episode, or sports event.
+      </div>
 
       <h2 id="choosing-a-model">Choosing a model</h2>
       <p>In <strong>Translation</strong>, choose from the live model catalog or enter any custom model ID:</p>
@@ -259,7 +263,7 @@
       <p>OpenRouter ignores a suffix it does not recognise, so a typo such as <code class="inline">:floorr</code> fails silently rather than erroring.</p>
 
       <h3 id="routing-versions">In-process execution</h3>
-      <p>All provider routing modes run in-process in Bazarr+ v2.8.0 via the built-in translator runtime. Only the legacy v2.7 fallback (<code>translator.runtime_v2: false</code>) falls back to an external sidecar container.</p>
+      <p>All provider routing modes run in-process in Bazarr+ v2.8 via the built-in translator runtime. Only the legacy v2.7 fallback (<code>translator.runtime_v2: false</code>) falls back to an external sidecar container.</p>
 
       <h2 id="batch-translation-from-missing-pages">Batch translation from Missing pages</h2>
       <p>The Missing pages (Episodes and Movies) show episodes and films that are missing subtitles in your configured languages. With AI translation, you can handle these in bulk:</p>
@@ -309,7 +313,7 @@
 
       <h2 id="next-steps">Next steps</h2>
       <ul>
-        <li><a href="managed-services.html#ai-harness">Managed Services</a> to configure Claude Code, Codex CLI, and OpenCode harnesses</li>
+        <li><a href="managed-services.html#ai-harness">Managed Services</a> to configure Claude Code, Codex CLI, OpenCode harnesses, and Whisper GPU containers</li>
         <li><a href="provider-hub.html">Plugin Hub &amp; Provider Hub</a> if you want more subtitle sources, translators, or community plugins</li>
         <li><a href="getting-started.html">Getting Started</a> if you have not installed Bazarr+ yet</li>
         <li><a href="migration.html">Migration from upstream</a> if you are switching from stock Bazarr</li>

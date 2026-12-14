@@ -171,14 +171,15 @@
       </ol>
       <p>Movies and episodes both, and all seven publication types. Emby support is new in v2.7, so there is no older behaviour to unlearn: this is how it has always worked.</p>
 
-      <h2 id="silo">Silo</h2>
-      <p>Silo climbs two rungs: the <strong>exact path</strong>, then a <strong>library scan</strong>. Movies and episodes both, and all seven publication types, exactly like Emby.</p>
-      <p>The path rung is a real per-file scan on Silo's own native API, and Bazarr+ watches it through to completion, so a Silo refresh is confirmed rather than merely requested. When Silo answers that it cannot scan that path, which it does for a path it cannot place in a library or a container its scanner does not read, Bazarr+ climbs to a library scan. That one is submitted rather than watched: a full scan outlives any deadline worth holding a worker on. A batch that lands every file on this rung submits one scan for the library rather than one per video.</p>
+      <h2 id="silo">Silo <span class="badge-new" aria-label="Updated for API v2 in v2.8.1">v2.8.1</span></h2>
+      <p>Silo climbs two rungs: the <strong>exact path</strong>, then a <strong>library scan</strong>. Movies, episodes, and sports recordings all use Silo's native <strong>API v2</strong> endpoints (<code>/api/v2/libraries</code>, <code>/api/v2/scan</code>, and <code>/api/v2/admin/catalog/items</code> for <strong>Play on Silo</strong> links) across all seven publication types.</p>
+      <p>On the path rung, Bazarr+ first requests a single-use WebSocket ticket from <code>POST /api/v2/events/ws-ticket</code> and connects to <code>/api/v2/events/ws</code> (subprotocol <code>silo.events.v2</code>) before posting the file scan to <code>POST /api/v2/scan</code>. When Silo grants a ticket, Bazarr+ observes the resulting <code>file</code> or <code>subtree</code> scan through to completion and marks the refresh <strong>Refresh confirmed</strong>. Because Silo API v2 restricts <code>/api/v2/events/ws-ticket</code> to login sessions and narrowly scoped monitoring keys (returning <code>403</code> for a standard admin API key), Bazarr+ handles that cleanly by submitting the path scan directly and reporting <strong>Refresh sent</strong> without claiming real-time completion observation.</p>
+      <p>When Silo answers that it cannot scan a specific path (HTTP 400, for example a path it cannot place in a library or a container its scanner does not read), Bazarr+ falls back to a library scan via <code>POST /api/v2/scan</code>. That scan is submitted rather than watched, and a batch that lands multiple files on this rung submits one scan for the library rather than one per video.</p>
 
       <p>Two things Silo cannot do. Both are Silo's ceilings, not decisions Bazarr+ made, and both are stated here so the behaviour is not mistaken for a bug in Bazarr+:</p>
       <ul>
-        <li><strong>No identifier or title matching.</strong> Silo's Jellyfin-compatible API returns items with no <code>ProviderIds</code> field at all, confirmed against Silo 10.12.0, so there is nothing for a provider-ID or a title match to compare against. That is why the path is the first rung Silo can climb rather than the second.</li>
-        <li><strong>No Jellyfin-style per-item refresh.</strong> Silo's compatibility layer does not route <code>POST /Items/{id}/Refresh</code> at all, answering 404, so the request a Jellyfin client would make does not exist there. Filed upstream as <a href="https://github.com/Silo-Server/silo-server/issues/1013" target="_blank" rel="noopener">Silo-Server/silo-server#1013</a>. Bazarr+ works around it by using Silo's own native scan endpoint instead, which is why the path rung works at all, with the library scan as the fallback beneath it.</li>
+        <li><strong>No identifier or title matching.</strong> Silo's Jellyfin-compatible API returns items with no <code>ProviderIds</code> field at all, so there is nothing for a provider-ID or a title match to compare against. That is why the path is the first rung Silo can climb rather than the second.</li>
+        <li><strong>No Jellyfin-style per-item refresh.</strong> Silo's compatibility layer does not route <code>POST /Items/{id}/Refresh</code> at all, answering 404, so the request a Jellyfin client would make does not exist there. Filed upstream as <a href="https://github.com/Silo-Server/silo-server/issues/1013" target="_blank" rel="noopener">Silo-Server/silo-server#1013</a>. Bazarr+ works around it by using Silo's native API v2 scan endpoint instead, which is why the path rung works at all, with the library scan as the fallback beneath it.</li>
       </ul>
 
       <div class="note note-warning">
@@ -193,8 +194,8 @@
       <ul>
         <li><strong>No pending refreshes.</strong> Nothing is queued for this instance.</li>
         <li><strong>Refresh pending.</strong> Queued but not yet sent, with the number of queued refreshes beside it.</li>
-        <li><strong>Refresh sent.</strong> The server accepted the request. This is as far as a submitted request can be known.</li>
-        <li><strong>Refresh confirmed.</strong> The refresh was observed through to completion, which Silo's watched file scan can prove. Read it precisely, and the card says so too: "Confirmation means the server finished a scan, not that it found the subtitle."</li>
+        <li><strong>Refresh sent.</strong> The server accepted the request. This is as far as a submitted request can be known (including Silo API v2 path scans submitted with an admin API key that does not have WebSocket ticket access).</li>
+        <li><strong>Refresh confirmed.</strong> The refresh was observed through to completion, which Silo's watched API v2 file scan proves whenever a WebSocket events ticket is granted. Read it precisely, and the card says so too: "Confirmation means the server finished a scan, not that it found the subtitle."</li>
         <li><strong>Refresh unconfirmed.</strong> The request went out and Bazarr+ could not establish that it finished. Worth a look; not the same as a failure. On Silo there is one cause you can actually fix, and the card names it: "When Silo runs across machines, synchronize the application/event-publisher and database clocks so refresh completion can be confirmed."</li>
       </ul>
       <p><strong>Retry pending</strong> drains the queue for that instance, using the <em>saved</em> connection settings, not whatever is typed into the form. Save your changes first, and if the instance or its master switch is off, turn them on and save before retrying.</p>
@@ -217,7 +218,7 @@
 
       <p><strong>Silo mappings show as unavailable.</strong> The Silo library a mapping points at is gone, disabled, or was never loaded. Press <strong>Load libraries</strong> and pick the library again. Saved mappings are preserved when a library load fails.</p>
 
-      <p><strong>"No supported libraries found" on Silo.</strong> Silo only offers movie and series libraries here, and only enabled ones. Enable one in Silo, and check that the API key can see it.</p>
+      <p><strong>"No supported libraries found" on Silo.</strong> Silo only offers enabled movie, series, and mixed libraries here. Enable one in Silo, and check that the API key can see it.</p>
 
       <p><strong>Silo refreshes stay unconfirmed.</strong> When Silo runs across machines, synchronize the application/event-publisher and database clocks so refresh completion can be confirmed. Bazarr+ watches Silo's scan events and matches them against the scan it asked for; clocks that disagree between the application, the event publisher and the database make that match impossible, so a scan that really did finish is reported as unconfirmed.</p>
 
