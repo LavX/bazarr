@@ -112,10 +112,7 @@ jobs:
           packages: ffmpeg unar
 
       - name: Install Python dependencies
-        run: |
-          pip install -r requirements.txt
-          pip install --no-deps signalrcore==1.0.2
-          pip install -r dev-requirements.txt pyjwt
+        run: python3 .github/scripts/install_sonar_deps.py
 
       - name: Run ${{ matrix.job }} tests with coverage
         run: |
@@ -182,10 +179,7 @@ jobs:
           packages: ffmpeg unar
 
       - name: Install Python dependencies
-        run: |
-          pip install -r requirements.txt
-          pip install --no-deps signalrcore==1.0.2
-          pip install -r dev-requirements.txt -r postgres-requirements.txt pyjwt
+        run: python3 .github/scripts/install_sonar_deps.py --postgres
 
       - name: Run isolation coverage shard ${{ matrix.shard }}/4
         env:
@@ -282,7 +276,7 @@ jobs:
             echo "Expected 6 Python coverage shards, found $count"
             exit 1
           fi
-          pip install --quiet coverage
+          python3 .github/scripts/install_sonar_deps.py --coverage-only
           coverage combine .coverage-download
           coverage xml -o coverage.xml
           rm -rf .coverage .coverage-download
