@@ -14,7 +14,6 @@ from urllib.parse import urlsplit
 from .destinations import DestinationSchema, effective_destinations
 from .field_schema import is_secret_field
 from .legacy_engines import LEGACY_ENGINES
-from .store import OFFICIAL_ENGINE_PLUGIN_ID
 
 logger = logging.getLogger(__name__)
 
@@ -98,11 +97,11 @@ def describe_entry(entry: Mapping[str, Any]) -> dict[str, Any] | None:
         "name": manifest.name or manifest.plugin_id,
         "version": manifest.version,
         "source": str(entry.get("source") or ""),
-        # The official engine is the one the official source lists under its id: another source's entry with the
-        # same id is not it, however it is named.
+        # Every engine published by the official plugin catalog source carries the Official badge;
+        # third-party and development sources never do.
         "official": (
-            manifest.plugin_id == OFFICIAL_ENGINE_PLUGIN_ID
-            and entry.get("source") == OFFICIAL_PLUGIN_CATALOG_SOURCE_ID
+            entry.get("source") == OFFICIAL_PLUGIN_CATALOG_SOURCE_ID
+            and entry.get("development_source") is not True
         ),
         # No field asks for a key, so it needs no account and has no bill to cap.
         "free": not any(is_secret_field(field) for field in every_field),

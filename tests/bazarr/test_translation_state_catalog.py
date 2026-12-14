@@ -150,7 +150,7 @@ def test_an_engine_is_described_for_the_page_with_its_destinations_and_no_key_ne
         "name": "Google Translate",
         "version": "1.0.0",
         "source": "official_plugins",
-        "official": False,
+        "official": True,
         "free": True,
         "destinations": ["https://translate.googleapis.com"],
         "description": "Free, with no key. Plainer translations than the AI engine.",
@@ -180,7 +180,7 @@ def test_only_the_official_sources_entry_is_shown_and_sorted_as_the_official_eng
     )
     listed = catalog_view.available_engines()
     assert [(item["plugin_id"], item["official"]) for item in listed] == [
-        (GOOGLE, False),
+        (GOOGLE, True),
         (PLUGIN, False),
     ]
 

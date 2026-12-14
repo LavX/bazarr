@@ -615,18 +615,16 @@ class TranslatorSettingsService:
         return view
 
     @staticmethod
-    def _is_official(instance, plugin: InstalledPlugin | None) -> bool:
-        """The official engine is the official plugin id installed from the official catalog source.
+    def _is_official(_instance, plugin: InstalledPlugin | None) -> bool:
+        """Any engine installed from the official catalog source carries the Official badge.
 
-        The same rule the catalog side applies to an engine on offer: a plugin that borrows the id from
-        another source is not the official engine.
+        The same rule the catalog side applies to an engine on offer: a plugin from a
+        third-party source or local install never gets the Official badge.
         """
         from provider_hub.state import OFFICIAL_PLUGIN_CATALOG_SOURCE_ID
 
         return (
-            instance.plugin_id == OFFICIAL_ENGINE_PLUGIN_ID
-            and plugin is not None
-            and plugin.source_id == OFFICIAL_PLUGIN_CATALOG_SOURCE_ID
+            plugin is not None and plugin.source_id == OFFICIAL_PLUGIN_CATALOG_SOURCE_ID
         )
 
     def _legacy_view(self, instance, legacy) -> dict[str, Any]:
