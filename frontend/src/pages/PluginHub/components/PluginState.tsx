@@ -95,7 +95,7 @@ export const ReviewNotice: FunctionComponent<{
               {facts.permissions.map((permission) => (
                 <li key={permission}>
                   {permissionLabel(permission)}:{" "}
-                  {permissionMark(permission, sandbox)}
+                  {permissionMark(permission, sandbox, facts.binaries)}
                 </li>
               ))}
             </ul>

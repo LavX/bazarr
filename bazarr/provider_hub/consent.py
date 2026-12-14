@@ -34,10 +34,18 @@ _FILESYSTEM_PERMISSIONS = frozenset({"media_read", "data_dir"})
 
 
 def permission_mark(
-    permission: str, sandbox: Mapping[str, Any] | None, *, kind: str
+    permission: str,
+    sandbox: Mapping[str, Any] | None,
+    *,
+    kind: str,
+    artifact: str | None = None,
 ) -> str:
     """``enforced`` when the worker sandbox of this host enforces what the permission names, else ``declared``."""
     sandbox = sandbox or {}
+    if artifact in (OCI, ARCHIVE):
+        # Managed OCI containers (isolated by Docker) and native archive daemons do not run inside
+        # the Python Landlock worker sandbox, so Landlock does not enforce their permissions.
+        return DECLARED
     if kind == SUBTITLE_PROVIDER:
         # The provider profile confines folders, but leaves outbound connections open apart from its own host ports.
         providers = sandbox.get("providers") or {}
@@ -174,7 +182,12 @@ def install_summary(
         if plugin.memory_request is not None:
             memory_requests.append(plugin.memory_request)
         marked = [
-            {"name": name, "mark": permission_mark(name, sandbox, kind=plugin.kind)}
+            {
+                "name": name,
+                "mark": permission_mark(
+                    name, sandbox, kind=plugin.kind, artifact=plugin.artifact
+                ),
+            }
             for name in plugin.permissions
         ]
         # A closure-wide mark is enforced only when every member asking for the permission is held to it.
@@ -294,7 +307,12 @@ def update_delta(
             "permissions": [
                 {
                     "name": name,
-                    "mark": permission_mark(name, sandbox, kind=member.plugin.kind),
+                    "mark": permission_mark(
+                        name,
+                        sandbox,
+                        kind=member.plugin.kind,
+                        artifact=member.plugin.artifact,
+                    ),
                 }
                 for name in member.plugin.permissions
             ],
@@ -308,7 +326,12 @@ def update_delta(
         "destinations": added_destinations,
         "destination_fields": added_fields,
         "permissions": [
-            {"name": name, "mark": permission_mark(name, sandbox, kind=new.kind)}
+            {
+                "name": name,
+                "mark": permission_mark(
+                    name, sandbox, kind=new.kind, artifact=new.artifact
+                ),
+            }
             for name in added_permissions
         ],
         "binaries": added_binaries,

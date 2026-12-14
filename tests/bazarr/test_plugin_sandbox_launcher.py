@@ -733,18 +733,23 @@ def test_probe_result_is_cached(monkeypatch):
 
 
 @linux_only
-def test_live_probe_confines_the_canary(live):
+def test_live_probe_confines_the_canary(live, monkeypatch):
     assert live.enforced and live.abi >= 1 and live.verified
     status = sandbox_status(live)
     assert status["filesystem"] == "enforced"
-    assert status["workers_sandboxed"] is False
+    assert status["workers_sandboxed"] is True
+    assert status["label"] == "Sandboxed (Landlock ABI %d)" % live.abi
+    assert status["network"] == ("enforced" if live.abi >= 4 else "declared")
+    assert status["signal_scope"] == ("enforced" if live.abi >= 6 else "declared")
+
+    monkeypatch.setattr(spawn, "WORKERS_SANDBOXED", False)
+    inactive = sandbox_status(live)
+    assert inactive["workers_sandboxed"] is False
     assert (
-        status["label"]
+        inactive["label"]
         == "Sandbox available: Landlock ABI %d. Not active for plugin workers yet."
         % live.abi
     )
-    assert status["network"] == ("enforced" if live.abi >= 4 else "declared")
-    assert status["signal_scope"] == ("enforced" if live.abi >= 6 else "declared")
 
 
 # --- Rules applied (needs Landlock) -----------------------------------------

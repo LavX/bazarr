@@ -197,7 +197,7 @@ const Action: FunctionComponent<PluginCardProps> = ({
 export const PluginCard: FunctionComponent<PluginCardProps> = (props) => {
   const { row, sandbox } = props;
   const { installation, facts } = row;
-  const sandboxNote = sandboxNoteOf(facts.permissions, sandbox);
+  const sandboxNote = sandboxNoteOf(facts.permissions, sandbox, facts.binaries);
   const needs = facts.requires;
   const status: PluginStatus | null = pluginStatus(row, props.openJobs);
   const installed = isInstalled(installation) ? installation : null;
@@ -322,7 +322,7 @@ export const PluginCard: FunctionComponent<PluginCardProps> = (props) => {
             </Badge>
           )}
           {facts.permissions.map((name) => {
-            const mark = permissionMark(name, sandbox);
+            const mark = permissionMark(name, sandbox, facts.binaries);
             // On hover for a mouse, and in the text for a screen reader, since a badge has no role to name.
             const explanation =
               mark === "enforced"

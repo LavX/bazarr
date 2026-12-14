@@ -387,6 +387,33 @@ describe("what the cards say about this host", () => {
       screen.getAllByText("Not sandboxed on this host").length,
     ).toBeGreaterThan(0);
   });
+
+  it("omits the Python worker Landlock note and keeps permissions declared on OCI container services", async () => {
+    current = catalog([flaresolverr]);
+    sandbox = {
+      workers_sandboxed: false,
+      network: "declared",
+      filesystem: "declared",
+      label: "Not sandboxed on this host",
+      pending: false,
+    };
+    showPage();
+    await card("FlareSolverr");
+    expect(
+      screen.queryByText("Not sandboxed on this host"),
+    ).not.toBeInTheDocument();
+    expect(screen.getByText("Network access: declared")).toBeVisible();
+  });
+
+  it("keeps OCI container service permissions declared rather than Landlock-enforced", async () => {
+    current = catalog([flaresolverr]);
+    showPage();
+    await card("FlareSolverr");
+    expect(screen.getByText("Network access: declared")).toBeVisible();
+    expect(
+      screen.queryByText("Network access: enforced"),
+    ).not.toBeInTheDocument();
+  });
 });
 
 describe("what an installed plugin asks the host for", () => {

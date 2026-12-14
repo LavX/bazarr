@@ -1615,3 +1615,36 @@ def test_gpu_service_consent_discloses_hardware_passthrough_in_summary_and_delta
     assert delta["needs_consent"] is True
     assert delta["added"]["hardware_access"] == ["AMD or Intel GPU (/dev/dri Vulkan)"]
     assert "AMD or Intel GPU (/dev/dri Vulkan)" in delta_text(delta)
+
+
+def test_oci_container_service_permissions_stay_declared_under_worker_sandbox():
+    from provider_hub.closure import Closure, Member
+    from provider_hub.consent import install_summary
+    from provider_hub.plugin_manifest import parse_plugin_manifest
+    from plugin_platform_helpers import oci_runtime
+
+    oci_runtime_fields = oci_runtime(
+        "ghcr.io/flaresolverr/flaresolverr", "sha256:" + "3" * 64
+    )
+    oci_runtime_fields["permissions"] = ["docker", "network"]
+    oci_service = _plugin(
+        "flaresolverr",
+        provides=["flaresolverr.v1"],
+        **oci_runtime_fields,
+    )
+    summary = install_summary(
+        Closure(
+            members=[
+                Member(_entry(oci_service), parse_plugin_manifest(oci_service), "root")
+            ]
+        ),
+        lambda source_id: {"id": source_id},
+    )
+    assert summary["permissions"] == [
+        {"name": "docker", "mark": "declared"},
+        {"name": "network", "mark": "declared"},
+    ]
+    assert summary["members"][0]["permissions"] == [
+        {"name": "docker", "mark": "declared"},
+        {"name": "network", "mark": "declared"},
+    ]

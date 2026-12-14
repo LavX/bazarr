@@ -155,16 +155,30 @@ export interface SandboxFacts {
   network?: string;
 }
 
+/** Whether a plugin runs as a managed OCI container rather than a Landlock Python worker. */
+function isOciContainer(binaries: PluginBinary[] | undefined): boolean {
+  return Boolean(binaries?.some((item) => item.artifact === "oci"));
+}
+
+/** Whether a plugin runs inside the Python Landlock worker sandbox. */
+function usesWorkerSandbox(binaries: PluginBinary[] | undefined): boolean {
+  return !binaries?.some(
+    (item) => item.artifact === "oci" || item.artifact === "archive",
+  );
+}
+
 /**
  * Whether this host holds a plugin to a permission. The same rule the server applies to the
- * consent summary: only the network and the two folder permissions can be enforced, and only while
- * plugin workers actually run sandboxed. A probe that has not answered marks everything declared.
+ * consent summary: only the network and the two folder permissions can be enforced on Python
+ * plugin workers, and only while workers actually run sandboxed. Managed OCI containers and native
+ * archive daemons do not run inside the Landlock worker sandbox.
  */
 export function permissionMark(
   name: string,
   sandbox: SandboxFacts | null | undefined,
+  binaries?: PluginBinary[],
 ): PluginPermissionMark {
-  if (!sandbox?.workers_sandboxed) {
+  if (!usesWorkerSandbox(binaries) || !sandbox?.workers_sandboxed) {
     return "declared";
   }
   if (name === "network") {
@@ -257,14 +271,21 @@ export function manifestFacts(
 }
 
 /**
- * What a card says about a host that does not hold a plugin to its permissions, in neutral words and never as
- * protection that was not earned. Null when the plugin asks for nothing, or while the status has not answered.
+ * What a card says about a host that does not hold a Python worker plugin to its permissions, in
+ * neutral words and never as protection that was not earned. Null when the plugin asks for nothing,
+ * runs as an isolated OCI container, runs sandboxed, or while the status has not answered.
  */
 export function sandboxNote(
   permissions: string[],
   sandbox: (SandboxFacts & { label?: string; pending?: boolean }) | undefined,
+  binaries?: PluginBinary[],
 ): string | null {
-  if (permissions.length === 0 || !sandbox || sandbox.workers_sandboxed) {
+  if (
+    permissions.length === 0 ||
+    !sandbox ||
+    sandbox.workers_sandboxed ||
+    isOciContainer(binaries)
+  ) {
     return null;
   }
   return (

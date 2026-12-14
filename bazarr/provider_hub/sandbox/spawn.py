@@ -146,9 +146,9 @@ def owner_marker() -> "str | None":
     return _owner_marker
 
 
-# Flipped when the worker spawner starts plugin workers through this launcher.
-# Until then the probe describes what the host could do, not what workers get.
-WORKERS_SANDBOXED = False
+# All Python plugin workers (translators, transcribers, universal plugins, and
+# subtitle providers) launch through ``spawn_worker`` with ``enforce_sandbox=True``.
+WORKERS_SANDBOXED = True
 
 
 @dataclass(frozen=True)
