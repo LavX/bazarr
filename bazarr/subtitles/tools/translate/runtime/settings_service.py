@@ -636,8 +636,8 @@ class TranslatorSettingsService:
 
         return (
             plugin is not None
-            and plugin.source_id == OFFICIAL_PLUGIN_CATALOG_SOURCE_ID
-            and not plugin.development_source
+            and getattr(plugin, "source_id", None) == OFFICIAL_PLUGIN_CATALOG_SOURCE_ID
+            and not getattr(plugin, "development_source", False)
         )
 
     def _legacy_view(self, instance, legacy) -> dict[str, Any]:
