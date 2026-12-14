@@ -1000,7 +1000,9 @@ def validate_read_file(
     real_target = os.path.realpath(path)
     if os.path.normpath(os.fspath(path)) != real_target:
         raise _invalid("The file path must not traverse symlinks.")
-    allowed_real = [os.path.realpath(root) for root in allowed_roots]
+    allowed_real = [
+        os.path.realpath(root) for root in allowed_roots if not Path(root).is_symlink()
+    ]
     if not any(
         real_target.startswith(root.rstrip("/") + "/")
         for root in allowed_real
@@ -1413,6 +1415,8 @@ def _valid_cached_file(
     path: Path, models_root: Path, *, ggml_magic: bool = False
 ) -> bool:
     """A regular, non-empty, non-symlink file under ``models_root`` (with a GGML header when asked)."""
+    if models_root.is_symlink() or models_root.parent.is_symlink():
+        return False
     try:
         st = os.lstat(path)
     except OSError:
@@ -1562,6 +1566,7 @@ def execute(
         if cancel_check and cancel_check():
             raise _cancelled()
         require_live(plugin_id)
+        ctx = context(plugin_id)
         if ctx.page.service_selected(config):
             service_id = resolve_service_id(ctx, config)
             with service_lease(ctx, service_id) as lease:
@@ -1835,6 +1840,8 @@ def run_plugin_action(
         raise _invalid(
             f"{action.label} is not available while the managed service mode is selected."
         )
+    if not schema.evaluate_when(ctx.page, action.visible_when, config):
+        raise _invalid(f"{action.label} is not available for the current settings.")
     raw_params = payload.get("params") or {}
     if not isinstance(raw_params, Mapping):
         raise _invalid("params must be an object")
@@ -1888,11 +1895,21 @@ def run_plugin_action(
         if action.network
         else []
     )
+    action_secrets: dict[str, str] | None = None
+    if action.network:
+        # Network actions open ports 80/443 and arbitrary hint URLs, so never send
+        # origin-bound secrets that belong exclusively to origin_field.
+        visible_secrets = _secrets_for(ctx, config, secrets) or {}
+        action_secrets = {
+            key: val
+            for key, val in visible_secrets.items()
+            if not ctx.page.fields[key].origin_bound_secret
+        } or None
     result = call_plugin(
         plugin_id,
         action.op,
         params,
-        secrets=_secrets_for(ctx, config, secrets) if action.network else None,
+        secrets=action_secrets,
         endpoint_hint=hints[0] if hints else None,
         timeout=HEAVY_TIMEOUT if action.heavy or action.network else LIGHT_TIMEOUT,
         heavy=action.heavy,

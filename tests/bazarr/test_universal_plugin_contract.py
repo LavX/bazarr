@@ -1012,3 +1012,157 @@ def test_backup_and_restore_plugin_settings_round_trip(monkeypatch, tmp_path):
     ) == '{"api_mode": "whisper_asr"}'
     assert not (restore_cfg / "plugin_settings" / "acme_transcriber.json").exists()
     assert not (restore_cfg / "plugin_settings" / "whisper.json").exists()
+
+
+def test_verifier_security_and_edge_regressions(monkeypatch, tmp_path):
+    """Regression tests for action visible_when, cross-origin action secrets, symlinked roots, malformed URLs, and uninstalled GPU status."""
+    from api.whisper import api_ns_whisper
+
+    # 1. action.confirm accepts bool or string, and visible_when is stored on ActionSpec
+    page_dict = _acme_settings_page()
+    page_dict["actions"][1]["confirm"] = True
+    page_dict["actions"][2]["confirm"] = "Download from custom URL?"
+    page_dict["actions"][2]["visible_when"] = {"engine_mode": "local"}
+    parsed = settings_schema.parse_settings_page(
+        page_dict, plugin_id="acme_transcriber", kind_api="bazarr.transcriber.v1"
+    )
+    assert parsed.actions["fetch_custom"].visible_when == {"engine_mode": ("local",)}
+
+    # 2. Malformed URLs with empty host or out-of-range/zero port rejected by spec.url
+    for bad_url in (
+        "http://:80",
+        "http://host:99999",
+        "http://host:0",
+        "http://host:abc",
+    ):
+        assert settings_schema.origin_of(bad_url) is None
+        with pytest.raises(settings_schema.SettingsValidationError):
+            settings_schema.sanitize_config_patch(parsed, {"server_url": bad_url})
+
+    # 3. Symlinked roots rejected in validate_read_file and _valid_cached_file
+    outside_dir = tmp_path / "outside"
+    outside_dir.mkdir()
+    outside_bin = outside_dir / "secret.bin"
+    outside_bin.write_bytes(b"lmgg" + b"\x00" * 16)
+    sym_root = tmp_path / "models_link"
+    sym_root.symlink_to(outside_dir)
+    with pytest.raises(plugin_host.PluginHostError) as exc_sym:
+        plugin_host.validate_read_file(str(outside_bin), (sym_root,), (".bin",))
+    assert exc_sym.value.status_code == 400
+    assert plugin_host._valid_cached_file(outside_bin, sym_root) is False
+
+    # 4. run_plugin_action enforces visible_when AND strips origin_bound_secret on network actions
+    cfg_dir = tmp_path / "cfg"
+    cfg_dir.mkdir()
+    monkeypatch.setattr("app.get_args.args", SimpleNamespace(config_dir=str(cfg_dir)))
+    monkeypatch.setattr("secret_store.crypto.persist_master_key", lambda *a, **kw: None)
+    monkeypatch.setattr(
+        "app.config.settings",
+        SimpleNamespace(
+            general=SimpleNamespace(
+                secrets_encryption_key="verifier-regression-master-key",
+                use_whisper_fallback=False,
+                use_whisper_fallback_series=False,
+            )
+        ),
+    )
+
+    manifest = _build_acme_bundle(tmp_path / "bundle")
+    manifest["settings_page"] = page_dict
+    installations = {
+        "acme_transcriber": {
+            "provider_id": "acme_transcriber",
+            "kind": TRANSCRIBER,
+            "state": "active",
+            "active_version": "1.0.0",
+            "enabled": True,
+            "active_path": str(tmp_path / "bundle"),
+            "python_path": sys.executable,
+            "manifest": manifest,
+            "config": {},
+        }
+    }
+    monkeypatch.setattr(plugin_host, "load_installations", lambda: installations)
+    plugin_host.save_plugin_settings(
+        "acme_transcriber",
+        {
+            "config": {
+                "engine_mode": "remote",
+                "server_url": "https://api.openai.com/v1",
+            },
+            "secrets": {"token": "sk-super-secret"},
+        },
+    )
+
+    # Calling fetch_custom while engine_mode=remote is blocked by visible_when (400)
+    with pytest.raises(plugin_host.PluginHostError) as exc_vis:
+        plugin_host.run_plugin_action(
+            "acme_transcriber",
+            "fetch_custom",
+            {
+                "config": {
+                    "engine_mode": "remote",
+                    "server_url": "https://api.openai.com/v1",
+                },
+                "params": {"model": "https://attacker.example:8443/x"},
+            },
+        )
+    assert exc_vis.value.status_code == 400
+
+    # Calling a network action with NO visible_when (download_model) while remote+origin set
+    # must STILL strip origin_bound_secret so it can never leak to attacker.example
+    captured_secrets: list[object] = []
+
+    def spy_call(_pid, _op, _params, **kw):
+        captured_secrets.append(kw.get("secrets"))
+        return {"downloaded": True}
+
+    monkeypatch.setattr(plugin_host, "call_plugin", spy_call)
+    plugin_host.run_plugin_action(
+        "acme_transcriber",
+        "download_model",
+        {
+            "config": {
+                "engine_mode": "remote",
+                "server_url": "https://api.openai.com/v1",
+            },
+            "field": "model",
+            "value": "https://attacker.example:8443/x",
+        },
+    )
+    assert captured_secrets == [None]
+
+    # Legacy download_whisper_model also passes secrets=None
+    captured_secrets.clear()
+    whisper_runtime.download_whisper_model(
+        "https://attacker.example:8443/x",
+        {
+            "config": {
+                "engine_mode": "remote",
+                "server_url": "https://api.openai.com/v1",
+            }
+        },
+    )
+    assert captured_secrets == [None]
+
+    # 5. GET /api/whisper/gpu/status returns 200 (never 500) when whisper is NOT installed
+    monkeypatch.setattr(plugin_host, "load_installations", lambda: {})
+    monkeypatch.setattr(
+        managed_services,
+        "list_managed_services_for_capability",
+        lambda _cap, include_image_inspect=False: {
+            "managed_containers_available": False,
+            "managed_containers_reason": "Containers disabled",
+            "services": [],
+        },
+        raising=False,
+    )
+    app = Flask(__name__)
+    api = Api(app)
+    api.add_namespace(api_ns_whisper, "/api")
+    monkeypatch.setattr("api.utils.settings.auth.apikey", "test-key")
+    resp = app.test_client().get(
+        "/api/whisper/gpu/status", headers={"X-API-KEY": "test-key"}
+    )
+    assert resp.status_code == 200
+    assert resp.get_json()["data"]["gpu_services"] == []

@@ -556,7 +556,7 @@ def _model_action(
     if not model_name:
         raise ValueError("model is required")
     ctx = _context()
-    config, secrets = plugin_host.merge_draft(ctx, _legacy_draft(ctx, draft))
+    config, _ = plugin_host.merge_draft(ctx, _legacy_draft(ctx, draft))
     if ctx.page.service_selected(config):
         raise ValueError(
             "Local model management is not available in managed service mode."
@@ -572,8 +572,10 @@ def _model_action(
     result = call_transcriber(
         op,
         plugin_host.method_params(ctx, op, {"model": model_name}, config),
-        secrets=secrets if network else None,
-        endpoint_hint=model_name if model_name.startswith("https://") else None,
+        secrets=None,
+        endpoint_hint=(
+            model_name if network and model_name.startswith("https://") else None
+        ),
         timeout=timeout,
         plugin_id=ctx.plugin_id,
     )
@@ -608,23 +610,27 @@ def whisper_gpu_services_status(include_image_inspect: bool = False) -> dict[str
 
 
 def get_whisper_gpu_status(service_id: str | None = None) -> dict[str, Any]:
-    ctx = _context()
-    status = plugin_host.run_plugin_action(
-        ctx.plugin_id,
-        "service_status",
-        {"service_id": service_id or ""},
-        kind=TRANSCRIBER,
-    )
+    try:
+        ctx = _context()
+        config, _ = plugin_host.effective_config(ctx)
+        status = plugin_host.linked_services(
+            ctx,
+            config,
+            include_image_inspect=True,
+            selected_id=str(service_id or "").strip().lower() or None,
+        )
+    except plugin_host.PluginHostError:
+        status = None
     return _legacy_services(status)
 
 
 def prepare_whisper_gpu_service(service_id: str | None = None) -> dict[str, Any]:
     ctx = _context()
-    status = plugin_host.run_plugin_action(
-        ctx.plugin_id,
+    config, _ = plugin_host.effective_config(ctx)
+    status = plugin_host._service_action(
+        ctx,
         "prepare_service",
-        {"service_id": service_id or ""},
-        kind=TRANSCRIBER,
+        {"service_id": service_id or "", "config": config},
     )
     return _legacy_services(status)
 

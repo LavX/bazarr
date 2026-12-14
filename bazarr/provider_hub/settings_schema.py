@@ -200,6 +200,7 @@ class ActionSpec:
     label: str
     network: bool = False
     heavy: bool = False
+    visible_when: Mapping[str, tuple[Any, ...]] | None = None
     params: Mapping[str, Any] = field(default_factory=dict)
     inputs: tuple[ActionInputSpec, ...] = ()
     result_field: str | None = None
@@ -583,13 +584,15 @@ def _parse_action(
         limit=MAX_DESCRIPTION,
         required=False,
     )
-    _text(raw.get("confirm"), f"{where}.confirm", limit=MAX_DESCRIPTION, required=False)
+    confirm = raw.get("confirm")
+    if confirm is not None and not isinstance(confirm, bool):
+        _text(confirm, f"{where}.confirm", limit=MAX_DESCRIPTION, required=False)
     section = raw.get("section")
     if section is not None and (
         not isinstance(section, str) or not KEY_RE.match(section)
     ):
         raise _fail(f"{where}.section must be a section id")
-    _condition(raw.get("visible_when"), f"{where}.visible_when")
+    visible_when = _condition(raw.get("visible_when"), f"{where}.visible_when")
     params = raw.get("params") or {}
     if (
         not isinstance(params, dict)
@@ -649,6 +652,7 @@ def _parse_action(
         label=label,
         network=_bool(raw.get("network"), f"{where}.network"),
         heavy=_bool(raw.get("heavy"), f"{where}.heavy"),
+        visible_when=visible_when,
         params=dict(params),
         inputs=tuple(parsed_inputs),
         result_field=result_field,
@@ -857,12 +861,7 @@ def parse_settings_page(
             and raw_action["section"] not in section_ids
         ):
             raise _fail(f"action {action.id} names an unknown section")
-        conditions.append(
-            (
-                f"action {action.id}",
-                _condition(raw_action.get("visible_when"), "visible_when"),
-            )
-        )
+        conditions.append((f"action {action.id}", action.visible_when))
         actions[action.id] = action
     method_specs = sdk_method_specs(kind_api) if kind_api else {}
     for action in actions.values():
@@ -1082,8 +1081,7 @@ def coerce_value(spec: FieldSpec, value: Any) -> Any:
         if spec.extensions and path.suffix.lower() not in spec.extensions:
             raise ValueError(f"must end with {' or '.join(spec.extensions)}")
     if spec.url:
-        parsed = urlsplit(text)
-        if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        if origin_of(text) is None:
             raise ValueError("must be a valid http:// or https:// URL")
     if spec.pattern is not None and not spec.pattern.fullmatch(text):
         raise ValueError("does not match the expected format")
@@ -1167,7 +1165,10 @@ def origin_of(url: Any) -> tuple[str, str, int] | None:
         host = (parts.hostname or "").lower()
         if scheme not in _DEFAULT_PORT_OF or not host:
             return None
-        port = parts.port or _DEFAULT_PORT_OF[scheme]
+        raw_port = parts.port
+        if raw_port is not None and not (1 <= raw_port <= 65535):
+            return None
+        port = _DEFAULT_PORT_OF[scheme] if raw_port is None else raw_port
     except ValueError:
         return None
     return (scheme, host, int(port))
