@@ -983,9 +983,18 @@ def _row_plugin(row: Any) -> PluginManifest | None:
     return _parsed_service(manifest)
 
 
-def _host_offer(environ: Mapping[str, str] | None = None) -> tuple[bool, str]:
+def _host_offer(
+    environ: Mapping[str, str] | None = None,
+    client_factory: Callable[[], DockerClient] | None = None,
+) -> tuple[bool, str]:
+    probe_factory = (
+        (lambda _ep: client_factory()) if client_factory is not None else None
+    )
     try:
-        check = oci.offer_status(environ=os.environ if environ is None else environ)
+        check = oci.offer_status(
+            environ=os.environ if environ is None else environ,
+            client_factory=probe_factory,
+        )
     except Exception:
         return False, "Managed containers are unavailable on this host."
     return bool(check.available), str(check.reason or "")
@@ -1197,7 +1206,7 @@ def get_managed_service_status(
 ) -> dict[str, Any]:
     """Install, runtime and image-pull state of one managed service, plus whether this host runs containers."""
     rows = _installations(installations)
-    available, reason = _host_offer(environ)
+    available, reason = _host_offer(environ, client_factory)
     client = _status_client(available, include_image_inspect, environ, client_factory)
     entry = _service_row(
         service_id,
@@ -1221,7 +1230,7 @@ def list_managed_services_for_capability(
 ) -> dict[str, Any]:
     """Every installed managed daemon service whose manifest provides ``capability``, with its status row."""
     rows = _installations(installations)
-    available, reason = _host_offer(environ)
+    available, reason = _host_offer(environ, client_factory)
     client = _status_client(available, include_image_inspect, environ, client_factory)
     services: list[dict[str, Any]] = []
     for service_id in sorted(rows):
@@ -1477,7 +1486,7 @@ def prepare_managed_service(
             f"Service plugin '{sid}' is not installed and active in Plugin Hub."
         )
     if plugin.artifact == OCI:
-        available, reason = _host_offer(environ)
+        available, reason = _host_offer(environ, client_factory)
         if not available:
             raise ManagedServiceError(
                 "Managed containers are not available on this host: "

@@ -833,6 +833,69 @@ def test_list_services_for_capability_is_manifest_driven(prepare_env):
     }
 
 
+def test_status_and_prepare_forward_client_factory_to_offer_status(monkeypatch):
+    seen: list[object] = []
+
+    def fake_offer_status(**kwargs):
+        factory = kwargs.get("client_factory")
+        seen.append(factory(None) if callable(factory) else None)
+        return HostCheck(True, None, container_id="ab" * 32)
+
+    monkeypatch.setattr(oci_module, "offer_status", fake_offer_status)
+    fake_svc = _FakeService()
+    with managed_services._LOCK:
+        managed_services._SERVICES[ACME] = fake_svc  # type: ignore[assignment]
+    try:
+        client = _FakeClient(present=True)
+        installations = _installations()
+        managed_services.get_managed_service_status(
+            ACME,
+            include_image_inspect=False,
+            installations=installations,
+            client_factory=_factory(client),
+        )
+        managed_services.list_managed_services_for_capability(
+            "acme_gpu.v1",
+            include_image_inspect=False,
+            installations=installations,
+            client_factory=_factory(client),
+        )
+        managed_services.prepare_managed_service(
+            ACME,
+            installations=installations,
+            client_factory=_factory(client),
+        )
+        _join_prepare(ACME)
+        assert len(seen) >= 3
+        assert all(item is client for item in seen)
+    finally:
+        managed_services.invalidate_managed_service_prepare(ACME, cancel=True)
+        with managed_services._LOCK:
+            managed_services._SERVICES.pop(ACME, None)
+
+
+def test_low_memory_clamps_default_tmpfs_and_shm():
+    minimal = {"port": 8080, "route_profile": "flaresolverr", "memory_mb": 128}
+    parsed = parse_service_spec(minimal)
+    assert parsed.tmpfs == (("/tmp", 128),)
+    assert parsed.shm_mb == 128
+    spec = build_declarative_container_spec(ACME, IMAGE, DIGEST, minimal)
+    assert spec.memory_bytes == 128 * MIB
+    assert spec.tmpfs == (("/tmp", 128 * MIB),)
+    assert spec.shm_bytes == 128 * MIB
+    check_create_body(container_config(spec, owner_id=OWNER))
+
+    explicit_shm = {
+        "port": 8080,
+        "route_profile": "flaresolverr",
+        "memory_mb": 128,
+        "shm_mb": 64,
+    }
+    spec2 = build_declarative_container_spec(ACME, IMAGE, DIGEST, explicit_shm)
+    assert spec2.tmpfs == (("/tmp", 128 * MIB),)
+    assert spec2.shm_bytes == 64 * MIB
+
+
 def test_core_modules_have_no_reference_to_the_synthetic_plugin():
     import inspect
 

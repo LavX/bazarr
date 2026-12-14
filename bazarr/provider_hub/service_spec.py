@@ -257,7 +257,7 @@ def _cache_volume(raw: Mapping[str, Any]) -> str | None:
 
 def _tmpfs(raw: Mapping[str, Any], memory_mb: int) -> tuple[tuple[str, int], ...]:
     if "tmpfs" not in raw:
-        return DEFAULT_TMPFS
+        return tuple((path, min(mib, memory_mb)) for path, mib in DEFAULT_TMPFS)
     value = raw.get("tmpfs")
     if not isinstance(value, Mapping):
         raise _error("tmpfs", "must be an object of paths to sizes")
@@ -403,7 +403,7 @@ def parse_service_spec(value: Any) -> ServiceSpec:
     route_profile = _choice(value, "route_profile", ROUTE_PROFILES)
     uses_gpu = gpu_profile != GPU_PROFILE_NONE
     memory_mb = _int_in(value, "memory_mb", MEMORY_MB_RANGE, DEFAULT_MEMORY_MB)
-    shm_default = 512 if gpu_profile == GPU_PROFILE_CUDA else 256
+    shm_default = min(512 if gpu_profile == GPU_PROFILE_CUDA else 256, memory_mb)
     shm_mb = _int_in(value, "shm_mb", SHM_MB_RANGE, shm_default)
     if shm_mb > memory_mb:
         raise _error("shm_mb", "must not exceed memory_mb")
