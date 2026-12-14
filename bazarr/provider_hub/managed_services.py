@@ -1193,15 +1193,11 @@ def _service_row(
     help_url = spec.help_url if spec is not None and spec.help_url else None
     if help_url is None and plugin is not None and plugin.artifact == OCI:
         if gpu_profile == GPU_PROFILE_CUDA:
-            help_url = (
-                "https://bazarr.lavx.hu/guides/managed-services.html#whisper-gpu-nvidia"
-            )
+            help_url = "https://lavx.github.io/bazarr/guides/managed-services.html#whisper-gpu-nvidia"
         elif gpu_profile == GPU_PROFILE_VULKAN:
-            help_url = (
-                "https://bazarr.lavx.hu/guides/managed-services.html#whisper-gpu-vulkan"
-            )
+            help_url = "https://lavx.github.io/bazarr/guides/managed-services.html#whisper-gpu-vulkan"
         else:
-            help_url = "https://bazarr.lavx.hu/guides/managed-services.html"
+            help_url = "https://lavx.github.io/bazarr/guides/managed-services.html"
 
     return {
         "id": service_id,
