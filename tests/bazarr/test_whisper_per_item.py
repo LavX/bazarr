@@ -313,10 +313,47 @@ def test_callers_wire_resolve_whisper_fallback(schema_session, monkeypatch, tmp_
         "settings",
         _make_settings(use_whisper=False, use_whisper_series=False),
     )
+    before_calls = len(seen_fallbacks)
     wanted_series.wanted_download_subtitles(
         101, arr_instance_id=1, translation_gate=False
     )
+    assert len(seen_fallbacks) == before_calls + 1
     assert seen_fallbacks[-1] is True
+
+    # Scheduled wanted series search preserves global use_whisper_fallback even when
+    # use_whisper_fallback_series (single-series search toggle) is False and no item overrides exist.
+    schema_session.execute(
+        sa.update(TableShows).where(TableShows.id == 1).values(whisper_fallback=None)
+    )
+    schema_session.execute(
+        sa.update(TableEpisodes)
+        .where(TableEpisodes.id == 1)
+        .values(whisper_fallback=None)
+    )
+    schema_session.commit()
+    monkeypatch.setattr(
+        wanted_series,
+        "settings",
+        _make_settings(use_whisper=True, use_whisper_series=False),
+    )
+    monkeypatch.setattr(wanted_series, "get_providers", lambda: [])
+    monkeypatch.setattr(
+        "subtitles.whisper_runtime.whisper_availability",
+        lambda: {"available": True},
+    )
+    before_calls = len(seen_fallbacks)
+    wanted_series.wanted_download_subtitles(
+        101, arr_instance_id=1, translation_gate=False
+    )
+    assert len(seen_fallbacks) == before_calls + 1
+    assert seen_fallbacks[-1] is True
+
+    # Restore series=True for the mass_download/series.py check below.
+    schema_session.execute(
+        sa.update(TableShows).where(TableShows.id == 1).values(whisper_fallback=True)
+    )
+    schema_session.commit()
+    monkeypatch.setattr(wanted_series, "get_providers", lambda: ["provider"])
 
     # 4. mass_download/series.py: inherits series=True with globals off -> True
     monkeypatch.setattr(md_series, "database", schema_session)
@@ -1560,3 +1597,107 @@ def test_forced_search_holds_on_transient_whisper_error_vs_finishes_on_empty_spe
     assert len(res_empty.languages) == 1
     assert res_empty.languages[0].status == forced_mod.FINISHED
     assert len(not_found_writes) == 1
+
+
+def test_wanted_search_missing_subtitles_series_preserves_global_whisper_fallback(
+    schema_session, monkeypatch, tmp_path
+):
+    """Scheduled series search keeps global use_whisper_fallback even when use_whisper_fallback_series is False."""
+    import app.database as app_db
+    import subtitles.wanted.series as wanted_series
+
+    monkeypatch.setattr(app_db, "database", schema_session)
+    monkeypatch.setattr(wanted_series, "database", schema_session)
+    app_db.region.invalidate()
+
+    ep1_path = tmp_path / "ep1.mkv"
+    ep2_path = tmp_path / "ep2.mkv"
+    ep1_path.write_bytes(b"video")
+    ep2_path.write_bytes(b"video")
+
+    schema_session.execute(
+        insert(TableLanguagesProfiles).values(
+            profileId=1,
+            name="En",
+            items='[{"language":"en","hi":"False","forced":"False"}]',
+        )
+    )
+    schema_session.execute(
+        insert(TableShows).values(
+            id=1,
+            arr_instance_id=1,
+            sonarrSeriesId=10,
+            title="Show",
+            path=str(tmp_path),
+            profileId=1,
+            tags="[]",
+            seriesType="standard",
+            whisper_fallback=None,
+        )
+    )
+    schema_session.execute(
+        insert(TableEpisodes).values(
+            id=1,
+            arr_instance_id=1,
+            series_id=1,
+            sonarrSeriesId=10,
+            sonarrEpisodeId=101,
+            title="Opted Out Ep",
+            path=str(ep1_path),
+            season=1,
+            episode=1,
+            missing_subtitles="['en']",
+            subtitles="[]",
+            monitored="True",
+            whisper_fallback=False,
+        )
+    )
+    schema_session.execute(
+        insert(TableEpisodes).values(
+            id=2,
+            arr_instance_id=1,
+            series_id=1,
+            sonarrSeriesId=10,
+            sonarrEpisodeId=102,
+            title="Inherited Global Ep",
+            path=str(ep2_path),
+            season=1,
+            episode=2,
+            missing_subtitles="['en']",
+            subtitles="[]",
+            monitored="True",
+            whisper_fallback=None,
+        )
+    )
+    schema_session.commit()
+
+    monkeypatch.setattr(wanted_series, "get_exclusion_clause", lambda kind: [])
+    monkeypatch.setattr(wanted_series, "get_providers", lambda: [])
+    monkeypatch.setattr(
+        wanted_series,
+        "settings",
+        _make_settings(use_whisper=True, use_whisper_series=False),
+    )
+    monkeypatch.setattr(wanted_series, "evaluate_translation_gate", lambda: False)
+    monkeypatch.setattr(
+        "subtitles.whisper_runtime.whisper_availability",
+        lambda: {"available": True},
+    )
+    monkeypatch.setattr(
+        wanted_series.jobs_queue, "update_job_progress", lambda **kw: None
+    )
+    monkeypatch.setattr(wanted_series.jobs_queue, "update_job_name", lambda **kw: None)
+
+    searched_episodes = []
+    monkeypatch.setattr(
+        wanted_series,
+        "wanted_download_subtitles",
+        lambda ep_id, **kw: searched_episodes.append(ep_id),
+    )
+
+    wanted_series.wanted_search_missing_subtitles_series(job_id=99)
+
+    # Episode 101 is explicitly opted out (whisper_fallback=False), so the loop skips it,
+    # looks ahead to episode 102 (whisper_fallback=None -> inherits use_whisper_fallback=True),
+    # does NOT abort as throttled, and runs wanted_download_subtitles for episode 102 only.
+    assert searched_episodes == [102]

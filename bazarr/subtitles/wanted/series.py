@@ -40,6 +40,7 @@ def _wanted_episode(episode, providers_list, job_id=None, translation_gate=True)
         'series',
         series_override=getattr(episode, 'series_whisper_fallback', None),
         item_override=getattr(episode, 'whisper_fallback', None),
+        default_global=bool(settings.general.use_whisper_fallback),
         settings_obj=settings,
     )
     if getattr(episode, 'forced_search_requested_at', None) is not None:
@@ -389,6 +390,7 @@ def wanted_download_subtitles(sonarr_episode_id, job_id=None, arr_instance_id=No
         'series',
         series_override=getattr(episode_details, 'series_whisper_fallback', None),
         item_override=getattr(episode_details, 'whisper_fallback', None),
+        default_global=bool(settings.general.use_whisper_fallback),
         settings_obj=settings,
     ):
         _wanted_episode(episode_details, providers_list, job_id=job_id, translation_gate=translation_gate)
@@ -529,6 +531,7 @@ def wanted_search_missing_subtitles_series(job_id=None, wait_for_completion=Fals
             'series',
             series_override=getattr(episode, 'series_whisper_fallback', None),
             item_override=getattr(episode, 'whisper_fallback', None),
+            default_global=bool(settings.general.use_whisper_fallback),
             settings_obj=settings,
         ):
             wanted_download_subtitles(episode.sonarrEpisodeId, job_id=job_id,
@@ -543,6 +546,7 @@ def wanted_search_missing_subtitles_series(job_id=None, wait_for_completion=Fals
                     'series',
                     series_override=getattr(rem, 'series_whisper_fallback', None),
                     item_override=getattr(rem, 'whisper_fallback', None),
+                    default_global=bool(settings.general.use_whisper_fallback),
                     settings_obj=settings,
                 )
                 for rem in episodes[i:]

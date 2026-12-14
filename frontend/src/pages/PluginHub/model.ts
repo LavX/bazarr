@@ -276,7 +276,8 @@ export function manifestFacts(
 /**
  * What a card says about a host that does not hold a Python worker plugin to its permissions, in
  * neutral words and never as protection that was not earned. Null when the plugin asks for nothing,
- * runs as an isolated OCI container, runs sandboxed, or while the status has not answered.
+ * runs outside the Python worker sandbox (OCI containers or archive daemons), runs sandboxed, or
+ * while the status has not answered.
  */
 export function sandboxNote(
   permissions: string[],
@@ -287,7 +288,7 @@ export function sandboxNote(
     permissions.length === 0 ||
     !sandbox ||
     sandbox.workers_sandboxed ||
-    runtimeArtifact === "oci"
+    !usesWorkerSandbox(runtimeArtifact)
   ) {
     return null;
   }
