@@ -1664,7 +1664,7 @@ def test_orphan_rows_in_shared_upstream_tables_are_archived_before_drop(tmp_path
             connection.execute(
                 sa.text(
                     'INSERT INTO table_episodes ("sonarrEpisodeId", "sonarrSeriesId", path) '
-                    "VALUES (10, 1, '/tv/ep10.mkv'), (NULL, 1, '/tv/null_id.mkv')"
+                    "VALUES (10, 1, '/tv/ep10.mkv')"
                 )
             )
             connection.execute(
@@ -1825,7 +1825,8 @@ def test_half_adopted_upstream_1_6_3_at_a3f1c7d90b21_recovers_cleanly(
                 "season, episode) VALUES "
                 "(401, 201, 'Half Adopted Missing', '/tv/s01e01.mkv', 1, 1), "
                 "(402, 201, 'Half Adopted Complete', '/tv/s01e02.mkv', 1, 2), "
-                "(403, 201, 'Half Adopted Uncalculated', '/tv/s01e03.mkv', 1, 3)"
+                "(403, 201, 'Half Adopted Uncalculated', '/tv/s01e03.mkv', 1, 3), "
+                "(NULL, 201, 'Null Join Id Row', '/tv/s01e04.mkv', 1, 4)"
             )
         )
         for idx in ("ix_table_episodes_wanted", "ix_table_movies_wanted"):
@@ -1858,8 +1859,8 @@ def test_half_adopted_upstream_1_6_3_at_a3f1c7d90b21_recovers_cleanly(
         )
         connection.execute(
             sa.text(
-                "INSERT INTO table_missing_subtitles (media_type, media_id, language) "
-                "VALUES ('series', 401, 'es')"
+                "INSERT INTO table_missing_subtitles (media_type, media_id, language) VALUES "
+                "('series', 401, 'es'), ('series', 9999, 'de')"
             )
         )
         connection.execute(
@@ -1915,5 +1916,13 @@ def test_half_adopted_upstream_1_6_3_at_a3f1c7d90b21_recovers_cleanly(
     )
     assert ep_rows[402] == ("[]", None)
     assert ep_rows[403] == (None, None)
+    assert "orphaned_table_missing_subtitles" in tables
+    with engine.connect() as connection:
+        archived = connection.execute(
+            sa.text(
+                "SELECT media_type, media_id, language FROM orphaned_table_missing_subtitles"
+            )
+        ).fetchall()
+    assert archived == [("series", 9999, "de")]
 
     engine.dispose()
