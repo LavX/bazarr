@@ -162,7 +162,7 @@ services:
 
 ## Option 4: Whisper GPU Containers (NVIDIA CUDA & AMD / Intel Vulkan)
 
-For GPU-accelerated speech-to-text transcription without bundling gigabytes of CUDA or Vulkan libraries into the core Bazarr+ image, install a managed GPU service plugin from **Plugin Hub** (`/plugin-hub`, filtered to **Service**). Both GPU plugins work completely standalone (you do not need to install the CPU **WhisperAI** plugin first); once installed, **Settings > WhisperAI** (`/settings/plugins/whisper`, aliased at `/settings/whisperai`) appears automatically and Bazarr+ starts the container on demand and stops it after 10 minutes idle to free VRAM.
+For GPU-accelerated speech-to-text transcription without bundling gigabytes of CUDA or Vulkan libraries into the core Bazarr+ image, install a managed GPU service plugin from **Plugin Hub** (`/plugin-hub`, filtered to **Service**). Both GPU service plugins extend **WhisperAI** via `extends`, so installing either GPU plugin from Plugin Hub installs the **WhisperAI** transcriber plugin automatically as part of its dependency closure (no separate manual install or CPU model downloads required). Once installed, **Settings > WhisperAI** (`/settings/plugins/whisper`, aliased at `/settings/whisperai`) appears automatically and Bazarr+ starts the container on demand and stops it after 10 minutes idle to free VRAM.
 
 Inside **Settings > WhisperAI**, the selected GPU container service row provides a live status badge, an inline **Host setup help** toggle with copyable Docker host commands, a direct **Setup guide** link, and a **Pull and Start** button. Image pulls and container preparation run asynchronously in **Jobs** (visible both inline and in the Jobs drawer) with live layer progress and cancellation support.
 

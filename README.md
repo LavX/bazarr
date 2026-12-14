@@ -76,7 +76,7 @@ Bazarr+ is a drop-in container replacement for upstream Bazarr (using independen
 - Swap the container image to `ghcr.io/lavx/bazarr:latest` and start the container to migrate existing settings, language profiles, providers, and legacy External Integration tokens automatically
 - **Subtitle Hub** (`LavX/bazarr-provider-catalog`) and **Plugin Hub** (`LavX/bazarr-plugin-catalog`) attach official, community, and local `.zip` plugins live (often without requiring a restart)
 - Existing `/settings/external` tokens preserve cleanly under **Distribution Hub** (`/distribution-hub`), and `translator.runtime_v2: false` remains available as a temporary fallback in `config.yaml` during v2.8
-- See the [migration guide](https://lavx.github.io/bazarr/guides/migration.html) and [GitHub Releases](https://github.com/LavX/bazarr/releases) (including the [v2.8.0 Cortex release notes](docs/release-notes/v2.8.0-cortex.md)) for upgrade details
+- See the [migration guide](https://lavx.github.io/bazarr/guides/migration.html) and [GitHub Releases](https://github.com/LavX/bazarr/releases) (including the [v2.8.1 Cortex release notes](docs/release-notes/v2.8.1-cortex.md) and [v2.8.0 Cortex release notes](docs/release-notes/v2.8.0-cortex.md)) for upgrade details
 
 ---
 
@@ -220,7 +220,7 @@ python3 docker/supervisor.py --config ./data
 ### In-Process AI Translation, Auto Translate, and WhisperAI
 - **Translation workspace (`/translation`)**: Runs directly in-process via [ai-subtitle-translator](https://github.com/LavX/ai-subtitle-translator) (`translator.runtime_v2: true` by default; `translator.runtime_v2: false` fallback kept in v2.8). Configure failover order across OpenRouter, OpenAI-compatible endpoints (OpenAI API, LM Studio, Ollama, custom), Gemini, CLI AI Harnesses (`claude -p`, Codex CLI, OpenCode), seeded Google Translate, and legacy Lingarr.
 - **Official `autotranslate` catalog provider**: Install **Auto Translate** from **Subtitle Hub > Marketplace** and place it in **Subtitle Hub > My Providers** to automatically translate existing external or embedded text tracks on demand through your active Translation failover order and monthly/per-job spending caps.
-- **WhisperAI speech-to-text**: Install **WhisperAI** (local `whisper.cpp`, Parakeet TDT v3, Silero VAD, or external audio APIs) or standalone managed **Whisper GPU** containers (NVIDIA CUDA or AMD/Intel Vulkan) from **Plugin Hub**, configure them on **Settings > WhisperAI**, and override fallback per series, movie, episode, or sports event.
+- **WhisperAI speech-to-text**: Install **WhisperAI** (local `whisper.cpp`, Parakeet TDT v3, Silero VAD, or external audio APIs) or managed **Whisper GPU** containers (NVIDIA CUDA or AMD/Intel Vulkan, which extend and install **WhisperAI** automatically) from **Plugin Hub**, configure them on **Settings > WhisperAI**, and override fallback per series, movie, episode, or sports event.
 - **Entry points & telemetry**: Translate from the missing-subtitles menu (including PGS/VobSub OCR sources), series/movie/sports bulk actions, or the Subtitle Editor, and inspect live tokens/s and spending under **System > Statistics > Translator**.
 
 ### Embedded Tracks, Local Tesseract OCR, and Media Sources
@@ -387,7 +387,7 @@ Maintained by **LavX**. Related projects and services:
 
 ## Roadmap
 
-- **v2.8.1 "Cortex"**: Moves **WhisperAI** into Plugin Hub with a declarative **Settings > WhisperAI** page, local CPU models (`large-v3-turbo`, Parakeet TDT v3, Silero VAD), managed NVIDIA CUDA and AMD/Intel Vulkan GPU containers with inline host setup help, and per-item fallback overrides; adds the Universal Plugin Contract (declarative Settings pages, Official badges across all official catalog plugins, and live Jobs tracking for installs, updates, repairs, GPU pulls, and heavy actions); reports and enforces the active Linux Landlock worker sandbox cleanly across Python workers vs OCI/archive runtimes; migrates native Silo support to **Silo API v2**; retires Auto Translate and all remaining built-in subtitle providers into the signed official catalog (zero built-in providers left in core); upgrades the runtime to Python 3.15; and adds mobile bottom-sheet menus, bottom spacing, iOS status bar polish, and stability fixes.
+- **v2.8.1 "Cortex"**: Moves **WhisperAI** into Plugin Hub with a declarative **Settings > WhisperAI** page, local CPU models (`large-v3-turbo`, Parakeet TDT v3, Silero VAD), managed NVIDIA CUDA and AMD/Intel Vulkan GPU containers with inline host setup help, and per-item fallback overrides; adds the Universal Plugin Contract (declarative Settings pages, Official badges across all official catalog plugins, and live Jobs tracking for installs, updates, repairs, GPU pulls, and heavy actions); reports and enforces the active Linux Landlock worker sandbox cleanly across Python workers vs OCI/archive runtimes; migrates native Silo support to **Silo API v2**; retires Auto Translate and all remaining built-in subtitle providers into the signed official catalog (zero built-in providers left in core); upgrades the runtime to Python 3.15; and adds mobile bottom-sheet menus, bottom spacing, iOS status bar polish, and stability fixes. Full details in [`docs/release-notes/v2.8.1-cortex.md`](docs/release-notes/v2.8.1-cortex.md).
 - **v2.8.0 "Cortex"**: In-process AI translation (`/translation`, **Auto Translate**, failover back ends, spending caps, CLI AI Harnesses, seeded Google Translate, no sidecar container), split **Subtitle Hub** and **Plugin Hub** catalogs with community catalogs, `.zip` uploads, Landlock sandboxing, Managed Services, embedded track tools and manual Tesseract OCR, standalone local/Jellyfin/Emby **Media Sources**, and **Play on `<Server>`** links. Full details in [`docs/release-notes/v2.8.0-cortex.md`](docs/release-notes/v2.8.0-cortex.md).
 - **Next on the v2 line**: In-subtitle dialogue search (find episodes by remembered quotes) and native desktop installers.
 - **v3.0.0 "Galaxy"**: Peer-to-peer subtitle sharing across a self-organizing mesh of Bazarr+ instances.
@@ -397,7 +397,8 @@ Maintained by **LavX**. Related projects and services:
 ## Documentation
 
 - [Bazarr+ Guides](https://lavx.github.io/bazarr/guides/): getting started, Plugin Hub & Subtitle Hub, Managed Services, Distribution Hub, subtitle processing, AI translation, and migration
-- [v2.8.0 "Cortex" Release Notes](docs/release-notes/v2.8.0-cortex.md): full changelog, database migrations, and upgrade guidance
+- [v2.8.1 "Cortex" Release Notes](docs/release-notes/v2.8.1-cortex.md): v2.8.1 changelog, Alembic migration, and upgrade notes
+- [v2.8.0 "Cortex" Release Notes](docs/release-notes/v2.8.0-cortex.md): full Cortex line feature changelog, database migrations, and upgrade guidance
 - [Managed Services Setup](docs/managed-services.md): shared FlareSolverr, AI Harness, and Whisper GPU Docker or bare-metal configuration
 - [PostgreSQL Backups](docs/postgresql-backups.md): backup and restore checkpoints with plugin data
 - [Share Bazarr+](docs/share-bazarr-plus.md): concise project summary, proof points, and visual assets
