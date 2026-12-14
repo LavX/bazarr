@@ -1623,6 +1623,11 @@ def test_oci_container_service_permissions_stay_declared_under_worker_sandbox():
     from provider_hub.plugin_manifest import parse_plugin_manifest
     from plugin_platform_helpers import oci_runtime
 
+    enforced_sandbox = {
+        "workers_sandboxed": True,
+        "filesystem": "enforced",
+        "network": "enforced",
+    }
     oci_runtime_fields = oci_runtime(
         "ghcr.io/flaresolverr/flaresolverr", "sha256:" + "3" * 64
     )
@@ -1639,6 +1644,7 @@ def test_oci_container_service_permissions_stay_declared_under_worker_sandbox():
             ]
         ),
         lambda source_id: {"id": source_id},
+        sandbox=enforced_sandbox,
     )
     assert summary["permissions"] == [
         {"name": "docker", "mark": "declared"},
@@ -1646,5 +1652,129 @@ def test_oci_container_service_permissions_stay_declared_under_worker_sandbox():
     ]
     assert summary["members"][0]["permissions"] == [
         {"name": "docker", "mark": "declared"},
+        {"name": "network", "mark": "declared"},
+    ]
+
+
+def test_oci_and_archive_permissions_stay_declared_in_summary_and_update_delta(
+    monkeypatch,
+):
+    from provider_hub import consent
+    from provider_hub.closure import Closure, Member
+    from provider_hub.consent import install_summary, update_delta
+    from provider_hub.plugin_manifest import parse_plugin_manifest
+    from plugin_platform_helpers import archive_runtime, oci_runtime
+
+    monkeypatch.setattr(consent, "host_platform", lambda: "linux-x86_64")
+    enforced_sandbox = {
+        "workers_sandboxed": True,
+        "filesystem": "enforced",
+        "network": "enforced",
+    }
+
+    # Control: a Python worker under the same enforced sandbox gets enforced marks.
+    py_worker = _plugin("py_worker", permissions=["network", "data_dir"])
+    py_summary = install_summary(
+        Closure(
+            members=[
+                Member(_entry(py_worker), parse_plugin_manifest(py_worker), "root")
+            ]
+        ),
+        lambda source_id: {"id": source_id},
+        sandbox=enforced_sandbox,
+    )
+    assert py_summary["permissions"] == [
+        {"name": "data_dir", "mark": "enforced"},
+        {"name": "network", "mark": "enforced"},
+    ]
+
+    # Archive daemon install_summary keeps permissions declared even when Python workers are sandboxed.
+    archive_fields = archive_runtime("daemon")
+    archive_fields["permissions"] = ["binaries", "network", "data_dir"]
+    archive_plugin = _plugin("native_daemon", **archive_fields)
+    archive_summary = install_summary(
+        Closure(
+            members=[
+                Member(
+                    _entry(archive_plugin),
+                    parse_plugin_manifest(archive_plugin),
+                    "root",
+                )
+            ]
+        ),
+        lambda source_id: {"id": source_id},
+        sandbox=enforced_sandbox,
+    )
+    assert archive_summary["permissions"] == [
+        {"name": "binaries", "mark": "declared"},
+        {"name": "data_dir", "mark": "declared"},
+        {"name": "network", "mark": "declared"},
+    ]
+    assert archive_summary["members"][0]["permissions"] == [
+        {"name": "binaries", "mark": "declared"},
+        {"name": "data_dir", "mark": "declared"},
+        {"name": "network", "mark": "declared"},
+    ]
+
+    # Updating to an OCI plugin that adds permissions and a joining archive member marks both as declared.
+    plain_python = _plugin("flaresolverr", "1.0.0", provides=["flaresolverr.v1"])
+    oci_fields = oci_runtime("ghcr.io/flaresolverr/flaresolverr", "sha256:" + "3" * 64)
+    oci_fields["permissions"] = ["docker", "network"]
+    upgraded_oci = _plugin(
+        "flaresolverr", "1.1.0", provides=["flaresolverr.v1"], **oci_fields
+    )
+    oci_delta = update_delta(
+        {"installations": _installed(plain_python)},
+        plain_python,
+        _entry(upgraded_oci),
+        Closure(
+            members=[
+                Member(
+                    _entry(upgraded_oci),
+                    parse_plugin_manifest(upgraded_oci),
+                    "root",
+                ),
+                Member(
+                    _entry(archive_plugin),
+                    parse_plugin_manifest(archive_plugin),
+                    "requires",
+                ),
+            ]
+        ),
+        sandbox=enforced_sandbox,
+    )
+    assert oci_delta["needs_consent"] is True
+    assert oci_delta["added"]["permissions"] == [
+        {"name": "docker", "mark": "declared"},
+        {"name": "network", "mark": "declared"},
+    ]
+    assert oci_delta["added"]["plugins"][0]["permissions"] == [
+        {"name": "binaries", "mark": "declared"},
+        {"name": "data_dir", "mark": "declared"},
+        {"name": "network", "mark": "declared"},
+    ]
+
+    # Updating to an archive daemon that adds permissions also marks them as declared.
+    upgraded_archive = _plugin("native_daemon", "1.1.0", **archive_fields)
+    plain_native = _plugin("native_daemon", "1.0.0")
+    archive_delta = update_delta(
+        {"installations": _installed(plain_native)},
+        plain_native,
+        _entry(upgraded_archive),
+        Closure(
+            members=[
+                Member(
+                    _entry(upgraded_archive),
+                    parse_plugin_manifest(upgraded_archive),
+                    "root",
+                )
+            ]
+        ),
+        sandbox=enforced_sandbox,
+    )
+    assert archive_delta["needs_consent"] is True
+    assert archive_delta["added"]["permissions"] == [
+        {"name": "binaries", "mark": "declared"},
+        {"name": "data_dir", "mark": "declared"},
         {"name": "network", "mark": "declared"},
     ]
