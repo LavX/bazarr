@@ -162,7 +162,9 @@ services:
 
 ## Option 4: Whisper GPU Containers (NVIDIA CUDA & AMD / Intel Vulkan)
 
-For GPU-accelerated speech-to-text transcription without bundling gigabytes of CUDA or Vulkan libraries into the core Bazarr+ image, install a managed GPU service plugin from **Plugin Hub** (`/plugin-hub`, filtered to **Service**). Both GPU plugins work completely standalone (you do not need to install the CPU **WhisperAI** plugin first); once installed, **Settings > WhisperAI** appears automatically and Bazarr+ starts the container on demand and stops it after 10 minutes idle to free VRAM.
+For GPU-accelerated speech-to-text transcription without bundling gigabytes of CUDA or Vulkan libraries into the core Bazarr+ image, install a managed GPU service plugin from **Plugin Hub** (`/plugin-hub`, filtered to **Service**). Both GPU plugins work completely standalone (you do not need to install the CPU **WhisperAI** plugin first); once installed, **Settings > WhisperAI** (`/settings/plugins/whisper`, aliased at `/settings/whisperai`) appears automatically and Bazarr+ starts the container on demand and stops it after 10 minutes idle to free VRAM.
+
+Inside **Settings > WhisperAI**, the selected GPU container service row provides a live status badge, an inline **Host setup help** toggle with copyable Docker host commands, a direct **Setup guide** link, and a **Pull and Start** button. Image pulls and container preparation run asynchronously in **Jobs** (visible both inline and in the Jobs drawer) with live layer progress and cancellation support.
 
 ### Prerequisites
 
@@ -193,7 +195,7 @@ docker info | grep -i -E "runtimes|nvidia"
 docker run --rm --gpus all nvidia/cuda:12.6.3-base-ubuntu24.04 nvidia-smi
 ```
 
-4. In Bazarr+, open **Settings > WhisperAI**, select **Managed GPU Container** and **Whisper GPU (NVIDIA CUDA)**, click **Save**, and click **Pull & Start GPU Container**. The first image download is ~8.6 GB and shows live layer progress in the UI.
+4. In Bazarr+, open **Settings > WhisperAI**, select **Managed GPU Container** and **Whisper GPU (NVIDIA CUDA)**, click **Save**, and click **Pull and Start** (or expand **Host setup help** inline to copy the Docker host commands). The first image download is ~8.6 GB and streams live layer progress inline and in **Jobs**.
 
 ### AMD and Intel Vulkan (`Whisper GPU (AMD / Intel Vulkan)`)
 
@@ -206,7 +208,7 @@ ls -l /dev/dri
 ```
 
    You should see at least one `renderD128` (or `renderD*`) device. Make sure host Mesa Vulkan drivers are installed (`mesa-vulkan-drivers` on Debian, Ubuntu, and Fedora; `vulkan-radeon` or `vulkan-intel` on Arch Linux).
-2. In Bazarr+, open **Settings > WhisperAI**, select **Managed GPU Container** and **Whisper GPU (AMD / Intel Vulkan)**, click **Save**, and click **Pull & Start GPU Container**. The first image download is ~14.5 GB and shows live layer progress in the UI.
+2. In Bazarr+, open **Settings > WhisperAI**, select **Managed GPU Container** and **Whisper GPU (AMD / Intel Vulkan)**, click **Save**, and click **Pull and Start** (or expand **Host setup help** inline to copy the `/dev/dri` check command). The first image download is ~14.5 GB and streams live layer progress inline and in **Jobs**.
 
 ### Standalone external GPU container
 
@@ -233,6 +235,6 @@ services:
 
 ### Whisper GPU troubleshooting
 
-- **`Docker on this host does not have the NVIDIA Container Toolkit runtime enabled` (or `could not select device driver "nvidia"`):** Install `nvidia-container-toolkit` on the Docker host, run `sudo nvidia-ctk runtime configure --runtime=docker && sudo systemctl restart docker`, then click **Test GPU Container** again. If you have an AMD or Intel GPU or prefer standard `runc`, install **Whisper GPU (AMD / Intel Vulkan)** instead.
+- **`Docker on this host does not have the NVIDIA Container Toolkit runtime enabled` (or `could not select device driver "nvidia"`):** Expand **Host setup help** in **Settings > WhisperAI** or install `nvidia-container-toolkit` on the Docker host, run `sudo nvidia-ctk runtime configure --runtime=docker && sudo systemctl restart docker`, verify with `docker info | grep -i -E "runtimes|nvidia"`, then click **Test Connection** again. If you have an AMD or Intel GPU or prefer standard `runc`, install **Whisper GPU (AMD / Intel Vulkan)** instead.
 - **`/dev/dri` missing or Vulkan GPU unavailable:** Run `ls -l /dev/dri` on the Docker host to verify `renderD*` nodes exist and install host Mesa Vulkan drivers.
-- **First GPU pull takes several minutes:** The NVIDIA CUDA image is ~8.6 GB and the AMD / Intel Vulkan image is ~14.5 GB. Use **Pull & Start GPU Container** in **Settings > WhisperAI** to track live pull progress before running a test.
+- **First GPU pull takes several minutes:** The NVIDIA CUDA image is ~8.6 GB and the AMD / Intel Vulkan image is ~14.5 GB. Click **Pull and Start** in **Settings > WhisperAI** to monitor live layer progress inline and in the **Jobs** drawer before running **Test Connection**.
