@@ -143,15 +143,26 @@ describe("v2.8.1 patch slides", () => {
     });
   });
 
-  it("highlights WhisperAI plugins, catalog migration and mobile fixes", () => {
+  it("highlights WhisperAI plugins, universal plugins, catalog migration and Silo API v2", () => {
     const whisper = slides.find((slide) => slide.cta?.to === "/plugin-hub");
     expect(whisper).toBeDefined();
     expect(whisper!.body).toContain("WhisperAI");
+
+    const plugins = slides.find((slide) => slide.cta?.to === "/system/status");
+    expect(plugins).toBeDefined();
+    expect(plugins!.body).toContain("Landlock");
+    expect(plugins!.body).toContain("Jobs");
 
     const providers = slides.find(
       (slide) => slide.cta?.to === "/settings/providers",
     );
     expect(providers).toBeDefined();
     expect(providers!.body).toContain("Auto Translate");
+
+    const silo = slides.find(
+      (slide) => slide.cta?.to === "/settings/connections",
+    );
+    expect(silo).toBeDefined();
+    expect(silo!.body).toContain("Silo API v2");
   });
 });
