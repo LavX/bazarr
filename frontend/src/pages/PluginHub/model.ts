@@ -20,7 +20,7 @@ export { isAwaitingRestart, isRemoving };
 
 /** The official source's id in Bazarr+'s own source records. */
 export const OFFICIAL_SOURCE_ID = "official_plugins";
-/** The one plugin that carries the Official mark, when it comes from the official source. */
+/** The default official AI translator plugin id used by QuickStart and Translation setup. */
 export const OFFICIAL_PLUGIN_ID = "ai_translator";
 
 export type TypeFilter =
@@ -133,20 +133,15 @@ export function inFilter(kind: string, filter: TypeFilter): boolean {
 }
 
 /**
- * Whether a plugin carries the Official mark. The id alone is not enough, since any source can list
- * an entry with that id: the plugin must come from the source Bazarr+ itself records as official, and
- * that source must not be a development source.
+ * Whether a plugin carries the Official mark: every plugin from the source Bazarr+ itself records
+ * as official (and not a development source). Third-party, community, and local packages do not.
  */
 export function isOfficial(
-  pluginId: string,
   sourceId: string | null | undefined,
   sources: PluginCatalogSource[],
   development = false,
 ): boolean {
-  if (pluginId !== OFFICIAL_PLUGIN_ID || development) {
-    return false;
-  }
-  if (sourceId !== OFFICIAL_SOURCE_ID) {
+  if (development || sourceId !== OFFICIAL_SOURCE_ID) {
     return false;
   }
   const source = sources.find((item) => item.id === sourceId);
@@ -386,7 +381,7 @@ function rowOf(
         ? "Local package"
         : (installation!.source_name ?? UNKNOWN_SOURCE),
     trusted: entry ? Boolean(entry.trusted) : Boolean(installation!.trusted),
-    official: isOfficial(id, sourceId, sources, development),
+    official: isOfficial(sourceId, sources, development),
     facts,
     entry,
     installation,

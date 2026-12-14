@@ -23,6 +23,7 @@ import {
   engineStatus,
   engineUnavailable,
   hasBackends,
+  isPrimaryAiEngine,
   orderedEngines,
   working,
 } from "./model";
@@ -163,7 +164,9 @@ const EnginePanel: FunctionComponent<EnginePanelProps> = ({
   const install = useEngineInstall(state);
   const engines = orderedEngines(state.instances);
   const available = [...(state.available_engines ?? [])].sort(
-    (a, b) => Number(b.official ?? false) - Number(a.official ?? false),
+    (a, b) =>
+      Number(isPrimaryAiEngine(b)) - Number(isPrimaryAiEngine(a)) ||
+      Number(b.official ?? false) - Number(a.official ?? false),
   );
   const offeredIds = new Set(available.map((item) => item.plugin_id));
   const visibleEngines = engines.filter(

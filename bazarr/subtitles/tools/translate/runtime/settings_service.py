@@ -128,13 +128,16 @@ class InstalledPlugin:
     manifest: Mapping[str, Any]
     # The catalog source the installation came from; None when the hub state does not say.
     source_id: str | None = None
+    development_source: bool = False
 
 
 def installed_plugin(plugin_id: str) -> InstalledPlugin | None:
     """The plugin's active installation from the Provider Hub state, or None."""
+    from provider_hub import dev_source
     from provider_hub import state as hub_state
 
-    item = (hub_state.load_state().get("installations") or {}).get(plugin_id)
+    hub = hub_state.load_state()
+    item = (hub.get("installations") or {}).get(plugin_id)
     if not isinstance(item, dict) or not isinstance(item.get("manifest"), dict):
         return None
     manifest = item["manifest"]
@@ -144,13 +147,21 @@ def installed_plugin(plugin_id: str) -> InstalledPlugin | None:
         and not item.get("blocked")
     )
     source = item.get("source_id")
+    source_id = source if isinstance(source, str) else None
+    source_record = (
+        (hub.get("catalog_sources") or {}).get(source_id) if source_id else None
+    )
+    development = bool(item.get("development_source")) or dev_source.is_dev_source(
+        source_id, source_record
+    )
     return InstalledPlugin(
         plugin_id,
         str(item.get("name") or manifest.get("name") or plugin_id),
         str(item.get("active_version") or manifest.get("version") or ""),
         active,
         manifest,
-        source if isinstance(source, str) else None,
+        source_id,
+        development,
     )
 
 
@@ -615,18 +626,18 @@ class TranslatorSettingsService:
         return view
 
     @staticmethod
-    def _is_official(instance, plugin: InstalledPlugin | None) -> bool:
-        """The official engine is the official plugin id installed from the official catalog source.
+    def _is_official(_instance, plugin: InstalledPlugin | None) -> bool:
+        """Any engine installed from the official catalog source carries the Official badge.
 
-        The same rule the catalog side applies to an engine on offer: a plugin that borrows the id from
-        another source is not the official engine.
+        The same rule the catalog side applies to an engine on offer: a plugin from a
+        third-party source or local install never gets the Official badge.
         """
         from provider_hub.state import OFFICIAL_PLUGIN_CATALOG_SOURCE_ID
 
         return (
-            instance.plugin_id == OFFICIAL_ENGINE_PLUGIN_ID
-            and plugin is not None
-            and plugin.source_id == OFFICIAL_PLUGIN_CATALOG_SOURCE_ID
+            plugin is not None
+            and getattr(plugin, "source_id", None) == OFFICIAL_PLUGIN_CATALOG_SOURCE_ID
+            and not getattr(plugin, "development_source", False)
         )
 
     def _legacy_view(self, instance, legacy) -> dict[str, Any]:

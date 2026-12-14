@@ -43,6 +43,7 @@ const GOOGLE_OFFER: TranslationAvailableEngine = {
   name: "Google Translate",
   version: "1.0.0",
   source: "official",
+  official: true,
   free: true,
   destinations: ["https://translate.googleapis.com"],
 };
@@ -948,5 +949,34 @@ describe("TranslationStep", () => {
       screen.getByRole("button", { name: "Switch the engine on" }),
     ).toBeVisible();
     expect(onNext).not.toHaveBeenCalled();
+  });
+
+  it("keeps Google Translate in the free option when both official catalog offers carry official: true", async () => {
+    serve(
+      firstRun({
+        instances: [],
+        available_engines: [
+          GOOGLE_OFFER,
+          {
+            plugin_id: "ai_translator",
+            name: "AI Subtitle Translator",
+            version: "2.4.0",
+            source: "official_plugins",
+            official: true,
+            free: false,
+            destinations: ["https://openrouter.ai"],
+          },
+        ],
+      }),
+    );
+    customRender(<TranslationStep onNext={onNext} />);
+    expect(
+      await screen.findByRole("button", {
+        name: "Install AI Subtitle Translator",
+      }),
+    ).toBeVisible();
+    expect(
+      screen.getByRole("button", { name: "Install Google Translate" }),
+    ).toBeVisible();
   });
 });
