@@ -13,6 +13,7 @@ provider's name and the reason, which is what marks the job failed.
 import inspect
 import threading
 import time
+import uuid
 
 from app.job_errors import reason_of
 from app.jobs_queue import JobCancelled, JobFailed, jobs_queue
@@ -24,6 +25,20 @@ JOB_MODULE = "provider_hub.jobs"
 _INSTALL_STEPS = 6
 _REPAIR_STEPS = 3
 _PREPARE_POLL_INTERVAL = 0.5
+_PROGRESS_MAX_BY_FUNC = {
+    "install_provider": _INSTALL_STEPS,
+    "install_local_provider": _INSTALL_STEPS,
+    "update_provider": _INSTALL_STEPS,
+    "repair_provider": _REPAIR_STEPS,
+    "prepare_service_job": 100,
+    "run_plugin_action_job": 100,
+}
+
+# Short-lived in-memory handoff for unsaved draft secrets on queued plugin actions.
+# Secrets never enter job.kwargs, are deleted on first read, and expire after TTL.
+_EPHEMERAL_SECRETS: dict[str, tuple[float, dict[str, str]]] = {}
+_EPHEMERAL_SECRETS_LOCK = threading.Lock()
+_EPHEMERAL_SECRET_TTL = 3600.0
 
 # The spooled package of every local install queued since startup. A job
 # removed before it runs never removes its package, so each new local install
@@ -32,7 +47,7 @@ _queued_packages = set()
 _queued_packages_lock = threading.Lock()
 
 
-def _checkpoint(job_id, *, max_steps=0):
+def _checkpoint(job_id: int | None):
     """Report a step on the job, and stop there when Stop was pressed.
 
     The queue only honours Stop when a job reports progress, and these jobs never
@@ -43,7 +58,15 @@ def _checkpoint(job_id, *, max_steps=0):
     step_count = [0]
 
     def checkpoint(message):
+        if job_id is None:
+            return
         try:
+            progress = jobs_queue.get_job_progress(job_id)
+            max_steps = (
+                int(progress.get("progress_max") or 0)
+                if isinstance(progress, dict)
+                else 0
+            )
             if max_steps > 0:
                 step_count[0] = min(step_count[0] + 1, max_steps)
                 jobs_queue.update_job_progress(
@@ -60,16 +83,55 @@ def _checkpoint(job_id, *, max_steps=0):
     return checkpoint
 
 
-def _enqueue(label, func, kwargs, *, is_progress=False, progress_max=0):
+def _stash_action_secrets(secrets):
+    if not isinstance(secrets, dict):
+        return None
+    cleaned = {
+        str(key): value.strip()
+        for key, value in secrets.items()
+        if isinstance(value, str) and value.strip()
+    }
+    if not cleaned:
+        return None
+    now = time.monotonic()
+    ref = uuid.uuid4().hex
+    with _EPHEMERAL_SECRETS_LOCK:
+        expired = [
+            key
+            for key, (ts, _val) in _EPHEMERAL_SECRETS.items()
+            if now - ts > _EPHEMERAL_SECRET_TTL
+        ]
+        for key in expired:
+            _EPHEMERAL_SECRETS.pop(key, None)
+        _EPHEMERAL_SECRETS[ref] = (now, cleaned)
+    return ref
+
+
+def _take_action_secrets(ref):
+    if not isinstance(ref, str) or not ref:
+        return None
+    now = time.monotonic()
+    with _EPHEMERAL_SECRETS_LOCK:
+        entry = _EPHEMERAL_SECRETS.pop(ref, None)
+    if entry is None:
+        return None
+    ts, secrets = entry
+    if now - ts > _EPHEMERAL_SECRET_TTL:
+        return None
+    return secrets
+
+
+def _enqueue(label, func, kwargs):
     # An identical job that is already pending or running is what the caller
     # follows instead. The queue names it in the same step that matches it, so
     # it is not lost when that job finishes a moment later.
+    progress_max = _PROGRESS_MAX_BY_FUNC.get(func, 0)
     return jobs_queue.feed_jobs_pending_queue(
         job_name=label,
         module=JOB_MODULE,
         func=func,
         kwargs=kwargs,
-        is_progress=is_progress,
+        is_progress=progress_max > 0,
         progress_max=progress_max,
         return_existing=True,
     )
@@ -119,8 +181,6 @@ def queue_install(
         f"Installing {_noun(source_id, provider_id, version, entry_key)} {name or provider_id}",
         "install_provider",
         kwargs,
-        is_progress=True,
-        progress_max=_INSTALL_STEPS,
     )
 
 
@@ -157,8 +217,6 @@ def queue_install_local(package_path, filename=None):
         label,
         "install_local_provider",
         {"package_path": str(package_path), "filename": filename},
-        is_progress=True,
-        progress_max=_INSTALL_STEPS,
     )
     with _queued_packages_lock:
         _queued_packages.add(str(package_path))
@@ -185,8 +243,6 @@ def queue_install_local_plugin(package_path, filename=None, *, consent=None):
         label,
         "install_local_provider",
         kwargs,
-        is_progress=True,
-        progress_max=_INSTALL_STEPS,
     )
     with _queued_packages_lock:
         _queued_packages.add(str(package_path))
@@ -215,8 +271,6 @@ def queue_update(provider_id, name=None, consent=None):
         f"Updating provider {name or provider_id}",
         "update_provider",
         kwargs,
-        is_progress=True,
-        progress_max=_INSTALL_STEPS,
     )
 
 
@@ -225,8 +279,6 @@ def queue_repair(provider_id, name=None):
         f"Repairing provider {name or provider_id}",
         "repair_provider",
         {"provider_id": provider_id, "name": name},
-        is_progress=True,
-        progress_max=_REPAIR_STEPS,
     )
 
 
@@ -241,8 +293,6 @@ def queue_prepare_service(service_id, name=None):
         label,
         "prepare_service_job",
         {"service_id": service_id, "name": name},
-        is_progress=True,
-        progress_max=100,
     )
 
 
@@ -256,33 +306,32 @@ def queue_plugin_action(
 ):
     """Queue a long-running plugin settings action (e.g. model download) as a progress job."""
     safe_payload = dict(payload) if isinstance(payload, dict) else {}
-    safe_payload.pop("secrets", None)
+    secret_ref = _stash_action_secrets(safe_payload.pop("secrets", None))
     safe_payload.pop("async", None)
     action_label = label or action_id
     target = safe_payload.get("value")
     suffix = f" ({target})" if isinstance(target, str) and target.strip() else ""
     job_name = f"{plugin_name or plugin_id}: {action_label}{suffix}"
-    return _enqueue(
-        job_name,
-        "run_plugin_action_job",
-        {
-            "plugin_id": plugin_id,
-            "action_id": action_id,
-            "payload": safe_payload,
-            "label": action_label,
-        },
-        is_progress=True,
-        progress_max=100,
-    )
+    job_kwargs = {
+        "plugin_id": plugin_id,
+        "action_id": action_id,
+        "payload": safe_payload,
+        "label": action_label,
+    }
+    if secret_ref is not None:
+        job_kwargs["secret_ref"] = secret_ref
+    return _enqueue(job_name, "run_plugin_action_job", job_kwargs)
 
 
-def _finish_progress(job_id, message, *, complete_progress=False):
+def _finish_progress(job_id, message):
     """Replace the last intermediate step text with a clear completion message."""
     if job_id is None:
         return
+    progress = jobs_queue.get_job_progress(job_id)
+    has_max = isinstance(progress, dict) and int(progress.get("progress_max") or 0) > 0
     jobs_queue.update_job_progress(
         job_id=job_id,
-        progress_value="max" if complete_progress else None,
+        progress_value="max" if has_max else None,
         progress_message=message,
         allow_cancelled=True,
     )
@@ -304,7 +353,7 @@ def install_provider(
             source_id,
             provider_id,
             version,
-            checkpoint=_checkpoint(job_id, max_steps=_INSTALL_STEPS),
+            checkpoint=_checkpoint(job_id),
             entry_key=entry_key,
             consent_digest=consent,
             **(
@@ -322,16 +371,14 @@ def install_provider(
         _finish_progress(
             job_id,
             f"Staged v{staged_ver}; restart Bazarr+ to apply",
-            complete_progress=True,
         )
     elif isinstance(result, dict) and result.get("active_version"):
         _finish_progress(
             job_id,
             f"Installed and activated v{result['active_version']}",
-            complete_progress=True,
         )
     else:
-        _finish_progress(job_id, "Installed", complete_progress=True)
+        _finish_progress(job_id, "Installed")
     return result
 
 
@@ -346,7 +393,7 @@ def install_local_provider(
 ):
     label = filename or "the uploaded package"
     try:
-        kwargs = {"checkpoint": _checkpoint(job_id, max_steps=_INSTALL_STEPS)}
+        kwargs = {"checkpoint": _checkpoint(job_id)}
         params = inspect.signature(service.stage_install_local).parameters
         if "allow_non_provider" in params:
             kwargs["allow_non_provider"] = allow_non_provider
@@ -372,16 +419,14 @@ def install_local_provider(
         _finish_progress(
             job_id,
             f"Staged{suffix}; restart Bazarr+ to apply",
-            complete_progress=True,
         )
     elif isinstance(installation, dict) and installation.get("active_version"):
         _finish_progress(
             job_id,
             f"Installed and activated v{installation['active_version']}",
-            complete_progress=True,
         )
     else:
-        _finish_progress(job_id, "Installed", complete_progress=True)
+        _finish_progress(job_id, "Installed")
     return installation
 
 
@@ -406,13 +451,13 @@ def repair_provider(provider_id, name=None, job_id=None):
     label = name or provider_id
     try:
         result = service.repair_installation_environment(
-            provider_id, checkpoint=_checkpoint(job_id, max_steps=_REPAIR_STEPS)
+            provider_id, checkpoint=_checkpoint(job_id)
         )
     except service.ProviderHubStopped as stopped:
         raise JobCancelled(str(stopped)) from stopped
     except Exception as error:
         raise JobFailed(f"Could not repair {label}: {reason_of(error)}") from error
-    _finish_progress(job_id, f"Repaired {label}", complete_progress=True)
+    _finish_progress(job_id, f"Repaired {label}")
     return result
 
 
@@ -430,7 +475,7 @@ def update_provider(
     try:
         result = service.apply_update(
             provider_id,
-            checkpoint=_checkpoint(job_id, max_steps=_INSTALL_STEPS),
+            checkpoint=_checkpoint(job_id),
             consent_digest=consent,
             expected_catalog_binding=catalog_binding,
         )
@@ -449,16 +494,14 @@ def update_provider(
         _finish_progress(
             job_id,
             f"Staged update v{result['staged_version']}; restart Bazarr+ to apply",
-            complete_progress=True,
         )
     elif result.get("active_version"):
         _finish_progress(
             job_id,
             f"Updated to v{result['active_version']}",
-            complete_progress=True,
         )
     else:
-        _finish_progress(job_id, "Updated", complete_progress=True)
+        _finish_progress(job_id, "Updated")
     return result
 
 
@@ -525,13 +568,31 @@ def _progress_percent(event):
     return None
 
 
-def prepare_service_job(service_id, name=None, job_id=None):
-    """Run and monitor managed service preparation so pull and startup appear in Jobs."""
+def prepare_service_job(service_id, name=None, job_id: int | None = None):
+    """Monitor managed service preparation so pull and startup appear in Jobs.
+
+    If preparation was already started by ``plugin_host.prepare_service()``, monitor
+    that existing run (including reporting any failure it already hit) instead of
+    silently restarting a failed pull. Only start preparation here when the service
+    is still idle and not yet ready.
+    """
     from . import managed_services
 
     label = name or service_id
     try:
-        status = managed_services.prepare_managed_service(service_id)
+        status = managed_services.get_managed_service_status(
+            service_id, include_image_inspect=False
+        )
+        initial_prepare = status.get("prepare") if isinstance(status, dict) else None
+        initial_phase = (
+            str(initial_prepare.get("phase") or "idle")
+            if isinstance(initial_prepare, dict)
+            else "idle"
+        )
+        if initial_phase == "idle" and not (
+            isinstance(status, dict) and status.get("ready")
+        ):
+            status = managed_services.prepare_managed_service(service_id)
     except Exception as error:
         raise JobFailed(f"Could not prepare {label}: {reason_of(error)}") from error
 
@@ -553,7 +614,6 @@ def prepare_service_job(service_id, name=None, job_id=None):
             _finish_progress(
                 job_id,
                 message or f"{label} is running and healthy.",
-                complete_progress=True,
             )
             if job_id is not None:
                 jobs_queue.publish_job_result(job_id, status)
@@ -568,21 +628,22 @@ def prepare_service_job(service_id, name=None, job_id=None):
         if phase == "idle":
             raise JobCancelled(f"Preparation of {label} was cancelled")
 
-        try:
-            jobs_queue.update_job_progress(
-                job_id=job_id,
-                progress_value=pct,
-                progress_max=100,
-                progress_message=message or f"Preparing {label}...",
-            )
-        except JobCancelled:
+        if job_id is not None:
             try:
-                managed_services.invalidate_managed_service_prepare(
-                    service_id, cancel=True
+                jobs_queue.update_job_progress(
+                    job_id=job_id,
+                    progress_value=pct,
+                    progress_max=100,
+                    progress_message=message or f"Preparing {label}...",
                 )
-            except Exception:
-                pass
-            raise
+            except JobCancelled:
+                try:
+                    managed_services.invalidate_managed_service_prepare(
+                        service_id, cancel=True
+                    )
+                except Exception:
+                    pass
+                raise
 
         time.sleep(_PREPARE_POLL_INTERVAL)
         try:
@@ -597,13 +658,24 @@ def prepare_service_job(service_id, name=None, job_id=None):
             raise JobFailed(f"Could not prepare {label}: service status unavailable")
 
 
-def run_plugin_action_job(plugin_id, action_id, payload=None, label=None, job_id=None):
+def run_plugin_action_job(
+    plugin_id,
+    action_id,
+    payload=None,
+    label=None,
+    secret_ref=None,
+    job_id: int | None = None,
+):
     """Run a heavy plugin settings action inside Jobs with live progress and cancellation."""
     from . import plugin_host
 
     action_label = label or action_id
     cancelled = threading.Event()
     last_percent = [0]
+    draft_secrets = _take_action_secrets(secret_ref)
+    effective_payload = dict(payload) if isinstance(payload, dict) else {}
+    if draft_secrets:
+        effective_payload["secrets"] = draft_secrets
 
     def on_progress(event):
         if job_id is None:
@@ -648,7 +720,7 @@ def run_plugin_action_job(plugin_id, action_id, payload=None, label=None, job_id
         result = plugin_host.run_plugin_action(
             plugin_id,
             action_id,
-            payload,
+            effective_payload,
             on_progress=on_progress,
             cancel_check=cancel_check,
         )
@@ -671,6 +743,5 @@ def run_plugin_action_job(plugin_id, action_id, payload=None, label=None, job_id
     _finish_progress(
         job_id,
         done_message or f"{action_label} finished",
-        complete_progress=True,
     )
     return result

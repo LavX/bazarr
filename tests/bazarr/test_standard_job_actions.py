@@ -2136,6 +2136,7 @@ def test_prepare_service_job_tracks_pull_progress_and_cancels(queue, monkeypatch
     from provider_hub import managed_services
 
     monkeypatch.setattr(hub_jobs, "_PREPARE_POLL_INTERVAL", 0.0)
+    prepare_calls = []
     states = iter(
         [
             {
@@ -2161,7 +2162,7 @@ def test_prepare_service_job_tracks_pull_progress_and_cancels(queue, monkeypatch
     monkeypatch.setattr(
         managed_services,
         "prepare_managed_service",
-        lambda _sid: next(states),
+        lambda sid: prepare_calls.append(sid) or next(states),
     )
     monkeypatch.setattr(
         managed_services,
@@ -2177,21 +2178,38 @@ def test_prepare_service_job_tracks_pull_progress_and_cancels(queue, monkeypatch
     assert done["progress_value"] == 100
     assert done["progress_max"] == 100
     assert "healthy" in done["progress_message"]
+    assert prepare_calls == []
+
+    # A prepare that already failed before the Jobs worker picked it up reports the error
+    # directly without silently retrying prepare_managed_service.
+    monkeypatch.setattr(
+        managed_services,
+        "get_managed_service_status",
+        lambda _sid, include_image_inspect=False: {
+            "id": "whisper_gpu_cuda",
+            "ready": False,
+            "prepare": {
+                "phase": "error",
+                "percent": None,
+                "message": "Service setup failed.",
+                "error": "NVIDIA runtime missing",
+            },
+        },
+    )
+    hub_jobs.queue_prepare_service("whisper_gpu_cuda", name="Whisper GPU")
+    failed = run_next(queue)
+    assert failed["status"] == "failed"
+    assert "NVIDIA runtime missing" in failed["error"]["message"]
+    assert prepare_calls == []
 
     # Stopping the job cancels the underlying managed service prepare.
     cancelled_ids = []
-    monkeypatch.setattr(
-        managed_services,
-        "prepare_managed_service",
-        lambda _sid: {
-            "id": "whisper_gpu_cuda",
-            "ready": False,
-            "prepare": {"phase": "pulling", "percent": 15, "message": "Pulling image"},
-        },
-    )
+    poll_count = [0]
 
     def poll_and_stop(_sid, include_image_inspect=False):
-        queue.cancel_running_job(queue.jobs_running_queue[0].job_id)
+        poll_count[0] += 1
+        if poll_count[0] > 1:
+            queue.cancel_running_job(queue.jobs_running_queue[0].job_id)
         return {
             "id": "whisper_gpu_cuda",
             "ready": False,
@@ -2234,9 +2252,11 @@ def test_async_heavy_plugin_action_queues_job_with_progress_and_result(
         lambda pid, aid, payload: (fake_ctx, fake_action),
     )
 
+    seen_payloads = []
+
     def fake_run(pid, aid, payload=None, *, on_progress=None, cancel_check=None):
         assert pid == "whisper" and aid == "download_model"
-        assert "secrets" not in (payload or {})
+        seen_payloads.append(payload)
         assert on_progress is not None and cancel_check is not None
         on_progress({"percent": 55, "message": "Downloading large-v3-turbo (55%)"})
         return {
@@ -2255,7 +2275,13 @@ def test_async_heavy_plugin_action_queues_job_with_progress_and_result(
     resp = app.test_client().post(
         "/api/plugins/whisper/actions/download_model",
         headers={"X-API-KEY": "test-key"},
-        json={"async": True, "field": "model", "value": "large-v3-turbo", "config": {}},
+        json={
+            "async": True,
+            "field": "model",
+            "value": "large-v3-turbo",
+            "config": {},
+            "secrets": {"hf_token": "hf_ephemeral_test_value"},
+        },
     )
     assert resp.status_code == 202
     body = resp.get_json()["data"]
@@ -2265,11 +2291,13 @@ def test_async_heavy_plugin_action_queues_job_with_progress_and_result(
     assert queued.job_id == job_id
     assert queued.is_progress is True
     assert queued.job_name == "WhisperAI: Download Model (large-v3-turbo)"
+    assert "hf_ephemeral_test_value" not in json.dumps(queued.kwargs)
 
     done = run_next(queue)
     assert done["status"] == "completed"
     assert done["progress_value"] == 100
     assert done["progress_message"] == "Model ready"
+    assert seen_payloads[-1]["secrets"] == {"hf_token": "hf_ephemeral_test_value"}
     published = queue.get_job_result(job_id)
     assert published["result"]["value"] == "large-v3-turbo"
     assert published["result"]["size_bytes"] == 512

@@ -8,6 +8,7 @@ import type {
   PluginActionResult,
   PluginSettingsAction,
 } from "@/apis/raw/pluginSettings";
+import { UNKNOWN_JOB_OUTCOME } from "@/utilities/jobs";
 import { formatBytes } from "./schema";
 
 interface TrackedAction {
@@ -15,6 +16,7 @@ interface TrackedAction {
   action: PluginSettingsAction;
   verb: string;
   target: string;
+  baselineUpdatedAt: number;
 }
 
 interface UseTrackedPluginJobOptions {
@@ -67,8 +69,11 @@ export function useTrackedPluginJob({
       verb = "Completed",
       target = "",
     ) => {
+      const baselineUpdatedAt =
+        client.getQueryState([QueryKeys.System, QueryKeys.Jobs])
+          ?.dataUpdatedAt ?? 0;
       settledRef.current = null;
-      setTracked({ jobId, action, verb, target });
+      setTracked({ jobId, action, verb, target, baselineUpdatedAt });
       void client.invalidateQueries({
         queryKey: [QueryKeys.System, QueryKeys.Jobs],
       });
@@ -77,7 +82,25 @@ export function useTrackedPluginJob({
   );
 
   useEffect(() => {
-    if (!tracked || !currentJob) {
+    if (!tracked) {
+      return;
+    }
+    if (!currentJob) {
+      if (
+        jobsQuery.dataUpdatedAt > tracked.baselineUpdatedAt &&
+        !jobsQuery.isFetching &&
+        Array.isArray(jobsQuery.data) &&
+        settledRef.current !== tracked.jobId
+      ) {
+        settledRef.current = tracked.jobId;
+        const missing = tracked;
+        setTracked(null);
+        notifications.show({
+          title: `${missing.action.label} Status Unknown`,
+          message: UNKNOWN_JOB_OUTCOME,
+          color: "yellow",
+        });
+      }
       return;
     }
     const { status } = currentJob;
@@ -139,7 +162,13 @@ export function useTrackedPluginJob({
       });
       onDoneRef.current(finished.action, result);
     })();
-  }, [currentJob, tracked]);
+  }, [
+    currentJob,
+    jobsQuery.data,
+    jobsQuery.dataUpdatedAt,
+    jobsQuery.isFetching,
+    tracked,
+  ]);
 
   const percent =
     currentJob &&

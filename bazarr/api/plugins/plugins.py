@@ -780,15 +780,7 @@ class PluginSettingsAction(Resource):
             "1",
             "true",
         )
-        raw_secrets = payload.get("secrets")
-        has_draft_secrets = isinstance(raw_secrets, dict) and any(
-            isinstance(v, str) and v.strip() for v in raw_secrets.values()
-        )
-        if (
-            want_async
-            and action_id not in plugin_host.SERVICE_ACTIONS
-            and not has_draft_secrets
-        ):
+        if want_async and action_id not in plugin_host.SERVICE_ACTIONS:
             try:
                 ctx, action = plugin_host.prepare_plugin_action_job(
                     plugin_id, action_id, payload

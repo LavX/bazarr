@@ -1141,4 +1141,46 @@ describe("Schema-driven plugin settings", () => {
       timeout: 5000,
     });
   }, 10000);
+
+  it("clears tracked action state when a backend restart removes the job from the queue", async () => {
+    const heavyPage: PluginSettingsPageSchema = {
+      ...ACME_PAGE,
+      actions: (ACME_PAGE.actions ?? []).map((act) =>
+        act.id === "download_model"
+          ? { ...act, heavy: true, network: true }
+          : act,
+      ),
+    };
+    server.use(
+      http.get(settingsUrl, () =>
+        HttpResponse.json({
+          data: payload({ settings_page: heavyPage }),
+        }),
+      ),
+      http.post(actionUrl("download_model"), () =>
+        HttpResponse.json(
+          {
+            data: {
+              ok: true,
+              queued: true,
+              job_id: 902,
+              message: "Download Model started in Jobs.",
+            },
+          },
+          { status: 202 },
+        ),
+      ),
+      http.get("/api/system/jobs", () => HttpResponse.json({ data: [] })),
+    );
+
+    const user = userEvent.setup();
+    customRender(<PluginSettingsView pluginId={PLUGIN} />);
+
+    const downloadBtn = await screen.findByRole("button", {
+      name: /Download Model/i,
+    });
+    await user.click(downloadBtn);
+
+    await waitFor(() => expect(downloadBtn).toBeEnabled(), { timeout: 5000 });
+  }, 10000);
 });
