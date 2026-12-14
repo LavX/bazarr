@@ -451,6 +451,75 @@ def legacy_failed_attempts_value(rows):
     return str(attempts)
 
 
+def _is_truthy_flag(value):
+    if isinstance(value, str):
+        return value.strip().lower() in ("1", "true", "t", "yes")
+    return bool(value)
+
+
+def _fold_missing_subtitles_for_table(
+    connection, item_table, media_type, join_column, *, restored_column, item_columns
+):
+    split_columns = _table_columns(connection, _MISSING_SUBTITLES_TABLE)
+    order_col = "id" if "id" in split_columns else "language"
+
+    rows_by_item = {}
+    for row in connection.execute(
+        sa.text(
+            f"SELECT media_id, language FROM {_MISSING_SUBTITLES_TABLE} "
+            f"WHERE media_type = :media_type AND media_id IS NOT NULL "
+            f"ORDER BY media_id, {order_col}"
+        ),
+        {"media_type": media_type},
+    ).mappings():
+        rows_by_item.setdefault(row["media_id"], []).append(row["language"])
+
+    has_calculated = "missing_subtitles_calculated" in item_columns
+    if has_calculated:
+        select_sql = (
+            f'SELECT "{join_column}", missing_subtitles_calculated '
+            f'FROM {item_table} WHERE "{join_column}" IS NOT NULL'
+        )
+        item_rows = [
+            (row[0], _is_truthy_flag(row[1]))
+            for row in connection.execute(sa.text(select_sql))
+        ]
+    else:
+        select_sql = (
+            f'SELECT "{join_column}" FROM {item_table} '
+            f'WHERE "{join_column}" IS NOT NULL'
+        )
+        item_rows = [(row[0], False) for row in connection.execute(sa.text(select_sql))]
+
+    folded_rows = 0
+    for item_id, calculated in item_rows:
+        languages = rows_by_item.get(item_id, [])
+        if not languages and not restored_column and not has_calculated:
+            # Neither column drop nor calculated flag: preserve existing value.
+            continue
+        folded_rows += len(languages)
+        connection.execute(
+            sa.text(
+                f"UPDATE {item_table} SET missing_subtitles = :missing "
+                f'WHERE "{join_column}" = :item_id'
+            ),
+            {
+                "missing": legacy_missing_subtitles_value(
+                    languages, calculated=calculated
+                ),
+                "item_id": item_id,
+            },
+        )
+
+    logging.info(
+        "BAZARR folded %s rows from %s (%s) back into %s.missing_subtitles",
+        folded_rows,
+        _MISSING_SUBTITLES_TABLE,
+        media_type,
+        item_table,
+    )
+
+
 def restore_legacy_missing_subtitles_columns(connection):
     """Put ``missing_subtitles`` back and fold ``table_missing_subtitles`` into it.
 
@@ -469,12 +538,11 @@ def restore_legacy_missing_subtitles_columns(connection):
             continue
 
         item_columns = _table_columns(connection, item_table)
-        restored_column = False
-        if "missing_subtitles" not in item_columns:
+        restored_column = "missing_subtitles" not in item_columns
+        if restored_column:
             connection.execute(
                 sa.text(f"ALTER TABLE {item_table} ADD COLUMN missing_subtitles TEXT")
             )
-            restored_column = True
             logging.info(
                 "BAZARR restored the %s.missing_subtitles column dropped by upstream",
                 item_table,
@@ -483,60 +551,64 @@ def restore_legacy_missing_subtitles_columns(connection):
         if not has_split_table:
             continue
 
-        rows_by_item = {}
-        for row in connection.execute(
-            sa.text(
-                f"SELECT media_id, language FROM {_MISSING_SUBTITLES_TABLE} "
-                "WHERE media_type = :media_type ORDER BY media_id, id"
-            ),
-            {"media_type": media_type},
-        ).mappings():
-            rows_by_item.setdefault(row["media_id"], []).append(row["language"])
-
-        has_calculated = "missing_subtitles_calculated" in item_columns
-        if has_calculated:
-            select_sql = (
-                f'SELECT "{join_column}", missing_subtitles_calculated '
-                f"FROM {item_table}"
-            )
-            item_rows = [
-                (row[0], bool(row[1]))
-                for row in connection.execute(sa.text(select_sql))
-            ]
-        else:
-            select_sql = f'SELECT "{join_column}" FROM {item_table}'
-            item_rows = [
-                (row[0], False) for row in connection.execute(sa.text(select_sql))
-            ]
-
-        for item_id, calculated in item_rows:
-            languages = rows_by_item.get(item_id, [])
-            if not languages and not restored_column and not has_calculated:
-                # Neither column drop nor calculated flag: preserve existing value.
-                continue
-            connection.execute(
-                sa.text(
-                    f"UPDATE {item_table} SET missing_subtitles = :missing "
-                    f'WHERE "{join_column}" = :item_id'
-                ),
-                {
-                    "missing": legacy_missing_subtitles_value(
-                        languages, calculated=calculated
-                    ),
-                    "item_id": item_id,
-                },
-            )
-
-        written.append(item_table)
-        logging.info(
-            "BAZARR folded %s rows from %s (%s) back into %s.missing_subtitles",
-            sum(len(v) for v in rows_by_item.values()),
-            _MISSING_SUBTITLES_TABLE,
-            media_type,
+        _fold_missing_subtitles_for_table(
+            connection,
             item_table,
+            media_type,
+            join_column,
+            restored_column=restored_column,
+            item_columns=item_columns,
         )
+        written.append(item_table)
 
     return written
+
+
+def _fold_failed_attempts_for_table(connection, item_table, media_type, join_column):
+    rows_by_item = {}
+    for row in connection.execute(
+        sa.text(
+            "SELECT media_id, language, initial_attempt_at, latest_attempt_at "
+            f"FROM {_FAILED_ATTEMPTS_TABLE} "
+            "WHERE media_type = :media_type AND media_id IS NOT NULL "
+            "ORDER BY media_id, language"
+        ),
+        {"media_type": media_type},
+    ).mappings():
+        rows_by_item.setdefault(row["media_id"], []).append(row)
+
+    item_ids = [
+        row[0]
+        for row in connection.execute(
+            sa.text(
+                f'SELECT "{join_column}" FROM {item_table} '
+                f'WHERE "{join_column}" IS NOT NULL'
+            )
+        )
+    ]
+
+    folded_rows = 0
+    for item_id in item_ids:
+        rows = rows_by_item.get(item_id, [])
+        value = legacy_failed_attempts_value(rows)
+        if value is None:
+            continue
+        folded_rows += len(rows)
+        connection.execute(
+            sa.text(
+                f'UPDATE {item_table} SET "failedAttempts" = :attempts '
+                f'WHERE "{join_column}" = :item_id'
+            ),
+            {"attempts": value, "item_id": item_id},
+        )
+
+    logging.info(
+        "BAZARR folded %s rows from %s (%s) back into %s.failedAttempts",
+        folded_rows,
+        _FAILED_ATTEMPTS_TABLE,
+        media_type,
+        item_table,
+    )
 
 
 def restore_legacy_failed_attempts_columns(connection):
@@ -555,8 +627,7 @@ def restore_legacy_failed_attempts_columns(connection):
         if item_table not in existing_tables:
             continue
 
-        item_columns = _table_columns(connection, item_table)
-        if "failedAttempts" not in item_columns:
+        if "failedAttempts" not in _table_columns(connection, item_table):
             connection.execute(
                 sa.text(f'ALTER TABLE {item_table} ADD COLUMN "failedAttempts" TEXT')
             )
@@ -568,44 +639,8 @@ def restore_legacy_failed_attempts_columns(connection):
         if not has_split_table:
             continue
 
-        rows_by_item = {}
-        for row in connection.execute(
-            sa.text(
-                "SELECT media_id, language, initial_attempt_at, latest_attempt_at "
-                f"FROM {_FAILED_ATTEMPTS_TABLE} "
-                "WHERE media_type = :media_type ORDER BY media_id, language"
-            ),
-            {"media_type": media_type},
-        ).mappings():
-            rows_by_item.setdefault(row["media_id"], []).append(row)
-
-        item_ids = [
-            row[0]
-            for row in connection.execute(
-                sa.text(f'SELECT "{join_column}" FROM {item_table}')
-            )
-        ]
-
-        for item_id in item_ids:
-            value = legacy_failed_attempts_value(rows_by_item.get(item_id, []))
-            if value is None:
-                continue
-            connection.execute(
-                sa.text(
-                    f'UPDATE {item_table} SET "failedAttempts" = :attempts '
-                    f'WHERE "{join_column}" = :item_id'
-                ),
-                {"attempts": value, "item_id": item_id},
-            )
-
+        _fold_failed_attempts_for_table(connection, item_table, media_type, join_column)
         written.append(item_table)
-        logging.info(
-            "BAZARR folded %s rows from %s (%s) back into %s.failedAttempts",
-            sum(len(v) for v in rows_by_item.values()),
-            _FAILED_ATTEMPTS_TABLE,
-            media_type,
-            item_table,
-        )
 
     return written
 
@@ -631,9 +666,11 @@ def _retire_shared_media_state_table(
         )
         return False
 
+    # Strictly 2-valued EXISTS avoids SQL 3-valued NULL traps when a post-cutover
+    # target table holds NULL join IDs or the split table holds NULL media_type/media_id.
     matched_clauses = [
-        f"(media_type = '{media_type}' AND media_id IN "
-        f'(SELECT "{join_column}" FROM {item_table}))'
+        f"(media_type IS NOT NULL AND media_type = '{media_type}' AND EXISTS ("
+        f'SELECT 1 FROM {item_table} WHERE {item_table}."{join_column}" = {split_table}.media_id))'
         for item_table, media_type, join_column in present_targets
     ]
     orphan_clause = f"NOT ({' OR '.join(matched_clauses)})"

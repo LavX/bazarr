@@ -1613,12 +1613,48 @@ def test_upstream_1_6_3_database_migrates_cleanly_to_head(tmp_path, monkeypatch)
     assert ep_rows[303] == (None, None)
     assert movie_row == ("['en']", "[['en', 1700000500.0]]")
 
+    # Verify Bazarr+ inserts succeed against tables carrying upstream's extra
+    # NOT NULL DEFAULT columns (profileType, missing_subtitles_calculated).
+    with engine.begin() as connection:
+        sonarr_instance_id = connection.execute(
+            sa.text(
+                'SELECT arr_instance_id FROM table_shows WHERE "sonarrSeriesId" = 201'
+            )
+        ).scalar()
+        radarr_instance_id = connection.execute(
+            sa.text('SELECT arr_instance_id FROM table_movies WHERE "radarrId" = 101')
+        ).scalar()
+        connection.execute(
+            sa.text(
+                'INSERT INTO table_languages_profiles ("profileId", name, items) '
+                "VALUES (9, 'Post-Upgrade', '[]')"
+            )
+        )
+        connection.execute(
+            sa.text(
+                'INSERT INTO table_episodes (arr_instance_id, "sonarrEpisodeId", '
+                '"sonarrSeriesId", title, path, season, episode, missing_subtitles) '
+                "VALUES (:inst, 304, 201, 'New Ep', '/tv/s05e08.mkv', 5, 8, '[]')"
+            ),
+            {"inst": sonarr_instance_id},
+        )
+        connection.execute(
+            sa.text(
+                'INSERT INTO table_movies (arr_instance_id, "radarrId", title, path, '
+                '"tmdbId", missing_subtitles) '
+                "VALUES (:inst, 102, 'Solaris', '/movies/solaris.mkv', '593', '[]')"
+            ),
+            {"inst": radarr_instance_id},
+        )
+
     engine.dispose()
 
 
 def test_orphan_rows_in_shared_upstream_tables_are_archived_before_drop(tmp_path):
     """Unmatched rows in table_missing_subtitles and table_failed_subtitle_attempts
-    are preserved in orphaned_* archive tables before the split tables are dropped."""
+    (including NULL media_type, unknown media_type, NULL media_id, and post-cutover
+    NULL join IDs in target tables) are preserved in orphaned_* archive tables
+    before the split tables are dropped."""
     from app.upstream_adoption import adopt_upstream_database
 
     engine = sa.create_engine(f"sqlite:///{tmp_path / 'orphans_163.db'}")
@@ -1628,27 +1664,31 @@ def test_orphan_rows_in_shared_upstream_tables_are_archived_before_drop(tmp_path
             connection.execute(
                 sa.text(
                     'INSERT INTO table_episodes ("sonarrEpisodeId", "sonarrSeriesId", path) '
-                    "VALUES (10, 1, '/tv/ep10.mkv')"
+                    "VALUES (10, 1, '/tv/ep10.mkv'), (NULL, 1, '/tv/null_id.mkv')"
                 )
             )
             connection.execute(
                 sa.text(
                     "CREATE TABLE table_missing_subtitles ("
-                    "id INTEGER PRIMARY KEY, media_type TEXT NOT NULL, "
-                    "media_id INTEGER NOT NULL, language TEXT NOT NULL)"
+                    "id INTEGER PRIMARY KEY, media_type TEXT, "
+                    "media_id INTEGER, language TEXT NOT NULL)"
                 )
             )
             connection.execute(
                 sa.text(
                     "INSERT INTO table_missing_subtitles (media_type, media_id, language) VALUES "
-                    "('series', 10, 'en'), ('series', 999, 'de')"
+                    "('series', 10, 'en'), "
+                    "('series', 999, 'de'), "
+                    "(NULL, 10, 'it'), "
+                    "('unknown', 10, 'pt'), "
+                    "('series', NULL, 'nl')"
                 )
             )
             connection.execute(
                 sa.text(
                     "CREATE TABLE table_failed_subtitle_attempts ("
-                    "id INTEGER PRIMARY KEY, media_type TEXT NOT NULL, "
-                    "media_id INTEGER NOT NULL, language TEXT NOT NULL, "
+                    "id INTEGER PRIMARY KEY, media_type TEXT, "
+                    "media_id INTEGER, language TEXT NOT NULL, "
                     "initial_attempt_at FLOAT NOT NULL, latest_attempt_at FLOAT NOT NULL)"
                 )
             )
@@ -1656,7 +1696,9 @@ def test_orphan_rows_in_shared_upstream_tables_are_archived_before_drop(tmp_path
                 sa.text(
                     "INSERT INTO table_failed_subtitle_attempts "
                     "(media_type, media_id, language, initial_attempt_at, latest_attempt_at) VALUES "
-                    "('series', 10, 'en', 100.0, 200.0), ('movie', 888, 'fr', 300.0, 400.0)"
+                    "('series', 10, 'en', 100.0, 200.0), "
+                    "('movie', 888, 'fr', 300.0, 400.0), "
+                    "(NULL, 10, 'es', 500.0, 600.0)"
                 )
             )
 
@@ -1672,16 +1714,76 @@ def test_orphan_rows_in_shared_upstream_tables_are_archived_before_drop(tmp_path
         with engine.connect() as connection:
             missing_orphans = connection.execute(
                 sa.text(
-                    "SELECT media_type, media_id, language FROM orphaned_table_missing_subtitles"
+                    "SELECT media_type, media_id, language "
+                    "FROM orphaned_table_missing_subtitles ORDER BY id"
                 )
             ).fetchall()
             failed_orphans = connection.execute(
                 sa.text(
-                    "SELECT media_type, media_id, language FROM orphaned_table_failed_subtitle_attempts"
+                    "SELECT media_type, media_id, language "
+                    "FROM orphaned_table_failed_subtitle_attempts ORDER BY id"
                 )
             ).fetchall()
-        assert missing_orphans == [("series", 999, "de")]
-        assert failed_orphans == [("movie", 888, "fr")]
+        assert missing_orphans == [
+            ("series", 999, "de"),
+            (None, 10, "it"),
+            ("unknown", 10, "pt"),
+            ("series", None, "nl"),
+        ]
+        assert failed_orphans == [("movie", 888, "fr"), (None, 10, "es")]
+    finally:
+        engine.dispose()
+
+
+def test_intermediate_f1d8a9c2b347_preserves_existing_missing_subtitles(tmp_path):
+    """At f1d8a9c2b347 (before 9c2f6a8d4b10), missing_subtitles still exists
+    without missing_subtitles_calculated. Rows in table_missing_subtitles are
+    folded in while items with no split rows keep their existing value."""
+    from app.upstream_adoption import adopt_upstream_database
+
+    engine = sa.create_engine(f"sqlite:///{tmp_path / 'intermediate_f1d8.db'}")
+    try:
+        _upstream_database(engine, stamp="f1d8a9c2b347")
+        with engine.begin() as connection:
+            connection.execute(
+                sa.text("ALTER TABLE table_episodes ADD COLUMN missing_subtitles TEXT")
+            )
+            connection.execute(
+                sa.text("ALTER TABLE table_movies ADD COLUMN missing_subtitles TEXT")
+            )
+            connection.execute(
+                sa.text(
+                    'INSERT INTO table_episodes ("sonarrEpisodeId", "sonarrSeriesId", path, missing_subtitles) '
+                    "VALUES (11, 1, '/tv/a.mkv', '[]'), (12, 1, '/tv/b.mkv', '[]')"
+                )
+            )
+            connection.execute(
+                sa.text(
+                    "CREATE TABLE table_missing_subtitles ("
+                    "id INTEGER PRIMARY KEY, media_type TEXT NOT NULL, "
+                    "media_id INTEGER NOT NULL, language TEXT NOT NULL)"
+                )
+            )
+            connection.execute(
+                sa.text(
+                    "INSERT INTO table_missing_subtitles (media_type, media_id, language) "
+                    "VALUES ('series', 11, 'en')"
+                )
+            )
+
+        with engine.begin() as connection:
+            adopt_upstream_database(connection)
+
+        with engine.connect() as connection:
+            rows = dict(
+                connection.execute(
+                    sa.text(
+                        'SELECT "sonarrEpisodeId", missing_subtitles FROM table_episodes'
+                    )
+                ).fetchall()
+            )
+        assert rows[11] == "['en']"
+        assert rows[12] == "[]"
     finally:
         engine.dispose()
 
@@ -1720,7 +1822,10 @@ def test_half_adopted_upstream_1_6_3_at_a3f1c7d90b21_recovers_cleanly(
         connection.execute(
             sa.text(
                 'INSERT INTO table_episodes ("sonarrEpisodeId", "sonarrSeriesId", title, path, '
-                "season, episode) VALUES (401, 201, 'Half Adopted Ep', '/tv/s01e01.mkv', 1, 1)"
+                "season, episode) VALUES "
+                "(401, 201, 'Half Adopted Missing', '/tv/s01e01.mkv', 1, 1), "
+                "(402, 201, 'Half Adopted Complete', '/tv/s01e02.mkv', 1, 2), "
+                "(403, 201, 'Half Adopted Uncalculated', '/tv/s01e03.mkv', 1, 3)"
             )
         )
         for idx in ("ix_table_episodes_wanted", "ix_table_movies_wanted"):
@@ -1732,6 +1837,18 @@ def test_half_adopted_upstream_1_6_3_at_a3f1c7d90b21_recovers_cleanly(
             connection.execute(
                 sa.text(f'ALTER TABLE {table_name} DROP COLUMN "failedAttempts"')
             )
+            connection.execute(
+                sa.text(
+                    f"ALTER TABLE {table_name} ADD COLUMN "
+                    "missing_subtitles_calculated TEXT NOT NULL DEFAULT 'false'"
+                )
+            )
+        connection.execute(
+            sa.text(
+                "UPDATE table_episodes SET missing_subtitles_calculated = 'true' "
+                'WHERE "sonarrEpisodeId" IN (401, 402)'
+            )
+        )
         connection.execute(
             sa.text(
                 "CREATE TABLE table_missing_subtitles ("
@@ -1743,6 +1860,21 @@ def test_half_adopted_upstream_1_6_3_at_a3f1c7d90b21_recovers_cleanly(
             sa.text(
                 "INSERT INTO table_missing_subtitles (media_type, media_id, language) "
                 "VALUES ('series', 401, 'es')"
+            )
+        )
+        connection.execute(
+            sa.text(
+                "CREATE TABLE table_failed_subtitle_attempts ("
+                "id INTEGER PRIMARY KEY, media_type TEXT NOT NULL, "
+                "media_id INTEGER NOT NULL, language TEXT NOT NULL, "
+                "initial_attempt_at FLOAT NOT NULL, latest_attempt_at FLOAT NOT NULL)"
+            )
+        )
+        connection.execute(
+            sa.text(
+                "INSERT INTO table_failed_subtitle_attempts "
+                "(media_type, media_id, language, initial_attempt_at, latest_attempt_at) "
+                "VALUES ('series', 401, 'es', 1700001000.0, 1700002000.0)"
             )
         )
 
@@ -1758,7 +1890,9 @@ def test_half_adopted_upstream_1_6_3_at_a3f1c7d90b21_recovers_cleanly(
 
     assert _stamp(engine) == _chain_head()
     inspector = sa.inspect(engine)
-    assert "table_missing_subtitles" not in set(inspector.get_table_names())
+    tables = set(inspector.get_table_names())
+    assert "table_missing_subtitles" not in tables
+    assert "table_failed_subtitle_attempts" not in tables
     assert "ix_table_episodes_wanted" in {
         i["name"] for i in inspector.get_indexes("table_episodes")
     }
@@ -1766,11 +1900,20 @@ def test_half_adopted_upstream_1_6_3_at_a3f1c7d90b21_recovers_cleanly(
         i["name"] for i in inspector.get_indexes("table_movies")
     }
     with engine.connect() as connection:
-        missing = connection.execute(
-            sa.text(
-                'SELECT missing_subtitles FROM table_episodes WHERE "sonarrEpisodeId" = 401'
-            )
-        ).scalar()
-    assert missing == "['es']"
+        ep_rows = {
+            r[0]: (r[1], r[2])
+            for r in connection.execute(
+                sa.text(
+                    'SELECT "sonarrEpisodeId", missing_subtitles, "failedAttempts" '
+                    'FROM table_episodes ORDER BY "sonarrEpisodeId"'
+                )
+            ).fetchall()
+        }
+    assert ep_rows[401] == (
+        "['es']",
+        "[['es', 1700001000.0], ['es', 1700002000.0]]",
+    )
+    assert ep_rows[402] == ("[]", None)
+    assert ep_rows[403] == (None, None)
 
     engine.dispose()

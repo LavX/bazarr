@@ -322,3 +322,121 @@ def test_an_index_that_cannot_be_built_does_not_undo_the_column_repair(pg_engine
 
     with pg_engine.begin() as connection:
         connection.execute(sa.text("DROP TABLE IF EXISTS probe_repair"))
+
+
+def test_upstream_1_6_3_shared_tables_fold_and_archive_on_postgres(pg_engine):
+    """Native PostgreSQL coverage for upstream 1.6.3 (3b8e5d1a7f20):
+    native BOOLEAN missing_subtitles_calculated, quoted "failedAttempts" DDL,
+    folding both shared tables, and archiving unmatched rows with EXISTS."""
+    from app.upstream_adoption import adopt_upstream_database
+
+    _upstream_shape(pg_engine, stamp="3b8e5d1a7f20")
+    with pg_engine.begin() as connection:
+        connection.execute(
+            sa.text(
+                "ALTER TABLE table_episodes "
+                "ADD COLUMN missing_subtitles_calculated BOOLEAN NOT NULL DEFAULT FALSE"
+            )
+        )
+        connection.execute(
+            sa.text(
+                "ALTER TABLE table_movies "
+                "ADD COLUMN missing_subtitles_calculated BOOLEAN NOT NULL DEFAULT FALSE"
+            )
+        )
+        connection.execute(
+            sa.text(
+                'INSERT INTO table_episodes ("sonarrEpisodeId", "sonarrSeriesId", path, '
+                "missing_subtitles_calculated) VALUES "
+                "(11, 1, '/tv/ep11.mkv', TRUE), "
+                "(12, 1, '/tv/ep12.mkv', TRUE), "
+                "(13, 1, '/tv/ep13.mkv', FALSE)"
+            )
+        )
+        connection.execute(
+            sa.text(
+                'INSERT INTO table_movies ("radarrId", path, missing_subtitles_calculated) '
+                "VALUES (21, '/movies/m21.mkv', TRUE)"
+            )
+        )
+        connection.execute(
+            sa.text(
+                "CREATE TABLE table_missing_subtitles ("
+                "id SERIAL PRIMARY KEY, media_type TEXT, "
+                "media_id INTEGER, language TEXT NOT NULL)"
+            )
+        )
+        connection.execute(
+            sa.text(
+                "INSERT INTO table_missing_subtitles (media_type, media_id, language) VALUES "
+                "('series', 11, 'en'), ('series', 11, 'hu'), "
+                "('movie', 21, 'en'), ('series', 999, 'de'), (NULL, 11, 'fr')"
+            )
+        )
+        connection.execute(
+            sa.text(
+                "CREATE TABLE table_failed_subtitle_attempts ("
+                "id SERIAL PRIMARY KEY, media_type TEXT, "
+                "media_id INTEGER, language TEXT NOT NULL, "
+                "initial_attempt_at DOUBLE PRECISION NOT NULL, "
+                "latest_attempt_at DOUBLE PRECISION NOT NULL)"
+            )
+        )
+        connection.execute(
+            sa.text(
+                "INSERT INTO table_failed_subtitle_attempts "
+                "(media_type, media_id, language, initial_attempt_at, latest_attempt_at) VALUES "
+                "('series', 11, 'hu', 1700000000.0, 1700086400.0), "
+                "('movie', 21, 'en', 1700000500.0, 1700000500.0), "
+                "('movie', 888, 'es', 1700000900.0, 1700000900.0)"
+            )
+        )
+
+    with pg_engine.begin() as connection:
+        adopted = adopt_upstream_database(connection)
+    assert adopted == "309dc062d2e4"
+
+    tables = set(sa.inspect(pg_engine).get_table_names())
+    assert "table_missing_subtitles" not in tables
+    assert "table_failed_subtitle_attempts" not in tables
+    assert "orphaned_table_missing_subtitles" in tables
+    assert "orphaned_table_failed_subtitle_attempts" in tables
+
+    with pg_engine.connect() as connection:
+        ep_rows = {
+            r[0]: (r[1], r[2])
+            for r in connection.execute(
+                sa.text(
+                    'SELECT "sonarrEpisodeId", missing_subtitles, "failedAttempts" '
+                    'FROM table_episodes ORDER BY "sonarrEpisodeId"'
+                )
+            ).fetchall()
+        }
+        movie_row = connection.execute(
+            sa.text(
+                'SELECT missing_subtitles, "failedAttempts" FROM table_movies '
+                'WHERE "radarrId" = 21'
+            )
+        ).fetchone()
+        missing_orphans = connection.execute(
+            sa.text(
+                "SELECT media_type, media_id, language "
+                "FROM orphaned_table_missing_subtitles ORDER BY id"
+            )
+        ).fetchall()
+        failed_orphans = connection.execute(
+            sa.text(
+                "SELECT media_type, media_id, language "
+                "FROM orphaned_table_failed_subtitle_attempts ORDER BY id"
+            )
+        ).fetchall()
+
+    assert ep_rows[11] == (
+        "['en', 'hu']",
+        "[['hu', 1700000000.0], ['hu', 1700086400.0]]",
+    )
+    assert ep_rows[12] == ("[]", None)
+    assert ep_rows[13] == (None, None)
+    assert movie_row == ("['en']", "[['en', 1700000500.0]]")
+    assert missing_orphans == [("series", 999, "de"), (None, 11, "fr")]
+    assert failed_orphans == [("movie", 888, "es")]
