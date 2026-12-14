@@ -51,6 +51,9 @@ function waitForPluginJob(
   jobId: Parameters<typeof waitForJob>[1],
 ) {
   void client.invalidateQueries({ queryKey: [...pluginsKey, QueryKeys.Jobs] });
+  void client.invalidateQueries({
+    queryKey: [QueryKeys.System, QueryKeys.Jobs],
+  });
   return waitForJob(client, jobId);
 }
 
@@ -260,7 +263,11 @@ export function usePluginCheckUpdates() {
  */
 export function usePluginInstall({
   inlineErrors = false,
-}: { inlineErrors?: boolean } = {}) {
+  onJobQueued,
+}: {
+  inlineErrors?: boolean;
+  onJobQueued?: (jobId: number) => void;
+} = {}) {
   const client = useQueryClient();
   const refresh = useRefreshAfterChange();
   return useMutation({
@@ -269,6 +276,9 @@ export function usePluginInstall({
       inlineErrors,
       async (request: PluginInstallRequest) => {
         const { job_id: jobId } = await api.plugins.install(request);
+        if (typeof jobId === "number") {
+          onJobQueued?.(jobId);
+        }
         await waitForPluginJob(client, jobId);
       },
     ),
@@ -278,7 +288,11 @@ export function usePluginInstall({
 
 export function usePluginInstallLocal({
   inlineErrors = false,
-}: { inlineErrors?: boolean } = {}) {
+  onJobQueued,
+}: {
+  inlineErrors?: boolean;
+  onJobQueued?: (jobId: number) => void;
+} = {}) {
   const client = useQueryClient();
   const refresh = useRefreshAfterChange();
   return useMutation({
@@ -287,6 +301,9 @@ export function usePluginInstallLocal({
       inlineErrors,
       async ({ file, consent }: { file: File; consent?: string }) => {
         const { job_id: jobId } = await api.plugins.installLocal(file, consent);
+        if (typeof jobId === "number") {
+          onJobQueued?.(jobId);
+        }
         await waitForPluginJob(client, jobId);
       },
     ),
@@ -296,7 +313,11 @@ export function usePluginInstallLocal({
 
 export function usePluginApplyUpdate({
   inlineErrors = false,
-}: { inlineErrors?: boolean } = {}) {
+  onJobQueued,
+}: {
+  inlineErrors?: boolean;
+  onJobQueued?: (jobId: number) => void;
+} = {}) {
   const client = useQueryClient();
   const refresh = useRefreshAfterChange();
   return useMutation({
@@ -305,6 +326,9 @@ export function usePluginApplyUpdate({
       inlineErrors,
       async (request: PluginUpdateApplyRequest) => {
         const { job_id: jobId } = await api.plugins.applyUpdate(request);
+        if (typeof jobId === "number") {
+          onJobQueued?.(jobId);
+        }
         await waitForPluginJob(client, jobId);
       },
     ),

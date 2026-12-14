@@ -1,7 +1,16 @@
 import { FunctionComponent, useRef, useState } from "react";
-import { Alert, Button, Group, Modal, Skeleton, Stack } from "@mantine/core";
+import {
+  Alert,
+  Button,
+  Group,
+  Modal,
+  Progress,
+  Skeleton,
+  Stack,
+  Text,
+} from "@mantine/core";
 import { showNotification } from "@mantine/notifications";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   CONSENT,
   usePluginApplyUpdate,
@@ -15,6 +24,8 @@ import {
   usePluginUpdateConsent,
 } from "@/apis/hooks/plugins";
 import { QueryKeys } from "@/apis/queries/keys";
+import api from "@/apis/raw";
+import { withInlineErrors } from "@/apis/raw/inlineWrites";
 import type { PluginRollbackResult } from "@/apis/raw/plugins";
 import { useGatedAction } from "@/components/modals/PasswordConfirmModal";
 import { notification } from "@/modules/notification";
@@ -110,10 +121,46 @@ const PluginConsent: FunctionComponent<PluginConsentProps> = ({
 }) => {
   const client = useQueryClient();
   const runGated = useGatedAction();
-  const install = usePluginInstall({ inlineErrors: true });
-  const installLocal = usePluginInstallLocal({ inlineErrors: true });
-  const applyUpdate = usePluginApplyUpdate({ inlineErrors: true });
+  const [activeJobId, setActiveJobId] = useState<number | null>(null);
+  const runIdRef = useRef(0);
+  const onJobQueued = (jobId: number) => {
+    setActiveJobId(jobId);
+  };
+  const install = usePluginInstall({ inlineErrors: true, onJobQueued });
+  const installLocal = usePluginInstallLocal({
+    inlineErrors: true,
+    onJobQueued,
+  });
+  const applyUpdate = usePluginApplyUpdate({ inlineErrors: true, onJobQueued });
   const rollback = usePluginRollback();
+
+  const jobsQuery = useQuery({
+    queryKey: [QueryKeys.System, QueryKeys.Jobs],
+    queryFn: () => withInlineErrors(() => api.system.jobs()),
+    enabled: activeJobId !== null,
+    refetchInterval: 1500,
+    retry: false,
+  });
+  const activeJob =
+    activeJobId !== null
+      ? (jobsQuery.data ?? []).find((job) => job.job_id === activeJobId)
+      : undefined;
+  const activePercent =
+    activeJob &&
+    activeJob.is_progress &&
+    Number.isFinite(activeJob.progress_max) &&
+    activeJob.progress_max > 0 &&
+    Number.isFinite(activeJob.progress_value)
+      ? Math.max(
+          0,
+          Math.min(
+            100,
+            Math.round(
+              (activeJob.progress_value / activeJob.progress_max) * 100,
+            ),
+          ),
+        )
+      : null;
   // The dialog keeps showing what it was asked about while it fades out.
   const shown = useRef(target);
   if (target) {
@@ -157,7 +204,15 @@ const PluginConsent: FunctionComponent<PluginConsentProps> = ({
 
   const close = () => {
     setProblem("");
+    setActiveJobId(null);
     onClose();
+  };
+
+  const runInBackground = () => {
+    runIdRef.current += 1;
+    running.current = false;
+    setBusy(false);
+    close();
   };
 
   const summaryData = installing
@@ -198,8 +253,11 @@ const PluginConsent: FunctionComponent<PluginConsentProps> = ({
     if (!target || !ready || running.current) {
       return;
     }
+    const thisRun = runIdRef.current + 1;
+    runIdRef.current = thisRun;
     running.current = true;
     setBusy(true);
+    setActiveJobId(null);
     setProblem("");
     let rollbackResult: PluginRollbackResult | undefined;
     const send = async () => {
@@ -268,8 +326,13 @@ const PluginConsent: FunctionComponent<PluginConsentProps> = ({
         );
       }
       onDone?.(target);
-      close();
+      if (runIdRef.current === thisRun) {
+        close();
+      }
     } catch (error) {
+      if (runIdRef.current !== thisRun) {
+        return;
+      }
       // A refusal can come twice. An install is refused at the request with a 409. An update is
       // accepted and then refused by its job, and an install is checked again when its job starts.
       // Either way what was shown may no longer be what the action would add, so the set and its
@@ -288,8 +351,11 @@ const PluginConsent: FunctionComponent<PluginConsentProps> = ({
       }
       setProblem(reasonOf(error) || FAILED[wordingOf(target)]);
     } finally {
-      running.current = false;
-      setBusy(false);
+      if (runIdRef.current === thisRun) {
+        running.current = false;
+        setBusy(false);
+        setActiveJobId(null);
+      }
     }
   };
 
@@ -408,15 +474,35 @@ const PluginConsent: FunctionComponent<PluginConsentProps> = ({
               )}
             </div>
           )}
+          {busy && activeJobId !== null && (
+            <Stack gap={4} role="status" aria-live="polite">
+              <Progress
+                value={activePercent ?? 100}
+                animated
+                size="sm"
+                aria-label={activeJob?.progress_message || "Running in Jobs"}
+              />
+              <Text size="xs" c="dimmed">
+                {activeJob?.progress_message ||
+                  "Running in Jobs. You can continue in the background and track progress in the Jobs drawer."}
+              </Text>
+            </Stack>
+          )}
           {problem && (
             <Alert color="red" role="alert">
               {problem}
             </Alert>
           )}
           <Group justify="flex-end">
-            <Button variant="default" onClick={close} disabled={busy}>
-              Cancel
-            </Button>
+            {busy && activeJobId !== null ? (
+              <Button variant="default" onClick={runInBackground}>
+                Run in background
+              </Button>
+            ) : (
+              <Button variant="default" onClick={close} disabled={busy}>
+                Cancel
+              </Button>
+            )}
             {query.isError ? (
               <Button
                 variant="default"

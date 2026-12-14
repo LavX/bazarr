@@ -1,5 +1,5 @@
 import { FunctionComponent, useState } from "react";
-import { Button, Group, Stack, TextInput } from "@mantine/core";
+import { Button, Group, Progress, Stack, TextInput } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import { usePluginAction } from "@/apis/hooks/pluginSettings";
 import type {
@@ -9,6 +9,7 @@ import type {
 } from "@/apis/raw/pluginSettings";
 import { Message } from "@/pages/Settings/components";
 import { extractErrorMessage, formatBytes } from "./schema";
+import { useTrackedPluginJob } from "./useTrackedPluginJob";
 
 interface SectionActionProps {
   pluginId: string;
@@ -39,6 +40,7 @@ export const SectionAction: FunctionComponent<SectionActionProps> = ({
   onDone,
 }) => {
   const mutation = usePluginAction(pluginId);
+  const trackedJob = useTrackedPluginJob({ onDone });
   const inputs = action.inputs ?? [];
   const [values, setValues] = useState<Record<string, string>>({});
 
@@ -58,13 +60,30 @@ export const SectionAction: FunctionComponent<SectionActionProps> = ({
         params[input.key] = value;
       }
     });
+    const runAsync = Boolean(action.heavy || action.network);
     mutation.mutate(
       {
         actionId: action.id,
-        payload: { ...buildDraft(), params },
+        payload: {
+          ...buildDraft(),
+          params,
+          ...(runAsync ? { async: true } : {}),
+        },
       },
       {
         onSuccess: (result) => {
+          if (result?.queued && typeof result.job_id === "number") {
+            trackedJob.track(result.job_id, action);
+            notifications.show({
+              title: `${action.label} Started`,
+              message:
+                result.message ||
+                "Running in Jobs. Track live progress or stop it in the Jobs drawer.",
+              color: "blue",
+            });
+            setValues({});
+            return;
+          }
           const size = formatBytes(result?.size_bytes);
           notifications.show({
             title: `${action.label} Finished`,
@@ -90,13 +109,14 @@ export const SectionAction: FunctionComponent<SectionActionProps> = ({
     );
   };
 
+  const busy = mutation.isPending || trackedJob.active;
   const button = (
     <Button
       size={inputs.length > 0 ? "sm" : "xs"}
       variant="default"
       onClick={run}
-      loading={mutation.isPending}
-      disabled={disabled || mutation.isPending || !ready}
+      loading={busy}
+      disabled={disabled || busy || !ready}
     >
       {action.label}
     </Button>
@@ -124,6 +144,17 @@ export const SectionAction: FunctionComponent<SectionActionProps> = ({
         </Group>
       ) : (
         <Group>{button}</Group>
+      )}
+      {trackedJob.active && (
+        <Stack gap={4}>
+          <Progress
+            value={trackedJob.percent ?? 100}
+            animated
+            size="sm"
+            aria-label={trackedJob.message}
+          />
+          <Message>{trackedJob.message}</Message>
+        </Stack>
       )}
       {action.description && <Message>{action.description}</Message>}
     </Stack>

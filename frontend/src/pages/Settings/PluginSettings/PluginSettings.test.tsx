@@ -981,4 +981,164 @@ describe("Schema-driven plugin settings", () => {
     ).toBeVisible();
     expect(testCalls).toBe(2);
   }, 15000);
+
+  it("hides GPU setup help when a healthy container fails with an unrelated error, and shows it for GPU errors", async () => {
+    let errorMessage = "cancelled";
+    const readyStatus: LinkedServices = {
+      capability: "acme_gpu.v1",
+      managed_containers_available: true,
+      managed_containers_reason: "",
+      services: [
+        {
+          id: "acme_gpu",
+          name: "Acme GPU",
+          version: "0.9.1",
+          installed: true,
+          enabled: true,
+          active: true,
+          ready: true,
+          image_present: true,
+          gpu_help: "Install the NVIDIA Container Toolkit on the Docker host.",
+          prepare: {
+            service_id: "acme_gpu",
+            phase: "ready",
+            image_present: true,
+            downloaded_bytes: 0,
+            total_bytes: 0,
+            percent: 100,
+            layers_done: 0,
+            layers_total: 0,
+            message: "Container is running and healthy.",
+            error: "",
+            updated_at: 0,
+          },
+        },
+      ],
+    };
+    server.use(
+      http.get(settingsUrl, () =>
+        HttpResponse.json({
+          data: payload({
+            config: { mode: "managed", service_id: "acme_gpu", model: "m" },
+            linked_services: readyStatus,
+          }),
+        }),
+      ),
+      http.post(actionUrl("service_status"), () =>
+        HttpResponse.json({ data: readyStatus }),
+      ),
+      http.post(`/api/plugins/${PLUGIN}/test`, () =>
+        HttpResponse.json({ message: errorMessage }, { status: 499 }),
+      ),
+    );
+
+    const user = userEvent.setup();
+    customRender(<PluginSettingsView pluginId={PLUGIN} />);
+
+    const testButton = await screen.findByRole("button", {
+      name: /Test Acme/i,
+    });
+    await user.click(testButton);
+    expect(await screen.findByText("cancelled")).toBeVisible();
+    expect(
+      screen.queryByText(/Install the NVIDIA Container Toolkit/i),
+    ).not.toBeInTheDocument();
+
+    errorMessage = "Docker runtime nvidia not available";
+    await user.click(testButton);
+    expect(
+      await screen.findByText("Docker runtime nvidia not available"),
+    ).toBeVisible();
+    expect(
+      screen.getByText(/Install the NVIDIA Container Toolkit/i),
+    ).toBeVisible();
+  });
+
+  it("queues heavy model downloads in Jobs, displays live progress, and refreshes on completion", async () => {
+    let jobStatus: "running" | "completed" = "running";
+    let sentAsync: boolean | undefined;
+    let optionsCalls = 0;
+    const heavyPage: PluginSettingsPageSchema = {
+      ...ACME_PAGE,
+      actions: (ACME_PAGE.actions ?? []).map((act) =>
+        act.id === "download_model"
+          ? { ...act, heavy: true, network: true }
+          : act,
+      ),
+    };
+    server.use(
+      http.get(settingsUrl, () =>
+        HttpResponse.json({
+          data: payload({ settings_page: heavyPage }),
+        }),
+      ),
+      http.post(actionUrl("download_model"), async ({ request }) => {
+        const body = (await request.json()) as { async?: boolean };
+        sentAsync = body.async;
+        return HttpResponse.json(
+          {
+            data: {
+              ok: true,
+              queued: true,
+              job_id: 901,
+              message: "Download Model started in Jobs.",
+            },
+          },
+          { status: 202 },
+        );
+      }),
+      http.get("/api/system/jobs", () =>
+        HttpResponse.json({
+          data: [
+            {
+              job_id: 901,
+              job_name: "Acme Transcriber: Download Model (tiny)",
+              status: jobStatus,
+              is_progress: true,
+              progress_value: jobStatus === "completed" ? 100 : 42,
+              progress_max: 100,
+              progress_message:
+                jobStatus === "completed"
+                  ? "Model tiny downloaded."
+                  : "Downloading tiny (42%)",
+            },
+          ],
+        }),
+      ),
+      http.get("/api/system/jobs/result", () =>
+        HttpResponse.json({
+          job_id: 901,
+          status: "completed",
+          result: {
+            ok: true,
+            value: "tiny",
+            message: "Model tiny downloaded.",
+            size_bytes: 1024,
+          },
+        }),
+      ),
+      http.post(`/api/plugins/${PLUGIN}/options`, () => {
+        optionsCalls += 1;
+        return HttpResponse.json({
+          data: [{ value: "tiny", label: "Tiny", downloaded: true }],
+        });
+      }),
+    );
+
+    const user = userEvent.setup();
+    customRender(<PluginSettingsView pluginId={PLUGIN} />);
+
+    const downloadBtn = await screen.findByRole("button", {
+      name: /Download Model/i,
+    });
+    await user.click(downloadBtn);
+
+    expect(sentAsync).toBe(true);
+    expect(await screen.findByText("Downloading tiny (42%)")).toBeVisible();
+
+    jobStatus = "completed";
+    await waitFor(() => expect(optionsCalls).toBeGreaterThan(0), {
+      timeout: 5000,
+    });
+  }, 10000);
 });

@@ -30,6 +30,7 @@ import {
   useTestPluginSettings,
 } from "@/apis/hooks/pluginSettings";
 import type {
+  LinkedServiceInfo,
   PluginActionResult,
   PluginFieldOption,
   PluginFieldValue,
@@ -109,6 +110,22 @@ function flagValues(flags: PluginHostFlags | null): Record<string, boolean> {
 
 function isNumeric(field: PluginSettingsField) {
   return field.type === "integer" || field.type === "number";
+}
+
+const GPU_OR_CONTAINER_ERROR_RE =
+  /\b(nvidia|cuda|vulkan|dri|gpu|docker|runtime|container|device|socket|image|pull)\b/i;
+
+function shouldShowGpuHelp(
+  service: LinkedServiceInfo | undefined,
+  error: string | null,
+): boolean {
+  if (!service || (!service.gpu_help && !service.help_url)) {
+    return false;
+  }
+  if (!service.ready) {
+    return true;
+  }
+  return Boolean(error && GPU_OR_CONTAINER_ERROR_RE.test(error));
 }
 
 /** Splits visible fields into rows, putting consecutive number inputs side by side. */
@@ -672,7 +689,7 @@ export const PluginSettingsForm: FunctionComponent<PluginSettingsFormProps> = ({
             <Text size="sm">{testError}</Text>
             {serviceModeActive &&
               activeService &&
-              (activeService.gpu_help || activeService.help_url) && (
+              shouldShowGpuHelp(activeService, testError) && (
                 <HelpTip
                   text={activeService.gpu_help ?? ""}
                   url={activeService.help_url}

@@ -2084,3 +2084,192 @@ def test_stop_ends_a_series_scan_between_episodes(queue, monkeypatch):
 
     assert job["status"] == "cancelled"
     assert scanned == ["/tv/e0.mkv", "/tv/e1.mkv"]
+
+
+def test_plugin_install_job_reports_determinate_step_progress(queue, monkeypatch):
+    from provider_hub import jobs as hub_jobs
+    from provider_hub import service
+
+    seen_progress = []
+
+    def fake_install(*_args, checkpoint=None, **_kwargs):
+        assert checkpoint is not None
+        checkpoint("Downloading plugin")
+        running = queue.jobs_running_queue[0]
+        seen_progress.append(
+            (
+                running.is_progress,
+                running.progress_value,
+                running.progress_max,
+                running.progress_message,
+            )
+        )
+        checkpoint("Installing dependencies")
+        seen_progress.append(
+            (
+                running.is_progress,
+                running.progress_value,
+                running.progress_max,
+                running.progress_message,
+            )
+        )
+        return {"provider_id": "examplehub", "active_version": "1.0.0"}
+
+    monkeypatch.setattr(service, "install_catalog_entry", fake_install)
+    job_id = hub_jobs.queue_install(*EXAMPLE_ENTRY)
+    [queued] = pending(queue)
+    assert queued.job_id == job_id
+    assert queued.is_progress is True
+    assert queued.progress_max == hub_jobs._INSTALL_STEPS
+
+    done = run_next(queue)
+    assert done["status"] == "completed"
+    assert done["progress_value"] == done["progress_max"]
+    assert seen_progress == [
+        (True, 1, hub_jobs._INSTALL_STEPS, "Downloading plugin"),
+        (True, 2, hub_jobs._INSTALL_STEPS, "Installing dependencies"),
+    ]
+
+
+def test_prepare_service_job_tracks_pull_progress_and_cancels(queue, monkeypatch):
+    from provider_hub import jobs as hub_jobs
+    from provider_hub import managed_services
+
+    monkeypatch.setattr(hub_jobs, "_PREPARE_POLL_INTERVAL", 0.0)
+    states = iter(
+        [
+            {
+                "id": "whisper_gpu_cuda",
+                "ready": False,
+                "prepare": {
+                    "phase": "pulling",
+                    "percent": 40,
+                    "message": "Pulling layer 2/5",
+                },
+            },
+            {
+                "id": "whisper_gpu_cuda",
+                "ready": True,
+                "prepare": {
+                    "phase": "ready",
+                    "percent": 100,
+                    "message": "Container is running and healthy.",
+                },
+            },
+        ]
+    )
+    monkeypatch.setattr(
+        managed_services,
+        "prepare_managed_service",
+        lambda _sid: next(states),
+    )
+    monkeypatch.setattr(
+        managed_services,
+        "get_managed_service_status",
+        lambda _sid, include_image_inspect=False: next(states),
+    )
+
+    job_id = hub_jobs.queue_prepare_service("whisper_gpu_cuda", name="Whisper GPU")
+    done = run_next(queue)
+    assert done["job_id"] == job_id
+    assert done["status"] == "completed"
+    assert done["is_progress"] is True
+    assert done["progress_value"] == 100
+    assert done["progress_max"] == 100
+    assert "healthy" in done["progress_message"]
+
+    # Stopping the job cancels the underlying managed service prepare.
+    cancelled_ids = []
+    monkeypatch.setattr(
+        managed_services,
+        "prepare_managed_service",
+        lambda _sid: {
+            "id": "whisper_gpu_cuda",
+            "ready": False,
+            "prepare": {"phase": "pulling", "percent": 15, "message": "Pulling image"},
+        },
+    )
+
+    def poll_and_stop(_sid, include_image_inspect=False):
+        queue.cancel_running_job(queue.jobs_running_queue[0].job_id)
+        return {
+            "id": "whisper_gpu_cuda",
+            "ready": False,
+            "prepare": {"phase": "pulling", "percent": 20, "message": "Pulling image"},
+        }
+
+    monkeypatch.setattr(managed_services, "get_managed_service_status", poll_and_stop)
+    monkeypatch.setattr(
+        managed_services,
+        "invalidate_managed_service_prepare",
+        lambda sid, cancel=False: cancelled_ids.append((sid, cancel)),
+    )
+
+    hub_jobs.queue_prepare_service("whisper_gpu_cuda", name="Whisper GPU")
+    stopped = run_next(queue)
+    assert stopped["status"] == "cancelled"
+    assert cancelled_ids == [("whisper_gpu_cuda", True)]
+
+
+def test_async_heavy_plugin_action_queues_job_with_progress_and_result(
+    queue, monkeypatch
+):
+    from flask_restx import Api
+    from api.plugins.plugins import api_ns_plugins
+    from provider_hub import plugin_host
+    from provider_hub import settings_schema as schema
+
+    fake_action = schema.ActionSpec(
+        id="download_model",
+        op="download_model",
+        label="Download Model",
+        heavy=True,
+        network=True,
+    )
+    fake_ctx = SimpleNamespace(plugin_id="whisper", name="WhisperAI")
+
+    monkeypatch.setattr(
+        plugin_host,
+        "prepare_plugin_action_job",
+        lambda pid, aid, payload: (fake_ctx, fake_action),
+    )
+
+    def fake_run(pid, aid, payload=None, *, on_progress=None, cancel_check=None):
+        assert pid == "whisper" and aid == "download_model"
+        assert "secrets" not in (payload or {})
+        assert on_progress is not None and cancel_check is not None
+        on_progress({"percent": 55, "message": "Downloading large-v3-turbo (55%)"})
+        return {
+            "ok": True,
+            "value": "large-v3-turbo",
+            "message": "Model ready",
+            "size_bytes": 512,
+        }
+
+    monkeypatch.setattr(plugin_host, "run_plugin_action", fake_run)
+
+    app = Flask(__name__)
+    api = Api(app)
+    api.add_namespace(api_ns_plugins, "/api/")
+    monkeypatch.setattr("api.utils.settings.auth.apikey", "test-key")
+    resp = app.test_client().post(
+        "/api/plugins/whisper/actions/download_model",
+        headers={"X-API-KEY": "test-key"},
+        json={"async": True, "field": "model", "value": "large-v3-turbo", "config": {}},
+    )
+    assert resp.status_code == 202
+    body = resp.get_json()["data"]
+    assert body["queued"] is True
+    job_id = body["job_id"]
+    [queued] = pending(queue)
+    assert queued.job_id == job_id
+    assert queued.is_progress is True
+    assert queued.job_name == "WhisperAI: Download Model (large-v3-turbo)"
+
+    done = run_next(queue)
+    assert done["status"] == "completed"
+    assert done["progress_value"] == 100
+    assert done["progress_message"] == "Model ready"
+    published = queue.get_job_result(job_id)
+    assert published["result"]["value"] == "large-v3-turbo"
+    assert published["result"]["size_bytes"] == 512

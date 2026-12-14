@@ -223,10 +223,13 @@ export interface PluginActionPayload extends Partial<PluginSettingsDraft> {
   value?: PluginFieldValue;
   params?: Record<string, PluginFieldValue>;
   service_id?: string;
+  async?: boolean;
 }
 
 export interface PluginActionResult {
   ok?: boolean;
+  queued?: boolean;
+  job_id?: number;
   message?: string;
   value?: string;
   size_bytes?: number | null;

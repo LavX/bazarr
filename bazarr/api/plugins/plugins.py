@@ -766,6 +766,7 @@ class PluginSettingsOptions(Resource):
 class PluginSettingsAction(Resource):
     @authenticate
     @api_ns_plugins.response(200, "Success")
+    @api_ns_plugins.response(202, "Action queued as a job")
     @api_ns_plugins.response(400, "Invalid action input")
     @api_ns_plugins.response(401, "Not Authenticated")
     @api_ns_plugins.response(404, "Plugin, settings page or action not found")
@@ -775,4 +776,49 @@ class PluginSettingsAction(Resource):
         payload = _json_body(required=False)
         if payload is None:
             return _bad_body()
+        want_async = payload.get("async") is True or request.args.get("async") in (
+            "1",
+            "true",
+        )
+        raw_secrets = payload.get("secrets")
+        has_draft_secrets = isinstance(raw_secrets, dict) and any(
+            isinstance(v, str) and v.strip() for v in raw_secrets.values()
+        )
+        if (
+            want_async
+            and action_id not in plugin_host.SERVICE_ACTIONS
+            and not has_draft_secrets
+        ):
+            try:
+                ctx, action = plugin_host.prepare_plugin_action_job(
+                    plugin_id, action_id, payload
+                )
+            except plugin_host.PluginHostError as error:
+                return {
+                    "message": error.message,
+                    "code": error.code,
+                    "field_errors": error.field_errors,
+                }, error.status_code
+            except ValueError as error:
+                return {
+                    "message": str(error),
+                    "code": "invalid_config",
+                    "field_errors": dict(getattr(error, "field_errors", {}) or {}),
+                }, 400
+            if action.heavy or action.network:
+                job_id = hub_jobs.queue_plugin_action(
+                    plugin_id,
+                    action_id,
+                    payload,
+                    label=action.label,
+                    plugin_name=ctx.name,
+                )
+                return {
+                    "data": {
+                        "ok": True,
+                        "queued": True,
+                        "job_id": job_id,
+                        "message": f"{action.label} started in Jobs.",
+                    }
+                }, 202
         return _host_call(plugin_host.run_plugin_action, plugin_id, action_id, payload)

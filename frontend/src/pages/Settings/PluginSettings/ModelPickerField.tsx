@@ -5,7 +5,14 @@ import {
   useMemo,
   useRef,
 } from "react";
-import { Autocomplete, Button, Group, Select, Stack } from "@mantine/core";
+import {
+  Autocomplete,
+  Button,
+  Group,
+  Progress,
+  Select,
+  Stack,
+} from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import {
   faDownload,
@@ -27,6 +34,7 @@ import type {
 } from "@/apis/raw/pluginSettings";
 import { Message } from "@/pages/Settings/components";
 import { extractErrorMessage, formatBytes, mergeOptions } from "./schema";
+import { useTrackedPluginJob } from "./useTrackedPluginJob";
 
 interface ModelPickerFieldProps {
   pluginId: string;
@@ -64,6 +72,7 @@ export const ModelPickerField: FunctionComponent<ModelPickerFieldProps> = ({
 }) => {
   const optionsMutation = usePluginFieldOptions(pluginId);
   const actionMutation = usePluginAction(pluginId);
+  const trackedJob = useTrackedPluginJob({ onDone: onActionDone });
   const current = typeof value === "string" ? value : "";
   const effective =
     current || (typeof field.default === "string" ? field.default : "");
@@ -199,13 +208,30 @@ export const ModelPickerField: FunctionComponent<ModelPickerFieldProps> = ({
   const runAction = useCallback(
     (action: PluginSettingsAction, verb: string) => {
       const target = effective;
+      const runAsync = Boolean(action.heavy || action.network);
       actionMutation.mutate(
         {
           actionId: action.id,
-          payload: { ...buildDraft(), field: field.key, value: target },
+          payload: {
+            ...buildDraft(),
+            field: field.key,
+            value: target,
+            ...(runAsync ? { async: true } : {}),
+          },
         },
         {
           onSuccess: (result) => {
+            if (result?.queued && typeof result.job_id === "number") {
+              trackedJob.track(result.job_id, action, verb, target);
+              notifications.show({
+                title: `${action.label} Started`,
+                message:
+                  result.message ||
+                  `Running "${target}" in Jobs. Track progress or stop it in the Jobs drawer.`,
+                color: "blue",
+              });
+              return;
+            }
             const size = formatBytes(result?.size_bytes);
             notifications.show({
               title: `${action.label} Finished`,
@@ -229,14 +255,22 @@ export const ModelPickerField: FunctionComponent<ModelPickerFieldProps> = ({
         },
       );
     },
-    [actionMutation, buildDraft, effective, field.key, onActionDone],
+    [
+      actionMutation,
+      buildDraft,
+      effective,
+      field.key,
+      onActionDone,
+      trackedJob,
+    ],
   );
 
   const showDelete = Boolean(deleteAction && selected?.downloaded);
   const showDownload = Boolean(downloadAction && !showDelete);
   const pendingId = actionMutation.isPending
     ? actionMutation.variables?.actionId
-    : undefined;
+    : (trackedJob.activeActionId ?? undefined);
+  const actionBusy = actionMutation.isPending || trackedJob.active;
 
   const selectedSize = formatBytes(selected?.size_bytes);
 
@@ -290,7 +324,7 @@ export const ModelPickerField: FunctionComponent<ModelPickerFieldProps> = ({
             leftSection={<FontAwesomeIcon icon={faDownload} />}
             onClick={() => runAction(downloadAction, "Downloaded")}
             loading={pendingId === downloadAction.id}
-            disabled={disabled || actionMutation.isPending || !effective}
+            disabled={disabled || actionBusy || !effective}
           >
             {downloadAction.label}
           </Button>
@@ -302,12 +336,26 @@ export const ModelPickerField: FunctionComponent<ModelPickerFieldProps> = ({
             leftSection={<FontAwesomeIcon icon={faTrash} />}
             onClick={() => runAction(deleteAction, "Removed")}
             loading={pendingId === deleteAction.id}
-            disabled={disabled || actionMutation.isPending}
+            disabled={disabled || actionBusy}
           >
             {deleteAction.label}
           </Button>
         )}
       </Group>
+      {optionsMutation.isPending && (
+        <Message>{`Fetching available options for ${field.label}...`}</Message>
+      )}
+      {trackedJob.active && (
+        <Stack gap={4}>
+          <Progress
+            value={trackedJob.percent ?? 100}
+            animated
+            size="sm"
+            aria-label={trackedJob.message}
+          />
+          <Message>{trackedJob.message}</Message>
+        </Stack>
+      )}
       {selected?.downloaded && (
         <Message>
           {`"${selected.value}" is stored locally${selectedSize ? ` (${selectedSize})` : ""} and ready for offline use.`}
