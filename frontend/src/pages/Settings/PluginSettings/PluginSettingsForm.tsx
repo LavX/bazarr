@@ -542,6 +542,7 @@ export const PluginSettingsForm: FunctionComponent<PluginSettingsFormProps> = ({
           }
           refreshToken={refreshToken}
           depsKey={depsKey}
+          serviceModeActive={serviceModeActive}
           onActionDone={onActionDone}
         />
       );
@@ -697,6 +698,13 @@ export const PluginSettingsForm: FunctionComponent<PluginSettingsFormProps> = ({
               )}
           </Stack>
         </Alert>
+      )}
+      {testMutation.isPending && (
+        <Message>
+          {serviceModeActive && !activeService?.ready
+            ? `Starting ${activeService?.name || "managed container"} and testing connection...`
+            : `Testing connection to ${title}...`}
+        </Message>
       )}
       {servicePolling && !serviceBusy && !testResult && !testError && (
         <Message>Waiting for the service to start before testing.</Message>

@@ -16,7 +16,7 @@ interface TrackedAction {
   action: PluginSettingsAction;
   verb: string;
   target: string;
-  baselineUpdatedAt: number;
+  startedAt: number;
   session?: string;
 }
 
@@ -47,12 +47,18 @@ export function useTrackedPluginJob({
   const client = useQueryClient();
   const [tracked, setTracked] = useState<TrackedAction | null>(null);
   const settledRef = useRef<number | null>(null);
+  const lastFetchRequestedAtRef = useRef<number>(0);
   const onDoneRef = useRef(onDone);
   onDoneRef.current = onDone;
 
   const jobsQuery = useQuery({
     queryKey: [QueryKeys.System, QueryKeys.Jobs],
-    queryFn: () => withInlineErrors(() => api.system.jobs()),
+    queryFn: async () => {
+      const requestedAt = Date.now();
+      const list = await withInlineErrors(() => api.system.jobs());
+      lastFetchRequestedAtRef.current = requestedAt;
+      return list;
+    },
     enabled: tracked !== null,
     refetchInterval: 1500,
     retry: false,
@@ -90,9 +96,7 @@ export function useTrackedPluginJob({
       verb = "Completed",
       target = "",
     ) => {
-      const baselineUpdatedAt =
-        client.getQueryState([QueryKeys.System, QueryKeys.Jobs])
-          ?.dataUpdatedAt ?? 0;
+      const startedAt = Date.now();
       const cachedJobs = client.getQueryData<System.Jobs[]>([
         QueryKeys.System,
         QueryKeys.Jobs,
@@ -101,7 +105,7 @@ export function useTrackedPluginJob({
         (job) => typeof job.session === "string",
       )?.session;
       settledRef.current = null;
-      setTracked({ jobId, action, verb, target, baselineUpdatedAt, session });
+      setTracked({ jobId, action, verb, target, startedAt, session });
       void client.invalidateQueries({
         queryKey: [QueryKeys.System, QueryKeys.Jobs],
       });
@@ -114,8 +118,10 @@ export function useTrackedPluginJob({
       return;
     }
     if (!currentJob) {
+      // Only treat the job as missing once a Jobs fetch that started at or after
+      // track() has completed, so an in-flight pre-enqueue snapshot never settles it.
       if (
-        jobsQuery.dataUpdatedAt > tracked.baselineUpdatedAt &&
+        lastFetchRequestedAtRef.current >= tracked.startedAt &&
         !jobsQuery.isFetching &&
         Array.isArray(jobsQuery.data) &&
         settledRef.current !== tracked.jobId

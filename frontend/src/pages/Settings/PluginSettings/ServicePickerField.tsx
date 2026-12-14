@@ -1,4 +1,4 @@
-import { FunctionComponent, ReactNode } from "react";
+import { FunctionComponent, ReactNode, useState } from "react";
 import { Link } from "react-router";
 import {
   Alert,
@@ -15,6 +15,8 @@ import {
 } from "@mantine/core";
 import {
   faCheck,
+  faChevronDown,
+  faChevronUp,
   faCopy,
   faDownload,
   faPlug,
@@ -164,6 +166,7 @@ export const ServicePickerField: FunctionComponent<ServicePickerFieldProps> = ({
   const busy = isServiceBusy(activeService) || preparing;
   const imageMissing = isServiceImageMissing(activeService);
   const prepare = activeService?.prepare;
+  const [helpOpen, setHelpOpen] = useState(false);
 
   const data: Array<{ value: string; label: string }> = [];
   const seen = new Set<string>();
@@ -258,10 +261,13 @@ export const ServicePickerField: FunctionComponent<ServicePickerFieldProps> = ({
 
       {!hostAvailable && (
         <Alert color="yellow" title="Managed Containers Unavailable">
-          <Text size="sm">
-            {linked?.managed_containers_reason ||
-              "Managed containers are not available on this host."}
-          </Text>
+          <Stack gap="xs">
+            <Text size="sm">
+              {linked?.managed_containers_reason ||
+                "Managed containers are not available on this host."}
+            </Text>
+            <SetupGuideLink url="https://bazarr.lavx.hu/guides/managed-services.html" />
+          </Stack>
         </Alert>
       )}
 
@@ -284,7 +290,34 @@ export const ServicePickerField: FunctionComponent<ServicePickerFieldProps> = ({
                 </Badge>
               );
             })()}
+            {activeService.gpu_help && (
+              <Button
+                size="compact-xs"
+                variant="subtle"
+                aria-expanded={helpOpen}
+                onClick={() => setHelpOpen((open) => !open)}
+                rightSection={
+                  <FontAwesomeIcon
+                    icon={helpOpen ? faChevronUp : faChevronDown}
+                    size="xs"
+                  />
+                }
+              >
+                Host setup help
+              </Button>
+            )}
+            {activeService.help_url && (
+              <SetupGuideLink url={activeService.help_url} />
+            )}
           </Group>
+          {activeService.gpu_help && helpOpen && (
+            <Alert color="blue" variant="light" title="Host Setup">
+              <HelpTip
+                text={activeService.gpu_help}
+                url={activeService.help_url}
+              />
+            </Alert>
+          )}
           {progressNote}
           {!busy && imageMissing && hostAvailable && phase !== "error" && (
             <Message>

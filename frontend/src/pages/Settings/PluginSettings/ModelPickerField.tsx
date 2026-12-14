@@ -50,6 +50,8 @@ interface ModelPickerFieldProps {
   refreshToken: number;
   /** Changes when a value the live options depend on changes. */
   depsKey: string;
+  /** True when the field is backed by a managed container that may start on demand. */
+  serviceModeActive?: boolean;
   onActionDone: (
     action: PluginSettingsAction,
     result: PluginActionResult,
@@ -68,6 +70,7 @@ export const ModelPickerField: FunctionComponent<ModelPickerFieldProps> = ({
   disabled,
   refreshToken,
   depsKey,
+  serviceModeActive = false,
   onActionDone,
 }) => {
   const optionsMutation = usePluginFieldOptions(pluginId);
@@ -343,7 +346,11 @@ export const ModelPickerField: FunctionComponent<ModelPickerFieldProps> = ({
         )}
       </Group>
       {optionsMutation.isPending && (
-        <Message>{`Fetching available options for ${field.label}...`}</Message>
+        <Message>
+          {serviceModeActive
+            ? `Loading ${field.label.toLowerCase()} options from the managed container (starting the container if idle)...`
+            : `Fetching available options for ${field.label}...`}
+        </Message>
       )}
       {trackedJob.active && (
         <Stack gap={4}>

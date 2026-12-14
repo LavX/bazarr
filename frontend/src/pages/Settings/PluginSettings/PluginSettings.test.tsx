@@ -1220,4 +1220,69 @@ describe("Schema-driven plugin settings", () => {
     ).toBeVisible();
     await waitFor(() => expect(downloadBtn).toBeEnabled(), { timeout: 5000 });
   }, 10000);
+
+  it("offers inline Host setup help with copyable commands and a Setup guide link on managed services", async () => {
+    const cachedStatus: LinkedServices = {
+      capability: "acme_gpu.v1",
+      managed_containers_available: true,
+      managed_containers_reason: "",
+      services: [
+        {
+          id: "acme_gpu",
+          name: "Acme GPU",
+          version: "0.9.1",
+          installed: true,
+          enabled: true,
+          active: true,
+          ready: false,
+          image_present: true,
+          gpu_help:
+            "Install nvidia-container-toolkit on the Docker host: `sudo nvidia-ctk runtime configure --runtime=docker`",
+          help_url:
+            "https://bazarr.lavx.hu/guides/managed-services.html#whisper-gpu-nvidia",
+          prepare: {
+            service_id: "acme_gpu",
+            phase: "idle",
+            image_present: true,
+            downloaded_bytes: 0,
+            total_bytes: 0,
+            percent: null,
+            layers_done: 0,
+            layers_total: 0,
+            message: "",
+            error: "",
+            updated_at: 0,
+          },
+        },
+      ],
+    };
+    server.use(
+      http.get(settingsUrl, () =>
+        HttpResponse.json({
+          data: payload({
+            config: { mode: "managed", service_id: "acme_gpu", model: "m" },
+            linked_services: cachedStatus,
+          }),
+        }),
+      ),
+      http.post(actionUrl("service_status"), () =>
+        HttpResponse.json({ data: cachedStatus }),
+      ),
+    );
+
+    const user = userEvent.setup();
+    customRender(<PluginSettingsView pluginId={PLUGIN} />);
+
+    const guideLink = await screen.findByRole("link", { name: /Setup guide/i });
+    expect(guideLink).toHaveAttribute(
+      "href",
+      "https://bazarr.lavx.hu/guides/managed-services.html#whisper-gpu-nvidia",
+    );
+    await user.click(screen.getByRole("button", { name: /Host setup help/i }));
+    expect(
+      await screen.findByText(
+        "sudo nvidia-ctk runtime configure --runtime=docker",
+      ),
+    ).toBeVisible();
+  });
 });

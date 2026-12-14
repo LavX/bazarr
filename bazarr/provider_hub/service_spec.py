@@ -73,6 +73,7 @@ SERVICE_SPEC_KEYS = frozenset(
         "pull_idle_timeout_seconds",
         "health_start_period_seconds",
         "gpu_help",
+        "help_url",
     }
 )
 
@@ -330,6 +331,21 @@ def _gpu_help(raw: Mapping[str, Any]) -> str | None:
     return value.strip()
 
 
+def _help_url(raw: Mapping[str, Any]) -> str | None:
+    value = raw.get("help_url")
+    if value is None:
+        return None
+    if (
+        not isinstance(value, str)
+        or not value.strip()
+        or len(value) > 512
+        or "\x00" in value
+        or not value.strip().lower().startswith("https://")
+    ):
+        raise _error("help_url", "must be an https:// URL of at most 512 characters")
+    return value.strip()
+
+
 @dataclass(frozen=True)
 class ServiceSpec:
     """A validated ``service_spec`` with every optional value resolved to the default the host applies."""
@@ -352,6 +368,7 @@ class ServiceSpec:
     pull_idle_timeout_seconds: int
     health_start_period_seconds: int
     gpu_help: str | None = None
+    help_url: str | None = None
 
     @property
     def uses_gpu(self) -> bool:
@@ -382,6 +399,7 @@ class ServiceSpec:
             "pull_idle_timeout_seconds": self.pull_idle_timeout_seconds,
             "health_start_period_seconds": self.health_start_period_seconds,
             "gpu_help": self.gpu_help,
+            "help_url": self.help_url,
         }
         return data
 
@@ -461,4 +479,5 @@ def parse_service_spec(value: Any) -> ServiceSpec:
             30 if uses_gpu else 20,
         ),
         gpu_help=_gpu_help(value),
+        help_url=_help_url(value),
     )

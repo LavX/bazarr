@@ -1155,11 +1155,54 @@ def _service_row(
         else None
     )
     spec = plugin.service_spec if plugin is not None else None
+    gpu_profile = gpu_profile_for(plugin) if plugin is not None else None
     name = (
         plugin.name
         if plugin is not None
         else (str(row.get("name") or "") if isinstance(row, Mapping) else "")
     )
+    raw_gpu_help = spec.gpu_help if spec is not None else None
+    if gpu_profile == GPU_PROFILE_CUDA:
+        nvidia_cmds = (
+            "`sudo nvidia-ctk runtime configure --runtime=docker && sudo systemctl restart docker` "
+            '`docker info | grep -i -E "runtimes|nvidia"`'
+        )
+        if not raw_gpu_help:
+            gpu_help = (
+                "Install nvidia-container-toolkit on the Docker host, register the nvidia runtime, "
+                f"and restart Docker: {nvidia_cmds}"
+            )
+        elif "`" not in raw_gpu_help:
+            gpu_help = f"{raw_gpu_help} {nvidia_cmds}"
+        else:
+            gpu_help = raw_gpu_help
+    elif gpu_profile == GPU_PROFILE_VULKAN:
+        dri_cmds = "`ls -l /dev/dri`"
+        if not raw_gpu_help:
+            gpu_help = (
+                "Verify /dev/dri render nodes and host Mesa Vulkan drivers are available on the "
+                f"Docker host: {dri_cmds}"
+            )
+        elif "`" not in raw_gpu_help:
+            gpu_help = f"{raw_gpu_help} {dri_cmds}"
+        else:
+            gpu_help = raw_gpu_help
+    else:
+        gpu_help = raw_gpu_help
+
+    help_url = spec.help_url if spec is not None and spec.help_url else None
+    if help_url is None and plugin is not None and plugin.artifact == OCI:
+        if gpu_profile == GPU_PROFILE_CUDA:
+            help_url = (
+                "https://bazarr.lavx.hu/guides/managed-services.html#whisper-gpu-nvidia"
+            )
+        elif gpu_profile == GPU_PROFILE_VULKAN:
+            help_url = (
+                "https://bazarr.lavx.hu/guides/managed-services.html#whisper-gpu-vulkan"
+            )
+        else:
+            help_url = "https://bazarr.lavx.hu/guides/managed-services.html"
+
     return {
         "id": service_id,
         "name": name or service_id,
@@ -1172,13 +1215,14 @@ def _service_row(
         "ready": ready,
         "image_present": image_present,
         "prepare": prepare,
-        "gpu_profile": gpu_profile_for(plugin) if plugin is not None else None,
+        "gpu_profile": gpu_profile,
         "route_profile": (
             route_profile_for(plugin)
             if plugin is not None and plugin.artifact == OCI
             else None
         ),
-        "gpu_help": spec.gpu_help if spec is not None else None,
+        "gpu_help": gpu_help,
+        "help_url": help_url,
     }
 
 
