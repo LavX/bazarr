@@ -1142,7 +1142,8 @@ describe("Schema-driven plugin settings", () => {
     });
   }, 10000);
 
-  it("clears tracked action state when a backend restart removes the job from the queue", async () => {
+  it("clears tracked action state and notifies when a backend restart drops or replaces the job session", async () => {
+    let pollCount = 0;
     const heavyPage: PluginSettingsPageSchema = {
       ...ACME_PAGE,
       actions: (ACME_PAGE.actions ?? []).map((act) =>
@@ -1170,7 +1171,37 @@ describe("Schema-driven plugin settings", () => {
           { status: 202 },
         ),
       ),
-      http.get("/api/system/jobs", () => HttpResponse.json({ data: [] })),
+      http.get("/api/system/jobs", () => {
+        pollCount += 1;
+        if (pollCount === 1) {
+          return HttpResponse.json({
+            data: [
+              {
+                job_id: 902,
+                session: "run-before-restart",
+                job_name: "Acme Transcriber: Download Model (tiny)",
+                status: "running",
+                is_progress: true,
+                progress_value: 10,
+                progress_max: 100,
+                progress_message: "Downloading tiny (10%)",
+              },
+            ],
+          });
+        }
+        // Backend restarted with a new session that reused job_id 902 for an unrelated job.
+        return HttpResponse.json({
+          data: [
+            {
+              job_id: 902,
+              session: "run-after-restart",
+              job_name: "Unrelated Library Scan",
+              status: "completed",
+              is_progress: false,
+            },
+          ],
+        });
+      }),
     );
 
     const user = userEvent.setup();
@@ -1181,6 +1212,12 @@ describe("Schema-driven plugin settings", () => {
     });
     await user.click(downloadBtn);
 
+    expect(await screen.findByText("Downloading tiny (10%)")).toBeVisible();
+    expect(
+      await screen.findByText("Download Model Status Unknown", undefined, {
+        timeout: 5000,
+      }),
+    ).toBeVisible();
     await waitFor(() => expect(downloadBtn).toBeEnabled(), { timeout: 5000 });
   }, 10000);
 });

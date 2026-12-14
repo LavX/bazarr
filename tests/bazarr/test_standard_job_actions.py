@@ -2228,6 +2228,12 @@ def test_prepare_service_job_tracks_pull_progress_and_cancels(queue, monkeypatch
     assert stopped["status"] == "cancelled"
     assert cancelled_ids == [("whisper_gpu_cuda", True)]
 
+    # Removing a pending prepare job before it starts also cancels the underlying prepare.
+    cancelled_ids.clear()
+    pending_id = hub_jobs.queue_prepare_service("whisper_gpu_cuda", name="Whisper GPU")
+    assert queue.remove_job_from_pending_queue(pending_id) is True
+    assert cancelled_ids == [("whisper_gpu_cuda", True)]
+
 
 def test_async_heavy_plugin_action_queues_job_with_progress_and_result(
     queue, monkeypatch
@@ -2287,6 +2293,20 @@ def test_async_heavy_plugin_action_queues_job_with_progress_and_result(
     body = resp.get_json()["data"]
     assert body["queued"] is True
     job_id = body["job_id"]
+    # A duplicate click with the same draft secrets deduplicates onto the existing pending job.
+    resp_dup = app.test_client().post(
+        "/api/plugins/whisper/actions/download_model",
+        headers={"X-API-KEY": "test-key"},
+        json={
+            "async": True,
+            "field": "model",
+            "value": "large-v3-turbo",
+            "config": {},
+            "secrets": {"hf_token": "hf_ephemeral_test_value"},
+        },
+    )
+    assert resp_dup.status_code == 202
+    assert resp_dup.get_json()["data"]["job_id"] == job_id
     [queued] = pending(queue)
     assert queued.job_id == job_id
     assert queued.is_progress is True

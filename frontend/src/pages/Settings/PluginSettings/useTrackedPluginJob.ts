@@ -8,7 +8,7 @@ import type {
   PluginActionResult,
   PluginSettingsAction,
 } from "@/apis/raw/pluginSettings";
-import { UNKNOWN_JOB_OUTCOME } from "@/utilities/jobs";
+import { isSameRun, UNKNOWN_JOB_OUTCOME } from "@/utilities/jobs";
 import { formatBytes } from "./schema";
 
 interface TrackedAction {
@@ -17,6 +17,7 @@ interface TrackedAction {
   verb: string;
   target: string;
   baselineUpdatedAt: number;
+  session?: string;
 }
 
 interface UseTrackedPluginJobOptions {
@@ -59,8 +60,28 @@ export function useTrackedPluginJob({
 
   const currentJob =
     tracked !== null
-      ? (jobsQuery.data ?? []).find((job) => job.job_id === tracked.jobId)
+      ? (jobsQuery.data ?? []).find(
+          (job) =>
+            job.job_id === tracked.jobId &&
+            isSameRun(tracked.session, job.session),
+        )
       : undefined;
+
+  // Latch the backend session the first time we observe our tracked job if the
+  // cache did not yet know the session when tracking began.
+  useEffect(() => {
+    if (
+      tracked &&
+      tracked.session === undefined &&
+      typeof currentJob?.session === "string"
+    ) {
+      setTracked((prev) =>
+        prev && prev.jobId === tracked.jobId && prev.session === undefined
+          ? { ...prev, session: currentJob.session }
+          : prev,
+      );
+    }
+  }, [currentJob?.session, tracked]);
 
   const track = useCallback(
     (
@@ -72,8 +93,15 @@ export function useTrackedPluginJob({
       const baselineUpdatedAt =
         client.getQueryState([QueryKeys.System, QueryKeys.Jobs])
           ?.dataUpdatedAt ?? 0;
+      const cachedJobs = client.getQueryData<System.Jobs[]>([
+        QueryKeys.System,
+        QueryKeys.Jobs,
+      ]);
+      const session = cachedJobs?.find(
+        (job) => typeof job.session === "string",
+      )?.session;
       settledRef.current = null;
-      setTracked({ jobId, action, verb, target, baselineUpdatedAt });
+      setTracked({ jobId, action, verb, target, baselineUpdatedAt, session });
       void client.invalidateQueries({
         queryKey: [QueryKeys.System, QueryKeys.Jobs],
       });
@@ -140,11 +168,17 @@ export function useTrackedPluginJob({
 
     void (async () => {
       let result: PluginActionResult = {};
+      const expectedSession = finished.session ?? currentJob.session;
       try {
         const envelope = await withInlineErrors(() =>
           api.system.jobResult<PluginActionResult>(finished.jobId),
         );
-        if (envelope?.result && typeof envelope.result === "object") {
+        if (
+          envelope &&
+          isSameRun(expectedSession, envelope.session) &&
+          envelope.result &&
+          typeof envelope.result === "object"
+        ) {
           result = envelope.result;
         }
       } catch {

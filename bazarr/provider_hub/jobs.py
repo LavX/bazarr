@@ -13,7 +13,6 @@ provider's name and the reason, which is what marks the job failed.
 import inspect
 import threading
 import time
-import uuid
 
 from app.job_errors import reason_of
 from app.jobs_queue import JobCancelled, JobFailed, jobs_queue
@@ -34,9 +33,9 @@ _PROGRESS_MAX_BY_FUNC = {
     "run_plugin_action_job": 100,
 }
 
-# Short-lived in-memory handoff for unsaved draft secrets on queued plugin actions.
-# Secrets never enter job.kwargs, are deleted on first read, and expire after TTL.
-_EPHEMERAL_SECRETS: dict[str, tuple[float, dict[str, str]]] = {}
+# Short-lived in-memory handoff for unsaved draft secrets on queued plugin actions,
+# keyed by job_id so job_kwargs stay deterministic for deduplication and never carry secrets.
+_EPHEMERAL_SECRETS: dict[int, tuple[float, dict[str, str]]] = {}
 _EPHEMERAL_SECRETS_LOCK = threading.Lock()
 _EPHEMERAL_SECRET_TTL = 3600.0
 
@@ -83,36 +82,62 @@ def _checkpoint(job_id: int | None):
     return checkpoint
 
 
-def _stash_action_secrets(secrets):
-    if not isinstance(secrets, dict):
-        return None
+def _active_job_ids() -> set[int]:
+    try:
+        with jobs_queue._queue_lock:
+            return {
+                job.job_id
+                for job in (
+                    *jobs_queue.jobs_pending_queue,
+                    *jobs_queue.jobs_running_queue,
+                )
+            }
+    except Exception:
+        return set()
+
+
+def _purge_stale_action_secrets(now: float) -> None:
+    """Drop expired entries and entries whose job is no longer pending or running."""
+    active = _active_job_ids()
+    stale = [
+        key
+        for key, (ts, _val) in _EPHEMERAL_SECRETS.items()
+        if (now - ts > _EPHEMERAL_SECRET_TTL) or (active and key not in active)
+    ]
+    for key in stale:
+        _EPHEMERAL_SECRETS.pop(key, None)
+
+
+def _stash_action_secrets(job_id, secrets):
+    if not isinstance(job_id, int) or not isinstance(secrets, dict):
+        return
     cleaned = {
         str(key): value.strip()
         for key, value in secrets.items()
         if isinstance(value, str) and value.strip()
     }
     if not cleaned:
-        return None
-    now = time.monotonic()
-    ref = uuid.uuid4().hex
-    with _EPHEMERAL_SECRETS_LOCK:
-        expired = [
-            key
-            for key, (ts, _val) in _EPHEMERAL_SECRETS.items()
-            if now - ts > _EPHEMERAL_SECRET_TTL
-        ]
-        for key in expired:
-            _EPHEMERAL_SECRETS.pop(key, None)
-        _EPHEMERAL_SECRETS[ref] = (now, cleaned)
-    return ref
-
-
-def _take_action_secrets(ref):
-    if not isinstance(ref, str) or not ref:
-        return None
+        return
     now = time.monotonic()
     with _EPHEMERAL_SECRETS_LOCK:
-        entry = _EPHEMERAL_SECRETS.pop(ref, None)
+        _purge_stale_action_secrets(now)
+        _EPHEMERAL_SECRETS[job_id] = (now, cleaned)
+
+
+def _discard_action_secrets(job_id):
+    if not isinstance(job_id, int):
+        return
+    with _EPHEMERAL_SECRETS_LOCK:
+        _EPHEMERAL_SECRETS.pop(job_id, None)
+
+
+def _take_action_secrets(job_id):
+    now = time.monotonic()
+    with _EPHEMERAL_SECRETS_LOCK:
+        entry = (
+            _EPHEMERAL_SECRETS.pop(job_id, None) if isinstance(job_id, int) else None
+        )
+        _purge_stale_action_secrets(now)
     if entry is None:
         return None
     ts, secrets = entry
@@ -286,14 +311,28 @@ def queue_catalog_refresh():
     return _enqueue("Refreshing provider catalog", "refresh_catalog", {})
 
 
+def _cancel_service_prepare(service_id):
+    from . import managed_services
+
+    try:
+        managed_services.invalidate_managed_service_prepare(service_id, cancel=True)
+    except Exception:
+        pass
+
+
 def queue_prepare_service(service_id, name=None):
     """Queue managed service setup (image pull + startup) as a progress job."""
     label = f"Preparing service {name or service_id}"
-    return _enqueue(
+    job_id = _enqueue(
         label,
         "prepare_service_job",
         {"service_id": service_id, "name": name},
     )
+    if isinstance(job_id, int):
+        setter = getattr(jobs_queue, "set_pending_remove_callback", None)
+        if callable(setter):
+            setter(job_id, lambda: _cancel_service_prepare(service_id))
+    return job_id
 
 
 def queue_plugin_action(
@@ -306,7 +345,7 @@ def queue_plugin_action(
 ):
     """Queue a long-running plugin settings action (e.g. model download) as a progress job."""
     safe_payload = dict(payload) if isinstance(payload, dict) else {}
-    secret_ref = _stash_action_secrets(safe_payload.pop("secrets", None))
+    draft_secrets = safe_payload.pop("secrets", None)
     safe_payload.pop("async", None)
     action_label = label or action_id
     target = safe_payload.get("value")
@@ -318,9 +357,13 @@ def queue_plugin_action(
         "payload": safe_payload,
         "label": action_label,
     }
-    if secret_ref is not None:
-        job_kwargs["secret_ref"] = secret_ref
-    return _enqueue(job_name, "run_plugin_action_job", job_kwargs)
+    job_id = _enqueue(job_name, "run_plugin_action_job", job_kwargs)
+    if isinstance(job_id, int) and draft_secrets:
+        _stash_action_secrets(job_id, draft_secrets)
+        setter = getattr(jobs_queue, "set_pending_remove_callback", None)
+        if callable(setter):
+            setter(job_id, lambda: _discard_action_secrets(job_id))
+    return job_id
 
 
 def _finish_progress(job_id, message):
@@ -329,12 +372,19 @@ def _finish_progress(job_id, message):
         return
     progress = jobs_queue.get_job_progress(job_id)
     has_max = isinstance(progress, dict) and int(progress.get("progress_max") or 0) > 0
-    jobs_queue.update_job_progress(
-        job_id=job_id,
-        progress_value="max" if has_max else None,
-        progress_message=message,
-        allow_cancelled=True,
-    )
+    if has_max:
+        jobs_queue.update_job_progress(
+            job_id=job_id,
+            progress_value="max",
+            progress_message=message,
+            allow_cancelled=True,
+        )
+    else:
+        jobs_queue.update_job_progress(
+            job_id=job_id,
+            progress_message=message,
+            allow_cancelled=True,
+        )
 
 
 def install_provider(
@@ -663,7 +713,6 @@ def run_plugin_action_job(
     action_id,
     payload=None,
     label=None,
-    secret_ref=None,
     job_id: int | None = None,
 ):
     """Run a heavy plugin settings action inside Jobs with live progress and cancellation."""
@@ -672,7 +721,7 @@ def run_plugin_action_job(
     action_label = label or action_id
     cancelled = threading.Event()
     last_percent = [0]
-    draft_secrets = _take_action_secrets(secret_ref)
+    draft_secrets = _take_action_secrets(job_id)
     effective_payload = dict(payload) if isinstance(payload, dict) else {}
     if draft_secrets:
         effective_payload["secrets"] = draft_secrets
