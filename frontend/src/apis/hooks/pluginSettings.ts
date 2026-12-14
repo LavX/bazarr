@@ -63,6 +63,13 @@ export function useTestPluginSettings(pluginId: string) {
   return useMutation({
     mutationFn: (draft: PluginSettingsDraft) =>
       quiet(() => api.pluginSettings.test(pluginId, draft)),
+    onSuccess: (result) => {
+      if (result?.pending) {
+        void client.invalidateQueries({
+          queryKey: [QueryKeys.System, QueryKeys.Jobs],
+        });
+      }
+    },
     onSettled: () => {
       void client.invalidateQueries({
         queryKey: [QueryKeys.PluginSettings, pluginId, "service-status"],
@@ -162,6 +169,9 @@ export function usePrepareLinkedService(pluginId: string) {
       client.setQueryData(serviceStatusKey(pluginId, serviceId), data);
       void client.invalidateQueries({
         queryKey: [QueryKeys.PluginSettings, pluginId, "service-status"],
+      });
+      void client.invalidateQueries({
+        queryKey: [QueryKeys.System, QueryKeys.Jobs],
       });
     },
   });

@@ -802,3 +802,50 @@ describe("the narrow layout of the update table", () => {
     expect(narrow).toMatch(/\.corner\s*\{[^}]*display:\s*none/);
   });
 });
+
+describe("running an install job in the background", () => {
+  it("shows live job progress and lets the user close the dialog into Jobs", async () => {
+    server.use(
+      http.post("/api/plugins/installations", async ({ request }) => {
+        record("post", "install", await request.json());
+        return HttpResponse.json({ job_id: 505 }, { status: 202 });
+      }),
+      http.get("/api/system/jobs", () =>
+        HttpResponse.json({
+          data: [
+            {
+              job_id: 505,
+              job_name: "Installing plugin AI Subtitle Translator",
+              status: "running",
+              is_progress: true,
+              progress_value: 2,
+              progress_max: 6,
+              progress_message: "Downloading plugin bundle",
+            },
+          ],
+        }),
+      ),
+    );
+
+    const user = userEvent.setup();
+    customRender(<Alone target={installTarget} />);
+    const dialog = await open(user);
+    const install = await within(dialog).findByRole("button", {
+      name: "Install",
+    });
+    await waitFor(() => expect(install).toBeEnabled());
+    await user.click(install);
+
+    expect(
+      await within(dialog).findByText("Downloading plugin bundle"),
+    ).toBeVisible();
+    const backgroundBtn = within(dialog).getByRole("button", {
+      name: "Run in background",
+    });
+    await user.click(backgroundBtn);
+
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+    );
+  });
+});

@@ -674,11 +674,32 @@ def _service_phase(
     return str(prepare.get("phase") or "idle"), row_map.get("image_present"), row_map
 
 
-def prepare_service(service_id: str) -> dict[str, Any]:
+def prepare_service(service_id: str, *, name: str | None = None) -> dict[str, Any]:
     try:
-        return dict(_managed().prepare_managed_service(service_id))
+        result = dict(_managed().prepare_managed_service(service_id))
     except Exception as exc:
         raise _service_error(exc) from exc
+    prepare = result.get("prepare")
+    phase = str(prepare.get("phase") or "") if isinstance(prepare, Mapping) else ""
+    if phase in ("pulling", "starting"):
+        service_name = (
+            name
+            or (str(result.get("name")).strip() if result.get("name") else None)
+            or None
+        )
+        try:
+            from . import jobs as hub_jobs
+
+            job_id = hub_jobs.queue_prepare_service(service_id, name=service_name)
+            if job_id:
+                result["job_id"] = job_id
+        except Exception:
+            logger.debug(
+                "Could not mirror service prepare for %s in Jobs",
+                service_id,
+                exc_info=True,
+            )
+    return result
 
 
 # --------------------------------------------------------------------------- availability
@@ -1838,18 +1859,16 @@ def _service_action(
     return status or {}
 
 
-def run_plugin_action(
+def _prepare_action_call(
     plugin_id: str,
     action_id: str,
-    payload: Mapping[str, Any] | None = None,
+    payload: Mapping[str, Any],
     *,
     kind: str | None = None,
-) -> dict[str, Any]:
-    """Run a manifest-declared action, or a built-in managed-service action."""
-    payload = payload if isinstance(payload, Mapping) else {}
+) -> tuple[
+    PluginContext, schema.ActionSpec, dict[str, Any], dict[str, str] | None, list[str]
+]:
     ctx = context(plugin_id, kind=kind)
-    if action_id in SERVICE_ACTIONS:
-        return _service_action(ctx, action_id, payload)
     action = ctx.page.actions.get(action_id) if isinstance(action_id, str) else None
     if action is None:
         raise PluginHostError("Unknown action.", code="not_found", status_code=404)
@@ -1923,6 +1942,41 @@ def run_plugin_action(
             for key, val in visible_secrets.items()
             if not ctx.page.fields[key].origin_bound_secret
         } or None
+    return ctx, action, params, action_secrets, hints
+
+
+def prepare_plugin_action_job(
+    plugin_id: str,
+    action_id: str,
+    payload: Mapping[str, Any] | None = None,
+    *,
+    kind: str | None = None,
+) -> tuple[PluginContext, schema.ActionSpec]:
+    """Validate an action request synchronously before queueing it on Jobs."""
+    payload = payload if isinstance(payload, Mapping) else {}
+    ctx, action, _params, _secrets, _hints = _prepare_action_call(
+        plugin_id, action_id, payload, kind=kind
+    )
+    return ctx, action
+
+
+def run_plugin_action(
+    plugin_id: str,
+    action_id: str,
+    payload: Mapping[str, Any] | None = None,
+    *,
+    kind: str | None = None,
+    on_progress: Callable[[dict[str, Any]], None] | None = None,
+    cancel_check: Callable[[], bool] | None = None,
+) -> dict[str, Any]:
+    """Run a manifest-declared action, or a built-in managed-service action."""
+    payload = payload if isinstance(payload, Mapping) else {}
+    if action_id in SERVICE_ACTIONS:
+        ctx = context(plugin_id, kind=kind)
+        return _service_action(ctx, action_id, payload)
+    _ctx, action, params, action_secrets, hints = _prepare_action_call(
+        plugin_id, action_id, payload, kind=kind
+    )
     result = call_plugin(
         plugin_id,
         action.op,
@@ -1930,6 +1984,8 @@ def run_plugin_action(
         secrets=action_secrets,
         endpoint_hint=hints[0] if hints else None,
         timeout=HEAVY_TIMEOUT if action.heavy or action.network else LIGHT_TIMEOUT,
+        on_progress=on_progress,
+        cancel_check=cancel_check,
         heavy=action.heavy,
         network=action.network,
         apply_grants=False,

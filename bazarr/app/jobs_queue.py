@@ -260,6 +260,7 @@ class Job:
         self.lane_waiting = False
         self.cancelled = False
         self.stopped = False
+        self.on_pending_remove = None
         # Who started the job, read from the enqueuing thread: an
         # authenticated request says the user, and the scheduler's task pool
         # says routine work. Unlike the observations below it is sent with
@@ -1073,6 +1074,15 @@ class JobsQueue:
 
         return result
 
+    def set_pending_remove_callback(self, job_id: int, callback) -> bool:
+        """Attach a cleanup callback run if this pending job is removed before starting."""
+        with self._queue_lock:
+            for job in self.jobs_pending_queue:
+                if job.job_id == job_id and job.status == "pending":
+                    job.on_pending_remove = callback
+                    return True
+        return False
+
     def remove_job_from_pending_queue(self, job_id: int):
         """
         Removes a job from the pending queue based on the provided job ID.
@@ -1091,6 +1101,7 @@ class JobsQueue:
         """
         # The consumer scans pending under this lock, so an edit made without it can end that scan with
         # "deque mutated during iteration". The event goes out after the lock is let go.
+        on_remove = None
         with self._queue_lock:
             job = next(
                 (
@@ -1106,6 +1117,16 @@ class JobsQueue:
                 self.jobs_pending_queue.remove(job)
             except ValueError:
                 return False
+            on_remove = getattr(job, "on_pending_remove", None)
+        if callable(on_remove):
+            try:
+                on_remove()
+            except Exception:
+                logging.debug(
+                    "Pending job removal callback failed for job %s",
+                    job.job_id,
+                    exc_info=True,
+                )
         logging.debug(f"Task {job.job_name} ({job.job_id}) removed from queue")  # noqa: G004
         _job_event("delete", {"job_id": job.job_id})
         return True
@@ -1336,8 +1357,24 @@ class JobsQueue:
         """
         if queue_name in ["pending", "failed", "completed"]:
             logging.debug(f"Emptying jobs queue for {queue_name} jobs")  # noqa: G004
+            removed_callbacks = []
             with self._queue_lock:
-                getattr(self, f"jobs_{queue_name}_queue").clear()
+                target_queue = getattr(self, f"jobs_{queue_name}_queue")
+                if queue_name == "pending":
+                    for job in list(target_queue):
+                        cb = getattr(job, "on_pending_remove", None)
+                        if callable(cb):
+                            removed_callbacks.append((job.job_id, cb))
+                target_queue.clear()
+            for removed_id, cb in removed_callbacks:
+                try:
+                    cb()
+                except Exception:
+                    logging.debug(
+                        "Pending job removal callback failed for job %s",
+                        removed_id,
+                        exc_info=True,
+                    )
             return True
         return False
 
