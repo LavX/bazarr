@@ -1,0 +1,984 @@
+/* eslint-disable camelcase -- transport field names match backend API. */
+import userEvent from "@testing-library/user-event";
+import { http, HttpResponse } from "msw";
+import { beforeEach, describe, expect, it } from "vitest";
+import type {
+  LinkedServices,
+  PluginSettingsData,
+  PluginSettingsPageSchema,
+} from "@/apis/raw/pluginSettings";
+import PluginSettingsView from "@/pages/Settings/PluginSettings";
+import { AllProviders } from "@/providers";
+import { useRoutes } from "@/Router";
+import type { CustomRouteObject } from "@/Router/type";
+import { customRender, rawRender, screen, waitFor, within } from "@/tests";
+import server from "@/tests/mocks/node";
+
+const PLUGIN = "acme_transcriber";
+
+const ACME_PAGE: PluginSettingsPageSchema = {
+  slug: "acme",
+  title: "Acme Transcriber",
+  description: "Speech to text by Acme.",
+  test_action: { label: "Test Acme", op: "test" },
+  service_capability: "acme_gpu.v1",
+  service_field: "service_id",
+  service_mode_field: "mode",
+  service_mode_value: "managed",
+  origin_field: "endpoint",
+  sections: [
+    {
+      id: "engine",
+      title: "Engine",
+      description: "Choose where Acme runs.",
+      fields: [
+        {
+          key: "mode",
+          type: "choice",
+          label: "Run Mode",
+          default: "local",
+          options: [
+            { value: "local", label: "On this box" },
+            { value: "remote", label: "Remote server" },
+            { value: "managed", label: "Managed container" },
+          ],
+        },
+        {
+          key: "service_id",
+          type: "service_picker",
+          label: "Container Service",
+          visible_when: { mode: ["managed"] },
+        },
+        {
+          key: "endpoint",
+          type: "text",
+          label: "Server URL",
+          required: true,
+          visible_when: { mode: ["remote"] },
+        },
+        {
+          key: "api_key",
+          type: "secret",
+          label: "Access Token",
+          origin_bound_secret: true,
+          visible_when: { mode: ["remote"] },
+        },
+      ],
+    },
+    {
+      id: "model",
+      title: "Model",
+      fields: [
+        {
+          key: "model",
+          type: "model_picker",
+          label: "Local Model",
+          default: "tiny",
+          options: [
+            { value: "tiny", label: "Tiny" },
+            { value: "base", label: "Base" },
+          ],
+          options_op: "options",
+          download_action: "download_model",
+          delete_action: "delete_model",
+          visible_when: { mode: ["local"] },
+        },
+        {
+          key: "model",
+          type: "model_picker",
+          label: "Remote Model",
+          free_text: true,
+          default: "acme-1",
+          options: [{ value: "acme-1", label: "acme-1" }],
+          options_op: "options",
+          visible_when: { mode: ["remote", "managed"] },
+        },
+        {
+          key: "threads",
+          type: "integer",
+          label: "Threads",
+          min: 0,
+          max: 16,
+          default: 0,
+        },
+        {
+          key: "temperature",
+          type: "number",
+          label: "Temperature",
+          min: 0,
+          max: 1,
+          step: 0.1,
+          default: 0,
+        },
+        { key: "vad", type: "toggle", label: "Skip Silence", default: true },
+        { key: "prompt", type: "textarea", label: "Prompt Hint" },
+      ],
+    },
+  ],
+  actions: [
+    { id: "download_model", op: "download_model", label: "Download Model" },
+    { id: "delete_model", op: "delete_model", label: "Delete Model" },
+    {
+      id: "fetch_vad",
+      op: "download_model",
+      label: "Fetch Silence Model",
+      section: "model",
+      params: { model: "vad" },
+      visible_when: { mode: ["local"], vad: true },
+    },
+    {
+      id: "import_model",
+      op: "download_model",
+      label: "Import Model",
+      section: "model",
+      inputs: [
+        {
+          key: "url",
+          label: "Model URL",
+          required: true,
+          pattern: "^https://",
+        },
+        { key: "name", label: "Model Name" },
+      ],
+      result_field: "model",
+      visible_when: { mode: ["local"] },
+    },
+  ],
+};
+
+function payload(
+  overrides: Partial<PluginSettingsData> = {},
+): PluginSettingsData {
+  return {
+    plugin_id: PLUGIN,
+    name: "Acme Transcriber",
+    kind: "transcriber",
+    installed: true,
+    enabled: true,
+    available: true,
+    configured: true,
+    reason: "",
+    version: "1.2.0",
+    settings_page: ACME_PAGE,
+    config: { mode: "local", model: "tiny", threads: 0, temperature: 0 },
+    secrets_configured: { api_key: false },
+    linked_services: null,
+    host_flags: {
+      title: "Automatic Fallback",
+      flags: [
+        {
+          key: "use_fallback",
+          label: "Use Acme as Fallback",
+          description: "Runs when no provider matches.",
+          value: false,
+        },
+        {
+          key: "use_fallback_series",
+          label: "Also for Single Series Searches",
+          value: false,
+          visible_when: { use_fallback: true },
+        },
+      ],
+    },
+    ...overrides,
+  };
+}
+
+const settingsUrl = `/api/plugins/${PLUGIN}/settings`;
+const actionUrl = (id: string) => `/api/plugins/${PLUGIN}/actions/${id}`;
+
+async function chooseOption(
+  user: ReturnType<typeof userEvent.setup>,
+  label: RegExp,
+  option: RegExp,
+) {
+  await user.click(await screen.findByRole("combobox", { name: label }));
+  const listbox = await screen.findByRole("listbox");
+  await user.click(within(listbox).getByText(option));
+}
+
+function SettingsRoutesObserver() {
+  const [{ children }] = useRoutes();
+  const top: CustomRouteObject[] = children ?? [];
+  const settings = top.find((route) => route.path === "settings");
+  const { children: settingsChildren = [] } = settings ?? {};
+  const visible = settingsChildren.filter(
+    (route: CustomRouteObject) => !route.hidden,
+  );
+  return (
+    <span data-testid="visible-settings">
+      {visible
+        .map((route: CustomRouteObject) => `${route.path}=${route.name}`)
+        .join(",")}
+    </span>
+  );
+}
+
+describe("Schema-driven plugin settings", () => {
+  beforeEach(() => {
+    server.use(
+      http.get("/api/system/status", () => HttpResponse.json({ data: {} })),
+    );
+  });
+
+  it("lists every plugin settings page in the Settings menu", async () => {
+    server.use(
+      http.get("/api/system/status", () => HttpResponse.json({ data: {} })),
+      http.get("/api/badges", () => HttpResponse.json({})),
+      http.get("/api/plugins/settings-pages", () =>
+        HttpResponse.json({
+          data: [
+            {
+              plugin_id: PLUGIN,
+              slug: "acme",
+              title: "Acme Transcriber",
+              kind: "transcriber",
+              enabled: true,
+              available: true,
+              version: "1.2.0",
+              route: `/settings/plugins/${PLUGIN}`,
+            },
+          ],
+        }),
+      ),
+    );
+
+    rawRender(
+      <AllProviders>
+        <SettingsRoutesObserver />
+      </AllProviders>,
+    );
+
+    await waitFor(() => {
+      const visible =
+        screen.getByTestId("visible-settings").textContent?.split(",") ?? [];
+      const subtitles = visible.indexOf("subtitles=Subtitles");
+      expect(subtitles).toBeGreaterThan(-1);
+      expect(visible[subtitles + 1]).toBe(`plugins/${PLUGIN}=Acme Transcriber`);
+    });
+  });
+
+  it("shows an install prompt when the plugin is not installed", async () => {
+    server.use(
+      http.get(settingsUrl, () =>
+        HttpResponse.json(
+          { message: "Plugin not installed", code: "not_found" },
+          { status: 404 },
+        ),
+      ),
+    );
+
+    customRender(<PluginSettingsView pluginId={PLUGIN} />);
+    expect(await screen.findByText(/Plugin Not Installed/i)).toBeVisible();
+    expect(
+      screen.getByRole("link", { name: /Open Plugin Hub/i }),
+    ).toHaveAttribute("href", "/plugin-hub");
+  });
+
+  it("renders declared fields, follows visible_when, and saves config, secrets and host flags", async () => {
+    const saved: Array<Record<string, unknown>> = [];
+    server.use(
+      http.get(settingsUrl, () => HttpResponse.json({ data: payload() })),
+      http.post(settingsUrl, async ({ request }) => {
+        const body = (await request.json()) as Record<string, unknown>;
+        saved.push(body);
+        return HttpResponse.json({ data: payload() });
+      }),
+    );
+
+    const user = userEvent.setup();
+    customRender(<PluginSettingsView pluginId={PLUGIN} />);
+
+    expect(
+      await screen.findByRole("heading", { name: "Acme Transcriber" }),
+    ).toBeVisible();
+    expect(screen.getByText("v1.2.0")).toBeVisible();
+    expect(screen.getByText("Ready")).toBeVisible();
+    expect(
+      screen.getByRole("link", { name: /Manage in Plugin Hub/i }),
+    ).toHaveAttribute("href", "/plugin-hub?tab=installed&type=transcriber");
+    expect(screen.getByText("Choose where Acme runs.")).toBeVisible();
+    expect(screen.getByRole("combobox", { name: /Local Model/i })).toHaveValue(
+      "Tiny",
+    );
+    expect(screen.getByLabelText("Threads")).toBeVisible();
+    expect(screen.getByLabelText("Temperature")).toBeVisible();
+    expect(screen.getByLabelText("Skip Silence")).toBeChecked();
+    expect(screen.getByLabelText("Prompt Hint")).toBeVisible();
+    expect(screen.queryByLabelText(/Server URL/i)).not.toBeInTheDocument();
+    expect(
+      screen.queryByLabelText(/Also for Single Series Searches/i),
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Save$/i })).toBeDisabled();
+
+    await chooseOption(user, /Run Mode/i, /Remote server/i);
+
+    const endpoint = await screen.findByLabelText(/Server URL/i);
+    expect(
+      screen.queryByRole("combobox", { name: /Local Model/i }),
+    ).not.toBeInTheDocument();
+    // The local model only belongs to the hidden picker, so the remote picker starts at its default.
+    expect(
+      screen.getByLabelText(/Remote Model/i, { selector: "input" }),
+    ).toHaveValue("acme-1");
+    expect(screen.getByRole("button", { name: /Test Acme/i })).toBeDisabled();
+
+    await user.type(endpoint, "https://acme.example");
+    await user.type(screen.getByLabelText(/Access Token/i), "secret-token");
+    await user.click(screen.getByLabelText(/Use Acme as Fallback/i));
+    await user.click(
+      await screen.findByLabelText(/Also for Single Series Searches/i),
+    );
+    expect(screen.getByRole("button", { name: /Test Acme/i })).toBeEnabled();
+
+    await user.click(screen.getByRole("button", { name: /^Save$/i }));
+    await waitFor(() => expect(saved).toHaveLength(1));
+    expect(saved[0]).toEqual({
+      config: expect.objectContaining({
+        mode: "remote",
+        endpoint: "https://acme.example",
+        model: "acme-1",
+        vad: true,
+      }),
+      secrets: { api_key: "secret-token" },
+      clear_secrets: [],
+      host_flags: { use_fallback: true, use_fallback_series: true },
+    });
+  });
+
+  it("clears a stored secret and warns when its origin changes", async () => {
+    const saved: Array<Record<string, unknown>> = [];
+    const remote = payload({
+      config: { mode: "remote", endpoint: "https://a.example", model: "x" },
+      secrets_configured: { api_key: true },
+    });
+    server.use(
+      http.get(settingsUrl, () => HttpResponse.json({ data: remote })),
+      http.post(settingsUrl, async ({ request }) => {
+        saved.push((await request.json()) as Record<string, unknown>);
+        return HttpResponse.json({ data: remote });
+      }),
+    );
+
+    const user = userEvent.setup();
+    customRender(<PluginSettingsView pluginId={PLUGIN} />);
+
+    const token = await screen.findByLabelText(/Access Token/i);
+    expect(token).toHaveAttribute(
+      "placeholder",
+      "Stored securely (enter a new value to replace)",
+    );
+    expect(
+      screen.getByLabelText(/Remote Model/i, { selector: "input" }),
+    ).toHaveValue("x");
+
+    const endpointInput = screen.getByLabelText(/Server URL/i);
+    // Changing only the path keeps the same origin, so the secret is not cleared.
+    await user.type(endpointInput, "/v2");
+    expect(
+      screen.queryByText(
+        /stored value is cleared on save because Server URL changed/i,
+      ),
+    ).not.toBeInTheDocument();
+
+    // Changing the host changes the origin, triggering the origin-bound secret warning.
+    await user.clear(endpointInput);
+    await user.type(endpointInput, "https://b.example");
+    expect(
+      await screen.findByText(
+        /stored value is cleared on save because Server URL changed/i,
+      ),
+    ).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: /^Clear$/i }));
+    expect(
+      screen.getByText(/stored value will be removed when you save/i),
+    ).toBeVisible();
+    await user.click(screen.getByRole("button", { name: /^Save$/i }));
+    await waitFor(() => expect(saved).toHaveLength(1));
+    expect(saved[0]).toMatchObject({
+      secrets: {},
+      clear_secrets: ["api_key"],
+    });
+  });
+
+  it("tests the draft and shows structured diagnostics", async () => {
+    const tested: Array<Record<string, unknown>> = [];
+    server.use(
+      http.get(settingsUrl, () => HttpResponse.json({ data: payload() })),
+      http.post(`/api/plugins/${PLUGIN}/test`, async ({ request }) => {
+        tested.push((await request.json()) as Record<string, unknown>);
+        return HttpResponse.json({
+          data: {
+            ok: true,
+            server: "Acme Engine 3",
+            message: "Acme is ready.",
+            latency_ms: 12,
+            details: [
+              { label: "ffmpeg", value: "ffmpeg 7.1" },
+              { label: "Threads", value: "8" },
+            ],
+          },
+        });
+      }),
+    );
+
+    const user = userEvent.setup();
+    customRender(<PluginSettingsView pluginId={PLUGIN} />);
+
+    await user.click(await screen.findByRole("button", { name: /Test Acme/i }));
+    expect(await screen.findByText("Acme is ready.")).toBeVisible();
+    expect(screen.getByText("Acme Engine 3")).toBeVisible();
+    expect(screen.getByText("Latency: 12 ms")).toBeVisible();
+    expect(screen.getByText("ffmpeg: ffmpeg 7.1")).toBeVisible();
+    expect(tested[0]).toMatchObject({
+      config: expect.objectContaining({ mode: "local", model: "tiny" }),
+      clear_secrets: [],
+    });
+  });
+
+  it("reports a failed test inline", async () => {
+    server.use(
+      http.get(settingsUrl, () => HttpResponse.json({ data: payload() })),
+      http.post(`/api/plugins/${PLUGIN}/test`, () =>
+        HttpResponse.json(
+          { message: "Engine binary missing." },
+          { status: 400 },
+        ),
+      ),
+    );
+
+    const user = userEvent.setup();
+    customRender(<PluginSettingsView pluginId={PLUGIN} />);
+
+    await user.click(await screen.findByRole("button", { name: /Test Acme/i }));
+    expect(await screen.findByText("Test Acme Failed")).toBeVisible();
+    expect(screen.getByText("Engine binary missing.")).toBeVisible();
+  });
+
+  it("fetches live options, downloads and deletes a model, and runs section actions", async () => {
+    const downloaded = new Set<string>();
+    const optionCalls: Array<Record<string, unknown>> = [];
+    const actionCalls: Array<{ id: string; body: Record<string, unknown> }> =
+      [];
+    server.use(
+      http.get(settingsUrl, () => HttpResponse.json({ data: payload() })),
+      http.post(`/api/plugins/${PLUGIN}/options`, async ({ request }) => {
+        optionCalls.push((await request.json()) as Record<string, unknown>);
+        return HttpResponse.json({
+          data: [
+            {
+              value: "tiny",
+              label: "Tiny (75 MB)",
+              downloaded: downloaded.has("tiny"),
+              size_bytes: downloaded.has("tiny") ? 75 * 1024 * 1024 : null,
+            },
+            { value: "custom/mine", label: "custom/mine", custom: true },
+          ],
+        });
+      }),
+      http.post(actionUrl(":actionId"), async ({ request, params }) => {
+        const id = String(params.actionId);
+        const body = (await request.json()) as Record<string, unknown>;
+        actionCalls.push({ id, body });
+        if (id === "download_model") {
+          downloaded.add(String(body.value));
+          return HttpResponse.json({
+            data: { ok: true, value: body.value, size_bytes: 75 * 1024 * 1024 },
+          });
+        }
+        if (id === "delete_model") {
+          downloaded.delete(String(body.value));
+          return HttpResponse.json({ data: { ok: true } });
+        }
+        if (id === "import_model") {
+          return HttpResponse.json({
+            data: { ok: true, value: "custom/mine", message: "Imported." },
+          });
+        }
+        return HttpResponse.json({ data: { ok: true, message: "VAD ready." } });
+      }),
+    );
+
+    const user = userEvent.setup();
+    customRender(<PluginSettingsView pluginId={PLUGIN} />);
+
+    await user.click(await screen.findByRole("button", { name: /^Fetch$/i }));
+    await waitFor(() => expect(optionCalls).toHaveLength(1));
+    expect(optionCalls[0]).toMatchObject({
+      field: "model",
+      config: expect.objectContaining({ mode: "local" }),
+    });
+    expect(
+      await screen.findByRole("combobox", { name: /Local Model/i }),
+    ).toHaveValue("Tiny (75 MB)");
+
+    await user.click(screen.getByRole("button", { name: /Download Model/i }));
+    await waitFor(() =>
+      expect(actionCalls.map((call) => call.id)).toContain("download_model"),
+    );
+    expect(actionCalls[0].body).toMatchObject({
+      field: "model",
+      value: "tiny",
+    });
+    // A finished download asks for the options again, which now report the file on disk.
+    expect(
+      await screen.findByRole("button", { name: /Delete Model/i }),
+    ).toBeVisible();
+    expect(
+      screen.getByText(/"tiny" is stored locally \(75 MB\)/i),
+    ).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: /Delete Model/i }));
+    expect(
+      await screen.findByRole("button", { name: /Download Model/i }),
+    ).toBeVisible();
+
+    await user.click(
+      screen.getByRole("button", { name: /Fetch Silence Model/i }),
+    );
+    await waitFor(() =>
+      expect(actionCalls.map((call) => call.id)).toContain("fetch_vad"),
+    );
+    await user.click(screen.getByLabelText("Skip Silence"));
+    expect(
+      screen.queryByRole("button", { name: /Fetch Silence Model/i }),
+    ).not.toBeInTheDocument();
+
+    const importButton = screen.getByRole("button", { name: /Import Model/i });
+    expect(importButton).toBeDisabled();
+    await user.type(screen.getByLabelText(/Model URL/i), "http://insecure");
+    expect(importButton).toBeDisabled();
+    await user.clear(screen.getByLabelText(/Model URL/i));
+    await user.type(
+      screen.getByLabelText(/Model URL/i),
+      "https://models.example/mine.bin",
+    );
+    await user.type(screen.getByLabelText(/Model Name/i), "mine");
+    await user.click(importButton);
+    await waitFor(() =>
+      expect(actionCalls.map((call) => call.id)).toContain("import_model"),
+    );
+    const importCall = actionCalls.find((call) => call.id === "import_model");
+    expect(importCall?.body).toMatchObject({
+      params: { url: "https://models.example/mine.bin", name: "mine" },
+    });
+    // result_field writes the imported model back into the form.
+    await waitFor(() =>
+      expect(
+        screen.getByRole("combobox", { name: /Local Model/i }),
+      ).toHaveValue("custom/mine"),
+    );
+  });
+
+  it("prepares a linked managed service with live progress and re-tests when it is ready", async () => {
+    const service = {
+      id: "acme_gpu",
+      name: "Acme GPU",
+      version: "0.4.0",
+      installed: true,
+      enabled: true,
+      active: true,
+      ready: false,
+      gpu_help: "Run `ls -l /dev/dri` on the host.",
+    };
+    let phase: "idle" | "pulling" | "ready" = "idle";
+    let statusCalls = 0;
+    const status = (): LinkedServices => ({
+      capability: "acme_gpu.v1",
+      managed_containers_available: true,
+      managed_containers_reason: "",
+      services: [
+        {
+          ...service,
+          image_present: phase !== "idle",
+          prepare: {
+            service_id: "acme_gpu",
+            phase,
+            image_present: phase !== "idle",
+            downloaded_bytes: 0,
+            total_bytes: 0,
+            percent: phase === "pulling" ? 40 : null,
+            layers_done: phase === "pulling" ? 2 : 0,
+            layers_total: phase === "pulling" ? 5 : 0,
+            message: phase === "pulling" ? "Downloading layers" : "",
+            error: "",
+            updated_at: 0,
+          },
+        },
+      ],
+    });
+    const prepared: Array<Record<string, unknown>> = [];
+    let testCalls = 0;
+    server.use(
+      http.get(settingsUrl, () =>
+        HttpResponse.json({
+          data: payload({
+            config: { mode: "managed", service_id: "", model: "acme-1" },
+            linked_services: status(),
+          }),
+        }),
+      ),
+      http.post(actionUrl("service_status"), () => {
+        statusCalls += 1;
+        if (phase === "pulling" && statusCalls > 2) {
+          phase = "ready";
+        }
+        return HttpResponse.json({ data: status() });
+      }),
+      http.post(actionUrl("prepare_service"), async ({ request }) => {
+        prepared.push((await request.json()) as Record<string, unknown>);
+        phase = "pulling";
+        statusCalls = 0;
+        return HttpResponse.json({ data: status() });
+      }),
+      http.post(`/api/plugins/${PLUGIN}/test`, () => {
+        testCalls += 1;
+        return HttpResponse.json({
+          data: { ok: true, message: "GPU transcription ready." },
+        });
+      }),
+    );
+
+    const user = userEvent.setup();
+    customRender(<PluginSettingsView pluginId={PLUGIN} />);
+
+    expect(
+      await screen.findByRole("combobox", { name: /Container Service/i }),
+    ).toHaveValue("Automatic (use the active service)");
+    expect(await screen.findByText("Image Not Pulled")).toBeVisible();
+    expect(screen.getAllByText("Acme GPU").length).toBeGreaterThan(0);
+
+    await user.click(screen.getByRole("button", { name: /Pull and Start/i }));
+    await waitFor(() => expect(prepared).toHaveLength(1));
+    expect(prepared[0]).toMatchObject({ service_id: "acme_gpu" });
+    expect(await screen.findByText("Downloading layers")).toBeVisible();
+    expect(screen.getByText("Layers: 2/5")).toBeVisible();
+    expect(
+      screen.getByRole("progressbar", {
+        name: /Service image download progress/i,
+      }),
+    ).toHaveAttribute("aria-valuenow", "40");
+
+    expect(
+      await screen.findByText("GPU transcription ready.", undefined, {
+        timeout: 10000,
+      }),
+    ).toBeVisible();
+    expect(screen.getByText("Running and Ready")).toBeVisible();
+    expect(testCalls).toBe(1);
+  }, 20000);
+
+  it("polls a pending test until the service is ready and shows setup errors with help", async () => {
+    let phase: "idle" | "starting" | "ready" | "error" = "idle";
+    let statusCalls = 0;
+    const status = (): LinkedServices => ({
+      capability: "acme_gpu.v1",
+      managed_containers_available: true,
+      managed_containers_reason: "",
+      services: [
+        {
+          id: "acme_gpu",
+          name: "Acme GPU",
+          version: null,
+          installed: true,
+          enabled: true,
+          active: true,
+          ready: phase === "ready",
+          image_present: true,
+          gpu_help: "Run `ls -l /dev/dri` on the host.",
+          help_url: "https://example.org/guide",
+          prepare: {
+            service_id: "acme_gpu",
+            phase,
+            image_present: true,
+            downloaded_bytes: 0,
+            total_bytes: 0,
+            percent: null,
+            layers_done: 0,
+            layers_total: 0,
+            message: phase === "starting" ? "Starting container" : "",
+            error: phase === "error" ? "No /dev/dri render node." : "",
+            updated_at: 0,
+          },
+        },
+      ],
+    });
+    const tests: boolean[] = [];
+    server.use(
+      http.get(settingsUrl, () =>
+        HttpResponse.json({
+          data: payload({
+            config: { mode: "managed", service_id: "acme_gpu", model: "m" },
+            linked_services: status(),
+          }),
+        }),
+      ),
+      http.post(actionUrl("service_status"), () => {
+        statusCalls += 1;
+        if (phase === "starting" && statusCalls > 1) {
+          phase = "ready";
+        }
+        return HttpResponse.json({ data: status() });
+      }),
+      http.post(`/api/plugins/${PLUGIN}/test`, () => {
+        if (tests.length === 0) {
+          tests.push(true);
+          phase = "starting";
+          statusCalls = 0;
+          return HttpResponse.json({
+            data: { ok: false, pending: true, service_id: "acme_gpu" },
+          });
+        }
+        tests.push(false);
+        return HttpResponse.json({ data: { ok: true, message: "Warm." } });
+      }),
+    );
+
+    const user = userEvent.setup();
+    customRender(<PluginSettingsView pluginId={PLUGIN} />);
+
+    expect(await screen.findByText("Image Cached")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: /Test Acme/i }));
+    expect(
+      await screen.findByText("Warm.", undefined, { timeout: 10000 }),
+    ).toBeVisible();
+    expect(tests).toEqual([true, false]);
+
+    phase = "error";
+    server.use(
+      http.post(`/api/plugins/${PLUGIN}/test`, () =>
+        HttpResponse.json({ message: "Container failed." }, { status: 502 }),
+      ),
+    );
+    await user.click(screen.getByRole("button", { name: /Test Acme/i }));
+    expect(await screen.findByText("Container failed.")).toBeVisible();
+    expect(screen.getAllByText("ls -l /dev/dri")[0]).toBeVisible();
+    expect(
+      screen.getAllByRole("link", { name: /Setup guide/i })[0],
+    ).toHaveAttribute("href", "https://example.org/guide");
+  }, 20000);
+
+  it("explains when managed containers are unavailable", async () => {
+    server.use(
+      http.get(settingsUrl, () =>
+        HttpResponse.json({
+          data: payload({
+            config: { mode: "managed", service_id: "", model: "m" },
+            linked_services: {
+              capability: "acme_gpu.v1",
+              managed_containers_available: false,
+              managed_containers_reason: "Docker is not reachable.",
+              services: [],
+            },
+          }),
+        }),
+      ),
+      http.post(actionUrl("service_status"), () =>
+        HttpResponse.json({
+          data: {
+            capability: "acme_gpu.v1",
+            managed_containers_available: false,
+            managed_containers_reason: "Docker is not reachable.",
+            services: [],
+          },
+        }),
+      ),
+    );
+
+    customRender(<PluginSettingsView pluginId={PLUGIN} />);
+    expect(await screen.findByText("Docker is not reachable.")).toBeVisible();
+    expect(screen.getByText("Service Plugin Required")).toBeVisible();
+    expect(screen.getByRole("button", { name: /Test Acme/i })).toBeDisabled();
+  });
+
+  it("evaluates section-level visible_when, shows disabled alert, and strips unsafe help URLs", async () => {
+    const gatedSchema: PluginSettingsPageSchema = {
+      ...ACME_PAGE,
+      sections: [
+        ...ACME_PAGE.sections,
+        {
+          id: "remote_tuning",
+          title: "Remote Tuning",
+          visible_when: { mode: ["remote"] },
+          fields: [
+            {
+              key: "retries",
+              type: "integer",
+              label: "Retry Count",
+              default: 2,
+            },
+          ],
+        },
+      ],
+    };
+    server.use(
+      http.get(settingsUrl, () =>
+        HttpResponse.json({
+          data: payload({
+            enabled: false,
+            available: false,
+            settings_page: gatedSchema,
+            config: { mode: "managed", service_id: "acme_gpu", model: "m" },
+            linked_services: {
+              capability: "acme_gpu.v1",
+              managed_containers_available: true,
+              managed_containers_reason: "",
+              services: [
+                {
+                  id: "acme_gpu",
+                  name: "Acme GPU",
+                  version: null,
+                  installed: true,
+                  enabled: true,
+                  active: true,
+                  ready: false,
+                  image_present: true,
+                  gpu_help: "Check GPU drivers.",
+                  help_url: "javascript:alert(1)",
+                  prepare: {
+                    service_id: "acme_gpu",
+                    phase: "error",
+                    image_present: true,
+                    downloaded_bytes: 0,
+                    total_bytes: 0,
+                    percent: null,
+                    layers_done: 0,
+                    layers_total: 0,
+                    message: "",
+                    error: "GPU runtime unavailable.",
+                    updated_at: 0,
+                  },
+                },
+              ],
+            },
+          }),
+        }),
+      ),
+      http.post(actionUrl("service_status"), () =>
+        HttpResponse.json({
+          data: {
+            capability: "acme_gpu.v1",
+            managed_containers_available: true,
+            managed_containers_reason: "",
+            services: [
+              {
+                id: "acme_gpu",
+                name: "Acme GPU",
+                version: null,
+                installed: true,
+                enabled: true,
+                active: true,
+                ready: false,
+                image_present: true,
+                gpu_help: "Check GPU drivers.",
+                help_url: "javascript:alert(1)",
+                prepare: {
+                  service_id: "acme_gpu",
+                  phase: "error",
+                  image_present: true,
+                  downloaded_bytes: 0,
+                  total_bytes: 0,
+                  percent: null,
+                  layers_done: 0,
+                  layers_total: 0,
+                  message: "",
+                  error: "GPU runtime unavailable.",
+                  updated_at: 0,
+                },
+              },
+            ],
+          },
+        }),
+      ),
+    );
+
+    const user = userEvent.setup();
+    customRender(<PluginSettingsView pluginId={PLUGIN} />);
+
+    expect(await screen.findByText("Plugin Disabled")).toBeVisible();
+    expect(screen.getByText("GPU runtime unavailable.")).toBeVisible();
+    expect(screen.getByText("Check GPU drivers.")).toBeVisible();
+    expect(
+      screen.queryByRole("link", { name: /Setup guide/i }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText("Remote Tuning")).not.toBeInTheDocument();
+
+    await chooseOption(user, /Run Mode/i, /Remote server/i);
+    expect(await screen.findByText("Remote Tuning")).toBeVisible();
+    expect(screen.getByLabelText("Retry Count")).toHaveValue("2");
+  });
+
+  it("re-tests when a cached service finishes starting directly from idle to ready", async () => {
+    let phase: "idle" | "ready" = "idle";
+    const status = (): LinkedServices => ({
+      capability: "acme_gpu.v1",
+      managed_containers_available: true,
+      managed_containers_reason: "",
+      services: [
+        {
+          id: "acme_gpu",
+          name: "Acme GPU",
+          version: "0.4.0",
+          installed: true,
+          enabled: true,
+          active: true,
+          ready: phase === "ready",
+          image_present: true,
+          prepare: {
+            service_id: "acme_gpu",
+            phase,
+            image_present: true,
+            downloaded_bytes: 0,
+            total_bytes: 0,
+            percent: null,
+            layers_done: 0,
+            layers_total: 0,
+            message: "",
+            error: "",
+            updated_at: 0,
+          },
+        },
+      ],
+    });
+    let testCalls = 0;
+    server.use(
+      http.get(settingsUrl, () =>
+        HttpResponse.json({
+          data: payload({
+            config: { mode: "managed", service_id: "acme_gpu", model: "m" },
+            linked_services: status(),
+          }),
+        }),
+      ),
+      http.post(actionUrl("service_status"), () =>
+        HttpResponse.json({ data: status() }),
+      ),
+      http.post(`/api/plugins/${PLUGIN}/test`, () => {
+        testCalls += 1;
+        if (testCalls === 1) {
+          // Simulates a cached service starting in <1.5s so the next poll jumps from idle straight to ready.
+          phase = "ready";
+          return HttpResponse.json({
+            data: { ok: false, pending: true, service_id: "acme_gpu" },
+          });
+        }
+        return HttpResponse.json({
+          data: { ok: true, message: "Fast-start service ready." },
+        });
+      }),
+    );
+
+    const user = userEvent.setup();
+    customRender(<PluginSettingsView pluginId={PLUGIN} />);
+
+    expect(await screen.findByText("Image Cached")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: /Test Acme/i }));
+    expect(
+      await screen.findByText("Fast-start service ready.", undefined, {
+        timeout: 10000,
+      }),
+    ).toBeVisible();
+    expect(testCalls).toBe(2);
+  }, 15000);
+});

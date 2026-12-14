@@ -25,6 +25,7 @@ from .closure import Closure, Member, installed_plugins
 from .compatibility import host_platform
 from .kinds import SUBTITLE_PROVIDER
 from .plugin_manifest import ARCHIVE, OCI, PluginManifest
+from .service_spec import GPU_PROFILE_CUDA, GPU_PROFILE_VULKAN
 
 DIGEST_PREFIX = "sha256:"
 ENFORCED = "enforced"
@@ -69,6 +70,10 @@ def sandbox_status() -> dict[str, Any]:
 _WHISPER_GPU_CAPABILITY = "whisper_gpu.v1"
 _WHISPER_GPU_CUDA_CAPABILITY = "whisper_gpu_cuda.v1"
 _WHISPER_GPU_VULKAN_CAPABILITY = "whisper_gpu_vulkan.v1"
+_GPU_PROFILE_LABELS = {
+    GPU_PROFILE_CUDA: "NVIDIA GPU (CUDA)",
+    GPU_PROFILE_VULKAN: "AMD or Intel GPU (/dev/dri Vulkan)",
+}
 
 
 def _binaries(plugin: PluginManifest) -> list[dict[str, str]]:
@@ -78,9 +83,17 @@ def _binaries(plugin: PluginManifest) -> list[dict[str, str]]:
 
 
 def _hardware_access(plugin: PluginManifest) -> list[str]:
-    """Host GPU hardware passthrough granted to managed OCI GPU services."""
+    """Host GPU hardware passthrough granted to managed OCI GPU services.
+
+    A manifest with ``service_spec`` is judged by its declared ``gpu_profile`` alone, the same enum the host
+    derives the container's devices from. The capability and id checks serve only an installed manifest
+    written before ``service_spec`` existed. The labels are part of the consent digest, so they stay fixed.
+    """
     if plugin.artifact != OCI:
         return []
+    if plugin.service_spec is not None:
+        label = _GPU_PROFILE_LABELS.get(plugin.service_spec.gpu_profile)
+        return [label] if label else []
     access: list[str] = []
     if (
         _WHISPER_GPU_CUDA_CAPABILITY in plugin.provides

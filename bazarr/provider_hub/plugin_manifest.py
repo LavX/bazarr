@@ -27,6 +27,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from .manifest import ManifestValidationError
+from .service_spec import ServiceSpec, parse_service_spec
 
 PLUGIN_ID_RE = re.compile(r"^[a-z][a-z0-9_]{1,63}$")
 KIND_RE = re.compile(r"^[a-z][a-z0-9_]{1,63}$")
@@ -180,6 +181,11 @@ class PluginManifest:
     # For an archive runtime: sorted (platform, ArchiveAsset) pairs and optional disclosed memory budget.
     archives: tuple[tuple[str, ArchiveAsset], ...] = ()
     memory_request: int | None = None
+    # For an (oci, daemon) service only: the validated declarative container spec, or None for a manifest
+    # written before service_spec existed (the host then falls back to its legacy built-in specs).
+    service_spec: ServiceSpec | None = None
+    # The validated declarative settings page (settings_schema.SettingsPage), or None when none is declared.
+    settings_page: Any = None
 
     def archive_for(self, plat: str) -> ArchiveAsset | None:
         """Return the pinned archive asset for ``plat``, or None if not declared."""
@@ -747,6 +753,17 @@ def _settings(
     return settings_version, fields, tuple(backend_endpoints), tuple(backend_fields)
 
 
+def _settings_page(manifest: dict[str, Any], plugin_id: str, kind_api: str) -> Any:
+    """The validated ``settings_page``, or None when the manifest declares none."""
+    if manifest.get("settings_page") is None:
+        return None
+    from .settings_schema import parse_settings_page
+
+    return parse_settings_page(
+        manifest["settings_page"], plugin_id=plugin_id, kind_api=kind_api
+    )
+
+
 def parse_plugin_manifest(manifest: Any) -> PluginManifest:
     """Validate the shared envelope of a schema 1 or 2 manifest."""
     from .kinds import SUBTITLE_PROVIDER
@@ -824,6 +841,7 @@ def parse_plugin_manifest(manifest: Any) -> PluginManifest:
         manifest.get("runtime"), artifact, process, platforms
     )
     login = _login(manifest, permissions)
+    service_spec = _service_spec(manifest, kind, artifact, process)
     return PluginManifest(
         raw=dict(manifest),
         schema_version=2,
@@ -851,4 +869,22 @@ def parse_plugin_manifest(manifest: Any) -> PluginManifest:
         oci_index_digest=oci_index_digest,
         archives=archives,
         memory_request=memory_request,
+        service_spec=service_spec,
+        settings_page=_settings_page(manifest, plugin_id, kind_api),
     )
+
+
+def _service_spec(
+    manifest: dict[str, Any], kind: str, artifact: str, process: str
+) -> ServiceSpec | None:
+    """The validated ``service_spec``, allowed only on an ``(oci, daemon)`` service plugin."""
+    from .kinds import SERVICE
+
+    raw = manifest.get("service_spec")
+    if raw is None:
+        return None
+    if kind != SERVICE or artifact != OCI or process != "daemon":
+        raise ManifestValidationError(
+            "service_spec is only allowed on a service plugin with an (oci, daemon) runtime"
+        )
+    return parse_service_spec(raw)

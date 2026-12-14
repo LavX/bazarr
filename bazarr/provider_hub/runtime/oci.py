@@ -58,8 +58,15 @@ from ..plugin_manifest import (
     PLUGIN_ID_RE,
     PluginManifest,
 )
+from ..service_spec import (
+    GPU_PROFILE_CUDA,
+    GPU_PROFILE_VULKAN,
+    ROUTE_PROFILE_FLARESOLVERR,
+    ServiceSpec,
+    is_allowed_cache_volume_target,
+    parse_service_spec,
+)
 from .docker_api import (
-    ALLOWED_CACHE_VOLUME_TARGETS,
     ALLOWED_GPU_DEVICES,
     DockerApiError,
     DockerCancelled,
@@ -99,6 +106,7 @@ __all__ = [
     "ROLE_DAEMON",
     "ROLE_LABEL",
     "audit_network_members",
+    "build_declarative_container_spec",
     "cache_volume_name",
     "check_create_warnings",
     "cleanup_orphans",
@@ -159,6 +167,9 @@ DEFAULT_SHM_BYTES = 256 * MIB
 DEFAULT_START_TIMEOUT = 120.0
 DEFAULT_STOP_TIMEOUT = 10
 DEFAULT_IDLE_TIMEOUT = 600.0
+NANO_CPUS_PER_CPU = 1_000_000_000
+MIN_NANO_CPUS = NANO_CPUS_PER_CPU // 4
+MAX_NANO_CPUS = 16 * NANO_CPUS_PER_CPU
 LOG_MAX_SIZE = "10m"
 LOG_MAX_FILES = "2"
 
@@ -455,6 +466,8 @@ class ContainerSpec:
     nvidia_gpu: bool = False
     # Optional Bazarr-managed named cache volume mount target (e.g. HuggingFace cache).
     cache_volume_target: str | None = None
+    # Optional CPU cap in units of 1e-9 CPUs (Docker ``NanoCpus``). None leaves the CPU share unset.
+    nano_cpus: int | None = None
 
     def __post_init__(self):
         if not PLUGIN_ID_RE.fullmatch(str(self.plugin_id)):
@@ -519,11 +532,17 @@ class ContainerSpec:
             raise ValueError("nvidia_gpu must be a bool")
         if self.cache_volume_target is not None and (
             not isinstance(self.cache_volume_target, str)
-            or self.cache_volume_target not in ALLOWED_CACHE_VOLUME_TARGETS
+            or not is_allowed_cache_volume_target(self.cache_volume_target)
         ):
             raise ValueError(
                 f"cache_volume_target {self.cache_volume_target!r} is not an allowlisted cache mount target"
             )
+        if self.nano_cpus is not None and (
+            isinstance(self.nano_cpus, bool)
+            or not isinstance(self.nano_cpus, int)
+            or not MIN_NANO_CPUS <= self.nano_cpus <= MAX_NANO_CPUS
+        ):
+            raise ValueError("nano_cpus is out of range")
 
     @property
     def reference(self) -> str:
@@ -547,6 +566,10 @@ class ContainerSpec:
             port=port,
             **kwargs,
         )
+
+
+# Legacy built-in specs. They serve only an installed manifest written before ``service_spec`` existed; a
+# manifest that declares ``service_spec`` always goes through ``build_declarative_container_spec``.
 
 
 def flaresolverr_spec(
@@ -695,6 +718,81 @@ def whisper_gpu_vulkan_spec(
     return ContainerSpec(**values)
 
 
+def _health_probe(port: int, health_path: str, start_period: float) -> HealthSpec:
+    """The host's own in-container health probe: an HTTP GET of ``health_path`` on the loopback ``port``.
+
+    ``health_path`` is validated by ``service_spec`` to plain URL path characters (no quotes), so it can sit
+    inside the probe's string literal; it is checked again here so no caller can pass anything else.
+    """
+    if not isinstance(port, int) or isinstance(port, bool) or not 1 <= port <= 65535:
+        raise ValueError("port must be a TCP port")
+    if (
+        not isinstance(health_path, str)
+        or not re.fullmatch(r"/[A-Za-z0-9._~/-]{0,127}", health_path)
+        or ".." in health_path
+        or "//" in health_path
+    ):
+        raise ValueError("health_path is not a plain absolute URL path")
+    return HealthSpec(
+        test=(
+            "python3",
+            "-c",
+            "import urllib.request,sys;"
+            f"sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:{port}{health_path}',"
+            "timeout=4).status==200 else 1)",
+        ),
+        start_period=float(start_period),
+    )
+
+
+def build_declarative_container_spec(
+    plugin_id: str,
+    image: str,
+    index_digest: str,
+    service_spec: ServiceSpec | Mapping[str, Any],
+) -> ContainerSpec:
+    """The container spec for an ``(oci, daemon)`` service that declares ``service_spec`` in its manifest.
+
+    Nothing here looks at the plugin id. Every value comes from the allowlisted spec, and what reaches the
+    Docker host beyond plain limits is derived from closed enums only: ``gpu_profile`` ``cuda`` adds the
+    NVIDIA device request, ``vulkan`` adds ``/dev/dri`` (resolved to render nodes, with their supplementary
+    groups, when the container is created), ``none`` adds neither. ``route_profile`` ``flaresolverr`` forces
+    ``LOG_LEVEL=warning`` after the manifest's env, because that route serves a browser that logs cookies at
+    info. The health check is always the host's loopback probe.
+    """
+    spec = parse_service_spec(service_spec)
+    env = spec.env_map
+    if spec.route_profile == ROUTE_PROFILE_FLARESOLVERR:
+        env["LOG_LEVEL"] = "warning"
+    devices: tuple[str, ...] = (
+        ("/dev/dri",) if spec.gpu_profile == GPU_PROFILE_VULKAN else ()
+    )
+    return ContainerSpec(
+        plugin_id=plugin_id,
+        image=image,
+        index_digest=index_digest,
+        port=spec.port,
+        env=env,
+        memory_bytes=spec.memory_mb * MIB,
+        pids_limit=spec.pids_limit,
+        shm_bytes=spec.shm_mb * MIB,
+        read_only_rootfs=spec.read_only_rootfs,
+        tmpfs=tuple((path, mib * MIB) for path, mib in spec.tmpfs),
+        health=_health_probe(
+            spec.port, spec.health_path, spec.health_start_period_seconds
+        ),
+        start_timeout=float(spec.startup_timeout_seconds),
+        pull_deadline=float(spec.pull_deadline_seconds),
+        pull_idle_timeout=float(spec.pull_idle_timeout_seconds),
+        devices=devices,
+        nvidia_gpu=spec.gpu_profile == GPU_PROFILE_CUDA,
+        cache_volume_target=spec.cache_volume,
+        nano_cpus=(
+            int(round(spec.cpus * NANO_CPUS_PER_CPU)) if spec.cpus is not None else None
+        ),
+    )
+
+
 def _endpoint(
     network_id: str | None, aliases: Sequence[str] = (DAEMON_ALIAS,)
 ) -> dict[str, Any]:
@@ -773,6 +871,9 @@ def container_config(
             host["GroupAdd"] = list(gids)
     if bool(getattr(spec, "nvidia_gpu", False)):
         host["DeviceRequests"] = [dict(_NVIDIA_GPU_DEVICE_REQUEST)]
+    nano_cpus = getattr(spec, "nano_cpus", None)
+    if nano_cpus:
+        host["NanoCpus"] = int(nano_cpus)
     cache_target = getattr(spec, "cache_volume_target", None)
     if cache_target:
         host["Mounts"] = [
@@ -1992,6 +2093,8 @@ def _audit(
         return "its memory cap differs"
     if host.get("PidsLimit") != spec.pids_limit:
         return "its process cap differs"
+    if int(host.get("NanoCpus") or 0) != int(getattr(spec, "nano_cpus", None) or 0):
+        return "its CPU cap differs"
     if bool(host.get("ReadonlyRootfs")) != bool(spec.read_only_rootfs):
         return "its root filesystem differs"
     if (host.get("RestartPolicy") or {}).get("Name") not in ("no", "", None):

@@ -23,9 +23,9 @@ import {
   faTrophy,
 } from "@fortawesome/free-solid-svg-icons";
 import { useBadges } from "@/apis/hooks";
+import { usePluginSettingsPages } from "@/apis/hooks/pluginSettings";
 import { useMediaNavigation } from "@/apis/hooks/site";
 import { useTranslationRouteStatus } from "@/apis/hooks/translation";
-import { useWhisperPluginInstalled } from "@/apis/hooks/whisper";
 import App from "@/App";
 import { Lazy } from "@/components/async";
 import Authentication from "@/pages/Authentication";
@@ -47,6 +47,7 @@ import SettingsConnectionsView from "@/pages/Settings/Connections";
 import SettingsGeneralView from "@/pages/Settings/General";
 import SettingsLanguagesView from "@/pages/Settings/Languages";
 import SettingsNotificationsView from "@/pages/Settings/Notifications";
+import PluginSettingsView from "@/pages/Settings/PluginSettings";
 import SettingsProvidersView from "@/pages/Settings/Providers";
 import SettingsSchedulerView from "@/pages/Settings/Scheduler";
 import SettingsSubtitlesView from "@/pages/Settings/Subtitles";
@@ -353,6 +354,11 @@ const STATIC_ROUTES: CustomRouteObject[] = [
             element: <SettingsSubtitlesView></SettingsSubtitlesView>,
           },
           {
+            path: "plugins/:pluginId",
+            element: <PluginSettingsView></PluginSettingsView>,
+          },
+          {
+            // The WhisperAI page now comes from its plugin manifest.
             path: "whisperai",
             element: <SettingsWhisperAIView></SettingsWhisperAIView>,
           },
@@ -490,7 +496,18 @@ export function useRoutes(): CustomRouteObject[] {
   const { runtime } = useTranslationRouteStatus();
   const translationReady = runtime === "ready";
   const showLegacyTranslator = runtime === "legacy";
-  const whisperPluginInstalled = useWhisperPluginInstalled();
+  const { data: pluginSettingsPages } = usePluginSettingsPages();
+  const pluginSettingsRoutes = useMemo<CustomRouteObject[]>(
+    () =>
+      (pluginSettingsPages ?? []).map((page) => ({
+        path: `plugins/${encodeURIComponent(page.plugin_id)}`,
+        name: page.title || page.plugin_id,
+        element: (
+          <PluginSettingsView pluginId={page.plugin_id}></PluginSettingsView>
+        ),
+      })),
+    [pluginSettingsPages],
+  );
 
   return useMemo(
     () => [
@@ -762,10 +779,10 @@ export function useRoutes(): CustomRouteObject[] {
                 name: "Subtitles",
                 element: <SettingsSubtitlesView></SettingsSubtitlesView>,
               },
+              ...pluginSettingsRoutes,
               {
                 path: "whisperai",
-                name: "WhisperAI",
-                hidden: !whisperPluginInstalled,
+                hidden: true,
                 element: <SettingsWhisperAIView></SettingsWhisperAIView>,
               },
               {
@@ -945,7 +962,7 @@ export function useRoutes(): CustomRouteObject[] {
       folderSportsSearchable,
       translationReady,
       showLegacyTranslator,
-      whisperPluginInstalled,
+      pluginSettingsRoutes,
     ],
   );
 }

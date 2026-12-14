@@ -13,6 +13,7 @@ export enum QueryKeys {
   Providers = "providers",
   ProviderHub = "provider-hub",
   Plugins = "plugins",
+  PluginSettings = "plugin-settings",
   DistributionHub = "distribution-hub",
   ArrInstances = "arr-instances",
   Languages = "languages",
@@ -34,7 +35,6 @@ export enum QueryKeys {
   Seerr = "seerr",
   Translator = "translator",
   Translation = "translation",
-  Whisper = "whisper",
 }
 
 // Separate from the Series prefix: library-wide series events must not reload

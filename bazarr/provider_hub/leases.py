@@ -350,12 +350,24 @@ def open_managed_strict(
     consumer: str,
     *,
     installations: Mapping[str, Any] | None = None,
+    service_id: str | None = None,
 ) -> ManagedLease | None:
     """Open a lease on a managed service that provides ``capability``, letting startup errors propagate.
 
-    Returns ``None`` when no live, ready service is registered or when the service detaches mid-open.
+    ``service_id`` pins the lease to that one service, which must still provide ``capability`` and belong to a live
+    plugin. Returns ``None`` when no live, ready service is registered or when the service detaches mid-open.
     """
-    service = managed_service_for(capability, installations=installations)
+    if service_id:
+        with _MANAGED_LOCK:
+            service = _MANAGED.get(str(service_id))
+        if (
+            service is None
+            or capability not in service.capabilities
+            or not _service_live(service.service_id, installations=installations)
+        ):
+            service = None
+    else:
+        service = managed_service_for(capability, installations=installations)
     if service is None or not service.ready():
         return None
     front_lease = service.open_lease()
