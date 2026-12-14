@@ -1445,6 +1445,8 @@ def test_dockerfile_catalog_floor_copies_every_module_needed_to_import_seed(tmp_
     script = (
         f"import sys; sys.path.insert(0, {str(opt_root)!r}); "
         "from provider_hub import seed, plugin_manifest, service_spec, settings_schema; "
+        "methods = settings_schema.sdk_methods_for('bazarr.transcriber.v1'); "
+        "assert methods is not None and 'transcribe' in methods, 'sdk_dist not importable'; "
         "spec = service_spec.parse_service_spec({'port': 8000, 'route_profile': 'openai_audio', 'gpu_profile': 'cuda'}); "
         "assert spec.port == 8000; "
         "page = settings_schema.parse_settings_page("
