@@ -11,6 +11,7 @@ import {
   engineName,
   engineStatus,
   isFirstRun,
+  isPrimaryAiEngine,
   keyOnlyTypes,
   orderedEngines,
   RESTART_LINES,
@@ -98,9 +99,9 @@ const TranslationStep: FC<WizardStepProps> = ({
 
   const data = state.data;
   const engines = data ? orderedEngines(data.instances) : [];
-  const official = engines.find((item) => item.official) ?? null;
+  const official = engines.find(isPrimaryAiEngine) ?? null;
   const officialOffer =
-    data?.available_engines?.find((item) => item.official) ?? null;
+    data?.available_engines?.find(isPrimaryAiEngine) ?? null;
   const googleInstalled =
     engines.find((item) => item.plugin_id === GOOGLE_PLUGIN_ID) ?? null;
   const googleOffer =
@@ -111,7 +112,9 @@ const TranslationStep: FC<WizardStepProps> = ({
   // legacy engine and stays one: it is set up in its own place, not offered here.
   const others = engines.filter(
     (item) =>
-      !item.official && !item.legacy && item.plugin_id !== GOOGLE_PLUGIN_ID,
+      !isPrimaryAiEngine(item) &&
+      !item.legacy &&
+      item.plugin_id !== GOOGLE_PLUGIN_ID,
   );
   const busy = starting || pointers.isPending || install.busy;
   // Translation is already set up (an engine is selected, or a back end is saved): the step says so and

@@ -318,6 +318,21 @@ def test_an_engine_is_official_only_when_it_was_installed_from_the_official_sour
         if row["plugin_id"] == "google_translate"
     )
     assert google_row["official"] is False
+    world.plugins["google_translate"] = InstalledPlugin(
+        "google_translate",
+        "Google Translate",
+        "0.1.1",
+        True,
+        google_manifest,
+        "official_plugins",
+        development_source=True,
+    )
+    google_row = next(
+        row
+        for row in world.call("get", "state").json["instances"]
+        if row["plugin_id"] == "google_translate"
+    )
+    assert google_row["official"] is False
 
 
 def test_state_lists_the_engine_with_its_schema_and_host_fields(world):

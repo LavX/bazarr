@@ -5,6 +5,7 @@ import {
   isSecretField,
   PluginField,
 } from "@/components/plugin-settings";
+import { OFFICIAL_PLUGIN_ID } from "@/pages/PluginHub/model";
 import type {
   HarnessName,
   RestartChange,
@@ -95,10 +96,19 @@ export function harnessAuthLabel(
   }
 }
 
-/** The official engine first, the rest in the order they were installed. */
+/** Whether an engine or catalog offer is the primary official AI Subtitle Translator. */
+export const isPrimaryAiEngine = (item: {
+  plugin_id: string;
+  official?: boolean;
+}): boolean => item.official === true && item.plugin_id === OFFICIAL_PLUGIN_ID;
+
+/** The primary AI engine first, then other official engines, then the rest in install order. */
 export const orderedEngines = (engines: TranslationEngine[]) =>
   [...engines].sort(
-    (a, b) => Number(b.official) - Number(a.official) || a.id - b.id,
+    (a, b) =>
+      Number(isPrimaryAiEngine(b)) - Number(isPrimaryAiEngine(a)) ||
+      Number(b.official) - Number(a.official) ||
+      a.id - b.id,
   );
 
 const KNOWN_ENGINE_NAMES: Record<string, string> = {

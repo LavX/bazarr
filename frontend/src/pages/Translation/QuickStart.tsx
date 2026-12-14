@@ -20,6 +20,7 @@ import {
   canRun,
   engineName,
   engineStatus,
+  isPrimaryAiEngine,
   keyOnlyTypes,
   orderedEngines,
   RESTART_LINES,
@@ -259,16 +260,16 @@ const QuickStart: FunctionComponent<QuickStartProps> = ({
   const busy = starting || pointers.isPending;
   const install = useEngineInstall(state);
   const engines = orderedEngines(state.instances);
-  const official = engines.find((item) => item.official) ?? null;
+  const official = engines.find(isPrimaryAiEngine) ?? null;
   // A server that does not list what can be installed has said nothing about the catalog, which is
   // not the same as a catalog that offers nothing.
   const catalogKnown = state.available_engines !== undefined;
   const available = state.available_engines ?? [];
-  const officialOffer = available.find((item) => item.official) ?? null;
+  const officialOffer = available.find(isPrimaryAiEngine) ?? null;
   const offeredIds = new Set(available.map((item) => item.plugin_id));
   const otherInstalled = engines.filter(
     (item) =>
-      !item.official &&
+      !isPrimaryAiEngine(item) &&
       !(
         !item.plugin?.active &&
         !item.awaiting_restart &&
@@ -279,7 +280,9 @@ const QuickStart: FunctionComponent<QuickStartProps> = ({
         offeredIds.has(item.plugin_id)
       ),
   );
-  const freeOffers = available.filter((item) => !item.official && item.free);
+  const freeOffers = available.filter(
+    (item) => !isPrimaryAiEngine(item) && item.free,
+  );
 
   return (
     <div className={styles.start}>

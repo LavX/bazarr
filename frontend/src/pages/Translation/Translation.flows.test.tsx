@@ -3762,4 +3762,42 @@ describe("Translation page, a quick start with the official engine switched off"
       "pointers",
     ]);
   });
+
+  it("keeps Google Translate in QuickStart free options when both official catalog offers carry official: true", async () => {
+    state = {
+      enabled: true,
+      engine: null,
+      fallback_engine: null,
+      instances: [],
+      available_engines: [
+        {
+          plugin_id: "google_translate",
+          name: "Google Translate",
+          version: "0.1.1",
+          source: "official_plugins",
+          official: true,
+          free: true,
+          destinations: ["https://translate.googleapis.com"],
+        },
+        {
+          plugin_id: "ai_translator",
+          name: "AI Subtitle Translator",
+          version: "2.4.0",
+          source: "official_plugins",
+          official: true,
+          free: false,
+          destinations: ["https://openrouter.ai"],
+        },
+      ],
+    };
+    customRender(<TranslationView />);
+    expect(
+      await screen.findByRole("button", {
+        name: "Install AI Subtitle Translator",
+      }),
+    ).toBeVisible();
+    expect(
+      screen.getByRole("button", { name: "Install Google Translate" }),
+    ).toBeVisible();
+  });
 });
