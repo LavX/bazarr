@@ -1414,6 +1414,51 @@ def test_the_dockerfile_verifies_the_signed_feed_with_the_applications_own_verif
     )
 
 
+def test_dockerfile_catalog_floor_copies_every_module_needed_to_import_seed(tmp_path):
+    """The isolated /opt/provider_hub tree copied by Dockerfile can import seed and parse v2 manifests."""
+    import re
+    import shutil
+    import subprocess
+
+    text = _dockerfile()
+    stage = text[text.index("AS catalog-floor") : text.index("AS production")]
+    joined = re.sub(r"\\\n\s*", " ", stage)
+    opt_root = tmp_path / "opt"
+    for line in joined.splitlines():
+        stripped = line.strip()
+        if not stripped.startswith("COPY ") or "/opt/provider_hub" not in stripped:
+            continue
+        parts = stripped.split()[1:]
+        sources, dest = parts[:-1], parts[-1]
+        rel_dest = dest.removeprefix("/opt/").rstrip("/")
+        target_base = opt_root / rel_dest
+        for src in sources:
+            src_path = Path(ROOT) / src
+            if src_path.is_dir():
+                shutil.copytree(src_path, target_base, dirs_exist_ok=True)
+            else:
+                target_base.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(src_path, target_base / src_path.name)
+
+    script = (
+        f"import sys; sys.path.insert(0, {str(opt_root)!r}); "
+        "from provider_hub import seed, plugin_manifest, service_spec, settings_schema; "
+        "spec = service_spec.parse_service_spec({'port': 8000, 'route_profile': 'openai_audio', 'gpu_profile': 'cuda'}); "
+        "assert spec.port == 8000; "
+        "page = settings_schema.parse_settings_page("
+        "{'title': 'Demo', 'sections': [{'id': 's', 'title': 'S', 'fields': [{'key': 'm', 'type': 'text', 'label': 'M'}]}]}, "
+        "plugin_id='demo', kind_api='bazarr.transcriber.v1'); "
+        "assert page.title == 'Demo'"
+    )
+    proc = subprocess.run(
+        [sys.executable, "-I", "-c", script],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr
+
+
 # ---- modes --------------------------------------------------------------
 
 
