@@ -328,16 +328,18 @@ def _make_whisper_job_progress(job_id, title, *, cancelled_event=None):
         if fraction is None and not message:
             return
         with lock:
-            if (
-                message
-                and _is_model_download_message(message)
-                and not state["in_transcription"]
-            ):
-                state["saw_download"] = True
-                if fraction is not None:
-                    raw = 2 + round(fraction * (_DOWNLOAD_END_PCT - 2))
-                    mapped = max(state["last_value"], min(_DOWNLOAD_END_PCT, raw))
+            if message and _is_model_download_message(message):
+                if not state["in_transcription"]:
+                    state["saw_download"] = True
+                    if fraction is not None:
+                        raw = 2 + round(fraction * (_DOWNLOAD_END_PCT - 2))
+                        mapped = max(state["last_value"], min(_DOWNLOAD_END_PCT, raw))
+                    else:
+                        mapped = state["last_value"]
                 else:
+                    # Mid-flow model/VAD download (e.g. after audio extraction) keeps
+                    # the current job percentage so a 2/2 download-ready frame never
+                    # jumps the overall transcription bar to 92%.
                     mapped = state["last_value"]
             else:
                 state["in_transcription"] = True

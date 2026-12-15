@@ -667,3 +667,43 @@ def test_sdk_plugin_context_progress_wire_roundtrip_into_job_progress(monkeypatc
         < updates[1]["progress_value"]
         < updates[2]["progress_value"]
     )
+
+
+def test_mid_flow_vad_or_model_download_does_not_peg_progress_at_92(monkeypatch):
+    updates = []
+    monkeypatch.setattr(
+        whisper_mod.jobs_queue,
+        "update_job_progress",
+        lambda **kw: updates.append(kw) or True,
+    )
+    cb = whisper_mod._make_whisper_job_progress(808, "Mid-Flow VAD Movie")
+
+    # Stage 1: ffmpeg extraction completes at 180/1000 -> 19%
+    cb({"fraction": 0.03, "message": "Extracting audio with ffmpeg"})
+    cb({"fraction": 0.18, "message": "Audio extraction complete"})
+    # Mid-flow Silero VAD download inside transcribe() emits 1/2, 99%, and 2/2 ready
+    cb({"fraction": 0.5, "message": "Downloading Silero VAD model"})
+    cb({"fraction": 0.99, "message": "Downloading Silero VAD model (99%)"})
+    cb({"fraction": 1.0, "message": "Silero VAD model ready"})
+    # Stage 2 & 3 continue smoothly without being pegged at 92%
+    cb({"fraction": 0.23, "message": "Running Silero VAD speech segmentation (50%)"})
+    cb({"fraction": 0.45, "message": "Transcribing segment 1/4 (25%)"})
+    cb({"fraction": 0.95, "message": "Transcribing segment 4/4 (100%)"})
+    cb({"fraction": 1.0, "message": "Transcription complete"})
+
+    values = [u["progress_value"] for u in updates]
+    assert values == sorted(values)
+    # Extraction end maps to 19; mid-flow download holds at 19 instead of jumping to 92
+    assert updates[1]["progress_value"] == 19
+    assert updates[2]["progress_value"] == 19
+    assert updates[3]["progress_value"] == 19
+    assert updates[4]["progress_value"] == 19
+    assert updates[4]["progress_message"] == "Silero VAD model ready"
+    # VAD and segments advance monotonically after download
+    assert (
+        19
+        < updates[5]["progress_value"]
+        < updates[6]["progress_value"]
+        < updates[7]["progress_value"]
+    )
+    assert updates[-1]["progress_value"] == 92
