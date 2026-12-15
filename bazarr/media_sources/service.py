@@ -654,6 +654,48 @@ def update_item_profile(item_id, payload, session=None, *, expected_kind=None):
     return item
 
 
+def _scoped_item_group(item):
+    """Return the item's group only when it belongs to the same source and library."""
+    group_id = getattr(item, "group_id", None)
+    if group_id is None:
+        return None
+    group = repository.get_group(group_id)
+    if group is None or (group.source_id, group.library_id) != (
+        item.source_id,
+        item.library_id,
+    ):
+        return None
+    return group
+
+
+def _source_whisper_fallback_allowed(item, *, upgrade=None):
+    """True when automatic WhisperAI fallback is permitted and available for a source item."""
+    if upgrade is not None:
+        return False
+    from subtitles.whisper import whisper_fallback_available_for
+
+    group = _scoped_item_group(item)
+    group_override = (
+        getattr(group, "whisper_fallback", None) if group is not None else None
+    )
+    item_override = getattr(item, "whisper_fallback", None)
+    if item.kind == "episode":
+        return whisper_fallback_available_for(
+            "series",
+            series_override=group_override,
+            item_override=item_override,
+        )
+    effective_override = (
+        item_override
+        if item_override is not None
+        else (group_override if item.kind == "sports_event" else None)
+    )
+    return whisper_fallback_available_for(
+        "sports" if item.kind == "sports_event" else "movie",
+        item_override=effective_override,
+    )
+
+
 def resolve_source_item_whisper_fallback(item, group=None):
     """Resolve effective automatic WhisperAI fallback permission for a source item."""
     from subtitles.whisper import resolve_whisper_fallback
@@ -1183,7 +1225,7 @@ def _search_source_item(item_id, job_id, *, translation_gate, expected_source):
             else "Nothing is missing",
         )
         return None
-    if not get_providers():
+    if not get_providers() and not _source_whisper_fallback_allowed(item):
         logging.info("BAZARR All providers are throttled")
         jobs_queue.update_job_progress(
             job_id=job_id,
@@ -1311,7 +1353,9 @@ def search_wanted_item(
         )
         if is_search_active(_language_code(*entry), item.failed_attempts or "[]")
     ]
-    if not languages or not get_providers():
+    if not languages or (
+        not get_providers() and not _source_whisper_fallback_allowed(item)
+    ):
         return
 
     # Settings, indexing and scanning can change eligibility while the translation gate runs.
@@ -1403,37 +1447,10 @@ def _download_source_subtitles(
     )
 
     from subtitles.download import generate_subtitles
-    from subtitles.whisper import whisper_fallback_available_for
     from app.event_handler import event_stream
     from app.notifier import send_notifications_source
 
-    fallback_allowed = False
-    if upgrade is None:
-        group = (
-            repository.get_group(item.group_id)
-            if getattr(item, "group_id", None) is not None
-            else None
-        )
-        group_override = (
-            getattr(group, "whisper_fallback", None) if group is not None else None
-        )
-        item_override = getattr(item, "whisper_fallback", None)
-        if item.kind == "episode":
-            fallback_allowed = whisper_fallback_available_for(
-                "series",
-                series_override=group_override,
-                item_override=item_override,
-            )
-        else:
-            effective_override = (
-                item_override
-                if item_override is not None
-                else (group_override if item.kind == "sports_event" else None)
-            )
-            fallback_allowed = whisper_fallback_available_for(
-                "sports" if item.kind == "sports_event" else "movie",
-                item_override=effective_override,
-            )
+    fallback_allowed = _source_whisper_fallback_allowed(item, upgrade=upgrade)
 
     upgrade_options = (
         {}

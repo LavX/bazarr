@@ -475,6 +475,56 @@ def _lookup_movie(radarr_id, arr_instance_id=None):
     return rows[0], None
 
 
+def _resolve_whisper_queue_target(
+    media_type, *, arr_instance_id, series_id, episode_id, radarr_id, event_id, item_id
+):
+    if media_type == "episode":
+        row, error = _lookup_episode(
+            series_id, episode_id, arr_instance_id=arr_instance_id
+        )
+        if error:
+            return None, None, error
+        label = (
+            f"{row.title} - S{row.season:02d}E{row.episode:02d} - {row.episodeTitle}"
+        )
+        return label, row.arr_instance_id, None
+
+    if media_type == "movie":
+        row, error = _lookup_movie(radarr_id, arr_instance_id=arr_instance_id)
+        if error:
+            return None, None, error
+        label = f"{row.title} ({row.year})" if row.year else row.title
+        return label, row.arr_instance_id, None
+
+    if media_type == "sports":
+        from sportarr.identity import resolve_event_in_session
+        from sportarr.workflows import require_sports_enabled
+
+        require_sports_enabled()
+        context = resolve_event_in_session(database, event_id, arr_instance_id)
+        row = database.get(TableSportsEvents, event_id)
+        label = getattr(row, "title", None) or f"sports event {event_id}"
+        return label, context.arr_instance_id, None
+
+    if media_type == "source":
+        from media_sources.context import (
+            SourceItemGone,
+            resolve_item,
+            source_item_title,
+        )
+        from media_sources.manual import current_manual_source
+
+        try:
+            source = current_manual_source(resolve_item(item_id))
+        except SourceItemGone:
+            return None, None, ("Source item not found", 404)
+        except JobFailed as exc:
+            return None, None, (str(exc), 409)
+        return source_item_title(source), None, None
+
+    raise ValueError(f"Unsupported media_type for WhisperAI: {media_type}")
+
+
 def queue_whisper_transcription(
     media_type,
     *,
@@ -493,50 +543,17 @@ def queue_whisper_transcription(
     resolve_target_language(language, hi=bool(hi), forced=bool(forced))
     ensure_whisper_available()
 
-    if media_type == "episode":
-        row, error = _lookup_episode(
-            series_id, episode_id, arr_instance_id=arr_instance_id
-        )
-        if error:
-            return None, error
-        arr_instance_id = row.arr_instance_id
-        label = (
-            f"{row.title} - S{row.season:02d}E{row.episode:02d} - {row.episodeTitle}"
-        )
-    elif media_type == "movie":
-        row, error = _lookup_movie(radarr_id, arr_instance_id=arr_instance_id)
-        if error:
-            return None, error
-        arr_instance_id = row.arr_instance_id
-        label = f"{row.title} ({row.year})" if row.year else row.title
-    elif media_type == "sports":
-        from sportarr.identity import resolve_event_in_session
-        from sportarr.workflows import require_sports_enabled
-
-        require_sports_enabled()
-        context = resolve_event_in_session(database, event_id, arr_instance_id)
-        arr_instance_id = context.arr_instance_id
-        row = database.get(TableSportsEvents, event_id)
-        label = getattr(row, "title", None) or f"sports event {event_id}"
-    elif media_type == "source":
-        from media_sources.context import (
-            SourceItemGone,
-            resolve_item,
-            source_item_title,
-        )
-        from media_sources.manual import current_manual_source
-
-        try:
-            source = resolve_item(item_id)
-        except SourceItemGone:
-            return None, ("Source item not found", 404)
-        try:
-            source = current_manual_source(source)
-        except JobFailed as exc:
-            return None, (str(exc), 409)
-        label = source_item_title(source)
-    else:
-        raise ValueError(f"Unsupported media_type for WhisperAI: {media_type}")
+    label, resolved_instance_id, error = _resolve_whisper_queue_target(
+        media_type,
+        arr_instance_id=arr_instance_id,
+        series_id=series_id,
+        episode_id=episode_id,
+        radarr_id=radarr_id,
+        event_id=event_id,
+        item_id=item_id,
+    )
+    if error:
+        return None, error
 
     job_id = jobs_queue.feed_jobs_pending_queue(
         job_name=f"Transcribing subtitles with WhisperAI for {label}",
@@ -548,7 +565,7 @@ def queue_whisper_transcription(
             "hi": bool(hi),
             "forced": bool(forced),
             "translate": bool(translate),
-            "arr_instance_id": arr_instance_id,
+            "arr_instance_id": resolved_instance_id,
             "series_id": series_id,
             "episode_id": episode_id,
             "radarr_id": radarr_id,
@@ -892,57 +909,8 @@ def _transcribe_sports(
         return result
 
 
-def _transcribe_source(
-    *,
-    item_id,
-    target_language,
-    translate,
-    job_id,
-):
-    from app.notifier import send_notifications_source
-    from media_sources.context import (
-        SourceItemGone,
-        resolve_item,
-        resolve_same_item,
-        source_item_title,
-    )
-    from media_sources.db import source_transaction
-    from media_sources.history import history_log_source
-    from media_sources.indexer import index_and_notify_item
-    from media_sources.manual import current_manual_source, source_search_title
-    from subtitles.manual import _save_downloaded_subtitles
-
-    try:
-        source = resolve_item(item_id)
-    except SourceItemGone as exc:
-        raise JobFailed("Source item not found in database.") from exc
-    source = current_manual_source(source)
-
-    cancel = _JobStop(job_id) if job_id else None
-    title = source_item_title(source)
-    video_path = source.path
-    pool_media_type = source.media_type
-    audio_languages = get_audio_profile_languages(source.audio_language)
-    audio_language = audio_languages[0]["name"] if audio_languages else "None"
-
-    observed = (
-        activity.register(
-            activity.activity_id_for_job(job_id),
-            operation="manual_download",
-            scope_kind="media",
-            media_type=source.publication_type,
-            title=title,
-        )
-        if job_id
-        else None
-    )
-    if job_id:
-        jobs_queue.update_job_progress(
-            job_id=job_id,
-            progress_value=1,
-            progress_max=3,
-            progress_message=f"Transcribing {title} with WhisperAI",
-        )
+def _prepare_source_whisper_video(source):
+    from media_sources.manual import source_search_title
 
     profile = (
         get_profiles_list(profile_id=source.profile_id) if source.profile_id else None
@@ -950,40 +918,29 @@ def _transcribe_source(
     use_original_format = bool(
         profile and profile.get("originalFormat") in (1, "1", True, "True")
     )
-
     try:
         video = get_video(
-            force_unicode(video_path),
+            force_unicode(source.path),
             source_search_title(source),
             str(source.scene_name or "None"),
             providers={WHISPER_PROVIDER},
-            media_type=pool_media_type,
+            media_type=source.media_type,
             source=source,
         )
     except ValueError as exc:
         raise JobFailed(f"Could not read video file: {exc}") from exc
     if not video:
-        raise JobFailed(f"Could not read video file: {video_path}")
+        raise JobFailed(f"Could not read video file: {source.path}")
+    return video, use_original_format
 
-    downloaded = _run_whisper_pool(
-        video,
-        target_language,
-        pool_media_type,
-        source.profile_id,
-        use_original_format,
-        audio_languages=audio_languages,
-        cancel=cancel,
-    )
-    if not downloaded:
-        raise JobFailed("WhisperAI did not produce a subtitle.")
 
-    subtitle = downloaded[0]
-    if not subtitle.content:
-        raise JobFailed("WhisperAI returned empty subtitle content.")
-    subtitle.mods = get_subzero_mods(None)
-    subtitle.source_context = source
-    subtitle.arr_instance_id = None
+def _save_and_process_source_whisper(
+    source, video, subtitle, audio_language, *, translate, job_id, cancel
+):
+    from subtitles.manual import _save_downloaded_subtitles
 
+    video_path = source.path
+    pool_media_type = source.media_type
     destination = os.path.join(
         get_target_folder(video_path) or os.path.dirname(video_path), ".destination"
     )
@@ -991,7 +948,7 @@ def _transcribe_source(
         pool_media_type, video_path, "download", None, source=source
     )
     published_versions = {}
-    with subtitle_write_locks(video_path, destination):
+    with subtitle_write_locks(video_path, destination, cancel=cancel):
         saved_subtitles = _save_downloaded_subtitles(
             video,
             subtitle,
@@ -1000,7 +957,6 @@ def _transcribe_source(
             source=source,
             published_versions=published_versions,
         )
-
     if not saved_subtitles:
         raise JobFailed("Unable to save transcribed subtitle file to disk.")
 
@@ -1031,9 +987,18 @@ def _transcribe_source(
         raise JobFailed(
             "The transcribed subtitle was saved but could not be processed."
         )
-
     result.provider = WHISPER_PROVIDER
     result.message = _whisper_history_message(result, saved_sub)
+    return result
+
+
+def _finalize_source_whisper(source, result, *, observed, job_id):
+    from app.notifier import send_notifications_source
+    from media_sources.context import resolve_same_item
+    from media_sources.db import source_transaction
+    from media_sources.history import history_log_source
+    from media_sources.indexer import index_and_notify_item
+
     if observed is not None:
         activity.note_publication(
             observed,
@@ -1074,6 +1039,72 @@ def _transcribe_source(
             progress_message="WhisperAI transcription complete",
             allow_cancelled=True,
         )
+
+
+def _transcribe_source(*, item_id, target_language, translate, job_id):
+    from media_sources.context import SourceItemGone, resolve_item, source_item_title
+    from media_sources.manual import current_manual_source
+
+    try:
+        source = resolve_item(item_id)
+    except SourceItemGone as exc:
+        raise JobFailed("Source item not found in database.") from exc
+    source = current_manual_source(source)
+
+    cancel = _JobStop(job_id) if job_id else None
+    title = source_item_title(source)
+    audio_languages = get_audio_profile_languages(source.audio_language)
+    audio_language = audio_languages[0]["name"] if audio_languages else "None"
+
+    observed = (
+        activity.register(
+            activity.activity_id_for_job(job_id),
+            operation="manual_download",
+            scope_kind="media",
+            media_type=source.publication_type,
+            title=title,
+        )
+        if job_id
+        else None
+    )
+    if job_id:
+        jobs_queue.update_job_progress(
+            job_id=job_id,
+            progress_value=1,
+            progress_max=3,
+            progress_message=f"Transcribing {title} with WhisperAI",
+        )
+
+    video, use_original_format = _prepare_source_whisper_video(source)
+    downloaded = _run_whisper_pool(
+        video,
+        target_language,
+        source.media_type,
+        source.profile_id,
+        use_original_format,
+        audio_languages=audio_languages,
+        cancel=cancel,
+    )
+    if not downloaded:
+        raise JobFailed("WhisperAI did not produce a subtitle.")
+
+    subtitle = downloaded[0]
+    if not subtitle.content:
+        raise JobFailed("WhisperAI returned empty subtitle content.")
+    subtitle.mods = get_subzero_mods(None)
+    subtitle.source_context = source
+    subtitle.arr_instance_id = None
+
+    result = _save_and_process_source_whisper(
+        source,
+        video,
+        subtitle,
+        audio_language,
+        translate=translate,
+        job_id=job_id,
+        cancel=cancel,
+    )
+    _finalize_source_whisper(source, result, observed=observed, job_id=job_id)
     return result
 
 

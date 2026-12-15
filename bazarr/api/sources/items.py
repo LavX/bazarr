@@ -141,6 +141,9 @@ def _item_detail(item, group, library):
     )
     data.update(
         effective_profile_id=profile,
+        group_whisper_fallback=(
+            getattr(group, "whisper_fallback", None) if group is not None else None
+        ),
         effective_whisper_fallback=service.resolve_source_item_whisper_fallback(
             item, group
         ),

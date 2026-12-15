@@ -70,6 +70,7 @@ export interface SourceItem extends Omit<SourceGroup, "kind"> {
   audio_language?: (string | null)[];
   server_missing?: boolean;
   upgradable?: boolean;
+  group_whisper_fallback?: boolean | null;
 }
 
 export type SourceItemTarget = Pick<
@@ -603,13 +604,7 @@ export function useSourceWhisperTranscribe() {
       withInlineErrors(() =>
         sourceDetailApi.transcribeWithWhisper(itemId, form),
       ),
-    onSuccess: (job) => {
-      if (job?.job_id) {
-        refreshWhenJobFinishes(client, job.job_id, refresh);
-      } else {
-        void refresh();
-      }
-    },
+    onSuccess: (job) => refreshWhenJobFinishes(client, job?.job_id, refresh),
   });
 }
 

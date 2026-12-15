@@ -121,10 +121,11 @@ def test_source_item_and_group_whisper_fallback_patch_and_inheritance(
 
     source, group_id = _seed_source_item(arr_library, tmp_path, "episode")
 
-    # Initial GET exposes inherited effective_whisper_fallback=False
+    # Initial GET exposes inherited effective_whisper_fallback=False and group_whisper_fallback=None
     r = client.get(f"/api/sources/items/{source.item_id}?kind=episode", headers=HEADERS)
     assert r.status_code == 200
     assert r.json["whisper_fallback"] is None
+    assert r.json["group_whisper_fallback"] is None
     assert r.json["effective_whisper_fallback"] is False
 
     # Group override propagates to episode
@@ -140,6 +141,7 @@ def test_source_item_and_group_whisper_fallback_patch_and_inheritance(
     r = client.get(f"/api/sources/items/{source.item_id}?kind=episode", headers=HEADERS)
     assert r.status_code == 200
     assert r.json["whisper_fallback"] is None
+    assert r.json["group_whisper_fallback"] is True
     assert r.json["effective_whisper_fallback"] is True
 
     # Item override beats group override
@@ -150,7 +152,32 @@ def test_source_item_and_group_whisper_fallback_patch_and_inheritance(
     )
     assert r.status_code == 200
     assert r.json["whisper_fallback"] is False
+    assert r.json["group_whisper_fallback"] is True
     assert r.json["effective_whisper_fallback"] is False
+
+    # Resetting item override to None restores group inheritance
+    r = client.patch(
+        f"/api/sources/items/{source.item_id}?kind=episode",
+        json={"whisper_fallback": None},
+        headers=HEADERS,
+    )
+    assert r.status_code == 200
+    assert r.json["whisper_fallback"] is None
+    assert r.json["effective_whisper_fallback"] is True
+
+    # Combined profile_id + whisper_fallback PATCH is rejected with 400
+    r = client.patch(
+        f"/api/sources/items/{source.item_id}?kind=episode",
+        json={"profile_id": 1, "whisper_fallback": True},
+        headers=HEADERS,
+    )
+    assert r.status_code == 400
+    r = client.patch(
+        f"/api/sources/groups/{group_id}?kind=show",
+        json={"profile_id": 1, "whisper_fallback": True},
+        headers=HEADERS,
+    )
+    assert r.status_code == 400
 
     # Invalid value rejected with 400
     r = client.patch(
@@ -205,6 +232,88 @@ def test_download_source_subtitles_passes_resolved_fallback_allowed(
     service._download_source_subtitles(source, item, [("en", False, False)], job_id=1)
     assert seen_fallbacks[-1] is False
 
+    # Episode inherits show group override; movie uses its own override
+    ep_source, ep_group_id = _seed_source_item(
+        arr_library, tmp_path, "episode", folder="whisper_ep"
+    )
+    ep_item = repository.get_item(ep_source.item_id)
+    service.update_group_whisper_fallback(
+        ep_group_id, {"whisper_fallback": True}, expected_kind="show"
+    )
+    service._download_source_subtitles(
+        ep_source, ep_item, [("en", False, False)], job_id=1
+    )
+    assert seen_fallbacks[-1] is True
+
+    mv_source, _ = _seed_source_item(
+        arr_library, tmp_path, "movie", folder="whisper_mv"
+    )
+    mv_item = service.update_item_whisper_fallback(
+        mv_source.item_id, {"whisper_fallback": True}, expected_kind="movie"
+    )
+    service._download_source_subtitles(
+        mv_source, mv_item, [("en", False, False)], job_id=1
+    )
+    assert seen_fallbacks[-1] is True
+
+
+def test_search_source_item_and_wanted_proceed_without_providers_when_whisper_allowed(
+    arr_library, tmp_path, monkeypatch
+):
+    from media_sources import repository, service
+    import subtitles.whisper as whisper_mod
+
+    source, _ = _seed_source_item(
+        arr_library, tmp_path, "movie", folder="whisper_noprov"
+    )
+    item = repository.get_item(source.item_id)
+    arr_library.execute(
+        repository.Items.update()
+        .where(repository.Items.c.id == source.item_id)
+        .values(missing_subtitles='["en"]')
+    )
+    arr_library.commit()
+
+    called = []
+    monkeypatch.setattr(service, "get_providers", lambda: [])
+    monkeypatch.setattr(
+        whisper_mod,
+        "whisper_fallback_available_for",
+        lambda media_type, **kw: whisper_mod.resolve_whisper_fallback(media_type, **kw),
+    )
+
+    def fake_download(src, itm, langs, job_id=None, **kw):
+        called.append((src.item_id, list(langs)))
+        return {"en"}
+
+    monkeypatch.setattr(service, "_download_source_subtitles", fake_download)
+
+    # Disabled fallback + no providers -> returns early without calling downloader
+    service.update_item_whisper_fallback(
+        source.item_id, {"whisper_fallback": False}, expected_kind="movie"
+    )
+    service._search_source_item(
+        source.item_id, 1, translation_gate=False, expected_source=None
+    )
+    assert called == []
+    service.search_wanted_item(
+        source.item_id, item.created_at, 1, translation_gate=False, target_language="en"
+    )
+    assert called == []
+
+    # Enabled fallback + no providers -> proceeds into downloader
+    service.update_item_whisper_fallback(
+        source.item_id, {"whisper_fallback": True}, expected_kind="movie"
+    )
+    service._search_source_item(
+        source.item_id, 1, translation_gate=False, expected_source=None
+    )
+    assert len(called) == 1
+    service.search_wanted_item(
+        source.item_id, item.created_at, 1, translation_gate=False, target_language="en"
+    )
+    assert len(called) == 2
+
 
 def test_source_item_whisper_endpoint_validates_and_queues(
     client, arr_library, tmp_path, monkeypatch
@@ -212,6 +321,14 @@ def test_source_item_whisper_endpoint_validates_and_queues(
     import subtitles.whisper as whisper_mod
 
     source, _ = _seed_source_item(arr_library, tmp_path, "sports_event")
+
+    # Non-dict JSON body rejected with 400
+    r = client.post(
+        f"/api/sources/items/{source.item_id}/whisper",
+        json=["not", "an", "object"],
+        headers=HEADERS,
+    )
+    assert r.status_code == 400
 
     # Non-boolean flag rejected with 400
     r = client.post(
@@ -221,7 +338,7 @@ def test_source_item_whisper_endpoint_validates_and_queues(
     )
     assert r.status_code == 400
 
-    # Unavailable WhisperAI surfaces 409
+    # Unavailable WhisperAI surfaces 409 and 503
     monkeypatch.setattr(
         whisper_mod,
         "ensure_whisper_available",
@@ -236,14 +353,64 @@ def test_source_item_whisper_endpoint_validates_and_queues(
     )
     assert r.status_code == 409
 
-    # Missing item surfaces 404 when WhisperAI is ready
+    monkeypatch.setattr(
+        whisper_mod,
+        "ensure_whisper_available",
+        lambda: (_ for _ in ()).throw(
+            whisper_mod.WhisperUnavailableError("WhisperAI service offline", 503)
+        ),
+    )
+    r = client.post(
+        f"/api/sources/items/{source.item_id}/whisper",
+        json={"language": "en"},
+        headers=HEADERS,
+    )
+    assert r.status_code == 503
+
+    # Missing or invalid language rejected with 400 when WhisperAI is ready
     monkeypatch.setattr(whisper_mod, "ensure_whisper_available", lambda: None)
+    r = client.post(
+        f"/api/sources/items/{source.item_id}/whisper",
+        json={"language": ""},
+        headers=HEADERS,
+    )
+    assert r.status_code == 400
+    r = client.post(
+        f"/api/sources/items/{source.item_id}/whisper",
+        json={"language": "zzz"},
+        headers=HEADERS,
+    )
+    assert r.status_code == 400
+
+    # Missing item surfaces 404 when WhisperAI is ready
     r = client.post(
         "/api/sources/items/999999/whisper",
         json={"language": "en"},
         headers=HEADERS,
     )
     assert r.status_code == 404
+
+    # Disabled media source surfaces 409
+    from media_sources import repository
+
+    arr_library.execute(
+        repository.Sources.update()
+        .where(repository.Sources.c.id == source.source_id)
+        .values(enabled=False)
+    )
+    arr_library.commit()
+    r = client.post(
+        f"/api/sources/items/{source.item_id}/whisper",
+        json={"language": "en"},
+        headers=HEADERS,
+    )
+    assert r.status_code == 409
+    arr_library.execute(
+        repository.Sources.update()
+        .where(repository.Sources.c.id == source.source_id)
+        .values(enabled=True)
+    )
+    arr_library.commit()
 
     # Valid source item queues job with media_type="source" and item_id
     queued = []
@@ -270,7 +437,6 @@ def test_transcribe_source_writes_processes_and_logs_history(
     from pathlib import Path
     from subzero.language import Language
     from media_sources import repository
-    import subtitles.manual as manual_mod
     import subtitles.whisper as whisper_mod
 
     source, _ = _seed_source_item(arr_library, tmp_path, "movie")
@@ -279,30 +445,25 @@ def test_transcribe_source_writes_processes_and_logs_history(
     fake_sub = whisper_mod.WhisperSubtitle(
         Language("eng"), b"1\n00:00:01,000 --> 00:00:02,000\nHello world\n"
     )
-    fake_sub.storage_path = str(srt_path)
 
     monkeypatch.setattr(whisper_mod, "ensure_whisper_available", lambda: None)
     monkeypatch.setattr(
         whisper_mod,
         "get_video",
-        lambda *a, **kw: SimpleNamespace(original_path=source.path),
+        lambda *a, **kw: SimpleNamespace(
+            original_path=source.path, name=source.path, audio_languages=set()
+        ),
     )
     monkeypatch.setattr(whisper_mod, "_run_whisper_pool", lambda *a, **kw: [fake_sub])
-
-    def fake_save(video, subtitle, path, **kwargs):
-        srt_path.write_bytes(subtitle.content)
-        subtitle.storage_path = str(srt_path)
-        return [subtitle]
-
-    monkeypatch.setattr(manual_mod, "_save_downloaded_subtitles", fake_save)
 
     seen_process = {}
 
     def fake_process(**kwargs):
         seen_process.update(kwargs)
+        saved_path = kwargs["subtitle"].storage_path
         return SimpleNamespace(
             path=source.path,
-            subs_path=str(srt_path),
+            subs_path=saved_path,
             language_code="en",
             language="English",
             provider="whisperai",
@@ -328,6 +489,7 @@ def test_transcribe_source_writes_processes_and_logs_history(
     assert srt_path.is_file()
     assert seen_process["source"].item_id == source.item_id
     assert seen_process["auto_translate"] is True
+    assert seen_process["published_file_version"] is not None
     assert result.provider == "whisperai"
 
     history_rows = arr_library.execute(
@@ -336,4 +498,40 @@ def test_transcribe_source_writes_processes_and_logs_history(
         )
     ).all()
     assert len(history_rows) == 1
+    assert history_rows[0].action == 2
     assert history_rows[0].provider == "whisperai"
+    assert history_rows[0].subtitles_path == str(srt_path)
+
+    refreshed = repository.get_item(source.item_id)
+    assert str(srt_path) in (refreshed.subtitles or "")
+
+
+def test_transcribe_source_propagates_job_cancelled(arr_library, tmp_path, monkeypatch):
+    import pytest
+    from app.jobs_queue import JobCancelled
+    import subtitles.whisper as whisper_mod
+
+    source, _ = _seed_source_item(
+        arr_library, tmp_path, "movie", folder="whisper_cancel"
+    )
+    monkeypatch.setattr(whisper_mod, "ensure_whisper_available", lambda: None)
+    monkeypatch.setattr(
+        whisper_mod,
+        "get_video",
+        lambda *a, **kw: SimpleNamespace(
+            original_path=source.path, name=source.path, audio_languages=set()
+        ),
+    )
+
+    def raise_cancel(*a, **kw):
+        raise JobCancelled("Cancelled by user", job_id=99)
+
+    monkeypatch.setattr(whisper_mod, "_run_whisper_pool", raise_cancel)
+
+    with pytest.raises(JobCancelled):
+        whisper_mod.transcribe_item_with_whisper(
+            media_type="source",
+            item_id=source.item_id,
+            language="en",
+            job_id=None,
+        )

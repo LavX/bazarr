@@ -162,10 +162,13 @@ export function SourceMovieActions({
   const filesAvailable =
     available && Boolean(item.path) && !item.server_missing;
   const hasFile = available && sourceItemHasFile(item);
-  const ready =
-    (item.effective_profile_id !== undefined
+  const canTranscribe = item.kind === "sports_event" ? filesAvailable : hasFile;
+  const effectiveProfileId =
+    item.effective_profile_id !== undefined
       ? item.effective_profile_id
-      : item.profile_id) !== null &&
+      : item.profile_id;
+  const ready =
+    effectiveProfileId !== null &&
     hasFile &&
     ["identified", "parsed"].includes(item.identity_state);
   const manualReady = item.kind === "sports_event" ? filesAvailable : ready;
@@ -203,17 +206,14 @@ export function SourceMovieActions({
         </Toolbox.Button>
         <Toolbox.Button
           icon={faMicrophone}
-          disabled={!filesAvailable}
+          disabled={!canTranscribe}
           onClick={() =>
             modals.openContextModal(WhisperTranscribeModal, {
               target: {
                 kind: "source",
                 itemId: item.id,
                 title: item.title,
-                profileId:
-                  item.effective_profile_id !== undefined
-                    ? item.effective_profile_id
-                    : item.profile_id,
+                profileId: effectiveProfileId,
               },
             })
           }
@@ -232,6 +232,7 @@ export function SourceMovieActions({
                 title: item.title,
                 whisperFallback: item.whisper_fallback,
                 effectiveWhisperFallback: item.effective_whisper_fallback,
+                groupWhisperFallback: item.group_whisper_fallback,
               },
             })
           }
@@ -815,6 +816,33 @@ export function SourceSeriesDetailView() {
   );
 }
 
+function SourceLeagueActions({ item }: { item: SourceGroup }) {
+  const modals = useModals();
+  const available = useSourceOwnerAvailable(item);
+  return (
+    <Group gap="xs">
+      <Toolbox.Button
+        icon={faSliders}
+        disabled={!available}
+        onClick={() =>
+          modals.openContextModal(WhisperOverrideModal, {
+            target: {
+              kind: "source_group",
+              groupId: item.id,
+              groupKind: item.kind,
+              title: item.title,
+              whisperFallback: item.whisper_fallback,
+              effectiveWhisperFallback: item.effective_whisper_fallback,
+            },
+          })
+        }
+      >
+        WhisperAI Rule
+      </Toolbox.Button>
+    </Group>
+  );
+}
+
 export function SourceLeagueDetailView() {
   const id = validId(useParams().id);
   const query = useSourceGroup(id, "league");
@@ -846,11 +874,16 @@ export function SourceLeagueDetailView() {
           query.isError && <Alert color="red">{sourceError(query.error)}</Alert>
         )}
         {item && (
-          <Stack>
-            <SourceDetailBadge item={item} />
-            <ItemOverview item={asOverview(item)} />
-            <SourceLeagueEvents id={id} />
-          </Stack>
+          <>
+            <Toolbox wrapOnPhone>
+              <SourceLeagueActions item={item} />
+            </Toolbox>
+            <Stack>
+              <SourceDetailBadge item={item} />
+              <ItemOverview item={asOverview(item)} />
+              <SourceLeagueEvents id={id} />
+            </Stack>
+          </>
         )}
       </QueryOverlay>
     </Container>

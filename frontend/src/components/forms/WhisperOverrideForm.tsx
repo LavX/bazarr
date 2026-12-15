@@ -147,6 +147,42 @@ interface Props {
   onComplete?: () => void;
 }
 
+function resolveTargetInheritedRule(
+  settings: Settings | undefined,
+  target: WhisperOverrideTarget,
+): boolean {
+  if (target.kind === "episode") {
+    return getInheritedWhisperRule(
+      settings,
+      "episode",
+      target.seriesWhisperFallback,
+    );
+  }
+  if (target.kind === "sports") {
+    return getInheritedWhisperRule(settings, "sports");
+  }
+  if (target.kind === "source_group") {
+    return getInheritedWhisperRule(
+      settings,
+      target.groupKind === "show" ? "series" : "sports",
+    );
+  }
+  if (target.itemKind === "sports_event") {
+    if (
+      target.groupWhisperFallback !== null &&
+      target.groupWhisperFallback !== undefined
+    ) {
+      return Boolean(target.groupWhisperFallback);
+    }
+    return getInheritedWhisperRule(settings, "sports");
+  }
+  return getInheritedWhisperRule(
+    settings,
+    target.itemKind,
+    target.groupWhisperFallback,
+  );
+}
+
 const WhisperOverrideForm: FunctionComponent<Props> = ({
   target,
   onComplete,
@@ -161,32 +197,7 @@ const WhisperOverrideForm: FunctionComponent<Props> = ({
     whisperOverrideToChoice(target.whisperFallback),
   );
 
-  const inheritedMediaType: "movie" | "series" | "episode" | "sports" =
-    target.kind === "source_item"
-      ? target.itemKind === "sports_event"
-        ? "sports"
-        : target.itemKind
-      : target.kind === "source_group"
-        ? target.groupKind === "show"
-          ? "series"
-          : "sports"
-        : target.kind;
-
-  const parentOverride =
-    target.kind === "episode"
-      ? target.seriesWhisperFallback
-      : target.kind === "source_item"
-        ? target.groupWhisperFallback
-        : undefined;
-
-  const inheritedEnabled =
-    target.kind === "source_item" &&
-    target.itemKind === "sports_event" &&
-    parentOverride !== null &&
-    parentOverride !== undefined
-      ? Boolean(parentOverride)
-      : getInheritedWhisperRule(settings, inheritedMediaType, parentOverride);
-
+  const inheritedEnabled = resolveTargetInheritedRule(settings, target);
   const selectedOverride = choiceToWhisperOverride(choice);
   const effectiveEnabled = getEffectiveWhisperRule(
     selectedOverride,
@@ -196,12 +207,12 @@ const WhisperOverrideForm: FunctionComponent<Props> = ({
       : undefined,
   );
 
-  const isPending =
-    target.kind === "episode"
-      ? episodeMutation.isPending
-      : target.kind === "sports"
-        ? sportsMutation.isPending
-        : sourceMutation.isPending;
+  let isPending = sourceMutation.isPending;
+  if (target.kind === "episode") {
+    isPending = episodeMutation.isPending;
+  } else if (target.kind === "sports") {
+    isPending = sportsMutation.isPending;
+  }
 
   const handleSave = () => {
     const callbacks = {

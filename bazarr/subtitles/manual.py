@@ -695,7 +695,7 @@ def _save_downloaded_subtitles(video, subtitle, path, validate=None, publication
             from media_sources.manual import write_source_subtitle
             published_versions[destination] = write_source_subtitle(
                 source, destination, content, written_paths=written_paths, on_publish=on_publish,
-                candidate=source_candidate, mode=chmod or None)
+                candidate=source_candidate, mode=chmod or None, capture_version=True)
             return
         return write_subtitle_file(path, destination, content, written_paths=written_paths,
                                    on_publish=on_publish,

@@ -78,6 +78,13 @@ function extractErrorMessage(error: unknown): string {
   return "Could not queue WhisperAI transcription.";
 }
 
+function isTargetMutationPending(
+  kind: WhisperTranscribeTarget["kind"],
+  pending: Record<WhisperTranscribeTarget["kind"], boolean>,
+): boolean {
+  return pending[kind];
+}
+
 const WhisperTranscribeForm: FunctionComponent<Props> = ({
   target,
   defaultLanguage,
@@ -137,14 +144,12 @@ const WhisperTranscribeForm: FunctionComponent<Props> = ({
   const sportsMutation = useSportsEventWhisperTranscribe();
   const sourceMutation = useSourceWhisperTranscribe();
 
-  const isPending =
-    target.kind === "episode"
-      ? episodeMutation.isPending
-      : target.kind === "movie"
-        ? movieMutation.isPending
-        : target.kind === "sports"
-          ? sportsMutation.isPending
-          : sourceMutation.isPending;
+  const isPending = isTargetMutationPending(target.kind, {
+    episode: episodeMutation.isPending,
+    movie: movieMutation.isPending,
+    sports: sportsMutation.isPending,
+    source: sourceMutation.isPending,
+  });
 
   const handleSubmit = async () => {
     setErrorMessage(null);
