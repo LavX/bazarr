@@ -15,6 +15,7 @@ from app.database import (
     TableMovies,
     TableSportsEvents,
     database,
+    is_indexed_subtitle_path,
     select,
 )
 from sportarr.subtitles import sports_manual_operation
@@ -24,7 +25,10 @@ from utilities.path_mappings import path_mappings
 from utilities.security_guards import subtitle_path_within_area
 from utilities.video_analyzer import subtitles_sync_references
 from subtitles.tools.subsyncer import SubSyncer  # noqa: F401
-from subtitles.tools.subsync_engines import is_sync_engine_output
+from subtitles.tools.subsync_engines import (
+    is_sync_engine_output,
+    is_sync_stream_reference,
+)
 from subtitles.tools.translate.availability import translation_available
 from subtitles.tools.translate.main import pin_translation, translate_subtitles_file
 from subtitles.tools.translate.pick import pin_value
@@ -306,9 +310,12 @@ class Subtitles(Resource):
     )
     @api_ns_subtitles.response(401, "Not Authenticated")
     @api_ns_subtitles.response(
-        400, "Generated sync output files cannot be synchronized again"
+        400,
+        "Unknown media type or generated sync output files cannot be synchronized again",
     )
-    @api_ns_subtitles.response(404, "Episode/movie not found")
+    @api_ns_subtitles.response(
+        404, "Episode/movie not found or subtitles file not indexed"
+    )
     @api_ns_subtitles.response(409, "Unable to edit subtitles file. Check logs.")
     @api_ns_subtitles.response(
         415,
@@ -348,6 +355,9 @@ class Subtitles(Resource):
         arr_instance_id = args.get("arr_instance_id")
         forced = True if args.get("forced") == "True" else False
         hi = True if args.get("hi") == "True" else False
+
+        if media_type not in ("episode", "movie", "sports", "source"):
+            return "Unknown media type", 400
 
         if action == "extract" and subtitles_path:
             return "Extract to file works on an embedded track, which has no path.", 400
@@ -526,6 +536,13 @@ class Subtitles(Resource):
                         return refusal
 
         if (
+            user_supplied_path
+            and media_type in ("episode", "movie")
+            and not is_indexed_subtitle_path(subtitles_path, session=database)
+        ):
+            return "Subtitles file is not indexed by Bazarr", 404
+
+        if (
             media_type != "sports"
             and embedded_source is None
             and (not subtitles_path or not os.path.exists(subtitles_path))
@@ -664,6 +681,11 @@ class Subtitles(Resource):
                 return "Subtitles file not found. Path mapping issue?", 500
 
         if action == "sync":
+            reference = args.get("reference")
+            if not _is_valid_sync_reference(
+                reference, video_path, media_type, arr_instance_id
+            ):
+                return "Reference subtitles file is not indexed by Bazarr", 404
             try:
 
                 def postprocess_callback():
@@ -864,6 +886,29 @@ class Subtitles(Resource):
         return "", 204
 
 
+def _is_valid_sync_reference(reference, video_path, media_type, arr_instance_id):
+    """Validate a sync reference: stream spec (a:N/s:N), the media video, or an indexed subtitle."""
+    if not reference or reference in empty_values:
+        return True
+    if is_sync_stream_reference(reference):
+        return True
+    if not isinstance(reference, str):
+        return False
+    resolved_ref = reference
+    if media_type == "sports":
+        try:
+            resolved_ref = path_mappings.path_replace_instance(
+                reference, arr_instance_id, "sports"
+            )
+        except ValueError:
+            return False
+    if resolved_ref == video_path or os.path.realpath(resolved_ref) == os.path.realpath(
+        video_path
+    ):
+        return True
+    return is_indexed_subtitle_path(resolved_ref, session=database)
+
+
 def _source_subtitle_action(args, subtitles_path, language, hi, forced, pin):
     from media_sources.subtitle_tools import (
         SourceSubtitleTool,
@@ -1022,6 +1067,12 @@ def _embedded_track_action(
             track.video_path, language, media_type, hi, forced, track.arr_instance_id
         )
         extensions = OUTPUT_EXTENSIONS.get(family) or output_extensions(None)
+    if action == "sync":
+        reference = args.get("reference")
+        if not _is_valid_sync_reference(
+            reference, track.video_path, media_type, track.arr_instance_id
+        ):
+            return "Reference subtitles file is not indexed by Bazarr", 404
     destinations = output_paths(track.video_path, language, hi, forced, extensions)
     clash = taken_output(track, extensions, tool_output_paths(track, action))
     if clash:

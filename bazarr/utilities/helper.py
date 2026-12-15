@@ -4,6 +4,7 @@ import os
 import hmac
 import logging
 import hashlib
+import threading
 
 from charset_normalizer import detect
 from bs4 import UnicodeDammit
@@ -12,6 +13,62 @@ from app.config import settings
 
 
 PBKDF2_ITERATIONS = 600_000
+
+_verified_credentials = {}
+_verified_credentials_lock = threading.Lock()
+_dummy_password_hash = None
+_dummy_password_hash_lock = threading.Lock()
+_FALLBACK_CACHE_KEY = os.urandom(32)
+
+
+def _to_bytes(value):
+    return str(value).encode("utf-8", "surrogatepass")
+
+
+def _get_dummy_password_hash():
+    global _dummy_password_hash
+    if _dummy_password_hash is None:
+        with _dummy_password_hash_lock:
+            if _dummy_password_hash is None:
+                _dummy_password_hash = hash_password(os.urandom(16).hex())
+    return _dummy_password_hash
+
+
+def _credentials_cache_key():
+    general = getattr(settings, "general", None)
+    secret = getattr(general, "flask_secret_key", None) if general is not None else None
+    if secret:
+        return _to_bytes(secret)
+    return _FALLBACK_CACHE_KEY
+
+
+def _credentials_fingerprint(stored_username, user, pw, stored_hash):
+    message = _to_bytes(
+        "\0".join([str(stored_username), str(user), str(pw), str(stored_hash)])
+    )
+    return hmac.new(_credentials_cache_key(), message, hashlib.sha256).digest()
+
+
+def _is_cached_credentials(stored_username, user, pw, stored_hash):
+    fingerprint = _credentials_fingerprint(stored_username, user, pw, stored_hash)
+    cache_key = (str(stored_username), str(stored_hash))
+    with _verified_credentials_lock:
+        cached = _verified_credentials.get(cache_key)
+    return cached is not None and hmac.compare_digest(cached, fingerprint)
+
+
+def _cache_verified_credentials(stored_username, user, pw, stored_hash):
+    fingerprint = _credentials_fingerprint(stored_username, user, pw, stored_hash)
+    cache_key = (str(stored_username), str(stored_hash))
+    with _verified_credentials_lock:
+        _verified_credentials.clear()
+        _verified_credentials[cache_key] = fingerprint
+
+
+def clear_verified_credentials_cache():
+    """Drop any cached Basic/UI credential verification entry."""
+    with _verified_credentials_lock:
+        _verified_credentials.clear()
 
 
 def hash_password(pw):
@@ -75,6 +132,7 @@ def upgrade_password_hash(pw, expected_hash=None):
             from app.config import write_config
 
             write_config()
+            clear_verified_credentials_cache()
             logging.info("Upgraded password hash from MD5 to PBKDF2-SHA256")
         except Exception:
             settings.auth.password = old_hash
@@ -98,17 +156,44 @@ def check_credentials(user, pw, request, log_success=True, stored=None):
     exactly the login that generation belongs to. Without it the live settings
     are read.
     """
-    forwarded_for_ip_addr = request.environ.get("HTTP_X_FORWARDED_FOR")
-    real_ip_addr = request.environ.get("HTTP_X_REAL_IP")
-    ip_addr = forwarded_for_ip_addr or real_ip_addr or request.remote_addr
+    ip_addr = request.remote_addr
     username, password = stored if stored is not None else read_stored_login()
-    if user == username and _verify_password(pw, password):
+    stored_username = str(username or "")
+    stored_hash = str(password or "")
+
+    if not stored_username or user is None or pw is None:
+        logging.info(f"Failed authentication from {ip_addr} for user {user}")  # noqa: G004
+        return False
+
+    user_matches = hmac.compare_digest(_to_bytes(user), _to_bytes(stored_username))
+    if (
+        user_matches
+        and stored_hash
+        and _is_cached_credentials(stored_username, user, pw, stored_hash)
+    ):
         if log_success:
             logging.info(f"Successful authentication from {ip_addr} for user {user}")  # noqa: G004
         return True
+
+    if user_matches:
+        valid = _verify_password(pw, stored_hash)
+        if not stored_hash or _is_legacy_md5(stored_hash):
+            # Legacy MD5 or empty-hash checks are fast; run dummy PBKDF2 work so
+            # response timing does not distinguish valid usernames or hash types.
+            _verify_password(pw, _get_dummy_password_hash())
     else:
-        logging.info(f"Failed authentication from {ip_addr} for user {user}")  # noqa: G004
-        return False
+        _verify_password(pw, _get_dummy_password_hash())
+        valid = False
+
+    if valid:
+        if stored_hash:
+            _cache_verified_credentials(stored_username, user, pw, stored_hash)
+        if log_success:
+            logging.info(f"Successful authentication from {ip_addr} for user {user}")  # noqa: G004
+        return True
+
+    logging.info(f"Failed authentication from {ip_addr} for user {user}")  # noqa: G004
+    return False
 
 
 def needs_password_upgrade():

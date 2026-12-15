@@ -2,6 +2,7 @@
 
 import requests
 import logging
+from urllib.parse import urlencode
 
 from app.config import settings, get_ssl_verify
 from sonarr.http_session import sonarr_session
@@ -11,7 +12,14 @@ from sonarr.info import sonarr_headers, url_api_sonarr
 def browse_sonarr_filesystem(path="#", arr_client=None):
     if path == "#":
         path = ""
-    suffix = f"filesystem?path={path}&allowFoldersWithoutTrailingSlashes=true&includeFiles=false"
+    query = urlencode(
+        {
+            "path": path,
+            "allowFoldersWithoutTrailingSlashes": "true",
+            "includeFiles": "false",
+        }
+    )
+    suffix = f"filesystem?{query}"
     try:
         if arr_client is not None:
             r = arr_client.get(f"/api/v3/{suffix}")

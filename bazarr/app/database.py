@@ -2686,3 +2686,148 @@ def fix_languages_profiles_with_duplicate_ids():
                 .values({"items": json.dumps(languages_profile_items)})
                 .where(TableLanguagesProfiles.profileId == languages_profile.profileId)
             )
+
+
+def _parse_indexed_subtitle_paths(serialized) -> list[str]:
+    """Extract non-empty external subtitle paths from a serialized subtitles column."""
+    if not serialized or not isinstance(serialized, str):
+        return []
+    try:
+        entries = ast.literal_eval(serialized)
+    except (ValueError, SyntaxError, TypeError):
+        return []
+    if not isinstance(entries, list):
+        return []
+    return [
+        entry[1]
+        for entry in entries
+        if isinstance(entry, (list, tuple))
+        and len(entry) >= 2
+        and isinstance(entry[1], str)
+        and entry[1]
+    ]
+
+
+def _normalize_indexed_path(path: str) -> str:
+    return os.path.normcase(os.path.normpath(path))
+
+
+def _can_prefilter_basename(basename: str) -> bool:
+    return bool(basename) and not any(
+        ch in ("'", '"', "\\") or ord(ch) < 32 for ch in basename
+    )
+
+
+def _matching_arr_candidates(
+    real_path: str,
+    norm_path: str,
+    is_symlink: bool,
+    arr_instance_id,
+    media_type: str,
+    path_mappings,
+) -> set[str]:
+    candidates: set[str] = set()
+    try:
+        reversed_real = path_mappings.path_replace_reverse_instance(
+            real_path, arr_instance_id, media_type
+        )
+    except ValueError:
+        return candidates
+    if reversed_real:
+        candidates.add(reversed_real)
+        candidates.add(_normalize_indexed_path(reversed_real))
+    if not is_symlink and norm_path != real_path:
+        try:
+            reversed_norm = path_mappings.path_replace_reverse_instance(
+                norm_path, arr_instance_id, media_type
+            )
+        except ValueError:
+            reversed_norm = None
+        if reversed_norm:
+            candidates.add(reversed_norm)
+            candidates.add(_normalize_indexed_path(reversed_norm))
+    return candidates
+
+
+def is_indexed_subtitle_path(subtitles_path, *, session=None) -> bool:
+    """Return True only if ``subtitles_path`` matches a subtitle indexed in Bazarr.
+
+    Checks ``TableEpisodes``, ``TableMovies``, ``TableSportsEvents`` (for
+    enabled Sportarr owners), and ``TableSourceItems`` (local media sources)
+    using per-instance reverse path mappings so API endpoints cannot read or
+    modify arbitrary files on disk.
+    """
+    if (
+        not subtitles_path
+        or not isinstance(subtitles_path, str)
+        or "\x00" in subtitles_path
+    ):
+        return False
+
+    from utilities.path_mappings import path_mappings
+
+    db = database if session is None else session
+    is_symlink = os.path.islink(subtitles_path)
+    real_path = os.path.realpath(subtitles_path)
+    norm_path = os.path.normpath(subtitles_path)
+    real_key = os.path.normcase(real_path)
+
+    basename = os.path.basename(real_path)
+    use_prefilter = _can_prefilter_basename(basename)
+
+    arr_tables = (
+        (TableEpisodes, "series"),
+        (TableMovies, "movie"),
+        (TableSportsEvents, "sports"),
+    )
+    reversed_cache: dict[tuple[str, object], set[str]] = {}
+
+    for table, media_type in arr_tables:
+        stmt = select(table.arr_instance_id, table.subtitles).where(
+            table.subtitles.is_not(None),
+            table.subtitles != "[]",
+        )
+        if media_type == "sports":
+            stmt = stmt.join(
+                TableArrInstances,
+                TableSportsEvents.arr_instance_id == TableArrInstances.id,
+            ).where(
+                TableArrInstances.kind == "sportarr",
+                TableArrInstances.enabled == 1,
+            )
+        if use_prefilter:
+            stmt = stmt.where(table.subtitles.contains(basename))
+        for row in db.execute(stmt).all():
+            cache_key = (media_type, row.arr_instance_id)
+            candidates = reversed_cache.get(cache_key)
+            if candidates is None:
+                candidates = _matching_arr_candidates(
+                    real_path,
+                    norm_path,
+                    is_symlink,
+                    row.arr_instance_id,
+                    media_type,
+                    path_mappings,
+                )
+                reversed_cache[cache_key] = candidates
+            if not candidates:
+                continue
+            for entry_path in _parse_indexed_subtitle_paths(row.subtitles):
+                if (
+                    entry_path in candidates
+                    or _normalize_indexed_path(entry_path) in candidates
+                ):
+                    return True
+
+    source_stmt = select(TableSourceItems.subtitles).where(
+        TableSourceItems.subtitles.is_not(None),
+        TableSourceItems.subtitles != "[]",
+    )
+    if use_prefilter:
+        source_stmt = source_stmt.where(TableSourceItems.subtitles.contains(basename))
+    for (serialized,) in db.execute(source_stmt).all():
+        for entry_path in _parse_indexed_subtitle_paths(serialized):
+            if os.path.normcase(os.path.realpath(entry_path)) == real_key:
+                return True
+
+    return False

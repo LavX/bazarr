@@ -144,7 +144,10 @@ def _safe_apikey_compare(provided, expected):
         # defense in depth on top of the presented-side check, which already
         # refuses an empty or missing key before the stored one is read.
         return False
-    return hmac.compare_digest(str(provided), str(expected))
+    return hmac.compare_digest(
+        str(provided).encode("utf-8", "surrogatepass"),
+        str(expected).encode("utf-8", "surrogatepass"),
+    )
 
 
 def _user_request_scope():

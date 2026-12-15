@@ -20,6 +20,8 @@ from glob import glob
 from pathlib import Path, PureWindowsPath
 from string import ascii_lowercase, ascii_uppercase
 
+from dynaconf.utils.parse_conf import converters as _DYNACONF_CONVERTERS
+
 from provider_hub import datadir, secret_paths
 
 from app.get_args import args
@@ -37,6 +39,35 @@ from utilities.central import (
 )
 
 _BACKUP_FILENAME_RE = re.compile(r"^bazarr_backup_v[\w.\-]+\.zip$")
+_DISALLOWED_TEMPLATE_CONVERTERS = frozenset(_DYNACONF_CONVERTERS) | {"@read_file"}
+
+
+def _is_template_value(value: object) -> bool:
+    """Return True if a parsed YAML scalar starts with a Dynaconf template converter."""
+    if not isinstance(value, str):
+        return False
+    stripped = value.lstrip()
+    if not stripped:
+        return False
+    return stripped.split(None, 1)[0] in _DISALLOWED_TEMPLATE_CONVERTERS
+
+
+def _has_template_values(node: object) -> bool:
+    """Return True if any value inside a parsed YAML mapping or list is a Dynaconf template."""
+    if isinstance(node, dict):
+        return any(_has_template_values(value) for value in node.values())
+    if isinstance(node, list):
+        return any(_has_template_values(value) for value in node)
+    return _is_template_value(node)
+
+
+def _create_private_file(path) -> None:
+    """Create or truncate a staging file with owner-only (0600) permissions."""
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    os.close(fd)
+    if os.name != "nt":
+        os.chmod(path, 0o600)
+
 
 # Name the database artifact carries inside the archive, one per engine: a
 # SQLite backup is the database file itself, a PostgreSQL backup is a pg_dump
@@ -521,7 +552,10 @@ def _dump_postgres_database(dest_path):
     logging.debug(
         "Dumping PostgreSQL database %s to %s", connection["database"], dest_path
     )
+    _create_private_file(dest_path)
     _run_postgres_tool("pg_dump", command, connection)
+    if os.name != "nt" and os.path.exists(dest_path):
+        os.chmod(dest_path, 0o600)
 
 
 def _restore_postgres_database(dump_path):
@@ -571,6 +605,7 @@ def _restore_postgres_database(dump_path):
 def _copy_sqlite_database(src_path, dest_path):
     """Copy the live SQLite database to `dest_path` with the sqlite3 backup API."""
     try:
+        _create_private_file(dest_path)
         with (
             closing(sqlite3.connect(src_path)) as database_src_con,
             closing(sqlite3.connect(dest_path)) as database_backup_con,
@@ -883,9 +918,15 @@ def _write_backup(job_id):
 
     backup_file_path = os.path.join(get_backup_path(), backup_filename)
     try:
-        with ZipFile(
-            backup_file_path, "w", compression=ZIP_DEFLATED, compresslevel=9
-        ) as backupZip:
+        backup_fd = os.open(
+            backup_file_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600
+        )
+        with (
+            os.fdopen(backup_fd, "wb") as backup_file,
+            ZipFile(
+                backup_file, "w", compression=ZIP_DEFLATED, compresslevel=9
+            ) as backupZip,
+        ):
             backupZip.write(database_backup_file, _database_archive_name())
             backupZip.write(config_file, "config.yaml")
             whisper_settings_file = os.path.join(
@@ -1017,6 +1058,11 @@ def _prepare_restored_configuration(
 
     if not isinstance(restored, dict):
         raise BackupError("The backup configuration is not a mapping")
+
+    if _has_template_values(restored):
+        raise BackupError(
+            "The backup configuration contains disallowed template values"
+        )
 
     def existing_key(mapping, wanted):
         matches = [
@@ -1561,6 +1607,26 @@ def prepare_restore(filename):
                     filename,
                 )
                 return False
+
+            config_yaml = payload / "config.yaml"
+            if config_yaml.is_file():
+                try:
+                    with open(config_yaml, "rb") as handle:
+                        parsed_config = yaml.safe_load(handle)
+                except (OSError, yaml.YAMLError):
+                    logging.error(
+                        "Backup archive %s contains an unreadable or invalid config.yaml, so it cannot be restored.",
+                        filename,
+                    )
+                    return False
+                if not isinstance(parsed_config, dict) or _has_template_values(
+                    parsed_config
+                ):
+                    logging.error(
+                        "Backup archive %s contains disallowed template values in config.yaml, so it cannot be restored.",
+                        filename,
+                    )
+                    return False
 
             datadir.sync_tree(work)
             work.rename(stage)
