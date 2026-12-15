@@ -584,7 +584,10 @@ def save_sports_subtitle(
                 pending_upgrade = False
                 pending_replacement = False
 
+    from subtitles.sync import auto_sync_slot
+
     with (
+        auto_sync_slot(context.arr_instance_id, job_id=job_id, cancel=cancel),
         _publish_after_release(path, context.arr_instance_id) as changes,
         subtitle_write_locks(path, destination, cancel=cancel),
     ):

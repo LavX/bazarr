@@ -2,6 +2,7 @@
 # fmt: off
 
 import logging
+from contextlib import nullcontext
 import gc
 import os
 import sys
@@ -230,6 +231,19 @@ def _resolve_subsync_overrides(arr_instance_id, is_series, enabled_engines, max_
         max_offset_seconds = str(_resolve(arr_instance_id, "subsync.max_offset_seconds",
                                           settings.subsync.max_offset_seconds))
     return use_subsync, use_threshold, threshold, enabled_engines, max_offset_seconds
+
+
+def auto_sync_slot(arr_instance_id, *, job_id=None, cancel=None):
+    """Acquire a sync slot before media write locks when automatic sync is enabled."""
+    from arr_instances.resolution import resolve_subtitle_setting as _resolve
+
+    if not _resolve(arr_instance_id, "subsync.use_subsync", settings.subsync.use_subsync):
+        return nullcontext()
+    if hasattr(jobs_queue, "sync_execution_slot"):
+        return jobs_queue.sync_execution_slot(
+            job_id=job_id, owns_sync_job=False, cancel=cancel
+        )
+    return nullcontext()
 
 
 def _index_keep_all_outputs(video_path, sonarr_series_id=None, sonarr_episode_id=None, radarr_id=None,
@@ -557,11 +571,20 @@ def sync_subtitles(video_path,
                 sync_kwargs.update(write_history=False, validate=validate_sports_sync, reference=reference or 'a:0',
                                    publication_guard=publication_guard)
             sync_result = None
+            cancelled = False
             sports_refresh_attempted = False
             if source_version is not None:
                 sync_kwargs['source_version'] = source_version
             try:
-                sync_result = subsync.sync(**sync_kwargs)
+                slot_cm = (
+                    jobs_queue.sync_execution_slot(
+                        job_id=job_id, owns_sync_job=owns_sync_job, cancel=cancel
+                    )
+                    if hasattr(jobs_queue, "sync_execution_slot")
+                    else nullcontext()
+                )
+                with slot_cm:
+                    sync_result = subsync.sync(**sync_kwargs)
                 if sync_result and sync_result.success:
                     if context is not None:
                         _record_sports_sync(subsync, sync_result, context, publication_guard,
@@ -584,6 +607,10 @@ def sync_subtitles(video_path,
                         _refresh_current_sports_outputs(context, sports_signature, sync_result,
                                                        published_versions)
             except JobCancelled:
+                cancelled = True
+                logging.info('BAZARR subtitles synchronization cancelled by user: %s', srt_path)
+                if owns_sync_job and job_id is not None:
+                    jobs_queue.update_job_name(job_id=job_id, new_job_name=f"Sync cancelled {srt_path}")
                 raise
             except Exception as e:
                 logging.exception(f'BAZARR an unhandled exception occurs during the synchronization process for this '  # noqa: G004
@@ -620,8 +647,9 @@ def sync_subtitles(video_path,
                         if on_success and (sync_result or getattr(subsync, 'sync_result', None)) and (
                             sync_result or subsync.sync_result).success:
                             on_success()
-                    report(_sync_outcome_message(sync_result), value='max',
-                           name=_sync_complete_job_name(srt_path, sync_result))
+                    if not cancelled:
+                        report(_sync_outcome_message(sync_result), value='max',
+                               name=_sync_complete_job_name(srt_path, sync_result))
                 finally:
                     release_subtitle_publication(source_version)
                     del subsync

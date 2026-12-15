@@ -2091,6 +2091,7 @@ def _pause_first_verification(monkeypatch, which=1):
     """Hold the first password check after it has read the stored hash, until released."""
     from utilities import helper
 
+    helper.clear_verified_credentials_cache()
     real = helper._verify_password
     verifying, proceed = threading.Event(), threading.Event()
     calls = []

@@ -19,6 +19,9 @@ describe("Subtitles settings, OCR language packs folder", () => {
           ocr: { tessdata_dir: "" },
         }),
       ),
+      http.get("/api/system/status", () =>
+        HttpResponse.json({ data: { cpu_cores: 4 } }),
+      ),
       http.post("/api/system/settings", async ({ request }) => {
         saved = await request.formData();
         return new HttpResponse(null, { status: 204 });

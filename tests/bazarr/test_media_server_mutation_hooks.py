@@ -1496,6 +1496,7 @@ def test_the_subtitle_tools_endpoint_publishes_its_mod_action(
         "path_replace_instance",
         lambda path, owner, kind: str(flow.video),
     )
+    monkeypatch.setattr(api_mod, "is_indexed_subtitle_path", lambda *a, **k: True)
     args = {
         "action": "OCR_fixes",
         "language": "en",

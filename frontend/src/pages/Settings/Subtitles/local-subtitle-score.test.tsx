@@ -19,6 +19,9 @@ describe("Subtitles settings, local subtitle score", () => {
           ocr: { tessdata_dir: "" },
         }),
       ),
+      http.get("/api/system/status", () =>
+        HttpResponse.json({ data: { cpu_cores: 4 } }),
+      ),
       http.post(
         "/api/system/settings",
         () => new HttpResponse(null, { status: 204 }),

@@ -19,7 +19,7 @@ from retry.api import retry_call
 from .exceptions import APIThrottled
 from dogpile.cache.api import NO_VALUE
 from subliminal.cache import region
-from cloudscraper import CloudScraper
+from cloudscraper import CipherSuiteAdapter, CloudScraper
 import six
 
 
@@ -62,6 +62,31 @@ class NeedsCaptchaException(Exception):
     pass
 
 
+class _DefaultGroupsCipherSuiteAdapter(CipherSuiteAdapter):
+    """CipherSuiteAdapter that preserves OpenSSL's default TLS supported groups.
+
+    cloudscraper<=1.2.71 calls ssl_context.set_ecdh_curve('prime256v1') when it
+    creates its default SSLContext, which prevents negotiating X25519 or
+    X25519MLKEM768 with endpoints that omit P-256.
+    """
+
+    def __init__(self, *args, **kwargs):
+        if kwargs.get("ssl_context") is None:
+            ssl_context = ssl.create_default_context(ssl.Purpose.SERVER_AUTH)
+            ssl_context.orig_wrap_socket = ssl_context.wrap_socket
+            ssl_context.wrap_socket = self.wrap_socket
+            server_hostname = kwargs.get("server_hostname")
+            if server_hostname:
+                ssl_context.server_hostname = server_hostname
+            cipher_suite = kwargs.get("cipherSuite")
+            if cipher_suite:
+                ssl_context.set_ciphers(cipher_suite)
+            ssl_context.minimum_version = ssl.TLSVersion.TLSv1_2
+            ssl_context.maximum_version = ssl.TLSVersion.TLSv1_3
+            kwargs["ssl_context"] = ssl_context
+        super(_DefaultGroupsCipherSuiteAdapter, self).__init__(*args, **kwargs)
+
+
 class CFSession(CloudScraper):
     # Cloudflare challenge handling is delegated entirely to cloudscraper.
     #
@@ -87,7 +112,17 @@ class CFSession(CloudScraper):
     # directly for their own on-site captchas. FlareSolverr is a Provider Hub
     # per-plugin setting (flaresolverr_url) and never routed through this class.
     def __init__(self, *args, **kwargs):
+        custom_ssl_context = kwargs.get("ssl_context")
         super(CFSession, self).__init__(*args, **kwargs)
+        if custom_ssl_context is None:
+            self.mount(
+                "https://",
+                _DefaultGroupsCipherSuiteAdapter(
+                    cipherSuite=self.cipherSuite,
+                    server_hostname=self.server_hostname,
+                    source_address=self.source_address,
+                ),
+            )
         # Still live: CloudScraper.request() checks self.debug and dumps the
         # request/response through CloudScraper.debugRequest().
         self.debug = os.environ.get("CF_DEBUG", False)

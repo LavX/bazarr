@@ -11,6 +11,7 @@ import requests
 import semver
 import sys
 
+from pathlib import Path, PureWindowsPath
 from shutil import rmtree
 from zipfile import ZipFile
 
@@ -596,6 +597,28 @@ def discard_stale_update():
         )
 
 
+def check_release_archive_paths(names, zip_root_directory, bazarr_dir):
+    """Raise ValueError if any archive entry would extract outside bazarr_dir."""
+    bazarr_root = Path(os.path.realpath(bazarr_dir))
+    for name in names:
+        if name == zip_root_directory:
+            continue
+        rel_name = (
+            name[len(zip_root_directory) :]
+            if zip_root_directory and name.startswith(zip_root_directory)
+            else name
+        )
+        if (
+            "\\" in rel_name
+            or os.path.isabs(rel_name)
+            or PureWindowsPath(rel_name).drive
+        ):
+            raise ValueError(f"Unsafe path in release archive: {name}")
+        target = Path(os.path.realpath(os.path.join(bazarr_root, rel_name)))
+        if not target.is_relative_to(bazarr_root):
+            raise ValueError(f"Unsafe path in release archive: {name}")
+
+
 def apply_update(job_id=None):
     is_updated = False
     update_dir = os.path.join(args.config_dir, "update")
@@ -613,6 +636,10 @@ def apply_update(job_id=None):
                     zip_root_directory = ""
                     if len({item.split("/")[0] for item in archive.namelist()}) == 1:
                         zip_root_directory = archive.namelist()[0]
+
+                    check_release_archive_paths(
+                        archive.namelist(), zip_root_directory, bazarr_dir
+                    )
 
                     if os.path.isdir(build_dir):
                         try:

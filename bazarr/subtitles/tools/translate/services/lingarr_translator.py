@@ -98,6 +98,7 @@ class LingarrTranslatorService:
             "zh": "zh-CN",
             "zt": "zh-TW",
             "pb": "pt-BR",
+            "ea": "es-MX",
         }
 
     def translate(self, job_id=None):
@@ -335,17 +336,15 @@ class LingarrTranslatorService:
                     else:
                         time.sleep(min(0.1, max(0, deadline - time.monotonic())))
 
-    # Retry schedule for transient errors (e.g. 502 during back-translator cold-start ~60s):
-    # ~15s -> ~30s -> ~60s -> ~120s -> ~120s (max_delay caps last two intervals)
-    # Note: retries block the calling thread. Jobs queue uses N worker threads
-    # (settings.general.concurrent_jobs / settings.translator.openrouter_max_concurrent
-    # for translation jobs) so other jobs are not starved during retry waits.
+    # Only retry failures where Lingarr did not accept the request: rate limiting (429) and
+    # connection errors. A 5xx or a timeout can happen after Lingarr has already spent a long
+    # time translating the file, so re-sending the whole payload would duplicate that work and
+    # leave orphaned jobs on Lingarr.
     # LingarrAuthError is intentionally NOT in the exceptions tuple so 401 surfaces immediately.
     @retry(
         exceptions=(
             TooManyRequests,
-            RequestError,
-            requests.exceptions.RequestException,
+            requests.exceptions.ConnectionError,
         ),
         tries=5,
         delay=15,
@@ -377,7 +376,7 @@ class LingarrTranslatorService:
 
             if self.media_type == "episode":
                 api_media_type = "Episode"
-                arr_media_id = self.sonarr_series_id or 0
+                arr_media_id = self.sonarr_episode_id or 0
             else:
                 api_media_type = "Movie"
                 arr_media_id = self.radarr_id or 0
@@ -447,12 +446,12 @@ class LingarrTranslatorService:
             raise RequestError("Request timed out")
         except requests.exceptions.ConnectionError:
             logger.debug("Lingarr API connection error")
-            raise RequestError("Connection error")
+            raise
         except requests.exceptions.RequestException as e:
             logger.debug(f"Lingarr API request failed: {str(e)}")  # noqa: G004
             raise
         except (TooManyRequests, RequestError) as e:
-            logger.error(f"Lingarr API error after retries: {str(e)}")  # noqa: G004
+            logger.error(f"Lingarr API error: {str(e)}")  # noqa: G004
             jobs_queue.update_job_progress(
                 job_id=job_id, progress_message=f"Lingarr API error: {str(e)}"
             )

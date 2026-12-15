@@ -252,6 +252,7 @@ def test_the_subtitles_route_queues_the_mod_and_answers_202(monkeypatch, tmp_pat
         endpoint, "apply_subtitle_mods", lambda **kwargs: queued.append(kwargs) or 12
     )
     monkeypatch.setattr(endpoint, "subtitle_path_within_area", lambda *a, **k: True)
+    monkeypatch.setattr(endpoint, "is_indexed_subtitle_path", lambda *a, **k: True)
     monkeypatch.setattr(
         endpoint.path_mappings, "path_replace_instance", lambda path, *a: path
     )

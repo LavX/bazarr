@@ -606,6 +606,10 @@ def _looks_like_upstream(engine):
         rebuild.close()
 
     with engine.begin() as connection:
+        if "tmdbId" in {
+            c["name"] for c in sa.inspect(connection).get_columns("table_shows")
+        }:
+            connection.execute(sa.text('ALTER TABLE table_shows DROP COLUMN "tmdbId"'))
         for item_table in ("table_episodes", "table_movies"):
             connection.execute(
                 sa.text(f"ALTER TABLE {item_table} DROP COLUMN subtitles")

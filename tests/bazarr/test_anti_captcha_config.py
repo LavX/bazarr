@@ -239,6 +239,7 @@ class _FakeVendorSession:
 def _two_captcha(monkeypatch, session):
     from subliminal_patch import pitcher as pitcher_module
 
+    monkeypatch.setattr(pitcher_module, "_solve_cooldowns", {})
     monkeypatch.setattr(pitcher_module.time, "sleep", lambda _seconds: None)
     cls = pitcher_module.pitchers.get_pitcher("TwoCaptchaProxyLess")
     solver = cls(

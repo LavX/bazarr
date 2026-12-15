@@ -61,7 +61,7 @@ REFERENCE_SHA256 = {
     "subzero/modification/mods/common.py": "af976c33a6f5c252f2fe313c75b4ca22f0b12ab388e1f7790846913e3ae21cff",
     "subzero/modification/mods/emoji.py": "1d5332d2e1936286b9c23212d5bad8927fa66965f6b7d7395e70388c846839ef",
     "subzero/modification/mods/fps.py": "c62965e51db5ac92973282908927d50b7f995249f509c680e2d8c7ceefbcba29",
-    "subzero/modification/mods/hearing_impaired.py": "14282dae9304ce935f09cc05129938b72e8dae46ce6c41cc44334f0bc143ff16",
+    "subzero/modification/mods/hearing_impaired.py": "428d2905fb7c2b855c852e9889503b8fc14eecc50b5d07e4833e4567c924c35f",
     "subzero/modification/mods/ocr_fixes.py": "97786e27134d6851934139b7db6110c72f4cb3ed0718beb51ed67cd0e96847ca",
     "subzero/modification/mods/offset.py": "ca574d4e011e1518c9b3befb09b48fd0fd276fa7a1b662c8bd584a2ae3b9f7d1",
     "subzero/modification/mods/two_point_fit.py": "ca284f13cb124752ebe7c099809c9f6051745c57c128919442d8d49cd97d53bc",

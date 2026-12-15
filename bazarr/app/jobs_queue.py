@@ -9,8 +9,18 @@ import time
 from time import sleep
 from datetime import datetime, timezone
 from collections import deque
+from contextlib import contextmanager
 from typing import Union
-from threading import Thread, Lock, RLock, current_thread, main_thread
+from threading import (
+    Condition,
+    Event,
+    Thread,
+    Lock,
+    RLock,
+    current_thread,
+    get_ident,
+    main_thread,
+)
 
 from app import activity
 from app.event_handler import event_stream
@@ -141,6 +151,17 @@ def is_translation_job(job) -> bool:
     return (job.module, job.func) in TRANSLATION_JOBS
 
 
+def is_sync_job(job) -> bool:
+    """Whether ``job`` is a subtitle synchronization job.
+
+    Subtitle sync jobs are CPU-intensive and capped separately by
+    ``subsync.concurrent_syncs`` inside ``general.concurrent_jobs``.
+    """
+    return job.func == "sync_subtitles" and (
+        job.module == "subtitles.sync" or job.module.endswith(".subtitles.sync")
+    )
+
+
 class Job:
     """
     Represents a job with details necessary for its identification and execution.
@@ -259,6 +280,7 @@ class Job:
         # waiting for a lane slot. The queue starts such a job as soon as the lane has room.
         self.lane_waiting = False
         self.cancelled = False
+        self.cancel_event = Event()
         self.stopped = False
         self.on_pending_remove = None
         # Who started the job, read from the enqueuing thread: an
@@ -283,6 +305,11 @@ class Job:
         queues.
         """
         return self.job_id == other.job_id
+
+    @property
+    def is_sync(self) -> bool:
+        """Whether this job is a subtitle synchronization job."""
+        return is_sync_job(self)
 
 
 def _release_database_session():
@@ -330,6 +357,9 @@ class JobsQueue:
 
         # Add locks for thread safety
         self._queue_lock = RLock()  # Reentrant lock for nested operations
+        self._sync_slot_cond = Condition(self._queue_lock)
+        self._active_sync_holders = set()
+        self._thread_sync_slots = {}
         self._job_id_lock = Lock()  # Separate lock for ID generation
         self._import_lock = Lock()  # Lock for module imports
 
@@ -895,7 +925,7 @@ class JobsQueue:
         :return: Returns True if the job's progress was successfully updated, otherwise False.
         :rtype: bool
         """
-        for job in self.jobs_running_queue:
+        for job in list(self.jobs_running_queue):
             if job.job_id == job_id:
                 # Only final accounting of an already committed operation may
                 # report after cancellation. Work checks retain the default.
@@ -976,7 +1006,7 @@ class JobsQueue:
         :return: Returns True if the job's progress status was successfully updated, otherwise False.
         :rtype: bool
         """
-        for job in self.jobs_running_queue:
+        for job in list(self.jobs_running_queue):
             if job.job_id == job_id:
                 job.is_progress = is_progress
                 _job_event("update", {"job_id": job.job_id})
@@ -1129,6 +1159,7 @@ class JobsQueue:
                 )
         logging.debug(f"Task {job.job_name} ({job.job_id}) removed from queue")  # noqa: G004
         _job_event("delete", {"job_id": job.job_id})
+        self._run_callbacks_of_removed_jobs([job])
         return True
 
     def move_job_in_pending_queue(self, job_id: int, move_destination: str) -> bool:
@@ -1185,23 +1216,46 @@ class JobsQueue:
         _job_event("update", {"job_id": job.job_id})
         return True
 
+    def get_job(self, job_id: int):
+        """Return the Job object with ``job_id`` from any queue, or None."""
+        if job_id is None:
+            return None
+        with self._queue_lock:
+            for queue in (
+                self.jobs_running_queue,
+                self.jobs_pending_queue,
+                self.jobs_completed_queue,
+                self.jobs_failed_queue,
+            ):
+                for job in queue:
+                    if job.job_id == job_id:
+                        return job
+        return None
+
     def cancel_running_job(self, job_id: int) -> bool:
         """
         Requests cancellation of a running job. The job will be aborted on its next
-        progress update call.
+        progress update call or immediately via its ``cancel_event``.
 
         :param job_id: The unique identifier of the job to cancel.
         :type job_id: int
         :return: True if the job was found and marked for cancellation, False otherwise.
         :rtype: bool
         """
-        for job in self.jobs_running_queue:
-            if job.job_id == job_id:
-                job.cancelled = True
-                logging.info(
-                    f"Job {job.job_name} ({job.job_id}) marked for cancellation"  # noqa: G004
-                )
-                return True
+        # Hold the queue lock and iterate a snapshot so concurrent appends and
+        # removals from worker threads never raise RuntimeError during iteration.
+        with self._queue_lock:
+            for job in list(self.jobs_running_queue):
+                if job.job_id == job_id:
+                    job.cancelled = True
+                    cancel_event = getattr(job, "cancel_event", None)
+                    if cancel_event is not None:
+                        cancel_event.set()
+                    self._notify_sync_slot_waiters()
+                    logging.info(
+                        f"Job {job.job_name} ({job.job_id}) marked for cancellation"  # noqa: G004
+                    )
+                    return True
         return False
 
     def raise_if_cancelled(self, job_id: int) -> None:
@@ -1358,10 +1412,12 @@ class JobsQueue:
         if queue_name in ["pending", "failed", "completed"]:
             logging.debug(f"Emptying jobs queue for {queue_name} jobs")  # noqa: G004
             removed_callbacks = []
+            removed_jobs = []
             with self._queue_lock:
                 target_queue = getattr(self, f"jobs_{queue_name}_queue")
                 if queue_name == "pending":
-                    for job in list(target_queue):
+                    removed_jobs = list(target_queue)
+                    for job in removed_jobs:
                         cb = getattr(job, "on_pending_remove", None)
                         if callable(cb):
                             removed_callbacks.append((job.job_id, cb))
@@ -1375,8 +1431,49 @@ class JobsQueue:
                         removed_id,
                         exc_info=True,
                     )
+            if queue_name == "pending":
+                # Other queues hold jobs that already ran, including their callback.
+                self._run_callbacks_of_removed_jobs(removed_jobs)
             return True
         return False
+
+    @staticmethod
+    def _run_callbacks_of_removed_jobs(jobs):
+        """Run ``kwargs['callback']`` for jobs removed from the pending queue.
+
+        Only the job metadata and callback callable are captured so the removed
+        ``Job`` instance (and any other kwargs it held) is not kept alive by the
+        callback thread. Runs in a daemon thread so callers are not blocked, and
+        releases the thread-local SQLAlchemy session on exit.
+        """
+        callbacks = [
+            (job.job_name, job.job_id, job.kwargs["callback"])
+            for job in jobs
+            if job.kwargs and callable(job.kwargs.get("callback"))
+        ]
+        if not callbacks:
+            return
+
+        def run_callbacks():
+            try:
+                for job_name, job_id, callback in callbacks:
+                    logging.debug(
+                        "Running the callback of removed job %s (%s)",
+                        job_name,
+                        job_id,
+                    )
+                    try:
+                        callback()
+                    except Exception:
+                        logging.exception(
+                            "Exception raised while running the callback of removed job %s (%s)",
+                            job_name,
+                            job_id,
+                        )
+            finally:
+                _release_database_session()
+
+        Thread(target=run_callbacks, daemon=True).start()
 
     def consume_jobs_pending_queue(self):
         """
@@ -1427,18 +1524,153 @@ class JobsQueue:
 
         runtime_v2_enabled()
 
+    @staticmethod
+    def _sync_lane_limit() -> int:
+        raw = getattr(settings.subsync, "concurrent_syncs", 1)
+        try:
+            return max(int(raw), 1)
+        except (TypeError, ValueError):
+            return 1
+
+    def _get_sync_slot_cond(self) -> Condition:
+        cond = getattr(self, "_sync_slot_cond", None)
+        if cond is None:
+            cond = Condition(self._queue_lock)
+            self._sync_slot_cond = cond
+        return cond
+
+    def _get_active_sync_holders(self) -> set:
+        holders = getattr(self, "_active_sync_holders", None)
+        if holders is None:
+            holders = set()
+            self._active_sync_holders = holders
+        return holders
+
+    def _notify_sync_slot_waiters(self) -> None:
+        cond = getattr(self, "_sync_slot_cond", None)
+        if cond is not None:
+            cond.notify_all()
+
+    def _active_sync_count(self) -> int:
+        """Count distinct running sync slots (queued sync jobs plus active inline syncs). Call with ``_queue_lock`` held."""
+        tokens = {
+            ("job", running.job_id)
+            for running in self.jobs_running_queue
+            if is_sync_job(running)
+        }
+        tokens.update(self._get_active_sync_holders())
+        return len(tokens)
+
+    def _sync_lane_has_room(self) -> bool:
+        """Whether the subtitle sync concurrency cap allows one more sync job. Call with ``_queue_lock`` held."""
+        return self._active_sync_count() < self._sync_lane_limit()
+
+    def _get_thread_sync_slots(self) -> dict:
+        slots = getattr(self, "_thread_sync_slots", None)
+        if slots is None:
+            slots = {}
+            self._thread_sync_slots = slots
+        return slots
+
+    @staticmethod
+    def _is_cancel_requested(cancel) -> bool:
+        if cancel is None:
+            return False
+        is_set = getattr(cancel, "is_set", None)
+        if callable(is_set) and is_set():
+            return True
+        if callable(cancel) and cancel():
+            return True
+        return False
+
+    @contextmanager
+    def sync_execution_slot(
+        self, job_id=None, *, owns_sync_job: bool = False, cancel=None
+    ):
+        """Enforce ``subsync.concurrent_syncs`` across both queued and inline syncs.
+
+        Re-entrant on the same thread so callers that hold media write locks
+        can reserve sync capacity before taking those locks without deadlocking
+        against a slot holder waiting for the same media lock.
+        """
+        tid = get_ident()
+        cond = self._get_sync_slot_cond()
+        holders = self._get_active_sync_holders()
+        thread_slots = self._get_thread_sync_slots()
+        reentered = False
+        token = (
+            ("job", job_id)
+            if owns_sync_job and job_id is not None
+            else ("inline", object())
+        )
+        with cond:
+            existing = thread_slots.get(tid)
+            if existing is not None:
+                token, depth = existing
+                thread_slots[tid] = (token, depth + 1)
+                reentered = True
+            else:
+                while True:
+                    if self._is_cancel_requested(cancel):
+                        raise JobCancelled(
+                            "Job cancelled while waiting for a subtitle sync slot"
+                        )
+                    if job_id is not None:
+                        self.raise_if_cancelled(job_id)
+                    if token in holders or (
+                        owns_sync_job
+                        and job_id is not None
+                        and any(
+                            running.job_id == job_id and is_sync_job(running)
+                            for running in self.jobs_running_queue
+                        )
+                    ):
+                        holders.add(token)
+                        thread_slots[tid] = (token, 1)
+                        break
+                    if self._active_sync_count() < self._sync_lane_limit():
+                        holders.add(token)
+                        thread_slots[tid] = (token, 1)
+                        break
+                    cond.wait(timeout=0.1)
+        try:
+            yield
+        finally:
+            with cond:
+                current = thread_slots.get(tid)
+                if current is not None:
+                    held_token, depth = current
+                    if depth > 1:
+                        thread_slots[tid] = (held_token, depth - 1)
+                    else:
+                        thread_slots.pop(tid, None)
+                        if not reentered:
+                            holders.discard(held_token)
+                            cond.notify_all()
+                elif not reentered:
+                    holders.discard(token)
+                    cond.notify_all()
+
+    def _sync_lane_is_full_only(self, job) -> bool:
+        """Whether ``job`` waits only because the subtitle sync cap is full, so non-sync jobs behind it can run."""
+        if not is_sync_job(job):
+            return False
+        if len(self.jobs_running_queue) >= settings.general.concurrent_jobs:
+            return False
+        return not self._sync_lane_has_room()
+
     def _has_capacity_for(self, job) -> bool:
         """Whether ``job`` may start now. Call with ``_queue_lock`` held.
 
-        The general limit applies to every job. The translation lane is a
-        sub-limit inside it, not a parallel gate: the settings field says
-        "Number of concurrent jobs allowed in the jobs manager", and a
-        translation admitted purely against its own lane meant a translation
-        plus a general job ran under a configured limit of 1. Which jobs are
-        translations is decided by ``is_translation_job``.
+        The general limit applies to every job. The subtitle sync cap and the
+        translation lane are sub-limits inside it, not parallel gates: neither
+        can push total running jobs past ``general.concurrent_jobs``.
         """
         if len(self.jobs_running_queue) >= settings.general.concurrent_jobs:
             return False
+
+        if is_sync_job(job):
+            return self._sync_lane_has_room()
 
         if not is_translation_job(job):
             return True
@@ -1534,7 +1766,9 @@ class JobsQueue:
                 if not self._lane_has_room(job):
                     continue
                 if not self._has_capacity_for(job):
-                    if self._translation_lane_is_full_only(job):
+                    if self._translation_lane_is_full_only(
+                        job
+                    ) or self._sync_lane_is_full_only(job):
                         continue
                     return None
 
@@ -1624,6 +1858,8 @@ class JobsQueue:
             activity.finish(job.activity_id, outcome="cancelled")
             with self._queue_lock:
                 self.jobs_running_queue.remove(job)
+                if is_sync_job(job):
+                    self._notify_sync_slot_waiters()
             self.jobs_completed_queue.append(job)
             self._trim_results()
             return False
@@ -1655,6 +1891,8 @@ class JobsQueue:
             activity.finish(job.activity_id)
             with self._queue_lock:
                 self.jobs_running_queue.remove(job)
+                if is_sync_job(job):
+                    self._notify_sync_slot_waiters()
             self.jobs_completed_queue.append(job)
             self._trim_results()
             return True
@@ -1709,6 +1947,8 @@ class JobsQueue:
         activity.finish(job.activity_id, outcome="failed")
         with self._queue_lock:
             self.jobs_running_queue.remove(job)
+            if is_sync_job(job):
+                self._notify_sync_slot_waiters()
         self.jobs_failed_queue.append(job)
         self._trim_results()
 
@@ -1781,6 +2021,10 @@ class JobsQueue:
                     and matches(job.args, job.kwargs)
                 ):
                     job.cancelled = True
+                    cancel_event = getattr(job, "cancel_event", None)
+                    if cancel_event is not None:
+                        cancel_event.set()
+                    self._notify_sync_slot_waiters()
                     job.exclude_from_deduplication = True
                     count += 1
             for job in list(self.jobs_pending_queue):
@@ -1797,6 +2041,16 @@ class JobsQueue:
                     removed_pending.append(job)
                     count += 1
         for job in removed_pending:
+            on_remove = getattr(job, "on_pending_remove", None)
+            if callable(on_remove):
+                try:
+                    on_remove()
+                except Exception:
+                    logging.debug(
+                        "Pending job removal callback failed for job %s",
+                        job.job_id,
+                        exc_info=True,
+                    )
             try:
                 _job_event("delete", {"job_id": job.job_id})
             except (AttributeError, RuntimeError):
@@ -1805,6 +2059,8 @@ class JobsQueue:
                     job.job_id,
                     exc_info=True,
                 )
+        if removed_pending:
+            self._run_callbacks_of_removed_jobs(removed_pending)
         return count
 
     def claim_inline_job(self, module, func, args=None, kwargs=None, job_id=None):

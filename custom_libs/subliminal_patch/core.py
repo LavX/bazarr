@@ -25,6 +25,7 @@ from collections import defaultdict
 from bs4 import UnicodeDammit
 from babelfish import Language as BabelfishLanguage, LanguageReverseError
 from guessit import guessit
+from guessit.api import GuessitException
 from guessit.jsonutils import GuessitEncoder
 from subliminal import refiner_manager
 from concurrent.futures import as_completed
@@ -1336,7 +1337,11 @@ class SZProviderPool(ProviderPool):
                     if not self.ban_list.is_valid(s):
                         continue
 
-                    if s.id in seen:
+                    # Providers can expose multiple language variants of one archive
+                    # under the same persistent subtitle ID. Language equality includes
+                    # the country, script, forced and hearing-impaired flags.
+                    key = (s.id, s.language)
+                    if key in seen:
                         continue
 
                     s.radarrId = video.radarrId if hasattr(video, 'radarrId') else None
@@ -1352,7 +1357,7 @@ class SZProviderPool(ProviderPool):
 
                     s.plex_media_fps = float(video.fps) if video.fps else None
                     out.append(s)
-                    seen.append(s.id)
+                    seen.append(key)
                 except AttributeError as e:
                     logger.warning('Provider %r returned subtitle with missing attributes: %s', provider, e)
                     continue
@@ -1580,6 +1585,11 @@ class SZProviderPool(ProviderPool):
                     matches = subtitle.get_matches(video)
                 except AttributeError:
                     logger.error("%r: Match computation failed", subtitle, exc_info=True)
+                    continue
+                except GuessitException as e:
+                    # guessit cannot parse this subtitle's release text; skip only this subtitle
+                    logger.error("%r: Match computation failed, subtitle skipped: %s", subtitle,
+                                 (str(e).splitlines() or [""])[0][:200])
                     continue
                 orig_matches = matches.copy()
                 score, _ = compute_score(matches, subtitle, video, False)
@@ -1854,6 +1864,11 @@ class SZProviderPool(ProviderPool):
 
             except AttributeError:
                 logger.error("%r: Match computation failed", s, exc_info=True)
+                continue
+            except GuessitException as e:
+                # guessit cannot parse this subtitle's release text; skip only this subtitle
+                logger.error("%r: Match computation failed, subtitle skipped: %s", s,
+                             (str(e).splitlines() or [""])[0][:200])
                 continue
 
             orig_matches = matches.copy()
@@ -2707,8 +2722,11 @@ def save_subtitles(file_path, subtitles, single=False, directory=None, chmod=Non
             getattr(subtitle, 'hearing_impaired_verifiable', False) is True
             and getattr(subtitle, '_reported_hearing_impaired', None) is False
         )
+        # Forced subtitles are never tagged HI: their bracketed cues and lyrics are not HI markers, and
+        # a .hi tag would make the upgrade job treat them as normal subtitles.
         if (not reports_verified_non_hi and subtitle.text and subtitle.format == 'srt' and (hasattr(subtitle.language, 'hi') and
                                                             not subtitle.language.hi) and
+                not getattr(subtitle.language, 'forced', False) and
                 parse_for_hi_regex(subtitle_text=subtitle.text, alpha3_language=subtitle.language.alpha3 if
                                    (hasattr(subtitle, 'language') and hasattr(subtitle.language, 'alpha3')) else None)):
             subtitle.language.hi = True

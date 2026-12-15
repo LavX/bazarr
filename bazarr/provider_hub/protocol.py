@@ -4,12 +4,16 @@ from __future__ import annotations
 import base64
 import hashlib
 import logging
+import lzma
 import os
 import re
 import stat
+import zipfile
+import zlib
 
 from typing import Any
 
+import rarfile
 from subzero.language import Language
 from subliminal.video import Episode, Movie
 from subliminal_patch.core import SUBTITLE_EXTENSIONS
@@ -156,7 +160,9 @@ def video_to_payload(video) -> dict[str, Any]:
         "original_path": getattr(video, "original_path", None),
         "original_name": getattr(video, "original_name", None),
         "title": getattr(video, "title", None),
+        "alternative_titles": list(getattr(video, "alternative_titles", []) or []),
         "series": getattr(video, "series", None),
+        "alternative_series": list(getattr(video, "alternative_series", []) or []),
         "episode_title": getattr(video, "episode_title", None),
         "year": getattr(video, "year", None),
         "season": getattr(video, "season", None),
@@ -420,10 +426,31 @@ _MAX_ARCHIVE_TOTAL_BYTES = 64 * 1024 * 1024
 _MAX_ARCHIVE_MEMBERS = 5000
 
 
+def _corrupt_archive_errors() -> tuple[type[Exception], ...]:
+    """Archive parsing and extraction errors that mean one bad payload, not a broken provider."""
+    errors: list[type[Exception]] = [
+        rarfile.Error,
+        zipfile.BadZipFile,
+        zipfile.LargeZipFile,
+        zlib.error,
+        lzma.LZMAError,
+        EOFError,
+    ]
+    try:
+        import py7zr.exceptions
+
+        errors.append(py7zr.exceptions.ArchiveError)
+    except Exception:  # pragma: no cover - py7zr is a declared host dependency
+        pass
+    return tuple(errors)
+
+
 def _guard_archive_members(archive) -> None:
     """Reject decompression bombs by checking declared uncompressed sizes up front."""
     try:
         infos = archive.infolist()
+    except _corrupt_archive_errors():
+        raise
     except Exception:  # pragma: no cover - exotic archive objects
         return
     # Cap the entry count before the O(N) scan below (and the later namelist()/extract):
@@ -477,19 +504,25 @@ def _archive_rejection(subtitle, archive, reason):
         return re.sub(r"[^a-zA-Z0-9_. ()-]", "_", str(value or ""))[:limit]
 
     members = []
-    for name in archive.namelist()[:8]:
-        basename = name.replace("\\", "/").rsplit("/", 1)[-1]
-        basename = basename.split("?", 1)[0].split("#", 1)[0]
-        members.append(safe_label(basename, 80))
+    if archive is not None:
+        try:
+            raw_names = archive.namelist()[:8]
+        except Exception:
+            raw_names = []
+        for name in raw_names:
+            basename = name.replace("\\", "/").rsplit("/", 1)[-1]
+            basename = basename.split("?", 1)[0].split("#", 1)[0]
+            members.append(safe_label(basename, 80))
     identifier = str(getattr(subtitle, "worker_id", ""))
     language = getattr(subtitle, "language", None)
+    archive_name = type(archive).__name__ if archive is not None else "None"
     return SubtitleCandidateRejected(
         f"{reason}; provider={safe_label(getattr(subtitle, 'provider_name', ''), 48)} "
         f"result_sha256={hashlib.sha256(identifier.encode()).hexdigest()[:16]} "
         f"season={safe_label(getattr(subtitle, 'season', None), 12)} "
         f"episode={safe_label(getattr(subtitle, 'episode', None), 12)} "
         f"language={safe_label(getattr(language, 'basename', None), 24)} "
-        f"archive={type(archive).__name__} members={members!r}"
+        f"archive={archive_name} members={members!r}"
     )
 
 
@@ -623,46 +656,15 @@ def _numbered_episode_members(archive, season, episode, *, forced):
     return matching
 
 
-def _worker_archive_to_content(
+def _extract_archive_content(
     subtitle: HubWorkerSubtitle,
     payload: dict[str, Any],
-    archive_b64: str,
+    archive,
     select_member_cb=None,
-) -> bool:
-    """Extract a subtitle from an archive the worker handed back.
-
-    The worker returns the raw zip/rar bytes and, when it chose one during search,
-    the member name. Bazarr extracts with its own rarfile/zipfile stack, so provider
-    bundles never carry an archive binary (no py7zz), and the encoding is left to
-    Subtitle.normalize() rather than being guessed inside the worker.
-    """
+) -> tuple[bytes, str]:
     from subliminal.subtitle import fix_line_ending
-    from subliminal_patch.providers.utils import (
-        get_archive_from_bytes,
-        get_subtitle_from_archive,
-    )
+    from subliminal_patch.providers.utils import get_subtitle_from_archive
 
-    if len(archive_b64) > _MAX_ARCHIVE_BYTES * 4 // 3 + 16:
-        raise WorkerProtocolError(
-            "download.archive_b64 exceeds the maximum archive size"
-        )
-    raw = base64.b64decode(archive_b64.encode("ascii"), validate=True)
-    if len(raw) > _MAX_ARCHIVE_BYTES:
-        raise WorkerProtocolError(
-            "download.archive_b64 exceeds the maximum archive size"
-        )
-    expected_hash = payload.get("archive_sha256")
-    if expected_hash:
-        if hashlib.sha256(raw).hexdigest() != str(expected_hash).lower():
-            raise WorkerProtocolError("download.archive_sha256 mismatch")
-
-    archive = get_archive_from_bytes(raw)
-    if archive is None:
-        archive = _seven_zip_archive(raw)
-    if archive is None:
-        raise WorkerProtocolError(
-            "download.archive_b64 is not a zip, rar, or 7z archive"
-        )
     _guard_archive_members(archive)
     for flag in ("select_member", "first_subtitle"):
         if flag in payload and not isinstance(payload[flag], bool):
@@ -690,8 +692,8 @@ def _worker_archive_to_content(
             archive, context.get("season"), context.get("episode"), forced=forced
         )
 
-    def _require_unambiguous(member):
-        if strict_members is not None and strict_members.count(member) != 1:
+    def _require_unambiguous(selected_member):
+        if strict_members is not None and strict_members.count(selected_member) != 1:
             raise _archive_rejection(
                 subtitle,
                 archive,
@@ -712,9 +714,9 @@ def _worker_archive_to_content(
             context_season = getattr(subtitle, "season", None)
             if context_season is None:
                 context_season = season
-            episode = payload.get("episode")
-            if isinstance(episode, (list, tuple)):
-                episode = episode[0] if episode else None
+            picked_episode = payload.get("episode")
+            if isinstance(picked_episode, (list, tuple)):
+                picked_episode = picked_episode[0] if picked_episode else None
         else:
             # An absent requested number is intentional, including movie searches.
             context_season = context.get("season")
@@ -722,7 +724,7 @@ def _worker_archive_to_content(
                 context.get("episode"),
                 context.get("absolute_episode"),
             )
-            episode = (
+            picked_episode = (
                 tuple(
                     value
                     for value in requested_episodes
@@ -733,7 +735,7 @@ def _worker_archive_to_content(
         picked = get_subtitle_from_archive(
             archive,
             forced=forced,
-            episode=episode,
+            episode=picked_episode,
             season=context_season,
             episode_title=payload.get("episode_title"),
             get_first_subtitle=bool(payload.get("first_subtitle")),
@@ -751,9 +753,9 @@ def _worker_archive_to_content(
                 subtitle, archive, "Pinned subtitle member is absent"
             )
         _require_unambiguous(member)
-        content = fix_line_ending(archive.read(member))
-        chosen = member
-    elif payload.get("select_member"):
+        return fix_line_ending(archive.read(member)), member
+
+    if payload.get("select_member"):
         # Host lists the members; the worker language-pins one (tri-state pin/defer/reject).
         # This is the only way to language-select rar/7z, which the stdlib-only worker
         # cannot list. "defer" => episode pick; "reject" => skip this candidate.
@@ -778,6 +780,10 @@ def _worker_archive_to_content(
             )
         if decision == "pin":
             chosen = result.get("member")
+            if not isinstance(chosen, str):
+                raise WorkerProtocolError(
+                    "select_archive_member pinned member must be a string"
+                )
             _validate_archive_member_name(
                 chosen, disk_extracted=isinstance(archive, _SevenZipArchive)
             )
@@ -786,17 +792,76 @@ def _worker_archive_to_content(
                 raise WorkerProtocolError(
                     "select_archive_member pinned a member outside the offered subtitles"
                 )
-            content = fix_line_ending(archive.read(chosen))
-        elif decision == "defer":
-            content, chosen = _episode_pick()
-        elif decision == "reject":
+            return fix_line_ending(archive.read(chosen)), chosen
+        if decision == "defer":
+            return _episode_pick()
+        if decision == "reject":
             raise _archive_rejection(subtitle, archive, "No matching subtitle language")
-        else:
-            raise WorkerProtocolError(
-                "select_archive_member returned an invalid decision"
-            )
-    else:
-        content, chosen = _episode_pick()
+        raise WorkerProtocolError("select_archive_member returned an invalid decision")
+
+    return _episode_pick()
+
+
+def _worker_archive_to_content(
+    subtitle: HubWorkerSubtitle,
+    payload: dict[str, Any],
+    archive_b64: str,
+    select_member_cb=None,
+) -> bool:
+    """Extract a subtitle from an archive the worker handed back.
+
+    The worker returns the raw zip/rar bytes and, when it chose one during search,
+    the member name. Bazarr extracts with its own rarfile/zipfile stack, so provider
+    bundles never carry an archive binary (no py7zz), and the encoding is left to
+    Subtitle.normalize() rather than being guessed inside the worker.
+    """
+    from subliminal_patch.providers.utils import get_archive_from_bytes
+
+    if len(archive_b64) > _MAX_ARCHIVE_BYTES * 4 // 3 + 16:
+        raise WorkerProtocolError(
+            "download.archive_b64 exceeds the maximum archive size"
+        )
+    raw = base64.b64decode(archive_b64.encode("ascii"), validate=True)
+    if len(raw) > _MAX_ARCHIVE_BYTES:
+        raise WorkerProtocolError(
+            "download.archive_b64 exceeds the maximum archive size"
+        )
+    expected_hash = payload.get("archive_sha256")
+    if expected_hash:
+        if hashlib.sha256(raw).hexdigest() != str(expected_hash).lower():
+            raise WorkerProtocolError("download.archive_sha256 mismatch")
+
+    corrupt_errors = _corrupt_archive_errors()
+    try:
+        archive = get_archive_from_bytes(raw)
+    except corrupt_errors as error:
+        logger.warning(
+            "provider_hub: could not open archive for %s: %r",
+            getattr(subtitle, "provider_name", ""),
+            error,
+        )
+        raise _archive_rejection(
+            subtitle, None, "Unreadable or corrupt subtitle archive"
+        ) from error
+    if archive is None:
+        archive = _seven_zip_archive(raw)
+    if archive is None:
+        raise WorkerProtocolError(
+            "download.archive_b64 is not a zip, rar, or 7z archive"
+        )
+    try:
+        content, chosen = _extract_archive_content(
+            subtitle, payload, archive, select_member_cb=select_member_cb
+        )
+    except corrupt_errors as error:
+        logger.warning(
+            "provider_hub: could not extract archive for %s: %r",
+            getattr(subtitle, "provider_name", ""),
+            error,
+        )
+        raise _archive_rejection(
+            subtitle, archive, "Unreadable or corrupt subtitle archive"
+        ) from error
 
     subtitle.content = content
     # Prefer what the member actually is over a worker-supplied format: the worker's

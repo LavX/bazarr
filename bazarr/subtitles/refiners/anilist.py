@@ -2,13 +2,14 @@
 # fmt: off
 
 import logging
+import os
 import time  # noqa: F401
 import requests
 from collections import namedtuple  # noqa: F401
 from datetime import timedelta
 
 from app.config import settings
-from subliminal import Episode, region, __short_version__
+from subliminal import Episode, region
 
 logger = logging.getLogger(__name__)
 refined_providers = {'jimaku', 'tsukihime'}
@@ -43,12 +44,20 @@ def build_series_index(anime_list):
     return index
 
 
-class AniListClient(object):    
+def _default_user_agent():
+    user_agent = os.environ.get("SZ_USER_AGENT")
+    if user_agent:
+        return user_agent
+    version = os.environ.get("BAZARR_VERSION")
+    return f"Bazarr+/{version}" if version else "Bazarr+"
+
+
+class AniListClient(object):
     def __init__(self, session=None, timeout=10):
         self.session = session or requests.Session()
         self.timeout = timeout
         self.session.headers['Content-Type'] = 'application/json'
-        self.session.headers['User-Agent'] = 'Subliminal/%s' % __short_version__
+        self.session.headers['User-Agent'] = _default_user_agent()
     
     def fetch_series_mappings(self):
         # Passed per request: requests ignores an attribute set on the Session,

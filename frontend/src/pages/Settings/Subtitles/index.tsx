@@ -1,6 +1,8 @@
 import React, { FunctionComponent } from "react";
 import { Link } from "react-router";
 import { Anchor, Code, Space, Table, Text as MantineText } from "@mantine/core";
+import { range } from "lodash";
+import { useSystemStatus } from "@/apis/hooks";
 import {
   Check,
   CollapseBox,
@@ -132,6 +134,8 @@ const commandOptionElements: React.JSX.Element[] = commandOptions.map(
 );
 
 const SettingsSubtitlesView: FunctionComponent = () => {
+  const { data: status } = useSystemStatus();
+
   return (
     <Layout name="Subtitles">
       <Section header="Per-instance overrides">
@@ -480,6 +484,19 @@ const SettingsSubtitlesView: FunctionComponent = () => {
         <Message>
           Enable automatic audio synchronization after downloading subtitles for
           series and movies based on selections below.
+        </Message>
+        <Selector
+          label="Concurrent Syncs"
+          options={range(1, (status?.cpu_cores ?? 3) + 1).map((opt) => ({
+            label: `${opt.toString()} ${opt === 1 ? "sync" : "syncs"}`,
+            value: opt,
+          }))}
+          settingKey="settings-subsync-concurrent_syncs"
+        />
+        <Message>
+          Maximum number of subtitle synchronizations (automatic or manual)
+          running at the same time. Synchronizations also count toward the
+          Concurrent Jobs limit in General settings.
         </Message>
         <CollapseBox settingKey="settings-subsync-use_subsync">
           <Message>

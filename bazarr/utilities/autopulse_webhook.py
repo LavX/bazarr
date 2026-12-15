@@ -85,7 +85,7 @@ def _get_autopulse_template():
         auth = _get_webhook_auth()
 
         # Request configuration template using new API parameters
-        headers = {"User-Agent": os.environ.get("SZ_USER_AGENT", "Bazarr")}
+        headers = {"User-Agent": os.environ.get("SZ_USER_AGENT", "Bazarr+")}
         params = {
             "triggers": "bazarr",  # Use the dedicated Bazarr trigger type
             "targets": "plex",  # Configure for Plex target
@@ -248,6 +248,7 @@ def call_external_webhook(subtitle_path, media_path, language, media_type):
 
     try:
         # Use parent directory instead of specific file for better grouping
+        media_path = "" if media_path is None else media_path
         parent_dir = os.path.dirname(media_path)
 
         # Get webhook configuration
@@ -262,7 +263,7 @@ def call_external_webhook(subtitle_path, media_path, language, media_type):
         params = {"path": parent_dir}
         full_url = f"{webhook_url}?{urlencode(params)}"
 
-        headers = {"User-Agent": os.environ.get("SZ_USER_AGENT", "Bazarr")}
+        headers = {"User-Agent": os.environ.get("SZ_USER_AGENT", "Bazarr+")}
 
         logging.debug(
             f"BAZARR calling external webhook: {webhook_url} for path: {parent_dir}"  # noqa: G004
@@ -348,7 +349,7 @@ def test_external_webhook_connection():
             base_url = webhook_url.split("/triggers/")[0]
             test_url = f"{base_url}/stats"
 
-        headers = {"User-Agent": os.environ.get("SZ_USER_AGENT", "Bazarr")}
+        headers = {"User-Agent": os.environ.get("SZ_USER_AGENT", "Bazarr+")}
 
         logging.debug(f"BAZARR testing external webhook: {test_url}")  # noqa: G004
 
@@ -505,15 +506,17 @@ def _compare_path_sets(bazarr_path, plex_paths, media_type):
 
 def _detect_mount_point_difference(bazarr_path, plex_path, media_type):
     """Detect mount point differences between two paths."""
-    bazarr_parts = bazarr_path.split("/")
-    plex_parts = plex_path.split("/")
+    # Drop empty segments from leading/trailing slashes so path tails compare cleanly
+    bazarr_parts = [part for part in bazarr_path.split("/") if part]
+    plex_parts = [part for part in plex_path.split("/") if part]
 
     # Check if Bazarr has extra prefix (e.g., /mnt/media vs /media)
     if (
-        len(bazarr_parts) > len(plex_parts)
-        and bazarr_parts[-len(plex_parts) :] == plex_parts[-len(plex_parts) :]
+        plex_parts
+        and len(bazarr_parts) > len(plex_parts)
+        and bazarr_parts[-len(plex_parts) :] == plex_parts
     ):
-        bazarr_prefix = "/".join(bazarr_parts[: -len(plex_parts)])
+        bazarr_prefix = "/" + "/".join(bazarr_parts[: -len(plex_parts)])
         return {
             "detected": True,
             "suggestion": f"Detected mount point difference in {media_type} paths: Bazarr uses '{bazarr_prefix}' prefix not used by Plex. Path rewriting configured automatically.",
@@ -523,10 +526,11 @@ def _detect_mount_point_difference(bazarr_path, plex_path, media_type):
 
     # Check if Plex has extra prefix (e.g., /data/media vs /media)
     elif (
-        len(plex_parts) > len(bazarr_parts)
-        and plex_parts[-len(bazarr_parts) :] == bazarr_parts[-len(bazarr_parts) :]
+        bazarr_parts
+        and len(plex_parts) > len(bazarr_parts)
+        and plex_parts[-len(bazarr_parts) :] == bazarr_parts
     ):
-        plex_prefix = "/".join(plex_parts[: -len(bazarr_parts)])
+        plex_prefix = "/" + "/".join(plex_parts[: -len(bazarr_parts)])
         return {
             "detected": True,
             "suggestion": f"Detected mount point difference in {media_type} paths: Plex uses '{plex_prefix}' prefix not used by Bazarr. Path rewriting configured automatically.",
@@ -581,29 +585,27 @@ def _inject_rewrite_config(config_text, rewrite_config):
     in_plex_target = False
 
     for line in lines:
-        modified_lines.append(line)
-
-        # Detect bazarr trigger section
-        if "[triggers.bazarr]" in line:
-            in_bazarr_trigger = True
-        elif line.startswith("[") and in_bazarr_trigger:
-            # Add rewrite config before closing the trigger section
+        # Flush pending rewrite keys before the next section header closes the current section
+        if line.startswith("[") and in_bazarr_trigger:
             if rewrite_config["trigger_section"]:
                 modified_lines.extend(
                     rewrite_config["trigger_section"].strip().split("\n")
                 )
             in_bazarr_trigger = False
 
-        # Detect plex target section
-        if "[targets.plex]" in line:
-            in_plex_target = True
-        elif line.startswith("[") and in_plex_target:
-            # Add rewrite config before closing the target section
+        if line.startswith("[") and in_plex_target:
             if rewrite_config["target_section"]:
                 modified_lines.extend(
                     rewrite_config["target_section"].strip().split("\n")
                 )
             in_plex_target = False
+
+        if "[triggers.bazarr]" in line:
+            in_bazarr_trigger = True
+        if "[targets.plex]" in line:
+            in_plex_target = True
+
+        modified_lines.append(line)
 
     # Handle case where we're still in a section at the end of file
     if in_bazarr_trigger and rewrite_config["trigger_section"]:

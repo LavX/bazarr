@@ -4,8 +4,10 @@
 import base64
 import hashlib
 import logging
+import math
 import os
 import sys
+import threading
 
 from subzero.language import Language
 from subliminal_patch.core import save_subtitles
@@ -62,6 +64,13 @@ from utilities.helper import force_unicode, get_target_folder
 from utilities.path_mappings import path_mappings
 
 WHISPER_PROVIDER = "whisperai"
+WHISPER_PROGRESS_MAX = 100
+_TRANSCRIBE_START_PCT = 3
+_TRANSCRIBE_END_PCT = 92
+_DOWNLOAD_END_PCT = 12
+_STAGE_WRITE_SRT_PCT = 93
+_STAGE_POSTPROCESS_PCT = 96
+_STAGE_TRANSLATE_HANDOFF_PCT = 98
 _TRUTHY = frozenset({"true", "1", "yes", "on"})
 _FALSY = frozenset({"false", "0", "no", "off"})
 _NULLY = frozenset({"", "none", "null", "inherit"})
@@ -210,7 +219,195 @@ def _video_audio_languages(video, extra_languages=None):
     return found
 
 
-def transcribe_via_plugin(video, target_language, *, audio_languages=None, cancel=None):
+def _coerce_finite_number(value):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    number = float(value)
+    return number if math.isfinite(number) else None
+
+
+_PROGRESS_RATIO_PAIRS = (
+    ("done", "total"),
+    ("current", "total"),
+    ("downloaded_bytes", "total_bytes"),
+)
+
+
+def _ratio_from_pairs(mapping):
+    if not isinstance(mapping, dict):
+        return None
+    for num_key, den_key in _PROGRESS_RATIO_PAIRS:
+        num = _coerce_finite_number(mapping.get(num_key))
+        den = _coerce_finite_number(mapping.get(den_key))
+        if num is not None and den is not None and den > 0.0:
+            return max(0.0, min(1.0, num / den))
+    return None
+
+
+def _extract_progress_fraction(event):
+    """Extract a normalized 0.0..1.0 progress fraction from a plugin progress frame."""
+    if not isinstance(event, dict):
+        return None
+    raw_fraction = _coerce_finite_number(event.get("fraction"))
+    if raw_fraction is not None:
+        scaled = raw_fraction / 100.0 if 1.0 < raw_fraction <= 100.0 else raw_fraction
+        return max(0.0, min(1.0, scaled))
+    data_ratio = _ratio_from_pairs(event.get("data"))
+    if data_ratio is not None:
+        return data_ratio
+    raw_percent = _coerce_finite_number(event.get("percent"))
+    if raw_percent is not None:
+        return max(0.0, min(1.0, raw_percent / 100.0))
+    raw_progress = _coerce_finite_number(event.get("progress"))
+    if raw_progress is not None:
+        is_unit = (
+            isinstance(event.get("progress"), float) and 0.0 <= raw_progress <= 1.0
+        )
+        scaled = raw_progress if is_unit else raw_progress / 100.0
+        return max(0.0, min(1.0, scaled))
+    return _ratio_from_pairs(event)
+
+
+def _is_model_download_message(message):
+    lower = message.lower()
+    if lower.startswith("downloading "):
+        return True
+    if "model ready" in lower:
+        return True
+    return lower.startswith(
+        ("model ", "custom model ", "silero vad")
+    ) and lower.endswith(" ready")
+
+
+class _CombinedCancel:
+    """Combine an existing cancel signal with a threading.Event triggered by progress updates."""
+
+    def __init__(self, primary, flag):
+        self._primary = primary
+        self._flag = flag
+        self.job_id = getattr(primary, "job_id", None)
+
+    def __call__(self):
+        if self._primary is not None:
+            if callable(self._primary) and self._primary():
+                return True
+            is_set = getattr(self._primary, "is_set", None)
+            if callable(is_set) and is_set():
+                return True
+        return bool(self._flag is not None and self._flag.is_set())
+
+    def is_set(self):
+        return self()
+
+
+def _update_whisper_stage(job_id, value, message, *, allow_cancelled=False):
+    if not job_id:
+        return
+    jobs_queue.update_job_progress(
+        job_id=job_id,
+        progress_value=value,
+        progress_max=WHISPER_PROGRESS_MAX,
+        progress_message=message,
+        allow_cancelled=allow_cancelled,
+    )
+
+
+def _make_whisper_job_progress(job_id, title, *, cancelled_event=None):
+    """Build a thread-safe worker progress callback forwarding stage updates to Jobs Manager."""
+    if not job_id:
+        return None
+    lock = threading.Lock()
+    state = {"last_value": 2, "saw_download": False, "in_transcription": False}
+    default_message = f"Transcribing {title} with WhisperAI"
+
+    def _on_progress(event):
+        if not isinstance(event, dict):
+            return
+        message = str(event.get("message") or event.get("status") or "").strip()
+        fraction = _extract_progress_fraction(event)
+        if fraction is None and not message:
+            return
+        with lock:
+            if message and _is_model_download_message(message):
+                if not state["in_transcription"]:
+                    state["saw_download"] = True
+                    if fraction is not None:
+                        raw = 2 + round(fraction * (_DOWNLOAD_END_PCT - 2))
+                        mapped = max(state["last_value"], min(_DOWNLOAD_END_PCT, raw))
+                    else:
+                        mapped = state["last_value"]
+                else:
+                    # Mid-flow model/VAD download (e.g. after audio extraction) keeps
+                    # the current job percentage so a 2/2 download-ready frame never
+                    # jumps the overall transcription bar to 92%.
+                    mapped = state["last_value"]
+            else:
+                state["in_transcription"] = True
+                low = (
+                    _DOWNLOAD_END_PCT
+                    if state["saw_download"]
+                    else _TRANSCRIBE_START_PCT
+                )
+                if fraction is not None:
+                    raw = low + round(fraction * (_TRANSCRIBE_END_PCT - low))
+                    mapped = max(state["last_value"], min(_TRANSCRIBE_END_PCT, raw))
+                else:
+                    mapped = state["last_value"]
+            state["last_value"] = mapped
+        try:
+            jobs_queue.update_job_progress(
+                job_id=job_id,
+                progress_value=mapped,
+                progress_max=WHISPER_PROGRESS_MAX,
+                progress_message=message or default_message,
+            )
+        except JobCancelled:
+            if cancelled_event is not None:
+                cancelled_event.set()
+
+    return _on_progress
+
+
+def _make_fallback_job_progress(job_id, *, cancelled_event=None):
+    """Forward WhisperAI fallback stage text to an outer search job without altering its progress count."""
+    if not job_id:
+        return None
+
+    def _on_progress(event):
+        if not isinstance(event, dict):
+            return
+        message = str(event.get("message") or event.get("status") or "").strip()
+        if not message:
+            return
+        lower = message.lower()
+        display = (
+            message
+            if any(
+                token in lower
+                for token in ("whisper", "parakeet", "silero", "ffmpeg", "transcrib")
+            )
+            else f"WhisperAI: {message}"
+        )
+        try:
+            jobs_queue.update_job_progress(
+                job_id=job_id,
+                progress_message=display,
+            )
+        except JobCancelled:
+            if cancelled_event is not None:
+                cancelled_event.set()
+
+    return _on_progress
+
+
+def transcribe_via_plugin(
+    video,
+    target_language,
+    *,
+    audio_languages=None,
+    cancel=None,
+    on_progress=None,
+):
     """Run WhisperAI transcription via the Plugin Hub transcriber worker."""
     from . import whisper_runtime
 
@@ -241,12 +438,14 @@ def transcribe_via_plugin(video, target_language, *, audio_languages=None, cance
 
         cancel_check = _check_cancel
 
+    extra_kwargs = {"on_progress": on_progress} if on_progress is not None else {}
     try:
         result = whisper_runtime.transcribe_video(
             str(video_path),
             str(getattr(target_language, "alpha3", target_language)),
             audio_languages=_video_audio_languages(video, audio_languages),
             cancel_check=cancel_check,
+            **extra_kwargs,
         )
     except whisper_runtime.WhisperRuntimeError as exc:
         if exc.code == "cancelled":
@@ -288,6 +487,7 @@ def whisper_fallback_subtitle(
     audio_languages=None,
     cancel=None,
     raise_on_error=False,
+    on_progress=None,
 ):
     """Automatic WhisperAI fallback using the Plugin Hub transcriber plugin."""
     from . import whisper_runtime
@@ -295,12 +495,26 @@ def whisper_fallback_subtitle(
     availability = whisper_runtime.whisper_availability()
     if not availability.get("available"):
         return []
+    effective_cancel = cancel
+    effective_progress = on_progress
+    if effective_progress is None:
+        fallback_job_id = getattr(cancel, "job_id", None)
+        if fallback_job_id:
+            progress_cancel = threading.Event()
+            effective_progress = _make_fallback_job_progress(
+                fallback_job_id, cancelled_event=progress_cancel
+            )
+            effective_cancel = _CombinedCancel(cancel, progress_cancel)
+    extra_kwargs = (
+        {"on_progress": effective_progress} if effective_progress is not None else {}
+    )
     try:
         return transcribe_via_plugin(
             video,
             target_language,
             audio_languages=audio_languages,
-            cancel=cancel,
+            cancel=effective_cancel,
+            **extra_kwargs,
         )
     except JobCancelled:
         raise
@@ -574,7 +788,7 @@ def queue_whisper_transcription(
             "item_id": item_id,
         },
         is_progress=True,
-        progress_max=3,
+        progress_max=WHISPER_PROGRESS_MAX,
         return_existing=True,
     )
     return job_id, None
@@ -590,15 +804,18 @@ def _run_whisper_pool(
     audio_languages=None,
     context=None,
     cancel=None,
+    on_progress=None,
 ):
     from . import whisper_runtime
 
     if whisper_runtime.whisper_plugin_installed():
+        extra_kwargs = {"on_progress": on_progress} if on_progress is not None else {}
         return transcribe_via_plugin(
             video,
             target_language,
             audio_languages=audio_languages,
             cancel=cancel,
+            **extra_kwargs,
         )
 
     pool = _init_pool(
@@ -736,12 +953,7 @@ def _transcribe_sports(
                 title=row.title,
                 arr_instance_id=context.arr_instance_id,
             )
-            jobs_queue.update_job_progress(
-                job_id=job_id,
-                progress_value=1,
-                progress_max=3,
-                progress_message=f"Transcribing {row.title} with WhisperAI",
-            )
+            _update_whisper_stage(job_id, 2, f"Transcribing {row.title} with WhisperAI")
 
         profile = (
             get_profiles_list(profile_id=context.profile_id)
@@ -766,6 +978,19 @@ def _transcribe_sports(
         if not video:
             raise JobFailed(f"Could not analyze sports video: {video_path}")
 
+        progress_cancel = threading.Event() if job_id else None
+        on_progress = (
+            _make_whisper_job_progress(
+                job_id, row.title, cancelled_event=progress_cancel
+            )
+            if job_id
+            else None
+        )
+        effective_cancel = (
+            _CombinedCancel(cancel, progress_cancel)
+            if progress_cancel is not None
+            else cancel
+        )
         downloaded = _run_whisper_pool(
             video,
             target_language,
@@ -774,7 +999,8 @@ def _transcribe_sports(
             use_original_format,
             audio_languages=audio_languages,
             context=context,
-            cancel=cancel,
+            cancel=effective_cancel,
+            on_progress=on_progress,
         )
         if not downloaded:
             raise JobFailed(
@@ -786,12 +1012,19 @@ def _transcribe_sports(
             raise JobFailed("WhisperAI returned empty subtitle content.")
         subtitle.mods = get_subzero_mods(context.arr_instance_id)
 
+        _update_whisper_stage(
+            job_id, _STAGE_WRITE_SRT_PCT, "Writing transcribed SRT subtitle"
+        )
+
         _, max_score, _ = _get_scores("sports")
         destination = os.path.join(
             get_target_folder(video_path) or os.path.dirname(video_path), ".destination"
         )
 
+        from subtitles.sync import auto_sync_slot
+
         with (
+            auto_sync_slot(context.arr_instance_id, job_id=job_id, cancel=cancel),
             _publish_after_release(video_path, context.arr_instance_id) as changes,
             subtitle_write_locks(video_path, destination, cancel=cancel),
         ):
@@ -814,13 +1047,12 @@ def _transcribe_sports(
                 video, "sports", saved_subtitles, context.arr_instance_id
             )
 
-            if job_id:
-                jobs_queue.update_job_progress(
-                    job_id=job_id,
-                    progress_value=2,
-                    progress_max=3,
-                    progress_message="Processing transcribed subtitle",
-                )
+            _update_whisper_stage(
+                job_id,
+                _STAGE_POSTPROCESS_PCT,
+                "Post-processing transcribed subtitle",
+                allow_cancelled=True,
+            )
 
             result = process_subtitle(
                 subtitle=saved_sub,
@@ -878,6 +1110,12 @@ def _transcribe_sports(
                 )
 
         if translate:
+            _update_whisper_stage(
+                job_id,
+                _STAGE_TRANSLATE_HANDOFF_PCT,
+                "Handing off transcribed subtitle for translation",
+                allow_cancelled=True,
+            )
             _trigger_auto_translation(
                 result.language_code.split(":")[0],
                 saved_sub.storage_path,
@@ -948,6 +1186,9 @@ def _save_and_process_source_whisper(
     publish = publication_callback(
         pool_media_type, video_path, "download", None, source=source
     )
+    _update_whisper_stage(
+        job_id, _STAGE_WRITE_SRT_PCT, "Writing transcribed SRT subtitle"
+    )
     published_versions = {}
     with subtitle_write_locks(video_path, destination, cancel=cancel):
         saved_subtitles = _save_downloaded_subtitles(
@@ -962,13 +1203,16 @@ def _save_and_process_source_whisper(
         raise JobFailed("Unable to save transcribed subtitle file to disk.")
 
     saved_sub = saved_subtitles[0]
-    if job_id:
-        jobs_queue.update_job_progress(
-            job_id=job_id,
-            progress_value=2,
-            progress_max=3,
-            progress_message="Processing transcribed subtitle",
-        )
+    _update_whisper_stage(
+        job_id,
+        _STAGE_POSTPROCESS_PCT,
+        (
+            "Post-processing transcribed subtitle and queueing translation"
+            if translate
+            else "Post-processing transcribed subtitle"
+        ),
+        allow_cancelled=True,
+    )
 
     _, max_score, _ = _get_scores(pool_media_type)
     result = process_subtitle(
@@ -987,6 +1231,13 @@ def _save_and_process_source_whisper(
     if not result:
         raise JobFailed(
             "The transcribed subtitle was saved but could not be processed."
+        )
+    if translate:
+        _update_whisper_stage(
+            job_id,
+            _STAGE_TRANSLATE_HANDOFF_PCT,
+            "Handing off transcribed subtitle for translation",
+            allow_cancelled=True,
         )
     result.provider = WHISPER_PROVIDER
     result.message = _whisper_history_message(result, saved_sub)
@@ -1068,15 +1319,20 @@ def _transcribe_source(*, item_id, target_language, translate, job_id):
         if job_id
         else None
     )
-    if job_id:
-        jobs_queue.update_job_progress(
-            job_id=job_id,
-            progress_value=1,
-            progress_max=3,
-            progress_message=f"Transcribing {title} with WhisperAI",
-        )
+    _update_whisper_stage(job_id, 2, f"Transcribing {title} with WhisperAI")
 
     video, use_original_format = _prepare_source_whisper_video(source)
+    progress_cancel = threading.Event() if job_id else None
+    on_progress = (
+        _make_whisper_job_progress(job_id, title, cancelled_event=progress_cancel)
+        if job_id
+        else None
+    )
+    effective_cancel = (
+        _CombinedCancel(cancel, progress_cancel)
+        if progress_cancel is not None
+        else cancel
+    )
     downloaded = _run_whisper_pool(
         video,
         target_language,
@@ -1084,7 +1340,8 @@ def _transcribe_source(*, item_id, target_language, translate, job_id):
         source.profile_id,
         use_original_format,
         audio_languages=audio_languages,
-        cancel=cancel,
+        cancel=effective_cancel,
+        on_progress=on_progress,
     )
     if not downloaded:
         raise JobFailed("WhisperAI did not produce a subtitle.")
@@ -1238,13 +1495,7 @@ def transcribe_item_with_whisper(
         if job_id
         else None
     )
-    if job_id:
-        jobs_queue.update_job_progress(
-            job_id=job_id,
-            progress_value=1,
-            progress_max=3,
-            progress_message=f"Transcribing {title} with WhisperAI",
-        )
+    _update_whisper_stage(job_id, 2, f"Transcribing {title} with WhisperAI")
 
     profile = get_profiles_list(profile_id=profile_id) if profile_id else None
     use_original_format = bool(
@@ -1266,6 +1517,17 @@ def transcribe_item_with_whisper(
     if arr_instance_id is not None:
         video.arr_instance_id = arr_instance_id
 
+    progress_cancel = threading.Event() if job_id else None
+    on_progress = (
+        _make_whisper_job_progress(job_id, title, cancelled_event=progress_cancel)
+        if job_id
+        else None
+    )
+    effective_cancel = (
+        _CombinedCancel(cancel, progress_cancel)
+        if progress_cancel is not None
+        else cancel
+    )
     downloaded = _run_whisper_pool(
         video,
         target_language,
@@ -1273,7 +1535,8 @@ def transcribe_item_with_whisper(
         profile_id,
         use_original_format,
         audio_languages=audio_languages,
-        cancel=cancel,
+        cancel=effective_cancel,
+        on_progress=on_progress,
     )
     if not downloaded:
         raise JobFailed("WhisperAI did not produce a subtitle.")
@@ -1284,6 +1547,10 @@ def transcribe_item_with_whisper(
     subtitle.mods = get_subzero_mods(arr_instance_id)
     if arr_instance_id is not None:
         subtitle.arr_instance_id = arr_instance_id
+
+    _update_whisper_stage(
+        job_id, _STAGE_WRITE_SRT_PCT, "Writing transcribed SRT subtitle"
+    )
 
     destination = os.path.join(
         get_target_folder(video_path) or os.path.dirname(video_path), ".destination"
@@ -1310,13 +1577,16 @@ def transcribe_item_with_whisper(
         video, pool_media_type, saved_subtitles, arr_instance_id
     )
 
-    if job_id:
-        jobs_queue.update_job_progress(
-            job_id=job_id,
-            progress_value=2,
-            progress_max=3,
-            progress_message="Processing transcribed subtitle",
-        )
+    _update_whisper_stage(
+        job_id,
+        _STAGE_POSTPROCESS_PCT,
+        (
+            "Post-processing transcribed subtitle and queueing translation"
+            if translate
+            else "Post-processing transcribed subtitle"
+        ),
+        allow_cancelled=True,
+    )
 
     _, max_score, _ = _get_scores(score_media_type)
     result = process_subtitle(
@@ -1334,6 +1604,13 @@ def transcribe_item_with_whisper(
     if not result:
         raise JobFailed(
             "The transcribed subtitle was saved but could not be processed."
+        )
+    if translate:
+        _update_whisper_stage(
+            job_id,
+            _STAGE_TRANSLATE_HANDOFF_PCT,
+            "Handing off transcribed subtitle for translation",
+            allow_cancelled=True,
         )
 
     result.provider = WHISPER_PROVIDER

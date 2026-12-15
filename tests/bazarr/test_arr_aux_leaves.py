@@ -51,7 +51,7 @@ def test_browse_sonarr_filesystem_legacy_path(monkeypatch):
     filesystem.browse_sonarr_filesystem("/tv")
 
     assert calls[0]["url"] == (
-        f"{url_api_sonarr()}filesystem?path=/tv"
+        f"{url_api_sonarr()}filesystem?path=%2Ftv"
         "&allowFoldersWithoutTrailingSlashes=true&includeFiles=false"
     )
     assert calls[0]["timeout"] == int(settings.sonarr.http_timeout)
@@ -71,7 +71,7 @@ def test_browse_sonarr_filesystem_client_path():
         "/tv", arr_client=_sonarr_client(http_get=spy_get)
     )
     assert captured["url"] == (
-        f"{url_api_sonarr()}filesystem?path=/tv"
+        f"{url_api_sonarr()}filesystem?path=%2Ftv"
         "&allowFoldersWithoutTrailingSlashes=true&includeFiles=false"
     )
 

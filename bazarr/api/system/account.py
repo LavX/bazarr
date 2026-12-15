@@ -236,7 +236,7 @@ class SystemAccountConfirm(Resource):
         # the password against the configured one.
         username = args.get("username") or stored[0]
         if not check_credentials(
-            username, args.get("password"), request, stored=stored
+            username, args.get("password"), request, stored=stored, use_cache=False
         ):
             _record_failed_attempt(ip)
             return "Authentication failed", 403

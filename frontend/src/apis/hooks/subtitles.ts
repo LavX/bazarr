@@ -9,7 +9,7 @@ import {
 import { AxiosError } from "axios";
 import { refreshWhenJobFinishes } from "@/apis/hooks/jobWatch";
 import { invalidateEpisodeHistory } from "@/apis/queries/episodeHistory";
-import { QueryKeys } from "@/apis/queries/keys";
+import { QueryKeys, subtitleContentsQueryKeys } from "@/apis/queries/keys";
 import { invalidateSportsSource } from "@/apis/queries/sourceDetails";
 import { scheduleSubtitleScoresRefresh } from "@/apis/queries/subtitleScores";
 import api from "@/apis/raw";
@@ -40,6 +40,9 @@ function refreshSourceSubtitleOwner(client: QueryClient, id: number) {
     client.invalidateQueries({ queryKey: ["source-detail"] }),
     client.invalidateQueries({
       queryKey: [QueryKeys.Subtitles, "content", "source", id],
+    }),
+    client.invalidateQueries({
+      queryKey: subtitleContentsQueryKeys.media("source", id),
     }),
     client.invalidateQueries({
       queryKey: [QueryKeys.Subtitles, "source", id],
@@ -145,7 +148,17 @@ export function useSubtitleAction() {
         }
         return refresh();
       }
-      const refresh = () => {
+      const invalidateSubtitleContents = () => {
+        if (param.form.path) {
+          void client.invalidateQueries({
+            queryKey: subtitleContentsQueryKeys.media(
+              param.form.type,
+              param.form.id,
+            ),
+          });
+        }
+      };
+      const refreshMediaOwner = () => {
         // TODO: Query less
         const { type, id } = param.form;
         if (type === "episode") {
@@ -190,12 +203,17 @@ export function useSubtitleAction() {
       };
       // The episode modify answers with a job to wait on, and so does a tool
       // on an embedded track (no path), whatever the media type; movie and
-      // sports sync and translation of a file still answer without one.
-      const jobId =
-        param.form.type === "episode" || !param.form.path
-          ? data?.job_id
-          : undefined;
-      return refreshWhenJobFinishes(client, jobId, refresh);
+      // sports file mods keep their immediate list refresh while deferring
+      // subtitle-contents invalidation until any queued job finishes.
+      const jobId = typeof data?.job_id === "number" ? data.job_id : undefined;
+      if (param.form.type === "episode" || !param.form.path) {
+        return refreshWhenJobFinishes(client, jobId, () => {
+          invalidateSubtitleContents();
+          return refreshMediaOwner();
+        });
+      }
+      void refreshMediaOwner();
+      return refreshWhenJobFinishes(client, jobId, invalidateSubtitleContents);
     },
   });
 }
@@ -455,12 +473,26 @@ export function useSubtitleInfos(names: string[]) {
   });
 }
 
-export function useSubtitleContents(subtitlePath: string, enabled = true) {
+export function useSubtitleContents(
+  target:
+    | string
+    | Pick<FormType.ModifySubtitle, "type" | "id" | "path">
+    | undefined,
+  enabled = true,
+) {
+  const subtitlePath =
+    typeof target === "string" ? target : (target?.path ?? "");
+  const queryKey =
+    typeof target === "string" || !target
+      ? subtitleContentsQueryKeys.path(subtitlePath)
+      : subtitleContentsQueryKeys.file(target.type, target.id, subtitlePath);
   return useQuery({
-    queryKey: [QueryKeys.Subtitles, subtitlePath],
+    queryKey,
     queryFn: () => api.subtitles.contents(subtitlePath),
+    placeholderData: undefined,
     staleTime: Infinity,
-    enabled,
+    refetchOnMount: "always",
+    enabled: enabled && Boolean(subtitlePath),
   });
 }
 

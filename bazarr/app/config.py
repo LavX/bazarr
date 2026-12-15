@@ -1844,6 +1844,13 @@ validators = [
         is_type_of=str,
         is_in=["overwrite", "keep_all"],
     ),
+    Validator(
+        "subsync.concurrent_syncs",
+        must_exist=True,
+        default=1,
+        is_type_of=int,
+        gte=1,
+    ),
     # ocr section. Where Tesseract language packs are kept; empty means the
     # tessdata folder in the config directory.
     Validator(
@@ -2777,6 +2784,19 @@ def validate_log_regex():
         except Exception:
             raise ValidationError(
                 f"Exclude filter: invalid regular expression: {settings.log.exclude_filter}"
+            )
+
+
+def validate_auth():
+    """Require non-empty username and password when basic or form auth is enabled."""
+    if settings.auth.type in ("basic", "form"):
+        if not str(settings.auth.username or "").strip():
+            raise ValidationError(
+                "A username is required when authentication is enabled."
+            )
+        if not str(settings.auth.password or ""):
+            raise ValidationError(
+                "A password is required when authentication is enabled."
             )
 
 
@@ -4786,7 +4806,7 @@ def _save_settings(
             if value != settings.auth.password and value is not None:
                 from utilities.helper import hash_password
 
-                value = hash_password(value)
+                value = hash_password(value) if value != "" else ""
 
         if key == "settings-general-debug":
             configure_debug = True
@@ -5105,6 +5125,7 @@ def _save_settings(
     try:
         settings.validators.validate()
         validate_log_regex()
+        validate_auth()
     except ValidationError:
         restore_persisted_settings()
         raise
@@ -5153,6 +5174,9 @@ def _save_settings(
             ) from _last_write_error
 
         if login_changed:
+            from utilities.helper import clear_verified_credentials_cache
+
+            clear_verified_credentials_cache()
             # The save is on disk, so the browser that made it carries on under
             # the new generation; every other browser has to sign in again.
             from app.auth.generation import keep_current_session_signed_in

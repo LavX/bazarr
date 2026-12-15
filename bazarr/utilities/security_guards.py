@@ -34,11 +34,15 @@ def api_key_matches(provided, expected) -> bool:
     """Constant-time check that ``provided`` equals the configured API key.
 
     Returns False if either side is empty so an unset server key can never
-    authorize a request.
+    authorize a request. Encodes both values to UTF-8 bytes so non-ASCII input
+    returns False instead of raising TypeError.
     """
     if not provided or not expected:
         return False
-    return hmac.compare_digest(str(provided), str(expected))
+    return hmac.compare_digest(
+        str(provided).encode("utf-8", "surrogatepass"),
+        str(expected).encode("utf-8", "surrogatepass"),
+    )
 
 
 def normalized_origin(uri):

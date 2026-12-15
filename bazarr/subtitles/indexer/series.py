@@ -633,6 +633,8 @@ def profile_cutoff_met(profile_id, audio_language, actual_subtitles):
             # HI is considered as good as normal
             elif (
                 cutoff_language
+                and cutoff_language["forced"] == "False"
+                and cutoff_language["hi"] == "False"
                 and {
                     "language": cutoff_language["language"],
                     "forced": "False",
@@ -722,7 +724,7 @@ def list_missing_subtitles(no=None, epno=None, arr_instance_id=None, cancel=None
 
                     # remove missing that have hi subtitles for this language in existing
                 for item in actual_subtitles_list:
-                    if item["hi"] == "True":
+                    if item["hi"] == "True" and item["forced"] == "False":
                         try:
                             missing_subtitles_list.remove(
                                 {

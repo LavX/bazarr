@@ -9,13 +9,13 @@ import time
 import requests
 import mimetypes
 
+from pathlib import Path
 from flask import (
     request,
     abort,
     render_template,
     Response,
     send_file,
-    send_from_directory,
     stream_with_context,
     Blueprint,
     jsonify,
@@ -42,7 +42,7 @@ from .config import (
     get_ssl_verify,
     save_settings,
 )
-from .database import database, System
+from .database import database, System, select
 from .get_args import args
 from .host_allowlist import check_active, host_page, verify_approval_code
 from .host_policy import (
@@ -232,15 +232,17 @@ def catch_all(path):
         return redirect(base_url or "/", code=302)
 
     # PWA Assets are returned from frontend root folder.
-    # Uses the CodeQL-documented "GOOD" pattern from py/path-injection:
-    # normpath(join(base, name)) + startswith(base). Pre-rejects absolute
-    # paths because os.path.join(base, '/abs') would silently drop the base.
     if path in pwa_assets or path.startswith("workbox-"):
         if os.path.isabs(path):
             return abort(403)
-        fullpath = os.path.normpath(os.path.join(frontend_build_path, path))
-        if not fullpath.startswith(frontend_build_path):
+        build_root = os.path.realpath(frontend_build_path)
+        fullpath = os.path.realpath(os.path.join(build_root, path))
+        if not fullpath.startswith(build_root + os.sep) or not Path(
+            fullpath
+        ).is_relative_to(build_root):
             return abort(403)
+        if not os.path.isfile(fullpath):
+            return "", 404
         return send_file(fullpath)
 
     auth = True
@@ -265,12 +267,12 @@ def catch_all(path):
             auth = False
 
     try:
-        updated = database.scalar(System.updated)
+        updated = database.scalar(select(System.updated))
     except Exception:
         updated = "0"
 
     try:
-        configured = database.scalar(System.configured)
+        configured = database.scalar(select(System.configured))
     except Exception:
         configured = "0"
 
@@ -621,12 +623,16 @@ def login_backdrops():
 def backup_download(filename):
     backup_folder = os.path.realpath(settings.backup.folder)
     fullpath = os.path.realpath(os.path.join(backup_folder, filename))
-    # Trailing-separator containment so a sibling dir sharing the prefix
-    # (e.g. /config/backup-evil) cannot pass, nor the folder itself; realpath
-    # also defeats `..`/symlinks.
-    if not fullpath.startswith(backup_folder + os.sep):
+    # Only allow regular files directly inside the backup folder; realpath
+    # resolves symlinks and `..`, and is_relative_to rejects sibling prefixes.
+    if (
+        not fullpath.startswith(backup_folder + os.sep)
+        or not Path(fullpath).is_relative_to(backup_folder)
+        or os.path.dirname(fullpath) != backup_folder
+        or not os.path.isfile(fullpath)
+    ):
         return "", 404
-    return send_from_directory(backup_folder, filename, as_attachment=True, max_age=0)
+    return send_file(fullpath, max_age=0, as_attachment=True)
 
 
 def swaggerui_static_dir():
@@ -647,11 +653,13 @@ def swaggerui_static_dir():
 def swaggerui_static(filename):
     basepath = swaggerui_static_dir()
     fullpath = os.path.realpath(os.path.join(basepath, filename))
-    # Use startswith to prevent path traversal
-    if not fullpath.startswith(basepath + os.sep):
+    if (
+        not fullpath.startswith(basepath + os.sep)
+        or not Path(fullpath).is_relative_to(basepath)
+        or not os.path.isfile(fullpath)
+    ):
         return "", 404
-    else:
-        return send_file(fullpath)
+    return send_file(fullpath)
 
 
 # Why a connection test refused its target. A refusal reports one of these and

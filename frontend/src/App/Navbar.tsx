@@ -7,7 +7,15 @@ import React, {
   useState,
 } from "react";
 import { matchPath, NavLink, RouteObject, useLocation } from "react-router";
-import { AppShell, Badge, Collapse, Drawer, Stack, Text } from "@mantine/core";
+import {
+  AppShell,
+  Badge,
+  Collapse,
+  Drawer,
+  Stack,
+  Text,
+  Tooltip,
+} from "@mantine/core";
 import { useHover, useMediaQuery } from "@mantine/hooks";
 import { faStore, IconDefinition } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
@@ -396,7 +404,36 @@ const NavbarItem: FunctionComponent<NavbarItemProps> = ({
       };
     }
 
+    if (badge === "OFF") {
+      return {
+        // Neutral styling: real-time updates are intentionally disabled.
+        backgroundColor:
+          "light-dark(var(--mantine-color-gray-2), var(--mantine-color-dark-7))",
+        color:
+          "light-dark(var(--mantine-color-gray-7), var(--mantine-color-gray-5))",
+        border: "none",
+      };
+    }
+
     return {};
+  }, [badge, isSignalRBadge]);
+
+  const badgeTitle = useMemo(() => {
+    if (!isSignalRBadge) return undefined;
+
+    if (badge === "LIVE") {
+      return "Live connection established";
+    }
+
+    if (badge === "DOWN") {
+      return "Live connection lost; updates will use the scheduled sync";
+    }
+
+    if (badge === "OFF") {
+      return "Real-time updates are disabled; updates will use the scheduled sync";
+    }
+
+    return undefined;
   }, [badge, isSignalRBadge]);
 
   return (
@@ -422,14 +459,21 @@ const NavbarItem: FunctionComponent<NavbarItemProps> = ({
         {icon && <FontAwesomeIcon className={styles.icon} icon={icon} />}
         {name}
         {!shouldHideBadge && (
-          <Badge
-            className={styles.badge}
-            variant="filled"
-            radius="xs"
-            style={badgeStyle}
+          <Tooltip
+            label={badgeTitle}
+            disabled={!badgeTitle}
+            position="right"
+            withArrow
           >
-            {badge}
-          </Badge>
+            <Badge
+              className={styles.badge}
+              variant="filled"
+              radius="xs"
+              style={badgeStyle}
+            >
+              {badge}
+            </Badge>
+          </Tooltip>
         )}
       </Text>
     </NavLink>

@@ -2,7 +2,7 @@ import { isArray, isEmpty, isNumber } from "lodash";
 import { mediaSourcesKey } from "@/apis/hooks/mediaSources";
 import queryClient from "@/apis/queries";
 import { scheduleEpisodesHistoryRefresh } from "@/apis/queries/episodeHistory";
-import { QueryKeys } from "@/apis/queries/keys";
+import { QueryKeys, subtitleContentsQueryKeys } from "@/apis/queries/keys";
 import {
   invalidateSourceSportsReleaseActivity,
   invalidateSportsSource,
@@ -136,12 +136,37 @@ function refreshJobsForSession(session: string | undefined) {
   void queryClient.invalidateQueries({ queryKey: JOBS_KEY, exact: true });
 }
 
+export function invalidateMediaAfterReconnect() {
+  void queryClient.invalidateQueries({
+    queryKey: [QueryKeys.Movies],
+    predicate: skipScoredRangeQueries,
+  });
+  void queryClient.invalidateQueries({
+    queryKey: [QueryKeys.Series],
+    predicate: skipScoredRangeQueries,
+  });
+  void queryClient.invalidateQueries({
+    queryKey: [QueryKeys.Episodes],
+  });
+  void queryClient.invalidateQueries({
+    queryKey: [QueryKeys.Sports],
+  });
+  void queryClient.invalidateQueries({
+    queryKey: subtitleContentsQueryKeys.root,
+  });
+  scheduleSubtitleScoresRefresh(queryClient, QueryKeys.Movies);
+  scheduleSubtitleScoresRefresh(queryClient, QueryKeys.Series);
+}
+
 export function createDefaultReducer(): SocketIO.Reducer[] {
   return [
     {
       key: "sports",
       any: () => {
         void queryClient.invalidateQueries({ queryKey: [QueryKeys.Sports] });
+        void queryClient.invalidateQueries({
+          queryKey: [...subtitleContentsQueryKeys.root, "sports"],
+        });
         invalidateSourceWanted();
         void queryClient.invalidateQueries({
           queryKey: [QueryKeys.System, QueryKeys.Languages, "audio", false],
@@ -251,6 +276,9 @@ export function createDefaultReducer(): SocketIO.Reducer[] {
           queryKey: [QueryKeys.Movies],
           predicate: skipScoredRangeQueries,
         });
+        void queryClient.invalidateQueries({
+          queryKey: [...subtitleContentsQueryKeys.root, "movie"],
+        });
         invalidateHiddenTracks("movie");
       },
       delete: (ids) => {
@@ -262,6 +290,9 @@ export function createDefaultReducer(): SocketIO.Reducer[] {
         });
         void queryClient.invalidateQueries({
           queryKey: [QueryKeys.Movies],
+        });
+        void queryClient.invalidateQueries({
+          queryKey: [...subtitleContentsQueryKeys.root, "movie"],
         });
         invalidateHiddenTracks("movie");
       },
@@ -285,6 +316,9 @@ export function createDefaultReducer(): SocketIO.Reducer[] {
         // So we need to invalidate series instead
         // TODO: Make a query for episodes and invalidate that instead
         LOG("info", "Invalidating episodes", ids);
+        void queryClient.invalidateQueries({
+          queryKey: [...subtitleContentsQueryKeys.root, "episode"],
+        });
         ids.forEach((id) => {
           const episode = queryClient.getQueryData<Item.Episode>([
             QueryKeys.Episodes,
@@ -305,6 +339,9 @@ export function createDefaultReducer(): SocketIO.Reducer[] {
       delete: (ids) => {
         LOG("info", "Invalidating episodes", ids);
         scheduleSubtitleScoresRefresh(queryClient, QueryKeys.Series);
+        void queryClient.invalidateQueries({
+          queryKey: [...subtitleContentsQueryKeys.root, "episode"],
+        });
         ids.forEach((id) => {
           const episode = queryClient.getQueryData<Item.Episode>([
             QueryKeys.Episodes,

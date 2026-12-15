@@ -675,13 +675,18 @@ def compute_missing_subtitles(
         if wanted in present:
             return []
         # HI is considered as good as normal.
-        if {"language": wanted["language"], "forced": "False", "hi": "True"} in present:
+        if (
+            wanted["forced"] == "False"
+            and wanted["hi"] == "False"
+            and {"language": wanted["language"], "forced": "False", "hi": "True"}
+            in present
+        ):
             return []
 
     missing = [item for item in desired if item not in present]
     # A missing language that has a hearing-impaired subtitle on disk is not missing.
     for item in present:
-        if item["hi"] == "True":
+        if item["hi"] == "True" and item["forced"] == "False":
             try:
                 missing.remove(
                     {"language": item["language"], "forced": "False", "hi": "False"}

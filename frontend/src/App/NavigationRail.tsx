@@ -61,7 +61,8 @@ export default function NavigationRail({
                 : 0),
             0,
           );
-    const connectionStatus = badge === "LIVE" || badge === "DOWN";
+    const connectionStatus =
+      badge === "LIVE" || badge === "DOWN" || badge === "OFF";
     const iconWithBadge = (
       <span className={styles.railIcon}>
         <FontAwesomeIcon

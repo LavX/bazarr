@@ -14,6 +14,7 @@ import threading
 import time
 from typing import Dict, Optional, Tuple
 
+from guessit.api import GuessitException
 from subliminal.core import check_video
 
 logger = logging.getLogger(__name__)
@@ -64,6 +65,11 @@ def _list_with_outcomes(pool, video, languages, cancel, on_outcome):
                 matches = subtitle.get_matches(video)
             except AttributeError:
                 logger.exception("%r: Match computation failed", subtitle)
+                continue
+            except GuessitException as e:
+                # guessit cannot parse this subtitle's release text; skip only this subtitle
+                logger.error("%r: Match computation failed, subtitle skipped: %s", subtitle,
+                             (str(e).splitlines() or [""])[0][:200])
                 continue
             compute_score(matches, subtitle, video, False)
         subtitles.extend(valid)
