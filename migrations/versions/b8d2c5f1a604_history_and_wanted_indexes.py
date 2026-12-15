@@ -68,6 +68,15 @@ def create_history_and_wanted_indexes(bind):
             continue
         metadata = sa.MetaData()
         reflected = sa.Table(table, metadata, autoload_with=bind)
+        if column not in reflected.c:
+            continue
+        if predicate == WANTED_PREDICATE and "missing_subtitles" not in reflected.c:
+            # An upstream 1.6+ database that was half-adopted by an older build
+            # may still lack missing_subtitles here; skip rather than aborting
+            # the migration so post-upgrade column/index repair can finish it.
+            continue
+        if predicate == EVENTS_PREDICATE and "action" not in reflected.c:
+            continue
         kwargs = {}
         if predicate is not None:
             kwargs = {

@@ -32,7 +32,7 @@ from .host_allowlist import (
     RAW_HOST_ENVIRON,
     front_refusal_notice,
 )
-from .host_policy import APPROVAL_SEGMENT
+from .host_policy import APPROVAL_SEGMENT, normalize_trusted_proxy
 from .process_session import PROCESS_SESSION
 
 socketio = SocketIO()
@@ -202,7 +202,10 @@ def trusted_proxy_value(config=settings):
     None rather than an empty string, because waitress reads an empty string
     as an address that matches nothing.
     """
-    value = str(config.general.trusted_proxy or "").strip()
+    raw = config.general.trusted_proxy
+    if raw is None:
+        return None
+    value = normalize_trusted_proxy(raw)
     return value or None
 
 

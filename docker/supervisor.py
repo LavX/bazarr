@@ -703,7 +703,11 @@ class _HostCheckState:
             allowed = [part.strip() for part in allowed.split(",") if part.strip()]
         raw_trusted = general.get("trusted_proxy")
         self._auth_type = auth_type if isinstance(auth_type, str) else None
-        self._trusted_proxy = None if raw_trusted is None else str(raw_trusted).strip()
+        self._trusted_proxy = (
+            None
+            if raw_trusted is None
+            else host_policy.normalize_trusted_proxy(raw_trusted)
+        )
         self._allowed_hosts = allowed if isinstance(allowed, list) else []
         self._stamp = stamp
 

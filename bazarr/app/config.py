@@ -19,6 +19,7 @@ import yaml
 import platform
 
 from urllib.parse import quote_plus
+from .host_policy import normalize_trusted_proxy
 from provider_hub.endpoints import (
     AI_HARNESS_SETTING_PATH,
     AI_HARNESS_TOKEN_SETTING_PATH,
@@ -352,7 +353,7 @@ validators = [
         must_exist=True,
         default="127.0.0.1",
         is_type_of=str,
-        cast=str,
+        cast=normalize_trusted_proxy,
     ),
     # Hostnames the request-host check answers while no login is configured:
     # exact names, *.example.com for a domain, or a lone '*' to answer every
