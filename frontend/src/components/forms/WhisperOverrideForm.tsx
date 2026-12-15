@@ -6,6 +6,11 @@ import { useEpisodeWhisperOverride } from "@/apis/hooks/episodes";
 import { useSportsEventWhisperOverride } from "@/apis/hooks/sports";
 import { useModals, withModal } from "@/modules/modals";
 import { notification } from "@/modules/notification";
+import {
+  type SourceGroup,
+  type SourceItem,
+  useSourceWhisperOverride,
+} from "@/pages/SourceDetail/api";
 
 export type WhisperOverrideChoice = "inherit" | "allow" | "deny";
 
@@ -118,11 +123,64 @@ export type WhisperOverrideTarget =
       title: string;
       whisperFallback?: boolean | null;
       effectiveWhisperFallback?: boolean;
+    }
+  | {
+      kind: "source_item";
+      itemId: number;
+      itemKind: SourceItem["kind"];
+      title: string;
+      whisperFallback?: boolean | null;
+      effectiveWhisperFallback?: boolean;
+      groupWhisperFallback?: boolean | null;
+    }
+  | {
+      kind: "source_group";
+      groupId: number;
+      groupKind: SourceGroup["kind"];
+      title: string;
+      whisperFallback?: boolean | null;
+      effectiveWhisperFallback?: boolean;
     };
 
 interface Props {
   target: WhisperOverrideTarget;
   onComplete?: () => void;
+}
+
+function resolveTargetInheritedRule(
+  settings: Settings | undefined,
+  target: WhisperOverrideTarget,
+): boolean {
+  if (target.kind === "episode") {
+    return getInheritedWhisperRule(
+      settings,
+      "episode",
+      target.seriesWhisperFallback,
+    );
+  }
+  if (target.kind === "sports") {
+    return getInheritedWhisperRule(settings, "sports");
+  }
+  if (target.kind === "source_group") {
+    return getInheritedWhisperRule(
+      settings,
+      target.groupKind === "show" ? "series" : "sports",
+    );
+  }
+  if (target.itemKind === "sports_event") {
+    if (
+      target.groupWhisperFallback !== null &&
+      target.groupWhisperFallback !== undefined
+    ) {
+      return Boolean(target.groupWhisperFallback);
+    }
+    return getInheritedWhisperRule(settings, "sports");
+  }
+  return getInheritedWhisperRule(
+    settings,
+    target.itemKind,
+    target.groupWhisperFallback,
+  );
 }
 
 const WhisperOverrideForm: FunctionComponent<Props> = ({
@@ -133,17 +191,13 @@ const WhisperOverrideForm: FunctionComponent<Props> = ({
   const { data: settings } = useSystemSettings();
   const episodeMutation = useEpisodeWhisperOverride();
   const sportsMutation = useSportsEventWhisperOverride();
+  const sourceMutation = useSourceWhisperOverride();
 
   const [choice, setChoice] = useState<WhisperOverrideChoice>(() =>
     whisperOverrideToChoice(target.whisperFallback),
   );
 
-  const inheritedEnabled = getInheritedWhisperRule(
-    settings,
-    target.kind,
-    target.kind === "episode" ? target.seriesWhisperFallback : undefined,
-  );
-
+  const inheritedEnabled = resolveTargetInheritedRule(settings, target);
   const selectedOverride = choiceToWhisperOverride(choice);
   const effectiveEnabled = getEffectiveWhisperRule(
     selectedOverride,
@@ -153,10 +207,12 @@ const WhisperOverrideForm: FunctionComponent<Props> = ({
       : undefined,
   );
 
-  const isPending =
-    target.kind === "episode"
-      ? episodeMutation.isPending
-      : sportsMutation.isPending;
+  let isPending = sourceMutation.isPending;
+  if (target.kind === "episode") {
+    isPending = episodeMutation.isPending;
+  } else if (target.kind === "sports") {
+    isPending = sportsMutation.isPending;
+  }
 
   const handleSave = () => {
     const callbacks = {
@@ -189,12 +245,32 @@ const WhisperOverrideForm: FunctionComponent<Props> = ({
         },
         callbacks,
       );
-    } else {
+    } else if (target.kind === "sports") {
       sportsMutation.mutate(
         {
           eventId: target.eventId,
           whisperFallback: selectedOverride,
           owner: target.owner,
+        },
+        callbacks,
+      );
+    } else if (target.kind === "source_item") {
+      sourceMutation.mutate(
+        {
+          kind: "items",
+          id: target.itemId,
+          whisperFallback: selectedOverride,
+          expectedKind: target.itemKind,
+        },
+        callbacks,
+      );
+    } else {
+      sourceMutation.mutate(
+        {
+          kind: "groups",
+          id: target.groupId,
+          whisperFallback: selectedOverride,
+          expectedKind: target.groupKind,
         },
         callbacks,
       );

@@ -98,6 +98,7 @@ def item_to_dict(item):
         "tvdb_id": item.tvdb_id,
         "profile_id": item.profile_id,
         "monitored": bool(item.monitored),
+        "whisper_fallback": getattr(item, "whisper_fallback", None),
         "arr_shadow": bool(item.arr_shadow),
         "shadowed_by": item.shadow_owner,
         "server_missing": bool(item.server_missing),
@@ -140,6 +141,12 @@ def _item_detail(item, group, library):
     )
     data.update(
         effective_profile_id=profile,
+        group_whisper_fallback=(
+            getattr(group, "whisper_fallback", None) if group is not None else None
+        ),
+        effective_whisper_fallback=service.resolve_source_item_whisper_fallback(
+            item, group
+        ),
         subtitle_details=details["subtitles"],
         missing_subtitle_details=details["missing_subtitles"],
     )
@@ -236,6 +243,10 @@ class SourceItem(Resource):
         try:
             if isinstance(body, dict) and "profile_id" in body:
                 row = service.update_item_profile(item_id, body, expected_kind=kind)
+            elif isinstance(body, dict) and "whisper_fallback" in body:
+                row = service.update_item_whisper_fallback(
+                    item_id, body, expected_kind=kind
+                )
             else:
                 row = overrides.override_identity(item_id, body, expected_kind=kind)
         except SourceError as error:
@@ -664,3 +675,51 @@ class SourceItemBlacklist(Resource):
                 "message": "This item no longer has the selected provider release in its history."
             }, 409
         return "", 204
+
+
+@api_ns_sources_items.route("sources/items/<int:item_id>/whisper")
+class SourceItemWhisper(Resource):
+    @authenticate
+    @api_ns_sources_items.response(202, "WhisperAI transcription queued as a job")
+    @api_ns_sources_items.response(400, "Invalid language or request body")
+    @api_ns_sources_items.response(404, "No such item")
+    @api_ns_sources_items.response(
+        409, "WhisperAI is disabled, unconfigured, or item unavailable"
+    )
+    @api_ns_sources_items.response(503, "WhisperAI is unavailable")
+    def post(self, item_id):
+        """Queue an on-demand WhisperAI transcription for a standalone source item."""
+        from subtitles.whisper import (
+            WhisperUnavailableError,
+            queue_whisper_transcription,
+        )
+
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict):
+            return {"message": "A JSON object is required"}, 400
+        language = body.get("language")
+        hi = body.get("hi", False)
+        forced = body.get("forced", False)
+        translate = body.get("translate", False)
+        if (
+            type(hi) is not bool
+            or type(forced) is not bool
+            or type(translate) is not bool
+        ):
+            return {"message": "hi, forced, and translate must be booleans"}, 400
+        try:
+            job_id, error = queue_whisper_transcription(
+                "source",
+                item_id=item_id,
+                language=language,
+                hi=hi,
+                forced=forced,
+                translate=translate,
+            )
+        except WhisperUnavailableError as exc:
+            return {"message": exc.message}, exc.status_code
+        except ValueError as exc:
+            return {"message": str(exc)}, 400
+        if error:
+            return {"message": error[0]}, error[1]
+        return queued_job_response(job_id or None), 202

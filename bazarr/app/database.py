@@ -1365,6 +1365,7 @@ class TableSourceGroups(Base):
         index=True,
     )
     monitored = mapped_column(Integer, nullable=False, default=1, server_default="1")
+    whisper_fallback = mapped_column(Boolean, nullable=True)
     identify_pending = mapped_column(
         Integer, nullable=False, default=0, server_default="0"
     )
@@ -1499,6 +1500,7 @@ class TableSourceItems(Base):
         index=True,
     )
     monitored = mapped_column(Integer, nullable=False, default=1, server_default="1")
+    whisper_fallback = mapped_column(Boolean, nullable=True)
     # An arr row of an enabled owner holds the same file; the arr side manages it.
     arr_shadow = mapped_column(Integer, nullable=False, default=0, server_default="0")
     shadow_instance_id = mapped_column(
