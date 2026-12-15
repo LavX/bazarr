@@ -351,6 +351,7 @@ export default function CueTable({ cues }: CueTableProps) {
               <div
                 key={cue.id}
                 role="row"
+                tabIndex={-1}
                 data-index={virtualRow.index}
                 ref={virtualizer.measureElement}
                 style={{

@@ -57,11 +57,7 @@ export const LogDialog: FunctionComponent<LogDialogProps> = ({
               </Alert>
             )}
             {log.data.lines.length > 0 ? (
-              <pre
-                className={styles.log}
-                aria-label="Recent output"
-                tabIndex={0}
-              >
+              <pre className={styles.log} role="log" aria-label="Recent output">
                 {log.data.lines.join("\n")}
               </pre>
             ) : (

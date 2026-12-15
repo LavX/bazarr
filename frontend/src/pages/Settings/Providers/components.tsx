@@ -386,13 +386,14 @@ const SortableProviderTile: FunctionComponent<SortableProviderTileProps> = ({
   } as CSSProperties;
 
   const handleKeyDown = (event: React.KeyboardEvent) => {
-    if (event.target !== event.currentTarget) return;
-    // Space is reserved for @dnd-kit's KeyboardSensor (lift/drop). Enter opens
-    // the configuration drawer.
-    if (event.key === "Enter") {
+    if (event.target === event.currentTarget && event.key === "Enter") {
+      // Space is reserved for @dnd-kit's KeyboardSensor (lift/drop). Enter opens
+      // the configuration drawer.
       event.preventDefault();
       onSelect();
+      return;
     }
+    listeners?.onKeyDown?.(event);
   };
 
   const initial = displayName.trim().charAt(0).toUpperCase() || "?";
@@ -405,6 +406,8 @@ const SortableProviderTile: FunctionComponent<SortableProviderTileProps> = ({
       style={tileStyle}
       {...attributes}
       {...listeners}
+      role="button"
+      tabIndex={0}
       aria-label={`${displayName} (priority ${priority})`}
       onClick={onSelect}
       onKeyDown={handleKeyDown}

@@ -566,6 +566,7 @@ export default function QCPanel({
       <div>
         <div style={sectionTitle}>QC Preset</div>
         <select
+          aria-label="QC Preset"
           style={selectStyle}
           value={presetKey}
           onChange={handlePresetSelect}
@@ -600,8 +601,13 @@ export default function QCPanel({
         <div style={sectionTitle}>Violations</div>
         <div style={summaryRow}>
           {warningSummary.red > 0 && (
-            <span
+            <button
+              type="button"
               style={{
+                background: "none",
+                border: "none",
+                padding: 0,
+                font: "inherit",
                 display: "flex",
                 alignItems: "center",
                 gap: 4,
@@ -614,11 +620,16 @@ export default function QCPanel({
               <span style={{ color: "#EF4444" }}>
                 {warningSummary.red} error{warningSummary.red !== 1 ? "s" : ""}
               </span>
-            </span>
+            </button>
           )}
           {warningSummary.orange > 0 && (
-            <span
+            <button
+              type="button"
               style={{
+                background: "none",
+                border: "none",
+                padding: 0,
+                font: "inherit",
                 display: "flex",
                 alignItems: "center",
                 gap: 4,
@@ -631,11 +642,16 @@ export default function QCPanel({
               <span style={{ color: "#F97316" }}>
                 {warningSummary.orange} warn
               </span>
-            </span>
+            </button>
           )}
           {warningSummary.yellow > 0 && (
-            <span
+            <button
+              type="button"
               style={{
+                background: "none",
+                border: "none",
+                padding: 0,
+                font: "inherit",
                 display: "flex",
                 alignItems: "center",
                 gap: 4,
@@ -649,7 +665,7 @@ export default function QCPanel({
                 {warningSummary.yellow} notice
                 {warningSummary.yellow !== 1 ? "s" : ""}
               </span>
-            </span>
+            </button>
           )}
           {warningSummary.red === 0 &&
             warningSummary.orange === 0 &&

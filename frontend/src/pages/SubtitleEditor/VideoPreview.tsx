@@ -1563,9 +1563,18 @@ const VideoPreview = forwardRef<VideoPreviewHandle, VideoPreviewProps>(
       }
     }, [duration, aspectRatio, volume, playbackRate, nativeSessionKey]);
 
-    const handleKeyDown = useCallback(
-      (e: React.KeyboardEvent) => {
-        if (e.key === " " || e.key === "Spacebar") {
+    useEffect(() => {
+      const container = containerRef.current;
+      if (!container) return;
+      const handleKeyDown = (e: KeyboardEvent) => {
+        const target = e.target as HTMLElement | null;
+        const isNativeControl =
+          target !== null &&
+          (target.tagName === "BUTTON" ||
+            target.tagName === "INPUT" ||
+            target.tagName === "SELECT" ||
+            target.tagName === "TEXTAREA");
+        if ((e.key === " " || e.key === "Spacebar") && !isNativeControl) {
           e.preventDefault();
           togglePlayPause();
         }
@@ -1577,13 +1586,18 @@ const VideoPreview = forwardRef<VideoPreviewHandle, VideoPreviewProps>(
           e.preventDefault();
           seekRelative(5000);
         }
-        if (e.key === "f" || e.key === "F") {
+        if (
+          (e.key === "f" || e.key === "F") &&
+          target?.tagName !== "INPUT" &&
+          target?.tagName !== "TEXTAREA"
+        ) {
           e.preventDefault();
           toggleFullscreen();
         }
-      },
-      [togglePlayPause, seekRelative, toggleFullscreen],
-    );
+      };
+      container.addEventListener("keydown", handleKeyDown);
+      return () => container.removeEventListener("keydown", handleKeyDown);
+    }, [togglePlayPause, seekRelative, toggleFullscreen]);
 
     // No media placeholder
     if (!hasMedia) {
@@ -1633,8 +1647,6 @@ const VideoPreview = forwardRef<VideoPreviewHandle, VideoPreviewProps>(
             lineHeight: 0,
             ...(isFullscreen ? { flex: 1, minHeight: 0 } : { aspectRatio }),
           }}
-          tabIndex={0}
-          onKeyDown={handleKeyDown}
           role="region"
           aria-label="Video preview"
         >

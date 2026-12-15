@@ -256,14 +256,26 @@ interface EditableCueTableProps {
   onToggleBookmark: (cueId: string) => void;
 }
 
+const srOnlyStyle: React.CSSProperties = {
+  position: "absolute",
+  width: 1,
+  height: 1,
+  padding: 0,
+  margin: -1,
+  overflow: "hidden",
+  clip: "rect(0, 0, 0, 0)",
+  whiteSpace: "nowrap",
+  border: 0,
+};
+
 const HEADER_COLUMNS = [
-  { label: "", align: undefined }, // gutter
-  { label: "", align: "center" as const }, // bookmark
-  { label: "#", align: "right" as const },
-  { label: "START", align: undefined },
-  { label: "END", align: undefined },
-  { label: "DURATION", align: "center" as const },
-  { label: "TEXT", align: undefined },
+  { label: "", ariaLabel: "Quality", align: undefined }, // gutter
+  { label: "", ariaLabel: "Bookmark", align: "center" as const }, // bookmark
+  { label: "#", ariaLabel: undefined, align: "right" as const },
+  { label: "START", ariaLabel: undefined, align: undefined },
+  { label: "END", ariaLabel: undefined, align: undefined },
+  { label: "DURATION", ariaLabel: undefined, align: "center" as const },
+  { label: "TEXT", ariaLabel: undefined, align: undefined },
 ] as const;
 
 export default function EditableCueTable({
@@ -455,7 +467,7 @@ export default function EditableCueTable({
               padding: col.label === "" ? 0 : undefined,
             }}
           >
-            {col.label}
+            {col.label || <span style={srOnlyStyle}>{col.ariaLabel}</span>}
           </div>
         ))}
       </div>
@@ -486,6 +498,7 @@ export default function EditableCueTable({
                   data-index={virtualRow.index}
                   ref={virtualizer.measureElement}
                   role="row"
+                  tabIndex={0}
                   onClick={() =>
                     onCreateFromGap(
                       row.ghost.startMs,
@@ -493,6 +506,17 @@ export default function EditableCueTable({
                       row.ghost.afterIndex,
                     )
                   }
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      onCreateFromGap(
+                        row.ghost.startMs,
+                        row.ghost.endMs,
+                        row.ghost.afterIndex,
+                      );
+                    }
+                  }}
                   style={{
                     ...rowBaseStyle,
                     position: "absolute",
@@ -603,10 +627,24 @@ export default function EditableCueTable({
                 data-index={virtualRow.index}
                 ref={virtualizer.measureElement}
                 role="row"
+                tabIndex={-1}
                 aria-selected={isSelected}
                 aria-rowindex={cueIndex + 1}
                 onClick={(e) => handleRowClick(e, cueIndex)}
                 onDoubleClick={(e) => handleRowDoubleClick(e, cueIndex)}
+                onKeyDown={(e) => {
+                  if (e.target !== e.currentTarget) return;
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    onSelect(cueIndex);
+                    onActivate(cueIndex);
+                  } else if (e.key === " ") {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    onSelect(cueIndex);
+                  }
+                }}
                 style={{
                   ...rowBaseStyle,
                   position: "absolute",
@@ -655,28 +693,52 @@ export default function EditableCueTable({
                 {/* Bookmark */}
                 <div
                   role="gridcell"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onToggleBookmark(cue.id);
-                  }}
                   style={{
                     display: "flex",
                     alignItems: "center",
                     justifyContent: "center",
-                    cursor: "pointer",
-                    fontSize: 11,
-                    color: bookmarkedIds.has(cue.id)
-                      ? "var(--bz-stat-processing)"
-                      : "var(--bz-text-disabled)",
-                    transition: "color 0.15s ease",
                   }}
-                  title={
-                    bookmarkedIds.has(cue.id)
-                      ? "Remove bookmark"
-                      : "Add bookmark"
-                  }
                 >
-                  {bookmarkedIds.has(cue.id) ? "\u2605" : "\u2606"}
+                  <button
+                    type="button"
+                    aria-label={
+                      bookmarkedIds.has(cue.id)
+                        ? "Remove bookmark"
+                        : "Add bookmark"
+                    }
+                    aria-pressed={bookmarkedIds.has(cue.id)}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onToggleBookmark(cue.id);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.stopPropagation();
+                      }
+                    }}
+                    style={{
+                      background: "none",
+                      border: "none",
+                      padding: 0,
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      cursor: "pointer",
+                      fontSize: 11,
+                      lineHeight: 1,
+                      color: bookmarkedIds.has(cue.id)
+                        ? "var(--bz-stat-processing)"
+                        : "var(--bz-text-disabled)",
+                      transition: "color 0.15s ease",
+                    }}
+                    title={
+                      bookmarkedIds.has(cue.id)
+                        ? "Remove bookmark"
+                        : "Add bookmark"
+                    }
+                  >
+                    {bookmarkedIds.has(cue.id) ? "\u2605" : "\u2606"}
+                  </button>
                 </div>
                 {/* # */}
                 <div role="gridcell" style={indexCellStyle}>
