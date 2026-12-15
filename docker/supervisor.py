@@ -90,8 +90,8 @@ DEFAULT_PORT = (
 )
 # The port the front listener bound, for the container health check. /tmp is a
 # tmpfs under read_only, and it is private to the container even when the
-# network namespace is shared.
-PORT_FILE = Path("/tmp/bazarr-supervisor.port")
+# network namespace is shared; _write_port_file writes it atomically.
+PORT_FILE = Path("/tmp/bazarr-supervisor.port")  # NOSONAR
 # The backend stamps this header on its responses with the token the supervisor
 # gave it, so the readiness poll can tell its own backend from a neighbour's.
 TOKEN_HEADER = "X-Bazarr-Supervisor-Token"
@@ -3565,9 +3565,14 @@ def _configured_listen_port(config_dir: str) -> tuple[int, str]:
     1..65535, because the backend resets anything else to 6767.
     """
     default = (DEFAULT_PORT, "default")
-    config_path = _config_yaml(config_dir)
+    if "\x00" in str(config_dir):
+        return default
+    base_dir = os.path.realpath(config_dir)
+    config_path = os.path.realpath(os.path.join(base_dir, "config", "config.yaml"))
+    if not config_path.startswith(base_dir.rstrip(os.sep) + os.sep):
+        return default
     try:
-        if not config_path.is_file():
+        if not os.path.isfile(config_path):
             return default
         with open(config_path) as f:
             cfg = yaml.safe_load(f) or {}
@@ -3627,7 +3632,10 @@ def _write_port_file(port: int, path: Path) -> None:
         try:
             with os.fdopen(fd, "w") as f:
                 f.write(f"{port}\n")
-            os.chmod(tmp, 0o644)
+            # World-readable (0o644) is required: under cap_drop: [ALL] without
+            # CAP_DAC_OVERRIDE, the container HEALTHCHECK (UID 0) cannot read a
+            # non-world-readable file owned by PUID. Contains only the bound TCP port.
+            os.chmod(tmp, 0o644)  # NOSONAR
             os.replace(tmp, path)
         except BaseException:
             os.unlink(tmp)

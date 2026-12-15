@@ -453,8 +453,8 @@ class ContainerSpec:
     shm_bytes: int = DEFAULT_SHM_BYTES
     read_only_rootfs: bool = True
     # (absolute path, size in bytes) of each writable tmpfs mount. These are the only writable places
-    # besides what the image declares as volumes.
-    tmpfs: Sequence[tuple[str, int]] = (("/tmp", 256 * MIB),)
+    # besides what the image declares as volumes (container-local tmpfs mount path).
+    tmpfs: Sequence[tuple[str, int]] = (("/tmp", 256 * MIB),)  # NOSONAR
     user: str | None = None
     health: HealthSpec | None = None
     start_timeout: float = DEFAULT_START_TIMEOUT
@@ -590,7 +590,7 @@ def flaresolverr_spec(
         "env": {"LOG_LEVEL": "warning", "LOG_HTML": "false", "CAPTCHA_SOLVER": "none"},
         "memory_bytes": 1536 * MIB,
         "read_only_rootfs": False,
-        "tmpfs": (("/tmp", 256 * MIB),),
+        "tmpfs": (("/tmp", 256 * MIB),),  # NOSONAR - container-local tmpfs mount path
         "health": HealthSpec(
             test=(
                 "python3",
@@ -627,7 +627,7 @@ def ai_harness_spec(
         "pids_limit": 256,
         "shm_bytes": 64 * MIB,
         "read_only_rootfs": True,
-        "tmpfs": (("/tmp", 512 * MIB),),
+        "tmpfs": (("/tmp", 512 * MIB),),  # NOSONAR - container-local tmpfs mount path
         "start_timeout": 300.0,
         "health": HealthSpec(
             test=(

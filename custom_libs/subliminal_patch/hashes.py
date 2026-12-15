@@ -15,14 +15,14 @@ def hash_thesubdb(video_path):
         handle.seek(-readsize, os.SEEK_END)
         data += handle.read(readsize)
 
-    return hashlib.md5(data).hexdigest()
+    return hashlib.md5(data, usedforsecurity=False).hexdigest()  # NOSONAR - TheSubDB wire protocol requires MD5
 
 
 def hash_napiprojekt(video_path):
     readsize = 1024 * 1024 * 10
     with open(video_path, 'rb') as handle:
         data = handle.read(readsize)
-    return hashlib.md5(data).hexdigest()
+    return hashlib.md5(data, usedforsecurity=False).hexdigest()  # NOSONAR - NapiProjekt wire protocol requires MD5
 
 
 def hash_shooter(video_path):
@@ -36,6 +36,6 @@ def hash_shooter(video_path):
     with open(video_path, 'rb') as handle:
         for offset in offsets:
             handle.seek(offset)
-            filehash.append(hashlib.md5(handle.read(readsize)).hexdigest())
+            filehash.append(hashlib.md5(handle.read(readsize), usedforsecurity=False).hexdigest())  # NOSONAR - Shooter wire protocol requires MD5
 
     return ';'.join(filehash)

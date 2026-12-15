@@ -67,7 +67,7 @@ def extracted_subtitle_key(video_path):
         identity = f"{video_path}:{stat_result.st_size}:{int(stat_result.st_mtime)}"
     except OSError:
         identity = video_path
-    return hashlib.md5(identity.encode()).hexdigest()
+    return hashlib.sha256(identity.encode()).hexdigest()
 
 
 def process_episode_translation(

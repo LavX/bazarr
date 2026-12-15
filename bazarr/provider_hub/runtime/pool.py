@@ -1310,7 +1310,8 @@ def _allocated(info) -> int:
     return info.st_size if blocks is None else blocks * 512
 
 
-_SHM_DIR = "/dev/shm/"
+# Read-only /proc fd link prefix check for memory accounting.
+_SHM_DIR = "/dev/shm/"  # NOSONAR
 _PAGE_SIZE = os.sysconf("SC_PAGE_SIZE") if hasattr(os, "sysconf") else 4096
 # How a shared anonymous mapping (MAP_SHARED|MAP_ANONYMOUS, Python's ``mmap.mmap(-1, n)``)
 # appears in ``maps``: an unnamed tmpfs file, "/dev/zero (deleted)" on current kernels.

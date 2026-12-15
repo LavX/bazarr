@@ -47,7 +47,7 @@ def peaks_cache_file(video_path, audio_track):
     the old file's peaks. The nanosecond time and the size together tell them apart.
     """
     stat = os.stat(video_path)
-    path_hash = hashlib.md5(video_path.encode()).hexdigest()
+    path_hash = hashlib.sha256(video_path.encode()).hexdigest()
     track_suffix = f"_t{audio_track}" if audio_track > 0 else ""
     return os.path.join(
         PEAKS_CACHE_DIR,

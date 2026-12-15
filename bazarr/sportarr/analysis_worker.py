@@ -135,9 +135,22 @@ def analyze():
         raise ValueError("Unsupported sports analyzer")
     binary = get_binary(parser)
     path = request["file"]
+    if not isinstance(path, str) or not path or "\x00" in path:
+        raise ValueError("Invalid sports media path")
     if request["strm"] and path.lower().endswith(".strm"):
-        with open(path) as stream:
-            path = stream.read().strip() or path
+        if not os.path.isabs(path):
+            raise ValueError("Sports .strm path must be absolute")
+        raw_parent = os.path.realpath(os.path.dirname(path))
+        real_strm = os.path.realpath(path)
+        prefix = raw_parent.rstrip(os.sep) + os.sep
+        if (
+            not real_strm.startswith(prefix)
+            or not real_strm.lower().endswith(".strm")
+            or not os.path.isfile(real_strm)
+        ):
+            raise ValueError("Invalid sports .strm path")
+        with open(real_strm, encoding="utf-8") as stream:
+            path = stream.read(4096).strip() or real_strm
     provider = "ffmpeg" if parser == "ffprobe" else "mediainfo"
     data = {
         "ffprobe": {},

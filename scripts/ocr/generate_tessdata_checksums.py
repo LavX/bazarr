@@ -19,6 +19,7 @@ import hashlib
 import json
 import os
 import sys
+import tempfile
 import urllib.request
 
 REPOSITORY = "tesseract-ocr/tessdata_fast"
@@ -113,9 +114,16 @@ def main(argv=None):
             (name, size, checksum(REPOSITORY, options.tag, name, size, blob_sha))
         )
         print(f"{name}: {size} bytes", file=sys.stderr)
+    allowed_roots = (
+        os.path.realpath(os.path.join(os.path.dirname(__file__), "..", "..")),
+        os.path.realpath(tempfile.gettempdir()),
+        os.path.realpath(os.getcwd()),
+    )
     output_path = os.path.realpath(options.output)
-    if not output_path.endswith(".py"):
-        raise SystemExit(f"refusing to write non-Python output path: {output_path}")
+    if not output_path.endswith(".py") or not any(
+        output_path.startswith(root.rstrip(os.sep) + os.sep) for root in allowed_roots
+    ):
+        raise SystemExit(f"refusing to write output path: {output_path}")
     with open(output_path, "w", encoding="utf-8") as handle:
         handle.write(render(REPOSITORY, options.tag, rows))
     print(f"Wrote {len(rows)} packs to {output_path}", file=sys.stderr)

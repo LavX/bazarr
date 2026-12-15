@@ -131,7 +131,8 @@ def _download_trusted_binary(url, timeout=120):
 
 @region.cache_on_arguments()
 def md5(fname):
-    hash_md5 = hashlib.md5()
+    # binaries.json publishes MD5 checksums for vendored binaries.
+    hash_md5 = hashlib.md5(usedforsecurity=False)  # NOSONAR
     with open(fname, "rb") as f:
         for chunk in iter(lambda: f.read(4096), b""):
             hash_md5.update(chunk)

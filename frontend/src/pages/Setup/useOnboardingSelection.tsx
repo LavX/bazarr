@@ -84,15 +84,26 @@ interface OnboardingSelectionValue {
   clearSelection: () => void;
 }
 
+let fallbackDraftCounter = 0;
+
 function newDraftId(): string {
-  // crypto.randomUUID is not there in every test runner or on a page served
-  // over plain HTTP in older browsers, and a draft id only has to be unique
-  // within one wizard run.
+  // crypto.randomUUID is unavailable on plain HTTP LAN origins; fall back to
+  // crypto.getRandomValues (available in non-secure contexts) and a monotonic
+  // counter if Web Crypto is absent in a stripped test environment.
   const api = globalThis.crypto;
   if (api && typeof api.randomUUID === "function") {
     return api.randomUUID();
   }
-  return `draft-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+  if (api && typeof api.getRandomValues === "function") {
+    const bytes = new Uint8Array(8);
+    api.getRandomValues(bytes);
+    const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join(
+      "",
+    );
+    return `draft-${Date.now().toString(36)}-${hex}`;
+  }
+  fallbackDraftCounter += 1;
+  return `draft-${Date.now().toString(36)}-${fallbackDraftCounter.toString(36)}`;
 }
 
 /**

@@ -247,12 +247,14 @@ def test_cache_hit_skips_ffmpeg(tmp_path):
     Test: Assert the returned path equals the pre-created file; assert mock_run
     was never called.
     """
-    from subtitles.tools.translate.batch import extract_embedded_subtitle
-    import hashlib
+    from subtitles.tools.translate.batch import (
+        extract_embedded_subtitle,
+        extracted_subtitle_key,
+    )
 
     video_path = "/fake/movie.mkv"
     language_code2 = "en"
-    video_hash = hashlib.md5(video_path.encode()).hexdigest()
+    video_hash = extracted_subtitle_key(video_path)
     extract_dir = os.path.join(str(tmp_path), "extracted_subs")
     os.makedirs(extract_dir, exist_ok=True)
     cached_path = os.path.join(extract_dir, f"{video_hash}.{language_code2}.srt")

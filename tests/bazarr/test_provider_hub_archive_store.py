@@ -357,3 +357,24 @@ def test_rejects_windows_drive_letter_members(tmp_path):
             _asset(zpayload, fmt="zip", entrypoint="app/app.exe"),
             opener=_FakeOpener(zpayload),
         )
+
+
+def test_extracted_entrypoint_has_no_world_permissions(tmp_path):
+    if os.name == "nt":
+        pytest.skip("POSIX permissions only")
+    hub = tmp_path / "hub"
+    hub.mkdir()
+    payload = _make_tar_gz(
+        tmp_path / "pkg.tar.gz",
+        {"bin/run": b"#!/bin/sh\necho ok\n"},
+        exec_names=("bin/run",),
+    )
+    asset = _asset(payload, fmt="tar.gz", entrypoint="bin/run")
+    archive_store.download_and_extract(
+        hub, "demo_svc", "1.0.0", "linux-x86_64", asset, opener=_FakeOpener(payload)
+    )
+    entry = archive_store.verify_extracted(
+        hub, "demo_svc", "1.0.0", "linux-x86_64", asset
+    )
+    assert (entry.stat().st_mode & 0o007) == 0
+    assert (entry.stat().st_mode & 0o700) == 0o700
