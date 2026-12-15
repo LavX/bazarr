@@ -1701,3 +1701,57 @@ def test_wanted_search_missing_subtitles_series_preserves_global_whisper_fallbac
     # looks ahead to episode 102 (whisper_fallback=None -> inherits use_whisper_fallback=True),
     # does NOT abort as throttled, and runs wanted_download_subtitles for episode 102 only.
     assert searched_episodes == [102]
+
+
+def test_transcribe_movie_passes_cancel_to_write_locks_and_aborts_before_save(
+    schema_session, monkeypatch, tmp_path
+):
+    from app.jobs_queue import JobCancelled
+    import subtitles.whisper as whisper_mod
+
+    _seed_media_db(schema_session, tmp_path)
+    _bind_db(monkeypatch, schema_session)
+    monkeypatch.setattr(whisper_mod, "settings", _make_settings())
+    monkeypatch.setattr(whisper_mod, "ensure_whisper_available", lambda: None)
+    monkeypatch.setattr(
+        whisper_mod.path_mappings, "path_replace_instance", lambda p, *_a: p
+    )
+    monkeypatch.setattr(whisper_mod, "get_subzero_mods", lambda arr_id: None)
+    monkeypatch.setattr(
+        whisper_mod.jobs_queue, "update_job_progress", lambda **kw: None
+    )
+    monkeypatch.setattr(
+        whisper_mod,
+        "get_video",
+        lambda path, *a, **kw: SimpleNamespace(original_path=path, name=path),
+    )
+    monkeypatch.setattr(
+        whisper_mod, "_run_whisper_pool", lambda *a, **kw: [_FakeWhisperSubtitle()]
+    )
+
+    seen_cancel = []
+    saved = []
+
+    @contextmanager
+    def fake_locks(*paths, cancel=None):
+        seen_cancel.append(cancel)
+        raise JobCancelled("Cancelled while waiting for lock", job_id=77)
+        yield  # pragma: no cover
+
+    monkeypatch.setattr(whisper_mod, "subtitle_write_locks", fake_locks)
+    monkeypatch.setattr(
+        whisper_mod, "_save_to_disk", lambda *a, **kw: saved.append(True)
+    )
+
+    with pytest.raises(JobCancelled):
+        whisper_mod.transcribe_item_with_whisper(
+            "movie",
+            language="en",
+            arr_instance_id=1,
+            radarr_id=20,
+            job_id=77,
+        )
+
+    assert len(seen_cancel) == 1
+    assert seen_cancel[0] is not None
+    assert saved == []
