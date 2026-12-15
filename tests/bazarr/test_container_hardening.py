@@ -202,7 +202,7 @@ def test_the_entrypoint_has_a_non_root_branch_that_never_changes_identity():
     """
     text = _entrypoint()
     branch = re.search(
-        r'^if \[ "\$\(id -u\)" != "0" \]; then\n(.*?)^fi$', text, re.S | re.M
+        r'^if \[\[ "\$\(id -u\)" != "0" \]\]; then\n(.*?)^fi$', text, re.S | re.M
     )
     assert branch, "the entrypoint has no early branch for a non-root start"
 
@@ -224,7 +224,7 @@ def test_the_entrypoint_has_a_non_root_branch_that_never_changes_identity():
 def _non_root_branch():
     text = _entrypoint()
     branch = re.search(
-        r'^if \[ "\$\(id -u\)" != "0" \]; then\n(.*?)^fi$', text, re.S | re.M
+        r'^if \[\[ "\$\(id -u\)" != "0" \]\]; then\n(.*?)^fi$', text, re.S | re.M
     )
     assert branch
     return branch.group(1)
