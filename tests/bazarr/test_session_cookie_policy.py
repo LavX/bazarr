@@ -143,6 +143,7 @@ def test_normalize_trusted_proxy_warns_on_multi_entry_list(caplog):
     with caplog.at_level("WARNING"):
         assert normalize_trusted_proxy(["10.0.0.5", "10.0.0.6"]) == "10.0.0.5"
     assert "lists 2 addresses" in caplog.text
+    assert "10.0.0.5" not in caplog.text
 
 
 def test_the_forwarded_scheme_is_believed_only_from_the_configured_peer(monkeypatch):
