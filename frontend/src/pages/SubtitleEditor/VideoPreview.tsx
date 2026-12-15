@@ -1564,6 +1564,7 @@ const VideoPreview = forwardRef<VideoPreviewHandle, VideoPreviewProps>(
     }, [duration, aspectRatio, volume, playbackRate, nativeSessionKey]);
 
     useEffect(() => {
+      if (!hasMedia || videoError) return;
       const container = containerRef.current;
       if (!container) return;
       const handleKeyDown = (e: KeyboardEvent) => {
@@ -1597,7 +1598,7 @@ const VideoPreview = forwardRef<VideoPreviewHandle, VideoPreviewProps>(
       };
       container.addEventListener("keydown", handleKeyDown);
       return () => container.removeEventListener("keydown", handleKeyDown);
-    }, [togglePlayPause, seekRelative, toggleFullscreen]);
+    }, [hasMedia, videoError, togglePlayPause, seekRelative, toggleFullscreen]);
 
     // No media placeholder
     if (!hasMedia) {
