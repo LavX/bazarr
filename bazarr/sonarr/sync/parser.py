@@ -50,6 +50,12 @@ def seriesParser(
     else:
         alternate_titles = []
 
+    original_title = show.get("originalTitle")
+    if original_title and original_title != show["title"]:
+        alternate_titles = [original_title] + [
+            title for title in alternate_titles if title != original_title
+        ]
+
     tags = [d["label"] for d in tags_dict if d["id"] in show["tags"]]
 
     imdbId = show["imdbId"] if "imdbId" in show else None

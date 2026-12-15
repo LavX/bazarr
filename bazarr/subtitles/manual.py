@@ -8,6 +8,7 @@ from threading import Thread
 from media_servers.events import publication_callback
 import subliminal
 
+from guessit.api import GuessitException
 from subzero.language import Language
 from subliminal_patch.core import ListingStopped, save_subtitles
 from subtitles.tools.subsync_engines import subtitle_write_locks, write_subtitle_file
@@ -210,6 +211,10 @@ def _manual_search(path, profile_id, providers, sceneName, title, media_type, *,
                         else s.get_matches(video)
                     matches = {match for match in matches if match in score_handler.keys()}  # cleanup unwanted criterion
                 except AttributeError:
+                    continue
+                except GuessitException as e:
+                    logging.error("%r: Match computation failed, subtitle skipped: %s", s,
+                                  (str(e).splitlines() or [""])[0][:200])
                     continue
 
                 # skip wrong season/episodes

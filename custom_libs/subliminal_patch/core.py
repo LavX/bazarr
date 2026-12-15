@@ -25,6 +25,7 @@ from collections import defaultdict
 from bs4 import UnicodeDammit
 from babelfish import Language as BabelfishLanguage, LanguageReverseError
 from guessit import guessit
+from guessit.api import GuessitException
 from guessit.jsonutils import GuessitEncoder
 from subliminal import refiner_manager
 from concurrent.futures import as_completed
@@ -1581,6 +1582,11 @@ class SZProviderPool(ProviderPool):
                 except AttributeError:
                     logger.error("%r: Match computation failed", subtitle, exc_info=True)
                     continue
+                except GuessitException as e:
+                    # guessit cannot parse this subtitle's release text; skip only this subtitle
+                    logger.error("%r: Match computation failed, subtitle skipped: %s", subtitle,
+                                 (str(e).splitlines() or [""])[0][:200])
+                    continue
                 orig_matches = matches.copy()
                 score, _ = compute_score(matches, subtitle, video, False)
                 if score < min_score:
@@ -1854,6 +1860,11 @@ class SZProviderPool(ProviderPool):
 
             except AttributeError:
                 logger.error("%r: Match computation failed", s, exc_info=True)
+                continue
+            except GuessitException as e:
+                # guessit cannot parse this subtitle's release text; skip only this subtitle
+                logger.error("%r: Match computation failed, subtitle skipped: %s", s,
+                             (str(e).splitlines() or [""])[0][:200])
                 continue
 
             orig_matches = matches.copy()
