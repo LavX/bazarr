@@ -514,7 +514,7 @@ const CodeCell: FunctionComponent<{ item: Subtitle }> = ({ item }) => {
               body: combineRequestForSubtitle(item) ?? {},
             });
           } else if (action === "view") {
-            navigate(
+            void navigate(
               subtitleEditorUrl(
                 "preview",
                 "movie",
@@ -524,7 +524,7 @@ const CodeCell: FunctionComponent<{ item: Subtitle }> = ({ item }) => {
               ),
             );
           } else if (action === "edit") {
-            navigate(
+            void navigate(
               subtitleEditorUrl(
                 "edit",
                 "movie",
@@ -574,7 +574,7 @@ const CodeCell: FunctionComponent<{ item: Subtitle }> = ({ item }) => {
         arrInstanceId={movie.arr_instance_id}
         onAction={async (action) => {
           if (action === "edit") {
-            navigate(
+            void navigate(
               subtitleEditorUrl(
                 "edit",
                 "movie",
@@ -623,7 +623,7 @@ const CodeCell: FunctionComponent<{ item: Subtitle }> = ({ item }) => {
       canCompareSyncOutputs={canCompareSyncOutputs}
       onAction={async (action) => {
         if (action === "view") {
-          navigate(
+          void navigate(
             subtitleEditorUrl(
               "preview",
               "movie",
@@ -633,7 +633,7 @@ const CodeCell: FunctionComponent<{ item: Subtitle }> = ({ item }) => {
             ),
           );
         } else if (action === "edit") {
-          navigate(
+          void navigate(
             subtitleEditorUrl(
               "edit",
               "movie",

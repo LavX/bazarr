@@ -364,7 +364,7 @@ const SettingsProvidersView: FunctionComponent = () => {
     if (requested) setTab(requested);
     const next = new URLSearchParams(params);
     next.delete("tab");
-    navigate({ search: next.toString(), hash }, { replace: true });
+    void navigate({ search: next.toString(), hash }, { replace: true });
   }, [requestedTab, params, navigate, hash]);
   useEffect(() => {
     if (hash !== "#metadata" || tab !== "my-providers") return;

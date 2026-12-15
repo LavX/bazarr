@@ -118,7 +118,7 @@ export function useProviderHubInstall({
       },
     ),
     onSettled: () => {
-      client.invalidateQueries({ queryKey: providerHubKey });
+      void client.invalidateQueries({ queryKey: providerHubKey });
     },
   });
 }
@@ -132,7 +132,7 @@ export function useProviderHubInstallLocal() {
       await waitForJob(client, jobId);
     },
     onSettled: () => {
-      client.invalidateQueries({ queryKey: providerHubKey });
+      void client.invalidateQueries({ queryKey: providerHubKey });
     },
   });
 }
@@ -146,7 +146,7 @@ export function useProviderHubUninstall() {
       await waitForJob(client, jobId);
     },
     onSettled: () => {
-      client.invalidateQueries({ queryKey: providerHubKey });
+      void client.invalidateQueries({ queryKey: providerHubKey });
     },
   });
 }
@@ -161,7 +161,7 @@ export function useProviderHubRepair() {
       await waitForJob(client, jobId);
     },
     onSettled: () => {
-      client.invalidateQueries({ queryKey: providerHubKey });
+      void client.invalidateQueries({ queryKey: providerHubKey });
     },
   });
 }
@@ -177,7 +177,7 @@ export function useProviderHubTest() {
           ? notification.info("Provider test passed", result.message)
           : notification.warn("Provider test needs attention", result.message),
       );
-      client.invalidateQueries({ queryKey: providerHubKey });
+      void client.invalidateQueries({ queryKey: providerHubKey });
     },
     onError: (error) => {
       const message =
@@ -195,7 +195,7 @@ export function useProviderHubCheckUpdates() {
     mutationKey: [...providerHubKey, QueryKeys.Actions, "check-updates"],
     mutationFn: () => api.providerHub.checkUpdates(),
     onSuccess: () => {
-      client.invalidateQueries({ queryKey: providerHubKey });
+      void client.invalidateQueries({ queryKey: providerHubKey });
     },
   });
 }
@@ -210,7 +210,7 @@ export function useProviderHubApplyUpdate() {
     },
     // A failed update is recorded on the installation, so refresh either way.
     onSettled: () => {
-      client.invalidateQueries({ queryKey: providerHubKey });
+      void client.invalidateQueries({ queryKey: providerHubKey });
     },
   });
 }

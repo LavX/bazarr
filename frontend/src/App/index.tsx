@@ -107,7 +107,7 @@ const App: FunctionComponent = () => {
 
   useWindowEvent("app-auth-changed", (ev) => {
     if (!ev.detail.authenticated) {
-      navigate(RouterNames.Auth);
+      void navigate(RouterNames.Auth);
     }
   });
 

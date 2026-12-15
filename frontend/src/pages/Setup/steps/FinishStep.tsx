@@ -352,7 +352,7 @@ const FinishStep: FC<WizardStepProps> = ({ onBack }) => {
           clearPersistedSkips();
           // The Redirector picks routing back up once setup is marked
           // complete. A Discover user goes straight to the page they came for.
-          navigate(discoverPath ? "/discover" : "/");
+          await navigate(discoverPath ? "/discover" : "/");
         },
         // Without this the button stopped spinning and nothing else happened:
         // setup stayed incomplete, so the next load came straight back here

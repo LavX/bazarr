@@ -169,7 +169,7 @@ const OnboardingWizardBody: FunctionComponent = () => {
       pendingUrl.current = key;
       goTo(key);
       trail.current.push(from);
-      navigate(`/setup/${key}`);
+      void navigate(`/setup/${key}`);
     },
     [goTo, navigate],
   );
@@ -197,13 +197,13 @@ const OnboardingWizardBody: FunctionComponent = () => {
       // The entry underneath is the step being gone back to, so go back to it
       // rather than writing a third entry over the two that already say it.
       trail.current.length = top;
-      navigate(-(passedOver + 1));
+      void navigate(-(passedOver + 1));
       return;
     }
     // The list changed under the history (a media server was unticked, say),
     // so the entry underneath is not this step. Replace rather than push: an
     // earlier step stacked on a later one turns browser Back into forward.
-    navigate(`/setup/${target}`, { replace: true });
+    void navigate(`/setup/${target}`, { replace: true });
   }, [goTo, navigate, steps, index]);
 
   // What a step is handed to move the wizard with. A step's write can answer
@@ -297,7 +297,7 @@ const OnboardingWizardBody: FunctionComponent = () => {
       // so it is passed over: the entry beneath it is the one to land on.
       trail.current.pop();
       if (trail.current.length > 0) {
-        navigate(-1);
+        void navigate(-1);
         return;
       }
       // Nothing this wizard pushed is beneath it: the run was entered at the
@@ -309,13 +309,13 @@ const OnboardingWizardBody: FunctionComponent = () => {
       const target = live[Math.max(at - 1, 0)].key;
       pendingUrl.current = target;
       goTo(target);
-      navigate(`/setup/${target}`, { replace: true });
+      void navigate(`/setup/${target}`, { replace: true });
       return;
     }
     // The URL names no step, or names one this run does not walk. Neither is
     // an entry worth being able to go back to, so it is replaced.
     pendingUrl.current = current.key;
-    navigate(`/setup/${current.key}`, { replace: true });
+    void navigate(`/setup/${current.key}`, { replace: true });
   }, [stepKey, knownParam, current.key, goTo, navigate]);
 
   // A step in the middle of work it has to finish is not left through the
@@ -454,7 +454,7 @@ const OnboardingWizardBody: FunctionComponent = () => {
           clearPersistedSkips();
           setLeaving(false);
           // The Redirector picks routing back up once setup is marked complete.
-          navigate("/");
+          await navigate("/");
         },
         onError: () =>
           setLeaveError(

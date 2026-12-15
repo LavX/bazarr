@@ -25,7 +25,7 @@ export function useDistCreateKey() {
     mutationFn: (body: DistKeyCreateRequest) =>
       api.distributionHub.createKey(body),
     onSuccess: () => {
-      client.invalidateQueries({ queryKey: distKey });
+      void client.invalidateQueries({ queryKey: distKey });
     },
     onError: () =>
       showNotification({ color: "red", message: "Failed to create API key" }),
@@ -39,7 +39,7 @@ export function useDistUpdateKey() {
     mutationFn: ({ id, body }: { id: number; body: DistKeyUpdateRequest }) =>
       api.distributionHub.updateKey(id, body),
     onSettled: () => {
-      client.invalidateQueries({ queryKey: distKey });
+      void client.invalidateQueries({ queryKey: distKey });
     },
   });
 }
@@ -50,7 +50,7 @@ export function useDistDeleteKey() {
     mutationKey: [...distKey, QueryKeys.Actions, "delete-key"],
     mutationFn: (id: number) => api.distributionHub.deleteKey(id),
     onSettled: () => {
-      client.invalidateQueries({ queryKey: distKey });
+      void client.invalidateQueries({ queryKey: distKey });
     },
   });
 }
@@ -61,7 +61,7 @@ export function useDistRotateKey() {
     mutationKey: [...distKey, QueryKeys.Actions, "rotate-key"],
     mutationFn: (id: number) => api.distributionHub.rotateKey(id),
     onSettled: () => {
-      client.invalidateQueries({ queryKey: distKey });
+      void client.invalidateQueries({ queryKey: distKey });
     },
   });
 }
@@ -83,7 +83,7 @@ export function useDistSaveTiers() {
     }) => api.distributionHub.saveTiers(body),
     onSuccess: () => {
       showNotification({ color: "green", message: "Tiers saved" });
-      client.invalidateQueries({ queryKey: distKey });
+      void client.invalidateQueries({ queryKey: distKey });
     },
     onError: () =>
       showNotification({ color: "red", message: "Failed to save tiers" }),
@@ -129,7 +129,7 @@ export function useDistSaveSettings() {
       api.distributionHub.saveSettings(body),
     onSuccess: () => {
       showNotification({ color: "green", message: "Settings saved" });
-      client.invalidateQueries({ queryKey: distKey });
+      void client.invalidateQueries({ queryKey: distKey });
     },
     onError: () =>
       showNotification({ color: "red", message: "Failed to save settings" }),
@@ -146,7 +146,7 @@ export function useDistRegenerate() {
         color: "green",
         message: "Secrets regenerated. The Default key now uses the new token.",
       });
-      client.invalidateQueries({ queryKey: distKey });
+      void client.invalidateQueries({ queryKey: distKey });
     },
     onError: () =>
       showNotification({

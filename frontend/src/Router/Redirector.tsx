@@ -20,12 +20,12 @@ const Redirector: FunctionComponent = () => {
 
     // A fresh install meets the wizard before any normal routing.
     if (needsOnboarding) {
-      navigate("/setup", { replace: true });
+      void navigate("/setup", { replace: true });
       return;
     }
 
     // Everything else, configured or not, opens on Discover.
-    navigate("/discover", { replace: true });
+    void navigate("/discover", { replace: true });
   }, [data, navigate, needsOnboarding, isLoading]);
 
   // A settings read that failed is not a settings read still in flight. Without

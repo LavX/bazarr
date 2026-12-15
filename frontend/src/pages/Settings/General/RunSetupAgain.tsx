@@ -45,7 +45,7 @@ const RunSetupAgain: FunctionComponent = () => {
           // A step, intent or draft this browser kept from an earlier run
           // would reopen the wizard there instead of at Welcome.
           clearPersistedOnboarding();
-          navigate("/setup");
+          void navigate("/setup");
         },
         onError: () =>
           setError(
