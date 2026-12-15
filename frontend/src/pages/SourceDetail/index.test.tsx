@@ -104,6 +104,9 @@ beforeEach(() => {
     http.get("/api/sources/items/7/history", () =>
       HttpResponse.json({ data: [], total: 0 }),
     ),
+    http.get("/api/sources/groups/7/history", () =>
+      HttpResponse.json({ data: [], total: 0 }),
+    ),
   );
 });
 
@@ -804,7 +807,7 @@ it("pages episodes by group and opens only source episode actions", async () => 
     group_id: "7",
     kind: "episode",
     start: "0",
-    length: "50",
+    length: "-1",
   });
   expect(screen.queryByText("Extract Embedded Tracks")).not.toBeInTheDocument();
 });
@@ -1323,4 +1326,249 @@ it("passes origin=source in PlayOnMenu and shows dash fallbacks for blank league
       ),
     ).toBe(true),
   );
+});
+
+it("renders unified season-grouped series detail with header counts, TMDB overview, inline scores, and row actions", async () => {
+  const user = userEvent.setup();
+  server.use(
+    http.get("/api/sources/groups/7", () =>
+      HttpResponse.json({
+        ...movie,
+        id: 7,
+        kind: "show",
+        title: "The Goldbergs",
+        year: "2013",
+        tmdb_id: "49009",
+        episode_file_count: 2,
+        episode_missing_count: 1,
+        audio_language: ["English"],
+      }),
+    ),
+    http.get("/api/discover/metadata/shows/49009", () =>
+      HttpResponse.json({
+        data: {
+          item: {
+            backdrop_url: "https://image.tmdb.org/t/p/w1280/backdrop.jpg",
+            overview:
+              "Before there were parenting blogs, there was a simpler time.",
+          },
+        },
+      }),
+    ),
+    http.get("/api/sources/items", () =>
+      HttpResponse.json({
+        data: [
+          {
+            ...movie,
+            id: 71,
+            kind: "episode",
+            group_id: 7,
+            title: "Jackie Likes Star Trek",
+            season: 5,
+            episode: 5,
+            path: "/tv/goldbergs/s05e05.mkv",
+            audio_language: ["English"],
+            subtitles: [
+              {
+                code2: "en",
+                name: "English",
+                hi: false,
+                forced: false,
+                path: "/tv/goldbergs/s05e05.en.srt",
+              },
+            ],
+            missing_subtitles: [
+              { code2: "hu", name: "Hungarian", hi: false, forced: false },
+            ],
+          },
+          {
+            ...movie,
+            id: 72,
+            kind: "episode",
+            group_id: 7,
+            title: "Season Four Opener",
+            season: 4,
+            episode: 1,
+            path: "/tv/goldbergs/s04e01.mkv",
+            audio_language: ["English"],
+            subtitles: [],
+            missing_subtitles: [],
+          },
+        ],
+        total: 2,
+      }),
+    ),
+    http.get("/api/sources/groups/7/history", () =>
+      HttpResponse.json({
+        data: [
+          {
+            item_id: 71,
+            history_id: 901,
+            action: 1,
+            language: {
+              code2: "en",
+              name: "English",
+              hi: false,
+              forced: false,
+            },
+            provider: "opensubtitlescom",
+            score: "95.5%",
+            matches: ["series", "season", "episode"],
+            dont_matches: [],
+            timestamp_iso: "2026-12-15T10:00:00",
+            subtitles_path: "/tv/goldbergs/s05e05.en.srt",
+          },
+        ],
+        total: 1,
+      }),
+    ),
+  );
+
+  openPage("series");
+
+  // Header shows show counts, source name, and TMDB overview
+  expect(await screen.findByText("2 files")).toBeVisible();
+  expect(screen.getByText("1 missing subtitles")).toBeVisible();
+  expect(
+    await screen.findByText(/Before there were parenting blogs/),
+  ).toBeVisible();
+
+  // Highest season (Season 5) auto-expands with inline scored subtitle + missing pill + actions
+  expect(await screen.findByText("Season 5")).toBeVisible();
+  expect(screen.getByText("Season 4")).toBeVisible();
+  expect(
+    await screen.findByRole("button", { name: "Jackie Likes Star Trek" }),
+  ).toBeVisible();
+  expect(screen.getByText(/95\.5%/)).toBeVisible();
+  expect(screen.queryByText("Season Four Opener")).not.toBeInTheDocument();
+
+  // Inline row action icons match Sonarr Series page
+  expect(screen.getByLabelText("Manual Search")).toBeEnabled();
+  expect(screen.getByLabelText("History")).toBeEnabled();
+  expect(screen.getByLabelText("WhisperAI Rule")).toBeEnabled();
+  expect(screen.getByLabelText("Transcribe with WhisperAI")).toBeEnabled();
+
+  // Expand All expands Season 4 as well
+  await user.click(screen.getByRole("button", { name: "Expand All" }));
+  expect(
+    await screen.findByRole("button", { name: "Season Four Opener" }),
+  ).toBeVisible();
+});
+
+it("renders unified Sports league detail with header counts, season GroupTable, inline subtitles, and row actions", async () => {
+  const user = userEvent.setup();
+  server.use(
+    http.get("/api/sources/groups/7", ({ request }) => {
+      expect(new URL(request.url).searchParams.get("kind")).toBe("league");
+      return HttpResponse.json({
+        ...movie,
+        id: 7,
+        kind: "league",
+        title: "NHL",
+        event_file_count: 2,
+        event_missing_count: 1,
+        audio_language: ["English"],
+      });
+    }),
+    http.get("/api/sources/groups/7/items", () =>
+      HttpResponse.json({
+        data: [
+          {
+            ...movie,
+            id: 81,
+            kind: "sports_event",
+            group_id: 7,
+            title: "San Jose Sharks vs Minnesota Wild",
+            season: 2026,
+            episode: 449,
+            event_date: "2026-03-10",
+            part_name: "Full Game",
+            path: "/sports/nhl/2026/sharks_vs_wild.mkv",
+            audio_language: ["English"],
+            subtitles: [
+              {
+                code2: "en",
+                name: "English",
+                hi: false,
+                forced: false,
+                path: "/sports/nhl/2026/sharks_vs_wild.en.srt",
+              },
+            ],
+            missing_subtitles: [
+              { code2: "hu", name: "Hungarian", hi: false, forced: false },
+            ],
+          },
+          {
+            ...movie,
+            id: 82,
+            kind: "sports_event",
+            group_id: 7,
+            title: "Classic Exhibition",
+            season: 2025,
+            episode: 1,
+            event_date: "2025-10-01",
+            path: "/sports/nhl/2025/classic.mkv",
+            audio_language: ["English"],
+            subtitles: [],
+            missing_subtitles: [],
+          },
+        ],
+        total: 2,
+      }),
+    ),
+    http.get("/api/sources/groups/7/history", ({ request }) => {
+      expect(new URL(request.url).searchParams.get("kind")).toBe("league");
+      return HttpResponse.json({
+        data: [
+          {
+            item_id: 81,
+            history_id: 951,
+            action: 1,
+            language: {
+              code2: "en",
+              name: "English",
+              hi: false,
+              forced: false,
+            },
+            provider: "whisperai",
+            score: "100%",
+            matches: ["title"],
+            dont_matches: [],
+            timestamp_iso: "2026-12-15T10:30:00",
+            subtitles_path: "/sports/nhl/2026/sharks_vs_wild.en.srt",
+          },
+        ],
+        total: 1,
+      });
+    }),
+  );
+
+  openPage("sports");
+
+  // Header shows event file/missing counts
+  expect(await screen.findByText("2 files")).toBeVisible();
+  expect(screen.getByText("1 missing subtitles")).toBeVisible();
+
+  // Highest season (Season 2026) auto-expands with inline scored subtitle + missing pill + actions
+  expect(await screen.findByText("Season 2026")).toBeVisible();
+  expect(screen.getByText("Season 2025")).toBeVisible();
+  expect(
+    await screen.findByRole("button", {
+      name: "San Jose Sharks vs Minnesota Wild",
+    }),
+  ).toBeVisible();
+  expect(screen.getByText(/100%/)).toBeVisible();
+  expect(screen.queryByText("Classic Exhibition")).not.toBeInTheDocument();
+
+  // Inline row action icons match Sportarr League page
+  expect(screen.getByLabelText("Manual Search")).toBeEnabled();
+  expect(screen.getByLabelText("History")).toBeEnabled();
+  expect(screen.getByLabelText("WhisperAI Rule")).toBeEnabled();
+  expect(screen.getByLabelText("Transcribe with WhisperAI")).toBeEnabled();
+
+  // Expand All expands Season 2025 as well
+  await user.click(screen.getByRole("button", { name: "Expand All" }));
+  expect(
+    await screen.findByRole("button", { name: "Classic Exhibition" }),
+  ).toBeVisible();
 });

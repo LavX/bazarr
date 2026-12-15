@@ -295,6 +295,31 @@ def item_history(session, item, *, include_embedded, include_upgradable, start, 
     }
 
 
+def group_history(session, group, *, include_embedded=True):
+    """Return all history rows for live items belonging to a source show or league group."""
+    history_table = repository.History
+    items_table = repository.Items
+    if history_table is None or items_table is None:
+        return {"data": [], "total": 0}
+    history, items = history_table.c, items_table.c
+    item_kind = "sports_event" if group.kind == "league" else "episode"
+    conditions = [
+        items.group_id == group.id,
+        items.source_id == group.source_id,
+        items.library_id == group.library_id,
+        history.source_id == group.source_id,
+        *source_history_conditions(item_kind, include_embedded),
+    ]
+    stmt = _source_select(*conditions, items.id.is_not(None)).order_by(
+        history.timestamp.desc(), history.id.desc()
+    )
+    rows = session.execute(stmt).all()
+    data = list(
+        _serialize_source_history(session, rows, include_upgradable=False).values()
+    )
+    return {"data": data, "total": len(data)}
+
+
 def _source_history_row(row, upgrades):
     live_item_id = row.live_item_id
     episode_number = (
