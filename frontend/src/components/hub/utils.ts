@@ -161,16 +161,16 @@ function parseSemver(version: string): ParsedSemver {
     prereleaseIndex === -1 ? "" : withoutBuild.slice(prereleaseIndex + 1);
   const prerelease: string[] = [];
   const core = coreText.split(".").map((part) => {
-    const match = part.match(/^(\d+)(.*)$/);
+    const match = /^\d+/.exec(part);
     if (!match) {
       prerelease.push(...splitVersionTokens(part));
       return 0;
     }
-    const suffix = match[2] ?? "";
+    const suffix = part.slice(match[0].length);
     if (suffix) {
       prerelease.push(...splitVersionTokens(suffix));
     }
-    return Number(match[1]);
+    return Number(match[0]);
   });
   if (prereleaseText) {
     prerelease.push(...splitVersionTokens(prereleaseText));
@@ -242,10 +242,12 @@ export function getLatestCatalogEntry(
         (e.source === sourceId && !e.blocked_reason && e.origin !== "bundled")),
   );
   if (matching.length === 0) return null;
-  return matching.reduce((best, current) =>
-    compareSemverParts(current.version ?? "0", best.version ?? "0") > 0
-      ? current
-      : best,
+  return matching.reduce(
+    (best, current) =>
+      compareSemverParts(current.version ?? "0", best.version ?? "0") > 0
+        ? current
+        : best,
+    matching[0],
   );
 }
 

@@ -75,10 +75,7 @@ export const WhatsNewView: FunctionComponent<WhatsNewViewProps> = ({
     node.muted = false;
     node.volume = 1;
     if (typeof node.play === "function") {
-      const result = node.play();
-      if (result && typeof result.catch === "function") {
-        result.catch(() => undefined);
-      }
+      void Promise.resolve(node.play()).catch(() => undefined);
     }
     return () => {
       if (typeof node.pause === "function") {

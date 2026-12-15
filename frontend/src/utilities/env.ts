@@ -67,11 +67,7 @@ export const Environment = {
       return normalizeBaseUrl(injected.baseUrl);
     }
 
-    if (isDevEnv || isTestEnv) {
-      return "";
-    } else {
-      return "";
-    }
+    return "";
   },
   get queryDev(): boolean {
     if (isDevEnv) {
