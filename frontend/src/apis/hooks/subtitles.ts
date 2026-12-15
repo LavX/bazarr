@@ -212,7 +212,7 @@ export function useSubtitleAction() {
           return refreshMediaOwner();
         });
       }
-      refreshMediaOwner();
+      void refreshMediaOwner();
       return refreshWhenJobFinishes(client, jobId, invalidateSubtitleContents);
     },
   });

@@ -237,7 +237,9 @@ def catch_all(path):
             return abort(403)
         build_root = os.path.realpath(frontend_build_path)
         fullpath = os.path.realpath(os.path.join(build_root, path))
-        if not Path(fullpath).is_relative_to(build_root):
+        if not fullpath.startswith(build_root + os.sep) or not Path(
+            fullpath
+        ).is_relative_to(build_root):
             return abort(403)
         if not os.path.isfile(fullpath):
             return "", 404
@@ -624,7 +626,8 @@ def backup_download(filename):
     # Only allow regular files directly inside the backup folder; realpath
     # resolves symlinks and `..`, and is_relative_to rejects sibling prefixes.
     if (
-        not Path(fullpath).is_relative_to(backup_folder)
+        not fullpath.startswith(backup_folder + os.sep)
+        or not Path(fullpath).is_relative_to(backup_folder)
         or os.path.dirname(fullpath) != backup_folder
         or not os.path.isfile(fullpath)
     ):
@@ -650,7 +653,11 @@ def swaggerui_static_dir():
 def swaggerui_static(filename):
     basepath = swaggerui_static_dir()
     fullpath = os.path.realpath(os.path.join(basepath, filename))
-    if not Path(fullpath).is_relative_to(basepath) or not os.path.isfile(fullpath):
+    if (
+        not fullpath.startswith(basepath + os.sep)
+        or not Path(fullpath).is_relative_to(basepath)
+        or not os.path.isfile(fullpath)
+    ):
         return "", 404
     return send_file(fullpath)
 

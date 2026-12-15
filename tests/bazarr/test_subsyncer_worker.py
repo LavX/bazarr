@@ -388,3 +388,100 @@ def test_keep_all_with_isolated_ffsubsync_declined_autosubsync_and_alass(
         encoding="utf-8"
     ) == "alass synced"
     assert srt.read_text(encoding="utf-8") == "original"
+
+
+def test_subsync_worker_main_protocol_and_error_paths(monkeypatch):
+    import io
+    import json
+    import logging
+    import sys
+    import types
+    from types import SimpleNamespace
+    from subtitles.tools import subsync_worker
+
+    class _FakeScalar:
+        def item(self):
+            return 1.25
+
+    def _invoke_worker(stdin_text, *, run_fn=None, parse_fn=None):
+        root = logging.getLogger()
+        saved_handlers = list(root.handlers)
+        saved_level = root.level
+        out_buf = io.StringIO()
+        err_buf = io.StringIO()
+        monkeypatch.setattr(subsync_worker, "_stdout", out_buf)
+        monkeypatch.setattr(sys, "stdout", out_buf)
+        monkeypatch.setattr(sys, "stderr", err_buf)
+        monkeypatch.setattr(sys, "stdin", io.StringIO(stdin_text))
+        if run_fn is not None or parse_fn is not None:
+            fake_pkg = types.ModuleType("ffsubsync")
+            fake_mod = types.ModuleType("ffsubsync.ffsubsync")
+
+            class _Parser:
+                def parse_args(self, args=None):
+                    if parse_fn is not None:
+                        return parse_fn(args)
+                    return SimpleNamespace(args=args)
+
+            fake_mod.make_parser = lambda: _Parser()
+            fake_mod.run = run_fn or (
+                lambda parsed, progress_handler=None: {"retval": 0}
+            )
+            monkeypatch.setitem(sys.modules, "ffsubsync", fake_pkg)
+            monkeypatch.setitem(sys.modules, "ffsubsync.ffsubsync", fake_mod)
+        try:
+            rc = subsync_worker.main()
+        finally:
+            for handler in list(root.handlers):
+                root.removeHandler(handler)
+            for handler in saved_handlers:
+                root.addHandler(handler)
+            root.setLevel(saved_level)
+        frames = [json.loads(line) for line in out_buf.getvalue().splitlines() if line]
+        stderr_lines = [
+            json.loads(line) for line in err_buf.getvalue().splitlines() if line
+        ]
+        return rc, frames, stderr_lines
+
+    # 1. Happy path: progress callback, JSON stderr logging, numpy-like scalar
+    def _ok_run(parsed, progress_handler=None):
+        logging.getLogger("ffsubsync.ffsubsync").info("aligning %s", parsed.args[0])
+        if progress_handler is not None:
+            progress_handler(
+                SimpleNamespace(processed_seconds=12.5, total_seconds=50.0)
+            )
+        return {"retval": 0, "offset_seconds": _FakeScalar(), "extra": object()}
+
+    rc, frames, err_lines = _invoke_worker(
+        json.dumps({"args": ["video.mkv", "-i", "in.srt"], "log_level": logging.INFO}),
+        run_fn=_ok_run,
+    )
+    assert rc == 0
+    assert frames[0] == {"type": "progress", "processed": 12.5, "total": 50.0}
+    assert frames[1]["type"] == "result"
+    assert frames[1]["result"]["offset_seconds"] == 1.25
+    assert any("aligning video.mkv" in entry["msg"] for entry in err_lines)
+
+    # 2. Invalid payload (non-list args)
+    rc, frames, _ = _invoke_worker(json.dumps({"args": "not-a-list"}))
+    assert rc == 1
+    assert frames[0]["type"] == "error"
+    assert "Invalid worker payload" in frames[0]["message"]
+
+    # 3. Argument parsing SystemExit
+    rc, frames, _ = _invoke_worker(
+        json.dumps({"args": ["--bad-flag"]}),
+        parse_fn=lambda _args: (_ for _ in ()).throw(SystemExit(2)),
+    )
+    assert rc == 1
+    assert frames[0]["type"] == "error"
+    assert "exit code 2" in frames[0]["message"]
+
+    # 4. Unexpected runtime error
+    rc, frames, _ = _invoke_worker(
+        json.dumps({"args": ["video.mkv"]}),
+        run_fn=lambda *_a, **_kw: (_ for _ in ()).throw(RuntimeError("boom")),
+    )
+    assert rc == 1
+    assert frames[0]["type"] == "error"
+    assert "RuntimeError: boom" in frames[0]["message"]

@@ -229,3 +229,44 @@ def test_inline_sync_slots_enforce_cap_and_block_queued_sync_admission(monkeypat
     assert max_active[0] == 1
     with queue._queue_lock:
         assert queue._sync_lane_has_room() is True
+
+
+def test_sync_execution_slot_is_reentrant_and_honors_event_cancel(monkeypatch):
+    import threading
+    from app.config import settings
+    from app.jobs_queue import JobCancelled, JobsQueue
+    from subtitles import sync as sync_module
+
+    monkeypatch.setattr(settings.general, "concurrent_jobs", 4)
+    monkeypatch.setattr(settings.subsync, "concurrent_syncs", 1)
+    monkeypatch.setattr(settings.subsync, "use_subsync", True)
+
+    queue = JobsQueue()
+    monkeypatch.setattr(sync_module, "jobs_queue", queue)
+
+    # Same thread acquiring via auto_sync_slot before subtitle_write_locks and
+    # re-entering sync_execution_slot inside sync_subtitles must never deadlock
+    # or double-count.
+    with sync_module.auto_sync_slot(None, job_id=None):
+        with queue._queue_lock:
+            assert queue._active_sync_count() == 1
+        with queue.sync_execution_slot(job_id=None, owns_sync_job=False):
+            with queue._queue_lock:
+                assert queue._active_sync_count() == 1
+        with queue._queue_lock:
+            assert queue._active_sync_count() == 1
+    with queue._queue_lock:
+        assert queue._active_sync_count() == 0
+
+    # A threading.Event cancel object cancels waiting callers immediately.
+    cancel_evt = threading.Event()
+    cancel_evt.set()
+    with pytest.raises(JobCancelled):
+        with sync_module.auto_sync_slot(None, job_id=None, cancel=cancel_evt):
+            pass
+
+    # When auto-sync is disabled, auto_sync_slot is a no-op.
+    monkeypatch.setattr(settings.subsync, "use_subsync", False)
+    with sync_module.auto_sync_slot(None, job_id=None):
+        with queue._queue_lock:
+            assert queue._active_sync_count() == 0

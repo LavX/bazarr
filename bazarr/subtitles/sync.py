@@ -233,6 +233,19 @@ def _resolve_subsync_overrides(arr_instance_id, is_series, enabled_engines, max_
     return use_subsync, use_threshold, threshold, enabled_engines, max_offset_seconds
 
 
+def auto_sync_slot(arr_instance_id, *, job_id=None, cancel=None):
+    """Acquire a sync slot before media write locks when automatic sync is enabled."""
+    from arr_instances.resolution import resolve_subtitle_setting as _resolve
+
+    if not _resolve(arr_instance_id, "subsync.use_subsync", settings.subsync.use_subsync):
+        return nullcontext()
+    if hasattr(jobs_queue, "sync_execution_slot"):
+        return jobs_queue.sync_execution_slot(
+            job_id=job_id, owns_sync_job=False, cancel=cancel
+        )
+    return nullcontext()
+
+
 def _index_keep_all_outputs(video_path, sonarr_series_id=None, sonarr_episode_id=None, radarr_id=None,
                             arr_instance_id=None, source=None):
     if source is not None:

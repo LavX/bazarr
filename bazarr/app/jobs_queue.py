@@ -11,7 +11,16 @@ from datetime import datetime, timezone
 from collections import deque
 from contextlib import contextmanager
 from typing import Union
-from threading import Condition, Event, Thread, Lock, RLock, current_thread, main_thread
+from threading import (
+    Condition,
+    Event,
+    Thread,
+    Lock,
+    RLock,
+    current_thread,
+    get_ident,
+    main_thread,
+)
 
 from app import activity
 from app.event_handler import event_stream
@@ -350,6 +359,7 @@ class JobsQueue:
         self._queue_lock = RLock()  # Reentrant lock for nested operations
         self._sync_slot_cond = Condition(self._queue_lock)
         self._active_sync_holders = set()
+        self._thread_sync_slots = {}
         self._job_id_lock = Lock()  # Separate lock for ID generation
         self._import_lock = Lock()  # Lock for module imports
 
@@ -1555,46 +1565,91 @@ class JobsQueue:
         """Whether the subtitle sync concurrency cap allows one more sync job. Call with ``_queue_lock`` held."""
         return self._active_sync_count() < self._sync_lane_limit()
 
+    def _get_thread_sync_slots(self) -> dict:
+        slots = getattr(self, "_thread_sync_slots", None)
+        if slots is None:
+            slots = {}
+            self._thread_sync_slots = slots
+        return slots
+
+    @staticmethod
+    def _is_cancel_requested(cancel) -> bool:
+        if cancel is None:
+            return False
+        is_set = getattr(cancel, "is_set", None)
+        if callable(is_set) and is_set():
+            return True
+        if callable(cancel) and cancel():
+            return True
+        return False
+
     @contextmanager
     def sync_execution_slot(
         self, job_id=None, *, owns_sync_job: bool = False, cancel=None
     ):
-        """Enforce ``subsync.concurrent_syncs`` across both queued and inline syncs."""
+        """Enforce ``subsync.concurrent_syncs`` across both queued and inline syncs.
+
+        Re-entrant on the same thread so callers that hold media write locks
+        can reserve sync capacity before taking those locks without deadlocking
+        against a slot holder waiting for the same media lock.
+        """
+        tid = get_ident()
+        cond = self._get_sync_slot_cond()
+        holders = self._get_active_sync_holders()
+        thread_slots = self._get_thread_sync_slots()
+        reentered = False
         token = (
             ("job", job_id)
             if owns_sync_job and job_id is not None
             else ("inline", object())
         )
-        cond = self._get_sync_slot_cond()
-        holders = self._get_active_sync_holders()
         with cond:
-            while True:
-                if callable(cancel) and cancel():
-                    raise JobCancelled(
-                        "Job cancelled while waiting for a subtitle sync slot"
-                    )
-                if job_id is not None:
-                    self.raise_if_cancelled(job_id)
-                if token in holders or (
-                    owns_sync_job
-                    and job_id is not None
-                    and any(
-                        running.job_id == job_id and is_sync_job(running)
-                        for running in self.jobs_running_queue
-                    )
-                ):
-                    holders.add(token)
-                    break
-                if self._active_sync_count() < self._sync_lane_limit():
-                    holders.add(token)
-                    break
-                cond.wait(timeout=0.1)
+            existing = thread_slots.get(tid)
+            if existing is not None:
+                token, depth = existing
+                thread_slots[tid] = (token, depth + 1)
+                reentered = True
+            else:
+                while True:
+                    if self._is_cancel_requested(cancel):
+                        raise JobCancelled(
+                            "Job cancelled while waiting for a subtitle sync slot"
+                        )
+                    if job_id is not None:
+                        self.raise_if_cancelled(job_id)
+                    if token in holders or (
+                        owns_sync_job
+                        and job_id is not None
+                        and any(
+                            running.job_id == job_id and is_sync_job(running)
+                            for running in self.jobs_running_queue
+                        )
+                    ):
+                        holders.add(token)
+                        thread_slots[tid] = (token, 1)
+                        break
+                    if self._active_sync_count() < self._sync_lane_limit():
+                        holders.add(token)
+                        thread_slots[tid] = (token, 1)
+                        break
+                    cond.wait(timeout=0.1)
         try:
             yield
         finally:
             with cond:
-                holders.discard(token)
-                cond.notify_all()
+                current = thread_slots.get(tid)
+                if current is not None:
+                    held_token, depth = current
+                    if depth > 1:
+                        thread_slots[tid] = (held_token, depth - 1)
+                    else:
+                        thread_slots.pop(tid, None)
+                        if not reentered:
+                            holders.discard(held_token)
+                            cond.notify_all()
+                elif not reentered:
+                    holders.discard(token)
+                    cond.notify_all()
 
     def _sync_lane_is_full_only(self, job) -> bool:
         """Whether ``job`` waits only because the subtitle sync cap is full, so non-sync jobs behind it can run."""

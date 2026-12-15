@@ -1021,7 +1021,10 @@ def _transcribe_sports(
             get_target_folder(video_path) or os.path.dirname(video_path), ".destination"
         )
 
+        from subtitles.sync import auto_sync_slot
+
         with (
+            auto_sync_slot(context.arr_instance_id, job_id=job_id, cancel=cancel),
             _publish_after_release(video_path, context.arr_instance_id) as changes,
             subtitle_write_locks(video_path, destination, cancel=cancel),
         ):
