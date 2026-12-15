@@ -36,9 +36,9 @@ COPY requirements.txt postgres-requirements.txt ./
 
 # Use pip cache mount to avoid re-downloading packages across builds
 RUN --mount=type=cache,target=/root/.cache/pip \
-    pip install --prefix=/install --ignore-installed "setuptools>=82.0.1" \
+    pip install --prefix=/install --ignore-installed "setuptools>=82.0.1" --only-binary :all: \
     && pip install --prefix=/install -r requirements.txt -r postgres-requirements.txt \
-    && pip install --prefix=/install --no-deps signalrcore==1.0.2
+    && pip install --prefix=/install --no-deps --only-binary :all: signalrcore==1.0.2
 
 # =============================================================================
 # Stage 2: Build ALASS CLI
@@ -86,7 +86,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 # The same requirement as requirements.txt, held equal by a test.
 RUN --mount=type=cache,target=/root/.cache/pip \
-    pip install "cryptography>=50.0.2"
+    pip install "cryptography>=50.0.2" --only-binary :all:
 
 COPY scripts/release/catalog_floor.py /opt/catalog_floor.py
 COPY bazarr/provider_hub/signing.py bazarr/provider_hub/signing_roots.py /opt/provider_hub/

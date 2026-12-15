@@ -52,8 +52,13 @@ RUN \
     -r postgres-requirements.txt \
     -r dev-requirements.txt
 
-# Clean up build dependencies
-RUN apk del build-dependencies
+# Clean up build dependencies and run as a non-root development user
+RUN apk del build-dependencies && \
+  addgroup -g 1000 -S bazarr && \
+  adduser -u 1000 -S bazarr -G bazarr && \
+  chown -R bazarr:bazarr /app/bazarr
+
+USER bazarr
 
 # Expose backend port
 EXPOSE 6767

@@ -393,7 +393,7 @@ jobs:
           pip install -r requirements.txt
           # signalrcore over-pins msgpack==1.1.2 (GHSA-6v7p-g79w-8964); install it
           # with --no-deps so our msgpack==1.2.1 from requirements.txt wins.
-          pip install --no-deps signalrcore==1.0.2
+          pip install --no-deps --only-binary :all: signalrcore==1.0.2
 
       - &dev-dependencies
         name: Install dev dependencies
@@ -433,7 +433,7 @@ jobs:
 
       - name: pytest compat subpackage
         run: |
-          pip install pytest pyjwt
+          pip install pytest pyjwt --only-binary :all:
           pytest tests/compat/ -v --tb=short
 
       - name: pytest dependency, Provider Hub, and Subliminal rebase guards
