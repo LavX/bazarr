@@ -125,6 +125,7 @@ def test_establish_session_marks_the_session_permanent():
         ([], "127.0.0.1"),
         ("[]", "127.0.0.1"),
         (["10.0.0.5"], "10.0.0.5"),
+        (["10.0.0.5", "10.0.0.6"], "10.0.0.5"),
         (["10.0.0.5", "*"], "*"),
     ],
 )
@@ -134,6 +135,14 @@ def test_trusted_proxy_value(configured, expected):
     config = SimpleNamespace(general=SimpleNamespace(trusted_proxy=configured))
 
     assert trusted_proxy_value(config) == expected
+
+
+def test_normalize_trusted_proxy_warns_on_multi_entry_list(caplog):
+    from app.host_policy import normalize_trusted_proxy
+
+    with caplog.at_level("WARNING"):
+        assert normalize_trusted_proxy(["10.0.0.5", "10.0.0.6"]) == "10.0.0.5"
+    assert "lists 2 addresses" in caplog.text
 
 
 def test_the_forwarded_scheme_is_believed_only_from_the_configured_peer(monkeypatch):

@@ -12,6 +12,7 @@ layers share, so neither can record or log more than the agreed ceiling.
 """
 
 import json
+import logging
 import os
 import re
 import secrets
@@ -1591,6 +1592,13 @@ def normalize_trusted_proxy(value, *, default="127.0.0.1"):
             return default
         if "*" in entries:
             return "*"
+        if len(entries) > 1:
+            logging.warning(
+                "general.trusted_proxy lists %d addresses; only %r is trusted. "
+                "Set a single address or '*'.",
+                len(entries),
+                entries[0],
+            )
         return entries[0]
     text = str(value).strip()
     if text == "[]":
