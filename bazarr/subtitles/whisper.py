@@ -1048,6 +1048,7 @@ def _transcribe_sports(
                 job_id,
                 _STAGE_POSTPROCESS_PCT,
                 "Post-processing transcribed subtitle",
+                allow_cancelled=True,
             )
 
             result = process_subtitle(
@@ -1110,6 +1111,7 @@ def _transcribe_sports(
                 job_id,
                 _STAGE_TRANSLATE_HANDOFF_PCT,
                 "Handing off transcribed subtitle for translation",
+                allow_cancelled=True,
             )
             _trigger_auto_translation(
                 result.language_code.split(":")[0],
@@ -1206,6 +1208,7 @@ def _save_and_process_source_whisper(
             if translate
             else "Post-processing transcribed subtitle"
         ),
+        allow_cancelled=True,
     )
 
     _, max_score, _ = _get_scores(pool_media_type)
@@ -1231,6 +1234,7 @@ def _save_and_process_source_whisper(
             job_id,
             _STAGE_TRANSLATE_HANDOFF_PCT,
             "Handing off transcribed subtitle for translation",
+            allow_cancelled=True,
         )
     result.provider = WHISPER_PROVIDER
     result.message = _whisper_history_message(result, saved_sub)
@@ -1578,6 +1582,7 @@ def transcribe_item_with_whisper(
             if translate
             else "Post-processing transcribed subtitle"
         ),
+        allow_cancelled=True,
     )
 
     _, max_score, _ = _get_scores(score_media_type)
@@ -1602,6 +1607,7 @@ def transcribe_item_with_whisper(
             job_id,
             _STAGE_TRANSLATE_HANDOFF_PCT,
             "Handing off transcribed subtitle for translation",
+            allow_cancelled=True,
         )
 
     result.provider = WHISPER_PROVIDER

@@ -9,8 +9,9 @@ import time
 from time import sleep
 from datetime import datetime, timezone
 from collections import deque
+from contextlib import contextmanager
 from typing import Union
-from threading import Event, Thread, Lock, RLock, current_thread, main_thread
+from threading import Condition, Event, Thread, Lock, RLock, current_thread, main_thread
 
 from app import activity
 from app.event_handler import event_stream
@@ -347,6 +348,8 @@ class JobsQueue:
 
         # Add locks for thread safety
         self._queue_lock = RLock()  # Reentrant lock for nested operations
+        self._sync_slot_cond = Condition(self._queue_lock)
+        self._active_sync_holders = set()
         self._job_id_lock = Lock()  # Separate lock for ID generation
         self._import_lock = Lock()  # Lock for module imports
 
@@ -1238,6 +1241,7 @@ class JobsQueue:
                     cancel_event = getattr(job, "cancel_event", None)
                     if cancel_event is not None:
                         cancel_event.set()
+                    self._notify_sync_slot_waiters()
                     logging.info(
                         f"Job {job.job_name} ({job.job_id}) marked for cancellation"  # noqa: G004
                     )
@@ -1518,12 +1522,79 @@ class JobsQueue:
         except (TypeError, ValueError):
             return 1
 
+    def _get_sync_slot_cond(self) -> Condition:
+        cond = getattr(self, "_sync_slot_cond", None)
+        if cond is None:
+            cond = Condition(self._queue_lock)
+            self._sync_slot_cond = cond
+        return cond
+
+    def _get_active_sync_holders(self) -> set:
+        holders = getattr(self, "_active_sync_holders", None)
+        if holders is None:
+            holders = set()
+            self._active_sync_holders = holders
+        return holders
+
+    def _notify_sync_slot_waiters(self) -> None:
+        cond = getattr(self, "_sync_slot_cond", None)
+        if cond is not None:
+            cond.notify_all()
+
+    def _active_sync_count(self) -> int:
+        """Count distinct running sync slots (queued sync jobs plus active inline syncs). Call with ``_queue_lock`` held."""
+        tokens = {
+            ("job", running.job_id)
+            for running in self.jobs_running_queue
+            if is_sync_job(running)
+        }
+        tokens.update(self._get_active_sync_holders())
+        return len(tokens)
+
     def _sync_lane_has_room(self) -> bool:
         """Whether the subtitle sync concurrency cap allows one more sync job. Call with ``_queue_lock`` held."""
-        running_syncs = sum(
-            1 for running in self.jobs_running_queue if is_sync_job(running)
+        return self._active_sync_count() < self._sync_lane_limit()
+
+    @contextmanager
+    def sync_execution_slot(
+        self, job_id=None, *, owns_sync_job: bool = False, cancel=None
+    ):
+        """Enforce ``subsync.concurrent_syncs`` across both queued and inline syncs."""
+        token = (
+            ("job", job_id)
+            if owns_sync_job and job_id is not None
+            else ("inline", object())
         )
-        return running_syncs < self._sync_lane_limit()
+        cond = self._get_sync_slot_cond()
+        holders = self._get_active_sync_holders()
+        with cond:
+            while True:
+                if callable(cancel) and cancel():
+                    raise JobCancelled(
+                        "Job cancelled while waiting for a subtitle sync slot"
+                    )
+                if job_id is not None:
+                    self.raise_if_cancelled(job_id)
+                if token in holders or (
+                    owns_sync_job
+                    and job_id is not None
+                    and any(
+                        running.job_id == job_id and is_sync_job(running)
+                        for running in self.jobs_running_queue
+                    )
+                ):
+                    holders.add(token)
+                    break
+                if self._active_sync_count() < self._sync_lane_limit():
+                    holders.add(token)
+                    break
+                cond.wait(timeout=0.1)
+        try:
+            yield
+        finally:
+            with cond:
+                holders.discard(token)
+                cond.notify_all()
 
     def _sync_lane_is_full_only(self, job) -> bool:
         """Whether ``job`` waits only because the subtitle sync cap is full, so non-sync jobs behind it can run."""
@@ -1732,6 +1803,8 @@ class JobsQueue:
             activity.finish(job.activity_id, outcome="cancelled")
             with self._queue_lock:
                 self.jobs_running_queue.remove(job)
+                if is_sync_job(job):
+                    self._notify_sync_slot_waiters()
             self.jobs_completed_queue.append(job)
             self._trim_results()
             return False
@@ -1763,6 +1836,8 @@ class JobsQueue:
             activity.finish(job.activity_id)
             with self._queue_lock:
                 self.jobs_running_queue.remove(job)
+                if is_sync_job(job):
+                    self._notify_sync_slot_waiters()
             self.jobs_completed_queue.append(job)
             self._trim_results()
             return True
@@ -1817,6 +1892,8 @@ class JobsQueue:
         activity.finish(job.activity_id, outcome="failed")
         with self._queue_lock:
             self.jobs_running_queue.remove(job)
+            if is_sync_job(job):
+                self._notify_sync_slot_waiters()
         self.jobs_failed_queue.append(job)
         self._trim_results()
 
@@ -1892,6 +1969,7 @@ class JobsQueue:
                     cancel_event = getattr(job, "cancel_event", None)
                     if cancel_event is not None:
                         cancel_event.set()
+                    self._notify_sync_slot_waiters()
                     job.exclude_from_deduplication = True
                     count += 1
             for job in list(self.jobs_pending_queue):

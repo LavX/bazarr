@@ -245,6 +245,40 @@ def test_is_indexed_subtitle_path_supports_multi_instance_episodes_movies_sports
     assert is_indexed_subtitle_path(str(escape_link), session=mem_db) is False
 
 
+def test_is_indexed_subtitle_path_handles_escaped_unicode_filenames(
+    mem_db, monkeypatch, tmp_path
+):
+    from app.database import _can_prefilter_basename, is_indexed_subtitle_path
+    from utilities.path_mappings import path_mappings
+
+    nbsp_sub = tmp_path / "Show\xa0Title.en.srt"
+    zwsp_sub = tmp_path / "Show\u200bTitle.en.srt"
+    nbsp_sub.write_text(SRT_CONTENT, encoding="utf-8")
+    zwsp_sub.write_text(SRT_CONTENT, encoding="utf-8")
+
+    assert _can_prefilter_basename(nbsp_sub.name) is False
+    assert _can_prefilter_basename(zwsp_sub.name) is False
+    assert _can_prefilter_basename("Plain.en.srt") is True
+
+    mem_db.add(
+        TableMovies(
+            id=99,
+            radarrId=99,
+            tmdbId="99",
+            path=str(tmp_path / "Show.mkv"),
+            title="Unicode Test",
+            subtitles=str([["en", str(nbsp_sub)], ["en", str(zwsp_sub)]]),
+        )
+    )
+    mem_db.commit()
+
+    monkeypatch.setattr(path_mappings, "path_mapping_series", [])
+    monkeypatch.setattr(path_mappings, "path_mapping_movies", [])
+
+    assert is_indexed_subtitle_path(str(nbsp_sub), session=mem_db) is True
+    assert is_indexed_subtitle_path(str(zwsp_sub), session=mem_db) is True
+
+
 def test_subtitles_contents_enforces_indexed_membership_and_rejects_txt(
     mem_db, monkeypatch, tmp_path
 ):

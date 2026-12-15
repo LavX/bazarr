@@ -707,3 +707,120 @@ def test_mid_flow_vad_or_model_download_does_not_peg_progress_at_92(monkeypatch)
         < updates[7]["progress_value"]
     )
     assert updates[-1]["progress_value"] == 92
+
+
+def test_post_publication_cancel_still_commits_history_and_index(monkeypatch, tmp_path):
+    from app.jobs_queue import JobCancelled
+
+    movie_file = tmp_path / "Movie.mkv"
+    movie_file.write_bytes(b"video")
+    srt_file = tmp_path / "Movie.en.srt"
+
+    row = SimpleNamespace(
+        id=42,
+        radarrId=77,
+        arr_instance_id=1,
+        title="Cancel Accounting Movie",
+        path=str(movie_file),
+        sceneName="None",
+        profileId=None,
+        audio_language="English",
+    )
+    cancelled = {"flag": False}
+    history_calls = []
+    store_calls = []
+
+    def _update_progress(**kw):
+        if cancelled["flag"] and not kw.get("allow_cancelled", False):
+            raise JobCancelled("cancelled during post-processing")
+        return True
+
+    monkeypatch.setattr(whisper_mod, "ensure_whisper_available", lambda: None)
+    monkeypatch.setattr(whisper_mod, "_lookup_movie", lambda *_a, **_kw: (row, None))
+    monkeypatch.setattr(
+        whisper_mod,
+        "get_audio_profile_languages",
+        lambda *_a, **_kw: [{"name": "English", "code2": "en", "code3": "eng"}],
+    )
+    monkeypatch.setattr(
+        whisper_mod.path_mappings, "path_replace_instance", lambda p, *_a: p
+    )
+    monkeypatch.setattr(whisper_mod.activity, "register", lambda *_a, **_kw: object())
+    monkeypatch.setattr(
+        whisper_mod.activity, "note_publication", lambda *_a, **_kw: None
+    )
+    monkeypatch.setattr(whisper_mod.jobs_queue, "update_job_progress", _update_progress)
+    monkeypatch.setattr(
+        whisper_mod, "get_profiles_list", lambda **_kw: {"originalFormat": False}
+    )
+    monkeypatch.setattr(
+        whisper_mod,
+        "get_video",
+        lambda path, *_a, **_kw: SimpleNamespace(original_path=path, name=path),
+    )
+    monkeypatch.setattr(whisper_runtime, "whisper_plugin_installed", lambda: True)
+    monkeypatch.setattr(
+        whisper_runtime, "transcribe_video", lambda *_a, **_kw: _sample_srt_result()
+    )
+    monkeypatch.setattr(whisper_mod, "get_subzero_mods", lambda *_a: None)
+    monkeypatch.setattr(whisper_mod, "publication_callback", lambda *_a, **_kw: None)
+
+    class _NoopLock:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_a):
+            return False
+
+    monkeypatch.setattr(
+        whisper_mod, "subtitle_write_locks", lambda *_a, **_kw: _NoopLock()
+    )
+
+    def _fake_save(video, subtitle, *_a, **_kw):
+        del video
+        srt_file.write_bytes(subtitle.content)
+        subtitle.storage_path = str(srt_file)
+        return [subtitle]
+
+    def _fake_process(**_kw):
+        # Simulate user cancelling while post-processing / translation queueing ran
+        cancelled["flag"] = True
+        return SimpleNamespace(
+            path=str(movie_file),
+            language_code="en",
+            provider="whisperai",
+            message="",
+            score=100,
+        )
+
+    monkeypatch.setattr(whisper_mod, "_save_to_disk", _fake_save)
+    monkeypatch.setattr(
+        whisper_mod, "clear_mismatch_after_manual_save", lambda *_a: None
+    )
+    monkeypatch.setattr(whisper_mod, "process_subtitle", _fake_process)
+    monkeypatch.setattr(
+        whisper_mod,
+        "history_log_movie",
+        lambda *a, **kw: history_calls.append((a, kw)),
+    )
+    monkeypatch.setattr(
+        whisper_mod, "send_notifications_movie", lambda *_a, **_kw: None
+    )
+    monkeypatch.setattr(
+        whisper_mod,
+        "store_subtitles_movie",
+        lambda *a, **kw: store_calls.append((a, kw)),
+    )
+    monkeypatch.setattr(whisper_mod, "event_stream", lambda **_kw: None)
+
+    result = whisper_mod.transcribe_item_with_whisper(
+        media_type="movie",
+        radarr_id=77,
+        language="eng",
+        translate=True,
+        job_id=909,
+    )
+
+    assert result is not None
+    assert len(history_calls) == 1
+    assert len(store_calls) == 1

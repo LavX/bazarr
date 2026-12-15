@@ -2,6 +2,7 @@
 # fmt: off
 
 import logging
+from contextlib import nullcontext
 import gc
 import os
 import sys
@@ -562,7 +563,15 @@ def sync_subtitles(video_path,
             if source_version is not None:
                 sync_kwargs['source_version'] = source_version
             try:
-                sync_result = subsync.sync(**sync_kwargs)
+                slot_cm = (
+                    jobs_queue.sync_execution_slot(
+                        job_id=job_id, owns_sync_job=owns_sync_job, cancel=cancel
+                    )
+                    if hasattr(jobs_queue, "sync_execution_slot")
+                    else nullcontext()
+                )
+                with slot_cm:
+                    sync_result = subsync.sync(**sync_kwargs)
                 if sync_result and sync_result.success:
                     if context is not None:
                         _record_sports_sync(subsync, sync_result, context, publication_guard,

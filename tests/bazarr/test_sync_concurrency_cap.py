@@ -164,3 +164,68 @@ def test_subsync_concurrent_syncs_setting_defaults_to_one():
 
     assert isinstance(settings.subsync.concurrent_syncs, int)
     assert settings.subsync.concurrent_syncs >= 1
+
+
+def test_inline_sync_slots_enforce_cap_and_block_queued_sync_admission(monkeypatch):
+    import threading
+    from app.config import settings
+    from app.jobs_queue import JobCancelled, JobsQueue
+
+    monkeypatch.setattr(settings.general, "concurrent_jobs", 4)
+    monkeypatch.setattr(settings.subsync, "concurrent_syncs", 1)
+
+    queue = JobsQueue()
+    first_entered = threading.Event()
+    release_first = threading.Event()
+    second_entered = threading.Event()
+    active = []
+    max_active = [0]
+    lock = threading.Lock()
+
+    def _run_inline(marker, entered_evt, wait_evt=None):
+        with queue.sync_execution_slot(job_id=None, owns_sync_job=False):
+            with lock:
+                active.append(marker)
+                max_active[0] = max(max_active[0], len(active))
+            entered_evt.set()
+            if wait_evt is not None:
+                wait_evt.wait(5)
+            with lock:
+                active.remove(marker)
+
+    t1 = threading.Thread(
+        target=_run_inline, args=("inline1", first_entered, release_first)
+    )
+    t1.start()
+    assert first_entered.wait(5)
+
+    # While an inline sync holds the sole slot, a queued sync job must NOT be admitted.
+    monkeypatch.setattr(jobs_queue_module, "event_stream", lambda **kwargs: None)
+    _add_sync(queue, "queued.srt")
+    queued_sync = queue.jobs_pending_queue[0]
+    with queue._queue_lock:
+        assert queue._sync_lane_has_room() is False
+        assert queue._has_capacity_for(queued_sync) is False
+        assert queue._sync_lane_is_full_only(queued_sync) is True
+
+    # A second inline sync waits until the first releases its slot.
+    t2 = threading.Thread(target=_run_inline, args=("inline2", second_entered, None))
+    t2.start()
+    assert not second_entered.wait(0.2)
+
+    # A third waiting inline sync aborts promptly when cancelled.
+    cancelled_flag = threading.Event()
+    cancelled_flag.set()
+    with pytest.raises(JobCancelled):
+        with queue.sync_execution_slot(
+            job_id=None, owns_sync_job=False, cancel=cancelled_flag.is_set
+        ):
+            pass
+
+    release_first.set()
+    t1.join(5)
+    assert second_entered.wait(5)
+    t2.join(5)
+    assert max_active[0] == 1
+    with queue._queue_lock:
+        assert queue._sync_lane_has_room() is True

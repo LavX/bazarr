@@ -2713,8 +2713,10 @@ def _normalize_indexed_path(path: str) -> str:
 
 
 def _can_prefilter_basename(basename: str) -> bool:
-    return bool(basename) and not any(
-        ch in ("'", '"', "\\") or ord(ch) < 32 for ch in basename
+    return (
+        bool(basename)
+        and repr(basename)[1:-1] == basename
+        and not any(ch in ("'", '"', "\\") or ord(ch) < 32 for ch in basename)
     )
 
 
