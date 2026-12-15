@@ -38,7 +38,7 @@ DEFAULT_OUTPUT = os.path.join(
 
 def _get(url):
     request = urllib.request.Request(
-        url, headers={"User-Agent": "bazarr-tessdata-checksums"}
+        url, headers={"User-Agent": "bazarr-plus-tessdata-checksums"}
     )
     with urllib.request.urlopen(request, timeout=120) as response:
         return response.read()

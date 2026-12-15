@@ -6,7 +6,6 @@ import logging
 import os
 import subliminal
 import zlib
-from subliminal import __short_version__
 from subliminal.refiners.omdb import OMDBClient, refine as refine_orig, Episode, Movie
 from subliminal_patch.http import TimeoutSession
 
@@ -121,5 +120,13 @@ def refine(video, **kwargs):
         video.imdb_id = video.imdb_id.strip()
 
 
-omdb_client = SZOMDBClient(headers={'User-Agent': 'Subliminal/%s' % __short_version__})
+def _default_user_agent():
+    user_agent = os.environ.get("SZ_USER_AGENT")
+    if user_agent:
+        return user_agent
+    version = os.environ.get("BAZARR_VERSION")
+    return f"Bazarr+/{version}" if version else "Bazarr+"
+
+
+omdb_client = SZOMDBClient(headers={"User-Agent": _default_user_agent()})
 subliminal.refiners.omdb.omdb_client = omdb_client

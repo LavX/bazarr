@@ -390,7 +390,7 @@ def _download_verified(
             "archive URL must be HTTPS without embedded credentials"
         )
     request = urllib.request.Request(
-        asset.url, headers={"User-Agent": "Bazarr-Provider-Hub/2"}
+        asset.url, headers={"User-Agent": "Bazarr+-Provider-Hub/2"}
     )
     resolved_opener = opener or _default_opener()
     hasher = hashlib.sha256()
