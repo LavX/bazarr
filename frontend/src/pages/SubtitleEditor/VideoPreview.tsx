@@ -1596,8 +1596,25 @@ const VideoPreview = forwardRef<VideoPreviewHandle, VideoPreviewProps>(
           toggleFullscreen();
         }
       };
+      const handlePointerFocus = (e: MouseEvent) => {
+        const target = e.target as HTMLElement | null;
+        if (
+          target?.closest("button, input, select, textarea, a, [role='slider']")
+        ) {
+          return;
+        }
+        if (document.activeElement !== container) {
+          container.focus({ preventScroll: true });
+        }
+      };
       container.addEventListener("keydown", handleKeyDown);
-      return () => container.removeEventListener("keydown", handleKeyDown);
+      container.addEventListener("mousedown", handlePointerFocus);
+      container.addEventListener("click", handlePointerFocus);
+      return () => {
+        container.removeEventListener("keydown", handleKeyDown);
+        container.removeEventListener("mousedown", handlePointerFocus);
+        container.removeEventListener("click", handlePointerFocus);
+      };
     }, [hasMedia, videoError, togglePlayPause, seekRelative, toggleFullscreen]);
 
     // No media placeholder
@@ -1629,6 +1646,7 @@ const VideoPreview = forwardRef<VideoPreviewHandle, VideoPreviewProps>(
     return (
       <div
         ref={containerRef}
+        tabIndex={-1}
         style={
           isFullscreen
             ? { ...containerStyle, height: "100%", background: "#000" }

@@ -379,6 +379,14 @@ export default function EditableCueTable({
         onSelect(cueIndex);
         onMultiSelect(new Set());
       }
+      const target = e.target as HTMLElement | null;
+      if (
+        !target?.closest("button, input, select, textarea, a") &&
+        gridRef.current &&
+        document.activeElement !== gridRef.current
+      ) {
+        gridRef.current.focus({ preventScroll: true });
+      }
     },
     [selectedIndex, multiSelect, onSelect, onMultiSelect],
   );
@@ -397,6 +405,9 @@ export default function EditableCueTable({
         const next = Math.min(selectedIndex + 1, cues.length - 1);
         onSelect(next);
         onMultiSelect(new Set());
+        if (gridRef.current && document.activeElement !== gridRef.current) {
+          gridRef.current.focus({ preventScroll: true });
+        }
         // Scroll into view
         const mergedIdx = displayRows.findIndex(
           (r) => r.type === "cue" && r.index === next,
@@ -407,6 +418,9 @@ export default function EditableCueTable({
         const prev = Math.max(selectedIndex - 1, 0);
         onSelect(prev);
         onMultiSelect(new Set());
+        if (gridRef.current && document.activeElement !== gridRef.current) {
+          gridRef.current.focus({ preventScroll: true });
+        }
         const mergedIdx = displayRows.findIndex(
           (r) => r.type === "cue" && r.index === prev,
         );

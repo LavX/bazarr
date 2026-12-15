@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import axe from "axe-core";
@@ -121,5 +122,72 @@ describe("SubtitleEditor panel accessibility", () => {
     );
     const editableResults = await axe.run(editableContainer);
     expect(editableResults.violations).toEqual([]);
+  });
+
+  it("keeps EditableCueTable focus in sync with ArrowDown so Enter activates the newly selected cue", async () => {
+    const user = userEvent.setup();
+    const onActivate = vi.fn();
+    const originalOffsetHeight = Object.getOwnPropertyDescriptor(
+      HTMLElement.prototype,
+      "offsetHeight",
+    );
+    const originalOffsetWidth = Object.getOwnPropertyDescriptor(
+      HTMLElement.prototype,
+      "offsetWidth",
+    );
+    Object.defineProperty(HTMLElement.prototype, "offsetHeight", {
+      configurable: true,
+      value: 400,
+    });
+    Object.defineProperty(HTMLElement.prototype, "offsetWidth", {
+      configurable: true,
+      value: 800,
+    });
+
+    function ControlledTable() {
+      const [selectedIndex, setSelectedIndex] = useState(-1);
+      const [multiSelect, setMultiSelect] = useState<Set<number>>(new Set());
+      return (
+        <EditableCueTable
+          cues={sampleCues}
+          selectedIndex={selectedIndex}
+          multiSelect={multiSelect}
+          modifiedCueIds={new Set()}
+          bookmarkedIds={new Set()}
+          warnings={new Map()}
+          ghostCues={[]}
+          onSelect={setSelectedIndex}
+          onMultiSelect={setMultiSelect}
+          onActivate={onActivate}
+          onToggleBookmark={vi.fn()}
+          onCreateFromGap={vi.fn()}
+        />
+      );
+    }
+
+    try {
+      render(<ControlledTable />);
+      const firstCueText = screen.getByText(sampleCues[0].text);
+      await user.click(firstCueText);
+      await user.keyboard("{ArrowDown}{Enter}");
+
+      expect(onActivate).toHaveBeenCalledTimes(1);
+      expect(onActivate).toHaveBeenCalledWith(1);
+    } finally {
+      if (originalOffsetHeight) {
+        Object.defineProperty(
+          HTMLElement.prototype,
+          "offsetHeight",
+          originalOffsetHeight,
+        );
+      }
+      if (originalOffsetWidth) {
+        Object.defineProperty(
+          HTMLElement.prototype,
+          "offsetWidth",
+          originalOffsetWidth,
+        );
+      }
+    }
   });
 });
