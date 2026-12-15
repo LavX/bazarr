@@ -367,7 +367,7 @@ def test_scheduled_job_replaces_source_file_and_preserves_original_history(
 
     upgrade.upgrade_source_subtitles(job_id=10)
 
-    assert asked["min_score"] == 61
+    assert asked["min_score"] == 84
     assert record_rows(world.db) == [
         (history_id, 1, None),
         (history_id + 1, 3, history_id),
@@ -579,7 +579,7 @@ def test_concurrent_source_upgrade_skips_the_same_completed_history_entry(
     monkeypatch.setattr(download, "download_best_subtitles", complete_another_search)
     upgrade.upgrade_source_subtitles(job_id=10)
 
-    assert attempts == [61] and asked["min_score"] == 61
+    assert attempts == [84] and asked["min_score"] == 84
     assert record_rows(world.db) == [(first, 1, None), (first + 1, 3, first)]
     assert destination.read_bytes() == pipeline.CONTENT
     assert [event.subtitle_path for event in world.published] == [str(destination)]

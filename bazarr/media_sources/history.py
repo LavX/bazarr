@@ -229,6 +229,7 @@ def _source_upgrade_query():
             history.video_path,
             history.language,
             history.score,
+            history.score_out_of,
             history.subtitles_path,
             history.upgradedFromId,
             items.created_at,
@@ -325,6 +326,21 @@ def source_subtitle_summary(items):
     }
 
 
+def source_upgrade_minimum_score(kind, current_score, score_out_of):
+    from subtitles.upgrade import upgrade_minimum_score
+
+    if kind == "episode":
+        min_pct = getattr(settings.general, "minimum_score", 0)
+        default_max = MAX_SCORES["episode"]
+    elif kind == "sports_event":
+        min_pct = getattr(settings.general, "minimum_score_sports", 0)
+        default_max = MAX_SCORES["movie"]
+    else:
+        min_pct = getattr(settings.general, "minimum_score_movie", 0)
+        default_max = MAX_SCORES["movie"]
+    return upgrade_minimum_score(current_score, score_out_of, min_pct, default_max)
+
+
 @dataclass(frozen=True)
 class SourceSubtitleUpgrade:
     history_id: int
@@ -354,7 +370,8 @@ class SourceSubtitleUpgrade:
             row.subtitles_path == self.subtitles_path
             and row.language == self.language
             and (row.upgradedFromId or row.id) == self.original_id
-            and int(row.score or 0) + 1 == self.minimum_score
+            and source_upgrade_minimum_score(source.kind, row.score, row.score_out_of)
+            == self.minimum_score
             for row in candidates
         )
 

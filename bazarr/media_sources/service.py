@@ -1527,7 +1527,7 @@ def upgrade_source_subtitle(candidate, job_id, *, expected_subtitle=None):
     from subtitles.tools.subsync_engines import regular_subtitle_version
     from subtitles.upgrade import _is_hi_required, parse_language_string
 
-    from .history import SourceSubtitleUpgrade
+    from .history import SourceSubtitleUpgrade, source_upgrade_minimum_score
 
     try:
         context = resolve_item(candidate.item_id)
@@ -1552,7 +1552,9 @@ def upgrade_source_subtitle(candidate, job_id, *, expected_subtitle=None):
     upgrade = SourceSubtitleUpgrade(
         history_id=candidate.id,
         original_id=candidate.upgradedFromId or candidate.id,
-        minimum_score=int(candidate.score or 0) + 1,
+        minimum_score=source_upgrade_minimum_score(
+            context.kind, candidate.score, candidate.score_out_of
+        ),
         language=candidate.language,
         subtitles_path=candidate.subtitles_path,
         subtitle_version=version,

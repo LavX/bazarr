@@ -2718,8 +2718,11 @@ def save_subtitles(file_path, subtitles, single=False, directory=None, chmod=Non
             getattr(subtitle, 'hearing_impaired_verifiable', False) is True
             and getattr(subtitle, '_reported_hearing_impaired', None) is False
         )
+        # Forced subtitles are never tagged HI: their bracketed cues and lyrics are not HI markers, and
+        # a .hi tag would make the upgrade job treat them as normal subtitles.
         if (not reports_verified_non_hi and subtitle.text and subtitle.format == 'srt' and (hasattr(subtitle.language, 'hi') and
                                                             not subtitle.language.hi) and
+                not getattr(subtitle.language, 'forced', False) and
                 parse_for_hi_regex(subtitle_text=subtitle.text, alpha3_language=subtitle.language.alpha3 if
                                    (hasattr(subtitle, 'language') and hasattr(subtitle.language, 'alpha3')) else None)):
             subtitle.language.hi = True

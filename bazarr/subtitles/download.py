@@ -78,7 +78,6 @@ def generate_subtitles(path, languages, audio_language, sceneName, title, media_
         return None
     original_format = profile['originalFormat']
     wanted_profile = deepcopy(profile) if source_wanted_stamp is not None else None
-    hi_required = "force HI" if all([x.hi for x in language_set]) else "don't prefer"
 
     try:
         video_extra = {} if source is None else {'source': source}
@@ -139,6 +138,7 @@ def generate_subtitles(path, languages, audio_language, sceneName, title, media_
             # badge while the language is in fact still missing.
             languages_that_landed = []
             for language in language_set:
+                hi_required = "force HI" if language.hi else "don't prefer"
                 # The saver may adjust the provider's HI flag. Keep the originally requested variant.
                 source_language = Language.rebuild(language) if source is not None else None
                 # confirm if language is still missing or if cutoff has been reached
@@ -286,9 +286,13 @@ def generate_subtitles(path, languages, audio_language, sceneName, title, media_
                                                                  formats=subtitle_formats,
                                                                  path_decoder=force_unicode,
                                                                  **{writer_arg: writer})
-                                if is_upgrade and source_upgrade is None and previous_subtitles_to_delete and written_paths and (
-                                        os.path.normcase(os.path.realpath(previous_subtitles_to_delete)) not in
-                                        {os.path.normcase(os.path.realpath(written)) for written in written_paths}):
+                                written_subtitles = [saved for saved in saved_subtitles if saved.storage_path in written_paths]
+                                if _should_remove_superseded_subtitle(
+                                        is_upgrade=is_upgrade,
+                                        source_upgrade=source_upgrade,
+                                        previous_path=previous_subtitles_to_delete,
+                                        written_paths=written_paths,
+                                        written_subtitles=written_subtitles):
                                     try:
                                         with subtitle_mutation(path, previous_subtitles_to_delete, **owner_kwargs):
                                             os.remove(previous_subtitles_to_delete)
@@ -296,7 +300,7 @@ def generate_subtitles(path, languages, audio_language, sceneName, title, media_
                                     except OSError:
                                         logging.exception('BAZARR unable to remove superseded subtitle: %s',
                                                           previous_subtitles_to_delete)
-                                saved_subtitles = [saved for saved in saved_subtitles if saved.storage_path in written_paths]
+                                saved_subtitles = written_subtitles
 
                         except (SourceMissingLanguagesUnavailable, SourceUpgradeHistoryFailed):
                             # Unverified source admission or an unavailable History write must fail the job.
@@ -384,6 +388,27 @@ def _get_language_obj(languages):
         language_set.add(lang_obj)
 
     return language_set
+
+
+def _is_forced_subtitle_path(path):
+    return os.path.splitext(os.path.splitext(path)[0])[1].lower() == '.forced'
+
+
+def _should_remove_superseded_subtitle(*, is_upgrade, source_upgrade, previous_path, written_paths, written_subtitles):
+    """Decide whether an arr upgrade should delete the previous subtitle file.
+
+    A file tagged ``.forced`` is never deleted by a non-forced replacement so an upgrade cannot
+    swap a forced subtitle for a normal one and trigger a download loop.
+    """
+    if not (is_upgrade and source_upgrade is None and previous_path and written_paths):
+        return False
+    if os.path.normcase(os.path.realpath(previous_path)) in {
+            os.path.normcase(os.path.realpath(written)) for written in written_paths}:
+        return False
+    if _is_forced_subtitle_path(previous_path) and not any(
+            getattr(getattr(subtitle, 'language', None), 'forced', False) for subtitle in written_subtitles):
+        return False
+    return True
 
 
 def _retain_hash_match_fields(subtitle):
@@ -522,7 +547,13 @@ def _write_source_download(video_path, destination, content, *, source, language
 
     same_destination = old_path is not None and os.path.normcase(os.path.realpath(old_path)) == (
         os.path.normcase(os.path.realpath(destination)))
-    remove_previous = old_path is not None and not same_destination
+    old_is_forced = old_path is not None and _is_forced_subtitle_path(old_path)
+    replacement_is_forced = bool(getattr(getattr(selected_subtitle, 'language', None), 'forced', False))
+    remove_previous = (
+        old_path is not None
+        and not same_destination
+        and not (old_is_forced and not replacement_is_forced)
+    )
     registry_destination = destination
     if old_path is not None and os.path.dirname(old_path) != os.path.dirname(video_path):
         registry_destination = old_path
