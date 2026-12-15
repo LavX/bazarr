@@ -1594,10 +1594,9 @@ def normalize_trusted_proxy(value, *, default="127.0.0.1"):
             return "*"
         if len(entries) > 1:
             logging.warning(
-                "general.trusted_proxy lists %d addresses; only %r is trusted. "
+                "general.trusted_proxy lists %d addresses; only the first address is trusted. "
                 "Set a single address or '*'.",
                 len(entries),
-                entries[0],
             )
         return entries[0]
     text = str(value).strip()
