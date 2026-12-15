@@ -543,6 +543,9 @@ describe("WhisperAI per-item controls", () => {
       http.get("/api/sources/groups/9/items", () =>
         HttpResponse.json({ data: [], total: 0 }),
       ),
+      http.get("/api/sources/groups/9/history", () =>
+        HttpResponse.json({ data: [], total: 0 }),
+      ),
       http.get("/api/sources/items", () =>
         HttpResponse.json({ data: [], total: 0 }),
       ),

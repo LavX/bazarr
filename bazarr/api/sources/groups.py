@@ -1,13 +1,16 @@
 # coding=utf-8
 
+import ast
+import json
 import os
 
 from flask import request
-from flask_restx import Namespace, Resource
+from flask_restx import Namespace, Resource, marshal
 import sqlalchemy as sa
 
 from media_sources import identify, overrides, repository, service
 from media_sources.db import handle
+from media_sources.history_rows import group_history, source_history_fields
 from media_sources.indexer import effective_profile_id
 from media_sources.service import SourceError
 
@@ -43,10 +46,71 @@ def _group_path(row):
     return None
 
 
+def _parse_list(text):
+    if not text:
+        return []
+    try:
+        value = json.loads(text)
+    except json.JSONDecodeError:
+        try:
+            value = ast.literal_eval(text)
+        except (ValueError, SyntaxError):
+            return []
+    return value if isinstance(value, list) else []
+
+
+def _group_summary(row):
+    is_league = row.kind == "league"
+    file_key = "event_file_count" if is_league else "episode_file_count"
+    missing_key = "event_missing_count" if is_league else "episode_missing_count"
+    items_table = repository.Items
+    if items_table is None:
+        return {
+            file_key: 0,
+            missing_key: 0,
+            "audio_language": [],
+        }
+    items = items_table.c
+    item_kind = "sports_event" if is_league else "episode"
+    rows = (
+        handle()
+        .execute(
+            sa.select(items.audio_language, items.missing_subtitles).where(
+                repository.group_item_scope(row.id),
+                items.source_id == row.source_id,
+                items.library_id == row.library_id,
+                items.kind == item_kind,
+                items.server_missing == 0,
+            )
+        )
+        .all()
+    )
+    missing_count = 0
+    audios = []
+    seen_audio = set()
+    for item in rows:
+        missing_count += len(_parse_list(item.missing_subtitles))
+        for entry in _parse_list(item.audio_language):
+            name = (
+                entry.get("name")
+                if isinstance(entry, dict)
+                else (str(entry) if entry else None)
+            )
+            if name and name not in seen_audio:
+                seen_audio.add(name)
+                audios.append(name)
+    return {
+        file_key: len(rows),
+        missing_key: missing_count,
+        "audio_language": audios,
+    }
+
+
 def group_to_dict(row):
     library = repository.get_library(row.library_id)
     if library is not None and library.source_id != row.source_id:
         library = None
+    summary = _group_summary(row) if row.kind in ("show", "league") else {}
     return {
         "id": row.id,
         "source_id": row.source_id,
@@ -72,6 +136,7 @@ def group_to_dict(row):
         "resolution_note": row.resolution_note,
         "effective_profile_id": effective_profile_id(row, library=library),
         "path": _group_path(row),
+        **summary,
     }
 
 
@@ -159,3 +224,24 @@ class SourceLeagueItems(Resource):
         )
         data = [_item_detail(item, group, library) for item in rows]
         return {"data": data, "total": len(data)}
+
+
+@api_ns_sources_groups.route("sources/groups/<int:group_id>/history")
+class SourceGroupHistory(Resource):
+    @authenticate
+    @api_ns_sources_groups.response(404, "No such group")
+    def get(self, group_id):
+        """Return subtitle history for all live items in a source show or league."""
+        group = repository.get_group(group_id)
+        kind = request.args.get("kind")
+        if (
+            group is None
+            or group.kind not in ("show", "league")
+            or (kind is not None and group.kind != kind)
+        ):
+            return {"error": "not_found"}, 404
+        result = group_history(handle(), group, include_embedded=True)
+        return {
+            "data": marshal(result["data"], source_history_fields),
+            "total": result["total"],
+        }

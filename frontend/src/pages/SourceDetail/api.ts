@@ -44,6 +44,7 @@ export interface SourceGroup {
   year: string | null;
   poster: string | null;
   imdb_id: string | null;
+  tmdb_id?: string | null;
   profile_id: number | null;
   effective_profile_id?: number | null;
   whisper_fallback?: boolean | null;
@@ -52,6 +53,30 @@ export interface SourceGroup {
   identity_state: string;
   identity_candidates: IdentityCandidate[];
   path?: string;
+  episode_file_count?: number;
+  episode_missing_count?: number;
+  event_file_count?: number;
+  event_missing_count?: number;
+  audio_language?: (string | null)[];
+}
+
+export interface SourceTmdbMetadata {
+  poster_url?: string | null;
+  backdrop_url?: string | null;
+  overview?: string | null;
+}
+
+export interface SourceGroupHistoryRow {
+  item_id: number | null;
+  history_id: number;
+  action: number;
+  language: Language.Info | null;
+  provider: string | null;
+  score: string | null;
+  matches: string[];
+  dont_matches: string[];
+  timestamp_iso?: string | null;
+  subtitles_path: string | null;
 }
 
 export interface SourceItem extends Omit<SourceGroup, "kind"> {
@@ -196,6 +221,18 @@ class SourceDetailApi extends BaseApi {
       signal,
     );
     return { ...page, data: page.data.map(normalizeSourceItem) };
+  }
+
+  async groupHistory(
+    id: number,
+    signal?: AbortSignal,
+    kind: SourceGroup["kind"] = "show",
+  ) {
+    const result = await this.get<{
+      data: SourceGroupHistoryRow[];
+      total: number;
+    }>(`/groups/${id}/history`, { kind }, signal);
+    return result.data ?? [];
   }
 
   async requireCurrentItem(
@@ -506,15 +543,74 @@ export function useSourceLeagueEvents(id: number) {
   });
 }
 
-export function useSourceEpisodes(id: number, page: number) {
+export function useSourceEpisodesAll(id: number) {
   return useQuery({
-    queryKey: [...sourceDetailKeys.episodes(id), page],
+    queryKey: [...sourceDetailKeys.episodes(id), "all"],
     queryFn: ({ signal }) =>
-      withInlineErrors(() =>
-        sourceDetailApi.episodes(id, (page - 1) * 50, 50, signal),
-      ),
+      withInlineErrors(() => sourceDetailApi.episodes(id, 0, -1, signal, true)),
     enabled: Number.isSafeInteger(id) && id > 0,
     placeholderData: undefined,
+    retry: false,
+  });
+}
+
+export function useSourceGroupHistory(
+  id: number,
+  kind: SourceGroup["kind"] = "show",
+) {
+  return useQuery({
+    queryKey: [...sourceDetailKeys.group(id, kind), "history"],
+    queryFn: async ({ signal }) => {
+      try {
+        return await withInlineErrors(() =>
+          sourceDetailApi.groupHistory(id, signal, kind),
+        );
+      } catch {
+        return [] as SourceGroupHistoryRow[];
+      }
+    },
+    enabled: Number.isSafeInteger(id) && id > 0,
+    placeholderData: undefined,
+    retry: false,
+  });
+}
+
+class DiscoverMetadataReader extends BaseApi {
+  constructor() {
+    super("/discover/metadata");
+  }
+
+  async details(kind: "show" | "movie", tmdbId: string, signal?: AbortSignal) {
+    const segment = kind === "show" ? "shows" : "movies";
+    const result = await this.get<{ data?: { item?: SourceTmdbMetadata } }>(
+      `/${segment}/${encodeURIComponent(tmdbId)}`,
+      undefined,
+      signal,
+    );
+    return result?.data?.item ?? null;
+  }
+}
+
+const discoverMetadataReader = new DiscoverMetadataReader();
+
+export function useSourceTmdbMetadata(
+  kind: "show" | "movie",
+  tmdbId?: string | null,
+) {
+  return useQuery({
+    queryKey: ["source-tmdb-metadata", kind, tmdbId],
+    queryFn: async ({ signal }) => {
+      if (!tmdbId) return null;
+      try {
+        return await withInlineErrors(() =>
+          discoverMetadataReader.details(kind, tmdbId, signal),
+        );
+      } catch {
+        return null;
+      }
+    },
+    enabled: Boolean(tmdbId),
+    staleTime: 30 * 60 * 1000,
     retry: false,
   });
 }
