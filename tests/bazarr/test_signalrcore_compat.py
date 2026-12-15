@@ -6,13 +6,20 @@ from threading import Event, Thread, current_thread
 from time import monotonic
 from unittest.mock import MagicMock, patch
 
+import pytest
+import requests
 import signalrcore
+from signalrcore.hub.errors import HubError, UnAuthorizedHubError
 from signalrcore.transport.base_transport import TransportState
 from signalrcore.transport.reconnection import RawReconnectionHandler
 from signalrcore.transport.websockets.websocket_client import WebSocketClient
 from signalrcore.transport.websockets.websocket_transport import WebsocketTransport
 
-from app.signalrcore_compat import build_signalr_connection, patch_signalrcore_stop
+from app.signalrcore_compat import (
+    NEGOTIATE_TIMEOUT,
+    build_signalr_connection,
+    patch_signalrcore_stop,
+)
 
 
 def _make_transport(state=TransportState.disconnected, ws=None):
@@ -701,3 +708,87 @@ def test_signalrcore_backoff_restarts_once_the_handshake_completes():
     transport._set_state(TransportState.connected)
 
     assert transport.reconnection_handler.next() == 5
+
+
+def _negotiate_payload(connection_id="conn-123"):
+    return {
+        "negotiateVersion": 0,
+        "connectionId": connection_id,
+        "availableTransports": [
+            {"transport": "WebSockets", "transferFormats": ["Text", "Binary"]}
+        ],
+    }
+
+
+def test_signalrcore_negotiate_sends_bounded_timeout():
+    patch_signalrcore_stop()
+    assert NEGOTIATE_TIMEOUT == (10, 30)
+
+    transport = WebsocketTransport(
+        url="http://sonarr:8989/signalr/messages?access_token=key",
+        headers={"User-Agent": "Bazarr-Test"},
+    )
+    response = MagicMock(status_code=200)
+    response.json.return_value = _negotiate_payload("cid-42")
+
+    with patch("app.signalrcore_compat.requests.post", return_value=response) as post:
+        negotiated = transport.negotiate()
+
+    assert negotiated.get_id() == "cid-42"
+    assert transport.connection_id == "cid-42"
+    assert "id=cid-42" in transport.url
+    assert post.call_args.kwargs["timeout"] == (10, 30)
+    assert post.call_args.args[0] == (
+        "http://sonarr:8989/signalr/messages/negotiate?access_token=key"
+    )
+
+
+def test_signalrcore_hub_connection_negotiate_uses_bounded_timeout_and_ssl_verify():
+    patch_signalrcore_stop()
+    connection = build_signalr_connection(
+        "https://radarr:7878/signalr/messages?access_token=my%2Bkey",
+        {"User-Agent": "Bazarr-Test"},
+    )
+    response = MagicMock(status_code=200)
+    response.json.return_value = _negotiate_payload("cid-99")
+
+    with patch("app.signalrcore_compat.requests.post", return_value=response) as post:
+        negotiated = connection._negotiate()
+
+    assert negotiated.get_id() == "cid-99"
+    assert post.call_args.kwargs["timeout"] == (10, 30)
+    assert post.call_args.kwargs["verify"] is False
+
+
+@pytest.mark.parametrize(
+    "error",
+    [requests.exceptions.ReadTimeout, requests.exceptions.ConnectTimeout],
+)
+def test_signalrcore_negotiate_timeout_raises_connection_error(error):
+    patch_signalrcore_stop()
+    transport = WebsocketTransport(
+        url="http://sonarr:8989/signalr/messages?access_token=key",
+        headers={},
+    )
+
+    with patch("app.signalrcore_compat.requests.post", side_effect=error("hub silent")):
+        with pytest.raises(requests.exceptions.ConnectionError, match="timed out"):
+            transport.negotiate()
+
+
+def test_signalrcore_negotiate_raises_hub_errors_on_non_200_status():
+    patch_signalrcore_stop()
+    transport = WebsocketTransport(
+        url="http://sonarr:8989/signalr/messages?access_token=key",
+        headers={},
+    )
+
+    unauth = MagicMock(status_code=401)
+    with patch("app.signalrcore_compat.requests.post", return_value=unauth):
+        with pytest.raises(UnAuthorizedHubError):
+            transport.negotiate()
+
+    bad_gateway = MagicMock(status_code=502)
+    with patch("app.signalrcore_compat.requests.post", return_value=bad_gateway):
+        with pytest.raises(HubError):
+            transport.negotiate()

@@ -32,6 +32,7 @@ def strtobool(val):
 
 no_update = os.environ.get("NO_UPDATE", "false").strip() == "true"
 no_cli = os.environ.get("NO_CLI", "false").strip() == "true"
+no_signalr = os.environ.get("NO_SIGNALR", "false").strip().lower() == "true"
 
 parser = argparse.ArgumentParser()
 
@@ -114,12 +115,13 @@ parser.add_argument(
 )
 parser.add_argument(
     "--no-signalr",
-    default=False,
+    default=no_signalr,
     type=bool,
     const=True,
     metavar="BOOL",
     nargs="?",
-    help="Disable SignalR connections to Sonarr and/or Radarr (default: False)",
+    help="Disable SignalR connections to Sonarr and Radarr (default: False). "
+    "Can also be set with the NO_SIGNALR=true environment variable.",
 )
 parser.add_argument(
     "--create-db-revision",

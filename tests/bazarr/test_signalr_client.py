@@ -1068,3 +1068,348 @@ def test_a_queued_series_refresh_for_a_disabled_instance_touches_nothing(
     assert "unknown or disabled instance" in caplog.text, (
         "the skipped event was not reported"
     )
+
+
+@pytest.mark.parametrize(
+    ("client_cls", "kind", "url_fn_name"),
+    [
+        (signalr_client.SonarrSignalrClient, "sonarr", "url_sonarr"),
+        (signalr_client.RadarrSignalrClient, "radarr", "url_radarr"),
+    ],
+    ids=["sonarr", "radarr"],
+)
+@pytest.mark.parametrize("arr_instance_id", [None, 7], ids=["scalar", "instance"])
+def test_signalr_configure_url_encodes_special_character_api_key(
+    monkeypatch, client_cls, kind, url_fn_name, arr_instance_id
+):
+    special_key = "ab+cd/ef=gh&ij#kl?mn%op qr"
+    expected_encoded = "ab%2Bcd%2Fef%3Dgh%26ij%23kl%3Fmn%25op%20qr"
+    built_urls = []
+
+    if arr_instance_id is None:
+        monkeypatch.setattr(signalr_client, url_fn_name, lambda: "http://arr:8989")
+        monkeypatch.setattr(
+            getattr(signalr_client.settings, kind), "apikey", special_key
+        )
+    else:
+        arr = types.SimpleNamespace(
+            base_url=lambda: "http://arr:8989", api_key=special_key
+        )
+        monkeypatch.setattr(
+            signalr_client, "client_for_instance", lambda db, instance_id: arr
+        )
+
+    monkeypatch.setattr(
+        signalr_client,
+        "build_signalr_connection",
+        lambda url, headers: (built_urls.append(url), _CallbackConnection())[1],
+    )
+
+    client = client_cls(arr_instance_id)
+    assert client.configure() is True
+    assert built_urls == [
+        f"http://arr:8989/signalr/messages?access_token={expected_encoded}"
+    ]
+
+    # Encoded access_token values must still be redacted in start failure logs.
+    err = SocketHandshakeError(f"GET {built_urls[0]}&id=1 rejected")
+    summary = signalr_client._start_error_summary(err)
+    assert expected_encoded not in summary
+    assert "access_token=(removed)" in summary
+
+
+@pytest.mark.parametrize(
+    ("client_cls", "kind"),
+    [
+        (signalr_client.SonarrSignalrClient, "sonarr"),
+        (signalr_client.RadarrSignalrClient, "radarr"),
+    ],
+    ids=["sonarr", "radarr"],
+)
+def test_signalr_restart_stops_previous_connection_even_when_disconnected(
+    monkeypatch, client_cls, kind
+):
+    """A disconnected connection can still hold a reconnect or keep-alive loop
+    with the old API key, so restart() must stop it regardless of state."""
+    monkeypatch.setattr(signalr_client.settings.general, f"use_{kind}", True)
+    monkeypatch.setattr(signalr_client.args, "no_signalr", False)
+    client = client_cls()
+    previous = _FakeConnection()
+    previous.transport = _FakeTransport(4)
+    client.connection = previous
+    client.connected = True
+
+    started = []
+    monkeypatch.setattr(client, "start", lambda: started.append(True))
+
+    client.restart()
+
+    assert previous.stops == 1
+    assert client.connected is False
+    assert started == [True]
+
+
+@pytest.mark.parametrize(
+    ("client_cls", "kind"),
+    [
+        (signalr_client.SonarrSignalrClient, "sonarr"),
+        (signalr_client.RadarrSignalrClient, "radarr"),
+    ],
+    ids=["sonarr", "radarr"],
+)
+def test_signalr_restart_continues_when_stopping_previous_connection_raises(
+    monkeypatch, client_cls, kind
+):
+    monkeypatch.setattr(signalr_client.settings.general, f"use_{kind}", True)
+    monkeypatch.setattr(signalr_client.args, "no_signalr", False)
+    client = client_cls()
+
+    class _FailingStopConnection(_FakeConnection):
+        def stop(self):
+            self.stops += 1
+            raise RuntimeError("socket already gone")
+
+    previous = _FailingStopConnection()
+    previous.transport = _FakeTransport(4)
+    client.connection = previous
+
+    started = []
+    monkeypatch.setattr(client, "start", lambda: started.append(True))
+
+    client.restart()
+
+    assert previous.stops == 1
+    assert client.connected is False
+    assert started == [True]
+
+
+@pytest.mark.parametrize(
+    ("client_cls", "kind"),
+    [
+        (signalr_client.SonarrSignalrClient, "sonarr"),
+        (signalr_client.RadarrSignalrClient, "radarr"),
+    ],
+    ids=["sonarr", "radarr"],
+)
+def test_signalr_restart_rotates_credentials_across_multiple_instances(
+    monkeypatch, client_cls, kind
+):
+    """Rotating API keys across multiple Arr instances stops every old client
+    and configures fresh connections with the newly encoded keys."""
+    keys_by_instance = {1: "old+key/1", 2: "old+key/2"}
+    built = []
+
+    class _ImmediateThread:
+        def __init__(self, target):
+            self._target = target
+            self.daemon = False
+
+        def start(self):
+            self._target()
+
+    monkeypatch.setattr(signalr_client.settings.general, f"use_{kind}", True)
+    monkeypatch.setattr(signalr_client.args, "no_signalr", False)
+    monkeypatch.setattr(
+        signalr_client,
+        "_enabled_instances",
+        lambda _k: [types.SimpleNamespace(id=1), types.SimpleNamespace(id=2)],
+    )
+    monkeypatch.setattr(
+        signalr_client,
+        "client_for_instance",
+        lambda _db, inst_id: types.SimpleNamespace(
+            base_url=lambda i=inst_id: f"http://arr-{i}:8989",
+            api_key=keys_by_instance[inst_id],
+        ),
+    )
+    if kind == "sonarr":
+        monkeypatch.setattr(
+            signalr_client,
+            "_instance_sonarr_signalr_core_support_state",
+            lambda _inst_id: (True, "4.0.0"),
+        )
+    monkeypatch.setattr(signalr_client, "event_stream", lambda **kwargs: None)
+    monkeypatch.setattr(signalr_client.settings.sonarr, "series_sync_on_live", False)
+    monkeypatch.setattr(signalr_client.settings.radarr, "movies_sync_on_live", False)
+
+    def fake_build(url, headers):
+        conn = _CallbackConnection()
+        built.append((url, conn))
+        return conn
+
+    monkeypatch.setattr(signalr_client, "build_signalr_connection", fake_build)
+    monkeypatch.setattr(signalr_client.threading, "Thread", _ImmediateThread)
+
+    singleton = client_cls()
+    extras = []
+    monkeypatch.setattr(signalr_client, f"{kind}_signalr_client", singleton)
+    monkeypatch.setattr(signalr_client, f"_{kind}_signalr_clients", extras)
+
+    restart_fn = getattr(signalr_client, f"restart_{kind}_signalr")
+    restart_fn()
+    first_conns = [conn for _, conn in built]
+    assert [url for url, _ in built] == [
+        "http://arr-1:8989/signalr/messages?access_token=old%2Bkey%2F1",
+        "http://arr-2:8989/signalr/messages?access_token=old%2Bkey%2F2",
+    ]
+    assert all(c.stops == 0 for c in first_conns)
+
+    keys_by_instance[1] = "new&key=1"
+    keys_by_instance[2] = "new#key?2"
+    built.clear()
+
+    restart_fn()
+
+    assert all(c.stops >= 1 for c in first_conns)
+    assert [url for url, _ in built] == [
+        "http://arr-1:8989/signalr/messages?access_token=new%26key%3D1",
+        "http://arr-2:8989/signalr/messages?access_token=new%23key%3F2",
+    ]
+    assert singleton.connection is built[0][1]
+    assert extras[0].connection is built[1][1]
+
+
+@pytest.mark.parametrize(
+    ("client_cls", "kind"),
+    [
+        (signalr_client.SonarrSignalrClient, "sonarr"),
+        (signalr_client.RadarrSignalrClient, "radarr"),
+    ],
+    ids=["sonarr", "radarr"],
+)
+def test_signalr_start_and_restart_do_not_connect_when_no_signalr_enabled(
+    monkeypatch, client_cls, kind
+):
+    monkeypatch.setattr(signalr_client.args, "no_signalr", True)
+    monkeypatch.setattr(signalr_client.settings.general, f"use_{kind}", True)
+
+    client = client_cls()
+    client.connected = True
+    configure_calls = []
+    monkeypatch.setattr(client, "configure", lambda: configure_calls.append(True))
+
+    client.start()
+    assert configure_calls == []
+    assert client.connected is False
+
+    previous = _FakeConnection()
+    previous.transport = _FakeTransport(4)
+    client.connection = previous
+    client.connected = True
+    started = []
+    monkeypatch.setattr(client, "start", lambda: started.append(True))
+
+    client.restart()
+    assert previous.stops == 1
+    assert started == []
+    assert client.connected is False
+
+
+@pytest.mark.parametrize("kind", ["sonarr", "radarr"])
+def test_restart_kind_stops_clients_and_does_not_start_when_no_signalr_enabled(
+    monkeypatch, kind
+):
+    class _RecordingClient:
+        def __init__(self):
+            self.connected = True
+            self.idle = False
+            self.stopped = False
+
+        def stop(self):
+            self.connected = False
+            self.stopped = True
+
+    singleton = _RecordingClient()
+    extra = _RecordingClient()
+    extras = [extra]
+    monkeypatch.setattr(signalr_client, f"{kind}_signalr_client", singleton)
+    monkeypatch.setattr(signalr_client, f"_{kind}_signalr_clients", extras)
+    monkeypatch.setattr(signalr_client.settings.general, f"use_{kind}", True)
+    monkeypatch.setattr(signalr_client.args, "no_signalr", True)
+
+    getattr(signalr_client, f"restart_{kind}_signalr")()
+
+    assert singleton.stopped is True
+    assert extra.stopped is True
+    assert extras == []
+
+    # Direct start_sonarr_signalr / start_radarr_signalr is also guarded.
+    assert getattr(signalr_client, f"start_{kind}_signalr")() == []
+
+
+def test_no_signalr_env_var_sets_args_no_signalr():
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    repo_root = Path(__file__).resolve().parents[2]
+    env = os.environ.copy()
+    env["PYTHONPATH"] = str(repo_root / "bazarr")
+    env["NO_CLI"] = "true"
+
+    def probe(no_signalr_env=None):
+        run_env = env.copy()
+        if no_signalr_env is None:
+            run_env.pop("NO_SIGNALR", None)
+        else:
+            run_env["NO_SIGNALR"] = no_signalr_env
+        out = subprocess.check_output(
+            [
+                sys.executable,
+                "-c",
+                "from app.get_args import args; print(bool(args.no_signalr))",
+            ],
+            env=run_env,
+            text=True,
+        ).strip()
+        return out == "True"
+
+    assert probe(None) is False
+    assert probe("false") is False
+    assert probe("true") is True
+    assert probe("TRUE") is True
+
+
+def test_badges_report_off_when_no_signalr_and_preserve_multi_instance_states(
+    schema_session, monkeypatch
+):
+    from flask import Flask
+
+    from api.badges import badges
+    from sportarr import workflows
+
+    monkeypatch.setattr(badges, "database", schema_session)
+    monkeypatch.setattr(badges, "get_throttled_providers", lambda: {})
+    monkeypatch.setattr(badges, "get_health_issues", lambda: [])
+    monkeypatch.setattr(badges, "get_all_announcements", lambda: [])
+    monkeypatch.setattr(badges, "all_sportarr_sse_connected", lambda: True)
+    monkeypatch.setattr(workflows, "wanted_badge", lambda session: 0)
+
+    def fetch():
+        with Flask(__name__).test_request_context("/api/badges"):
+            return badges.Badges.get.__wrapped__(badges.Badges())
+
+    # NO_SIGNALR enabled -> both badges are OFF regardless of show_live_badge or client state.
+    monkeypatch.setattr(badges.args, "no_signalr", True)
+    monkeypatch.setattr(badges.settings.general, "show_live_badge", False)
+    monkeypatch.setattr(badges, "all_sonarr_signalr_connected", lambda: False)
+    monkeypatch.setattr(badges, "all_radarr_signalr_connected", lambda: True)
+    off_result = fetch()
+    assert off_result["sonarr_signalr"] == "OFF"
+    assert off_result["radarr_signalr"] == "OFF"
+
+    # NO_SIGNALR disabled -> multi-instance all_*_signalr_connected() drives LIVE / DOWN.
+    monkeypatch.setattr(badges.args, "no_signalr", False)
+    monkeypatch.setattr(badges.settings.general, "show_live_badge", True)
+    monkeypatch.setattr(badges, "all_sonarr_signalr_connected", lambda: True)
+    monkeypatch.setattr(badges, "all_radarr_signalr_connected", lambda: False)
+    mixed_result = fetch()
+    assert mixed_result["sonarr_signalr"] == "LIVE"
+    assert mixed_result["radarr_signalr"] == "DOWN"
+
+    # show_live_badge disabled hides LIVE while keeping DOWN visible.
+    monkeypatch.setattr(badges.settings.general, "show_live_badge", False)
+    hidden_live_result = fetch()
+    assert hidden_live_result["sonarr_signalr"] == ""
+    assert hidden_live_result["radarr_signalr"] == "DOWN"

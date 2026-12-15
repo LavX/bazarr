@@ -1,12 +1,23 @@
+import base64
+import copy
+import os
 import socket
+import ssl
 import threading
 import time
+
+import requests
 
 
 # Seconds to wait before each reconnect attempt. The last value repeats, so an
 # arr that stays down is retried every 30s without hammering it, while one that
 # comes back is picked up within seconds.
 RECONNECT_INTERVALS = (5, 10, 15, 30)
+
+# (connect, read) timeouts in seconds for the negotiate request, so a hub that
+# accepts the TCP connection but never answers cannot block startup or reconnect
+# forever.
+NEGOTIATE_TIMEOUT = (10, 30)
 
 
 def _make_reconnection_handler(intervals=RECONNECT_INTERVALS):
@@ -183,6 +194,123 @@ def patch_signalrcore_reconnect():
         WebsocketTransport.deferred_reconnect = deferred_reconnect
 
 
+def _skip_negotiation_response(url, headers):
+    from signalrcore.hub.negotiation import AvailableTransport, NegotiateResponse
+    from signalrcore.types import (
+        DEFAULT_ENCODING,
+        HttpTransportType,
+        HubProtocolEncoding,
+    )
+
+    key = base64.b64encode(os.urandom(16)).decode(DEFAULT_ENCODING)
+    return (
+        url,
+        headers,
+        NegotiateResponse(
+            negotiate_version=0,
+            connection_id=key,
+            access_token=None,
+            url=url,
+            available_transports=[
+                AvailableTransport(
+                    HttpTransportType.web_sockets,
+                    transfer_formats=[
+                        HubProtocolEncoding.text,
+                        HubProtocolEncoding.binary,
+                    ],
+                )
+            ],
+        ),
+    )
+
+
+def _post_negotiate(negotiate_url, headers, proxies, ssl_context):
+    verify_ssl = (
+        True if ssl_context is None else ssl_context.verify_mode != ssl.CERT_NONE
+    )
+    try:
+        return requests.post(
+            negotiate_url,
+            headers=headers,
+            proxies=proxies or None,
+            verify=verify_ssl,
+            timeout=NEGOTIATE_TIMEOUT,
+        )
+    except requests.exceptions.Timeout as ex:
+        # Raised as ConnectionError so callers that retry on connection
+        # failures keep retrying.
+        raise requests.exceptions.ConnectionError(
+            f"SignalR negotiate timed out: {ex}"
+        ) from ex
+
+
+def _parse_negotiate_response(handler, response, headers):
+    from signalrcore.helpers import Helpers
+    from signalrcore.hub.errors import HubError, UnAuthorizedHubError
+    from signalrcore.hub.negotiation import AzureResponse, NegotiateResponse
+
+    status_code = response.status_code
+    handler.logger.debug("Negotiate response status code %s", status_code)
+    if status_code == 401:
+        raise UnAuthorizedHubError()
+    if status_code != 200:
+        raise HubError(status_code)
+
+    data = response.json()
+    handler.logger.debug("Negotiate response %s", data)
+    is_dict = isinstance(data, dict)
+    if is_dict and data.get("error") is not None:
+        raise HubError(data["error"])
+
+    is_azure = is_dict and "url" in data and "accessToken" in data
+    negotiate_response = (
+        AzureResponse.from_dict(data) if is_azure else NegotiateResponse.from_dict(data)
+    )
+
+    url = handler.url
+    if is_dict and "connectionId" in data:
+        url = Helpers.encode_connection_id(
+            handler.url, negotiate_response.connection_id
+        )
+
+    if is_azure:
+        handler.logger.debug("Azure url, reformat headers, token and url %s", data)
+        url = (
+            negotiate_response.url
+            if negotiate_response.url.startswith("ws")
+            else Helpers.http_to_websocket(negotiate_response.url)
+        )
+        headers = {"Authorization": "Bearer " + negotiate_response.access_token}
+
+    return url, headers, negotiate_response
+
+
+def _negotiate_with_timeout(self):
+    from signalrcore.helpers import Helpers
+
+    if self.skip_negotiation:
+        return _skip_negotiation_response(self.url, self.headers)
+
+    headers = copy.deepcopy(self.headers) if self.headers else {}
+    headers["Content-Type"] = "application/json"
+
+    negotiate_url = Helpers.get_negotiate_url(self.url)
+    self.logger.debug("Negotiate url:%s", negotiate_url)
+
+    response = _post_negotiate(negotiate_url, headers, self.proxies, self.ssl_context)
+    return _parse_negotiate_response(self, response, headers)
+
+
+_negotiate_with_timeout._bazarr_negotiate_patch = True
+
+
+def patch_signalrcore_negotiate():
+    from signalrcore.hub.negotiation import NegotiationHandler
+
+    if not getattr(NegotiationHandler.negotiate, "_bazarr_negotiate_patch", False):
+        NegotiationHandler.negotiate = _negotiate_with_timeout
+
+
 def patch_signalrcore_stop():
     from signalrcore.transport.base_transport import TransportState
     from signalrcore.transport.websockets.websocket_transport import WebsocketTransport
@@ -238,6 +366,7 @@ def patch_signalrcore_stop():
         WebsocketTransport._set_state = _set_state
 
     patch_signalrcore_reconnect()
+    patch_signalrcore_negotiate()
 
 
 def build_signalr_connection(url, headers):
