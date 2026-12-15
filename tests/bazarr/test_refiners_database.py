@@ -21,6 +21,7 @@ def _episode_row(**overrides):
         video_codec=None,
         audio_codec=None,
         imdbId=None,
+        tmdbId=None,
         sonarrSeriesId=1,
         sonarrEpisodeId=2,
         arr_instance_id=None,

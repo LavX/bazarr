@@ -61,8 +61,9 @@ def refine_from_db(path, video):
             video.alternative_series = ast.literal_eval(data.alternativeTitles)
             if data.imdbId and not video.series_imdb_id:
                 video.series_imdb_id = data.imdbId
-            if data.tmdbId and not getattr(video, 'series_tmdb_id', None):
-                video.series_tmdb_id = data.tmdbId
+            tmdb_id = getattr(data, 'tmdbId', None)
+            if tmdb_id and not getattr(video, 'series_tmdb_id', None):
+                video.series_tmdb_id = tmdb_id
             if not video.source:
                 video.source = convert_to_guessit('source', str(data.format))
             if not video.resolution:
