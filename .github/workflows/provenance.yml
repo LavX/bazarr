@@ -37,7 +37,8 @@ jobs:
           python-version: "3.13"
 
       - name: Install REUSE tool
-        run: python3 -m pip install --no-cache-dir reuse==6.3.0
+        run: |
+          python3 -m pip install --no-cache-dir --only-binary :all: reuse==6.3.0
 
       - name: Verify REUSE.toml matches git history and pinned upstream SHA
         run: python3 scripts/ci/update_provenance.py --fetch-upstream --check
@@ -79,7 +80,8 @@ jobs:
           python-version: "3.13"
 
       - name: Install REUSE tool
-        run: python3 -m pip install --no-cache-dir reuse==6.3.0
+        run: |
+          python3 -m pip install --no-cache-dir --only-binary :all: reuse==6.3.0
 
       - name: Regenerate REUSE.toml and advance upstream pin
         id: sync

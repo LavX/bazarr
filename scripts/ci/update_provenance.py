@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import difflib
+import re
 import subprocess
 import sys
 from collections import defaultdict
@@ -55,9 +56,34 @@ UPSTREAM_ORIGIN_RETAINED = frozenset(
 )
 
 
+HEX_SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+GIT_REF_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,200}$")
+
+
+def validate_hex_sha(value: str) -> str:
+    """Validate and return a canonical 40-char lowercase hex Git SHA."""
+    candidate = value.strip().lower()
+    if not HEX_SHA_RE.fullmatch(candidate):
+        raise ValueError(f"Expected 40-char hex commit SHA, got {value!r}")
+    raw = bytes.fromhex(candidate)
+    if len(raw) != 20:
+        raise ValueError(f"Expected 20-byte commit SHA, got {value!r}")
+    return raw.hex()
+
+
+def validate_git_ref(value: str) -> str:
+    """Validate a Git ref name against option injection and path traversal."""
+    candidate = value.strip()
+    match = GIT_REF_RE.fullmatch(candidate)
+    if not match or candidate.startswith("-") or ".." in candidate:
+        raise ValueError(f"Invalid Git ref {value!r}")
+    return match.group(0)
+
+
 def run_git(repo: Path, args: list[str]) -> str:
     res = subprocess.run(
-        ["git", "-C", str(repo), *args],
+        ["git", *args],
+        cwd=repo,
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -69,28 +95,35 @@ def run_git(repo: Path, args: list[str]) -> str:
 
 def run_git_bytes(repo: Path, args: list[str]) -> bytes:
     res = subprocess.run(
-        ["git", "-C", str(repo), *args],
+        ["git", *args],
+        cwd=repo,
         capture_output=True,
         check=True,
     )
     return res.stdout
 
 
-def ref_exists(repo: Path, ref: str) -> bool:
+def resolve_commit_sha(repo: Path, ref: str) -> str | None:
+    """Resolve a validated Git ref or SHA to a 40-char hex commit SHA, or None."""
+    safe_ref = validate_git_ref(ref)
     res = subprocess.run(
         [
             "git",
-            "-C",
-            str(repo),
             "rev-parse",
             "--verify",
             "--quiet",
-            f"{ref}^{{commit}}",
+            "--end-of-options",
+            f"{safe_ref}^{{commit}}",
         ],
+        cwd=repo,
         capture_output=True,
+        text=True,
+        encoding="utf-8",
         check=False,
     )
-    return res.returncode == 0
+    if res.returncode != 0:
+        return None
+    return validate_hex_sha(res.stdout)
 
 
 def resolve_upstream_ref(
@@ -100,50 +133,54 @@ def resolve_upstream_ref(
     fetch_upstream: bool,
     advance_upstream: bool,
 ) -> tuple[str, str | None]:
-    """Ensure the upstream commit is available locally and return (git_ref, new_pinned_sha)."""
+    """Ensure the upstream commit is available locally and return (commit_sha, new_pinned_sha)."""
     if advance_upstream:
         subprocess.run(
             [
                 "git",
-                "-C",
-                str(repo),
                 "fetch",
                 "--no-tags",
                 "--depth=1",
+                "--",
                 UPSTREAM_URL,
                 f"{UPSTREAM_BRANCH}:{PINNED_UPSTREAM_REF}",
             ],
+            cwd=repo,
             check=True,
         )
-        resolved_sha = run_git(repo, ["rev-parse", PINNED_UPSTREAM_REF]).strip()
+        resolved_sha = validate_hex_sha(
+            run_git(repo, ["rev-parse", PINNED_UPSTREAM_REF])
+        )
         return resolved_sha, resolved_sha
 
     if upstream_ref is not None:
-        if fetch_upstream or not ref_exists(repo, upstream_ref):
-            fetch_dest = (
-                f"refs/remotes/{upstream_ref}"
-                if not upstream_ref.startswith("refs/")
-                else upstream_ref
-            )
+        safe_ref = validate_git_ref(upstream_ref)
+        resolved = resolve_commit_sha(repo, safe_ref)
+        if resolved is None:
+            if not fetch_upstream:
+                raise RuntimeError(
+                    f"Upstream ref {safe_ref} is not present locally; pass --fetch-upstream"
+                )
             subprocess.run(
                 [
                     "git",
-                    "-C",
-                    str(repo),
                     "fetch",
                     "--no-tags",
                     "--depth=1",
+                    "--",
                     UPSTREAM_URL,
-                    f"{UPSTREAM_BRANCH}:{fetch_dest}",
+                    f"{UPSTREAM_BRANCH}:{PINNED_UPSTREAM_REF}",
                 ],
+                cwd=repo,
                 check=True,
             )
-        return upstream_ref, None
+            resolved = validate_hex_sha(
+                run_git(repo, ["rev-parse", PINNED_UPSTREAM_REF])
+            )
+        return resolved, None
 
-    pinned_sha = sha_file.read_text(encoding="utf-8").strip()
-    if not pinned_sha:
-        raise ValueError(f"Pinned upstream SHA file is empty: {sha_file}")
-    if not ref_exists(repo, pinned_sha):
+    pinned_sha = validate_hex_sha(sha_file.read_text(encoding="utf-8"))
+    if resolve_commit_sha(repo, pinned_sha) is None:
         if not fetch_upstream:
             raise RuntimeError(
                 f"Pinned upstream commit {pinned_sha} is not present locally; pass --fetch-upstream"
@@ -151,14 +188,14 @@ def resolve_upstream_ref(
         subprocess.run(
             [
                 "git",
-                "-C",
-                str(repo),
                 "fetch",
                 "--no-tags",
                 "--depth=1",
+                "--",
                 UPSTREAM_URL,
                 pinned_sha,
             ],
+            cwd=repo,
             check=True,
         )
     return pinned_sha, None
@@ -186,7 +223,8 @@ def count_lines_batch(
     if not blobs:
         return {}
     proc = subprocess.Popen(
-        ["git", "-C", str(repo), "cat-file", "--batch"],
+        ["git", "cat-file", "--batch"],
+        cwd=repo,
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
     )
@@ -227,6 +265,7 @@ def parse_numstat(
         "-z",
         "-M50%",
         *extra_flags,
+        "--end-of-options",
         upstream_ref,
         target_ref,
     ]
@@ -267,6 +306,7 @@ def scan_history_external_commits(
             "--no-merges",
             "--format=COMMIT:%H\t%aE\t%an\t%ae",
             "--name-only",
+            "--end-of-options",
             target_ref,
         ],
     )
@@ -512,8 +552,15 @@ def main() -> int:
         parser.error("--check and --advance-upstream cannot be combined")
 
     repo = args.repo.resolve()
+    if not repo.is_dir():
+        raise ValueError(f"Repository path does not exist: {repo}")
+    target_sha = resolve_commit_sha(repo, args.target)
+    if target_sha is None:
+        raise ValueError(
+            f"Target Git ref does not resolve to a commit: {args.target!r}"
+        )
     sha_file = args.upstream_sha_file.resolve()
-    upstream_ref, new_pinned_sha = resolve_upstream_ref(
+    upstream_sha, new_pinned_sha = resolve_upstream_ref(
         repo,
         args.upstream_ref,
         sha_file,
@@ -522,7 +569,7 @@ def main() -> int:
     )
 
     generated, counts, unmapped_placeholders = build_reuse_toml(
-        repo, args.target, upstream_ref
+        repo, target_sha, upstream_sha
     )
     reuse_path = repo / "REUSE.toml"
 
