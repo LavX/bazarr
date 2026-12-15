@@ -36,7 +36,7 @@
     "name": "Bazarr+",
     "applicationCategory": "MultimediaApplication",
     "operatingSystem": "Docker, Linux, Windows, macOS",
-    "softwareVersion": "2.8.0",
+    "softwareVersion": "2.8.1",
     "license": "https://www.gnu.org/licenses/gpl-3.0.html",
     "url": "https://lavx.github.io/bazarr/",
     "codeRepository": "https://github.com/LavX/bazarr",
@@ -64,11 +64,11 @@
     "featureList": [
       "Standalone subtitle search and download, with no library connected",
       "Sonarr, Radarr and Sportarr as library sources, several of each",
-      "Plex, Jellyfin, Emby and Silo library refresh, several of each",
-      "Plugin Hub and Subtitle Hub with split official catalogs, community sources, consent dialog, live attach and sandbox isolation",
-      "Managed FlareSolverr and AI Harness services for Cloudflare solving and CLI AI translation",
+      "Plex, Jellyfin, Emby and Silo (API v2) library refresh, several of each",
+      "Plugin Hub and Subtitle Hub with split official catalogs, Official badges, declarative plugin Settings pages, async Jobs progress, community sources, consent dialog, live attach and active Landlock sandbox isolation",
+      "Managed FlareSolverr, AI Harness and NVIDIA CUDA / AMD & Intel Vulkan Whisper GPU container services",
       "Distribution Hub: multi-tenant OpenSubtitles-compatible API",
-      "In-process AI translation via OpenRouter, OpenAI-compatible, Gemini, CLI AI Harnesses, Google Translate and Auto Translate",
+      "In-process AI translation via OpenRouter, OpenAI-compatible, Gemini, CLI AI Harnesses, Google Translate and Auto Translate, plus WhisperAI speech-to-text transcription",
       "Embedded subtitle track tools and manual Tesseract OCR for PGS and VobSub",
       "Standalone local, Jellyfin and Emby media sources for Movies, Series and Sports",
       "Play on media server links with per-destination Browser URLs",
@@ -291,7 +291,7 @@
           <div class="layer-name">Translate</div>
           <div>
             <h3>Make the language you wanted, when nobody made it</h3>
-            <p>Some languages simply do not exist for some titles. Bazarr+ can translate an existing subtitle, or a track already embedded in the file (including PGS and VobSub via local OCR), using OpenRouter, OpenAI-compatible endpoints, Gemini, CLI AI Harnesses (Claude Code, Codex CLI, OpenCode), Google Translate, or the built-in Auto Translate provider. It can also compose a bilingual subtitle with two languages stacked, which is the one in the frame above. <a class="inline" href="guides/subtitle-processing.html">How subtitle processing works</a>.</p>
+            <p>Some languages simply do not exist for some titles. Bazarr+ can translate an existing subtitle, or a track already embedded in the file (including PGS and VobSub via local OCR), using OpenRouter, OpenAI-compatible endpoints, Gemini, CLI AI Harnesses (Claude Code, Codex CLI, OpenCode), Google Translate, or the official Auto Translate catalog provider, and can transcribe speech directly with WhisperAI via Plugin Hub. It can also compose a bilingual subtitle with two languages stacked, which is the one in the frame above. <a class="inline" href="guides/subtitle-processing.html">How subtitle processing works</a>.</p>
           </div>
         </div>
 
@@ -489,9 +489,9 @@
               <td class="plus"><span class="mark yes" aria-hidden="true">&check;</span>Discover is the homepage: search any film or show by title, preview the result and download it, with no Sonarr, Radarr or Sportarr connected and nothing indexed</td>
             </tr>
             <tr>
-              <td class="feature">Plugin Hub and Subtitle Hub <span class="since">v2.8</span></td>
+              <td class="feature">Plugin Hub and Subtitle Hub <span class="since">v2.8.1</span></td>
               <td class="up"><span class="mark no" aria-hidden="true">&ndash;</span>Not available</td>
-              <td class="plus"><span class="mark yes" aria-hidden="true">&check;</span>Dual-catalog marketplace for subtitle providers, translators and services with explicit install consent, live attach and rollback across all three kinds, community catalogs, local .zip uploads, Landlock sandbox, offline floors and mirror fallback</td>
+              <td class="plus"><span class="mark yes" aria-hidden="true">&check;</span>Dual-catalog marketplace for subtitle providers, translators, transcribers (WhisperAI) and managed services with Official badges, declarative plugin Settings pages, Jobs progress, explicit install consent, live attach and rollback, community catalogs, local .zip uploads, active Landlock worker sandbox, offline floors and mirror fallback</td>
             </tr>
             <tr>
               <td class="feature">OpenSubtitles.org</td>
@@ -753,7 +753,7 @@
         <li class="near">
           <h3>Shipped</h3>
           <span class="horizon-when">The v2 line so far</span>
-          <p><strong>v2.8.0 &ldquo;Cortex&rdquo;</strong> moves AI translation in-process onto a dedicated Translation page with OpenRouter, OpenAI-compatible endpoints (OpenAI API, LM Studio, Ollama), Gemini, CLI AI Harnesses (Claude Code, Codex CLI, OpenCode), seeded Google Translate and Auto Translate support, removing the sidecar container. It splits the Plugin Hub and Subtitle Hub official catalogs, adds community catalogs and local <code>.zip</code> plugins alongside an explicit install consent dialog, live hot attach and rollback across all three plugin kinds, worker sandbox isolation and Managed Services, gives embedded tracks on-demand extraction, tools, Hide track and manual local Tesseract OCR for PGS and VobSub, adds standalone local, Jellyfin and Emby media sources for Movies, Series and Sports, and adds Play on media server links with per-destination Browser URLs. Before it, <strong>v2.7.2</strong> masked short credentials in logs, guarded unauthenticated hostnames, moved editor playback to signed tokens, and added library filters; <strong>v2.7.1</strong> moved API keys out of URLs and bound Provider Hub trust to the catalog source; and <strong>v2.7.0 &ldquo;Atlas&rdquo;</strong> opened on Discover: search and pull subtitles
+          <p><strong>v2.8.1 &ldquo;Cortex&rdquo;</strong> moves WhisperAI into Plugin Hub with a declarative Settings page, managed local models (large-v3-turbo, Parakeet TDT v3, Silero VAD), optional NVIDIA CUDA and AMD/Intel Vulkan managed GPU containers with inline host setup help, and per-item fallback overrides; adds the Universal Plugin Contract with declarative plugin Settings pages, Official badges across all official catalog plugins, and live Jobs tracking for plugin installs, updates, repairs, GPU pulls, and heavy actions; reports and enforces the active Linux Landlock worker sandbox cleanly across Python workers versus OCI containers and archive daemons; migrates native Silo connections and scans to Silo API v2; retires Auto Translate and all remaining legacy built-in providers so zero built-in subtitle providers remain in core; upgrades the runtime to Python 3.15 (dropping Python 3.12); adds phone bottom-sheet menus, mobile bottom spacing and an opaque iOS status bar; and fixes long-title cache filename crashes, NULL-tag search exclusions, legacy Excluded language profiles and dependency advisories. Before it, <strong>v2.8.0 &ldquo;Cortex&rdquo;</strong> moves AI translation in-process onto a dedicated Translation page with OpenRouter, OpenAI-compatible endpoints (OpenAI API, LM Studio, Ollama), Gemini, CLI AI Harnesses (Claude Code, Codex CLI, OpenCode), seeded Google Translate and Auto Translate support, removing the sidecar container. It splits the Plugin Hub and Subtitle Hub official catalogs, adds community catalogs and local <code>.zip</code> plugins alongside an explicit install consent dialog, live hot attach and rollback across all three plugin kinds, worker sandbox isolation and Managed Services, gives embedded tracks on-demand extraction, tools, Hide track and manual local Tesseract OCR for PGS and VobSub, adds standalone local, Jellyfin and Emby media sources for Movies, Series and Sports, and adds Play on media server links with per-destination Browser URLs. Before it, <strong>v2.7.2</strong> masked short credentials in logs, guarded unauthenticated hostnames, moved editor playback to signed tokens, and added library filters; <strong>v2.7.1</strong> moved API keys out of URLs and bound Provider Hub trust to the catalog source; and <strong>v2.7.0 &ldquo;Atlas&rdquo;</strong> opened on Discover: search and pull subtitles
             for any title, whether or not it is in your library, and run with no library at all,
             alongside Sports as a third media type, Emby and Silo media servers, Seerr requests, and Statistics.
             Before it, <strong>v2.6.2 &ldquo;Clockwork&rdquo;</strong> keeps subtitle history and sync outputs
