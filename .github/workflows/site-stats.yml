@@ -38,14 +38,14 @@ permissions:
   contents: write
 
 concurrency:
-  # Shared with the other workflow that pushes gh-pages. They must not
-  # run at once: both check out the branch and push it, and the loser of
-  # the race gets a non-fast-forward rejection.
+  # Shared with the other workflow that pushes gh-pages so both do not race
+  # and fail with a non-fast-forward rejection.
   group: gh-pages-write
   cancel-in-progress: false
 
 jobs:
   stats:
+    if: github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout gh-pages
