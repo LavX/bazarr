@@ -9,7 +9,7 @@ import {
 import { AxiosError } from "axios";
 import { refreshWhenJobFinishes } from "@/apis/hooks/jobWatch";
 import { invalidateEpisodeHistory } from "@/apis/queries/episodeHistory";
-import { QueryKeys } from "@/apis/queries/keys";
+import { QueryKeys, subtitleContentsQueryKeys } from "@/apis/queries/keys";
 import { invalidateSportsSource } from "@/apis/queries/sourceDetails";
 import { scheduleSubtitleScoresRefresh } from "@/apis/queries/subtitleScores";
 import api from "@/apis/raw";
@@ -40,6 +40,9 @@ function refreshSourceSubtitleOwner(client: QueryClient, id: number) {
     client.invalidateQueries({ queryKey: ["source-detail"] }),
     client.invalidateQueries({
       queryKey: [QueryKeys.Subtitles, "content", "source", id],
+    }),
+    client.invalidateQueries({
+      queryKey: subtitleContentsQueryKeys.media("source", id),
     }),
     client.invalidateQueries({
       queryKey: [QueryKeys.Subtitles, "source", id],
@@ -148,6 +151,11 @@ export function useSubtitleAction() {
       const refresh = () => {
         // TODO: Query less
         const { type, id } = param.form;
+        if (param.form.path) {
+          void client.invalidateQueries({
+            queryKey: subtitleContentsQueryKeys.media(type, id),
+          });
+        }
         if (type === "episode") {
           // id is the sonarrEpisodeId, the upstream id. Keep it: the ref-track
           // query is keyed [Episodes, sonarrEpisodeId, Subtitles, ...], so this
@@ -188,13 +196,10 @@ export function useSubtitleAction() {
           });
         }
       };
-      // The episode modify answers with a job to wait on, and so does a tool
-      // on an embedded track (no path), whatever the media type; movie and
-      // sports sync and translation of a file still answer without one.
-      const jobId =
-        param.form.type === "episode" || !param.form.path
-          ? data?.job_id
-          : undefined;
+      // Wait for the queued job whenever the backend returns a job_id (episodes,
+      // embedded tools, and subtitle mods on movies/sports all answer 202 with a
+      // job_id). Routes answering 204 carry no job_id and refresh immediately.
+      const jobId = typeof data?.job_id === "number" ? data.job_id : undefined;
       return refreshWhenJobFinishes(client, jobId, refresh);
     },
   });
@@ -455,12 +460,26 @@ export function useSubtitleInfos(names: string[]) {
   });
 }
 
-export function useSubtitleContents(subtitlePath: string, enabled = true) {
+export function useSubtitleContents(
+  target:
+    | string
+    | Pick<FormType.ModifySubtitle, "type" | "id" | "path">
+    | undefined,
+  enabled = true,
+) {
+  const subtitlePath =
+    typeof target === "string" ? target : (target?.path ?? "");
+  const queryKey =
+    typeof target === "string" || !target
+      ? subtitleContentsQueryKeys.path(subtitlePath)
+      : subtitleContentsQueryKeys.file(target.type, target.id, subtitlePath);
   return useQuery({
-    queryKey: [QueryKeys.Subtitles, subtitlePath],
+    queryKey,
     queryFn: () => api.subtitles.contents(subtitlePath),
+    placeholderData: undefined,
     staleTime: Infinity,
-    enabled,
+    refetchOnMount: "always",
+    enabled: enabled && Boolean(subtitlePath),
   });
 }
 

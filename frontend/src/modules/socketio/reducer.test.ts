@@ -4,7 +4,11 @@ import {
   EPISODES_HISTORY_DEBOUNCE_MS,
   EPISODES_HISTORY_MAX_WAIT_MS,
 } from "@/apis/queries/episodeHistory";
-import { episodesHistoryKey, QueryKeys } from "@/apis/queries/keys";
+import {
+  episodesHistoryKey,
+  QueryKeys,
+  subtitleContentsQueryKeys,
+} from "@/apis/queries/keys";
 import api from "@/apis/raw";
 
 const queryClientMock = vi.hoisted(() => ({
@@ -45,7 +49,7 @@ vi.mock("@/utilities/event", () => ({
   setOnlineStatus: vi.fn(),
 }));
 
-import { createDefaultReducer } from "./reducer";
+import { createDefaultReducer, invalidateMediaAfterReconnect } from "./reducer";
 
 function episodeReducer() {
   const reducer = createDefaultReducer().find(({ key }) => key === "episode");
@@ -538,5 +542,47 @@ describe("socketio reducer", () => {
       }),
     );
     expect(queryClientMock.setQueryData).not.toHaveBeenCalled();
+  });
+
+  it("invalidates subtitle contents caches on movie, episode, and sports updates", () => {
+    const movieUpdate = reducerFor("movie").update as (ids: number[]) => void;
+    movieUpdate([10]);
+    expect(queryClientMock.invalidateQueries).toHaveBeenCalledWith({
+      queryKey: [...subtitleContentsQueryKeys.root, "movie"],
+    });
+
+    queryClientMock.invalidateQueries.mockClear();
+    emitEpisode("update", [20]);
+    expect(queryClientMock.invalidateQueries).toHaveBeenCalledWith({
+      queryKey: [...subtitleContentsQueryKeys.root, "episode"],
+    });
+
+    queryClientMock.invalidateQueries.mockClear();
+    reducerFor("sports").any?.();
+    expect(queryClientMock.invalidateQueries).toHaveBeenCalledWith({
+      queryKey: [...subtitleContentsQueryKeys.root, "sports"],
+    });
+  });
+
+  it("refreshes media lists and subtitle contents caches after a Socket.IO reconnect", () => {
+    invalidateMediaAfterReconnect();
+
+    expect(queryClientMock.invalidateQueries).toHaveBeenCalledWith({
+      queryKey: [QueryKeys.Movies],
+      predicate: expect.any(Function),
+    });
+    expect(queryClientMock.invalidateQueries).toHaveBeenCalledWith({
+      queryKey: [QueryKeys.Series],
+      predicate: expect.any(Function),
+    });
+    expect(queryClientMock.invalidateQueries).toHaveBeenCalledWith({
+      queryKey: [QueryKeys.Episodes],
+    });
+    expect(queryClientMock.invalidateQueries).toHaveBeenCalledWith({
+      queryKey: [QueryKeys.Sports],
+    });
+    expect(queryClientMock.invalidateQueries).toHaveBeenCalledWith({
+      queryKey: subtitleContentsQueryKeys.root,
+    });
   });
 });

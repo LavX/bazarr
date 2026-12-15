@@ -15,7 +15,7 @@ import { createBrowserRouter, Link, RouterProvider } from "react-router";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { forgetPasswordConfirmation } from "@/modules/passwordConfirm";
 import Layout from "@/pages/Settings/components/Layout";
 import { useFormActions } from "@/pages/Settings/utilities/FormValues";
@@ -211,5 +211,101 @@ describe("Settings layout and the password confirmation", () => {
     expect(
       screen.getByRole("button", { name: /save and leave/i }),
     ).toBeInTheDocument();
+  });
+});
+
+describe("Settings layout authentication save reload", () => {
+  const reload = vi.fn();
+
+  beforeEach(() => {
+    forgetPasswordConfirmation();
+    reload.mockReset();
+    Object.defineProperty(window, "location", {
+      configurable: true,
+      value: { ...window.location, reload },
+    });
+    server.use(FORM_AUTH_SETTINGS, MOCK_STATUS, mockConfirmEndpoint());
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it.each([
+    { key: "settings-auth-type", value: "basic" },
+    { key: "settings-auth-username", value: "new-admin" },
+    { key: "settings-auth-password", value: "new-secret" },
+  ])("reloads the page after saving $key", async ({ key, value }) => {
+    const user = userEvent.setup();
+    recordSettingsSaves();
+    const router = createBrowserRouter([
+      {
+        path: "/",
+        element: (
+          <Layout name="General">
+            <Stager value={{ [key]: value }} label="Stage auth change" />
+          </Layout>
+        ),
+      },
+    ]);
+    render(
+      <StrictMode>
+        <AllProviders>
+          <RouterProvider router={router} />
+        </AllProviders>
+      </StrictMode>,
+    );
+
+    await user.click(await screen.findByText("Stage auth change"));
+    await user.click(
+      await screen.findByRole("button", { name: /save 1 pending change/i }),
+    );
+    await confirmThePassword(user);
+
+    await waitFor(() => {
+      expect(reload).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it("does not reload after saving a non-authentication setting", async () => {
+    const user = userEvent.setup();
+    recordSettingsSaves();
+    renderSettingsPage();
+
+    await user.click(await screen.findByText("Stage an ordinary key"));
+    await user.click(
+      await screen.findByRole("button", { name: /save 1 pending change/i }),
+    );
+
+    await waitFor(() => {
+      expect(
+        screen.queryByRole("button", { name: /save 1 pending change/i }),
+      ).not.toBeInTheDocument();
+    });
+    expect(reload).not.toHaveBeenCalled();
+  });
+
+  it("does not reload when saving authentication settings fails", async () => {
+    const user = userEvent.setup();
+    server.use(
+      http.post(
+        "/api/system/settings",
+        () => new HttpResponse("Invalid auth settings", { status: 400 }),
+      ),
+    );
+    renderSettingsPage();
+
+    await user.click(await screen.findByText("Stage a gated key"));
+    await user.click(
+      await screen.findByRole("button", { name: /save 1 pending change/i }),
+    );
+    await confirmThePassword(user);
+
+    await waitFor(() => {
+      expect(
+        screen.queryByRole("dialog", { name: "Confirm your password" }),
+      ).not.toBeInTheDocument();
+    });
+    expect(reload).not.toHaveBeenCalled();
   });
 });

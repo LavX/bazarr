@@ -490,6 +490,12 @@ class PlexPinCheck(Resource):
 
             return {"data": {"authenticated": False, "code": pin_data.get("code")}}
 
+        except PlexAuthError as e:  # noqa: F405
+            return {
+                "error": e.message,
+                "code": e.error_code,
+            }, e.status_code
+
         except requests.exceptions.RequestException as e:
             logger.error(f"Failed to check PIN: {type(e).__name__}")
             return {

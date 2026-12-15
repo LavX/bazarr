@@ -9,6 +9,7 @@ export enum QueryKeys {
   System = "system",
   Settings = "settings",
   Subtitles = "subtitles",
+  Contents = "contents",
   EmbeddedHidden = "embedded-hidden",
   Providers = "providers",
   ProviderHub = "provider-hub",
@@ -41,3 +42,15 @@ export enum QueryKeys {
 // the full history used by subtitle score badges.
 export const episodesHistoryKey = (seriesId?: number) =>
   [QueryKeys.Episodes, QueryKeys.History, QueryKeys.Series, seriesId] as const;
+
+export const subtitleContentsQueryKeys = {
+  root: [QueryKeys.Subtitles, QueryKeys.Contents] as const,
+  media: (mediaType: FormType.ModifySubtitle["type"], mediaId: number) =>
+    [...subtitleContentsQueryKeys.root, mediaType, mediaId] as const,
+  file: (
+    mediaType: FormType.ModifySubtitle["type"],
+    mediaId: number,
+    path: string,
+  ) => [...subtitleContentsQueryKeys.media(mediaType, mediaId), path] as const,
+  path: (path: string) => [...subtitleContentsQueryKeys.root, path] as const,
+};
