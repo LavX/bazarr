@@ -287,12 +287,16 @@ def generate_subtitles(path, languages, audio_language, sceneName, title, media_
                                                                  path_decoder=force_unicode,
                                                                  **{writer_arg: writer})
                                 written_subtitles = [saved for saved in saved_subtitles if saved.storage_path in written_paths]
-                                if _should_remove_superseded_subtitle(
+                                if (
+                                    previous_subtitles_to_delete is not None
+                                    and _should_remove_superseded_subtitle(
                                         is_upgrade=is_upgrade,
                                         source_upgrade=source_upgrade,
                                         previous_path=previous_subtitles_to_delete,
                                         written_paths=written_paths,
-                                        written_subtitles=written_subtitles):
+                                        written_subtitles=written_subtitles,
+                                    )
+                                ):
                                     try:
                                         with subtitle_mutation(path, previous_subtitles_to_delete, **owner_kwargs):
                                             os.remove(previous_subtitles_to_delete)

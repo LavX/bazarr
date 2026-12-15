@@ -780,6 +780,10 @@ def _extract_archive_content(
             )
         if decision == "pin":
             chosen = result.get("member")
+            if not isinstance(chosen, str):
+                raise WorkerProtocolError(
+                    "select_archive_member pinned member must be a string"
+                )
             _validate_archive_member_name(
                 chosen, disk_extracted=isinstance(archive, _SevenZipArchive)
             )

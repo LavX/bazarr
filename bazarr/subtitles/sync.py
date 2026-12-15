@@ -587,7 +587,7 @@ def sync_subtitles(video_path,
             except JobCancelled:
                 cancelled = True
                 logging.info('BAZARR subtitles synchronization cancelled by user: %s', srt_path)
-                if owns_sync_job:
+                if owns_sync_job and job_id is not None:
                     jobs_queue.update_job_name(job_id=job_id, new_job_name=f"Sync cancelled {srt_path}")
                 raise
             except Exception as e:

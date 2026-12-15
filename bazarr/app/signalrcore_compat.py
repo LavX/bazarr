@@ -5,6 +5,7 @@ import socket
 import ssl
 import threading
 import time
+from typing import Any, cast
 
 import requests
 
@@ -209,7 +210,7 @@ def _skip_negotiation_response(url, headers):
         NegotiateResponse(
             negotiate_version=0,
             connection_id=key,
-            access_token=None,
+            access_token=cast(Any, None),
             url=url,
             available_transports=[
                 AvailableTransport(
@@ -301,14 +302,14 @@ def _negotiate_with_timeout(self):
     return _parse_negotiate_response(self, response, headers)
 
 
-_negotiate_with_timeout._bazarr_negotiate_patch = True
+setattr(_negotiate_with_timeout, "_bazarr_negotiate_patch", True)
 
 
 def patch_signalrcore_negotiate():
     from signalrcore.hub.negotiation import NegotiationHandler
 
     if not getattr(NegotiationHandler.negotiate, "_bazarr_negotiate_patch", False):
-        NegotiationHandler.negotiate = _negotiate_with_timeout
+        setattr(NegotiationHandler, "negotiate", _negotiate_with_timeout)
 
 
 def patch_signalrcore_stop():

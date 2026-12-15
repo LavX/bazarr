@@ -902,8 +902,11 @@ def _is_valid_sync_reference(reference, video_path, media_type, arr_instance_id)
             )
         except ValueError:
             return False
-    if resolved_ref == video_path or os.path.realpath(resolved_ref) == os.path.realpath(
-        video_path
+    if not isinstance(resolved_ref, str):
+        return False
+    if isinstance(video_path, str) and (
+        resolved_ref == video_path
+        or os.path.realpath(resolved_ref) == os.path.realpath(video_path)
     ):
         return True
     return is_indexed_subtitle_path(resolved_ref, session=database)

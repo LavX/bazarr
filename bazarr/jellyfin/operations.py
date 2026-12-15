@@ -229,11 +229,11 @@ def _find_item(
     client: JellyfinClient,
     is_movie: bool,
     library_ids: list,
-    imdb_id: str = None,
-    tmdb_id: str = None,
-    tvdb_id: int = None,
-    title: str = None,
-    year: int = None,
+    imdb_id: str | None = None,
+    tmdb_id: str | None = None,
+    tvdb_id: int | None = None,
+    title: str | None = None,
+    year: int | None = None,
 ) -> dict | None:
     """Find a Jellyfin item by provider IDs, with title fallback.
 
@@ -327,9 +327,9 @@ def _find_episode(
 
 def _year_from_db(
     is_movie: bool,
-    imdb_id: str = None,
-    tmdb_id: str = None,
-    tvdb_id: int = None,
+    imdb_id: str | None = None,
+    tmdb_id: str | None = None,
+    tvdb_id: int | None = None,
 ) -> int | None:
     """Year of the movie or series from Bazarr's database, None if unknown."""
     try:
@@ -353,14 +353,14 @@ def _year_from_db(
 
 
 def jellyfin_refresh_item(
-    imdb_id: str = None,
+    imdb_id: str | None = None,
     is_movie: bool = True,
-    season: int = None,
-    episode: int = None,
-    tmdb_id: str = None,
-    tvdb_id: int = None,
-    title: str = None,
-    year: int = None,
+    season: int | None = None,
+    episode: int | None = None,
+    tmdb_id: str | None = None,
+    tvdb_id: int | None = None,
+    title: str | None = None,
+    year: int | None = None,
 ) -> None:
     """
     Refresh a specific item in Jellyfin after subtitle changes.
@@ -431,11 +431,16 @@ def jellyfin_refresh_item(
                 # A found series is never given up for a full library update:
                 # refresh the episode, or the whole series when the episode
                 # cannot be matched. "Default" picks up new external subtitles.
-                episode_id = (
-                    _find_episode(client, series["Id"], int(season), int(episode))
-                    if season is not None and episode is not None
-                    else None
-                )
+                if season is not None and episode is not None:
+                    season_num = int(season)
+                    episode_num = int(episode)
+                    episode_id = _find_episode(
+                        client, series["Id"], season_num, episode_num
+                    )
+                else:
+                    season_num = 0
+                    episode_num = 0
+                    episode_id = None
                 if episode_id:
                     client.refresh_item(
                         episode_id,
@@ -444,7 +449,7 @@ def jellyfin_refresh_item(
                     )
                     logger.info(
                         f"Refreshed episode in Jellyfin (immediate): "  # noqa: G004
-                        f"S{int(season):02d}E{int(episode):02d}"
+                        f"S{season_num:02d}E{episode_num:02d}"
                     )
                 else:
                     client.refresh_item(
@@ -499,8 +504,8 @@ def jellyfin_refresh_item(
 def _refresh_or_report(
     client: JellyfinClient,
     immediate: bool,
-    item_id: str = None,
-    path: str = None,
+    item_id: str | None = None,
+    path: str | None = None,
     metadata_refresh_mode: str = "ValidationOnly",
     image_refresh_mode: str = "ValidationOnly",
 ) -> None:

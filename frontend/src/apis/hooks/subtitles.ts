@@ -148,14 +148,19 @@ export function useSubtitleAction() {
         }
         return refresh();
       }
-      const refresh = () => {
-        // TODO: Query less
-        const { type, id } = param.form;
+      const invalidateSubtitleContents = () => {
         if (param.form.path) {
           void client.invalidateQueries({
-            queryKey: subtitleContentsQueryKeys.media(type, id),
+            queryKey: subtitleContentsQueryKeys.media(
+              param.form.type,
+              param.form.id,
+            ),
           });
         }
+      };
+      const refreshMediaOwner = () => {
+        // TODO: Query less
+        const { type, id } = param.form;
         if (type === "episode") {
           // id is the sonarrEpisodeId, the upstream id. Keep it: the ref-track
           // query is keyed [Episodes, sonarrEpisodeId, Subtitles, ...], so this
@@ -196,11 +201,19 @@ export function useSubtitleAction() {
           });
         }
       };
-      // Wait for the queued job whenever the backend returns a job_id (episodes,
-      // embedded tools, and subtitle mods on movies/sports all answer 202 with a
-      // job_id). Routes answering 204 carry no job_id and refresh immediately.
+      // The episode modify answers with a job to wait on, and so does a tool
+      // on an embedded track (no path), whatever the media type; movie and
+      // sports file mods keep their immediate list refresh while deferring
+      // subtitle-contents invalidation until any queued job finishes.
       const jobId = typeof data?.job_id === "number" ? data.job_id : undefined;
-      return refreshWhenJobFinishes(client, jobId, refresh);
+      if (param.form.type === "episode" || !param.form.path) {
+        return refreshWhenJobFinishes(client, jobId, () => {
+          invalidateSubtitleContents();
+          return refreshMediaOwner();
+        });
+      }
+      refreshMediaOwner();
+      return refreshWhenJobFinishes(client, jobId, invalidateSubtitleContents);
     },
   });
 }

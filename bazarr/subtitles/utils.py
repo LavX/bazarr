@@ -207,5 +207,5 @@ def sync_original_series_from_scenename(initial_video: Video, scenename_video: V
         return initial_video
     if not hasattr(scenename_video, "original_series"):
         return initial_video
-    initial_video.original_series = scenename_video.original_series
+    setattr(initial_video, "original_series", getattr(scenename_video, "original_series"))
     return initial_video

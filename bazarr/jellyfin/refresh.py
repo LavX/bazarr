@@ -8,6 +8,9 @@ rung and needs no path mappings, which is what it has always done and the one
 thing this must not change.
 """
 
+from collections.abc import Callable
+from typing import Any
+
 import requests
 from urllib3.exceptions import ReadTimeoutError
 
@@ -348,7 +351,7 @@ class JellyfinRefreshClient:
             raise MediaServerError("internal_error")
         if not metadata.locatable(media_type):
             return None
-        matchers = [
+        matchers: list[tuple[Callable[[dict[str, Any]], bool], bool]] = [
             (
                 lambda item, key=_PROVIDER_KEYS[provider], value=value: (
                     (item.get("ProviderIds") or {}).get(key) == value

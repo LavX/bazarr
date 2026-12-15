@@ -148,7 +148,7 @@ def read_stored_login():
     return settings.auth.username, settings.auth.password
 
 
-def check_credentials(user, pw, request, log_success=True, stored=None):
+def check_credentials(user, pw, request, log_success=True, stored=None, use_cache=True):
     """True when `user` and `pw` match the stored login.
 
     `stored` is a (username, password hash) pair read earlier. A sign-in passes
@@ -167,7 +167,8 @@ def check_credentials(user, pw, request, log_success=True, stored=None):
 
     user_matches = hmac.compare_digest(_to_bytes(user), _to_bytes(stored_username))
     if (
-        user_matches
+        use_cache
+        and user_matches
         and stored_hash
         and _is_cached_credentials(stored_username, user, pw, stored_hash)
     ):

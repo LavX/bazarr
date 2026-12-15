@@ -580,7 +580,7 @@ class SubSyncer:
                 return
 
             wait_slice = 0.1
-            if deadline is not None:
+            if deadline is not None and timeout is not None:
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     timed_out_event.set()
