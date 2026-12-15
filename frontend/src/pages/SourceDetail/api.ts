@@ -547,7 +547,7 @@ export function useSourceEpisodesAll(id: number) {
   return useQuery({
     queryKey: [...sourceDetailKeys.episodes(id), "all"],
     queryFn: ({ signal }) =>
-      withInlineErrors(() => sourceDetailApi.episodes(id, 0, -1, signal, true)),
+      withInlineErrors(() => sourceDetailApi.episodes(id, 0, -1, signal)),
     enabled: Number.isSafeInteger(id) && id > 0,
     placeholderData: undefined,
     retry: false,

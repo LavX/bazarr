@@ -240,6 +240,18 @@ export function SourceSubtitleMenu({
     : sourceReleaseForSubtitle(history.data?.data ?? [], item, subtitle);
   const combined = !isEmbedded && isCombinedOutputSubtitle(subtitle);
   const language = buildSubtitleLanguageKey(subtitle);
+  const busy =
+    write.isPending ||
+    deleteAndExclude.isPending ||
+    excludeRelease.isPending ||
+    checkingRebuild;
+  const reportError = (message: string) => {
+    if (target) {
+      showNotification(notification.error("Subtitle action failed", message));
+    } else {
+      setFileError(message);
+    }
+  };
   const readFile = async (action: "view" | "edit" | "download") => {
     setFileError(undefined);
     try {
@@ -267,7 +279,7 @@ export function SourceSubtitleMenu({
         ),
       );
     } catch (error) {
-      setFileError(sourceError(error));
+      reportError(sourceError(error));
     }
   };
   const rebuildFile = async () => {
@@ -303,12 +315,7 @@ export function SourceSubtitleMenu({
         rebuild: true,
       });
     } catch (error) {
-      const message = sourceError(error);
-      if (target) {
-        showNotification(notification.error("Subtitle action failed", message));
-      } else {
-        setFileError(message);
-      }
+      reportError(sourceError(error));
     } finally {
       setCheckingRebuild(false);
     }
@@ -318,6 +325,7 @@ export function SourceSubtitleMenu({
     <SubtitleToolsMenu
       selections={[sourceSubtitleSelection(item, subtitle)]}
       menu={{
+        disabled: busy,
         onChange: (open) => {
           setOpened(open);
           onOpenChange?.(open);
@@ -337,6 +345,7 @@ export function SourceSubtitleMenu({
       fileActions={!isEmbedded}
       isCombinedOutput={combined}
       onAction={(action) => {
+        if (busy) return;
         if (action === "view" || action === "edit" || action === "download") {
           void readFile(action);
         } else if (action === "delete") {
@@ -444,7 +453,28 @@ export function SourceSubtitleMenu({
                               confirm: "Exclude release only",
                               cancel: "Cancel",
                             },
-                            onConfirm: () => excludeRelease.mutate(release),
+                            onConfirm: () =>
+                              excludeRelease.mutate(
+                                release,
+                                target
+                                  ? {
+                                      onSuccess: () =>
+                                        showNotification(
+                                          notification.info(
+                                            "Release excluded",
+                                            "Release excluded from search. No subtitle file was deleted.",
+                                          ),
+                                        ),
+                                      onError: (err) =>
+                                        showNotification(
+                                          notification.error(
+                                            "Exclude failed",
+                                            sourceError(err),
+                                          ),
+                                        ),
+                                    }
+                                  : undefined,
+                              ),
                           });
                         }
                         throw error;
@@ -460,18 +490,7 @@ export function SourceSubtitleMenu({
         </>
       }
     >
-      {target ?? (
-        <Action
-          label="Actions"
-          icon={faEllipsis}
-          disabled={
-            write.isPending ||
-            deleteAndExclude.isPending ||
-            excludeRelease.isPending ||
-            checkingRebuild
-          }
-        />
-      )}
+      {target ?? <Action label="Actions" icon={faEllipsis} disabled={busy} />}
     </SubtitleToolsMenu>
   );
 

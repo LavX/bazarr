@@ -36,6 +36,7 @@ def test_source_show_group_exposes_file_counts_audio_and_group_history(
     )
     ep1_path = video(root / "The.Goldbergs.S05E05.mkv")
     ep2_path = video(root / "The.Goldbergs.S05E06.mkv")
+    ep3_path = video(root / "The.Goldbergs.S05E07.mkv")
     ep1_id = add_item(
         arr_library,
         source,
@@ -58,8 +59,20 @@ def test_source_show_group_exposes_file_counts_audio_and_group_history(
         season=5,
         episode=6,
     )
+    ep3_id = add_item(
+        arr_library,
+        source,
+        library,
+        ep3_path,
+        kind="episode",
+        group_id=group_id,
+        title="Shadowed Episode",
+        season=5,
+        episode=7,
+    )
     indexer.index_item(ep1_id)
     indexer.index_item(ep2_id)
+    indexer.index_item(ep3_id)
     arr_library.execute(
         repository.Items.update()
         .where(repository.Items.c.id == ep1_id)
@@ -76,12 +89,21 @@ def test_source_show_group_exposes_file_counts_audio_and_group_history(
             missing_subtitles='["en", "hu"]',
         )
     )
+    arr_library.execute(
+        repository.Items.update()
+        .where(repository.Items.c.id == ep3_id)
+        .values(
+            audio_language='["English"]',
+            missing_subtitles='["de", "fr"]',
+            arr_shadow=1,
+        )
+    )
     arr_library.commit()
 
-    # Verify group summary counts and aggregated audio languages
+    # Verify group summary counts (shadowed missing subtitles excluded) and aggregated audio
     r = client.get(f"/api/sources/groups/{group_id}?kind=show", headers=HEADERS)
     assert r.status_code == 200
-    assert r.json["episode_file_count"] == 2
+    assert r.json["episode_file_count"] == 3
     assert r.json["episode_missing_count"] == 3
     assert r.json["audio_language"] == ["English", "Hungarian"]
 

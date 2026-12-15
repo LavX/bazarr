@@ -38,6 +38,7 @@ import {
   Row,
   Table as TableInstance,
 } from "@tanstack/react-table";
+import { useSystemSettings } from "@/apis/hooks";
 import { useShowOnlyDesired } from "@/apis/hooks/site";
 import { Action, GroupTable } from "@/components";
 import { AudioList, CombinedSubtitleBadge } from "@/components/bazarr";
@@ -231,8 +232,10 @@ interface SourceEpisodesTableValue {
   group: SourceGroup;
   available: boolean;
   onlyDesired: boolean;
-  profileItems: ReturnType<typeof useProfileItemsToLanguages>;
+  itemIds: number[];
+  localScore: number;
   historyMap: Map<string, SourceGroupHistoryRow>;
+  manualScoreMap: Map<string, SourceGroupHistoryRow>;
   embeddedScoreMap: Map<string, SourceGroupHistoryRow>;
   openEditor: OpenSourceEditor;
   onOpenEpisode: (episode: SourceItem) => void;
@@ -249,6 +252,95 @@ function useSourceEpisodesTable(): SourceEpisodesTableValue {
     );
   }
   return value;
+}
+
+function resolvePillAppearance(
+  scoreInfo: SubtitleScoreInfo | undefined,
+  isEmbedded: boolean,
+  opened: boolean,
+): {
+  validPct: number | undefined;
+  scored: boolean;
+  variant: MantineColor | undefined;
+  scoreStyle: CSSProperties;
+} {
+  const scorePct = scoreInfo?.score ? parseFloat(scoreInfo.score) : undefined;
+  const validPct =
+    scorePct !== undefined && !Number.isNaN(scorePct) ? scorePct : undefined;
+  const scoreColor =
+    validPct === undefined ? undefined : scoreBandColor(validPct);
+  const scored = scoreColor !== undefined;
+
+  let variant: MantineColor | undefined;
+  if (opened) {
+    variant = "highlight";
+  } else if (scored) {
+    variant = "light";
+  } else if (isEmbedded) {
+    variant = "disabled";
+  }
+
+  const scoreStyle: CSSProperties =
+    scored && !opened
+      ? {
+          color: `var(--mantine-color-${scoreColor}-light-color)`,
+          backgroundColor: `var(--mantine-color-${scoreColor}-light)`,
+          border: "1px solid transparent",
+        }
+      : {};
+
+  return { validPct, scored, variant, scoreStyle };
+}
+
+function resolveSubtitleScore(
+  itemId: number,
+  subtitle: Subtitle,
+  historyMap: Map<string, SourceGroupHistoryRow>,
+  manualScoreMap: Map<string, SourceGroupHistoryRow>,
+  embeddedScoreMap: Map<string, SourceGroupHistoryRow>,
+  localScore: number,
+): SubtitleScoreInfo | undefined {
+  if (!subtitle.path) {
+    for (const key of embeddedHistoryLanguageKeys(subtitle)) {
+      const record = embeddedScoreMap.get(JSON.stringify([itemId, key]));
+      if (record) return scoreInfoFromHistory(record);
+    }
+    return undefined;
+  }
+  const key = JSON.stringify([itemId, subtitle.path]);
+  const record = historyMap.get(key);
+  const base =
+    record && [1, 2, 3, 8].includes(record.action)
+      ? scoreInfoFromHistory(record)
+      : undefined;
+  const manual = manualScoreMap.get(key);
+  if (manual?.score) return { ...base, score: manual.score };
+  if (base) return base;
+  if ((record === undefined || record.action === 4) && localScore > 0) {
+    return { score: `${localScore}%` };
+  }
+  return undefined;
+}
+
+function makeSubtitleKeyGenerator(itemId: number) {
+  const occurrences = new Map<string, number>();
+  return (val: Language.Info & { path?: string | null }, kind: string) => {
+    const identity = [
+      itemId,
+      kind,
+      val.path ||
+        buildSubtitleLanguageKey({
+          ...val,
+          hi: Boolean(val.hi),
+          forced: Boolean(val.forced),
+          path: val.path ?? null,
+        }),
+    ];
+    const key = JSON.stringify(identity);
+    const occurrence = occurrences.get(key) ?? 0;
+    occurrences.set(key, occurrence + 1);
+    return JSON.stringify([...identity, occurrence]);
+  };
 }
 
 function SourceSubtitlePill({
@@ -287,31 +379,11 @@ function SourceSubtitlePill({
     );
   }
 
-  const scorePct = scoreInfo?.score ? parseFloat(scoreInfo.score) : undefined;
-  const validPct =
-    scorePct !== undefined && !Number.isNaN(scorePct) ? scorePct : undefined;
-  const scoreColor =
-    validPct === undefined ? undefined : scoreBandColor(validPct);
-  const scored = scoreColor !== undefined;
-
-  let variant: MantineColor | undefined;
-  if (opened) {
-    variant = "highlight";
-  } else if (scored) {
-    variant = "light";
-  } else if (isEmbedded) {
-    variant = "disabled";
-  }
-
-  const scoreStyle: CSSProperties =
-    scored && !opened
-      ? {
-          color: `var(--mantine-color-${scoreColor}-light-color)`,
-          backgroundColor: `var(--mantine-color-${scoreColor}-light)`,
-          border: "1px solid transparent",
-        }
-      : {};
-
+  const { validPct, scored, variant, scoreStyle } = resolvePillAppearance(
+    scoreInfo,
+    isEmbedded,
+    opened,
+  );
   const badgeTitle = isEmbedded
     ? describeEmbeddedTrack("Embedded in the video file", subtitle.codec)
     : `File: ${subtitle.path!.split(/[\\/]/).pop()}`;
@@ -423,8 +495,10 @@ const SourceSubtitlesCell = React.memo(({ row }: { row: Row<SourceItem> }) => {
   const {
     available,
     onlyDesired,
-    profileItems,
+    itemIds,
+    localScore,
     historyMap,
+    manualScoreMap,
     embeddedScoreMap,
     openEditor,
   } = useSourceEpisodesTable();
@@ -436,6 +510,8 @@ const SourceSubtitlesCell = React.memo(({ row }: { row: Row<SourceItem> }) => {
     episode.effective_profile_id !== undefined
       ? episode.effective_profile_id
       : episode.profile_id;
+  const rowProfile = useLanguageProfileBy(effectiveProfileId ?? undefined);
+  const rowProfileItems = useProfileItemsToLanguages(rowProfile);
   const ready =
     effectiveProfileId !== null &&
     hasFile &&
@@ -443,43 +519,16 @@ const SourceSubtitlesCell = React.memo(({ row }: { row: Row<SourceItem> }) => {
   const canSearch = episode.kind === "sports_event" ? filesAvailable : ready;
 
   const elements = useMemo(() => {
-    const scoreFor = (val: Subtitle): SubtitleScoreInfo | undefined => {
-      if (!val.path) {
-        for (const key of embeddedHistoryLanguageKeys(val)) {
-          const record = embeddedScoreMap.get(
-            JSON.stringify([episode.id, key]),
-          );
-          if (record) return scoreInfoFromHistory(record);
-        }
-        return undefined;
-      }
-      const record = historyMap.get(JSON.stringify([episode.id, val.path]));
-      return record && [1, 2, 3, 8, 9].includes(record.action)
-        ? scoreInfoFromHistory(record)
-        : undefined;
-    };
-
-    const occurrences = new Map<string, number>();
-    const subtitleKey = (
-      val: Language.Info & { path?: string | null },
-      kind: string,
-    ) => {
-      const identity = [
+    const subtitleKey = makeSubtitleKeyGenerator(episode.id);
+    const scoreFor = (val: Subtitle) =>
+      resolveSubtitleScore(
         episode.id,
-        kind,
-        val.path ||
-          buildSubtitleLanguageKey({
-            ...val,
-            hi: Boolean(val.hi),
-            forced: Boolean(val.forced),
-            path: val.path ?? null,
-          }),
-      ];
-      const key = JSON.stringify(identity);
-      const occurrence = occurrences.get(key) ?? 0;
-      occurrences.set(key, occurrence + 1);
-      return JSON.stringify([...identity, occurrence]);
-    };
+        val,
+        historyMap,
+        manualScoreMap,
+        embeddedScoreMap,
+        localScore,
+      );
 
     const missing = (episode.missing_subtitles ?? []).map((val) => (
       <MissingSubtitlePill
@@ -490,44 +539,37 @@ const SourceSubtitlesCell = React.memo(({ row }: { row: Row<SourceItem> }) => {
       />
     ));
 
-    let filtered = episode.subtitles ?? [];
-    if (onlyDesired) {
-      filtered = filterSubtitleBy(filtered, profileItems);
-    }
-
+    const filtered = onlyDesired
+      ? filterSubtitleBy(episode.subtitles ?? [], rowProfileItems)
+      : (episode.subtitles ?? []);
     const files = filtered.filter((val) => val.path);
     const embedded = filtered.filter((val) => !val.path);
 
+    const renderPill = (val: Subtitle, kind: "file" | "embedded") => (
+      <SourceSubtitlePill
+        key={subtitleKey(val, kind)}
+        episode={episode}
+        subtitle={val}
+        scoreInfo={scoreFor(val)}
+        interactive={hasFile}
+        openEditor={openEditor}
+      />
+    );
+
     return [
       ...missing,
-      ...files.map((val) => (
-        <SourceSubtitlePill
-          key={subtitleKey(val, "file")}
-          episode={episode}
-          subtitle={val}
-          scoreInfo={scoreFor(val)}
-          interactive={hasFile}
-          openEditor={openEditor}
-        />
-      )),
-      ...embedded.map((val) => (
-        <SourceSubtitlePill
-          key={subtitleKey(val, "embedded")}
-          episode={episode}
-          subtitle={val}
-          scoreInfo={scoreFor(val)}
-          interactive={hasFile}
-          openEditor={openEditor}
-        />
-      )),
+      ...files.map((val) => renderPill(val, "file")),
+      ...embedded.map((val) => renderPill(val, "embedded")),
     ];
   }, [
     episode,
     canSearch,
     onlyDesired,
-    profileItems,
+    rowProfileItems,
     historyMap,
+    manualScoreMap,
     embeddedScoreMap,
+    localScore,
     hasFile,
     openEditor,
   ]);
@@ -546,6 +588,7 @@ const SourceSubtitlesCell = React.memo(({ row }: { row: Row<SourceItem> }) => {
       <HiddenTracks
         mediaType="source"
         mediaId={episode.id}
+        batchIds={itemIds}
         disabled={!available}
       />
     </Group>
@@ -886,12 +929,9 @@ function useSourceGroupTableState({
 }) {
   const onlyDesired = useShowOnlyDesired();
   const available = useSourceOwnerAvailable(group);
-  const effectiveProfileId =
-    group.effective_profile_id !== undefined
-      ? group.effective_profile_id
-      : group.profile_id;
-  const profile = useLanguageProfileBy(effectiveProfileId ?? undefined);
-  const profileItems = useProfileItemsToLanguages(profile);
+  const { data: settings } = useSystemSettings();
+  const localScore = settings?.general?.local_subtitle_score ?? 0;
+  const itemIds = useMemo(() => items.map((item) => item.id), [items]);
 
   const orderedHistory = useMemo(
     () =>
@@ -912,7 +952,18 @@ function useSourceGroupTableState({
     const map = new Map<string, SourceGroupHistoryRow>();
     for (const h of orderedHistory) {
       if (!h.subtitles_path || h.item_id == null) continue;
-      if ([0, 1, 2, 3, 4, 6, 8, 9].includes(h.action)) {
+      if ([0, 1, 2, 3, 4, 6, 8].includes(h.action)) {
+        const key = JSON.stringify([h.item_id, h.subtitles_path]);
+        if (!map.has(key)) map.set(key, h);
+      }
+    }
+    return map;
+  }, [orderedHistory]);
+
+  const manualScoreMap = useMemo(() => {
+    const map = new Map<string, SourceGroupHistoryRow>();
+    for (const h of orderedHistory) {
+      if (h.action === 9 && h.subtitles_path && h.item_id != null) {
         const key = JSON.stringify([h.item_id, h.subtitles_path]);
         if (!map.has(key)) map.set(key, h);
       }
@@ -952,8 +1003,10 @@ function useSourceGroupTableState({
       group,
       available,
       onlyDesired,
-      profileItems,
+      itemIds,
+      localScore,
       historyMap,
+      manualScoreMap,
       embeddedScoreMap,
       openEditor,
       onOpenEpisode: onOpenItem,
@@ -962,8 +1015,10 @@ function useSourceGroupTableState({
       group,
       available,
       onlyDesired,
-      profileItems,
+      itemIds,
+      localScore,
       historyMap,
+      manualScoreMap,
       embeddedScoreMap,
       openEditor,
       onOpenItem,

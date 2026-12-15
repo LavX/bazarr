@@ -808,7 +808,6 @@ it("pages episodes by group and opens only source episode actions", async () => 
     kind: "episode",
     start: "0",
     length: "-1",
-    scores: "1",
   });
   expect(screen.queryByText("Extract Embedded Tracks")).not.toBeInTheDocument();
 });

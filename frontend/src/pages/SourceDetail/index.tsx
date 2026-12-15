@@ -686,6 +686,7 @@ export function SourceSeriesDetailView() {
                       ? faCircleChevronRight
                       : faCircleChevronDown
                   }
+                  disabled={episodes.length === 0}
                   onClick={() => {
                     tableRef.current?.toggleAllRowsExpanded();
                   }}
@@ -894,6 +895,7 @@ export function SourceLeagueDetailView() {
                       ? faCircleChevronRight
                       : faCircleChevronDown
                   }
+                  disabled={eventsQuery.data === null || events.length === 0}
                   onClick={() => {
                     tableRef.current?.toggleAllRowsExpanded();
                   }}

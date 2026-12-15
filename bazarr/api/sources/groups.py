@@ -59,6 +59,19 @@ def _parse_list(text):
     return value if isinstance(value, list) else []
 
 
+def _extract_audio_names(rows):
+    audios = []
+    seen = set()
+    for item in rows:
+        for entry in _parse_list(item.audio_language):
+            name = entry.get("name") if isinstance(entry, dict) else entry
+            text = str(name) if name else ""
+            if text and text not in seen:
+                seen.add(text)
+                audios.append(text)
+    return audios
+
+
 def _group_summary(row):
     is_league = row.kind == "league"
     file_key = "event_file_count" if is_league else "episode_file_count"
@@ -75,7 +88,12 @@ def _group_summary(row):
     rows = (
         handle()
         .execute(
-            sa.select(items.audio_language, items.missing_subtitles).where(
+            sa.select(
+                items.audio_language,
+                items.missing_subtitles,
+                items.arr_shadow,
+                items.monitored,
+            ).where(
                 repository.group_item_scope(row.id),
                 items.source_id == row.source_id,
                 items.library_id == row.library_id,
@@ -85,24 +103,15 @@ def _group_summary(row):
         )
         .all()
     )
-    missing_count = 0
-    audios = []
-    seen_audio = set()
-    for item in rows:
-        missing_count += len(_parse_list(item.missing_subtitles))
-        for entry in _parse_list(item.audio_language):
-            name = (
-                entry.get("name")
-                if isinstance(entry, dict)
-                else (str(entry) if entry else None)
-            )
-            if name and name not in seen_audio:
-                seen_audio.add(name)
-                audios.append(name)
+    missing_count = sum(
+        len(_parse_list(item.missing_subtitles))
+        for item in rows
+        if not item.arr_shadow and item.monitored
+    )
     return {
         file_key: len(rows),
         missing_key: missing_count,
-        "audio_language": audios,
+        "audio_language": _extract_audio_names(rows),
     }
 
 
