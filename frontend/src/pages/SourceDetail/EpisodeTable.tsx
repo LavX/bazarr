@@ -962,10 +962,14 @@ function useSourceGroupTableState({
 
   const manualScoreMap = useMemo(() => {
     const map = new Map<string, SourceGroupHistoryRow>();
+    const settled = new Set<string>();
     for (const h of orderedHistory) {
-      if (h.action === 9 && h.subtitles_path && h.item_id != null) {
-        const key = JSON.stringify([h.item_id, h.subtitles_path]);
-        if (!map.has(key)) map.set(key, h);
+      if (!h.subtitles_path || h.item_id == null) continue;
+      const key = JSON.stringify([h.item_id, h.subtitles_path]);
+      if ([0, 1, 2, 3, 4, 6, 8].includes(h.action)) {
+        settled.add(key);
+      } else if (h.action === 9 && !settled.has(key) && !map.has(key)) {
+        map.set(key, h);
       }
     }
     return map;
