@@ -212,8 +212,9 @@ class RemoveTags(SubtitleModification):
 
     def modify(self, content, debug=False, parent=None, **kwargs):
         for entry in parent.f:
-            # this actually plaintexts the entry and by re-assigning it to plaintext, it replaces \n with \N again
-            entry.plaintext = entry.plaintext
+            # Reading plaintext strips style tags; assigning it back updates entry.text with \N line breaks.
+            plain_text = entry.plaintext
+            entry.plaintext = plain_text
 
 
 class ReverseRTL(SubtitleModification):

@@ -540,36 +540,49 @@ def save_sports_subtitle(
     @contextmanager
     def publication_guard():
         nonlocal pending_replacement, pending_upgrade
-        with sports_publication(candidate, cancel) as (session, check):
-            if pending_upgrade:
-                # Format and language tags can change the path selected by the saver.
-                _validate_upgrade_score_pins(
-                    session,
-                    context,
-                    read_sports_mappings(instance.path_mappings),
-                    publication_destination,
-                    previous_artifact[0] if previous_artifact else None,
-                )
-            if pending_replacement:
-                from sportarr.artifacts import validate_replacement_state
-
-                validate_replacement_state(replacement_state, publication_destination)
-            completed = False
-            try:
-                yield session, check
-                completed = True
-            finally:
-                if completed:
-                    # Keep the owner and event locked over both the write and the old-file removal.
-                    _remove_superseded_sports_subtitle(
-                        path,
-                        previous_artifact,
-                        written_paths,
-                        pending_upgrade,
-                        on_publish=lambda removed: changes.append(("delete", removed)),
+        outer_failed = False
+        try:
+            with sports_publication(candidate, cancel) as (session, check):
+                if pending_upgrade:
+                    # Format and language tags can change the path selected by the saver.
+                    _validate_upgrade_score_pins(
+                        session,
+                        context,
+                        read_sports_mappings(instance.path_mappings),
+                        publication_destination,
+                        previous_artifact[0] if previous_artifact else None,
                     )
-        pending_upgrade = False
-        pending_replacement = False
+                if pending_replacement:
+                    from sportarr.artifacts import validate_replacement_state
+
+                    validate_replacement_state(
+                        replacement_state, publication_destination
+                    )
+                failed = False
+                try:
+                    yield session, check
+                except BaseException:
+                    failed = True
+                    raise
+                finally:
+                    if not failed:
+                        # Keep the owner and event locked over both the write and the old-file removal.
+                        _remove_superseded_sports_subtitle(
+                            path,
+                            previous_artifact,
+                            written_paths,
+                            pending_upgrade,
+                            on_publish=lambda removed: changes.append(
+                                ("delete", removed)
+                            ),
+                        )
+        except BaseException:
+            outer_failed = True
+            raise
+        finally:
+            if not outer_failed:
+                pending_upgrade = False
+                pending_replacement = False
 
     with (
         _publish_after_release(path, context.arr_instance_id) as changes,

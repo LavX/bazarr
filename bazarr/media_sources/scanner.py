@@ -487,25 +487,33 @@ class _ForeignGuard:
 def _admission_transaction(session, guard, outer_releases=None, *, holders=()):
     """Verify every release just before commit. Savepoints pass their releases to the outer transaction."""
     releases = []
-    with source_transaction(session) as connection:
-        if outer_releases is None and holders:
-            _check_scan_settings(
-                guard.destination,
-                connection,
-                lock=True,
-                foreign=guard.snapshots(holders),
-            )
-        completed = False
-        try:
-            yield connection, releases
-            completed = True
-        finally:
-            if completed and outer_releases is None:
-                for holder, found, alias in releases:
-                    if not guard.can_release(holder, found, alias):
-                        raise _ForeignClaimChanged
-    if outer_releases is not None:
-        outer_releases.extend(releases)
+    outer_failed = False
+    try:
+        with source_transaction(session) as connection:
+            if outer_releases is None and holders:
+                _check_scan_settings(
+                    guard.destination,
+                    connection,
+                    lock=True,
+                    foreign=guard.snapshots(holders),
+                )
+            failed = False
+            try:
+                yield connection, releases
+            except BaseException:
+                failed = True
+                raise
+            finally:
+                if not failed and outer_releases is None:
+                    for holder, found, alias in releases:
+                        if not guard.can_release(holder, found, alias):
+                            raise _ForeignClaimChanged
+    except BaseException:
+        outer_failed = True
+        raise
+    finally:
+        if not outer_failed and outer_releases is not None:
+            outer_releases.extend(releases)
 
 
 class _ServerScanChanged(Exception):

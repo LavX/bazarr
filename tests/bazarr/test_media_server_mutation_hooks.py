@@ -1215,7 +1215,8 @@ def test_download_noop_postprocessing_does_not_duplicate_concurrent_publication(
         try:
             with subsync_engines.subtitle_write_locks(run.video, str(run.sidecar)):
                 held.set()
-                assert observer_waiting.wait(5)
+                if not observer_waiting.wait(5):
+                    raise TimeoutError("observer did not reach subtitle_write_lock")
                 subsync_engines.write_subtitle_file(
                     run.video,
                     str(run.sidecar),

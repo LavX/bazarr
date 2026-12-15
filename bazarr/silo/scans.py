@@ -743,7 +743,7 @@ def refresh_file(http, library_id, video_path, *, timeout=90.0, ensure_current=N
         raise
     except TimeoutError:
         raise MediaServerError("timeout") from None
-    except (aiohttp.ClientSSLError, aiohttp.ClientConnectorCertificateError):
+    except aiohttp.ClientSSLError:
         raise MediaServerError("tls_error") from None
     except aiohttp.WSServerHandshakeError as error:
         raise MediaServerError(_status_error(error.status)) from None

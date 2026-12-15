@@ -459,8 +459,9 @@ def _proxy_cover(kind, url, rewrite=None):
         url_image = url_image.replace(*rewrite)
     headers = dict(HEADERS)
     for header in ("If-None-Match", "If-Modified-Since"):
-        if request.headers.get(header):
-            headers[header] = request.headers[header]
+        value = request.headers.get(header)
+        if value:
+            headers[header] = value
     try:
         req = requests.get(
             url_image, stream=True, timeout=15, verify=verify, headers=headers

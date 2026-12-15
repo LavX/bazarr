@@ -1284,7 +1284,8 @@ def test_review_editor_write_cannot_be_lost_at_sync_publication(
                         1,
                         arr_instance_id=7,
                     )
-                    assert result == "saved"
+                    if result != "saved":
+                        raise RuntimeError(f"Expected 'saved', got {result!r}")
                 else:
                     monkeypatch.setattr(
                         download,
@@ -1318,7 +1319,8 @@ def test_review_editor_write_cannot_be_lost_at_sync_publication(
                             arr_instance_id=7,
                         )
                     )
-                    assert result == ["saved"]
+                    if result != ["saved"]:
+                        raise RuntimeError(f"Expected ['saved'], got {result!r}")
                 writer_results.append(200)
             elif operation == "postprocessing":
                 from subtitles import post_processing

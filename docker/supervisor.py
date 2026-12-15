@@ -203,12 +203,23 @@ class BackendManager:
         self.token = secrets.token_hex(16)
         self.process = None
         self.port = None  # the loopback port of the current launch
-        self._should_run = True
+        self._stop_event = asyncio.Event()
         self.state = self.STATE_STARTING
         self._stage_index = 0  # index into STAGES
         self._last_exit_code = None
         self._child_starts = 0
         self._ready_task = None
+
+    @property
+    def _should_run(self) -> bool:
+        return not self._stop_event.is_set()
+
+    @_should_run.setter
+    def _should_run(self, value: bool) -> None:
+        if value:
+            self._stop_event.clear()
+        else:
+            self._stop_event.set()
 
     async def run(self):
         """Start bazarr as a subprocess, auto-restart on crash."""
@@ -336,7 +347,7 @@ class BackendManager:
                 and self.process is process
             )
 
-        while self._should_run and BACKEND_PORT is None:
+        while not self._stop_event.is_set() and BACKEND_PORT is None:
             if not launch_is_current():
                 return
             try:
@@ -365,7 +376,11 @@ class BackendManager:
             except Exception:
                 pass
             _print_due_refusal_summary_for_active_reporter()
-            await asyncio.sleep(1)
+            try:
+                await asyncio.wait_for(self._stop_event.wait(), timeout=1)
+                return
+            except asyncio.TimeoutError:
+                pass
 
     def get_status(self) -> dict:
         """Return status dict for the /_supervisor/status endpoint."""

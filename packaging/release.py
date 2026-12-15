@@ -1034,12 +1034,12 @@ def main(argv=None):
         and not (args.tag and args.lock)
     ):
         parser.error("--tag and --lock are required unless --all-locks is used")
+    outputs = []
     try:
         if args.resolve_lock:
             outputs = [resolve_lock(args.tag, args.releases_dir)]
         elif args.lock_base:
             report_lock_base(args.tag, args.releases_dir)
-            return 0
         elif args.check_lock_base:
             check_lock_base(
                 args.tag,
@@ -1047,7 +1047,6 @@ def main(argv=None):
                 args.expected_base,
                 args.expected_base_sha256,
             )
-            return 0
         elif args.all_locks:
             outputs = prepare_all(args.all_locks, args.output)
         else:
