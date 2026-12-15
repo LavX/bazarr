@@ -1235,7 +1235,9 @@ class JobsQueue:
             for job in list(self.jobs_running_queue):
                 if job.job_id == job_id:
                     job.cancelled = True
-                    job.cancel_event.set()
+                    cancel_event = getattr(job, "cancel_event", None)
+                    if cancel_event is not None:
+                        cancel_event.set()
                     logging.info(
                         f"Job {job.job_name} ({job.job_id}) marked for cancellation"  # noqa: G004
                     )
@@ -1887,7 +1889,9 @@ class JobsQueue:
                     and matches(job.args, job.kwargs)
                 ):
                     job.cancelled = True
-                    job.cancel_event.set()
+                    cancel_event = getattr(job, "cancel_event", None)
+                    if cancel_event is not None:
+                        cancel_event.set()
                     job.exclude_from_deduplication = True
                     count += 1
             for job in list(self.jobs_pending_queue):
