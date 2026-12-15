@@ -432,7 +432,17 @@ const SystemStatusView: FunctionComponent = () => {
           <Row title="Python Version">{status?.python_version}</Row>
           {status?.sandbox ? (
             <Row title="Plugin Worker Sandbox">
-              {sandboxValue(status.sandbox)}
+              <Group gap="xs">
+                <span>{sandboxValue(status.sandbox)}</span>
+                <Anchor
+                  href="https://lavx.github.io/bazarr/guides/provider-hub.html#sandbox-and-environments"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  size="sm"
+                >
+                  Learn more
+                </Anchor>
+              </Group>
             </Row>
           ) : null}
           {status?.sandbox?.providers &&

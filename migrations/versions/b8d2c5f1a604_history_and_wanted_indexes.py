@@ -13,12 +13,13 @@ plain timestamp indexes on the two history tables, and partial indexes over
 exactly the wanted predicate so both the page and the count walk the index
 instead of the table.
 """
+
 from alembic import op
 import sqlalchemy as sa
 
 
-revision = 'b8d2c5f1a604'
-down_revision = 'a3f1c7d90b21'
+revision = "b8d2c5f1a604"
+down_revision = "a3f1c7d90b21"
 branch_labels = None
 depends_on = None
 
@@ -34,12 +35,17 @@ WANTED_PREDICATE = "missing_subtitles IS NOT NULL AND missing_subtitles != '[]'"
 EVENTS_PREDICATE = "action != 7"
 
 INDEXES = (
-    ('ix_table_history_timestamp', 'table_history', 'timestamp', None),
-    ('ix_table_history_movie_timestamp', 'table_history_movie', 'timestamp', None),
-    ('ix_table_history_events', 'table_history', 'timestamp', EVENTS_PREDICATE),
-    ('ix_table_history_movie_events', 'table_history_movie', 'timestamp', EVENTS_PREDICATE),
-    ('ix_table_episodes_wanted', 'table_episodes', 'sonarrEpisodeId', WANTED_PREDICATE),
-    ('ix_table_movies_wanted', 'table_movies', 'radarrId', WANTED_PREDICATE),
+    ("ix_table_history_timestamp", "table_history", "timestamp", None),
+    ("ix_table_history_movie_timestamp", "table_history_movie", "timestamp", None),
+    ("ix_table_history_events", "table_history", "timestamp", EVENTS_PREDICATE),
+    (
+        "ix_table_history_movie_events",
+        "table_history_movie",
+        "timestamp",
+        EVENTS_PREDICATE,
+    ),
+    ("ix_table_episodes_wanted", "table_episodes", "sonarrEpisodeId", WANTED_PREDICATE),
+    ("ix_table_movies_wanted", "table_movies", "radarrId", WANTED_PREDICATE),
 )
 
 
@@ -57,16 +63,25 @@ def create_history_and_wanted_indexes(bind):
     for name, table, column, predicate in INDEXES:
         if table not in inspector.get_table_names():
             continue
-        existing = {index['name'] for index in inspector.get_indexes(table)}
+        existing = {index["name"] for index in inspector.get_indexes(table)}
         if name in existing:
             continue
         metadata = sa.MetaData()
         reflected = sa.Table(table, metadata, autoload_with=bind)
+        if column not in reflected.c:
+            continue
+        if predicate == WANTED_PREDICATE and "missing_subtitles" not in reflected.c:
+            # An upstream 1.6+ database that was half-adopted by an older build
+            # may still lack missing_subtitles here; skip rather than aborting
+            # the migration so post-upgrade column/index repair can finish it.
+            continue
+        if predicate == EVENTS_PREDICATE and "action" not in reflected.c:
+            continue
         kwargs = {}
         if predicate is not None:
             kwargs = {
-                'sqlite_where': sa.text(predicate),
-                'postgresql_where': sa.text(predicate),
+                "sqlite_where": sa.text(predicate),
+                "postgresql_where": sa.text(predicate),
             }
         sa.Index(name, reflected.c[column], **kwargs).create(bind)
         created.append(name)
@@ -78,7 +93,7 @@ def drop_history_and_wanted_indexes(bind):
     for name, table, _column, _predicate in INDEXES:
         if table not in inspector.get_table_names():
             continue
-        existing = {index['name'] for index in inspector.get_indexes(table)}
+        existing = {index["name"] for index in inspector.get_indexes(table)}
         if name in existing:
             # Reflected drop, bind-based like the upgrade so the tests can
             # exercise it directly with an Engine or a Connection.

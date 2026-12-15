@@ -54,6 +54,7 @@ import {
   MassTranslateModal,
   WantedItem,
 } from "@/components/forms/MassTranslateForm";
+import ResponsiveMenu from "@/components/ResponsiveMenu";
 import { SUBTITLE_TOOL_ACTIONS } from "@/constants/batch";
 import { useModals } from "@/modules/modals";
 import ItemView, {
@@ -344,7 +345,12 @@ const SeriesView: FunctionComponent = () => {
             arrInstanceId: original.arr_instance_id ?? undefined,
           };
           return (
-            <Menu shadow="md" width={220} position="bottom-end">
+            <ResponsiveMenu
+              shadow="md"
+              width={220}
+              position="bottom-end"
+              sheetTitle={original.title}
+            >
               <Menu.Target>
                 <Tooltip label="Actions">
                   <ActionIcon aria-label="Actions" variant="subtle" size="sm">
@@ -352,7 +358,7 @@ const SeriesView: FunctionComponent = () => {
                   </ActionIcon>
                 </Tooltip>
               </Menu.Target>
-              <Menu.Dropdown>
+              <ResponsiveMenu.Dropdown>
                 <Menu.Item
                   leftSection={<FontAwesomeIcon icon={faWrench} size="sm" />}
                   onClick={() =>
@@ -475,8 +481,8 @@ const SeriesView: FunctionComponent = () => {
                 >
                   Upgrade
                 </Menu.Item>
-              </Menu.Dropdown>
-            </Menu>
+              </ResponsiveMenu.Dropdown>
+            </ResponsiveMenu>
           );
         },
       },

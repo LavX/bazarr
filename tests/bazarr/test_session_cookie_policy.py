@@ -6,6 +6,7 @@ browser-session cookie that lived until the tab closed, or indefinitely in a
 browser that restores tabs, and on an HTTPS deployment it was still sent over
 plain HTTP if anything ever reached the instance that way.
 """
+
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
@@ -121,6 +122,11 @@ def test_establish_session_marks_the_session_permanent():
         ("  10.0.0.2  ", "10.0.0.2"),
         ("", None),
         (None, None),
+        ([], "127.0.0.1"),
+        ("[]", "127.0.0.1"),
+        (["10.0.0.5"], "10.0.0.5"),
+        (["10.0.0.5", "10.0.0.6"], "10.0.0.5"),
+        (["10.0.0.5", "*"], "*"),
     ],
 )
 def test_trusted_proxy_value(configured, expected):
@@ -129,6 +135,15 @@ def test_trusted_proxy_value(configured, expected):
     config = SimpleNamespace(general=SimpleNamespace(trusted_proxy=configured))
 
     assert trusted_proxy_value(config) == expected
+
+
+def test_normalize_trusted_proxy_warns_on_multi_entry_list(caplog):
+    from app.host_policy import normalize_trusted_proxy
+
+    with caplog.at_level("WARNING"):
+        assert normalize_trusted_proxy(["10.0.0.5", "10.0.0.6"]) == "10.0.0.5"
+    assert "lists 2 addresses" in caplog.text
+    assert "10.0.0.5" not in caplog.text
 
 
 def test_the_forwarded_scheme_is_believed_only_from_the_configured_peer(monkeypatch):
@@ -141,7 +156,9 @@ def test_the_forwarded_scheme_is_believed_only_from_the_configured_peer(monkeypa
 
     socketio = app_module.socketio
     for name in ("server", "sockio_mw", "async_mode"):
-        monkeypatch.setattr(socketio, name, getattr(socketio, name, None), raising=False)
+        monkeypatch.setattr(
+            socketio, name, getattr(socketio, name, None), raising=False
+        )
     monkeypatch.setattr(socketio, "server_options", dict(socketio.server_options))
 
     flask_app = create_app()
@@ -161,11 +178,19 @@ def test_the_forwarded_scheme_is_believed_only_from_the_configured_peer(monkeypa
 
     client = flask_app.test_client()
     client.environ_base["REMOTE_ADDR"] = "127.0.0.1"
-    assert client.get("/scheme-probe",
-                     headers={"X-Forwarded-Proto": "https"}).get_data(as_text=True) == "https"
+    assert (
+        client.get("/scheme-probe", headers={"X-Forwarded-Proto": "https"}).get_data(
+            as_text=True
+        )
+        == "https"
+    )
     client.environ_base["REMOTE_ADDR"] = "10.0.0.9"
-    assert client.get("/scheme-probe",
-                     headers={"X-Forwarded-Proto": "https"}).get_data(as_text=True) == "http"
+    assert (
+        client.get("/scheme-probe", headers={"X-Forwarded-Proto": "https"}).get_data(
+            as_text=True
+        )
+        == "http"
+    )
 
 
 def test_the_server_options_leave_the_forwarded_headers_to_the_app():
@@ -178,7 +203,9 @@ def test_the_server_options_leave_the_forwarded_headers_to_the_app():
 
     from app.app import trusted_proxy_value, waitress_server_options
 
-    proxy = trusted_proxy_value(SimpleNamespace(general=SimpleNamespace(trusted_proxy="")))
+    proxy = trusted_proxy_value(
+        SimpleNamespace(general=SimpleNamespace(trusted_proxy=""))
+    )
     assert proxy is None
 
     options = waitress_server_options()

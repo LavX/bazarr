@@ -6,8 +6,14 @@ import ast
 import re
 import subprocess
 import uuid
-from app.database import (TableEpisodes, TableMovies, TableShows, TableSportsEvents,
-                          database, select)
+from app.database import (
+    TableEpisodes,
+    TableMovies,
+    TableShows,
+    TableSportsEvents,
+    database,
+    select,
+)
 from app.config import settings
 from app.jobs_queue import jobs_queue
 from app.event_handler import event_stream
@@ -20,8 +26,13 @@ from subtitles.indexer.series import store_subtitles
 from subtitles.indexer.movies import store_subtitles_movie
 from subtitles.tools.translate.main import translate_subtitles_file
 from subtitles.indexer.entries import normalize_codec
-from subtitles.tools.embedded_streams import (BITMAP_CONTAINERS, bitmap_family, is_bitmap_codec,
-                                              select_subtitle_stream, track_codec)
+from subtitles.tools.embedded_streams import (
+    BITMAP_CONTAINERS,
+    bitmap_family,
+    is_bitmap_codec,
+    select_subtitle_stream,
+    track_codec,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -85,7 +96,9 @@ def process_episode_translation(
                 TableEpisodes.season,
                 TableEpisodes.episode,
             ).where(TableEpisodes.sonarrEpisodeId == sonarr_episode_id),
-            TableEpisodes.arr_instance_id, arr_instance_id)
+            TableEpisodes.arr_instance_id,
+            arr_instance_id,
+        )
     ).first()
 
     if not episode:
@@ -94,8 +107,13 @@ def process_episode_translation(
 
     # Get series title (scoped to the owning instance, #156)
     show = database.execute(
-        scoped(select(TableShows.title).where(TableShows.sonarrSeriesId == sonarr_series_id),
-               TableShows.arr_instance_id, arr_instance_id)
+        scoped(
+            select(TableShows.title).where(
+                TableShows.sonarrSeriesId == sonarr_series_id
+            ),
+            TableShows.arr_instance_id,
+            arr_instance_id,
+        )
     ).first()
     show_title = show.title if show else "Unknown"
 
@@ -107,15 +125,20 @@ def process_episode_translation(
             new_job_name=f"Translating {ep_label} ({source_language.upper()} → {target_language.upper()})",
         )
 
-    video_path = path_mappings.path_replace_instance(episode.path, arr_instance_id, 'episode')
+    video_path = path_mappings.path_replace_instance(
+        episode.path, arr_instance_id, "episode"
+    )
 
     # Find source subtitle
     source_subtitle_path = subtitle_path
     detected_source_lang = None
     if not source_subtitle_path:
         source_subtitle_path, detected_source_lang = find_subtitle_by_language(
-            episode.subtitles, source_language, video_path, media_type="episode",
-            arr_instance_id=arr_instance_id
+            episode.subtitles,
+            source_language,
+            video_path,
+            media_type="episode",
+            arr_instance_id=arr_instance_id,
         )
 
     if not source_subtitle_path:
@@ -149,8 +172,12 @@ def process_episode_translation(
         )
         # Re-index subtitles so Bazarr's DB knows about the new translated file
         store_subtitles(
-            path_mappings.path_replace_reverse_instance(video_path, arr_instance_id, 'episode'),
-            video_path, arr_instance_id=arr_instance_id)
+            path_mappings.path_replace_reverse_instance(
+                video_path, arr_instance_id, "episode"
+            ),
+            video_path,
+            arr_instance_id=arr_instance_id,
+        )
         # Notify frontend to refresh series and episode views. Emit the LOCAL
         # episode id (#156): the frontend caches episode detail by local id and
         # the upstream sonarrEpisodeId is not unique across instances.
@@ -181,7 +208,9 @@ def process_movie_translation(
             select(TableMovies.path, TableMovies.subtitles, TableMovies.title).where(
                 TableMovies.radarrId == radarr_id
             ),
-            TableMovies.arr_instance_id, arr_instance_id)
+            TableMovies.arr_instance_id,
+            arr_instance_id,
+        )
     ).first()
 
     if not movie:
@@ -195,15 +224,20 @@ def process_movie_translation(
             new_job_name=f"Translating {movie.title} ({source_language.upper()} → {target_language.upper()})",
         )
 
-    video_path = path_mappings.path_replace_instance(movie.path, arr_instance_id, 'movie')
+    video_path = path_mappings.path_replace_instance(
+        movie.path, arr_instance_id, "movie"
+    )
 
     # Find source subtitle
     source_subtitle_path = subtitle_path
     detected_source_lang = None
     if not source_subtitle_path:
         source_subtitle_path, detected_source_lang = find_subtitle_by_language(
-            movie.subtitles, source_language, video_path, media_type="movie",
-            arr_instance_id=arr_instance_id
+            movie.subtitles,
+            source_language,
+            video_path,
+            media_type="movie",
+            arr_instance_id=arr_instance_id,
         )
 
     if not source_subtitle_path:
@@ -237,8 +271,11 @@ def process_movie_translation(
         )
         # Re-index subtitles so Bazarr's DB knows about the new translated file
         store_subtitles_movie(
-            path_mappings.path_replace_reverse_instance(video_path, arr_instance_id, 'movie'),
-            video_path, arr_instance_id=arr_instance_id
+            path_mappings.path_replace_reverse_instance(
+                video_path, arr_instance_id, "movie"
+            ),
+            video_path,
+            arr_instance_id=arr_instance_id,
         )
         # Notify frontend to refresh movie view
         event_stream(type="movie", payload=radarr_id)
@@ -248,8 +285,9 @@ def process_movie_translation(
         return False
 
 
-def find_subtitle_by_language(subtitles, language_code, video_path, media_type="movie",
-                             arr_instance_id=None):
+def find_subtitle_by_language(
+    subtitles, language_code, video_path, media_type="movie", arr_instance_id=None
+):
     """Find a subtitle file by language code from the subtitles list.
 
     ``arr_instance_id`` is the instance that owns the media (#156). Extraction
@@ -298,7 +336,9 @@ def find_subtitle_by_language(subtitles, language_code, video_path, media_type="
         # instance's subtitle when both paths happen to exist, or reports no
         # subtitle at all when they do not.
         kind = "episode" if media_type == "episode" else "movie"
-        mapped_path = path_mappings.path_replace_instance(sub_path, arr_instance_id, kind)
+        mapped_path = path_mappings.path_replace_instance(
+            sub_path, arr_instance_id, kind
+        )
 
         # Check if file exists at mapped path
         if os.path.exists(mapped_path):
@@ -410,7 +450,8 @@ def embedded_subtitle_tracks(video_path, media_type, arr_instance_id=None):
     """
     if media_type == "sports":
         db_path = path_mappings.path_replace_reverse_instance(
-            video_path, arr_instance_id, "sports")
+            video_path, arr_instance_id, "sports"
+        )
         # Sports rows are keyed by the local event id and the probe cache hangs
         # off the same row, so the row is resolved by mapped path and owner and
         # its id drives the sports branch of parse_video_metadata. Without this
@@ -428,8 +469,10 @@ def embedded_subtitle_tracks(video_path, media_type, arr_instance_id=None):
         if not media:
             return None
         data = parse_video_metadata(
-            video_path, media.file_size, arr_instance_id=arr_instance_id,
-            sports_event_id=media.id
+            video_path,
+            media.file_size,
+            arr_instance_id=arr_instance_id,
+            sports_event_id=media.id,
         )
     elif media_type == "source":
         from media_sources import analysis, repository
@@ -438,14 +481,19 @@ def embedded_subtitle_tracks(video_path, media_type, arr_instance_id=None):
         if not item:
             return None
         stat = analysis.local_stat(video_path)
-        data = analysis.cached_metadata(item, stat) if stat is not None else analysis.read_metadata(item.ffprobe_cache)
+        data = (
+            analysis.cached_metadata(item, stat)
+            if stat is not None
+            else analysis.read_metadata(item.ffprobe_cache)
+        )
         if not data or "subtitle" not in (analysis.streams(data) or {}):
             if stat is not None:
                 probed, _blob = analysis.probe_item(item, stat)
                 data = probed or data
     elif media_type == "episode":
         db_path = path_mappings.path_replace_reverse_instance(
-            video_path, arr_instance_id, "series")
+            video_path, arr_instance_id, "series"
+        )
         # Scoped to the owning instance (#156): two instances can index the
         # same path, and an unscoped first() would take an arbitrary row and
         # feed the wrong file_size and episode_file_id to the metadata cache.
@@ -461,12 +509,15 @@ def embedded_subtitle_tracks(video_path, media_type, arr_instance_id=None):
         if not media:
             return None
         data = parse_video_metadata(
-            video_path, media.file_size, episode_file_id=media.episode_file_id,
-            arr_instance_id=arr_instance_id
+            video_path,
+            media.file_size,
+            episode_file_id=media.episode_file_id,
+            arr_instance_id=arr_instance_id,
         )
     else:
         db_path = path_mappings.path_replace_reverse_instance(
-            video_path, arr_instance_id, "movie")
+            video_path, arr_instance_id, "movie"
+        )
         media = database.execute(
             scoped(
                 select(TableMovies.movie_file_id, TableMovies.file_size).where(
@@ -479,8 +530,10 @@ def embedded_subtitle_tracks(video_path, media_type, arr_instance_id=None):
         if not media:
             return None
         data = parse_video_metadata(
-            video_path, media.file_size, movie_file_id=media.movie_file_id,
-            arr_instance_id=arr_instance_id
+            video_path,
+            media.file_size,
+            movie_file_id=media.movie_file_id,
+            arr_instance_id=arr_instance_id,
         )
 
     if not data:
@@ -508,19 +561,38 @@ def with_stream_codecs(video_path, tracks):
     codecs = _subtitle_stream_codecs(video_path)
     if codecs is None or len(codecs) != len(tracks):
         return tracks
-    return [dict(track, format=codec) if not track.get("format") and codec else track
-            for track, codec in zip(tracks, codecs)]
+    return [
+        dict(track, format=codec) if not track.get("format") and codec else track
+        for track, codec in zip(tracks, codecs)
+    ]
 
 
 def _subtitle_stream_codecs(video_path):
     """ffprobe's codec name of each subtitle stream, in stream order, or None."""
     try:
         result = subprocess.run(
-            [get_binary("ffprobe"), "-v", "error", "-select_streams", "s", "-show_entries",
-             "stream=codec_name", "-of", "csv=p=0", video_path],
-            capture_output=True, text=True, timeout=120)
+            [
+                get_binary("ffprobe"),
+                "-v",
+                "error",
+                "-select_streams",
+                "s",
+                "-show_entries",
+                "stream=codec_name",
+                "-of",
+                "csv=p=0",
+                video_path,
+            ],
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
     except Exception:
-        logger.debug("ffprobe could not list the subtitle streams of %s", video_path, exc_info=True)
+        logger.debug(
+            "ffprobe could not list the subtitle streams of %s",
+            video_path,
+            exc_info=True,
+        )
         return None
     if result.returncode != 0:
         return None
@@ -528,8 +600,14 @@ def _subtitle_stream_codecs(video_path):
 
 
 def extract_embedded_subtitle(
-    video_path, language_code2, media_type, hi=False, forced=False, arr_instance_id=None,
-    exact=False, codec=None,
+    video_path,
+    language_code2,
+    media_type,
+    hi=False,
+    forced=False,
+    arr_instance_id=None,
+    exact=False,
+    codec=None,
 ):
     """Extract an embedded subtitle track from a video file using ffmpeg.
 
@@ -587,17 +665,27 @@ def extract_embedded_subtitle(
     found_track = None
     if text_codec:
         found_track = select_subtitle_stream(
-            tracks, target_alpha3, hi=hi, forced=forced, exact=exact,
+            tracks,
+            target_alpha3,
+            hi=hi,
+            forced=forced,
+            exact=exact,
             und_default_language=und_default_language,
-            accept=lambda found: found == text_codec)
+            accept=lambda found: found == text_codec,
+        )
     if found_track is None and not (text_codec and exact):
         # An exact request names the track the row stands for. Without its
         # codec there is no such track, and another codec's text under that
         # name would be wrong.
         text_codec = None
         found_track = select_subtitle_stream(
-            tracks, target_alpha3, hi=hi, forced=forced, exact=exact,
-            und_default_language=und_default_language)
+            tracks,
+            target_alpha3,
+            hi=hi,
+            forced=forced,
+            exact=exact,
+            und_default_language=und_default_language,
+        )
 
     if found_track is None:
         logger.debug(
@@ -779,8 +867,9 @@ class BitmapCopyFailed(Exception):
     """ffmpeg could not copy an image-based track that is in the video."""
 
 
-def embedded_track_family(video_path, language_code2, media_type, hi=False, forced=False,
-                          arr_instance_id=None):
+def embedded_track_family(
+    video_path, language_code2, media_type, hi=False, forced=False, arr_instance_id=None
+):
     """What Extract to file writes for a row that stored no codec: "dvb", "text", "pgs" or "vobsub".
 
     The same choice as the extraction makes. A DVB track of the row's key wins,
@@ -790,15 +879,26 @@ def embedded_track_family(video_path, language_code2, media_type, hi=False, forc
     may name one. None when the video has no track for the key.
     """
     target_alpha3 = alpha3_from_alpha2(language_code2) if language_code2 else None
-    tracks = embedded_subtitle_tracks(video_path, media_type, arr_instance_id) if target_alpha3 else None
+    tracks = (
+        embedded_subtitle_tracks(video_path, media_type, arr_instance_id)
+        if target_alpha3
+        else None
+    )
     if not tracks:
         return None
     und_setting = settings.general.default_und_embedded_subtitles_lang
     und_default_language = alpha3_from_alpha2(und_setting) if und_setting else None
 
     def found(accept):
-        return select_subtitle_stream(tracks, target_alpha3, hi=hi, forced=forced, exact=True,
-                                      und_default_language=und_default_language, accept=accept)
+        return select_subtitle_stream(
+            tracks,
+            target_alpha3,
+            hi=hi,
+            forced=forced,
+            exact=True,
+            und_default_language=und_default_language,
+            accept=accept,
+        )
 
     index = found(lambda codec: bitmap_family(codec) == "dvb")
     if index is None:
@@ -810,8 +910,17 @@ def embedded_track_family(video_path, language_code2, media_type, hi=False, forc
     return bitmap_family(track_codec(tracks[index])) or "text"
 
 
-def extract_embedded_bitmap(video_path, language_code2, media_type, work_dir, hi=False, forced=False,
-                            arr_instance_id=None, codec=None, before_copy=None):
+def extract_embedded_bitmap(
+    video_path,
+    language_code2,
+    media_type,
+    work_dir,
+    hi=False,
+    forced=False,
+    arr_instance_id=None,
+    codec=None,
+    before_copy=None,
+):
     """Copy an image-based embedded track out of the video as it is, into ``work_dir``.
 
     PGS lands as a .sup, VobSub as an .idx and .sub pair and DVB as a Matroska
@@ -836,9 +945,16 @@ def extract_embedded_bitmap(video_path, language_code2, media_type, work_dir, hi
     wanted = bitmap_family(codec)
     und_setting = settings.general.default_und_embedded_subtitles_lang
     index = select_subtitle_stream(
-        tracks, target_alpha3, hi=hi, forced=forced, exact=True,
+        tracks,
+        target_alpha3,
+        hi=hi,
+        forced=forced,
+        exact=True,
         und_default_language=alpha3_from_alpha2(und_setting) if und_setting else None,
-        accept=(lambda found: bitmap_family(found) == wanted) if wanted else is_bitmap_codec)
+        accept=(lambda found: bitmap_family(found) == wanted)
+        if wanted
+        else is_bitmap_codec,
+    )
     if index is None:
         return None
     family = bitmap_family(track_codec(tracks[index]))
@@ -851,20 +967,45 @@ def extract_embedded_bitmap(video_path, language_code2, media_type, work_dir, hi
         raise BitmapCopyFailed("ffmpeg binary not found")
     extension, muxer = BITMAP_CONTAINERS[family]
     output = os.path.join(work_dir, f"track{extension}")
-    command = [ffmpeg, "-nostdin", "-y", "-loglevel", "error", "-i", video_path,
-               "-map", f"0:s:{index}", "-c:s", "copy", "-f", muxer, output]
+    command = [
+        ffmpeg,
+        "-nostdin",
+        "-y",
+        "-loglevel",
+        "error",
+        "-i",
+        video_path,
+        "-map",
+        f"0:s:{index}",
+        "-c:s",
+        "copy",
+        "-f",
+        muxer,
+        output,
+    ]
     try:
         result = subprocess.run(command, capture_output=True, text=True, timeout=600)
     except subprocess.TimeoutExpired:
-        logger.error("ffmpeg timed out copying subtitle stream %s of %s", index, video_path)
+        logger.error(
+            "ffmpeg timed out copying subtitle stream %s of %s", index, video_path
+        )
         raise BitmapCopyFailed("ffmpeg timed out")
-    if result.returncode != 0 or not os.path.isfile(output) or not os.path.getsize(output):
-        logger.error("ffmpeg could not copy subtitle stream %s of %s: %s", index, video_path,
-                     result.stderr.strip())
+    if (
+        result.returncode != 0
+        or not os.path.isfile(output)
+        or not os.path.getsize(output)
+    ):
+        logger.error(
+            "ffmpeg could not copy subtitle stream %s of %s: %s",
+            index,
+            video_path,
+            result.stderr.strip(),
+        )
         raise BitmapCopyFailed("ffmpeg could not copy the track")
     if family != "vobsub":
         return [output]
     from subtitles.tools.vobsub import write_vobsub_index
+
     index_path = os.path.join(work_dir, "track.idx")
     write_vobsub_index(video_path, index, output, index_path, language_code2)
     return [index_path, output]

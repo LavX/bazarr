@@ -4,6 +4,7 @@
 Setting the request only records it: the search runs elsewhere. Every case runs
 on SQLite and on PostgreSQL, both on an AUTOCOMMIT engine, the way the app runs.
 """
+
 import pytest
 import sqlalchemy as sa
 from flask import Flask
@@ -29,15 +30,35 @@ def forced_api(hidden_db, monkeypatch):  # noqa: F811
 
     # The same upstream series and episode ids in two instances, and one more
     # episode that only exists once.
-    session.add_all([
-        TableShows(id=1, arr_instance_id=1, sonarrSeriesId=5, title="S", path="/tv"),
-        TableShows(id=2, arr_instance_id=2, sonarrSeriesId=5, title="S", path="/tv2"),
-    ])
+    session.add_all(
+        [
+            TableShows(
+                id=1, arr_instance_id=1, sonarrSeriesId=5, title="S", path="/tv"
+            ),
+            TableShows(
+                id=2, arr_instance_id=2, sonarrSeriesId=5, title="S", path="/tv2"
+            ),
+        ]
+    )
     session.flush()
-    for row_id, owner, series_id, upstream in ((1, 1, 1, 51), (2, 2, 2, 51), (3, 1, 1, 52)):
-        session.add(TableEpisodes(id=row_id, arr_instance_id=owner, series_id=series_id, sonarrSeriesId=5,
-                                  sonarrEpisodeId=upstream, title="E", path=f"/tv/e{row_id}.mkv",
-                                  season=1, episode=row_id))
+    for row_id, owner, series_id, upstream in (
+        (1, 1, 1, 51),
+        (2, 2, 2, 51),
+        (3, 1, 1, 52),
+    ):
+        session.add(
+            TableEpisodes(
+                id=row_id,
+                arr_instance_id=owner,
+                series_id=series_id,
+                sonarrSeriesId=5,
+                sonarrEpisodeId=upstream,
+                title="E",
+                path=f"/tv/e{row_id}.mkv",
+                season=1,
+                episode=row_id,
+            )
+        )
     session.commit()
 
     app = Flask(__name__)
@@ -47,8 +68,13 @@ def forced_api(hidden_db, monkeypatch):  # noqa: F811
 
 def _flags(session):
     session.expire_all()
-    return dict(session.execute(sa.select(TableEpisodes.id, TableEpisodes.forced_search_requested_at)
-                                .order_by(TableEpisodes.id)).all())
+    return dict(
+        session.execute(
+            sa.select(
+                TableEpisodes.id, TableEpisodes.forced_search_requested_at
+            ).order_by(TableEpisodes.id)
+        ).all()
+    )
 
 
 def _form(episode=52, **extra):
@@ -99,13 +125,22 @@ def test_the_ids_can_come_in_the_query_string(forced_api, verb):
         assert client.delete(url, headers=HEADERS).status_code == 204
         assert _flags(session)[2] is None
     # Without the owner the query string alone is still ambiguous.
-    assert getattr(client, verb)(ROOT + "?seriesid=5&episodeid=51", headers=HEADERS).status_code == 409
+    assert (
+        getattr(client, verb)(
+            ROOT + "?seriesid=5&episodeid=51", headers=HEADERS
+        ).status_code
+        == 409
+    )
 
 
 def test_the_query_string_wins_over_a_body(forced_api):
     client, session, _events = forced_api
-    assert client.post(ROOT + "?seriesid=5&episodeid=52", data=_form(episode=999),
-                       headers=HEADERS).status_code == 204
+    assert (
+        client.post(
+            ROOT + "?seriesid=5&episodeid=52", data=_form(episode=999), headers=HEADERS
+        ).status_code
+        == 204
+    )
     assert _flags(session)[3] is not None
     assert client.delete(ROOT, json=_form(), headers=HEADERS).status_code == 204
     assert _flags(session)[3] is None
@@ -130,27 +165,50 @@ def test_both_ids_are_required(forced_api, verb, form):
 @pytest.mark.parametrize("verb", ["post", "delete"])
 def test_an_id_shared_by_two_instances_needs_an_owner(forced_api, verb):
     client, session, events = forced_api
-    assert getattr(client, verb)(ROOT, data=_form(episode=51), headers=HEADERS).status_code == 409
+    assert (
+        getattr(client, verb)(ROOT, data=_form(episode=51), headers=HEADERS).status_code
+        == 409
+    )
     assert _flags(session) == {1: None, 2: None, 3: None}
     assert events == []
 
 
 def test_the_owner_picks_the_row_in_a_multi_instance_library(forced_api):
     client, session, _events = forced_api
-    assert client.post(ROOT, data=_form(episode=51, arr_instance_id=2), headers=HEADERS).status_code == 204
+    assert (
+        client.post(
+            ROOT, data=_form(episode=51, arr_instance_id=2), headers=HEADERS
+        ).status_code
+        == 204
+    )
     flags = _flags(session)
     assert flags[2] is not None and flags[1] is None
 
     # The other instance's copy of the same upstream id is not touched.
-    assert client.delete(ROOT, data=_form(episode=51, arr_instance_id=1), headers=HEADERS).status_code == 204
+    assert (
+        client.delete(
+            ROOT, data=_form(episode=51, arr_instance_id=1), headers=HEADERS
+        ).status_code
+        == 204
+    )
     assert _flags(session)[2] is not None
-    assert client.delete(ROOT, data=_form(episode=51, arr_instance_id=2), headers=HEADERS).status_code == 204
+    assert (
+        client.delete(
+            ROOT, data=_form(episode=51, arr_instance_id=2), headers=HEADERS
+        ).status_code
+        == 204
+    )
     assert _flags(session)[2] is None
 
 
 def test_an_owner_that_does_not_have_the_episode_is_not_found(forced_api):
     client, _session, _events = forced_api
-    assert client.post(ROOT, data=_form(episode=52, arr_instance_id=2), headers=HEADERS).status_code == 404
+    assert (
+        client.post(
+            ROOT, data=_form(episode=52, arr_instance_id=2), headers=HEADERS
+        ).status_code
+        == 404
+    )
 
 
 def test_the_episodes_listing_reports_the_pending_request(forced_api):
@@ -169,7 +227,6 @@ def test_the_episodes_listing_reports_the_pending_request(forced_api):
     assert pending() == {1: False, 3: False}
 
 
-
 @pytest.mark.parametrize("verb", ["post", "delete"])
 def test_a_reused_local_id_is_not_written(forced_api, monkeypatch, verb):
     """A sync can delete the episode after the lookup and the id can go to another episode."""
@@ -184,10 +241,22 @@ def test_a_reused_local_id_is_not_written(forced_api, monkeypatch, verb):
             if not swapped and getattr(statement, "is_update", False):
                 swapped.append(True)
                 real.execute(sa.delete(TableEpisodes).where(TableEpisodes.id == 3))
-                real.execute(sa.insert(TableEpisodes).values(
-                    id=3, arr_instance_id=1, series_id=1, sonarrSeriesId=5, sonarrEpisodeId=53, title="Other",
-                    path="/tv/other.mkv", season=1, episode=9,
-                    forced_search_requested_at=(None if verb == "post" else sa.func.current_timestamp())))
+                real.execute(
+                    sa.insert(TableEpisodes).values(
+                        id=3,
+                        arr_instance_id=1,
+                        series_id=1,
+                        sonarrSeriesId=5,
+                        sonarrEpisodeId=53,
+                        title="Other",
+                        path="/tv/other.mkv",
+                        season=1,
+                        episode=9,
+                        forced_search_requested_at=(
+                            None if verb == "post" else sa.func.current_timestamp()
+                        ),
+                    )
+                )
             return real.execute(statement, *args, **kwargs)
 
         def __getattr__(self, name):
@@ -224,10 +293,17 @@ def test_the_wanted_list_stays_as_it_is_and_reports_pending_requests_apart(wante
 
     # Nothing is missing anywhere: the list is empty before and after the request, and only the count moves.
     before = _wanted(client)
-    assert before["data"] == [] and before["total"] == 0 and before["forced_pending"] == 0
+    assert (
+        before["data"] == [] and before["total"] == 0 and before["forced_pending"] == 0
+    )
 
     assert client.post(ROOT, data=_form(), headers=HEADERS).status_code == 204
-    assert client.post(ROOT, data=_form(episode=51, arr_instance_id=2), headers=HEADERS).status_code == 204
+    assert (
+        client.post(
+            ROOT, data=_form(episode=51, arr_instance_id=2), headers=HEADERS
+        ).status_code
+        == 204
+    )
     pending = _wanted(client)
     assert pending["data"] == [] and pending["total"] == 0
     assert pending["forced_pending"] == 2
@@ -237,10 +313,15 @@ def test_the_wanted_list_stays_as_it_is_and_reports_pending_requests_apart(wante
 
 
 @pytest.mark.usefixtures("languages_loaded")
-def test_a_pending_request_on_an_episode_that_is_also_missing_something_is_listed_once(wanted_api):
+def test_a_pending_request_on_an_episode_that_is_also_missing_something_is_listed_once(
+    wanted_api,
+):
     client, session, _events = wanted_api
-    session.execute(sa.update(TableEpisodes).where(TableEpisodes.id == 3).values(
-        missing_subtitles="['fr']", audio_language="[]", subtitles="[]"))
+    session.execute(
+        sa.update(TableEpisodes)
+        .where(TableEpisodes.id == 3)
+        .values(missing_subtitles="['fr']", audio_language="[]", subtitles="[]")
+    )
     session.commit()
     assert client.post(ROOT, data=_form(), headers=HEADERS).status_code == 204
 
@@ -254,7 +335,9 @@ def test_wanted_pending_count_follows_the_wanted_exclusions(wanted_api, monkeypa
     from app.config import settings as app_settings
 
     client, session, _events = wanted_api
-    session.execute(sa.update(TableEpisodes).where(TableEpisodes.id == 3).values(monitored="False"))
+    session.execute(
+        sa.update(TableEpisodes).where(TableEpisodes.id == 3).values(monitored="False")
+    )
     session.commit()
     assert client.post(ROOT, data=_form(), headers=HEADERS).status_code == 204
     assert _wanted(client)["forced_pending"] == 1

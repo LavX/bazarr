@@ -219,4 +219,4 @@ export function buildSteps({
   return [...base.slice(0, at + 1), ...generated, ...base.slice(at + 1)];
 }
 
-export type { WizardIntent, WizardStepDef, WizardStepProps } from "./types";
+export type { WizardIntent, WizardStepDef } from "./types";

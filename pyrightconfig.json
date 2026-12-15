@@ -1,0 +1,15 @@
+{
+  "include": ["bazarr"],
+  "exclude": [
+    "bazarr/provider_hub/sdk_dist",
+    "bazarr/ai-subtitle-translator",
+    "**/__pycache__"
+  ],
+  "extraPaths": ["bazarr", "custom_libs"],
+  "pythonVersion": "3.15",
+  "pythonPlatform": "All",
+  "typeCheckingMode": "standard",
+  "baselineFile": ".basedpyright/baseline.json",
+  "reportMissingImports": "error",
+  "reportMissingModuleSource": "none"
+}

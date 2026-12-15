@@ -36,6 +36,7 @@ the caller that knows which jobs are alive has to call it: at startup, and befor
 calls ``roll_month`` at the start of each month. ``roll_month`` is not scheduled
 here either.
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -82,16 +83,23 @@ def to_micros(dollars, *, charge: bool = True) -> int:
         raise UsageError(f"Not an amount of money: {dollars!r}") from error
     if not value.is_finite() or value < 0:
         raise UsageError(f"Not an amount of money: {dollars!r}")
-    return int(value.to_integral_value(rounding=ROUND_CEILING if charge else ROUND_FLOOR))
+    return int(
+        value.to_integral_value(rounding=ROUND_CEILING if charge else ROUND_FLOOR)
+    )
 
 
-def worst_case_micros(input_tokens: int, output_token_limit: int, price_input_per_million,
-                      price_output_per_million) -> int:
+def worst_case_micros(
+    input_tokens: int,
+    output_token_limit: int,
+    price_input_per_million,
+    price_output_per_million,
+) -> int:
     """The most a call can cost: its input tokens plus the output limit set on it, at the model's prices."""
     if input_tokens < 0 or output_token_limit < 0:
         raise UsageError("A token count cannot be negative")
-    total = (Decimal(input_tokens) * Decimal(str(price_input_per_million))
-             + Decimal(output_token_limit) * Decimal(str(price_output_per_million)))
+    total = Decimal(input_tokens) * Decimal(str(price_input_per_million)) + Decimal(
+        output_token_limit
+    ) * Decimal(str(price_output_per_million))
     if not total.is_finite() or total < 0:
         raise UsageError("A price cannot be negative")
     return int(total.to_integral_value(rounding=ROUND_CEILING))
@@ -99,7 +107,9 @@ def worst_case_micros(input_tokens: int, output_token_limit: int, price_input_pe
 
 def _micros(value, name: str) -> int:
     if isinstance(value, bool) or not isinstance(value, int):
-        raise UsageError(f"{name} is whole micro-dollars (an int), not {type(value).__name__}")
+        raise UsageError(
+            f"{name} is whole micro-dollars (an int), not {type(value).__name__}"
+        )
     if value < 0:
         raise UsageError(f"{name} cannot be negative")
     return value
@@ -118,15 +128,22 @@ class CostLimits:
             value = getattr(self, name)
             if value is not None:
                 _micros(value, name)
-        if isinstance(self.translation_limit, bool) or not isinstance(self.translation_limit, int):
+        if isinstance(self.translation_limit, bool) or not isinstance(
+            self.translation_limit, int
+        ):
             raise UsageError("translation_limit is a whole number")
         if self.translation_limit < 1:
             raise UsageError("translation_limit is at least 1")
 
     @classmethod
-    def from_dollars(cls, month_cap=None, job_cap=None, translation_limit: int = 1) -> "CostLimits":
-        return cls(None if month_cap is None else to_micros(month_cap, charge=False),
-                   None if job_cap is None else to_micros(job_cap, charge=False), translation_limit)
+    def from_dollars(
+        cls, month_cap=None, job_cap=None, translation_limit: int = 1
+    ) -> "CostLimits":
+        return cls(
+            None if month_cap is None else to_micros(month_cap, charge=False),
+            None if job_cap is None else to_micros(job_cap, charge=False),
+            translation_limit,
+        )
 
 
 @dataclass(frozen=True)
@@ -174,7 +191,9 @@ class UsageLedger:
             month = self._month(self._clock())
             return month, self._committed(month)
 
-    def month_remainder(self, limits: CostLimits, month: str | None = None) -> int | None:
+    def month_remainder(
+        self, limits: CostLimits, month: str | None = None
+    ) -> int | None:
         """What is still unreserved in the month, or ``None`` when it has no cap."""
         with ledger_transaction(self._session):
             return self._remainder(limits, month or self._month(self._clock()))
@@ -218,17 +237,36 @@ class UsageLedger:
 
             budget = None if allowance is None else counted + allowance
             if row is None:
-                row = TableTranslationBudget(job_id=job_id, month=month, budget_micros=budget,
-                                             state=BUDGET_ACTIVE, created_at=now, updated_at=now)
+                row = TableTranslationBudget(
+                    job_id=job_id,
+                    month=month,
+                    budget_micros=budget,
+                    state=BUDGET_ACTIVE,
+                    created_at=now,
+                    updated_at=now,
+                )
                 self._session.add(row)
             else:
-                row.month, row.budget_micros, row.state, row.updated_at = month, budget, BUDGET_ACTIVE, now
+                row.month, row.budget_micros, row.state, row.updated_at = (
+                    month,
+                    budget,
+                    BUDGET_ACTIVE,
+                    now,
+                )
             self._session.flush()
             return JobBudget(RESERVED, allowance, month)
 
-    def reserve_call(self, job_id: str, call_id: str, *, worst_case_micros: int, limits: CostLimits,
-                     connection_id: int | None = None, backend_type: str = "",
-                     model: str = "") -> CallReservation:
+    def reserve_call(
+        self,
+        job_id: str,
+        call_id: str,
+        *,
+        worst_case_micros: int,
+        limits: CostLimits,
+        connection_id: int | None = None,
+        backend_type: str = "",
+        model: str = "",
+    ) -> CallReservation:
         """Reserve one paid call at its worst-case charge. Idempotent for a call id.
 
         The charge is the call's input tokens plus the output limit set on the
@@ -247,16 +285,37 @@ class UsageLedger:
                 refusal = self._refusal(job_id, worst_case_micros, limits, month, now)
                 if refusal is not None:
                     return CallReservation(False, refusal, worst_case_micros)
-            self._session.add(TableTranslationUsage(
-                job_id=job_id, call_id=call_id, connection_id=connection_id, backend_type=backend_type or "",
-                model=model or "", month=month, worst_case_micros=worst_case_micros, input_tokens=0,
-                output_tokens=0, actual_micros=None, state=CALL_RESERVED, created_at=now))
+            self._session.add(
+                TableTranslationUsage(
+                    job_id=job_id,
+                    call_id=call_id,
+                    connection_id=connection_id,
+                    backend_type=backend_type or "",
+                    model=model or "",
+                    month=month,
+                    worst_case_micros=worst_case_micros,
+                    input_tokens=0,
+                    output_tokens=0,
+                    actual_micros=None,
+                    state=CALL_RESERVED,
+                    created_at=now,
+                )
+            )
             self._session.flush()
             self._history.refresh_in_transaction(job_id)
             return CallReservation(True, None, worst_case_micros)
 
-    def settle_call(self, job_id: str, call_id: str, *, input_tokens: int, output_tokens: int,
-                    actual_micros: int, model: str | None = None, limits: CostLimits | None = None) -> Settlement:
+    def settle_call(
+        self,
+        job_id: str,
+        call_id: str,
+        *,
+        input_tokens: int,
+        output_tokens: int,
+        actual_micros: int,
+        model: str | None = None,
+        limits: CostLimits | None = None,
+    ) -> Settlement:
         """Replace a call's worst-case charge with what it used. Settling twice changes nothing.
 
         ``over_budget`` is true when the job's recorded cost has crossed its budget,
@@ -267,10 +326,15 @@ class UsageLedger:
         the job's budget is first held to the caps that apply now, and ``over_budget`` is also true when the
         job's cost is over the job cap in force.
         """
-        return self.settle_calls(job_id, [(call_id, input_tokens, output_tokens, actual_micros, model)],
-                                 limits=limits)
+        return self.settle_calls(
+            job_id,
+            [(call_id, input_tokens, output_tokens, actual_micros, model)],
+            limits=limits,
+        )
 
-    def settle_calls(self, job_id: str, settlements, *, limits: CostLimits | None = None) -> Settlement:
+    def settle_calls(
+        self, job_id: str, settlements, *, limits: CostLimits | None = None
+    ) -> Settlement:
         """Settle several reservations of one call as one step, against the job's final total.
 
         ``settlements`` is a sequence of ``(call_id, input_tokens, output_tokens, actual_micros, model)``. Every
@@ -299,15 +363,27 @@ class UsageLedger:
             for call_id, *_rest in items:
                 row = self._call_row(job_id, call_id)
                 if row is None:
-                    raise UsageError(f"No reservation for call {call_id} of job {job_id}")
+                    raise UsageError(
+                        f"No reservation for call {call_id} of job {job_id}"
+                    )
                 rows.append(row)
             settled = [row.state == CALL_SETTLED for row in rows]
             if all(settled):
-                return Settlement(self._job_counted(job_id), self._over_budget(job_id), already_settled=True)
+                return Settlement(
+                    self._job_counted(job_id),
+                    self._over_budget(job_id),
+                    already_settled=True,
+                )
             if any(settled):
                 raise UsageError("Some of these reservations are already settled")
             counted_before = self._job_counted(job_id)
-            for row, (_call_id, input_tokens, output_tokens, actual_micros, model) in zip(rows, items):
+            for row, (
+                _call_id,
+                input_tokens,
+                output_tokens,
+                actual_micros,
+                model,
+            ) in zip(rows, items):
                 row.actual_micros = actual_micros
                 row.input_tokens = input_tokens
                 row.output_tokens = output_tokens
@@ -319,17 +395,29 @@ class UsageLedger:
             # its own: write the settlements first, and each adjustment before the next read.
             self._session.flush()
             budget_row = self._budget_row(job_id)
-            call_month = next((row.month for row in rows if budget_row is None or row.month != budget_row.month),
-                              rows[0].month)
+            call_month = next(
+                (
+                    row.month
+                    for row in rows
+                    if budget_row is None or row.month != budget_row.month
+                ),
+                rows[0].month,
+            )
             self._keep_the_refund_in_the_calls_month(job_id, call_month, counted_before)
             self._session.flush()
             if limits is not None:
                 budget = self._budget_row(job_id)
                 if budget is not None and budget.state == BUDGET_ACTIVE:
-                    self._fit_to_caps(budget, limits, self._month(now), self._job_counted(job_id), now)
+                    self._fit_to_caps(
+                        budget, limits, self._month(now), self._job_counted(job_id), now
+                    )
             self._history.refresh_in_transaction(job_id)
             cost = self._job_counted(job_id)
-            over_cap = limits is not None and limits.job_cap is not None and cost > limits.job_cap
+            over_cap = (
+                limits is not None
+                and limits.job_cap is not None
+                and cost > limits.job_cap
+            )
             return Settlement(cost, over_cap or self._over_budget(job_id))
 
     def release_job(self, job_id: str) -> None:
@@ -372,10 +460,19 @@ class UsageLedger:
         with ledger_transaction(self._session):
             now = self._clock()
             month = self._month(now)
-            rows = self._session.execute(
-                select(TableTranslationBudget)
-                .where(TableTranslationBudget.state == BUDGET_ACTIVE, TableTranslationBudget.month != month)
-                .order_by(TableTranslationBudget.id).execution_options(populate_existing=True)).scalars().all()
+            rows = (
+                self._session.execute(
+                    select(TableTranslationBudget)
+                    .where(
+                        TableTranslationBudget.state == BUDGET_ACTIVE,
+                        TableTranslationBudget.month != month,
+                    )
+                    .order_by(TableTranslationBudget.id)
+                    .execution_options(populate_existing=True)
+                )
+                .scalars()
+                .all()
+            )
             for row in rows:
                 self._roll_row(row, limits, month, self._job_counted(row.job_id), now)
                 moved += 1
@@ -390,8 +487,15 @@ class UsageLedger:
         is the one that counts, so a call is never charged to an earlier month than a budget it draws on.
         """
         latest = max(
-            self._session.execute(select(func.max(TableTranslationUsage.month))).scalar() or "",
-            self._session.execute(select(func.max(TableTranslationBudget.month))).scalar() or "")
+            self._session.execute(
+                select(func.max(TableTranslationUsage.month))
+            ).scalar()
+            or "",
+            self._session.execute(
+                select(func.max(TableTranslationBudget.month))
+            ).scalar()
+            or "",
+        )
         return max(month_key(now), latest)
 
     def _allowance(self, job_id: str, limits: CostLimits, month: str, counted: int):
@@ -405,7 +509,9 @@ class UsageLedger:
         if limits.job_cap is not None:
             base = max(0, limits.job_cap - counted)
         elif remainder is not None:
-            free_slots = max(1, limits.translation_limit - self._holders(month, excluding=job_id))
+            free_slots = max(
+                1, limits.translation_limit - self._holders(month, excluding=job_id)
+            )
             base = remainder // free_slots
         else:
             base = None
@@ -445,19 +551,29 @@ class UsageLedger:
             return REFUSED_JOB_BUDGET
         return None
 
-    def _roll_row(self, row, limits: CostLimits, month: str, counted: int, now: datetime) -> None:
+    def _roll_row(
+        self, row, limits: CostLimits, month: str, counted: int, now: datetime
+    ) -> None:
         if row.budget_micros is not None:
             # The carried allowance is held to the job cap that applies now, then to what the new month can cover.
-            budget = row.budget_micros if limits.job_cap is None else min(row.budget_micros, limits.job_cap)
+            budget = (
+                row.budget_micros
+                if limits.job_cap is None
+                else min(row.budget_micros, limits.job_cap)
+            )
             unspent = max(0, budget - counted)
-            remainder = self._remainder(limits, month)  # the row still sits in the old month, so it is not counted
+            remainder = self._remainder(
+                limits, month
+            )  # the row still sits in the old month, so it is not counted
             grant = unspent if remainder is None else min(unspent, remainder)
             row.budget_micros = counted + grant
         row.month = month
         row.updated_at = now
         self._session.flush()
 
-    def _fit_to_caps(self, row, limits: CostLimits, month: str, counted: int, now: datetime) -> None:
+    def _fit_to_caps(
+        self, row, limits: CostLimits, month: str, counted: int, now: datetime
+    ) -> None:
         """Hold a finite budget to the caps that apply now, which may be lower than when it was reserved.
 
         The job cap bounds the job's whole cost, so the budget cannot exceed it. The month cap bounds what
@@ -471,7 +587,11 @@ class UsageLedger:
                 return
             allowance, _status = self._allowance(row.job_id, limits, month, counted)
             budget = counted + (allowance or 0)
-            row.budget_micros = budget if limits.job_cap is None else min(budget, max(limits.job_cap, counted))
+            row.budget_micros = (
+                budget
+                if limits.job_cap is None
+                else min(budget, max(limits.job_cap, counted))
+            )
             row.updated_at = now
             self._session.flush()
             return
@@ -491,7 +611,9 @@ class UsageLedger:
             row.updated_at = now
             self._session.flush()
 
-    def _keep_the_refund_in_the_calls_month(self, job_id: str, call_month: str, counted_before: int) -> None:
+    def _keep_the_refund_in_the_calls_month(
+        self, job_id: str, call_month: str, counted_before: int
+    ) -> None:
         """Keep what a call did not use out of a budget that has moved on to a later month.
 
         The call was counted in the month it was made, so what it did not use goes back to that month.
@@ -502,11 +624,17 @@ class UsageLedger:
         than it reserved still leaves the job over its budget.
         """
         budget = self._budget_row(job_id)
-        if budget is None or budget.state != BUDGET_ACTIVE or budget.budget_micros is None:
+        if (
+            budget is None
+            or budget.state != BUDGET_ACTIVE
+            or budget.budget_micros is None
+        ):
             return
         if budget.month != call_month:
             hold_before = max(0, budget.budget_micros - counted_before)
-            budget.budget_micros = min(budget.budget_micros, self._job_counted(job_id) + hold_before)
+            budget.budget_micros = min(
+                budget.budget_micros, self._job_counted(job_id) + hold_before
+            )
 
     @staticmethod
     def _hold(row, counted: int) -> int | None:
@@ -527,17 +655,34 @@ class UsageLedger:
 
     def _committed(self, month: str) -> int:
         spent = self._session.execute(
-            select(func.coalesce(func.sum(func.coalesce(TableTranslationUsage.actual_micros,
-                                                        TableTranslationUsage.worst_case_micros)), 0))
-            .where(TableTranslationUsage.month == month)).scalar()
+            select(
+                func.coalesce(
+                    func.sum(
+                        func.coalesce(
+                            TableTranslationUsage.actual_micros,
+                            TableTranslationUsage.worst_case_micros,
+                        )
+                    ),
+                    0,
+                )
+            ).where(TableTranslationUsage.month == month)
+        ).scalar()
         return int(spent or 0) + self._holds(month)
 
     def _holds(self, month: str, *, excluding: str | None = None) -> int:
-        rows = self._session.execute(
-            select(TableTranslationBudget)
-            .where(TableTranslationBudget.state == BUDGET_ACTIVE, TableTranslationBudget.month == month,
-                   TableTranslationBudget.budget_micros.is_not(None))
-            .execution_options(populate_existing=True)).scalars().all()
+        rows = (
+            self._session.execute(
+                select(TableTranslationBudget)
+                .where(
+                    TableTranslationBudget.state == BUDGET_ACTIVE,
+                    TableTranslationBudget.month == month,
+                    TableTranslationBudget.budget_micros.is_not(None),
+                )
+                .execution_options(populate_existing=True)
+            )
+            .scalars()
+            .all()
+        )
         total = 0
         for row in rows:
             if row.job_id != excluding:
@@ -546,31 +691,61 @@ class UsageLedger:
 
     def _holders(self, month: str, *, excluding: str | None = None) -> int:
         """How many other jobs hold a capped budget against the month."""
-        return int(self._session.execute(
-            select(func.count()).select_from(TableTranslationBudget)
-            .where(TableTranslationBudget.state == BUDGET_ACTIVE, TableTranslationBudget.month == month,
-                   TableTranslationBudget.budget_micros.is_not(None),
-                   TableTranslationBudget.job_id != (excluding or ""))).scalar() or 0)
+        return int(
+            self._session.execute(
+                select(func.count())
+                .select_from(TableTranslationBudget)
+                .where(
+                    TableTranslationBudget.state == BUDGET_ACTIVE,
+                    TableTranslationBudget.month == month,
+                    TableTranslationBudget.budget_micros.is_not(None),
+                    TableTranslationBudget.job_id != (excluding or ""),
+                )
+            ).scalar()
+            or 0
+        )
 
     def _active_budgets(self):
-        return self._session.execute(
-            select(TableTranslationBudget).where(TableTranslationBudget.state == BUDGET_ACTIVE)
-            .order_by(TableTranslationBudget.id).execution_options(populate_existing=True)).scalars().all()
+        return (
+            self._session.execute(
+                select(TableTranslationBudget)
+                .where(TableTranslationBudget.state == BUDGET_ACTIVE)
+                .order_by(TableTranslationBudget.id)
+                .execution_options(populate_existing=True)
+            )
+            .scalars()
+            .all()
+        )
 
     def _job_counted(self, job_id: str) -> int:
         total = self._session.execute(
-            select(func.coalesce(func.sum(func.coalesce(TableTranslationUsage.actual_micros,
-                                                        TableTranslationUsage.worst_case_micros)), 0))
-            .where(TableTranslationUsage.job_id == job_id)).scalar()
+            select(
+                func.coalesce(
+                    func.sum(
+                        func.coalesce(
+                            TableTranslationUsage.actual_micros,
+                            TableTranslationUsage.worst_case_micros,
+                        )
+                    ),
+                    0,
+                )
+            ).where(TableTranslationUsage.job_id == job_id)
+        ).scalar()
         return int(total or 0)
 
     def _budget_row(self, job_id: str):
         return self._session.execute(
-            select(TableTranslationBudget).where(TableTranslationBudget.job_id == job_id)
-            .execution_options(populate_existing=True)).scalar_one_or_none()
+            select(TableTranslationBudget)
+            .where(TableTranslationBudget.job_id == job_id)
+            .execution_options(populate_existing=True)
+        ).scalar_one_or_none()
 
     def _call_row(self, job_id: str, call_id: str):
         return self._session.execute(
-            select(TableTranslationUsage).where(TableTranslationUsage.job_id == job_id,
-                                                TableTranslationUsage.call_id == call_id)
-            .execution_options(populate_existing=True)).scalar_one_or_none()
+            select(TableTranslationUsage)
+            .where(
+                TableTranslationUsage.job_id == job_id,
+                TableTranslationUsage.call_id == call_id,
+            )
+            .execution_options(populate_existing=True)
+        ).scalar_one_or_none()

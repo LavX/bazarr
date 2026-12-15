@@ -8,6 +8,7 @@ during the search. Nothing removed it, so an upgrade that changed the format or
 the language-variant suffix left the lower-scored file behind, where the next
 index picked it up as an additional subtitle for the event.
 """
+
 import os
 
 import pytest
@@ -38,7 +39,9 @@ def test_the_replaced_file_is_deleted(tmp_path, remove_superseded, monkeypatch):
     assert new.exists()
 
 
-def test_the_replaced_file_is_handed_back_for_publication(tmp_path, remove_superseded, monkeypatch):
+def test_the_replaced_file_is_handed_back_for_publication(
+    tmp_path, remove_superseded, monkeypatch
+):
     """The save reports the removal with its own write, once its locks are released."""
     old = tmp_path / "race.en.srt"
     new = tmp_path / "race.en.ass"
@@ -53,14 +56,21 @@ def test_the_replaced_file_is_handed_back_for_publication(tmp_path, remove_super
     )
     monkeypatch.setattr("media_servers.events.notify_subtitle_mutation", events.append)
 
-    remove_superseded(str(tmp_path / "race.mkv"), (str(old), "proof"), [str(new)], True,
-                      on_publish=removed.append)
+    remove_superseded(
+        str(tmp_path / "race.mkv"),
+        (str(old), "proof"),
+        [str(new)],
+        True,
+        on_publish=removed.append,
+    )
 
     assert removed == [str(old)]
     assert events == []
 
 
-def test_a_file_that_was_not_removed_is_not_handed_back(tmp_path, remove_superseded, monkeypatch):
+def test_a_file_that_was_not_removed_is_not_handed_back(
+    tmp_path, remove_superseded, monkeypatch
+):
     same = tmp_path / "race.en.srt"
     same.write_text("rewritten")
     removed = []
@@ -70,15 +80,27 @@ def test_a_file_that_was_not_removed_is_not_handed_back(tmp_path, remove_superse
         "subtitles.tools.subsync_engines.subtitle_mutation",
         lambda *a, **k: contextlib.nullcontext(),
     )
-    remove_superseded(str(tmp_path / "race.mkv"), (str(same), "proof"), [str(same)], True,
-                      on_publish=removed.append)
-    remove_superseded(str(tmp_path / "race.mkv"), (str(tmp_path / "gone.srt"), "proof"),
-                      [str(same)], True, on_publish=removed.append)
+    remove_superseded(
+        str(tmp_path / "race.mkv"),
+        (str(same), "proof"),
+        [str(same)],
+        True,
+        on_publish=removed.append,
+    )
+    remove_superseded(
+        str(tmp_path / "race.mkv"),
+        (str(tmp_path / "gone.srt"), "proof"),
+        [str(same)],
+        True,
+        on_publish=removed.append,
+    )
 
     assert removed == []
 
 
-def test_a_rewrite_in_place_is_not_a_replacement(tmp_path, remove_superseded, monkeypatch):
+def test_a_rewrite_in_place_is_not_a_replacement(
+    tmp_path, remove_superseded, monkeypatch
+):
     """Deleting here would destroy the subtitle that was just written."""
     same = tmp_path / "race.en.srt"
     same.write_text("rewritten")
@@ -122,13 +144,18 @@ def test_nothing_happens_when_it_is_not_an_upgrade(tmp_path, remove_superseded):
     old.write_text("old")
 
     remove_superseded(
-        str(tmp_path / "race.mkv"), (str(old), "proof"), [str(tmp_path / "new.srt")], False
+        str(tmp_path / "race.mkv"),
+        (str(old), "proof"),
+        [str(tmp_path / "new.srt")],
+        False,
     )
 
     assert old.exists()
 
 
-def test_a_missing_previous_file_is_survivable(tmp_path, remove_superseded, monkeypatch):
+def test_a_missing_previous_file_is_survivable(
+    tmp_path, remove_superseded, monkeypatch
+):
     import contextlib
 
     monkeypatch.setattr(

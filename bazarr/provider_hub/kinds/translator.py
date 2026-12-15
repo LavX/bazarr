@@ -12,6 +12,7 @@ switch off a translator manifest is as unsupported as it is today. The
 hooks need the runtime tables; with them missing they report failure rather than
 guess.
 """
+
 from __future__ import annotations
 
 import logging
@@ -41,7 +42,9 @@ def _retire_worker(plugin_id: str) -> None:
 
         worker_binding.plugin_changed(plugin_id)
     except Exception:
-        logger.warning("Could not retire the worker of translator %s", plugin_id, exc_info=True)
+        logger.warning(
+            "Could not retire the worker of translator %s", plugin_id, exc_info=True
+        )
 
 
 def _activate_worker(plugin_id: str) -> None:
@@ -51,7 +54,9 @@ def _activate_worker(plugin_id: str) -> None:
 
         worker_binding.plugin_activated(plugin_id)
     except Exception:
-        logger.warning("Could not activate the worker of translator %s", plugin_id, exc_info=True)
+        logger.warning(
+            "Could not activate the worker of translator %s", plugin_id, exc_info=True
+        )
 
 
 class TranslatorKind(Kind):
@@ -63,8 +68,14 @@ class TranslatorKind(Kind):
     noun = "translator"
     keeps_data = True
 
-    def detach(self, plugin_id: str, *, withdraw: bool, grace: float | None = None,
-               release_key: str | None = None):
+    def detach(
+        self,
+        plugin_id: str,
+        *,
+        withdraw: bool,
+        grace: float | None = None,
+        release_key: str | None = None,
+    ):
         from subtitles.tools.translate.runtime import worker_binding
 
         if not withdraw:
@@ -79,7 +90,11 @@ class TranslatorKind(Kind):
 
             worker_binding.plugin_installed(plugin_id)
         except Exception:
-            logger.warning("Could not clear the kept mark of translator %s", plugin_id, exc_info=True)
+            logger.warning(
+                "Could not clear the kept mark of translator %s",
+                plugin_id,
+                exc_info=True,
+            )
 
     def discard_kept_data(self, plugin_id: str) -> None:
         """Delete what an earlier removal kept, for a plugin that is about to be installed under the same id by
@@ -90,11 +105,15 @@ class TranslatorKind(Kind):
 
         worker_binding.discard_folders(plugin_id)
 
-    def on_installed(self, plugin_id: str, missing_required: Sequence[str] = ()) -> bool:
+    def on_installed(
+        self, plugin_id: str, missing_required: Sequence[str] = ()
+    ) -> bool:
         try:
             _store().ensure_instance(plugin_id)
         except Exception:
-            logger.exception("Could not create the engine instance for translator %s", plugin_id)
+            logger.exception(
+                "Could not create the engine instance for translator %s", plugin_id
+            )
             return False
         try:
             from subtitles.tools.translate.runtime import worker_binding
@@ -102,7 +121,11 @@ class TranslatorKind(Kind):
             # Data kept when the plugin was removed is in use again, so the mark that kept it goes.
             worker_binding.plugin_installed(plugin_id)
         except Exception:
-            logger.warning("Could not clear the kept mark of translator %s", plugin_id, exc_info=True)
+            logger.warning(
+                "Could not clear the kept mark of translator %s",
+                plugin_id,
+                exc_info=True,
+            )
         return True
 
     def on_removed(self, plugin_id: str) -> bool:
@@ -112,7 +135,9 @@ class TranslatorKind(Kind):
             for notice in _store().release_plugin(plugin_id).notices:
                 logger.info("%s", notice.message)
         except Exception:
-            logger.exception("Could not release the engine pointers of translator %s", plugin_id)
+            logger.exception(
+                "Could not release the engine pointers of translator %s", plugin_id
+            )
             return False
         _retire_worker(plugin_id)
         return True
@@ -125,22 +150,33 @@ class TranslatorKind(Kind):
 
             worker_binding.sweep_removed_plugins(plugin_id)
         except Exception:
-            logger.warning("Could not clear the folders of translator %s", plugin_id, exc_info=True)
+            logger.warning(
+                "Could not clear the folders of translator %s", plugin_id, exc_info=True
+            )
 
     def after_removed(self, plugin_id: str, keep_data: bool = False) -> bool:
         if keep_data:
             # The engine instances, their connections and secrets stay, and so do the plugin's folders, marked so
             # that no sweep takes them for leftovers. Installing the plugin again picks them up.
             try:
-                from subtitles.tools.translate.runtime import runtime_v2_flag, worker_binding
+                from subtitles.tools.translate.runtime import (
+                    runtime_v2_flag,
+                    worker_binding,
+                )
 
                 worker_binding.plugin_kept(plugin_id)
                 if runtime_v2_flag():
-                    from subtitles.tools.translate.runtime.legacy_migration import settle_legacy_selection
+                    from subtitles.tools.translate.runtime.legacy_migration import (
+                        settle_legacy_selection,
+                    )
 
                     settle_legacy_selection(_store(), removed_plugin=plugin_id)
             except Exception:
-                logger.warning("Could not finish keeping the data of translator %s", plugin_id, exc_info=True)
+                logger.warning(
+                    "Could not finish keeping the data of translator %s",
+                    plugin_id,
+                    exc_info=True,
+                )
                 return False
             return True
 
@@ -149,29 +185,45 @@ class TranslatorKind(Kind):
             store = _store()
             store.delete_plugin_data(plugin_id)
         except Exception:
-            logger.exception("Could not remove the engine instances of translator %s", plugin_id)
+            logger.exception(
+                "Could not remove the engine instances of translator %s", plugin_id
+            )
         else:
             try:
-                from subtitles.tools.translate.runtime.legacy_migration import retire_legacy_credentials
+                from subtitles.tools.translate.runtime.legacy_migration import (
+                    retire_legacy_credentials,
+                )
 
                 retire_legacy_credentials(store, plugin_id=plugin_id)
                 cleaned = True
             except Exception:
-                logger.error("Could not retire the legacy translator credentials after removal")
+                logger.error(
+                    "Could not retire the legacy translator credentials after removal"
+                )
         try:
             from subtitles.tools.translate.runtime import worker_binding
 
             worker_binding.plugin_removed(plugin_id)
         except Exception:
-            logger.warning("Could not clear what translator %s left in its folders", plugin_id, exc_info=True)
+            logger.warning(
+                "Could not clear what translator %s left in its folders",
+                plugin_id,
+                exc_info=True,
+            )
             return False
         return cleaned
 
-    def smoke_test(self, validated, bundle_path, python_path, timeout=None, *, data_dir=None) -> None:
+    def smoke_test(
+        self, validated, bundle_path, python_path, timeout=None, *, data_dir=None
+    ) -> None:
         if data_dir is not None:
-            from subtitles.tools.translate.runtime.worker_binding import TranslatorWorkers
+            from subtitles.tools.translate.runtime.worker_binding import (
+                TranslatorWorkers,
+            )
 
-            TranslatorWorkers().smoke(validated, bundle_path, python_path, data_dir, timeout)
+            TranslatorWorkers().smoke(
+                validated, bundle_path, python_path, data_dir, timeout
+            )
 
     def settle_data(self, plugin_id: str, timeout: float) -> bool:
         from subtitles.tools.translate.runtime.worker_binding import settle_plugin_data
@@ -183,7 +235,9 @@ class TranslatorKind(Kind):
         from provider_hub.service import retained_settings_manifest
         from subtitles.tools.translate.runtime.plugin_update import bring_up_to_date
 
-        message = bring_up_to_date(_store(), plugin_id, manifest, retained_settings_manifest(plugin_id))
+        message = bring_up_to_date(
+            _store(), plugin_id, manifest, retained_settings_manifest(plugin_id)
+        )
         # A worker that is running was started from the release this one replaces.
         _activate_worker(plugin_id)
         return message
@@ -193,21 +247,37 @@ class TranslatorKind(Kind):
         if enabled:
             return True
         try:
-            for notice in _store().plugin_disabled(str(installation.get("provider_id") or "")).notices:
+            for notice in (
+                _store()
+                .plugin_disabled(str(installation.get("provider_id") or ""))
+                .notices
+            ):
                 logger.info("%s", notice.message)
         except Exception:
-            logger.exception("Could not release the engine pointers of translator %s",
-                             installation.get("provider_id"))
+            logger.exception(
+                "Could not release the engine pointers of translator %s",
+                installation.get("provider_id"),
+            )
             return False
         _retire_worker(str(installation.get("provider_id") or ""))
         return True
 
-    def validate_manifest(self, manifest: dict[str, Any], trusted: bool, *, allow_local_source: bool = False):
+    def validate_manifest(
+        self,
+        manifest: dict[str, Any],
+        trusted: bool,
+        *,
+        allow_local_source: bool = False,
+    ):
         from ..manifest import ManifestValidationError, validate_plugin_bundle
 
-        validated = validate_plugin_bundle(manifest, allow_local_source=allow_local_source)
+        validated = validate_plugin_bundle(
+            manifest, allow_local_source=allow_local_source
+        )
         if validated.kind != TRANSLATOR or validated.api_version != TRANSLATOR_KIND_API:
-            raise ManifestValidationError(f"this is not a {TRANSLATOR_KIND_API} manifest")
+            raise ManifestValidationError(
+                f"this is not a {TRANSLATOR_KIND_API} manifest"
+            )
         return validated
 
 

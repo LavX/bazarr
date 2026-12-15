@@ -258,15 +258,33 @@ describe("the empty states", () => {
 });
 
 describe("the Official mark", () => {
-  it("is on the AI Subtitle Translator from the official source, and on nothing else", async () => {
+  it("is on every plugin from the official source, and not on third-party sources", async () => {
+    current = catalog([
+      aiTranslator,
+      googleTranslate,
+      opencodeBackend,
+      flaresolverr,
+      { ...lookalike, provider_id: "community_tool", name: "Community Tool" },
+    ]);
     showPage();
     await card("AI Subtitle Translator");
-    expect(screen.getAllByLabelText("Official")).toHaveLength(1);
-    const translator = screen.getByText("AI Subtitle Translator");
-    expect(within(translator).getByLabelText("Official")).toBeVisible();
+    expect(screen.getAllByLabelText("Official")).toHaveLength(4);
+    for (const title of [
+      "AI Subtitle Translator",
+      "Google Translate",
+      "Opencode back end",
+      "FlareSolverr",
+    ]) {
+      const heading = screen.getByText(title);
+      expect(within(heading).getByLabelText("Official")).toBeVisible();
+    }
+    const thirdParty = screen.getByText("Community Tool");
+    expect(
+      within(thirdParty).queryByLabelText("Official"),
+    ).not.toBeInTheDocument();
   });
 
-  it("is not given to the same id from another source, whatever its manifest says about itself", async () => {
+  it("is not given to a plugin from a third-party source, whatever its manifest says about itself", async () => {
     current = catalog([lookalike]);
     showPage();
     expect(await card("AI Subtitle Translator")).toBeVisible();
@@ -292,9 +310,16 @@ describe("the Official mark", () => {
     expect(screen.queryByLabelText("Official")).not.toBeInTheDocument();
   });
 
-  it("is on the installed card only while the install is bound to the official source", async () => {
+  it("is on installed cards only while the install is bound to the official source", async () => {
     installed = [
       installedTranslator,
+      {
+        ...installedBackend,
+        provider_id: "google_translate",
+        name: "Google Translate",
+        source_id: "official_plugins",
+        source_name: "Official",
+      },
       {
         ...installedBackend,
         provider_id: "ai_translator",
@@ -302,10 +327,32 @@ describe("the Official mark", () => {
         source_id: "community",
         source_name: "Community",
       },
+      {
+        ...installedBackend,
+        provider_id: "local_pkg",
+        name: "Local Package",
+        origin: "local",
+        source_id: null,
+        source_name: null,
+      },
     ];
     showPage("?tab=installed");
     await card("AI Subtitle Translator");
-    expect(screen.getAllByLabelText("Official")).toHaveLength(1);
+    expect(screen.getAllByLabelText("Official")).toHaveLength(2);
+    expect(
+      within(screen.getByText("AI Subtitle Translator")).getByLabelText(
+        "Official",
+      ),
+    ).toBeVisible();
+    expect(
+      within(screen.getByText("Google Translate")).getByLabelText("Official"),
+    ).toBeVisible();
+    expect(
+      within(screen.getByText("Impostor")).queryByLabelText("Official"),
+    ).not.toBeInTheDocument();
+    expect(
+      within(screen.getByText("Local Package")).queryByLabelText("Official"),
+    ).not.toBeInTheDocument();
   });
 });
 
@@ -339,6 +386,33 @@ describe("what the cards say about this host", () => {
     expect(
       screen.getAllByText("Not sandboxed on this host").length,
     ).toBeGreaterThan(0);
+  });
+
+  it("omits the Python worker Landlock note and keeps permissions declared on OCI container services", async () => {
+    current = catalog([flaresolverr]);
+    sandbox = {
+      workers_sandboxed: false,
+      network: "declared",
+      filesystem: "declared",
+      label: "Not sandboxed on this host",
+      pending: false,
+    };
+    showPage();
+    await card("FlareSolverr");
+    expect(
+      screen.queryByText("Not sandboxed on this host"),
+    ).not.toBeInTheDocument();
+    expect(screen.getByText("Network access: declared")).toBeVisible();
+  });
+
+  it("keeps OCI container service permissions declared rather than Landlock-enforced", async () => {
+    current = catalog([flaresolverr]);
+    showPage();
+    await card("FlareSolverr");
+    expect(screen.getByText("Network access: declared")).toBeVisible();
+    expect(
+      screen.queryByText("Network access: enforced"),
+    ).not.toBeInTheDocument();
   });
 });
 

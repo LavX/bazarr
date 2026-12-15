@@ -5,6 +5,14 @@
     border: 0;
     border-radius: 0;
     margin: 0;
+    // Phones: room under the last row so it does not sit against the bottom
+    // edge, the browser toolbar or the home indicator. Pages sized to the
+    // viewport (the subtitle editor) opt out, or they would scroll by this.
+    @media (max-width: 47.99em) {
+      &:not(:has([data-fills-viewport])) {
+        padding-bottom: calc(32px + env(safe-area-inset-bottom, 0px));
+      }
+    }
   }
   .rail {
     background: var(--bz-surface-raised);

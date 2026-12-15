@@ -1,5 +1,6 @@
 # coding=utf-8
 """Shared Sportarr request pool with per-request authentication."""
+
 import threading
 
 import requests
@@ -38,8 +39,9 @@ def sportarr_session() -> requests.Session:
                 adapter = HTTPAdapter(
                     pool_connections=20,
                     pool_maxsize=50,
-                    max_retries=Retry(total=3, backoff_factor=0.3,
-                                      status_forcelist=(502, 503, 504)),
+                    max_retries=Retry(
+                        total=3, backoff_factor=0.3, status_forcelist=(502, 503, 504)
+                    ),
                 )
                 session.mount("http://", adapter)
                 session.mount("https://", adapter)

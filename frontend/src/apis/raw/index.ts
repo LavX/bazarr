@@ -11,6 +11,7 @@ import mediaSources from "./mediaSources";
 import movies from "./movies";
 import plex from "./plex";
 import plugins from "./plugins";
+import pluginSettings from "./pluginSettings";
 import providerHub from "./providerHub";
 import providers from "./providers";
 import seerr from "./seerr";
@@ -40,6 +41,7 @@ const api = {
   plex,
   providerHub,
   plugins,
+  pluginSettings,
   distributionHub,
   arrInstances,
   seerr,

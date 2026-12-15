@@ -25,7 +25,10 @@ JOB_FUNC = "recalculate_missing_subtitles"
 def _normalise(items):
     if items is None:
         return None
-    return [[int(upstream_id), None if owner is None else int(owner)] for upstream_id, owner in items]
+    return [
+        [int(upstream_id), None if owner is None else int(owner)]
+        for upstream_id, owner in items
+    ]
 
 
 def _job_label(series, movies):
@@ -48,16 +51,20 @@ def _pending_job_for(series, movies, source_scope):
     more pass rather than being folded into it.
     """
     for job in list(jobs_queue.jobs_pending_queue):
-        if job.module != JOB_MODULE or job.func != JOB_FUNC or job.status != 'pending':
+        if job.module != JOB_MODULE or job.func != JOB_FUNC or job.status != "pending":
             continue
-        if job.kwargs.get('series') == series and job.kwargs.get('movies') == movies:
-            pending_scope = job.kwargs.get('source_scope')
-            if pending_scope == source_scope or (source_scope is not None and pending_scope in (None, {})):
+        if job.kwargs.get("series") == series and job.kwargs.get("movies") == movies:
+            pending_scope = job.kwargs.get("source_scope")
+            if pending_scope == source_scope or (
+                source_scope is not None and pending_scope in (None, {})
+            ):
                 return job.job_id
     return None
 
 
-def queue_missing_subtitles_recalculation(series=None, movies=None, *, source_scope=None):
+def queue_missing_subtitles_recalculation(
+    series=None, movies=None, *, source_scope=None
+):
     """Queue the recalculation and return its job id without waiting for it.
 
     With neither argument the whole library is recalculated. Otherwise
@@ -78,20 +85,23 @@ def queue_missing_subtitles_recalculation(series=None, movies=None, *, source_sc
         existing = _pending_job_for(series, movies, source_scope)
         if existing:
             return existing
-        kwargs = {'series': series, 'movies': movies, 'request': uuid.uuid4().hex}
+        kwargs = {"series": series, "movies": movies, "request": uuid.uuid4().hex}
         label = _job_label(series, movies)
         if source_scope is not None:
-            kwargs['source_scope'] = source_scope
+            kwargs["source_scope"] = source_scope
             label = f"{JOB_LABEL} for source items"
-        return jobs_queue.feed_jobs_pending_queue(
-            job_name=label,
-            module=JOB_MODULE,
-            func=JOB_FUNC,
-            # The request token keeps the queue's own duplicate check, which also
-            # matches running jobs, from dropping a pass that is still needed.
-            kwargs=kwargs,
-            is_progress=True,
-        ) or None
+        return (
+            jobs_queue.feed_jobs_pending_queue(
+                job_name=label,
+                module=JOB_MODULE,
+                func=JOB_FUNC,
+                # The request token keeps the queue's own duplicate check, which also
+                # matches running jobs, from dropping a pass that is still needed.
+                kwargs=kwargs,
+                is_progress=True,
+            )
+            or None
+        )
     except Exception:
         logging.exception("BAZARR could not queue the missing subtitles recalculation")
         return None
@@ -102,7 +112,10 @@ def _source_steps(source_scope=None):
 
     if not repository.has_sources():
         return []
-    from media_sources.indexer import recalculate_missing_subtitles as recalculate_sources
+    from media_sources.indexer import (
+        recalculate_missing_subtitles as recalculate_sources,
+    )
+
     return [("source items", partial(recalculate_sources, **(source_scope or {})))]
 
 
@@ -110,20 +123,25 @@ def _library_steps():
     steps = []
     if settings.general.use_sonarr:
         from subtitles.indexer.series import list_missing_subtitles
+
         steps.append(("series", list_missing_subtitles))
     if settings.general.use_radarr:
         from subtitles.indexer.movies import list_missing_subtitles_movies
+
         steps.append(("movies", list_missing_subtitles_movies))
     # Gated like its two siblings above. Ungated, saving any setting on
     # an install with Sportarr switched off still walked every sports
     # event row, one transaction and one locking select each.
     if settings.general.use_sportarr:
         from subtitles.indexer.sports import list_missing_subtitles_sports
+
         steps.append(("sports events", list_missing_subtitles_sports))
     return steps + _source_steps()
 
 
-def recalculate_missing_subtitles(series=None, movies=None, request=None, job_id=None, *, source_scope=None):
+def recalculate_missing_subtitles(
+    series=None, movies=None, request=None, job_id=None, *, source_scope=None
+):
     from app.job_errors import reason_of
     from app.jobs_queue import JobCancelled, JobFailed
 
@@ -133,12 +151,19 @@ def recalculate_missing_subtitles(series=None, movies=None, request=None, job_id
         jobs_queue.update_job_progress(job_id=job_id)
 
     if series is None and movies is None:
-        steps = _library_steps() if source_scope is None else _source_steps(source_scope)
-        jobs_queue.update_job_progress(job_id=job_id, progress_value=0, progress_max=max(len(steps), 1))
+        steps = (
+            _library_steps() if source_scope is None else _source_steps(source_scope)
+        )
+        jobs_queue.update_job_progress(
+            job_id=job_id, progress_value=0, progress_max=max(len(steps), 1)
+        )
         failures = []
         for index, (name, recalculate) in enumerate(steps):
-            jobs_queue.update_job_progress(job_id=job_id, progress_value=index,
-                                           progress_message=f"Recalculating {name}")
+            jobs_queue.update_job_progress(
+                job_id=job_id,
+                progress_value=index,
+                progress_message=f"Recalculating {name}",
+            )
             try:
                 recalculate(cancel=cancel)
             except JobCancelled:
@@ -146,12 +171,19 @@ def recalculate_missing_subtitles(series=None, movies=None, request=None, job_id
             except Exception as error:
                 # The other kinds are still recalculated: one failing library
                 # does not leave the others out of date.
-                logging.warning("BAZARR recalculating missing subtitles for %s failed: reason=%s", name,
-                                reason_of(error))
+                logging.warning(
+                    "BAZARR recalculating missing subtitles for %s failed: reason=%s",
+                    name,
+                    reason_of(error),
+                )
                 failures.append(f"{name} ({reason_of(error)})")
         if failures:
-            raise JobFailed(f"Recalculating missing subtitles failed for {', '.join(failures)}")
-        jobs_queue.update_job_progress(job_id=job_id, progress_value='max', progress_message='Done')
+            raise JobFailed(
+                f"Recalculating missing subtitles failed for {', '.join(failures)}"
+            )
+        jobs_queue.update_job_progress(
+            job_id=job_id, progress_value="max", progress_message="Done"
+        )
         return
 
     from app.database import TableEpisodes, database, select
@@ -162,7 +194,9 @@ def recalculate_missing_subtitles(series=None, movies=None, request=None, job_id
     series = series or []
     movies = movies or []
     total = len(series) + len(movies)
-    jobs_queue.update_job_progress(job_id=job_id, progress_value=0, progress_max=max(total, 1))
+    jobs_queue.update_job_progress(
+        job_id=job_id, progress_value=0, progress_max=max(total, 1)
+    )
     done = 0
     failures = []
     for series_id, owner in series:
@@ -173,32 +207,48 @@ def recalculate_missing_subtitles(series=None, movies=None, request=None, job_id
         except Exception as error:
             # The rest of the batch is still recalculated, and the job fails
             # at the end naming what could not be.
-            logging.warning("BAZARR recalculating missing subtitles for series %s failed: reason=%s", series_id,
-                            reason_of(error))
+            logging.warning(
+                "BAZARR recalculating missing subtitles for series %s failed: reason=%s",
+                series_id,
+                reason_of(error),
+            )
             failures.append(f"series {series_id} ({reason_of(error)})")
         else:
-            event_stream(type='series', payload=series_id)
+            event_stream(type="series", payload=series_id)
             episodes = database.execute(
-                scoped(select(TableEpisodes.sonarrEpisodeId).where(TableEpisodes.sonarrSeriesId == series_id),
-                       TableEpisodes.arr_instance_id, owner)).all()
+                scoped(
+                    select(TableEpisodes.sonarrEpisodeId).where(
+                        TableEpisodes.sonarrSeriesId == series_id
+                    ),
+                    TableEpisodes.arr_instance_id,
+                    owner,
+                )
+            ).all()
             for episode in episodes:
-                event_stream(type='episode-wanted', payload=episode.sonarrEpisodeId)
+                event_stream(type="episode-wanted", payload=episode.sonarrEpisodeId)
         done += 1
         jobs_queue.update_job_progress(job_id=job_id, progress_value=done)
     for radarr_id, owner in movies:
         try:
-            list_missing_subtitles_movies(no=radarr_id, arr_instance_id=owner, cancel=cancel)
+            list_missing_subtitles_movies(
+                no=radarr_id, arr_instance_id=owner, cancel=cancel
+            )
         except JobCancelled:
             raise
         except Exception as error:
-            logging.warning("BAZARR recalculating missing subtitles for movie %s failed: reason=%s", radarr_id,
-                            reason_of(error))
+            logging.warning(
+                "BAZARR recalculating missing subtitles for movie %s failed: reason=%s",
+                radarr_id,
+                reason_of(error),
+            )
             failures.append(f"movie {radarr_id} ({reason_of(error)})")
         else:
-            event_stream(type='movie', payload=radarr_id)
-            event_stream(type='movie-wanted', payload=radarr_id)
+            event_stream(type="movie", payload=radarr_id)
+            event_stream(type="movie-wanted", payload=radarr_id)
         done += 1
         jobs_queue.update_job_progress(job_id=job_id, progress_value=done)
-    event_stream(type='badges')
+    event_stream(type="badges")
     if failures:
-        raise JobFailed(f"Recalculating missing subtitles failed for {', '.join(failures)}")
+        raise JobFailed(
+            f"Recalculating missing subtitles failed for {', '.join(failures)}"
+        )

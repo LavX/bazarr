@@ -29,7 +29,9 @@ MAX_DROP_RATE = 0.25
 # Blu-ray fades repaint a cue several times a frame or two apart. A step that
 # short which reads as nothing is a fade step, not a lost line.
 SHORT_CUE_MS = 250
-TOO_LITTLE_TEXT = "OCR produced too little text, wrong language pack or unreadable track"
+TOO_LITTLE_TEXT = (
+    "OCR produced too little text, wrong language pack or unreadable track"
+)
 
 
 @dataclass(frozen=True)
@@ -50,7 +52,7 @@ def clean_text(text):
     """Tesseract's lines, blank lines removed, anything past the second joined onto it."""
     lines = [line.strip() for line in (text or "").splitlines() if line.strip()]
     if len(lines) > MAX_LINES:
-        lines = lines[:MAX_LINES - 1] + [" ".join(lines[MAX_LINES - 1:])]
+        lines = lines[: MAX_LINES - 1] + [" ".join(lines[MAX_LINES - 1 :])]
     return "\n".join(lines)
 
 
@@ -60,7 +62,9 @@ def assemble(timed_texts, language, apply_fixes=True):
 
     subs = pysubs2.SSAFile()
     for start, end, text in timed_texts:
-        subs.append(pysubs2.SSAEvent(start=start, end=end, text=text.replace("\n", r"\N")))
+        subs.append(
+            pysubs2.SSAEvent(start=start, end=end, text=text.replace("\n", r"\N"))
+        )
     srt = subs.to_string("srt")
     if not apply_fixes:
         return srt
@@ -72,14 +76,25 @@ def assemble(timed_texts, language, apply_fixes=True):
     if not alpha3:
         return srt
     modifications = SubtitleModifications()
-    if not modifications.load(content=srt, language=Language(alpha3), mods=["OCR_fixes"]):
+    if not modifications.load(
+        content=srt, language=Language(alpha3), mods=["OCR_fixes"]
+    ):
         return srt
     modifications.modify("OCR_fixes")
     return modifications.f.to_string("srt")
 
 
-def run_ocr(video_path, stream_index, language, engine, *, progress=None, canvas_size=None,
-            parent=None, ffmpeg=None):
+def run_ocr(
+    video_path,
+    stream_index,
+    language,
+    engine,
+    *,
+    progress=None,
+    canvas_size=None,
+    parent=None,
+    ffmpeg=None,
+):
     """OCR one bitmap subtitle stream of ``video_path`` into SRT text."""
     require_ffmpeg(ffmpeg)
     report = progress or (lambda step, value, maximum: None)
@@ -87,8 +102,14 @@ def run_ocr(video_path, stream_index, language, engine, *, progress=None, canvas
     report("pack", 1, 1)
 
     with render_workspace(parent or work_parent()) as work_dir:
-        cues = decode_cues(video_path, stream_index, work_dir, canvas_size=canvas_size,
-                           progress=report, ffmpeg=ffmpeg)
+        cues = decode_cues(
+            video_path,
+            stream_index,
+            work_dir,
+            canvas_size=canvas_size,
+            progress=report,
+            ffmpeg=ffmpeg,
+        )
         if not cues:
             raise OcrError(f"Subtitle stream {stream_index} rendered no images to read")
         timed = []
@@ -96,7 +117,12 @@ def run_ocr(video_path, stream_index, language, engine, *, progress=None, canvas
         with engine.session() as read:
             for index, cue in enumerate(cues, 1):
                 text = clean_text(read(cue.image()))
-                if text and timed and timed[-1][2] == text and cue.start_ms <= timed[-1][1]:
+                if (
+                    text
+                    and timed
+                    and timed[-1][2] == text
+                    and cue.start_ms <= timed[-1][1]
+                ):
                     # The same line repainted (a fade or a palette change): one
                     # cue, already counted when it first appeared.
                     timed[-1] = (timed[-1][0], cue.end_ms, text)
@@ -111,6 +137,16 @@ def run_ocr(video_path, stream_index, language, engine, *, progress=None, canvas
     # No text at all fails even when every empty cue was too short to count.
     if not timed or dropped > counted * MAX_DROP_RATE:
         raise TooLittleText(TOO_LITTLE_TEXT)
-    logger.info("OCR read %d cues from stream %s of %s (%d empty)", len(timed), stream_index,
-                video_path, dropped)
-    return OcrResult(srt=assemble(timed, language), cues=len(timed), dropped=dropped, engine=engine.name)
+    logger.info(
+        "OCR read %d cues from stream %s of %s (%d empty)",
+        len(timed),
+        stream_index,
+        video_path,
+        dropped,
+    )
+    return OcrResult(
+        srt=assemble(timed, language),
+        cues=len(timed),
+        dropped=dropped,
+        engine=engine.name,
+    )

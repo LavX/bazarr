@@ -3,6 +3,7 @@
 Revision ID: b6d9f3a1c872
 Revises: a5e2c8d19f73
 """
+
 import json
 import logging
 import os
@@ -36,6 +37,7 @@ _UNUSED_TABLES = (
 
 def _legacy_path():
     from app.get_args import args
+
     return os.path.join(args.config_dir, "provider_hub", "state.json")
 
 
@@ -53,11 +55,15 @@ def _legacy_document():
     with open(path, "r", encoding="utf-8") as handle:
         data = json.load(handle)
     if not isinstance(data, dict):
-        raise ValueError("The Plugin Hub state file is not an object; it was not imported")
+        raise ValueError(
+            "The Plugin Hub state file is not an object; it was not imported"
+        )
     if not isinstance(data.get("installations"), dict):
         # The file backend refuses such a document as damaged; the import does
         # too, instead of starting from an empty inventory over it.
-        raise ValueError("The Plugin Hub state file has no installation inventory; it was not imported")
+        raise ValueError(
+            "The Plugin Hub state file has no installation inventory; it was not imported"
+        )
     return json.dumps(data, sort_keys=True)
 
 
@@ -73,6 +79,7 @@ def _import_state(bind, table):
     try:
         # Masks credential values in the log records SQLAlchemy writes itself; see the store.
         from provider_hub.state_store import hide_parameters, register_document_secrets
+
         hide_parameters(bind)
     except ImportError:
         register_document_secrets = None
@@ -81,13 +88,20 @@ def _import_state(bind, table):
     document = _legacy_document()
     if register_document_secrets is not None:
         register_document_secrets(document)
-    values = {"id": 1, "schema_version": _SCHEMA_VERSION, "revision": 1,
-              "document": document, "updated_at": datetime.now()}
+    values = {
+        "id": 1,
+        "schema_version": _SCHEMA_VERSION,
+        "revision": 1,
+        "document": document,
+        "updated_at": datetime.now(),
+    }
     if bind.dialect.name == "sqlite":
         from sqlalchemy.dialects.sqlite import insert
     else:
         from sqlalchemy.dialects.postgresql import insert
-    bind.execute(insert(table).values(**values).on_conflict_do_nothing(index_elements=["id"]))
+    bind.execute(
+        insert(table).values(**values).on_conflict_do_nothing(index_elements=["id"])
+    )
 
 
 def upgrade():
@@ -110,13 +124,20 @@ def upgrade():
 
     # A state file that cannot be read is not fatal here, because the Hub tries
     # the same import when it is first used and reports the problem there.
-    table = sa.table(_TABLE, sa.column("id", sa.Integer), sa.column("schema_version", sa.Integer),
-                     sa.column("revision", sa.Integer), sa.column("document", sa.Text),
-                     sa.column("updated_at", sa.DateTime))
+    table = sa.table(
+        _TABLE,
+        sa.column("id", sa.Integer),
+        sa.column("schema_version", sa.Integer),
+        sa.column("revision", sa.Integer),
+        sa.column("document", sa.Text),
+        sa.column("updated_at", sa.DateTime),
+    )
     try:
         _import_state(bind, table)
     except (OSError, ValueError):
-        logging.exception("Could not import the Plugin Hub state file; it is left as it is")
+        logging.exception(
+            "Could not import the Plugin Hub state file; it is left as it is"
+        )
 
     for name in _UNUSED_TABLES:
         if name in tables:

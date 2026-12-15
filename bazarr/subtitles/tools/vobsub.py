@@ -25,7 +25,7 @@ def subpicture_positions(data):
     position = 0
     size = len(data)
     while position + 6 <= size:
-        if data[position:position + 3] != b"\x00\x00\x01":
+        if data[position : position + 3] != b"\x00\x00\x01":
             position += 1
             continue
         code = data[position + 3]
@@ -37,13 +37,18 @@ def subpicture_positions(data):
             else:
                 position += 12
             continue
-        length = struct.unpack(">H", data[position + 4:position + 6])[0]
+        length = struct.unpack(">H", data[position + 4 : position + 6])[0]
         # Private stream 1 carries the subpictures; only a packet with a PTS
         # starts one, the rest continue the one before.
         if code == 0xBD and pack is not None and data[position + 7] & 0x80:
-            pts = data[position + 9:position + 14]
-            ticks = (((pts[0] >> 1) & 0x07) << 30 | pts[1] << 22 | (pts[2] >> 1) << 15
-                     | pts[3] << 7 | pts[4] >> 1)
+            pts = data[position + 9 : position + 14]
+            ticks = (
+                ((pts[0] >> 1) & 0x07) << 30
+                | pts[1] << 22
+                | (pts[2] >> 1) << 15
+                | pts[3] << 7
+                | pts[4] >> 1
+            )
             positions.append((ticks // 90, pack))
         position += 6 + length
     return positions
@@ -62,20 +67,40 @@ def index_text(header, language, positions):
     if header:
         lines.append(header.strip())
     lines += ["", f"id: {language}, index: 0"]
-    lines += [f"timestamp: {_timestamp(ms)}, filepos: {offset:09x}" for ms, offset in positions]
+    lines += [
+        f"timestamp: {_timestamp(ms)}, filepos: {offset:09x}"
+        for ms, offset in positions
+    ]
     return "\n".join(lines) + "\n"
 
 
 def stream_header(video_path, stream_index):
     """The idx header text a ``dvd_subtitle`` stream carries as extradata, or ""."""
     result = subprocess.run(
-        [get_binary("ffprobe"), "-v", "error", "-select_streams", f"s:{stream_index}",
-         "-show_entries", "stream=extradata", "-show_data", "-of", "json", video_path],
-        capture_output=True, text=True, timeout=120)
+        [
+            get_binary("ffprobe"),
+            "-v",
+            "error",
+            "-select_streams",
+            f"s:{stream_index}",
+            "-show_entries",
+            "stream=extradata",
+            "-show_data",
+            "-of",
+            "json",
+            video_path,
+        ],
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
     streams = json.loads(result.stdout or "{}").get("streams") or [{}]
     dump = streams[0].get("extradata") or ""
     # ffprobe prints a hex dump: an offset, eight groups of hex, then text.
-    raw = b"".join(bytes.fromhex(line[10:50].replace(" ", "")) for line in dump.strip("\n").splitlines())
+    raw = b"".join(
+        bytes.fromhex(line[10:50].replace(" ", ""))
+        for line in dump.strip("\n").splitlines()
+    )
     return raw.decode("latin-1").replace("\x00", "")
 
 
@@ -84,5 +109,7 @@ def write_vobsub_index(video_path, stream_index, sub_path, index_path, language)
     with open(sub_path, "rb") as handle:
         positions = subpicture_positions(handle.read())
     with open(index_path, "w", encoding="utf-8", newline="\n") as handle:
-        handle.write(index_text(stream_header(video_path, stream_index), language[:2], positions))
+        handle.write(
+            index_text(stream_header(video_path, stream_index), language[:2], positions)
+        )
     return index_path

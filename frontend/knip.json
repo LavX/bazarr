@@ -1,0 +1,25 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "vite": false,
+  "entry": [
+    "src/dom.tsx",
+    "src/tests/setup.tsx",
+    "postcss.config.cjs",
+    "config/chunks.ts",
+    "config/configReader.ts",
+    "e2e/lint/*.mts"
+  ],
+  "project": ["src/**/*.{ts,tsx}", "e2e/**/*.ts", "config/**/*.ts"],
+  "rules": {
+    "duplicates": "off"
+  },
+  "ignore": ["src/assets/_bazarr.scss", "src/assets/_mantine.scss"],
+  "ignoreDependencies": [
+    "@typescript-eslint/eslint-plugin",
+    "@typescript-eslint/parser",
+    "postcss-preset-mantine",
+    "postcss-simple-vars",
+    "prettier-plugin-organize-imports"
+  ],
+  "ignoreExportsUsedInFile": true
+}

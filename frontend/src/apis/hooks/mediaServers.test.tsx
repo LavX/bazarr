@@ -7,6 +7,8 @@ import type { MediaServerKind } from "@/apis/raw/mediaServers";
 import { act, renderHook, waitFor } from "@/tests";
 import server from "@/tests/mocks/node";
 import {
+  mediaServerInstancesKey,
+  useDeleteMediaServerInstance,
   useMediaServerLibraries,
   useMediaServerStatus,
   useMediaServerTest,
@@ -340,4 +342,78 @@ it("reads the status again when the retry job ends, not only when it is queued",
   });
   await waitFor(() => expect(reads).toBeGreaterThan(afterQueueing));
   await waitFor(() => expect(result.current.status.data?.pending).toBe(0));
+});
+
+it("unmounts the deleted card before removing its status cache so no 404 refetch runs", async () => {
+  let statusReads = 0;
+  let deleted = false;
+  server.use(
+    http.get("/api/system/media-server-instances/a/status", () => {
+      statusReads += 1;
+      if (deleted) {
+        return HttpResponse.json({}, { status: 404 });
+      }
+      return HttpResponse.json({
+        pending: 0,
+        state: "requested",
+        error_code: null,
+      });
+    }),
+    http.delete("/api/system/media-server-instances/a", () => {
+      deleted = true;
+      return new HttpResponse(null, { status: 204 });
+    }),
+    http.get("/api/system/media-server-instances", () =>
+      HttpResponse.json({ data: deleted ? [] : [{ id: "a" }] }),
+    ),
+  );
+  const { wrapper, client } = queryWrapper();
+  client.setQueryData(mediaServerInstancesKey("silo"), [{ id: "a" }]);
+  const { result, unmount } = renderHook(
+    () => {
+      const instances =
+        client.getQueryData<Array<{ id: string }>>(
+          mediaServerInstancesKey("silo"),
+        ) ?? [];
+      const remove = useDeleteMediaServerInstance("silo", "a");
+      return { instances, remove };
+    },
+    { wrapper },
+  );
+  const { result: statusResult, unmount: unmountStatus } = renderHook(
+    () => useMediaServerStatus("silo", "a"),
+    { wrapper },
+  );
+  try {
+    await waitFor(() =>
+      expect(statusResult.current.data?.state).toBe("requested"),
+    );
+    expect(statusReads).toBe(1);
+
+    const unsubscribe = client.getQueryCache().subscribe(() => {
+      const rows = client.getQueryData<Array<{ id: string }>>(
+        mediaServerInstancesKey("silo"),
+      );
+      if (rows && rows.length === 0) {
+        unmountStatus();
+      }
+    });
+    try {
+      await act(async () => {
+        await result.current.remove.mutateAsync();
+      });
+    } finally {
+      unsubscribe();
+    }
+
+    expect(client.getQueryData(mediaServerInstancesKey("silo"))).toEqual([]);
+    expect(
+      client.getQueryData(["media-servers", "silo", "a", "status"]),
+    ).toBeUndefined();
+    expect(statusReads).toBe(1);
+  } finally {
+    unmountStatus();
+    unmount();
+    client.clear();
+  }
 });

@@ -28,14 +28,14 @@ def _refusal(error):
     if isinstance(error, MediaServerError):
         return error
     if isinstance(error, Unauthorized):
-        return MediaServerError('unauthorized')
+        return MediaServerError("unauthorized")
     if isinstance(error, requests.exceptions.SSLError):
-        return MediaServerError('tls_error')
+        return MediaServerError("tls_error")
     if isinstance(error, requests.exceptions.Timeout):
-        return MediaServerError('timeout')
+        return MediaServerError("timeout")
     if isinstance(error, (BadRequest, NotFound)):
-        return MediaServerError('request_rejected')
-    return MediaServerError('connection_error')
+        return MediaServerError("request_rejected")
+    return MediaServerError("connection_error")
 
 
 def _sections(server, names, ensure_current=None):
@@ -48,7 +48,7 @@ def _sections(server, names, ensure_current=None):
         except NotFound:
             # A renamed or removed section is not this publication's failure;
             # the remaining sections and the rungs below still apply.
-            logger.debug('Plex section %r is not available for a refresh', name)
+            logger.debug("Plex section %r is not available for a refresh", name)
             continue
         except Exception as error:
             # Looking the name up can reach the server, and a server that has
@@ -66,7 +66,7 @@ def _by_guid(section, guid, matched, ensure_current=None):
     not on the section, so ``matched`` keeps it for the rest of one lookup and
     each further section is only searched. A miss raises NotFound, as there.
     """
-    key = (section.agent, getattr(section, 'language', None), guid)
+    key = (section.agent, getattr(section, "language", None), guid)
     if key not in matched:
         if ensure_current:
             ensure_current()
@@ -77,7 +77,7 @@ def _by_guid(section, guid, matched, ensure_current=None):
             raise NotFound(guid)
         if ensure_current:
             ensure_current()
-        found = sample[0].matches(agent=section.agent, title=guid.replace('://', '-'))
+        found = sample[0].matches(agent=section.agent, title=guid.replace("://", "-"))
         matched[key] = found[0].guid if found else None
     if matched[key] and ensure_current:
         ensure_current()
@@ -98,7 +98,7 @@ def _item_for(section, guid, media_type, metadata, matched, ensure_current=None)
     """
     try:
         item = _by_guid(section, guid, matched, ensure_current=ensure_current)
-        if media_type == 'episode':
+        if media_type == "episode":
             if ensure_current:
                 ensure_current()
             item = item.episode(season=metadata.season, episode=metadata.episode)
@@ -115,8 +115,9 @@ class PlexRefreshClient:
     def __init__(self, snapshot):
         from media_servers.http import validate_server_url
         from .operations import plex_guarded_server_for, plex_server_for
+
         if not snapshot.apikey or not snapshot.apikey.strip():
-            raise MediaServerError('missing_credentials')
+            raise MediaServerError("missing_credentials")
         self.snapshot = snapshot
         self.url = validate_server_url(snapshot.url)
         self.token = snapshot.apikey
@@ -148,7 +149,7 @@ class PlexRefreshClient:
             try:
                 self._server = self._connect(self.url, self.token, self.verify_ssl)
             except Exception:
-                raise MediaServerError('connection_error') from None
+                raise MediaServerError("connection_error") from None
         return self._server
 
     def _guarded(self, ensure_current):
@@ -164,8 +165,13 @@ class PlexRefreshClient:
         client.
         """
         try:
-            server = self._connect_guarded(self.url, self.token, self.verify_ssl, ensure_current,
-                                           timeout=self.timeout)
+            server = self._connect_guarded(
+                self.url,
+                self.token,
+                self.verify_ssl,
+                ensure_current,
+                timeout=self.timeout,
+            )
         except Exception as error:
             raise _refusal(error) from None
         self._lookup_servers.append(server)
@@ -176,8 +182,8 @@ class PlexRefreshClient:
 
         Each agent matches the guid once for the whole walk, as in ``locate``.
         """
-        if media_type not in ('movie', 'episode'):
-            raise MediaServerError('internal_error')
+        if media_type not in ("movie", "episode"):
+            raise MediaServerError("internal_error")
         if not metadata.imdb_id or not metadata.locatable(media_type):
             return None
         libraries = self.snapshot.libraries(media_type)
@@ -186,13 +192,22 @@ class PlexRefreshClient:
             # callback runs, so the guard runs first: a configuration change
             # must stop the refresh before the credential is sent anywhere.
             ensure_current()
-        guid, matched = f'imdb://{metadata.imdb_id}', {}
-        for name, section in _sections(self.server, libraries, ensure_current=ensure_current):
+        guid, matched = f"imdb://{metadata.imdb_id}", {}
+        for name, section in _sections(
+            self.server, libraries, ensure_current=ensure_current
+        ):
             if ensure_current:
                 ensure_current()
-            item = _item_for(section, guid, media_type, metadata, matched, ensure_current=ensure_current)
+            item = _item_for(
+                section,
+                guid,
+                media_type,
+                metadata,
+                matched,
+                ensure_current=ensure_current,
+            )
             if item is None:
-                logger.debug('Plex section %r holds no item for this publication', name)
+                logger.debug("Plex section %r holds no item for this publication", name)
                 continue
             if ensure_current:
                 ensure_current()
@@ -204,7 +219,7 @@ class PlexRefreshClient:
                 raise _refusal(error) from None
             if ensure_current:
                 ensure_current()
-            return {'status': 'requested'}
+            return {"status": "requested"}
         return None
 
     def refresh_library(self, media_type, *, ensure_current=None, coalesce=None):
@@ -219,7 +234,9 @@ class PlexRefreshClient:
             ensure_current()
         updated = False
         failure = None
-        for name, section in _sections(self.server, names, ensure_current=ensure_current):
+        for name, section in _sections(
+            self.server, names, ensure_current=ensure_current
+        ):
             if coalesce is not None and coalesce(name):
                 updated = True
                 continue
@@ -228,7 +245,7 @@ class PlexRefreshClient:
             try:
                 section.update()
             except Exception as error:
-                logger.debug('Plex section %r refused a library update', name)
+                logger.debug("Plex section %r refused a library update", name)
                 # The rest are still asked, but the refresh is not reported as
                 # requested while one section never was.
                 failure = failure or _refusal(error)
@@ -240,7 +257,7 @@ class PlexRefreshClient:
             raise failure
         # Nothing was asked of Plex at all, so this rung did not answer and the
         # walk reports the publication as unresolved rather than as requested.
-        return {'status': 'requested'} if updated else None
+        return {"status": "requested"} if updated else None
 
     def locate(self, media_type, metadata, *, ensure_current=None):
         """The Plex item a library row names, with nothing refreshed.
@@ -254,11 +271,14 @@ class PlexRefreshClient:
         links never asks. With ``ensure_current`` the lookup connects through
         ``_guarded``, so the guard runs before every request it sends.
         """
-        if media_type not in ('movie', 'episode', 'series'):
-            raise MediaServerError('internal_error')
+        if media_type not in ("movie", "episode", "series"):
+            raise MediaServerError("internal_error")
         if not metadata.locatable(media_type):
             return None
-        guids = [f'{provider}://{value}' for provider, value in metadata.provider_ids(media_type)]
+        guids = [
+            f"{provider}://{value}"
+            for provider, value in metadata.provider_ids(media_type)
+        ]
         if not guids:
             return None
         libraries = self.snapshot.libraries(media_type)
@@ -274,7 +294,14 @@ class PlexRefreshClient:
             for _name, section in sections:
                 if ensure_current:
                     ensure_current()
-                item = _item_for(section, guid, media_type, metadata, matched, ensure_current=ensure_current)
+                item = _item_for(
+                    section,
+                    guid,
+                    media_type,
+                    metadata,
+                    matched,
+                    ensure_current=ensure_current,
+                )
                 if item is not None:
                     return item
         return None

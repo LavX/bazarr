@@ -13,20 +13,35 @@ REVISION = "3c1af7932284"
 
 
 def _migration():
-    path = Path(__file__).parents[2] / "migrations/versions/3c1af7932284_embedded_track_hidden.py"
-    spec = importlib.util.spec_from_file_location("embedded_track_hidden_migration", path)
+    path = (
+        Path(__file__).parents[2]
+        / "migrations/versions/3c1af7932284_embedded_track_hidden.py"
+    )
+    spec = importlib.util.spec_from_file_location(
+        "embedded_track_hidden_migration", path
+    )
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
 
 
 def _row(connection, **values):
-    base = {"media_type": "movie", "media_id": 1, "arr_instance_id": 1,
-            "language": "en", "codec": "subrip", "hidden_at": "2026-09-26 00:00:00"}
+    base = {
+        "media_type": "movie",
+        "media_id": 1,
+        "arr_instance_id": 1,
+        "language": "en",
+        "codec": "subrip",
+        "hidden_at": "2026-09-26 00:00:00",
+    }
     base.update(values)
-    connection.execute(sa.text(
-        f"INSERT INTO {TABLE} (media_type, media_id, arr_instance_id, language, codec, hidden_at) "
-        "VALUES (:media_type, :media_id, :arr_instance_id, :language, :codec, :hidden_at)"), base)
+    connection.execute(
+        sa.text(
+            f"INSERT INTO {TABLE} (media_type, media_id, arr_instance_id, language, codec, hidden_at) "
+            "VALUES (:media_type, :media_id, :arr_instance_id, :language, :codec, :hidden_at)"
+        ),
+        base,
+    )
 
 
 def _exercise(connection):
@@ -40,13 +55,29 @@ def _exercise(connection):
     inspector = sa.inspect(connection)
     assert TABLE in inspector.get_table_names()
     columns = {c["name"]: c for c in inspector.get_columns(TABLE)}
-    assert set(columns) == {"id", "media_type", "media_id", "arr_instance_id",
-                            "language", "codec", "hidden_at"}
+    assert set(columns) == {
+        "id",
+        "media_type",
+        "media_id",
+        "arr_instance_id",
+        "language",
+        "codec",
+        "hidden_at",
+    }
     assert columns["codec"]["nullable"] is True
     assert columns["arr_instance_id"]["nullable"] is False
-    unique = [i for i in inspector.get_indexes(TABLE) if i["name"] == "ux_embedded_track_hidden_item"]
+    unique = [
+        i
+        for i in inspector.get_indexes(TABLE)
+        if i["name"] == "ux_embedded_track_hidden_item"
+    ]
     assert unique and unique[0]["unique"]
-    assert unique[0]["column_names"] == ["media_type", "media_id", "arr_instance_id", "language"]
+    assert unique[0]["column_names"] == [
+        "media_type",
+        "media_id",
+        "arr_instance_id",
+        "language",
+    ]
 
     _row(connection)
     # Same track on another owner, and another variant on the same owner, are different rows.
@@ -115,9 +146,14 @@ def test_fresh_schema_matches_the_migration(tmp_path):
 
         def shape(engine):
             inspector = sa.inspect(engine)
-            columns = {c["name"]: (str(c["type"]), c["nullable"]) for c in inspector.get_columns(TABLE)}
-            indexes = {i["name"]: (tuple(i["column_names"]), bool(i["unique"]))
-                       for i in inspector.get_indexes(TABLE)}
+            columns = {
+                c["name"]: (str(c["type"]), c["nullable"])
+                for c in inspector.get_columns(TABLE)
+            }
+            indexes = {
+                i["name"]: (tuple(i["column_names"]), bool(i["unique"]))
+                for i in inspector.get_indexes(TABLE)
+            }
             return columns, indexes
 
         assert shape(fresh) == shape(migrated)
@@ -127,8 +163,13 @@ def test_fresh_schema_matches_the_migration(tmp_path):
 
 
 def _source_migration():
-    path = Path(__file__).parents[2] / "migrations/versions/9b2e4d1f6a80_embedded_track_hidden_source.py"
-    spec = importlib.util.spec_from_file_location("embedded_track_hidden_source_migration", path)
+    path = (
+        Path(__file__).parents[2]
+        / "migrations/versions/9b2e4d1f6a80_embedded_track_hidden_source.py"
+    )
+    spec = importlib.util.spec_from_file_location(
+        "embedded_track_hidden_source_migration", path
+    )
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -138,10 +179,15 @@ def test_sqlite_embedded_track_hidden_source_migration(tmp_path):
     engine = sa.create_engine(f"sqlite:///{tmp_path / 'source_hidden.db'}")
     try:
         with engine.begin() as connection:
-            context = MigrationContext.configure(connection, opts={"render_as_batch": True})
+            context = MigrationContext.configure(
+                connection, opts={"render_as_batch": True}
+            )
             base = _migration()
             source_mig = _source_migration()
-            assert source_mig.down_revision == base.revision or source_mig.down_revision == "81f9c46a2b73"
+            assert (
+                source_mig.down_revision == base.revision
+                or source_mig.down_revision == "81f9c46a2b73"
+            )
             with Operations.context(context):
                 base.upgrade()
             with pytest.raises(sa.exc.IntegrityError):
@@ -150,10 +196,16 @@ def test_sqlite_embedded_track_hidden_source_migration(tmp_path):
             with Operations.context(context):
                 source_mig.upgrade()
             _row(connection, media_type="source")
-            assert connection.execute(sa.text(f"SELECT count(*) FROM {TABLE}")).scalar() == 1
+            assert (
+                connection.execute(sa.text(f"SELECT count(*) FROM {TABLE}")).scalar()
+                == 1
+            )
             with Operations.context(context):
                 source_mig.downgrade()
-            assert connection.execute(sa.text(f"SELECT count(*) FROM {TABLE}")).scalar() == 0
+            assert (
+                connection.execute(sa.text(f"SELECT count(*) FROM {TABLE}")).scalar()
+                == 0
+            )
             with pytest.raises(sa.exc.IntegrityError):
                 with connection.begin_nested():
                     _row(connection, media_type="source")

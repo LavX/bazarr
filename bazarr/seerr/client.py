@@ -16,9 +16,15 @@ _MEDIA_PATHS = {"movie": "/api/v1/movie/", "tv": "/api/v1/tv/"}
 
 class SeerrClient:
     def __init__(self, url: str, apikey: str, verify_ssl: bool = True):
-        if not isinstance(apikey, str) or not apikey.strip() or any(ord(char) < 32 for char in apikey):
+        if (
+            not isinstance(apikey, str)
+            or not apikey.strip()
+            or any(ord(char) < 32 for char in apikey)
+        ):
             raise MediaServerError("missing_credentials")
-        self.http = MediaServerHTTP(url, verify_ssl=verify_ssl, headers={"X-Api-Key": apikey}, timeout=(5, 15))
+        self.http = MediaServerHTTP(
+            url, verify_ssl=verify_ssl, headers={"X-Api-Key": apikey}, timeout=(5, 15)
+        )
 
     def close(self):
         self.http.close()

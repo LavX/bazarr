@@ -7,6 +7,7 @@ register_active_provider_classes skip the entire provider. The unsupported code 
 skipped while the valid ones still resolve. (Montenegrin "cnr" specifically is now
 registered at startup - see test_extra_languages - so a clearly-invalid code is used here.)
 """
+
 from types import SimpleNamespace
 
 import provider_hub.registry as registry

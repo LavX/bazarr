@@ -22,8 +22,16 @@ class _FakeResp:
 def _make_client(**overrides):
     from arr_instances.client import ArrClient
 
-    params = dict(kind="sonarr", ip="10.0.0.5", port=8989, base_url="/",
-                  ssl=False, verify_ssl=False, api_key="key", http_timeout=60)
+    params = dict(
+        kind="sonarr",
+        ip="10.0.0.5",
+        port=8989,
+        base_url="/",
+        ssl=False,
+        verify_ssl=False,
+        api_key="key",
+        http_timeout=60,
+    )
     params.update(overrides)
     return ArrClient(**params)
 
@@ -77,7 +85,9 @@ def test_factory_from_row_decrypts_key(schema_session):
     from arr_instances.repository import ArrInstanceRepository
 
     repo = ArrInstanceRepository(schema_session)
-    inst = repo.create("radarr", "Main", api_key="radarr-secret", ip="1.2.3.4", port=7878)
+    inst = repo.create(
+        "radarr", "Main", api_key="radarr-secret", ip="1.2.3.4", port=7878
+    )
 
     captured = {}
 
@@ -126,7 +136,8 @@ def test_service_test_connection_ok():
 
     body, status = service.test_connection(
         {"kind": "sonarr", "ip": "10.0.0.9", "port": 8989, "api_key": "k"},
-        http_get=fake_get)
+        http_get=fake_get,
+    )
     assert status == 200
     assert body["ok"] is True
     assert body["version"] == "4.0.0"
@@ -137,7 +148,8 @@ def test_service_test_connection_for_instance_uses_stored_key(schema_session):
     from arr_instances.repository import ArrInstanceRepository
 
     inst = ArrInstanceRepository(schema_session).create(
-        "sonarr", "Main", api_key="stored-secret", ip="1.2.3.4", port=8989)
+        "sonarr", "Main", api_key="stored-secret", ip="1.2.3.4", port=8989
+    )
 
     captured = {}
 
@@ -146,7 +158,8 @@ def test_service_test_connection_for_instance_uses_stored_key(schema_session):
         return _FakeResp(200, {"version": "4.0.0"})
 
     body, status = service.test_connection_for_instance(
-        schema_session, inst.id, http_get=fake_get)
+        schema_session, inst.id, http_get=fake_get
+    )
 
     assert status == 200 and body["ok"] is True and body["version"] == "4.0.0"
     # the decrypted STORED key is what reaches the instance, not a body param
@@ -161,7 +174,9 @@ def test_service_test_connection_for_instance_404(schema_session):
     assert status == 404
 
 
-def test_service_test_connection_for_instance_applies_overrides_with_stored_key(schema_session):
+def test_service_test_connection_for_instance_applies_overrides_with_stored_key(
+    schema_session,
+):
     # edit-form "keep current key" + edited host: an override that moves the
     # address is refused outright, and one that keeps the stored destination
     # still probes it with the stored key.
@@ -169,7 +184,8 @@ def test_service_test_connection_for_instance_applies_overrides_with_stored_key(
     from arr_instances.repository import ArrInstanceRepository
 
     inst = ArrInstanceRepository(schema_session).create(
-        "sonarr", "Main", api_key="stored-secret", ip="1.2.3.4", port=8989)
+        "sonarr", "Main", api_key="stored-secret", ip="1.2.3.4", port=8989
+    )
 
     captured = {}
 
@@ -178,7 +194,8 @@ def test_service_test_connection_for_instance_applies_overrides_with_stored_key(
         return _FakeResp(200, {"version": "4.0.0"})
 
     body, status = service.test_connection_for_instance(
-        schema_session, inst.id, args={"ip": "9.9.9.9", "port": 9000}, http_get=fake_get)
+        schema_session, inst.id, args={"ip": "9.9.9.9", "port": 9000}, http_get=fake_get
+    )
 
     assert status == 200
     assert body["ok"] is False
@@ -187,7 +204,8 @@ def test_service_test_connection_for_instance_applies_overrides_with_stored_key(
     assert captured == {}, "the stored key never reached the new address"
 
     body, status = service.test_connection_for_instance(
-        schema_session, inst.id, args={"http_timeout": 120}, http_get=fake_get)
+        schema_session, inst.id, args={"http_timeout": 120}, http_get=fake_get
+    )
 
     assert status == 200 and body["ok"] is True and body["version"] == "4.0.0"
     # the decrypted STORED key probes the stored address, not a body value

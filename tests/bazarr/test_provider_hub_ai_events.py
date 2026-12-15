@@ -35,7 +35,9 @@ def test_successful_worker_operation_emits_provider_events(monkeypatch, operatio
 
     provider = EventProvider([{"type": "translation_quota", "remaining": 7}])
     monkeypatch.setattr(worker_runner, "_load_provider", lambda: (provider, {}))
-    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({"id": 1, "op": operation}) + "\n"))
+    monkeypatch.setattr(
+        sys, "stdin", io.StringIO(json.dumps({"id": 1, "op": operation}) + "\n")
+    )
     output = io.StringIO()
     monkeypatch.setattr(sys, "stdout", output)
     worker_runner.main()
@@ -66,6 +68,7 @@ def test_worker_event_failures_and_operation_failures_are_isolated(monkeypatch):
     assert response["ok"] is False
     assert response.get("events", []) == []
     assert provider.drains == 1
+
 
 def test_failed_request_discards_events_before_next_success(monkeypatch):
     from provider_hub import worker_runner
@@ -203,11 +206,20 @@ def test_quota_status_accepts_only_valid_typed_fields():
     from provider_hub import runtime_status
 
     runtime_status.clear()
-    runtime_status.consume("examplehub", [
-        {"type": "other", "remaining": 2},
-        {"type": "translation_quota", "remaining": True, "limit": -1,
-         "entitled": "yes", "exhausted": False, "reset_at": "x" * 65},
-    ])
+    runtime_status.consume(
+        "examplehub",
+        [
+            {"type": "other", "remaining": 2},
+            {
+                "type": "translation_quota",
+                "remaining": True,
+                "limit": -1,
+                "entitled": "yes",
+                "exhausted": False,
+                "reset_at": "x" * 65,
+            },
+        ],
+    )
     status = runtime_status.get("examplehub")
     assert status["remaining"] is None
     assert status["limit"] is None
@@ -225,12 +237,21 @@ def test_empty_quota_event_does_not_replace_known_status():
 
     runtime_status.clear()
     try:
-        runtime_status.consume("examplehub", [
-            {"type": "translation_quota", "remaining": 37},
-            {"type": "translation_quota"},
-            {"type": "translation_quota", "entitled": None, "exhausted": None,
-             "remaining": None, "limit": None, "reset_at": None},
-        ])
+        runtime_status.consume(
+            "examplehub",
+            [
+                {"type": "translation_quota", "remaining": 37},
+                {"type": "translation_quota"},
+                {
+                    "type": "translation_quota",
+                    "entitled": None,
+                    "exhausted": None,
+                    "remaining": None,
+                    "limit": None,
+                    "reset_at": None,
+                },
+            ],
+        )
         assert runtime_status.get("examplehub")["remaining"] == 37
     finally:
         runtime_status.clear()
@@ -243,17 +264,23 @@ def test_quota_latest_event_wins_and_concurrent_providers_stay_isolated():
 
     runtime_status.clear()
     try:
-        runtime_status.consume("first", [
-            {"type": "translation_quota", "remaining": 5},
-            {"type": "translation_quota", "remaining": 4},
-        ])
+        runtime_status.consume(
+            "first",
+            [
+                {"type": "translation_quota", "remaining": 5},
+                {"type": "translation_quota", "remaining": 4},
+            ],
+        )
         assert runtime_status.get("first")["remaining"] == 4
 
         def report(index):
             provider_id = f"provider{index}"
-            runtime_status.consume(provider_id, [
-                {"type": "translation_quota", "remaining": index},
-            ])
+            runtime_status.consume(
+                provider_id,
+                [
+                    {"type": "translation_quota", "remaining": index},
+                ],
+            )
             return provider_id, runtime_status.get(provider_id)["remaining"]
 
         with ThreadPoolExecutor(max_workers=8) as pool:
@@ -276,15 +303,24 @@ def test_quota_status_past_reset_is_not_returned():
     yesterday = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()
     runtime_status.clear()
     try:
-        runtime_status.consume("examplehub", [
-            {"type": "translation_quota", "exhausted": True, "reset_at": yesterday},
-        ])
+        runtime_status.consume(
+            "examplehub",
+            [
+                {"type": "translation_quota", "exhausted": True, "reset_at": yesterday},
+            ],
+        )
         assert runtime_status.get("examplehub") is None
         # A date-only reset counts as passed from the start of that day, UTC.
-        runtime_status.consume("examplehub", [
-            {"type": "translation_quota", "exhausted": True,
-             "reset_at": datetime.now(timezone.utc).date().isoformat()},
-        ])
+        runtime_status.consume(
+            "examplehub",
+            [
+                {
+                    "type": "translation_quota",
+                    "exhausted": True,
+                    "reset_at": datetime.now(timezone.utc).date().isoformat(),
+                },
+            ],
+        )
         assert runtime_status.get("examplehub") is None
     finally:
         runtime_status.clear()
@@ -299,13 +335,19 @@ def test_quota_status_future_reset_is_returned():
     tomorrow = (datetime.now(timezone.utc) + timedelta(days=1)).isoformat()
     runtime_status.clear()
     try:
-        runtime_status.consume("expiredhub", [
-            {"type": "translation_quota", "exhausted": True, "reset_at": yesterday},
-        ])
+        runtime_status.consume(
+            "expiredhub",
+            [
+                {"type": "translation_quota", "exhausted": True, "reset_at": yesterday},
+            ],
+        )
         assert runtime_status.get("expiredhub") is None
-        runtime_status.consume("examplehub", [
-            {"type": "translation_quota", "exhausted": True, "reset_at": tomorrow},
-        ])
+        runtime_status.consume(
+            "examplehub",
+            [
+                {"type": "translation_quota", "exhausted": True, "reset_at": tomorrow},
+            ],
+        )
         status = runtime_status.get("examplehub")
         assert status["exhausted"] is True
         assert status["reset_at"] == tomorrow
@@ -321,17 +363,30 @@ def test_quota_status_without_usable_reset_is_returned():
     yesterday = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()
     runtime_status.clear()
     try:
-        runtime_status.consume("expiredhub", [
-            {"type": "translation_quota", "exhausted": True, "reset_at": yesterday},
-        ])
+        runtime_status.consume(
+            "expiredhub",
+            [
+                {"type": "translation_quota", "exhausted": True, "reset_at": yesterday},
+            ],
+        )
         assert runtime_status.get("expiredhub") is None
-        runtime_status.consume("examplehub", [
-            {"type": "translation_quota", "exhausted": True, "reset_at": None},
-        ])
+        runtime_status.consume(
+            "examplehub",
+            [
+                {"type": "translation_quota", "exhausted": True, "reset_at": None},
+            ],
+        )
         assert runtime_status.get("examplehub")["exhausted"] is True
-        runtime_status.consume("examplehub", [
-            {"type": "translation_quota", "exhausted": True, "reset_at": "not a date"},
-        ])
+        runtime_status.consume(
+            "examplehub",
+            [
+                {
+                    "type": "translation_quota",
+                    "exhausted": True,
+                    "reset_at": "not a date",
+                },
+            ],
+        )
         assert runtime_status.get("examplehub")["reset_at"] == "not a date"
     finally:
         runtime_status.clear()
@@ -345,13 +400,19 @@ def test_quota_status_not_entitled_survives_passed_reset():
     yesterday = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()
     runtime_status.clear()
     try:
-        runtime_status.consume("examplehub", [
-            {"type": "translation_quota", "exhausted": True, "reset_at": yesterday},
-        ])
+        runtime_status.consume(
+            "examplehub",
+            [
+                {"type": "translation_quota", "exhausted": True, "reset_at": yesterday},
+            ],
+        )
         assert runtime_status.get("examplehub") is None
-        runtime_status.consume("examplehub", [
-            {"type": "translation_quota", "entitled": False, "reset_at": yesterday},
-        ])
+        runtime_status.consume(
+            "examplehub",
+            [
+                {"type": "translation_quota", "entitled": False, "reset_at": yesterday},
+            ],
+        )
         assert runtime_status.get("examplehub")["entitled"] is False
     finally:
         runtime_status.clear()
@@ -366,13 +427,19 @@ def test_quota_new_event_replaces_expired_status():
     tomorrow = (datetime.now(timezone.utc) + timedelta(days=1)).isoformat()
     runtime_status.clear()
     try:
-        runtime_status.consume("examplehub", [
-            {"type": "translation_quota", "exhausted": True, "reset_at": yesterday},
-        ])
+        runtime_status.consume(
+            "examplehub",
+            [
+                {"type": "translation_quota", "exhausted": True, "reset_at": yesterday},
+            ],
+        )
         assert runtime_status.get("examplehub") is None
-        runtime_status.consume("examplehub", [
-            {"type": "translation_quota", "remaining": 5, "reset_at": tomorrow},
-        ])
+        runtime_status.consume(
+            "examplehub",
+            [
+                {"type": "translation_quota", "remaining": 5, "reset_at": tomorrow},
+            ],
+        )
         status = runtime_status.get("examplehub")
         assert status["remaining"] == 5
         assert status["reset_at"] == tomorrow
@@ -385,13 +452,25 @@ def test_provider_updates_and_removal_clear_account_quota(tmp_path, monkeypatch)
     from provider_hub.state import load_state, save_state
 
     monkeypatch.setenv("BAZARR_PROVIDER_HUB_STATE", str(tmp_path / "state.json"))
-    monkeypatch.setattr("provider_hub.kinds.subtitle_provider.forget_credential_throttle", lambda provider_id: None)
+    monkeypatch.setattr(
+        "provider_hub.kinds.subtitle_provider.forget_credential_throttle",
+        lambda provider_id: None,
+    )
     enabled_provider_ids = {"examplehub"}
-    monkeypatch.setattr("provider_hub.kinds.subtitle_provider.bazarr_enabled_providers",
-                        lambda: list(enabled_provider_ids))
-    monkeypatch.setattr("provider_hub.kinds.subtitle_provider.set_bazarr_provider_enabled",
-        lambda provider_id, enabled: (enabled_provider_ids.add(provider_id)
-                                      if enabled else enabled_provider_ids.discard(provider_id)) or True,
+    monkeypatch.setattr(
+        "provider_hub.kinds.subtitle_provider.bazarr_enabled_providers",
+        lambda: list(enabled_provider_ids),
+    )
+    monkeypatch.setattr(
+        "provider_hub.kinds.subtitle_provider.set_bazarr_provider_enabled",
+        lambda provider_id, enabled: (
+            (
+                enabled_provider_ids.add(provider_id)
+                if enabled
+                else enabled_provider_ids.discard(provider_id)
+            )
+            or True
+        ),
     )
     state = load_state()
     state["installations"] = {
@@ -415,18 +494,26 @@ def test_provider_updates_and_removal_clear_account_quota(tmp_path, monkeypatch)
     save_state(state)
     runtime_status.clear()
     try:
-        runtime_status.consume("examplehub", [{"type": "translation_quota", "remaining": 2}])
+        runtime_status.consume(
+            "examplehub", [{"type": "translation_quota", "remaining": 2}]
+        )
         assert service.list_providers()[0]["runtime_status"]["remaining"] == 2
         service.update_provider("examplehub", config={"region": "new-account"})
         assert "runtime_status" not in service.list_providers()[0]
 
-        runtime_status.consume("examplehub", [{"type": "translation_quota", "remaining": 1}])
+        runtime_status.consume(
+            "examplehub", [{"type": "translation_quota", "remaining": 1}]
+        )
         service.update_provider("examplehub", enabled=False)
-        runtime_status.consume("examplehub", [{"type": "translation_quota", "remaining": 1}])
+        runtime_status.consume(
+            "examplehub", [{"type": "translation_quota", "remaining": 1}]
+        )
         assert "runtime_status" not in service.list_providers()[0]
 
         enabled_provider_ids.add("examplehub")
-        runtime_status.consume("examplehub", [{"type": "translation_quota", "remaining": 0}])
+        runtime_status.consume(
+            "examplehub", [{"type": "translation_quota", "remaining": 0}]
+        )
 
         def cannot_stop(*args, **kwargs):
             raise RuntimeError("a pool would not let go")
@@ -437,7 +524,9 @@ def test_provider_updates_and_removal_clear_account_quota(tmp_path, monkeypatch)
         assert service.remove_installation("examplehub") is True
         assert runtime_status.get("examplehub") is None
         enabled_provider_ids.add("examplehub")
-        runtime_status.consume("examplehub", [{"type": "translation_quota", "remaining": 0}])
+        runtime_status.consume(
+            "examplehub", [{"type": "translation_quota", "remaining": 0}]
+        )
         assert "runtime_status" not in service.list_providers()[0]
     finally:
         runtime_status.clear()
@@ -591,10 +680,12 @@ def test_latest_of_concurrent_worker_starts_can_report_quota():
                 second_started.set()
             return SimpleNamespace(
                 payload={"candidates": []},
-                events=[{
-                    "type": "translation_quota",
-                    "remaining": self.remaining,
-                }],
+                events=[
+                    {
+                        "type": "translation_quota",
+                        "remaining": self.remaining,
+                    }
+                ],
                 status_generation=status_generation,
                 status_configuration_generation=(
                     runtime_status.configuration_generation("providerhub")
@@ -646,18 +737,24 @@ def test_request_started_before_status_clear_cannot_restore_old_quota(monkeypatc
     runtime_status.clear()
     try:
         provider = registry.HubProxyProvider(worker_client=Worker())
-        subtitle = candidate_from_worker("providerhub", {
-            "id": "sub-1",
-            "language": {"alpha3": "eng"},
-            "provider_payload": {"provider": "providerhub"},
-        })
-        monkeypatch.setattr(registry, "worker_download_to_content", lambda *args, **kwargs: b"subtitle")
+        subtitle = candidate_from_worker(
+            "providerhub",
+            {
+                "id": "sub-1",
+                "language": {"alpha3": "eng"},
+                "provider_payload": {"provider": "providerhub"},
+            },
+        )
+        monkeypatch.setattr(
+            registry, "worker_download_to_content", lambda *args, **kwargs: b"subtitle"
+        )
         provider.download_subtitle(subtitle)
         assert runtime_status.get("providerhub") is None
         provider.download_subtitle(subtitle)
         assert runtime_status.get("providerhub")["remaining"] == 36
     finally:
         runtime_status.clear()
+
 
 def test_download_quota_event_survives_host_content_validation_error(monkeypatch):
     from provider_hub import registry, runtime_status
@@ -673,11 +770,15 @@ def test_download_quota_event_survives_host_content_validation_error(monkeypatch
 
     runtime_status.clear()
     provider = registry.HubProxyProvider(worker_client=Worker())
-    subtitle = candidate_from_worker("providerhub", {
-        "id": "sub-1",
-        "language": {"alpha3": "eng"},
-        "provider_payload": {"provider": "providerhub"},
-    })
+    subtitle = candidate_from_worker(
+        "providerhub",
+        {
+            "id": "sub-1",
+            "language": {"alpha3": "eng"},
+            "provider_payload": {"provider": "providerhub"},
+        },
+    )
+
     def fail_content(*args, **kwargs):
         raise ValueError("invalid worker content")
 

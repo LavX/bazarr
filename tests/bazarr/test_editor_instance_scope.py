@@ -11,75 +11,113 @@ from flask import Flask
 from flask_restx import Api
 
 
-def test_editor_resolve_video_path_scopes_movie_by_instance(schema_session, monkeypatch):
+def test_editor_resolve_video_path_scopes_movie_by_instance(
+    schema_session, monkeypatch
+):
     from api.editor import editor
     from app.database import TableMovies
 
     monkeypatch.setattr(editor, "database", schema_session)
-    monkeypatch.setattr(editor.path_mappings, "path_replace_movie", lambda path: f"/mapped{path}")
+    monkeypatch.setattr(
+        editor.path_mappings, "path_replace_movie", lambda path: f"/mapped{path}"
+    )
 
-    schema_session.add_all([
-        TableMovies(
-            id=100,
-            radarrId=50,
-            arr_instance_id=1,
-            path="/movies/default.mkv",
-            title="Default",
-            tmdbId="100",
-        ),
-        TableMovies(
-            id=101,
-            radarrId=50,
-            arr_instance_id=2,
-            path="/movies/secondary.mkv",
-            title="Secondary",
-            tmdbId="101",
-        ),
-    ])
+    schema_session.add_all(
+        [
+            TableMovies(
+                id=100,
+                radarrId=50,
+                arr_instance_id=1,
+                path="/movies/default.mkv",
+                title="Default",
+                tmdbId="100",
+            ),
+            TableMovies(
+                id=101,
+                radarrId=50,
+                arr_instance_id=2,
+                path="/movies/secondary.mkv",
+                title="Secondary",
+                tmdbId="101",
+            ),
+        ]
+    )
 
-    assert editor._resolve_video_path("movie", 50, arr_instance_id=2) == "/mapped/movies/secondary.mkv"
-    assert editor._resolve_video_path("movie", 50, arr_instance_id=3) == ("Movie not found", 404)
+    assert (
+        editor._resolve_video_path("movie", 50, arr_instance_id=2)
+        == "/mapped/movies/secondary.mkv"
+    )
+    assert editor._resolve_video_path("movie", 50, arr_instance_id=3) == (
+        "Movie not found",
+        404,
+    )
 
 
-def test_editor_resolve_video_path_scopes_episode_by_instance(schema_session, monkeypatch):
+def test_editor_resolve_video_path_scopes_episode_by_instance(
+    schema_session, monkeypatch
+):
     from api.editor import editor
     from app.database import TableEpisodes, TableShows
 
     monkeypatch.setattr(editor, "database", schema_session)
-    monkeypatch.setattr(editor.path_mappings, "path_replace", lambda path: f"/mapped{path}")
+    monkeypatch.setattr(
+        editor.path_mappings, "path_replace", lambda path: f"/mapped{path}"
+    )
 
-    schema_session.add_all([
-        TableShows(id=201, sonarrSeriesId=5, arr_instance_id=1, path="/series/default", title="Default"),
-        TableShows(id=202, sonarrSeriesId=5, arr_instance_id=2, path="/series/secondary", title="Secondary"),
-    ])
+    schema_session.add_all(
+        [
+            TableShows(
+                id=201,
+                sonarrSeriesId=5,
+                arr_instance_id=1,
+                path="/series/default",
+                title="Default",
+            ),
+            TableShows(
+                id=202,
+                sonarrSeriesId=5,
+                arr_instance_id=2,
+                path="/series/secondary",
+                title="Secondary",
+            ),
+        ]
+    )
     schema_session.flush()
-    schema_session.add_all([
-        TableEpisodes(
-            id=301,
-            series_id=201,
-            sonarrEpisodeId=70,
-            sonarrSeriesId=5,
-            arr_instance_id=1,
-            path="/series/default/s01e01.mkv",
-            title="Pilot",
-            season=1,
-            episode=1,
-        ),
-        TableEpisodes(
-            id=302,
-            series_id=202,
-            sonarrEpisodeId=70,
-            sonarrSeriesId=5,
-            arr_instance_id=2,
-            path="/series/secondary/s01e01.mkv",
-            title="Pilot",
-            season=1,
-            episode=1,
-        ),
-    ])
+    schema_session.add_all(
+        [
+            TableEpisodes(
+                id=301,
+                series_id=201,
+                sonarrEpisodeId=70,
+                sonarrSeriesId=5,
+                arr_instance_id=1,
+                path="/series/default/s01e01.mkv",
+                title="Pilot",
+                season=1,
+                episode=1,
+            ),
+            TableEpisodes(
+                id=302,
+                series_id=202,
+                sonarrEpisodeId=70,
+                sonarrSeriesId=5,
+                arr_instance_id=2,
+                path="/series/secondary/s01e01.mkv",
+                title="Pilot",
+                season=1,
+                episode=1,
+            ),
+        ]
+    )
 
-    assert editor._resolve_video_path("episode", 70, arr_instance_id=2) == "/mapped/series/secondary/s01e01.mkv"
-    assert editor._resolve_video_path("episode", 70, arr_instance_id=3) == ("Episode not found", 404)
+    assert (
+        editor._resolve_video_path("episode", 70, arr_instance_id=2)
+        == "/mapped/series/secondary/s01e01.mkv"
+    )
+    assert editor._resolve_video_path("episode", 70, arr_instance_id=3) == (
+        "Episode not found",
+        404,
+    )
 
 
 def test_editor_query_resolution_passes_arr_instance_id(monkeypatch):
@@ -90,14 +128,21 @@ def test_editor_query_resolution_passes_arr_instance_id(monkeypatch):
         editor,
         "_resolve_video_path",
         lambda media_type, media_id, arr_instance_id=None: (
-            captured.append((media_type, media_id, arr_instance_id)) or "/mapped/video.mkv"
+            captured.append((media_type, media_id, arr_instance_id))
+            or "/mapped/video.mkv"
         ),
     )
-    monkeypatch.setattr(editor, "_probe_video", lambda _path: {"format": {"duration": "12.3"}, "streams": []})
+    monkeypatch.setattr(
+        editor,
+        "_probe_video",
+        lambda _path: {"format": {"duration": "12.3"}, "streams": []},
+    )
     monkeypatch.setattr(editor.os.path, "isfile", lambda _path: True)
 
     app = Flask(__name__)
-    with app.test_request_context("/api/editor/info?mediaType=movie&mediaId=50&arr_instance_id=2"):
+    with app.test_request_context(
+        "/api/editor/info?mediaType=movie&mediaId=50&arr_instance_id=2"
+    ):
         result = editor.EditorInfo.get.__wrapped__(editor.EditorInfo())
 
     assert result["duration"] == 12.3
@@ -112,12 +157,15 @@ def test_editor_hls_passes_arr_instance_id(monkeypatch):
         editor,
         "_resolve_video_path",
         lambda media_type, media_id, arr_instance_id=None: (
-            captured.append((media_type, media_id, arr_instance_id)) or ("Movie not found", 404)
+            captured.append((media_type, media_id, arr_instance_id))
+            or ("Movie not found", 404)
         ),
     )
 
     app = Flask(__name__)
-    with app.test_request_context("/api/editor/hls/movie/50/0/0.000/playlist.m3u8?arr_instance_id=2"):
+    with app.test_request_context(
+        "/api/editor/hls/movie/50/0/0.000/playlist.m3u8?arr_instance_id=2"
+    ):
         result = editor.EditorHls.get.__wrapped__(
             editor.EditorHls(),
             media_type="movie",
@@ -139,55 +187,95 @@ def hls_client(request, schema_session, monkeypatch, tmp_path):
 
     media_type = request.param
     api_key = "editor +/&=?%#"
-    monkeypatch.setattr(utils, "settings", SimpleNamespace(auth=SimpleNamespace(apikey=api_key)))
-    monkeypatch.setattr(stream_token, "settings", SimpleNamespace(auth=SimpleNamespace(apikey=api_key)))
+    monkeypatch.setattr(
+        utils, "settings", SimpleNamespace(auth=SimpleNamespace(apikey=api_key))
+    )
+    monkeypatch.setattr(
+        stream_token, "settings", SimpleNamespace(auth=SimpleNamespace(apikey=api_key))
+    )
     monkeypatch.setattr(editor, "database", schema_session)
     monkeypatch.setattr(editor, "HLS_CACHE_DIR", str(tmp_path / "hls"))
     monkeypatch.setattr(editor.path_mappings, "path_replace_movie", lambda path: path)
     monkeypatch.setattr(editor.path_mappings, "path_replace", lambda path: path)
-    monkeypatch.setattr(editor, "_probe_video", lambda _path: {
-        "format": {"duration": "12.3"},
-        "streams": [{"codec_type": "audio", "codec_name": "aac", "channels": 2}],
-    })
+    monkeypatch.setattr(
+        editor,
+        "_probe_video",
+        lambda _path: {
+            "format": {"duration": "12.3"},
+            "streams": [{"codec_type": "audio", "codec_name": "aac", "channels": 2}],
+        },
+    )
 
     manifest = (
-        '#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:4\n'
+        "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:4\n"
         '#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-MAP:URI="init.mp4"\n'
-        '#EXTINF:4.000000,\nsegment_000000.m4s\n'
-        '#EXTINF:4.000000,\nsegment_000001.m4s\n#EXT-X-ENDLIST\n'
+        "#EXTINF:4.000000,\nsegment_000000.m4s\n"
+        "#EXTINF:4.000000,\nsegment_000001.m4s\n#EXT-X-ENDLIST\n"
     )
     # Colliding upstream IDs and distinct bytes expose wrong-instance routing.
     for instance_id in (1, 2):
         video_path = tmp_path / f"video-{instance_id}.mkv"
         video_path.write_bytes(b"cached video")
         if media_type == "movie":
-            schema_session.add(TableMovies(
-                id=100 + instance_id, radarrId=50, arr_instance_id=instance_id,
-                path=str(video_path), title="Movie", tmdbId=str(instance_id),
-            ))
+            schema_session.add(
+                TableMovies(
+                    id=100 + instance_id,
+                    radarrId=50,
+                    arr_instance_id=instance_id,
+                    path=str(video_path),
+                    title="Movie",
+                    tmdbId=str(instance_id),
+                )
+            )
         else:
-            schema_session.add(TableShows(
-                id=200 + instance_id, sonarrSeriesId=5, arr_instance_id=instance_id,
-                path=str(tmp_path), title="Show",
-            ))
+            schema_session.add(
+                TableShows(
+                    id=200 + instance_id,
+                    sonarrSeriesId=5,
+                    arr_instance_id=instance_id,
+                    path=str(tmp_path),
+                    title="Show",
+                )
+            )
             schema_session.flush()
-            schema_session.add(TableEpisodes(
-                id=300 + instance_id, series_id=200 + instance_id,
-                sonarrEpisodeId=50, sonarrSeriesId=5, arr_instance_id=instance_id,
-                path=str(video_path), title="Episode", season=1, episode=1,
-            ))
+            schema_session.add(
+                TableEpisodes(
+                    id=300 + instance_id,
+                    series_id=200 + instance_id,
+                    sonarrEpisodeId=50,
+                    sonarrSeriesId=5,
+                    arr_instance_id=instance_id,
+                    path=str(video_path),
+                    title="Episode",
+                    season=1,
+                    episode=1,
+                )
+            )
 
         scopes = (None, 1) if instance_id == 1 else (2,)
         for scope in scopes:
             for native_hls in (False, True):
-                cache_dir = Path(editor._hls_cache_dir(
-                    media_type, 50, scope, 0, 0.0, video_path.stat().st_mtime,
-                    native_hls=native_hls,
-                ))
+                cache_dir = Path(
+                    editor._hls_cache_dir(
+                        media_type,
+                        50,
+                        scope,
+                        0,
+                        0.0,
+                        video_path.stat().st_mtime,
+                        native_hls=native_hls,
+                    )
+                )
                 cache_dir.mkdir(parents=True)
                 (cache_dir / "playlist.m3u8").write_text(manifest)
-                for filename in ("init.mp4", "segment_000000.m4s", "segment_000001.m4s"):
-                    (cache_dir / filename).write_bytes(f"instance-{instance_id}:{filename}".encode())
+                for filename in (
+                    "init.mp4",
+                    "segment_000000.m4s",
+                    "segment_000001.m4s",
+                ):
+                    (cache_dir / filename).write_bytes(
+                        f"instance-{instance_id}:{filename}".encode()
+                    )
     schema_session.flush()
 
     app = Flask(__name__)
@@ -198,7 +286,12 @@ def hls_client(request, schema_session, monkeypatch, tmp_path):
 
     app.register_blueprint(api_bp)
     with app.test_client() as client:
-        yield client, f"/api/editor/hls/{media_type}/50/0/0.000/playlist.m3u8", api_key, manifest
+        yield (
+            client,
+            f"/api/editor/hls/{media_type}/50/0/0.000/playlist.m3u8",
+            api_key,
+            manifest,
+        )
 
 
 @pytest.mark.parametrize("scope", ["2", "02", None, ""])
@@ -240,7 +333,12 @@ def test_editor_hls_playlist_resources_keep_instance_scope(hls_client, scope):
     # call and plays from st alone.
     token_response = client.get(
         "/api/editor/stream-token",
-        query_string={**query, "mediaType": media_type, "mediaId": "50", "audioTrack": "0"},
+        query_string={
+            **query,
+            "mediaType": media_type,
+            "mediaId": "50",
+            "audioTrack": "0",
+        },
         headers=headers,
     )
     assert token_response.status_code == 200
@@ -254,7 +352,9 @@ def test_editor_hls_playlist_resources_keep_instance_scope(hls_client, scope):
     native_body = native_response.get_data(as_text=True)
 
     init_uri = re.search(r'#EXT-X-MAP:URI="([^"]+)"', native_body).group(1)
-    segment_uris = [line for line in native_body.splitlines() if line and not line.startswith("#")]
+    segment_uris = [
+        line for line in native_body.splitlines() if line and not line.startswith("#")
+    ]
     assert len(segment_uris) == 2
     expected_query = {"st": [token]}
     if scope:
@@ -278,7 +378,9 @@ def test_editor_hls_rejects_invalid_instance_scope(hls_client):
     client, playlist_url, api_key, _manifest = hls_client
 
     response = client.get(
-        playlist_url, query_string={"arr_instance_id": "invalid"}, headers={"X-API-KEY": api_key},
+        playlist_url,
+        query_string={"arr_instance_id": "invalid"},
+        headers={"X-API-KEY": api_key},
     )
 
     assert response.status_code == 400
@@ -294,7 +396,8 @@ def test_editor_hls_error_answers_are_never_cacheable(hls_client, monkeypatch):
 
     # A filename outside the whitelist is a 400.
     response = client.get(
-        playlist_url.replace("playlist.m3u8", "bogus.m3u8"), headers=headers,
+        playlist_url.replace("playlist.m3u8", "bogus.m3u8"),
+        headers=headers,
     )
     assert response.status_code == 400
     assert response.headers["Cache-Control"] == "no-store"
@@ -345,7 +448,9 @@ def test_editor_options_and_unsupported_method_answers_are_never_cacheable(hls_c
                 assert "X-Bazarr-Stream-Token-Route" not in response.headers
 
 
-def test_editor_unhandled_error_in_the_token_route_is_no_store_and_marked(hls_client, monkeypatch):
+def test_editor_unhandled_error_in_the_token_route_is_no_store_and_marked(
+    hls_client, monkeypatch
+):
     """The token route's unhandled 500 carries both headers.
 
     The finalizer the decorator registers makes it no-store, and the
@@ -383,7 +488,9 @@ def test_editor_hls_playlist_drops_a_st_the_route_did_not_verify(hls_client):
     # served as if the st were not there, and never echoed back into the
     # manifest unescaped.
     response = client.get(
-        playlist_url, query_string={"st": "abc\\q"}, headers={"X-API-KEY": api_key},
+        playlist_url,
+        query_string={"st": "abc\\q"},
+        headers={"X-API-KEY": api_key},
     )
     assert response.status_code == 200
     assert response.headers["Cache-Control"] == "no-store"
@@ -407,7 +514,9 @@ def test_editor_hls_rejects_a_query_apikey_beside_a_valid_header_key(hls_client)
     # The mixed-credential regression: a valid header key does not excuse
     # an apikey in the URL, whatever else the request presents.
     response = client.get(
-        playlist_url, query_string={"apikey": api_key}, headers={"X-API-KEY": api_key},
+        playlist_url,
+        query_string={"apikey": api_key},
+        headers={"X-API-KEY": api_key},
     )
 
     assert response.status_code == 401
@@ -419,14 +528,19 @@ def test_editor_hls_rejects_a_query_apikey_beside_a_valid_stream_token(hls_clien
     client, playlist_url, api_key, _manifest = hls_client
     token = stream_token.mint_stream_token(
         media_type="movie" if "movie" in playlist_url else "episode",
-        media_id=50, arr_instance_id=None, audio_track=0, lifetime_seconds=3600,
+        media_id=50,
+        arr_instance_id=None,
+        audio_track=0,
+        lifetime_seconds=3600,
     )
     response = client.get(playlist_url, query_string={"st": token, "apikey": api_key})
 
     assert response.status_code == 401
 
 
-def test_editor_hls_refuses_expired_scoped_or_rotated_stream_tokens(hls_client, monkeypatch):
+def test_editor_hls_refuses_expired_scoped_or_rotated_stream_tokens(
+    hls_client, monkeypatch
+):
     from api.editor import stream_token
 
     client, playlist_url, api_key, _manifest = hls_client
@@ -434,30 +548,49 @@ def test_editor_hls_refuses_expired_scoped_or_rotated_stream_tokens(hls_client, 
     def mint(**kwargs):
         return stream_token.mint_stream_token(**kwargs)
 
-    expired = mint(media_type="movie" if "movie" in playlist_url else "episode",
-                   media_id=50, arr_instance_id=None, audio_track=0,
-                   lifetime_seconds=-10)
+    expired = mint(
+        media_type="movie" if "movie" in playlist_url else "episode",
+        media_id=50,
+        arr_instance_id=None,
+        audio_track=0,
+        lifetime_seconds=-10,
+    )
     response = client.get(playlist_url, query_string={"st": expired})
     assert response.status_code == 401
 
-    other_media = mint(media_type="movie" if "movie" not in playlist_url else "episode",
-                       media_id=50, arr_instance_id=None, audio_track=0,
-                       lifetime_seconds=3600)
+    other_media = mint(
+        media_type="movie" if "movie" not in playlist_url else "episode",
+        media_id=50,
+        arr_instance_id=None,
+        audio_track=0,
+        lifetime_seconds=3600,
+    )
     response = client.get(playlist_url, query_string={"st": other_media})
     assert response.status_code == 401
 
-    other_track = mint(media_type="movie" if "movie" in playlist_url else "episode",
-                       media_id=50, arr_instance_id=None, audio_track=1,
-                       lifetime_seconds=3600)
+    other_track = mint(
+        media_type="movie" if "movie" in playlist_url else "episode",
+        media_id=50,
+        arr_instance_id=None,
+        audio_track=1,
+        lifetime_seconds=3600,
+    )
     response = client.get(playlist_url, query_string={"st": other_track})
     assert response.status_code == 401
 
     # A token minted under a rotated API key no longer verifies.
-    minted = mint(media_type="movie" if "movie" in playlist_url else "episode",
-                  media_id=50, arr_instance_id=None, audio_track=0,
-                  lifetime_seconds=3600)
-    monkeypatch.setattr(stream_token, "settings",
-                       SimpleNamespace(auth=SimpleNamespace(apikey="rotated key")))
+    minted = mint(
+        media_type="movie" if "movie" in playlist_url else "episode",
+        media_id=50,
+        arr_instance_id=None,
+        audio_track=0,
+        lifetime_seconds=3600,
+    )
+    monkeypatch.setattr(
+        stream_token,
+        "settings",
+        SimpleNamespace(auth=SimpleNamespace(apikey="rotated key")),
+    )
     response = client.get(playlist_url, query_string={"st": minted})
     assert response.status_code == 401
 
@@ -471,7 +604,8 @@ def test_editor_stream_token_route_responses_and_logging(hls_client, caplog):
     # Without the header the route's own 401 reaches the client with no-store
     # and the route marker, so the frontend can tell it from a proxy answer.
     response = client.get(
-        "/api/editor/stream-token", query_string={"mediaType": media_type, "mediaId": "50"},
+        "/api/editor/stream-token",
+        query_string={"mediaType": media_type, "mediaId": "50"},
     )
     assert response.status_code == 401
     assert response.headers["Cache-Control"] == "no-store"
@@ -517,7 +651,8 @@ def test_editor_sync_passes_arr_instance_id(monkeypatch):
         editor,
         "_resolve_video_path",
         lambda media_type, media_id, arr_instance_id=None: (
-            captured.append((media_type, media_id, arr_instance_id)) or ("Movie not found", 404)
+            captured.append((media_type, media_id, arr_instance_id))
+            or ("Movie not found", 404)
         ),
     )
 
@@ -546,24 +681,44 @@ def editor_client(schema_session, monkeypatch, tmp_path):
     from app.database import TableMovies
 
     api_key = "editor +/&=?%#"
-    monkeypatch.setattr(utils, "settings", SimpleNamespace(auth=SimpleNamespace(apikey=api_key)))
+    monkeypatch.setattr(
+        utils, "settings", SimpleNamespace(auth=SimpleNamespace(apikey=api_key))
+    )
     monkeypatch.setattr(editor, "database", schema_session)
     monkeypatch.setattr(editor.path_mappings, "path_replace_movie", lambda path: path)
-    monkeypatch.setattr(editor, "_probe_video", lambda _path: {
-        "format": {"duration": "12.3"},
-        "streams": [{"codec_type": "audio", "codec_name": "aac", "channels": 2}],
-    })
-    monkeypatch.setattr(editor, "request_peaks", lambda _path, _track: (
-        "ready", {"peaks": [0.5, -1], "duration": 0.2, "sampleRate": 10},
-    ))
-    monkeypatch.setitem(editor._editor_sync_jobs, "job-1", {"status": "running", "message": "Working"})
+    monkeypatch.setattr(
+        editor,
+        "_probe_video",
+        lambda _path: {
+            "format": {"duration": "12.3"},
+            "streams": [{"codec_type": "audio", "codec_name": "aac", "channels": 2}],
+        },
+    )
+    monkeypatch.setattr(
+        editor,
+        "request_peaks",
+        lambda _path, _track: (
+            "ready",
+            {"peaks": [0.5, -1], "duration": 0.2, "sampleRate": 10},
+        ),
+    )
+    monkeypatch.setitem(
+        editor._editor_sync_jobs, "job-1", {"status": "running", "message": "Working"}
+    )
 
     video_path = tmp_path / "video.mkv"
     video_path.write_bytes(b"video")
-    schema_session.add(TableMovies(
-        id=102, radarrId=50, arr_instance_id=2, path=str(video_path), title="Movie", tmdbId="2",
-        subtitles=str([["en", str(tmp_path / "video.en.srt"), 100]]),
-    ))
+    schema_session.add(
+        TableMovies(
+            id=102,
+            radarrId=50,
+            arr_instance_id=2,
+            path=str(video_path),
+            title="Movie",
+            tmdbId="2",
+            subtitles=str([["en", str(tmp_path / "video.en.srt"), 100]]),
+        )
+    )
     schema_session.flush()
 
     app = Flask(__name__)
@@ -576,14 +731,25 @@ def editor_client(schema_session, monkeypatch, tmp_path):
 # The four requests the editor makes with fetch(): info, peaks, the subtitle
 # list and the sync poll.
 EDITOR_FETCHES = [
-    pytest.param("/api/editor/info", {"mediaType": "movie", "mediaId": "50", "arr_instance_id": "2"}, id="info"),
+    pytest.param(
+        "/api/editor/info",
+        {"mediaType": "movie", "mediaId": "50", "arr_instance_id": "2"},
+        id="info",
+    ),
     pytest.param(
         "/api/editor/peaks",
-        {"mediaType": "movie", "mediaId": "50", "audioTrack": "0", "arr_instance_id": "2"},
+        {
+            "mediaType": "movie",
+            "mediaId": "50",
+            "audioTrack": "0",
+            "arr_instance_id": "2",
+        },
         id="peaks",
     ),
     pytest.param(
-        "/api/editor/subtitles", {"mediaType": "movie", "mediaId": "50", "arr_instance_id": "2"}, id="subtitles",
+        "/api/editor/subtitles",
+        {"mediaType": "movie", "mediaId": "50", "arr_instance_id": "2"},
+        id="subtitles",
     ),
     pytest.param("/api/editor/sync", {"jobKey": "job-1"}, id="sync-poll"),
 ]
@@ -594,7 +760,9 @@ def _deprecation_warnings(caplog):
 
 
 @pytest.mark.parametrize("path, query", EDITOR_FETCHES)
-def test_editor_fetch_with_header_key_logs_no_deprecation(editor_client, caplog, path, query):
+def test_editor_fetch_with_header_key_logs_no_deprecation(
+    editor_client, caplog, path, query
+):
     client, api_key = editor_client
     caplog.set_level(logging.WARNING)
 
@@ -632,7 +800,9 @@ def test_editor_sync_post_with_form_key_is_refused(editor_client, caplog):
     assert _deprecation_warnings(caplog) == []
 
 
-def test_editor_hls_rejects_a_multipart_form_apikey_beside_a_valid_header_key(hls_client, caplog):
+def test_editor_hls_rejects_a_multipart_form_apikey_beside_a_valid_header_key(
+    hls_client, caplog
+):
     client, playlist_url, api_key, _manifest = hls_client
     caplog.set_level(logging.WARNING)
 
@@ -650,13 +820,17 @@ def test_editor_hls_rejects_a_multipart_form_apikey_beside_a_valid_header_key(hl
     assert _deprecation_warnings(caplog) == []
 
 
-def test_query_key_outside_the_editor_still_accepted_with_a_warning(monkeypatch, caplog):
+def test_query_key_outside_the_editor_still_accepted_with_a_warning(
+    monkeypatch, caplog
+):
     # Only the editor routes are header only; the rest of the API keeps the
     # legacy fallback for third-party clients.
     from api import utils
 
     caplog.set_level(logging.WARNING)
-    monkeypatch.setattr(utils, "settings", SimpleNamespace(auth=SimpleNamespace(apikey="other-key")))
+    monkeypatch.setattr(
+        utils, "settings", SimpleNamespace(auth=SimpleNamespace(apikey="other-key"))
+    )
     app = Flask(__name__)
 
     @app.route("/api/system/badges")
@@ -671,16 +845,28 @@ def test_query_key_outside_the_editor_still_accepted_with_a_warning(monkeypatch,
     assert len(_deprecation_warnings(caplog)) == 1
 
 
-def test_peaks_not_yet_generated_answer_with_the_job_and_the_backend_run_it_belongs_to(editor_client, monkeypatch):
+def test_peaks_not_yet_generated_answer_with_the_job_and_the_backend_run_it_belongs_to(
+    editor_client, monkeypatch
+):
     from api.editor import editor
 
     client, api_key = editor_client
     monkeypatch.setattr(editor, "request_peaks", lambda _path, _track: ("queued", 31))
 
-    response = client.get("/api/editor/peaks",
-                          query_string={"mediaType": "movie", "mediaId": "50", "audioTrack": "0",
-                                        "arr_instance_id": "2"},
-                          headers={"X-API-KEY": api_key})
+    response = client.get(
+        "/api/editor/peaks",
+        query_string={
+            "mediaType": "movie",
+            "mediaId": "50",
+            "audioTrack": "0",
+            "arr_instance_id": "2",
+        },
+        headers={"X-API-KEY": api_key},
+    )
 
     assert response.status_code == 202
-    assert response.json == {"jobId": 31, "jobSession": editor.PROCESS_SESSION, "status": "pending"}
+    assert response.json == {
+        "jobId": 31,
+        "jobSession": editor.PROCESS_SESSION,
+        "status": "pending",
+    }

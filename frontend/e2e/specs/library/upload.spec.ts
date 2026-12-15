@@ -12,6 +12,7 @@
  * test.
  */
 import { expect, test } from "@e2e/fixtures";
+import { expectAccessible } from "@e2e/lib/a11y";
 import { appPath } from "@e2e/lib/base";
 import { enabledArrKinds, movies } from "@e2e/lib/library";
 import { completeOnboarding } from "@e2e/lib/shared";
@@ -126,6 +127,7 @@ test.describe("subtitle upload", { tag: ["@library", "@stateful"] }, () => {
     const dialog = page.getByRole("dialog", { name: "Upload Subtitles" });
     await expect(dialog).toBeVisible();
     await expect(dialog.getByText(UPLOAD_NAME)).toBeVisible();
+    await expectAccessible(page, { label: "Upload Subtitles modal" });
 
     // The movie's profile supplies the languages; its first item is what
     // the upload uses. It is preselected when the profile has one, and

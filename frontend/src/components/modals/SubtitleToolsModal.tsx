@@ -252,6 +252,8 @@ const SubtitleToolView: FunctionComponent<SubtitleToolViewProps> = ({
       <Group>
         <SubtitleToolsMenu
           selections={selections}
+          // Only Download, Search and Delete are handled here.
+          canOpenInEditor={false}
           allowSearchExisting={selections.every(
             (item) => item.type === "sports",
           )}

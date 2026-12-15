@@ -10,6 +10,7 @@ owner stop applying until they are entered again.
 
 Pure functions. Nothing here touches the database or the settings.
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -67,7 +68,15 @@ def normalize_destination(value: Any) -> str:
         raise DestinationError(DestinationError.MALFORMED)
     if parts.username is not None or parts.password is not None or "@" in parts.netloc:
         raise DestinationError(DestinationError.CREDENTIALS)
-    return urlunsplit((parts.scheme.lower(), parts.netloc.lower(), parts.path, parts.query, parts.fragment))
+    return urlunsplit(
+        (
+            parts.scheme.lower(),
+            parts.netloc.lower(),
+            parts.path,
+            parts.query,
+            parts.fragment,
+        )
+    )
 
 
 def _unusable(text: str) -> str:
@@ -96,7 +105,9 @@ def _effective(item: Any) -> str:
         return _unusable(str(item).strip())
 
 
-def effective_destinations(schema: DestinationSchema, settings: Mapping[str, Any] | None) -> frozenset[str]:
+def effective_destinations(
+    schema: DestinationSchema, settings: Mapping[str, Any] | None
+) -> frozenset[str]:
     """The destinations of one owner: its marked fields' values with defaults applied, and its origins."""
     settings = settings or {}
     found: set[str] = set()
@@ -135,7 +146,9 @@ def schema_for_engine(manifest: Mapping[str, Any]) -> DestinationSchema:
     return DestinationSchema(fields=plugin.settings_fields, endpoints=plugin.endpoints)
 
 
-def schema_for_backend(manifest: Mapping[str, Any], backend_type: str) -> DestinationSchema:
+def schema_for_backend(
+    manifest: Mapping[str, Any], backend_type: str
+) -> DestinationSchema:
     """The destination schema of a connection of one back-end type, from the manifest that declares it."""
     from provider_hub.plugin_manifest import parse_plugin_manifest
 

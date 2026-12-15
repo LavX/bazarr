@@ -10,6 +10,7 @@
  * with no library, finishes at once.
  */
 import { expect, test } from "@e2e/fixtures";
+import { expectAccessible } from "@e2e/lib/a11y";
 import { appPath } from "@e2e/lib/base";
 import { liveChannel, waitForJob } from "@e2e/lib/jobs";
 import { completeOnboarding } from "@e2e/lib/shared";
@@ -91,6 +92,7 @@ test.describe("jobs", { tag: ["@jobs", "@stateful"] }, () => {
     const failed = jobsSection(page, "Failed");
     await expect(failed.getByText(job.job_name, { exact: true })).toBeVisible();
     await expect(failed.getByText(reason, { exact: true })).toBeVisible();
+    await expectAccessible(page, { label: "Jobs Manager drawer" });
   });
 
   test("a finished job reads as just now, not hours ago", async ({

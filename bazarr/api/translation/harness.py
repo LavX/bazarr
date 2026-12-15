@@ -1,5 +1,6 @@
 # coding=utf-8
 """REST endpoints for configuring and authenticating CLI AI harnesses (`claude`, `codex`, `opencode`)."""
+
 from __future__ import annotations
 
 from flask import request
@@ -82,7 +83,9 @@ class HarnessDeviceAuthStart(Resource):
             raise _HarnessUnavailableError(str(error)) from None
 
 
-@api_ns_translation_harness.route("translation/harness/<string:harness>/auth/poll/<string:session_id>")
+@api_ns_translation_harness.route(
+    "translation/harness/<string:harness>/auth/poll/<string:session_id>"
+)
 class HarnessDeviceAuthPoll(Resource):
     @runtime_v2_only
     @authenticate
@@ -96,7 +99,9 @@ class HarnessDeviceAuthPoll(Resource):
             raise _HarnessUnavailableError(str(error)) from None
 
 
-@api_ns_translation_harness.route("translation/harness/<string:harness>/auth/code/<string:session_id>")
+@api_ns_translation_harness.route(
+    "translation/harness/<string:harness>/auth/code/<string:session_id>"
+)
 class HarnessAuthCodeSubmit(Resource):
     @runtime_v2_only
     @authenticate

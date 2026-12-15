@@ -17,6 +17,7 @@ and ``sonarrSeriesId`` are unique only together with ``arr_instance_id``
 sibling instance's media and label the job, and prompt the provider, with the
 wrong film.
 """
+
 import pytest
 
 from app.database import TableEpisodes, TableMovies, TableShows
@@ -115,13 +116,19 @@ def library(schema_session, monkeypatch):
 
 
 @pytest.mark.parametrize("media_type", ["movie", "movies"])
-def test_movie_title_is_found_however_the_caller_spells_the_media_type(library, media_type):
+def test_movie_title_is_found_however_the_caller_spells_the_media_type(
+    library, media_type
+):
     assert translator_utils.get_title(media_type, radarr_id=7) == "The Quiet Earth"
 
 
 @pytest.mark.parametrize("media_type", ["movie", "movies"])
-def test_movie_description_is_found_however_the_caller_spells_the_media_type(library, media_type):
-    description = translator_utils.get_description(media_type, radarr_id=7, sonarr_series_id=None)
+def test_movie_description_is_found_however_the_caller_spells_the_media_type(
+    library, media_type
+):
+    description = translator_utils.get_description(
+        media_type, radarr_id=7, sonarr_series_id=None
+    )
     assert "The Quiet Earth" in description
     assert "The last man alive." in description
 
@@ -167,12 +174,18 @@ def test_movie_description_comes_from_the_owning_instance(library, instance, exp
 
 @pytest.mark.parametrize(
     "instance, expected",
-    [(1, "Dark Matter - S02E05 - Superposition"), (2, "Severance - S01E09 - The We We Are")],
+    [
+        (1, "Dark Matter - S02E05 - Superposition"),
+        (2, "Severance - S01E09 - The We We Are"),
+    ],
 )
 def test_episode_title_comes_from_the_owning_instance(library, instance, expected):
     assert (
         translator_utils.get_title(
-            "episode", sonarr_series_id=3, sonarr_episode_id=42, arr_instance_id=instance
+            "episode",
+            sonarr_series_id=3,
+            sonarr_episode_id=42,
+            arr_instance_id=instance,
         )
         == expected
     )

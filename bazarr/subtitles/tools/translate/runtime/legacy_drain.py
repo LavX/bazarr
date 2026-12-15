@@ -1,5 +1,6 @@
 # coding=utf-8
 """Watch the 2.7 sidecar and hold only the AI engine while its state is uncertain."""
+
 from __future__ import annotations
 
 import json
@@ -60,7 +61,9 @@ def has_pending_drain_receipt(session) -> bool:
     """Return True when the database already holds an unresolved legacy drain notice."""
     from app.database import TableTranslatorLegacyMigration
 
-    row = session.get(TableTranslatorLegacyMigration, _RECEIPT_ID, populate_existing=True)
+    row = session.get(
+        TableTranslatorLegacyMigration, _RECEIPT_ID, populate_existing=True
+    )
     if row is None or not row.receipt:
         return False
     try:
@@ -71,8 +74,16 @@ def has_pending_drain_receipt(session) -> bool:
 
 
 class LegacyDrain:
-    def __init__(self, session, section, *, holds=HOLDS, clock=lambda: datetime.now(UTC),
-                 monotonic=time.monotonic, enabled=lambda: True):
+    def __init__(
+        self,
+        session,
+        section,
+        *,
+        holds=HOLDS,
+        clock=lambda: datetime.now(UTC),
+        monotonic=time.monotonic,
+        enabled=lambda: True,
+    ):
         self._session = session
         self._section = section
         self._holds = holds
@@ -89,13 +100,23 @@ class LegacyDrain:
 
         with write_transaction(self._session):
             if self._session.get_bind().dialect.name == "postgresql":
-                self._session.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": _RECEIPT_LOCK})
-            row = self._session.get(TableTranslatorLegacyMigration, _RECEIPT_ID, populate_existing=True)
-            state = json.loads(row.receipt) if row is not None else {"cutoff": self._boot.isoformat()}
+                self._session.execute(
+                    text("SELECT pg_advisory_xact_lock(:key)"), {"key": _RECEIPT_LOCK}
+                )
+            row = self._session.get(
+                TableTranslatorLegacyMigration, _RECEIPT_ID, populate_existing=True
+            )
+            state = (
+                json.loads(row.receipt)
+                if row is not None
+                else {"cutoff": self._boot.isoformat()}
+            )
             change(state)
             encoded = json.dumps(state, sort_keys=True)
             if row is None:
-                self._session.add(TableTranslatorLegacyMigration(id=_RECEIPT_ID, receipt=encoded))
+                self._session.add(
+                    TableTranslatorLegacyMigration(id=_RECEIPT_ID, receipt=encoded)
+                )
             elif row.receipt != encoded:
                 row.receipt = encoded
         return state
@@ -118,18 +139,29 @@ class LegacyDrain:
             now = self._monotonic()
             # A fast pass that was delayed past the bound becomes a normal watch pass.
             fast = self._deadline is not None and now < self._deadline
-            deadline = min(now + POLL_SECONDS, self._deadline) if fast else now + POLL_SECONDS
+            deadline = (
+                min(now + POLL_SECONDS, self._deadline) if fast else now + POLL_SECONDS
+            )
             activity = self._sidecar.activity(deadline - now)
             if not self._enabled():
                 return None
             if activity is Activity.BUSY:
                 # Remember a busy answer before cancellation, outage or restart.
-                state = self._receipt(lambda item: (_require_notice(item), item.__setitem__("saw_busy", True)))
+                state = self._receipt(
+                    lambda item: (
+                        _require_notice(item),
+                        item.__setitem__("saw_busy", True),
+                    )
+                )
                 if self._deadline is None:
                     self._deadline = now + DRAIN_SECONDS
-                self._sidecar.cancel_queued_before(datetime.fromisoformat(state["cutoff"]),
-                                                   deadline - self._monotonic())
-                next_delay = min(POLL_SECONDS, self._deadline - self._monotonic() - POLL_SECONDS)
+                self._sidecar.cancel_queued_before(
+                    datetime.fromisoformat(state["cutoff"]),
+                    deadline - self._monotonic(),
+                )
+                next_delay = min(
+                    POLL_SECONDS, self._deadline - self._monotonic() - POLL_SECONDS
+                )
                 return next_delay if next_delay > 0 else None
 
             if activity is Activity.IDLE:
@@ -138,8 +170,14 @@ class LegacyDrain:
                 self._receipt(_require_notice)
                 return None
             elif (
-                (state.get("notice") and (state.get("saw_busy") or self._section.translator_type == "openrouter"))
-                or (self._section.translator_type == "openrouter" and not state.get("confirmed"))
+                state.get("notice")
+                and (
+                    state.get("saw_busy")
+                    or self._section.translator_type == "openrouter"
+                )
+            ) or (
+                self._section.translator_type == "openrouter"
+                and not state.get("confirmed")
             ):
                 self._receipt(_require_notice)
                 return None
@@ -186,7 +224,9 @@ class LegacyDrain:
 
         if self._boot is None or not self._enabled():
             return None
-        row = self._session.get(TableTranslatorLegacyMigration, _RECEIPT_ID, populate_existing=True)
+        row = self._session.get(
+            TableTranslatorLegacyMigration, _RECEIPT_ID, populate_existing=True
+        )
         return json.loads(row.receipt).get("notice") if row is not None else None
 
 
@@ -202,7 +242,9 @@ def start_watching(scheduler):
     from . import runtime_v2_flag
 
     global _controller
-    drain = _controller = LegacyDrain(database, settings.translator, enabled=runtime_v2_flag)
+    drain = _controller = LegacyDrain(
+        database, settings.translator, enabled=runtime_v2_flag
+    )
     try:
         drain.begin()
     except Exception:
@@ -213,15 +255,26 @@ def start_watching(scheduler):
             before = drain.notice()
             delay = drain.check()
             if delay is not None:
-                scheduler.modify_job(JOB_ID, next_run_time=datetime.now(UTC) + timedelta(seconds=delay))
+                scheduler.modify_job(
+                    JOB_ID, next_run_time=datetime.now(UTC) + timedelta(seconds=delay)
+                )
             if before != drain.notice():
                 event_stream(type="badges")
         except Exception:
             logger.error("Unable to check the legacy translator drain")
 
-    scheduler.add_job(recheck, "interval", seconds=WATCH_SECONDS, next_run_time=datetime.now(UTC),
-                      id=JOB_ID, name="Check legacy translator", replace_existing=True,
-                      max_instances=1, coalesce=True, misfire_grace_time=WATCH_SECONDS)
+    scheduler.add_job(
+        recheck,
+        "interval",
+        seconds=WATCH_SECONDS,
+        next_run_time=datetime.now(UTC),
+        id=JOB_ID,
+        name="Check legacy translator",
+        replace_existing=True,
+        max_instances=1,
+        coalesce=True,
+        misfire_grace_time=WATCH_SECONDS,
+    )
 
 
 def announcement():
@@ -233,10 +286,14 @@ def announcement():
         return None
     return {
         "text": "AI translation is paused\n\nWait for the old translator to finish, or stop and remove the "
-                "sidecar container and its published port 8765 from Compose. Confirm only after it is stopped "
-                "for good. Bazarr keeps checking for queued or running work. It can cancel only API jobs "
-                "that are still queued and were created before the first upgrade.",
-        "dismissible": False, "enabled": True, "timestamp": None, "action": NOTICE_ACTION, "action_token": notice,
+        "sidecar container and its published port 8765 from Compose. Confirm only after it is stopped "
+        "for good. Bazarr keeps checking for queued or running work. It can cancel only API jobs "
+        "that are still queued and were created before the first upgrade.",
+        "dismissible": False,
+        "enabled": True,
+        "timestamp": None,
+        "action": NOTICE_ACTION,
+        "action_token": notice,
     }
 
 
@@ -244,5 +301,7 @@ def confirm_stopped(notice: str) -> bool:
     try:
         return _controller is not None and _controller.confirm(notice)
     except Exception:
-        logger.error("Unable to save the confirmation that the legacy translator has stopped")
+        logger.error(
+            "Unable to save the confirmation that the legacy translator has stopped"
+        )
         return False

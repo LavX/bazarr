@@ -159,3 +159,82 @@ services:
     security_opt:
       - no-new-privileges:true
 ```
+
+## Option 4: Whisper GPU Containers (NVIDIA CUDA & AMD / Intel Vulkan)
+
+For GPU-accelerated speech-to-text transcription without bundling gigabytes of CUDA or Vulkan libraries into the core Bazarr+ image, install a managed GPU service plugin from **Plugin Hub** (`/plugin-hub`, filtered to **Service**). Both GPU service plugins extend **WhisperAI** via `extends`, so installing either GPU plugin from Plugin Hub installs the **WhisperAI** transcriber plugin automatically as part of its dependency closure (no separate manual install or CPU model downloads required). Once installed, **Settings > WhisperAI** (`/settings/plugins/whisper`, aliased at `/settings/whisperai`) appears automatically and Bazarr+ starts the container on demand and stops it after 10 minutes idle to free VRAM.
+
+Inside **Settings > WhisperAI**, the selected GPU container service row provides a live status badge, an inline **Host setup help** toggle with copyable Docker host commands, a direct **Setup guide** link, and a **Pull and Start** button. Image pulls and container preparation run asynchronously in **Jobs** (visible both inline and in the Jobs drawer) with live layer progress and cancellation support.
+
+### Prerequisites
+
+- Enable managed containers (`BAZARR_MANAGED_CONTAINERS=true` on a bridge network with a Docker socket proxy or direct socket mount, as shown in Option 1).
+- Bazarr+ itself does **not** need `--gpus all` or `/dev/dri` mounted. Docker attaches the GPU directly to the managed transcription container when Bazarr+ launches it.
+
+### NVIDIA CUDA (`Whisper GPU (NVIDIA CUDA)`)
+
+Runs Speaches (`ghcr.io/speaches-ai/speaches`) with Faster-Whisper Large-v3-Turbo (`deepdml/faster-whisper-large-v3-turbo-ct2`, default, fast transcribe only) and Faster-Whisper Large-v3 (`Systran/faster-whisper-large-v3`, maximum accuracy, supports audio-to-English translation). Models download automatically on first use into a persistent HuggingFace cache volume managed by Bazarr+, so they stay cached across idle shutdowns.
+
+Docker on the **host machine** must have the NVIDIA Container Toolkit configured:
+
+1. Install the NVIDIA Container Toolkit on the Docker host:
+   - **Debian / Ubuntu:** follow NVIDIA's official APT repository setup and run `sudo apt-get install -y nvidia-container-toolkit`.
+   - **Arch Linux:** `sudo pacman -S nvidia-container-toolkit`
+   - **Fedora / RHEL:** `sudo dnf install -y nvidia-container-toolkit`
+2. Register the NVIDIA runtime with Docker and restart the daemon:
+
+```bash
+sudo nvidia-ctk runtime configure --runtime=docker
+sudo systemctl restart docker
+```
+
+3. Verify that Docker sees your NVIDIA GPU:
+
+```bash
+docker info | grep -i -E "runtimes|nvidia"
+docker run --rm --gpus all nvidia/cuda:12.6.3-base-ubuntu24.04 nvidia-smi
+```
+
+4. In Bazarr+, open **Settings > WhisperAI**, select **Managed GPU Container** and **Whisper GPU (NVIDIA CUDA)**, click **Save**, and click **Pull and Start** (or expand **Host setup help** inline to copy the Docker host commands). The first image download is ~8.6 GB and streams live layer progress inline and in **Jobs**.
+
+### AMD and Intel Vulkan (`Whisper GPU (AMD / Intel Vulkan)`)
+
+Runs Speaches Reloaded (`ghcr.io/godsquantum/speaches-reloaded`) with `transcribe.cpp` Vulkan GGUF acceleration over `/dev/dri`, supporting Whisper Large-v3-Turbo (`handy-computer/whisper-large-v3-turbo-gguf`, default) and NVIDIA Parakeet TDT v3 (`handy-computer/parakeet-tdt-0.6b-v3-gguf`, 25 European languages). Built-in Silero VAD v5 runs unconditionally inside the container, and selected models download automatically on first use into a persistent cache volume. It uses Docker's standard `runc` runtime with no proprietary ROCm SDK or NVIDIA Container Toolkit required, and works on AMD Radeon, Intel Arc, and Intel integrated GPUs.
+
+1. Confirm that DRM render nodes exist on the Docker host:
+
+```bash
+ls -l /dev/dri
+```
+
+   You should see at least one `renderD128` (or `renderD*`) device. Make sure host Mesa Vulkan drivers are installed (`mesa-vulkan-drivers` on Debian, Ubuntu, and Fedora; `vulkan-radeon` or `vulkan-intel` on Arch Linux).
+2. In Bazarr+, open **Settings > WhisperAI**, select **Managed GPU Container** and **Whisper GPU (AMD / Intel Vulkan)**, click **Save**, and click **Pull and Start** (or expand **Host setup help** inline to copy the `/dev/dri` check command). The first image download is ~14.5 GB and streams live layer progress inline and in **Jobs**.
+
+### Standalone external GPU container
+
+If you keep Bazarr+ isolated from the Docker daemon, install the **WhisperAI** transcriber plugin from **Plugin Hub** (`/plugin-hub`, filtered to **Transcriber**) to enable external server modes in **Settings > WhisperAI**. Run Speaches in your own Docker Compose stack, install the model you plan to use inside Speaches before the first transcription (`POST /v1/models/<id>`, for example `curl -X POST http://localhost:8000/v1/models/deepdml%2Ffaster-whisper-large-v3-turbo-ct2`), and choose **External OpenAI-Compatible Audio API** in **Settings > WhisperAI** with Endpoint URL `http://speaches:8000/v1` and click **Save**:
+
+```yaml
+services:
+  speaches:
+    image: ghcr.io/speaches-ai/speaches:latest-cuda
+    container_name: bazarr-speaches
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./speaches-cache:/home/ubuntu/.cache/huggingface/hub
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+```
+
+### Whisper GPU troubleshooting
+
+- **`Docker on this host does not have the NVIDIA Container Toolkit runtime enabled` (or `could not select device driver "nvidia"`):** Expand **Host setup help** in **Settings > WhisperAI** or install `nvidia-container-toolkit` on the Docker host, run `sudo nvidia-ctk runtime configure --runtime=docker && sudo systemctl restart docker`, verify with `docker info | grep -i -E "runtimes|nvidia"`, then click **Test Connection** again. If you have an AMD or Intel GPU or prefer standard `runc`, install **Whisper GPU (AMD / Intel Vulkan)** instead.
+- **`/dev/dri` missing or Vulkan GPU unavailable:** Run `ls -l /dev/dri` on the Docker host to verify `renderD*` nodes exist and install host Mesa Vulkan drivers.
+- **First GPU pull takes several minutes:** The NVIDIA CUDA image is ~8.6 GB and the AMD / Intel Vulkan image is ~14.5 GB. Click **Pull and Start** in **Settings > WhisperAI** to monitor live layer progress inline and in the **Jobs** drawer before running **Test Connection**.

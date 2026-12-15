@@ -9,6 +9,7 @@ overwrite that job's ``progress_max`` with the small sync-engine count (which
 produced rings well over 100%). This mirrors the existing pattern in
 ``mass_operations``.
 """
+
 from unittest.mock import patch, MagicMock
 
 import pytest
@@ -34,23 +35,39 @@ def _fake_subtitle():
 
 def _run(media_type, meta, **kwargs):
     from subtitles import processing
-    with patch.object(processing, "database") as db, \
-            patch.object(processing, "_defaul_sync_checker", return_value=True), \
-            patch.object(processing, "_get_download_code3", return_value="eng"), \
-            patch.object(processing, "language_from_alpha3", return_value="English"), \
-            patch.object(processing, "alpha2_from_alpha3", return_value="en"), \
-            patch.object(processing, "alpha2_from_language", return_value="en"), \
-            patch.object(processing, "alpha3_from_language", return_value="eng"), \
-            patch("subtitles.sync.sync_subtitles", side_effect=_Stop) as sync_mock:
+
+    with (
+        patch.object(processing, "database") as db,
+        patch.object(processing, "_defaul_sync_checker", return_value=True),
+        patch.object(processing, "_get_download_code3", return_value="eng"),
+        patch.object(processing, "language_from_alpha3", return_value="English"),
+        patch.object(processing, "alpha2_from_alpha3", return_value="en"),
+        patch.object(processing, "alpha2_from_language", return_value="en"),
+        patch.object(processing, "alpha3_from_language", return_value="eng"),
+        patch("subtitles.sync.sync_subtitles", side_effect=_Stop) as sync_mock,
+    ):
         db.execute.return_value.first.return_value = meta
         with pytest.raises(_Stop):
-            processing.process_subtitle(_fake_subtitle(), media_type, "English",
-                                        "/media/file.mkv", max_score=100, **kwargs)
+            processing.process_subtitle(
+                _fake_subtitle(),
+                media_type,
+                "English",
+                "/media/file.mkv",
+                max_score=100,
+                **kwargs,
+            )
     return sync_mock
 
 
 def test_series_substep_sync_does_not_track_parent_job_progress():
-    meta = MagicMock(sonarrSeriesId=7, sonarrEpisodeId=70, imdbId="tt1", tvdbId=1, season=1, episode=13)
+    meta = MagicMock(
+        sonarrSeriesId=7,
+        sonarrEpisodeId=70,
+        imdbId="tt1",
+        tvdbId=1,
+        season=1,
+        episode=13,
+    )
     sync_mock = _run("series", meta, job_id=42)
     assert sync_mock.call_args.kwargs.get("job_id") == 42
     # Sub-step must NOT own the parent job's progress (no value/max hijack)...
@@ -85,27 +102,45 @@ def test_sports_process_subtitle_does_not_duplicate_the_file_publication(monkeyp
     # module bound the events helper at import.
     monkeypatch.setattr(dispatcher, "notify_subtitle_mutation", published.append)
     monkeypatch.setattr(processing, "_defaul_sync_checker", lambda subtitle: False)
-    monkeypatch.setattr(processing, "_postprocessing_config", lambda *args: (False, "", False, 0))
+    monkeypatch.setattr(
+        processing, "_postprocessing_config", lambda *args: (False, "", False, 0)
+    )
     monkeypatch.setattr(processing, "call_external_webhook", lambda **kwargs: None)
-    monkeypatch.setattr(get_languages, "languages_dict", [
-        {"code2": "en", "code3": "eng", "code3b": "eng", "name": "English"},
-    ], raising=False)
+    monkeypatch.setattr(
+        get_languages,
+        "languages_dict",
+        [
+            {"code2": "en", "code3": "eng", "code3b": "eng", "name": "English"},
+        ],
+        raising=False,
+    )
     context = SimpleNamespace(mapped_path="/tmp/x.mkv", arr_instance_id=42)
     instance = SimpleNamespace(path_mappings='[["/sports", "/tmp"]]')
     subtitle = _fake_subtitle()
     subtitle.language = Language("eng")
 
     result = processing.process_subtitle(
-        subtitle, "sports", "English", context.mapped_path, max_score=100,
-        context=context, validate=lambda: instance, publication_guard=nullcontext)
+        subtitle,
+        "sports",
+        "English",
+        context.mapped_path,
+        max_score=100,
+        context=context,
+        validate=lambda: instance,
+        publication_guard=nullcontext,
+    )
 
     assert result.path == "/sports/x.mkv"
     assert result.subs_path == "/sports/x.en.srt"
     assert published == []
 
 
-@pytest.mark.parametrize("ai_translated, label", [(True, " AI-translated"), (False, "")])
-def test_the_history_message_says_when_a_subtitle_is_ai_translated(monkeypatch, ai_translated, label):
+@pytest.mark.parametrize(
+    "ai_translated, label", [(True, " AI-translated"), (False, "")]
+)
+def test_the_history_message_says_when_a_subtitle_is_ai_translated(
+    monkeypatch, ai_translated, label
+):
     """The download message is what history and notifications show, so an
     AI-translated subtitle is named as one there."""
     from types import SimpleNamespace
@@ -118,11 +153,18 @@ def test_the_history_message_says_when_a_subtitle_is_ai_translated(monkeypatch, 
     for kind in ("plex", "jellyfin", "emby", "silo"):
         monkeypatch.setattr(settings.general, "use_" + kind, False)
     monkeypatch.setattr(processing, "_defaul_sync_checker", lambda subtitle: False)
-    monkeypatch.setattr(processing, "_postprocessing_config", lambda *args: (False, "", False, 0))
+    monkeypatch.setattr(
+        processing, "_postprocessing_config", lambda *args: (False, "", False, 0)
+    )
     monkeypatch.setattr(processing, "call_external_webhook", lambda **kwargs: None)
-    monkeypatch.setattr(get_languages, "languages_dict", [
-        {"code2": "en", "code3": "eng", "code3b": "eng", "name": "English"},
-    ], raising=False)
+    monkeypatch.setattr(
+        get_languages,
+        "languages_dict",
+        [
+            {"code2": "en", "code3": "eng", "code3b": "eng", "name": "English"},
+        ],
+        raising=False,
+    )
     context = SimpleNamespace(mapped_path="/tmp/x.mkv", arr_instance_id=42)
     instance = SimpleNamespace(path_mappings='[["/sports", "/tmp"]]')
     subtitle = _fake_subtitle()
@@ -130,8 +172,16 @@ def test_the_history_message_says_when_a_subtitle_is_ai_translated(monkeypatch, 
     subtitle.ai_translated = ai_translated
 
     result = processing.process_subtitle(
-        subtitle, "sports", "English", context.mapped_path, max_score=100,
-        context=context, validate=lambda: instance, publication_guard=nullcontext)
+        subtitle,
+        "sports",
+        "English",
+        context.mapped_path,
+        max_score=100,
+        context=context,
+        validate=lambda: instance,
+        publication_guard=nullcontext,
+    )
 
     assert result.message == (
-        f"English{label} subtitles downloaded from opensubtitles with a score of 80.0%.")
+        f"English{label} subtitles downloaded from opensubtitles with a score of 80.0%."
+    )

@@ -14,20 +14,34 @@ from unittest.mock import Mock
 import pytest
 import sqlalchemy as sa
 
-from media_source_helpers import add_group, add_item, add_profile, add_source, stamped_video
+from media_source_helpers import (
+    add_group,
+    add_item,
+    add_profile,
+    add_source,
+    stamped_video,
+)
 
 
 def metadata(*, codec="H.264", audio="eng"):
-    return {"ffprobe": {
-        "video": [{"codec": codec, "resolution": "720p", "frame_rate": 25.0}],
-        "audio": [{"codec": "AAC", "language": audio}, {}],
-        "duration": timedelta(seconds=43),
-        "subtitle": [
-            {"language": "fra", "format": "SRT", "name": "French Forced"},
-            {"language": "hun", "format": "ASS", "name": "Hungarian SDH", "hearing_impaired": True},
-            {"language": "hun", "format": "SRT", "name": "Commentary"},
-        ],
-    }, "mediainfo": {}}
+    return {
+        "ffprobe": {
+            "video": [{"codec": codec, "resolution": "720p", "frame_rate": 25.0}],
+            "audio": [{"codec": "AAC", "language": audio}, {}],
+            "duration": timedelta(seconds=43),
+            "subtitle": [
+                {"language": "fra", "format": "SRT", "name": "French Forced"},
+                {
+                    "language": "hun",
+                    "format": "ASS",
+                    "name": "Hungarian SDH",
+                    "hearing_impaired": True,
+                },
+                {"language": "hun", "format": "SRT", "name": "Commentary"},
+            ],
+        },
+        "mediainfo": {},
+    }
 
 
 @pytest.fixture
@@ -44,13 +58,21 @@ def probe(monkeypatch, languages_loaded):
     return probe
 
 
-@pytest.mark.parametrize("filename, in_library, admitted", [
-    ("Film.2001.mkv", True, True),
-    ("notes.txt", True, False),
-    ("Film.2001.mkv", False, False),
-])
+@pytest.mark.parametrize(
+    "filename, in_library, admitted",
+    [
+        ("Film.2001.mkv", True, True),
+        ("notes.txt", True, False),
+        ("Film.2001.mkv", False, False),
+    ],
+)
 def test_folder_probe_requires_known_media_inside_its_library(
-    source_db, tmp_path, probe, filename, in_library, admitted,
+    source_db,
+    tmp_path,
+    probe,
+    filename,
+    in_library,
+    admitted,
 ):
     from media_sources import analysis, repository
 
@@ -59,10 +81,14 @@ def test_folder_probe_requires_known_media_inside_its_library(
     item_id = add_item(source_db, source_id, library_id, path)
     stat = path.stat()
 
-    data, blob = analysis.probe_item(repository.get_item(item_id), stat, target=source_db)
+    data, blob = analysis.probe_item(
+        repository.get_item(item_id), stat, target=source_db
+    )
 
     if admitted:
-        probe.assert_called_once_with(str(path.resolve()), stat.st_size, use_cache=False)
+        probe.assert_called_once_with(
+            str(path.resolve()), stat.st_size, use_cache=False
+        )
         assert data == metadata()
         assert analysis.read_metadata(blob)["ffprobe"] == data["ffprobe"]
     else:
@@ -70,7 +96,9 @@ def test_folder_probe_requires_known_media_inside_its_library(
         assert data == {} and blob is None
 
 
-def test_folder_probe_uses_the_scanners_config_directory_check(source_db, tmp_path, probe, monkeypatch):
+def test_folder_probe_uses_the_scanners_config_directory_check(
+    source_db, tmp_path, probe, monkeypatch
+):
     from media_sources import analysis, repository
     from media_sources.kinds import folder
 
@@ -81,19 +109,32 @@ def test_folder_probe_uses_the_scanners_config_directory_check(source_db, tmp_pa
     reserved.mkdir()
     monkeypatch.setattr(folder, "config_directory", lambda: str(reserved))
 
-    assert analysis.probe_item(repository.get_item(item_id), path.stat(), target=source_db) == ({}, None)
+    assert analysis.probe_item(
+        repository.get_item(item_id), path.stat(), target=source_db
+    ) == ({}, None)
     probe.assert_not_called()
 
 
-def test_probe_and_profile_filter_use_the_same_tracks(source_db, tmp_path, probe, monkeypatch):
+def test_probe_and_profile_filter_use_the_same_tracks(
+    source_db, tmp_path, probe, monkeypatch
+):
     from app.config import settings
     from media_sources import indexer, repository
     from app.database import TableLanguagesProfiles, update_profile_id_list
 
-    profile = add_profile(source_db, [
-        ("en", "False", "False"), ("fr", "True", "False"), ("hu", "False", "False"),
-        ("de", "False", "False"), ("ja", "False", "False")])
-    items = json.loads(source_db.execute(sa.select(TableLanguagesProfiles.items)).scalar_one())
+    profile = add_profile(
+        source_db,
+        [
+            ("en", "False", "False"),
+            ("fr", "True", "False"),
+            ("hu", "False", "False"),
+            ("de", "False", "False"),
+            ("ja", "False", "False"),
+        ],
+    )
+    items = json.loads(
+        source_db.execute(sa.select(TableLanguagesProfiles.items)).scalar_one()
+    )
     items[0]["audio_exclude"] = "True"
     items[3]["audio_exclude"] = "True"
     items[4]["audio_only_include"] = "True"
@@ -101,13 +142,21 @@ def test_probe_and_profile_filter_use_the_same_tracks(source_db, tmp_path, probe
     update_profile_id_list.invalidate()
     source_id, library_id, root = add_source(source_db, tmp_path, profile_id=profile)
     path = stamped_video(root / "Film.2001.mkv")
-    item_id = add_item(source_db, source_id, library_id, path, title="Film", year="2001")
+    item_id = add_item(
+        source_db, source_id, library_id, path, title="Film", year="2001"
+    )
 
-    assert indexer.index_item(item_id) == [["fr:forced", None, None, "srt", "French Forced"]]
+    assert indexer.index_item(item_id) == [
+        ["fr:forced", None, None, "srt", "French Forced"]
+    ]
     row = repository.get_item(item_id)
     assert ast.literal_eval(row.missing_subtitles) == ["hu"]
     assert ast.literal_eval(row.audio_language) == ["English", None]
-    assert (row.video_codec, row.audio_codec, row.resolution) == ("H.264", "AAC", "720p")
+    assert (row.video_codec, row.audio_codec, row.resolution) == (
+        "H.264",
+        "AAC",
+        "720p",
+    )
     assert row.ffprobe_cache
     monkeypatch.setattr(settings.general, "ignore_ass_subs", False)
     assert indexer.index_item(item_id) == [
@@ -122,8 +171,11 @@ def test_probe_and_profile_filter_use_the_same_tracks(source_db, tmp_path, probe
 def offline_movies(monkeypatch):
     from discover import metadata as discover_metadata
 
-    monkeypatch.setattr(discover_metadata, "search_movies",
-                        lambda *_args, **_kwargs: {"data": {"status": "available", "items": []}})
+    monkeypatch.setattr(
+        discover_metadata,
+        "search_movies",
+        lambda *_args, **_kwargs: {"data": {"status": "available", "items": []}},
+    )
 
 
 def replace_preserving_size_and_mtime(path):
@@ -135,7 +187,9 @@ def replace_preserving_size_and_mtime(path):
     assert path.stat().st_ino != old.st_ino
 
 
-def test_replacement_reprobes_and_a_rename_keeps_the_cache(source_db, tmp_path, probe, offline_movies):
+def test_replacement_reprobes_and_a_rename_keeps_the_cache(
+    source_db, tmp_path, probe, offline_movies
+):
     from media_sources import repository, scanner
 
     source_id, library_id, root = add_source(source_db, tmp_path)
@@ -157,7 +211,10 @@ def test_replacement_reprobes_and_a_rename_keeps_the_cache(source_db, tmp_path, 
     scanner.run_scan(source_id, library_id)
     replaced = repository.get_item(before.id)
     assert replaced.ffprobe_cache != before.ffprobe_cache
-    assert replaced.file_mtime_ns == before.file_mtime_ns and replaced.file_size == before.file_size
+    assert (
+        replaced.file_mtime_ns == before.file_mtime_ns
+        and replaced.file_size == before.file_size
+    )
     assert replaced.video_codec == "H.265"
     assert ast.literal_eval(replaced.audio_language) == ["German", None]
     assert probe.call_count == 2
@@ -167,7 +224,11 @@ def test_replacement_reprobes_and_a_rename_keeps_the_cache(source_db, tmp_path, 
     scanner.run_scan(source_id, library_id)
     failed = repository.get_item(before.id)
     assert failed.ffprobe_cache is None and failed.audio_language is None
-    assert failed.video_codec is None and failed.audio_codec is None and failed.resolution is None
+    assert (
+        failed.video_codec is None
+        and failed.audio_codec is None
+        and failed.resolution is None
+    )
     assert ast.literal_eval(failed.subtitles) == []
 
     probe.return_value = metadata(codec="AV1", audio="eng")
@@ -176,7 +237,11 @@ def test_replacement_reprobes_and_a_rename_keeps_the_cache(source_db, tmp_path, 
 
 
 def test_a_remount_reuses_only_cache_tied_to_the_admitted_file(
-    source_db, tmp_path, probe, offline_movies, monkeypatch,
+    source_db,
+    tmp_path,
+    probe,
+    offline_movies,
+    monkeypatch,
 ):
     from media_sources import analysis, identity, repository, scanner, service
 
@@ -190,8 +255,13 @@ def test_a_remount_reuses_only_cache_tied_to_the_admitted_file(
     previous_inode = str(int(before[1]) + 1)
     previous = (previous_device, previous_inode, *before[2:])
     cached = analysis.read_metadata(item.ffprobe_cache)
-    repository.update_item(item.id, source_db, file_dev=previous_device, file_ino=previous_inode,
-                           ffprobe_cache=analysis.stamp_index(cached, previous))
+    repository.update_item(
+        item.id,
+        source_db,
+        file_dev=previous_device,
+        file_ino=previous_inode,
+        ffprobe_cache=analysis.stamp_index(cached, previous),
+    )
     (library_root,) = repository.get_roots(library_id)
     repository.record_root_device(library_root.id, previous_device, source_db)
     probe.return_value = None
@@ -212,7 +282,9 @@ def test_a_remount_reuses_only_cache_tied_to_the_admitted_file(
     assert analysis.cached_metadata(repository.get_item(item.id), path.stat()) == cached
 
 
-def test_index_drops_a_probe_if_the_file_changes_during_analysis(source_db, tmp_path, probe):
+def test_index_drops_a_probe_if_the_file_changes_during_analysis(
+    source_db, tmp_path, probe
+):
     from media_sources import indexer, repository
 
     source_id, library_id, root = add_source(source_db, tmp_path)
@@ -226,10 +298,16 @@ def test_index_drops_a_probe_if_the_file_changes_during_analysis(source_db, tmp_
     probe.side_effect = replace_during_probe
     assert indexer.index_item(item_id) is None
     row = repository.get_item(item_id)
-    assert row.ffprobe_cache is None and row.subtitles is None and row.missing_subtitles is None
+    assert (
+        row.ffprobe_cache is None
+        and row.subtitles is None
+        and row.missing_subtitles is None
+    )
 
 
-def test_an_arr_movie_and_a_source_movie_have_the_same_scored_fields(source_db, tmp_path, probe, monkeypatch):
+def test_an_arr_movie_and_a_source_movie_have_the_same_scored_fields(
+    source_db, tmp_path, probe, monkeypatch
+):
     from app.config import settings
     from app.database import TableMovies
     from media_sources import indexer
@@ -242,35 +320,85 @@ def test_an_arr_movie_and_a_source_movie_have_the_same_scored_fields(source_db, 
     monkeypatch.setattr(db_refiner, "database", source_db)
     monkeypatch.setattr(ffprobe, "database", source_db)
     monkeypatch.setattr(ffprobe, "parse_video_metadata", probe)
-    monkeypatch.setattr(utils, "registered_refiners", {
-        "database": db_refiner.refine_from_db, "ffprobe": ffprobe.refine_from_ffprobe,
-    })
+    monkeypatch.setattr(
+        utils,
+        "registered_refiners",
+        {
+            "database": db_refiner.refine_from_db,
+            "ffprobe": ffprobe.refine_from_ffprobe,
+        },
+    )
     source_id, library_id, root = add_source(source_db, tmp_path)
     path = stamped_video(root / "Film.2001.BluRay-GRP.mkv")
-    item_id = add_item(source_db, source_id, library_id, path, title="Film", year="2001",
-                       imdb_id="tt0000021", tmdb_id="21", scene_name=path.stem)
-    source_db.execute(sa.insert(TableMovies).values(
-        radarrId=1, path=str(path), title="Film", sortTitle="film", year="2001", imdbId="tt0000021",
-        tmdbId="21", format="BluRay", resolution="720p", video_codec="h264", audio_codec="aac",
-        alternativeTitles="[]", file_size=path.stat().st_size, movie_file_id=33, audio_language="[]",
-        monitored="True"))
+    item_id = add_item(
+        source_db,
+        source_id,
+        library_id,
+        path,
+        title="Film",
+        year="2001",
+        imdb_id="tt0000021",
+        tmdb_id="21",
+        scene_name=path.stem,
+    )
+    source_db.execute(
+        sa.insert(TableMovies).values(
+            radarrId=1,
+            path=str(path),
+            title="Film",
+            sortTitle="film",
+            year="2001",
+            imdbId="tt0000021",
+            tmdbId="21",
+            format="BluRay",
+            resolution="720p",
+            video_codec="h264",
+            audio_codec="aac",
+            alternativeTitles="[]",
+            file_size=path.stat().st_size,
+            movie_file_id=33,
+            audio_language="[]",
+            monitored="True",
+        )
+    )
     indexer.index_item(item_id)
     args = (str(path), "Film", path.stem)
     arr = utils.get_video(*args)
     source = utils.get_video(*args, source=resolve_item(item_id))
     assert arr is not None and source is not None
-    fields = ("title", "year", "imdb_id", "source", "release_group", "resolution", "video_codec",
-              "audio_codec", "fps", "audio_languages", "streaming_service", "edition")
-    assert {field: getattr(source, field) for field in fields} == {field: getattr(arr, field) for field in fields}
+    fields = (
+        "title",
+        "year",
+        "imdb_id",
+        "source",
+        "release_group",
+        "resolution",
+        "video_codec",
+        "audio_codec",
+        "fps",
+        "audio_languages",
+        "streaming_service",
+        "edition",
+    )
+    assert {field: getattr(source, field) for field in fields} == {
+        field: getattr(arr, field) for field in fields
+    }
     assert source.tmdb_id == int(arr.tmdb_id) == 21
     assert source.audio_languages == {"eng"}
     arr_payload = json.loads(json.dumps(video_to_payload(arr)))
     source_payload = json.loads(json.dumps(video_to_payload(source)))
-    assert {key: source_payload[key] for key in fields} == {key: arr_payload[key] for key in fields}
-    assert [language_from_payload(language).alpha3 for language in source_payload["audio_languages"]] == ["eng"]
+    assert {key: source_payload[key] for key in fields} == {
+        key: arr_payload[key] for key in fields
+    }
+    assert [
+        language_from_payload(language).alpha3
+        for language in source_payload["audio_languages"]
+    ] == ["eng"]
 
 
-def test_sports_runs_no_registered_refiner_and_episodes_get_group_ids(source_db, tmp_path, probe, monkeypatch):
+def test_sports_runs_no_registered_refiner_and_episodes_get_group_ids(
+    source_db, tmp_path, probe, monkeypatch
+):
     from app.config import settings
     from app.database import TableMediaServerInstances
     from media_sources import indexer, repository
@@ -278,43 +406,107 @@ def test_sports_runs_no_registered_refiner_and_episodes_get_group_ids(source_db,
     from subtitles import utils
 
     monkeypatch.setattr(settings.general, "skip_hashing", True)
-    refs = {name: Mock() for name in ("database", "ffprobe", "arr_history", "anidb", "anilist")}
+    refs = {
+        name: Mock()
+        for name in ("database", "ffprobe", "arr_history", "anidb", "anilist")
+    }
     monkeypatch.setattr(utils, "registered_refiners", refs)
     root = tmp_path / "Sports"
     server_id = "11111111-1111-1111-1111-111111111111"
-    source_db.execute(sa.insert(TableMediaServerInstances).values(
-        id=server_id, kind="jellyfin", name="Sports Server", url="http://example.invalid"))
-    source_id = repository.create_source(kind="jellyfin", name="Sports", media_server_instance_id=server_id,
-                                         target=source_db)
-    library_id = repository.create_library(source_id=source_id, content_kind="sports", locator="sports",
-                                           local_roots=[str(root)], target=source_db)
-    league = add_group(source_db, source_id, library_id, kind="league", title="Formula 1")
+    source_db.execute(
+        sa.insert(TableMediaServerInstances).values(
+            id=server_id,
+            kind="jellyfin",
+            name="Sports Server",
+            url="http://example.invalid",
+        )
+    )
+    source_id = repository.create_source(
+        kind="jellyfin",
+        name="Sports",
+        media_server_instance_id=server_id,
+        target=source_db,
+    )
+    library_id = repository.create_library(
+        source_id=source_id,
+        content_kind="sports",
+        locator="sports",
+        local_roots=[str(root)],
+        target=source_db,
+    )
+    league = add_group(
+        source_db, source_id, library_id, kind="league", title="Formula 1"
+    )
     path = stamped_video(root / "Monaco.Grand.Prix.2024.mkv")
-    sport_id = add_item(source_db, source_id, library_id, path, kind="sports_event", group_id=league,
-                        title="Monaco Grand Prix", part_name="Race", event_date="2024-05-26")
+    sport_id = add_item(
+        source_db,
+        source_id,
+        library_id,
+        path,
+        kind="sports_event",
+        group_id=league,
+        title="Monaco Grand Prix",
+        part_name="Race",
+        event_date="2024-05-26",
+    )
     indexer.index_item(sport_id)
     probe.assert_called_once_with(str(path), path.stat().st_size, use_cache=False)
-    video = utils.get_video(str(path), "Monaco Grand Prix", "None", source=resolve_item(sport_id))
-    assert (video.title, video.year, video.duration) == ("Monaco Grand Prix Race", 2024, 43.0)
-    assert (video.video_codec, video.audio_codec, video.resolution) == ("H.264", "AAC", "720p")
+    video = utils.get_video(
+        str(path), "Monaco Grand Prix", "None", source=resolve_item(sport_id)
+    )
+    assert (video.title, video.year, video.duration) == (
+        "Monaco Grand Prix Race",
+        2024,
+        43.0,
+    )
+    assert (video.video_codec, video.audio_codec, video.resolution) == (
+        "H.264",
+        "AAC",
+        "720p",
+    )
     assert all(ref.call_count == 0 for ref in refs.values())
 
-    tv_owner, tv_library, tv_root = add_source(source_db, tmp_path, name="TV", folder="TV", content_kind="series")
+    tv_owner, tv_library, tv_root = add_source(
+        source_db, tmp_path, name="TV", folder="TV", content_kind="series"
+    )
     show = add_group(source_db, tv_owner, tv_library, imdb_id="tt0000021", tvdb_id=22)
     path = stamped_video(tv_root / "Show" / "Show.S01E02.mkv")
-    episode_id = add_item(source_db, tv_owner, tv_library, path, kind="episode", group_id=show, title="Episode",
-                          season=1, episode=2, imdb_id="tt0000031", tvdb_id=32, tmdb_id="33")
+    episode_id = add_item(
+        source_db,
+        tv_owner,
+        tv_library,
+        path,
+        kind="episode",
+        group_id=show,
+        title="Episode",
+        season=1,
+        episode=2,
+        imdb_id="tt0000031",
+        tvdb_id=32,
+        tmdb_id="33",
+    )
     indexer.index_item(episode_id)
-    video = utils.get_video(str(path), "Show", "None", media_type="series", source=resolve_item(episode_id))
+    video = utils.get_video(
+        str(path), "Show", "None", media_type="series", source=resolve_item(episode_id)
+    )
     assert (video.series_imdb_id, video.series_tvdb_id) == ("tt0000021", 22)
     assert (video.imdb_id, video.tvdb_id, video.tmdb_id) == ("tt0000031", 32, 33)
     assert refs["anidb"].call_count == refs["anilist"].call_count == 1
-    assert refs["database"].call_count == refs["ffprobe"].call_count == refs["arr_history"].call_count == 0
+    assert (
+        refs["database"].call_count
+        == refs["ffprobe"].call_count
+        == refs["arr_history"].call_count
+        == 0
+    )
 
 
-@pytest.mark.skipif(not shutil.which("ffmpeg") or not shutil.which("ffprobe"),
-                    reason="The local media binaries are required")
-def test_real_probe_caches_streams_and_embedded_track_title(source_db, tmp_path, monkeypatch, languages_loaded):
+@pytest.mark.skipif(
+    not shutil.which("ffmpeg") or not shutil.which("ffprobe"),
+    reason="The local media binaries are required",
+)
+def test_real_probe_caches_streams_and_embedded_track_title(
+    source_db, tmp_path, monkeypatch, languages_loaded
+):
     from app.config import settings
     from media_sources import analysis, indexer, repository
     from media_sources.context import resolve_item
@@ -329,18 +521,56 @@ def test_real_probe_caches_streams_and_embedded_track_title(source_db, tmp_path,
     subtitle = tmp_path / "embedded.srt"
     subtitle.write_text("1\n00:00:00,000 --> 00:00:00,500\nBonjour\n")
     subprocess.run(
-        ["ffmpeg", "-v", "error", "-threads", "1", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=25",
-         "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=8000", "-i", str(subtitle), "-t", "1",
-         "-map", "0:v", "-map", "1:a", "-map", "2:s", "-c:v", "mpeg4", "-c:a", "flac", "-c:s", "srt",
-         "-metadata:s:a:0", "language=eng", "-metadata:s:s:0", "language=fra", "-metadata:s:s:0",
-         "title=French Forced", str(path)], check=True, timeout=30)
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-threads",
+            "1",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=320x180:rate=25",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:sample_rate=8000",
+            "-i",
+            str(subtitle),
+            "-t",
+            "1",
+            "-map",
+            "0:v",
+            "-map",
+            "1:a",
+            "-map",
+            "2:s",
+            "-c:v",
+            "mpeg4",
+            "-c:a",
+            "flac",
+            "-c:s",
+            "srt",
+            "-metadata:s:a:0",
+            "language=eng",
+            "-metadata:s:s:0",
+            "language=fra",
+            "-metadata:s:s:0",
+            "title=French Forced",
+            str(path),
+        ],
+        check=True,
+        timeout=30,
+    )
     item_id = add_item(source_db, source_id, library_id, path)
     listing = indexer.index_item(item_id)
     row = repository.get_item(item_id)
     assert listing == [["fr:forced", None, None, "subrip", "French Forced"]]
     assert ast.literal_eval(row.audio_language) == ["English"]
     assert row.audio_codec and row.video_codec and row.resolution
-    assert analysis.read_metadata(row.ffprobe_cache)["ffprobe"]["duration"] == timedelta(seconds=1)
+    assert analysis.read_metadata(row.ffprobe_cache)["ffprobe"][
+        "duration"
+    ] == timedelta(seconds=1)
     video = get_video(str(path), "Local", "None", source=resolve_item(item_id))
     payload = json.loads(json.dumps(video_to_payload(video), default=_json_default))
     assert payload["duration"] == 1.0 and payload["fps"] == 25.0
@@ -369,7 +599,11 @@ def run_next_refresh(queue):
 
 
 def test_settings_and_profile_saves_refresh_the_stored_listing_without_a_scan(
-    source_db, tmp_path, probe, refresh_queue, monkeypatch,
+    source_db,
+    tmp_path,
+    probe,
+    refresh_queue,
+    monkeypatch,
 ):
     import sys
     from app import config
@@ -377,21 +611,34 @@ def test_settings_and_profile_saves_refresh_the_stored_listing_without_a_scan(
     from subtitles.indexer import missing_refresh
     from test_settings_profile_deletion import _profile_payload, _settings_endpoint
 
-    profile = add_profile(source_db, [("en", "False", "False"), ("fr", "True", "False")])
+    profile = add_profile(
+        source_db, [("en", "False", "False"), ("fr", "True", "False")]
+    )
     source_id, library_id, root = add_source(source_db, tmp_path, profile_id=profile)
     path = stamped_video(root / "Local.2001.mkv")
     item_id = add_item(source_db, source_id, library_id, path)
-    monkeypatch.setattr(config.settings.general, "default_und_embedded_subtitles_lang", "")
-    probe.return_value["ffprobe"]["subtitle"].append({"format": "SRT", "name": "Untitled"})
+    monkeypatch.setattr(
+        config.settings.general, "default_und_embedded_subtitles_lang", ""
+    )
+    probe.return_value["ffprobe"]["subtitle"].append(
+        {"format": "SRT", "name": "Untitled"}
+    )
     indexer.index_item(item_id)
     before = repository.get_item(item_id)
     assert ast.literal_eval(before.missing_subtitles) == ["en"]
-    monkeypatch.setattr(indexer, "local_stat", lambda *_: pytest.fail("A profile refresh must not read the media"))
+    monkeypatch.setattr(
+        indexer,
+        "local_stat",
+        lambda *_: pytest.fail("A profile refresh must not read the media"),
+    )
 
     post_settings = _settings_endpoint(source_db, monkeypatch)
     endpoint = sys.modules["api.system.settings"]
-    monkeypatch.setattr(endpoint, "queue_missing_subtitles_recalculation",
-                        missing_refresh.queue_missing_subtitles_recalculation)
+    monkeypatch.setattr(
+        endpoint,
+        "queue_missing_subtitles_recalculation",
+        missing_refresh.queue_missing_subtitles_recalculation,
+    )
     monkeypatch.setattr(endpoint, "clear_failed_translations", lambda: None)
 
     monkeypatch.setattr(config, "write_config", lambda: True)
@@ -417,23 +664,34 @@ def test_settings_and_profile_saves_refresh_the_stored_listing_without_a_scan(
     row = repository.get_item(item_id)
     assert ast.literal_eval(row.missing_subtitles) == []
     assert row.subtitles == before.subtitles
-    assert row.ffprobe_cache == before.ffprobe_cache and row.indexed_at == before.indexed_at
+    assert (
+        row.ffprobe_cache == before.ffprobe_cache
+        and row.indexed_at == before.indexed_at
+    )
     probe.assert_called_once()
 
-    notification = json.dumps({"name": "Fixture", "enabled": True, "url": "disabled://fixture"})
+    notification = json.dumps(
+        {"name": "Fixture", "enabled": True, "url": "disabled://fixture"}
+    )
     assert post_settings({"notifications-providers": notification}) == ("", 204)
     assert not refresh_queue.jobs_pending_queue
 
-    assert post_settings({"settings-general-default_und_embedded_subtitles_lang": "hu"}) == ("", 204)
+    assert post_settings(
+        {"settings-general-default_und_embedded_subtitles_lang": "hu"}
+    ) == ("", 204)
     assert run_next_refresh(refresh_queue) == {}
-    assert ["hu", None, None, "srt", "Untitled"] in ast.literal_eval(repository.get_item(item_id).subtitles)
+    assert ["hu", None, None, "srt", "Untitled"] in ast.literal_eval(
+        repository.get_item(item_id).subtitles
+    )
     assert not refresh_queue.jobs_pending_queue
 
     def refuse(*_args, **_kwargs):
         raise RuntimeError("Queue unavailable")
 
     monkeypatch.setattr(refresh_queue, "feed_jobs_pending_queue", refuse)
-    body, status = post_settings({"settings-general-default_und_embedded_subtitles_lang": "fr"})
+    body, status = post_settings(
+        {"settings-general-default_und_embedded_subtitles_lang": "fr"}
+    )
     assert status == 503 and body["code"] == "settings_refresh_failed"
     assert config.settings.general.default_und_embedded_subtitles_lang == "fr"
     body, status = post_settings({"settings-general-use_embedded_subs": "false"})
@@ -442,7 +700,11 @@ def test_settings_and_profile_saves_refresh_the_stored_listing_without_a_scan(
 
 
 def test_library_and_group_profile_changes_scope_the_same_refresh(
-    source_db, tmp_path, probe, refresh_queue, monkeypatch,
+    source_db,
+    tmp_path,
+    probe,
+    refresh_queue,
+    monkeypatch,
 ):
     from flask import Flask
 
@@ -452,23 +714,44 @@ def test_library_and_group_profile_changes_scope_the_same_refresh(
 
     old = add_profile(source_db, [("en", "False", "False")])
     new = add_profile(source_db, [("de", "False", "False")], profile_id=2)
-    source_id, library_id, root = add_source(source_db, tmp_path, content_kind="series", profile_id=old)
+    source_id, library_id, root = add_source(
+        source_db, tmp_path, content_kind="series", profile_id=old
+    )
     first = add_group(source_db, source_id, library_id, title="First")
     second = add_group(source_db, source_id, library_id, title="Second")
     episode_ids = [
-        add_item(source_db, source_id, library_id, stamped_video(root / str(group_id) / "Show.S01E01.mkv"),
-                 kind="episode", group_id=group_id)
+        add_item(
+            source_db,
+            source_id,
+            library_id,
+            stamped_video(root / str(group_id) / "Show.S01E01.mkv"),
+            kind="episode",
+            group_id=group_id,
+        )
         for group_id in (first, second)
     ]
-    other_owner, other_library, other_root = add_source(source_db, tmp_path, name="Other", folder="Other",
-                                                       profile_id=old)
-    other_item = add_item(source_db, other_owner, other_library, stamped_video(other_root / "Movie.2001.mkv"))
+    other_owner, other_library, other_root = add_source(
+        source_db, tmp_path, name="Other", folder="Other", profile_id=old
+    )
+    other_item = add_item(
+        source_db,
+        other_owner,
+        other_library,
+        stamped_video(other_root / "Movie.2001.mkv"),
+    )
     for item_id in [*episode_ids, other_item]:
         indexer.index_item(item_id)
-    monkeypatch.setattr(indexer, "local_stat", lambda *_: pytest.fail("A profile refresh must not read the media"))
+    monkeypatch.setattr(
+        indexer,
+        "local_stat",
+        lambda *_: pytest.fail("A profile refresh must not read the media"),
+    )
 
     def wanted(item_ids):
-        return [ast.literal_eval(repository.get_item(item_id).missing_subtitles) for item_id in item_ids]
+        return [
+            ast.literal_eval(repository.get_item(item_id).missing_subtitles)
+            for item_id in item_ids
+        ]
 
     headers = {"X-API-KEY": "synthetic-media-analysis-key"}
     monkeypatch.setitem(settings.auth, "apikey", headers["X-API-KEY"])
@@ -478,9 +761,16 @@ def test_library_and_group_profile_changes_scope_the_same_refresh(
 
     group_url = f"/api/sources/groups/{first}"
     assert client.patch(group_url, json={"profile_id": new}).status_code == 401
-    assert client.patch(group_url, json={"profile_id": True}, headers=headers).status_code == 400
-    assert client.patch(group_url, json={"profile_id": new, "title": "Ignored"},
-                        headers=headers).status_code == 400
+    assert (
+        client.patch(group_url, json={"profile_id": True}, headers=headers).status_code
+        == 400
+    )
+    assert (
+        client.patch(
+            group_url, json={"profile_id": new, "title": "Ignored"}, headers=headers
+        ).status_code
+        == 400
+    )
     response = client.patch(group_url, json={"profile_id": new}, headers=headers)
     assert response.status_code == 200 and response.json["profile_id"] == new
     assert run_next_refresh(refresh_queue) == {"group_id": first}
@@ -508,7 +798,9 @@ def test_no_source_means_no_source_recalculation(source_db, refresh_queue, monke
 
 
 @pytest.mark.parametrize("extension", ["mkv", "sTrM"])
-def test_search_of_a_legacy_external_only_index(source_db, tmp_path, probe, monkeypatch, extension):
+def test_search_of_a_legacy_external_only_index(
+    source_db, tmp_path, probe, monkeypatch, extension
+):
     from app.config import settings
     from media_sources import identity, indexer, repository, service
     from subtitles import download
@@ -528,8 +820,16 @@ def test_search_of_a_legacy_external_only_index(source_db, tmp_path, probe, monk
     sidecar = path.with_suffix(".hu.srt")
     sidecar.write_text("1\n00:00:01,000 --> 00:00:02,000\nFixture\n")
     dev, ino, size, mtime = identity.stat_file(path)
-    item_id = add_item(source_db, source_id, library_id, path, file_dev=dev, file_ino=ino, file_size=size,
-                       file_mtime_ns=mtime)
+    item_id = add_item(
+        source_db,
+        source_id,
+        library_id,
+        path,
+        file_dev=dev,
+        file_ino=ino,
+        file_size=size,
+        file_mtime_ns=mtime,
+    )
     external = [["hu", str(sidecar), sidecar.stat().st_size]]
     # Development wrote the external listing and missing languages without a probe cache.
     repository.write_item_index(item_id, str(external), "['fr:forced']", source_db)
@@ -550,7 +850,9 @@ def test_search_of_a_legacy_external_only_index(source_db, tmp_path, probe, monk
     if extension == "sTrM":
         probe.assert_not_called()
         enumerate_sidecars.assert_not_called()
-        assert ast.literal_eval(after.subtitles) == external and requested.call_count == 2
+        assert (
+            ast.literal_eval(after.subtitles) == external and requested.call_count == 2
+        )
 
         path.write_text("https://example.invalid/replacement.mkv\n")
         service.search_source_item(item_id, job_id=3)
@@ -563,12 +865,20 @@ def test_search_of_a_legacy_external_only_index(source_db, tmp_path, probe, monk
         requested.assert_called_once()
         enumerate_sidecars.assert_called_once()
         assert after.video_codec == "H.264" and after.missing_subtitles == "[]"
-        assert ast.literal_eval(after.subtitles) == [["fr:forced", None, None, "srt", "French Forced"], *external]
+        assert ast.literal_eval(after.subtitles) == [
+            ["fr:forced", None, None, "srt", "French Forced"],
+            *external,
+        ]
 
 
 @pytest.mark.parametrize("scenario", ["reuse", "restore", "recover"])
 def test_search_refreshes_replacement_tracks_before_a_scan(
-    source_db, tmp_path, probe, offline_movies, monkeypatch, scenario,
+    source_db,
+    tmp_path,
+    probe,
+    offline_movies,
+    monkeypatch,
+    scenario,
 ):
     from media_sources import analysis, repository, scanner, service
     from subtitles import download
@@ -599,7 +909,10 @@ def test_search_refreshes_replacement_tracks_before_a_scan(
     after = repository.get_item(before.id)
     assert after.file_ino == before.file_ino
     assert ast.literal_eval(after.subtitles) == []
-    assert bool(analysis.streams(analysis.read_metadata(after.ffprobe_cache))) is probe_succeeds
+    assert (
+        bool(analysis.streams(analysis.read_metadata(after.ffprobe_cache)))
+        is probe_succeeds
+    )
 
     if probe_succeeds:
         # The scan admits the replacement without discarding the search's good probe.
@@ -619,13 +932,20 @@ def test_search_refreshes_replacement_tracks_before_a_scan(
         service.search_source_item(before.id, job_id=2)
         restored = repository.get_item(before.id)
         assert ast.literal_eval(restored.missing_subtitles) == []
-        assert analysis.cached_metadata(restored, path.stat())["ffprobe"] == metadata()["ffprobe"]
+        assert (
+            analysis.cached_metadata(restored, path.stat())["ffprobe"]
+            == metadata()["ffprobe"]
+        )
         assert probe.call_count == 3
         requested.assert_called_once()
 
 
 def test_an_index_in_flight_cannot_replace_the_cache_admitted_after_a_remount(
-    source_db, tmp_path, probe, offline_movies, monkeypatch,
+    source_db,
+    tmp_path,
+    probe,
+    offline_movies,
+    monkeypatch,
 ):
     from media_sources import analysis, identity, indexer, repository, scanner
 
@@ -635,12 +955,16 @@ def test_an_index_in_flight_cannot_replace_the_cache_admitted_after_a_remount(
     (before,) = repository.list_items(library_id=library)
     stamp = identity.stored_content_stamp(before)
     new_device = str(int(stamp[0]) + 1)
-    cache = analysis.stamp_index(analysis.read_metadata(before.ffprobe_cache), (new_device, *stamp[1:]))
+    cache = analysis.stamp_index(
+        analysis.read_metadata(before.ffprobe_cache), (new_device, *stamp[1:])
+    )
     transaction = indexer.source_transaction
 
     @contextmanager
     def admit_remount_before_lock(target):
-        repository.update_item(before.id, target, file_dev=new_device, ffprobe_cache=cache)
+        repository.update_item(
+            before.id, target, file_dev=new_device, ffprobe_cache=cache
+        )
         with transaction(target) as connection:
             yield connection
 
@@ -649,10 +973,15 @@ def test_an_index_in_flight_cannot_replace_the_cache_admitted_after_a_remount(
     after = repository.get_item(before.id)
     assert after.file_dev == new_device and after.ffprobe_cache == cache
     assert (after.indexed_at, after.subtitles, after.audio_language) == (
-        before.indexed_at, before.subtitles, before.audio_language)
+        before.indexed_at,
+        before.subtitles,
+        before.audio_language,
+    )
 
 
-def test_handover_of_a_replaced_file_discards_its_previous_tracks(source_db, tmp_path, probe, offline_movies):
+def test_handover_of_a_replaced_file_discards_its_previous_tracks(
+    source_db, tmp_path, probe, offline_movies
+):
     from media_sources import indexer, repository, scanner
 
     profile = add_profile(source_db, [("fr", "True", "False")])
@@ -663,10 +992,16 @@ def test_handover_of_a_replaced_file_discards_its_previous_tracks(source_db, tmp
     assert ast.literal_eval(before.missing_subtitles) == []
     assert before.ffprobe_cache
     repository.update_library(library_id, source_db, enabled=0)
-    receiving_source = repository.create_source(kind="folder", name="Receiving", target=source_db)
+    receiving_source = repository.create_source(
+        kind="folder", name="Receiving", target=source_db
+    )
     receiving_library = repository.create_library(
-        source_id=receiving_source, content_kind="movie", locator=str(root), profile_id=profile,
-        target=source_db)
+        source_id=receiving_source,
+        content_kind="movie",
+        locator=str(root),
+        profile_id=profile,
+        target=source_db,
+    )
 
     replace_preserving_size_and_mtime(path)
     probe.return_value = None
@@ -683,9 +1018,14 @@ def test_handover_of_a_replaced_file_discards_its_previous_tracks(source_db, tmp
     assert ast.literal_eval(after_refresh.missing_subtitles) == ["fr:forced"]
 
 
-def test_new_subtitle_index_survives_an_overlapping_scanner_index(source_db, tmp_path, probe, monkeypatch):
+def test_new_subtitle_index_survives_an_overlapping_scanner_index(
+    source_db, tmp_path, probe, monkeypatch
+):
     from media_sources import indexer, repository
-    from subtitles.tools.subsync_engines import subtitle_write_lock, subtitle_write_locks
+    from subtitles.tools.subsync_engines import (
+        subtitle_write_lock,
+        subtitle_write_locks,
+    )
     from subzero.language import Language
 
     source_id, library_id, root = add_source(source_db, tmp_path)
@@ -730,7 +1070,9 @@ def test_new_subtitle_index_survives_an_overlapping_scanner_index(source_db, tmp
             acquired = sidecar_lock.lock.acquire(blocking=False)
             if acquired:
                 sidecar_lock.lock.release()
-            assert not acquired, "The scanner must hold the subtitle lock through publication"
+            assert not acquired, (
+                "The scanner must hold the subtitle lock through publication"
+            )
             allow_publish.set()
             assert scan.result(timeout=5) is not None
             release_output.set()
@@ -739,26 +1081,37 @@ def test_new_subtitle_index_survives_an_overlapping_scanner_index(source_db, tmp
             release_scan.set()
             release_output.set()
             allow_publish.set()
-    assert [entry[1] for entry in ast.literal_eval(repository.get_item(item_id).subtitles) if entry[1]] == [
-        str(sidecar)]
+    assert [
+        entry[1]
+        for entry in ast.literal_eval(repository.get_item(item_id).subtitles)
+        if entry[1]
+    ] == [str(sidecar)]
 
 
 def test_overlapping_library_edits_recalculate_the_final_profile(
-    source_db, tmp_path, probe, refresh_queue, monkeypatch,
+    source_db,
+    tmp_path,
+    probe,
+    refresh_queue,
+    monkeypatch,
 ):
     from media_sources import indexer, repository, service
 
     original = add_profile(source_db, [("en", "False", "False")])
     intervening = add_profile(source_db, [("de", "False", "False")], profile_id=2)
     owner, library_id, root = add_source(source_db, tmp_path, profile_id=original)
-    item_id = add_item(source_db, owner, library_id, stamped_video(root / "Movie.2001.mkv"))
+    item_id = add_item(
+        source_db, owner, library_id, stamped_video(root / "Movie.2001.mkv")
+    )
     indexer.index_item(item_id)
     update = repository.update_library
 
     def concurrent_write(lib_id, target=None, **values):
         update(lib_id, target, profile_id=intervening)
         indexer.recalculate_missing_subtitles(library_id=lib_id)
-        assert ast.literal_eval(repository.get_item(item_id).missing_subtitles) == ["de"]
+        assert ast.literal_eval(repository.get_item(item_id).missing_subtitles) == [
+            "de"
+        ]
         return update(lib_id, target, **values)
 
     monkeypatch.setattr(repository, "update_library", concurrent_write)

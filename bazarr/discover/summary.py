@@ -16,6 +16,7 @@ select whose scalar subqueries carry every library count at once. The
 grouped aggregates parse each distinct stored requirement list once and multiply
 by its row count, so no query fans out per media item or per tile.
 """
+
 from __future__ import annotations
 
 import ast
@@ -60,10 +61,22 @@ FETCHED_ACTIONS = (1, 2, 3)
 # contract.
 OPERATIONS = {
     ("subtitles.tools.translate.main", "translate_subtitles_file"): "translation",
-    ("subtitles.wanted.movies", "wanted_search_missing_subtitles_movies"): "wanted_search",
-    ("subtitles.wanted.series", "wanted_search_missing_subtitles_series"): "wanted_search",
-    ("subtitles.manual", "episode_manually_download_specific_subtitle"): "manual_download",
-    ("subtitles.manual", "movie_manually_download_specific_subtitle"): "manual_download",
+    (
+        "subtitles.wanted.movies",
+        "wanted_search_missing_subtitles_movies",
+    ): "wanted_search",
+    (
+        "subtitles.wanted.series",
+        "wanted_search_missing_subtitles_series",
+    ): "wanted_search",
+    (
+        "subtitles.manual",
+        "episode_manually_download_specific_subtitle",
+    ): "manual_download",
+    (
+        "subtitles.manual",
+        "movie_manually_download_specific_subtitle",
+    ): "manual_download",
     ("subtitles.upgrade", "upgrade_subtitles"): "upgrade",
     ("subtitles.mass_operations", "mass_batch_operation"): "batch_operation",
     ("sonarr.sync.series", "update_series_for_instance"): "library_sync",
@@ -120,11 +133,17 @@ def _iso_local(moment):
 
 
 def _component(availability="available", **fields):
-    return {"availability": availability, "observed_at": None, "complete": True, **fields}
+    return {
+        "availability": availability,
+        "observed_at": None,
+        "complete": True,
+        **fields,
+    }
 
 
 def _connection():
     from app.database import engine
+
     return engine.connect()
 
 
@@ -134,14 +153,27 @@ def _connection():
 def _instances():
     """Identity only. The stored status columns have no runtime writer."""
     from app.database import TableArrInstances
+
     with _connection() as connection:
-        rows = connection.execute(select(
-            TableArrInstances.id, TableArrInstances.kind, TableArrInstances.name,
-            TableArrInstances.enabled, TableArrInstances.is_default,
-        )).all()
-    return {row.id: {"arr_instance_id": row.id, "kind": row.kind, "instance_name": row.name,
-                     "enabled": bool(row.enabled), "is_default": bool(row.is_default)}
-            for row in rows}
+        rows = connection.execute(
+            select(
+                TableArrInstances.id,
+                TableArrInstances.kind,
+                TableArrInstances.name,
+                TableArrInstances.enabled,
+                TableArrInstances.is_default,
+            )
+        ).all()
+    return {
+        row.id: {
+            "arr_instance_id": row.id,
+            "kind": row.kind,
+            "instance_name": row.name,
+            "enabled": bool(row.enabled),
+            "is_default": bool(row.is_default),
+        }
+        for row in rows
+    }
 
 
 def _instance_name(instances, instance_id):
@@ -159,6 +191,7 @@ def _owned(table, kind, instances):
     instance owns it, the scope the Discover library pages use as well.
     """
     from app.config import settings
+
     if not getattr(getattr(settings, "general", None), f"use_{kind}", False):
         return false()
     disabled = [owner for owner, entry in instances.items() if not entry["enabled"]]
@@ -194,12 +227,15 @@ def _parse_requirements(blob):
             return None, "malformed_requirements"
         tokens.append(token)
     distinct = set(tokens)
-    return len(distinct), ("duplicate_requirement_tokens" if len(distinct) != len(tokens) else None)
+    return len(distinct), (
+        "duplicate_requirement_tokens" if len(distinct) != len(tokens) else None
+    )
 
 
 def _wanted_predicate(kind):
     """The exact predicate the existing Wanted surface already uses."""
     from app.database import TableEpisodes, TableMovies, get_exclusion_clause
+
     table = TableEpisodes if kind == "episode" else TableMovies
     conditions = [table.missing_subtitles.is_not(None), table.missing_subtitles != "[]"]
     conditions += get_exclusion_clause("series" if kind == "episode" else "movie")
@@ -208,24 +244,29 @@ def _wanted_predicate(kind):
 
 def _wanted_kind(connection, kind, qualifications, instances):
     from app.database import TableEpisodes, TableMovies, TableShows
+
     table = TableEpisodes if kind == "episode" else TableMovies
     # A switched-off integration and a disabled instance keep their rows.
     # Counted, they told the reader that episodes needed subtitles and linked
     # to a Wanted page the navigation hides.
     live = _owned(table, "sonarr" if kind == "episode" else "radarr", instances)
-    statement = select(table.arr_instance_id, table.missing_subtitles,
-                       func.count().label("media_rows"))
+    statement = select(
+        table.arr_instance_id, table.missing_subtitles, func.count().label("media_rows")
+    )
     if kind == "episode":
         statement = statement.select_from(TableEpisodes).join(
-            TableShows, TableEpisodes.series_id == TableShows.id)
+            TableShows, TableEpisodes.series_id == TableShows.id
+        )
     else:
         statement = statement.select_from(TableMovies)
     # One row past the budget is enough to know it was breached. A LIMIT bounds
     # the read without a streamed result: streaming opens a named cursor on
     # PostgreSQL, which the AUTOCOMMIT application engine cannot hold.
-    statement = (statement.where(and_(*_wanted_predicate(kind), live))
-                 .group_by(table.arr_instance_id, table.missing_subtitles)
-                 .limit(WANTED_GROUP_BUDGET + 1))
+    statement = (
+        statement.where(and_(*_wanted_predicate(kind), live))
+        .group_by(table.arr_instance_id, table.missing_subtitles)
+        .limit(WANTED_GROUP_BUDGET + 1)
+    )
 
     requirements = 0
     media = 0
@@ -251,12 +292,20 @@ def _wanted_kind(connection, kind, qualifications, instances):
     profile_owner = TableShows.profileId if kind == "episode" else TableMovies.profileId
     uncomputed = select(func.count()).select_from(table)
     if kind == "episode":
-        uncomputed = uncomputed.join(TableShows, TableEpisodes.series_id == TableShows.id)
-    conditions = [or_(table.missing_subtitles.is_(None), table.missing_subtitles == ""),
-                  profile_owner.is_not(None), live]
+        uncomputed = uncomputed.join(
+            TableShows, TableEpisodes.series_id == TableShows.id
+        )
+    conditions = [
+        or_(table.missing_subtitles.is_(None), table.missing_subtitles == ""),
+        profile_owner.is_not(None),
+        live,
+    ]
     from app.database import get_exclusion_clause
+
     conditions += get_exclusion_clause("series" if kind == "episode" else "movie")
-    unknown_media += connection.execute(uncomputed.where(and_(*conditions))).scalar() or 0
+    unknown_media += (
+        connection.execute(uncomputed.where(and_(*conditions))).scalar() or 0
+    )
     return requirements, media, unknown_media, by_owner
 
 
@@ -268,9 +317,11 @@ def _wanted_component(instances):
     qualifications = set()
     with _connection() as connection:
         episodes, episode_media, episode_unknown, episode_owners = _wanted_kind(
-            connection, "episode", qualifications, instances)
+            connection, "episode", qualifications, instances
+        )
         movies, movie_media, movie_unknown, movie_owners = _wanted_kind(
-            connection, "movie", qualifications, instances)
+            connection, "movie", qualifications, instances
+        )
 
     unknown_media = episode_unknown + movie_unknown
     if unknown_media:
@@ -283,7 +334,8 @@ def _wanted_component(instances):
     return {
         "availability": "available",
         "observed_at": _iso(_now()),
-        "complete": not unknown_media and "malformed_requirements" not in qualifications,
+        "complete": not unknown_media
+        and "malformed_requirements" not in qualifications,
         "requirements": episodes + movies,
         "episode_requirements": episodes,
         "movie_requirements": movies,
@@ -296,19 +348,31 @@ def _wanted_component(instances):
         "movie_media_count": movie_media,
         "unknown_media_count": unknown_media,
         "qualifications": sorted(qualifications),
-        "by_instance": [{"arr_instance_id": owner,
-                         "instance_name": _instance_name(instances, owner),
-                         "requirements": count}
-                        for owner, count in sorted(owners.items(), key=lambda item: (item[0] is None, item[0]))],
+        "by_instance": [
+            {
+                "arr_instance_id": owner,
+                "instance_name": _instance_name(instances, owner),
+                "requirements": count,
+            }
+            for owner, count in sorted(
+                owners.items(), key=lambda item: (item[0] is None, item[0])
+            )
+        ],
     }
 
 
 def _unknown_wanted():
     return {
-        "availability": "unknown", "observed_at": None, "complete": False,
-        "requirements": None, "episode_requirements": None, "movie_requirements": None,
-        "media_count": None, "unknown_media_count": None,
-        "qualifications": ["source_unavailable"], "by_instance": [],
+        "availability": "unknown",
+        "observed_at": None,
+        "complete": False,
+        "requirements": None,
+        "episode_requirements": None,
+        "movie_requirements": None,
+        "media_count": None,
+        "unknown_media_count": None,
+        "qualifications": ["source_unavailable"],
+        "by_instance": [],
     }
 
 
@@ -330,12 +394,20 @@ def _cached_wanted(instances):
             # Same treatment as any other failed read below: a transient breach
             # on a large library must not throw away a good previous reading.
             if cached is not None:
-                return dict(cached, availability="stale",
-                            qualifications=sorted({*cached["qualifications"],
-                                                   "group_budget_exceeded"}))
-            component = dict(_unknown_wanted(), qualifications=["group_budget_exceeded"])
+                return dict(
+                    cached,
+                    availability="stale",
+                    qualifications=sorted(
+                        {*cached["qualifications"], "group_budget_exceeded"}
+                    ),
+                )
+            component = dict(
+                _unknown_wanted(), qualifications=["group_budget_exceeded"]
+            )
         except Exception:
-            logger.exception("Discover summary could not read outstanding subtitle requirements")
+            logger.exception(
+                "Discover summary could not read outstanding subtitle requirements"
+            )
             if cached is not None:
                 return dict(cached, availability="stale")
             component = _unknown_wanted()
@@ -369,8 +441,10 @@ def _schedules():
     scheduler = getattr(module, "scheduler", None) if module else None
     if scheduler is None:
         return None
-    return {"tasks": list(scheduler.get_task_list()),
-            "running": list(scheduler.get_running_tasks())}
+    return {
+        "tasks": list(scheduler.get_task_list()),
+        "running": list(scheduler.get_running_tasks()),
+    }
 
 
 def _scheduler_task(run_id):
@@ -384,7 +458,12 @@ def _queue_progress(sample):
     value, total = sample["progress_value"], sample["progress_max"]
     if not isinstance(value, int) or isinstance(value, bool) or value < 0:
         return None
-    if not isinstance(total, int) or isinstance(total, bool) or total <= 0 or value > total:
+    if (
+        not isinstance(total, int)
+        or isinstance(total, bool)
+        or total <= 0
+        or value > total
+    ):
         return None
     return {"unit": "item", "value": value, "total": total}
 
@@ -404,7 +483,13 @@ def _activity_item(sample, observation, state, instances):
     observation = observation or {}
     remote = observation.get("remote")
     waiting = bool(remote) and remote.get("phase") in ("queued", "submitted")
-    phase = "queued" if state == "queued" else "waiting_for_service" if waiting else "running"
+    phase = (
+        "queued"
+        if state == "queued"
+        else "waiting_for_service"
+        if waiting
+        else "running"
+    )
     progress = None
     if state == "running" and not waiting:
         progress = observation.get("progress") or _queue_progress(sample)
@@ -427,9 +512,12 @@ def _activity_item(sample, observation, state, instances):
         "progress": progress,
         "remote": remote,
         "parent_activity_id": observation.get("parent_activity_id"),
-        "scheduler_run_id": sample["scheduler_run_id"] or observation.get("scheduler_run_id"),
+        "scheduler_run_id": sample["scheduler_run_id"]
+        or observation.get("scheduler_run_id"),
         # Queue observations are recorded as aware UTC by this process.
-        "observed_at": _iso(sample["updated_at"] or sample["started_at"] or sample["created_at"]),
+        "observed_at": _iso(
+            sample["updated_at"] or sample["started_at"] or sample["created_at"]
+        ),
     }
 
 
@@ -471,19 +559,30 @@ def _activity_component(instances):
     queue = jobs_queue.snapshot_activity(limit_per_state=ACTIVITY_SAMPLE_LIMIT)
     observations = {item["activity_id"]: item for item in activity.snapshot()}
 
-    running = [_activity_item(sample, observations.get(sample["activity_id"]), "running", instances)
-               for sample in queue["samples"]["running"]]
+    running = [
+        _activity_item(
+            sample, observations.get(sample["activity_id"]), "running", instances
+        )
+        for sample in queue["samples"]["running"]
+    ]
     # A reserved job sits on the running deque with a pending status, one step
     # before it starts. It is still queued work, not work in progress.
-    queued = [_activity_item(sample, observations.get(sample["activity_id"]), "queued", instances)
-              for sample in queue["samples"]["pending"] + queue["samples"]["reserved"]]
+    queued = [
+        _activity_item(
+            sample, observations.get(sample["activity_id"]), "queued", instances
+        )
+        for sample in queue["samples"]["pending"] + queue["samples"]["reserved"]
+    ]
 
     # An observation that already has a queue job is the same work seen twice.
     claimed = {item["activity_id"] for item in running + queued}
-    running += [_detached_item(observation, instances)
-                for identity, observation in observations.items()
-                if identity not in claimed and observation.get("state") == "running"
-                and not identity.startswith(f"{activity.PROCESS_RUN_ID}:job:")]
+    running += [
+        _detached_item(observation, instances)
+        for identity, observation in observations.items()
+        if identity not in claimed
+        and observation.get("state") == "running"
+        and not identity.startswith(f"{activity.PROCESS_RUN_ID}:job:")
+    ]
 
     schedules = _schedules()
     scheduled = []
@@ -492,41 +591,68 @@ def _activity_component(instances):
         # A scheduled wrapper that enqueued a child and is waiting on it is that
         # child, not a second search. Prefer the child and list only schedules
         # that are not currently executing.
-        child_tasks = {_scheduler_task(item["scheduler_run_id"]) for item in running + queued}
+        child_tasks = {
+            _scheduler_task(item["scheduler_run_id"]) for item in running + queued
+        }
         # A truncated sample cannot prove a running task has no child here, so
         # no scheduled task is promoted to running work in that case.
-        bounded = not (queue["truncated"]["running"] or queue["truncated"]["pending"]
-                       or queue["truncated"]["reserved"])
+        bounded = not (
+            queue["truncated"]["running"]
+            or queue["truncated"]["pending"]
+            or queue["truncated"]["reserved"]
+        )
         for task in schedules["tasks"]:
             if task.get("job_running") or task["job_id"] in schedules["running"]:
                 if task["job_id"] in child_tasks or not bounded:
                     continue
-                running.append({
-                    "activity_id": f"schedule:{task['job_id']}",
-                    "operation": "scheduled_task", "state": "running", "phase": "running",
-                    "name": task.get("name") or task["job_id"], "scope_kind": "server",
-                    "arr_instance_id": None, "instance_name": None, "media_type": None,
-                    "title": None, "season": None, "episode": None, "episode_title": None,
-                    "language": None, "progress": None, "remote": None,
-                    "parent_activity_id": None, "scheduler_run_id": None,
-                    "observed_at": _iso(queue["observed_at"]),
-                })
+                running.append(
+                    {
+                        "activity_id": f"schedule:{task['job_id']}",
+                        "operation": "scheduled_task",
+                        "state": "running",
+                        "phase": "running",
+                        "name": task.get("name") or task["job_id"],
+                        "scope_kind": "server",
+                        "arr_instance_id": None,
+                        "instance_name": None,
+                        "media_type": None,
+                        "title": None,
+                        "season": None,
+                        "episode": None,
+                        "episode_title": None,
+                        "language": None,
+                        "progress": None,
+                        "remote": None,
+                        "parent_activity_id": None,
+                        "scheduler_run_id": None,
+                        "observed_at": _iso(queue["observed_at"]),
+                    }
+                )
                 continue
-            scheduled.append({"job_id": task["job_id"], "name": task.get("name") or task["job_id"],
-                              "interval": task.get("interval"),
-                              "next_run_in": task.get("next_run_in")})
+            scheduled.append(
+                {
+                    "job_id": task["job_id"],
+                    "name": task.get("name") or task["job_id"],
+                    "interval": task.get("interval"),
+                    "next_run_in": task.get("next_run_in"),
+                }
+            )
         scheduled_count = len(scheduled)
 
     return {
         "availability": "available",
         "observed_at": _iso(queue["observed_at"]),
         "complete": schedules is not None,
-        "truncated": any(queue["truncated"][state] for state in ("pending", "running", "reserved")),
+        "truncated": any(
+            queue["truncated"][state] for state in ("pending", "running", "reserved")
+        ),
         # The queue count is the whole-queue truth; ``running`` is a bounded
         # sample of it. Reporting the sample length here would have said "5
         # running" beside a truthful queued figure once the configured job
         # concurrency exceeded the sample limit.
-        "running_count": queue["counts"]["running"] + len(running) - len(queue["samples"]["running"]),
+        "running_count": queue["counts"]["running"]
+        + len(running)
+        - len(queue["samples"]["running"]),
         "queued_count": queue["counts"]["pending"] + queue["counts"]["reserved"],
         "scheduled_count": scheduled_count,
         "running": running,
@@ -538,9 +664,17 @@ def _activity_component(instances):
 
 def _unknown_activity():
     return {
-        "availability": "unknown", "observed_at": None, "complete": False, "truncated": False,
-        "running_count": None, "queued_count": None, "scheduled_count": None,
-        "running": [], "queued": [], "scheduled": [], "unknown_sources": ["jobs"],
+        "availability": "unknown",
+        "observed_at": None,
+        "complete": False,
+        "truncated": False,
+        "running_count": None,
+        "queued_count": None,
+        "scheduled_count": None,
+        "running": [],
+        "queued": [],
+        "scheduled": [],
+        "unknown_sources": ["jobs"],
     }
 
 
@@ -560,29 +694,46 @@ def _library_component(instances):
     one where it changes what a reader would do, and adding two grouped reads
     here to restate the shape of the library would cost more than it tells.
     """
-    from app.database import TableEpisodes, TableHistory, TableHistoryMovie, TableMovies, TableShows
+    from app.database import (
+        TableEpisodes,
+        TableHistory,
+        TableHistoryMovie,
+        TableMovies,
+        TableShows,
+    )
     from .library import source_items, source_titles
 
     def count(table, where=None):
         statement = select(func.count()).select_from(table)
-        return (statement if where is None else statement.where(where)).scalar_subquery()
+        return (
+            statement if where is None else statement.where(where)
+        ).scalar_subquery()
 
     # Counting the tables flat would show a Radarr-only install a series count
     # and fold a disabled Sonarr's shows into the total the reader is told they
     # have, so only live owners count.
     columns = [
-        (count(TableShows, _owned(TableShows, "sonarr", instances))
-         + source_titles("show", func.count()).scalar_subquery()).label("series"),
-        (count(TableMovies, _owned(TableMovies, "radarr", instances))
-         + source_titles("movie", func.count()).scalar_subquery()).label("movies"),
-        (count(TableEpisodes, _owned(TableEpisodes, "sonarr", instances))
-         + source_items("episode", func.count()).scalar_subquery()).label("episodes"),
+        (
+            count(TableShows, _owned(TableShows, "sonarr", instances))
+            + source_titles("show", func.count()).scalar_subquery()
+        ).label("series"),
+        (
+            count(TableMovies, _owned(TableMovies, "radarr", instances))
+            + source_titles("movie", func.count()).scalar_subquery()
+        ).label("movies"),
+        (
+            count(TableEpisodes, _owned(TableEpisodes, "sonarr", instances))
+            + source_items("episode", func.count()).scalar_subquery()
+        ).label("episodes"),
         # What this Bazarr went and found. Upgrades and manual downloads count
         # because the install did the work; an upload does not, because the
         # reader did, and "subtitles fetched" would be crediting it wrongly.
-        count(TableHistory, TableHistory.action.in_(FETCHED_ACTIONS)).label("episode_subtitles"),
-        count(TableHistoryMovie,
-              TableHistoryMovie.action.in_(FETCHED_ACTIONS)).label("movie_subtitles"),
+        count(TableHistory, TableHistory.action.in_(FETCHED_ACTIONS)).label(
+            "episode_subtitles"
+        ),
+        count(TableHistoryMovie, TableHistoryMovie.action.in_(FETCHED_ACTIONS)).label(
+            "movie_subtitles"
+        ),
     ]
     with _connection() as connection:
         row = connection.execute(select(*columns)).one()
@@ -593,10 +744,19 @@ def _library_component(instances):
         # others intact.
         sports = _sports_counts(connection, count, instances)
 
-    component = {"availability": "available", "observed_at": _iso(_now()), "complete": True,
-                 "series": row.series, "movies": row.movies, "episodes": row.episodes,
-                 "subtitles_fetched": (row.episode_subtitles + row.movie_subtitles
-                                       + sports.pop("sports_subtitles", 0))}
+    component = {
+        "availability": "available",
+        "observed_at": _iso(_now()),
+        "complete": True,
+        "series": row.series,
+        "movies": row.movies,
+        "episodes": row.episodes,
+        "subtitles_fetched": (
+            row.episode_subtitles
+            + row.movie_subtitles
+            + sports.pop("sports_subtitles", 0)
+        ),
+    }
     # Absent rather than zero: an install with no Sportarr has no sports, and a
     # "0 sports" tile would invite a reader to go looking for a feature they
     # have not turned on.
@@ -616,35 +776,56 @@ def _sports_counts(connection, count, instances):
     must not take the rest of the library's counts down with it.
     """
     from app.config import settings
+
     if not getattr(getattr(settings, "general", None), "use_sportarr", False):
         return {}
     try:
-        from app.database import TableHistorySports, TableSportsEvents, TableSportsLeagues
+        from app.database import (
+            TableHistorySports,
+            TableSportsEvents,
+            TableSportsLeagues,
+        )
     except ImportError:
         return {}
     try:
-        row = connection.execute(select(
-            # A disabled instance keeps its leagues and events, the same as a
-            # disabled Sonarr keeps its shows.
-            count(TableSportsLeagues, _owned(TableSportsLeagues, "sportarr", instances))
-            .label("sports_leagues"),
-            count(TableSportsEvents, _owned(TableSportsEvents, "sportarr", instances))
-            .label("sports_events"),
-            # Folded into the all-time fetched total, on the same terms as the
-            # episode and movie history.
-            count(TableHistorySports, TableHistorySports.action.in_(FETCHED_ACTIONS))
-            .label("sports_subtitles"),
-        )).one()
+        row = connection.execute(
+            select(
+                # A disabled instance keeps its leagues and events, the same as a
+                # disabled Sonarr keeps its shows.
+                count(
+                    TableSportsLeagues,
+                    _owned(TableSportsLeagues, "sportarr", instances),
+                ).label("sports_leagues"),
+                count(
+                    TableSportsEvents, _owned(TableSportsEvents, "sportarr", instances)
+                ).label("sports_events"),
+                # Folded into the all-time fetched total, on the same terms as the
+                # episode and movie history.
+                count(
+                    TableHistorySports, TableHistorySports.action.in_(FETCHED_ACTIONS)
+                ).label("sports_subtitles"),
+            )
+        ).one()
     except Exception:
         logger.exception("Discover summary could not count the sports library")
         return {}
-    return {"sports_leagues": row.sports_leagues, "sports_events": row.sports_events,
-            "sports_subtitles": row.sports_subtitles}
+    return {
+        "sports_leagues": row.sports_leagues,
+        "sports_events": row.sports_events,
+        "sports_subtitles": row.sports_subtitles,
+    }
 
 
 def _unknown_library():
-    return {"availability": "unknown", "observed_at": None, "complete": False,
-            "series": None, "movies": None, "episodes": None, "subtitles_fetched": None}
+    return {
+        "availability": "unknown",
+        "observed_at": None,
+        "complete": False,
+        "series": None,
+        "movies": None,
+        "episodes": None,
+        "subtitles_fetched": None,
+    }
 
 
 def _cached_library(instances):
@@ -684,46 +865,73 @@ def _arrival_poster(path, kind, arr_instance_id):
         return None
     from api.utils import image_proxy_path_with_instance
     from app.config import base_url
+
     media = "series" if kind == "episode" else "movies"
     return f"{base_url}/images/{media}{image_proxy_path_with_instance(path, arr_instance_id)}"
 
 
 def _history_candidates(connection, kind, instances, qualifications):
-    from app.database import (TableEpisodes, TableHistory, TableHistoryMovie, TableMovies,
-                              TableShows)
+    from app.database import (
+        TableEpisodes,
+        TableHistory,
+        TableHistoryMovie,
+        TableMovies,
+        TableShows,
+    )
+
     if kind == "episode":
-        statement = (select(TableHistory.id, TableHistory.action, TableHistory.language,
-                            TableHistory.provider, TableHistory.timestamp,
-                            TableHistory.arr_instance_id,
-                            TableEpisodes.arr_instance_id.label("media_owner"),
-                            TableEpisodes.season, TableEpisodes.episode,
-                            TableEpisodes.title.label("episode_title"),
-                            TableShows.id.label("library_id"),
-                            TableShows.title.label("show_title"),
-                            TableShows.poster.label("poster_url"),
-                            TableShows.fanart.label("backdrop_url"))
-                     .select_from(TableHistory)
-                     .outerjoin(TableEpisodes, TableHistory.episode_id == TableEpisodes.id)
-                     .outerjoin(TableShows, TableHistory.series_id == TableShows.id)
-                     .where(and_(TableHistory.action != 7,
-                                 TableHistory.action.in_(ARRIVAL_ACTIONS)))
-                     .order_by(TableHistory.timestamp.desc(), TableHistory.id.desc())
-                     .limit(HISTORY_CANDIDATE_LIMIT))
+        statement = (
+            select(
+                TableHistory.id,
+                TableHistory.action,
+                TableHistory.language,
+                TableHistory.provider,
+                TableHistory.timestamp,
+                TableHistory.arr_instance_id,
+                TableEpisodes.arr_instance_id.label("media_owner"),
+                TableEpisodes.season,
+                TableEpisodes.episode,
+                TableEpisodes.title.label("episode_title"),
+                TableShows.id.label("library_id"),
+                TableShows.title.label("show_title"),
+                TableShows.poster.label("poster_url"),
+                TableShows.fanart.label("backdrop_url"),
+            )
+            .select_from(TableHistory)
+            .outerjoin(TableEpisodes, TableHistory.episode_id == TableEpisodes.id)
+            .outerjoin(TableShows, TableHistory.series_id == TableShows.id)
+            .where(
+                and_(TableHistory.action != 7, TableHistory.action.in_(ARRIVAL_ACTIONS))
+            )
+            .order_by(TableHistory.timestamp.desc(), TableHistory.id.desc())
+            .limit(HISTORY_CANDIDATE_LIMIT)
+        )
     else:
-        statement = (select(TableHistoryMovie.id, TableHistoryMovie.action,
-                            TableHistoryMovie.language, TableHistoryMovie.provider,
-                            TableHistoryMovie.timestamp, TableHistoryMovie.arr_instance_id,
-                            TableMovies.arr_instance_id.label("media_owner"),
-                            TableMovies.id.label("library_id"),
-                            TableMovies.title.label("movie_title"),
-                            TableMovies.poster.label("poster_url"),
-                            TableMovies.fanart.label("backdrop_url"))
-                     .select_from(TableHistoryMovie)
-                     .outerjoin(TableMovies, TableHistoryMovie.movie_id == TableMovies.id)
-                     .where(and_(TableHistoryMovie.action != 7,
-                                 TableHistoryMovie.action.in_(ARRIVAL_ACTIONS)))
-                     .order_by(TableHistoryMovie.timestamp.desc(), TableHistoryMovie.id.desc())
-                     .limit(HISTORY_CANDIDATE_LIMIT))
+        statement = (
+            select(
+                TableHistoryMovie.id,
+                TableHistoryMovie.action,
+                TableHistoryMovie.language,
+                TableHistoryMovie.provider,
+                TableHistoryMovie.timestamp,
+                TableHistoryMovie.arr_instance_id,
+                TableMovies.arr_instance_id.label("media_owner"),
+                TableMovies.id.label("library_id"),
+                TableMovies.title.label("movie_title"),
+                TableMovies.poster.label("poster_url"),
+                TableMovies.fanart.label("backdrop_url"),
+            )
+            .select_from(TableHistoryMovie)
+            .outerjoin(TableMovies, TableHistoryMovie.movie_id == TableMovies.id)
+            .where(
+                and_(
+                    TableHistoryMovie.action != 7,
+                    TableHistoryMovie.action.in_(ARRIVAL_ACTIONS),
+                )
+            )
+            .order_by(TableHistoryMovie.timestamp.desc(), TableHistoryMovie.id.desc())
+            .limit(HISTORY_CANDIDATE_LIMIT)
+        )
 
     arrivals = []
     for row in connection.execute(statement).all():
@@ -733,40 +941,55 @@ def _history_candidates(connection, kind, instances, qualifications):
         # and episode title. An arrival either carries its exact identity or it
         # is not an arrival.
         incomplete = kind == "episode" and (
-            row.season is None or row.episode is None or row.episode_title is None)
+            row.season is None or row.episode is None or row.episode_title is None
+        )
         if title is None or incomplete:
             # Deleted or unresolvable media cannot supply an exact title, and
             # nothing may be reconstructed from a filename.
             qualifications.add("unresolvable_media")
             continue
-        if row.arr_instance_id is not None and row.media_owner is not None \
-                and row.arr_instance_id != row.media_owner:
+        if (
+            row.arr_instance_id is not None
+            and row.media_owner is not None
+            and row.arr_instance_id != row.media_owner
+        ):
             # Historic misattribution is not repairable by inference here.
             qualifications.add("owner_mismatch")
             continue
-        owner = row.arr_instance_id if row.arr_instance_id is not None else row.media_owner
-        arrivals.append({
-            "kind": kind, "event_id": f"{kind}:{row.id}", "status": "success",
-            "action": row.action, "title": title,
-            "poster_url": _arrival_poster(row.poster_url, kind, owner),
-            "backdrop_url": _arrival_poster(row.backdrop_url, kind, owner),
-            "library_id": row.library_id,
-            "season": row.season if kind == "episode" else None,
-            "episode": row.episode if kind == "episode" else None,
-            "episode_title": row.episode_title if kind == "episode" else None,
-            "language": row.language, "provider": row.provider,
-            "arr_instance_id": owner, "instance_name": _instance_name(instances, owner),
-            # Sorted on one convention: history rows are naive local wall
-            # clock, so the observed translations below are converted to the
-            # same local naive instant before the two lists are merged.
-            "timestamp": _iso_local(row.timestamp), "_sort": row.timestamp,
-        })
+        owner = (
+            row.arr_instance_id if row.arr_instance_id is not None else row.media_owner
+        )
+        arrivals.append(
+            {
+                "kind": kind,
+                "event_id": f"{kind}:{row.id}",
+                "status": "success",
+                "action": row.action,
+                "title": title,
+                "poster_url": _arrival_poster(row.poster_url, kind, owner),
+                "backdrop_url": _arrival_poster(row.backdrop_url, kind, owner),
+                "library_id": row.library_id,
+                "season": row.season if kind == "episode" else None,
+                "episode": row.episode if kind == "episode" else None,
+                "episode_title": row.episode_title if kind == "episode" else None,
+                "language": row.language,
+                "provider": row.provider,
+                "arr_instance_id": owner,
+                "instance_name": _instance_name(instances, owner),
+                # Sorted on one convention: history rows are naive local wall
+                # clock, so the observed translations below are converted to the
+                # same local naive instant before the two lists are merged.
+                "timestamp": _iso_local(row.timestamp),
+                "_sort": row.timestamp,
+            }
+        )
     return arrivals
 
 
 def _observed_translation_arrivals(instances):
     """Only a positively observed publication. Ambiguity stays out."""
     from app import activity
+
     arrivals = []
     for observation in activity.observed_publications():
         if observation.get("publication_outcome") != "success":
@@ -775,21 +998,34 @@ def _observed_translation_arrivals(instances):
             continue
         owner = observation.get("arr_instance_id")
         published = observation.get("published_at")
-        arrivals.append({
-            "kind": "translation", "event_id": observation["activity_id"], "status": "success",
-            "action": None, "title": observation.get("title"),
-            "season": observation.get("season"), "episode": observation.get("episode"),
-            "episode_title": observation.get("episode_title"),
-            "language": observation.get("language"), "provider": None,
-            "arr_instance_id": owner, "instance_name": _instance_name(instances, owner),
-            "timestamp": published,
-            # published_at is aware UTC. Stripping the offset would rank a
-            # just-published translation as if it were UTC-offset hours old, and
-            # east of UTC that pushes it out of a four-slot panel entirely.
-            # Convert to the same local naive instant the history rows use.
-            "_sort": (dt.datetime.fromisoformat(published.replace("Z", "+00:00"))
-                      .astimezone().replace(tzinfo=None)) if published else dt.datetime.min,
-        })
+        arrivals.append(
+            {
+                "kind": "translation",
+                "event_id": observation["activity_id"],
+                "status": "success",
+                "action": None,
+                "title": observation.get("title"),
+                "season": observation.get("season"),
+                "episode": observation.get("episode"),
+                "episode_title": observation.get("episode_title"),
+                "language": observation.get("language"),
+                "provider": None,
+                "arr_instance_id": owner,
+                "instance_name": _instance_name(instances, owner),
+                "timestamp": published,
+                # published_at is aware UTC. Stripping the offset would rank a
+                # just-published translation as if it were UTC-offset hours old, and
+                # east of UTC that pushes it out of a four-slot panel entirely.
+                # Convert to the same local naive instant the history rows use.
+                "_sort": (
+                    dt.datetime.fromisoformat(published.replace("Z", "+00:00"))
+                    .astimezone()
+                    .replace(tzinfo=None)
+                )
+                if published
+                else dt.datetime.min,
+            }
+        )
     return arrivals
 
 
@@ -802,47 +1038,90 @@ def _sports_history_candidates(connection, instances):
     are inner and every row carries an exact identity.
     """
     from app.config import settings
+
     if not getattr(getattr(settings, "general", None), "use_sportarr", False):
         return []
     try:
-        from app.database import TableHistorySports, TableSportsEvents, TableSportsLeagues
+        from app.database import (
+            TableHistorySports,
+            TableSportsEvents,
+            TableSportsLeagues,
+        )
     except ImportError:
         return []
     history, event, league = TableHistorySports, TableSportsEvents, TableSportsLeagues
-    statement = (select(history.id, history.action, history.language, history.provider,
-                        history.timestamp, history.arr_instance_id, event.season, event.episode,
-                        event.title.label("event_title"), league.id.label("league_id"))
-                 .select_from(history)
-                 .join(event, and_(history.event_id == event.id,
-                                   history.arr_instance_id == event.arr_instance_id))
-                 .join(league, and_(event.league_id == league.id,
-                                    event.arr_instance_id == league.arr_instance_id))
-                 .where(history.action.in_(ARRIVAL_ACTIONS),
-                        _owned(history, "sportarr", instances))
-                 .order_by(history.timestamp.desc(), history.id.desc())
-                 .limit(HISTORY_CANDIDATE_LIMIT))
+    statement = (
+        select(
+            history.id,
+            history.action,
+            history.language,
+            history.provider,
+            history.timestamp,
+            history.arr_instance_id,
+            event.season,
+            event.episode,
+            event.title.label("event_title"),
+            league.id.label("league_id"),
+        )
+        .select_from(history)
+        .join(
+            event,
+            and_(
+                history.event_id == event.id,
+                history.arr_instance_id == event.arr_instance_id,
+            ),
+        )
+        .join(
+            league,
+            and_(
+                event.league_id == league.id,
+                event.arr_instance_id == league.arr_instance_id,
+            ),
+        )
+        .where(
+            history.action.in_(ARRIVAL_ACTIONS), _owned(history, "sportarr", instances)
+        )
+        .order_by(history.timestamp.desc(), history.id.desc())
+        .limit(HISTORY_CANDIDATE_LIMIT)
+    )
     try:
         rows = connection.execute(statement).all()
     except Exception:
         logger.exception("Discover summary could not read sports history")
         return []
-    return [{
-        "kind": "sports", "event_id": f"sports:{row.id}", "status": "success",
-        "action": row.action, "title": row.event_title,
-        "poster_url": None, "backdrop_url": None, "library_id": row.league_id,
-        "season": row.season, "episode": row.episode, "episode_title": None,
-        "language": row.language, "provider": row.provider,
-        "arr_instance_id": row.arr_instance_id,
-        "instance_name": _instance_name(instances, row.arr_instance_id),
-        "timestamp": _iso_local(row.timestamp), "_sort": row.timestamp,
-    } for row in rows]
+    return [
+        {
+            "kind": "sports",
+            "event_id": f"sports:{row.id}",
+            "status": "success",
+            "action": row.action,
+            "title": row.event_title,
+            "poster_url": None,
+            "backdrop_url": None,
+            "library_id": row.league_id,
+            "season": row.season,
+            "episode": row.episode,
+            "episode_title": None,
+            "language": row.language,
+            "provider": row.provider,
+            "arr_instance_id": row.arr_instance_id,
+            "instance_name": _instance_name(instances, row.arr_instance_id),
+            "timestamp": _iso_local(row.timestamp),
+            "_sort": row.timestamp,
+        }
+        for row in rows
+    ]
 
 
 def _arrivals(instances):
     qualifications = set()
     with _connection() as connection:
-        candidates = _history_candidates(connection, "episode", instances, qualifications)
-        candidates += _history_candidates(connection, "movie", instances, qualifications)
+        candidates = _history_candidates(
+            connection, "episode", instances, qualifications
+        )
+        candidates += _history_candidates(
+            connection, "movie", instances, qualifications
+        )
         candidates += _sports_history_candidates(connection, instances)
     candidates += _observed_translation_arrivals(instances)
     candidates.sort(key=lambda item: item["_sort"], reverse=True)
@@ -851,9 +1130,12 @@ def _arrivals(instances):
     for item in selected:
         del item["_sort"]
     status = {
-        "availability": "available", "observed_at": _iso(_now()),
-        "complete": not qualifications, "truncated": len(candidates) > len(selected),
-        "candidate_limit": HISTORY_CANDIDATE_LIMIT, "display_limit": ARRIVAL_DISPLAY_LIMIT,
+        "availability": "available",
+        "observed_at": _iso(_now()),
+        "complete": not qualifications,
+        "truncated": len(candidates) > len(selected),
+        "candidate_limit": HISTORY_CANDIDATE_LIMIT,
+        "display_limit": ARRIVAL_DISPLAY_LIMIT,
         "qualifications": sorted(qualifications),
     }
     return selected, status
@@ -881,8 +1163,14 @@ def _merge_by_media(candidates):
             # the languages of unrelated events. Its own id keeps them apart.
             key = ("translation", item["event_id"])
         else:
-            key = (item["kind"], item.get("arr_instance_id"), item.get("library_id"),
-                   item.get("title"), item.get("season"), item.get("episode"))
+            key = (
+                item["kind"],
+                item.get("arr_instance_id"),
+                item.get("library_id"),
+                item.get("title"),
+                item.get("season"),
+                item.get("episode"),
+            )
         existing = index.get(key)
         if existing is None:
             item["languages"] = [item["language"]] if item["language"] else []
@@ -894,10 +1182,15 @@ def _merge_by_media(candidates):
 
 
 def _unknown_arrivals():
-    return [], {"availability": "unknown", "observed_at": None, "complete": False,
-                "truncated": False, "candidate_limit": HISTORY_CANDIDATE_LIMIT,
-                "display_limit": ARRIVAL_DISPLAY_LIMIT,
-                "qualifications": ["source_unavailable"]}
+    return [], {
+        "availability": "unknown",
+        "observed_at": None,
+        "complete": False,
+        "truncated": False,
+        "candidate_limit": HISTORY_CANDIDATE_LIMIT,
+        "display_limit": ARRIVAL_DISPLAY_LIMIT,
+        "qualifications": ["source_unavailable"],
+    }
 
 
 # --------------------------------------------------------------- attention
@@ -917,50 +1210,80 @@ def _live_feed_observations():
     """
     from app.config import settings
     from app.get_args import args
+
     module = sys.modules.get("app.signalr_client")
     if module is None:
         return None
     if getattr(args, "no_signalr", False):
         return []
     clients = []
-    for kind, singleton, extras in (("sonarr", "sonarr_signalr_client", "_sonarr_signalr_clients"),
-                                    ("radarr", "radarr_signalr_client", "_radarr_signalr_clients")):
+    for kind, singleton, extras in (
+        ("sonarr", "sonarr_signalr_client", "_sonarr_signalr_clients"),
+        ("radarr", "radarr_signalr_client", "_radarr_signalr_clients"),
+    ):
         if not getattr(settings.general, f"use_{kind}", False):
             continue
         primary = getattr(module, singleton, None)
-        candidates = ([primary] if primary is not None and not getattr(primary, "idle", False)
-                      else [])
+        candidates = (
+            [primary]
+            if primary is not None and not getattr(primary, "idle", False)
+            else []
+        )
         candidates += list(getattr(module, extras, None) or [])
-        clients.extend({"kind": kind,
-                        "arr_instance_id": getattr(client, "arr_instance_id", None),
-                        "connected": bool(getattr(client, "connected", False))}
-                       for client in candidates)
+        clients.extend(
+            {
+                "kind": kind,
+                "arr_instance_id": getattr(client, "arr_instance_id", None),
+                "connected": bool(getattr(client, "connected", False)),
+            }
+            for client in candidates
+        )
     return clients
 
 
 def _inaccessible_rootfolders(connection, instances):
     from app.database import TableMoviesRootfolder, TableShowsRootfolder
+
     groups = []
-    for table, kind in ((TableShowsRootfolder, "sonarr"), (TableMoviesRootfolder, "radarr")):
+    for table, kind in (
+        (TableShowsRootfolder, "sonarr"),
+        (TableMoviesRootfolder, "radarr"),
+    ):
         # A retired instance's last recorded check is not something to fix,
         # and warning about it kept Discover degraded for good. Nothing
         # rechecks a row whose instance was deleted either, so only enabled
         # owners and rows with no owner are read here.
-        live = [owner for owner, entry in instances.items()
-                if entry["enabled"] and entry["kind"] == kind]
+        live = [
+            owner
+            for owner, entry in instances.items()
+            if entry["enabled"] and entry["kind"] == kind
+        ]
         orphan = table.arr_instance_id.is_(None)
         rows = connection.execute(
-            select(table.arr_instance_id, func.count().label("folders"),
-                   func.min(table.path).label("example"))
-            .where(table.accessible == 0, _owned(table, kind, instances),
-                   or_(orphan, table.arr_instance_id.in_(live)) if live else orphan)
+            select(
+                table.arr_instance_id,
+                func.count().label("folders"),
+                func.min(table.path).label("example"),
+            )
+            .where(
+                table.accessible == 0,
+                _owned(table, kind, instances),
+                or_(orphan, table.arr_instance_id.in_(live)) if live else orphan,
+            )
             .group_by(table.arr_instance_id)
             # Without an order the engine chooses which owners survive the
             # bound, and SQLite and PostgreSQL need not choose the same ones.
             .order_by(table.arr_instance_id)
-            .limit(ROOTFOLDER_GROUP_LIMIT)).all()
-        groups += [{"arr_instance_id": row.arr_instance_id, "folders": row.folders,
-                    "example": row.example} for row in rows]
+            .limit(ROOTFOLDER_GROUP_LIMIT)
+        ).all()
+        groups += [
+            {
+                "arr_instance_id": row.arr_instance_id,
+                "folders": row.folders,
+                "example": row.example,
+            }
+            for row in rows
+        ]
     return groups
 
 
@@ -1016,13 +1339,16 @@ def _provider_recovery(providers):
     only addresses some of them.
     """
     general = "Review provider status"
-    labels = {_PROVIDER_RECOVERY.get((item.get("reason") or "").strip(), general)
-              for item in providers}
+    labels = {
+        _PROVIDER_RECOVERY.get((item.get("reason") or "").strip(), general)
+        for item in providers
+    }
     return labels.pop() if len(labels) == 1 else general
 
 
 def _attention(instances):
     from app.get_providers import snapshot_throttled_providers
+
     items = []
     unknown_sources = []
 
@@ -1034,70 +1360,123 @@ def _attention(instances):
             if client["connected"]:
                 continue
             owner = client["arr_instance_id"]
-            name = _instance_name(instances, owner) or f"the default {client['kind'].title()}"
-            items.append({
-                "id": f"library_sync:{owner if owner is not None else client['kind']}",
-                "capability": "library_sync", "severity": "warning",
-                "scope": {"arr_instance_id": owner, "instance_name": _instance_name(instances, owner),
-                          "kind": client["kind"]},
-                "summary": f"Live sync for {name} is disconnected.",
-                "detail": "Other instances and subtitle downloads are unaffected.",
-                "freshness": "last_recorded_observation",
-                "recovery": {"label": f"Check {name}", "target": "/settings/connections"},
-            })
+            name = (
+                _instance_name(instances, owner)
+                or f"the default {client['kind'].title()}"
+            )
+            items.append(
+                {
+                    "id": f"library_sync:{owner if owner is not None else client['kind']}",
+                    "capability": "library_sync",
+                    "severity": "warning",
+                    "scope": {
+                        "arr_instance_id": owner,
+                        "instance_name": _instance_name(instances, owner),
+                        "kind": client["kind"],
+                    },
+                    "summary": f"Live sync for {name} is disconnected.",
+                    "detail": "Other instances and subtitle downloads are unaffected.",
+                    "freshness": "last_recorded_observation",
+                    "recovery": {
+                        "label": f"Check {name}",
+                        "target": "/settings/connections",
+                    },
+                }
+            )
 
     with _connection() as connection:
         for group in _inaccessible_rootfolders(connection, instances):
             owner = group["arr_instance_id"]
             name = _instance_name(instances, owner) or "an unnamed instance"
             folders = group["folders"]
-            items.append({
-                "id": f"library_paths:{owner}",
-                "capability": "library_paths", "severity": "warning",
-                "scope": {"arr_instance_id": owner, "instance_name": _instance_name(instances, owner),
-                          "folders": folders, "example": group["example"]},
-                "summary": (f"{folders} root folder is not reachable for {name}." if folders == 1
-                            else f"{folders} root folders are not reachable for {name}."),
-                "detail": "This is the last recorded check. Its age is unknown.",
-                "freshness": "last_recorded_observation",
-                "recovery": {"label": "Review path mapping", "target": "/settings/connections"},
-            })
+            items.append(
+                {
+                    "id": f"library_paths:{owner}",
+                    "capability": "library_paths",
+                    "severity": "warning",
+                    "scope": {
+                        "arr_instance_id": owner,
+                        "instance_name": _instance_name(instances, owner),
+                        "folders": folders,
+                        "example": group["example"],
+                    },
+                    "summary": (
+                        f"{folders} root folder is not reachable for {name}."
+                        if folders == 1
+                        else f"{folders} root folders are not reachable for {name}."
+                    ),
+                    "detail": "This is the last recorded check. Its age is unknown.",
+                    "freshness": "last_recorded_observation",
+                    "recovery": {
+                        "label": "Review path mapping",
+                        "target": "/settings/connections",
+                    },
+                }
+            )
 
     throttled = snapshot_throttled_providers()
     if throttled["providers"]:
         names = [item["provider"] for item in throttled["providers"]]
         total = throttled["enabled_count"]
         remaining = total - len(names)
-        others = ("Searches still use the other one." if remaining == 1 else
-                  f"Searches still use the other {remaining}." if remaining else
-                  "No other provider is enabled.")
-        items.append({
-            "id": "subtitle_providers", "capability": "subtitle_providers", "severity": "warning",
-            # The exact reasons stay in the machine-readable scope so nothing is
-            # lost, while the reader-facing detail stays free of identifiers.
-            "scope": {"providers": names, "alternatives": remaining > 0,
-                      "enabled_count": total,
-                      "reasons": {item["provider"]: (item["reason"] or "").strip()
-                                  for item in throttled["providers"]}},
-            "summary": (f"{len(names)} of {total} provider{'' if total == 1 else 's'} "
-                        f"{'is' if len(names) == 1 else 'are'} cooling down. " + others),
-            "detail": "; ".join(f"{item['provider']}: {_provider_reason(item['reason'])}"
-                                for item in throttled["providers"]),
-            "freshness": "live",
-            # Naming the actual problem, rather than repeating the destination
-            # the rail already offers under Local pages.
-            "recovery": {"label": _provider_recovery(throttled["providers"]),
-                         "target": "/system/providers"},
-        })
+        others = (
+            "Searches still use the other one."
+            if remaining == 1
+            else f"Searches still use the other {remaining}."
+            if remaining
+            else "No other provider is enabled."
+        )
+        items.append(
+            {
+                "id": "subtitle_providers",
+                "capability": "subtitle_providers",
+                "severity": "warning",
+                # The exact reasons stay in the machine-readable scope so nothing is
+                # lost, while the reader-facing detail stays free of identifiers.
+                "scope": {
+                    "providers": names,
+                    "alternatives": remaining > 0,
+                    "enabled_count": total,
+                    "reasons": {
+                        item["provider"]: (item["reason"] or "").strip()
+                        for item in throttled["providers"]
+                    },
+                },
+                "summary": (
+                    f"{len(names)} of {total} provider{'' if total == 1 else 's'} "
+                    f"{'is' if len(names) == 1 else 'are'} cooling down. " + others
+                ),
+                "detail": "; ".join(
+                    f"{item['provider']}: {_provider_reason(item['reason'])}"
+                    for item in throttled["providers"]
+                ),
+                "freshness": "live",
+                # Naming the actual problem, rather than repeating the destination
+                # the rail already offers under Local pages.
+                "recovery": {
+                    "label": _provider_recovery(throttled["providers"]),
+                    "target": "/system/providers",
+                },
+            }
+        )
 
-    return {"availability": "available", "observed_at": _iso(_now()),
-            "complete": not unknown_sources, "unknown_sources": unknown_sources,
-            "items": items}
+    return {
+        "availability": "available",
+        "observed_at": _iso(_now()),
+        "complete": not unknown_sources,
+        "unknown_sources": unknown_sources,
+        "items": items,
+    }
 
 
 def _unknown_attention():
-    return {"availability": "unknown", "observed_at": None, "complete": False,
-            "unknown_sources": ["attention"], "items": []}
+    return {
+        "availability": "unknown",
+        "observed_at": None,
+        "complete": False,
+        "unknown_sources": ["attention"],
+        "items": [],
+    }
 
 
 # -------------------------------------------------------------- onboarding
@@ -1111,14 +1490,20 @@ def _first_run(instances):
     single sign of prior configuration means this is not a first run.
     """
     from app.config import settings
+
     general = settings.general
-    return not (bool(general.setup_complete) or instances
-                or bool(general.use_sonarr) or bool(general.use_radarr)
-                or list(general.enabled_providers or []))
+    return not (
+        bool(general.setup_complete)
+        or instances
+        or bool(general.use_sonarr)
+        or bool(general.use_radarr)
+        or list(general.enabled_providers or [])
+    )
 
 
 def _onboarding(instances):
     from subtitles.tools.translate.availability import ai_translator_configured
+
     items = []
     if _first_run(instances):
         # The first-run guide is reachable from nowhere else once Discover is
@@ -1126,26 +1511,42 @@ def _onboarding(instances):
         # it is gone, and /setup is a hidden route. Offering it here keeps it
         # optional and keeps Discover the entry, which is what the spec asks
         # for, without stranding the wizard behind a typed URL.
-        items.append({"id": "first_run",
-                      "summary": "The first-run setup guide has not been used. "
-                                 "It is optional, and Settings covers the same ground.",
-                      "target": "/setup"})
+        items.append(
+            {
+                "id": "first_run",
+                "summary": "The first-run setup guide has not been used. "
+                "It is optional, and Settings covers the same ground.",
+                "target": "/setup",
+            }
+        )
     if not [entry for entry in instances.values() if entry["enabled"]]:
-        items.append({"id": "library",
-                      "summary": "No Sonarr or Radarr instance is connected yet. "
-                                 "Discover works without one.",
-                      "target": "/settings/connections"})
+        items.append(
+            {
+                "id": "library",
+                "summary": "No Sonarr or Radarr instance is connected yet. "
+                "Discover works without one.",
+                "target": "/settings/connections",
+            }
+        )
     # Whether an AI translator is set up, by the translation gate's own rule and
     # not by any one setting. The service URL ships non-empty, so keying off it
     # hid this item on the install it exists for, and the API key stays empty
     # when the sidecar holds its own. The wizard's Finish step reads the same
     # answer from the system status.
     if not ai_translator_configured():
-        items.append({"id": "translator",
-                      "summary": "The optional AI translator is not configured.",
-                      "target": "/settings/translator"})
-    return {"availability": "available", "observed_at": _iso(_now()), "complete": True,
-            "items": items}
+        items.append(
+            {
+                "id": "translator",
+                "summary": "The optional AI translator is not configured.",
+                "target": "/settings/translator",
+            }
+        )
+    return {
+        "availability": "available",
+        "observed_at": _iso(_now()),
+        "complete": True,
+        "items": items,
+    }
 
 
 # ------------------------------------------------------------------ result
@@ -1155,9 +1556,17 @@ def _state(activity_component, wanted, arrivals, attention, onboarding, instance
     components = (activity_component, wanted, attention, onboarding)
     if any(item["availability"] == "unknown" for item in components):
         return "unknown"
-    idle = not activity_component["running_count"] and not activity_component["queued_count"]
-    if (not instances and idle and not arrivals
-            and not wanted.get("requirements") and not wanted.get("unknown_media_count")):
+    idle = (
+        not activity_component["running_count"]
+        and not activity_component["queued_count"]
+    )
+    if (
+        not instances
+        and idle
+        and not arrivals
+        and not wanted.get("requirements")
+        and not wanted.get("unknown_media_count")
+    ):
         return "new_installation"
     if attention["items"]:
         return "degraded"
@@ -1197,12 +1606,18 @@ def get_summary():
         onboarding = _onboarding(instances)
     except Exception:
         logger.exception("Discover summary could not read optional setup state")
-        onboarding = {"availability": "unknown", "observed_at": None, "complete": False,
-                      "items": []}
+        onboarding = {
+            "availability": "unknown",
+            "observed_at": None,
+            "complete": False,
+            "items": [],
+        }
 
     return {
         "generated_at": _iso(_now()),
-        "state": _state(activity_component, wanted, arrivals, attention, onboarding, instances),
+        "state": _state(
+            activity_component, wanted, arrivals, attention, onboarding, instances
+        ),
         "query_budget": QUERY_BUDGET,
         "activity": activity_component,
         "wanted": wanted,

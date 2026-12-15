@@ -32,7 +32,7 @@ from app.config import settings
 
 # The type tag distinguishing editor stream tokens from the compat
 # endpoint's (whose tag is "s").
-TOKEN_TYPE = 'e'
+TOKEN_TYPE = "e"
 
 # Lifetime rule: the media's full duration plus 30 minutes, at least one
 # hour, at most 12 hours, and 4 hours when the duration is unknown. Slower
@@ -48,7 +48,7 @@ LIFETIME_DURATION_MARGIN_SECONDS = 30 * 60
 # a fresh token would already sit inside the expiry margin the editor's
 # waiting handler reacts to, and every reset would mint and reset again, in
 # a loop. It is not a setting and is not documented for users.
-_OVERRIDE_ENV = 'BAZARR_EDITOR_STREAM_TOKEN_MAX_SECONDS'
+_OVERRIDE_ENV = "BAZARR_EDITOR_STREAM_TOKEN_MAX_SECONDS"
 _OVERRIDE_MIN_SECONDS = 180
 
 # Created once per process at import, never persisted or logged.
@@ -57,7 +57,7 @@ _SECRET = secrets.token_bytes(32)
 
 def _signing_key():
     """The HMAC key: the per-process secret bound to the current API key."""
-    apikey = str(settings.auth.apikey or '')
+    apikey = str(settings.auth.apikey or "")
     return hmac.new(_SECRET, apikey.encode(), hashlib.sha256).digest()
 
 
@@ -91,7 +91,15 @@ def stream_token_lifetime(duration_seconds=None):
     return lifetime
 
 
-def mint_stream_token(media_type, media_id, arr_instance_id, audio_track, lifetime_seconds, *, source_scope=None):
+def mint_stream_token(
+    media_type,
+    media_id,
+    arr_instance_id,
+    audio_track,
+    lifetime_seconds,
+    *,
+    source_scope=None,
+):
     """Mint a token binding one media item, arr instance and audio track.
 
     The start time and the player parameter are not bound, so a new
@@ -101,18 +109,18 @@ def mint_stream_token(media_type, media_id, arr_instance_id, audio_track, lifeti
     formatter redacts only apikey values.
     """
     payload = {
-        'k': TOKEN_TYPE,
-        'm': media_type,
-        'i': int(media_id),
-        'a': None if arr_instance_id is None else int(arr_instance_id),
-        't': int(audio_track),
-        'e': int(time.time()) + int(lifetime_seconds),
+        "k": TOKEN_TYPE,
+        "m": media_type,
+        "i": int(media_id),
+        "a": None if arr_instance_id is None else int(arr_instance_id),
+        "t": int(audio_track),
+        "e": int(time.time()) + int(lifetime_seconds),
     }
     if source_scope is not None:
-        payload['s'] = source_scope
-    p_bytes = json.dumps(payload, sort_keys=True, separators=(',', ':')).encode()
+        payload["s"] = source_scope
+    p_bytes = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
     sig = hmac.new(_signing_key(), p_bytes, hashlib.sha256).digest()
-    return base64.urlsafe_b64encode(p_bytes + b'.' + sig).decode().rstrip('=')
+    return base64.urlsafe_b64encode(p_bytes + b"." + sig).decode().rstrip("=")
 
 
 def parse_stream_token(token):
@@ -125,9 +133,9 @@ def parse_stream_token(token):
     if not token or not isinstance(token, str):
         return None
     try:
-        padded = token + ('=' * (-len(token) % 4))
+        padded = token + ("=" * (-len(token) % 4))
         raw = base64.urlsafe_b64decode(padded.encode())
-        if len(raw) < 33 or raw[-33:-32] != b'.':
+        if len(raw) < 33 or raw[-33:-32] != b".":
             return None
         p_bytes, sig = raw[:-33], raw[-32:]
     except Exception:
@@ -139,9 +147,9 @@ def parse_stream_token(token):
         payload = json.loads(p_bytes)
     except ValueError:
         return None
-    if payload.get('k') != TOKEN_TYPE:
+    if payload.get("k") != TOKEN_TYPE:
         return None
-    if int(payload.get('e', 0)) < int(time.time()):
+    if int(payload.get("e", 0)) < int(time.time()):
         return None
     return payload
 
@@ -157,13 +165,14 @@ def verify_stream_token(token, media_type, media_id, arr_instance_id, audio_trac
     if payload is None:
         return False
     try:
-        minted_instance = payload.get('a')
+        minted_instance = payload.get("a")
         scope_instance = None if arr_instance_id is None else int(arr_instance_id)
         return (
-            payload.get('m') == media_type
-            and int(payload.get('i')) == int(media_id)
-            and (None if minted_instance is None else int(minted_instance)) == scope_instance
-            and int(payload.get('t')) == int(audio_track)
+            payload.get("m") == media_type
+            and int(payload.get("i")) == int(media_id)
+            and (None if minted_instance is None else int(minted_instance))
+            == scope_instance
+            and int(payload.get("t")) == int(audio_track)
         )
     except (TypeError, ValueError):
         return False

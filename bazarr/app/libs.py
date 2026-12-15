@@ -5,8 +5,10 @@ import sys
 
 
 def set_libs():
-    sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(__file__)), '../custom_libs/'))
-    sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(__file__)), '../'))
+    sys.path.insert(
+        0, os.path.join(os.path.dirname(os.path.dirname(__file__)), "../custom_libs/")
+    )
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(__file__)), "../"))
     # The second entry puts the repository root on the path, which is what makes
     # ``import bazarr.<x>`` resolvable alongside the plain ``<x>`` this process
     # already uses. It was added so queued jobs could be imported, back when

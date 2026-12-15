@@ -23,7 +23,8 @@ class _SpySession:
 
     def get(self, url, timeout=None, verify=None, headers=None):
         self.calls.append(
-            {"url": url, "timeout": timeout, "verify": verify, "headers": headers})
+            {"url": url, "timeout": timeout, "verify": verify, "headers": headers}
+        )
         return _Resp()
 
 
@@ -32,10 +33,16 @@ def _mirror_client(http_get, api_key="KEY"):
     from arr_instances.client import ArrClient
 
     return ArrClient(
-        kind="radarr", ip=settings.radarr.ip, port=settings.radarr.port,
-        base_url=settings.radarr.base_url, ssl=settings.radarr.ssl,
-        verify_ssl=get_ssl_verify("radarr"), api_key=api_key,
-        http_timeout=settings.radarr.http_timeout, http_get=http_get)
+        kind="radarr",
+        ip=settings.radarr.ip,
+        port=settings.radarr.port,
+        base_url=settings.radarr.base_url,
+        ssl=settings.radarr.ssl,
+        verify_ssl=get_ssl_verify("radarr"),
+        api_key=api_key,
+        http_timeout=settings.radarr.http_timeout,
+        http_get=http_get,
+    )
 
 
 def test_get_movies_client_path_targets_v3(monkeypatch):

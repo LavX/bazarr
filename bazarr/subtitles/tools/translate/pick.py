@@ -6,17 +6,18 @@ it is: a connection's id as it is, or an engine's id as its negative. Engines an
 so the two never meet, and the record needs no field of its own for an engine. This module is the only place that
 knows the encoding. It is pure, so every caller can use it with the new translator off.
 """
+
 from __future__ import annotations
 
 import threading
 
-BOTH = 'Pick a back end or an engine, not both.'
+BOTH = "Pick a back end or an engine, not both."
 
 
 def _id(value, name):
     # A sign is what tells the two kinds apart in the record, so an id below 1 must never get that far.
     if isinstance(value, bool) or not isinstance(value, int) or value < 1:
-        raise ValueError(f'{name} must be a whole number of 1 or more')
+        raise ValueError(f"{name} must be a whole number of 1 or more")
     return value
 
 
@@ -28,20 +29,22 @@ def pin_value(connection_id=None, engine_id=None):
     if connection_id is not None and engine_id is not None:
         raise ValueError(BOTH)
     if connection_id is not None:
-        return _id(connection_id, 'connection_id')
+        return _id(connection_id, "connection_id")
     if engine_id is not None:
-        return -_id(engine_id, 'engine_id')
+        return -_id(engine_id, "engine_id")
     return None
 
 
 def split_pin(pin):
     """``("engine", id)`` or ``("connection", id)`` for a value ``pin_value`` made."""
-    return ('engine', -pin) if pin < 0 else ('connection', pin)
+    return ("engine", -pin) if pin < 0 else ("connection", pin)
 
 
-SWITCHED_OFF_REASON = 'pick_switched_off'
-SWITCHED_OFF = ('The new translator was switched off while this translation waited, so the back end or engine '
-                'you picked was not used. Translate again once it is back on.')
+SWITCHED_OFF_REASON = "pick_switched_off"
+SWITCHED_OFF = (
+    "The new translator was switched off while this translation waited, so the back end or engine "
+    "you picked was not used. Translate again once it is back on."
+)
 
 # The requests whose queued job carries a pick, so a job that finds the new translator switched off can say so
 # instead of running on the old one without the pick. They are kept by the request's own key (its source and
@@ -65,7 +68,7 @@ def expect() -> None:
 
 def expecting() -> bool:
     """Whether the request this thread is making has just recorded a pick."""
-    return getattr(_local, 'expected', False)
+    return getattr(_local, "expected", False)
 
 
 def forget_expected() -> None:
@@ -87,7 +90,7 @@ def bind(key, queue_job_id=None) -> None:
     request with no pick never takes a picked job's guard away: when the queue handed back a picked job's own id
     the guard stays, and when it made another job the pair's note is replaced (that job runs on its own).
     """
-    expected = getattr(_local, 'expected', False)
+    expected = getattr(_local, "expected", False)
     _local.expected = False
     if expected:
         _remember(_noted, key)

@@ -10,6 +10,7 @@
  * suite grows a seeded-library run; the body below is that run's test.
  */
 import { expect, test } from "@e2e/fixtures";
+import { expectAccessible } from "@e2e/lib/a11y";
 import { appPath } from "@e2e/lib/base";
 import { enabledArrKinds, movies } from "@e2e/lib/library";
 import { skipWhatsNew } from "@e2e/lib/whatsNew";
@@ -72,6 +73,7 @@ test.describe("manual search", { tag: ["@library", "@live"] }, () => {
     await page.getByRole("button", { name: "Manual Search" }).click();
     const dialog = page.getByRole("dialog", { name: "Search Subtitles" });
     await expect(dialog).toBeVisible();
+    await expectAccessible(page, { label: "Manual Search modal" });
     // The modal names the file it searches for.
     await expect(dialog.getByText(movie.path, { exact: false })).toBeVisible();
 

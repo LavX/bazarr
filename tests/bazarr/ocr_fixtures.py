@@ -26,7 +26,11 @@ _ODS_CHUNK = 0xFFFF - 11  # segment payload limit minus the ODS header fields
 # decoder treats as fully transparent.
 # FAINT is all but invisible: a cue drawn with it is on screen and empty.
 WHITE, BLACK, FAINT = 1, 2, 3
-_PALETTE = {WHITE: (235, 128, 128, 255), BLACK: (16, 128, 128, 255), FAINT: (16, 128, 128, 1)}
+_PALETTE = {
+    WHITE: (235, 128, 128, 255),
+    BLACK: (16, 128, 128, 255),
+    FAINT: (16, 128, 128, 1),
+}
 
 
 def _segment(kind, payload, pts_ms):
@@ -48,10 +52,17 @@ def encode_rle(rows):
             if colour != 0 and length < 3:
                 out += bytes([colour]) * length
             elif colour == 0:
-                out += bytes([0, length]) if length < 64 else bytes([0, 0x40 | (length >> 8), length & 0xFF])
+                out += (
+                    bytes([0, length])
+                    if length < 64
+                    else bytes([0, 0x40 | (length >> 8), length & 0xFF])
+                )
             else:
-                out += (bytes([0, 0x80 | length, colour]) if length < 64
-                        else bytes([0, 0xC0 | (length >> 8), length & 0xFF, colour]))
+                out += (
+                    bytes([0, 0x80 | length, colour])
+                    if length < 64
+                    else bytes([0, 0xC0 | (length >> 8), length & 0xFF, colour])
+                )
             i = j
         out += b"\x00\x00"
     return bytes(out)
@@ -63,15 +74,21 @@ def _display_set(canvas, number, pts_ms, obj=None):
         # A clear: a composition with no objects over the same window.
         pcs = struct.pack(">HHBHBBBB", width, height, 0x10, number, 0x00, 0, 0, 0)
         wds = struct.pack(">BBHHHH", 1, 0, 0, 0, width, height)
-        return _segment(_PCS, pcs, pts_ms) + _segment(_WDS, wds, pts_ms) + _segment(_END, b"", pts_ms)
+        return (
+            _segment(_PCS, pcs, pts_ms)
+            + _segment(_WDS, wds, pts_ms)
+            + _segment(_END, b"", pts_ms)
+        )
     x, y, rows = obj
     obj_w, obj_h = len(rows[0]), len(rows)
     pcs = struct.pack(">HHBHBBBB", width, height, 0x10, number, 0x80, 0, 0, 1)
     pcs += struct.pack(">HBBHH", 0, 0, 0, x, y)
     wds = struct.pack(">BBHHHH", 1, 0, x, y, obj_w, obj_h)
-    pds = struct.pack(">BB", 0, 0) + b"".join(struct.pack(">BBBBB", i, *v) for i, v in _PALETTE.items())
+    pds = struct.pack(">BB", 0, 0) + b"".join(
+        struct.pack(">BBBBB", i, *v) for i, v in _PALETTE.items()
+    )
     data = struct.pack(">HH", obj_w, obj_h) + encode_rle(rows)
-    chunks = [data[k:k + _ODS_CHUNK] for k in range(0, len(data), _ODS_CHUNK)]
+    chunks = [data[k : k + _ODS_CHUNK] for k in range(0, len(data), _ODS_CHUNK)]
     ods = b""
     for index, chunk in enumerate(chunks):
         flag = (0x80 if index == 0 else 0) | (0x40 if index == len(chunks) - 1 else 0)
@@ -79,8 +96,13 @@ def _display_set(canvas, number, pts_ms, obj=None):
         if index == 0:
             header += struct.pack(">I", len(data))[1:]
         ods += _segment(_ODS, header + chunk, pts_ms)
-    return (_segment(_PCS, pcs, pts_ms) + _segment(_WDS, wds, pts_ms) + _segment(_PDS, pds, pts_ms)
-            + ods + _segment(_END, b"", pts_ms))
+    return (
+        _segment(_PCS, pcs, pts_ms)
+        + _segment(_WDS, wds, pts_ms)
+        + _segment(_PDS, pds, pts_ms)
+        + ods
+        + _segment(_END, b"", pts_ms)
+    )
 
 
 def build_sup(canvas, cues):
@@ -102,10 +124,13 @@ def box_rows(width, height, colour=WHITE):
 def text_rows(text, font_path, size, stroke=3):
     """Render ``text`` white with a black outline and quantise it to the palette."""
     from PIL import Image, ImageDraw, ImageFont
+
     font = ImageFont.truetype(font_path, size)
     lines = text.split("\n")
     probe = ImageDraw.Draw(Image.new("L", (1, 1)))
-    boxes = [probe.textbbox((0, 0), line, font=font, stroke_width=stroke) for line in lines]
+    boxes = [
+        probe.textbbox((0, 0), line, font=font, stroke_width=stroke) for line in lines
+    ]
     line_h = max(b[3] - b[1] for b in boxes) + 8
     width = max(b[2] - b[0] for b in boxes) + 2 * stroke + 8
     height = line_h * len(lines) + 2 * stroke
@@ -113,7 +138,9 @@ def text_rows(text, font_path, size, stroke=3):
     outline = Image.new("L", (width, height), 0)
     for index, (line, box) in enumerate(zip(lines, boxes)):
         at = (stroke + 4 - box[0], stroke + index * line_h - box[1])
-        ImageDraw.Draw(outline).text(at, line, font=font, fill=255, stroke_width=stroke, stroke_fill=255)
+        ImageDraw.Draw(outline).text(
+            at, line, font=font, fill=255, stroke_width=stroke, stroke_fill=255
+        )
         ImageDraw.Draw(fill).text(at, line, font=font, fill=255)
     rows = []
     for y in range(height):
@@ -175,8 +202,19 @@ def mux_mkv(ffmpeg, output, subtitles, seconds=13):
 
     # -copyts keeps each cue at its own time; without it ffmpeg would move every
     # input to start at zero, and a .sup starts at its first cue.
-    command = [ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-copyts",
-               "-f", "lavfi", "-i", f"color=c=black:s=64x64:r=5:d={seconds}"]
+    command = [
+        ffmpeg,
+        "-nostdin",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-y",
+        "-copyts",
+        "-f",
+        "lavfi",
+        "-i",
+        f"color=c=black:s=64x64:r=5:d={seconds}",
+    ]
     for source, _, _ in subtitles:
         # PGS closes a cue with a separate empty display set; a re-encode to
         # dvdsub only carries the end time when the decoder folds it in.
@@ -186,7 +224,12 @@ def mux_mkv(ffmpeg, output, subtitles, seconds=13):
         command += ["-map", f"{index + 1}:s"]
     command += ["-c:v", "mpeg4"]
     for index, (_, codec, language) in enumerate(subtitles):
-        command += [f"-c:s:{index}", codec, f"-metadata:s:s:{index}", f"language={language}"]
+        command += [
+            f"-c:s:{index}",
+            codec,
+            f"-metadata:s:s:{index}",
+            f"language={language}",
+        ]
     command.append(output)
     subprocess.run(command, check=True, capture_output=True)
     return output
@@ -195,7 +238,9 @@ def mux_mkv(ffmpeg, output, subtitles, seconds=13):
 def main(argv=None):
     import argparse
 
-    parser = argparse.ArgumentParser(description="Regenerate the committed OCR .sup fixtures.")
+    parser = argparse.ArgumentParser(
+        description="Regenerate the committed OCR .sup fixtures."
+    )
     parser.add_argument("--font", required=True, help="path to DejaVuSans.ttf")
     options = parser.parse_args(argv)
     os.makedirs(FIXTURES, exist_ok=True)

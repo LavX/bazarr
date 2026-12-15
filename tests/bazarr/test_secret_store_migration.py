@@ -6,6 +6,7 @@ decrypter. Auto-migration end-to-end (load plaintext config -> live
 plaintext memory -> persist as ciphertext -> reload -> decrypt back) is
 covered in commit 5's test_secret_store_e2e.py.
 """
+
 from unittest.mock import patch  # noqa: F401
 
 import pytest
@@ -171,36 +172,38 @@ class _FakeSettings:
 
 def test_decrypt_settings_in_place_decrypts_encrypted_values():
     encrypted_apikey = encrypt_secret("real-sonarr-key")
-    settings = _FakeSettings({
-        "sonarr": {"apikey": encrypted_apikey, "url": "http://x"},
-        "radarr": {"apikey": "radarr-plain-already"},
-        "translator": {"gemini_keys": [encrypt_secret("g1"), "g2-plain"]},
-        "general": {},
-        "auth": {},
-        "compat_endpoint": {},
-        "plex": {},
-        "jellyfin": {},
-        "proxy": {},
-        "postgresql": {},
-        "opensubtitles": {},
-        "opensubtitlescom": {},
-        "addic7ed": {},
-        "legendasdivx": {},
-        "legendasnet": {},
-        "deathbycaptcha": {},
-        "napisy24": {},
-        "titlovi": {},
-        "titulky": {},
-        "karagarga": {},
-        "assrt": {},
-        "betaseries": {},
-        "jimaku": {},
-        "subdl": {},
-        "subsource": {},
-        "subx": {},
-        "subsro": {},
-        "omdb": {},
-    })
+    settings = _FakeSettings(
+        {
+            "sonarr": {"apikey": encrypted_apikey, "url": "http://x"},
+            "radarr": {"apikey": "radarr-plain-already"},
+            "translator": {"gemini_keys": [encrypt_secret("g1"), "g2-plain"]},
+            "general": {},
+            "auth": {},
+            "compat_endpoint": {},
+            "plex": {},
+            "jellyfin": {},
+            "proxy": {},
+            "postgresql": {},
+            "opensubtitles": {},
+            "opensubtitlescom": {},
+            "addic7ed": {},
+            "legendasdivx": {},
+            "legendasnet": {},
+            "deathbycaptcha": {},
+            "napisy24": {},
+            "titlovi": {},
+            "titulky": {},
+            "karagarga": {},
+            "assrt": {},
+            "betaseries": {},
+            "jimaku": {},
+            "subdl": {},
+            "subsource": {},
+            "subx": {},
+            "subsro": {},
+            "omdb": {},
+        }
+    )
     decrypt_settings_in_place(settings)
     assert settings.sonarr.apikey == "real-sonarr-key"
     assert settings.radarr.apikey == "radarr-plain-already"
@@ -216,17 +219,38 @@ def test_decrypt_settings_in_place_tolerates_bad_cipher_per_field(caplog):
 
     bad = SECRET_MARKER_PREFIX + "tampered-payload"
     good = encrypt_secret("good-key")
-    settings = _FakeSettings({
-        "sonarr": {"apikey": bad},
-        "radarr": {"apikey": good},
-        "general": {}, "auth": {}, "compat_endpoint": {}, "plex": {},
-        "jellyfin": {}, "translator": {}, "proxy": {}, "postgresql": {},
-        "opensubtitles": {}, "opensubtitlescom": {}, "addic7ed": {},
-        "legendasdivx": {}, "legendasnet": {},
-        "deathbycaptcha": {}, "napisy24": {}, "titlovi": {}, "titulky": {},
-        "karagarga": {}, "assrt": {}, "betaseries": {}, "jimaku": {},
-        "subdl": {}, "subsource": {}, "subx": {}, "subsro": {}, "omdb": {},
-    })
+    settings = _FakeSettings(
+        {
+            "sonarr": {"apikey": bad},
+            "radarr": {"apikey": good},
+            "general": {},
+            "auth": {},
+            "compat_endpoint": {},
+            "plex": {},
+            "jellyfin": {},
+            "translator": {},
+            "proxy": {},
+            "postgresql": {},
+            "opensubtitles": {},
+            "opensubtitlescom": {},
+            "addic7ed": {},
+            "legendasdivx": {},
+            "legendasnet": {},
+            "deathbycaptcha": {},
+            "napisy24": {},
+            "titlovi": {},
+            "titulky": {},
+            "karagarga": {},
+            "assrt": {},
+            "betaseries": {},
+            "jimaku": {},
+            "subdl": {},
+            "subsource": {},
+            "subx": {},
+            "subsro": {},
+            "omdb": {},
+        }
+    )
     with caplog.at_level("ERROR"):
         decrypt_settings_in_place(settings)
     assert settings.radarr.apikey == "good-key"
@@ -241,11 +265,13 @@ def test_decrypt_settings_in_place_tolerates_bad_cipher_per_field(caplog):
 
     assert decrypt_failure_paths() == {"sonarr.apikey"}
     issues = decrypt_failure_issues()
-    assert issues == [{
-        "object": "sonarr.apikey",
-        "issue": "The stored credential could not be decrypted (the master key may have "
-                 "changed). Re-enter this credential in Settings and save.",
-    }]
+    assert issues == [
+        {
+            "object": "sonarr.apikey",
+            "issue": "The stored credential could not be decrypted (the master key may have "
+            "changed). Re-enter this credential in Settings and save.",
+        }
+    ]
     assert "tampered-payload" not in json.dumps(issues)
     # The error log must NOT include the value either, and not the section
     # either: the failure is nameless in the log so nothing about it can be
@@ -263,17 +289,38 @@ def test_failed_decrypt_ciphertext_survives_a_save_that_keeps_it_empty():
 
     bad = SECRET_MARKER_PREFIX + "tampered-payload"
     good = encrypt_secret("good-key")
-    settings = _FakeSettings({
-        "sonarr": {"apikey": bad},
-        "radarr": {"apikey": good},
-        "general": {}, "auth": {}, "compat_endpoint": {}, "plex": {},
-        "jellyfin": {}, "translator": {}, "proxy": {}, "postgresql": {},
-        "opensubtitles": {}, "opensubtitlescom": {}, "addic7ed": {},
-        "legendasdivx": {}, "legendasnet": {},
-        "deathbycaptcha": {}, "napisy24": {}, "titlovi": {}, "titulky": {},
-        "karagarga": {}, "assrt": {}, "betaseries": {}, "jimaku": {},
-        "subdl": {}, "subsource": {}, "subx": {}, "subsro": {}, "omdb": {},
-    })
+    settings = _FakeSettings(
+        {
+            "sonarr": {"apikey": bad},
+            "radarr": {"apikey": good},
+            "general": {},
+            "auth": {},
+            "compat_endpoint": {},
+            "plex": {},
+            "jellyfin": {},
+            "translator": {},
+            "proxy": {},
+            "postgresql": {},
+            "opensubtitles": {},
+            "opensubtitlescom": {},
+            "addic7ed": {},
+            "legendasdivx": {},
+            "legendasnet": {},
+            "deathbycaptcha": {},
+            "napisy24": {},
+            "titlovi": {},
+            "titulky": {},
+            "karagarga": {},
+            "assrt": {},
+            "betaseries": {},
+            "jimaku": {},
+            "subdl": {},
+            "subsource": {},
+            "subx": {},
+            "subsro": {},
+            "omdb": {},
+        }
+    )
     decrypt_settings_in_place(settings)
 
     on_disk = {"sonarr": {"apikey": bad}, "radarr": {"apikey": good}, "general": {}}
@@ -308,14 +355,18 @@ def plugin_secret_paths():
     registry.reset_plugin_secret_paths(saved)
 
 
-def test_plugin_secret_path_is_encrypted_on_write_and_on_first_boot(plugin_secret_paths):
+def test_plugin_secret_path_is_encrypted_on_write_and_on_first_boot(
+    plugin_secret_paths,
+):
     """A registered plugin secret is encrypted at rest like a built-in
     credential, detected as plaintext before the first rewrite, and
     decrypted back into the live settings on boot."""
     from secret_store.migration import has_plaintext_secrets_on_disk
 
     plaintext_dict = {
-        "general": {"secrets_encryption_key": "test-master-key-not-secret-but-stable-for-tests"},
+        "general": {
+            "secrets_encryption_key": "test-master-key-not-secret-but-stable-for-tests"
+        },
         "smokehub": {"api_token": "unit-plugin-token", "region": "eu"},
         "subsource": {"api_key": "unit-plugin-key"},
     }
@@ -324,7 +375,9 @@ def test_plugin_secret_path_is_encrypted_on_write_and_on_first_boot(plugin_secre
     # than riding on a static tier member.
     assert has_plaintext_secrets_on_disk(_FakeSettings(plaintext_dict)) is False
 
-    plugin_secret_paths.reset_plugin_secret_paths({"smokehub.api_token", "subsource.api_key"})
+    plugin_secret_paths.reset_plugin_secret_paths(
+        {"smokehub.api_token", "subsource.api_key"}
+    )
     # Plaintext plugin secrets are seen before any rewrite happens.
     assert has_plaintext_secrets_on_disk(_FakeSettings(plaintext_dict)) is True
 
@@ -336,10 +389,12 @@ def test_plugin_secret_path_is_encrypted_on_write_and_on_first_boot(plugin_secre
     assert out["smokehub"]["region"] == "eu"
 
     # Reboot: ciphertext on disk decrypts back to plaintext in memory.
-    settings = _FakeSettings({
-        "smokehub": dict(out["smokehub"]),
-        "subsource": dict(out["subsource"]),
-    })
+    settings = _FakeSettings(
+        {
+            "smokehub": dict(out["smokehub"]),
+            "subsource": dict(out["subsource"]),
+        }
+    )
     decrypt_settings_in_place(settings)
     assert settings.smokehub.api_token == "unit-plugin-token"
     assert settings.subsource.api_key == "unit-plugin-key"
@@ -349,7 +404,9 @@ def test_plugin_secret_path_is_encrypted_on_write_and_on_first_boot(plugin_secre
     assert decrypt_settings_dict(out) == plaintext_dict
 
 
-def test_a_collection_at_a_registered_secret_path_refuses_the_rewrite(plugin_secret_paths):
+def test_a_collection_at_a_registered_secret_path_refuses_the_rewrite(
+    plugin_secret_paths,
+):
     """A list or a dictionary an earlier write left at a registered secret
     path in the settings can be neither encrypted at rest nor covered, so
     the plaintext detection flags it and the encryption refuses rather than
@@ -360,10 +417,14 @@ def test_a_collection_at_a_registered_secret_path_refuses_the_rewrite(plugin_sec
     from secret_store.migration import has_plaintext_secrets_on_disk
 
     plugin_secret_paths.reset_plugin_secret_paths({"smokehub.api_token"})
-    settings = _FakeSettings({
-        "smokehub": {"api_token": ["unit-legacy-token-a", "unit-legacy-token-b"],
-                     "region": "eu"},
-    })
+    settings = _FakeSettings(
+        {
+            "smokehub": {
+                "api_token": ["unit-legacy-token-a", "unit-legacy-token-b"],
+                "region": "eu",
+            },
+        }
+    )
 
     # The collection is seen as a credential the rewrite cannot converge on,
     # not skipped as a shape the tiers do not know.
@@ -371,10 +432,14 @@ def test_a_collection_at_a_registered_secret_path_refuses_the_rewrite(plugin_sec
 
     # The rewrite refuses rather than write the credential in the clear.
     with pytest.raises(ValueError):
-        encrypt_settings_dict({
-            "smokehub": dict(settings.smokehub),
-            "general": {"secrets_encryption_key": "test-master-key-not-secret-but-stable-for-tests"},
-        })
+        encrypt_settings_dict(
+            {
+                "smokehub": dict(settings.smokehub),
+                "general": {
+                    "secrets_encryption_key": "test-master-key-not-secret-but-stable-for-tests"
+                },
+            }
+        )
 
     # An empty collection is not a credential: empty stays empty, and the
     # rewrite carries it through untouched.
@@ -390,9 +455,11 @@ def test_plugin_secret_decrypt_failure_withholds_the_value(plugin_secret_paths):
     plugin_secret_paths.reset_plugin_secret_paths({"smokehub.api_token"})
 
     bad = SECRET_MARKER_PREFIX + "tampered-payload"
-    settings = _FakeSettings({
-        "smokehub": {"api_token": bad, "region": "eu"},
-    })
+    settings = _FakeSettings(
+        {
+            "smokehub": {"api_token": bad, "region": "eu"},
+        }
+    )
     decrypt_settings_in_place(settings)
     assert settings.smokehub.api_token == ""
     assert settings.smokehub.region == "eu"
@@ -481,7 +548,8 @@ def test_partial_list_failure_keeps_the_failed_element_ciphertext():
     clear_decrypt_failure_path("translator.gemini_keys")
     preserve_recoverable_ciphertexts(payload, replaced, on_disk)
     assert payload["translator"]["gemini_keys"] == [
-        payload["translator"]["gemini_keys"][0]]
+        payload["translator"]["gemini_keys"][0]
+    ]
 
     # Every element failing is the empty-list case: the whole on-disk list
     # is kept for the same reason.
@@ -493,7 +561,9 @@ def test_partial_list_failure_keeps_the_failed_element_ciphertext():
     assert settings.translator.gemini_keys == []
     live = {"translator": {"gemini_keys": []}, "general": {}}
     payload = encrypt_settings_dict(live)
-    preserve_recoverable_ciphertexts(payload, live, {"translator": {"gemini_keys": [bad]}})
+    preserve_recoverable_ciphertexts(
+        payload, live, {"translator": {"gemini_keys": [bad]}}
+    )
     assert payload["translator"]["gemini_keys"] == [bad]
 
 
@@ -502,11 +572,13 @@ def test_partial_list_failure_keeps_the_failed_element_ciphertext():
 
 def decrypt_secret_value(value):
     from secret_store.crypto import decrypt_secret
+
     return decrypt_secret(value)
 
 
 def test_a_coerced_boolean_is_stored_as_the_lowercase_text_it_was_typed(
-        plugin_secret_paths):
+    plugin_secret_paths,
+):
     """A boolean left at a registered path by an older save is the text the
     user typed, not Python's capitalized repr: "true" and "false" round-trip
     through the settings write path, while "True" would decrypt as something
@@ -515,7 +587,8 @@ def test_a_coerced_boolean_is_stored_as_the_lowercase_text_it_was_typed(
     from secret_store.migration import has_plaintext_secrets_on_disk
 
     plugin_secret_paths.reset_plugin_secret_paths(
-        {"coercedhub.flag", "coercedhub.off", "coercedhub.token"})
+        {"coercedhub.flag", "coercedhub.off", "coercedhub.token"}
+    )
     live = _FakeSettings({"coercedhub": {"flag": True, "off": False, "token": 50}})
 
     assert has_plaintext_secrets_on_disk(live) is True
@@ -537,7 +610,8 @@ def test_a_coerced_boolean_is_stored_as_the_lowercase_text_it_was_typed(
 
 
 def test_a_manifest_declared_boolean_secret_field_keeps_its_toggle(
-        tmp_path, monkeypatch, plugin_secret_paths):
+    tmp_path, monkeypatch, plugin_secret_paths
+):
     """A manifest may mark a boolean property secret. The stored False is
     the toggle's value, not a typed token: it is not flagged as plaintext,
     not stringified (a truthy "False" is not what anybody stored), not
@@ -548,18 +622,28 @@ def test_a_manifest_declared_boolean_secret_field_keeps_its_toggle(
 
     state_file = tmp_path / "provider_hub" / "state.json"
     state_file.parent.mkdir(parents=True)
-    state_file.write_text(json.dumps({"installations": {
-        "flaghub": {
-            "provider_id": "flaghub",
-            "state": "active",
-            "active_version": "1.0.0",
-            "manifest": {
-                "provider_id": "flaghub",
-                "config_schema": {"properties": {
-                    "use_solver": {"type": "boolean", "secret": True}}},
-            },
-        },
-    }}), encoding="utf-8")
+    state_file.write_text(
+        json.dumps(
+            {
+                "installations": {
+                    "flaghub": {
+                        "provider_id": "flaghub",
+                        "state": "active",
+                        "active_version": "1.0.0",
+                        "manifest": {
+                            "provider_id": "flaghub",
+                            "config_schema": {
+                                "properties": {
+                                    "use_solver": {"type": "boolean", "secret": True}
+                                }
+                            },
+                        },
+                    },
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
     monkeypatch.setenv("BAZARR_PROVIDER_HUB_STATE", str(state_file))
 
     plugin_secret_paths.reset_plugin_secret_paths({"flaghub.use_solver"})
@@ -578,12 +662,14 @@ def test_a_manifest_declared_boolean_secret_field_keeps_its_toggle(
     # coerced token again and keeps the usual covering.
     state_file.write_text(json.dumps({"installations": {}}), encoding="utf-8")
     from secret_store import registry
+
     registry._BOOLEAN_SECRET_CACHE["key"] = None
     assert has_plaintext_secrets_on_disk(live) is True
 
 
 def test_a_boolean_field_keeps_its_toggle_after_the_secret_flag_is_dropped(
-        tmp_path, monkeypatch, plugin_secret_paths):
+    tmp_path, monkeypatch, plugin_secret_paths
+):
     """A version may mark a boolean field secret and a later one drop the
     flag while keeping the field boolean. The path the earlier version
     registered never leaves the persisted registry, and the toggle rule
@@ -599,23 +685,31 @@ def test_a_boolean_field_keeps_its_toggle_after_the_secret_flag_is_dropped(
     state_file.parent.mkdir(parents=True)
     # The path persisted when version 1 marked the field secret; version 2
     # is active now and declares the same field boolean without the flag.
-    state_file.write_text(json.dumps({
-        "plugin_secret_paths": ["flaghub.use_solver"],
-        "installations": {
-            "flaghub": {
-                "provider_id": "flaghub",
-                "state": "active",
-                "active_version": "2.0.0",
-                "manifest": {
-                    "provider_id": "flaghub",
-                    "version": "2.0.0",
-                    "config_schema": {"properties": {
-                        "use_solver": {"type": "boolean"},
-                        "region": {"type": "string"}}},
+    state_file.write_text(
+        json.dumps(
+            {
+                "plugin_secret_paths": ["flaghub.use_solver"],
+                "installations": {
+                    "flaghub": {
+                        "provider_id": "flaghub",
+                        "state": "active",
+                        "active_version": "2.0.0",
+                        "manifest": {
+                            "provider_id": "flaghub",
+                            "version": "2.0.0",
+                            "config_schema": {
+                                "properties": {
+                                    "use_solver": {"type": "boolean"},
+                                    "region": {"type": "string"},
+                                }
+                            },
+                        },
+                    },
                 },
-            },
-        },
-    }), encoding="utf-8")
+            }
+        ),
+        encoding="utf-8",
+    )
     monkeypatch.setenv("BAZARR_PROVIDER_HUB_STATE", str(state_file))
 
     plugin_secret_paths.reset_plugin_secret_paths({"flaghub.use_solver"})
@@ -630,7 +724,8 @@ def test_a_boolean_field_keeps_its_toggle_after_the_secret_flag_is_dropped(
 
 
 def test_an_encryption_failure_never_returns_the_credential_plaintext(
-        plugin_secret_paths):
+    plugin_secret_paths,
+):
     """The at-rest loops tolerate a malformed registry path, but never an
     encryption failure. A lone surrogate in a credential raises
     UnicodeEncodeError (a ValueError subclass) inside the encryption
@@ -642,7 +737,9 @@ def test_an_encryption_failure_never_returns_the_credential_plaintext(
     # tolerance belongs to the lookup, and it keeps costing nothing.
     plugin_secret_paths.reset_plugin_secret_paths({"nodotpath"})
     snapshot = {
-        "general": {"secrets_encryption_key": "test-master-key-not-secret-but-stable-for-tests"},
+        "general": {
+            "secrets_encryption_key": "test-master-key-not-secret-but-stable-for-tests"
+        },
         "sonarr": {"apikey": "tt-sonarr"},
         "translator": {"gemini_keys": ["g1"]},
     }

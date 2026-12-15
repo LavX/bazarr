@@ -278,6 +278,9 @@ export const Subtitle: FunctionComponent<Props> = ({
           maw="90vw"
           withinPortal
           events={{ hover: true, focus: false, touch: true }}
+          // A tap opens the tools menu too; keep the score card from staying
+          // on top of it while it is open.
+          disabled={opened}
           label={
             <ScoreTooltipLabel
               score={scoreInfo!.score!}
@@ -325,7 +328,7 @@ export const Subtitle: FunctionComponent<Props> = ({
                 body: combineRequestForSubtitle(subtitle) ?? {},
               });
             } else if (action === "view") {
-              navigate(
+              void navigate(
                 subtitleEditorUrl(
                   "preview",
                   "episode",
@@ -335,7 +338,7 @@ export const Subtitle: FunctionComponent<Props> = ({
                 ),
               );
             } else if (action === "edit") {
-              navigate(
+              void navigate(
                 subtitleEditorUrl(
                   "edit",
                   "episode",
@@ -407,7 +410,7 @@ export const Subtitle: FunctionComponent<Props> = ({
         arrInstanceId={arrInstanceId}
         onAction={async (action) => {
           if (action === "view") {
-            navigate(
+            void navigate(
               subtitleEditorUrl(
                 "preview",
                 "episode",
@@ -417,7 +420,7 @@ export const Subtitle: FunctionComponent<Props> = ({
               ),
             );
           } else if (action === "edit") {
-            navigate(
+            void navigate(
               subtitleEditorUrl(
                 "edit",
                 "episode",

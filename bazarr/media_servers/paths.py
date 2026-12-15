@@ -20,13 +20,19 @@ def validate_path_mappings(mappings):
     if not isinstance(mappings, list):
         raise MediaServerError("mapping_invalid")
     for row in mappings:
-        if (not isinstance(row, dict) or not {"local_path", "remote_path"}.issubset(row)
-                or set(row) - {"local_path", "remote_path", "library_id"}):
+        if (
+            not isinstance(row, dict)
+            or not {"local_path", "remote_path"}.issubset(row)
+            or set(row) - {"local_path", "remote_path", "library_id"}
+        ):
             raise MediaServerError("mapping_invalid")
         _media_path(row["local_path"], "mapping_invalid")
         _media_path(row["remote_path"], "mapping_invalid")
         library_id = row.get("library_id")
-        if library_id is not None and (not isinstance(library_id, str) or any(ord(char) < 32 for char in library_id)):
+        if library_id is not None and (
+            not isinstance(library_id, str)
+            or any(ord(char) < 32 for char in library_id)
+        ):
             raise MediaServerError("mapping_invalid")
     return mappings
 
@@ -36,6 +42,11 @@ def media_paths_equal(left, right):
         return _media_path(left) == _media_path(right)
     except MediaServerError:
         return False
+
+
+def media_parent_path(value: str) -> str:
+    """The parent directory of a media path in its own flavor."""
+    return str(_media_path(value).parent)
 
 
 def is_media_path(value) -> bool:
@@ -60,7 +71,9 @@ def file_name(value):
         return None
 
 
-def map_media_path(video_path: str, mappings: list[dict], *, require_library: bool = False) -> dict:
+def map_media_path(
+    video_path: str, mappings: list[dict], *, require_library: bool = False
+) -> dict:
     path = _media_path(video_path)
     validate_path_mappings(mappings)
     matches = []

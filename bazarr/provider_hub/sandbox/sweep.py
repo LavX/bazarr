@@ -56,6 +56,7 @@ touched. A session whose leader is gone, as when a launcher was killed too, is a
 alone, since nothing then ties its members to one another that the sweep can prove; the
 members of such a session that are not detached survive every boot.
 """
+
 from __future__ import annotations
 
 import contextlib
@@ -135,7 +136,9 @@ def _uncertainty_directory(config_dir, *, create=False):
             os.close(fd)
             fd = child
             info = os.fstat(fd)
-            if name == "worker-activity" and (info.st_uid != os.geteuid() or info.st_mode & 0o022):
+            if name == "worker-activity" and (
+                info.st_uid != os.geteuid() or info.st_mode & 0o022
+            ):
                 raise OSError("Worker shutdown state directory is not privately owned")
         yield fd
     finally:
@@ -147,7 +150,12 @@ def _write_uncertainty_marker(directory, boot) -> None:
     # cannot leave a partially written boot identity behind.
     name = _UNCERTAINTY_FILE + "." + (boot or "unknown")
     try:
-        fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=directory)
+        fd = os.open(
+            name,
+            os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+            0o600,
+            dir_fd=directory,
+        )
     except FileExistsError:
         pass
     else:
@@ -169,7 +177,9 @@ def _persist_uncertainty(instance, config_dir) -> bool:
             boot = _boot_identity()
             _write_uncertainty_marker(directory, boot)
     except OSError:
-        logger.exception("Provider Hub: could not persist previous worker shutdown uncertainty")
+        logger.exception(
+            "Provider Hub: could not persist previous worker shutdown uncertainty"
+        )
         return False
     if boot is not None:
         with _previous_worker_lock:
@@ -182,8 +192,10 @@ def _remember_unproven_tree(instance: str, config_dir=None) -> bool:
         first = instance not in _previous_worker_uncertainty
         _previous_worker_uncertainty.add(instance)
     if first:
-        logger.warning("Provider Hub: a previous worker tree has no trusted cleanup confirmation. "
-                       "Plugin data snapshots remain refused.")
+        logger.warning(
+            "Provider Hub: a previous worker tree has no trusted cleanup confirmation. "
+            "Plugin data snapshots remain refused."
+        )
     return _persist_uncertainty(instance, config_dir)
 
 
@@ -214,7 +226,9 @@ def _has_unproven_tree(instance: str, config_dir=None, *, read_only=False) -> bo
             with os.scandir(directory) as entries:
                 for index, entry in enumerate(entries):
                     if index >= 256:
-                        raise OSError("Worker shutdown state listing exceeded its limit")
+                        raise OSError(
+                            "Worker shutdown state listing exceeded its limit"
+                        )
                     if not entry.name.startswith(_UNCERTAINTY_FILE):
                         continue
                     previous_boot = entry.name.removeprefix(_UNCERTAINTY_FILE + ".")
@@ -416,7 +430,7 @@ def _read_marker(pid: int) -> "str | None":
     for entry in data.split(b"\0"):
         if entry.startswith(prefix):
             try:
-                return entry[len(prefix):].decode("ascii")
+                return entry[len(prefix) :].decode("ascii")
             except UnicodeDecodeError:
                 return None
     return None
@@ -431,7 +445,12 @@ def _parse_marker(value: str) -> "tuple[str, int, str] | None":
     parts = value.split(":")
     if len(parts) != 3 or not parts[0] or len(parts[0]) > 64:
         return None
-    if not (parts[1].isascii() and parts[1].isdigit() and parts[2].isascii() and parts[2].isdigit()):
+    if not (
+        parts[1].isascii()
+        and parts[1].isdigit()
+        and parts[2].isascii()
+        and parts[2].isdigit()
+    ):
         return None
     if len(parts[1]) > 10 or len(parts[2]) > MAX_MARKER_START_DIGITS:
         return None
@@ -445,7 +464,9 @@ def _parse_marker(value: str) -> "tuple[str, int, str] | None":
 
 
 def _same_process(now: "_Proc | None", before: _Proc) -> bool:
-    return now is not None and now.start == before.start and now.session == before.session
+    return (
+        now is not None and now.start == before.start and now.session == before.session
+    )
 
 
 def _bound_marker(entry: _Proc) -> "str | None":
@@ -517,7 +538,9 @@ class _Session:
     leader: "_Proc | None" = None
 
 
-def _scan(instance: str, deadline: float, result: SweepResult, config_dir=None) -> "tuple[dict[int, _Session], dict[int, _Proc]]":
+def _scan(
+    instance: str, deadline: float, result: SweepResult, config_dir=None
+) -> "tuple[dict[int, _Session], dict[int, _Proc]]":
     me = os.getpid()
     my_euid = os.geteuid()
     listing = _list_pids()
@@ -582,12 +605,15 @@ def _scan(instance: str, deadline: float, result: SweepResult, config_dir=None) 
 def _is_launcher_argv(args: "list[str]") -> bool:
     """Whether an argv is the launcher's: ``python -I -S -B .../sandbox/launcher.py <fds>``."""
     wanted = os.fspath(spawn.LAUNCHER_PATH)
-    return any(arg == wanted or arg.replace(os.sep, "/").endswith("/sandbox/launcher.py") for arg in args[:6])
+    return any(
+        arg == wanted or arg.replace(os.sep, "/").endswith("/sandbox/launcher.py")
+        for arg in args[:6]
+    )
 
 
 def _launcher_owner(args: list[str]) -> str | None:
     prefix = "--owner="
-    return args[-1][len(prefix):] if args[-1].startswith(prefix) else None
+    return args[-1][len(prefix) :] if args[-1].startswith(prefix) else None
 
 
 def _track_writer_launcher(entry: _Proc, instance: str, result: SweepResult) -> bool:
@@ -595,11 +621,17 @@ def _track_writer_launcher(entry: _Proc, instance: str, result: SweepResult) -> 
     # can still be exiting after its last child is gone. Its command line
     # can hold the data fence. Signalling still requires a marked child.
     argv = _read_cmdline(entry.pid)
-    if not argv or not _is_launcher_argv(argv) or not _same_process(_read_proc(entry.pid), entry):
+    if (
+        not argv
+        or not _is_launcher_argv(argv)
+        or not _same_process(_read_proc(entry.pid), entry)
+    ):
         return False
     owner = _launcher_owner(argv)
     parsed = _parse_marker(owner) if owner is not None else None
-    if owner is None or (owner != spawn.owner_marker() and (parsed is None or parsed[0] == instance)):
+    if owner is None or (
+        owner != spawn.owner_marker() and (parsed is None or parsed[0] == instance)
+    ):
         result.launchers[entry.pid] = entry.start
         _remember_unproven_tree(instance)
     return True
@@ -630,7 +662,11 @@ def _leader_refusal(item: _Session, euid: int) -> "str | None":
     leader = item.leader
     if leader is None:
         return "its leader is gone"
-    if leader.state in ("Z", "X") or leader.pid not in item.members or leader.session != item.session:
+    if (
+        leader.state in ("Z", "X")
+        or leader.pid not in item.members
+        or leader.session != item.session
+    ):
         return "its leader is gone"
     if leader.pid in item.marked:
         return None
@@ -650,11 +686,16 @@ def _leader_refusal(item: _Session, euid: int) -> "str | None":
     return "its leader's environment carries no marker and does not read as a launcher"
 
 
-def _refusal(item: _Session, me: int, my_session: int, my_group: int, my_euid: int) -> "str | None":
+def _refusal(
+    item: _Session, me: int, my_session: int, my_group: int, my_euid: int
+) -> "str | None":
     """Why this session must not be touched, or None when it may be swept."""
     if item.session <= 1 or item.session in (my_session, my_group):
         return "it is this process's own session"
-    if any(entry.pgrp in (my_group, my_session) or entry.pid == me for entry in item.members.values()):
+    if any(
+        entry.pgrp in (my_group, my_session) or entry.pid == me
+        for entry in item.members.values()
+    ):
         return "it holds this process's group"
     if any(entry.ppid == me for entry in item.members.values()):
         return "it holds a child of this process, which is a live worker of this run"
@@ -716,7 +757,9 @@ def _hold(entry: _Proc, marker: "str | None") -> "_Held | None":
         if not _same_process(now, entry) or now.state in ("Z", "X"):
             raise OSError(errno.ESRCH, "changed")
         if marker is not None:
-            if _read_marker(entry.pid) != marker or not _same_process(_read_proc(entry.pid), entry):
+            if _read_marker(entry.pid) != marker or not _same_process(
+                _read_proc(entry.pid), entry
+            ):
                 raise OSError(errno.ESRCH, "marker changed")
         if _exited(fd):
             raise OSError(errno.ESRCH, "exited")
@@ -733,7 +776,11 @@ def _send(held: _Held, sig: int) -> bool:
         signal.pidfd_send_signal(held.fd, sig)
     except OSError as exc:
         if exc.errno != errno.ESRCH:
-            logger.warning("Provider Hub: could not signal leftover plugin process %d: %s", held.entry.pid, exc)
+            logger.warning(
+                "Provider Hub: could not signal leftover plugin process %d: %s",
+                held.entry.pid,
+                exc,
+            )
         return False
     return True
 
@@ -755,11 +802,22 @@ def _end(item: _Session, result: SweepResult, term_wait: float) -> None:
     try:
         leader = _hold(item.leader, item.marked.get(item.leader.pid))
         if leader is None:
-            result.sessions.append(SweptSession(item.session, pids, "refused", "its leader is gone or changed"))
+            result.sessions.append(
+                SweptSession(
+                    item.session, pids, "refused", "its leader is gone or changed"
+                )
+            )
             return
         held.append(leader)
         if leader.marker is None and not _launcher_identity(leader.entry, os.geteuid()):
-            result.sessions.append(SweptSession(item.session, pids, "refused", "its leader no longer reads as a launcher"))
+            result.sessions.append(
+                SweptSession(
+                    item.session,
+                    pids,
+                    "refused",
+                    "its leader no longer reads as a launcher",
+                )
+            )
             return
         for pid, entry in item.members.items():
             if pid == leader.entry.pid:
@@ -768,7 +826,11 @@ def _end(item: _Session, result: SweepResult, term_wait: float) -> None:
             if member is not None:
                 held.append(member)
         if not any(h.marker is not None for h in held):
-            result.sessions.append(SweptSession(item.session, pids, "refused", "no marked member could be confirmed"))
+            result.sessions.append(
+                SweptSession(
+                    item.session, pids, "refused", "no marked member could be confirmed"
+                )
+            )
             return
         if _send(leader, signal.SIGTERM):
             _wait_exited([leader], term_wait)
@@ -777,8 +839,14 @@ def _end(item: _Session, result: SweepResult, term_wait: float) -> None:
         left = _wait_exited(held, KILL_WAIT_SECONDS)
         if left:
             alive = sorted(h.entry.pid for h in left)
-            result.sessions.append(SweptSession(item.session, pids, "survivors", "still running: %s" % alive))
-            logger.warning("Provider Hub: leftover plugin processes survived the sweep: %s", alive)
+            result.sessions.append(
+                SweptSession(
+                    item.session, pids, "survivors", "still running: %s" % alive
+                )
+            )
+            logger.warning(
+                "Provider Hub: leftover plugin processes survived the sweep: %s", alive
+            )
         else:
             result.sessions.append(SweptSession(item.session, pids, "ended"))
     finally:
@@ -813,17 +881,23 @@ def sweep_leftovers(
         if sys.platform != "linux" or not _has_proc():
             result.supported = False
             result.reason = "no /proc: leftover processes cannot be told from strangers"
-            logger.debug("Provider Hub: leftover process sweep skipped: %s", result.reason)
+            logger.debug(
+                "Provider Hub: leftover process sweep skipped: %s", result.reason
+            )
             return result
         if not _proc_is_ours():
             result.supported = False
             result.reason = "/proc is not the one of this pid namespace, so its entries prove nothing"
-            logger.debug("Provider Hub: leftover process sweep skipped: %s", result.reason)
+            logger.debug(
+                "Provider Hub: leftover process sweep skipped: %s", result.reason
+            )
             return result
         if not _pidfd_available():
             result.supported = False
             result.reason = "no pidfd_open and pidfd_send_signal: a process cannot be pinned before it is signalled"
-            logger.debug("Provider Hub: leftover process sweep skipped: %s", result.reason)
+            logger.debug(
+                "Provider Hub: leftover process sweep skipped: %s", result.reason
+            )
             return result
         read_only = deadline is not None
         if not read_only:
@@ -841,33 +915,69 @@ def sweep_leftovers(
         if found or result.launchers:
             if read_only:
                 result.reason = "previous workers are still observed"
-            elif config_dir is not None and not _remember_unproven_tree(instance, config_dir):
+            elif config_dir is not None and not _remember_unproven_tree(
+                instance, config_dir
+            ):
                 # Leave the observed workers available to the next scan unless
                 # their uncertainty has been recorded across a host restart.
                 result.reason = "previous worker uncertainty could not be saved"
             if result.reason:
                 for number, item in sorted(found.items()):
-                    result.sessions.append(SweptSession(number, tuple(sorted(item.members)), "refused", result.reason))
+                    result.sessions.append(
+                        SweptSession(
+                            number,
+                            tuple(sorted(item.members)),
+                            "refused",
+                            result.reason,
+                        )
+                    )
                 return result
-        me, my_session, my_group, my_euid = os.getpid(), os.getsid(0), os.getpgrp(), os.geteuid()
+        me, my_session, my_group, my_euid = (
+            os.getpid(),
+            os.getsid(0),
+            os.getpgrp(),
+            os.geteuid(),
+        )
         for number in sorted(found):
             item = found[number]
             refusal = _refusal(item, me, my_session, my_group, my_euid)
             if refusal is not None:
-                result.sessions.append(SweptSession(number, tuple(sorted(item.members)), "refused", refusal))
+                result.sessions.append(
+                    SweptSession(
+                        number, tuple(sorted(item.members)), "refused", refusal
+                    )
+                )
                 # A session of this run, or of an owner that still runs, is the normal case at boot.
-                routine = refusal.startswith(("it is this process's", "it holds this process's", "it holds a child", "its owner is still"))
-                logger.log(logging.DEBUG if routine else logging.INFO, "Provider Hub: leftover plugin session %d left alone: %s", number, refusal)
+                routine = refusal.startswith(
+                    (
+                        "it is this process's",
+                        "it holds this process's",
+                        "it holds a child",
+                        "its owner is still",
+                    )
+                )
+                logger.log(
+                    logging.DEBUG if routine else logging.INFO,
+                    "Provider Hub: leftover plugin session %d left alone: %s",
+                    number,
+                    refusal,
+                )
                 continue
             # A short check may refuse a surviving session. Give the normal
             # sweep its full grace to clean descendants before escalating.
-            if deadline is not None and deadline - time.monotonic() < term_wait + KILL_WAIT_SECONDS:
+            if (
+                deadline is not None
+                and deadline - time.monotonic() < term_wait + KILL_WAIT_SECONDS
+            ):
                 result.truncated = True
                 result.reason = "not enough time to confirm leftover worker shutdown"
                 break
             _end(item, result, term_wait)
         if result.ended:
-            logger.warning("Provider Hub: ended %d plugin session(s) left by a previous run", result.ended)
+            logger.warning(
+                "Provider Hub: ended %d plugin session(s) left by a previous run",
+                result.ended,
+            )
     except Exception:
         result.supported = False
         result.reason = "the leftover process sweep could not finish"
@@ -899,7 +1009,9 @@ def previous_workers_stopped(config_dir, *, deadline: float | None = None) -> bo
     if not result.supported or result.truncated or result.unreadable:
         return False
     with _previous_worker_lock:
-        return instance not in _previous_worker_uncertainty and (deadline is None or time.monotonic() < deadline)
+        return instance not in _previous_worker_uncertainty and (
+            deadline is None or time.monotonic() < deadline
+        )
 
 
 _sweep_thread: "threading.Thread | None" = None
@@ -916,7 +1028,10 @@ def start_sweep_in_background(config_dir: "str | os.PathLike") -> bool:
         if _sweep_thread is not None and _sweep_thread.is_alive():
             return False
         _sweep_thread = threading.Thread(
-            target=sweep_leftovers, args=(config_dir,), name="sandbox-sweep", daemon=True
+            target=sweep_leftovers,
+            args=(config_dir,),
+            name="sandbox-sweep",
+            daemon=True,
         )
         _sweep_thread.start()
         return True

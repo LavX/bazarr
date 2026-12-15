@@ -20,6 +20,7 @@ So the decision and the shutdown happen together, under the same lock a request
 holds, and the acquire never blocks. These tests use a real lock and assert on
 the process, rather than mocking the call under test.
 """
+
 import sys
 import threading
 import time
@@ -43,8 +44,9 @@ def group_signals(monkeypatch):
     from provider_hub import worker as worker_mod
 
     sent = []
-    monkeypatch.setattr(worker_mod.os, 'killpg',
-                        lambda pgid, sig: sent.append((pgid, sig)))
+    monkeypatch.setattr(
+        worker_mod.os, "killpg", lambda pgid, sig: sent.append((pgid, sig))
+    )
     return sent
 
 
@@ -83,9 +85,11 @@ def test_the_normal_reap_path_ends_the_whole_group(group_signals):
 
     assert worker_mod.reap_idle_workers(idle_seconds=1800) == 1
     assert (4242, worker_mod.signal.SIGTERM) in group_signals, (
-        'the group was never asked to stop, only the worker')
+        "the group was never asked to stop, only the worker"
+    )
     assert (4242, worker_mod.signal.SIGKILL) in group_signals, (
-        'children that ignored SIGTERM were left behind by a successful reap')
+        "children that ignored SIGTERM were left behind by a successful reap"
+    )
 
 
 def test_a_platform_without_process_groups_still_ends_the_worker(monkeypatch):
@@ -93,9 +97,9 @@ def test_a_platform_without_process_groups_still_ends_the_worker(monkeypatch):
     an unguarded call escapes the fallback and the worker is never killed."""
     from provider_hub import worker as worker_mod
 
-    monkeypatch.delattr(worker_mod.os, 'killpg', raising=False)
+    monkeypatch.delattr(worker_mod.os, "killpg", raising=False)
     stubborn = _client(idle_for=3600)
-    stubborn.process.wait.side_effect = [Exception('ignored SIGTERM'), 0]
+    stubborn.process.wait.side_effect = [Exception("ignored SIGTERM"), 0]
     worker_mod._live_clients.add(stubborn)
 
     assert worker_mod.reap_idle_workers(idle_seconds=1800) == 1
@@ -110,7 +114,7 @@ def test_a_recently_used_worker_is_left_alone():
 
     assert worker_mod.reap_idle_workers(idle_seconds=1800) == 0
     busy.process.terminate.assert_not_called()
-    assert busy in worker_mod._live_clients, 'a live worker must stay reapable later'
+    assert busy in worker_mod._live_clients, "a live worker must stay reapable later"
 
 
 def test_a_worker_serving_a_request_is_never_ended():
@@ -119,7 +123,7 @@ def test_a_worker_serving_a_request_is_never_ended():
     from provider_hub import worker as worker_mod
 
     working = _client(idle_for=7200)  # stamped long ago, still mid-request
-    working._lock.acquire()           # stand in for a request in flight
+    working._lock.acquire()  # stand in for a request in flight
     worker_mod._live_clients.add(working)
 
     try:
@@ -141,7 +145,7 @@ def test_the_sweep_does_not_block_on_a_busy_worker():
     try:
         started = time.monotonic()
         worker_mod.reap_idle_workers(idle_seconds=1800)
-        assert time.monotonic() - started < 1.0, 'the sweep waited on a held lock'
+        assert time.monotonic() - started < 1.0, "the sweep waited on a held lock"
     finally:
         working._lock.release()
 
@@ -192,30 +196,32 @@ def test_a_worker_that_will_not_terminate_has_its_group_killed(group_signals):
     from provider_hub import worker as worker_mod
 
     stubborn = _client(idle_for=3600)
-    stubborn.process.wait.side_effect = [Exception('ignored SIGTERM'), 0]
+    stubborn.process.wait.side_effect = [Exception("ignored SIGTERM"), 0]
     worker_mod._live_clients.add(stubborn)
 
     assert worker_mod.reap_idle_workers(idle_seconds=1800) == 1
     assert (4242, worker_mod.signal.SIGKILL) in group_signals, (
-        f'expected the process group to be killed, got {group_signals!r}')
+        f"expected the process group to be killed, got {group_signals!r}"
+    )
 
 
 def test_one_failing_worker_does_not_strand_the_rest(monkeypatch):
     from provider_hub import worker as worker_mod
 
     angry = _client(idle_for=3600)
-    angry.process.terminate.side_effect = OSError('will not die')
+    angry.process.terminate.side_effect = OSError("will not die")
     calm = _client(idle_for=3600)
-    monkeypatch.setattr(worker_mod.os, 'killpg',
-                        lambda *a: (_ for _ in ()).throw(OSError('nor that')))
+    monkeypatch.setattr(
+        worker_mod.os, "killpg", lambda *a: (_ for _ in ()).throw(OSError("nor that"))
+    )
     worker_mod._live_clients.add(angry)
     worker_mod._live_clients.add(calm)
 
     reaped = worker_mod.reap_idle_workers(idle_seconds=1800)
 
     calm.process.terminate.assert_called_once()
-    assert reaped >= 1, 'the survivor should still be counted'
-    assert angry._lock.acquire(blocking=False), 'the lock was not released on failure'
+    assert reaped >= 1, "the survivor should still be counted"
+    assert angry._lock.acquire(blocking=False), "the lock was not released on failure"
 
 
 def test_a_worker_that_outlives_its_stop_stays_reapable():
@@ -225,29 +231,33 @@ def test_a_worker_that_outlives_its_stop_stays_reapable():
     from provider_hub import worker as worker_mod
 
     survivor = _client(idle_for=3600)
-    survivor.request = MagicMock(side_effect=Exception('shutdown ignored'))
+    survivor.request = MagicMock(side_effect=Exception("shutdown ignored"))
     survivor.process.pid = 99
-    survivor.process.wait.side_effect = Exception('outlived SIGKILL too')
+    survivor.process.wait.side_effect = Exception("outlived SIGKILL too")
     worker_mod._live_clients.add(survivor)
 
     survivor.stop()
 
     assert survivor in worker_mod._live_clients, (
-        'a worker that survived its own stop was dropped from the registry and '
-        'can never be reaped again')
+        "a worker that survived its own stop was dropped from the registry and "
+        "can never be reaped again"
+    )
 
 
-def test_a_started_worker_registers_and_a_stopped_one_deregisters(monkeypatch, tmp_path):
+def test_a_started_worker_registers_and_a_stopped_one_deregisters(
+    monkeypatch, tmp_path
+):
     """The registry is what the sweep walks, so membership is the contract."""
     from provider_hub import worker as worker_mod
 
-    client = worker_mod.ProviderWorkerClient(['true'], cwd=tmp_path)
+    client = worker_mod.ProviderWorkerClient(["true"], cwd=tmp_path)
 
     fake = MagicMock()
     fake.poll.return_value = None
-    monkeypatch.setattr(worker_mod.subprocess, 'Popen', lambda *a, **kw: fake)
-    monkeypatch.setattr(worker_mod.threading, 'Thread',
-                        lambda *a, **kw: MagicMock(start=lambda: None))
+    monkeypatch.setattr(worker_mod.subprocess, "Popen", lambda *a, **kw: fake)
+    monkeypatch.setattr(
+        worker_mod.threading, "Thread", lambda *a, **kw: MagicMock(start=lambda: None)
+    )
 
     client.start()
     assert client in worker_mod._live_clients
@@ -325,13 +335,15 @@ def test_request_startup_is_serialized_with_the_sweep():
 
     def canned_line(timeout):
         seen["locked_during_read"] = client._lock.locked()
-        return json_mod.dumps({
-            "abi": WORKER_ABI_VERSION,
-            "id": seen.setdefault("request_id", None) or _last_request_id(client),
-            "ok": True,
-            "payload": {},
-            "events": [],
-        })
+        return json_mod.dumps(
+            {
+                "abi": WORKER_ABI_VERSION,
+                "id": seen.setdefault("request_id", None) or _last_request_id(client),
+                "ok": True,
+                "payload": {},
+                "events": [],
+            }
+        )
 
     def _last_request_id(c):
         # The id is embedded in the message written to stdin.
@@ -368,7 +380,8 @@ def test_a_stop_survivor_is_retained_for_later_sweeps(group_signals):
         del client
         gc.collect()
         assert len(list(worker_mod._live_clients)) == 1, (
-            "the surviving client fell out of the weak registry")
+            "the surviving client fell out of the weak registry"
+        )
     finally:
         if ref is not None:
             worker_mod._unreaped_survivors.discard(ref)
@@ -393,17 +406,23 @@ def test_a_survivor_whose_process_dies_later_is_released(group_signals):
     process.poll.return_value = 0  # it finally died on its own
     assert client.stop_if_idle(idle_seconds=60, grace_seconds=0.01) is False
     assert client not in worker_mod._unreaped_survivors, (
-        'a dead survivor stayed pinned in the strong set')
+        "a dead survivor stayed pinned in the strong set"
+    )
 
 
-def test_an_exited_provider_worker_stays_registered_until_its_cleanup_is_confirmed(monkeypatch, tmp_path):
+def test_an_exited_provider_worker_stays_registered_until_its_cleanup_is_confirmed(
+    monkeypatch, tmp_path
+):
     import sys
 
     from provider_hub.worker import ProviderWorkerClient, live_workers
 
     plugin_id = "pending_cleanup_fixture"
-    client = ProviderWorkerClient([sys.executable, "-c", "pass"], provider_id=plugin_id,
-                                  env={"BAZARR_PLUGIN_DATA_DIR": str(tmp_path / "data")})
+    client = ProviderWorkerClient(
+        [sys.executable, "-c", "pass"],
+        provider_id=plugin_id,
+        env={"BAZARR_PLUGIN_DATA_DIR": str(tmp_path / "data")},
+    )
     cleanup = ["pending"]
     monkeypatch.setattr(client, "launcher_cleanup_state", lambda: cleanup[0])
     assert client.start()
@@ -456,19 +475,29 @@ def test_windows_job_keeps_the_data_fence_after_the_worker_exits(monkeypatch, tm
         return {"BasicLimitInformation": {"LimitFlags": 0}}
 
     api = SimpleNamespace(
-        CreateJobObject=Mock(side_effect=create_job), OpenJobObject=Mock(side_effect=open_job),
-        QueryInformationJobObject=Mock(side_effect=query_job), SetInformationJobObject=Mock(),
-        TerminateJobObject=Mock(side_effect=lambda handle, code: counts.__setitem__(0, 0)),
-        JobObjectBasicAccountingInformation=1, JobObjectExtendedLimitInformation=9,
-        JOB_OBJECT_QUERY=4, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE=0x2000,
+        CreateJobObject=Mock(side_effect=create_job),
+        OpenJobObject=Mock(side_effect=open_job),
+        QueryInformationJobObject=Mock(side_effect=query_job),
+        SetInformationJobObject=Mock(),
+        TerminateJobObject=Mock(
+            side_effect=lambda handle, code: counts.__setitem__(0, 0)
+        ),
+        JobObjectBasicAccountingInformation=1,
+        JobObjectExtendedLimitInformation=9,
+        JOB_OBJECT_QUERY=4,
+        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE=0x2000,
     )
     monkeypatch.setitem(sys.modules, "win32job", api)
     monkeypatch.setitem(sys.modules, "pywintypes", SimpleNamespace(error=JobError))
     monkeypatch.setattr(activity, "is_windows", lambda: True)
     monkeypatch.setattr(activity, "_root", activity._directory(tmp_path))
     previous_host_running = [True]
-    monkeypatch.setattr(activity, "_windows_process", lambda pid: (42, previous_host_running[0]))
-    process = SimpleNamespace(pid=321, poll=lambda: 0, _terminate_and_wait=Mock(), _reap_quietly=Mock())
+    monkeypatch.setattr(
+        activity, "_windows_process", lambda pid: (42, previous_host_running[0])
+    )
+    process = SimpleNamespace(
+        pid=321, poll=lambda: 0, _terminate_and_wait=Mock(), _reap_quietly=Mock()
+    )
 
     def start(command):
         [record] = list(activity._root.glob("*.json"))
@@ -479,7 +508,8 @@ def test_windows_job_keeps_the_data_fence_after_the_worker_exits(monkeypatch, tm
 
     assert activity.start_worker(start, ["worker.exe"]) is process
     api.SetInformationJobObject.assert_called_once_with(
-        handles[0], 9, {"BasicLimitInformation": {"LimitFlags": 0x2000}})
+        handles[0], 9, {"BasicLimitInformation": {"LimitFlags": 0x2000}}
+    )
     assert activity.previous_workers_stopped(tmp_path)
     monkeypatch.setattr(activity, "_owner", "second-run")
     counts[0] = 0  # The earlier host can still start the registered worker.
@@ -501,12 +531,16 @@ def test_windows_job_keeps_the_data_fence_after_the_worker_exits(monkeypatch, tm
     assert not process.activity_record.exists()
     handles[0].Close.assert_called_once()
     pool = SimpleNamespace(_settle_unverified=Mock())
-    slot = SimpleNamespace(unverified_noted=False, session=SimpleNamespace(process=process))
+    slot = SimpleNamespace(
+        unverified_noted=False, session=SimpleNamespace(process=process)
+    )
     WorkerPool._note_unverified(pool, slot)
     pool._settle_unverified.assert_called_once_with(slot)
 
 
-def test_windows_launch_interrupted_before_spawn_leaves_a_complete_job_record(monkeypatch, tmp_path):
+def test_windows_launch_interrupted_before_spawn_leaves_a_complete_job_record(
+    monkeypatch, tmp_path
+):
     import json
     import os
     from types import SimpleNamespace
@@ -518,7 +552,11 @@ def test_windows_launch_interrupted_before_spawn_leaves_a_complete_job_record(mo
     monkeypatch.setattr(activity, "is_windows", lambda: True)
     monkeypatch.setattr(activity, "_root", activity._directory(tmp_path))
     monkeypatch.setattr(activity, "_windows_process", lambda pid: (42, True))
-    monkeypatch.setattr(activity, "_open_windows_job", lambda name, create=False: job if create else None)
+    monkeypatch.setattr(
+        activity,
+        "_open_windows_job",
+        lambda name, create=False: job if create else None,
+    )
 
     def interrupt(command):
         raise SystemExit(41)
@@ -535,11 +573,15 @@ def test_windows_launch_interrupted_before_spawn_leaves_a_complete_job_record(mo
     assert not record.exists()
 
 
-def test_windows_launcher_enters_the_job_and_checks_its_host_before_starting_work(monkeypatch):
+def test_windows_launcher_enters_the_job_and_checks_its_host_before_starting_work(
+    monkeypatch,
+):
     from provider_hub.sandbox import activity
 
     events = []
-    monkeypatch.setattr(activity, "_attach_windows_job", lambda name: events.append(("job", name)))
+    monkeypatch.setattr(
+        activity, "_attach_windows_job", lambda name: events.append(("job", name))
+    )
 
     def host(pid):
         events.append(("host", pid))
@@ -559,7 +601,9 @@ def test_windows_launcher_enters_the_job_and_checks_its_host_before_starting_wor
     assert events == [("job", "job"), ("host", 321)]
 
 
-def test_posix_launch_interrupted_before_spawn_can_clear_the_group_record(monkeypatch, tmp_path):
+def test_posix_launch_interrupted_before_spawn_can_clear_the_group_record(
+    monkeypatch, tmp_path
+):
     import json
 
     from provider_hub.sandbox import activity
@@ -593,8 +637,16 @@ def native_activity_records(request, tmp_path, monkeypatch):
     monkeypatch.setattr(activity, "sys", SimpleNamespace(platform=request.param))
     monkeypatch.setattr(sweep, "sys", SimpleNamespace(platform=request.param))
     monkeypatch.setattr(activity, "time", SimpleNamespace(monotonic=lambda: 1.0))
-    monkeypatch.setattr(sweep, "_has_proc", lambda: pytest.fail("Linux process scan during native activity check"))
-    monkeypatch.setattr(sweep, "_uncertainty_directory", lambda *args, **kwargs: pytest.fail("Linux marker access"))
+    monkeypatch.setattr(
+        sweep,
+        "_has_proc",
+        lambda: pytest.fail("Linux process scan during native activity check"),
+    )
+    monkeypatch.setattr(
+        sweep,
+        "_uncertainty_directory",
+        lambda *args, **kwargs: pytest.fail("Linux marker access"),
+    )
     statuses = {}
     monkeypatch.setattr(activity, "_windows_process", lambda pid: (42, statuses[pid]))
     monkeypatch.setattr(activity, "_open_windows_job", lambda name: None)
@@ -605,7 +657,9 @@ def native_activity_records(request, tmp_path, monkeypatch):
     def record(number, *, running=False, owner="previous-run"):
         statuses[number] = running
         path = folder / f"{number:032x}.json"
-        identity = {"host": [number, 42]} if request.param == "win32" else {"group": number}
+        identity = (
+            {"host": [number, 42]} if request.param == "win32" else {"group": number}
+        )
         path.write_text(json.dumps({"owner": owner, **identity}), encoding="ascii")
         return path
 
@@ -615,12 +669,22 @@ def native_activity_records(request, tmp_path, monkeypatch):
 def _activity_filesystem_snapshot(folder):
     def identity(path):
         info = path.stat()
-        return info.st_ino, info.st_mode, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+        return (
+            info.st_ino,
+            info.st_mode,
+            info.st_size,
+            info.st_mtime_ns,
+            info.st_ctime_ns,
+        )
 
-    return identity(folder), {path.name: (identity(path), path.read_bytes()) for path in folder.iterdir()}
+    return identity(folder), {
+        path.name: (identity(path), path.read_bytes()) for path in folder.iterdir()
+    }
 
 
-def test_native_deadline_check_preserves_completed_and_current_activity(native_activity_records):
+def test_native_deadline_check_preserves_completed_and_current_activity(
+    native_activity_records,
+):
     from provider_hub.sandbox import activity, sweep
 
     config, folder, record = native_activity_records
@@ -638,8 +702,12 @@ def test_native_deadline_check_preserves_completed_and_current_activity(native_a
     assert current.exists()
 
 
-@pytest.mark.parametrize("state", ["running", "malformed", "expired", "expired_after_status"])
-def test_native_deadline_refusal_preserves_activity(native_activity_records, state, monkeypatch):
+@pytest.mark.parametrize(
+    "state", ["running", "malformed", "expired", "expired_after_status"]
+)
+def test_native_deadline_refusal_preserves_activity(
+    native_activity_records, state, monkeypatch
+):
     from provider_hub.sandbox import activity, sweep
 
     config, folder, record = native_activity_records
@@ -651,11 +719,15 @@ def test_native_deadline_refusal_preserves_activity(native_activity_records, sta
         monkeypatch.setattr(activity.time, "monotonic", lambda: next(ticks))
     before = _activity_filesystem_snapshot(folder)
 
-    assert not sweep.previous_workers_stopped(config, deadline=1 if state == "expired" else 10)
+    assert not sweep.previous_workers_stopped(
+        config, deadline=1 if state == "expired" else 10
+    )
     assert _activity_filesystem_snapshot(folder) == before
 
 
-def test_posix_interruption_after_the_child_starts_never_reaches_plugin_code(monkeypatch, tmp_path):
+def test_posix_interruption_after_the_child_starts_never_reaches_plugin_code(
+    monkeypatch, tmp_path
+):
     import os
     import subprocess
 
@@ -665,7 +737,12 @@ def test_posix_interruption_after_the_child_starts_never_reaches_plugin_code(mon
         pytest.skip("requires POSIX process groups")
     monkeypatch.setattr(activity, "_root", activity._directory(tmp_path))
     sample = tmp_path / "worker.started"
-    command = [sys.executable, "-c", "from pathlib import Path; import sys; Path(sys.argv[1]).touch()", str(sample)]
+    command = [
+        sys.executable,
+        "-c",
+        "from pathlib import Path; import sys; Path(sys.argv[1]).touch()",
+        str(sample),
+    ]
     processes = []
     original_worker = spawn.WorkerProcess
 
@@ -677,7 +754,12 @@ def test_posix_interruption_after_the_child_starts_never_reaches_plugin_code(mon
 
     monkeypatch.setattr(spawn, "WorkerProcess", InterruptedWorker)
     with pytest.raises(SystemExit):
-        spawn._start_plain(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        spawn._start_plain(
+            command,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
     [process] = processes
     process.wait(timeout=5)
     assert not sample.exists()
@@ -698,7 +780,12 @@ def test_posix_interruption_after_the_child_starts_never_reaches_plugin_code(mon
 
     monkeypatch.setattr(spawn, "WorkerProcess", RecordingWorker)
     monkeypatch.setattr(os, "write", acknowledge)
-    process = spawn._start_plain(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    process = spawn._start_plain(
+        command,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
     try:
         assert process.wait(timeout=5) == 0
         assert sample.is_file()
@@ -707,7 +794,9 @@ def test_posix_interruption_after_the_child_starts_never_reaches_plugin_code(mon
         activity.forget(process)
 
 
-def test_posix_interruption_after_acknowledgement_drains_the_group(monkeypatch, tmp_path):
+def test_posix_interruption_after_acknowledgement_drains_the_group(
+    monkeypatch, tmp_path
+):
     import os
     import subprocess
 
@@ -717,8 +806,13 @@ def test_posix_interruption_after_acknowledgement_drains_the_group(monkeypatch, 
         pytest.skip("requires POSIX process groups")
     monkeypatch.setattr(activity, "_root", activity._directory(tmp_path))
     sample = tmp_path / "worker.started"
-    command = [sys.executable, "-c", "from pathlib import Path; import sys, time; "
-               "Path(sys.argv[1]).touch(); time.sleep(30)", str(sample)]
+    command = [
+        sys.executable,
+        "-c",
+        "from pathlib import Path; import sys, time; "
+        "Path(sys.argv[1]).touch(); time.sleep(30)",
+        str(sample),
+    ]
     processes = []
 
     class RecordingWorker(spawn.WorkerProcess):
@@ -741,7 +835,12 @@ def test_posix_interruption_after_acknowledgement_drains_the_group(monkeypatch, 
     monkeypatch.setattr(spawn, "WorkerProcess", RecordingWorker)
     monkeypatch.setattr(os, "write", interrupt_after_acknowledgement)
     with pytest.raises(SystemExit):
-        spawn._start_plain(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        spawn._start_plain(
+            command,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
     [process] = processes
     assert process.wait(timeout=5) != 0
     monkeypatch.setattr(activity, "_owner", "second-run")
@@ -749,24 +848,37 @@ def test_posix_interruption_after_acknowledgement_drains_the_group(monkeypatch, 
 
 
 @pytest.mark.parametrize("platform", ["win32", "darwin"])
-def test_provider_probe_uses_the_registered_worker_path_without_a_provider_id(monkeypatch, tmp_path, platform):
+def test_provider_probe_uses_the_registered_worker_path_without_a_provider_id(
+    monkeypatch, tmp_path, platform
+):
     from types import SimpleNamespace
 
     from provider_hub import worker
     from provider_hub.sandbox import spawn
 
-    env = {"BAZARR_PROVIDER_HUB_BUNDLE": str(tmp_path), "BAZARR_PLUGIN_DATA_DIR": str(tmp_path / "probe")}
+    env = {
+        "BAZARR_PROVIDER_HUB_BUNDLE": str(tmp_path),
+        "BAZARR_PLUGIN_DATA_DIR": str(tmp_path / "probe"),
+    }
     command = worker.worker_command(sys.executable, worker._RUNNER_PATH)
     client = worker.ProviderWorkerClient(command, cwd=tmp_path, env=env)
     process = object()
     monkeypatch.setattr(worker, "sys", SimpleNamespace(platform=platform))
     monkeypatch.setattr(client, "_sandbox_profile", lambda: None)
-    monkeypatch.setattr(spawn, "_start_plain", lambda argv, **options: process if argv == command else None)
+    monkeypatch.setattr(
+        spawn,
+        "_start_plain",
+        lambda argv, **options: process if argv == command else None,
+    )
     assert client._spawn(env) is process
 
 
-@pytest.mark.skipif(sys.platform != "win32", reason="requires a native Windows Job Object")
-def test_windows_worker_job_reaps_a_real_helper_after_its_runner_exits(monkeypatch, tmp_path):
+@pytest.mark.skipif(
+    sys.platform != "win32", reason="requires a native Windows Job Object"
+)
+def test_windows_worker_job_reaps_a_real_helper_after_its_runner_exits(
+    monkeypatch, tmp_path
+):
     import subprocess
 
     from provider_hub.sandbox import activity, spawn
@@ -781,8 +893,12 @@ def test_windows_worker_job_reaps_a_real_helper_after_its_runner_exits(monkeypat
         "stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n",
         encoding="utf-8",
     )
-    process = spawn._start_plain([sys.executable, str(worker), str(sample)],
-                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    process = spawn._start_plain(
+        [sys.executable, str(worker), str(sample)],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+    )
     try:
         assert process.wait(timeout=10) == 0, process.stderr.read()
         deadline = time.monotonic() + 10

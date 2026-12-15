@@ -86,8 +86,17 @@ class RequestFailed(RequestError):
     ``traceback`` before they get here.
     """
 
-    def __init__(self, message, *, code=None, retryable=False, retry_after=None, class_name=None,
-                 traceback=None, errno=None):
+    def __init__(
+        self,
+        message,
+        *,
+        code=None,
+        retryable=False,
+        retry_after=None,
+        class_name=None,
+        traceback=None,
+        errno=None,
+    ):
         super().__init__(message, code=code)
         self.retryable = retryable
         self.retry_after = retry_after

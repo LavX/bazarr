@@ -27,14 +27,16 @@ from utilities.helper import check_credentials
 
 # The reason the refusal carries, so a caller holding only the API key can
 # tell what is missing instead of guessing at a bare 403.
-CONFIRM_PASSWORD_REASON = 'confirm_password'
+CONFIRM_PASSWORD_REASON = "confirm_password"
 
 
 def password_confirm_refusal():
     """The 403 that names the missing confirmation."""
-    return {'code': CONFIRM_PASSWORD_REASON,
-            'message': 'This action needs a signed-in user who has just confirmed the '
-                       'password. Confirm your password, then try again.'}, 403
+    return {
+        "code": CONFIRM_PASSWORD_REASON,
+        "message": "This action needs a signed-in user who has just confirmed the "
+        "password. Confirm your password, then try again.",
+    }, 403
 
 
 def password_confirmation_live():
@@ -48,24 +50,30 @@ def password_confirmation_live():
     which is the one thing the API key alone never holds.
     """
     auth_type = settings.auth.type
-    if auth_type not in ('form', 'basic'):
+    if auth_type not in ("form", "basic"):
         return True
-    if auth_type == 'form':
+    if auth_type == "form":
         if not is_session_authenticated():
             return False
     else:
         credentials = request.authorization
-        if not (credentials and check_credentials(credentials.username, credentials.password,
-                                                  request, log_success=False)):
+        if not (
+            credentials
+            and check_credentials(
+                credentials.username, credentials.password, request, log_success=False
+            )
+        ):
             return False
     return password_is_confirmed()
 
 
 def require_password_confirmation(actual_method):
     """Route decorator: pass only for a signed-in caller with a live confirmation."""
+
     @wraps(actual_method)
     def wrapper(*args, **kwargs):
         if not password_confirmation_live():
             return password_confirm_refusal()
         return actual_method(*args, **kwargs)
+
     return wrapper

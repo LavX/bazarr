@@ -177,7 +177,7 @@ function SortableRow({
  * (the handle, Space, the arrow keys) or with the up and down buttons. It
  * knows nothing about what an item is.
  */
-export function SortableList<T>({
+function SortableList<T>({
   items,
   getId,
   getName,

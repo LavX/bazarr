@@ -16,7 +16,13 @@ from datetime import datetime
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import aliased
 
-from app.database import TableEmbeddedTrackHidden, TableEpisodes, TableMovies, TableSourceItems, TableSportsEvents
+from app.database import (
+    TableEmbeddedTrackHidden,
+    TableEpisodes,
+    TableMovies,
+    TableSourceItems,
+    TableSportsEvents,
+)
 from subtitles.indexer.utils import normalize_subtitle_language_variant
 from utilities.sql_limits import in_chunks
 
@@ -26,9 +32,9 @@ logger = logging.getLogger(__name__)
 # the unique index is what makes hiding idempotent, and NULL never equals NULL.
 # 0 is not a real instance id, they are assigned from 1.
 UNOWNED = 0
-MEDIA_TYPES = ('movie', 'episode', 'sports', 'source')
+MEDIA_TYPES = ("movie", "episode", "sports", "source")
 
-_LANGUAGE_CODE = re.compile(r'^[a-z]{2,3}$')
+_LANGUAGE_CODE = re.compile(r"^[a-z]{2,3}$")
 
 
 def owner_key(arr_instance_id):
@@ -53,7 +59,7 @@ def language_key(code2, hi=False, forced=False):
     ``en:hi:forced`` here exactly as it is in the stored listing. None when
     ``code2`` is not a language code.
     """
-    code2 = (code2 or '').strip().lower()
+    code2 = (code2 or "").strip().lower()
     if not _LANGUAGE_CODE.match(code2):
         return None
     return normalize_subtitle_language_variant(code2, forced=bool(forced), hi=bool(hi))
@@ -74,15 +80,24 @@ def hidden_languages(session, media_type, media_ids, arr_instance_id):
     try:
         found = set()
         for chunk in in_chunks(ids):
-            found.update(session.execute(
-                select(TableEmbeddedTrackHidden.language)
-                .where(TableEmbeddedTrackHidden.media_type == media_type,
-                       TableEmbeddedTrackHidden.media_id.in_(chunk),
-                       TableEmbeddedTrackHidden.arr_instance_id.in_(applicable_owners(arr_instance_id)))
-            ).scalars().all())
+            found.update(
+                session.execute(
+                    select(TableEmbeddedTrackHidden.language).where(
+                        TableEmbeddedTrackHidden.media_type == media_type,
+                        TableEmbeddedTrackHidden.media_id.in_(chunk),
+                        TableEmbeddedTrackHidden.arr_instance_id.in_(
+                            applicable_owners(arr_instance_id)
+                        ),
+                    )
+                )
+                .scalars()
+                .all()
+            )
         return found
     except Exception:
-        logger.exception('BAZARR could not read the hidden embedded tracks of %s %s', media_type, ids)
+        logger.exception(
+            "BAZARR could not read the hidden embedded tracks of %s %s", media_type, ids
+        )
         return set()
 
 
@@ -90,7 +105,7 @@ def _insert_ignoring_duplicates(session):
     # Each dialect spells ON CONFLICT DO NOTHING through its own construct.
     # One statement, so it is atomic on the AUTOCOMMIT engine without a
     # transaction or a SAVEPOINT.
-    if session.get_bind().dialect.name == 'postgresql':
+    if session.get_bind().dialect.name == "postgresql":
         from sqlalchemy.dialects.postgresql import insert
     else:
         from sqlalchemy.dialects.sqlite import insert
@@ -101,20 +116,27 @@ def hide_track(session, media_type, media_id, arr_instance_id, language, codec=N
     """Record the track as hidden. True when this call recorded it, False when
     it was already hidden."""
     if media_type not in MEDIA_TYPES:
-        raise ValueError(f'Unknown media type: {media_type}')
-    statement = _insert_ignoring_duplicates(session).values(
-        media_type=media_type,
-        media_id=int(media_id),
-        arr_instance_id=owner_key(arr_instance_id),
-        language=language,
-        codec=codec,
-        hidden_at=datetime.now(),
-    ).on_conflict_do_nothing()
+        raise ValueError(f"Unknown media type: {media_type}")
+    statement = (
+        _insert_ignoring_duplicates(session)
+        .values(
+            media_type=media_type,
+            media_id=int(media_id),
+            arr_instance_id=owner_key(arr_instance_id),
+            language=language,
+            codec=codec,
+            hidden_at=datetime.now(),
+        )
+        .on_conflict_do_nothing()
+    )
     if session.get_bind().dialect.insert_returning:
         # Ask for the new id and count what comes back. The rowcount cannot
         # answer here: SQLAlchemy adds an implicit RETURNING to fetch the id,
         # and psycopg 3 then reports -1 whether the row went in or not.
-        return session.execute(statement.returning(TableEmbeddedTrackHidden.id)).first() is not None
+        return (
+            session.execute(statement.returning(TableEmbeddedTrackHidden.id)).first()
+            is not None
+        )
     # SQLite before 3.35 has no RETURNING, and its rowcount is exact.
     return bool(session.execute(statement).rowcount)
 
@@ -123,26 +145,47 @@ def unhide_track(session, media_type, media_ids, arr_instance_id, language):
     """Forget the record on every row in ``media_ids``, under this owner or
     the sentinel (see ``applicable_owners``). Returns how many went."""
     removed = 0
-    for chunk in in_chunks([media_id for media_id in media_ids if media_id is not None]):
-        removed += session.execute(
-            delete(TableEmbeddedTrackHidden)
-            .where(TableEmbeddedTrackHidden.media_type == media_type,
-                   TableEmbeddedTrackHidden.media_id.in_(chunk),
-                   TableEmbeddedTrackHidden.arr_instance_id.in_(applicable_owners(arr_instance_id)),
-                   TableEmbeddedTrackHidden.language == language)).rowcount or 0
+    for chunk in in_chunks(
+        [media_id for media_id in media_ids if media_id is not None]
+    ):
+        removed += (
+            session.execute(
+                delete(TableEmbeddedTrackHidden).where(
+                    TableEmbeddedTrackHidden.media_type == media_type,
+                    TableEmbeddedTrackHidden.media_id.in_(chunk),
+                    TableEmbeddedTrackHidden.arr_instance_id.in_(
+                        applicable_owners(arr_instance_id)
+                    ),
+                    TableEmbeddedTrackHidden.language == language,
+                )
+            ).rowcount
+            or 0
+        )
     return removed
 
 
 def list_hidden(session, media_type, media_ids):
     """Every record on ``media_ids``, oldest first per row."""
     rows = []
-    for chunk in in_chunks([media_id for media_id in media_ids if media_id is not None]):
-        rows.extend(session.execute(
-            select(TableEmbeddedTrackHidden)
-            .where(TableEmbeddedTrackHidden.media_type == media_type,
-                   TableEmbeddedTrackHidden.media_id.in_(chunk))
-            .order_by(TableEmbeddedTrackHidden.media_id, TableEmbeddedTrackHidden.hidden_at,
-                      TableEmbeddedTrackHidden.id)).scalars().all())
+    for chunk in in_chunks(
+        [media_id for media_id in media_ids if media_id is not None]
+    ):
+        rows.extend(
+            session.execute(
+                select(TableEmbeddedTrackHidden)
+                .where(
+                    TableEmbeddedTrackHidden.media_type == media_type,
+                    TableEmbeddedTrackHidden.media_id.in_(chunk),
+                )
+                .order_by(
+                    TableEmbeddedTrackHidden.media_id,
+                    TableEmbeddedTrackHidden.hidden_at,
+                    TableEmbeddedTrackHidden.id,
+                )
+            )
+            .scalars()
+            .all()
+        )
     return rows
 
 
@@ -156,9 +199,11 @@ def forget_hidden(session, media_type, media_ids):
     media_ids = [media_id for media_id in media_ids or [] if media_id is not None]
     for chunk in in_chunks(media_ids):
         session.execute(
-            delete(TableEmbeddedTrackHidden)
-            .where(TableEmbeddedTrackHidden.media_type == media_type,
-                   TableEmbeddedTrackHidden.media_id.in_(chunk)))
+            delete(TableEmbeddedTrackHidden).where(
+                TableEmbeddedTrackHidden.media_type == media_type,
+                TableEmbeddedTrackHidden.media_id.in_(chunk),
+            )
+        )
 
 
 def media_owners(session, media_type, media_ids):
@@ -167,17 +212,36 @@ def media_owners(session, media_type, media_ids):
     The listing uses it to show only the records the indexer applies to each
     row (see ``applicable_owners``).
     """
-    if media_type == 'source':
+    if media_type == "source":
         owners = {}
-        for chunk in in_chunks([media_id for media_id in media_ids if media_id is not None]):
-            for row_id in session.execute(select(TableSourceItems.id).where(TableSourceItems.id.in_(chunk))).scalars().all():
+        for chunk in in_chunks(
+            [media_id for media_id in media_ids if media_id is not None]
+        ):
+            for row_id in (
+                session.execute(
+                    select(TableSourceItems.id).where(TableSourceItems.id.in_(chunk))
+                )
+                .scalars()
+                .all()
+            ):
                 owners[row_id] = None
         return owners
-    table = {'movie': TableMovies, 'episode': TableEpisodes, 'sports': TableSportsEvents}[media_type]
+    table = {
+        "movie": TableMovies,
+        "episode": TableEpisodes,
+        "sports": TableSportsEvents,
+    }[media_type]
     owners = {}
-    for chunk in in_chunks([media_id for media_id in media_ids if media_id is not None]):
-        owners.update(session.execute(
-            select(table.id, table.arr_instance_id).where(table.id.in_(chunk))).tuples().all())
+    for chunk in in_chunks(
+        [media_id for media_id in media_ids if media_id is not None]
+    ):
+        owners.update(
+            session.execute(
+                select(table.id, table.arr_instance_id).where(table.id.in_(chunk))
+            )
+            .tuples()
+            .all()
+        )
     return owners
 
 
@@ -192,10 +256,16 @@ def episode_file_siblings(session, episode_ids):
     groups = {episode_id: {episode_id} for episode_id in episode_ids}
     for chunk in in_chunks(list(groups)):
         for episode_id, sibling_id in session.execute(
-                select(TableEpisodes.id, other.id)
-                .join(other, (other.path == TableEpisodes.path)
-                      & (func.coalesce(other.arr_instance_id, UNOWNED)
-                         == func.coalesce(TableEpisodes.arr_instance_id, UNOWNED)))
-                .where(TableEpisodes.id.in_(chunk))).all():
+            select(TableEpisodes.id, other.id)
+            .join(
+                other,
+                (other.path == TableEpisodes.path)
+                & (
+                    func.coalesce(other.arr_instance_id, UNOWNED)
+                    == func.coalesce(TableEpisodes.arr_instance_id, UNOWNED)
+                ),
+            )
+            .where(TableEpisodes.id.in_(chunk))
+        ).all():
             groups[episode_id].add(sibling_id)
     return groups

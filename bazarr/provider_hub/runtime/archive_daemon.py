@@ -8,6 +8,7 @@ and sits behind a per-lease authenticating proxy (``LocalFrontRuntime``) bound o
 ``127.0.0.1`` so callers receive short-lived ``/l/<token>/v1`` lease URLs and
 every secret token is registered with ``secret_store.scrub``.
 """
+
 from __future__ import annotations
 
 import ctypes
@@ -28,7 +29,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
-from secret_store.scrub import add_runtime_secret_values, remove_runtime_secret_values, scrub_text
+from secret_store.scrub import (
+    add_runtime_secret_values,
+    remove_runtime_secret_values,
+    scrub_text,
+)
 
 from ..plugin_manifest import ArchiveAsset, PluginManifest
 from ..sandbox import landlock
@@ -187,7 +192,12 @@ def build_daemon_env(
 class _DoneHandle:
     """Immediate request result handle matching ``WorkerSession.submit``."""
 
-    def __init__(self, request_id: int, result: RequestResult | None = None, error: BaseException | None = None):
+    def __init__(
+        self,
+        request_id: int,
+        result: RequestResult | None = None,
+        error: BaseException | None = None,
+    ):
         self.id = request_id
         self.error = error
         self._result = result
@@ -213,7 +223,12 @@ def _win_kernel32() -> Any:
     handle_t = ctypes.c_void_p
     kernel32.CreateJobObjectW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p]
     kernel32.CreateJobObjectW.restype = handle_t
-    kernel32.SetInformationJobObject.argtypes = [handle_t, ctypes.c_int, ctypes.c_void_p, ctypes.c_uint32]
+    kernel32.SetInformationJobObject.argtypes = [
+        handle_t,
+        ctypes.c_int,
+        ctypes.c_void_p,
+        ctypes.c_uint32,
+    ]
     kernel32.SetInformationJobObject.restype = ctypes.c_int
     kernel32.OpenProcess.argtypes = [ctypes.c_uint32, ctypes.c_int, ctypes.c_uint32]
     kernel32.OpenProcess.restype = handle_t
@@ -237,28 +252,51 @@ class _WindowsJobObject:
         if not job:
             raise OSError("CreateJobObjectW failed")
         try:
+
             class _IO_COUNTERS(ctypes.Structure):
-                _fields_ = [("ReadOperationCount", ctypes.c_uint64), ("WriteOperationCount", ctypes.c_uint64),
-                            ("OtherOperationCount", ctypes.c_uint64), ("ReadTransferCount", ctypes.c_uint64),
-                            ("WriteTransferCount", ctypes.c_uint64), ("OtherTransferCount", ctypes.c_uint64)]
+                _fields_ = [
+                    ("ReadOperationCount", ctypes.c_uint64),
+                    ("WriteOperationCount", ctypes.c_uint64),
+                    ("OtherOperationCount", ctypes.c_uint64),
+                    ("ReadTransferCount", ctypes.c_uint64),
+                    ("WriteTransferCount", ctypes.c_uint64),
+                    ("OtherTransferCount", ctypes.c_uint64),
+                ]
 
             class _BASIC_LIMIT(ctypes.Structure):
-                _fields_ = [("PerProcessUserTimeLimit", ctypes.c_int64), ("PerJobUserTimeLimit", ctypes.c_int64),
-                            ("LimitFlags", ctypes.c_uint32), ("MinimumWorkingSetSize", ctypes.c_size_t),
-                            ("MaximumWorkingSetSize", ctypes.c_size_t), ("ActiveProcessLimit", ctypes.c_uint32),
-                            ("Affinity", ctypes.c_size_t), ("PriorityClass", ctypes.c_uint32),
-                            ("SchedulingClass", ctypes.c_uint32)]
+                _fields_ = [
+                    ("PerProcessUserTimeLimit", ctypes.c_int64),
+                    ("PerJobUserTimeLimit", ctypes.c_int64),
+                    ("LimitFlags", ctypes.c_uint32),
+                    ("MinimumWorkingSetSize", ctypes.c_size_t),
+                    ("MaximumWorkingSetSize", ctypes.c_size_t),
+                    ("ActiveProcessLimit", ctypes.c_uint32),
+                    ("Affinity", ctypes.c_size_t),
+                    ("PriorityClass", ctypes.c_uint32),
+                    ("SchedulingClass", ctypes.c_uint32),
+                ]
 
             class _EXTENDED_LIMIT(ctypes.Structure):
-                _fields_ = [("BasicLimitInformation", _BASIC_LIMIT), ("IoInfo", _IO_COUNTERS),
-                            ("ProcessMemoryLimit", ctypes.c_size_t), ("JobMemoryLimit", ctypes.c_size_t),
-                            ("PeakProcessMemoryUsed", ctypes.c_size_t), ("PeakJobMemoryUsed", ctypes.c_size_t)]
+                _fields_ = [
+                    ("BasicLimitInformation", _BASIC_LIMIT),
+                    ("IoInfo", _IO_COUNTERS),
+                    ("ProcessMemoryLimit", ctypes.c_size_t),
+                    ("JobMemoryLimit", ctypes.c_size_t),
+                    ("PeakProcessMemoryUsed", ctypes.c_size_t),
+                    ("PeakJobMemoryUsed", ctypes.c_size_t),
+                ]
 
             info = _EXTENDED_LIMIT()
-            info.BasicLimitInformation.LimitFlags = 0x2000  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
-            if not kernel32.SetInformationJobObject(job, 9, ctypes.byref(info), ctypes.sizeof(info)):
+            info.BasicLimitInformation.LimitFlags = (
+                0x2000  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+            )
+            if not kernel32.SetInformationJobObject(
+                job, 9, ctypes.byref(info), ctypes.sizeof(info)
+            ):
                 raise OSError("SetInformationJobObject failed")
-            proc_handle = kernel32.OpenProcess(0x1F0FFF, False, int(pid))  # PROCESS_ALL_ACCESS
+            proc_handle = kernel32.OpenProcess(
+                0x1F0FFF, False, int(pid)
+            )  # PROCESS_ALL_ACCESS
             if not proc_handle:
                 raise OSError("OpenProcess failed")
             try:
@@ -333,7 +371,11 @@ class _NativeProcess:
             try:
                 self._job = _WindowsJobObject(self._proc.pid)
             except Exception as error:
-                logger.debug("Could not bind native process %s to Job Object (%s)", self._proc.pid, type(error).__name__)
+                logger.debug(
+                    "Could not bind native process %s to Job Object (%s)",
+                    self._proc.pid,
+                    type(error).__name__,
+                )
         else:
             self._proc = subprocess.Popen(
                 [str(entrypoint)],
@@ -394,7 +436,9 @@ class _NativeProcess:
     def stop(self, grace: float | None = None) -> bool:
         timeout = self._stop_grace if grace is None else max(0.0, grace)
         try:
-            if hasattr(self._proc, "stop") and not isinstance(self._proc, subprocess.Popen):
+            if hasattr(self._proc, "stop") and not isinstance(
+                self._proc, subprocess.Popen
+            ):
                 self._proc.stop(timeout)
             else:
                 self._stop_plain(timeout)
@@ -402,7 +446,10 @@ class _NativeProcess:
             if self._job is not None:
                 self._job.close()
                 self._job = None
-            if self._log_thread is not None and self._log_thread is not threading.current_thread():
+            if (
+                self._log_thread is not None
+                and self._log_thread is not threading.current_thread()
+            ):
                 self._log_thread.join(timeout=1.0)
         return self._proc.poll() is not None
 
@@ -442,7 +489,9 @@ class _NativeProcess:
             pass
 
 
-def _probe_http(host: str, port: int, path: str, timeout: float = 2.0) -> tuple[bool, int | None]:
+def _probe_http(
+    host: str, port: int, path: str, timeout: float = 2.0
+) -> tuple[bool, int | None]:
     conn = http.client.HTTPConnection(host, port, timeout=timeout)
     try:
         conn.request("GET", path)
@@ -529,7 +578,9 @@ class ArchiveDaemonRuntime:
             self._started = True
         try:
             if self.spec.requires_xvfb:
-                check_flaresolverr_host_prereqs(which=self._which, platform_name=self._platform_name or sys.platform)
+                check_flaresolverr_host_prereqs(
+                    which=self._which, platform_name=self._platform_name or sys.platform
+                )
             entrypoint = archive_store.verify_extracted(
                 self._root_dir,
                 self.spec.plugin_id,
@@ -537,7 +588,10 @@ class ArchiveDaemonRuntime:
                 self.spec.platform,
                 self.spec.asset,
             )
-            scratch = archive_store.runtime_dir(self._root_dir, self.spec.plugin_id) / f"run-{os.getpid()}"
+            scratch = (
+                archive_store.runtime_dir(self._root_dir, self.spec.plugin_id)
+                / f"run-{os.getpid()}"
+            )
             scratch.mkdir(parents=True, exist_ok=True)
             self._scratch_dir = scratch
 
@@ -571,7 +625,11 @@ class ArchiveDaemonRuntime:
                     with self._lock:
                         self._proc = None
                         self._port = None
-                    if attempt == 0 and proc.poll() is not None and not self._stop.is_set():
+                    if (
+                        attempt == 0
+                        and proc.poll() is not None
+                        and not self._stop.is_set()
+                    ):
                         # Retry once on a fresh ephemeral loopback port in case the previous port raced.
                         continue
                     raise
@@ -604,7 +662,9 @@ class ArchiveDaemonRuntime:
                 self.exit_code = code
                 tail = "; ".join(proc.recent_logs())[-200:]
                 detail = f": {tail}" if tail else ""
-                raise ArchiveDaemonError(f"{self.spec.plugin_id} exited with code {code}{detail}")
+                raise ArchiveDaemonError(
+                    f"{self.spec.plugin_id} exited with code {code}{detail}"
+                )
             ok, _status = _probe_http("127.0.0.1", port, health_path, timeout=2.0)
             if ok:
                 return
@@ -613,7 +673,9 @@ class ArchiveDaemonRuntime:
                 if ok_fb:
                     return
             self._sleep(self._ready_interval)
-        raise ArchiveDaemonError(f"{self.spec.plugin_id} did not become ready within {self.spec.start_timeout}s")
+        raise ArchiveDaemonError(
+            f"{self.spec.plugin_id} did not become ready within {self.spec.start_timeout}s"
+        )
 
     def _watch(self) -> None:
         while not self._stop.wait(self._poll):
@@ -631,9 +693,16 @@ class ArchiveDaemonRuntime:
                     self._healthy = False
                     self.last_error = f"exited with code {code}"
                 return
-            ok, _ = _probe_http("127.0.0.1", port, self.spec.health_path, timeout=DEFAULT_HEALTH_TIMEOUT)
+            ok, _ = _probe_http(
+                "127.0.0.1", port, self.spec.health_path, timeout=DEFAULT_HEALTH_TIMEOUT
+            )
             if not ok and self.spec.fallback_health_path != self.spec.health_path:
-                ok, _ = _probe_http("127.0.0.1", port, self.spec.fallback_health_path, timeout=DEFAULT_HEALTH_TIMEOUT)
+                ok, _ = _probe_http(
+                    "127.0.0.1",
+                    port,
+                    self.spec.fallback_health_path,
+                    timeout=DEFAULT_HEALTH_TIMEOUT,
+                )
             with self._lock:
                 if ok:
                     self._failures = 0
@@ -645,7 +714,16 @@ class ArchiveDaemonRuntime:
                         self._healthy = False
                         self.last_error = "health check failed"
 
-    def submit(self, op, params=None, *, timeout=None, max_result_bytes=None, secrets=None, on_progress=None):
+    def submit(
+        self,
+        op,
+        params=None,
+        *,
+        timeout=None,
+        max_result_bytes=None,
+        secrets=None,
+        on_progress=None,
+    ):
         if secrets:
             raise ValueError("a managed native daemon takes no per-request secrets")
         if not self.alive or self._closing:
@@ -658,12 +736,18 @@ class ArchiveDaemonRuntime:
             if port is None:
                 return _DoneHandle(
                     request_id,
-                    error=RequestError("daemon port is unavailable", code=Codes.HOST_CALL_FAILED),
+                    error=RequestError(
+                        "daemon port is unavailable", code=Codes.HOST_CALL_FAILED
+                    ),
                 )
-            return _DoneHandle(request_id, RequestResult(result={"host": "127.0.0.1", "port": port}))
+            return _DoneHandle(
+                request_id, RequestResult(result={"host": "127.0.0.1", "port": port})
+            )
         if op == "status":
             return _DoneHandle(request_id, RequestResult(result=self.status()))
-        return _DoneHandle(request_id, error=RequestError("unknown operation", code=Codes.UNKNOWN_OP))
+        return _DoneHandle(
+            request_id, error=RequestError("unknown operation", code=Codes.UNKNOWN_OP)
+        )
 
     def request(self, op, params=None, *, timeout=None, **kwargs):
         return self.submit(op, params, timeout=timeout, **kwargs).wait()
@@ -678,7 +762,12 @@ class ArchiveDaemonRuntime:
                 state = "unhealthy"
             else:
                 state = "starting"
-            return {"state": state, "host": "127.0.0.1", "port": self._port, "error": self.last_error}
+            return {
+                "state": state,
+                "host": "127.0.0.1",
+                "port": self._port,
+                "error": self.last_error,
+            }
 
     def close(self, grace: float | None = None) -> None:
         with self._lock:
@@ -782,7 +871,9 @@ class LocalFrontRuntime:
     @property
     def alive(self) -> bool:
         with self._lock:
-            return not self._closed and self._server is not None and self._port is not None
+            return (
+                not self._closed and self._server is not None and self._port is not None
+            )
 
     @property
     def closed(self) -> bool:
@@ -811,7 +902,9 @@ class LocalFrontRuntime:
                 max_response=front_server.DEFAULT_MAX_RESPONSE,
                 upstream_timeout=self._upstream_timeout,
             )
-            server = front_server.FrontServer(("127.0.0.1", 0), cfg, self._leases, role=front_server.ROLE_PROXY)
+            server = front_server.FrontServer(
+                ("127.0.0.1", 0), cfg, self._leases, role=front_server.ROLE_PROXY
+            )
             port = int(server.server_address[1])
             thread = threading.Thread(
                 target=server.serve_forever,

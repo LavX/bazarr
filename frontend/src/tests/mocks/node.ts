@@ -19,6 +19,10 @@ const server = setupServer(
     HttpResponse.json({ data: [] }),
   ),
   http.get("/api/plugins/installations", () => HttpResponse.json({ data: [] })),
+  // The Settings menu lists every plugin settings page. None unless a test says so.
+  http.get("/api/plugins/settings-pages", () =>
+    HttpResponse.json({ data: [] }),
+  ),
   // The movie, episode and sports tables ask which embedded tracks are
   // hidden as soon as they render. Nothing hidden unless a test says so.
   http.get("/api/subtitles/embedded-hidden", () =>

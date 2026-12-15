@@ -3,52 +3,72 @@
 from flask_restx import Resource, Namespace, reqparse
 from operator import itemgetter
 
-from app.database import (TableHistory, TableHistoryMovie, TableHistorySports, TableSettingsLanguages, TableSourceHistory,
-                          database, select)
-from languages.get_languages import alpha2_from_alpha3, language_from_alpha2, alpha3_from_alpha2
+from app.database import (
+    TableHistory,
+    TableHistoryMovie,
+    TableHistorySports,
+    TableSettingsLanguages,
+    TableSourceHistory,
+    database,
+    select,
+)
+from languages.get_languages import (
+    alpha2_from_alpha3,
+    language_from_alpha2,
+    alpha3_from_alpha2,
+)
 
 from ..utils import authenticate, False_Keys
 
-api_ns_system_languages = Namespace('System Languages', description='Get languages list')
+api_ns_system_languages = Namespace(
+    "System Languages", description="Get languages list"
+)
 
 
-@api_ns_system_languages.route('system/languages')
+@api_ns_system_languages.route("system/languages")
 class Languages(Resource):
     get_request_parser = reqparse.RequestParser()
-    get_request_parser.add_argument('history', type=str, required=False, help='Language name for history stats')
-    get_request_parser.add_argument('sources', type=str, help='Use 1 to include languages from source history.')
+    get_request_parser.add_argument(
+        "history", type=str, required=False, help="Language name for history stats"
+    )
+    get_request_parser.add_argument(
+        "sources", type=str, help="Use 1 to include languages from source history."
+    )
 
     @authenticate
     @api_ns_system_languages.doc(parser=get_request_parser)
-    @api_ns_system_languages.response(200, 'Success')
-    @api_ns_system_languages.response(401, 'Not Authenticated')
+    @api_ns_system_languages.response(200, "Success")
+    @api_ns_system_languages.response(401, "Not Authenticated")
     def get(self):
         """List languages for history filter or for language filter menu"""
         args = self.get_request_parser.parse_args()
-        history = args.get('history')
+        history = args.get("history")
         if history and history not in False_Keys:
             languages = database.execute(
-                select(TableHistory.language)
-                .where(TableHistory.language.is_not(None)))\
-                .all()
+                select(TableHistory.language).where(TableHistory.language.is_not(None))
+            ).all()
             languages += database.execute(
-                select(TableHistoryMovie.language)
-                .where(TableHistoryMovie.language.is_not(None)))\
-                .all()
+                select(TableHistoryMovie.language).where(
+                    TableHistoryMovie.language.is_not(None)
+                )
+            ).all()
             # The statistics chart plots sports downloads alongside series and
             # movies, and its language filter is built from this list. Without
             # this arm a language that only ever appeared in sports history had
             # no option to select, so that part of the chart could not be
             # filtered at all.
             languages += database.execute(
-                select(TableHistorySports.language)
-                .where(TableHistorySports.language.is_not(None)))\
-                .all()
-            if args.get('sources') == '1':
+                select(TableHistorySports.language).where(
+                    TableHistorySports.language.is_not(None)
+                )
+            ).all()
+            if args.get("sources") == "1":
                 languages += database.execute(
                     select(TableSourceHistory.language)
-                    .where(TableSourceHistory.language.is_not(None)).distinct()).all()
-            languages_list = [lang.language.split(':')[0] for lang in languages]
+                    .where(TableSourceHistory.language.is_not(None))
+                    .distinct()
+                ).all()
+            languages_list = [lang.language.split(":")[0] for lang in languages]
             languages_dicts = []
             for language in languages_list:
                 code2 = None
@@ -59,29 +79,35 @@ class Languages(Resource):
                 else:
                     continue
 
-                if not any(x['code2'] == code2 for x in languages_dicts):
+                if not any(x["code2"] == code2 for x in languages_dicts):
                     try:
-                        languages_dicts.append({
-                            'code2': code2,
-                            'code3': alpha3_from_alpha2(code2),
-                            'name': language_from_alpha2(code2),
-                            # Compatibility: Use false temporarily
-                            'enabled': False
-                        })
+                        languages_dicts.append(
+                            {
+                                "code2": code2,
+                                "code3": alpha3_from_alpha2(code2),
+                                "name": language_from_alpha2(code2),
+                                # Compatibility: Use false temporarily
+                                "enabled": False,
+                            }
+                        )
                     except Exception:
                         continue
         else:
-            languages_dicts = [{
-                'name': x.name,
-                'code2': x.code2,
-                'code3': x.code3,
-                'enabled': x.enabled == 1
-            } for x in database.execute(
-                select(TableSettingsLanguages.name,
-                       TableSettingsLanguages.code2,
-                       TableSettingsLanguages.code3,
-                       TableSettingsLanguages.enabled)
-                .order_by(TableSettingsLanguages.name))
-                .all()]
+            languages_dicts = [
+                {
+                    "name": x.name,
+                    "code2": x.code2,
+                    "code3": x.code3,
+                    "enabled": x.enabled == 1,
+                }
+                for x in database.execute(
+                    select(
+                        TableSettingsLanguages.name,
+                        TableSettingsLanguages.code2,
+                        TableSettingsLanguages.code3,
+                        TableSettingsLanguages.enabled,
+                    ).order_by(TableSettingsLanguages.name)
+                ).all()
+            ]
 
-        return sorted(languages_dicts, key=itemgetter('name'))
+        return sorted(languages_dicts, key=itemgetter("name"))

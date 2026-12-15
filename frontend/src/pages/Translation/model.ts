@@ -95,10 +95,23 @@ export function harnessAuthLabel(
   }
 }
 
-/** The official engine first, the rest in the order they were installed. */
+/** The default official AI translator plugin id used by QuickStart and setup wizard flows. */
+export const PRIMARY_AI_TRANSLATOR_ID = "ai_translator";
+
+/** Whether an engine or catalog offer is the primary official AI Subtitle Translator. */
+export const isPrimaryAiEngine = (item: {
+  plugin_id: string;
+  official?: boolean;
+}): boolean =>
+  item.official === true && item.plugin_id === PRIMARY_AI_TRANSLATOR_ID;
+
+/** The primary AI engine first, then other official engines, then the rest in install order. */
 export const orderedEngines = (engines: TranslationEngine[]) =>
   [...engines].sort(
-    (a, b) => Number(b.official) - Number(a.official) || a.id - b.id,
+    (a, b) =>
+      Number(isPrimaryAiEngine(b)) - Number(isPrimaryAiEngine(a)) ||
+      Number(b.official) - Number(a.official) ||
+      a.id - b.id,
   );
 
 const KNOWN_ENGINE_NAMES: Record<string, string> = {

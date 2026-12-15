@@ -15,6 +15,7 @@ Two behaviours are guarded here.
    archives ship release-info text files, so a ``.txt`` member is only ever
    used when the archive holds nothing better.
 """
+
 import base64
 import hashlib
 import io
@@ -35,8 +36,8 @@ _MICRODVD = b"{0}{25}Hello|World\n{26}{50}Bye\n"
 _MPL2 = b"[0][10] Hello\n[11][20] Bye\n"
 _SAMI = (
     b"<SAMI><BODY>\n"
-    b'<SYNC Start=0><P Class=ENUSCC>Hello\n'
-    b'<SYNC Start=2000><P Class=ENUSCC>&nbsp;\n'
+    b"<SYNC Start=0><P Class=ENUSCC>Hello\n"
+    b"<SYNC Start=2000><P Class=ENUSCC>&nbsp;\n"
     b"</BODY></SAMI>\n"
 )
 
@@ -106,7 +107,9 @@ def test_matched_member_name_keeps_its_original_case():
     # The picked name feeds language/HI/forced parsing and the format lookup, so
     # it must come back byte-identical to the archive entry.
     archive = _archive([("Elephant.HI.SRT", _SRT)])
-    assert utils.list_subtitle_members(archive, SUBTITLE_EXTENSIONS) == ["Elephant.HI.SRT"]
+    assert utils.list_subtitle_members(archive, SUBTITLE_EXTENSIONS) == [
+        "Elephant.HI.SRT"
+    ]
 
 
 def test_hub_download_extracts_uppercase_member():
@@ -147,7 +150,9 @@ def test_no_module_reintroduces_its_own_extension_copy():
         r"""["']\.(srt|sub|smi|ssa|ass|mpl|vtt)["']\s*,\s*["']\.(srt|sub|smi|ssa|ass|mpl|vtt)["']"""
     )
     targets = [os.path.join(root, "bazarr", "subtitles", "tools", "archives.py")]
-    for dirpath, _dirnames, filenames in os.walk(os.path.join(root, "bazarr", "provider_hub")):
+    for dirpath, _dirnames, filenames in os.walk(
+        os.path.join(root, "bazarr", "provider_hub")
+    ):
         targets.extend(
             os.path.join(dirpath, name) for name in filenames if name.endswith(".py")
         )
@@ -257,7 +262,10 @@ def test_ambiguous_member_is_ordered_last_rather_than_dropped():
     subtitle entirely.
     """
     archive = _archive([("info.txt", b"release info"), ("movie.srt", _SRT)])
-    assert utils.list_subtitle_members(archive, SUBTITLE_EXTENSIONS) == ["movie.srt", "info.txt"]
+    assert utils.list_subtitle_members(archive, SUBTITLE_EXTENSIONS) == [
+        "movie.srt",
+        "info.txt",
+    ]
 
 
 def test_ambiguous_member_is_used_when_it_is_all_there_is():
@@ -278,7 +286,9 @@ def test_a_language_tagged_text_member_survives_beside_a_real_subtitle():
 
 def test_the_hub_offers_the_text_member_for_language_selection():
     members = proto._list_archive_members(
-        get_archive_from_bytes(_zip([("movie.sr.txt", _MICRODVD), ("movie.en.srt", _SRT)]))
+        get_archive_from_bytes(
+            _zip([("movie.sr.txt", _MICRODVD), ("movie.en.srt", _SRT)])
+        )
     )
 
     assert sorted(members) == ["movie.en.srt", "movie.sr.txt"]
@@ -339,15 +349,20 @@ def test_extracted_file_guard_rejects_symlinks_and_escapes(tmp_path):
 # --------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("subtitle_format,expected_suffix", [
-    ("sami", ".smi"),
-    ("mpl2", ".mpl"),
-    ("microdvd", ".sub"),
-    ("tmp", ".txt"),
-    ("ass", ".ass"),
-    ("vtt", ".vtt"),
-])
-def test_saving_uses_the_file_extension_not_the_parser_name(tmp_path, subtitle_format, expected_suffix):
+@pytest.mark.parametrize(
+    "subtitle_format,expected_suffix",
+    [
+        ("sami", ".smi"),
+        ("mpl2", ".mpl"),
+        ("microdvd", ".sub"),
+        ("tmp", ".txt"),
+        ("ass", ".ass"),
+        ("vtt", ".vtt"),
+    ],
+)
+def test_saving_uses_the_file_extension_not_the_parser_name(
+    tmp_path, subtitle_format, expected_suffix
+):
     """save_subtitles uses the format both to render the content and to name the
     file. They are not the same vocabulary: pysubs2 calls SAMI "sami" and MPL2
     "mpl2", so preserving the original format wrote Film.en.sami, which is not a

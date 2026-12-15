@@ -1,5 +1,6 @@
 """Resolving groups: every row of the cases table, each in both walk orders, with and without shared file names,
 on SQLite and on PostgreSQL. A group follows its items, whatever the old directory now holds."""
+
 import logging
 import os
 import shutil
@@ -14,6 +15,7 @@ from media_source_helpers import Lib, add_profile, stamped_video
 def enabled_languages(languages_loaded, monkeypatch):
     from subzero.language import Language
     from media_sources import indexer
+
     monkeypatch.setattr(indexer, "get_language_set", lambda: {Language("eng")})
 
 
@@ -22,14 +24,21 @@ def walk(request, monkeypatch):
     """The order the walk hands its files to the scanner in."""
     if request.param == "reverse":
         from media_sources.kinds import Listing, folder
+
         real = folder.FolderKind.enumerate
 
         def reversed_enumerate(self, source, library, cancel=None):
             listing = real(self, source, library, cancel)
             files = list(listing)
             files.reverse()
-            return Listing(files=iter(files), complete=listing.complete, problems=listing.problems,
-                           skipped_names=listing.skipped_names, ungrouped=listing.ungrouped)
+            return Listing(
+                files=iter(files),
+                complete=listing.complete,
+                problems=listing.problems,
+                skipped_names=listing.skipped_names,
+                ungrouped=listing.ungrouped,
+            )
+
         monkeypatch.setattr(folder.FolderKind, "enumerate", reversed_enumerate)
     return request.param
 
@@ -48,9 +57,14 @@ def lib(source_db, tmp_path):
 def identified(monkeypatch):
     """The directories a group was identified from, in order."""
     from media_sources import identify
+
     calls = []
     real = identify.identify_group
-    monkeypatch.setattr(identify, "identify_group", lambda directory: calls.append(directory) or real(directory))
+    monkeypatch.setattr(
+        identify,
+        "identify_group",
+        lambda directory: calls.append(directory) or real(directory),
+    )
     return calls
 
 
@@ -67,19 +81,36 @@ def test_a_series_scan_makes_a_group_per_show_and_an_episode_per_file(lib):
     result = lib.scan()
 
     assert (result.status, result.inserted) == ("ok", 3)
-    assert "1 video file(s) directly in the library folder have no show" in result.message
+    assert (
+        "1 video file(s) directly in the library folder have no show" in result.message
+    )
     groups = lib.groups()
     assert set(groups) == {lib.path("Bluey (2018)"), lib.path("Doctor Who")}
     bluey = groups[lib.path("Bluey (2018)")]
-    assert (bluey.title, bluey.year, bluey.kind, bluey.identity_state) == ("Bluey", "2018", "show", "parsed")
+    assert (bluey.title, bluey.year, bluey.kind, bluey.identity_state) == (
+        "Bluey",
+        "2018",
+        "show",
+        "parsed",
+    )
     assert bluey.dir_ino and bluey.dir_dev
     episodes = lib.items()
     episode = episodes[lib.path("Bluey (2018)", "Bluey (2018) - S01E01.mkv")]
-    assert (episode.kind, episode.group_id, episode.season, episode.episode) == ("episode", bluey.id, 1, 1)
-    assert episode.identity_state == "parsed" and episode.scene_name == "Bluey (2018) - S01E01"
+    assert (episode.kind, episode.group_id, episode.season, episode.episode) == (
+        "episode",
+        bluey.id,
+        1,
+        1,
+    )
+    assert (
+        episode.identity_state == "parsed"
+        and episode.scene_name == "Bluey (2018) - S01E01"
+    )
 
 
-def test_nested_season_folders_belong_to_the_show_and_an_incomplete_name_is_not_parsed(lib):
+def test_nested_season_folders_belong_to_the_show_and_an_incomplete_name_is_not_parsed(
+    lib,
+):
     stamped_video(lib.root / "Show" / "Season 2" / "E05.mkv")
     stamped_video(lib.root / "Show" / "Show.S01E01E02.mkv")
     stamped_video(lib.root / "Show" / "Behind The Scenes" / "Featurette.mkv")
@@ -98,9 +129,13 @@ def test_nested_season_folders_belong_to_the_show_and_an_incomplete_name_is_not_
 
 # 1. The remake
 
-@pytest.mark.parametrize("inode_back", [False, True], ids=["new-inode", "old-inode-back"])
-def test_a_remake_gets_a_fresh_group_and_the_renamed_show_keeps_its_settings(lib, walk, shared, inode_back,
-                                                                           monkeypatch, identified):
+
+@pytest.mark.parametrize(
+    "inode_back", [False, True], ids=["new-inode", "old-inode-back"]
+)
+def test_a_remake_gets_a_fresh_group_and_the_renamed_show_keeps_its_settings(
+    lib, walk, shared, inode_back, monkeypatch, identified
+):
     from media_sources import groups as group_rules
 
     profile = add_profile(lib.session, [("en", "False", "False")])
@@ -115,8 +150,15 @@ def test_a_remake_gets_a_fresh_group_and_the_renamed_show_keeps_its_settings(lib
     lib.show("Show", count=2, prefix="Show" if shared else "Remake")
     if inode_back:
         real = group_rules.stat_directory
-        monkeypatch.setattr(group_rules, "stat_directory", lambda path: group_rules.DirState(
-            "dir", old.dir_dev, old.dir_ino) if path == lib.path("Show") else real(path))
+        monkeypatch.setattr(
+            group_rules,
+            "stat_directory",
+            lambda path: (
+                group_rules.DirState("dir", old.dir_dev, old.dir_ino)
+                if path == lib.path("Show")
+                else real(path)
+            ),
+        )
 
     lib.scan()
 
@@ -132,13 +174,17 @@ def test_a_remake_gets_a_fresh_group_and_the_renamed_show_keeps_its_settings(lib
     for path, item_id in old_ids.items():
         new_path = path.replace("/Show/", "/Show (2010)/")
         assert items[new_path].id == item_id and items[new_path].group_id == old.id
-    remake = [row for path, row in items.items() if path.startswith(lib.path("Show") + os.sep)]
+    remake = [
+        row for path, row in items.items() if path.startswith(lib.path("Show") + os.sep)
+    ]
     assert len(remake) == 2 and not ({row.id for row in remake} & set(old_ids.values()))
     assert {row.group_id for row in remake} == {fresh.id}
     _no_stale_keys(lib)
 
 
-def test_a_user_identity_survives_a_rename_and_is_not_looked_up_again(lib, walk, identified):
+def test_a_user_identity_survives_a_rename_and_is_not_looked_up_again(
+    lib, walk, identified
+):
     lib.show("Show", count=2)
     lib.scan()
     lib.set_group("Show", identity_source="user", title="My Title", tvdb_id=4242)
@@ -148,19 +194,32 @@ def test_a_user_identity_survives_a_rename_and_is_not_looked_up_again(lib, walk,
     lib.scan()
 
     group = lib.group("Renamed Show")
-    assert (group.title, group.tvdb_id, group.identity_source) == ("My Title", 4242, "user")
+    assert (group.title, group.tvdb_id, group.identity_source) == (
+        "My Title",
+        4242,
+        "user",
+    )
     assert identified == []
 
 
 # 2. A rename
 
-def test_a_renamed_show_directory_keeps_its_group_id_and_settings_with_no_empty_group_left(lib, walk, shared,
-                                                                                         identified):
+
+def test_a_renamed_show_directory_keeps_its_group_id_and_settings_with_no_empty_group_left(
+    lib, walk, shared, identified
+):
     profile = add_profile(lib.session, [("en", "False", "False")])
     lib.show("Show", count=3)
     lib.scan()
     old = lib.group("Show")
-    lib.set_group("Show", monitored=0, profile_id=profile, tvdb_id=77, identity_source="tmdb", identity_state="identified")
+    lib.set_group(
+        "Show",
+        monitored=0,
+        profile_id=profile,
+        tvdb_id=77,
+        identity_source="tmdb",
+        identity_state="identified",
+    )
     ids = {path: row.id for path, row in lib.items().items()}
     identified.clear()
 
@@ -168,7 +227,10 @@ def test_a_renamed_show_directory_keeps_its_group_id_and_settings_with_no_empty_
     if not shared:
         # The files take the new name too: a rename of the directory and of every file in one go.
         for entry in sorted((lib.root / "Show.new").iterdir()):
-            os.rename(entry, lib.root / "Show.new" / entry.name.replace("Show - ", "Show.new - "))
+            os.rename(
+                entry,
+                lib.root / "Show.new" / entry.name.replace("Show - ", "Show.new - "),
+            )
     lib.scan()
 
     groups = lib.groups()
@@ -178,16 +240,24 @@ def test_a_renamed_show_directory_keeps_its_group_id_and_settings_with_no_empty_
     # Identity is looked up again from the new name (it was not the user's).
     assert (group.identity_source, group.tvdb_id) == ("filename", None)
     assert identified == [lib.path("Show.new")]
-    renamed = {path.replace("/Show/", "/Show.new/") if shared else
-               path.replace("/Show/", "/Show.new/").replace("Show - ", "Show.new - "): item_id
-               for path, item_id in ids.items()}
+    renamed = {
+        path.replace("/Show/", "/Show.new/")
+        if shared
+        else path.replace("/Show/", "/Show.new/").replace(
+            "Show - ", "Show.new - "
+        ): item_id
+        for path, item_id in ids.items()
+    }
     assert {path: row.id for path, row in lib.items().items()} == renamed
     _no_stale_keys(lib)
 
 
 # 3. The swap
 
-def test_swapping_two_show_directories_moves_each_group_with_its_items(lib, walk, shared):
+
+def test_swapping_two_show_directories_moves_each_group_with_its_items(
+    lib, walk, shared
+):
     lib.show("Show", count=2, prefix="Same" if shared else None)
     lib.show("Show.new", count=2, prefix="Same" if shared else None)
     lib.scan()
@@ -199,26 +269,39 @@ def test_swapping_two_show_directories_moves_each_group_with_its_items(lib, walk
     lib.scan()
 
     groups = lib.groups()
-    assert {key: row.id for key, row in groups.items()} == {lib.path("Show.old"): a.id, lib.path("Show"): b.id}
+    assert {key: row.id for key, row in groups.items()} == {
+        lib.path("Show.old"): a.id,
+        lib.path("Show"): b.id,
+    }
     items = lib.items()
     for path, item_id in ids.items():
-        swapped = (path.replace("/Show/", "/Show.old/") if "/Show/" in path
-                   else path.replace("/Show.new/", "/Show/"))
+        swapped = (
+            path.replace("/Show/", "/Show.old/")
+            if "/Show/" in path
+            else path.replace("/Show.new/", "/Show/")
+        )
         assert items[swapped].id == item_id
-    assert {row.group_id for path, row in items.items() if "/Show.old/" in path} == {a.id}
+    assert {row.group_id for path, row in items.items() if "/Show.old/" in path} == {
+        a.id
+    }
     assert {row.group_id for path, row in items.items() if "/Show/" in path} == {b.id}
     _no_stale_keys(lib)
 
 
 # 4. The replace
 
-def test_replacing_a_show_directory_deletes_the_displaced_rows_and_moves_the_new_group(lib, walk, shared):
+
+def test_replacing_a_show_directory_deletes_the_displaced_rows_and_moves_the_new_group(
+    lib, walk, shared
+):
     lib.show("Show", count=3, prefix="Ep")
     lib.show("Show.new", count=3, prefix="Ep" if shared else "New")
     lib.scan()
     old, new = lib.group("Show"), lib.group("Show.new")
     old_ids = {row.id for path, row in lib.items().items() if "/Show/" in path}
-    new_ids = {path: row.id for path, row in lib.items().items() if "/Show.new/" in path}
+    new_ids = {
+        path: row.id for path, row in lib.items().items() if "/Show.new/" in path
+    }
 
     shutil.rmtree(lib.root / "Show")
     os.rename(lib.root / "Show.new", lib.root / "Show")
@@ -227,14 +310,19 @@ def test_replacing_a_show_directory_deletes_the_displaced_rows_and_moves_the_new
     groups = lib.groups()
     assert list(groups) == [lib.path("Show")] and groups[lib.path("Show")].id == new.id
     items = lib.items()
-    assert {row.id for row in items.values()} == set(new_ids.values()) and not (old_ids & {row.id for row in items.values()})
+    assert {row.id for row in items.values()} == set(new_ids.values()) and not (
+        old_ids & {row.id for row in items.values()}
+    )
     assert old.id not in {row.id for row in groups.values()}
     _no_stale_keys(lib)
 
 
 # 5. The per-season merge
 
-def test_merging_two_season_folders_into_one_show_moves_exactly_one_group_and_notes_it(lib, walk, caplog):
+
+def test_merging_two_season_folders_into_one_show_moves_exactly_one_group_and_notes_it(
+    lib, walk, caplog
+):
     lib.show("Show S01", count=3, prefix="Show")
     lib.show("Show S02", count=2, prefix="Show2")
     lib.scan()
@@ -255,8 +343,14 @@ def test_merging_two_season_folders_into_one_show_moves_exactly_one_group_and_no
     winner = groups[lib.path("Show")]
     assert winner.id == first.id
     assert "absorbed Show" in winner.resolution_note
-    assert "their identity, profile and monitored settings were not carried" in winner.resolution_note
-    assert any(f"group {first.id}" in line and f"group {second.id}" in line for line in caplog.messages)
+    assert (
+        "their identity, profile and monitored settings were not carried"
+        in winner.resolution_note
+    )
+    assert any(
+        f"group {first.id}" in line and f"group {second.id}" in line
+        for line in caplog.messages
+    )
     assert {row.group_id for row in lib.items().values()} == {winner.id}
     assert {row.id for row in lib.items().values()} == set(ids.values())
     _no_stale_keys(lib)
@@ -278,7 +372,9 @@ def test_the_tie_rule_picks_the_lowest_group_id(lib, walk):
     assert lib.group("Show").id == first.id
 
 
-def test_a_staying_group_that_wins_a_directory_still_writes_the_note_and_the_log_line(lib, walk, caplog):
+def test_a_staying_group_that_wins_a_directory_still_writes_the_note_and_the_log_line(
+    lib, walk, caplog
+):
     lib.show("Show", count=2, prefix="A")
     lib.show("Other", count=2, prefix="B")
     lib.scan()
@@ -292,7 +388,9 @@ def test_a_staying_group_that_wins_a_directory_still_writes_the_note_and_the_log
         lib.scan()
 
     groups = lib.groups()
-    assert list(groups) == [lib.path("Show")] and groups[lib.path("Show")].id == stayer.id
+    assert (
+        list(groups) == [lib.path("Show")] and groups[lib.path("Show")].id == stayer.id
+    )
     assert "absorbed Other" in groups[lib.path("Show")].resolution_note
     assert any(f"group {other.id}" in line for line in caplog.messages)
     assert {row.group_id for row in lib.items().values()} == {stayer.id}
@@ -300,19 +398,35 @@ def test_a_staying_group_that_wins_a_directory_still_writes_the_note_and_the_log
 
 # 6. Misfiled episodes
 
-def test_misfiled_episodes_join_the_new_show_and_take_nothing_of_the_old_group(lib, walk, shared, identified):
+
+def test_misfiled_episodes_join_the_new_show_and_take_nothing_of_the_old_group(
+    lib, walk, shared, identified
+):
     profile = add_profile(lib.session, [("en", "False", "False")])
     lib.show("The Office (UK)", count=4, prefix="The Office")
     lib.scan()
     uk = lib.group("The Office (UK)")
-    lib.set_group("The Office (UK)", monitored=0, profile_id=profile, tvdb_id=111, tmdb_id="222",
-                  identity_source="user", identity_state="identified", poster="http://poster/uk.jpg")
+    lib.set_group(
+        "The Office (UK)",
+        monitored=0,
+        profile_id=profile,
+        tvdb_id=111,
+        tmdb_id="222",
+        identity_source="user",
+        identity_state="identified",
+        poster="http://poster/uk.jpg",
+    )
     ids = {path: row.id for path, row in lib.items().items()}
-    moving = [lib.root / "The Office (UK)" / f"The Office - S01E0{number}.mkv" for number in (3, 4)]
+    moving = [
+        lib.root / "The Office (UK)" / f"The Office - S01E0{number}.mkv"
+        for number in (3, 4)
+    ]
     (lib.root / "The Office (US)").mkdir()
     renamed = {}
     for path in moving:
-        name = path.name if shared else path.name.replace("The Office", "The Office (US)")
+        name = (
+            path.name if shared else path.name.replace("The Office", "The Office (US)")
+        )
         renamed[path] = name
         os.rename(path, lib.root / "The Office (US)" / name)
     identified.clear()
@@ -321,10 +435,23 @@ def test_misfiled_episodes_join_the_new_show_and_take_nothing_of_the_old_group(l
 
     groups = lib.groups()
     assert set(groups) == {lib.path("The Office (UK)"), lib.path("The Office (US)")}
-    stays, new = groups[lib.path("The Office (UK)")], groups[lib.path("The Office (US)")]
-    assert stays.id == uk.id and (stays.tvdb_id, stays.monitored, stays.profile_id) == (111, 0, profile)
+    stays, new = (
+        groups[lib.path("The Office (UK)")],
+        groups[lib.path("The Office (US)")],
+    )
+    assert stays.id == uk.id and (stays.tvdb_id, stays.monitored, stays.profile_id) == (
+        111,
+        0,
+        profile,
+    )
     assert new.id != uk.id
-    assert (new.tvdb_id, new.tmdb_id, new.poster, new.profile_id, new.monitored) == (None, None, None, None, 1)
+    assert (new.tvdb_id, new.tmdb_id, new.poster, new.profile_id, new.monitored) == (
+        None,
+        None,
+        None,
+        None,
+        1,
+    )
     assert (new.identity_source, new.title) == ("filename", "The Office")
     assert identified == [lib.path("The Office (US)")]
     items = lib.items()
@@ -336,8 +463,11 @@ def test_misfiled_episodes_join_the_new_show_and_take_nothing_of_the_old_group(l
 
 # 7. Every episode moved to a new directory
 
+
 @pytest.mark.parametrize("keep_old", [True, False], ids=["old-kept", "old-removed"])
-def test_moving_every_episode_into_a_new_directory_moves_the_group(lib, walk, shared, keep_old, identified):
+def test_moving_every_episode_into_a_new_directory_moves_the_group(
+    lib, walk, shared, keep_old, identified
+):
     lib.show("Show", count=3)
     lib.scan()
     old = lib.group("Show")
@@ -345,7 +475,12 @@ def test_moving_every_episode_into_a_new_directory_moves_the_group(lib, walk, sh
     ids = {row.id for row in lib.items().values()}
     (lib.root / "Elsewhere").mkdir()
     for entry in sorted((lib.root / "Show").iterdir()):
-        os.rename(entry, lib.root / "Elsewhere" / (entry.name if shared else entry.name.replace("Show", "Moved")))
+        os.rename(
+            entry,
+            lib.root
+            / "Elsewhere"
+            / (entry.name if shared else entry.name.replace("Show", "Moved")),
+        )
     if not keep_old:
         (lib.root / "Show").rmdir()
     identified.clear()
@@ -354,21 +489,31 @@ def test_moving_every_episode_into_a_new_directory_moves_the_group(lib, walk, sh
 
     groups = lib.groups()
     assert list(groups) == [lib.path("Elsewhere")]
-    assert groups[lib.path("Elsewhere")].id == old.id and groups[lib.path("Elsewhere")].monitored == 0
+    assert (
+        groups[lib.path("Elsewhere")].id == old.id
+        and groups[lib.path("Elsewhere")].monitored == 0
+    )
     assert {row.id for row in lib.items().values()} == ids
     assert identified == [lib.path("Elsewhere")]
 
 
 # 8. A better release under the same name
 
+
 @pytest.mark.parametrize("count", [1, 3])
-def test_a_better_release_saved_under_the_same_name_is_a_path_only_match_in_a_group_that_stays(lib, walk, count):
+def test_a_better_release_saved_under_the_same_name_is_a_path_only_match_in_a_group_that_stays(
+    lib, walk, count
+):
     lib.show("Show", count=count)
     lib.scan()
     group = lib.group("Show")
     target = lib.path("Show", "Show - S01E01.mkv")
     item = lib.items()[target]
-    lib.session.execute(sa.update(lib_items()).where(lib_items().c.id == item.id).values(ffprobe_cache=b"cache"))
+    lib.session.execute(
+        sa.update(lib_items())
+        .where(lib_items().c.id == item.id)
+        .values(ffprobe_cache=b"cache")
+    )
     stamped_video(lib.root / "Show" / "Show - S01E01.mkv", size=5000)
 
     result = lib.scan()
@@ -377,26 +522,40 @@ def test_a_better_release_saved_under_the_same_name_is_a_path_only_match_in_a_gr
     kept = lib.items()[target]
     assert kept.id == item.id and kept.file_size == 5000
     assert (result.updated, result.inserted, result.deleted) == (1, 0, 0)
-    assert lib.session.execute(sa.select(lib_items().c.ffprobe_cache).where(lib_items().c.id == item.id)).scalar_one() is None
+    assert (
+        lib.session.execute(
+            sa.select(lib_items().c.ffprobe_cache).where(lib_items().c.id == item.id)
+        ).scalar_one()
+        is None
+    )
 
 
 def lib_items():
     from media_sources import repository
+
     return repository.Items
 
 
 # 9. The in-place replacement by another show
 
-@pytest.mark.parametrize("user_identity", [False, True], ids=["identified-again", "user-kept"])
-def test_replacing_every_file_in_place_keeps_the_group_and_identifies_it_again(lib, walk, shared, user_identity,
-                                                                              identified):
+
+@pytest.mark.parametrize(
+    "user_identity", [False, True], ids=["identified-again", "user-kept"]
+)
+def test_replacing_every_file_in_place_keeps_the_group_and_identifies_it_again(
+    lib, walk, shared, user_identity, identified
+):
     lib.show("Show", count=3)
     lib.scan()
     group = lib.group("Show")
     if user_identity:
         lib.set_group("Show", identity_source="user", title="Mine")
     # SQLite hands a deleted id to the next row, so kept rows are told from new ones by what the user set.
-    lib.session.execute(sa.update(lib_items()).where(lib_items().c.library_id == lib.library_id).values(monitored=0))
+    lib.session.execute(
+        sa.update(lib_items())
+        .where(lib_items().c.library_id == lib.library_id)
+        .values(monitored=0)
+    )
     if not shared:
         for entry in (lib.root / "Show").iterdir():
             entry.unlink()
@@ -418,9 +577,9 @@ def test_replacing_every_file_in_place_keeps_the_group_and_identifies_it_again(l
     assert (lib.group("Show").title == "Mine") is user_identity
 
 
-def test_a_directory_removed_and_recreated_at_the_same_path_with_the_old_inode_is_the_same_group(lib, walk, shared,
-                                                                                               monkeypatch,
-                                                                                               identified):
+def test_a_directory_removed_and_recreated_at_the_same_path_with_the_old_inode_is_the_same_group(
+    lib, walk, shared, monkeypatch, identified
+):
     from media_sources import groups as group_rules
 
     lib.show("Show", count=2)
@@ -429,8 +588,15 @@ def test_a_directory_removed_and_recreated_at_the_same_path_with_the_old_inode_i
     shutil.rmtree(lib.root / "Show")
     lib.show("Show", count=2, prefix="Show" if shared else "Other")
     real = group_rules.stat_directory
-    monkeypatch.setattr(group_rules, "stat_directory", lambda path: group_rules.DirState(
-        "dir", group.dir_dev, group.dir_ino) if path == lib.path("Show") else real(path))
+    monkeypatch.setattr(
+        group_rules,
+        "stat_directory",
+        lambda path: (
+            group_rules.DirState("dir", group.dir_dev, group.dir_ino)
+            if path == lib.path("Show")
+            else real(path)
+        ),
+    )
     identified.clear()
 
     lib.scan()
@@ -441,7 +607,10 @@ def test_a_directory_removed_and_recreated_at_the_same_path_with_the_old_inode_i
 
 # 10. Inode reuse after a delete
 
-def test_a_show_deleted_and_another_created_on_its_inode_does_not_inherit_the_group(lib, walk, shared, monkeypatch):
+
+def test_a_show_deleted_and_another_created_on_its_inode_does_not_inherit_the_group(
+    lib, walk, shared, monkeypatch
+):
     from media_sources import groups as group_rules
 
     lib.show("Show", count=2)
@@ -451,8 +620,15 @@ def test_a_show_deleted_and_another_created_on_its_inode_does_not_inherit_the_gr
     shutil.rmtree(lib.root / "Show")
     lib.show("Different", count=2, prefix="Show" if shared else None)
     real = group_rules.stat_directory
-    monkeypatch.setattr(group_rules, "stat_directory", lambda path: group_rules.DirState(
-        "dir", old.dir_dev, old.dir_ino) if path == lib.path("Different") else real(path))
+    monkeypatch.setattr(
+        group_rules,
+        "stat_directory",
+        lambda path: (
+            group_rules.DirState("dir", old.dir_dev, old.dir_ino)
+            if path == lib.path("Different")
+            else real(path)
+        ),
+    )
 
     lib.scan()
 
@@ -464,9 +640,13 @@ def test_a_show_deleted_and_another_created_on_its_inode_does_not_inherit_the_gr
 
 # 11. A move to another series library, in both scan orders
 
-@pytest.mark.parametrize("destination_first", [True, False], ids=["destination-first", "old-first"])
-def test_a_show_moved_to_another_library_follows_its_items_or_is_added_new(lib, walk, shared, tmp_path,
-                                                                           destination_first):
+
+@pytest.mark.parametrize(
+    "destination_first", [True, False], ids=["destination-first", "old-first"]
+)
+def test_a_show_moved_to_another_library_follows_its_items_or_is_added_new(
+    lib, walk, shared, tmp_path, destination_first
+):
     from media_sources import repository
 
     kids = Lib(lib.session, tmp_path, name="Kids", folder="Kids")
@@ -477,9 +657,17 @@ def test_a_show_moved_to_another_library_follows_its_items_or_is_added_new(lib, 
     lib.set_group("Bluey", monitored=0, tvdb_id=9)
     old_items = {row.id: row for row in lib.items().values() if "/Bluey/" in row.path}
     for row in old_items.values():
-        repository.insert_history(lib.session, item_id=row.id, source_id=lib.source_id, item_kind="episode",
-                                  item_title=row.title, group_title="Bluey", source_name="TV", action=1,
-                                  description="downloaded")
+        repository.insert_history(
+            lib.session,
+            item_id=row.id,
+            source_id=lib.source_id,
+            item_kind="episode",
+            item_title=row.title,
+            group_title="Bluey",
+            source_name="TV",
+            action=1,
+            description="downloaded",
+        )
     shutil.move(str(lib.root / "Bluey"), str(kids.root / "Bluey"))
     if shared:
         # A different show is made at the old place, with the same file names.
@@ -492,7 +680,10 @@ def test_a_show_moved_to_another_library_follows_its_items_or_is_added_new(lib, 
     new_group = kids.group("Bluey")
     # The moved directory is the same physical directory, so a handover carries the group's own user settings
     # (not its looked-up ids); with the old library first nothing is carried.
-    assert (new_group.monitored, new_group.tvdb_id) == ((0 if destination_first else 1), None)
+    assert (new_group.monitored, new_group.tvdb_id) == (
+        (0 if destination_first else 1),
+        None,
+    )
     assert new_group.id != old.id
     remade = {lib.path("Other Show")} | ({lib.path("Bluey")} if shared else set())
     assert set(lib.groups()) == remade
@@ -500,10 +691,17 @@ def test_a_show_moved_to_another_library_follows_its_items_or_is_added_new(lib, 
         # The remake is a fresh show: none of the old group's settings, and no old row moved into it.
         assert (lib.group("Bluey").monitored, lib.group("Bluey").tvdb_id) == (1, None)
         assert lib.group("Bluey").id != old.id
-        assert not ({row.id for row in lib.items().values() if "/Bluey/" in row.path} & set(old_items))
+        assert not (
+            {row.id for row in lib.items().values() if "/Bluey/" in row.path}
+            & set(old_items)
+        )
     kids_items = kids.items()
-    assert len(kids_items) == 2 and {row.group_id for row in kids_items.values()} == {new_group.id}
-    history = lib.session.execute(sa.select(repository.History.c.item_id, repository.History.c.item_title)).all()
+    assert len(kids_items) == 2 and {row.group_id for row in kids_items.values()} == {
+        new_group.id
+    }
+    history = lib.session.execute(
+        sa.select(repository.History.c.item_id, repository.History.c.item_title)
+    ).all()
     if destination_first:
         # The rows were handed over: same ids, and the history still points at them.
         assert {row.id for row in kids_items.values()} == set(old_items)
@@ -513,23 +711,38 @@ def test_a_show_moved_to_another_library_follows_its_items_or_is_added_new(lib, 
         # The old library saw the files gone first: its rows were deleted, history kept with no item link.
         assert not ({row.id for row in kids_items.values()} & set(old_items))
         assert {row.item_id for row in history} == {None} and len(history) == 2
-        assert {row.item_title for row in history} == {row.title for row in old_items.values()}
+        assert {row.item_title for row in history} == {
+            row.title for row in old_items.values()
+        }
 
 
 # 12. A new device number
 
+
 def _fake_device(lib, device="77"):
     """The share came back with another device number: what the last scan recorded no longer matches."""
     from media_sources import repository
-    lib.session.execute(sa.update(repository.Roots).where(repository.Roots.c.library_id == lib.library_id)
-                        .values(last_dev=device))
-    lib.session.execute(sa.update(repository.Items).where(repository.Items.c.library_id == lib.library_id)
-                        .values(file_dev=device))
-    lib.session.execute(sa.update(repository.Groups).where(repository.Groups.c.library_id == lib.library_id)
-                        .values(dir_dev=device))
+
+    lib.session.execute(
+        sa.update(repository.Roots)
+        .where(repository.Roots.c.library_id == lib.library_id)
+        .values(last_dev=device)
+    )
+    lib.session.execute(
+        sa.update(repository.Items)
+        .where(repository.Items.c.library_id == lib.library_id)
+        .values(file_dev=device)
+    )
+    lib.session.execute(
+        sa.update(repository.Groups)
+        .where(repository.Groups.c.library_id == lib.library_id)
+        .values(dir_dev=device)
+    )
 
 
-def test_a_new_device_number_keeps_every_group_key_setting_and_row(lib, walk, identified):
+def test_a_new_device_number_keeps_every_group_key_setting_and_row(
+    lib, walk, identified
+):
     from media_sources import repository
 
     lib.show("Show", count=2)
@@ -543,7 +756,11 @@ def test_a_new_device_number_keeps_every_group_key_setting_and_row(lib, walk, id
 
     result = lib.scan()
 
-    assert result.status == "ok" and (result.inserted, result.deleted, result.moved) == (0, 0, 0)
+    assert result.status == "ok" and (
+        result.inserted,
+        result.deleted,
+        result.moved,
+    ) == (0, 0, 0)
     assert {key: row.id for key, row in lib.groups().items()} == before_groups
     assert lib.group("Show").monitored == 0
     assert {path: row.id for path, row in lib.items().items()} == before_items
@@ -557,14 +774,19 @@ def test_a_new_device_number_keeps_every_group_key_setting_and_row(lib, walk, id
 
 # 13. A new device number and first episodes in an empty show directory
 
-def test_new_episodes_in_an_empty_show_directory_join_its_group_after_a_remount(lib, walk, identified):
+
+def test_new_episodes_in_an_empty_show_directory_join_its_group_after_a_remount(
+    lib, walk, identified
+):
     lib.show("Show", count=1)
     lib.show("Other", count=1)
     lib.scan()
     os.remove(lib.path("Show", "Show - S01E01.mkv"))
     lib.scan()
     empty = lib.group("Show")
-    assert empty is not None and not [row for row in lib.items().values() if row.group_id == empty.id]
+    assert empty is not None and not [
+        row for row in lib.items().values() if row.group_id == empty.id
+    ]
     lib.set_group("Show", monitored=0)
     _fake_device(lib)
     lib.show("Show", count=2, prefix="New")
@@ -575,10 +797,13 @@ def test_new_episodes_in_an_empty_show_directory_join_its_group_after_a_remount(
     group = lib.group("Show")
     assert group.id == empty.id and group.monitored == 0
     assert identified == [lib.path("Show")]
-    assert {row.group_id for path, row in lib.items().items() if "/Show/" in path} == {empty.id}
+    assert {row.group_id for path, row in lib.items().items() if "/Show/" in path} == {
+        empty.id
+    }
 
 
 # Empty groups
+
 
 def test_an_empty_show_directory_keeps_its_group_and_a_gone_one_is_deleted(lib, walk):
     lib.show("Keeps", count=1)
@@ -603,7 +828,9 @@ def test_a_directory_at_the_same_path_with_a_new_inode_gets_a_fresh_group(lib, w
     lib.set_group("Show", monitored=0)
     shutil.rmtree(lib.root / "Show")
     lib.show("Show", count=1, prefix="Different")
-    lib.session.execute(sa.update(lib_groups()).where(lib_groups().c.id == old.id).values(dir_ino="1"))
+    lib.session.execute(
+        sa.update(lib_groups()).where(lib_groups().c.id == old.id).values(dir_ino="1")
+    )
 
     lib.scan()
 
@@ -614,12 +841,16 @@ def test_a_directory_at_the_same_path_with_a_new_inode_gets_a_fresh_group(lib, w
 
 def lib_groups():
     from media_sources import repository
+
     return repository.Groups
 
 
 # The root guard keeps every key
 
-def test_an_unmounted_root_an_empty_root_and_an_unreadable_show_write_no_key_at_all(lib, walk, monkeypatch):
+
+def test_an_unmounted_root_an_empty_root_and_an_unreadable_show_write_no_key_at_all(
+    lib, walk, monkeypatch
+):
     lib.show("Show", count=2)
     lib.show("Other", count=2)
     lib.show("Third", count=2)
@@ -661,11 +892,14 @@ def test_an_unmounted_root_an_empty_root_and_an_unreadable_show_write_no_key_at_
     assert {row.id: tuple(row) for row in lib.groups().values()} == snapshot_groups
     # The files that could be read are refreshed; no row is deleted, re-pathed or moved to another group.
     assert {row.id: (row.path, row.group_id) for row in lib.items().values()} == {
-        row.id: (row.path, row.group_id) for row in snapshot_item_rows}
+        row.id: (row.path, row.group_id) for row in snapshot_item_rows
+    }
     _no_stale_keys(lib)
 
 
-def test_a_show_directory_that_cannot_be_statted_is_left_untouched_neither_found_nor_gone(lib, walk, monkeypatch):
+def test_a_show_directory_that_cannot_be_statted_is_left_untouched_neither_found_nor_gone(
+    lib, walk, monkeypatch
+):
     from media_sources import groups as group_rules
 
     lib.show("Show", count=1)
@@ -674,8 +908,15 @@ def test_a_show_directory_that_cannot_be_statted_is_left_untouched_neither_found
     group = lib.group("Show")
     os.remove(lib.path("Show", "Show - S01E01.mkv"))
     real = group_rules.stat_directory
-    monkeypatch.setattr(group_rules, "stat_directory", lambda path: group_rules.DirState("unreadable", None, None)
-                        if path == lib.path("Show") else real(path))
+    monkeypatch.setattr(
+        group_rules,
+        "stat_directory",
+        lambda path: (
+            group_rules.DirState("unreadable", None, None)
+            if path == lib.path("Show")
+            else real(path)
+        ),
+    )
 
     lib.scan()
 
@@ -705,6 +946,7 @@ def test_a_gone_group_is_deleted_only_when_the_root_guard_held(lib, walk):
 
 # Renaming many episodes
 
+
 def test_renaming_200_episode_files_identifies_the_show_zero_times(lib, identified):
     for number in range(200):
         stamped_video(lib.root / "Show" / f"Show - S01E{number + 1:03d}.mkv")
@@ -722,7 +964,9 @@ def test_renaming_200_episode_files_identifies_the_show_zero_times(lib, identifi
     assert all("Show.renamed" in path for path in lib.items())
 
 
-def test_file_symlinks_are_followed_and_directory_symlinks_are_not_in_a_series_library(lib, tmp_path):
+def test_file_symlinks_are_followed_and_directory_symlinks_are_not_in_a_series_library(
+    lib, tmp_path
+):
     real = stamped_video(tmp_path / "elsewhere" / "Real - S01E01.mkv")
     other = stamped_video(tmp_path / "elsewhere" / "Other" / "Other - S01E01.mkv")
     (lib.root / "Show").mkdir()
@@ -730,7 +974,9 @@ def test_file_symlinks_are_followed_and_directory_symlinks_are_not_in_a_series_l
     # The same file twice in one walk is one item.
     (lib.root / "Show" / "Linked again - S01E02.mkv").symlink_to(real)
     # A directory symlink, inside a show and as a show, is never followed.
-    (lib.root / "Show" / "Folder Link").symlink_to(other.parent, target_is_directory=True)
+    (lib.root / "Show" / "Folder Link").symlink_to(
+        other.parent, target_is_directory=True
+    )
     (lib.root / "Linked Show").symlink_to(other.parent, target_is_directory=True)
 
     lib.scan()

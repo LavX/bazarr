@@ -30,10 +30,14 @@ from contextlib import contextmanager
 from .errors import OcrError, OcrUnavailable
 from .tessdata import ensure_pack, tessdata_dir
 
-UNAVAILABLE = ("OCR is not available on this installation: the tesserocr package is not installed or does not "
-               "load. It ships for Linux x86_64 and aarch64, which the Docker image covers.")
+UNAVAILABLE = (
+    "OCR is not available on this installation: the tesserocr package is not installed or does not "
+    "load. It ships for Linux x86_64 and aarch64, which the Docker image covers."
+)
 
-WORKER_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "tesseract_worker.py")
+WORKER_PATH = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "tesseract_worker.py"
+)
 # Starting the worker, loading a pack and reading a cue each take well under a
 # second; this only stops a Tesseract call that never comes back.
 ANSWER_TIMEOUT = 120
@@ -82,14 +86,22 @@ class TesseractWorker:
     def __init__(self):
         self._stderr = tempfile.TemporaryFile()
         self.process = subprocess.Popen(
-            worker_command(), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self._stderr,
-            env=worker_environment(), text=True, encoding="utf-8",
+            worker_command(),
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=self._stderr,
+            env=worker_environment(),
+            text=True,
+            encoding="utf-8",
             # Its own session, so a Ctrl-C meant for Bazarr+ does not reach it
             # mid-cue; it exits when Bazarr+ closes its input.
             start_new_session=os.name != "nt",
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
         self._answers = queue.Queue()
-        self._reader = threading.Thread(target=self._read_answers, name="tesseract-worker-answers", daemon=True)
+        self._reader = threading.Thread(
+            target=self._read_answers, name="tesseract-worker-answers", daemon=True
+        )
         self._reader.start()
         try:
             hello = self._receive()
@@ -125,7 +137,11 @@ class TesseractWorker:
                 code = self.process.wait(timeout=5)
             except subprocess.TimeoutExpired:
                 code = None
-            self._stop(f"stopped with signal {-code}" if code and code < 0 else f"stopped (exit code {code})")
+            self._stop(
+                f"stopped with signal {-code}"
+                if code and code < 0
+                else f"stopped (exit code {code})"
+            )
         if not line.endswith("\n"):
             self._stop("sent an answer that is too long")
         return json.loads(line)
@@ -182,7 +198,9 @@ class TesseractEngine:
     def _worker(self):
         worker = TesseractWorker()
         try:
-            worker.ask({"op": "open", "tessdata": self.directory, "language": self.pack})
+            worker.ask(
+                {"op": "open", "tessdata": self.directory, "language": self.pack}
+            )
             yield worker
         finally:
             worker.close()
@@ -191,10 +209,17 @@ class TesseractEngine:
     def session(self):
         """Yields ``read(image) -> str`` backed by one worker with the pack loaded."""
         with self._worker() as worker:
+
             def read(image):
                 # The bytes tesserocr's own SetImage would make from this image.
                 buffer = io.BytesIO()
                 image.save(buffer, "BMP")
-                answer = worker.ask({"op": "read", "bmp": base64.b64encode(buffer.getvalue()).decode("ascii")})
+                answer = worker.ask(
+                    {
+                        "op": "read",
+                        "bmp": base64.b64encode(buffer.getvalue()).decode("ascii"),
+                    }
+                )
                 return fix_bars(answer["text"])
+
             yield read

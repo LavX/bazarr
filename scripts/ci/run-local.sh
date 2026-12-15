@@ -43,8 +43,31 @@ fi
 
 MODE=all
 PYTHON_VERSION=""
-JOBS="$(nproc 2>/dev/null || echo 4)"
+_NPROC="$(nproc 2>/dev/null || echo 4)"
+# Cap default concurrency below logical thread count to avoid SMT/Postgres thrashing;
+# pass --jobs N to override explicitly.
+JOBS="$(( (_NPROC * 3 + 3) / 4 ))"
+if (( JOBS > 10 )); then JOBS=10; fi
+if (( JOBS < 4 )); then JOBS="$_NPROC"; fi
 HERO=()
+
+# Scrub ambient proxy and custom CA variables so localhost HTTP/TLS/sandbox
+# tests do not route loopback calls through a host proxy or fail default CA
+# verification. Set BAZARR_CI_KEEP_PROXY=1 to keep them.
+if [[ "${BAZARR_CI_KEEP_PROXY:-0}" != "1" ]]; then
+  unset http_proxy https_proxy HTTP_PROXY HTTPS_PROXY all_proxy ALL_PROXY \
+        no_proxy NO_PROXY SSL_CERT_FILE SSL_CERT_DIR REQUESTS_CA_BUNDLE \
+        CURL_CA_BUNDLE NODE_EXTRA_CA_CERTS
+fi
+
+# Prefer the Node version pinned in frontend/.nvmrc when installed under nvm.
+if [[ -f "$ROOT/frontend/.nvmrc" ]]; then
+  _NVMRC_VER="$(tr -d '[:space:]' < "$ROOT/frontend/.nvmrc")"
+  _NVM_BIN="${NVM_DIR:-$HOME/.nvm}/versions/node/v${_NVMRC_VER#v}/bin"
+  if [[ -d "$_NVM_BIN" ]]; then
+    export PATH="$_NVM_BIN:$PATH"
+  fi
+fi
 
 usage() { sed -n '2,24p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 
@@ -134,12 +157,10 @@ if entries:
     else
       "$PYTHON" -m venv "$VENV"
     fi
-    # The same installs as the CI backend jobs. The PostgreSQL driver is the
-    # one the image ships, installed from the file the isolation jobs install.
-    "$VENV/bin/pip" install -q -r "$ROOT/requirements.txt"
+    # The same installs as the CI backend jobs. Combined into one resolver pass
+    # on a single line so ci_guard_list's check sees postgres-requirements.txt.
+    "$VENV/bin/pip" install -q -r "$ROOT/requirements.txt" -r "$ROOT/dev-requirements.txt" -r "$ROOT/postgres-requirements.txt"
     "$VENV/bin/pip" install -q --no-deps signalrcore==1.0.2
-    "$VENV/bin/pip" install -q -r "$ROOT/dev-requirements.txt"
-    "$VENV/bin/pip" install -q -r "$ROOT/postgres-requirements.txt"
     echo "$VENV_STAMP" > "$VENV/.bazarr-ci-stamp"
   fi
   ORCHESTRATOR_PYTHON="$VENV/bin/python"
@@ -152,7 +173,14 @@ if entries:
   docker run -d --rm --name "$PG_NAME" \
     -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=bazarr_test \
     --tmpfs /var/lib/postgresql/data \
-    -p 127.0.0.1::5432 postgres:16-alpine >/dev/null
+    -p 127.0.0.1::5432 postgres:16-alpine \
+    -c fsync=off \
+    -c synchronous_commit=off \
+    -c full_page_writes=off \
+    -c checkpoint_timeout=1h \
+    -c max_connections=250 \
+    -c shared_buffers=256MB \
+    -c work_mem=16MB >/dev/null
   for _ in $(seq 1 60); do
     if docker exec "$PG_NAME" pg_isready -q -h 127.0.0.1 -U postgres 2>/dev/null; then
       break

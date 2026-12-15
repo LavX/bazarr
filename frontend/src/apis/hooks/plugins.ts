@@ -20,8 +20,9 @@ const pluginsKey = [QueryKeys.Plugins];
 export const CONSENT = "consent";
 
 /**
- * An install or an update changes what the plugin routes list, what the Subtitle Hub lists, and the
- * engines the Translation page offers, so all three are asked again once one has settled.
+ * An install or an update changes what the plugin routes list, what the Subtitle Hub lists, the engines
+ * the Translation page offers and the plugin settings pages, so all of them are asked again once one has
+ * settled.
  */
 function useRefreshAfterChange() {
   const client = useQueryClient();
@@ -34,6 +35,10 @@ function useRefreshAfterChange() {
     });
     void client.invalidateQueries({ queryKey: [QueryKeys.ProviderHub] });
     void client.invalidateQueries({ queryKey: [QueryKeys.Translation] });
+    void client.invalidateQueries({ queryKey: [QueryKeys.PluginSettings] });
+    void client.invalidateQueries({
+      queryKey: [QueryKeys.System, "status"],
+    });
   };
 }
 
@@ -46,6 +51,9 @@ function waitForPluginJob(
   jobId: Parameters<typeof waitForJob>[1],
 ) {
   void client.invalidateQueries({ queryKey: [...pluginsKey, QueryKeys.Jobs] });
+  void client.invalidateQueries({
+    queryKey: [QueryKeys.System, QueryKeys.Jobs],
+  });
   return waitForJob(client, jobId);
 }
 
@@ -255,7 +263,11 @@ export function usePluginCheckUpdates() {
  */
 export function usePluginInstall({
   inlineErrors = false,
-}: { inlineErrors?: boolean } = {}) {
+  onJobQueued,
+}: {
+  inlineErrors?: boolean;
+  onJobQueued?: (jobId: number) => void;
+} = {}) {
   const client = useQueryClient();
   const refresh = useRefreshAfterChange();
   return useMutation({
@@ -264,6 +276,9 @@ export function usePluginInstall({
       inlineErrors,
       async (request: PluginInstallRequest) => {
         const { job_id: jobId } = await api.plugins.install(request);
+        if (typeof jobId === "number") {
+          onJobQueued?.(jobId);
+        }
         await waitForPluginJob(client, jobId);
       },
     ),
@@ -273,7 +288,11 @@ export function usePluginInstall({
 
 export function usePluginInstallLocal({
   inlineErrors = false,
-}: { inlineErrors?: boolean } = {}) {
+  onJobQueued,
+}: {
+  inlineErrors?: boolean;
+  onJobQueued?: (jobId: number) => void;
+} = {}) {
   const client = useQueryClient();
   const refresh = useRefreshAfterChange();
   return useMutation({
@@ -282,6 +301,9 @@ export function usePluginInstallLocal({
       inlineErrors,
       async ({ file, consent }: { file: File; consent?: string }) => {
         const { job_id: jobId } = await api.plugins.installLocal(file, consent);
+        if (typeof jobId === "number") {
+          onJobQueued?.(jobId);
+        }
         await waitForPluginJob(client, jobId);
       },
     ),
@@ -291,7 +313,11 @@ export function usePluginInstallLocal({
 
 export function usePluginApplyUpdate({
   inlineErrors = false,
-}: { inlineErrors?: boolean } = {}) {
+  onJobQueued,
+}: {
+  inlineErrors?: boolean;
+  onJobQueued?: (jobId: number) => void;
+} = {}) {
   const client = useQueryClient();
   const refresh = useRefreshAfterChange();
   return useMutation({
@@ -300,6 +326,9 @@ export function usePluginApplyUpdate({
       inlineErrors,
       async (request: PluginUpdateApplyRequest) => {
         const { job_id: jobId } = await api.plugins.applyUpdate(request);
+        if (typeof jobId === "number") {
+          onJobQueued?.(jobId);
+        }
         await waitForPluginJob(client, jobId);
       },
     ),

@@ -12,6 +12,14 @@ type UrlTestResponse =
       code: number;
     };
 
+function trimTrailingSlashes(url: string): string {
+  let end = url.length;
+  while (end > 0 && url[end - 1] === "/") {
+    end -= 1;
+  }
+  return url.slice(0, end);
+}
+
 class RequestUtils {
   // Sonarr / Radarr connection tester. Backend builds the
   // /api/[v3/]system/status path itself and probes both with one call,
@@ -24,7 +32,7 @@ class RequestUtils {
     url: string,
     apikey: string,
   ) {
-    const trimmed = url.replace(/\/+$/, "");
+    const trimmed = trimTrailingSlashes(url);
     const result = await client.axios.get<UrlTestResponse>(
       `../test/${service}`,
       { params: { url: `${protocol}://${trimmed}`, apikey } },
@@ -37,7 +45,7 @@ class RequestUtils {
   // self-host transcription on the Bazarr box), so it goes through the
   // same constrained route. Backend appends /status itself; no apikey.
   async providerUrlTest(service: string, protocol: string, url: string) {
-    const trimmed = url.replace(/\/+$/, "");
+    const trimmed = trimTrailingSlashes(url);
     const result = await client.axios.get<UrlTestResponse>(
       `../test/${service}`,
       { params: { url: `${protocol}://${trimmed}` } },

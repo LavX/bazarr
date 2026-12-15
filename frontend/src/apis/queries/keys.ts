@@ -13,6 +13,7 @@ export enum QueryKeys {
   Providers = "providers",
   ProviderHub = "provider-hub",
   Plugins = "plugins",
+  PluginSettings = "plugin-settings",
   DistributionHub = "distribution-hub",
   ArrInstances = "arr-instances",
   Languages = "languages",

@@ -62,8 +62,8 @@ curl -fsSL https://lavx.github.io/bazarr/install.sh | bash
 Bazarr+ is a hard fork of [Bazarr](https://github.com/morpheus65535/bazarr) by morpheus65535. It keeps the core subtitle workflows (language profiles, scheduled searches, scoring, sync) and expands the platform into a self-contained subtitle hub with:
 
 - **No required library**: Discover is the homepage for searching any title by name or IMDb ID (with built-in TMDB metadata and optional Seerr/Jellyseerr/Overseerr requests), and standalone **Media Sources** index local folders or Jellyfin and Emby libraries directly alongside multi-instance Sonarr, Radarr, and Sportarr.
-- **Dual plugin marketplaces**: **Subtitle Hub** manages 74+ subtitle providers (including native **OpenSubtitles.org**), while **Plugin Hub** manages translator plugins, community catalogs, local `.zip` packages, and managed services (FlareSolverr and AI Harness) with Landlock worker sandboxing and live hot attach.
-- **In-process AI translation and local OCR**: Translate subtitles on demand, in batches, or automatically via **Auto Translate** using OpenRouter, OpenAI-compatible APIs (OpenAI, LM Studio, Ollama), Gemini, CLI AI Harnesses (`claude -p`, Codex CLI, OpenCode), or seeded Google Translate, and OCR bitmap PGS/VobSub tracks locally with Tesseract.
+- **Dual plugin marketplaces**: **Subtitle Hub** manages 74+ official subtitle providers (including native **OpenSubtitles.org** and **Auto Translate**, with zero built-in subtitle providers left in core), while **Plugin Hub** manages translator, transcriber (**WhisperAI**), and managed service plugins (**FlareSolverr**, **AI Harness**, and NVIDIA CUDA or AMD/Intel Vulkan **Whisper GPU** containers), community catalogs, local `.zip` packages, declarative plugin Settings pages, async Jobs progress, active Linux Landlock worker sandboxing, and live hot attach.
+- **In-process AI translation, WhisperAI transcription, and local OCR**: Translate subtitles on demand, in batches, or automatically via **Auto Translate** using OpenRouter, OpenAI-compatible APIs (OpenAI, LM Studio, Ollama), Gemini, CLI AI Harnesses (`claude -p`, Codex CLI, OpenCode), or seeded Google Translate; transcribe audio locally or on GPU via **WhisperAI** with per-item fallback overrides; and OCR bitmap PGS/VobSub tracks locally with Tesseract.
 - **Multi-tenant Distribution Hub and security hardening**: Expose an OpenSubtitles-compatible `/api/v1` API with scoped keys and metering, encrypt stored secrets with AES, enforce PBKDF2-SHA256 auth and SSRF checks, and remove all analytics/telemetry.
 
 Bazarr+ is a drop-in container replacement for upstream Bazarr (using independent semver starting at `v2.0.0`). Point it at a backup copy of your `/config` and database migrations run automatically. Config changes are not backward-compatible with upstream Bazarr, so see [Switching from upstream Bazarr?](#switching-from-upstream-bazarr) first.
@@ -75,8 +75,8 @@ Bazarr+ is a drop-in container replacement for upstream Bazarr (using independen
 - Back up your `/config` directory (and PostgreSQL database if used) before switching; Bazarr+ migrations are not backward-compatible with upstream Bazarr
 - Swap the container image to `ghcr.io/lavx/bazarr:latest` and start the container to migrate existing settings, language profiles, providers, and legacy External Integration tokens automatically
 - **Subtitle Hub** (`LavX/bazarr-provider-catalog`) and **Plugin Hub** (`LavX/bazarr-plugin-catalog`) attach official, community, and local `.zip` plugins live (often without requiring a restart)
-- Existing `/settings/external` tokens preserve cleanly under **Distribution Hub** (`/distribution-hub`), and `translator.runtime_v2: false` remains available as a temporary fallback in `config.yaml` during v2.8.0
-- See the [migration guide](https://lavx.github.io/bazarr/guides/migration.html) and [v2.8.0 Cortex release notes](docs/release-notes/v2.8.0-cortex.md) for upgrade details
+- Existing `/settings/external` tokens preserve cleanly under **Distribution Hub** (`/distribution-hub`), and `translator.runtime_v2: false` remains available as a temporary fallback in `config.yaml` during v2.8
+- See the [migration guide](https://lavx.github.io/bazarr/guides/migration.html) and [GitHub Releases](https://github.com/LavX/bazarr/releases) (including the [v2.8.1 Cortex release notes](docs/release-notes/v2.8.1-cortex.md) and [v2.8.0 Cortex release notes](docs/release-notes/v2.8.0-cortex.md)) for upgrade details
 
 ---
 
@@ -93,22 +93,22 @@ Bazarr+ separates media discovery/indexing (**Library sources**), player library
 | **Title requests** | **Seerr**, **Jellyseerr**, **Overseerr** | Request unowned movies or shows (with season selection) directly from Discover title pages. |
 
 Server notes before setup:
-- **Emby and Silo** require path mappings for exact-path matching. **Silo** omits `ProviderIds` (verified against Silo 10.12.0), so it resolves by exact path with a tracked library-scan fallback.
+- **Emby and Silo** require path mappings for exact-path matching. **Silo** uses native **API v2** (`/api/v2/libraries`, `/api/v2/scan`, `/api/v2/admin/catalog/items`), resolving by exact path (watched via `/api/v2/events/ws-ticket` when permitted, or cleanly submitted as **Refresh sent** with an admin API key) with a library-scan fallback.
 - **Jellyfin and Plex** refreshes do not require path mappings. Plex account discovery, webhooks, and Autopulse helpers remain single-instance while refreshes fan out across configured Plex servers.
 
 ### Compared with upstream Bazarr
 
-| Feature | Upstream Bazarr | Bazarr+ (v2.8.0 "Cortex") |
+| Feature | Upstream Bazarr | Bazarr+ (v2.8.1 "Cortex") |
 |---|---|---|
 | **Standalone Discover** | Not available | Homepage works with an empty library; search any title, browse trending/digital releases, preview subtitles, and download with built-in TMDB metadata. |
 | **Standalone Media Sources** | Not available | Index local folders or Jellyfin and Emby libraries directly for Movies, Series, and Sports with full Wanted, History, Upgrades, and Tools support. |
 | **Sports as a media type** | Not available | First-class **Sportarr** instance support and dedicated Sports views alongside Movies and Series. |
 | **Multi-instance Arr servers** | 1 Sonarr + 1 Radarr | Unlimited Sonarr, Radarr, and Sportarr instances with per-instance scoping, webhooks, SignalR clients, and per-instance subtitle settings. |
-| **Media servers & Play on** | 1 Plex, 1 Jellyfin | Multi-instance Plex, Jellyfin, Emby, and Silo refresh workers, library refresh actions, **Play on `<Server>`** links, and per-destination Browser URLs. |
+| **Media servers & Play on** | 1 Plex, 1 Jellyfin | Multi-instance Plex, Jellyfin, Emby, and Silo (API v2) refresh workers, library refresh actions, **Play on `<Server>`** links, and per-destination Browser URLs. |
 | **Seerr integration** | Not available | Request unowned titles directly from Discover via Seerr, Jellyseerr, or Overseerr. |
-| **Subtitle Hub & Plugin Hub** | Built-in modules only | Split official catalogs (`LavX/bazarr-provider-catalog` & `LavX/bazarr-plugin-catalog`), explicit consent dialog, hot attach and rollback, community GitHub catalogs, local `.zip` uploads, Landlock worker sandbox, signed floors, and Pages mirror fallback. |
-| **In-process AI Translation** | Not available | Top-level `/translation` workspace with OpenRouter, OpenAI-compatible (OpenAI, LM Studio, Ollama), Gemini, CLI AI Harnesses (`claude -p`, Codex CLI, OpenCode), seeded Google Translate, legacy Lingarr, failover order, spending caps, and built-in **Auto Translate** provider (no sidecar container). |
-| **Managed Services** | External manual setup | Run managed **FlareSolverr** and **AI Harness** services via Plugin Hub (Docker API lease or bare-metal `(archive, daemon)` host runtime). |
+| **Subtitle Hub & Plugin Hub** | Built-in modules only | Split official catalogs (`LavX/bazarr-provider-catalog` & `LavX/bazarr-plugin-catalog`) with zero built-in subtitle providers left in core, Official badges, Universal Plugin Contract (declarative Settings pages + async Jobs progress), explicit consent dialog, hot attach and rollback, community GitHub catalogs, local `.zip` uploads, active Linux Landlock worker sandbox, signed floors, and Pages mirror fallback. |
+| **In-process AI Translation & WhisperAI** | Not available | Top-level `/translation` workspace with OpenRouter, OpenAI-compatible (OpenAI, LM Studio, Ollama), Gemini, CLI AI Harnesses (`claude -p`, Codex CLI, OpenCode), seeded Google Translate, legacy Lingarr, failover order, spending caps, official **Auto Translate** catalog provider, and **WhisperAI** Plugin Hub transcription (local CPU models, managed GPU containers, per-item fallback). |
+| **Managed Services** | External manual setup | Run managed **FlareSolverr**, **AI Harness**, and NVIDIA CUDA or AMD/Intel Vulkan **Whisper GPU** containers via Plugin Hub (Docker API lease with inline Host setup help and live Jobs progress, or bare-metal `(archive, daemon)` host runtime). |
 | **Embedded tracks & local OCR** | Basic extraction only | Text tracks support Extract to file, cleanup tools, Sync, View, Edit, Download, and Hide track. PGS and VobSub tracks support manual local Tesseract OCR (`OCR to text...`, `OCR Image Subtitles`, and `Translate from`). |
 | **Combined subtitles** | Not available | Composes on-disk subtitles into bilingual or trilingual SRT/ASS files per profile or on demand (never triggers translation). |
 | **Multi-engine subtitle sync** | Single engine | Compare outputs side-by-side across ffsubsync, autosubsync, and ALASS; enforces configured max-offset acceptance threshold. |
@@ -118,7 +118,7 @@ Server notes before setup:
 | **Statistics & Setup Wizard** | Basic History chart | System > Statistics with 5 cross-filtered tabs (Activity, Providers, Quality, Distribution, Translator) and an intent-driven `/setup` wizard. |
 | **Provider Priority & Scoring** | Simultaneous only, fixed | Toggle sequential priority order with early stop, per-provider score modifiers, release-info scoring, and release-type mismatch warnings. |
 | **Security & Zero Telemetry** | MD5, GA4/UA tracking | AES encryption at rest for all secrets, PBKDF2-SHA256 (600k iterations), CSRF/SSRF/brute-force protection, step-up password confirmation, log secret scrubbing, and all telemetry removed. |
-| **Runtime & Distribution** | Python 3.8-3.13, 3rd-party images | Python 3.14, multi-arch `ghcr.io/lavx/bazarr` images (`linux/amd64`, `linux/arm64`), and first-class PostgreSQL. |
+| **Runtime & Distribution** | Python 3.8-3.13, 3rd-party images | Python 3.15, multi-arch `ghcr.io/lavx/bazarr` images (`linux/amd64`, `linux/arm64`), and first-class PostgreSQL. |
 
 ---
 
@@ -175,7 +175,7 @@ docker pull ghcr.io/lavx/bazarr:latest
 
 ### Option 3: Run without Docker
 
-Requires Python 3.14 and the Node.js version pinned in [`frontend/.nvmrc`](frontend/.nvmrc) (use `nvm install` inside `frontend/`).
+Requires Python 3.15 and the Node.js version pinned in [`frontend/.nvmrc`](frontend/.nvmrc) (use `nvm install` inside `frontend/`).
 
 ```bash
 git clone https://github.com/LavX/bazarr.git
@@ -213,13 +213,14 @@ python3 docker/supervisor.py --config ./data
 <summary><strong>Feature Details</strong></summary>
 
 ### Subtitle Hub, Plugin Hub, and Safety Boundary
-- **Dual official catalogs**: Subtitle providers live under **Subtitle Hub** (`/subtitle-hub`, reading `LavX/bazarr-provider-catalog`), while translators and managed services live under **Plugin Hub** (`/plugin-hub`, reading `LavX/bazarr-plugin-catalog`). Both support custom GitHub catalogs and local `.zip` uploads (up to 100 MiB, zip-slip and zip-bomb guarded).
-- **Consent and live lifecycle**: Installing, updating, or rolling back shows declared permissions, outbound endpoints, binaries, dependencies, and cost limits in a step-up password consent dialog. Plugins hot-attach, detach, and roll back live without restarting Bazarr+.
-- **Isolation**: Subtitle provider workers run inside a default-on Landlock sandbox with status inspection on **System > Status**. Official catalog bundles are hash-verified against pinned commits, revocation-checked, shipped offline as signed image floors, and fall back to GitHub Pages mirrors if raw GitHub requests fail.
+- **Dual official catalogs (zero built-in providers in core)**: Every subtitle provider (including **Auto Translate** and **Embedded Subtitles**) lives under **Subtitle Hub** (`/subtitle-hub`, reading `LavX/bazarr-provider-catalog`), while translators, transcribers (**WhisperAI**), and managed services live under **Plugin Hub** (`/plugin-hub`, reading `LavX/bazarr-plugin-catalog`). Every plugin from the official Plugin Hub catalog displays the **Official** badge outside Dev mode. Both hubs support custom GitHub catalogs and local `.zip` uploads (up to 100 MiB, zip-slip and zip-bomb guarded).
+- **Universal Plugin Contract, consent, and live lifecycle**: Plugins can declare full `settings_page` schemas rendered automatically under **Settings** (`/settings/plugins/<id>`). Installing, updating, repairing, removing, pulling managed GPU containers, and running heavy plugin actions execute asynchronously in **Jobs** with live progress. Installing, updating, or rolling back shows declared/enforced permissions, outbound endpoints, binaries, dependencies, and cost limits in a step-up password consent dialog, and plugins hot-attach, detach, and roll back live without restarting Bazarr+.
+- **Isolation**: Python plugin workers (translators, transcribers, and subtitle providers) run inside an active Linux Landlock worker sandbox with live status on **System > Status** (separate from Docker-isolated OCI service containers and supervised native archive daemons). Official catalog bundles are hash-verified against pinned commits, revocation-checked, shipped offline as signed image floors, and fall back to GitHub Pages mirrors if raw GitHub requests fail.
 
-### In-Process AI Translation and Auto Translate
-- **Translation workspace (`/translation`)**: Runs directly in-process via [ai-subtitle-translator](https://github.com/LavX/ai-subtitle-translator) (`translator.runtime_v2: true` by default; `translator.runtime_v2: false` fallback kept in v2.8.0). Configure failover order across OpenRouter, OpenAI-compatible endpoints (OpenAI API, LM Studio, Ollama, custom), Gemini, CLI AI Harnesses (`claude -p`, Codex CLI, OpenCode), seeded Google Translate, and legacy Lingarr.
-- **Built-in `autotranslate` provider**: Place **Auto Translate** ahead of machine-translated public providers in **Subtitle Hub > My Providers** to automatically translate existing external or embedded text tracks on demand through your active Translation failover order and monthly/per-job spending caps.
+### In-Process AI Translation, Auto Translate, and WhisperAI
+- **Translation workspace (`/translation`)**: Runs directly in-process via [ai-subtitle-translator](https://github.com/LavX/ai-subtitle-translator) (`translator.runtime_v2: true` by default; `translator.runtime_v2: false` fallback kept in v2.8). Configure failover order across OpenRouter, OpenAI-compatible endpoints (OpenAI API, LM Studio, Ollama, custom), Gemini, CLI AI Harnesses (`claude -p`, Codex CLI, OpenCode), seeded Google Translate, and legacy Lingarr.
+- **Official `autotranslate` catalog provider**: Install **Auto Translate** from **Subtitle Hub > Marketplace** and place it in **Subtitle Hub > My Providers** to automatically translate existing external or embedded text tracks on demand through your active Translation failover order and monthly/per-job spending caps.
+- **WhisperAI speech-to-text**: Install **WhisperAI** (local `whisper.cpp`, Parakeet TDT v3, Silero VAD, or external audio APIs) or managed **Whisper GPU** containers (NVIDIA CUDA or AMD/Intel Vulkan, which extend and install **WhisperAI** automatically) from **Plugin Hub**, configure them on **Settings > WhisperAI**, and override fallback per series, movie, episode, or sports event.
 - **Entry points & telemetry**: Translate from the missing-subtitles menu (including PGS/VobSub OCR sources), series/movie/sports bulk actions, or the Subtitle Editor, and inspect live tokens/s and spending under **System > Statistics > Translator**.
 
 ### Embedded Tracks, Local Tesseract OCR, and Media Sources
@@ -308,7 +309,7 @@ Run `docker compose up -d`.
 | `TZ` | `UTC` | Container timezone (e.g., `Europe/Budapest`) |
 | `FLARESOLVERR_URL` | unset | Shared external FlareSolverr `/v1` URL for Cloudflare-protected subtitle providers |
 | `AI_HARNESS_URL` | unset | External AI Harness daemon endpoint for CLI harness translation backends |
-| `BAZARR_MANAGED_CONTAINERS` | `false` | Set `true` with Docker API/socket-proxy access to let **Plugin Hub** manage FlareSolverr / AI Harness containers automatically (see [`docs/managed-services.md`](docs/managed-services.md)) |
+| `BAZARR_MANAGED_CONTAINERS` | `false` | Set `true` with Docker API/socket-proxy access to let **Plugin Hub** manage FlareSolverr, AI Harness, and Whisper GPU containers automatically (see [`docs/managed-services.md`](docs/managed-services.md)) |
 | `BAZARR_PROVIDER_HUB_CATALOG_URL` | unset | Override the official provider catalog (`catalog.json`, read unsigned) with a fork/branch URL |
 | `BAZARR_PLUGIN_HUB_CATALOG_URL` | unset | Override the official plugin catalog (`catalog.json`, read unsigned) with a fork/branch URL |
 
@@ -363,9 +364,8 @@ Run `docker compose up -d`.
 <details>
 <summary><strong>Supported Subtitle Providers & Plugins</strong></summary>
 
-- **74 official subtitle providers** in [LavX/bazarr-provider-catalog](https://github.com/LavX/bazarr-provider-catalog), including native **OpenSubtitles.org** (in-process `ai-cloudscraper` + inline Anubis solver), **OpenSubtitles.com** (REST API), Addic7ed, AnimeKalesi, AnimeTosho, AnimeSub.info, Assrt, AvistaZ, Bazarr+ Peer, BetaSeries, BSPlayer, CinemaZ, Embedded Subtitles, Gestdown, GreekSubs.net, HDBits, Jimaku, Karagarga, Kitsunekko, Ktuvit, LegendasDivx, NapiProjekt, Napisy24, Prijevodi-Online, RegieLive, SubDL, SubF2M, SubScene, SubSource, Subs.ro, Subs4Free, Subs4Series, SubsUnacs, SubSynchro, Subtitrari Noi, Subtitri.id, SuperSubtitles, Titlovi, Titrari.ro, Titulky.com, TurkceAltyazi.org, TVsubtitles, UNIT3D, WhisperAI, Wizdom, Yavka.net, YIFYSubtitles, Zimuku, and more (including 9 FlareSolverr-capable providers).
-- **Built-in providers**: **Embedded Subtitles** and **Auto Translate** (`autotranslate`).
-- **Official translator & service plugins** in [LavX/bazarr-plugin-catalog](https://github.com/LavX/bazarr-plugin-catalog): **AI Subtitle Translator**, **AI Harness** (Claude Code, Codex CLI, OpenCode), **FlareSolverr**, and **Google Translate** (also seeded offline in the image).
+- **74+ official subtitle providers** in [LavX/bazarr-provider-catalog](https://github.com/LavX/bazarr-provider-catalog) (with zero built-in subtitle providers left in core), including native **OpenSubtitles.org** (in-process `ai-cloudscraper` + inline Anubis solver), **OpenSubtitles.com** (REST API), **Auto Translate** (`autotranslate`), **Embedded Subtitles**, Addic7ed, AnimeKalesi, AnimeTosho, AnimeSub.info, Assrt, AvistaZ, Bazarr+ Peer, BetaSeries, BSPlayer, CinemaZ, Gestdown, GreekSubs.net, HDBits, Jimaku, Karagarga, Kitsunekko, Ktuvit, LegendasDivx, NapiProjekt, Napisy24, Prijevodi-Online, RegieLive, SubDL, SubF2M, SubScene, SubSource, Subs.ro, Subs4Free, Subs4Series, SubsUnacs, SubSynchro, Subtitrari Noi, Subtitri.id, SuperSubtitles, Titlovi, Titrari.ro, Titulky.com, TurkceAltyazi.org, TVsubtitles, UNIT3D, Wizdom, Yavka.net, YIFYSubtitles, Zimuku, and more (including 9 FlareSolverr-capable providers).
+- **Official translator, transcriber, and service plugins** in [LavX/bazarr-plugin-catalog](https://github.com/LavX/bazarr-plugin-catalog): **AI Subtitle Translator**, **AI Harness** (Claude Code, Codex CLI, OpenCode), **FlareSolverr**, **Google Translate** (also seeded offline in the image), **WhisperAI** (local `whisper.cpp`, Parakeet TDT v3, Silero VAD, and external audio APIs), **Whisper GPU (NVIDIA CUDA)**, and **Whisper GPU (AMD / Intel Vulkan)**.
 - **Extensible**: Add community GitHub catalog URLs or upload local `.zip` plugins via **Subtitle Hub** and **Plugin Hub**.
 
 </details>
@@ -387,6 +387,7 @@ Maintained by **LavX**. Related projects and services:
 
 ## Roadmap
 
+- **v2.8.1 "Cortex"**: Moves **WhisperAI** into Plugin Hub with a declarative **Settings > WhisperAI** page, local CPU models (`large-v3-turbo`, Parakeet TDT v3, Silero VAD), managed NVIDIA CUDA and AMD/Intel Vulkan GPU containers with inline host setup help, and per-item fallback overrides; adds the Universal Plugin Contract (declarative Settings pages, Official badges across all official catalog plugins, and live Jobs tracking for installs, updates, repairs, GPU pulls, and heavy actions); reports and enforces the active Linux Landlock worker sandbox cleanly across Python workers vs OCI/archive runtimes; migrates native Silo support to **Silo API v2**; retires Auto Translate and all remaining built-in subtitle providers into the signed official catalog (zero built-in providers left in core); upgrades the runtime to Python 3.15; and adds mobile bottom-sheet menus, bottom spacing, iOS status bar polish, and stability fixes. Full details in [`docs/release-notes/v2.8.1-cortex.md`](docs/release-notes/v2.8.1-cortex.md).
 - **v2.8.0 "Cortex"**: In-process AI translation (`/translation`, **Auto Translate**, failover back ends, spending caps, CLI AI Harnesses, seeded Google Translate, no sidecar container), split **Subtitle Hub** and **Plugin Hub** catalogs with community catalogs, `.zip` uploads, Landlock sandboxing, Managed Services, embedded track tools and manual Tesseract OCR, standalone local/Jellyfin/Emby **Media Sources**, and **Play on `<Server>`** links. Full details in [`docs/release-notes/v2.8.0-cortex.md`](docs/release-notes/v2.8.0-cortex.md).
 - **Next on the v2 line**: In-subtitle dialogue search (find episodes by remembered quotes) and native desktop installers.
 - **v3.0.0 "Galaxy"**: Peer-to-peer subtitle sharing across a self-organizing mesh of Bazarr+ instances.
@@ -396,8 +397,9 @@ Maintained by **LavX**. Related projects and services:
 ## Documentation
 
 - [Bazarr+ Guides](https://lavx.github.io/bazarr/guides/): getting started, Plugin Hub & Subtitle Hub, Managed Services, Distribution Hub, subtitle processing, AI translation, and migration
-- [v2.8.0 "Cortex" Release Notes](docs/release-notes/v2.8.0-cortex.md): full changelog, database migrations, and upgrade guidance
-- [Managed Services Setup](docs/managed-services.md): shared FlareSolverr and AI Harness Docker or bare-metal configuration
+- [v2.8.1 "Cortex" Release Notes](docs/release-notes/v2.8.1-cortex.md): v2.8.1 changelog, Alembic migration, and upgrade notes
+- [v2.8.0 "Cortex" Release Notes](docs/release-notes/v2.8.0-cortex.md): full Cortex line feature changelog, database migrations, and upgrade guidance
+- [Managed Services Setup](docs/managed-services.md): shared FlareSolverr, AI Harness, and Whisper GPU Docker or bare-metal configuration
 - [PostgreSQL Backups](docs/postgresql-backups.md): backup and restore checkpoints with plugin data
 - [Share Bazarr+](docs/share-bazarr-plus.md): concise project summary, proof points, and visual assets
 - [Fork Maintenance Guide](docs/FORK_MAINTENANCE.md): how upstream sync works

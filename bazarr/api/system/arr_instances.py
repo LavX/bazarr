@@ -13,7 +13,8 @@ from ..password_confirm import password_confirm_refusal, password_confirmation_l
 from ..utils import authenticate
 
 api_ns_system_arr_instances = Namespace(
-    "arr_instances", description="Manage Sonarr, Radarr and Sportarr instances")
+    "arr_instances", description="Manage Sonarr, Radarr and Sportarr instances"
+)
 
 # Plaintext API keys are accepted only in the JSON body, never in the URL/query,
 # and are never echoed back (responses carry api_key_set, not the key).
@@ -32,7 +33,9 @@ _create_parser.add_argument("is_default", type=bool, location="json")
 _create_parser.add_argument("subtitle_settings", type=dict, location="json")
 _create_parser.add_argument("media_defaults", type=dict, location="json")
 _create_parser.add_argument("sports_settings", type=dict, location="json")
-_create_parser.add_argument("path_mappings", type=lambda value: value, location="json", store_missing=False)
+_create_parser.add_argument(
+    "path_mappings", type=lambda value: value, location="json", store_missing=False
+)
 
 _update_parser = reqparse.RequestParser()
 _update_parser.add_argument("name", type=str, location="json")
@@ -49,7 +52,9 @@ _update_parser.add_argument("is_default", type=bool, location="json")
 _update_parser.add_argument("subtitle_settings", type=dict, location="json")
 _update_parser.add_argument("media_defaults", type=dict, location="json")
 _update_parser.add_argument("sports_settings", type=dict, location="json")
-_update_parser.add_argument("path_mappings", type=lambda value: value, location="json", store_missing=False)
+_update_parser.add_argument(
+    "path_mappings", type=lambda value: value, location="json", store_missing=False
+)
 
 _test_parser = reqparse.RequestParser()
 _test_parser.add_argument("kind", type=str, required=True, location="json")
@@ -69,7 +74,9 @@ _test_by_id_parser.add_argument("port", type=service.whole_number, location="jso
 _test_by_id_parser.add_argument("base_url", type=str, location="json")
 _test_by_id_parser.add_argument("ssl", type=bool, location="json")
 _test_by_id_parser.add_argument("verify_ssl", type=bool, location="json")
-_test_by_id_parser.add_argument("http_timeout", type=service.whole_number, location="json")
+_test_by_id_parser.add_argument(
+    "http_timeout", type=service.whole_number, location="json"
+)
 
 
 # The per-instance post-processing override is part of what the download path
@@ -78,7 +85,7 @@ _test_by_id_parser.add_argument("http_timeout", type=service.whole_number, locat
 # subtitle_settings on every save, so the change test compares against the
 # stored override rather than key presence: a resend of the same overrides
 # must not ask for the password.
-_INSTANCE_POSTPROCESSING_KEYS = ('use_postprocessing', 'postprocessing_cmd')
+_INSTANCE_POSTPROCESSING_KEYS = ("use_postprocessing", "postprocessing_cmd")
 _MISSING = object()
 
 
@@ -93,14 +100,16 @@ def _changes_postprocessing_override(incoming, stored):
         # A malformed blob never reaches the service; the gate leaves the
         # service's own validation to answer it.
         return False
-    incoming_general = incoming.get('general')
-    stored_general = (stored or {}).get('general')
+    incoming_general = incoming.get("general")
+    stored_general = (stored or {}).get("general")
     if not isinstance(incoming_general, dict):
         incoming_general = {}
     if not isinstance(stored_general, dict):
         stored_general = {}
-    return any(incoming_general.get(key, _MISSING) != stored_general.get(key, _MISSING)
-               for key in _INSTANCE_POSTPROCESSING_KEYS)
+    return any(
+        incoming_general.get(key, _MISSING) != stored_general.get(key, _MISSING)
+        for key in _INSTANCE_POSTPROCESSING_KEYS
+    )
 
 
 def _register_instance_keys():
@@ -110,6 +119,7 @@ def _register_instance_keys():
     write was still open would not see the new key, and would drop it from the
     registered set. Never raises."""
     from secret_store.scrub import refresh_database_secret_values
+
     refresh_database_secret_values(database)
 
 
@@ -126,14 +136,17 @@ class ArrInstancesList(Resource):
         args = _create_parser.parse_args()
         # Before the master key is persisted and before the service call: a
         # refused save leaves the instance and its overrides untouched.
-        if (_changes_postprocessing_override(args.get("subtitle_settings"), {})
-                and not password_confirmation_live()):
+        if (
+            _changes_postprocessing_override(args.get("subtitle_settings"), {})
+            and not password_confirmation_live()
+        ):
             return password_confirm_refusal()
         # Persist the master key to config.yaml BEFORE the encrypted api_key is
         # written: the repository flush commits immediately under AUTOCOMMIT, so
         # a key generated only in memory here would be lost on restart and make
         # the stored api_key undecryptable.
         from secret_store import persist_master_key
+
         persist_master_key()
         body, status = service.create_instance(database, args)
         if status < 400:
@@ -162,13 +175,16 @@ class ArrInstanceItem(Resource):
         if args.get("subtitle_settings") is not None:
             existing, status = service.get_instance(database, instance_id)
             stored = existing.get("subtitle_settings") if status == 200 else {}
-            if (_changes_postprocessing_override(args.get("subtitle_settings"), stored)
-                    and not password_confirmation_live()):
+            if (
+                _changes_postprocessing_override(args.get("subtitle_settings"), stored)
+                and not password_confirmation_live()
+            ):
                 return password_confirm_refusal()
         # See post(): persist the master key before a (possibly new) encrypted
         # api_key is committed.
         if args.get("api_key"):
             from secret_store import persist_master_key
+
             persist_master_key()
         body, status = service.update_instance(database, instance_id, args)
         if status < 400:
@@ -178,23 +194,31 @@ class ArrInstanceItem(Resource):
             # instance's per-instance sync job is now orphaned, so remove it (the
             # rebuild only adds/replaces jobs, never removes them).
             service.refresh_runtime(
-                body.get("kind"), instance_id=body.get("id"),
-                removed=not body.get("enabled", True))
+                body.get("kind"),
+                instance_id=body.get("id"),
+                removed=not body.get("enabled", True),
+            )
         return body, status
 
     delete_request_parser = reqparse.RequestParser()
     # reqparse also puts help in front of the 400 for a value it cannot read,
     # so it stays short. The docstring below has the details.
     delete_request_parser.add_argument(
-        "remove_library", type=inputs.boolean, location="args", default=False,
-        help="Also delete the library synced from this Sonarr or Radarr instance.")
+        "remove_library",
+        type=inputs.boolean,
+        location="args",
+        default=False,
+        help="Also delete the library synced from this Sonarr or Radarr instance.",
+    )
 
     @authenticate
     @api_ns_system_arr_instances.expect(delete_request_parser)
     @api_ns_system_arr_instances.response(204, "Deleted")
     @api_ns_system_arr_instances.response(
-        409, "Still owns synced rows (can_remove_library and library say what), "
-             "or its library sync or a subtitle job for it is running")
+        409,
+        "Still owns synced rows (can_remove_library and library say what), "
+        "or its library sync or a subtitle job for it is running",
+    )
     def delete(self, instance_id):
         """Delete an instance.
 
@@ -216,15 +240,18 @@ class ArrInstanceItem(Resource):
         # scope to the right scheduler/SignalR feed and remove the orphaned job.
         existing, _ = service.get_instance(database, instance_id)
         kind = existing.get("kind") if isinstance(existing, dict) else None
-        body, status = service.delete_instance(database, instance_id,
-                                               remove_library=remove_library)
+        body, status = service.delete_instance(
+            database, instance_id, remove_library=remove_library
+        )
         if status < 400:
             database.commit()
             # Switch a kind with no instance left off first: the refresh
             # restarts the live feed, and with the kind still on and no
             # instance it would start the fallback feed on the stored
             # connection settings, which still describe the deleted server.
-            service.after_instance_deleted(database, kind, removed_library=remove_library)
+            service.after_instance_deleted(
+                database, kind, removed_library=remove_library
+            )
             service.refresh_runtime(kind, instance_id=instance_id, removed=True)
         return body, status
 
@@ -255,7 +282,8 @@ class ArrInstanceTestById(Resource):
 
 
 @api_ns_system_arr_instances.route(
-    "/system/arr-instances/<int:instance_id>/apply-default-profile")
+    "/system/arr-instances/<int:instance_id>/apply-default-profile"
+)
 class ArrInstanceApplyDefaultProfile(Resource):
     @authenticate
     def post(self, instance_id):
@@ -283,9 +311,13 @@ class ArrInstanceApplyDefaultProfile(Resource):
                     job_name=f"Refreshing missing subtitles for {len(upstream_ids)} items",
                     module="arr_instances.service",
                     func="reindex_after_default_profile",
-                    kwargs={"kind": body.get("kind"), "upstream_ids": upstream_ids,
-                            "arr_instance_id": instance_id},
-                    is_progress=False)
+                    kwargs={
+                        "kind": body.get("kind"),
+                        "upstream_ids": upstream_ids,
+                        "arr_instance_id": instance_id,
+                    },
+                    is_progress=False,
+                )
             except Exception:
                 # The profiles are already committed. Failing the request here
                 # would report that Apply did nothing while the library was in
@@ -293,7 +325,9 @@ class ArrInstanceApplyDefaultProfile(Resource):
                 # scheduled indexer picks the refresh up regardless.
                 logging.exception(
                     "BAZARR could not queue the missing-subtitles refresh after applying "
-                    "the default language profile of instance %s", instance_id)
+                    "the default language profile of instance %s",
+                    instance_id,
+                )
 
         # upstream_ids is an implementation detail of the refresh above.
         return {"updated": body["updated"], "profileId": body["profileId"]}, 200

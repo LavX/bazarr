@@ -3,6 +3,7 @@
 Lets the host list zip/rar/7z members and call back into the worker to language-pin one,
 so multilingual rar/7z archives no longer cause silent wrong-language downloads.
 """
+
 import base64
 import io
 import json
@@ -75,29 +76,43 @@ def test_list_archive_members_offers_text_member_when_it_is_all_there_is():
 
 def test_select_member_pin_extracts_named_member():
     body = _zip(["show.eng.srt", "show.fre.srt"])
-    sub = _run(body, _archive_payload(body, select_member=True),
-               lambda members: {"member": "show.fre.srt", "decision": "pin"})
+    sub = _run(
+        body,
+        _archive_payload(body, select_member=True),
+        lambda members: {"member": "show.fre.srt", "decision": "pin"},
+    )
     assert sub.content is not None and b"00:00:01" in sub.content
 
 
 def test_select_member_pin_unknown_member_raises():
     body = _zip(["show.eng.srt"])
     with pytest.raises(proto.WorkerProtocolError):
-        _run(body, _archive_payload(body, select_member=True),
-             lambda members: {"member": "../evil.srt", "decision": "pin"})
+        _run(
+            body,
+            _archive_payload(body, select_member=True),
+            lambda members: {"member": "../evil.srt", "decision": "pin"},
+        )
 
 
 def test_select_member_reject_raises():
     body = _zip(["show.eng.srt", "show.fre.srt"])
-    with pytest.raises(SubtitleCandidateRejected, match="No matching subtitle language"):
-        _run(body, _archive_payload(body, select_member=True),
-             lambda members: {"member": None, "decision": "reject"})
+    with pytest.raises(
+        SubtitleCandidateRejected, match="No matching subtitle language"
+    ):
+        _run(
+            body,
+            _archive_payload(body, select_member=True),
+            lambda members: {"member": None, "decision": "reject"},
+        )
 
 
 def test_select_member_defer_uses_episode_pick():
     body = _zip(["only.srt"])
-    sub = _run(body, _archive_payload(body, select_member=True, episode=None),
-               lambda members: {"member": None, "decision": "defer"})
+    sub = _run(
+        body,
+        _archive_payload(body, select_member=True, episode=None),
+        lambda members: {"member": None, "decision": "defer"},
+    )
     assert sub.content is not None and b"00:00:01" in sub.content
 
 
@@ -108,10 +123,16 @@ def test_worker_runner_dispatches_select_archive_member():
         def select_archive_member(self, provider_payload, language, members, config):
             return {"member": members[1], "decision": "pin"}
 
-    out = worker_runner._handle(P(), "select_archive_member", {
-        "members": ["a.srt", "b.srt"], "language": {"alpha3": "fra"},
-        "provider_payload": {}, "config": {},
-    })
+    out = worker_runner._handle(
+        P(),
+        "select_archive_member",
+        {
+            "members": ["a.srt", "b.srt"],
+            "language": {"alpha3": "fra"},
+            "provider_payload": {},
+            "config": {},
+        },
+    )
     assert out == {"member": "b.srt", "decision": "pin"}
 
 
@@ -128,28 +149,40 @@ def test_worker_runner_forwards_episode_context_to_selector():
             seen["payload"] = provider_payload
             return {"member": members[0], "decision": "pin"}
 
-    worker_runner._handle(P(), "select_archive_member", {
-        "members": ["a.srt"], "language": {"alpha3": "fra"},
-        "provider_payload": {"url": "x"}, "config": {},
-        "season": 1, "episode": 2,
-    })
+    worker_runner._handle(
+        P(),
+        "select_archive_member",
+        {
+            "members": ["a.srt"],
+            "language": {"alpha3": "fra"},
+            "provider_payload": {"url": "x"},
+            "config": {},
+            "season": 1,
+            "episode": 2,
+        },
+    )
     assert seen["payload"]["season"] == 1
     assert seen["payload"]["episode"] == 2
     assert seen["payload"]["url"] == "x"
 
 
-@pytest.mark.parametrize("context,expected", [
-    ({}, {"season": 99, "episode": 99}),
-    ({"season": None}, {"season": None, "episode": 99}),
-    ({"episode": None}, {"season": 99, "episode": None}),
-    ({"season": None, "episode": None}, {"season": None, "episode": None}),
-    ({"season": 3}, {"season": 3, "episode": 99}),
-    ({"episode": 1}, {"season": 99, "episode": 1}),
-    ({"season": 3, "episode": None}, {"season": 3, "episode": None}),
-    ({"season": None, "episode": 1}, {"season": None, "episode": 1}),
-    ({"season": 3, "episode": 1}, {"season": 3, "episode": 1}),
-])
-def test_selector_context_distinguishes_absent_and_null_without_mutating_payload(context, expected):
+@pytest.mark.parametrize(
+    "context,expected",
+    [
+        ({}, {"season": 99, "episode": 99}),
+        ({"season": None}, {"season": None, "episode": 99}),
+        ({"episode": None}, {"season": 99, "episode": None}),
+        ({"season": None, "episode": None}, {"season": None, "episode": None}),
+        ({"season": 3}, {"season": 3, "episode": 99}),
+        ({"episode": 1}, {"season": 99, "episode": 1}),
+        ({"season": 3, "episode": None}, {"season": 3, "episode": None}),
+        ({"season": None, "episode": 1}, {"season": None, "episode": 1}),
+        ({"season": 3, "episode": 1}, {"season": 3, "episode": 1}),
+    ],
+)
+def test_selector_context_distinguishes_absent_and_null_without_mutating_payload(
+    context, expected
+):
     from provider_hub import worker_runner
 
     opaque = {"season": 99, "episode": 99, "id": "stored-candidate"}
@@ -160,17 +193,31 @@ def test_selector_context_distinguishes_absent_and_null_without_mutating_payload
             provider_payload["id"] = "selector-local"
             return {"decision": "defer"}
 
-    result = worker_runner._handle(Provider(), "select_archive_member", {
-        "provider_payload": opaque, **context,
-    })
+    result = worker_runner._handle(
+        Provider(),
+        "select_archive_member",
+        {
+            "provider_payload": opaque,
+            **context,
+        },
+    )
 
     assert result == {"decision": "defer", "member": None}
     assert opaque == {"season": 99, "episode": 99, "id": "stored-candidate"}
 
 
-@pytest.mark.parametrize("context,expected", [({}, 99), ({"absolute_episode": None}, None),
-                                               ({"absolute_episode": 0}, 0), ({"absolute_episode": 49}, 49)])
-def test_selector_absolute_context_preserves_presence_and_payload_copy(context, expected):
+@pytest.mark.parametrize(
+    "context,expected",
+    [
+        ({}, 99),
+        ({"absolute_episode": None}, None),
+        ({"absolute_episode": 0}, 0),
+        ({"absolute_episode": 49}, 49),
+    ],
+)
+def test_selector_absolute_context_preserves_presence_and_payload_copy(
+    context, expected
+):
     from provider_hub import worker_runner
 
     opaque = {"absolute_episode": 99, "id": "stored-candidate"}
@@ -181,9 +228,14 @@ def test_selector_absolute_context_preserves_presence_and_payload_copy(context, 
             provider_payload["absolute_episode"] = 50
             return {"decision": "defer"}
 
-    assert worker_runner._handle(Provider(), "select_archive_member", {
-        "provider_payload": opaque, **context,
-    }) == {"decision": "defer", "member": None}
+    assert worker_runner._handle(
+        Provider(),
+        "select_archive_member",
+        {
+            "provider_payload": opaque,
+            **context,
+        },
+    ) == {"decision": "defer", "member": None}
     assert opaque == {"absolute_episode": 99, "id": "stored-candidate"}
 
 
@@ -192,7 +244,8 @@ def selector_worker(tmp_path):
     from provider_hub.worker import ProviderWorkerClient, worker_command
 
     # The bundle uses only stdlib and the actual isolated worker entry point.
-    (tmp_path / "provider.py").write_text('''
+    (tmp_path / "provider.py").write_text(
+        """
 class Provider:
     def search(self, video, languages, config):
         return [{
@@ -221,12 +274,19 @@ class Provider:
             return {"decision": "pin", "member": "Stale.S99E99.srt"}
         decision = config["decision"]
         return {"decision": decision, "member": members[0] if decision == "pin" else None}
-''', encoding="utf-8")
+""",
+        encoding="utf-8",
+    )
     runner = Path(__file__).parents[2] / "bazarr" / "provider_hub" / "worker_runner.py"
     client = ProviderWorkerClient(
-        worker_command(sys.executable, runner), cwd=tmp_path,
-        env={"BAZARR_PROVIDER_HUB_BUNDLE": str(tmp_path),
-             "BAZARR_PROVIDER_HUB_MANIFEST": json.dumps({"entry_module": "provider", "entry_class": "Provider"})},
+        worker_command(sys.executable, runner),
+        cwd=tmp_path,
+        env={
+            "BAZARR_PROVIDER_HUB_BUNDLE": str(tmp_path),
+            "BAZARR_PROVIDER_HUB_MANIFEST": json.dumps(
+                {"entry_module": "provider", "entry_class": "Provider"}
+            ),
+        },
     )
     try:
         yield client
@@ -237,39 +297,65 @@ class Provider:
             assert process.poll() is not None
 
 
-@pytest.mark.parametrize("context,expected", [
-    ({}, {"season": 99, "episode": 99}),
-    ({"season": None}, {"season": None, "episode": 99}),
-    ({"episode": None}, {"season": 99, "episode": None}),
-])
-def test_real_worker_preserves_legacy_context_only_for_absent_keys(selector_worker, context, expected):
-    response = selector_worker.select_archive_member({
-        "provider_payload": {"season": 99, "episode": 99},
-        "members": ["Requested.srt", "Stale.S99E99.srt"],
-        "config": {"requested": expected, "decision": "pin"},
-        **context,
-    }, timeout=5)
+@pytest.mark.parametrize(
+    "context,expected",
+    [
+        ({}, {"season": 99, "episode": 99}),
+        ({"season": None}, {"season": None, "episode": 99}),
+        ({"episode": None}, {"season": 99, "episode": None}),
+    ],
+)
+def test_real_worker_preserves_legacy_context_only_for_absent_keys(
+    selector_worker, context, expected
+):
+    response = selector_worker.select_archive_member(
+        {
+            "provider_payload": {"season": 99, "episode": 99},
+            "members": ["Requested.srt", "Stale.S99E99.srt"],
+            "config": {"requested": expected, "decision": "pin"},
+            **context,
+        },
+        timeout=5,
+    )
     assert response.payload == {"decision": "pin", "member": "Requested.srt"}
 
 
-@pytest.mark.parametrize("context,member", [({}, "99.en.srt"), ({"absolute_episode": None}, "1.en.srt"),
-                                           ({"absolute_episode": 0}, "0.en.srt"),
-                                           ({"absolute_episode": 49}, "49.en.srt")])
-def test_real_worker_absolute_context_preserves_absent_null_and_zero(selector_worker, context, member):
-    response = selector_worker.select_archive_member({
-        "provider_payload": {"episode": 1, "absolute_episode": 99},
-        "members": ["99.en.srt", "1.en.srt", "0.en.srt", "49.en.srt"],
-        "config": {"absolute_selector": True, "decision": "pin"}, **context,
-    }, timeout=5)
+@pytest.mark.parametrize(
+    "context,member",
+    [
+        ({}, "99.en.srt"),
+        ({"absolute_episode": None}, "1.en.srt"),
+        ({"absolute_episode": 0}, "0.en.srt"),
+        ({"absolute_episode": 49}, "49.en.srt"),
+    ],
+)
+def test_real_worker_absolute_context_preserves_absent_null_and_zero(
+    selector_worker, context, member
+):
+    response = selector_worker.select_archive_member(
+        {
+            "provider_payload": {"episode": 1, "absolute_episode": 99},
+            "members": ["99.en.srt", "1.en.srt", "0.en.srt", "49.en.srt"],
+            "config": {"absolute_selector": True, "decision": "pin"},
+            **context,
+        },
+        timeout=5,
+    )
     assert response.payload == {"decision": "pin", "member": member}
 
 
-@pytest.mark.parametrize("absolute,member", [(49, "49.en.srt"), (0, "0.en.srt"), (None, "1.en.srt")])
-@pytest.mark.parametrize("opaque_absolute", [{}, {"absolute_episode": None}, {"absolute_episode": 99}],
-                         ids=["missing", "null", "stale"])
+@pytest.mark.parametrize(
+    "absolute,member", [(49, "49.en.srt"), (0, "0.en.srt"), (None, "1.en.srt")]
+)
+@pytest.mark.parametrize(
+    "opaque_absolute",
+    [{}, {"absolute_episode": None}, {"absolute_episode": 99}],
+    ids=["missing", "null", "stale"],
+)
 @pytest.mark.parametrize("decision", ["pin", "defer", "reject"])
 def test_registry_forwards_absolute_context_to_real_selector(
-        selector_worker, absolute, member, opaque_absolute, decision):
+    selector_worker, absolute, member, opaque_absolute, decision
+):
     from provider_hub.registry import HubProxyProvider
     from subzero.language import Language
     from subliminal_patch.core import Episode
@@ -280,8 +366,13 @@ def test_registry_forwards_absolute_context_to_real_selector(
         archive.writestr("99.en.srt", _SRT.replace(b"\nx\n", b"\nwrong member\n"))
     payload = _archive_payload(buffer.getvalue(), select_member=True, episode=99)
     opaque = {"episode": 99, **opaque_absolute}
-    provider = HubProxyProvider(worker_client=selector_worker, archive=payload, opaque=opaque,
-                                absolute_selector=True, decision=decision)
+    provider = HubProxyProvider(
+        worker_client=selector_worker,
+        archive=payload,
+        opaque=opaque,
+        absolute_selector=True,
+        decision=decision,
+    )
     provider.provider_name = "fixture"
     video = Episode("/fixtures/Show.mkv", "Show", 3, 1)
     video.absolute_episode = absolute
@@ -300,10 +391,18 @@ def test_registry_forwards_absolute_context_to_real_selector(
         assert subtitle.provider_payload == stored
 
 
-@pytest.mark.parametrize("attributes,member", [({}, "99.en.srt"), ({"absolute_episode": None}, "1.en.srt"),
-                                              ({"absolute_episode": 0}, "0.en.srt"),
-                                              ({"absolute_episode": 49}, "49.en.srt")])
-def test_legacy_registry_selector_only_forwards_available_absolute_context(selector_worker, attributes, member):
+@pytest.mark.parametrize(
+    "attributes,member",
+    [
+        ({}, "99.en.srt"),
+        ({"absolute_episode": None}, "1.en.srt"),
+        ({"absolute_episode": 0}, "0.en.srt"),
+        ({"absolute_episode": 49}, "49.en.srt"),
+    ],
+)
+def test_legacy_registry_selector_only_forwards_available_absolute_context(
+    selector_worker, attributes, member
+):
     from provider_hub.registry import HubProxyProvider
     from subzero.language import Language
     from subliminal_patch.core import Episode
@@ -311,13 +410,23 @@ def test_legacy_registry_selector_only_forwards_available_absolute_context(selec
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w") as archive:
         for name in ["99.en.srt", "1.en.srt", "0.en.srt", "49.en.srt"]:
-            archive.writestr(name, _SRT if name == member else _SRT.replace(b"\nx\n", b"\nwrong member\n"))
+            archive.writestr(
+                name,
+                _SRT if name == member else _SRT.replace(b"\nx\n", b"\nwrong member\n"),
+            )
     payload = _archive_payload(buffer.getvalue(), select_member=True)
     opaque = {"episode": 1, "absolute_episode": 99}
-    provider = HubProxyProvider(worker_client=selector_worker, archive=payload, opaque=opaque,
-                                absolute_selector=True, decision="pin")
+    provider = HubProxyProvider(
+        worker_client=selector_worker,
+        archive=payload,
+        opaque=opaque,
+        absolute_selector=True,
+        decision="pin",
+    )
     provider.provider_name = "fixture"
-    subtitle = provider.list_subtitles(Episode("/fixtures/Show.mkv", "Show", 3, 1), {Language("eng")})[0]
+    subtitle = provider.list_subtitles(
+        Episode("/fixtures/Show.mkv", "Show", 3, 1), {Language("eng")}
+    )[0]
     del subtitle._requested_archive_context
     assert not hasattr(subtitle, "absolute_episode")
     for key, value in attributes.items():
@@ -328,16 +437,23 @@ def test_legacy_registry_selector_only_forwards_available_absolute_context(selec
     assert subtitle.provider_payload == {"archive": payload, **opaque}
 
 
-@pytest.mark.parametrize("kind,season,episode,member", [
-    ("movie", None, None, "Film.srt"),
-    ("season_only", 3, None, "Show.S03E01.srt"),
-    ("unknown_season", None, 1, "Show.S04E01.srt"),
-])
-@pytest.mark.parametrize("opaque", [{}, {"season": None, "episode": None}, {"season": 99, "episode": 99}],
-                         ids=["missing", "null", "stale"])
+@pytest.mark.parametrize(
+    "kind,season,episode,member",
+    [
+        ("movie", None, None, "Film.srt"),
+        ("season_only", 3, None, "Show.S03E01.srt"),
+        ("unknown_season", None, 1, "Show.S04E01.srt"),
+    ],
+)
+@pytest.mark.parametrize(
+    "opaque",
+    [{}, {"season": None, "episode": None}, {"season": 99, "episode": 99}],
+    ids=["missing", "null", "stale"],
+)
 @pytest.mark.parametrize("decision", ["pin", "defer", "reject"])
 def test_registry_selector_preserves_empty_context_through_real_worker(
-        selector_worker, kind, season, episode, member, opaque, decision):
+    selector_worker, kind, season, episode, member, opaque, decision
+):
     from provider_hub.registry import HubProxyProvider
     from subzero.language import Language
     from subliminal_patch.core import Episode, Movie
@@ -345,13 +461,25 @@ def test_registry_selector_preserves_empty_context_through_real_worker(
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w") as archive:
         archive.writestr(member, _SRT)
-        archive.writestr("Stale.S99E99.srt", _SRT.replace(b"\nx\n", b"\nwrong member\n"))
-    payload = _archive_payload(buffer.getvalue(), select_member=True, season=99, episode=99)
-    provider = HubProxyProvider(worker_client=selector_worker, archive=payload, opaque=opaque,
-                                requested={"season": season, "episode": episode}, decision=decision)
+        archive.writestr(
+            "Stale.S99E99.srt", _SRT.replace(b"\nx\n", b"\nwrong member\n")
+        )
+    payload = _archive_payload(
+        buffer.getvalue(), select_member=True, season=99, episode=99
+    )
+    provider = HubProxyProvider(
+        worker_client=selector_worker,
+        archive=payload,
+        opaque=opaque,
+        requested={"season": season, "episode": episode},
+        decision=decision,
+    )
     provider.provider_name = "fixture"
-    video = (Movie("/fixtures/Film.mkv", "Film", year=2024) if kind == "movie" else
-             Episode("/fixtures/Show.mkv", "Show", season, episode))
+    video = (
+        Movie("/fixtures/Film.mkv", "Film", year=2024)
+        if kind == "movie"
+        else Episode("/fixtures/Show.mkv", "Show", season, episode)
+    )
     subtitle = provider.list_subtitles(video, {Language("eng")})[0]
     stored = {"archive": payload, **opaque}
     assert subtitle.provider_payload == stored
@@ -359,7 +487,9 @@ def test_registry_selector_preserves_empty_context_through_real_worker(
     # Repeat the download to expose mutation of the stored opaque payload.
     for _ in range(2):
         if decision == "reject":
-            with pytest.raises(SubtitleCandidateRejected, match="No matching subtitle language"):
+            with pytest.raises(
+                SubtitleCandidateRejected, match="No matching subtitle language"
+            ):
                 provider.download_subtitle(subtitle)
         else:
             assert provider.download_subtitle(subtitle) is True

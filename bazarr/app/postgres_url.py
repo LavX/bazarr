@@ -17,11 +17,11 @@ POSTGRES_DRIVERNAME = "postgresql+psycopg2"
 # Each URL component, the environment variable that sets it, and the libpq
 # parameters that can carry it in the URL's query string instead.
 _COMPONENTS = (
-    ('username', 'POSTGRES_USERNAME', ('user',)),
-    ('password', 'POSTGRES_PASSWORD', ('password',)),
-    ('host', 'POSTGRES_HOST', ('host', 'hostaddr')),
-    ('port', 'POSTGRES_PORT', ('port',)),
-    ('database', 'POSTGRES_DATABASE', ('dbname',)),
+    ("username", "POSTGRES_USERNAME", ("user",)),
+    ("password", "POSTGRES_PASSWORD", ("password",)),
+    ("host", "POSTGRES_HOST", ("host", "hostaddr")),
+    ("port", "POSTGRES_PORT", ("port",)),
+    ("database", "POSTGRES_DATABASE", ("dbname",)),
 )
 
 
@@ -38,16 +38,16 @@ def _query_hosts_without_inline_ports(url):
     An entry is split on its last colon, and only when what follows is digits
     or nothing, so an IPv6 address is not taken for a host and a port.
     """
-    entries = url.query.get('host')
+    entries = url.query.get("host")
     if entries is None:
         return url
     if isinstance(entries, str):
         entries = (entries,)
     hosts = []
     for entry in entries:
-        host, colon, port = entry.rpartition(':')
+        host, colon, port = entry.rpartition(":")
         hosts.append(host if colon and (port.isdigit() or not port) else entry)
-    return url.update_query_dict({'host': hosts[0] if len(hosts) == 1 else hosts})
+    return url.update_query_dict({"host": hosts[0] if len(hosts) == 1 else hosts})
 
 
 def postgres_engine_url(settings, environ=None):
@@ -69,20 +69,25 @@ def postgres_engine_url(settings, environ=None):
     """
     environ = os.environ if environ is None else environ
     configured = settings.postgresql
-    postgres_url = environ.get('POSTGRES_URL', configured.url)
+    postgres_url = environ.get("POSTGRES_URL", configured.url)
 
     if not postgres_url:
         return URL.create(
             drivername=POSTGRES_DRIVERNAME,
-            **{component: environ.get(variable, getattr(configured, component))
-               for component, variable, _ in _COMPONENTS})
+            **{
+                component: environ.get(variable, getattr(configured, component))
+                for component, variable, _ in _COMPONENTS
+            },
+        )
 
     url = make_url(postgres_url)
     backend_name = url.get_backend_name()
-    if backend_name != 'postgresql':
-        raise ValueError(f"Invalid Postgres URL, scheme must be 'postgresql', got {backend_name}")
+    if backend_name != "postgresql":
+        raise ValueError(
+            f"Invalid Postgres URL, scheme must be 'postgresql', got {backend_name}"
+        )
 
-    from_service = 'service' in url.query
+    from_service = "service" in url.query
     overrides = {}
     replaced_query_keys = []
     for component, variable, query_keys in _COMPONENTS:
@@ -92,8 +97,11 @@ def postgres_engine_url(settings, environ=None):
             value = environ[variable]
             if value:
                 replaced_query_keys += query_keys
-        elif (getattr(url, component) is None and not from_service
-              and not any(key in url.query for key in query_keys)):
+        elif (
+            getattr(url, component) is None
+            and not from_service
+            and not any(key in url.query for key in query_keys)
+        ):
             value = getattr(configured, component)
         else:
             continue
@@ -102,8 +110,8 @@ def postgres_engine_url(settings, environ=None):
     url = url.set(**overrides).difference_update_query(replaced_query_keys)
     # The environment's port also replaces the port a query host entry carries
     # inline, which the dialect would otherwise read over it.
-    if 'port' in replaced_query_keys:
+    if "port" in replaced_query_keys:
         url = _query_hosts_without_inline_ports(url)
-    if url.drivername == 'postgresql':
+    if url.drivername == "postgresql":
         url = url.set(drivername=POSTGRES_DRIVERNAME)
     return url

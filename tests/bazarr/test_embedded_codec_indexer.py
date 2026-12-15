@@ -4,6 +4,7 @@
 Runs on SQLite, and on PostgreSQL when BAZARR_PG_TEST_URL is set, because the
 column's format changes for every media row in every library.
 """
+
 # ruff: noqa: F811
 import ast
 
@@ -45,16 +46,26 @@ def library(migration_engine, monkeypatch, tmp_path):
     db.Base.metadata.create_all(migration_engine)
     session = scoped_session(sessionmaker(bind=migration_engine))
     monkeypatch.setattr(get_languages, "languages_dict", LANGUAGES, raising=False)
-    for name, value in (("use_embedded_subs", True), ("ignore_pgs_subs", False),
-                        ("ignore_vobsub_subs", False), ("ignore_ass_subs", False),
-                        ("subfolder", "current")):
+    for name, value in (
+        ("use_embedded_subs", True),
+        ("ignore_pgs_subs", False),
+        ("ignore_vobsub_subs", False),
+        ("ignore_ass_subs", False),
+        ("subfolder", "current"),
+    ):
         monkeypatch.setattr(settings.general, name, value)
     for module in (mv, se):
         monkeypatch.setattr(module, "database", session)
-        monkeypatch.setattr(module, "embedded_subs_reader", lambda *a, **kw: [list(t) for t in TRACKS])
+        monkeypatch.setattr(
+            module, "embedded_subs_reader", lambda *a, **kw: [list(t) for t in TRACKS]
+        )
         monkeypatch.setattr(module, "search_external_subtitles", lambda *a, **kw: {})
-        monkeypatch.setattr(module, "add_sync_engine_outputs", lambda folder, subs, **kw: subs)
-        monkeypatch.setattr(module, "add_combined_outputs", lambda folder, subs, **kw: subs)
+        monkeypatch.setattr(
+            module, "add_sync_engine_outputs", lambda folder, subs, **kw: subs
+        )
+        monkeypatch.setattr(
+            module, "add_combined_outputs", lambda folder, subs, **kw: subs
+        )
         monkeypatch.setattr(module, "guess_external_subtitles", lambda *a, **kw: {})
     monkeypatch.setattr(mv, "list_missing_subtitles_movies", lambda *a, **kw: None)
     monkeypatch.setattr(mv, "_log_embedded_history_movie", lambda *a, **kw: None)
@@ -63,15 +74,39 @@ def library(migration_engine, monkeypatch, tmp_path):
 
     video = tmp_path / "Video.mkv"
     video.write_bytes(b"not a real video")
-    session.execute(sa.insert(db.TableShows).values(id=1, sonarrSeriesId=10, title="Show", path="/tv/show"))
-    session.execute(sa.insert(db.TableEpisodes).values(
-        id=1, series_id=1, sonarrSeriesId=10, sonarrEpisodeId=20, title="Pilot", season=1, episode=1,
-        path="/tv/show/s01e01.mkv", episode_file_id=5, file_size=16,
-        # A row indexed by 2.7.x: the embedded track has no codec yet.
-        subtitles="[['en', None, None]]"))
-    session.execute(sa.insert(db.TableMovies).values(
-        id=1, radarrId=30, title="Movie", tmdbId="100", path="/movies/movie.mkv",
-        movie_file_id=6, file_size=16, subtitles="[['en', None, None]]"))
+    session.execute(
+        sa.insert(db.TableShows).values(
+            id=1, sonarrSeriesId=10, title="Show", path="/tv/show"
+        )
+    )
+    session.execute(
+        sa.insert(db.TableEpisodes).values(
+            id=1,
+            series_id=1,
+            sonarrSeriesId=10,
+            sonarrEpisodeId=20,
+            title="Pilot",
+            season=1,
+            episode=1,
+            path="/tv/show/s01e01.mkv",
+            episode_file_id=5,
+            file_size=16,
+            # A row indexed by 2.7.x: the embedded track has no codec yet.
+            subtitles="[['en', None, None]]",
+        )
+    )
+    session.execute(
+        sa.insert(db.TableMovies).values(
+            id=1,
+            radarrId=30,
+            title="Movie",
+            tmdbId="100",
+            path="/movies/movie.mkv",
+            movie_file_id=6,
+            file_size=16,
+            subtitles="[['en', None, None]]",
+        )
+    )
     session.commit()
     yield mv, se, session, str(video)
     session.remove()
@@ -87,7 +122,9 @@ def test_movie_index_stores_the_codec_of_every_embedded_track(library):
 
     mv, _se, session, video = library
 
-    returned = mv.store_subtitles_movie("/movies/movie.mkv", video, arr_instance_id=None)
+    returned = mv.store_subtitles_movie(
+        "/movies/movie.mkv", video, arr_instance_id=None
+    )
 
     assert returned == EXPECTED
     assert _stored(session, TableMovies) == EXPECTED
@@ -111,8 +148,11 @@ def test_ignored_codecs_are_still_skipped(library, monkeypatch):
     mv, _se, session, video = library
     monkeypatch.setattr(settings.general, "ignore_pgs_subs", True)
     monkeypatch.setattr(settings.general, "ignore_vobsub_subs", True)
-    monkeypatch.setattr(mv, "embedded_subs_reader",
-                        lambda *a, **kw: [list(t) for t in TRACKS if t[3] is not None])
+    monkeypatch.setattr(
+        mv,
+        "embedded_subs_reader",
+        lambda *a, **kw: [list(t) for t in TRACKS if t[3] is not None],
+    )
 
     mv.store_subtitles_movie("/movies/movie.mkv", video, arr_instance_id=None)
 
@@ -128,15 +168,26 @@ def test_reindexed_row_reaches_the_api_with_its_codec(library, monkeypatch):
     monkeypatch.setattr(utils.path_mappings, "path_replace_movie", lambda path: path)
     session.expire_all()
     legacy = session.execute(sa.select(TableMovies.subtitles)).scalar_one()
-    assert [s["codec"] for s in utils.postprocess({"radarrId": 30, "subtitles": legacy})["subtitles"]] == [None]
+    assert [
+        s["codec"]
+        for s in utils.postprocess({"radarrId": 30, "subtitles": legacy})["subtitles"]
+    ] == [None]
 
     mv.store_subtitles_movie("/movies/movie.mkv", video, arr_instance_id=None)
     session.expire_all()
     current = session.execute(sa.select(TableMovies.subtitles)).scalar_one()
-    by_language = {s["language"]: s["codec"]
-                   for s in utils.postprocess({"radarrId": 30, "subtitles": current})["subtitles"]}
+    by_language = {
+        s["language"]: s["codec"]
+        for s in utils.postprocess({"radarrId": 30, "subtitles": current})["subtitles"]
+    }
 
-    assert by_language == {"en": "subrip", "en:hi": "pgs", "fr:forced": "vobsub", "de": None}
+    assert by_language == {
+        "en": "subrip",
+        "en:hi": "pgs",
+        "fr:forced": "vobsub",
+        "de": None,
+    }
+
 
 def test_the_embedded_track_title_reaches_the_api(library, monkeypatch):
     from api import utils
@@ -145,8 +196,11 @@ def test_the_embedded_track_title_reaches_the_api(library, monkeypatch):
     mv, _se, session, video = library
     monkeypatch.setattr(utils.settings.general, "embedded_subs_show_desired", False)
     monkeypatch.setattr(utils.path_mappings, "path_replace_movie", lambda path: path)
-    monkeypatch.setattr(mv, "embedded_subs_reader",
-                        lambda *a, **kw: [["eng", False, True, "PGS", "English SDH"]])
+    monkeypatch.setattr(
+        mv,
+        "embedded_subs_reader",
+        lambda *a, **kw: [["eng", False, True, "PGS", "English SDH"]],
+    )
 
     mv.store_subtitles_movie("/movies/movie.mkv", video, arr_instance_id=None)
     session.expire_all()
@@ -157,21 +211,32 @@ def test_the_embedded_track_title_reaches_the_api(library, monkeypatch):
     assert rows[0]["hi"] is True and rows[0]["codec"] == "pgs"
 
 
-
-def test_only_an_entry_stored_before_codecs_is_flagged_codec_pending(library, monkeypatch):
+def test_only_an_entry_stored_before_codecs_is_flagged_codec_pending(
+    library, monkeypatch
+):
     """The page scans a title for the flag, never for a codec that is null on a current entry."""
     from api import utils
     from subtitles.indexer.entries import entry_predates_codecs
 
     monkeypatch.setattr(utils.settings.general, "embedded_subs_show_desired", False)
     monkeypatch.setattr(utils.path_mappings, "path_replace_movie", lambda path: path)
-    stored = str([["en", None, None], ["de", None, None, None], ["fr", None, None, "pgs"],
-                  ["en:hi", "/movies/movie.en.hi.srt", 1234]])
+    stored = str(
+        [
+            ["en", None, None],
+            ["de", None, None, None],
+            ["fr", None, None, "pgs"],
+            ["en:hi", "/movies/movie.en.hi.srt", 1234],
+        ]
+    )
 
     rows = utils.postprocess({"radarrId": 30, "subtitles": stored})["subtitles"]
 
     assert {row["language"]: row.get("codec_pending", False) for row in rows} == {
-        "en": True, "de": False, "fr": False, "en:hi": False}
+        "en": True,
+        "de": False,
+        "fr": False,
+        "en:hi": False,
+    }
     assert not entry_predates_codecs(None) and not entry_predates_codecs("en")
 
 
@@ -181,5 +246,10 @@ def test_the_flag_is_part_of_the_api_model():
     from api.swaggerui import subtitles_model
 
     assert marshal({"code2": "en"}, subtitles_model)["codec_pending"] is False
-    assert marshal({"code2": "en", "codec_pending": True}, subtitles_model)["codec_pending"] is True
+    assert (
+        marshal({"code2": "en", "codec_pending": True}, subtitles_model)[
+            "codec_pending"
+        ]
+        is True
+    )
     assert isinstance(subtitles_model["codec_pending"], fields.Boolean)

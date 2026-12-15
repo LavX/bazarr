@@ -7,6 +7,7 @@ alphanumeric ones. Alphanumeric identifiers compare by ASCII order, so case
 matters (`RC.1` sorts below `rc.1`). Build metadata is ignored. Anything else falls back to a
 token-wise order and always sorts below a semantic version.
 """
+
 from __future__ import annotations
 
 import re
@@ -53,7 +54,7 @@ def version_key(version: Any) -> tuple[Any, ...] | None:
             tokens.append((0, int(token)))
         else:
             tokens.append((1, token.lower()))
-    return (0, tuple(tokens))
+    return (0, tuple(tokens), ())
 
 
 def host_version_key(version: Any) -> tuple[Any, ...] | None:

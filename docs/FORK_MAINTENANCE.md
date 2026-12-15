@@ -56,7 +56,7 @@ Key files that define Bazarr+ and differentiate it from upstream:
 | `package_info` | Fork identification (shown in System Status) |
 | `bazarr/app/check_update.py` | Uses fork's releases, not upstream |
 | `.github/workflows/build-docker.yml` | Docker build workflow |
-| `Dockerfile` | Production Docker image (Python 3.14) |
+| `Dockerfile` | Production Docker image (Python 3.15) |
 | `docker-compose.yml` | User deployment template |
 | `bazarr/utilities/analytics.py` | Deleted (contained GA4 + UA telemetry) |
 
@@ -77,7 +77,7 @@ The fork checks releases from `LavX/bazarr`:
 
 ```python
 # In bazarr/app/check_update.py
-RELEASES_REPO = os.environ.get('BAZARR_RELEASES_REPO', 'LavX/bazarr')
+RELEASES_REPO = os.environ.get("BAZARR_RELEASES_REPO", "LavX/bazarr")
 ```
 
 ## Troubleshooting

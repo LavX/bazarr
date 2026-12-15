@@ -18,8 +18,8 @@ from media_servers.paths import file_name
 
 # Jellyfin refreshes a movie item, a series item or an episode item the same
 # way. Which one an identity rung resolves is all that differs.
-_PARENT_TYPES = {'movie': 'Movie', 'episode': 'Series'}
-_PROVIDER_KEYS = {'imdb': 'Imdb', 'tmdb': 'Tmdb', 'tvdb': 'Tvdb'}
+_PARENT_TYPES = {"movie": "Movie", "episode": "Series"}
+_PROVIDER_KEYS = {"imdb": "Imdb", "tmdb": "Tmdb", "tvdb": "Tvdb"}
 
 
 def translated(call, *args, **kwargs):
@@ -35,21 +35,28 @@ def translated(call, *args, **kwargs):
     except MediaServerError:
         raise
     except requests.exceptions.SSLError:
-        raise MediaServerError('tls_error') from None
+        raise MediaServerError("tls_error") from None
     except requests.exceptions.Timeout:
-        raise MediaServerError('timeout') from None
+        raise MediaServerError("timeout") from None
     except requests.exceptions.HTTPError as error:
-        status = getattr(error.response, 'status_code', None)
-        raise MediaServerError({401: 'unauthorized', 403: 'forbidden', 404: 'not_found'}.get(
-            status, 'request_rejected')) from None
+        status = getattr(error.response, "status_code", None)
+        raise MediaServerError(
+            {401: "unauthorized", 403: "forbidden", 404: "not_found"}.get(
+                status, "request_rejected"
+            )
+        ) from None
     except requests.exceptions.ConnectionError as error:
-        code = 'timeout' if error.args and isinstance(error.args[0], ReadTimeoutError) else 'connection_error'
+        code = (
+            "timeout"
+            if error.args and isinstance(error.args[0], ReadTimeoutError)
+            else "connection_error"
+        )
         raise MediaServerError(code) from None
     except requests.exceptions.RequestException:
-        raise MediaServerError('connection_error') from None
+        raise MediaServerError("connection_error") from None
     except ValueError:
         # The client raises this for an oversized body and an unsafe item id.
-        raise MediaServerError('invalid_response') from None
+        raise MediaServerError("invalid_response") from None
 
 
 class JellyfinRefreshClient:
@@ -58,12 +65,19 @@ class JellyfinRefreshClient:
     def __init__(self, snapshot, *, guard=None):
         from media_servers.http import validate_server_url
         from .client import JellyfinClient
+
         if not snapshot.apikey or not snapshot.apikey.strip():
-            raise MediaServerError('missing_credentials')
+            raise MediaServerError("missing_credentials")
         self.snapshot = snapshot
-        self.client = JellyfinClient(validate_server_url(snapshot.url), snapshot.apikey,
-                                     verify_ssl=snapshot.verify_ssl, guard=guard)
-        self.immediate = snapshot.options().get('refresh_method', 'immediate') != 'async'
+        self.client = JellyfinClient(
+            validate_server_url(snapshot.url),
+            snapshot.apikey,
+            verify_ssl=snapshot.verify_ssl,
+            guard=guard,
+        )
+        self.immediate = (
+            snapshot.options().get("refresh_method", "immediate") != "async"
+        )
 
     def close(self):
         self.client.session.close()
@@ -78,17 +92,26 @@ class JellyfinRefreshClient:
         return self.snapshot.libraries(media_type)
 
     def _items(self, media_type, library_id, params):
-        result = translated(self.client.get_items, {'parentId': library_id, 'recursive': 'true',
-                                                    'includeItemTypes': _PARENT_TYPES[media_type],
-                                                    'fields': 'Path,ProviderIds', **params})
-        if not isinstance(result, list) or any(not isinstance(item, dict) for item in result):
-            raise MediaServerError('invalid_response')
+        result = translated(
+            self.client.get_items,
+            {
+                "parentId": library_id,
+                "recursive": "true",
+                "includeItemTypes": _PARENT_TYPES[media_type],
+                "fields": "Path,ProviderIds",
+                **params,
+            },
+        )
+        if not isinstance(result, list) or any(
+            not isinstance(item, dict) for item in result
+        ):
+            raise MediaServerError("invalid_response")
         return result
 
     def _refresh_item(self, item, ensure_current):
-        item_id, path = item.get('Id'), item.get('Path')
+        item_id, path = item.get("Id"), item.get("Path")
         if not isinstance(item_id, str) or not item_id:
-            raise MediaServerError('invalid_response')
+            raise MediaServerError("invalid_response")
         if ensure_current:
             ensure_current()
         # The saved refresh_method, unchanged: an immediate item refresh, or a
@@ -99,21 +122,25 @@ class JellyfinRefreshClient:
             translated(self.client.report_media_updated, path)
         if ensure_current:
             ensure_current()
-        return {'status': 'requested'}
+        return {"status": "requested"}
 
     def _find(self, media_type, metadata, ensure_current, match):
         """The first library holding exactly one matching parent, or nothing."""
         for library_id in self._libraries(media_type):
             if ensure_current:
                 ensure_current()
-            params = {'years': str(metadata.year)} if metadata.year else {}
-            matches = [item for item in self._items(media_type, library_id, params) if match(item)]
+            params = {"years": str(metadata.year)} if metadata.year else {}
+            matches = [
+                item
+                for item in self._items(media_type, library_id, params)
+                if match(item)
+            ]
             if not matches:
                 continue
             if len(matches) != 1:
                 # Two items claiming the same identity is not a resolution, and
                 # guessing one is how the wrong film gets refreshed.
-                raise MediaServerError('item_ambiguous')
+                raise MediaServerError("item_ambiguous")
             return matches[0]
         return None
 
@@ -121,24 +148,27 @@ class JellyfinRefreshClient:
         parent = self._find(media_type, metadata, ensure_current, match)
         if parent is None:
             return None
-        if media_type == 'movie':
+        if media_type == "movie":
             return self._refresh_item(parent, ensure_current)
         return self._refresh_episode(parent, metadata, ensure_current)
 
     def _find_episode(self, series, metadata):
         """The one episode of this series the numbers name, or nothing."""
-        series_id = series.get('Id')
+        series_id = series.get("Id")
         if not isinstance(series_id, str) or not series_id:
-            raise MediaServerError('invalid_response')
+            raise MediaServerError("invalid_response")
         episodes = translated(self.client.get_episodes, series_id, metadata.season)
         if not isinstance(episodes, list):
-            raise MediaServerError('invalid_response')
-        matches = [item for item in episodes if isinstance(item, dict)
-                   and item.get('IndexNumber') == metadata.episode]
+            raise MediaServerError("invalid_response")
+        matches = [
+            item
+            for item in episodes
+            if isinstance(item, dict) and item.get("IndexNumber") == metadata.episode
+        ]
         if not matches:
             return None
         if len(matches) != 1:
-            raise MediaServerError('item_ambiguous')
+            raise MediaServerError("item_ambiguous")
         return matches[0]
 
     def _refresh_episode(self, series, metadata, ensure_current):
@@ -153,14 +183,19 @@ class JellyfinRefreshClient:
 
     def refresh_by_provider_id(self, media_type, metadata, *, ensure_current=None):
         if media_type not in _PARENT_TYPES:
-            raise MediaServerError('internal_error')
+            raise MediaServerError("internal_error")
         if not metadata.locatable(media_type):
             return None
         for provider, value in metadata.provider_ids(media_type):
             key = _PROVIDER_KEYS[provider]
-            result = self._resolve(media_type, metadata, ensure_current,
-                                   lambda item, key=key, value=value:
-                                   (item.get('ProviderIds') or {}).get(key) == value)
+            result = self._resolve(
+                media_type,
+                metadata,
+                ensure_current,
+                lambda item, key=key, value=value: (
+                    (item.get("ProviderIds") or {}).get(key) == value
+                ),
+            )
             if result is not None:
                 return result
         return None
@@ -174,13 +209,22 @@ class JellyfinRefreshClient:
         never tried.
         """
         if media_type not in _PARENT_TYPES:
-            raise MediaServerError('internal_error')
-        if not metadata.title or not metadata.year or not metadata.locatable(media_type):
+            raise MediaServerError("internal_error")
+        if (
+            not metadata.title
+            or not metadata.year
+            or not metadata.locatable(media_type)
+        ):
             return None
         title = metadata.title.lower()
-        return self._resolve(media_type, metadata, ensure_current,
-                             lambda item: isinstance(item.get('Name'), str)
-                             and item['Name'].lower() == title)
+        return self._resolve(
+            media_type,
+            metadata,
+            ensure_current,
+            lambda item: (
+                isinstance(item.get("Name"), str) and item["Name"].lower() == title
+            ),
+        )
 
     def refresh_library(self, media_type, *, ensure_current=None, coalesce=None):
         """Refresh each configured library of this type, as the singleton did.
@@ -212,7 +256,7 @@ class JellyfinRefreshClient:
             ensure_current()
         if failure is not None:
             raise failure
-        return {'status': 'requested'}
+        return {"status": "requested"}
 
     def locate(self, media_type, metadata, video_path=None, *, ensure_current=None):
         """The id of the item a library row names, with nothing refreshed.
@@ -224,33 +268,46 @@ class JellyfinRefreshClient:
         could only settle it by picking one of the items that tied.
         ``ensure_current`` runs before each request, as it does for the refresh.
         """
-        if media_type == 'sports':
+        if media_type == "sports":
             return self._locate_recording(video_path, ensure_current)
-        scope = {'movie': 'movie', 'episode': 'episode', 'series': 'episode'}.get(media_type)
+        scope = {"movie": "movie", "episode": "episode", "series": "episode"}.get(
+            media_type
+        )
         if scope is None:
-            raise MediaServerError('internal_error')
+            raise MediaServerError("internal_error")
         if not metadata.locatable(media_type):
             return None
-        matchers = [lambda item, key=_PROVIDER_KEYS[provider], value=value:
-                    (item.get('ProviderIds') or {}).get(key) == value
-                    for provider, value in metadata.provider_ids(media_type)]
+        matchers = [
+            lambda item, key=_PROVIDER_KEYS[provider], value=value: (
+                (item.get("ProviderIds") or {}).get(key) == value
+            )
+            for provider, value in metadata.provider_ids(media_type)
+        ]
         if metadata.title and metadata.year:
             title = metadata.title.lower()
-            matchers.append(lambda item: isinstance(item.get('Name'), str) and item['Name'].lower() == title)
+            matchers.append(
+                lambda item: (
+                    isinstance(item.get("Name"), str) and item["Name"].lower() == title
+                )
+            )
         for match in matchers:
             try:
                 parent = self._find(scope, metadata, ensure_current, match)
-                if ensure_current and parent is not None and media_type == 'episode':
+                if ensure_current and parent is not None and media_type == "episode":
                     ensure_current()
-                item = parent if parent is None or media_type != 'episode' else self._find_episode(parent, metadata)
+                item = (
+                    parent
+                    if parent is None or media_type != "episode"
+                    else self._find_episode(parent, metadata)
+                )
             except MediaServerError as error:
-                if error.code != 'item_ambiguous':
+                if error.code != "item_ambiguous":
                     raise
                 return None
             if item is not None:
-                item_id = item.get('Id')
+                item_id = item.get("Id")
                 if not isinstance(item_id, str) or not item_id:
-                    raise MediaServerError('invalid_response')
+                    raise MediaServerError("invalid_response")
                 return item_id
         return None
 
@@ -265,17 +322,26 @@ class JellyfinRefreshClient:
         if name is None:
             return None
         matches = []
-        for library_id in self._libraries('sports'):
+        for library_id in self._libraries("sports"):
             if ensure_current:
                 ensure_current()
-            result = translated(self.client.get_items, {'parentId': library_id, 'recursive': 'true',
-                                                        'mediaTypes': 'Video', 'fields': 'Path'})
-            if not isinstance(result, list) or any(not isinstance(item, dict) for item in result):
-                raise MediaServerError('invalid_response')
-            matches += [item for item in result if file_name(item.get('Path')) == name]
+            result = translated(
+                self.client.get_items,
+                {
+                    "parentId": library_id,
+                    "recursive": "true",
+                    "mediaTypes": "Video",
+                    "fields": "Path",
+                },
+            )
+            if not isinstance(result, list) or any(
+                not isinstance(item, dict) for item in result
+            ):
+                raise MediaServerError("invalid_response")
+            matches += [item for item in result if file_name(item.get("Path")) == name]
         if len(matches) != 1:
             return None
-        item_id = matches[0].get('Id')
+        item_id = matches[0].get("Id")
         if not isinstance(item_id, str) or not item_id:
-            raise MediaServerError('invalid_response')
+            raise MediaServerError("invalid_response")
         return item_id

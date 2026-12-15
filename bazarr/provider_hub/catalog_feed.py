@@ -19,6 +19,7 @@ Cutover: a channel that has never accepted a signed catalog still reads the lega
 "unsigned (legacy)". The first valid signed catalog latches the channel, and from then on a
 signature is mandatory. A ``plugins`` list is taken from a verified catalog only.
 """
+
 from __future__ import annotations
 
 import json
@@ -58,7 +59,9 @@ _COMMIT_RE = re.compile(r"^[0-9a-f]{40}$")
 class FeedRefused(ValueError):
     """A signed catalog was not accepted. The text says why and is safe to show."""
 
-    def __init__(self, status: Status, message: str, key_file_version: int | None = None):
+    def __init__(
+        self, status: Status, message: str, key_file_version: int | None = None
+    ):
         super().__init__(message)
         self.status = status
         self.message = message
@@ -178,7 +181,9 @@ def _positive_int(value: Any) -> int | None:
 
 # The parsed counter file, keyed by where it is and what it looks like on disk, so the install checks
 # that ask for the counters once per catalog entry read the file once until something writes it.
-_COUNTER_CACHE: tuple[tuple[str, int, int, int], dict[str, dict[str, "ChannelRecord"]]] | None = None
+_COUNTER_CACHE: (
+    tuple[tuple[str, int, int, int], dict[str, dict[str, "ChannelRecord"]]] | None
+) = None
 
 
 def _read_all_counter_files() -> dict[str, dict[str, ChannelRecord]]:
@@ -197,7 +202,9 @@ def _read_all_counter_files() -> dict[str, dict[str, ChannelRecord]]:
     return {sid: dict(channels) for sid, channels in records.items()}
 
 
-def read_counter_file(source_id: str = OFFICIAL_CATALOG_SOURCE_ID) -> dict[str, ChannelRecord]:
+def read_counter_file(
+    source_id: str = OFFICIAL_CATALOG_SOURCE_ID,
+) -> dict[str, ChannelRecord]:
     """The mirrored counters for ``source_id``. A missing or unreadable file holds nothing."""
     all_records = _read_all_counter_files()
     return dict(all_records.get(source_id) or {})
@@ -205,10 +212,12 @@ def read_counter_file(source_id: str = OFFICIAL_CATALOG_SOURCE_ID) -> dict[str, 
 
 def _parse_channels_map(channels: Any) -> dict[str, ChannelRecord]:
     records: dict[str, ChannelRecord] = {}
-    for channel, item in (channels.items() if isinstance(channels, dict) else ()):
+    for channel, item in channels.items() if isinstance(channels, dict) else ():
         if channel in (CHANNEL_MAIN, CHANNEL_BETA) and isinstance(item, dict):
             records[channel] = ChannelRecord(
-                _positive_int(item.get("signed_version")), _positive_int(item.get("key_file_version")))
+                _positive_int(item.get("signed_version")),
+                _positive_int(item.get("key_file_version")),
+            )
     return records
 
 
@@ -218,7 +227,9 @@ def _parse_counter_file(path: Path) -> dict[str, dict[str, ChannelRecord]]:
     except FileNotFoundError:
         return {}
     except (OSError, ValueError):
-        logger.warning("The catalog feed counter file could not be read, so it is ignored")
+        logger.warning(
+            "The catalog feed counter file could not be read, so it is ignored"
+        )
         return {}
     if not isinstance(document, dict):
         return {}
@@ -239,9 +250,14 @@ def _parse_counter_file(path: Path) -> dict[str, dict[str, ChannelRecord]]:
     return by_source
 
 
-def _encode_channels(records: Mapping[str, ChannelRecord]) -> dict[str, dict[str, int | None]]:
+def _encode_channels(
+    records: Mapping[str, ChannelRecord],
+) -> dict[str, dict[str, int | None]]:
     return {
-        channel: {"signed_version": record.signed_version, "key_file_version": record.key_file_version}
+        channel: {
+            "signed_version": record.signed_version,
+            "key_file_version": record.key_file_version,
+        }
         for channel, record in sorted(records.items())
         if record.signed_version is not None or record.key_file_version is not None
     }
@@ -265,7 +281,9 @@ def write_counter_file(
             if not held:
                 # Without the lock an older counter could overwrite a newer one, so this writer does not write.
                 # The database stays authoritative for the numbers.
-                logger.warning("The catalog feed counter file was not written: its lock could not be taken")
+                logger.warning(
+                    "The catalog feed counter file was not written: its lock could not be taken"
+                )
                 return
             all_records = _read_all_counter_files()
             merged = dict(all_records.get(source_id) or {})
@@ -279,11 +297,15 @@ def write_counter_file(
             }
             document: dict[str, Any] = {
                 "schema_version": _COUNTER_FILE_VERSION,
-                "channels": _encode_channels(all_records.get(OFFICIAL_CATALOG_SOURCE_ID) or {}),
+                "channels": _encode_channels(
+                    all_records.get(OFFICIAL_CATALOG_SOURCE_ID) or {}
+                ),
             }
             if encoded_sources:
                 document["sources"] = encoded_sources
-            handle, temporary = tempfile.mkstemp(prefix=".feed-counter-", dir=str(path.parent))
+            handle, temporary = tempfile.mkstemp(
+                prefix=".feed-counter-", dir=str(path.parent)
+            )
             try:
                 with os.fdopen(handle, "w", encoding="utf-8") as stream:
                     json.dump(document, stream, sort_keys=True)
@@ -295,7 +317,9 @@ def write_counter_file(
                     pass
                 raise
     except Exception:
-        logger.warning("The catalog feed counter file could not be written", exc_info=True)
+        logger.warning(
+            "The catalog feed counter file could not be written", exc_info=True
+        )
 
 
 def _larger(first: ChannelRecord | None, second: ChannelRecord | None) -> ChannelRecord:
@@ -305,11 +329,15 @@ def _larger(first: ChannelRecord | None, second: ChannelRecord | None) -> Channe
     def top(left: int | None, right: int | None) -> int | None:
         return right if left is None else left if right is None else max(left, right)
 
-    return ChannelRecord(top(first.signed_version, second.signed_version),
-                         top(first.key_file_version, second.key_file_version))
+    return ChannelRecord(
+        top(first.signed_version, second.signed_version),
+        top(first.key_file_version, second.key_file_version),
+    )
 
 
-def feeds(state: Mapping[str, Any], source_id: str = OFFICIAL_CATALOG_SOURCE_ID) -> dict[str, Any]:
+def feeds(
+    state: Mapping[str, Any], source_id: str = OFFICIAL_CATALOG_SOURCE_ID
+) -> dict[str, Any]:
     value = state.get(FEEDS_KEY)
     if not isinstance(value, dict):
         return {}
@@ -317,12 +345,20 @@ def feeds(state: Mapping[str, Any], source_id: str = OFFICIAL_CATALOG_SOURCE_ID)
     scoped = sources.get(source_id) if isinstance(sources, dict) else None
     if isinstance(scoped, dict):
         if source_id == OFFICIAL_CATALOG_SOURCE_ID:
-            merged = {k: v for k, v in value.items() if k in (CHANNEL_MAIN, CHANNEL_BETA) and isinstance(v, dict)}
+            merged = {
+                k: v
+                for k, v in value.items()
+                if k in (CHANNEL_MAIN, CHANNEL_BETA) and isinstance(v, dict)
+            }
             merged.update(scoped)
             return merged
         return dict(scoped)
     if source_id == OFFICIAL_CATALOG_SOURCE_ID:
-        return {k: v for k, v in value.items() if k in (CHANNEL_MAIN, CHANNEL_BETA) and isinstance(v, dict)}
+        return {
+            k: v
+            for k, v in value.items()
+            if k in (CHANNEL_MAIN, CHANNEL_BETA) and isinstance(v, dict)
+        }
     return {}
 
 
@@ -331,7 +367,8 @@ def _source_feed_store(state: dict[str, Any], source_id: str) -> dict[str, Any]:
     sources = root.setdefault("sources", {})
     if source_id == OFFICIAL_CATALOG_SOURCE_ID and source_id not in sources:
         legacy = {
-            ch: dict(v) for ch, v in root.items()
+            ch: dict(v)
+            for ch, v in root.items()
             if ch in (CHANNEL_MAIN, CHANNEL_BETA) and isinstance(v, dict)
         }
         if legacy:
@@ -356,10 +393,14 @@ def stored_record(
         item = source_feeds.get(name)
         item = item if isinstance(item, dict) else {}
         database = ChannelRecord(
-            _positive_int(item.get("signed_version")), _positive_int(item.get("key_file_version")))
+            _positive_int(item.get("signed_version")),
+            _positive_int(item.get("key_file_version")),
+        )
         merged = _larger(database, file_records.get(name))
         key_file_version = _larger(
-            ChannelRecord(None, key_file_version), ChannelRecord(None, merged.key_file_version)).key_file_version
+            ChannelRecord(None, key_file_version),
+            ChannelRecord(None, merged.key_file_version),
+        ).key_file_version
         if name == channel:
             signed_version = merged.signed_version
     return ChannelRecord(signed_version, key_file_version)
@@ -408,7 +449,11 @@ def record_refusal(
     """
     store = _source_feed_store(state, source_id)
     item = dict(store.get(channel)) if isinstance(store.get(channel), dict) else {}
-    item["last_refusal"] = {"status": str(refusal.status), "message": refusal.message, "at": _iso(now)}
+    item["last_refusal"] = {
+        "status": str(refusal.status),
+        "message": refusal.message,
+        "at": _iso(now),
+    }
     record = None
     if refusal.key_file_version is not None:
         held = _positive_int(item.get("key_file_version"))
@@ -420,7 +465,9 @@ def record_refusal(
     return record
 
 
-def clear_refusal(state: dict[str, Any], channel: str, source_id: str = OFFICIAL_CATALOG_SOURCE_ID) -> None:
+def clear_refusal(
+    state: dict[str, Any], channel: str, source_id: str = OFFICIAL_CATALOG_SOURCE_ID
+) -> None:
     store = _source_feed_store(state, source_id)
     item = store.get(channel)
     if isinstance(item, dict):
@@ -435,14 +482,20 @@ def clear_refusal(state: dict[str, Any], channel: str, source_id: str = OFFICIAL
 
 
 def _iso(moment: datetime | None) -> str | None:
-    return moment.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if moment else None
+    return (
+        moment.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        if moment
+        else None
+    )
 
 
 def _refusal_text(result: signing.VerificationResult) -> str:
     status = result.status
     detail = result.detail
     if status is Status.UNSIGNED:
-        return "The catalog is not signed, and this channel only accepts a signed catalog."
+        return (
+            "The catalog is not signed, and this channel only accepts a signed catalog."
+        )
     if status is Status.BAD_SIGNATURE:
         return f"The catalog signature is not valid (bad signature). {detail}".strip()
     if status is Status.REVOKED_KEY:
@@ -452,11 +505,15 @@ def _refusal_text(result: signing.VerificationResult) -> str:
     if status is Status.REPLAYED:
         return f"The catalog is older than one this host already accepted (replayed). {detail}".strip()
     if status is Status.EXPIRED:
-        return (f"The signed catalog has expired (expired). {detail} "
-                "Check that this host's clock is right.").strip()
+        return (
+            f"The signed catalog has expired (expired). {detail} "
+            "Check that this host's clock is right."
+        ).strip()
     if status is Status.NOT_YET_VALID:
-        return (f"This host's clock looks wrong (clock wrong). {detail} "
-                "Check that this host's clock is right.").strip()
+        return (
+            f"This host's clock looks wrong (clock wrong). {detail} "
+            "Check that this host's clock is right."
+        ).strip()
     if status is Status.CHANNEL_MISMATCH:
         return f"The signed catalog is for another channel. {detail}".strip()
     return f"The signed catalog could not be read (malformed). {detail}".strip()
@@ -485,7 +542,10 @@ def verify_fetched(
     """
     if fetched is None:
         if stored.latched or host_latched:
-            raise FeedRefused(Status.UNSIGNED, _refusal_text(signing.VerificationResult(Status.UNSIGNED)))
+            raise FeedRefused(
+                Status.UNSIGNED,
+                _refusal_text(signing.VerificationResult(Status.UNSIGNED)),
+            )
         return None
     if roots is None:
         roots = trusted_roots(source_id)
@@ -502,30 +562,48 @@ def verify_fetched(
     )
     if not result.usable:
         raise FeedRefused(
-            result.status, _refusal_text(result),
-            key_file_version=result.key_file_version if result.root_key_id is not None else None)
+            result.status,
+            _refusal_text(result),
+            key_file_version=result.key_file_version
+            if result.root_key_id is not None
+            else None,
+        )
     # From here the key file is authenticated, so a refusal for what the body says still carries its version.
     authenticated = result.key_file_version
     try:
         catalog = json.loads(fetched.catalog.decode("utf-8"))
     except (UnicodeDecodeError, ValueError) as error:
-        raise FeedRefused(Status.MALFORMED, "The signed catalog could not be read (malformed).",
-                          key_file_version=authenticated) from error
+        raise FeedRefused(
+            Status.MALFORMED,
+            "The signed catalog could not be read (malformed).",
+            key_file_version=authenticated,
+        ) from error
     if not isinstance(catalog, dict):
-        raise FeedRefused(Status.MALFORMED, "The signed catalog could not be read (malformed).",
-                          key_file_version=authenticated)
+        raise FeedRefused(
+            Status.MALFORMED,
+            "The signed catalog could not be read (malformed).",
+            key_file_version=authenticated,
+        )
     source_commit = catalog.get("source_commit")
     if not isinstance(source_commit, str) or not _COMMIT_RE.match(source_commit):
         raise FeedRefused(
             Status.MALFORMED,
             "The signed catalog does not name the commit it was built from (malformed source_commit).",
-            key_file_version=authenticated)
-    return VerifiedFeed(catalog=catalog, channel=channel, source_commit=source_commit, result=result)
+            key_file_version=authenticated,
+        )
+    return VerifiedFeed(
+        catalog=catalog, channel=channel, source_commit=source_commit, result=result
+    )
 
 
 def verify_baked(
-    catalog: bytes, envelope: bytes | None, key_file: bytes | None, *, channel: str,
-    roots: Mapping[str, bytes] | None = None, source_id: str | None = None,
+    catalog: bytes,
+    envelope: bytes | None,
+    key_file: bytes | None,
+    *,
+    channel: str,
+    roots: Mapping[str, bytes] | None = None,
+    source_id: str | None = None,
 ) -> signing.VerificationResult:
     """Check the signed catalog baked into the image: signature, key chain, revocations and channel.
 
@@ -533,25 +611,35 @@ def verify_baked(
     can seed a fresh install and still never latch a channel or raise a stored number.
     """
     return signing.verify_catalog(
-        catalog, envelope, key_file,
+        catalog,
+        envelope,
+        key_file,
         roots=trusted_roots(source_id) if roots is None else roots,
-        channel=channel, now=current_time(), baked=True,
+        channel=channel,
+        now=current_time(),
+        baked=True,
     )
 
 
 # --- what the signed state means for installs ------------------------------------------------
 
 
-def _expiry_text(expires: Any, channel: str, now: datetime, build: datetime | None) -> str | None:
+def _expiry_text(
+    expires: Any, channel: str, now: datetime, build: datetime | None
+) -> str | None:
     if build is not None and now < build:
         return None
     try:
-        moment = datetime.strptime(expires, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+        moment = datetime.strptime(expires, "%Y-%m-%dT%H:%M:%SZ").replace(
+            tzinfo=timezone.utc
+        )
     except (TypeError, ValueError):
         return None
     if now - moment > signing.CLOCK_SKEW:
-        return (f"The signed {channel} catalog expired on {expires} (host time {_iso(now)}), so "
-                "installs and updates are blocked until it is renewed. Plugins that are installed keep running.")
+        return (
+            f"The signed {channel} catalog expired on {expires} (host time {_iso(now)}), so "
+            "installs and updates are blocked until it is renewed. Plugins that are installed keep running."
+        )
     return None
 
 
@@ -581,8 +669,12 @@ def supply_channel(source: Mapping[str, Any]) -> str | None:
     return feed_channel(source.get("dev_ref"))
 
 
-def supply_refusal(state: Mapping[str, Any], source: Mapping[str, Any], now: datetime | None = None,
-                   host_build_time: datetime | None = None) -> str | None:
+def supply_refusal(
+    state: Mapping[str, Any],
+    source: Mapping[str, Any],
+    now: datetime | None = None,
+    host_build_time: datetime | None = None,
+) -> str | None:
     """Why the official source's cached catalog cannot be installed from right now, or None.
 
     Judged on the channel that supplied the cached entries, never on the ref the source asks for now. A
@@ -600,19 +692,27 @@ def supply_refusal(state: Mapping[str, Any], source: Mapping[str, Any], now: dat
     if channel is None:
         # A ref that reads no signed channel has no signature, expiry or counter to check, so once any
         # channel has latched nothing installs from it.
-        if any(stored_record(state, name, source_id).latched for name in (CHANNEL_MAIN, CHANNEL_BETA)):
+        if any(
+            stored_record(state, name, source_id).latched
+            for name in (CHANNEL_MAIN, CHANNEL_BETA)
+        ):
             return UNSIGNED_REF_REASON
         return None
     now = now or current_time()
     build = host_build_time if host_build_time is not None else build_time()
     item = feeds(state, source_id).get(channel)
-    expires = source.get("catalog_expires_at") or (item.get("expires") if isinstance(item, dict) else None)
+    expires = source.get("catalog_expires_at") or (
+        item.get("expires") if isinstance(item, dict) else None
+    )
     if source.get("catalog_signature") == SIGNATURE_VERIFIED and expires:
         expired = _expiry_text(expires, channel, now, build)
         if expired:
             return expired
     stored = stored_record(state, channel, source_id)
-    latched_anywhere = any(stored_record(state, name, source_id).latched for name in (CHANNEL_MAIN, CHANNEL_BETA))
+    latched_anywhere = any(
+        stored_record(state, name, source_id).latched
+        for name in (CHANNEL_MAIN, CHANNEL_BETA)
+    )
     if not latched_anywhere:
         return None
     cached = source.get("catalog_signed_version")
@@ -623,10 +723,18 @@ def supply_refusal(state: Mapping[str, Any], source: Mapping[str, Any], now: dat
     # either back, and an older key file may be the one that lacks a revocation.
     stale = (
         source.get("catalog_signature") != SIGNATURE_VERIFIED
-        or not isinstance(cached, int) or (stored.latched and cached < stored.signed_version)
-        or (stored.key_file_version is not None
-            and (not isinstance(cached_keys, int) or cached_keys < stored.key_file_version))
+        or not isinstance(cached, int)
+        or (stored.latched and cached < stored.signed_version)
+        or (
+            stored.key_file_version is not None
+            and (
+                not isinstance(cached_keys, int)
+                or cached_keys < stored.key_file_version
+            )
+        )
     )
     if not stale:
         return None
-    return (STALE_CATALOG_REASON if signed_feed_enabled(source_id) else NO_ROOT_REASON).format(channel=channel)
+    return (
+        STALE_CATALOG_REASON if signed_feed_enabled(source_id) else NO_ROOT_REASON
+    ).format(channel=channel)

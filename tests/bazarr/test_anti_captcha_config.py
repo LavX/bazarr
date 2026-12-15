@@ -19,7 +19,14 @@ def captcha_env(monkeypatch):
     monkeypatch.setenv("ANTICAPTCHA_ACCOUNT_KEY", "sentinel-key")
 
 
-def _fake_settings(provider, anticaptcha_key="", dbc_user="", dbc_pass="", captchaai_key="", twocaptcha_key=""):
+def _fake_settings(
+    provider,
+    anticaptcha_key="",
+    dbc_user="",
+    dbc_pass="",
+    captchaai_key="",
+    twocaptcha_key="",
+):
     return SimpleNamespace(
         general=SimpleNamespace(anti_captcha_provider=provider),
         anticaptcha=SimpleNamespace(anti_captcha_key=anticaptcha_key),
@@ -42,7 +49,9 @@ def test_validator_accepts_captchaai():
 def test_configure_captcha_func_exports_captchaai(captcha_env, monkeypatch):
     from app import config
 
-    monkeypatch.setattr(config, "settings", _fake_settings("captchaai", captchaai_key="key-123"))
+    monkeypatch.setattr(
+        config, "settings", _fake_settings("captchaai", captchaai_key="key-123")
+    )
     config.configure_captcha_func()
     assert os.environ["ANTICAPTCHA_CLASS"] == "CaptchaAIProxyLess"
     assert os.environ["ANTICAPTCHA_ACCOUNT_KEY"] == "key-123"
@@ -51,7 +60,9 @@ def test_configure_captcha_func_exports_captchaai(captcha_env, monkeypatch):
 def test_configure_captcha_func_captchaai_empty_key_disables(captcha_env, monkeypatch):
     from app import config
 
-    monkeypatch.setattr(config, "settings", _fake_settings("captchaai", captchaai_key=""))
+    monkeypatch.setattr(
+        config, "settings", _fake_settings("captchaai", captchaai_key="")
+    )
     config.configure_captcha_func()
     assert os.environ["ANTICAPTCHA_CLASS"] == ""
     # Disabling must also drop the previously exported credential.
@@ -61,7 +72,9 @@ def test_configure_captcha_func_captchaai_empty_key_disables(captcha_env, monkey
 def test_configure_captcha_func_exports_2captcha(captcha_env, monkeypatch):
     from app import config
 
-    monkeypatch.setattr(config, "settings", _fake_settings("2captcha", twocaptcha_key="key-2c"))
+    monkeypatch.setattr(
+        config, "settings", _fake_settings("2captcha", twocaptcha_key="key-2c")
+    )
     config.configure_captcha_func()
     assert os.environ["ANTICAPTCHA_CLASS"] == "TwoCaptchaProxyLess"
     assert os.environ["ANTICAPTCHA_ACCOUNT_KEY"] == "key-2c"
@@ -70,7 +83,9 @@ def test_configure_captcha_func_exports_2captcha(captcha_env, monkeypatch):
 def test_configure_captcha_func_2captcha_empty_key_disables(captcha_env, monkeypatch):
     from app import config
 
-    monkeypatch.setattr(config, "settings", _fake_settings("2captcha", twocaptcha_key=""))
+    monkeypatch.setattr(
+        config, "settings", _fake_settings("2captcha", twocaptcha_key="")
+    )
     config.configure_captcha_func()
     assert os.environ["ANTICAPTCHA_CLASS"] == ""
     assert os.environ["ANTICAPTCHA_ACCOUNT_KEY"] == ""
@@ -79,7 +94,9 @@ def test_configure_captcha_func_2captcha_empty_key_disables(captcha_env, monkeyp
 def test_configure_captcha_func_anti_captcha_still_works(captcha_env, monkeypatch):
     from app import config
 
-    monkeypatch.setattr(config, "settings", _fake_settings("anti-captcha", anticaptcha_key="ak"))
+    monkeypatch.setattr(
+        config, "settings", _fake_settings("anti-captcha", anticaptcha_key="ak")
+    )
     config.configure_captcha_func()
     assert os.environ["ANTICAPTCHA_CLASS"] == "AntiCaptchaProxyLess"
     assert os.environ["ANTICAPTCHA_ACCOUNT_KEY"] == "ak"
@@ -224,7 +241,13 @@ def _two_captcha(monkeypatch, session):
 
     monkeypatch.setattr(pitcher_module.time, "sleep", lambda _seconds: None)
     cls = pitcher_module.pitchers.get_pitcher("TwoCaptchaProxyLess")
-    solver = cls("subs4series", "https://www.subs4series.com/getSub-x.html", "site-key", client_key="2c-key", tries=1)
+    solver = cls(
+        "subs4series",
+        "https://www.subs4series.com/getSub-x.html",
+        "site-key",
+        client_key="2c-key",
+        tries=1,
+    )
     monkeypatch.setattr(solver, "get_client", lambda: session)
     return solver
 
@@ -232,7 +255,10 @@ def _two_captcha(monkeypatch, session):
 def test_2captcha_solves_through_its_own_host(monkeypatch):
     session = _FakeVendorSession(
         {"status": 1, "request": "job-1"},
-        [{"status": 0, "request": "CAPCHA_NOT_READY"}, {"status": 1, "request": "token-abc"}],
+        [
+            {"status": 0, "request": "CAPCHA_NOT_READY"},
+            {"status": 1, "request": "token-abc"},
+        ],
     )
     solver = _two_captcha(monkeypatch, session)
 
@@ -244,7 +270,9 @@ def test_2captcha_solves_through_its_own_host(monkeypatch):
     assert data["googlekey"] == "site-key"
     assert data["pageurl"] == "https://www.subs4series.com/getSub-x.html"
     assert "invisible" not in data
-    assert [call[1] for call in session.calls[1:]] == ["https://2captcha.com/res.php"] * 2
+    assert [call[1] for call in session.calls[1:]] == [
+        "https://2captcha.com/res.php"
+    ] * 2
     assert session.calls[1][2]["id"] == "job-1"
 
 
@@ -258,19 +286,31 @@ def test_2captcha_errors_name_2captcha(monkeypatch, caplog):
     assert "CaptchaAI" not in caplog.text
 
 
-@pytest.mark.parametrize("captchaai, twocaptcha, extra", [
-    ("CaptchaAIProxyLess", "TwoCaptchaProxyLess", {}),
-    ("CaptchaAI", "TwoCaptcha", {"proxy": "user:pass@proxy.local:3128"}),
-])
+@pytest.mark.parametrize(
+    "captchaai, twocaptcha, extra",
+    [
+        ("CaptchaAIProxyLess", "TwoCaptchaProxyLess", {}),
+        ("CaptchaAI", "TwoCaptcha", {"proxy": "user:pass@proxy.local:3128"}),
+    ],
+)
 def test_2captcha_sends_what_captchaai_sends(captchaai, twocaptcha, extra):
     """2Captcha is the API CaptchaAI copies, so the two pitchers send the same task and differ only in host."""
     from subliminal_patch.pitcher import pitchers
 
     def build(name):
         return pitchers.get_pitcher(name, with_proxy=bool(extra))(
-            "example", "https://example.org/login", "site-key", client_key="k", is_invisible=True,
-            user_agent="UA/1.0", **dict(extra))
+            "example",
+            "https://example.org/login",
+            "site-key",
+            client_key="k",
+            is_invisible=True,
+            user_agent="UA/1.0",
+            **dict(extra),
+        )
 
     reference, solver = build(captchaai), build(twocaptcha)
     assert solver.in_params == reference.in_params
-    assert (reference.host, solver.host) == ("https://ocr.captchaai.com", "https://2captcha.com")
+    assert (reference.host, solver.host) == (
+        "https://ocr.captchaai.com",
+        "https://2captcha.com",
+    )

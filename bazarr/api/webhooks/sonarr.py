@@ -84,7 +84,10 @@ class WebHooksSonarr(Resource):
             instance = ArrInstanceRepository(database).get_by_key("sonarr", stable_key)
             if instance is None or not instance.enabled:
                 # Return 200 so Sonarr does not flag the webhook unhealthy.
-                logging.warning("Sonarr webhook for unknown/disabled instance key %s; ignoring.", stable_key)
+                logging.warning(
+                    "Sonarr webhook for unknown/disabled instance key %s; ignoring.",
+                    stable_key,
+                )
                 return "Unknown or disabled instance.", 200
             arr_instance_id = instance.id
 
@@ -121,7 +124,8 @@ class WebHooksSonarr(Resource):
                 .select_from(TableEpisodes)
                 .join(TableShows)
                 .where(TableEpisodes.episode_file_id == efid),
-                TableEpisodes.arr_instance_id, arr_instance_id,
+                TableEpisodes.arr_instance_id,
+                arr_instance_id,
             )
 
             episode = database.execute(q).first()
@@ -131,7 +135,9 @@ class WebHooksSonarr(Resource):
                     efid,
                 )
                 if arr_instance_id is not None:
-                    sync_one_episode_for_instance(arr_instance_id, sonarr_episode_ids[i])
+                    sync_one_episode_for_instance(
+                        arr_instance_id, sonarr_episode_ids[i]
+                    )
                 else:
                     sync_one_episode(sonarr_episode_ids[i])
                 episode = database.execute(q).first()
@@ -141,7 +147,15 @@ class WebHooksSonarr(Resource):
                 )
                 continue
 
-            store_subtitles(episode.path, path_mappings.path_replace_instance(episode.path, arr_instance_id, 'episode'), arr_instance_id=arr_instance_id)
-            episode_download_subtitles(no=episode.sonarrEpisodeId, arr_instance_id=arr_instance_id)
+            store_subtitles(
+                episode.path,
+                path_mappings.path_replace_instance(
+                    episode.path, arr_instance_id, "episode"
+                ),
+                arr_instance_id=arr_instance_id,
+            )
+            episode_download_subtitles(
+                no=episode.sonarrEpisodeId, arr_instance_id=arr_instance_id
+            )
 
         return "Finished processing subtitles.", 200

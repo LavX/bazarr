@@ -1,28 +1,33 @@
 /* eslint-disable camelcase */
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { Link, Navigate, useNavigate, useParams } from "react-router";
 import {
   Alert,
   Anchor,
   Badge,
   Breadcrumbs,
-  Button,
   Container,
   Group,
-  Pagination,
   Stack,
   Text,
 } from "@mantine/core";
 import { useDocumentTitle } from "@mantine/hooks";
 import {
+  faCircleChevronDown,
+  faCircleChevronRight,
   faCloudUploadAlt,
   faHardDrive,
+  faHdd,
   faLanguage,
+  faMicrophone,
   faSearch,
+  faServer,
+  faSliders,
   faToolbox,
+  faTriangleExclamation,
   faWrench,
 } from "@fortawesome/free-solid-svg-icons";
-import { ColumnDef } from "@tanstack/react-table";
+import { ColumnDef, Table as TableInstance } from "@tanstack/react-table";
 import { useMediaSources } from "@/apis/hooks/mediaSources";
 import { useAppTitle } from "@/apis/hooks/site";
 import { Toolbox } from "@/components";
@@ -30,6 +35,8 @@ import { QueryOverlay } from "@/components/async";
 import Language from "@/components/bazarr/Language";
 import SourceBadge from "@/components/bazarr/SourceBadge";
 import { ChangeProfileModal } from "@/components/forms/ChangeProfileForm";
+import { WhisperOverrideModal } from "@/components/forms/WhisperOverrideForm";
+import { WhisperTranscribeModal } from "@/components/forms/WhisperTranscribeForm";
 import HiddenTracks from "@/components/HiddenTracks";
 import { FullPageDropzone } from "@/components/inputs";
 import PlayOnMenu from "@/components/PlayOnMenu";
@@ -45,15 +52,19 @@ import {
   SourceGroup,
   SourceItem,
   sourceItemHasFile,
-  useSourceEpisodes,
+  type SourceTmdbMetadata,
+  useSourceEpisodesAll,
   useSourceGroup,
+  useSourceGroupHistory,
   useSourceItem,
   useSourceLeagueEvents,
   useSourceOwnerAvailable,
   useSourceScan,
   useSourceSearch,
+  useSourceTmdbMetadata,
   useSourceWrite,
 } from "./api";
+import SourceEpisodeTable, { SourceLeagueEventsTable } from "./EpisodeTable";
 import {
   SourceDropUploadModal,
   SourceIdentityModal,
@@ -68,12 +79,20 @@ import {
 } from "./SubtitleActions";
 import { SourceToolsModal } from "./Tools";
 
-function asOverview(item: SourceGroup | SourceItem): OverviewItem {
+function asOverview(
+  item: SourceGroup | SourceItem,
+  tmdb?: SourceTmdbMetadata | null,
+  audioFallback?: (string | null)[],
+): OverviewItem {
+  const itemAudio =
+    "audio_language" in item && item.audio_language?.length
+      ? item.audio_language
+      : (audioFallback ?? []);
   return {
     title: item.title,
     year: item.year ?? "",
     path: item.path ?? "",
-    poster: item.poster ?? "",
+    poster: item.poster || tmdb?.poster_url || "",
     profileId:
       item.effective_profile_id !== undefined
         ? item.effective_profile_id
@@ -81,9 +100,9 @@ function asOverview(item: SourceGroup | SourceItem): OverviewItem {
     monitored: item.monitored,
     imdbId: item.imdb_id ?? "",
     tags: [],
-    audio_language: "audio_language" in item ? (item.audio_language ?? []) : [],
-    fanart: "",
-    overview: "",
+    audio_language: itemAudio,
+    fanart: tmdb?.backdrop_url ?? "",
+    overview: tmdb?.overview ?? "",
     alternativeTitles: [],
   };
 }
@@ -158,10 +177,13 @@ export function SourceMovieActions({
   const filesAvailable =
     available && Boolean(item.path) && !item.server_missing;
   const hasFile = available && sourceItemHasFile(item);
-  const ready =
-    (item.effective_profile_id !== undefined
+  const canTranscribe = item.kind === "sports_event" ? filesAvailable : hasFile;
+  const effectiveProfileId =
+    item.effective_profile_id !== undefined
       ? item.effective_profile_id
-      : item.profile_id) !== null &&
+      : item.profile_id;
+  const ready =
+    effectiveProfileId !== null &&
     hasFile &&
     ["identified", "parsed"].includes(item.identity_state);
   const manualReady = item.kind === "sports_event" ? filesAvailable : ready;
@@ -196,6 +218,41 @@ export function SourceMovieActions({
           }
         >
           Manual Search
+        </Toolbox.Button>
+        <Toolbox.Button
+          icon={faMicrophone}
+          disabled={!canTranscribe}
+          onClick={() =>
+            modals.openContextModal(WhisperTranscribeModal, {
+              target: {
+                kind: "source",
+                itemId: item.id,
+                title: item.title,
+                profileId: effectiveProfileId,
+              },
+            })
+          }
+        >
+          Transcribe with WhisperAI
+        </Toolbox.Button>
+        <Toolbox.Button
+          icon={faSliders}
+          disabled={!available}
+          onClick={() =>
+            modals.openContextModal(WhisperOverrideModal, {
+              target: {
+                kind: "source_item",
+                itemId: item.id,
+                itemKind: item.kind,
+                title: item.title,
+                whisperFallback: item.whisper_fallback,
+                effectiveWhisperFallback: item.effective_whisper_fallback,
+                groupWhisperFallback: item.group_whisper_fallback,
+              },
+            })
+          }
+        >
+          WhisperAI Rule
         </Toolbox.Button>
         <Toolbox.Button
           icon={faHardDrive}
@@ -289,6 +346,24 @@ export function SourceSeriesActions({ item }: { item: SourceGroup }) {
           Scan Disk
         </Toolbox.Button>
         <SourceProfileAction item={item} kind="groups" />
+        <Toolbox.Button
+          icon={faSliders}
+          disabled={!available}
+          onClick={() =>
+            modals.openContextModal(WhisperOverrideModal, {
+              target: {
+                kind: "source_group",
+                groupId: item.id,
+                groupKind: item.kind,
+                title: item.title,
+                whisperFallback: item.whisper_fallback,
+                effectiveWhisperFallback: item.effective_whisper_fallback,
+              },
+            })
+          }
+        >
+          WhisperAI Rule
+        </Toolbox.Button>
         <Toolbox.Button
           icon={faToolbox}
           disabled={!available || item.kind !== "show"}
@@ -466,211 +541,6 @@ function SourceSportsEventTitle({ event }: { event: SourceItem }) {
     : (data?.title ?? event.title);
 }
 
-function SourceLeagueEvents({ id }: { id: number }) {
-  const query = useSourceLeagueEvents(id);
-  const modals = useModals();
-  const openEditor = useNavigate();
-  const seasons = useMemo(() => {
-    const grouped = new Map<number | null, SourceItem[]>();
-    for (const event of query.data ?? []) {
-      const season = grouped.get(event.season) ?? [];
-      season.push(event);
-      grouped.set(event.season, season);
-    }
-    return [...grouped.entries()].sort(([a], [b]) => (b ?? -1) - (a ?? -1));
-  }, [query.data]);
-  const columns = useMemo<ColumnDef<SourceItem>[]>(
-    () => [
-      {
-        header: "Event",
-        accessorKey: "title",
-        cell: ({ row: { original: event } }) => (
-          <Group gap="xs">
-            <Anchor
-              component="button"
-              className="table-primary"
-              onClick={() =>
-                modals.openContextModal(
-                  SourceSportsEventModal,
-                  { item: event, openEditor },
-                  { title: <SourceSportsEventTitle event={event} /> },
-                )
-              }
-            >
-              {event.title}
-            </Anchor>
-            {event.arr_shadow && (
-              <Badge color="gray">
-                Managed by {event.shadowed_by || "Sportarr"}
-              </Badge>
-            )}
-          </Group>
-        ),
-      },
-      {
-        header: "Round",
-        accessorKey: "episode",
-        cell: ({ row }) => row.original.episode ?? "-",
-      },
-      {
-        header: "Part",
-        accessorKey: "part_name",
-        cell: ({ row }) => row.original.part_name || "-",
-      },
-      {
-        header: "Date",
-        accessorKey: "event_date",
-        cell: ({ row }) => row.original.event_date || "-",
-      },
-      {
-        header: "Missing Subtitles",
-        id: "missing",
-        cell: ({ row }) => (
-          <Group gap="xs">
-            {row.original.missing_subtitles.map((language, index) => (
-              <Badge key={index} color="yellow">
-                <Language.Text value={language} />
-              </Badge>
-            ))}
-          </Group>
-        ),
-      },
-      {
-        id: "play",
-        header: "",
-        cell: ({ row }) =>
-          row.original.path && !row.original.server_missing ? (
-            <PlayOnMenu
-              mediaType="sports"
-              origin="source"
-              id={row.original.id}
-              itemLabel={row.original.title}
-              variant="action"
-            />
-          ) : null,
-      },
-    ],
-    [modals, openEditor],
-  );
-  if (query.data === null) {
-    return (
-      <Alert color="red" role="alert">
-        These events are no longer available.
-      </Alert>
-    );
-  }
-  return (
-    <QueryOverlay result={query}>
-      <Stack>
-        {query.isError && <Alert color="red">{sourceError(query.error)}</Alert>}
-        {query.isSuccess && seasons.length === 0 && <Text>No events</Text>}
-        {seasons.map(([season, events]) => (
-          <Stack key={season ?? "unknown"} gap="xs">
-            <Text component="h2" fw={600}>
-              {season === null ? "Unknown season" : `Season ${season}`}
-            </Text>
-            <SimpleTable
-              columns={columns}
-              data={events}
-              getRowId={(event) => `source:${event.id}`}
-            />
-          </Stack>
-        ))}
-      </Stack>
-    </QueryOverlay>
-  );
-}
-
-function EpisodeList({ id }: { id: number }) {
-  const [page, setPage] = useState(1);
-  const query = useSourceEpisodes(id, page);
-  const modals = useModals();
-  const openEditor = useNavigate();
-  const columns = useMemo<ColumnDef<SourceItem>[]>(
-    () => [
-      {
-        header: "Episode",
-        id: "episode",
-        cell: ({ row }) =>
-          row.original.season != null && row.original.episode != null
-            ? `${row.original.season}x${String(row.original.episode).padStart(2, "0")}`
-            : "-",
-      },
-      {
-        header: "Name",
-        accessorKey: "title",
-        cell: ({ row }) => (
-          <Anchor
-            component="button"
-            className="table-primary"
-            onClick={() =>
-              modals.openContextModal(
-                SourceEpisodeModal,
-                { item: row.original, openEditor },
-                { title: row.original.title },
-              )
-            }
-          >
-            {row.original.title}
-          </Anchor>
-        ),
-      },
-      {
-        header: "Missing Subtitles",
-        id: "missing",
-        cell: ({ row }) => (
-          <Group gap="xs">
-            {(row.original.missing_subtitles ?? []).map((language, index) => (
-              <Badge key={index} color="yellow">
-                <Language.Text value={language} />
-              </Badge>
-            ))}
-          </Group>
-        ),
-      },
-      {
-        id: "actions",
-        cell: ({ row }) => (
-          <Button
-            size="compact-xs"
-            variant="subtle"
-            onClick={() =>
-              modals.openContextModal(
-                SourceEpisodeModal,
-                { item: row.original, openEditor },
-                { title: row.original.title },
-              )
-            }
-          >
-            Edit
-          </Button>
-        ),
-      },
-    ],
-    [modals, openEditor],
-  );
-  return (
-    <QueryOverlay result={query}>
-      <Stack>
-        {query.isError && <Alert color="red">{sourceError(query.error)}</Alert>}
-        <SimpleTable
-          columns={columns}
-          data={query.data?.data ?? []}
-          getRowId={(item) => `source:${item.id}`}
-          tableStyles={{ emptyText: "No episodes" }}
-        />
-        {(query.data?.total ?? 0) > 50 && (
-          <Pagination
-            value={page}
-            onChange={setPage}
-            total={Math.ceil((query.data?.total ?? 0) / 50)}
-          />
-        )}
-      </Stack>
-    </QueryOverlay>
-  );
-}
-
 function validId(value: string | undefined) {
   return value &&
     /^[1-9][0-9]*$/.test(value) &&
@@ -684,6 +554,7 @@ export function SourceMovieDetailView() {
   const openEditor = useNavigate();
   const query = useSourceItem(id);
   const item = !query.isError ? query.data : undefined;
+  const { data: tmdb } = useSourceTmdbMetadata("movie", item?.tmdb_id);
   useDocumentTitle(
     `${item?.title ?? "Unknown Movie"} - ${useAppTitle()} (Movies)`,
   );
@@ -708,7 +579,7 @@ export function SourceMovieDetailView() {
             </Toolbox>
             <Stack>
               <SourceDetailBadge item={item} />
-              <ItemOverview item={asOverview(item)} />
+              <ItemOverview item={asOverview(item, tmdb)} />
               <SourceSubtitleTable item={item} openEditor={openEditor} />
             </Stack>
           </>
@@ -720,8 +591,73 @@ export function SourceMovieDetailView() {
 
 export function SourceSeriesDetailView() {
   const id = validId(useParams().id);
+  const modals = useModals();
+  const openEditor = useNavigate();
   const query = useSourceGroup(id);
   const item = query.data;
+  const episodesQuery = useSourceEpisodesAll(id);
+  const { data: history } = useSourceGroupHistory(id);
+  const { data: tmdb } = useSourceTmdbMetadata("show", item?.tmdb_id);
+  const { data: sourcesData } = useMediaSources();
+  const tableRef = useRef<TableInstance<SourceItem> | null>(null);
+  const [isAllRowExpanded, setIsAllRowExpanded] = useState(false);
+
+  const episodes = useMemo(
+    () => episodesQuery.data?.data ?? [],
+    [episodesQuery.data],
+  );
+
+  const fallbackAudios = useMemo(() => {
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const ep of episodes) {
+      for (const audio of ep.audio_language ?? []) {
+        if (audio && !seen.has(audio)) {
+          seen.add(audio);
+          out.push(audio);
+        }
+      }
+    }
+    return out;
+  }, [episodes]);
+
+  const ownerSource = useMemo(
+    () => sourcesData?.data.find((value) => value.id === item?.source_id),
+    [sourcesData, item?.source_id],
+  );
+
+  const details = useMemo(() => {
+    if (!item) return [];
+    const fileCount = item.episode_file_count ?? episodes.length;
+    const missingCount =
+      item.episode_missing_count ??
+      episodes.reduce(
+        (sum, ep) => sum + (ep.missing_subtitles?.length ?? 0),
+        0,
+      );
+    return [
+      ...(ownerSource?.name
+        ? [{ icon: faServer, text: ownerSource.name }]
+        : []),
+      { icon: faHdd, text: `${fileCount} files` },
+      {
+        icon: faTriangleExclamation,
+        text: `${missingCount} missing subtitles`,
+      },
+    ];
+  }, [item, episodes, ownerSource]);
+
+  const handleOpenEpisode = useCallback(
+    (episode: SourceItem) => {
+      modals.openContextModal(
+        SourceEpisodeModal,
+        { item: episode, openEditor },
+        { title: episode.title },
+      );
+    },
+    [modals, openEditor],
+  );
+
   useDocumentTitle(
     `${item?.title ?? "Unknown Series"} - ${useAppTitle()} (Series)`,
   );
@@ -743,11 +679,42 @@ export function SourceSeriesDetailView() {
           <>
             <Toolbox wrapOnPhone>
               <SourceSeriesActions item={item} />
+              <Group gap="xs">
+                <Toolbox.Button
+                  icon={
+                    isAllRowExpanded
+                      ? faCircleChevronRight
+                      : faCircleChevronDown
+                  }
+                  disabled={episodes.length === 0}
+                  onClick={() => {
+                    tableRef.current?.toggleAllRowsExpanded();
+                  }}
+                >
+                  {isAllRowExpanded ? "Collapse All" : "Expand All"}
+                </Toolbox.Button>
+              </Group>
             </Toolbox>
             <Stack>
-              <SourceDetailBadge item={item} />
-              <ItemOverview item={asOverview(item)} />
-              <EpisodeList key={id} id={id} />
+              <ItemOverview
+                item={asOverview(item, tmdb, fallbackAudios)}
+                details={details}
+              />
+              <QueryOverlay result={episodesQuery}>
+                {episodesQuery.isError && (
+                  <Alert color="red">{sourceError(episodesQuery.error)}</Alert>
+                )}
+                <SourceEpisodeTable
+                  key={id}
+                  ref={tableRef}
+                  group={item}
+                  episodes={episodes}
+                  history={history}
+                  openEditor={openEditor}
+                  onOpenEpisode={handleOpenEpisode}
+                  onAllRowsExpandedChanged={setIsAllRowExpanded}
+                />
+              </QueryOverlay>
             </Stack>
           </>
         )}
@@ -756,11 +723,138 @@ export function SourceSeriesDetailView() {
   );
 }
 
+function SourceLeagueActions({
+  item,
+  events,
+  openEditor,
+}: {
+  item: SourceGroup;
+  events: SourceItem[];
+  openEditor: OpenSourceEditor;
+}) {
+  const modals = useModals();
+  const scan = useSourceScan();
+  const available = useSourceOwnerAvailable(item);
+  const toolTargets = useMemo(
+    () =>
+      events.filter(
+        (event) =>
+          sourceItemHasFile(event) &&
+          event.subtitles.some((subtitle) => subtitle.path),
+      ),
+    [events],
+  );
+  return (
+    <Stack gap="xs">
+      <Group gap="xs">
+        <Toolbox.Button
+          icon={faHardDrive}
+          loading={scan.isPending}
+          disabled={!available}
+          onClick={() => scan.mutate(item)}
+        >
+          Scan Disk
+        </Toolbox.Button>
+        <SourceProfileAction item={item} kind="groups" />
+        <Toolbox.Button
+          icon={faSliders}
+          disabled={!available}
+          onClick={() =>
+            modals.openContextModal(WhisperOverrideModal, {
+              target: {
+                kind: "source_group",
+                groupId: item.id,
+                groupKind: item.kind,
+                title: item.title,
+                whisperFallback: item.whisper_fallback,
+                effectiveWhisperFallback: item.effective_whisper_fallback,
+              },
+            })
+          }
+        >
+          WhisperAI Rule
+        </Toolbox.Button>
+        <Toolbox.Button
+          icon={faToolbox}
+          disabled={!available || toolTargets.length === 0}
+          onClick={() =>
+            modals.openContextModal(SourceToolsModal, {
+              targets: toolTargets,
+              openEditor,
+            })
+          }
+        >
+          Subtitle Tools
+        </Toolbox.Button>
+      </Group>
+      {scan.isError && <Alert color="red">{sourceError(scan.error)}</Alert>}
+    </Stack>
+  );
+}
+
 export function SourceLeagueDetailView() {
   const id = validId(useParams().id);
+  const modals = useModals();
+  const openEditor = useNavigate();
   const query = useSourceGroup(id, "league");
   const item = query.data;
   const unavailable = item === null;
+  const eventsQuery = useSourceLeagueEvents(id);
+  const { data: history } = useSourceGroupHistory(id, "league");
+  const { data: sourcesData } = useMediaSources();
+  const tableRef = useRef<TableInstance<SourceItem> | null>(null);
+  const [isAllRowExpanded, setIsAllRowExpanded] = useState(false);
+
+  const events = useMemo(() => eventsQuery.data ?? [], [eventsQuery.data]);
+
+  const fallbackAudios = useMemo(() => {
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const ev of events) {
+      for (const audio of ev.audio_language ?? []) {
+        if (audio && !seen.has(audio)) {
+          seen.add(audio);
+          out.push(audio);
+        }
+      }
+    }
+    return out;
+  }, [events]);
+
+  const ownerSource = useMemo(
+    () => sourcesData?.data.find((value) => value.id === item?.source_id),
+    [sourcesData, item?.source_id],
+  );
+
+  const details = useMemo(() => {
+    if (!item) return [];
+    const fileCount = item.event_file_count ?? events.length;
+    const missingCount =
+      item.event_missing_count ??
+      events.reduce((sum, ev) => sum + (ev.missing_subtitles?.length ?? 0), 0);
+    return [
+      ...(ownerSource?.name
+        ? [{ icon: faServer, text: ownerSource.name }]
+        : []),
+      { icon: faHdd, text: `${fileCount} files` },
+      {
+        icon: faTriangleExclamation,
+        text: `${missingCount} missing subtitles`,
+      },
+    ];
+  }, [item, events, ownerSource]);
+
+  const handleOpenEvent = useCallback(
+    (event: SourceItem) => {
+      modals.openContextModal(
+        SourceSportsEventModal,
+        { item: event, openEditor },
+        { title: <SourceSportsEventTitle event={event} /> },
+      );
+    },
+    [modals, openEditor],
+  );
+
   useDocumentTitle(
     `${item?.title ?? "Unknown League"} - ${useAppTitle()} (Sports)`,
   );
@@ -787,11 +881,57 @@ export function SourceLeagueDetailView() {
           query.isError && <Alert color="red">{sourceError(query.error)}</Alert>
         )}
         {item && (
-          <Stack>
-            <SourceDetailBadge item={item} />
-            <ItemOverview item={asOverview(item)} />
-            <SourceLeagueEvents id={id} />
-          </Stack>
+          <>
+            <Toolbox wrapOnPhone>
+              <SourceLeagueActions
+                item={item}
+                events={events}
+                openEditor={openEditor}
+              />
+              <Group gap="xs">
+                <Toolbox.Button
+                  icon={
+                    isAllRowExpanded
+                      ? faCircleChevronRight
+                      : faCircleChevronDown
+                  }
+                  disabled={eventsQuery.data === null || events.length === 0}
+                  onClick={() => {
+                    tableRef.current?.toggleAllRowsExpanded();
+                  }}
+                >
+                  {isAllRowExpanded ? "Collapse All" : "Expand All"}
+                </Toolbox.Button>
+              </Group>
+            </Toolbox>
+            <Stack>
+              <ItemOverview
+                item={asOverview(item, undefined, fallbackAudios)}
+                details={details}
+              />
+              {eventsQuery.data === null ? (
+                <Alert color="red" role="alert">
+                  These events are no longer available.
+                </Alert>
+              ) : (
+                <QueryOverlay result={eventsQuery}>
+                  {eventsQuery.isError && (
+                    <Alert color="red">{sourceError(eventsQuery.error)}</Alert>
+                  )}
+                  <SourceLeagueEventsTable
+                    key={id}
+                    ref={tableRef}
+                    group={item}
+                    events={events}
+                    history={history}
+                    openEditor={openEditor}
+                    onOpenEvent={handleOpenEvent}
+                    onAllRowsExpandedChanged={setIsAllRowExpanded}
+                  />
+                </QueryOverlay>
+              )}
+            </Stack>
+          </>
         )}
       </QueryOverlay>
     </Container>

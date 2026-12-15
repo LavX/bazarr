@@ -6,6 +6,7 @@ own bundle, an ordinary worker is given the Arr media roots and the directories 
 An eligible provider processing a source item gets a separate file grant alongside the system and application
 runtime grants. Configured libraries must be kept separate from these runtime paths.
 """
+
 from __future__ import annotations
 
 import logging
@@ -44,23 +45,43 @@ def media_root_folders() -> list[str]:
         if isinstance(path, str) and path.strip() and os.path.isdir(path):
             found[os.path.normpath(path)] = None
 
-    for table, kind in ((TableShowsRootfolder, "series"), (TableMoviesRootfolder, "movie")):
-        for instance_id, path in database.execute(select(table.arr_instance_id, table.path)).all():
+    for table, kind in (
+        (TableShowsRootfolder, "series"),
+        (TableMoviesRootfolder, "movie"),
+    ):
+        for instance_id, path in database.execute(
+            select(table.arr_instance_id, table.path)
+        ).all():
             add(path)
             try:
                 if instance_id is not None:
                     add(path_mappings.path_replace_instance(path, instance_id, kind))
-                add(path_mappings.path_replace(path) if kind == "series" else path_mappings.path_replace_movie(path))
+                add(
+                    path_mappings.path_replace(path)
+                    if kind == "series"
+                    else path_mappings.path_replace_movie(path)
+                )
             except Exception:
-                logger.debug("Provider Hub: no path mapping applied to the root folder %s", path, exc_info=True)
+                logger.debug(
+                    "Provider Hub: no path mapping applied to the root folder %s",
+                    path,
+                    exc_info=True,
+                )
     for instance_id, path in database.execute(
-        select(TableSportsLeaguesRootfolder.arr_instance_id, TableSportsLeaguesRootfolder.path)
+        select(
+            TableSportsLeaguesRootfolder.arr_instance_id,
+            TableSportsLeaguesRootfolder.path,
+        )
     ).all():
         add(path)
         try:
             add(path_mappings.path_replace_instance(path, instance_id, "sports"))
         except Exception:
-            logger.debug("Provider Hub: no path mapping applied to the sports root folder %s", path, exc_info=True)
+            logger.debug(
+                "Provider Hub: no path mapping applied to the sports root folder %s",
+                path,
+                exc_info=True,
+            )
     return list(found)
 
 
@@ -81,7 +102,9 @@ def source_media_file(context) -> SourceMediaFile | None:
     path = Path(context.path)
     if not path.is_absolute():
         return None
-    roots = repository.enabled_item_roots(context.item_id, context.source_id, context.library_id, context.path)
+    roots = repository.enabled_item_roots(
+        context.item_id, context.source_id, context.library_id, context.path
+    )
     if not roots:
         return None
     try:
@@ -92,16 +115,28 @@ def source_media_file(context) -> SourceMediaFile | None:
     if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
         return None
     identity = (info.st_dev, info.st_ino)
-    if context.pinned_file_identity is not None and identity != context.pinned_file_identity:
+    if (
+        context.pinned_file_identity is not None
+        and identity != context.pinned_file_identity
+    ):
         return None
     for root in map(Path, roots):
-        if not root.is_absolute() or root == Path(root.anchor) or not path.is_relative_to(root):
+        if (
+            not root.is_absolute()
+            or root == Path(root.anchor)
+            or not path.is_relative_to(root)
+        ):
             continue
         try:
             local = root.resolve(strict=True)
         except (OSError, ValueError):
             continue
-        if local != Path(local.anchor) and real != local and real.is_relative_to(local) and local.is_dir():
+        if (
+            local != Path(local.anchor)
+            and real != local
+            and real.is_relative_to(local)
+            and local.is_dir()
+        ):
             return SourceMediaFile(real, identity, local)
     return None
 
@@ -120,7 +155,11 @@ def source_tool_paths(config_dir: Path) -> list[Path]:
             mode = real.stat().st_mode
         except (OSError, ValueError):
             return None
-        if stat.S_ISREG(mode) and mode & 0o111 and (below is None or real.is_relative_to(below)):
+        if (
+            stat.S_ISREG(mode)
+            and mode & 0o111
+            and (below is None or real.is_relative_to(below))
+        ):
             return real
         return None
 
@@ -130,7 +169,9 @@ def source_tool_paths(config_dir: Path) -> list[Path]:
             found[tool] = None
         directory = "ffmpeg" if name == "ffprobe" else name
         for root in roots:
-            tool = executable(root / system / machine / directory / name, below=root.resolve())
+            tool = executable(
+                root / system / machine / directory / name, below=root.resolve()
+            )
             if tool is not None:
                 # The application picks the managed or legacy copy by checksum.
                 found[tool] = None
@@ -149,14 +190,21 @@ def configured_media_roots() -> set[Path]:
     return found
 
 
-def media_overlaps_runtime(media: SourceMediaFile, grants: tuple[str, ...],
-                           recorded: Mapping[str, tuple[int, int]]) -> bool:
+def media_overlaps_runtime(
+    media: SourceMediaFile,
+    grants: tuple[str, ...],
+    recorded: Mapping[str, tuple[int, int]],
+) -> bool:
     """Compare each configured root with runtime endpoints and their ancestors."""
     from media_sources.repository import folder_identity
 
     libraries = {media.root, *configured_media_roots()}
     runtime = {Path(grant) for grant in grants}
-    if any(root.is_relative_to(grant) or grant.is_relative_to(root) for root in libraries for grant in runtime):
+    if any(
+        root.is_relative_to(grant) or grant.is_relative_to(root)
+        for root in libraries
+        for grant in runtime
+    ):
         return True
 
     identities: dict[Path, tuple[int, int] | None] = {
@@ -176,14 +224,18 @@ def media_overlaps_runtime(media: SourceMediaFile, grants: tuple[str, ...],
         return True
     # Match an endpoint to an ancestor in the opposite set. Two siblings
     # share ancestors without either library containing a runtime grant.
-    return (
-        any(identity(parent) in library_ids for grant in runtime for parent in grant.parents)
-        or any(identity(parent) in runtime_ids for root in libraries for parent in root.parents)
+    return any(
+        identity(parent) in library_ids for grant in runtime for parent in grant.parents
+    ) or any(
+        identity(parent) in runtime_ids for root in libraries for parent in root.parents
     )
 
 
-def source_file_is_shielded(path: Path, shields: list[Path], protected_files: list[Path]) -> bool:
+def source_file_is_shielded(
+    path: Path, shields: list[Path], protected_files: list[Path]
+) -> bool:
     """Exclude protected paths and the same objects reached through another mount."""
+
     def identity(item):
         try:
             info = item.stat()
@@ -196,9 +248,11 @@ def source_file_is_shielded(path: Path, shields: list[Path], protected_files: li
             return True
     shield_ids = {key for shield in shields if (key := identity(shield)) is not None}
     file_id = identity(path)
-    return (any(identity(parent) in shield_ids for parent in path.parents)
-            or file_id is None
-            or any(identity(protected) == file_id for protected in protected_files))
+    return (
+        any(identity(parent) in shield_ids for parent in path.parents)
+        or file_id is None
+        or any(identity(protected) == file_id for protected in protected_files)
+    )
 
 
 def program_folders(path_value: str | None = None) -> list[str]:
@@ -262,7 +316,11 @@ def own_ports() -> list[int]:
         bound = getattr(server, "server", None)
         add(getattr(bound, "effective_port", None))
         for entry in getattr(bound, "effective_listen", None) or ():
-            add(entry[1] if isinstance(entry, (tuple, list)) and len(entry) > 1 else None)
+            add(
+                entry[1]
+                if isinstance(entry, (tuple, list)) and len(entry) > 1
+                else None
+            )
     try:
         from app.get_args import args
 

@@ -18,6 +18,7 @@ This is asserted over the source rather than per call site: the failure is a
 mismatched pair of arguments, which is visible in the call itself, and there are
 too many paths through the app to reach each one behaviourally.
 """
+
 import ast
 import pathlib
 

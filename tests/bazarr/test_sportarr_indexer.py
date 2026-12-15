@@ -233,7 +233,9 @@ def test_real_embedded_external_and_colliding_owner_cache(indexed_library, monke
             module.store_subtitles_sports(local, owner)
 
 
-def test_embedded_tracks_write_one_history_row_per_language(indexed_library, monkeypatch):
+def test_embedded_tracks_write_one_history_row_per_language(
+    indexed_library, monkeypatch
+):
     """The series and movies indexers record one action=7 (EmbeddedSource) row
     per detected track language. The sports indexer detected the tracks but
     wrote no history at all, so a fully subtitled event looked unrecorded and
@@ -243,9 +245,13 @@ def test_embedded_tracks_write_one_history_row_per_language(indexed_library, mon
     session, _ = indexed_library
     module = sports(monkeypatch, session)
     module.store_subtitles_sports(61, 1)
-    rows = session.execute(
-        sa.select(TableHistorySports).where(TableHistorySports.action == 7)
-    ).scalars().all()
+    rows = (
+        session.execute(
+            sa.select(TableHistorySports).where(TableHistorySports.action == 7)
+        )
+        .scalars()
+        .all()
+    )
     assert [row.language for row in rows] == ["fr"]
     embedded = rows[0]
     assert embedded.provider == "embedded"
@@ -257,9 +263,13 @@ def test_embedded_tracks_write_one_history_row_per_language(indexed_library, mon
     # Re-indexing the same event already has the row: the dedup must not grow
     # the table, exactly like the series and movies indexers' dedup.
     module.store_subtitles_sports(61, 1)
-    rows = session.execute(
-        sa.select(TableHistorySports).where(TableHistorySports.action == 7)
-    ).scalars().all()
+    rows = (
+        session.execute(
+            sa.select(TableHistorySports).where(TableHistorySports.action == 7)
+        )
+        .scalars()
+        .all()
+    )
     assert len(rows) == 1
 
 
@@ -521,6 +531,7 @@ def test_owner_specific_scan_schedules_and_removal(indexed_library, monkeypatch)
     # configure_sports_jobs is gated on the master toggle, so a job test
     # has to turn it on the way a configured install does.
     from app.config import settings
+
     monkeypatch.setattr(settings.general, "use_sportarr", True)
     session.execute(
         sa.update(TableArrInstances)
@@ -832,7 +843,9 @@ def test_profile_editor_changes_recompute_sports_missing(indexed_library, monkey
         },
     )
     assert response.status_code == 204
-    assert row(session, 61).missing_subtitles == "['de']", "the save recomputed inside the request"
+    assert row(session, 61).missing_subtitles == "['de']", (
+        "the save recomputed inside the request"
+    )
     assert queued == [{}]
     from subtitles.indexer import missing_refresh
 
@@ -983,8 +996,10 @@ def test_profiles_cutoffs_variants_and_audio_rules(
         module.list_missing_subtitles_sports(league_id=51, arr_instance_id=2)
 
 
-@pytest.mark.parametrize('master_enabled', [True, False])
-def test_global_embedded_setting_refreshes_sports_missing(indexed_library, monkeypatch, master_enabled):
+@pytest.mark.parametrize("master_enabled", [True, False])
+def test_global_embedded_setting_refreshes_sports_missing(
+    indexed_library, monkeypatch, master_enabled
+):
     import sys
     from types import SimpleNamespace
     from app import config, database as db
@@ -1027,7 +1042,7 @@ def test_global_embedded_setting_refreshes_sports_missing(indexed_library, monke
         return len(queued)
 
     monkeypatch.setattr(jobs_queue, "feed_jobs_pending_queue", record_enqueue)
-    monkeypatch.setattr(config.settings.general, 'use_sportarr', master_enabled)
+    monkeypatch.setattr(config.settings.general, "use_sportarr", master_enabled)
     config.save_settings([("settings-general-use_embedded_subs", ["false"])])
     # The missing-subtitles recalculation is queued, not run inside the save,
     # and it is the job that honours the Sportarr master toggle. It is queued
@@ -1037,46 +1052,62 @@ def test_global_embedded_setting_refreshes_sports_missing(indexed_library, monke
     assert row(session, 61).missing_subtitles == "[]"
     from subtitles.indexer import missing_refresh
 
-    missing_refresh.recalculate_missing_subtitles(**recalculation["kwargs"], job_id=len(queued))
+    missing_refresh.recalculate_missing_subtitles(
+        **recalculation["kwargs"], job_id=len(queued)
+    )
     if master_enabled:
-        assert [entry["func"] for entry in queued] == ["sports_full_scan_subtitles",
-                                                       "recalculate_missing_subtitles"]
+        assert [entry["func"] for entry in queued] == [
+            "sports_full_scan_subtitles",
+            "recalculate_missing_subtitles",
+        ]
         assert row(session, 61).missing_subtitles == "['fr']"
     else:
         assert [entry["func"] for entry in queued] == ["recalculate_missing_subtitles"]
         assert row(session, 61).missing_subtitles == "[]"
 
 
-@pytest.mark.parametrize('master_enabled', [True, False])
-def test_embedded_parser_setting_queues_sports_reindex(indexed_library, monkeypatch, master_enabled):
+@pytest.mark.parametrize("master_enabled", [True, False])
+def test_embedded_parser_setting_queues_sports_reindex(
+    indexed_library, monkeypatch, master_enabled
+):
     from app import config
     from app.jobs_queue import jobs_queue
 
     session, _ = indexed_library
     module = sports(monkeypatch, session)
     module.store_subtitles_sports(61, 1)
-    monkeypatch.setattr(config, 'write_config', lambda: True)
-    monkeypatch.setattr(config.settings.validators, 'validate', lambda: None)
-    monkeypatch.setattr(config.settings.general, 'use_sonarr', False)
-    monkeypatch.setattr(config.settings.general, 'use_radarr', False)
-    monkeypatch.setattr(config.settings.general, 'use_sportarr', master_enabled)
-    monkeypatch.setattr(config.settings.sportarr, 'full_update', 'Manually')
+    monkeypatch.setattr(config, "write_config", lambda: True)
+    monkeypatch.setattr(config.settings.validators, "validate", lambda: None)
+    monkeypatch.setattr(config.settings.general, "use_sonarr", False)
+    monkeypatch.setattr(config.settings.general, "use_radarr", False)
+    monkeypatch.setattr(config.settings.general, "use_sportarr", master_enabled)
+    monkeypatch.setattr(config.settings.sportarr, "full_update", "Manually")
     queued = []
-    monkeypatch.setattr(jobs_queue, 'feed_jobs_pending_queue', lambda **kw: queued.append(kw))
+    monkeypatch.setattr(
+        jobs_queue, "feed_jobs_pending_queue", lambda **kw: queued.append(kw)
+    )
 
-    config.save_settings([('settings-general-embedded_subtitles_parser', ['mediainfo'])])
+    config.save_settings(
+        [("settings-general-embedded_subtitles_parser", ["mediainfo"])]
+    )
 
-    assert config.settings.general.embedded_subtitles_parser == 'mediainfo'
-    assert [job['func'] for job in queued] == (['sports_full_scan_subtitles'] if master_enabled else [])
+    assert config.settings.general.embedded_subtitles_parser == "mediainfo"
+    assert [job["func"] for job in queued] == (
+        ["sports_full_scan_subtitles"] if master_enabled else []
+    )
     if master_enabled:
-        assert queued[0]['kwargs']['arr_instance_id'] is None
-        assert queued[0]['kwargs']['refresh_audio'] is False
+        assert queued[0]["kwargs"]["arr_instance_id"] is None
+        assert queued[0]["kwargs"]["refresh_audio"] is False
     count = len(queued)
-    config.save_settings([('settings-general-embedded_subtitles_parser', ['mediainfo'])])
+    config.save_settings(
+        [("settings-general-embedded_subtitles_parser", ["mediainfo"])]
+    )
     assert len(queued) == count
 
 
-def test_changed_parser_reindexes_files_already_processed_by_running_scan(indexed_library, monkeypatch):
+def test_changed_parser_reindexes_files_already_processed_by_running_scan(
+    indexed_library, monkeypatch
+):
     from app import config
     from app.database import TableArrInstances
     from sportarr.sync import events
@@ -1085,45 +1116,66 @@ def test_changed_parser_reindexes_files_already_processed_by_running_scan(indexe
     session, _ = indexed_library
     module = sports(monkeypatch, session)
     queue = private_queue(monkeypatch)
-    monkeypatch.setattr(module, 'jobs_queue', queue)
-    monkeypatch.setattr(config, 'write_config', lambda: True)
-    monkeypatch.setattr(config.settings.validators, 'validate', lambda: None)
-    monkeypatch.setattr(config.settings.general, 'use_sonarr', False)
-    monkeypatch.setattr(config.settings.general, 'use_radarr', False)
-    monkeypatch.setattr(config.settings.general, 'use_sportarr', True)
-    monkeypatch.setattr(config.settings.general, 'parse_embedded_audio_track', False)
-    monkeypatch.setattr(config.settings.sportarr, 'full_update', 'Manually')
-    session.execute(sa.update(TableArrInstances).where(TableArrInstances.id == 2).values(enabled=0))
+    monkeypatch.setattr(module, "jobs_queue", queue)
+    monkeypatch.setattr(config, "write_config", lambda: True)
+    monkeypatch.setattr(config.settings.validators, "validate", lambda: None)
+    monkeypatch.setattr(config.settings.general, "use_sonarr", False)
+    monkeypatch.setattr(config.settings.general, "use_radarr", False)
+    monkeypatch.setattr(config.settings.general, "use_sportarr", True)
+    monkeypatch.setattr(config.settings.general, "parse_embedded_audio_track", False)
+    monkeypatch.setattr(config.settings.sportarr, "full_update", "Manually")
+    session.execute(
+        sa.update(TableArrInstances).where(TableArrInstances.id == 2).values(enabled=0)
+    )
     session.commit()
     sibling = row(session, 62).to_dict()
-    monkeypatch.setattr(events, 'sync_events', lambda *a, **kw: pytest.fail('Parser edit refreshed upstream audio'))
+    monkeypatch.setattr(
+        events,
+        "sync_events",
+        lambda *a, **kw: pytest.fail("Parser edit refreshed upstream audio"),
+    )
     original_store = module.store_subtitles_sports
 
     def change_parser_after_index(*args, **kwargs):
         result = original_store(*args, **kwargs)
         cached = pickle.loads(row(session, 61).ffprobe_cache)
-        assert cached.get('ffprobe') and cached['sports_indexed']
-        config.save_settings([('settings-general-embedded_subtitles_parser', ['mediainfo'])])
+        assert cached.get("ffprobe") and cached["sports_indexed"]
+        config.save_settings(
+            [("settings-general-embedded_subtitles_parser", ["mediainfo"])]
+        )
         return result
 
-    monkeypatch.setattr(module, 'store_subtitles_sports', change_parser_after_index)
+    monkeypatch.setattr(module, "store_subtitles_sports", change_parser_after_index)
     assert module.sports_full_scan_subtitles()
     running = queue.jobs_pending_queue.popleft()
     queue.jobs_running_queue.append(running)
     assert queue._run_job(running)
-    assert len(queue.jobs_pending_queue) == 1, 'Parser change lost the required follow-up scan'
+    assert len(queue.jobs_pending_queue) == 1, (
+        "Parser change lost the required follow-up scan"
+    )
 
-    monkeypatch.setattr(module, 'store_subtitles_sports', original_store)
-    monkeypatch.setattr(module, 'parse_video_metadata', lambda *a, **kw:
-                        {'mediainfo': {'subtitle': [], 'audio': [], 'video': [{}]}})
+    monkeypatch.setattr(module, "store_subtitles_sports", original_store)
+    monkeypatch.setattr(
+        module,
+        "parse_video_metadata",
+        lambda *a, **kw: {"mediainfo": {"subtitle": [], "audio": [], "video": [{}]}},
+    )
     followup = queue.jobs_pending_queue.popleft()
-    assert followup.kwargs['refresh_audio'] is False
+    assert followup.kwargs["refresh_audio"] is False
     queue.jobs_running_queue.append(followup)
     assert queue._run_job(followup)
     cached = pickle.loads(row(session, 61).ffprobe_cache)
-    assert cached.get('mediainfo') and not cached.get('ffprobe') and cached['sports_indexed']
+    assert (
+        cached.get("mediainfo")
+        and not cached.get("ffprobe")
+        and cached["sports_indexed"]
+    )
     assert row(session, 62).to_dict() == sibling
-    assert not queue.jobs_pending_queue and not queue.jobs_running_queue and not queue.jobs_failed_queue
+    assert (
+        not queue.jobs_pending_queue
+        and not queue.jobs_running_queue
+        and not queue.jobs_failed_queue
+    )
 
 
 def test_shared_embedded_readers_accept_exact_sports_identity(
@@ -1205,8 +1257,10 @@ def test_explicit_no_profile_ignores_instance_and_legacy_defaults(
     assert row(session, 61).missing_subtitles == "[]"
 
 
-@pytest.mark.parametrize('enabled', [False, True])
-def test_audio_setting_save_repairs_indexed_rows_and_preserves_upstream_fallback(indexed_library, monkeypatch, enabled):
+@pytest.mark.parametrize("enabled", [False, True])
+def test_audio_setting_save_repairs_indexed_rows_and_preserves_upstream_fallback(
+    indexed_library, monkeypatch, enabled
+):
     import sys
     from types import SimpleNamespace
     from app import config, database as db
@@ -1215,66 +1269,140 @@ def test_audio_setting_save_repairs_indexed_rows_and_preserves_upstream_fallback
 
     session, folder = indexed_library
     module = sports(monkeypatch, session)
-    monkeypatch.setattr(config, 'write_config', lambda: True)
-    monkeypatch.setattr(config, 'validate_log_regex', lambda: None)
-    monkeypatch.setattr(config.settings.validators, 'validate', lambda: None)
-    monkeypatch.setattr(config.settings.general, 'use_sonarr', False)
-    monkeypatch.setattr(config.settings.general, 'use_radarr', False)
-    monkeypatch.setattr(config.settings.general, 'use_sportarr', True)
-    monkeypatch.setattr(config.settings.general, 'parse_embedded_audio_track', not enabled)
-    monkeypatch.setattr(config.settings.general, 'use_embedded_subs', False)
-    monkeypatch.setitem(sys.modules, 'app.scheduler', SimpleNamespace(scheduler=None))
-    monkeypatch.setattr(module, 'jobs_queue', SimpleNamespace(
-        update_job_progress=lambda **kwargs: None, update_job_name=lambda **kwargs: None))
-    session.execute(sa.update(db.TableArrInstances).where(db.TableArrInstances.id == 2).values(enabled=0))
-    session.execute(sa.update(db.TableArrInstances).where(db.TableArrInstances.id == 1)
-        .values(options=json.dumps({'sports_settings': {'search_on_sync': False}})))
-    session.execute(sa.insert(db.TableLanguagesProfiles).values(profileId=1, name='English',
-        items=json.dumps([dict(id=1, language='en', hi='False', forced='False', audio_exclude='True')]), originalFormat=0))
-    session.execute(sa.update(db.TableSportsLeagues).where(db.TableSportsLeagues.id == 51).values(profileId=1))
+    monkeypatch.setattr(config, "write_config", lambda: True)
+    monkeypatch.setattr(config, "validate_log_regex", lambda: None)
+    monkeypatch.setattr(config.settings.validators, "validate", lambda: None)
+    monkeypatch.setattr(config.settings.general, "use_sonarr", False)
+    monkeypatch.setattr(config.settings.general, "use_radarr", False)
+    monkeypatch.setattr(config.settings.general, "use_sportarr", True)
+    monkeypatch.setattr(
+        config.settings.general, "parse_embedded_audio_track", not enabled
+    )
+    monkeypatch.setattr(config.settings.general, "use_embedded_subs", False)
+    monkeypatch.setitem(sys.modules, "app.scheduler", SimpleNamespace(scheduler=None))
+    monkeypatch.setattr(
+        module,
+        "jobs_queue",
+        SimpleNamespace(
+            update_job_progress=lambda **kwargs: None,
+            update_job_name=lambda **kwargs: None,
+        ),
+    )
+    session.execute(
+        sa.update(db.TableArrInstances)
+        .where(db.TableArrInstances.id == 2)
+        .values(enabled=0)
+    )
+    session.execute(
+        sa.update(db.TableArrInstances)
+        .where(db.TableArrInstances.id == 1)
+        .values(options=json.dumps({"sports_settings": {"search_on_sync": False}}))
+    )
+    session.execute(
+        sa.insert(db.TableLanguagesProfiles).values(
+            profileId=1,
+            name="English",
+            items=json.dumps(
+                [
+                    dict(
+                        id=1,
+                        language="en",
+                        hi="False",
+                        forced="False",
+                        audio_exclude="True",
+                    )
+                ]
+            ),
+            originalFormat=0,
+        )
+    )
+    session.execute(
+        sa.update(db.TableSportsLeagues)
+        .where(db.TableSportsLeagues.id == 51)
+        .values(profileId=1)
+    )
     db.update_profile_id_list.invalidate()
-    for sidecar in (folder / '1').glob('*.srt'):
+    for sidecar in (folder / "1").glob("*.srt"):
         sidecar.unlink()
-    monkeypatch.setattr(module, '_metadata', lambda context, signature, cached, use_cache, cancel:
-        dict(sports_file=signature, ffprobe={'audio': [{'language': 'eng'}]}))
+    monkeypatch.setattr(
+        module,
+        "_metadata",
+        lambda context, signature, cached, use_cache, cancel: dict(
+            sports_file=signature, ffprobe={"audio": [{"language": "eng"}]}
+        ),
+    )
     module.store_subtitles_sports(61, 1)
     before = row(session, 61)
-    assert ast.literal_eval(before.audio_language) == (['French'] if enabled else ['English'])
-    assert pickle.loads(before.ffprobe_cache)['sports_indexed'] is True
+    assert ast.literal_eval(before.audio_language) == (
+        ["French"] if enabled else ["English"]
+    )
+    assert pickle.loads(before.ffprobe_cache)["sports_indexed"] is True
     sibling = row(session, 62).to_dict()
-    remote_calls = remote(monkeypatch, events, [event(files=[file(
-        filePath='/sports/event.mkv', size=(folder / '1/event.mkv').stat().st_size,
-        languages=['French'])])])
+    remote_calls = remote(
+        monkeypatch,
+        events,
+        [
+            event(
+                files=[
+                    file(
+                        filePath="/sports/event.mkv",
+                        size=(folder / "1/event.mkv").stat().st_size,
+                        languages=["French"],
+                    )
+                ]
+            )
+        ],
+    )
     scan = module.sports_full_scan_subtitles
-    monkeypatch.setattr(module, 'sports_full_scan_subtitles', lambda **kwargs: scan(job_id='fixture', **kwargs))
+    monkeypatch.setattr(
+        module,
+        "sports_full_scan_subtitles",
+        lambda **kwargs: scan(job_id="fixture", **kwargs),
+    )
 
-    config.save_settings([('settings-general-parse_embedded_audio_track', [str(enabled).lower()])])
+    config.save_settings(
+        [("settings-general-parse_embedded_audio_track", [str(enabled).lower()])]
+    )
 
     current = row(session, 61)
-    assert ast.literal_eval(current.audio_language) == (['English'] if enabled else ['French'])
-    assert ast.literal_eval(current.missing_subtitles) == ([] if enabled else ['en'])
-    assert pickle.loads(current.ffprobe_cache)['sports_indexed'] is True
+    assert ast.literal_eval(current.audio_language) == (
+        ["English"] if enabled else ["French"]
+    )
+    assert ast.literal_eval(current.missing_subtitles) == ([] if enabled else ["en"])
+    assert pickle.loads(current.ffprobe_cache)["sports_indexed"] is True
     assert row(session, 62).to_dict() == sibling
     assert len(remote_calls) == (0 if enabled else 1)
 
 
-def test_audio_refresh_is_not_discarded_by_an_existing_full_scan(indexed_library, monkeypatch):
+def test_audio_refresh_is_not_discarded_by_an_existing_full_scan(
+    indexed_library, monkeypatch
+):
     from test_sportarr_workflows import private_queue
 
     session, _ = indexed_library
     module = sports(monkeypatch, session)
     queue = private_queue(monkeypatch)
-    monkeypatch.setattr(module, 'jobs_queue', queue)
+    monkeypatch.setattr(module, "jobs_queue", queue)
     ordinary = module.sports_full_scan_subtitles(arr_instance_id=1)
-    refreshing = module.sports_full_scan_subtitles(arr_instance_id=1, refresh_audio=True)
+    refreshing = module.sports_full_scan_subtitles(
+        arr_instance_id=1, refresh_audio=True
+    )
     assert ordinary and refreshing and ordinary != refreshing
     assert len(queue.jobs_pending_queue) == 2
-    assert [job.kwargs['refresh_audio'] for job in queue.jobs_pending_queue] == [False, True]
+    assert [job.kwargs["refresh_audio"] for job in queue.jobs_pending_queue] == [
+        False,
+        True,
+    ]
     assert module.sports_full_scan_subtitles(arr_instance_id=1) is False
-    assert module.sports_full_scan_subtitles(arr_instance_id=1, refresh_audio=True) is False
+    assert (
+        module.sports_full_scan_subtitles(arr_instance_id=1, refresh_audio=True)
+        is False
+    )
 
 
-def test_audio_refresh_failure_preserves_local_rows_and_fails_the_scan(indexed_library, monkeypatch):
+def test_audio_refresh_failure_preserves_local_rows_and_fails_the_scan(
+    indexed_library, monkeypatch
+):
     from app.config import settings
     from app.database import TableSportsEvents
     from sportarr.sync import events
@@ -1282,28 +1410,52 @@ def test_audio_refresh_failure_preserves_local_rows_and_fails_the_scan(indexed_l
 
     session, _ = indexed_library
     module = sports(monkeypatch, session)
-    monkeypatch.setattr(settings.general, 'parse_embedded_audio_track', False)
-    monkeypatch.setattr(events.ArrClientFactory, 'from_row', lambda *args, **kwargs:
-        SimpleNamespace(get=lambda path: SimpleNamespace(status_code=503, json=lambda: [])))
-    before = [row.to_dict() for row in session.execute(sa.select(TableSportsEvents).order_by(TableSportsEvents.id)).scalars()]
-    with pytest.raises(ValueError, match='Could not read complete Sportarr events'):
-        module.sports_full_scan_subtitles(job_id='fixture', arr_instance_id=1, refresh_audio=True)
-    after = [row.to_dict() for row in session.execute(sa.select(TableSportsEvents).order_by(TableSportsEvents.id)).scalars()]
+    monkeypatch.setattr(settings.general, "parse_embedded_audio_track", False)
+    monkeypatch.setattr(
+        events.ArrClientFactory,
+        "from_row",
+        lambda *args, **kwargs: SimpleNamespace(
+            get=lambda path: SimpleNamespace(status_code=503, json=lambda: [])
+        ),
+    )
+    before = [
+        row.to_dict()
+        for row in session.execute(
+            sa.select(TableSportsEvents).order_by(TableSportsEvents.id)
+        ).scalars()
+    ]
+    with pytest.raises(ValueError, match="Could not read complete Sportarr events"):
+        module.sports_full_scan_subtitles(
+            job_id="fixture", arr_instance_id=1, refresh_audio=True
+        )
+    after = [
+        row.to_dict()
+        for row in session.execute(
+            sa.select(TableSportsEvents).order_by(TableSportsEvents.id)
+        ).scalars()
+    ]
     assert after == before
 
 
-def test_ordinary_full_scan_does_not_refresh_upstream_audio(indexed_library, monkeypatch):
+def test_ordinary_full_scan_does_not_refresh_upstream_audio(
+    indexed_library, monkeypatch
+):
     from app.config import settings
     from sportarr.sync import events
 
     session, _ = indexed_library
     module = sports(monkeypatch, session)
     from test_sportarr_workflows import private_queue
-    monkeypatch.setattr(module, 'jobs_queue', private_queue(monkeypatch))
-    monkeypatch.setattr(settings.general, 'parse_embedded_audio_track', False)
-    monkeypatch.setattr(events, 'sync_events', lambda *args, **kwargs: pytest.fail('Ordinary scan refreshed upstream'))
-    module.sports_full_scan_subtitles(job_id='fixture', arr_instance_id=1)
-    assert pickle.loads(row(session, 61).ffprobe_cache)['sports_indexed'] is True
+
+    monkeypatch.setattr(module, "jobs_queue", private_queue(monkeypatch))
+    monkeypatch.setattr(settings.general, "parse_embedded_audio_track", False)
+    monkeypatch.setattr(
+        events,
+        "sync_events",
+        lambda *args, **kwargs: pytest.fail("Ordinary scan refreshed upstream"),
+    )
+    module.sports_full_scan_subtitles(job_id="fixture", arr_instance_id=1)
+    assert pickle.loads(row(session, 61).ffprobe_cache)["sports_indexed"] is True
     assert row(session, 62).ffprobe_cache is None
 
 
@@ -1319,23 +1471,44 @@ def queued_audio_refresh(indexed_library, monkeypatch):
     session, folder = indexed_library
     module = sports(monkeypatch, session)
     queue = private_queue(monkeypatch)
-    monkeypatch.setattr(module, 'jobs_queue', queue)
-    monkeypatch.setattr(config, 'write_config', lambda: True)
-    monkeypatch.setattr(config, 'validate_log_regex', lambda: None)
-    monkeypatch.setattr(config.settings.validators, 'validate', lambda: None)
-    monkeypatch.setattr(config.settings.general, 'use_sonarr', False)
-    monkeypatch.setattr(config.settings.general, 'use_radarr', False)
-    monkeypatch.setattr(config.settings.general, 'use_sportarr', True)
-    monkeypatch.setattr(config.settings.general, 'use_embedded_subs', False)
-    monkeypatch.setattr(config.settings.general, 'parse_embedded_audio_track', True)
-    monkeypatch.setitem(sys.modules, 'app.scheduler', SimpleNamespace(scheduler=None))
-    session.execute(sa.update(db.TableArrInstances).where(db.TableArrInstances.id == 2).values(enabled=0))
-    session.execute(sa.update(db.TableArrInstances).where(db.TableArrInstances.id == 1)
-        .values(options=json.dumps({'sports_settings': {'search_on_sync': False}})))
-    monkeypatch.setattr(module, '_metadata', lambda context, signature, cached, use_cache, cancel:
-        dict(sports_file=signature, ffprobe={'audio': [{'language': 'eng'}]}))
-    payload = [event(files=[file(filePath='/sports/event.mkv',
-        size=(folder / '1/event.mkv').stat().st_size, languages=['French'])])]
+    monkeypatch.setattr(module, "jobs_queue", queue)
+    monkeypatch.setattr(config, "write_config", lambda: True)
+    monkeypatch.setattr(config, "validate_log_regex", lambda: None)
+    monkeypatch.setattr(config.settings.validators, "validate", lambda: None)
+    monkeypatch.setattr(config.settings.general, "use_sonarr", False)
+    monkeypatch.setattr(config.settings.general, "use_radarr", False)
+    monkeypatch.setattr(config.settings.general, "use_sportarr", True)
+    monkeypatch.setattr(config.settings.general, "use_embedded_subs", False)
+    monkeypatch.setattr(config.settings.general, "parse_embedded_audio_track", True)
+    monkeypatch.setitem(sys.modules, "app.scheduler", SimpleNamespace(scheduler=None))
+    session.execute(
+        sa.update(db.TableArrInstances)
+        .where(db.TableArrInstances.id == 2)
+        .values(enabled=0)
+    )
+    session.execute(
+        sa.update(db.TableArrInstances)
+        .where(db.TableArrInstances.id == 1)
+        .values(options=json.dumps({"sports_settings": {"search_on_sync": False}}))
+    )
+    monkeypatch.setattr(
+        module,
+        "_metadata",
+        lambda context, signature, cached, use_cache, cancel: dict(
+            sports_file=signature, ffprobe={"audio": [{"language": "eng"}]}
+        ),
+    )
+    payload = [
+        event(
+            files=[
+                file(
+                    filePath="/sports/event.mkv",
+                    size=(folder / "1/event.mkv").stat().st_size,
+                    languages=["French"],
+                )
+            ]
+        )
+    ]
     calls = remote(monkeypatch, events, payload)
     return config, module, session, queue, calls, payload
 
@@ -1344,18 +1517,26 @@ def run_pending_audio_jobs(queue):
     count = 0
     while queue.jobs_pending_queue:
         count += 1
-        assert count <= 5, 'Settings changes repeatedly queued more scans'
+        assert count <= 5, "Settings changes repeatedly queued more scans"
         job = queue.jobs_pending_queue.popleft()
         queue.jobs_running_queue.append(job)
         queue._run_job(job)
     return count
 
 
-@pytest.mark.parametrize('initial, transitions, upstream_count', [
-    (True, [False], 1), (True, [False, True], 0), (True, [False, True, False], 3),
-    (False, [True], 1), (False, [True, False], 3),
-])
-def test_running_audio_scan_preserves_the_last_settings_transition(queued_audio_refresh, monkeypatch, initial, transitions, upstream_count):
+@pytest.mark.parametrize(
+    "initial, transitions, upstream_count",
+    [
+        (True, [False], 1),
+        (True, [False, True], 0),
+        (True, [False, True, False], 3),
+        (False, [True], 1),
+        (False, [True, False], 3),
+    ],
+)
+def test_running_audio_scan_preserves_the_last_settings_transition(
+    queued_audio_refresh, monkeypatch, initial, transitions, upstream_count
+):
     config, module, session, queue, calls, _ = queued_audio_refresh
     config.settings.general.parse_embedded_audio_track = initial
     original = module.store_subtitles_sports
@@ -1366,68 +1547,110 @@ def test_running_audio_scan_preserves_the_last_settings_transition(queued_audio_
         result = original(*args, **kwargs)
         if not switched:
             switched.append(True)
-            assert ast.literal_eval(row(session, 61).audio_language) == (['English'] if initial else ['French'])
+            assert ast.literal_eval(row(session, 61).audio_language) == (
+                ["English"] if initial else ["French"]
+            )
             for enabled in transitions:
-                config.save_settings([('settings-general-parse_embedded_audio_track', [str(enabled).lower()])])
+                config.save_settings(
+                    [
+                        (
+                            "settings-general-parse_embedded_audio_track",
+                            [str(enabled).lower()],
+                        )
+                    ]
+                )
         return result
-    monkeypatch.setattr(module, 'store_subtitles_sports', finish_then_change)
+
+    monkeypatch.setattr(module, "store_subtitles_sports", finish_then_change)
     assert module.sports_full_scan_subtitles(refresh_audio=True)
 
     assert run_pending_audio_jobs(queue) == 1 + len(transitions)
     assert config.settings.general.parse_embedded_audio_track is transitions[-1]
-    assert ast.literal_eval(row(session, 61).audio_language) == (['English'] if transitions[-1] else ['French'])
+    assert ast.literal_eval(row(session, 61).audio_language) == (
+        ["English"] if transitions[-1] else ["French"]
+    )
     assert len(calls) == upstream_count
     assert row(session, 62).to_dict() == sibling
     assert not queue.jobs_failed_queue
 
 
-@pytest.mark.parametrize('initial, repeated', [(True, False), (False, False), (True, True), (False, True)])
-def test_concurrent_audio_scans_preserve_later_settings_saves(queued_audio_refresh, monkeypatch, initial, repeated):
+@pytest.mark.parametrize(
+    "initial, repeated", [(True, False), (False, False), (True, True), (False, True)]
+)
+def test_concurrent_audio_scans_preserve_later_settings_saves(
+    queued_audio_refresh, monkeypatch, initial, repeated
+):
     config, module, session, queue, calls, _ = queued_audio_refresh
-    monkeypatch.setattr(config.settings.general, 'concurrent_jobs', 2)
+    monkeypatch.setattr(config.settings.general, "concurrent_jobs", 2)
     config.settings.general.parse_embedded_audio_track = initial
     original = module.store_subtitles_sports
     sibling = row(session, 62).to_dict()
-    state = {'stage': 'first', 'stores': 0}
+    state = {"stage": "first", "stores": 0}
     transitions = [initial, not initial, initial] if repeated else [initial]
 
     def after_store(*args, **kwargs):
         result = original(*args, **kwargs)
-        state['stores'] += 1
+        state["stores"] += 1
         # Disabled parsing stores once during reconciliation and once in the scan.
-        if state['stage'] == 'first' and state['stores'] == (1 if initial else 2):
-            state.update(stage='second', stores=0)
-            config.save_settings([('settings-general-parse_embedded_audio_track', [str(not initial).lower()])])
+        if state["stage"] == "first" and state["stores"] == (1 if initial else 2):
+            state.update(stage="second", stores=0)
+            config.save_settings(
+                [
+                    (
+                        "settings-general-parse_embedded_audio_track",
+                        [str(not initial).lower()],
+                    )
+                ]
+            )
             second_job = queue._reserve_next_job()
             assert second_job is not None
             assert len(queue.jobs_running_queue) == 2
             assert queue._run_job(second_job) is True
-        elif state['stage'] == 'second' and state['stores'] == (2 if initial else 1):
-            state['stage'] = 'saved_again'
-            assert ast.literal_eval(row(session, 61).audio_language) == (['French'] if initial else ['English'])
+        elif state["stage"] == "second" and state["stores"] == (2 if initial else 1):
+            state["stage"] = "saved_again"
+            assert ast.literal_eval(row(session, 61).audio_language) == (
+                ["French"] if initial else ["English"]
+            )
             # Both previous jobs remain running, after releasing their file locks.
             for enabled in transitions:
-                config.save_settings([('settings-general-parse_embedded_audio_track', [str(enabled).lower()])])
+                config.save_settings(
+                    [
+                        (
+                            "settings-general-parse_embedded_audio_track",
+                            [str(enabled).lower()],
+                        )
+                    ]
+                )
         return result
 
-    monkeypatch.setattr(module, 'store_subtitles_sports', after_store)
+    monkeypatch.setattr(module, "store_subtitles_sports", after_store)
     assert module.sports_full_scan_subtitles(refresh_audio=True)
     first_job = queue._reserve_next_job()
     assert first_job is not None
     assert queue._run_job(first_job) is True
     run_pending_audio_jobs(queue)
 
-    assert state['stage'] == 'saved_again'
+    assert state["stage"] == "saved_again"
     assert config.settings.general.parse_embedded_audio_track is initial
-    assert ast.literal_eval(row(session, 61).audio_language) == (['English'] if initial else ['French'])
+    assert ast.literal_eval(row(session, 61).audio_language) == (
+        ["English"] if initial else ["French"]
+    )
     assert len(calls) == 1 + (0 if initial else len(transitions))
     assert len(queue.jobs_completed_queue) == 2 + len(transitions)
-    assert not queue.jobs_pending_queue and not queue.jobs_running_queue and not queue.jobs_failed_queue
+    assert (
+        not queue.jobs_pending_queue
+        and not queue.jobs_running_queue
+        and not queue.jobs_failed_queue
+    )
     assert row(session, 62).to_dict() == sibling
 
 
-@pytest.mark.parametrize('stage', ['before_execution', 'during_response', 'during_reconciliation'])
-def test_audio_scan_cancellation_preserves_owned_rows(queued_audio_refresh, monkeypatch, stage):
+@pytest.mark.parametrize(
+    "stage", ["before_execution", "during_response", "during_reconciliation"]
+)
+def test_audio_scan_cancellation_preserves_owned_rows(
+    queued_audio_refresh, monkeypatch, stage
+):
     from sqlalchemy.orm import Session
     from app.database import TableSportsEvents
     from sportarr.sync import events
@@ -1436,73 +1659,97 @@ def test_audio_scan_cancellation_preserves_owned_rows(queued_audio_refresh, monk
     config, module, session, queue, calls, payload = queued_audio_refresh
     module.store_subtitles_sports(61, 1)
     before = [row(session, event_id).to_dict() for event_id in (61, 62)]
-    config.save_settings([('settings-general-parse_embedded_audio_track', ['false'])])
+    config.save_settings([("settings-general-parse_embedded_audio_track", ["false"])])
     job = queue.jobs_pending_queue.popleft()
     queue.jobs_running_queue.append(job)
-    if stage == 'before_execution':
+    if stage == "before_execution":
         job.cancelled = True
-    elif stage == 'during_response':
-        calls = remote(monkeypatch, events, payload, change=lambda: setattr(job, 'cancelled', True))
+    elif stage == "during_response":
+        calls = remote(
+            monkeypatch, events, payload, change=lambda: setattr(job, "cancelled", True)
+        )
     else:
         # Cancel after an actual row mutation was flushed, before the next row.
-        payload.append(event(id=9, files=[file(10, eventId=9, filePath='/sports/another.mkv')]))
+        payload.append(
+            event(id=9, files=[file(10, eventId=9, filePath="/sports/another.mkv")])
+        )
+
         def cancel_after_write(transaction, context):
-            if any(isinstance(value, TableSportsEvents) and value.audio_language == "['French']"
-                   for value in transaction.dirty):
+            if any(
+                isinstance(value, TableSportsEvents)
+                and value.audio_language == "['French']"
+                for value in transaction.dirty
+            ):
                 job.cancelled = True
-        sa.event.listen(Session, 'after_flush', cancel_after_write)
+
+        sa.event.listen(Session, "after_flush", cancel_after_write)
     try:
         assert queue._run_job(job) is False
     finally:
-        if stage == 'during_reconciliation':
-            sa.event.remove(Session, 'after_flush', cancel_after_write)
-    assert job.progress_message == 'Cancelled by user'
+        if stage == "during_reconciliation":
+            sa.event.remove(Session, "after_flush", cancel_after_write)
+    assert job.progress_message == "Cancelled by user"
     assert [row(session, event_id).to_dict() for event_id in (61, 62)] == before
-    assert session.execute(sa.select(TableSportsEvents.id).order_by(TableSportsEvents.id)).scalars().all() == [61, 62]
-    assert len(calls) == (0 if stage == 'before_execution' else 1)
+    assert session.execute(
+        sa.select(TableSportsEvents.id).order_by(TableSportsEvents.id)
+    ).scalars().all() == [61, 62]
+    assert len(calls) == (0 if stage == "before_execution" else 1)
     assert not queue.jobs_failed_queue
 
 
-def test_ordinary_scan_cancellation_reaches_the_indexer_before_publication(queued_audio_refresh, monkeypatch):
+def test_ordinary_scan_cancellation_reaches_the_indexer_before_publication(
+    queued_audio_refresh, monkeypatch
+):
     config, module, session, queue, _, _ = queued_audio_refresh
     before = row(session, 61).to_dict()
     assert module.sports_full_scan_subtitles(arr_instance_id=1)
     job = queue.jobs_pending_queue.popleft()
     queue.jobs_running_queue.append(job)
     metadata = module._metadata
+
     def cancel_after_probe(*args, **kwargs):
         data = metadata(*args, **kwargs)
         job.cancelled = True
         return data
-    monkeypatch.setattr(module, '_metadata', cancel_after_probe)
+
+    monkeypatch.setattr(module, "_metadata", cancel_after_probe)
     assert queue._run_job(job) is False
     current = row(session, 61)
-    assert job.progress_message == 'Cancelled by user'
-    assert current.audio_language == before['audio_language']
-    assert current.missing_subtitles == before['missing_subtitles']
+    assert job.progress_message == "Cancelled by user"
+    assert current.audio_language == before["audio_language"]
+    assert current.missing_subtitles == before["missing_subtitles"]
     # An interrupted scan remains retryable, with no completed index flag.
-    assert not current.ffprobe_cache or not pickle.loads(current.ffprobe_cache)['sports_indexed']
+    assert (
+        not current.ffprobe_cache
+        or not pickle.loads(current.ffprobe_cache)["sports_indexed"]
+    )
 
 
-@pytest.mark.parametrize('master_enabled', [False, True])
-@pytest.mark.parametrize('enabled', [False, True])
+@pytest.mark.parametrize("master_enabled", [False, True])
+@pytest.mark.parametrize("enabled", [False, True])
 def test_audio_save_honors_sports_master_with_retained_enabled_owner(
     queued_audio_refresh, monkeypatch, master_enabled, enabled
 ):
     config, module, session, queue, calls, _ = queued_audio_refresh
     from app.database import TableArrInstances
 
-    monkeypatch.setattr(config.settings.general, 'use_sportarr', master_enabled)
-    monkeypatch.setattr(config.settings.general, 'parse_embedded_audio_track', not enabled)
+    monkeypatch.setattr(config.settings.general, "use_sportarr", master_enabled)
+    monkeypatch.setattr(
+        config.settings.general, "parse_embedded_audio_track", not enabled
+    )
     module.store_subtitles_sports(61, 1)
     before = row(session, 61).audio_language
     assert session.get(TableArrInstances, 1).enabled == 1
-    config.save_settings([('settings-general-parse_embedded_audio_track', [str(enabled).lower()])])
+    config.save_settings(
+        [("settings-general-parse_embedded_audio_track", [str(enabled).lower()])]
+    )
     assert len(queue.jobs_pending_queue) == int(master_enabled)
     run_pending_audio_jobs(queue)
     assert config.settings.general.parse_embedded_audio_track is enabled
     if master_enabled:
-        assert row(session, 61).audio_language == ("['English']" if enabled else "['French']")
+        assert row(session, 61).audio_language == (
+            "['English']" if enabled else "['French']"
+        )
         assert bool(calls) is (not enabled)
     else:
         assert row(session, 61).audio_language == before
@@ -1510,7 +1757,9 @@ def test_audio_save_honors_sports_master_with_retained_enabled_owner(
     assert row(session, 62).audio_language == "['French']"
 
 
-def test_a_probe_that_cannot_run_leaves_the_recording_wanted(indexed_library, monkeypatch):
+def test_a_probe_that_cannot_run_leaves_the_recording_wanted(
+    indexed_library, monkeypatch
+):
     """The first transaction commits before the file is read, so whatever it
     writes is what an unprobeable recording is left with.
 
@@ -1670,7 +1919,9 @@ def test_missing_recompute_reads_every_stored_entry_shape(
     assert ast.literal_eval(row(session, 61).subtitles) == STORED_ENTRIES[shape]
 
 
-def test_embedded_tracks_store_their_codec_and_wanted_reads_them_back(indexed_library, monkeypatch):
+def test_embedded_tracks_store_their_codec_and_wanted_reads_them_back(
+    indexed_library, monkeypatch
+):
     """Each embedded entry carries the codec knowit reported, and the Wanted
     recompute that profile saves and league profile changes run reads the four
     element entries back without failing."""
@@ -1682,15 +1933,26 @@ def test_embedded_tracks_store_their_codec_and_wanted_reads_them_back(indexed_li
     real = module.embedded_subtitles_from_metadata
     # ffmpeg cannot encode a bitmap track from text, so the PGS stream is added
     # to what the real probe of the fixture reports.
-    monkeypatch.setattr(module, "embedded_subtitles_from_metadata",
-                        lambda data: real(data) + [["deu", False, False, "PGS"]])
+    monkeypatch.setattr(
+        module,
+        "embedded_subtitles_from_metadata",
+        lambda data: real(data) + [["deu", False, False, "PGS"]],
+    )
     items = [
-        dict(id=i, language=language, hi="False", forced="False",
-             audio_exclude="False", audio_only_include="False")
+        dict(
+            id=i,
+            language=language,
+            hi="False",
+            forced="False",
+            audio_exclude="False",
+            audio_only_include="False",
+        )
         for i, language in enumerate(("fr", "de", "zh"), 1)
     ]
     session.execute(
-        sa.insert(db.TableLanguagesProfiles).values(profileId=5, name="Sports", items=json.dumps(items))
+        sa.insert(db.TableLanguagesProfiles).values(
+            profileId=5, name="Sports", items=json.dumps(items)
+        )
     )
     db.update_profile_id_list.invalidate()
     assert library.assign_profile(session, 51, 1, 5)

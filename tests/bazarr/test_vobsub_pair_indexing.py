@@ -13,8 +13,15 @@ def test_a_sub_with_a_sibling_idx_is_not_listed(tmp_path):
 
     video = tmp_path / "Film.mkv"
     video.write_bytes(b"video")
-    for name in ("Film.en.idx", "Film.en.sub", "Film.FR.IDX", "Film.fr.sub", "Film.de.sub", "Film.hu.srt",
-                 "Film.en.sup"):
+    for name in (
+        "Film.en.idx",
+        "Film.en.sub",
+        "Film.FR.IDX",
+        "Film.fr.sub",
+        "Film.de.sub",
+        "Film.hu.srt",
+        "Film.en.sup",
+    ):
         (tmp_path / name).write_bytes(b"\x00\x00\x01\xba")
 
     found = search_external_subtitles(str(video))

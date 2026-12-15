@@ -24,7 +24,9 @@ def actual_files(root):
         if relative.parts[0] == ".git":
             continue
         if path.is_symlink():
-            raise VerificationError(f"symlink is not part of an export: {relative.as_posix()}")
+            raise VerificationError(
+                f"symlink is not part of an export: {relative.as_posix()}"
+            )
         if path.is_file() and relative.as_posix() != "EXPORT.json":
             files[relative.as_posix()] = hashlib.sha256(path.read_bytes()).hexdigest()
     return files
@@ -35,37 +37,64 @@ def verify(root, publish, repository, ref):
         record = json.loads((root / "EXPORT.json").read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         raise VerificationError(f"cannot read EXPORT.json: {exc}") from exc
-    if not isinstance(record, dict) or record.get("schema") != 1 or not isinstance(record.get("files"), dict):
+    if (
+        not isinstance(record, dict)
+        or record.get("schema") != 1
+        or not isinstance(record.get("files"), dict)
+    ):
         raise VerificationError("EXPORT.json is not a schema 1 store export")
     expected, actual = record["files"], actual_files(root)
     problems = [f"missing {name}" for name in sorted(set(expected) - set(actual))]
     problems += [f"unexpected {name}" for name in sorted(set(actual) - set(expected))]
-    problems += [f"changed {name}" for name in sorted(set(expected) & set(actual)) if expected[name] != actual[name]]
+    problems += [
+        f"changed {name}"
+        for name in sorted(set(expected) & set(actual))
+        if expected[name] != actual[name]
+    ]
     if problems:
-        raise VerificationError("tree does not match EXPORT.json: " + ", ".join(problems))
+        raise VerificationError(
+            "tree does not match EXPORT.json: " + ", ".join(problems)
+        )
     urls = record.get("urls") if isinstance(record.get("urls"), dict) else {}
     feed = str(urls.get("casaos_feed", ""))
     if not FEED.match(feed):
         raise VerificationError("EXPORT.json has no https CasaOS feed URL")
     if publish:
         if record.get("live_verified") is not True:
-            raise VerificationError("export is not live-verified, regenerate it with --verify-live")
+            raise VerificationError(
+                "export is not live-verified, regenerate it with --verify-live"
+            )
         provenance = record.get("packaging_git")
-        if not isinstance(provenance, dict) or provenance.get("dirty") is not False \
-                or not COMMIT.match(str(provenance.get("commit", ""))):
-            raise VerificationError("export came from a dirty or unknown packaging commit")
+        if (
+            not isinstance(provenance, dict)
+            or provenance.get("dirty") is not False
+            or not COMMIT.match(str(provenance.get("commit", "")))
+        ):
+            raise VerificationError(
+                "export came from a dirty or unknown packaging commit"
+            )
         if str(record.get("repository", "")).lower() != repository.lower():
-            raise VerificationError(f"export targets repository {record.get('repository')}, not {repository}")
+            raise VerificationError(
+                f"export targets repository {record.get('repository')}, not {repository}"
+            )
         if record.get("ref") != ref:
-            raise VerificationError(f"export targets ref {record.get('ref')}, not {ref}")
+            raise VerificationError(
+                f"export targets ref {record.get('ref')}, not {ref}"
+            )
     return record, feed
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", nargs="?", default=".", type=Path)
-    parser.add_argument("--publish", action="store_true", help="also require a clean, live-verified export")
-    parser.add_argument("--repository", default="", help="repository this run publishes from")
+    parser.add_argument(
+        "--publish",
+        action="store_true",
+        help="also require a clean, live-verified export",
+    )
+    parser.add_argument(
+        "--repository", default="", help="repository this run publishes from"
+    )
     parser.add_argument("--ref", default="", help="branch this run publishes from")
     args = parser.parse_args(argv)
     if args.publish and not (args.repository and args.ref):

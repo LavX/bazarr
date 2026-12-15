@@ -26,18 +26,26 @@ def test_sonarr_browse_routes_to_selected_instance(monkeypatch):
     sentinel = object()
 
     monkeypatch.setattr(
-        files_sonarr, "client_for_instance",
-        lambda db, instance_id, *a, **k: client_calls.append(instance_id) or sentinel)
+        files_sonarr,
+        "client_for_instance",
+        lambda db, instance_id, *a, **k: client_calls.append(instance_id) or sentinel,
+    )
     monkeypatch.setattr(
-        files_sonarr, "browse_sonarr_filesystem",
-        lambda path, arr_client=None: browse_calls.append(arr_client) or {"directories": []})
+        files_sonarr,
+        "browse_sonarr_filesystem",
+        lambda path, arr_client=None: (
+            browse_calls.append(arr_client) or {"directories": []}
+        ),
+    )
 
     app = Flask(__name__)
     with app.test_request_context("/api/files/sonarr?path=/tv&instance_id=4"):
         files_sonarr.BrowseSonarrFS.get.__wrapped__(files_sonarr.BrowseSonarrFS())
 
     assert client_calls == [4]
-    assert browse_calls == [sentinel], "the selected instance's client must be passed through"
+    assert browse_calls == [sentinel], (
+        "the selected instance's client must be passed through"
+    )
 
 
 def test_sonarr_browse_default_when_no_instance(monkeypatch):
@@ -45,11 +53,19 @@ def test_sonarr_browse_default_when_no_instance(monkeypatch):
 
     browse_calls = []
     monkeypatch.setattr(
-        files_sonarr, "client_for_instance",
-        lambda *a, **k: (_ for _ in ()).throw(AssertionError("must not build a client")))
+        files_sonarr,
+        "client_for_instance",
+        lambda *a, **k: (_ for _ in ()).throw(
+            AssertionError("must not build a client")
+        ),
+    )
     monkeypatch.setattr(
-        files_sonarr, "browse_sonarr_filesystem",
-        lambda path, arr_client=None: browse_calls.append(arr_client) or {"directories": []})
+        files_sonarr,
+        "browse_sonarr_filesystem",
+        lambda path, arr_client=None: (
+            browse_calls.append(arr_client) or {"directories": []}
+        ),
+    )
 
     app = Flask(__name__)
     with app.test_request_context("/api/files/sonarr?path=/tv"):
@@ -66,11 +82,17 @@ def test_radarr_browse_routes_to_selected_instance(monkeypatch):
     sentinel = object()
 
     monkeypatch.setattr(
-        files_radarr, "client_for_instance",
-        lambda db, instance_id, *a, **k: client_calls.append(instance_id) or sentinel)
+        files_radarr,
+        "client_for_instance",
+        lambda db, instance_id, *a, **k: client_calls.append(instance_id) or sentinel,
+    )
     monkeypatch.setattr(
-        files_radarr, "browse_radarr_filesystem",
-        lambda path, arr_client=None: browse_calls.append(arr_client) or {"directories": []})
+        files_radarr,
+        "browse_radarr_filesystem",
+        lambda path, arr_client=None: (
+            browse_calls.append(arr_client) or {"directories": []}
+        ),
+    )
 
     app = Flask(__name__)
     with app.test_request_context("/api/files/radarr?path=/movies&instance_id=9"):
@@ -87,17 +109,23 @@ def test_sportarr_browse_seeds_the_initial_listing_with_root_folders(monkeypatch
 
     monkeypatch.setattr(files_sportarr, "default_instance_id", lambda db, kind: 9)
     monkeypatch.setattr(
-        files_sportarr, "list_rootfolder_paths",
-        lambda db, instance_id: ["/sports/", "/soccer/"])
+        files_sportarr,
+        "list_rootfolder_paths",
+        lambda db, instance_id: ["/sports/", "/soccer/"],
+    )
     monkeypatch.setattr(
-        files_sportarr, "client_for_instance",
+        files_sportarr,
+        "client_for_instance",
         lambda *a, **k: (_ for _ in ()).throw(
-            AssertionError("a seeded listing must not build a client")))
+            AssertionError("a seeded listing must not build a client")
+        ),
+    )
 
     app = Flask(__name__)
     with app.test_request_context("/api/files/sportarr?path="):
         data = files_sportarr.BrowseSportarrFS.get.__wrapped__(
-            files_sportarr.BrowseSportarrFS())
+            files_sportarr.BrowseSportarrFS()
+        )
 
     assert data == [
         {"name": "sports", "children": True, "path": "/sports/"},
@@ -113,19 +141,26 @@ def test_sportarr_browse_lists_directories_live(monkeypatch):
     sentinel = object()
     browse_calls = []
     monkeypatch.setattr(files_sportarr, "default_instance_id", lambda db, kind: 9)
-    monkeypatch.setattr(files_sportarr, "list_rootfolder_paths", lambda db, instance_id: [])
     monkeypatch.setattr(
-        files_sportarr, "client_for_instance",
-        lambda db, instance_id, *a, **k: sentinel)
+        files_sportarr, "list_rootfolder_paths", lambda db, instance_id: []
+    )
     monkeypatch.setattr(
-        files_sportarr, "browse_sportarr_filesystem",
-        lambda path, arr_client=None: browse_calls.append((path, arr_client)) or {
-            "directories": [{"name": "sub", "path": "/sports/sub"}]})
+        files_sportarr, "client_for_instance", lambda db, instance_id, *a, **k: sentinel
+    )
+    monkeypatch.setattr(
+        files_sportarr,
+        "browse_sportarr_filesystem",
+        lambda path, arr_client=None: (
+            browse_calls.append((path, arr_client))
+            or {"directories": [{"name": "sub", "path": "/sports/sub"}]}
+        ),
+    )
 
     app = Flask(__name__)
     with app.test_request_context("/api/files/sportarr?path=/sports/"):
         data = files_sportarr.BrowseSportarrFS.get.__wrapped__(
-            files_sportarr.BrowseSportarrFS())
+            files_sportarr.BrowseSportarrFS()
+        )
 
     assert browse_calls == [("/sports/", sentinel)]
     assert data == [{"name": "sub", "children": True, "path": "/sports/sub"}]
@@ -135,12 +170,24 @@ def test_sportarr_browse_lists_directories_live(monkeypatch):
 # Sportarr request names a path so the live listing is asked, not the seeded
 # root folders.
 ARR_BROWSERS = [
-    ("files_sonarr", "BrowseSonarrFS", "browse_sonarr_filesystem",
-     "/api/files/sonarr?path=/tv/&instance_id=4"),
-    ("files_radarr", "BrowseRadarrFS", "browse_radarr_filesystem",
-     "/api/files/radarr?path=/movies/&instance_id=4"),
-    ("files_sportarr", "BrowseSportarrFS", "browse_sportarr_filesystem",
-     "/api/files/sportarr?path=/sports/&instance_id=4"),
+    (
+        "files_sonarr",
+        "BrowseSonarrFS",
+        "browse_sonarr_filesystem",
+        "/api/files/sonarr?path=/tv/&instance_id=4",
+    ),
+    (
+        "files_radarr",
+        "BrowseRadarrFS",
+        "browse_radarr_filesystem",
+        "/api/files/radarr?path=/movies/&instance_id=4",
+    ),
+    (
+        "files_sportarr",
+        "BrowseSportarrFS",
+        "browse_sportarr_filesystem",
+        "/api/files/sportarr?path=/sports/&instance_id=4",
+    ),
 ]
 
 
@@ -157,17 +204,32 @@ def _browse_with_payload(monkeypatch, browser, payload):
 
 
 @pytest.mark.parametrize("browser", ARR_BROWSERS, ids=lambda browser: browser[0])
-@pytest.mark.parametrize("payload", [
-    {},
-    {"directories": None},
-    {"directories": "x"},
-    {"directories": {"a": 1}},
-    [],
-    ["x"],
-    "Sonarr",
-    42,
-], ids=["no-directories", "null", "string", "object", "empty-list", "list", "text", "number"])
-def test_browse_answers_empty_for_a_malformed_payload(monkeypatch, caplog, browser, payload):
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {},
+        {"directories": None},
+        {"directories": "x"},
+        {"directories": {"a": 1}},
+        [],
+        ["x"],
+        "Sonarr",
+        42,
+    ],
+    ids=[
+        "no-directories",
+        "null",
+        "string",
+        "object",
+        "empty-list",
+        "list",
+        "text",
+        "number",
+    ],
+)
+def test_browse_answers_empty_for_a_malformed_payload(
+    monkeypatch, caplog, browser, payload
+):
     """A 200 whose JSON is not an object with a list of directories answers the
     same empty listing as a transport failure, not a 500, and says why in the
     debug log, since an empty folder browser explains nothing on its own."""
@@ -176,9 +238,11 @@ def test_browse_answers_empty_for_a_malformed_payload(monkeypatch, caplog, brows
     assert _browse_with_payload(monkeypatch, browser, payload) == []
 
     server = browser[0].split("_")[1].capitalize()
-    assert [record.getMessage() for record in caplog.records
-            if "no list of directories" in record.getMessage()] == [
-        f"BAZARR {server} answered a filesystem listing with no list of directories"]
+    assert [
+        record.getMessage()
+        for record in caplog.records
+        if "no list of directories" in record.getMessage()
+    ] == [f"BAZARR {server} answered a filesystem listing with no list of directories"]
 
 
 @pytest.mark.parametrize("browser", ARR_BROWSERS, ids=lambda browser: browser[0])
@@ -188,22 +252,27 @@ def test_browse_does_not_log_a_failed_request_twice(monkeypatch, caplog, browser
 
     assert _browse_with_payload(monkeypatch, browser, None) == []
 
-    assert not [record for record in caplog.records
-                if "no list of directories" in record.getMessage()]
+    assert not [
+        record
+        for record in caplog.records
+        if "no list of directories" in record.getMessage()
+    ]
 
 
 @pytest.mark.parametrize("browser", ARR_BROWSERS, ids=lambda browser: browser[0])
 def test_browse_skips_entries_without_a_string_name_and_path(monkeypatch, browser):
-    payload = {"directories": [
-        {"name": "ok", "path": "/s/ok"},
-        {"name": "nopath"},
-        {"path": "/s/noname"},
-        {"name": 1, "path": "/s/x"},
-        {"name": "nullpath", "path": None},
-        "junk",
-        None,
-        {"name": "also ok", "path": "/s/also ok", "size": 0},
-    ]}
+    payload = {
+        "directories": [
+            {"name": "ok", "path": "/s/ok"},
+            {"name": "nopath"},
+            {"path": "/s/noname"},
+            {"name": 1, "path": "/s/x"},
+            {"name": "nullpath", "path": None},
+            "junk",
+            None,
+            {"name": "also ok", "path": "/s/also ok", "size": 0},
+        ]
+    }
 
     assert _browse_with_payload(monkeypatch, browser, payload) == [
         {"name": "ok", "children": True, "path": "/s/ok"},

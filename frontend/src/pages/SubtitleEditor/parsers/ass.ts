@@ -16,8 +16,26 @@ export function parseAssTimestamp(raw: string): number | null {
 }
 
 function stripOverrideTags(text: string): string {
-  // Remove {...} override blocks
-  return text.replace(/\{[^}]*\}/g, "");
+  // Remove {...} override blocks in linear time without regex backtracking.
+  let out = "";
+  let pos = 0;
+  while (pos < text.length) {
+    const open = text.indexOf("{", pos);
+    if (open === -1) {
+      out += text.slice(pos);
+      break;
+    }
+    if (open > pos) {
+      out += text.slice(pos, open);
+    }
+    const close = text.indexOf("}", open + 1);
+    if (close === -1) {
+      out += text.slice(open);
+      break;
+    }
+    pos = close + 1;
+  }
+  return out;
 }
 
 export function assTextToDisplay(text: string): string {
@@ -67,9 +85,15 @@ function* dialogueRows(eventSections: string[][], strict: boolean) {
       ? formatColumns(firstFormat.trim().replace(/^Format:\s*/, ""))
       : [];
     for (const line of lines) {
-      if (strict && /^\s*Format\b/i.test(line)) {
-        const declaration = line.match(/^\s*Format\s*:\s*(.*)$/i);
-        columns = declaration ? formatColumns(declaration[1]) : [];
+      const trimmedLine = line.trimStart();
+      if (strict && /^Format\b/i.test(trimmedLine)) {
+        const colonIndex = trimmedLine.indexOf(":");
+        const prefix =
+          colonIndex >= 0 ? trimmedLine.slice(0, colonIndex).trim() : "";
+        columns =
+          prefix.toLowerCase() === "format"
+            ? formatColumns(trimmedLine.slice(colonIndex + 1).trim())
+            : [];
         if (
           !columns.includes("start") ||
           !columns.includes("end") ||
@@ -90,12 +114,18 @@ function* dialogueRows(eventSections: string[][], strict: boolean) {
         continue;
       }
       if (strict) {
-        if (!/^\s*Dialogue\b/i.test(line)) continue;
-        const dialogue = line.match(/^\s*Dialogue\s*:\s*([^\r\n]*)$/i);
-        if (!dialogue || columns.length === 0) {
+        if (!/^Dialogue\b/i.test(trimmedLine)) continue;
+        const colonIndex = trimmedLine.indexOf(":");
+        const prefix =
+          colonIndex >= 0 ? trimmedLine.slice(0, colonIndex).trim() : "";
+        if (prefix.toLowerCase() !== "dialogue" || columns.length === 0) {
           throw new Error("Invalid ASS event format");
         }
-        yield { columns, line, afterPrefix: dialogue[1] };
+        const afterPrefix = trimmedLine
+          .slice(colonIndex + 1)
+          .replace(/^[ \t]+/, "")
+          .replace(/[\r\n].*$/, "");
+        yield { columns, line, afterPrefix };
       } else if (line.trim().startsWith("Dialogue:")) {
         yield {
           columns,
@@ -170,9 +200,11 @@ export const assParser: SubtitleParser = {
     // Extract title from Script Info
     let title: string | undefined;
     const scriptInfo = sections["Script Info"] ?? "";
-    const titleMatch = scriptInfo.match(/^Title:\s*(.+)$/m);
-    if (titleMatch) {
-      title = titleMatch[1].trim();
+    for (const infoLine of scriptInfo.split("\n")) {
+      if (infoLine.startsWith("Title:") && infoLine.length > "Title:".length) {
+        title = infoLine.slice("Title:".length).trim();
+        break;
+      }
     }
 
     // Extract styles
@@ -247,7 +279,9 @@ export const assParser: SubtitleParser = {
       strict &&
       !cues.length &&
       (!/^\[(?:Script Info|V4\+? Styles|Events)\][ \t]*$/im.test(text.trim()) ||
-        /^\s*Dialogue\s*:/im.test(text))
+        text
+          .split(/\r?\n/)
+          .some((line) => /^Dialogue[ \t]*:/i.test(line.trimStart())))
     ) {
       throw new Error("Invalid ASS document");
     }

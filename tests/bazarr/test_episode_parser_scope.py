@@ -39,9 +39,14 @@ def _patch_parser(monkeypatch, session):
 
     monkeypatch.setattr(parser, "database", session)
     monkeypatch.setattr(
-        parser, "settings",
-        SimpleNamespace(general=SimpleNamespace(
-            parse_embedded_audio_track=False, enable_strm_support=False)))
+        parser,
+        "settings",
+        SimpleNamespace(
+            general=SimpleNamespace(
+                parse_embedded_audio_track=False, enable_strm_support=False
+            )
+        ),
+    )
     monkeypatch.setattr(parser.path_mappings, "path_replace", lambda p: p)
     return parser
 
@@ -50,16 +55,31 @@ def test_episode_parser_audio_language_scoped_to_owner(schema_session, monkeypat
     parser = _patch_parser(monkeypatch, schema_session)
 
     # Two shows share sonarrSeriesId=10; owners 1 and 3 with different audio.
-    schema_session.execute(insert(TableShows).values(
-        id=10, sonarrSeriesId=10, arr_instance_id=1, path="/s1", title="S",
-        audio_language="['English']"))
-    schema_session.execute(insert(TableShows).values(
-        id=11, sonarrSeriesId=10, arr_instance_id=3, path="/s3", title="S",
-        audio_language="['Japanese']"))
+    schema_session.execute(
+        insert(TableShows).values(
+            id=10,
+            sonarrSeriesId=10,
+            arr_instance_id=1,
+            path="/s1",
+            title="S",
+            audio_language="['English']",
+        )
+    )
+    schema_session.execute(
+        insert(TableShows).values(
+            id=11,
+            sonarrSeriesId=10,
+            arr_instance_id=3,
+            path="/s3",
+            title="S",
+            audio_language="['Japanese']",
+        )
+    )
     schema_session.flush()
 
     parsed = parser.episodeParser(_episode_payload(10), arr_instance_id=3)
 
     assert parsed["audio_language"] == "['Japanese']", (
         "audio_language fallback must read the OWNING instance's series; got "
-        f"{parsed['audio_language']!r}")
+        f"{parsed['audio_language']!r}"
+    )

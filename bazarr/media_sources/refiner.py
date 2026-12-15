@@ -4,6 +4,7 @@
 The registered database, ffprobe and arr-history refiners look the file up in the arr tables by path, so for an
 item an arr also holds they would read the arr row. The source arm of ``get_video`` skips them and applies this.
 """
+
 import os
 
 from subliminal import Episode, Movie
@@ -17,7 +18,7 @@ from .context import SourceItemContext
 
 def refine_from_source(path, video, source: SourceItemContext):
     """Apply confirmed source identities and fill gaps with the scanner's parse."""
-    authoritative = source.identity_source in ('user', 'media_server', 'tmdb')
+    authoritative = source.identity_source in ("user", "media_server", "tmdb")
     if isinstance(video, Episode):
         if source.group_title:
             video.series = source.group_title
@@ -27,7 +28,9 @@ def refine_from_source(path, video, source: SourceItemContext):
         video.title = source.title
         if authoritative and source.year:
             video.year = source.year
-        elif source.series_year and (source.series_identity_source != 'filename' or not video.year):
+        elif source.series_year and (
+            source.series_identity_source != "filename" or not video.year
+        ):
             video.year = source.series_year
         elif not video.year:
             video.year = source.year
@@ -44,7 +47,7 @@ def refine_from_source(path, video, source: SourceItemContext):
         if source.series_tmdb_id:
             video.series_tmdb_id = int(source.series_tmdb_id)
     elif isinstance(video, Movie):
-        if source.kind == 'sports_event':
+        if source.kind == "sports_event":
             # What get_sports_video does: the event's own title and year, never a movie id.
             video.title = source.title
             video.year = source.year
@@ -68,7 +71,11 @@ def refine_from_source(path, video, source: SourceItemContext):
         if item is not None and item.path == path:
             data = cached_metadata(item, stat)
             refine_from_metadata(video, data)
-            duration = streams(data).get('duration')
+            duration = streams(data).get("duration")
             if duration is not None:
-                video.duration = duration.total_seconds() if hasattr(duration, 'total_seconds') else duration
+                video.duration = (
+                    duration.total_seconds()
+                    if hasattr(duration, "total_seconds")
+                    else duration
+                )
     return video

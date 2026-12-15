@@ -66,6 +66,7 @@ def _has_instances(kind):
     except Exception:
         return False
 
+
 SIGNALR_ACTIVE_STATES = {0, 1, 2}
 UNKNOWN_SONARR_VERSION_VALUES = {"", "unknown", None}
 
@@ -97,8 +98,8 @@ _ACCESS_TOKEN_RE = re.compile(r'(access_token)(?:=|%3D)[^&\s\'"]+', re.IGNORECAS
 
 def _start_error_summary(error):
     # One line: a refused websocket upgrade carries the raw HTTP response.
-    summary = ' '.join(f'{type(error).__name__}: {error}'.split())
-    return _ACCESS_TOKEN_RE.sub(r'\1=(removed)', summary)
+    summary = " ".join(f"{type(error).__name__}: {error}".split())
+    return _ACCESS_TOKEN_RE.sub(r"\1=(removed)", summary)
 
 
 def _start_error_key(error):
@@ -106,7 +107,7 @@ def _start_error_key(error):
     # counts: the raw HTTP response of a refused upgrade has a Date header that
     # changes on every attempt.
     lines = str(error).splitlines()
-    return type(error), lines[0] if lines else ''
+    return type(error), lines[0] if lines else ""
 
 
 def _sonarr_signalr_core_support_state():
@@ -125,7 +126,7 @@ def _version_supports_signalr_core(version):
     """
     if not isinstance(version, str) or version in UNKNOWN_SONARR_VERSION_VALUES:
         return None
-    split_version = version.split('.')
+    split_version = version.split(".")
     if len(split_version) < 3 or not all(split_version[i].isdigit() for i in range(3)):
         return None
     return int(split_version[0]) >= 4
@@ -144,9 +145,11 @@ def _instance_sonarr_signalr_core_support_state(arr_instance_id):
         client = client_for_instance(database, arr_instance_id)
         if client is None:
             return None, "unknown"
-        version = client.get('/api/v3/system/status').json().get('version')
+        version = client.get("/api/v3/system/status").json().get("version")
     except Exception:
-        logging.debug('BAZARR cannot get Sonarr version for instance %s', arr_instance_id)
+        logging.debug(
+            "BAZARR cannot get Sonarr version for instance %s", arr_instance_id
+        )
         return None, "unknown"
     if not version:
         return None, "unknown"
@@ -162,6 +165,7 @@ class _SignalrClientLifecycle:
     beside the new one. The lock orders a generation change against configure(),
     so a retired start() never replaces the connection a newer one is using.
     """
+
     arr_name = None
 
     def __init__(self):
@@ -198,8 +202,12 @@ class _SignalrClientLifecycle:
         # otherwise retry a server that is gone every 5s forever (a transiently
         # unreachable instance still resolves a client, so it keeps retrying).
         if self._instance_gone():
-            logging.info('BAZARR %s instance %s is gone or disabled; '
-                         'not starting its SignalR feed.', self.arr_name, self.arr_instance_id)
+            logging.info(
+                "BAZARR %s instance %s is gone or disabled; "
+                "not starting its SignalR feed.",
+                self.arr_name,
+                self.arr_instance_id,
+            )
             self.connected = False
             return False
         return True
@@ -233,7 +241,7 @@ class _SignalrClientLifecycle:
             return self.connection if self.configure() else None
 
     def _connect(self, generation, connection):
-        logging.info('BAZARR trying to connect to %s SignalR feed...', self.arr_name)
+        logging.info("BAZARR trying to connect to %s SignalR feed...", self.arr_name)
         last_failure = None
         while self._is_current(generation):
             try:
@@ -249,8 +257,12 @@ class _SignalrClientLifecycle:
                 # is down without repeating it every 5s.
                 level = logging.DEBUG if failure == last_failure else logging.WARNING
                 last_failure = failure
-                logging.log(level, 'BAZARR cannot connect to %s SignalR feed yet: %s',
-                            self.arr_name, _start_error_summary(e))
+                logging.log(
+                    level,
+                    "BAZARR cannot connect to %s SignalR feed yet: %s",
+                    self.arr_name,
+                    _start_error_summary(e),
+                )
                 # Once negotiation succeeds, signalrcore marks the new transport
                 # connecting before it opens the socket, so a refused websocket
                 # leaves a transport behind that looks active. Stop it so the
@@ -278,12 +290,12 @@ class _SignalrClientLifecycle:
             connection = self.connection
         if connection is None:
             return
-        logging.info('BAZARR SignalR client for %s is now disconnected.', self.arr_name)
+        logging.info("BAZARR SignalR client for %s is now disconnected.", self.arr_name)
         connection.stop()
 
 
 class SonarrSignalrClient(_SignalrClientLifecycle):
-    arr_name = 'Sonarr'
+    arr_name = "Sonarr"
 
     def __init__(self, arr_instance_id=None):
         super(SonarrSignalrClient, self).__init__()
@@ -311,8 +323,8 @@ class SonarrSignalrClient(_SignalrClientLifecycle):
             supports_signalr, sonarr_version = self._support_state()
             if supports_signalr is None:
                 logging.warning(
-                    'BAZARR cannot confirm Sonarr version yet. '
-                    'Retrying before starting the Sonarr SignalR feed.'
+                    "BAZARR cannot confirm Sonarr version yet. "
+                    "Retrying before starting the Sonarr SignalR feed."
                 )
             while supports_signalr is None:
                 if not self._keep_retrying(generation):
@@ -324,12 +336,12 @@ class SonarrSignalrClient(_SignalrClientLifecycle):
 
             if not supports_signalr:
                 logging.warning(
-                    'BAZARR requires Sonarr v4 or newer for the SignalR feed. '
-                    'Current Sonarr version is %s, Sonarr live updates are disabled.',
+                    "BAZARR requires Sonarr v4 or newer for the SignalR feed. "
+                    "Current Sonarr version is %s, Sonarr live updates are disabled.",
                     sonarr_version,
                 )
                 self.connected = False
-                event_stream(type='badges')
+                event_stream(type="badges")
                 return
 
             connection = self._configure_if_current(generation)
@@ -349,40 +361,55 @@ class SonarrSignalrClient(_SignalrClientLifecycle):
     def exception_handler(self):
         sonarr_queue.clear()
         self.connected = False
-        event_stream(type='badges')
-        logging.error("BAZARR connection to Sonarr SignalR feed has failed. We'll try to reconnect.")
+        event_stream(type="badges")
+        logging.error(
+            "BAZARR connection to Sonarr SignalR feed has failed. We'll try to reconnect."
+        )
         self.restart()
 
     def on_connect_handler(self):
         self.connected = True
-        event_stream(type='badges')
-        logging.info('BAZARR SignalR client for Sonarr is connected and waiting for events.')
+        event_stream(type="badges")
+        logging.info(
+            "BAZARR SignalR client for Sonarr is connected and waiting for events."
+        )
         if self._feed_lost:
             # A reconnect restores the live feed. An enabled instance's
             # scheduled sync reconciles the changes it covers, unless its
             # interval is set to Manually.
             self._feed_lost = False
-            logging.info('BAZARR SignalR live feed for Sonarr resumed; skipping the full sync.')
+            logging.info(
+                "BAZARR SignalR live feed for Sonarr resumed; skipping the full sync."
+            )
             return
         if settings.sonarr.series_sync_on_live:
             # Match the scheduler fan-out: unsuffixed job for the single default
             # instance, per-instance job id when fanned out.
-            taskid = "update_series" if self.arr_instance_id is None else f"update_series_{self.arr_instance_id}"
+            taskid = (
+                "update_series"
+                if self.arr_instance_id is None
+                else f"update_series_{self.arr_instance_id}"
+            )
             try:
                 scheduler.execute_job_now(taskid=taskid)
             except JobLookupError:
                 # A per-instance job can be unregistered when this client connects
                 # before the scheduler fan-out registered it (#156). Skip the
                 # immediate sync; the scheduled job will run once registered.
-                logging.warning('BAZARR SignalR connect could not trigger sync job %s yet '
-                                '(not registered).', taskid)
+                logging.warning(
+                    "BAZARR SignalR connect could not trigger sync job %s yet "
+                    "(not registered).",
+                    taskid,
+                )
 
     def on_reconnect_handler(self):
         if self.connected:
             self._feed_lost = True
         self.connected = False
-        event_stream(type='badges')
-        logging.error('BAZARR SignalR client for Sonarr connection has been lost. Trying to reconnect...')
+        event_stream(type="badges")
+        logging.error(
+            "BAZARR SignalR client for Sonarr connection has been lost. Trying to reconnect..."
+        )
 
     def configure(self):
         # None -> scalar config (the default instance), byte-identical. Otherwise
@@ -396,8 +423,10 @@ class SonarrSignalrClient(_SignalrClientLifecycle):
                 # The instance was deleted/disabled between enumeration and now.
                 # Bail without building a connection so the daemon thread does not
                 # die on None.base_url() (#156).
-                logging.warning('BAZARR Sonarr instance %s is gone; not starting its '
-                                'SignalR feed.', self.arr_instance_id)
+                logging.warning(
+                    "BAZARR Sonarr instance %s is gone; not starting its SignalR feed.",
+                    self.arr_instance_id,
+                )
                 self.connected = False
                 return False
             base_url = client.base_url()
@@ -415,14 +444,18 @@ class SonarrSignalrClient(_SignalrClientLifecycle):
         )
         self.connection.on_open(self._current_only(self.on_connect_handler))
         self.connection.on_reconnect(self._current_only(self.on_reconnect_handler))
-        self.connection.on_close(lambda: logging.debug('BAZARR SignalR client for Sonarr is disconnected.'))
+        self.connection.on_close(
+            lambda: logging.debug("BAZARR SignalR client for Sonarr is disconnected.")
+        )
         self.connection.on_error(self.exception_handler)
-        self.connection.on("receiveMessage", lambda data: feed_queue(data, self.arr_instance_id))
+        self.connection.on(
+            "receiveMessage", lambda data: feed_queue(data, self.arr_instance_id)
+        )
         return True
 
 
 class RadarrSignalrClient(_SignalrClientLifecycle):
-    arr_name = 'Radarr'
+    arr_name = "Radarr"
 
     def __init__(self, arr_instance_id=None):
         super(RadarrSignalrClient, self).__init__()
@@ -453,35 +486,50 @@ class RadarrSignalrClient(_SignalrClientLifecycle):
     def exception_handler(self):
         radarr_queue.clear()
         self.connected = False
-        event_stream(type='badges')
-        logging.error("BAZARR connection to Radarr SignalR feed has failed. We'll try to reconnect.")
+        event_stream(type="badges")
+        logging.error(
+            "BAZARR connection to Radarr SignalR feed has failed. We'll try to reconnect."
+        )
         self.restart()
 
     def on_connect_handler(self):
         self.connected = True
-        event_stream(type='badges')
-        logging.info('BAZARR SignalR client for Radarr is connected and waiting for events.')
+        event_stream(type="badges")
+        logging.info(
+            "BAZARR SignalR client for Radarr is connected and waiting for events."
+        )
         if self._feed_lost:
             # A reconnect restores the live feed. An enabled instance's
             # scheduled sync reconciles the changes it covers, unless its
             # interval is set to Manually.
             self._feed_lost = False
-            logging.info('BAZARR SignalR live feed for Radarr resumed; skipping the full sync.')
+            logging.info(
+                "BAZARR SignalR live feed for Radarr resumed; skipping the full sync."
+            )
             return
         if settings.radarr.movies_sync_on_live:
-            taskid = "update_movies" if self.arr_instance_id is None else f"update_movies_{self.arr_instance_id}"
+            taskid = (
+                "update_movies"
+                if self.arr_instance_id is None
+                else f"update_movies_{self.arr_instance_id}"
+            )
             try:
                 scheduler.execute_job_now(taskid=taskid)
             except JobLookupError:
-                logging.warning('BAZARR SignalR connect could not trigger sync job %s yet '
-                                '(not registered).', taskid)
+                logging.warning(
+                    "BAZARR SignalR connect could not trigger sync job %s yet "
+                    "(not registered).",
+                    taskid,
+                )
 
     def on_reconnect_handler(self):
         if self.connected:
             self._feed_lost = True
         self.connected = False
-        event_stream(type='badges')
-        logging.error('BAZARR SignalR client for Radarr connection has been lost. Trying to reconnect...')
+        event_stream(type="badges")
+        logging.error(
+            "BAZARR SignalR client for Radarr connection has been lost. Trying to reconnect..."
+        )
 
     def configure(self):
         if self.arr_instance_id is None:
@@ -490,8 +538,10 @@ class RadarrSignalrClient(_SignalrClientLifecycle):
         else:
             client = client_for_instance(database, self.arr_instance_id)
             if client is None:
-                logging.warning('BAZARR Radarr instance %s is gone; not starting its '
-                                'SignalR feed.', self.arr_instance_id)
+                logging.warning(
+                    "BAZARR Radarr instance %s is gone; not starting its SignalR feed.",
+                    self.arr_instance_id,
+                )
                 self.connected = False
                 return False
             base_url = client.base_url()
@@ -506,77 +556,99 @@ class RadarrSignalrClient(_SignalrClientLifecycle):
         )
         self.connection.on_open(self._current_only(self.on_connect_handler))
         self.connection.on_reconnect(self._current_only(self.on_reconnect_handler))
-        self.connection.on_close(lambda: logging.debug('BAZARR SignalR client for Radarr is disconnected.'))
+        self.connection.on_close(
+            lambda: logging.debug("BAZARR SignalR client for Radarr is disconnected.")
+        )
         self.connection.on_error(self.exception_handler)
-        self.connection.on("receiveMessage", lambda data: feed_queue(data, self.arr_instance_id))
+        self.connection.on(
+            "receiveMessage", lambda data: feed_queue(data, self.arr_instance_id)
+        )
         return True
 
 
 def dispatcher(data):
     # The owning instance tagged by feed_queue (None == legacy/default, unscoped).
-    arr_instance_id = data.get('_arr_instance_id') if isinstance(data, dict) else None
+    arr_instance_id = data.get("_arr_instance_id") if isinstance(data, dict) else None
     try:
-        series_title = series_year = episode_title = season_number = episode_number = movie_title = movie_year = None
+        series_title = series_year = episode_title = season_number = episode_number = (
+            movie_title
+        ) = movie_year = None
 
         #
         try:
             episodesChanged = False
-            topic = data['name']
+            topic = data["name"]
 
-            media_id = data['body']['resource']['id']
-            action = data['body']['action']
-            if topic == 'series':
-                if 'episodesChanged' in data['body']['resource']:
-                    episodesChanged = data['body']['resource']['episodesChanged']
-                series_title = data['body']['resource']['title']
-                series_year = data['body']['resource']['year']
-            elif topic == 'episode':
-                if 'series' in data['body']['resource']:
-                    series_title = data['body']['resource']['series']['title']
-                    series_year = data['body']['resource']['series']['year']
+            media_id = data["body"]["resource"]["id"]
+            action = data["body"]["action"]
+            if topic == "series":
+                if "episodesChanged" in data["body"]["resource"]:
+                    episodesChanged = data["body"]["resource"]["episodesChanged"]
+                series_title = data["body"]["resource"]["title"]
+                series_year = data["body"]["resource"]["year"]
+            elif topic == "episode":
+                if "series" in data["body"]["resource"]:
+                    series_title = data["body"]["resource"]["series"]["title"]
+                    series_year = data["body"]["resource"]["series"]["year"]
                 else:
                     series_metadata = database.execute(
                         resolution.scoped(
-                            select(TableShows.title, TableShows.year)
-                            .where(TableShows.sonarrSeriesId == data['body']['resource']['seriesId']),
-                            TableShows.arr_instance_id, arr_instance_id)) \
-                        .first()
+                            select(TableShows.title, TableShows.year).where(
+                                TableShows.sonarrSeriesId
+                                == data["body"]["resource"]["seriesId"]
+                            ),
+                            TableShows.arr_instance_id,
+                            arr_instance_id,
+                        )
+                    ).first()
                     if series_metadata:
                         series_title = series_metadata.title
                         series_year = series_metadata.year
-                episode_title = data['body']['resource']['title']
-                season_number = data['body']['resource']['seasonNumber']
-                episode_number = data['body']['resource']['episodeNumber']
-            elif topic == 'movie':
-                if action == 'deleted':
+                episode_title = data["body"]["resource"]["title"]
+                season_number = data["body"]["resource"]["seasonNumber"]
+                episode_number = data["body"]["resource"]["episodeNumber"]
+            elif topic == "movie":
+                if action == "deleted":
                     existing_movie_details = database.execute(
                         resolution.scoped(
-                            select(TableMovies.title, TableMovies.year)
-                            .where(TableMovies.radarrId == media_id),
-                            TableMovies.arr_instance_id, arr_instance_id)) \
-                        .first()
+                            select(TableMovies.title, TableMovies.year).where(
+                                TableMovies.radarrId == media_id
+                            ),
+                            TableMovies.arr_instance_id,
+                            arr_instance_id,
+                        )
+                    ).first()
                     if existing_movie_details:
                         movie_title = existing_movie_details.title
                         movie_year = existing_movie_details.year
                     else:
                         return
                 else:
-                    movie_title = data['body']['resource']['title']
-                    movie_year = data['body']['resource']['year']
+                    movie_title = data["body"]["resource"]["title"]
+                    movie_year = data["body"]["resource"]["year"]
         except KeyError:
             return
 
-        if topic == 'series':
-            logging.debug(f'Event received from Sonarr for series: {series_title} ({series_year})')  # noqa: G004
+        if topic == "series":
+            logging.debug(
+                f"Event received from Sonarr for series: {series_title} ({series_year})"  # noqa: G004
+            )
             if episodesChanged:
                 # this will happen if a season's monitored status is changed.
                 # sync_episodes also serves the bulk sync, so this caller makes
                 # the check update_one_series and sync_one_episode make.
                 if arr_instance_id is None and resolution.skip_unscoped_sync(
-                        database, 'sonarr', settings.general.use_sonarr,
-                        f'the episodes of series {media_id}'):
+                    database,
+                    "sonarr",
+                    settings.general.use_sonarr,
+                    f"the episodes of series {media_id}",
+                ):
                     return
-                arr_client = client_for_instance(database, arr_instance_id) if arr_instance_id is not None else None
+                arr_client = (
+                    client_for_instance(database, arr_instance_id)
+                    if arr_instance_id is not None
+                    else None
+                )
                 if arr_instance_id is not None and arr_client is None:
                     # The queue is drained asynchronously, so an event can be
                     # dispatched after its instance was disabled or deleted. The
@@ -585,42 +657,73 @@ def dispatcher(data):
                     # an empty default answer would delete that instance's
                     # rows. Skip the event instead, the way the per-instance
                     # entry points skip an unknown instance.
-                    logging.warning('BAZARR skipping Sonarr series %s for unknown or disabled '
-                                    'instance %s', media_id, arr_instance_id)
+                    logging.warning(
+                        "BAZARR skipping Sonarr series %s for unknown or disabled "
+                        "instance %s",
+                        media_id,
+                        arr_instance_id,
+                    )
                     return
-                sync_episodes(series_id=media_id, defer_search=settings.sonarr.defer_search_signalr, is_signalr=True,
-                              arr_instance_id=arr_instance_id, arr_client=arr_client)
+                sync_episodes(
+                    series_id=media_id,
+                    defer_search=settings.sonarr.defer_search_signalr,
+                    is_signalr=True,
+                    arr_instance_id=arr_instance_id,
+                    arr_client=arr_client,
+                )
             elif arr_instance_id is not None:
-                update_one_series_for_instance(arr_instance_id, media_id, action, is_signalr=True)
+                update_one_series_for_instance(
+                    arr_instance_id, media_id, action, is_signalr=True
+                )
             else:
                 update_one_series(series_id=media_id, action=action, is_signalr=True)
-        elif topic == 'episode':
-            logging.debug(f'Event received from Sonarr for episode: {series_title} ({series_year}) - '  # noqa: G004
-                          f'S{season_number:0>2}E{episode_number:0>2} - {episode_title}')
+        elif topic == "episode":
+            logging.debug(
+                f"Event received from Sonarr for episode: {series_title} ({series_year}) - "  # noqa: G004
+                f"S{season_number:0>2}E{episode_number:0>2} - {episode_title}"
+            )
             if arr_instance_id is not None:
-                sync_one_episode_for_instance(arr_instance_id, media_id,
-                                              defer_search=settings.sonarr.defer_search_signalr, is_signalr=True)
+                sync_one_episode_for_instance(
+                    arr_instance_id,
+                    media_id,
+                    defer_search=settings.sonarr.defer_search_signalr,
+                    is_signalr=True,
+                )
             else:
-                sync_one_episode(episode_id=media_id, defer_search=settings.sonarr.defer_search_signalr,
-                                 is_signalr=True)
-        elif topic == 'movie':
-            logging.debug(f'Event received from Radarr for movie: {movie_title} ({movie_year})')  # noqa: G004
+                sync_one_episode(
+                    episode_id=media_id,
+                    defer_search=settings.sonarr.defer_search_signalr,
+                    is_signalr=True,
+                )
+        elif topic == "movie":
+            logging.debug(
+                f"Event received from Radarr for movie: {movie_title} ({movie_year})"  # noqa: G004
+            )
             if arr_instance_id is not None:
-                update_one_movie_for_instance(arr_instance_id, media_id, action,
-                                              defer_search=settings.radarr.defer_search_signalr, is_signalr=True)
+                update_one_movie_for_instance(
+                    arr_instance_id,
+                    media_id,
+                    action,
+                    defer_search=settings.radarr.defer_search_signalr,
+                    is_signalr=True,
+                )
             else:
-                update_one_movie(movie_id=media_id, action=action, defer_search=settings.radarr.defer_search_signalr,
-                                 is_signalr=True)
+                update_one_movie(
+                    movie_id=media_id,
+                    action=action,
+                    defer_search=settings.radarr.defer_search_signalr,
+                    is_signalr=True,
+                )
     except Exception as e:
         # Formatted by logging, which reports a failure to format rather than
         # raising it, so nothing can escape from this handler.
-        logging.debug('BAZARR an exception occurred while parsing SignalR feed: %r', e)
+        logging.debug("BAZARR an exception occurred while parsing SignalR feed: %r", e)
     except BaseException:
         # Nothing an event raises may end the thread that consumes the feed,
         # not even an exception outside Exception.
         pass
     finally:
-        event_stream(type='badges')
+        event_stream(type="badges")
 
 
 def filter_nested_dict(data: dict) -> dict:
@@ -642,7 +745,7 @@ def filter_nested_dict(data: dict) -> dict:
              nested dictionaries or dictionaries within lists.
     :rtype: dict
     """
-    keys_to_remove = ['statistics']
+    keys_to_remove = ["statistics"]
 
     filtered_data = {}
 
@@ -669,19 +772,23 @@ def feed_queue(data, arr_instance_id=None):
     if isinstance(data, list) and len(data):
         data = data[0]
 
-    if isinstance(data, dict) and 'name' in data and data['name'] in ['series', 'episode', 'movie']:
+    if (
+        isinstance(data, dict)
+        and "name" in data
+        and data["name"] in ["series", "episode", "movie"]
+    ):
         # filter out some keys to reduce the size of the event data dictionary and prevent similar events from being
         # added to the queue
         data = filter_nested_dict(data)
-        name = data['name']
+        name = data["name"]
 
         # check if event is duplicate from the previous one FOR THIS INSTANCE
         # (#156): the same event arriving from two instances is processed once
         # per instance, while identical repeats from one instance are skipped.
         cache = {
-            'series': last_series_event_data,
-            'episode': last_episode_event_data,
-            'movie': last_movie_event_data,
+            "series": last_series_event_data,
+            "episode": last_episode_event_data,
+            "movie": last_movie_event_data,
         }[name]
         if cache.get(arr_instance_id) == data:
             return
@@ -691,10 +798,10 @@ def feed_queue(data, arr_instance_id=None):
         # scope it (None == legacy/default path, unscoped). The cache holds the
         # untagged event so dedup compares event content only.
         tagged = dict(data)
-        tagged['_arr_instance_id'] = arr_instance_id
-        if name in ['series', 'episode']:
+        tagged["_arr_instance_id"] = arr_instance_id
+        if name in ["series", "episode"]:
             sonarr_queue.append(tagged)
-        elif name == 'movie':
+        elif name == "movie":
             radarr_queue.append(tagged)
 
 
@@ -740,14 +847,16 @@ def all_sonarr_signalr_connected():
     LIVE only when every enabled feed is up, so a secondary instance whose feed
     is DOWN is not masked by the singleton's state (#156).
     """
-    return ((sonarr_signalr_client.connected or sonarr_signalr_client.idle)
-            and all(c.connected for c in _sonarr_signalr_clients))
+    return (sonarr_signalr_client.connected or sonarr_signalr_client.idle) and all(
+        c.connected for c in _sonarr_signalr_clients
+    )
 
 
 def all_radarr_signalr_connected():
     """Radarr counterpart of :func:`all_sonarr_signalr_connected`."""
-    return ((radarr_signalr_client.connected or radarr_signalr_client.idle)
-            and all(c.connected for c in _radarr_signalr_clients))
+    return (radarr_signalr_client.connected or radarr_signalr_client.idle) and all(
+        c.connected for c in _radarr_signalr_clients
+    )
 
 
 def _stop_clients_for_kind(singleton, extra_list):
@@ -810,11 +919,15 @@ def _start_clients_for_kind(kind, singleton, extra_list, client_cls):
 
 
 def start_sonarr_signalr():
-    return _start_clients_for_kind('sonarr', sonarr_signalr_client, _sonarr_signalr_clients, SonarrSignalrClient)
+    return _start_clients_for_kind(
+        "sonarr", sonarr_signalr_client, _sonarr_signalr_clients, SonarrSignalrClient
+    )
 
 
 def start_radarr_signalr():
-    return _start_clients_for_kind('radarr', radarr_signalr_client, _radarr_signalr_clients, RadarrSignalrClient)
+    return _start_clients_for_kind(
+        "radarr", radarr_signalr_client, _radarr_signalr_clients, RadarrSignalrClient
+    )
 
 
 def restart_sonarr_signalr():

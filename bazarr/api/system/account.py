@@ -10,12 +10,24 @@ from flask import session, request
 from flask_restx import Resource, Namespace, reqparse
 
 from api.utils import authenticate
-from app.auth import clear_authentication, establish_session, is_session_authenticated, mark_password_confirmed
+from app.auth import (
+    clear_authentication,
+    establish_session,
+    is_session_authenticated,
+    mark_password_confirmed,
+)
 from app.config import settings
 from app.auth.generation import between_saves, revoke_signed_in_sessions, stamp_session
-from utilities.helper import check_credentials, needs_password_upgrade, read_stored_login, upgrade_password_hash
+from utilities.helper import (
+    check_credentials,
+    needs_password_upgrade,
+    read_stored_login,
+    upgrade_password_hash,
+)
 
-api_ns_system_account = Namespace('System Account', description='Login or logout from Bazarr UI')
+api_ns_system_account = Namespace(
+    "System Account", description="Login or logout from Bazarr UI"
+)
 
 # In-memory login rate limiter: {ip: (fail_count, last_fail_time)}
 _login_attempts = OrderedDict()
@@ -63,7 +75,9 @@ def _record_failed_attempt(ip):
 
         count = _login_attempts[ip][0]
         if count >= _MAX_ATTEMPTS:
-            logging.warning(f'Login rate limit triggered for {ip} after {count} failed attempts')  # noqa: G004
+            logging.warning(
+                f"Login rate limit triggered for {ip} after {count} failed attempts"  # noqa: G004
+            )
 
 
 def _clear_failed_attempts(ip):
@@ -72,35 +86,42 @@ def _clear_failed_attempts(ip):
 
 
 @api_ns_system_account.hide
-@api_ns_system_account.route('system/account')
+@api_ns_system_account.route("system/account")
 class SystemAccount(Resource):
     post_request_parser = reqparse.RequestParser()
-    post_request_parser.add_argument('action', type=str, required=True,
-                                     help='Action from ["login", "logout"]')
-    post_request_parser.add_argument('username', type=str, required=False, help='Bazarr username')
-    post_request_parser.add_argument('password', type=str, required=False, help='Bazarr password')
+    post_request_parser.add_argument(
+        "action", type=str, required=True, help='Action from ["login", "logout"]'
+    )
+    post_request_parser.add_argument(
+        "username", type=str, required=False, help="Bazarr username"
+    )
+    post_request_parser.add_argument(
+        "password", type=str, required=False, help="Bazarr password"
+    )
 
     @api_ns_system_account.doc(parser=post_request_parser)
-    @api_ns_system_account.response(204, 'Success')
-    @api_ns_system_account.response(400, 'Unknown action')
-    @api_ns_system_account.response(403, 'Authentication failed')
-    @api_ns_system_account.response(406, 'Browser must be closed to invalidate basic authentication')
-    @api_ns_system_account.response(429, 'Too many failed login attempts')
-    @api_ns_system_account.response(500, 'Unknown authentication type define in config')
+    @api_ns_system_account.response(204, "Success")
+    @api_ns_system_account.response(400, "Unknown action")
+    @api_ns_system_account.response(403, "Authentication failed")
+    @api_ns_system_account.response(
+        406, "Browser must be closed to invalidate basic authentication"
+    )
+    @api_ns_system_account.response(429, "Too many failed login attempts")
+    @api_ns_system_account.response(500, "Unknown authentication type define in config")
     def post(self):
         """Login or logout from Bazarr UI when using form login"""
         args = self.post_request_parser.parse_args()
-        if settings.auth.type not in ['form', 'basic']:
-            return 'Unknown authentication type define in config', 500
+        if settings.auth.type not in ["form", "basic"]:
+            return "Unknown authentication type define in config", 500
 
-        action = args.get('action')
-        if action == 'login':
+        action = args.get("action")
+        if action == "login":
             ip = _get_client_ip()
             if _is_rate_limited(ip):
-                return 'Too many failed login attempts. Try again in 5 minutes.', 429
+                return "Too many failed login attempts. Try again in 5 minutes.", 429
 
-            username = args.get('username')
-            password = args.get('password')
+            username = args.get("username")
+            password = args.get("password")
             # The password check is slow, and a password change, an auth-type
             # change or a logout can land while it runs. The generation and the
             # stored login are therefore read together before it starts, the
@@ -116,7 +137,7 @@ class SystemAccount(Resource):
                     # Remove the key rather than storing False: a stored False is a
                     # value another gate may read as "present, therefore signed in".
                     clear_authentication()
-                    return 'Authentication failed', 403
+                    return "Authentication failed", 403
                 if establish_session(generation):
                     _clear_failed_attempts(ip)
                     if needs_password_upgrade():
@@ -128,8 +149,10 @@ class SystemAccount(Resource):
                         try:
                             upgrade_password_hash(password, expected_hash=stored[1])
                         except Exception:
-                            logging.exception('Password hash upgrade failed; the login itself stands')
-                    return '', 204
+                            logging.exception(
+                                "Password hash upgrade failed; the login itself stands"
+                            )
+                    return "", 204
                 if generation is None:
                     break  # no readable number: another look cannot change that
             # The login settings kept moving under every attempt, or no
@@ -137,43 +160,47 @@ class SystemAccount(Resource):
             # that held still, so nobody is signed in. Not the caller's wrong
             # password, so it is not counted against them.
             clear_authentication()
-            return 'Authentication failed', 403
-        elif action == 'logout':
-            if settings.auth.type == 'basic':
-                return 'Browser must be closed to invalidate basic authentication', 406
+            return "Authentication failed", 403
+        elif action == "logout":
+            if settings.auth.type == "basic":
+                return "Browser must be closed to invalidate basic authentication", 406
             else:
                 # Asked before the session is cleared, because clearing is what
                 # it reads.
                 revoke_signed_in_sessions()
                 session.clear()
                 gc.collect()
-                return '', 204
+                return "", 204
 
-        return 'Unknown action', 400
+        return "Unknown action", 400
 
 
 @api_ns_system_account.hide
-@api_ns_system_account.route('system/account/confirm')
+@api_ns_system_account.route("system/account/confirm")
 class SystemAccountConfirm(Resource):
     post_request_parser = reqparse.RequestParser()
-    post_request_parser.add_argument('username', type=str, required=False, help='Bazarr username')
-    post_request_parser.add_argument('password', type=str, required=False, help='Bazarr password')
+    post_request_parser.add_argument(
+        "username", type=str, required=False, help="Bazarr username"
+    )
+    post_request_parser.add_argument(
+        "password", type=str, required=False, help="Bazarr password"
+    )
 
     @authenticate
     @api_ns_system_account.doc(parser=post_request_parser)
-    @api_ns_system_account.response(204, 'Success')
-    @api_ns_system_account.response(401, 'Sign in first')
-    @api_ns_system_account.response(403, 'Authentication failed')
-    @api_ns_system_account.response(429, 'Too many failed attempts')
-    @api_ns_system_account.response(500, 'Unknown authentication type define in config')
+    @api_ns_system_account.response(204, "Success")
+    @api_ns_system_account.response(401, "Sign in first")
+    @api_ns_system_account.response(403, "Authentication failed")
+    @api_ns_system_account.response(429, "Too many failed attempts")
+    @api_ns_system_account.response(500, "Unknown authentication type define in config")
     def post(self):
         """Confirm the signed-in user's password for actions that run code"""
-        if settings.auth.type not in ['form', 'basic']:
-            return 'Unknown authentication type define in config', 500
+        if settings.auth.type not in ["form", "basic"]:
+            return "Unknown authentication type define in config", 500
 
         ip = _get_client_ip()
         if _is_rate_limited(ip):
-            return 'Too many failed login attempts. Try again in 5 minutes.', 429
+            return "Too many failed login attempts. Try again in 5 minutes.", 429
 
         args = self.post_request_parser.parse_args()
 
@@ -183,33 +210,47 @@ class SystemAccountConfirm(Resource):
         with between_saves() as generation:
             auth_type = settings.auth.type
             stored = read_stored_login()
-            if auth_type == 'form' and not is_session_authenticated():
-                return 'Sign in first', 401
+            if auth_type == "form" and not is_session_authenticated():
+                return "Sign in first", 401
 
         # Under basic login the request has to carry valid basic credentials
         # as well: a browser sends them on its own, and the confirmation on top
         # is what the API key alone never holds.
-        if auth_type == 'basic':
+        if auth_type == "basic":
             auth = request.authorization
-            if not (auth and check_credentials(auth.username, auth.password, request,
-                                               log_success=False, stored=stored)):
+            if not (
+                auth
+                and check_credentials(
+                    auth.username,
+                    auth.password,
+                    request,
+                    log_success=False,
+                    stored=stored,
+                )
+            ):
                 _record_failed_attempt(ip)
-                return 'Authentication failed', 403
+                return "Authentication failed", 403
 
         # The confirmation is for the one signed-in account, so a request that
         # names no username (the prompt could not read the settings) checks
         # the password against the configured one.
-        username = args.get('username') or stored[0]
-        if not check_credentials(username, args.get('password'), request, stored=stored):
+        username = args.get("username") or stored[0]
+        if not check_credentials(
+            username, args.get("password"), request, stored=stored
+        ):
             _record_failed_attempt(ip)
-            return 'Authentication failed', 403
+            return "Authentication failed", 403
 
         with between_saves() as current:
-            if (generation is None or current != generation or settings.auth.type != auth_type
-                    or read_stored_login() != stored):
-                return 'Authentication changed. Confirm your password again.', 403
+            if (
+                generation is None
+                or current != generation
+                or settings.auth.type != auth_type
+                or read_stored_login() != stored
+            ):
+                return "Authentication changed. Confirm your password again.", 403
             if not stamp_session(generation):
-                return 'Authentication changed. Confirm your password again.', 403
+                return "Authentication changed. Confirm your password again.", 403
             mark_password_confirmed()
         _clear_failed_attempts(ip)
-        return '', 204
+        return "", 204

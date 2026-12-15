@@ -24,18 +24,22 @@ that module means two pool registries and, on a warm install, two worker fleets.
 
 The invariant is simply that the string is the name the module already has.
 """
+
 import os
 
 import pytest
 
 
-@pytest.mark.parametrize("module_name", [
-    "subtitles.wanted.series",
-    "subtitles.wanted.movies",
-    "subtitles.pool",
-    "sonarr.sync.series",
-    "radarr.sync.movies",
-])
+@pytest.mark.parametrize(
+    "module_name",
+    [
+        "subtitles.wanted.series",
+        "subtitles.wanted.movies",
+        "subtitles.pool",
+        "sonarr.sync.series",
+        "radarr.sync.movies",
+    ],
+)
 def test_the_derived_job_module_is_the_name_the_module_already_has(module_name):
     import importlib
 
@@ -45,11 +49,11 @@ def test_the_derived_job_module_is_the_name_the_module_already_has(module_name):
 
     # Exactly what add_job_from_function does with the caller's filename.
     relative = os.path.relpath(module.__file__, start=jobs_queue.bazarr_dir)
-    derived = os.path.splitext(relative)[0].replace(os.sep, '.')
+    derived = os.path.splitext(relative)[0].replace(os.sep, ".")
 
     assert derived == module.__name__, (
-        f'a job queued from {module.__name__} would be re-imported as {derived!r}, '
-        'which is a second copy of the same file with its own module-level state'
+        f"a job queued from {module.__name__} would be re-imported as {derived!r}, "
+        "which is a second copy of the same file with its own module-level state"
     )
 
 
@@ -57,7 +61,8 @@ def test_bazarr_dir_is_the_package_directory():
     """The directory the top-level modules live in, not its parent."""
     from app import jobs_queue
 
-    for expected in ('subtitles', 'sonarr', 'radarr', 'app'):
+    for expected in ("subtitles", "sonarr", "radarr", "app"):
         assert os.path.isdir(os.path.join(jobs_queue.bazarr_dir, expected)), (
-            f'{expected!r} is not directly under bazarr_dir '
-            f'({jobs_queue.bazarr_dir}), so derived module paths will be wrong')
+            f"{expected!r} is not directly under bazarr_dir "
+            f"({jobs_queue.bazarr_dir}), so derived module paths will be wrong"
+        )

@@ -251,12 +251,12 @@
       <ol class="steps">
         <li><strong>Set a password.</strong> Bazarr+ uses PBKDF2 with 600k iterations, a significant upgrade from upstream's MD5 hashing. Pick something strong.</li>
         <li><strong>Choose your languages.</strong> Select the subtitle languages you want Bazarr+ to search for. You can set defaults per profile or override per series/movie later.</li>
-        <li><strong>Add subtitle providers.</strong> Enable built-in providers under Subtitle Hub &gt; My Providers. You can also install providers from the Subtitle Hub Marketplace, which serves a versioned catalog of provider plugins. A catalog plugin can reuse a built-in id and replace the shipped provider, so the two collapse into a single card.</li>
+        <li><strong>Add subtitle providers.</strong> Install official subtitle providers from <strong>Subtitle Hub &gt; Marketplace</strong> (served from the signed provider catalog and offline image floor) and enable them under <strong>Subtitle Hub &gt; My Providers</strong>. Zero built-in subtitle providers remain in core; every provider updates independently through Subtitle Hub.</li>
         <li><strong>Set provider priority.</strong> Use Subtitle Hub &gt; My Providers to order providers. Bazarr+ can try them in priority order and stop early once it finds a match, saving time and API calls.</li>
       </ol>
 
       <div class="note">
-        <strong>Startup auto-install:</strong> When an official catalog source is enabled, Bazarr+ installs the official-catalog version of your enabled built-in providers on startup. The supervisor reports this as an <strong>Installing providers</strong> stage, so the first boot after enabling a catalog can take a little longer. If you have no providers enabled yet, the Marketplace shows a nudge to add some.
+        <strong>Startup auto-install:</strong> When upgrading from an earlier release with previously enabled providers, Bazarr+ automatically installs their official-catalog plugins on startup from the catalog or offline image floor. The supervisor reports this as an <strong>Installing providers</strong> stage, so the first boot after an upgrade can take a little longer. If you have no providers enabled yet, the Marketplace shows a nudge to add some.
       </div>
 
       <h2 id="no-library">Running with no library</h2>
@@ -285,7 +285,7 @@
       <ul>
         <li><a href="../#standalone">Run Bazarr+ with no library</a>: how Discover searches any film or show on its own, and how to supply your own metadata key</li>
         <li><a href="provider-hub.html">Plugin Hub &amp; Provider Hub</a> to install subtitle providers, translators, services, and local packages</li>
-        <li><a href="managed-services.html">Managed Services</a> to configure shared FlareSolverr and AI Harness containers</li>
+        <li><a href="managed-services.html">Managed Services</a> to configure shared FlareSolverr, AI Harness, and Whisper GPU containers</li>
         <li><a href="media-servers.html">Media Servers &amp; Sources</a> for server refreshes, Play on links, and standalone local/Jellyfin/Emby sources</li>
         <li><a href="subtitle-processing.html">Process subtitles</a> with combined bilingual output, embedded-track scoring, and multi-engine sync</li>
         <li><a href="distribution-hub.html">Serve subtitles to other apps</a> with the Distribution Hub multi-tenant API and named keys</li>

@@ -1,0 +1,403 @@
+{
+  "actions": [
+    {
+      "heavy": true,
+      "id": "download_model",
+      "label": "Download Model",
+      "network": true,
+      "op": "download_model",
+      "visible_when": {
+        "api_mode": ["local", "local_parakeet"]
+      }
+    },
+    {
+      "heavy": false,
+      "id": "delete_model",
+      "label": "Delete Model",
+      "network": false,
+      "op": "delete_model",
+      "visible_when": {
+        "api_mode": ["local", "local_parakeet"]
+      }
+    },
+    {
+      "heavy": false,
+      "id": "download_vad",
+      "label": "Pre-download Silero VAD (~885 KB)",
+      "network": true,
+      "op": "download_model",
+      "params": {
+        "model": "silero-vad"
+      },
+      "section": "model",
+      "visible_when": {
+        "api_mode": ["local"],
+        "vad_filter": [true]
+      }
+    },
+    {
+      "heavy": false,
+      "id": "download_vad_onnx",
+      "label": "Pre-download Silero VAD ONNX (~644 KB)",
+      "network": true,
+      "op": "download_model",
+      "params": {
+        "model": "silero-vad-onnx"
+      },
+      "section": "model",
+      "visible_when": {
+        "api_mode": ["local_parakeet"],
+        "vad_filter": [true]
+      }
+    },
+    {
+      "heavy": true,
+      "id": "download_custom_model",
+      "inputs": [
+        {
+          "key": "model",
+          "label": "Download Custom GGML Model URL",
+          "pattern": "^https://[^\\s]+$",
+          "placeholder": "https://huggingface.co/.../resolve/main/ggml-distil-large-v3.bin",
+          "required": true
+        },
+        {
+          "key": "custom_model_name",
+          "label": "Custom Name (Optional)",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$",
+          "placeholder": "distil-large-v3",
+          "required": false
+        }
+      ],
+      "label": "Download Custom",
+      "network": true,
+      "op": "download_model",
+      "result_field": "model",
+      "section": "model",
+      "visible_when": {
+        "api_mode": ["local"]
+      }
+    }
+  ],
+  "description": "Automatic speech-to-text subtitle generation",
+  "local_assets": [
+    {
+      "file_template": "ggml-{model}.bin",
+      "ggml_magic": true,
+      "model_field": "model",
+      "skip_prefix": "custom/",
+      "when": {
+        "api_mode": "local",
+        "custom_model_path": ""
+      }
+    },
+    {
+      "asset_id": "silero-vad",
+      "ggml_magic": true,
+      "relative_path": "vad/ggml-silero-v5.1.2.bin",
+      "when": {
+        "api_mode": "local",
+        "vad_filter": true
+      }
+    },
+    {
+      "allowed_models": ["parakeet-tdt-0.6b-v3-int8"],
+      "default_model": "parakeet-tdt-0.6b-v3-int8",
+      "dir_template": "parakeet/{model}",
+      "model_field": "model",
+      "required_files": [
+        "encoder.int8.onnx",
+        "decoder.int8.onnx",
+        "joiner.int8.onnx",
+        "tokens.txt"
+      ],
+      "when": {
+        "api_mode": "local_parakeet"
+      }
+    },
+    {
+      "asset_id": "silero-vad-onnx",
+      "relative_path": "vad/silero_vad.onnx",
+      "when": {
+        "api_mode": "local_parakeet",
+        "vad_filter": true
+      }
+    }
+  ],
+  "origin_field": "endpoint",
+  "sections": [
+    {
+      "description": "Choose where transcription runs: inside Bazarr+, in a managed GPU container, or on an external server.",
+      "fields": [
+        {
+          "default": "local",
+          "description": "Run Whisper or Parakeet TDT v3 directly inside Bazarr+, or connect to an external GPU server.",
+          "key": "api_mode",
+          "label": "Engine Mode",
+          "options": [
+            {
+              "description": "Bazarr+ runs whisper.cpp locally inside the WhisperAI plugin worker and manages model downloads automatically. No separate container or endpoint is needed.",
+              "label": "Built-in Local Whisper (whisper.cpp, 99 languages)",
+              "value": "local"
+            },
+            {
+              "description": "Bazarr+ runs NVIDIA Parakeet TDT 0.6B v3 locally via sherpa-onnx (5x to 18x real-time on CPU, 25 European languages, native word timestamps). No separate container or endpoint is needed.",
+              "label": "Built-in Parakeet TDT v3 (sherpa-onnx, Fastest CPU, 25 European languages)",
+              "value": "local_parakeet"
+            },
+            {
+              "description": "Bazarr+ launches a GPU-accelerated managed container on demand via Plugin Hub (NVIDIA CUDA or AMD/Intel Vulkan) and shuts it down when idle to free VRAM.",
+              "label": "Managed GPU Container (NVIDIA CUDA / AMD & Intel Vulkan via Plugin Hub)",
+              "value": "managed_gpu"
+            },
+            {
+              "description": "Connect to a remote Whisper ASR Webservice or Subgen server (for example whisper-asr-webservice:latest-gpu).",
+              "label": "External Whisper ASR Webservice / Subgen (GPU / Remote)",
+              "value": "whisper_asr"
+            },
+            {
+              "description": "Connect to a remote OpenAI-compatible audio API such as speaches:latest-cuda, vLLM, Groq, or OpenAI.",
+              "label": "External OpenAI-Compatible Audio API (Speaches / vLLM / Groq / OpenAI)",
+              "value": "openai_compatible"
+            }
+          ],
+          "required": true,
+          "type": "choice"
+        },
+        {
+          "default": "",
+          "description": "Managed GPU service plugin that runs transcription. Automatic uses the active GPU service plugin.",
+          "key": "gpu_service_id",
+          "label": "GPU Container Service",
+          "type": "service_picker",
+          "visible_when": {
+            "api_mode": ["managed_gpu"]
+          }
+        },
+        {
+          "default": "",
+          "description": "Include the scheme and any reverse-proxy base path (for example http://192.168.1.50:9000 or https://whisper.example.com/v1).",
+          "key": "endpoint",
+          "label": "Endpoint URL",
+          "placeholder": "http://127.0.0.1:9000",
+          "type": "text",
+          "url": true,
+          "visible_when": {
+            "api_mode": ["whisper_asr", "openai_compatible"]
+          }
+        },
+        {
+          "description": "Optional Bearer token for authenticated external Whisper endpoints. Cleared automatically when the endpoint origin changes.",
+          "key": "api_key",
+          "label": "API Key (Optional)",
+          "origin_bound_secret": true,
+          "placeholder": "Optional Bearer token",
+          "type": "secret",
+          "visible_when": {
+            "api_mode": ["whisper_asr", "openai_compatible"]
+          }
+        }
+      ],
+      "id": "engine",
+      "title": "Engine"
+    },
+    {
+      "description": "Pick the speech-to-text model and decoding options for the selected engine.",
+      "fields": [
+        {
+          "default": "large-v3-turbo-q5_0",
+          "delete_action": "delete_model",
+          "description": "Local engines store models persistently in the plugin folder and download them on first use. Managed GPU and external engines accept any model identifier the server reports; leave blank in Whisper ASR mode to use the server default.",
+          "download_action": "download_model",
+          "free_text": true,
+          "key": "model",
+          "label": "Model",
+          "options_autoload": true,
+          "options_op": "options",
+          "type": "model_picker"
+        },
+        {
+          "default": "",
+          "description": "Optional path to an existing GGML .bin model file on disk. When set, this overrides the Whisper Model selector above.",
+          "extensions": [".bin", ".gguf"],
+          "grant": "read_file",
+          "key": "custom_model_path",
+          "label": "Custom Local GGML Model Path (Optional)",
+          "placeholder": "/path/to/ggml-custom-model.bin",
+          "type": "text",
+          "visible_when": {
+            "api_mode": ["local"]
+          }
+        },
+        {
+          "default": 0,
+          "description": "Leave at 0 for automatic sizing (up to 8 threads).",
+          "key": "threads",
+          "label": "CPU Threads (0 = Auto)",
+          "max": 64,
+          "min": 0,
+          "step": 1,
+          "type": "integer",
+          "visible_when": {
+            "api_mode": ["local", "local_parakeet"]
+          }
+        },
+        {
+          "default": 5,
+          "description": "Beam search size for local Whisper decoding.",
+          "key": "beam_size",
+          "label": "Beam Size",
+          "max": 10,
+          "min": 1,
+          "step": 1,
+          "type": "integer",
+          "visible_when": {
+            "api_mode": ["local"]
+          }
+        },
+        {
+          "default": 0,
+          "description": "Sampling temperature between 0.0 (most deterministic, most consistent timestamps) and 1.0.",
+          "key": "temperature",
+          "label": "Temperature",
+          "max": 1,
+          "min": 0,
+          "step": 0.1,
+          "type": "number",
+          "visible_when": {
+            "api_mode": ["local", "managed_gpu", "openai_compatible"]
+          }
+        },
+        {
+          "default": "flac",
+          "description": "FLAC is lossless and compact, keeping audio uploads well below cloud API size limits.",
+          "key": "audio_format",
+          "label": "Audio Format",
+          "options": [
+            {
+              "label": "FLAC (lossless, compact)",
+              "value": "flac"
+            },
+            {
+              "label": "WAV (uncompressed PCM)",
+              "value": "wav"
+            },
+            {
+              "label": "MP3 (64 kbps mono)",
+              "value": "mp3"
+            },
+            {
+              "label": "OGG Opus (48 kbps mono)",
+              "value": "ogg"
+            }
+          ],
+          "type": "choice",
+          "visible_when": {
+            "api_mode": ["managed_gpu", "openai_compatible"]
+          }
+        },
+        {
+          "default": true,
+          "description": "Silero Voice Activity Detection skips silence and music to prevent repeated filler subtitles. Local engines download the VAD model automatically on first use; the AMD / Intel Vulkan container always runs VAD.",
+          "key": "vad_filter",
+          "label": "Enable Silero VAD Filter",
+          "type": "toggle",
+          "visible_when": {
+            "api_mode": [
+              "local",
+              "local_parakeet",
+              "managed_gpu",
+              "whisper_asr"
+            ]
+          }
+        },
+        {
+          "default": false,
+          "description": "Request word-level or token-level timestamps.",
+          "key": "word_timestamps",
+          "label": "Word Timestamps",
+          "type": "toggle",
+          "visible_when": {
+            "api_mode": ["local", "whisper_asr"]
+          }
+        },
+        {
+          "default": "",
+          "description": "Guides Whisper spelling, terminology, and punctuation across local and external engines.",
+          "key": "initial_prompt",
+          "label": "Initial Prompt (Optional)",
+          "placeholder": "Optional glossary, character names, or punctuation style",
+          "type": "textarea",
+          "visible_when": {
+            "api_mode": [
+              "local",
+              "managed_gpu",
+              "whisper_asr",
+              "openai_compatible"
+            ]
+          }
+        }
+      ],
+      "id": "model",
+      "title": "Model and Transcription"
+    },
+    {
+      "description": "Response timeout applies to health checks and language detection; transcription timeout covers full audio extraction and decoding.",
+      "fields": [
+        {
+          "companion_names": ["ffprobe", "ffprobe.exe"],
+          "default": "ffmpeg",
+          "description": "Executable name on PATH (default: ffmpeg) or full path to ffmpeg.",
+          "executable_names": ["ffmpeg", "ffmpeg.exe"],
+          "grant": "executable",
+          "key": "ffmpeg_path",
+          "label": "ffmpeg Path",
+          "required": true,
+          "type": "text"
+        },
+        {
+          "default": 30,
+          "description": "Timeout in seconds for connection checks and language detection.",
+          "key": "response_timeout_seconds",
+          "label": "Response Timeout (seconds)",
+          "max": 3600,
+          "min": 1,
+          "step": 1,
+          "type": "integer"
+        },
+        {
+          "default": 3600,
+          "description": "Timeout in seconds for full audio extraction and transcription.",
+          "key": "transcription_timeout_seconds",
+          "label": "Transcription Timeout (seconds)",
+          "max": 86400,
+          "min": 1,
+          "step": 1,
+          "type": "integer"
+        },
+        {
+          "default": false,
+          "description": "Sends the media file path as video_file to Subgen or Whisper ASR for server-side logging.",
+          "key": "pass_video_name",
+          "label": "Pass Video Filename to Whisper (for logging)",
+          "type": "toggle",
+          "visible_when": {
+            "api_mode": ["whisper_asr"]
+          }
+        }
+      ],
+      "id": "audio",
+      "title": "Audio Extraction and Timeouts"
+    }
+  ],
+  "service_capability": "whisper_gpu.v1",
+  "service_field": "gpu_service_id",
+  "service_mode_field": "api_mode",
+  "service_mode_value": "managed_gpu",
+  "slug": "whisperai",
+  "test_action": {
+    "label": "Test Connection",
+    "op": "test"
+  },
+  "title": "WhisperAI"
+}

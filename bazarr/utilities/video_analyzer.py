@@ -6,12 +6,23 @@ import pickle
 import re
 
 from app.config import settings
-from app.database import (TableArrInstances, TableEpisodes, TableMovies, TableSportsEvents, database,
-                          update, select)
+from app.database import (
+    TableArrInstances,
+    TableEpisodes,
+    TableMovies,
+    TableSportsEvents,
+    database,
+    update,
+    select,
+)
 from arr_instances.resolution import scoped
 from languages.custom_lang import CustomLanguage
-from languages.get_languages import (language_from_alpha2, language_from_alpha3, alpha3_from_alpha2,
-                                     alpha3_from_alpha3b)
+from languages.get_languages import (
+    language_from_alpha2,
+    language_from_alpha3,
+    alpha3_from_alpha2,
+    alpha3_from_alpha3b,
+)
 from utilities.path_mappings import path_mappings
 
 from knowit.api import know, KnowitException
@@ -28,7 +39,9 @@ from knowit.api import know, KnowitException
 _FORCED_TITLE_RE = re.compile(r"(?<![a-z])forced(?![a-z])", re.IGNORECASE)
 # Titles like "Non-Forced" / "Not Forced" / "Non_Forced" / "Unforced" distinguish
 # a full track from the forced-only one and must NOT be treated as forced.
-_NEGATED_FORCED_RE = re.compile(r"(?<![a-z])(?:non|not|un)[\s_-]*forced(?![a-z])", re.IGNORECASE)
+_NEGATED_FORCED_RE = re.compile(
+    r"(?<![a-z])(?:non|not|un)[\s_-]*forced(?![a-z])", re.IGNORECASE
+)
 
 
 def _title_is_forced(title):
@@ -108,26 +121,45 @@ def embedded_track_language(track, und_default_language=None):
             # A language tag that exists but cannot be parsed is not the same
             # as no tag at all: the undefined-language default must not claim
             # it, and silence here would hide the drop.
-            logging.debug("BAZARR unusable embedded subtitle track language, ignoring: %s",
-                          track.get("language"))
+            logging.debug(
+                "BAZARR unusable embedded subtitle track language, ignoring: %s",
+                track.get("language"),
+            )
         return language
     return und_default_language or None
 
 
-def embedded_subs_reader(file, file_size, episode_file_id=None, movie_file_id=None, use_cache=True,
-                         arr_instance_id=None, *, sports_event_id=None):
-    sports = {'sports_event_id': sports_event_id} if sports_event_id is not None else {}
-    data = parse_video_metadata(file, file_size, episode_file_id, movie_file_id, use_cache=use_cache,
-                                arr_instance_id=arr_instance_id, **sports)
+def embedded_subs_reader(
+    file,
+    file_size,
+    episode_file_id=None,
+    movie_file_id=None,
+    use_cache=True,
+    arr_instance_id=None,
+    *,
+    sports_event_id=None,
+):
+    sports = {"sports_event_id": sports_event_id} if sports_event_id is not None else {}
+    data = parse_video_metadata(
+        file,
+        file_size,
+        episode_file_id,
+        movie_file_id,
+        use_cache=use_cache,
+        arr_instance_id=arr_instance_id,
+        **sports,
+    )
     # None is a read that failed (no file, no parser binary, a probe error), not
     # a file without tracks. Raise so the indexer keeps what it stored before.
     if data is None:
-        raise OSError(f'Could not read the embedded subtitle tracks of {file}')
+        raise OSError(f"Could not read the embedded subtitle tracks of {file}")
     return embedded_subtitles_from_metadata(data)
 
 
 def embedded_subtitles_from_metadata(data):
-    und_default_language = alpha3_from_alpha2(settings.general.default_und_embedded_subtitles_lang)
+    und_default_language = alpha3_from_alpha2(
+        settings.general.default_und_embedded_subtitles_lang
+    )
 
     subtitles_list = []
 
@@ -136,9 +168,9 @@ def embedded_subtitles_from_metadata(data):
 
     cache_provider = None
     if "ffprobe" in data and data["ffprobe"] and "subtitle" in data["ffprobe"]:
-        cache_provider = 'ffprobe'
-    elif 'mediainfo' in data and data["mediainfo"] and "subtitle" in data["mediainfo"]:
-        cache_provider = 'mediainfo'
+        cache_provider = "ffprobe"
+    elif "mediainfo" in data and data["mediainfo"] and "subtitle" in data["mediainfo"]:
+        cache_provider = "mediainfo"
 
     if cache_provider:
         for detected_language in data[cache_provider]["subtitle"]:
@@ -177,9 +209,9 @@ def audio_languages_from_metadata(data, file):
 
     cache_provider = None
     if "ffprobe" in data and data["ffprobe"] and "audio" in data["ffprobe"]:
-        cache_provider = 'ffprobe'
-    elif 'mediainfo' in data and data["mediainfo"] and "audio" in data["mediainfo"]:
-        cache_provider = 'mediainfo'
+        cache_provider = "ffprobe"
+    elif "mediainfo" in data and data["mediainfo"] and "audio" in data["mediainfo"]:
+        cache_provider = "mediainfo"
 
     if cache_provider:
         for detected_language in data[cache_provider]["audio"]:
@@ -189,8 +221,10 @@ def audio_languages_from_metadata(data, file):
 
             alpha3 = _handle_alpha3(detected_language)
             if alpha3 is None:
-                logging.error(f"Cannot identify audio track language for this file: {file}. Value detected is "  # noqa: G004
-                              f"{detected_language['language']}.")
+                logging.error(
+                    f"Cannot identify audio track language for this file: {file}. Value detected is "  # noqa: G004
+                    f"{detected_language['language']}."
+                )
                 continue
 
             language = language_from_alpha3(alpha3)
@@ -201,17 +235,42 @@ def audio_languages_from_metadata(data, file):
     return audio_list
 
 
-def embedded_audio_reader(file, file_size, episode_file_id=None, movie_file_id=None, use_cache=True,
-                          arr_instance_id=None, *, sports_event_id=None):
-    sports = {'sports_event_id': sports_event_id} if sports_event_id is not None else {}
-    data = parse_video_metadata(file, file_size, episode_file_id, movie_file_id, use_cache=use_cache,
-                                arr_instance_id=arr_instance_id, **sports)
+def embedded_audio_reader(
+    file,
+    file_size,
+    episode_file_id=None,
+    movie_file_id=None,
+    use_cache=True,
+    arr_instance_id=None,
+    *,
+    sports_event_id=None,
+):
+    sports = {"sports_event_id": sports_event_id} if sports_event_id is not None else {}
+    data = parse_video_metadata(
+        file,
+        file_size,
+        episode_file_id,
+        movie_file_id,
+        use_cache=use_cache,
+        arr_instance_id=arr_instance_id,
+        **sports,
+    )
     return audio_languages_from_metadata(data, file)
 
 
-def subtitles_sync_references(subtitles_path, sonarr_episode_id=None, radarr_movie_id=None, arr_instance_id=None,
-                             sports_event_id=None, source_item=None):
-    references_dict = {'audio_tracks': [], 'embedded_subtitles_tracks': [], 'external_subtitles_tracks': []}
+def subtitles_sync_references(
+    subtitles_path,
+    sonarr_episode_id=None,
+    radarr_movie_id=None,
+    arr_instance_id=None,
+    sports_event_id=None,
+    source_item=None,
+):
+    references_dict = {
+        "audio_tracks": [],
+        "embedded_subtitles_tracks": [],
+        "external_subtitles_tracks": [],
+    }
     data = None
 
     if source_item is not None:
@@ -222,7 +281,7 @@ def subtitles_sync_references(subtitles_path, sonarr_episode_id=None, radarr_mov
         if stat is not None:
             data, _ = probe_item(media_data, stat)
         # The file may have no probes yet. Its indexed sidecars are still references.
-        data = data or {'ffprobe': {'audio': []}}
+        data = data or {"ffprobe": {"audio": []}}
     elif sports_event_id:
         # Without this branch the manual sync dialog opened on a sports event
         # with an empty reference list, so the audio track and embedded
@@ -230,117 +289,182 @@ def subtitles_sync_references(subtitles_path, sonarr_episode_id=None, radarr_mov
         # taken a sports_event_id all along; nothing passed one.
         media_data = database.execute(
             scoped(
-                select(TableSportsEvents.path, TableSportsEvents.file_size, TableSportsEvents.file_id,
-                       TableSportsEvents.subtitles, TableSportsEvents.arr_instance_id)
+                select(
+                    TableSportsEvents.path,
+                    TableSportsEvents.file_size,
+                    TableSportsEvents.file_id,
+                    TableSportsEvents.subtitles,
+                    TableSportsEvents.arr_instance_id,
+                )
                 # Joined to an ENABLED sportarr owner, the way
                 # resolve_subtitle_path is: the sports mapping below has no
                 # global fallback and raises for a disabled or missing owner,
                 # and this function has no caller that catches it, so an event
                 # whose instance was disabled answered 500 instead of an empty
                 # reference list.
-                .join(TableArrInstances, TableSportsEvents.arr_instance_id == TableArrInstances.id)
-                .where(TableSportsEvents.id == sports_event_id,
-                       TableArrInstances.kind == 'sportarr',
-                       TableArrInstances.enabled == 1),
-                TableSportsEvents.arr_instance_id, arr_instance_id)) \
-            .first()
+                .join(
+                    TableArrInstances,
+                    TableSportsEvents.arr_instance_id == TableArrInstances.id,
+                )
+                .where(
+                    TableSportsEvents.id == sports_event_id,
+                    TableArrInstances.kind == "sportarr",
+                    TableArrInstances.enabled == 1,
+                ),
+                TableSportsEvents.arr_instance_id,
+                arr_instance_id,
+            )
+        ).first()
 
         if not media_data:
             return references_dict
 
         if arr_instance_id is None:
             arr_instance_id = media_data.arr_instance_id
-        mapped_path = path_mappings.path_replace_instance(media_data.path, arr_instance_id, 'sports')
+        mapped_path = path_mappings.path_replace_instance(
+            media_data.path, arr_instance_id, "sports"
+        )
 
-        data = parse_video_metadata(mapped_path, media_data.file_size, None, None,
-                                    use_cache=True, arr_instance_id=arr_instance_id,
-                                    sports_event_id=sports_event_id)
+        data = parse_video_metadata(
+            mapped_path,
+            media_data.file_size,
+            None,
+            None,
+            use_cache=True,
+            arr_instance_id=arr_instance_id,
+            sports_event_id=sports_event_id,
+        )
     elif sonarr_episode_id:
         media_data = database.execute(
             scoped(
-                select(TableEpisodes.path, TableEpisodes.file_size, TableEpisodes.episode_file_id,
-                       TableEpisodes.subtitles)
-                .where(TableEpisodes.sonarrEpisodeId == sonarr_episode_id),
-                TableEpisodes.arr_instance_id, arr_instance_id)) \
-            .first()
+                select(
+                    TableEpisodes.path,
+                    TableEpisodes.file_size,
+                    TableEpisodes.episode_file_id,
+                    TableEpisodes.subtitles,
+                ).where(TableEpisodes.sonarrEpisodeId == sonarr_episode_id),
+                TableEpisodes.arr_instance_id,
+                arr_instance_id,
+            )
+        ).first()
 
         if not media_data:
             return references_dict
 
         mapped_path = path_mappings.path_replace(media_data.path)
 
-        data = parse_video_metadata(mapped_path, media_data.file_size, media_data.episode_file_id, None,
-                                    use_cache=True, arr_instance_id=arr_instance_id)
+        data = parse_video_metadata(
+            mapped_path,
+            media_data.file_size,
+            media_data.episode_file_id,
+            None,
+            use_cache=True,
+            arr_instance_id=arr_instance_id,
+        )
     elif radarr_movie_id:
         media_data = database.execute(
             scoped(
-                select(TableMovies.path, TableMovies.file_size, TableMovies.movie_file_id, TableMovies.subtitles)
-                .where(TableMovies.radarrId == radarr_movie_id),
-                TableMovies.arr_instance_id, arr_instance_id)) \
-            .first()
+                select(
+                    TableMovies.path,
+                    TableMovies.file_size,
+                    TableMovies.movie_file_id,
+                    TableMovies.subtitles,
+                ).where(TableMovies.radarrId == radarr_movie_id),
+                TableMovies.arr_instance_id,
+                arr_instance_id,
+            )
+        ).first()
 
         if not media_data:
             return references_dict
 
         mapped_path = path_mappings.path_replace_movie(media_data.path)
 
-        data = parse_video_metadata(mapped_path, media_data.file_size, None, media_data.movie_file_id,
-                                    use_cache=True, arr_instance_id=arr_instance_id)
+        data = parse_video_metadata(
+            mapped_path,
+            media_data.file_size,
+            None,
+            media_data.movie_file_id,
+            use_cache=True,
+            arr_instance_id=arr_instance_id,
+        )
 
     if not data:
         return references_dict
 
     cache_provider = None
     if "ffprobe" in data and data["ffprobe"]:
-        cache_provider = 'ffprobe'
-    elif 'mediainfo' in data and data["mediainfo"]:
-        cache_provider = 'mediainfo'
+        cache_provider = "ffprobe"
+    elif "mediainfo" in data and data["mediainfo"]:
+        cache_provider = "mediainfo"
 
     if cache_provider:
-        if 'audio' in data[cache_provider]:
+        if "audio" in data[cache_provider]:
             track_id = 0
             for detected_language in data[cache_provider]["audio"]:
-                name = detected_language.get("name", "").replace("(", "").replace(")", "")
+                name = (
+                    detected_language.get("name", "").replace("(", "").replace(")", "")
+                )
 
                 if "language" not in detected_language:
-                    language = 'Undefined'
+                    language = "Undefined"
                 else:
                     alpha3 = _handle_alpha3(detected_language)
-                    language = language_from_alpha3(alpha3) if alpha3 else 'Undefined'
+                    language = language_from_alpha3(alpha3) if alpha3 else "Undefined"
 
-                references_dict['audio_tracks'].append({'stream': f'a:{track_id}', 'name': name, 'language': language})
+                references_dict["audio_tracks"].append(
+                    {"stream": f"a:{track_id}", "name": name, "language": language}
+                )
 
                 track_id += 1
 
-        if 'subtitle' in data[cache_provider]:
+        if "subtitle" in data[cache_provider]:
             track_id = 0
-            bitmap_subs = ['dvd', 'pgs']
+            bitmap_subs = ["dvd", "pgs"]
             for detected_language in data[cache_provider]["subtitle"]:
-                if any([x in detected_language.get("name", "").lower() for x in bitmap_subs]):
+                if any(
+                    [
+                        x in detected_language.get("name", "").lower()
+                        for x in bitmap_subs
+                    ]
+                ):
                     # skipping bitmap based subtitles
                     track_id += 1
                     continue
 
-                name = detected_language.get("name", "").replace("(", "").replace(")", "")
+                name = (
+                    detected_language.get("name", "").replace("(", "").replace(")", "")
+                )
 
                 if "language" not in detected_language:
-                    language = 'Undefined'
+                    language = "Undefined"
                 else:
                     alpha3 = _handle_alpha3(detected_language)
-                    language = language_from_alpha3(alpha3) if alpha3 else 'Undefined'
+                    language = language_from_alpha3(alpha3) if alpha3 else "Undefined"
 
-                forced = detected_language.get("forced", False) or _title_is_forced(name)
+                forced = detected_language.get("forced", False) or _title_is_forced(
+                    name
+                )
                 hearing_impaired = detected_language.get("hearing_impaired", False)
 
-                references_dict['embedded_subtitles_tracks'].append(
-                    {'stream': f's:{track_id}', 'name': name, 'language': language,  'forced': forced,
-                     'hearing_impaired': hearing_impaired}
+                references_dict["embedded_subtitles_tracks"].append(
+                    {
+                        "stream": f"s:{track_id}",
+                        "name": name,
+                        "language": language,
+                        "forced": forced,
+                        "hearing_impaired": hearing_impaired,
+                    }
                 )
 
                 track_id += 1
 
         if source_item is not None:
-            from media_sources.subtitle_tools import SourceToolError, indexed_sidecar, indexed_subtitles
+            from media_sources.subtitle_tools import (
+                SourceToolError,
+                indexed_sidecar,
+                indexed_subtitles,
+            )
 
             source, item = source_item
             for code, path in indexed_subtitles(item):
@@ -351,10 +475,15 @@ def subtitles_sync_references(subtitles_path, sonarr_episode_id=None, radarr_mov
                 except SourceToolError:
                     continue
                 language = languages_from_colon_seperated_string(code)
-                references_dict['external_subtitles_tracks'].append({
-                    'name': os.path.basename(path), 'path': path, 'language': language['language'],
-                    'forced': language['forced'], 'hearing_impaired': language['hi'],
-                })
+                references_dict["external_subtitles_tracks"].append(
+                    {
+                        "name": os.path.basename(path),
+                        "path": path,
+                        "language": language["language"],
+                        "forced": language["forced"],
+                        "hearing_impaired": language["hi"],
+                    }
+                )
             return references_dict
 
         # The stored subtitle paths are arr-side, the reference handed back to
@@ -363,11 +492,16 @@ def subtitles_sync_references(subtitles_path, sonarr_episode_id=None, radarr_mov
         # made the ternary chain unreadable, and the movie branch had been
         # reversing the path it hands out instead of mapping it to local.
         if sports_event_id:
+
             def to_stored(value):
-                return path_mappings.path_replace_reverse_instance(value, arr_instance_id, 'sports')
+                return path_mappings.path_replace_reverse_instance(
+                    value, arr_instance_id, "sports"
+                )
 
             def to_local(value):
-                return path_mappings.path_replace_instance(value, arr_instance_id, 'sports')
+                return path_mappings.path_replace_instance(
+                    value, arr_instance_id, "sports"
+                )
         elif sonarr_episode_id:
             to_stored = path_mappings.path_replace_reverse
             to_local = path_mappings.path_replace
@@ -384,13 +518,15 @@ def subtitles_sync_references(subtitles_path, sonarr_episode_id=None, radarr_mov
             for subtitles in parsed_subtitles:
                 if subtitles[1] and subtitles[1] != reversed_subtitles_path:
                     language_dict = languages_from_colon_seperated_string(subtitles[0])
-                    references_dict['external_subtitles_tracks'].append({
-                        'name': os.path.basename(subtitles[1]),
-                        'path': to_local(subtitles[1]),
-                        'language': language_dict['language'],
-                        'forced': language_dict['forced'],
-                        'hearing_impaired': language_dict['hi'],
-                    })
+                    references_dict["external_subtitles_tracks"].append(
+                        {
+                            "name": os.path.basename(subtitles[1]),
+                            "path": to_local(subtitles[1]),
+                            "language": language_dict["language"],
+                            "forced": language_dict["forced"],
+                            "hearing_impaired": language_dict["hi"],
+                        }
+                    )
                 else:
                     # excluding subtitles that is going to be synced from the external subtitles list
                     continue
@@ -398,8 +534,16 @@ def subtitles_sync_references(subtitles_path, sonarr_episode_id=None, radarr_mov
     return references_dict
 
 
-def parse_video_metadata(file, file_size, episode_file_id=None, movie_file_id=None, use_cache=True,
-                         arr_instance_id=None, *, sports_event_id=None):
+def parse_video_metadata(
+    file,
+    file_size,
+    episode_file_id=None,
+    movie_file_id=None,
+    use_cache=True,
+    arr_instance_id=None,
+    *,
+    sports_event_id=None,
+):
     """
     This function return the video file properties as parsed by knowit using ffprobe or mediainfo using the cached
     value by default.
@@ -426,9 +570,12 @@ def parse_video_metadata(file, file_size, episode_file_id=None, movie_file_id=No
 
     if sports_event_id is not None:
         if episode_file_id is not None or movie_file_id is not None:
-            raise ValueError('Sports probes cannot include episode or movie file IDs')
+            raise ValueError("Sports probes cannot include episode or movie file IDs")
         from subtitles.indexer.sports import parse_sports_video_metadata
-        return parse_sports_video_metadata(sports_event_id, arr_instance_id, use_cache, file=file)
+
+        return parse_sports_video_metadata(
+            sports_event_id, arr_instance_id, use_cache, file=file
+        )
 
     # Define default data keys value
     data = {
@@ -445,17 +592,23 @@ def parse_video_metadata(file, file_size, episode_file_id=None, movie_file_id=No
         if episode_file_id:
             cache_key = database.execute(
                 scoped(
-                    select(TableEpisodes.ffprobe_cache)
-                    .where(TableEpisodes.episode_file_id == episode_file_id),
-                    TableEpisodes.arr_instance_id, arr_instance_id)) \
-                .first()
+                    select(TableEpisodes.ffprobe_cache).where(
+                        TableEpisodes.episode_file_id == episode_file_id
+                    ),
+                    TableEpisodes.arr_instance_id,
+                    arr_instance_id,
+                )
+            ).first()
         elif movie_file_id:
             cache_key = database.execute(
                 scoped(
-                    select(TableMovies.ffprobe_cache)
-                    .where(TableMovies.movie_file_id == movie_file_id),
-                    TableMovies.arr_instance_id, arr_instance_id)) \
-                .first()
+                    select(TableMovies.ffprobe_cache).where(
+                        TableMovies.movie_file_id == movie_file_id
+                    ),
+                    TableMovies.arr_instance_id,
+                    arr_instance_id,
+                )
+            ).first()
         else:
             cache_key = None
 
@@ -469,8 +622,14 @@ def parse_video_metadata(file, file_size, episode_file_id=None, movie_file_id=No
         else:
             # Check if file size and file id matches and if so, we return the cached value if available for the
             # desired parser
-            if cached_value['file_size'] == file_size and cached_value['file_id'] in [episode_file_id, movie_file_id]:
-                if embedded_subs_parser in cached_value and cached_value[embedded_subs_parser]:
+            if cached_value["file_size"] == file_size and cached_value["file_id"] in [
+                episode_file_id,
+                movie_file_id,
+            ]:
+                if (
+                    embedded_subs_parser in cached_value
+                    and cached_value[embedded_subs_parser]
+                ):
                     return cached_value
                 else:
                     # no valid cache
@@ -483,15 +642,19 @@ def parse_video_metadata(file, file_size, episode_file_id=None, movie_file_id=No
     from utilities.binaries import get_binary
 
     ffprobe_path = mediainfo_path = None
-    if embedded_subs_parser == 'ffprobe':
+    if embedded_subs_parser == "ffprobe":
         ffprobe_path = get_binary("ffprobe")
-    elif embedded_subs_parser == 'mediainfo':
+    elif embedded_subs_parser == "mediainfo":
         mediainfo_path = get_binary("mediainfo")
 
     video_path = file
-    if settings.general.enable_strm_support and file.lower().endswith('.strm') and os.path.exists(file):
+    if (
+        settings.general.enable_strm_support
+        and file.lower().endswith(".strm")
+        and os.path.exists(file)
+    ):
         try:
-            with open(file, 'r') as f:
+            with open(file, "r") as f:
                 content = f.read().strip()
                 if content:
                     video_path = content
@@ -500,34 +663,48 @@ def parse_video_metadata(file, file_size, episode_file_id=None, movie_file_id=No
             logging.exception(f"Failed to read content of .strm file: {file}")  # noqa: G004
 
     # see if file exists (perhaps offline)
-    if not video_path.lower().startswith('http') and not os.path.exists(video_path):
+    if not video_path.lower().startswith("http") and not os.path.exists(video_path):
         logging.error(f'Video file "{video_path}" cannot be found for analysis')  # noqa: G004
         return None
 
     # if we have ffprobe available
     if ffprobe_path:
         try:
-            data["ffprobe"] = know(video_path=video_path, context={"provider": "ffmpeg", "ffmpeg": ffprobe_path})
+            data["ffprobe"] = know(
+                video_path=video_path,
+                context={"provider": "ffmpeg", "ffmpeg": ffprobe_path},
+            )
         except KnowitException as e:
-            logging.error(f"BAZARR ffprobe cannot analyze this video file {file}. Could it be corrupted? {e}")  # noqa: G004
+            logging.error(
+                f"BAZARR ffprobe cannot analyze this video file {file}. Could it be corrupted? {e}"  # noqa: G004
+            )
             return None
     # or if we have mediainfo available
     elif mediainfo_path:
         try:
-            data["mediainfo"] = know(video_path=video_path, context={"provider": "mediainfo", "mediainfo": mediainfo_path})
+            data["mediainfo"] = know(
+                video_path=video_path,
+                context={"provider": "mediainfo", "mediainfo": mediainfo_path},
+            )
         except KnowitException as e:
-            logging.error(f"BAZARR mediainfo cannot analyze this video file {file}. Could it be corrupted? {e}")  # noqa: G004
+            logging.error(
+                f"BAZARR mediainfo cannot analyze this video file {file}. Could it be corrupted? {e}"  # noqa: G004
+            )
             return None
     # else, we warn user of missing binary
     else:
-        logging.error("BAZARR require ffmpeg/ffprobe or mediainfo, please install it and make sure to choose it in "
-                      "Settings-->Subtitles.")
+        logging.error(
+            "BAZARR require ffmpeg/ffprobe or mediainfo, please install it and make sure to choose it in "
+            "Settings-->Subtitles."
+        )
         return None
 
     # knowit answers {} when the selected provider cannot load. That is a read
     # that failed, not a file without tracks, so it is neither cached nor returned.
     if not data[embedded_subs_parser]:
-        logging.error(f"BAZARR {embedded_subs_parser} returned nothing for this video file {file}")  # noqa: G004
+        logging.error(
+            f"BAZARR {embedded_subs_parser} returned nothing for this video file {file}"  # noqa: G004
+        )
         return None
 
     # we write to db the result and return the newly cached ffprobe dict
@@ -537,24 +714,30 @@ def parse_video_metadata(file, file_size, episode_file_id=None, movie_file_id=No
                 update(TableEpisodes)
                 .values(ffprobe_cache=pickle.dumps(data, pickle.HIGHEST_PROTOCOL))
                 .where(TableEpisodes.episode_file_id == episode_file_id),
-                TableEpisodes.arr_instance_id, arr_instance_id))
+                TableEpisodes.arr_instance_id,
+                arr_instance_id,
+            )
+        )
     elif movie_file_id:
         database.execute(
             scoped(
                 update(TableMovies)
                 .values(ffprobe_cache=pickle.dumps(data, pickle.HIGHEST_PROTOCOL))
                 .where(TableMovies.movie_file_id == movie_file_id),
-                TableMovies.arr_instance_id, arr_instance_id))
+                TableMovies.arr_instance_id,
+                arr_instance_id,
+            )
+        )
     return data
 
 
 def languages_from_colon_seperated_string(lang):
-    splitted_language = lang.split(':')
+    splitted_language = lang.split(":")
     language = language_from_alpha2(splitted_language[0])
     forced = hi = False
     if len(splitted_language) > 1:
-        if splitted_language[1] == 'forced':
+        if splitted_language[1] == "forced":
             forced = True
-        elif splitted_language[1] == 'hi':
+        elif splitted_language[1] == "hi":
             hi = True
-    return {'language': language, 'forced': forced, 'hi': hi}
+    return {"language": language, "forced": forced, "hi": hi}

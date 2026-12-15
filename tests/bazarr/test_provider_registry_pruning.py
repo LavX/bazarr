@@ -13,7 +13,7 @@ import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
-CHILD_SCRIPT = '''\
+CHILD_SCRIPT = """\
 import json
 import os
 import sys
@@ -55,10 +55,12 @@ print("__RESULT__" + json.dumps({
     "disabled": list(settings.general.disabled_providers),
     "registration_ok": registration_ok,
 }))
-'''
+"""
 
 
-@pytest.fixture(scope="module", params=[True, False], ids=["registered", "registration_failed"])
+@pytest.fixture(
+    scope="module", params=[True, False], ids=["registered", "registration_failed"]
+)
 def startup_install(request, tmp_path_factory):
     root = tmp_path_factory.mktemp("provider_pruning")
     config_dir = root / "config"
@@ -82,17 +84,19 @@ def startup_install(request, tmp_path_factory):
     script = root / "boot_provider_pruning.py"
     script.write_text(CHILD_SCRIPT, encoding="utf-8")
     env = dict(os.environ)
-    env.update({
-        "BAZARR_REPO_ROOT": str(REPO_ROOT),
-        "BAZARR_CONFIG_DIR": str(root),
-        "BAZARR_DISABLE_PROVIDER_AUTOINSTALL": "true",
-        "BAZARR_VERSION": "test",
-        "NO_CLI": "false",
-        "POSTGRES_ENABLED": "false",
-        "REGISTRATION_OK": str(request.param).lower(),
-        "SZ_USER_AGENT": "test",
-        "PATH": os.pathsep.join([str(stub_bin), env.get("PATH", "")]),
-    })
+    env.update(
+        {
+            "BAZARR_REPO_ROOT": str(REPO_ROOT),
+            "BAZARR_CONFIG_DIR": str(root),
+            "BAZARR_DISABLE_PROVIDER_AUTOINSTALL": "true",
+            "BAZARR_VERSION": "test",
+            "NO_CLI": "false",
+            "POSTGRES_ENABLED": "false",
+            "REGISTRATION_OK": str(request.param).lower(),
+            "SZ_USER_AGENT": "test",
+            "PATH": os.pathsep.join([str(stub_bin), env.get("PATH", "")]),
+        }
+    )
     proc = subprocess.run(
         [sys.executable, str(script), "-c", str(root), "--no-update"],
         cwd=REPO_ROOT,
@@ -105,9 +109,11 @@ def startup_install(request, tmp_path_factory):
     )
     assert proc.returncode == 0, f"stdout:\n{proc.stdout}\nstderr:\n{proc.stderr}"
     marker = "__RESULT__"
-    result_line = next((line for line in proc.stdout.splitlines() if line.startswith(marker)), None)
+    result_line = next(
+        (line for line in proc.stdout.splitlines() if line.startswith(marker)), None
+    )
     assert result_line is not None, f"stdout:\n{proc.stdout}\nstderr:\n{proc.stderr}"
-    result = json.loads(result_line[len(marker):])
+    result = json.loads(result_line[len(marker) :])
     assert result["registration_ok"] is request.param
     saved = yaml.safe_load((config_dir / "config.yaml").read_text(encoding="utf-8"))
     return result, saved["general"], request.param
@@ -115,7 +121,11 @@ def startup_install(request, tmp_path_factory):
 
 def test_startup_prunes_enabled_only_after_registration_succeeds(startup_install):
     result, saved, registration_ok = startup_install
-    expected = ["opensubtitlescom"] if registration_ok else ["opensubtitlescom", "unknown_enabled"]
+    expected = (
+        ["opensubtitlescom"]
+        if registration_ok
+        else ["opensubtitlescom", "unknown_enabled"]
+    )
 
     assert result["enabled"] == expected
     assert saved["enabled_providers"] == expected

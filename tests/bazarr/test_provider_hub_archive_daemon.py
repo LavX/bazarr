@@ -1,5 +1,6 @@
 # coding=utf-8
 """Tests for the native ``(archive, daemon)`` runtime, loopback front, and managed service wiring."""
+
 from __future__ import annotations
 
 import hashlib
@@ -58,7 +59,9 @@ def _stub_script() -> bytes:
     ).encode("utf-8")
 
 
-def _stage_stub_archive(hub_dir, plugin_id="flaresolverr_native", version="3.5.2", plat="linux-x86_64"):
+def _stage_stub_archive(
+    hub_dir, plugin_id="flaresolverr_native", version="3.5.2", plat="linux-x86_64"
+):
     script = _stub_script()
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w:gz") as tar:
@@ -128,7 +131,9 @@ def _stage_stub_archive(hub_dir, plugin_id="flaresolverr_native", version="3.5.2
         def open(self, _req, timeout=None):
             return _MemResp(payload)
 
-    archive_store.download_and_extract(hub_dir, plugin_id, version, plat, asset, opener=_MemOpener())
+    archive_store.download_and_extract(
+        hub_dir, plugin_id, version, plat, asset, opener=_MemOpener()
+    )
     return manifest, parsed, payload
 
 
@@ -155,11 +160,16 @@ def _wait_for(predicate, timeout=10.0):
 
 
 def test_host_prereqs_and_clean_env(tmp_path):
-    archive_daemon.check_flaresolverr_host_prereqs(which=lambda n: "/usr/bin/Xvfb" if n == "Xvfb" else None,
-                                                   platform_name="linux")
-    archive_daemon.check_flaresolverr_host_prereqs(which=lambda _n: None, platform_name="win32")
+    archive_daemon.check_flaresolverr_host_prereqs(
+        which=lambda n: "/usr/bin/Xvfb" if n == "Xvfb" else None, platform_name="linux"
+    )
+    archive_daemon.check_flaresolverr_host_prereqs(
+        which=lambda _n: None, platform_name="win32"
+    )
     with pytest.raises(ArchivePrereqError, match="Xvfb is required"):
-        archive_daemon.check_flaresolverr_host_prereqs(which=lambda _n: None, platform_name="linux")
+        archive_daemon.check_flaresolverr_host_prereqs(
+            which=lambda _n: None, platform_name="linux"
+        )
 
     env = archive_daemon.build_daemon_env(
         "127.0.0.1",
@@ -202,7 +212,9 @@ def test_local_front_enforces_tokens_revokes_and_scrubs():
 
     upstream = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Upstream)
     up_port = upstream.server_address[1]
-    threading.Thread(target=upstream.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
+    threading.Thread(
+        target=upstream.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True
+    ).start()
     front = LocalFrontRuntime("127.0.0.1", up_port)
     front.start()
     try:
@@ -215,14 +227,23 @@ def test_local_front_enforces_tokens_revokes_and_scrubs():
 
         parsed = urllib.parse.urlsplit(url)
         conn = http.client.HTTPConnection(parsed.hostname, parsed.port, timeout=5)
-        conn.request("POST", parsed.path, body=b'{"cmd":"request.get"}', headers={"Content-Type": "application/json"})
+        conn.request(
+            "POST",
+            parsed.path,
+            body=b'{"cmd":"request.get"}',
+            headers={"Content-Type": "application/json"},
+        )
         resp = conn.getresponse()
         assert resp.status == 200
         assert json.loads(resp.read()) == {"solution": {"status": 200}}
         assert received == [("/v1", b'{"cmd":"request.get"}')]
 
         # Wrong token and non-proxy paths are refused with 401.
-        for bad_method, bad_path in (("POST", "/v1"), ("POST", "/l/" + "x" * 43 + "/v1"), ("GET", "/health")):
+        for bad_method, bad_path in (
+            ("POST", "/v1"),
+            ("POST", "/l/" + "x" * 43 + "/v1"),
+            ("GET", "/health"),
+        ):
             conn.request(bad_method, bad_path)
             r = conn.getresponse()
             r.read()
@@ -230,7 +251,12 @@ def test_local_front_enforces_tokens_revokes_and_scrubs():
 
         # Closing the lease revokes the token immediately.
         lease.close()
-        conn.request("POST", parsed.path, body=b"{}", headers={"Content-Type": "application/json"})
+        conn.request(
+            "POST",
+            parsed.path,
+            body=b"{}",
+            headers={"Content-Type": "application/json"},
+        )
         revoked = conn.getresponse()
         revoked.read()
         assert revoked.status == 401
@@ -241,30 +267,38 @@ def test_local_front_enforces_tokens_revokes_and_scrubs():
         upstream.server_close()
 
 
-def test_managed_archive_service_end_to_end_leases_env_and_idle_stop(tmp_path, monkeypatch):
+def test_managed_archive_service_end_to_end_leases_env_and_idle_stop(
+    tmp_path, monkeypatch
+):
     manifest, _parsed, _payload = _stage_stub_archive(tmp_path)
     state_path = tmp_path / "state.json"
     state_path.write_text(
-        json.dumps({
-            "catalog_sources": {"official": {"id": "official", "enabled": True, "trusted": True}},
-            "catalog_entries": {},
-            "installations": {
-                "flaresolverr_native": {
-                    "provider_id": "flaresolverr_native",
-                    "kind": SERVICE,
-                    "name": "FlareSolverr (Native)",
-                    "active_version": "3.5.2",
-                    "state": "active",
-                    "trusted": True,
-                    "enabled": True,
-                    "manifest": manifest,
-                }
-            },
-        }),
+        json.dumps(
+            {
+                "catalog_sources": {
+                    "official": {"id": "official", "enabled": True, "trusted": True}
+                },
+                "catalog_entries": {},
+                "installations": {
+                    "flaresolverr_native": {
+                        "provider_id": "flaresolverr_native",
+                        "kind": SERVICE,
+                        "name": "FlareSolverr (Native)",
+                        "active_version": "3.5.2",
+                        "state": "active",
+                        "trusted": True,
+                        "enabled": True,
+                        "manifest": manifest,
+                    }
+                },
+            }
+        ),
         encoding="utf-8",
     )
     monkeypatch.setenv("BAZARR_PROVIDER_HUB_STATE", str(state_path))
-    monkeypatch.setenv("BAZARR_TEST_SECRET", "do-not-leak-to-daemon")  # pragma: allowlist secret
+    monkeypatch.setenv(
+        "BAZARR_TEST_SECRET", "do-not-leak-to-daemon"
+    )  # pragma: allowlist secret
 
     pool = WorkerPool(PoolLimits())
     try:
@@ -289,14 +323,18 @@ def test_managed_archive_service_end_to_end_leases_env_and_idle_stop(tmp_path, m
             platform_name="linux",
             archive_platform="linux-x86_64",
         )
-        with leases.open_managed(capabilities.FLARESOLVERR, owner="opensubtitles_org") as lease:
+        with leases.open_managed(
+            capabilities.FLARESOLVERR, owner="opensubtitles_org"
+        ) as lease:
             url = lease.url()
             parsed = urllib.parse.urlsplit(url)
             conn = http.client.HTTPConnection(parsed.hostname, parsed.port, timeout=5)
             conn.request(
                 "POST",
                 parsed.path,
-                body=json.dumps({"cmd": "request.get", "url": "https://example.org"}).encode(),
+                body=json.dumps(
+                    {"cmd": "request.get", "url": "https://example.org"}
+                ).encode(),
                 headers={"Content-Type": "application/json"},
             )
             resp = conn.getresponse()
@@ -306,7 +344,10 @@ def test_managed_archive_service_end_to_end_leases_env_and_idle_stop(tmp_path, m
             assert body["echo"]["cmd"] == "request.get"
             assert body["leaked"] == {}
 
-        assert _wait_for(lambda: pool.state("service:flaresolverr_native") is WorkerState.STOPPED, timeout=5.0)
+        assert _wait_for(
+            lambda: pool.state("service:flaresolverr_native") is WorkerState.STOPPED,
+            timeout=5.0,
+        )
 
         # Uninstall cleans up archive tree too.
         managed_services.remove_managed_service("flaresolverr_native")
@@ -317,13 +358,19 @@ def test_managed_archive_service_end_to_end_leases_env_and_idle_stop(tmp_path, m
         pool.close()
 
 
-def test_service_kind_smoke_test_downloads_verifies_and_checks_prereqs(tmp_path, monkeypatch):
+def test_service_kind_smoke_test_downloads_verifies_and_checks_prereqs(
+    tmp_path, monkeypatch
+):
     manifest, _parsed, payload = _stage_stub_archive(tmp_path)
     # Remove staged archive so smoke_test performs a real download_and_extract pass.
     archive_store.remove_plugin_archives(tmp_path, "flaresolverr_native")
 
-    monkeypatch.setattr("provider_hub.compatibility.host_platform", lambda: "linux-x86_64")
-    monkeypatch.setattr(archive_daemon, "check_flaresolverr_host_prereqs", lambda **kw: None)
+    monkeypatch.setattr(
+        "provider_hub.compatibility.host_platform", lambda: "linux-x86_64"
+    )
+    monkeypatch.setattr(
+        archive_daemon, "check_flaresolverr_host_prereqs", lambda **kw: None
+    )
 
     calls = []
 
@@ -353,7 +400,9 @@ def test_service_kind_smoke_test_downloads_verifies_and_checks_prereqs(tmp_path,
     kind = get_kind(SERVICE)
     kind.smoke_test(_Validated(), tmp_path, None)
     assert len(calls) == 1
-    assert archive_store.archive_dir(tmp_path, "flaresolverr_native", "3.5.2", "linux-x86_64").is_dir()
+    assert archive_store.archive_dir(
+        tmp_path, "flaresolverr_native", "3.5.2", "linux-x86_64"
+    ).is_dir()
 
     # Missing Xvfb refuses smoke_test before downloading.
     def fail_prereqs(**kw):

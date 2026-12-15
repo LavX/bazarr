@@ -31,14 +31,25 @@ def harness(monkeypatch):
     progress, statuses = [], []
 
     def status(server):
-        pending = harness.dispatcher.pending.pop(0) if len(harness.dispatcher.pending) > 1 else \
-            harness.dispatcher.pending[0]
+        pending = (
+            harness.dispatcher.pending.pop(0)
+            if len(harness.dispatcher.pending) > 1
+            else harness.dispatcher.pending[0]
+        )
         return {"pending": pending, "state": harness.state, "error_code": harness.error}
 
     fake_queue = SimpleNamespace(
-        update_job_progress=lambda **kwargs: progress.append((kwargs.get("progress_value"),
-                                                              kwargs.get("progress_message"))))
-    harness = SimpleNamespace(progress=progress, statuses=statuses, state="confirmed", error=None, dispatcher=None)
+        update_job_progress=lambda **kwargs: progress.append(
+            (kwargs.get("progress_value"), kwargs.get("progress_message"))
+        )
+    )
+    harness = SimpleNamespace(
+        progress=progress,
+        statuses=statuses,
+        state="confirmed",
+        error=None,
+        dispatcher=None,
+    )
     monkeypatch.setattr(retry_job, "jobs_queue", fake_queue)
     monkeypatch.setattr(retry_job, "get_refresh_status", status)
     monkeypatch.setattr(retry_job, "_get_dispatcher", lambda: harness.dispatcher)
@@ -59,7 +70,9 @@ def test_the_job_reports_how_many_refreshes_it_has_drained(harness):
     assert harness.progress[-1][0] == "max"
 
 
-def test_refreshes_the_destination_could_not_confirm_fail_the_job_with_its_reason(harness, caplog):
+def test_refreshes_the_destination_could_not_confirm_fail_the_job_with_its_reason(
+    harness, caplog
+):
     harness.dispatcher = Dispatcher(total=3, pending_after_looks=[3, 1])
     harness.state, harness.error = "unconfirmed", "timeout"
 
@@ -67,7 +80,9 @@ def test_refreshes_the_destination_could_not_confirm_fail_the_job_with_its_reaso
         harness.retry_job.retry_pending_job("emby-1", "Living room", job_id=4)
 
     assert failure.value.reason == "timeout"
-    assert str(failure.value).startswith("Living room could not confirm every refresh. 2 of 3 were refreshed.")
+    assert str(failure.value).startswith(
+        "Living room could not confirm every refresh. 2 of 3 were refreshed."
+    )
     assert "path mappings" in str(failure.value)
     assert len([r for r in caplog.records if r.levelname == "WARNING"]) == 1
 
@@ -82,7 +97,9 @@ def test_a_known_reason_gets_its_own_advice(harness):
     assert "Move the subtitle there, then retry." in str(failure.value)
 
 
-def test_something_waiting_that_cannot_be_asked_fails_and_nothing_waiting_just_completes(harness):
+def test_something_waiting_that_cannot_be_asked_fails_and_nothing_waiting_just_completes(
+    harness,
+):
     harness.dispatcher = Dispatcher(total=0, pending_after_looks=[2])
     harness.error = "connection_disabled"
     with pytest.raises(JobFailed) as failure:
@@ -92,20 +109,29 @@ def test_something_waiting_that_cannot_be_asked_fails_and_nothing_waiting_just_c
 
     harness.dispatcher = Dispatcher(total=0, pending_after_looks=[0])
     harness.error = None
-    assert harness.retry_job.retry_pending_job("emby-1", "Living room", job_id=4) == {"retried": 0}
+    assert harness.retry_job.retry_pending_job("emby-1", "Living room", job_id=4) == {
+        "retried": 0
+    }
     assert harness.progress[-1] == ("max", "Nothing was waiting for Living room")
 
 
-def test_the_press_is_queued_started_at_once_and_followed_when_pressed_again(monkeypatch):
+def test_the_press_is_queued_started_at_once_and_followed_when_pressed_again(
+    monkeypatch,
+):
     from app import jobs_queue as queue_module
     from media_servers import retry_job
 
-    monkeypatch.setattr(queue_module.JobsQueue, "_flush_progress_loop", lambda self: None)
+    monkeypatch.setattr(
+        queue_module.JobsQueue, "_flush_progress_loop", lambda self: None
+    )
     monkeypatch.setattr(queue_module, "event_stream", lambda **kwargs: None)
     queue = queue_module.JobsQueue()
     started = []
-    monkeypatch.setattr(queue, "force_start_pending_job",
-                        lambda job_id, user_start=False: started.append((job_id, user_start)) or True)
+    monkeypatch.setattr(
+        queue,
+        "force_start_pending_job",
+        lambda job_id, user_start=False: started.append((job_id, user_start)) or True,
+    )
     monkeypatch.setattr(retry_job, "jobs_queue", queue)
 
     class Immediate:
@@ -128,15 +154,25 @@ def test_the_press_is_queued_started_at_once_and_followed_when_pressed_again(mon
     assert job.lane == "user_action"
 
 
-def test_the_route_answers_at_once_with_the_job_and_queues_nothing_when_nothing_waits(monkeypatch):
+def test_the_route_answers_at_once_with_the_job_and_queues_nothing_when_nothing_waits(
+    monkeypatch,
+):
     from api.system import media_server_instances as routes
     from app.process_session import PROCESS_SESSION
 
-    monkeypatch.setattr(routes.service, "get_instance", lambda session, instance_id: ({"name": "Living room"}, 200))
+    monkeypatch.setattr(
+        routes.service,
+        "get_instance",
+        lambda session, instance_id: ({"name": "Living room"}, 200),
+    )
     pending = {"count": 2}
-    monkeypatch.setattr(routes, "get_refresh_status", lambda instance_id: {"pending": pending["count"]})
+    monkeypatch.setattr(
+        routes, "get_refresh_status", lambda instance_id: {"pending": pending["count"]}
+    )
     queued = []
-    monkeypatch.setattr(routes, "queue_retry_pending", lambda *args: queued.append(args) or 31)
+    monkeypatch.setattr(
+        routes, "queue_retry_pending", lambda *args: queued.append(args) or 31
+    )
     resource = routes.MediaServerInstanceRetry
 
     with Flask(__name__).test_request_context("/retry-pending", method="POST"):

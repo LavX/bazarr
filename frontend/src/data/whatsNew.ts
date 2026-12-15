@@ -104,6 +104,43 @@ const clockworkSlides: WhatsNewSlide[] = [
 ];
 
 export const whatsNew: Record<string, WhatsNewSlide[]> = {
+  "2.8.1": [
+    {
+      title: "Managed WhisperAI and GPU containers",
+      body: "WhisperAI moves to Plugin Hub with managed local models (large-v3-turbo, Parakeet TDT v3 and Silero VAD) and optional NVIDIA CUDA or AMD/Intel Vulkan GPU containers. Set per-movie or per-series fallback overrides and optional automatic translation after transcription.",
+      icon: faWandMagicSparkles,
+      cta: { label: "Open Plugin Hub", to: "/plugin-hub" },
+    },
+    {
+      title: "Universal plugins, live Jobs progress and active sandbox",
+      body: "Plugins now declare their own settings pages, and installs, GPU image pulls and model downloads track live progress in Jobs. Python plugin workers run inside an active Landlock sandbox on Linux, and every official catalog plugin carries the Official badge.",
+      icon: faPlug,
+      cta: { label: "Open System Status", to: "/system/status" },
+    },
+    {
+      title: "Full catalog migration and fallback priority",
+      body: "Auto Translate and all remaining legacy subtitle providers now ship through the signed official catalog. Regular subtitle providers run ahead of Auto Translate and WhisperAI by default.",
+      icon: faStore,
+      cta: { label: "Open Providers", to: "/settings/providers" },
+    },
+    {
+      title: "Silo API v2 media server support",
+      body: "Native Silo connections now use Silo API v2 for library listing, catalog lookups, file or subtree scans and ticket-authenticated scan events. Unscoped admin API keys fall back cleanly to direct scan requests.",
+      icon: faServer,
+      cta: { label: "Open Connections", to: "/settings/connections" },
+    },
+    {
+      title: "Phone bottom sheets and iOS polish",
+      body: "Long action menus now open as scrollable bottom sheets on phones instead of clipping off screen. Pages add bottom safe-area spacing, and the iOS status bar stays opaque.",
+      icon: faLayerGroup,
+      cta: { label: "Open your movies", to: "/movies" },
+    },
+    {
+      title: "Python 3.15 runtime and stability fixes",
+      body: "Bazarr+ upgrades to Python 3.15, hashes long cache filenames to prevent search crashes and restores NULL-tag and legacy Excluded language-profile matching. One additive database migration runs automatically on first start; back up your database before upgrading.",
+      icon: faShieldHalved,
+    },
+  ],
   "2.8.0": [
     {
       title: "Watch the Bazarr+ 2.8.0 Cortex preview",

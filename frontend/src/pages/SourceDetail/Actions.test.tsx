@@ -138,6 +138,9 @@ function openPage(
     http.get("/api/sources/groups/7", () =>
       HttpResponse.json({ ...item, id: 7, kind: "show", title: "Folder show" }),
     ),
+    http.get("/api/sources/groups/7/history", () =>
+      HttpResponse.json({ data: [], total: 0 }),
+    ),
     http.get("/api/sources/items", () =>
       HttpResponse.json({ data: [item], total: 1 }),
     ),

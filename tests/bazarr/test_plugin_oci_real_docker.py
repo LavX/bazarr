@@ -14,12 +14,17 @@ The first test is read-only. The lifecycle test pulls that image if it is missin
 network and one container on it, starts it and removes both again, even when an assert fails. Every name carries
 a random id, so it can only ever touch what it made.
 """
+
 import os
 import secrets
 
 import pytest
 
-from provider_hub.runtime.docker_api import DockerClient, DockerNotFound, endpoint_from_env
+from provider_hub.runtime.docker_api import (
+    DockerClient,
+    DockerNotFound,
+    endpoint_from_env,
+)
 from provider_hub.runtime.oci import ContainerSpec, container_config
 
 ENABLED = os.environ.get("BAZARR_REAL_DOCKER_TEST") == "1"
@@ -27,16 +32,26 @@ ENDPOINT = endpoint_from_env(os.environ) if ENABLED else None
 IMAGE_REF = os.environ.get("BAZARR_REAL_DOCKER_IMAGE", "")
 
 needs_daemon = pytest.mark.skipif(
-    ENDPOINT is None, reason="set BAZARR_REAL_DOCKER_TEST=1 with a Docker socket or DOCKER_HOST to run this")
+    ENDPOINT is None,
+    reason="set BAZARR_REAL_DOCKER_TEST=1 with a Docker socket or DOCKER_HOST to run this",
+)
 needs_image = pytest.mark.skipif(
-    "@sha256:" not in IMAGE_REF, reason="set BAZARR_REAL_DOCKER_IMAGE to name@sha256:<index digest> to run this")
+    "@sha256:" not in IMAGE_REF,
+    reason="set BAZARR_REAL_DOCKER_IMAGE to name@sha256:<index digest> to run this",
+)
 
 
 def lifecycle_spec(image, digest):
     """The spec the lifecycle test runs: small enough for a 64 MiB container."""
-    return ContainerSpec(plugin_id="realtest", image=image, index_digest=digest, port=8191,
-                         memory_bytes=64 * 1024 * 1024, shm_bytes=8 * 1024 * 1024,
-                         tmpfs=(("/tmp", 8 * 1024 * 1024),))
+    return ContainerSpec(
+        plugin_id="realtest",
+        image=image,
+        index_digest=digest,
+        port=8191,
+        memory_bytes=64 * 1024 * 1024,
+        shm_bytes=8 * 1024 * 1024,
+        tmpfs=(("/tmp", 8 * 1024 * 1024),),
+    )
 
 
 def test_the_lifecycle_test_builds_a_valid_spec_and_a_body_the_client_accepts():
@@ -44,11 +59,19 @@ def test_the_lifecycle_test_builds_a_valid_spec_and_a_body_the_client_accepts():
     from provider_hub.runtime.docker_api import check_create_body
 
     spec = lifecycle_spec("docker.io/library/busybox", "sha256:" + "ab" * 32)
-    body = container_config(spec, owner_id="0123456789abcdef", network="bazarr-plus-realtest-x", network_id="n" * 64)
+    body = container_config(
+        spec,
+        owner_id="0123456789abcdef",
+        network="bazarr-plus-realtest-x",
+        network_id="n" * 64,
+    )
     body["Cmd"] = ["sleep", "30"]
 
     check_create_body(body)
-    assert body["HostConfig"]["Memory"] == 64 * 1024 * 1024 and body["HostConfig"]["ShmSize"] == 8 * 1024 * 1024
+    assert (
+        body["HostConfig"]["Memory"] == 64 * 1024 * 1024
+        and body["HostConfig"]["ShmSize"] == 8 * 1024 * 1024
+    )
 
 
 @needs_daemon
@@ -58,8 +81,16 @@ def test_a_real_daemon_answers_the_ping_and_a_label_query_that_matches_nothing()
     version = client.ping()
 
     assert version >= "1.41"
-    assert client.list_containers(labels={"bazarr-plus.real-docker-test": "matches-nothing"}) == []
-    assert client.list_networks(labels={"bazarr-plus.real-docker-test": "matches-nothing"}) == []
+    assert (
+        client.list_containers(
+            labels={"bazarr-plus.real-docker-test": "matches-nothing"}
+        )
+        == []
+    )
+    assert (
+        client.list_networks(labels={"bazarr-plus.real-docker-test": "matches-nothing"})
+        == []
+    )
 
 
 @needs_daemon
@@ -79,7 +110,9 @@ def test_a_real_daemon_stores_the_network_id_as_sent_and_fills_it_in_at_start():
     try:
         client.pull_image(image, digest)
         network_id = client.create_network(network_name, labels=labels)
-        body = container_config(spec, owner_id=owner, network=network_name, network_id=network_id)
+        body = container_config(
+            spec, owner_id=owner, network=network_name, network_id=network_id
+        )
         body["Cmd"] = ["sleep", "30"]
         body["Labels"].update(labels)
         container_id, _warnings = client.create_container(container_name, body)
@@ -89,7 +122,10 @@ def test_a_real_daemon_stores_the_network_id_as_sent_and_fills_it_in_at_start():
         # Stored as sent at create: the id we sent (or empty), never another network's, and no address yet.
         assert entry["NetworkID"] in ("", network_id)
         assert not entry.get("IPAddress")
-        assert before["HostConfig"]["Privileged"] is False and not before["HostConfig"]["PortBindings"]
+        assert (
+            before["HostConfig"]["Privileged"] is False
+            and not before["HostConfig"]["PortBindings"]
+        )
 
         client.start_container(container_id)
         after = client.inspect_container(container_id)
@@ -126,7 +162,10 @@ def test_a_real_daemon_takes_a_second_network_before_the_start_and_keeps_an_inte
     owner = secrets.token_hex(8)
     labels = {"bazarr-plus.real-docker-test": suffix}
     spec = lifecycle_spec(image, digest)
-    name_a, name_b = f"bazarr-plus-realtest-{suffix}-a", f"bazarr-plus-realtest-{suffix}-b"
+    name_a, name_b = (
+        f"bazarr-plus-realtest-{suffix}-a",
+        f"bazarr-plus-realtest-{suffix}-b",
+    )
     container_name = f"bazarr-plus-realtest-{suffix}-c"
     net_a = net_b = container_id = None
     try:
@@ -135,7 +174,9 @@ def test_a_real_daemon_takes_a_second_network_before_the_start_and_keeps_an_inte
         net_b = client.create_network(name_b, labels=labels)
         assert client.inspect_network(net_a)["Internal"] is True
         assert client.inspect_network(net_b)["Internal"] is False
-        body = container_config(spec, owner_id=owner, network=name_a, network_id=net_a, aliases=())
+        body = container_config(
+            spec, owner_id=owner, network=name_a, network_id=net_a, aliases=()
+        )
         body["Cmd"] = ["sleep", "30"]
         body["Labels"].update(labels)
         container_id, _warnings = client.create_container(container_name, body)
@@ -145,12 +186,19 @@ def test_a_real_daemon_takes_a_second_network_before_the_start_and_keeps_an_inte
 
         attached = client.inspect_container(container_id)["NetworkSettings"]["Networks"]
         assert set(attached) == {name_a, name_b}
-        assert attached[name_a]["NetworkID"] == net_a and attached[name_b]["NetworkID"] == net_b
+        assert (
+            attached[name_a]["NetworkID"] == net_a
+            and attached[name_b]["NetworkID"] == net_b
+        )
         for name, network in ((name_a, net_a), (name_b, net_b)):
             subnet = client.inspect_network(network)["IPAM"]["Config"][0]["Subnet"]
-            assert ipaddress.ip_address(attached[name]["IPAddress"]) in ipaddress.ip_network(subnet)
-        assert client.inspect_network(net_a)["IPAM"]["Config"][0]["Subnet"] != \
-            client.inspect_network(net_b)["IPAM"]["Config"][0]["Subnet"]
+            assert ipaddress.ip_address(
+                attached[name]["IPAddress"]
+            ) in ipaddress.ip_network(subnet)
+        assert (
+            client.inspect_network(net_a)["IPAM"]["Config"][0]["Subnet"]
+            != client.inspect_network(net_b)["IPAM"]["Config"][0]["Subnet"]
+        )
     finally:
         if container_id is not None:
             try:

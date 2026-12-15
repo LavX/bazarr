@@ -1,11 +1,20 @@
 """Connection snapshots and cancellation shared by sports readers."""
+
 import logging
 import time
 from contextlib import contextmanager
 from threading import Lock, RLock
 
-CONNECTION_FIELDS = ('ip', 'port', 'base_url', 'ssl', 'verify_ssl', 'api_key',
-                     'http_timeout', 'path_mappings')
+CONNECTION_FIELDS = (
+    "ip",
+    "port",
+    "base_url",
+    "ssl",
+    "verify_ssl",
+    "api_key",
+    "http_timeout",
+    "path_mappings",
+)
 _locks = {}
 _waiting = {}
 _guard = Lock()
@@ -26,7 +35,7 @@ class SportsSyncBusy(RuntimeError):
 
 def check_cancelled(cancel):
     if cancel is not None and cancel.is_set():
-        raise ValueError('Sportarr synchronization stopped')
+        raise ValueError("Sportarr synchronization stopped")
 
 
 def sync_waiting(owner):
@@ -62,15 +71,21 @@ def owner_sync_lock(owner, cancel=None, timeout=None, count_waiter=True):
                 with _guard:
                     _waiting[owner] = _waiting.get(owner, 0) + 1
                 counted = True
-                logging.debug('Waiting for the Sportarr sync lock on instance %s.', owner)
+                logging.debug(
+                    "Waiting for the Sportarr sync lock on instance %s.", owner
+                )
             else:
-                logging.debug('The Sports recording index is waiting for the Sportarr sync lock on '
-                              'instance %s.', owner)
+                logging.debug(
+                    "The Sports recording index is waiting for the Sportarr sync lock on "
+                    "instance %s.",
+                    owner,
+                )
             while not lock.acquire(timeout=0.1):
                 check_cancelled(cancel)
                 if deadline is not None and time.monotonic() >= deadline:
                     raise SportsSyncBusy(
-                        f'A Sportarr synchronization is already running for instance {owner}')
+                        f"A Sportarr synchronization is already running for instance {owner}"
+                    )
     finally:
         if counted:
             with _guard:
@@ -87,8 +102,9 @@ def owner_sync_lock(owner, cancel=None, timeout=None, count_waiter=True):
 
 def revalidate(session, owner, expected, cancel=None):
     from sportarr.sync.leagues import require_sportarr
+
     check_cancelled(cancel)
     instance = require_sportarr(session, owner)
     if connection_identity(instance) != expected:
-        raise ValueError('Sportarr connection changed during synchronization')
+        raise ValueError("Sportarr connection changed during synchronization")
     return instance

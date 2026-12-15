@@ -20,10 +20,15 @@ def _resolve_episode_owner_row(sonarr_episode_id, arr_instance_id):
     the DEFAULT instance's row and log a warning. Single-instance installs (one
     matching row) behave identically to the old code.
     """
-    rows = database.execute(scoped(
-        select(TableEpisodes.arr_instance_id, TableEpisodes.id, TableEpisodes.series_id)
-        .where(TableEpisodes.sonarrEpisodeId == sonarr_episode_id),
-        TableEpisodes.arr_instance_id, arr_instance_id)).all()
+    rows = database.execute(
+        scoped(
+            select(
+                TableEpisodes.arr_instance_id, TableEpisodes.id, TableEpisodes.series_id
+            ).where(TableEpisodes.sonarrEpisodeId == sonarr_episode_id),
+            TableEpisodes.arr_instance_id,
+            arr_instance_id,
+        )
+    ).all()
     if not rows:
         return None
     if len(rows) == 1 or arr_instance_id is not None:
@@ -32,14 +37,25 @@ def _resolve_episode_owner_row(sonarr_episode_id, arr_instance_id):
     default_id = default_instance_id(database, "sonarr")
     preferred = next((r for r in rows if r.arr_instance_id == default_id), None)
     logging.warning(
-        'BAZARR sonarrEpisodeId %s collides across %s instances and no arr_instance_id was given; '
-        'stamping history on the %s instance.', sonarr_episode_id, len(rows),
-        'default' if preferred is not None else 'first-matching')
+        "BAZARR sonarrEpisodeId %s collides across %s instances and no arr_instance_id was given; "
+        "stamping history on the %s instance.",
+        sonarr_episode_id,
+        len(rows),
+        "default" if preferred is not None else "first-matching",
+    )
     return preferred if preferred is not None else rows[0]
 
 
-def history_log(action, sonarr_series_id, sonarr_episode_id, result, fake_provider=None, fake_score=None,
-                upgraded_from_id=None, arr_instance_id=None):
+def history_log(
+    action,
+    sonarr_series_id,
+    sonarr_episode_id,
+    result,
+    fake_provider=None,
+    fake_score=None,
+    upgraded_from_id=None,
+    arr_instance_id=None,
+):
     description = result.message
     video_path = result.path
     language = result.language_code
@@ -49,7 +65,11 @@ def history_log(action, sonarr_series_id, sonarr_episode_id, result, fake_provid
     subtitles_path = result.subs_path
     matched = result.matched
     not_matched = result.not_matched
-    ai_translated = (getattr(result, 'ai_translated', False) is True) if action in (1, 2, 3) else None
+    ai_translated = (
+        (getattr(result, "ai_translated", False) is True)
+        if action in (1, 2, 3)
+        else None
+    )
 
     values = dict(
         action=action,
@@ -62,7 +82,9 @@ def history_log(action, sonarr_series_id, sonarr_episode_id, result, fake_provid
         provider=provider,
         ai_translated=ai_translated,
         score=score,
-        score_out_of=MAX_SCORES['episode'] if score or (ai_translated is True and score == 0) else None,
+        score_out_of=MAX_SCORES["episode"]
+        if score or (ai_translated is True and score == 0)
+        else None,
         subs_id=subs_id,
         subtitles_path=subtitles_path,
         matched=str(matched) if matched else None,
@@ -71,31 +93,35 @@ def history_log(action, sonarr_series_id, sonarr_episode_id, result, fake_provid
     )
 
     if arr_instance_id is not None:
-        values['arr_instance_id'] = arr_instance_id
+        values["arr_instance_id"] = arr_instance_id
 
     # Resolve local refs when the episode is available. A missing episode must
     # not discard an owner supplied by the caller.
     if sonarr_episode_id is not None:
         ep = _resolve_episode_owner_row(sonarr_episode_id, arr_instance_id)
         if ep is not None:
-            owner = arr_instance_id if arr_instance_id is not None else ep.arr_instance_id
+            owner = (
+                arr_instance_id if arr_instance_id is not None else ep.arr_instance_id
+            )
             if owner is not None:
-                values['arr_instance_id'] = owner
+                values["arr_instance_id"] = owner
             if ep.id is not None:
-                values['episode_id'] = ep.id
+                values["episode_id"] = ep.id
             if ep.series_id is not None:
-                values['series_id'] = ep.series_id
+                values["series_id"] = ep.series_id
 
-    if values.get('arr_instance_id') is None:
+    if values.get("arr_instance_id") is None:
         logging.warning(
-            'BAZARR skipping episode history insert: unable to resolve owning instance '
-            'for sonarrEpisodeId %s', sonarr_episode_id)
+            "BAZARR skipping episode history insert: unable to resolve owning instance "
+            "for sonarrEpisodeId %s",
+            sonarr_episode_id,
+        )
         return
 
     database.execute(insert(TableHistory).values(**values))
     # Preserve the general history event, with the local owner for scoped score
     # refreshes. Missing media has no detail page to refresh.
-    if values.get('series_id') is not None:
-        event_stream(type='episode-history', payload=values['series_id'])
+    if values.get("series_id") is not None:
+        event_stream(type="episode-history", payload=values["series_id"])
     else:
-        event_stream(type='episode-history')
+        event_stream(type="episode-history")

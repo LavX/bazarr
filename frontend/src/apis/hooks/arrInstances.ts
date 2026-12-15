@@ -136,13 +136,6 @@ export function useArrInstanceLabels(kind: ArrKind) {
   }, [data, kind]);
 }
 
-export function useArrInstance(id: number) {
-  return useQuery({
-    queryKey: [...arrKey, id],
-    queryFn: () => api.arrInstances.getOne(id),
-  });
-}
-
 // A caller that shows a failure next to the control that caused it says so,
 // and neither this hook's toast nor the API client's "Error <code>" one is
 // shown: the wizard's arr step had both, and the toast was the one drawn
@@ -165,7 +158,7 @@ export function useCreateArrInstance({
         color: "green",
         message: `Instance "${created.name}" created`,
       });
-      client.invalidateQueries({ queryKey: arrKey });
+      void client.invalidateQueries({ queryKey: arrKey });
     },
     onError: (error) => {
       if (inlineErrors) {
@@ -354,9 +347,9 @@ export function useApplyArrInstanceDefaultProfile() {
                 result.updated === 1 ? "" : "s"
               }`,
       });
-      client.invalidateQueries({ queryKey: [QueryKeys.Series] });
-      client.invalidateQueries({ queryKey: [QueryKeys.Movies] });
-      client.invalidateQueries({ queryKey: [QueryKeys.Sports] });
+      void client.invalidateQueries({ queryKey: [QueryKeys.Series] });
+      void client.invalidateQueries({ queryKey: [QueryKeys.Movies] });
+      void client.invalidateQueries({ queryKey: [QueryKeys.Sports] });
     },
     onError: (error) =>
       showNotification({

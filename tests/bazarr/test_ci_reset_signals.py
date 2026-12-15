@@ -43,6 +43,10 @@ def test_the_probe_sees_ignored_signals_without_the_helper():
         "for n in ('SIGHUP', 'SIGINT')))"
     )
     result = subprocess.run(
-        [sys.executable, "-c", probe], preexec_fn=_ignore_all, capture_output=True, text=True, check=True
+        [sys.executable, "-c", probe],
+        preexec_fn=_ignore_all,
+        capture_output=True,
+        text=True,
+        check=True,
     )
     assert result.stdout.strip() == "True,True"

@@ -155,7 +155,9 @@ def test_sonarr_signalr_start_retries_when_the_arr_refuses_the_connection(monkey
     client = signalr_client.SonarrSignalrClient()
 
     monkeypatch.setattr(signalr_client.get_sonarr_info, "version", lambda: "4.0.0")
-    monkeypatch.setattr(signalr_client.get_sonarr_info, "supports_signalr_core", lambda: True)
+    monkeypatch.setattr(
+        signalr_client.get_sonarr_info, "supports_signalr_core", lambda: True
+    )
     sleep_calls = _fake_sleep(monkeypatch)
 
     def configure():
@@ -193,7 +195,9 @@ def test_sonarr_signalr_start_handles_missing_transport_before_first_start(monke
     client = signalr_client.SonarrSignalrClient()
 
     monkeypatch.setattr(signalr_client.get_sonarr_info, "version", lambda: "4.0.0")
-    monkeypatch.setattr(signalr_client.get_sonarr_info, "supports_signalr_core", lambda: True)
+    monkeypatch.setattr(
+        signalr_client.get_sonarr_info, "supports_signalr_core", lambda: True
+    )
 
     def configure():
         client.connection = connection
@@ -211,8 +215,12 @@ def test_sonarr_signalr_start_waits_when_version_is_temporarily_unknown(monkeypa
     client = signalr_client.SonarrSignalrClient()
     versions = iter(["unknown", "4.0.0"])
 
-    monkeypatch.setattr(signalr_client.get_sonarr_info, "version", lambda: next(versions))
-    monkeypatch.setattr(signalr_client.get_sonarr_info, "supports_signalr_core", lambda: True)
+    monkeypatch.setattr(
+        signalr_client.get_sonarr_info, "version", lambda: next(versions)
+    )
+    monkeypatch.setattr(
+        signalr_client.get_sonarr_info, "supports_signalr_core", lambda: True
+    )
     sleep_calls = _fake_sleep(monkeypatch)
 
     def configure():
@@ -232,9 +240,17 @@ def test_sonarr_signalr_start_disables_known_unsupported_version(monkeypatch):
     events = []
 
     monkeypatch.setattr(signalr_client.get_sonarr_info, "version", lambda: "3.0.0")
-    monkeypatch.setattr(signalr_client.get_sonarr_info, "supports_signalr_core", lambda: False)
-    monkeypatch.setattr(signalr_client, "event_stream", lambda **kwargs: events.append(kwargs))
-    monkeypatch.setattr(client, "configure", lambda: (_ for _ in ()).throw(AssertionError("configure called")))
+    monkeypatch.setattr(
+        signalr_client.get_sonarr_info, "supports_signalr_core", lambda: False
+    )
+    monkeypatch.setattr(
+        signalr_client, "event_stream", lambda **kwargs: events.append(kwargs)
+    )
+    monkeypatch.setattr(
+        client,
+        "configure",
+        lambda: (_ for _ in ()).throw(AssertionError("configure called")),
+    )
 
     client.start()
 
@@ -258,7 +274,9 @@ def test_radarr_signalr_start_handles_missing_transport_before_first_start(monke
 
 
 @_CLIENT_CLASSES
-def test_signalr_start_stops_retrying_once_the_client_is_stopped(monkeypatch, client_cls):
+def test_signalr_start_stops_retrying_once_the_client_is_stopped(
+    monkeypatch, client_cls
+):
     connection = _AlwaysRefusedConnection()
     client = _client(monkeypatch, client_cls, connection)
     sleep_calls = _fake_sleep(monkeypatch, on_sleep=lambda: client.stop())
@@ -273,7 +291,11 @@ def test_sonarr_version_probe_stops_retrying_once_the_client_is_stopped(monkeypa
     client = signalr_client.SonarrSignalrClient()
 
     monkeypatch.setattr(signalr_client.get_sonarr_info, "version", lambda: "unknown")
-    monkeypatch.setattr(client, "configure", lambda: (_ for _ in ()).throw(AssertionError("configure called")))
+    monkeypatch.setattr(
+        client,
+        "configure",
+        lambda: (_ for _ in ()).throw(AssertionError("configure called")),
+    )
     sleep_calls = _fake_sleep(monkeypatch, on_sleep=lambda: client.stop())
 
     client.start()
@@ -298,7 +320,9 @@ def test_signalr_start_retries_after_the_websocket_is_refused(monkeypatch, clien
 
 
 @_CLIENT_CLASSES
-def test_signalr_start_survives_handshake_and_negotiation_errors(monkeypatch, client_cls):
+def test_signalr_start_survives_handshake_and_negotiation_errors(
+    monkeypatch, client_cls
+):
     connection = _FailingThenConnectingConnection(
         SocketHandshakeError("Handshake failed: HTTP/1.1 502 Bad Gateway"),
         json.JSONDecodeError("Expecting value", "<html>proxy error</html>", 0),
@@ -314,10 +338,14 @@ def test_signalr_start_survives_handshake_and_negotiation_errors(monkeypatch, cl
 
 
 @_CLIENT_CLASSES
-def test_signalr_start_failure_log_leaves_out_the_api_key(monkeypatch, caplog, client_cls):
+def test_signalr_start_failure_log_leaves_out_the_api_key(
+    monkeypatch, caplog, client_cls
+):
     connection = _FailingThenConnectingConnection(
-        SocketHandshakeError("Handshake failed: HTTP/1.1 400 Bad Request\r\nContent-Length: 70\r\n\r\n"
-                             "GET /signalr/messages?access_token=s3cr3tkey&id=1 was rejected"),
+        SocketHandshakeError(
+            "Handshake failed: HTTP/1.1 400 Bad Request\r\nContent-Length: 70\r\n\r\n"
+            "GET /signalr/messages?access_token=s3cr3tkey&id=1 was rejected"
+        ),
     )
     client = _client(monkeypatch, client_cls, connection)
     _fake_sleep(monkeypatch)
@@ -325,7 +353,11 @@ def test_signalr_start_failure_log_leaves_out_the_api_key(monkeypatch, caplog, c
     with caplog.at_level(logging.DEBUG):
         client.start()
 
-    failures = [record.getMessage() for record in caplog.records if "SocketHandshakeError" in record.getMessage()]
+    failures = [
+        record.getMessage()
+        for record in caplog.records
+        if "SocketHandshakeError" in record.getMessage()
+    ]
     assert len(failures) == 1
     assert "s3cr3tkey" not in caplog.text
     # One record per line in the log file, even for a raw HTTP response.
@@ -339,15 +371,23 @@ def _refused():
 def _bad_gateway(date):
     # A refused upgrade carries the raw response, and its Date header differs
     # on every attempt.
-    return SocketHandshakeError(f"Handshake failed: HTTP/1.1 502 Bad Gateway\r\nDate: {date}\r\n\r\n")
+    return SocketHandshakeError(
+        f"Handshake failed: HTTP/1.1 502 Bad Gateway\r\nDate: {date}\r\n\r\n"
+    )
 
 
 def _start_failure_levels(caplog):
-    return [record.levelno for record in caplog.records if "cannot connect" in record.getMessage()]
+    return [
+        record.levelno
+        for record in caplog.records
+        if "cannot connect" in record.getMessage()
+    ]
 
 
 @_CLIENT_CLASSES
-def test_signalr_start_warns_once_for_each_distinct_failure(monkeypatch, caplog, client_cls):
+def test_signalr_start_warns_once_for_each_distinct_failure(
+    monkeypatch, caplog, client_cls
+):
     """At the default log level a feed that cannot connect has to say why, but
     not every 5 seconds while the same failure repeats."""
     connection = _FailingThenConnectingConnection(
@@ -365,12 +405,18 @@ def test_signalr_start_warns_once_for_each_distinct_failure(monkeypatch, caplog,
 
     assert connection.starts == 6
     assert _start_failure_levels(caplog) == [
-        logging.WARNING, logging.DEBUG, logging.WARNING, logging.DEBUG, logging.WARNING,
+        logging.WARNING,
+        logging.DEBUG,
+        logging.WARNING,
+        logging.DEBUG,
+        logging.WARNING,
     ]
 
 
 @_CLIENT_CLASSES
-def test_signalr_start_warns_again_when_a_new_start_fails(monkeypatch, caplog, client_cls):
+def test_signalr_start_warns_again_when_a_new_start_fails(
+    monkeypatch, caplog, client_cls
+):
     connection = _FailingThenConnectingConnection(_refused())
     client = _client(monkeypatch, client_cls, connection)
     _fake_sleep(monkeypatch)
@@ -389,8 +435,11 @@ def test_signalr_start_gives_up_when_its_instance_is_deleted(monkeypatch, client
     connection = _AlwaysRefusedConnection()
     client = _client(monkeypatch, client_cls, connection, arr_instance_id=3)
     present = iter([True, False])
-    monkeypatch.setattr(signalr_client, "client_for_instance",
-                        lambda db, instance_id: object() if next(present) else None)
+    monkeypatch.setattr(
+        signalr_client,
+        "client_for_instance",
+        lambda db, instance_id: object() if next(present) else None,
+    )
     sleep_calls = _fake_sleep(monkeypatch)
     client.connected = True
 
@@ -402,13 +451,21 @@ def test_signalr_start_gives_up_when_its_instance_is_deleted(monkeypatch, client
 
 
 @_CLIENT_CLASSES
-def test_configuring_a_deleted_instance_returns_no_connection_and_touches_nothing(monkeypatch, client_cls):
+def test_configuring_a_deleted_instance_returns_no_connection_and_touches_nothing(
+    monkeypatch, client_cls
+):
     connection = _FakeConnection()
     client = client_cls(7)
     client.connection = connection
-    monkeypatch.setattr(signalr_client, "client_for_instance", lambda db, instance_id: None)
+    monkeypatch.setattr(
+        signalr_client, "client_for_instance", lambda db, instance_id: None
+    )
     built = []
-    monkeypatch.setattr(signalr_client, "build_signalr_connection", lambda url, headers: built.append(url))
+    monkeypatch.setattr(
+        signalr_client,
+        "build_signalr_connection",
+        lambda url, headers: built.append(url),
+    )
 
     assert client._configure_if_current(client._begin_generation()) is None
 
@@ -418,7 +475,9 @@ def test_configuring_a_deleted_instance_returns_no_connection_and_touches_nothin
 
 
 @_CLIENT_CLASSES
-def test_signalr_client_stopped_while_connecting_closes_that_connection(monkeypatch, client_cls):
+def test_signalr_client_stopped_while_connecting_closes_that_connection(
+    monkeypatch, client_cls
+):
     """A stop() that lands while start() is still negotiating must not leave
     the connection it was racing running unowned."""
 
@@ -471,14 +530,22 @@ def _configured_client(monkeypatch, client_cls, *connections):
     if client_cls is signalr_client.SonarrSignalrClient:
         monkeypatch.setattr(client, "_support_state", lambda: (True, "4.0.0"))
     arr = types.SimpleNamespace(base_url=lambda: "http://arr:8989", api_key="key")
-    monkeypatch.setattr(signalr_client, "client_for_instance", lambda db, instance_id: arr)
+    monkeypatch.setattr(
+        signalr_client, "client_for_instance", lambda db, instance_id: arr
+    )
     built = iter(connections)
-    monkeypatch.setattr(signalr_client, "build_signalr_connection", lambda url, headers: next(built))
+    monkeypatch.setattr(
+        signalr_client, "build_signalr_connection", lambda url, headers: next(built)
+    )
     monkeypatch.setattr(signalr_client, "event_stream", lambda **kwargs: None)
     monkeypatch.setattr(signalr_client.settings.sonarr, "series_sync_on_live", True)
     monkeypatch.setattr(signalr_client.settings.radarr, "movies_sync_on_live", True)
     sync_jobs = []
-    monkeypatch.setattr(signalr_client.scheduler, "execute_job_now", lambda taskid=None: sync_jobs.append(taskid))
+    monkeypatch.setattr(
+        signalr_client.scheduler,
+        "execute_job_now",
+        lambda taskid=None: sync_jobs.append(taskid),
+    )
     return client, sync_jobs
 
 
@@ -538,7 +605,9 @@ def test_signalr_connection_opening_marks_the_client_connected(monkeypatch, clie
 
 
 @_CLIENT_CLASSES
-def test_signalr_connection_opening_after_a_stop_leaves_the_client_disconnected(monkeypatch, client_cls):
+def test_signalr_connection_opening_after_a_stop_leaves_the_client_disconnected(
+    monkeypatch, client_cls
+):
     """Turning the integration off stops the client while a handshake may still
     be in flight. That handshake finishing afterwards must not mark the stopped
     client connected or trigger a sync."""
@@ -559,7 +628,9 @@ def test_signalr_connection_opening_after_a_stop_leaves_the_client_disconnected(
 
 
 @_CLIENT_CLASSES
-def test_signalr_callbacks_from_a_replaced_connection_are_ignored(monkeypatch, client_cls):
+def test_signalr_callbacks_from_a_replaced_connection_are_ignored(
+    monkeypatch, client_cls
+):
     first = _CallbackConnection()
     second = _CallbackConnection()
     client, sync_jobs = _configured_client(monkeypatch, client_cls, first, second)
@@ -606,7 +677,9 @@ def test_signalr_automatic_reconnect_restores_connected_state(monkeypatch, clien
     ],
     ids=["sonarr", "radarr"],
 )
-def test_signalr_automatic_reconnect_skips_the_full_sync(monkeypatch, client_cls, taskid):
+def test_signalr_automatic_reconnect_skips_the_full_sync(
+    monkeypatch, client_cls, taskid
+):
     """A reconnect restores the connected state without queuing another full
     sync. An enabled instance's scheduled sync reconciles the changes it
     covers, unless its interval is set to Manually."""
@@ -651,7 +724,8 @@ def test_signalr_first_connect_after_a_restart_still_syncs(monkeypatch, client_c
     ids=["sonarr", "radarr"],
 )
 def test_an_automatic_reconnect_skips_the_full_sync_and_a_restart_runs_it_again(
-        monkeypatch, client_cls, kind, taskid):
+    monkeypatch, client_cls, kind, taskid
+):
     """The on_reconnect and on_open callbacks of an automatic reconnect restore
     the connected state without a full sync. A restart builds a new feed, and
     its first connect runs the full sync again."""
@@ -676,7 +750,9 @@ def test_an_automatic_reconnect_skips_the_full_sync_and_a_restart_runs_it_again(
 
 
 @_CLIENT_CLASSES
-def test_signalr_reconnect_that_fails_keeps_the_client_disconnected(monkeypatch, client_cls):
+def test_signalr_reconnect_that_fails_keeps_the_client_disconnected(
+    monkeypatch, client_cls
+):
     """A reconnect that never reaches the open callback leaves the client
     disconnected and triggers no sync."""
     connection = _ReconnectingTransportConnection()
@@ -699,7 +775,9 @@ def test_signalr_reconnect_that_fails_keeps_the_client_disconnected(monkeypatch,
     ],
     ids=["sonarr", "radarr"],
 )
-def test_signalr_reconnect_before_the_first_connect_still_syncs(monkeypatch, client_cls, taskid):
+def test_signalr_reconnect_before_the_first_connect_still_syncs(
+    monkeypatch, client_cls, taskid
+):
     """A socket that drops before the SignalR handshake completes reconnects
     with no live feed to lose, so the first live connect still runs the sync."""
     connection = _ConnectingOnlyTransportConnection()
@@ -739,7 +817,10 @@ def _wait_until(condition, timeout=5.0):
 
 @pytest.mark.parametrize(
     ("kind", "client_cls"),
-    [("sonarr", signalr_client.SonarrSignalrClient), ("radarr", signalr_client.RadarrSignalrClient)],
+    [
+        ("sonarr", signalr_client.SonarrSignalrClient),
+        ("radarr", signalr_client.RadarrSignalrClient),
+    ],
     ids=["sonarr", "radarr"],
 )
 def test_refanout_retires_the_retry_loops_it_replaces(monkeypatch, kind, client_cls):
@@ -757,26 +838,40 @@ def test_refanout_retires_the_retry_loops_it_replaces(monkeypatch, kind, client_
             connections.append(self.connection)
             return True
 
-    monkeypatch.setattr(signalr_client, "_enabled_instances",
-                        lambda _kind: [types.SimpleNamespace(id=1), types.SimpleNamespace(id=2)])
-    monkeypatch.setattr(signalr_client, "client_for_instance", lambda db, instance_id: object())
+    monkeypatch.setattr(
+        signalr_client,
+        "_enabled_instances",
+        lambda _kind: [types.SimpleNamespace(id=1), types.SimpleNamespace(id=2)],
+    )
+    monkeypatch.setattr(
+        signalr_client, "client_for_instance", lambda db, instance_id: object()
+    )
     _patch_sleep(monkeypatch, lambda seconds: _real_sleep(0.01))
 
     singleton = _DownArrClient()
     extras = []
 
     def running_threads():
-        return {thread for conn in connections for thread in conn.threads if thread.is_alive()}
+        return {
+            thread
+            for conn in connections
+            for thread in conn.threads
+            if thread.is_alive()
+        }
 
     try:
         signalr_client._start_clients_for_kind(kind, singleton, extras, _DownArrClient)
-        assert _wait_until(lambda: len(connections) == 2 and all(c.starts for c in connections))
+        assert _wait_until(
+            lambda: len(connections) == 2 and all(c.starts for c in connections)
+        )
         first_round = list(connections)
         first_threads = running_threads()
         assert len(first_threads) == 2
 
         signalr_client._start_clients_for_kind(kind, singleton, extras, _DownArrClient)
-        assert _wait_until(lambda: len(connections) == 4 and all(c.starts for c in connections))
+        assert _wait_until(
+            lambda: len(connections) == 4 and all(c.starts for c in connections)
+        )
 
         for thread in first_threads:
             thread.join(timeout=2)
@@ -796,7 +891,9 @@ def test_refanout_retires_the_retry_loops_it_replaces(monkeypatch, kind, client_
 
 
 @pytest.mark.parametrize("kind", ["sonarr", "radarr"])
-def test_restart_stops_every_client_when_the_integration_is_turned_off(monkeypatch, kind):
+def test_restart_stops_every_client_when_the_integration_is_turned_off(
+    monkeypatch, kind
+):
     class _RecordingClient:
         def __init__(self):
             self.connection = object()
@@ -811,8 +908,11 @@ def test_restart_stops_every_client_when_the_integration_is_turned_off(monkeypat
     monkeypatch.setattr(signalr_client, f"{kind}_signalr_client", singleton)
     monkeypatch.setattr(signalr_client, f"_{kind}_signalr_clients", extras)
     monkeypatch.setattr(signalr_client.settings.general, f"use_{kind}", False)
-    monkeypatch.setattr(signalr_client, f"start_{kind}_signalr",
-                        lambda: (_ for _ in ()).throw(AssertionError("started a disabled integration")))
+    monkeypatch.setattr(
+        signalr_client,
+        f"start_{kind}_signalr",
+        lambda: (_ for _ in ()).throw(AssertionError("started a disabled integration")),
+    )
 
     getattr(signalr_client, f"restart_{kind}_signalr")()
 
@@ -830,10 +930,13 @@ def _control_flow_in_finally(tree):
     found = []
 
     def visit(node, in_loop):
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)):
+        if isinstance(
+            node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)
+        ):
             return
         if isinstance(node, ast.Return) or (
-                isinstance(node, (ast.Break, ast.Continue)) and not in_loop):
+            isinstance(node, (ast.Break, ast.Continue)) and not in_loop
+        ):
             found.append(node.lineno)
         in_loop = in_loop or isinstance(node, (ast.For, ast.AsyncFor, ast.While))
         for child in ast.iter_child_nodes(node):
@@ -852,8 +955,10 @@ def test_signalr_client_compiles_without_a_return_in_a_finally_block():
     assert _control_flow_in_finally(ast.parse(inspect.getsource(signalr_client))) == []
 
 
-_MOVIE_EVENT = {"name": "movie", "body": {"action": "updated",
-                                          "resource": {"id": 1, "title": "M", "year": 2020}}}
+_MOVIE_EVENT = {
+    "name": "movie",
+    "body": {"action": "updated", "resource": {"id": 1, "title": "M", "year": 2020}},
+}
 
 
 class _NotAnException(BaseException):
@@ -865,7 +970,9 @@ def test_dispatcher_always_refreshes_the_badges_and_never_raises(monkeypatch, ou
     """What the feed's consumer loop relies on: every event ends with a badge
     refresh, and nothing an event raises reaches the loop."""
     emitted = []
-    monkeypatch.setattr(signalr_client, "event_stream", lambda **event: emitted.append(event))
+    monkeypatch.setattr(
+        signalr_client, "event_stream", lambda **event: emitted.append(event)
+    )
 
     def update_one_movie(**_kwargs):
         if outcome == "raises":
@@ -880,8 +987,9 @@ def test_dispatcher_always_refreshes_the_badges_and_never_raises(monkeypatch, ou
     assert emitted == [{"type": "badges"}]
 
 
-def test_a_queued_series_refresh_for_a_disabled_instance_touches_nothing(monkeypatch, schema_session,
-                                                                        caplog):
+def test_a_queued_series_refresh_for_a_disabled_instance_touches_nothing(
+    monkeypatch, schema_session, caplog
+):
     """The feed queue is drained asynchronously, so an event can be dispatched
     after its instance was disabled or deleted. Its episode sync would fetch
     through the default Sonarr connection while the deletion keeps the named
@@ -892,34 +1000,71 @@ def test_a_queued_series_refresh_for_a_disabled_instance_touches_nothing(monkeyp
 
     from app.database import TableArrInstances, TableEpisodes
 
-    schema_session.add(TableArrInstances(
-        id=2, kind='sonarr', stable_key='sonarr-4k', name='Sonarr 4K',
-        enabled=0, is_default=0, ip='127.0.0.1', port=8990, base_url='/', ssl=0,
-        verify_ssl=0, http_timeout=60, api_key='k'))
+    schema_session.add(
+        TableArrInstances(
+            id=2,
+            kind="sonarr",
+            stable_key="sonarr-4k",
+            name="Sonarr 4K",
+            enabled=0,
+            is_default=0,
+            ip="127.0.0.1",
+            port=8990,
+            base_url="/",
+            ssl=0,
+            verify_ssl=0,
+            http_timeout=60,
+            api_key="k",
+        )
+    )
     schema_session.flush()
-    schema_session.add(TableEpisodes(
-        id=706, series_id=None, sonarrEpisodeId=46, sonarrSeriesId=7,
-        arr_instance_id=2, path="/series/gamma/s01e01.mkv", title="Kept",
-        season=1, episode=1, monitored="True", subtitles="[]"))
+    schema_session.add(
+        TableEpisodes(
+            id=706,
+            series_id=None,
+            sonarrEpisodeId=46,
+            sonarrSeriesId=7,
+            arr_instance_id=2,
+            path="/series/gamma/s01e01.mkv",
+            title="Kept",
+            season=1,
+            episode=1,
+            monitored="True",
+            subtitles="[]",
+        )
+    )
 
     monkeypatch.setattr(signalr_client, "database", schema_session)
     monkeypatch.setattr(signalr_client, "event_stream", lambda **event: None)
     synced = []
-    monkeypatch.setattr(signalr_client, "sync_episodes",
-                        lambda **kwargs: synced.append(kwargs))
+    monkeypatch.setattr(
+        signalr_client, "sync_episodes", lambda **kwargs: synced.append(kwargs)
+    )
 
-    event = {"name": "series", "_arr_instance_id": 2,
-             "body": {"action": "updated",
-                      "resource": {"id": 7, "title": "Gamma", "year": 2020,
-                                   "episodesChanged": True}}}
+    event = {
+        "name": "series",
+        "_arr_instance_id": 2,
+        "body": {
+            "action": "updated",
+            "resource": {
+                "id": 7,
+                "title": "Gamma",
+                "year": 2020,
+                "episodesChanged": True,
+            },
+        },
+    }
 
     with caplog.at_level(logging.WARNING):
         signalr_client.dispatcher(event)
 
     assert synced == [], (
-        "an event for a disabled or deleted instance reached the episode sync")
+        "an event for a disabled or deleted instance reached the episode sync"
+    )
     remaining = sorted(schema_session.execute(select(TableEpisodes.id)).scalars().all())
     assert remaining == [706], (
-        "a queued event for a disabled or deleted instance deleted rows")
+        "a queued event for a disabled or deleted instance deleted rows"
+    )
     assert "unknown or disabled instance" in caplog.text, (
-        "the skipped event was not reported")
+        "the skipped event was not reported"
+    )

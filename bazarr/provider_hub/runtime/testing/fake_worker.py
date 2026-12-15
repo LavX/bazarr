@@ -76,14 +76,14 @@ import worker_channel  # noqa: E402
 
 ENV_NAME = "BAZARR_FAKE_WORKER"
 CONFIG_KEYS = (
-    "kinds",          # the hello kinds list
-    "protocols",      # the hello protocols list
+    "kinds",  # the hello kinds list
+    "protocols",  # the hello protocols list
     "max_in_flight",
-    "silent",         # send no heartbeats
-    "script",         # translate outcomes by attempt (see the module docstring)
-    "no_hello",       # never say hello (a v1 runner looks like this)
-    "hello_delay",    # seconds before the hello
-    "stubborn",       # ignore SIGTERM and the shutdown frame
+    "silent",  # send no heartbeats
+    "script",  # translate outcomes by attempt (see the module docstring)
+    "no_hello",  # never say hello (a v1 runner looks like this)
+    "hello_delay",  # seconds before the hello
+    "stubborn",  # ignore SIGTERM and the shutdown frame
 )
 
 
@@ -96,7 +96,9 @@ def fake_worker_env(**config):
     """The environment entry that configures the worker."""
     unknown = set(config) - set(CONFIG_KEYS)
     if unknown:
-        raise ValueError("unknown fake worker settings: %s" % ", ".join(sorted(unknown)))
+        raise ValueError(
+            "unknown fake worker settings: %s" % ", ".join(sorted(unknown))
+        )
     return {ENV_NAME: json.dumps(config)}
 
 
@@ -129,8 +131,11 @@ def _knobs(params):
 
 def _raise_scripted(failure):
     raise worker_channel.OperationError(
-        failure.get("code", "plugin_error"), failure.get("message", "failed"),
-        retryable=bool(failure.get("retryable")), retry_after=failure.get("retry_after"))
+        failure.get("code", "plugin_error"),
+        failure.get("message", "failed"),
+        retryable=bool(failure.get("retryable")),
+        retry_after=failure.get("retry_after"),
+    )
 
 
 def _translate(operation, params):
@@ -147,23 +152,36 @@ def _translate(operation, params):
     out = []
 
     def report_usage():
-        operation.call("usage", {"units": len(out), "target": target, "partial": True}, cancellable=False)
+        operation.call(
+            "usage",
+            {"units": len(out), "target": target, "partial": True},
+            cancellable=False,
+        )
 
     try:
         for number, start in enumerate(range(0, len(lines), batch), 1):
             operation.check_cancelled()
-            chunk = lines[start:start + batch]
+            chunk = lines[start : start + batch]
             if delay:
                 time.sleep(delay)
             out.extend("[%s] %s" % (target, line) for line in chunk)
-            operation.progress(fraction=len(out) / max(1, len(lines)), message="translated %d" % len(out))
-            operation.call("checkpoint", {"done": len(out), "lines": out[start:start + batch]})
+            operation.progress(
+                fraction=len(out) / max(1, len(lines)),
+                message="translated %d" % len(out),
+            )
+            operation.call(
+                "checkpoint", {"done": len(out), "lines": out[start : start + batch]}
+            )
             if die_after == "batch:%d" % number:
                 os._exit(9)
             failure = knobs.get("fail")
             if failure and number == int(knobs.get("fail_at_batch", 1)):
                 _raise_scripted(failure)
-    except (worker_channel.OperationCancelled, worker_channel.OperationError, worker_channel.HostCallFailed):
+    except (
+        worker_channel.OperationCancelled,
+        worker_channel.OperationError,
+        worker_channel.HostCallFailed,
+    ):
         if knobs.get("usage_on_failure"):
             report_usage()
         raise
@@ -191,14 +209,19 @@ def _handle(operation):
     params = operation.params
     name = operation.op
     # A careless plugin keeps what it was given; leak_seen_error uses it.
-    _STATE.setdefault("seen", []).extend(v for v in operation.secrets.values() if isinstance(v, str))
+    _STATE.setdefault("seen", []).extend(
+        v for v in operation.secrets.values() if isinstance(v, str)
+    )
     if name == "echo":
         return {"echo": params, "secrets": sorted(operation.secrets)}
     if name == "sleep":
         return _sleep(operation, params)
     if name == "progress":
         for step in range(int(params.get("steps", 3))):
-            operation.progress(fraction=(step + 1) / params.get("steps", 3), message="step %d" % (step + 1))
+            operation.progress(
+                fraction=(step + 1) / params.get("steps", 3),
+                message="step %d" % (step + 1),
+            )
         return {"steps": params.get("steps", 3)}
     if name == "chunks":
         size = int(params.get("size", 1000))
@@ -206,21 +229,45 @@ def _handle(operation):
         if params.get("no_chunks"):
             # Data frames and a reply that leaves out the chunk count.
             count, total = operation._channel._writer.write_data(operation.id, pattern)
-            operation._channel._send({"t": frames.RES, "id": operation.id, "ok": True, "result": {},
-                                      "bytes": total, "sha256": hashlib.sha256(pattern).hexdigest()})
+            operation._channel._send(
+                {
+                    "t": frames.RES,
+                    "id": operation.id,
+                    "ok": True,
+                    "result": {},
+                    "bytes": total,
+                    "sha256": hashlib.sha256(pattern).hexdigest(),
+                }
+            )
             return {}
         if params.get("no_sha"):
             # Chunks and a reply that leaves out the checksum.
             count, total = operation._channel._writer.write_data(operation.id, pattern)
-            operation._channel._send({"t": frames.RES, "id": operation.id, "ok": True, "result": {},
-                                      "chunks": count, "bytes": total})
+            operation._channel._send(
+                {
+                    "t": frames.RES,
+                    "id": operation.id,
+                    "ok": True,
+                    "result": {},
+                    "chunks": count,
+                    "bytes": total,
+                }
+            )
             return {}
         if params.get("bad_sha"):
             # Right byte and chunk counts, a checksum of other data.
             count, total = operation._channel._writer.write_data(operation.id, pattern)
-            operation._channel._send({"t": frames.RES, "id": operation.id, "ok": True, "result": {},
-                                      "chunks": count, "bytes": total,
-                                      "sha256": hashlib.sha256(pattern + b"!").hexdigest()})
+            operation._channel._send(
+                {
+                    "t": frames.RES,
+                    "id": operation.id,
+                    "ok": True,
+                    "result": {},
+                    "chunks": count,
+                    "bytes": total,
+                    "sha256": hashlib.sha256(pattern + b"!").hexdigest(),
+                }
+            )
             return {}
         if params.get("pause_file"):
             # Stream the result, but stop after the first chunk until the host cancels.
@@ -247,24 +294,33 @@ def _handle(operation):
         result = {"text": "y" * int(params.get("size", 1000))}
         if params.get("overshoot"):
             # A worker that sends more inline than the request allows.
-            operation._channel._send({"t": frames.RES, "id": operation.id, "ok": True, "result": result})
+            operation._channel._send(
+                {"t": frames.RES, "id": operation.id, "ok": True, "result": result}
+            )
         return result
     if name == "call":
         try:
             if "as_request" in params:
                 # Claim to be another request.
-                ack = operation._channel.call(params["name"], params.get("params") or {},
-                                              request_id=params["as_request"])
+                ack = operation._channel.call(
+                    params["name"],
+                    params.get("params") or {},
+                    request_id=params["as_request"],
+                )
             else:
                 ack = operation.call(params["name"], params.get("params") or {})
             return {"ack": ack}
         except worker_channel.HostCallFailed as error:
-            raise worker_channel.OperationError(error.code, error.message, retryable=error.retryable)
+            raise worker_channel.OperationError(
+                error.code, error.message, retryable=error.retryable
+            )
     if name == "translate":
         try:
             return _translate(operation, params)
         except worker_channel.HostCallFailed as error:
-            raise worker_channel.OperationError(error.code, error.message, retryable=error.retryable)
+            raise worker_channel.OperationError(
+                error.code, error.message, retryable=error.retryable
+            )
     if name == "spam":
         for index in range(int(params.get("lines", 200))):
             print("stdout noise %d" % index)
@@ -287,18 +343,27 @@ def _handle(operation):
     if name == "fork":
         # With ``inherit`` the child keeps the worker's stdout and stderr, which are
         # the host's pipes: only its death lets the host's stderr reader finish.
-        quiet = {} if params.get("inherit") else {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
+        quiet = (
+            {}
+            if params.get("inherit")
+            else {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
+        )
         child = subprocess.Popen(
             [sys.executable, "-c", "import time; time.sleep(120)"],
             start_new_session=bool(params.get("detached")),
-            stdin=subprocess.DEVNULL, **quiet,
+            stdin=subprocess.DEVNULL,
+            **quiet,
         )
         return {"child": child.pid}
     if name == "leak":
         if params.get("after"):
             time.sleep(float(params["after"]))
         for value in operation.secrets.values():
-            print("x" * int(params.get("pad", 0)) + "leaked %s" % value, file=sys.stderr, flush=True)
+            print(
+                "x" * int(params.get("pad", 0)) + "leaked %s" % value,
+                file=sys.stderr,
+                flush=True,
+            )
         return {"leaked": len(operation.secrets)}
     if name == "leak_error":
         # A plugin exception that carries a secret, with a long message so the
@@ -308,7 +373,11 @@ def _handle(operation):
             value = value.splitlines()[int(params["part"])]
         raise ValueError(value + "B" * int(params.get("tail", 10)))
     if name == "leak_seen_error":
-        raise ValueError("P" * int(params.get("pad", 0)) + _STATE["seen"][0] + "B" * int(params.get("tail", 10)))
+        raise ValueError(
+            "P" * int(params.get("pad", 0))
+            + _STATE["seen"][0]
+            + "B" * int(params.get("tail", 10))
+        )
     if name == "parallel_calls":
         # Calls for one request, sent from separate threads without waiting on each other.
         results = [None] * len(params["names"])
@@ -362,6 +431,7 @@ def _handle(operation):
     if name == "nan_result":
         return {"value": float("nan")}
     if name == "bad_str":
+
         class Unprintable(Exception):
             def __str__(self):
                 raise RuntimeError("no text for this one")
@@ -370,9 +440,18 @@ def _handle(operation):
     if name == "raw_error":
         # An error reply that skips the worker's own scrubbing.
         value = next(iter(operation.secrets.values()))
-        operation._channel._send({"t": frames.RES, "id": operation.id, "ok": False,
-                                  "error": frames.error_object(params.get("code", "plugin_error"), "bad key " + value,
-                                                               traceback="trace " + value)})
+        operation._channel._send(
+            {
+                "t": frames.RES,
+                "id": operation.id,
+                "ok": False,
+                "error": frames.error_object(
+                    params.get("code", "plugin_error"),
+                    "bad key " + value,
+                    traceback="trace " + value,
+                ),
+            }
+        )
         return {}
     if name == "progress_secret":
         value = next(iter(operation.secrets.values()))
@@ -380,7 +459,9 @@ def _handle(operation):
         return {}
     if name == "blocked":
         operation.sandbox_blocked(params.get("target", "203.0.113.9:25"), errno=13)
-        raise worker_channel.OperationError("sandbox_blocked", "connect refused by the sandbox")
+        raise worker_channel.OperationError(
+            "sandbox_blocked", "connect refused by the sandbox"
+        )
     if name == "alloc":
         held = bytearray(int(params.get("mb", 64)) * 1024 * 1024)
         for offset in range(0, len(held), 4096):
@@ -445,8 +526,14 @@ def _handle(operation):
 
         libc = ctypes.CDLL(None, use_errno=True)
         libc.mmap.restype = ctypes.c_void_p
-        libc.mmap.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_int, ctypes.c_int, ctypes.c_int,
-                              ctypes.c_long]
+        libc.mmap.argtypes = [
+            ctypes.c_void_p,
+            ctypes.c_size_t,
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_long,
+        ]
         path = "/dev/shm/bazarr-fake-big-%d" % os.getpid()
         fd = os.open(path, os.O_CREAT | os.O_RDWR, 0o600)
         block = b"b" * (1024 * 1024)
@@ -474,8 +561,14 @@ def _handle(operation):
 
         libc = ctypes.CDLL(None, use_errno=True)
         libc.mmap.restype = ctypes.c_void_p
-        libc.mmap.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_int, ctypes.c_int, ctypes.c_int,
-                              ctypes.c_long]
+        libc.mmap.argtypes = [
+            ctypes.c_void_p,
+            ctypes.c_size_t,
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_long,
+        ]
         for index in range(int(params.get("count", 1))):
             path = "/dev/shm/bazarr-fake-%d-%d" % (os.getpid(), index)
             fd = os.open(path, os.O_CREAT | os.O_RDWR, 0o600)
@@ -497,10 +590,18 @@ def _handle(operation):
         length = int(params.get("mb", 200)) * 1024 * 1024
         libc = ctypes.CDLL(None, use_errno=True)
         libc.mmap.restype = ctypes.c_void_p
-        libc.mmap.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_int, ctypes.c_int, ctypes.c_int,
-                              ctypes.c_long]
+        libc.mmap.argtypes = [
+            ctypes.c_void_p,
+            ctypes.c_size_t,
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_long,
+        ]
         libc.munmap.argtypes = [ctypes.c_void_p, ctypes.c_size_t]
-        address = libc.mmap(None, length, 3, 0x01 | 0x20, -1, 0)  # RW, MAP_SHARED|MAP_ANONYMOUS
+        address = libc.mmap(
+            None, length, 3, 0x01 | 0x20, -1, 0
+        )  # RW, MAP_SHARED|MAP_ANONYMOUS
         ctypes.memset(address, 1, length)
         if params.get("keep_all"):
             pass
@@ -523,8 +624,14 @@ def _handle(operation):
             os.write(fd, block)
         libc = ctypes.CDLL(None, use_errno=True)
         libc.mmap.restype = ctypes.c_void_p
-        libc.mmap.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_int, ctypes.c_int, ctypes.c_int,
-                              ctypes.c_long]
+        libc.mmap.argtypes = [
+            ctypes.c_void_p,
+            ctypes.c_size_t,
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_long,
+        ]
         address = libc.mmap(None, 4096, 3, 1, fd, 0)
         if params.get("keep_fd"):
             held = fd
@@ -553,8 +660,11 @@ def _handle(operation):
             "time.sleep(60)\n"
         )
         if params.get("child"):
-            child = subprocess.Popen([sys.executable, "-c", code, path, str(megabytes)],
-                                     stdout=subprocess.PIPE, stdin=subprocess.DEVNULL)
+            child = subprocess.Popen(
+                [sys.executable, "-c", code, path, str(megabytes)],
+                stdout=subprocess.PIPE,
+                stdin=subprocess.DEVNULL,
+            )
             child.stdout.readline()
         else:
             fd = os.open(path, os.O_CREAT | os.O_WRONLY, 0o600)

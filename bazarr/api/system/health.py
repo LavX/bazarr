@@ -7,25 +7,25 @@ from utilities.health import check_health, get_health_issues
 from ..queued_job import queued_job_model, queued_job_response
 from ..utils import authenticate
 
-api_ns_system_health = Namespace('System Health', description='List health issues')
+api_ns_system_health = Namespace("System Health", description="List health issues")
 
 
-@api_ns_system_health.route('system/health')
+@api_ns_system_health.route("system/health")
 class SystemHealth(Resource):
     @authenticate
     @api_ns_system_health.doc(parser=None)
-    @api_ns_system_health.response(200, 'Success')
-    @api_ns_system_health.response(401, 'Not Authenticated')
+    @api_ns_system_health.response(200, "Success")
+    @api_ns_system_health.response(401, "Not Authenticated")
     def get(self):
         """List health issues"""
-        return {'data': get_health_issues()}
+        return {"data": get_health_issues()}
 
-    post_job_model = api_ns_system_health.model('HealthCheckQueued', queued_job_model)
+    post_job_model = api_ns_system_health.model("HealthCheckQueued", queued_job_model)
 
     @authenticate
     @api_ns_system_health.doc(parser=None)
-    @api_ns_system_health.response(202, 'Re-check queued as a job', post_job_model)
-    @api_ns_system_health.response(401, 'Not Authenticated')
+    @api_ns_system_health.response(202, "Re-check queued as a job", post_job_model)
+    @api_ns_system_health.response(401, "Not Authenticated")
     def post(self):
         """Re-check health issues
 

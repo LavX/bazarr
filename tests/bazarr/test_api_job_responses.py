@@ -9,6 +9,7 @@ from the spec had no way to learn that there was a job id to follow.
 The spec here comes from the API's own swagger.json endpoint, the same
 document the API docs page renders.
 """
+
 import pytest
 from flask import Flask
 
@@ -44,19 +45,24 @@ def _model(spec, path, method, code):
     return spec["definitions"][_schema_ref(response)]
 
 
-@pytest.mark.parametrize("path,method", [
-    ("/series", "patch"),
-    ("/movies", "patch"),
-    ("/discover/search", "post"),
-    ("/discover/download", "post"),
-    ("/system/health", "post"),
-    ("/providers/episodes/search", "post"),
-    ("/providers/movies/search", "post"),
-    # The sports routes are declared with a leading slash of their own.
-    ("//sports/events/{event_id}/search", "post"),
-    ("/system/media-server-instances/{instance_id}/retry-pending", "post"),
-])
-def test_a_route_that_queues_a_job_documents_the_job_and_its_session(spec, path, method):
+@pytest.mark.parametrize(
+    "path,method",
+    [
+        ("/series", "patch"),
+        ("/movies", "patch"),
+        ("/discover/search", "post"),
+        ("/discover/download", "post"),
+        ("/system/health", "post"),
+        ("/providers/episodes/search", "post"),
+        ("/providers/movies/search", "post"),
+        # The sports routes are declared with a leading slash of their own.
+        ("//sports/events/{event_id}/search", "post"),
+        ("/system/media-server-instances/{instance_id}/retry-pending", "post"),
+    ],
+)
+def test_a_route_that_queues_a_job_documents_the_job_and_its_session(
+    spec, path, method
+):
     # Job ids restart with the backend, so a client names a job by its id and
     # the backend run that owns it. The 202 says both.
     properties = _model(spec, path, method, "202")["properties"]
@@ -73,7 +79,9 @@ def test_the_peaks_route_documents_the_session_of_the_job_it_started(spec):
 
 def test_retrying_pending_refreshes_documents_how_many_were_waiting(spec):
     path = "/system/media-server-instances/{instance_id}/retry-pending"
-    assert _model(spec, path, "post", "202")["properties"]["queued"]["type"] == "integer"
+    assert (
+        _model(spec, path, "post", "202")["properties"]["queued"]["type"] == "integer"
+    )
 
 
 def test_listing_jobs_documents_the_list_it_returns(spec):
@@ -96,13 +104,17 @@ def test_the_jobs_list_documents_the_fields_a_new_job_sends_as_null(spec):
     from api.system.jobs import SystemJobs
     from app.jobs_queue import Job
 
-    sent = marshal([vars(Job(job_id=1, job_name="Example", module="m", func="f"))],
-                   SystemJobs.get_response_model)[0]
+    sent = marshal(
+        [vars(Job(job_id=1, job_name="Example", module="m", func="f"))],
+        SystemJobs.get_response_model,
+    )[0]
     assert (sent["error"], sent["action"], sent["retry_of"]) == (None, None, None)
 
     responses = spec["paths"]["/system/jobs"]["get"]["responses"]
     envelope = spec["definitions"][_schema_ref(responses["200"])]
-    job = spec["definitions"][envelope["properties"]["data"]["items"]["$ref"].rsplit("/", 1)[-1]]
+    job = spec["definitions"][
+        envelope["properties"]["data"]["items"]["$ref"].rsplit("/", 1)[-1]
+    ]
     for name in ("error", "action", "retry_of"):
         assert job["properties"][name]["x-nullable"] is True, name
     assert job["properties"]["error"]["type"] == "object"
@@ -120,18 +132,30 @@ def test_the_jobs_list_documents_who_started_the_job(spec):
     from app.jobs_queue import Job
 
     with activity.user_action():
-        users = marshal([vars(Job(job_id=1, job_name="Example", module="m", func="f"))],
-                        SystemJobs.get_response_model)[0]
+        users = marshal(
+            [vars(Job(job_id=1, job_name="Example", module="m", func="f"))],
+            SystemJobs.get_response_model,
+        )[0]
     with activity.scheduler_run("example_task"):
-        scheduled = marshal([vars(Job(job_id=2, job_name="Example", module="m", func="f"))],
-                            SystemJobs.get_response_model)[0]
-    bare = marshal([vars(Job(job_id=3, job_name="Example", module="m", func="f"))],
-                   SystemJobs.get_response_model)[0]
-    assert (users["origin"], scheduled["origin"], bare["origin"]) == ("user", "scheduled", None)
+        scheduled = marshal(
+            [vars(Job(job_id=2, job_name="Example", module="m", func="f"))],
+            SystemJobs.get_response_model,
+        )[0]
+    bare = marshal(
+        [vars(Job(job_id=3, job_name="Example", module="m", func="f"))],
+        SystemJobs.get_response_model,
+    )[0]
+    assert (users["origin"], scheduled["origin"], bare["origin"]) == (
+        "user",
+        "scheduled",
+        None,
+    )
 
     responses = spec["paths"]["/system/jobs"]["get"]["responses"]
     envelope = spec["definitions"][_schema_ref(responses["200"])]
-    job = spec["definitions"][envelope["properties"]["data"]["items"]["$ref"].rsplit("/", 1)[-1]]
+    job = spec["definitions"][
+        envelope["properties"]["data"]["items"]["$ref"].rsplit("/", 1)[-1]
+    ]
     assert job["properties"]["origin"]["type"] == "string"
     assert job["properties"]["origin"]["x-nullable"] is True
 
@@ -144,14 +168,18 @@ def test_episode_download_documents_the_job_to_follow(spec):
     assert model["properties"]["job_id"]["type"] == "integer"
 
 
-@pytest.mark.parametrize("path,method", [("/providers/episodes", "post"), ("/subtitles", "patch")])
+@pytest.mark.parametrize(
+    "path,method", [("/providers/episodes", "post"), ("/subtitles", "patch")]
+)
 def test_manual_actions_document_the_job_to_follow(spec, path, method):
     responses = spec["paths"][path][method]["responses"]
     assert "202" in responses
     model = spec["definitions"][_schema_ref(responses["202"])]
     assert model["properties"]["job_id"]["type"] == "integer"
     if path == "/subtitles":
-        assert "204" in responses  # Movie and sports sync/translation keep their existing response.
+        assert (
+            "204" in responses
+        )  # Movie and sports sync/translation keep their existing response.
 
 
 def test_exclude_documents_the_replacement_search_to_follow(spec):
@@ -166,7 +194,9 @@ def test_the_subtitles_answer_is_its_own_model_not_the_one_series_and_movies_use
     # Models are registered by name and the last one wins, so a shared name made
     # series and movies advertise a path they never send.
     names = {
-        route: spec["paths"][route]["patch"]["responses"]["202"]["schema"]["$ref"].rsplit("/", 1)[-1]
+        route: spec["paths"][route]["patch"]["responses"]["202"]["schema"][
+            "$ref"
+        ].rsplit("/", 1)[-1]
         for route in ("/series", "/movies", "/subtitles")
     }
     assert names["/subtitles"] != names["/series"]
@@ -178,7 +208,9 @@ def test_the_subtitles_answer_is_its_own_model_not_the_one_series_and_movies_use
 
 def test_the_subtitles_answer_says_which_answers_carry_a_session_and_a_path(spec):
     model = spec["definitions"][
-        spec["paths"]["/subtitles"]["patch"]["responses"]["202"]["schema"]["$ref"].rsplit("/", 1)[-1]
+        spec["paths"]["/subtitles"]["patch"]["responses"]["202"]["schema"][
+            "$ref"
+        ].rsplit("/", 1)[-1]
     ]
     properties = model["properties"]
     assert {"job_id", "session", "path"} <= set(properties)

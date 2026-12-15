@@ -12,6 +12,7 @@ import base64
 import hashlib
 import importlib
 import json
+import math
 import os
 import sys
 import threading
@@ -48,10 +49,15 @@ def _error_payload(error):
         # to whatever the exception class is worth in general.
         "retry_after": _retry_after(error),
         "retryable": False,
-        "traceback": "".join(traceback.format_exception(type(error), error, error.__traceback__))[
-            -_ERROR_TRACEBACK_LIMIT:],
+        "traceback": "".join(
+            traceback.format_exception(type(error), error, error.__traceback__)
+        )[-_ERROR_TRACEBACK_LIMIT:],
     }
-    if isinstance(error, OSError) and isinstance(error.errno, int) and not isinstance(error.errno, bool):
+    if (
+        isinstance(error, OSError)
+        and isinstance(error.errno, int)
+        and not isinstance(error.errno, bool)
+    ):
         payload["errno"] = error.errno
     return payload
 
@@ -75,7 +81,11 @@ def _granted():
         value = json.loads(os.environ.get("BAZARR_HOST_CALLS") or "[]")
     except ValueError:
         return ()
-    return tuple(item for item in value if isinstance(item, str)) if isinstance(value, list) else ()
+    return (
+        tuple(item for item in value if isinstance(item, str))
+        if isinstance(value, list)
+        else ()
+    )
 
 
 def _host_call(capability, payload=None):
@@ -87,12 +97,19 @@ def _host_call(capability, payload=None):
     capability, and a refusal arrives as a HostCallError.
     """
     if _current["request_id"] is None:
-        raise HostCallError("a host call is only possible while a request is being served", "unavailable")
+        raise HostCallError(
+            "a host call is only possible while a request is being served",
+            "unavailable",
+        )
     call_id = uuid.uuid4().hex
     frame = {
         "abi": ABI,
         "id": _current["request_id"],
-        "call": {"id": call_id, "capability": str(capability), "payload": payload or {}},
+        "call": {
+            "id": call_id,
+            "capability": str(capability),
+            "payload": payload or {},
+        },
     }
     with _call_lock:
         sys.stdout.write(json.dumps(frame, separators=(",", ":")) + "\n")
@@ -105,13 +122,20 @@ def _host_call(capability, payload=None):
     except ValueError:
         raise HostCallError("the host sent a malformed reply", "failed") from None
     answer = reply.get("call_reply") if isinstance(reply, dict) else None
-    if (not isinstance(answer, dict) or reply.get("abi") != ABI or reply.get("id") != _current["request_id"]
-            or answer.get("id") != call_id):
+    if (
+        not isinstance(answer, dict)
+        or reply.get("abi") != ABI
+        or reply.get("id") != _current["request_id"]
+        or answer.get("id") != call_id
+    ):
         raise HostCallError("the host sent an unexpected reply", "failed")
     if answer.get("ok") is True and isinstance(answer.get("payload"), dict):
         return answer["payload"]
     error = answer.get("error") if isinstance(answer.get("error"), dict) else {}
-    raise HostCallError(str(error.get("message") or "the host call failed"), str(error.get("code") or "failed"))
+    raise HostCallError(
+        str(error.get("message") or "the host call failed"),
+        str(error.get("code") or "failed"),
+    )
 
 
 def _install_host_module():
@@ -123,8 +147,15 @@ def _install_host_module():
 
     def solve_recaptcha(site_key, site_url, invisible=False):
         """A reCAPTCHA response token from the captcha service the user set up in Bazarr+."""
-        answer = _host_call("host.captcha.v1", {
-            "type": "recaptcha", "site_key": site_key, "site_url": site_url, "invisible": bool(invisible)})
+        answer = _host_call(
+            "host.captcha.v1",
+            {
+                "type": "recaptcha",
+                "site_key": site_key,
+                "site_url": site_url,
+                "invisible": bool(invisible),
+            },
+        )
         return answer.get("response")
 
     module.solve_recaptcha = solve_recaptcha
@@ -169,7 +200,6 @@ def _content_payload(result):
     return result
 
 
-
 def _retry_after(error):
     """The provider's own Retry-After, if it gave one, as a plain number.
 
@@ -182,7 +212,7 @@ def _retry_after(error):
         value = float(value) if value is not None else None
     except (TypeError, ValueError):
         return None
-    if value is None or value != value or value in (float("inf"), float("-inf")) or value <= 0:
+    if value is None or not math.isfinite(value) or value <= 0:
         return None
     return min(86400.0, value)
 
@@ -276,12 +306,19 @@ def main():
                 "abi": ABI,
                 "id": request.get("id"),
                 "ok": True,
-                "payload": _handle(provider, request.get("op"), request.get("payload") or {}),
-                "events": _drain_events(provider) if request.get("op") in ("search", "download") else [],
+                "payload": _handle(
+                    provider, request.get("op"), request.get("payload") or {}
+                ),
+                "events": _drain_events(provider)
+                if request.get("op") in ("search", "download")
+                else [],
             }
         except Exception as error:
             print(traceback.format_exc(), file=sys.stderr, flush=True)
-            if isinstance(request, dict) and request.get("op") in ("search", "download"):
+            if isinstance(request, dict) and request.get("op") in (
+                "search",
+                "download",
+            ):
                 _drain_events(provider)
             response = {
                 "abi": ABI,
@@ -292,7 +329,11 @@ def main():
         _current["request_id"] = None
         sys.stdout.write(json.dumps(response, separators=(",", ":")) + "\n")
         sys.stdout.flush()
-        if response.get("ok") and isinstance(request, dict) and request.get("op") == "shutdown":
+        if (
+            response.get("ok")
+            and isinstance(request, dict)
+            and request.get("op") == "shutdown"
+        ):
             break
 
 

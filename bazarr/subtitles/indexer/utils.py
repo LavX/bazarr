@@ -17,12 +17,16 @@ from app.config import settings
 from utilities.path_mappings import path_mappings
 from languages.custom_lang import CustomLanguage
 from subtitles.indexer.entries import entry_codec, normalize_codec
-from subtitles.tools.subsync_engines import (SYNC_ENGINES, SyncOutputOwnerIndex, sync_engine_from_output_path,
-                                             sync_output_owner_is_unique)
+from subtitles.tools.subsync_engines import (
+    SYNC_ENGINES,
+    SyncOutputOwnerIndex,
+    sync_engine_from_output_path,
+    sync_output_owner_is_unique,
+)
 
 import re as _re_combine
 
-_COMBINED_MODIFIER_PATTERN = _re_combine.compile(r'^combined-[a-z]{2}(?:-[a-z]{2})?$')
+_COMBINED_MODIFIER_PATTERN = _re_combine.compile(r"^combined-[a-z]{2}(?:-[a-z]{2})?$")
 
 
 def get_external_subtitles_path(file, subtitle):
@@ -65,23 +69,24 @@ def get_subtitle_destination_path(file, subtitle):
     if existing:
         return existing
     from utilities.helper import get_target_folder
+
     folder = get_target_folder(file) or os.path.dirname(file)
     return os.path.join(folder, subtitle)
 
 
 def normalize_subtitle_language_variant(language, forced=False, hi=False):
     language_text = str(language)
-    parts = language_text.split(':')
+    parts = language_text.split(":")
     base = parts[0]
     variants = {part.lower() for part in parts[1:]}
     normalized_variants = []
 
     # Keep the same priority as ProcessSubtitlesResult.language_code.
     if hi or "hi" in variants:
-        normalized_variants.append('hi')
+        normalized_variants.append("hi")
     if forced or "forced" in variants:
-        normalized_variants.append('forced')
-    sync_variants = sorted(part for part in variants if part.startswith('sync-'))
+        normalized_variants.append("forced")
+    sync_variants = sorted(part for part in variants if part.startswith("sync-"))
     normalized_variants.extend(sync_variants)
     combined_variant = next(
         (part for part in variants if _COMBINED_MODIFIER_PATTERN.match(part)),
@@ -91,7 +96,7 @@ def normalize_subtitle_language_variant(language, forced=False, hi=False):
         normalized_variants.append(combined_variant)
     if not normalized_variants:
         return base
-    return ':'.join([base] + normalized_variants)
+    return ":".join([base] + normalized_variants)
 
 
 def embedded_history_language(language):
@@ -102,8 +107,10 @@ def embedded_history_language(language):
     track must not be recorded as plain HI, where it would stand in for the
     full-dialogue subtitles of that language.
     """
-    base, *variants = normalize_subtitle_language_variant(language).split(':')
-    return base + (':forced' if 'forced' in variants else ':hi' if 'hi' in variants else '')
+    base, *variants = normalize_subtitle_language_variant(language).split(":")
+    return base + (
+        ":forced" if "forced" in variants else ":hi" if "hi" in variants else ""
+    )
 
 
 def embedded_codecs_by_language(stored):
@@ -118,11 +125,17 @@ def embedded_codecs_by_language(stored):
         return {}
     found = {}
     for entry in listing if isinstance(listing, list) else []:
-        if not isinstance(entry, (list, tuple)) or not entry or not isinstance(entry[0], str):
+        if (
+            not isinstance(entry, (list, tuple))
+            or not entry
+            or not isinstance(entry[0], str)
+        ):
             continue
         if len(entry) > 1 and entry[1]:
             continue
-        found.setdefault(embedded_history_language(entry[0]), set()).add(entry_codec(entry))
+        found.setdefault(embedded_history_language(entry[0]), set()).add(
+            entry_codec(entry)
+        )
     return found
 
 
@@ -140,8 +153,16 @@ def note_uncounted_track(uncounted, key, codec, hidden=False):
     codecs.add(HIDDEN if hidden else normalize_codec(codec))
 
 
-def retract_embedded_history(session, table, video_path, uncounted, counted, previous, arr_instance_id=None,
-                             guard=True):
+def retract_embedded_history(
+    session,
+    table,
+    video_path,
+    uncounted,
+    counted,
+    previous,
+    arr_instance_id=None,
+    guard=True,
+):
     """Delete the Embedded Source rows of a video for tracks the indexer stopped counting.
 
     A track the user hid, or that an ignore switch now skips, stops covering its
@@ -192,19 +213,27 @@ def retract_embedded_history(session, table, video_path, uncounted, counted, pre
                 return True
             return bool(codecs & previous.get(language, set()))
 
-        languages = sorted(language for language, codecs in (uncounted or {}).items()
-                           if language not in covered and counted_before(language, codecs))
+        languages = sorted(
+            language
+            for language, codecs in (uncounted or {}).items()
+            if language not in covered and counted_before(language, codecs)
+        )
         if not languages or not video_path:
             return 0
-        statement = delete(table).where(table.action == 7, table.video_path == video_path,
-                                        table.language.in_(languages))
+        statement = delete(table).where(
+            table.action == 7,
+            table.video_path == video_path,
+            table.language.in_(languages),
+        )
         if arr_instance_id is not None:
             statement = statement.where(table.arr_instance_id == arr_instance_id)
         return session.execute(statement).rowcount or 0
     except Exception:
         if not guard:
             raise
-        logging.exception("BAZARR error retracting embedded subtitle history for %s", video_path)
+        logging.exception(
+            "BAZARR error retracting embedded subtitle history for %s", video_path
+        )
         return None
 
 
@@ -223,14 +252,23 @@ def partition_embedded_entries(stored, hidden=()):
         return [], []
     kept, dropped = [], []
     for entry in listing if isinstance(listing, list) else []:
-        if not isinstance(entry, (list, tuple)) or not entry or not isinstance(entry[0], str):
+        if (
+            not isinstance(entry, (list, tuple))
+            or not entry
+            or not isinstance(entry[0], str)
+        ):
             continue
         if len(entry) > 1 and entry[1]:
             continue
         codec = entry_codec(entry)
-        if entry[0] in hidden or (codec and ((settings.general.ignore_pgs_subs and codec == 'pgs') or
-                                             (settings.general.ignore_vobsub_subs and codec == 'vobsub') or
-                                             (settings.general.ignore_ass_subs and codec == 'ass'))):
+        if entry[0] in hidden or (
+            codec
+            and (
+                (settings.general.ignore_pgs_subs and codec == "pgs")
+                or (settings.general.ignore_vobsub_subs and codec == "vobsub")
+                or (settings.general.ignore_ass_subs and codec == "ass")
+            )
+        ):
             dropped.append(list(entry))
             continue
         kept.append(list(entry))
@@ -242,7 +280,7 @@ def sync_engine_from_subtitle_name(subtitle):
 
 
 def _normalized_video_stem(stem):
-    return unicodedata.normalize('NFC', stem.lower())
+    return unicodedata.normalize("NFC", stem.lower())
 
 
 def _language_code_from_sync_engine_output(subtitle, video_filename=None):
@@ -251,7 +289,7 @@ def _language_code_from_sync_engine_output(subtitle, video_filename=None):
     if extension.lower() not in core.SUBTITLE_EXTENSIONS:
         return None
 
-    parts = stem.split('.')
+    parts = stem.split(".")
     if len(parts) < 3 or parts[-1].lower() not in SYNC_ENGINES:
         return None
 
@@ -266,28 +304,32 @@ def _language_code_from_sync_engine_output(subtitle, video_filename=None):
     if parts and _COMBINED_MODIFIER_PATTERN.match(parts[-1].lower()):
         return None
     variants = []
-    if parts and parts[-1].lower() in ['hi', 'sdh', 'cc']:
-        variants.append('hi')
+    if parts and parts[-1].lower() in ["hi", "sdh", "cc"]:
+        variants.append("hi")
         parts = parts[:-1]
-    if parts and parts[-1].lower() == 'forced':
-        variants.append('forced')
+    if parts and parts[-1].lower() == "forced":
+        variants.append("forced")
         parts = parts[:-1]
     if not parts:
         return None
 
     if video_filename is not None:
         video_stem = os.path.splitext(video_filename)[0]
-        if _normalized_video_stem('.'.join(parts[:-1])) != _normalized_video_stem(video_stem):
+        if _normalized_video_stem(".".join(parts[:-1])) != _normalized_video_stem(
+            video_stem
+        ):
             return None
 
-    language = parts[-1].lower().replace('_', '-')
+    language = parts[-1].lower().replace("_", "-")
     if not language:
         return None
 
-    return ':'.join([language] + variants)
+    return ":".join([language] + variants)
 
 
-def add_sync_engine_outputs(dest_folder, subtitles, video_filename=None, video_path=None, ownership_index=None):
+def add_sync_engine_outputs(
+    dest_folder, subtitles, video_filename=None, video_path=None, ownership_index=None
+):
     """Add generated outputs belonging to the video, regardless of save preferences."""
     if not os.path.isdir(dest_folder):
         return subtitles
@@ -304,16 +346,21 @@ def add_sync_engine_outputs(dest_folder, subtitles, video_filename=None, video_p
             # Filename-only callers can see local basenames. A full video path
             # uses the shared ownership check, which also pairs alias destinations.
             with os.scandir(dest_folder) as media_files:
-                media_stems = {_normalized_video_stem(os.path.splitext(entry.name)[0])
-                               for entry in media_files
-                               if entry.is_file() and entry.name.lower().endswith(core.VIDEO_EXTENSIONS)}
+                media_stems = {
+                    _normalized_video_stem(os.path.splitext(entry.name)[0])
+                    for entry in media_files
+                    if entry.is_file()
+                    and entry.name.lower().endswith(core.VIDEO_EXTENSIONS)
+                }
 
     with os.scandir(dest_folder) as entries:
         names = []
         vobsub_indexes = set()
         for entry in entries:
             names.append(entry.name)
-            if entry.name.lower().endswith('.idx') and entry.is_file(follow_symlinks=False):
+            if entry.name.lower().endswith(".idx") and entry.is_file(
+                follow_symlinks=False
+            ):
                 vobsub_indexes.add(entry.name.lower())
 
     ownership = {}
@@ -332,17 +379,20 @@ def add_sync_engine_outputs(dest_folder, subtitles, video_filename=None, video_p
             continue
 
         if video_path is not None:
-            if not sync_output_owner_is_unique(video_path, subtitle_path, ownership_index=ownership_index):
+            if not sync_output_owner_is_unique(
+                video_path, subtitle_path, ownership_index=ownership_index
+            ):
                 subtitles.pop(subtitle, None)
                 continue
             if _normalized_video_stem(stem) == video_stem:
                 # A registered video can include the engine name in its own basename.
                 subtitles.setdefault(subtitle, None)
                 continue
-            source_path = os.path.join(dest_folder, stem.rsplit('.', 1)[0] + extension)
+            source_path = os.path.join(dest_folder, stem.rsplit(".", 1)[0] + extension)
             if source_path not in ownership:
-                ownership[source_path] = sync_output_owner_is_unique(video_path, source_path,
-                                                                    ownership_index=ownership_index)
+                ownership[source_path] = sync_output_owner_is_unique(
+                    video_path, source_path, ownership_index=ownership_index
+                )
             if not ownership[source_path]:
                 subtitles.pop(subtitle, None)
                 continue
@@ -350,7 +400,7 @@ def add_sync_engine_outputs(dest_folder, subtitles, video_filename=None, video_p
             continue
 
         if video_stem is not None:
-            owner_stem = _normalized_video_stem(stem.rsplit('.', 1)[0])
+            owner_stem = _normalized_video_stem(stem.rsplit(".", 1)[0])
             if owner_stem == video_stem:
                 # The complete basename owns an untagged output. Detect its
                 # language normally, even if the save preference has changed.
@@ -361,15 +411,23 @@ def add_sync_engine_outputs(dest_folder, subtitles, video_filename=None, video_p
                 # Without that sibling, it can be a tagged output of Movie.mkv.
                 continue
 
-        language_code = _language_code_from_sync_engine_output(subtitle, video_filename=video_filename)
+        language_code = _language_code_from_sync_engine_output(
+            subtitle, video_filename=video_filename
+        )
         if not language_code:
-            logging.debug("BAZARR skipping unrelated or unrecognized generated sync subtitle: %s", subtitle_path)
+            logging.debug(
+                "BAZARR skipping unrelated or unrecognized generated sync subtitle: %s",
+                subtitle_path,
+            )
             continue
 
         try:
             subtitles[subtitle] = _get_lang_from_str(language_code)
         except Exception:
-            logging.debug("BAZARR skipping generated sync subtitle with unsupported language: %s", subtitle_path)
+            logging.debug(
+                "BAZARR skipping generated sync subtitle with unsupported language: %s",
+                subtitle_path,
+            )
 
     return subtitles
 
@@ -378,19 +436,22 @@ def subtitle_language_with_sync_modifier(language_str, subtitle):
     engine = sync_engine_from_subtitle_name(subtitle)
     if not engine:
         return language_str
-    parts = [part for part in str(language_str).split(':') if part]
+    parts = [part for part in str(language_str).split(":") if part]
     if not parts:
         return language_str
     base_language = parts[0]
-    modifiers = [part.lower() for part in parts[1:] if not part.lower().startswith('sync-')]
-    modifiers.append(f'sync-{engine}')
-    return ':'.join([base_language] + modifiers)
+    modifiers = [
+        part.lower() for part in parts[1:] if not part.lower().startswith("sync-")
+    ]
+    modifiers.append(f"sync-{engine}")
+    return ":".join([base_language] + modifiers)
 
 
 def combined_modifier_from_subtitle_name(subtitle):
     """Return the 'combined-X[-Y]' modifier if the filename matches the
     combined-subtitle convention, else None."""
     from subtitles.tools.combine.naming import parse_combined_filename
+
     info = parse_combined_filename(subtitle)
     if info is None:
         return None
@@ -399,6 +460,7 @@ def combined_modifier_from_subtitle_name(subtitle):
 
 def _language_code_from_combined_output(subtitle):
     from subtitles.tools.combine.naming import parse_combined_filename
+
     info = parse_combined_filename(subtitle)
     if info is None:
         return None
@@ -416,6 +478,7 @@ def add_combined_outputs(dest_folder, subtitles, video_filename=None):
 
     Mirrors add_sync_engine_outputs from PR 158 in structure."""
     from subtitles.tools.combine.naming import parse_combined_filename
+
     if not os.path.isdir(dest_folder):
         return subtitles
 
@@ -434,8 +497,10 @@ def add_combined_outputs(dest_folder, subtitles, video_filename=None):
         # would wrongly attach a sibling's file (e.g. "Movie.Extended.en.combined
         # -es.srt") to "Movie" when their stems share a dotted prefix.
         if video_stem is not None:
-            expected = (f"{video_stem}.{info.primary}.combined-"
-                        f"{'-'.join(info.secondaries)}.{info.format}")
+            expected = (
+                f"{video_stem}.{info.primary}.combined-"
+                f"{'-'.join(info.secondaries)}.{info.format}"
+            )
             if subtitle != expected:
                 continue
 
@@ -462,34 +527,44 @@ def subtitle_language_with_combined_modifier(language_str, subtitle):
     modifier = combined_modifier_from_subtitle_name(subtitle)
     if not modifier:
         return language_str
-    parts = [part for part in str(language_str).split(':') if part]
+    parts = [part for part in str(language_str).split(":") if part]
     if not parts:
         return language_str
     base_language = parts[0]
     # Drop any pre-existing combined-* modifier; we always re-stamp from the
     # filename so it is authoritative.
     modifiers = [
-        part.lower()
-        for part in parts[1:]
-        if not part.lower().startswith('combined-')
+        part.lower() for part in parts[1:] if not part.lower().startswith("combined-")
     ]
     modifiers.append(modifier)
-    return ':'.join([base_language] + modifiers)
+    return ":".join([base_language] + modifiers)
 
 
-def guess_external_subtitles(dest_folder, subtitles, media_type, previously_indexed_subtitles_to_exclude=None,
-                             path_reverse=None, read_bytes=None):
+def guess_external_subtitles(
+    dest_folder,
+    subtitles,
+    media_type,
+    previously_indexed_subtitles_to_exclude=None,
+    path_reverse=None,
+    read_bytes=None,
+):
     read_bytes = read_bytes or (lambda path: Path(path).read_bytes())
     for subtitle, language in subtitles.items():
         subtitle_path = os.path.join(dest_folder, subtitle)
-        reverse = path_reverse or (path_mappings.path_replace_reverse if media_type == "series"
-                                   else path_mappings.path_replace_reverse_movie)
+        reverse = path_reverse or (
+            path_mappings.path_replace_reverse
+            if media_type == "series"
+            else path_mappings.path_replace_reverse_movie
+        )
         reversed_subtitle_path = reverse(subtitle_path)
 
         if previously_indexed_subtitles_to_exclude:
             x_found_lang = None
             for x_lang, x_path, x_size in previously_indexed_subtitles_to_exclude:
-                if x_path == reversed_subtitle_path and x_size == os.stat(subtitle_path).st_size:
+                if (
+                    x_path == reversed_subtitle_path
+                    and x_size == os.stat(subtitle_path).st_size
+                ):
                     x_found_lang = x_lang
                     break
             if x_found_lang:
@@ -498,17 +573,28 @@ def guess_external_subtitles(dest_folder, subtitles, media_type, previously_inde
                 continue
 
         if not language:
-            if os.path.exists(subtitle_path) and os.path.splitext(subtitle_path)[1] in core.SUBTITLE_EXTENSIONS:
-                logging.debug("BAZARR falling back to file content analysis to detect language.")
+            if (
+                os.path.exists(subtitle_path)
+                and os.path.splitext(subtitle_path)[1] in core.SUBTITLE_EXTENSIONS
+            ):
+                logging.debug(
+                    "BAZARR falling back to file content analysis to detect language."
+                )
                 detected_language = None
 
                 # detect forced subtitles
-                forced = True if os.path.splitext(os.path.splitext(subtitle)[0])[1] == '.forced' else False
+                forced = (
+                    True
+                    if os.path.splitext(os.path.splitext(subtitle)[0])[1] == ".forced"
+                    else False
+                )
 
                 # to improve performance, skip detection of files larger that 1M
                 if os.path.getsize(subtitle_path) > MAXIMUM_SUBTITLE_SIZE:
-                    logging.debug(f"BAZARR subtitles file is too large to be text based. Skipping this file: "  # noqa: G004
-                                  f"{subtitle_path}")
+                    logging.debug(
+                        f"BAZARR subtitles file is too large to be text based. Skipping this file: "  # noqa: G004
+                        f"{subtitle_path}"
+                    )
                     continue
 
                 text = read_bytes(subtitle_path)
@@ -516,51 +602,81 @@ def guess_external_subtitles(dest_folder, subtitles, media_type, previously_inde
                     continue
 
                 encoding = detect(text)
-                if encoding and 'encoding' in encoding and encoding['encoding']:
-                    encoding = detect(text)['encoding']
+                if encoding and "encoding" in encoding and encoding["encoding"]:
+                    encoding = detect(text)["encoding"]
                 else:
-                    logging.debug(f"BAZARR skipping this subtitles because we can't guess the encoding. "  # noqa: G004
-                                  f"It's probably a binary file: {subtitle_path}")
+                    logging.debug(
+                        f"BAZARR skipping this subtitles because we can't guess the encoding. "  # noqa: G004
+                        f"It's probably a binary file: {subtitle_path}"
+                    )
                     continue
                 text = text.decode(encoding)
 
                 detected_language = guess_language(text)
 
                 # add simplified and traditional chinese detection
-                if detected_language == 'zh':
-                    traditional_chinese_fuzzy = [u"繁", u"雙語"]
-                    traditional_chinese = [".cht", ".tc", ".zh-tw", ".zht", ".zh-hant", ".zhhant", ".zh_hant",
-                                           ".hant", ".big5", ".traditional"]
-                    if str(os.path.splitext(subtitle)[0]).lower().endswith(tuple(traditional_chinese)) or \
-                            (str(subtitle_path).lower())[:-5] in traditional_chinese_fuzzy:
-                        detected_language = 'zt'
+                if detected_language == "zh":
+                    traditional_chinese_fuzzy = ["繁", "雙語"]
+                    traditional_chinese = [
+                        ".cht",
+                        ".tc",
+                        ".zh-tw",
+                        ".zht",
+                        ".zh-hant",
+                        ".zhhant",
+                        ".zh_hant",
+                        ".hant",
+                        ".big5",
+                        ".traditional",
+                    ]
+                    if (
+                        str(os.path.splitext(subtitle)[0])
+                        .lower()
+                        .endswith(tuple(traditional_chinese))
+                        or (str(subtitle_path).lower())[:-5]
+                        in traditional_chinese_fuzzy
+                    ):
+                        detected_language = "zt"
 
                 if detected_language:
-                    logging.debug(f"BAZARR external subtitles detected and guessed this language: {detected_language}")  # noqa: G004
+                    logging.debug(
+                        f"BAZARR external subtitles detected and guessed this language: {detected_language}"  # noqa: G004
+                    )
                     try:
-                        subtitles[subtitle] = Language.rebuild(Language.fromietf(detected_language), forced=forced,
-                                                               hi=False)
+                        subtitles[subtitle] = Language.rebuild(
+                            Language.fromietf(detected_language),
+                            forced=forced,
+                            hi=False,
+                        )
                     except Exception:
                         pass
 
         # If language is still None (undetected), skip it
-        if hasattr(subtitles[subtitle], 'basename') and not subtitles[subtitle].basename:
+        if (
+            hasattr(subtitles[subtitle], "basename")
+            and not subtitles[subtitle].basename
+        ):
             continue
 
         # Skip HI detection if forced
-        if hasattr(language, 'forced') and language.forced:
+        if hasattr(language, "forced") and language.forced:
             continue
 
         # Detect hearing-impaired external subtitles not identified in filename
-        if hasattr(subtitles[subtitle], 'hi') and not subtitles[subtitle].hi:
+        if hasattr(subtitles[subtitle], "hi") and not subtitles[subtitle].hi:
             subtitle_path = os.path.join(dest_folder, subtitle)
 
             # check if file exist:
-            if os.path.exists(subtitle_path) and os.path.splitext(subtitle_path)[1] in core.SUBTITLE_EXTENSIONS:
+            if (
+                os.path.exists(subtitle_path)
+                and os.path.splitext(subtitle_path)[1] in core.SUBTITLE_EXTENSIONS
+            ):
                 # to improve performance, skip detection of files larger that 1M
                 if os.path.getsize(subtitle_path) > MAXIMUM_SUBTITLE_SIZE:
-                    logging.debug(f"BAZARR subtitles file is too large to be text based. Skipping this file: "  # noqa: G004
-                                  f"{subtitle_path}")
+                    logging.debug(
+                        f"BAZARR subtitles file is too large to be text based. Skipping this file: "  # noqa: G004
+                        f"{subtitle_path}"
+                    )
                     continue
 
                 text = read_bytes(subtitle_path)
@@ -568,26 +684,33 @@ def guess_external_subtitles(dest_folder, subtitles, media_type, previously_inde
                     continue
 
                 encoding = detect(text)
-                if encoding and 'encoding' in encoding and encoding['encoding']:
-                    encoding = detect(text)['encoding']
+                if encoding and "encoding" in encoding and encoding["encoding"]:
+                    encoding = detect(text)["encoding"]
                 else:
-                    logging.debug(f"BAZARR skipping this subtitles because we can't guess the encoding. "  # noqa: G004
-                                  f"It's probably a binary file: {subtitle_path}")
+                    logging.debug(
+                        f"BAZARR skipping this subtitles because we can't guess the encoding. "  # noqa: G004
+                        f"It's probably a binary file: {subtitle_path}"
+                    )
                     continue
                 text = text.decode(encoding)
 
-                if os.path.splitext(subtitle_path)[1] == 'srt':
-                    if core.parse_for_hi_regex(subtitle_text=text,
-                                               alpha3_language=language.alpha3 if hasattr(language, 'alpha3') else
-                                               None):
-                        subtitles[subtitle] = Language.rebuild(subtitles[subtitle], forced=False, hi=True)
+                if os.path.splitext(subtitle_path)[1] == "srt":
+                    if core.parse_for_hi_regex(
+                        subtitle_text=text,
+                        alpha3_language=language.alpha3
+                        if hasattr(language, "alpha3")
+                        else None,
+                    ):
+                        subtitles[subtitle] = Language.rebuild(
+                            subtitles[subtitle], forced=False, hi=True
+                        )
     return subtitles
 
 
 def _get_lang_from_str(x_found_lang):
-    x_found_lang_split = x_found_lang.split(':')[0]
-    x_hi = ':hi' in x_found_lang.lower()
-    x_forced = ':forced' in x_found_lang.lower()
+    x_found_lang_split = x_found_lang.split(":")[0]
+    x_hi = ":hi" in x_found_lang.lower()
+    x_forced = ":forced" in x_found_lang.lower()
 
     if len(x_found_lang_split) == 2:
         x_custom_lang_attr = "alpha2"
@@ -596,9 +719,15 @@ def _get_lang_from_str(x_found_lang):
     else:
         x_custom_lang_attr = "language"
 
-    x_custom_lang = CustomLanguage.from_value(x_found_lang_split, attr=x_custom_lang_attr)
+    x_custom_lang = CustomLanguage.from_value(
+        x_found_lang_split, attr=x_custom_lang_attr
+    )
 
     if x_custom_lang is not None:
-        return Language.rebuild(x_custom_lang.subzero_language(), hi=x_hi, forced=x_forced)
+        return Language.rebuild(
+            x_custom_lang.subzero_language(), hi=x_hi, forced=x_forced
+        )
     else:
-        return Language.rebuild(Language.fromietf(x_found_lang), hi=x_hi, forced=x_forced)
+        return Language.rebuild(
+            Language.fromietf(x_found_lang), hi=x_hi, forced=x_forced
+        )

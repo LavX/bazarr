@@ -16,6 +16,7 @@ Two entry points, both free of pip and of the network:
   It removes recorded environments that nothing references, and the old
   per-provider environments nothing references any more.
 """
+
 from __future__ import annotations
 
 import contextlib
@@ -32,27 +33,50 @@ from typing import Any
 
 from .datadir import SnapshotRefused
 from .state import (
-    corrupt_copies, process_lock, provider_hub_dir, load_state, load_state_strict, mutate_state, mutate_state_checked,
+    corrupt_copies,
+    process_lock,
+    provider_hub_dir,
+    load_state,
+    load_state_strict,
+    mutate_state,
+    mutate_state_checked,
     read_state_document,
 )
 from .state_store import StateConflictError
 from .venv import (
-    SHARED_ENV_DIR, _ENV_LOCK, environment_fingerprint, has_parent_reference, is_pinned, path_key, pinned_paths,
-    processes_using_directory, python_executable, validated_bundle_path, validated_hub_path, validated_interpreter,
+    SHARED_ENV_DIR,
+    _ENV_LOCK,
+    environment_fingerprint,
+    has_parent_reference,
+    is_pinned,
+    path_key,
+    pinned_paths,
+    processes_using_directory,
+    python_executable,
+    validated_bundle_path,
+    validated_hub_path,
+    validated_interpreter,
 )
 
 logger = logging.getLogger(__name__)
 
 ENV_REGISTRY_KEY = "plugin_envs"
-NEEDS_REPAIR_MESSAGE = (
-    "The plugin's Python environment is missing or broken. Repair it to rebuild the environment."
-)
+NEEDS_REPAIR_MESSAGE = "The plugin's Python environment is missing or broken. Repair it to rebuild the environment."
 
 # ELF e_machine values by platform.machine(), to tell an environment built for
 # another architecture from one that runs here.
 _ELF_MACHINES = {
-    "x86_64": 62, "amd64": 62, "aarch64": 183, "arm64": 183, "armv7l": 40, "armv8l": 40,
-    "i686": 3, "i386": 3, "ppc64le": 21, "s390x": 22, "riscv64": 243,
+    "x86_64": 62,
+    "amd64": 62,
+    "aarch64": 183,
+    "arm64": 183,
+    "armv7l": 40,
+    "armv8l": 40,
+    "i686": 3,
+    "i386": 3,
+    "ppc64le": 21,
+    "s390x": 22,
+    "riscv64": 243,
 }
 
 
@@ -64,7 +88,9 @@ def registry(state: dict[str, Any]) -> dict[str, dict[str, Any]]:
     return envs
 
 
-def register_environment(state: dict[str, Any], fingerprint: str, env_path: str | Path) -> None:
+def register_environment(
+    state: dict[str, Any], fingerprint: str, env_path: str | Path
+) -> None:
     """Record ``env_path`` as the environment for ``fingerprint``.
 
     The environment that just passed the worker check replaces whatever was
@@ -99,7 +125,8 @@ def referenced_env_paths(state: dict[str, Any]) -> set[str]:
 def protected_env_paths(state: dict[str, Any]) -> set[str]:
     """Environments a stopped install must not remove: referenced or recorded ones."""
     recorded = {
-        path_key(entry["path"]) for entry in registry(state).values()
+        path_key(entry["path"])
+        for entry in registry(state).values()
         if isinstance(entry, dict) and isinstance(entry.get("path"), str)
     }
     return referenced_env_paths(state) | recorded
@@ -115,7 +142,10 @@ def _interpreter_matches(env_dir: Path) -> bool:
         key, _, value = line.partition("=")
         if key.strip() in ("version", "version_info"):
             parts = value.strip().split(".")
-            return parts[:2] == [str(sys.version_info.major), str(sys.version_info.minor)]
+            return parts[:2] == [
+                str(sys.version_info.major),
+                str(sys.version_info.minor),
+            ]
     return False
 
 
@@ -156,7 +186,11 @@ def _requirements_match(env_dir: Path, manifest) -> bool:
 
 
 def _adoptable(env_dir: Path, manifest) -> bool:
-    return _interpreter_matches(env_dir) and _machine_matches(env_dir) and _requirements_match(env_dir, manifest)
+    return (
+        _interpreter_matches(env_dir)
+        and _machine_matches(env_dir)
+        and _requirements_match(env_dir, manifest)
+    )
 
 
 def _recorded_dir(envs: dict[str, Any], fingerprint: str, root: Path) -> Path | None:
@@ -204,16 +238,28 @@ def reconcile_environments(
     """
     if probe is None and probe_data is None:
         raise TypeError("An environment probe is required")
-    summary: dict[str, list[str]] = {"adopted": [], "repointed": [], "needs_repair": [], "kept": []}
+    summary: dict[str, list[str]] = {
+        "adopted": [],
+        "repointed": [],
+        "needs_repair": [],
+        "kept": [],
+    }
     root = Path(root) if root is not None else provider_hub_dir()
     try:
         state = load_state_strict()
     except (OSError, ValueError):
         # An unreadable document is not an empty inventory: reading it as one
         # would record nothing and then write the default over what is stored.
-        logger.warning("Provider Hub: the state could not be read, so no environment was reconciled", exc_info=True)
+        logger.warning(
+            "Provider Hub: the state could not be read, so no environment was reconciled",
+            exc_info=True,
+        )
         return summary
-    envs = {fp: dict(entry) for fp, entry in registry(state).items() if isinstance(entry, dict)}
+    envs = {
+        fp: dict(entry)
+        for fp, entry in registry(state).items()
+        if isinstance(entry, dict)
+    }
     adoptions: dict[str, str] = {}
     adopted_by: dict[str, list[str]] = {}
     flags: list[str] = []
@@ -250,9 +296,17 @@ def reconcile_environments(
                 from .seed import resolve_paths
 
                 raw = row.get("manifest")
-                valid = isinstance(raw, dict) and resolve_paths(
-                    root, raw, bundle_path, python_path, require_signed=row.get(ACTIVE_SIGNED_SEED) is True,
-                ) is not None
+                valid = (
+                    isinstance(raw, dict)
+                    and resolve_paths(
+                        root,
+                        raw,
+                        bundle_path,
+                        python_path,
+                        require_signed=row.get(ACTIVE_SIGNED_SEED) is True,
+                    )
+                    is not None
+                )
                 seed_checks[provider_id] = (bundle_path, python_path, valid)
                 if not valid:
                     summary["needs_repair"].append(provider_id)
@@ -271,7 +325,8 @@ def reconcile_environments(
                 # through a symlink, is neither adopted nor probed nor pointed at.
                 logger.warning(
                     "Provider Hub: %s runs from %s, which is not one of the hub's environments; left as it is",
-                    provider_id, python_path,
+                    provider_id,
+                    python_path,
                 )
                 continue
             env_dir = Path(env_dir_of(interpreter))
@@ -291,7 +346,9 @@ def reconcile_environments(
                         verify_bundle(manifest, bundle_for_flag)
                     except Exception:
                         logger.warning(
-                            "Provider Hub: the bundle of %s does not match its manifest", provider_id, exc_info=True
+                            "Provider Hub: the bundle of %s does not match its manifest",
+                            provider_id,
+                            exc_info=True,
                         )
                         flags.append(provider_id)
                         summary["needs_repair"].append(provider_id)
@@ -305,12 +362,19 @@ def reconcile_environments(
                     summary["adopted"].append(provider_id)
                     adopted_by.setdefault(fingerprint, []).append(provider_id)
                 continue
-            if path_key(recorded) == str(env_dir) or staged or not row.get("active_path"):
+            if (
+                path_key(recorded) == str(env_dir)
+                or staged
+                or not row.get("active_path")
+            ):
                 continue
             if row.get("revoked") or row.get("blocked"):
                 # A release the catalog revoked, or one held back, is not run: the probe imports the plugin in a
                 # worker, so it would run the code this boot exists to stop. It keeps the environment it has.
-                logger.info("Provider Hub: %s is revoked or held back, so its environment is not probed", provider_id)
+                logger.info(
+                    "Provider Hub: %s is revoked or held back, so its environment is not probed",
+                    provider_id,
+                )
                 continue
             shared_python = python_executable(recorded)
             bundle = validated_bundle_path(root, row["active_path"])
@@ -321,7 +385,11 @@ def reconcile_environments(
                     verify_bundle(manifest, bundle)
                 except Exception:
                     # Modified code is not run for the probe; the installation is flagged, nothing else changes.
-                    logger.warning("Provider Hub: the bundle of %s does not match its manifest", provider_id, exc_info=True)
+                    logger.warning(
+                        "Provider Hub: the bundle of %s does not match its manifest",
+                        provider_id,
+                        exc_info=True,
+                    )
                     flags.append(provider_id)
                     summary["needs_repair"].append(provider_id)
                     continue
@@ -332,13 +400,18 @@ def reconcile_environments(
                     probe(manifest, bundle, shared_python)
             except SnapshotRefused as refusal:
                 unflags.pop(provider_id, None)
-                logger.info("Provider Hub: deferred %s's shared environment check: %s", provider_id, refusal)
+                logger.info(
+                    "Provider Hub: deferred %s's shared environment check: %s",
+                    provider_id,
+                    refusal,
+                )
                 summary["kept"].append(provider_id)
                 continue
             except Exception as error:
                 logger.warning(
                     "Provider Hub: %s stays on its own environment, the shared one failed the check: %s",
-                    provider_id, error,
+                    provider_id,
+                    error,
                 )
                 summary["kept"].append(provider_id)
                 continue
@@ -362,7 +435,10 @@ def reconcile_environments(
                 dropped_adoptions.append(fingerprint)
         for provider_id, (bundle_path, python_path, valid) in seed_checks.items():
             row = installations.get(provider_id)
-            if not isinstance(row, dict) or (row.get("active_path"), row.get("python_path")) != (bundle_path, python_path):
+            if not isinstance(row, dict) or (
+                row.get("active_path"),
+                row.get("python_path"),
+            ) != (bundle_path, python_path):
                 continue
             if valid:
                 row.pop("needs_repair", None)
@@ -382,19 +458,42 @@ def reconcile_environments(
             if provider_id in flags:
                 continue  # a check in this pass found it broken: the flag stays
             row = installations.get(provider_id)
-            if (isinstance(row, dict) and row.get("state") != "removed"
-                    and all(row.get(key) == expected.get(key)
-                            for key in ("python_path", "active_version", "active_path", "active_data_key"))):
+            if (
+                isinstance(row, dict)
+                and row.get("state") != "removed"
+                and all(
+                    row.get(key) == expected.get(key)
+                    for key in (
+                        "python_path",
+                        "active_version",
+                        "active_path",
+                        "active_data_key",
+                    )
+                )
+            ):
                 row.pop("needs_repair", None)
                 # Only the repair message goes with the flag; any other error is not this check's to clear.
                 if row.get("last_error") == NEEDS_REPAIR_MESSAGE:
                     row["last_error"] = _held_back_error(row)
         for provider_id, python_key, expected, new in repoints:
             row = installations.get(provider_id)
-            if (lock_held[0] and Path(new).exists() and isinstance(row, dict) and row.get("state") != "removed"
-                    and not row.get("revoked") and not row.get("blocked")
-                    and all(row.get(key) == expected.get(key)
-                            for key in (python_key, "active_version", "active_path", "active_data_key"))):
+            if (
+                lock_held[0]
+                and Path(new).exists()
+                and isinstance(row, dict)
+                and row.get("state") != "removed"
+                and not row.get("revoked")
+                and not row.get("blocked")
+                and all(
+                    row.get(key) == expected.get(key)
+                    for key in (
+                        python_key,
+                        "active_version",
+                        "active_path",
+                        "active_data_key",
+                    )
+                )
+            ):
                 row[python_key] = new
             else:
                 dropped_repoints.append(provider_id)
@@ -408,8 +507,10 @@ def reconcile_environments(
     with environment_lock() as held:
         lock_held[0] = bool(held)
         if not held:
-            logger.warning("Provider Hub: another process holds the environment lock, "
-                           "so no environment was adopted or repointed")
+            logger.warning(
+                "Provider Hub: another process holds the environment lock, "
+                "so no environment was adopted or repointed"
+            )
         mutate_state(apply)
     for fingerprint in dropped_adoptions:
         for provider_id in adopted_by.get(fingerprint, []):
@@ -456,7 +557,11 @@ def clear_needs_repair(provider_id: str, python_path: str | None = None) -> None
 
     def clear(state: dict[str, Any]) -> None:
         row = (state.get("installations") or {}).get(provider_id)
-        if _row_uses(row, python_path) and isinstance(row, dict) and row.pop("needs_repair", None):
+        if (
+            _row_uses(row, python_path)
+            and isinstance(row, dict)
+            and row.pop("needs_repair", None)
+        ):
             if row.get("last_error") == NEEDS_REPAIR_MESSAGE:
                 row["last_error"] = _held_back_error(row)
 
@@ -466,7 +571,9 @@ def clear_needs_repair(provider_id: str, python_path: str | None = None) -> None
 LEGACY_ENV_DIR = "envs"
 
 
-def _hub_relative(root: str | Path, target: str | Path) -> tuple[Path, tuple[str, ...]] | None:
+def _hub_relative(
+    root: str | Path, target: str | Path
+) -> tuple[Path, tuple[str, ...]] | None:
     """The resolved hub directory and ``target`` as parts below it, or None.
 
     The comparison is lexical, so a symlink in the target's own spelling can
@@ -493,7 +600,9 @@ def _is_env_layout(parts: tuple[str, ...]) -> bool:
     """
     if not parts or any(part in ("", ".", "..") for part in parts):
         return False
-    return (parts[0] == SHARED_ENV_DIR and len(parts) == 2) or (parts[0] == LEGACY_ENV_DIR and len(parts) == 4)
+    return (parts[0] == SHARED_ENV_DIR and len(parts) == 2) or (
+        parts[0] == LEGACY_ENV_DIR and len(parts) == 4
+    )
 
 
 def _walk_real_directories(hub: Path, parts: tuple[str, ...]) -> Path | None:
@@ -510,7 +619,9 @@ def _walk_real_directories(hub: Path, parts: tuple[str, ...]) -> Path | None:
     return current
 
 
-def _locate(root: str | Path, target: str | Path, *, env_layout: bool = True) -> Path | None:
+def _locate(
+    root: str | Path, target: str | Path, *, env_layout: bool = True
+) -> Path | None:
     """The directory to remove for ``target``, or None when it is not safe to.
 
     It must be strictly inside the hub (an environment directory, not a
@@ -531,12 +642,18 @@ def _overlaps(target: Path, others) -> bool:
     """Whether any of ``others`` is ``target``, inside it, or contains it."""
     for other in others:
         candidate = Path(other)
-        if candidate == target or target in candidate.parents or candidate in target.parents:
+        if (
+            candidate == target
+            or target in candidate.parents
+            or candidate in target.parents
+        ):
             return True
     return False
 
 
-def _removable_environment(root: str | Path, target: str | Path, protected, stuck: set | None = None) -> Path | None:
+def _removable_environment(
+    root: str | Path, target: str | Path, protected, stuck: set | None = None
+) -> Path | None:
     """The directory to remove for ``target``, or None when it is not safe to.
 
     Refused when the target is not an environment directory strictly inside the
@@ -552,12 +669,17 @@ def _removable_environment(root: str | Path, target: str | Path, protected, stuc
     if processes_using_directory(located, stuck=stuck):
         # A process the worker's groups do not cover (one that started its own
         # session) still runs from it: leave it for a later run.
-        logger.info("Provider Hub: %s is still in use by a running process; not removed", located)
+        logger.info(
+            "Provider Hub: %s is still in use by a running process; not removed",
+            located,
+        )
         return None
     return located
 
 
-def _remove_environment(root: str | Path, target: str | Path, protected, stuck: set | None = None) -> bool:
+def _remove_environment(
+    root: str | Path, target: str | Path, protected, stuck: set | None = None
+) -> bool:
     """Remove one environment directory if it is safe to. Callers hold ``environment_lock``."""
     located = _removable_environment(root, target, protected, stuck)
     if located is None:
@@ -604,7 +726,9 @@ def recording_environment(env_path: str | Path):
                 f"the environment {env_path} was not recorded: the environment lock could not be taken"
             )
         if not python_executable(env_path).exists():
-            raise EnvironmentGone(f"the environment {env_path} was removed before it could be recorded")
+            raise EnvironmentGone(
+                f"the environment {env_path} was removed before it could be recorded"
+            )
         yield
 
 
@@ -648,7 +772,9 @@ def validate_inventory(document: Any) -> None:
             raise StateUnreadable(f"the installation {provider_id!r} is not readable")
         for key in ("python_path", "staged_python_path"):
             if row.get(key) is not None and not isinstance(row[key], str):
-                raise StateUnreadable(f"the installation {provider_id!r} has an unreadable {key}")
+                raise StateUnreadable(
+                    f"the installation {provider_id!r} has an unreadable {key}"
+                )
     envs = document.get(ENV_REGISTRY_KEY)
     if envs is not None and not isinstance(envs, dict):
         raise StateUnreadable("the environment record is not readable")
@@ -661,7 +787,9 @@ def _checked_state() -> dict[str, Any]:
     a fresh install and not a damaged one: it reads as the default.
     """
     if corrupt_copies():
-        raise StateUnreadable("a copy of a damaged state document is kept beside the state")
+        raise StateUnreadable(
+            "a copy of a damaged state document is kept beside the state"
+        )
     try:
         document = read_state_document()
     except FileNotFoundError:
@@ -678,12 +806,17 @@ def discard_if_unused(root: str | Path, env_path: str | Path) -> bool:
     """
     with _ENV_LOCK, environment_lock() as held:
         if not held:
-            logger.warning("Provider Hub: another process holds the environment lock, so no environment was removed")
+            logger.warning(
+                "Provider Hub: another process holds the environment lock, so no environment was removed"
+            )
             return False
         try:
             state = _checked_state()
         except (StateUnreadable, OSError, ValueError):
-            logger.warning("Provider Hub: the state could not be read, so no environment was removed", exc_info=True)
+            logger.warning(
+                "Provider Hub: the state could not be read, so no environment was removed",
+                exc_info=True,
+            )
             return False
         return _remove_environment(root, env_path, protected_env_paths(state))
 
@@ -701,7 +834,9 @@ def _legacy_environment_dirs(root: Path) -> list[Path]:
         try:
             with os.scandir(parent) as entries:
                 return sorted(
-                    parent / entry.name for entry in entries if entry.is_dir(follow_symlinks=False)
+                    parent / entry.name
+                    for entry in entries
+                    if entry.is_dir(follow_symlinks=False)
                 )
         except OSError:
             return []
@@ -709,7 +844,9 @@ def _legacy_environment_dirs(root: Path) -> list[Path]:
     found = children(root / SHARED_ENV_DIR, (SHARED_ENV_DIR,))
     for provider in children(root / LEGACY_ENV_DIR, (LEGACY_ENV_DIR,)):
         for version in children(provider, (LEGACY_ENV_DIR, provider.name)):
-            found.extend(children(version, (LEGACY_ENV_DIR, provider.name, version.name)))
+            found.extend(
+                children(version, (LEGACY_ENV_DIR, provider.name, version.name))
+            )
     return sorted(found)
 
 
@@ -729,7 +866,9 @@ def cleanup_environments(root: str | Path) -> list[str]:
     """
     root = Path(root)
     planned: list[tuple[str, Path]] = []
-    stuck: set[tuple[str, int]] = set()  # processes that stayed unreadable earlier in this pass
+    stuck: set[tuple[str, int]] = (
+        set()
+    )  # processes that stayed unreadable earlier in this pass
 
     def plan(state: dict[str, Any]) -> None:
         planned.clear()
@@ -758,7 +897,8 @@ def cleanup_environments(root: str | Path) -> list[str]:
                 continue
             del envs[fingerprint]
         recorded = {
-            path_key(entry["path"]) for entry in envs.values()
+            path_key(entry["path"])
+            for entry in envs.values()
             if isinstance(entry, dict) and isinstance(entry.get("path"), str)
         }
         # Environments built into a new directory leave the replaced one behind,
@@ -772,12 +912,17 @@ def cleanup_environments(root: str | Path) -> list[str]:
     # takes around recording an environment.
     with _ENV_LOCK, environment_lock() as held:
         if not held:
-            logger.warning("Provider Hub: another process holds the environment lock, so no environment was removed")
+            logger.warning(
+                "Provider Hub: another process holds the environment lock, so no environment was removed"
+            )
             return []
         try:
             mutate_state_checked(plan, validate_inventory)
         except (StateUnreadable, StateConflictError, OSError, ValueError):
-            logger.warning("Provider Hub: the state could not be read, so no environment was removed", exc_info=True)
+            logger.warning(
+                "Provider Hub: the state could not be read, so no environment was removed",
+                exc_info=True,
+            )
             return []
         removed: list[str] = []
         for path, located in planned:

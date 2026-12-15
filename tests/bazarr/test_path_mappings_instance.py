@@ -15,11 +15,24 @@ from types import SimpleNamespace
 def _seed_instance(schema_session, instance_id, path_mappings_json):
     from app.database import TableArrInstances
 
-    schema_session.add(TableArrInstances(
-        id=instance_id, kind="sonarr", stable_key=f"k{instance_id}",
-        name=f"i{instance_id}", enabled=1, is_default=0, ip="127.0.0.1",
-        port=8989, base_url="/", ssl=0, verify_ssl=0, http_timeout=60,
-        api_key="", path_mappings=path_mappings_json))
+    schema_session.add(
+        TableArrInstances(
+            id=instance_id,
+            kind="sonarr",
+            stable_key=f"k{instance_id}",
+            name=f"i{instance_id}",
+            enabled=1,
+            is_default=0,
+            ip="127.0.0.1",
+            port=8989,
+            base_url="/",
+            ssl=0,
+            verify_ssl=0,
+            http_timeout=60,
+            api_key="",
+            path_mappings=path_mappings_json,
+        )
+    )
     schema_session.flush()
 
 
@@ -30,15 +43,26 @@ def test_path_replace_instance_uses_instance_mapping(schema_session, monkeypatch
     # point the helper's DB at the schema_session
     monkeypatch.setattr("app.database.database", schema_session)
 
-    _seed_instance(schema_session, 7, json.dumps({
-        "series": [["/remote/tv", "/local/tv"]],
-        "movies": [["/remote/movies", "/local/movies"]],
-    }))
+    _seed_instance(
+        schema_session,
+        7,
+        json.dumps(
+            {
+                "series": [["/remote/tv", "/local/tv"]],
+                "movies": [["/remote/movies", "/local/movies"]],
+            }
+        ),
+    )
 
     pm = pm_mod.PathMappings()
     # no global mapping configured
-    monkeypatch.setattr(pm_mod, "settings", SimpleNamespace(
-        general=SimpleNamespace(path_mappings=[], path_mappings_movie=[])))
+    monkeypatch.setattr(
+        pm_mod,
+        "settings",
+        SimpleNamespace(
+            general=SimpleNamespace(path_mappings=[], path_mappings_movie=[])
+        ),
+    )
     pm.update()
 
     out = pm.path_replace_instance("/remote/tv/show/s01e01.mkv", 7, "series")
@@ -52,18 +76,27 @@ def test_path_replace_instance_reverse(schema_session, monkeypatch):
     import utilities.path_mappings as pm_mod
 
     monkeypatch.setattr("app.database.database", schema_session)
-    _seed_instance(schema_session, 7, json.dumps({"series": [["/remote/tv", "/local/tv"]]}))
+    _seed_instance(
+        schema_session, 7, json.dumps({"series": [["/remote/tv", "/local/tv"]]})
+    )
 
     pm = pm_mod.PathMappings()
-    monkeypatch.setattr(pm_mod, "settings", SimpleNamespace(
-        general=SimpleNamespace(path_mappings=[], path_mappings_movie=[])))
+    monkeypatch.setattr(
+        pm_mod,
+        "settings",
+        SimpleNamespace(
+            general=SimpleNamespace(path_mappings=[], path_mappings_movie=[])
+        ),
+    )
     pm.update()
 
     out = pm.path_replace_reverse_instance("/local/tv/show/s01e01.mkv", 7, "series")
     assert out == "/remote/tv/show/s01e01.mkv"
 
 
-def test_path_replace_instance_falls_back_to_global_when_no_instance_mapping(schema_session, monkeypatch):
+def test_path_replace_instance_falls_back_to_global_when_no_instance_mapping(
+    schema_session, monkeypatch
+):
     import utilities.path_mappings as pm_mod
 
     monkeypatch.setattr("app.database.database", schema_session)
@@ -71,9 +104,15 @@ def test_path_replace_instance_falls_back_to_global_when_no_instance_mapping(sch
     _seed_instance(schema_session, 7, None)
 
     pm = pm_mod.PathMappings()
-    monkeypatch.setattr(pm_mod, "settings", SimpleNamespace(
-        general=SimpleNamespace(
-            path_mappings=[["/g/remote", "/g/local"]], path_mappings_movie=[])))
+    monkeypatch.setattr(
+        pm_mod,
+        "settings",
+        SimpleNamespace(
+            general=SimpleNamespace(
+                path_mappings=[["/g/remote", "/g/local"]], path_mappings_movie=[]
+            )
+        ),
+    )
     pm.update()
 
     out = pm.path_replace_instance("/g/remote/show/s01e01.mkv", 7, "series")
@@ -86,9 +125,15 @@ def test_path_replace_instance_none_owner_uses_global(schema_session, monkeypatc
     monkeypatch.setattr("app.database.database", schema_session)
 
     pm = pm_mod.PathMappings()
-    monkeypatch.setattr(pm_mod, "settings", SimpleNamespace(
-        general=SimpleNamespace(
-            path_mappings=[["/g/remote", "/g/local"]], path_mappings_movie=[])))
+    monkeypatch.setattr(
+        pm_mod,
+        "settings",
+        SimpleNamespace(
+            general=SimpleNamespace(
+                path_mappings=[["/g/remote", "/g/local"]], path_mappings_movie=[]
+            )
+        ),
+    )
     pm.update()
 
     out = pm.path_replace_instance("/g/remote/x.mkv", None, "series")

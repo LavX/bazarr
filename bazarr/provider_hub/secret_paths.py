@@ -1,4 +1,5 @@
 """Manifests of releases that reached activation, retained for secret discovery."""
+
 from __future__ import annotations
 
 import contextlib
@@ -29,21 +30,33 @@ def _history_record(manifest: dict) -> dict:
     """Retain declarations only, without configuration defaults or values."""
     from secret_store.registry import manifest_secret_fields
 
-    record = {key: manifest[key] for key in ("version", "bundle_sha256") if isinstance(manifest.get(key), str)}
+    record = {
+        key: manifest[key]
+        for key in ("version", "bundle_sha256")
+        if isinstance(manifest.get(key), str)
+    }
     schema = manifest.get("config_schema")
     properties = schema.get("properties") if isinstance(schema, dict) else None
     if isinstance(properties, dict):
-        record["config_schema"] = {"properties": {key: {} for key in properties if isinstance(key, str)}}
+        record["config_schema"] = {
+            "properties": {key: {} for key in properties if isinstance(key, str)}
+        }
     record["secret_fields"] = sorted(manifest_secret_fields(manifest))
     if "permissions" in manifest:
         permissions = manifest["permissions"]
-        record["permissions"] = ([item for item in permissions if isinstance(item, str)]
-                                 if isinstance(permissions, (list, tuple)) else {"unreadable": True})
+        record["permissions"] = (
+            [item for item in permissions if isinstance(item, str)]
+            if isinstance(permissions, (list, tuple))
+            else {"unreadable": True}
+        )
     if "login" in manifest:
         login = manifest["login"]
         paths = login.get("paths") if isinstance(login, dict) else None
-        record["login"] = {"paths": paths if isinstance(paths, list) and all(isinstance(p, str) for p in paths)
-                           else None}
+        record["login"] = {
+            "paths": paths
+            if isinstance(paths, list) and all(isinstance(p, str) for p in paths)
+            else None
+        }
     return record
 
 
@@ -56,7 +69,11 @@ def remember_manifest(state, plugin_id: str, manifest: dict | None) -> None:
     """Save a pruned release's exclusions in the same write as the prune."""
     if not _SAFE_ID.fullmatch(plugin_id):
         return
-    record = _history_record(manifest) if isinstance(manifest, dict) else {"login": {"paths": None}}
+    record = (
+        _history_record(manifest)
+        if isinstance(manifest, dict)
+        else {"login": {"paths": None}}
+    )
     history = state.setdefault(HISTORY_FIELD, {}).setdefault(plugin_id, [])
     if record not in history:
         history.append(record)
@@ -65,8 +82,13 @@ def remember_manifest(state, plugin_id: str, manifest: dict | None) -> None:
 def archive_manifest(root: Path, plugin_id: str, manifest: dict) -> Path | None:
     folder = _archive_folder(root, plugin_id)
     version, digest = manifest.get("version"), manifest.get("bundle_sha256")
-    if (folder is None or not isinstance(version, str) or not _VERSION.fullmatch(version)
-            or not isinstance(digest, str) or not _SHA256.fullmatch(digest)):
+    if (
+        folder is None
+        or not isinstance(version, str)
+        or not _VERSION.fullmatch(version)
+        or not isinstance(digest, str)
+        or not _SHA256.fullmatch(digest)
+    ):
         return
     # The manifest may change without changing the bundle. Preserve both declarations in that case.
     content = json.dumps(_history_record(manifest), sort_keys=True).encode("utf-8")
@@ -86,7 +108,9 @@ def archive_manifest(root: Path, plugin_id: str, manifest: dict) -> Path | None:
     return path
 
 
-def archived_manifests(root: Path, plugin_id: str, *, strict: bool = False) -> list[dict]:
+def archived_manifests(
+    root: Path, plugin_id: str, *, strict: bool = False
+) -> list[dict]:
     folder = _archive_folder(root, plugin_id)
     if folder is None:
         if strict:
@@ -108,8 +132,11 @@ def archived_manifests(root: Path, plugin_id: str, *, strict: bool = False) -> l
             if candidate.is_symlink() or not candidate.is_file():
                 raise OSError("The plugin manifest record is not a regular file")
             manifest = json.loads(candidate.read_text(encoding="utf-8"))
-            if (not isinstance(manifest, dict) or not isinstance(manifest.get("version"), str)
-                    or not isinstance(manifest.get("bundle_sha256"), str)):
+            if (
+                not isinstance(manifest, dict)
+                or not isinstance(manifest.get("version"), str)
+                or not isinstance(manifest.get("bundle_sha256"), str)
+            ):
                 raise ValueError("The plugin manifest record could not be read")
             result.append(manifest)
         except (OSError, ValueError):
@@ -130,7 +157,10 @@ def write_backup_history(archive, root: Path, state) -> None:
     for plugin_id in ids:
         if not _SAFE_ID.fullmatch(plugin_id):
             continue
-        manifests = [*protected_history(state, plugin_id), *archived_manifests(root, plugin_id)]
+        manifests = [
+            *protected_history(state, plugin_id),
+            *archived_manifests(root, plugin_id),
+        ]
         for manifest in manifests:
             if isinstance(manifest, dict):
                 remember_manifest(records, plugin_id, manifest)

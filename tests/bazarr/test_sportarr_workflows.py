@@ -266,6 +266,7 @@ def test_scheduled_wanted_job_is_owner_scoped_and_removed_on_disable(
     # configure_sports_jobs is gated on the master toggle, so a job test
     # has to turn it on the way a configured install does.
     from app.config import settings
+
     monkeypatch.setattr(settings.general, "use_sportarr", True)
     monkeypatch.setattr(args, "no_signalr", True)
     scheduler = BackgroundScheduler()
@@ -618,6 +619,7 @@ def test_disabling_owner_removes_pending_and_cancels_only_its_running_jobs(
     # configure_sports_jobs is gated on the master toggle, so a job test
     # has to turn it on the way a configured install does.
     from app.config import settings
+
     monkeypatch.setattr(settings.general, "use_sportarr", True)
     queue = workflows.jobs_queue
     pending = workflows.automatic_search_sports(61, 1)
@@ -1099,25 +1101,42 @@ def test_cancel_disabled_jobs_cancels_a_queued_sync_job(workflow_library, monkey
         lambda job_id: removed.append(job_id),
     )
     monkeypatch.setattr(
-        workflows.jobs_queue, "cancel_running_job", lambda job_id: cancelled.append(job_id)
+        workflows.jobs_queue,
+        "cancel_running_job",
+        lambda job_id: cancelled.append(job_id),
     )
     workflows.cancel_disabled_jobs(set())
     assert removed == [41] and cancelled == [42]
 
 
-def test_cancel_disabled_jobs_removes_and_stops_manual_downloads(workflow_library, monkeypatch):
+def test_cancel_disabled_jobs_removes_and_stops_manual_downloads(
+    workflow_library, monkeypatch
+):
     """A manual download publishes like the other sports jobs, but the
     canceller did not know its module, so a download queued before Sportarr
     was switched off still ran and published afterwards."""
     _, _, workflows, _, _, _ = workflow_library
     removed, cancelled = [], []
-    manual = {"module": "sportarr.manual_jobs", "func": "sports_manually_download_subtitle"}
+    manual = {
+        "module": "sportarr.manual_jobs",
+        "func": "sports_manually_download_subtitle",
+    }
     monkeypatch.setattr(
         workflows.jobs_queue,
         "list_jobs_from_queue",
         lambda **kwargs: [
-            manual | {"kwargs": {"event_id": 61, "arr_instance_id": 9}, "status": "pending", "job_id": 41},
-            manual | {"kwargs": {"event_id": 62, "arr_instance_id": 9}, "status": "running", "job_id": 42},
+            manual
+            | {
+                "kwargs": {"event_id": 61, "arr_instance_id": 9},
+                "status": "pending",
+                "job_id": 41,
+            },
+            manual
+            | {
+                "kwargs": {"event_id": 62, "arr_instance_id": 9},
+                "status": "running",
+                "job_id": 42,
+            },
         ],
     )
     monkeypatch.setattr(
@@ -1126,7 +1145,9 @@ def test_cancel_disabled_jobs_removes_and_stops_manual_downloads(workflow_librar
         lambda job_id: removed.append(job_id),
     )
     monkeypatch.setattr(
-        workflows.jobs_queue, "cancel_running_job", lambda job_id: cancelled.append(job_id)
+        workflows.jobs_queue,
+        "cancel_running_job",
+        lambda job_id: cancelled.append(job_id),
     )
     workflows.cancel_disabled_jobs(set())
     assert removed == [41] and cancelled == [42]
@@ -1188,9 +1209,13 @@ def test_scheduled_sports_sync_queues_one_named_job_and_forwards_the_queued_run(
     stop signal."""
     from app.database import TableArrInstances
 
-    leagues, workflows, queue, session = _scheduled_sync_queue(workflow_library, monkeypatch)
+    leagues, workflows, queue, session = _scheduled_sync_queue(
+        workflow_library, monkeypatch
+    )
     session.execute(
-        sa.update(TableArrInstances).where(TableArrInstances.id == 1).values(name="Main")
+        sa.update(TableArrInstances)
+        .where(TableArrInstances.id == 1)
+        .values(name="Main")
     )
     synced = []
     monkeypatch.setattr(
@@ -1206,7 +1231,10 @@ def test_scheduled_sports_sync_queues_one_named_job_and_forwards_the_queued_run(
     rows = queue.list_jobs_from_queue()
     assert len(rows) == 1
     row = rows[0]
-    assert (row["module"], row["func"]) == ("sportarr.sync.leagues", "sync_sports_for_instance")
+    assert (row["module"], row["func"]) == (
+        "sportarr.sync.leagues",
+        "sync_sports_for_instance",
+    )
     assert row["kwargs"]["arr_instance_id"] == 1
     assert row["status"] == "pending"
     assert row["job_name"] == "Syncing sports library with Sportarr (instance 1)"
@@ -1236,12 +1264,17 @@ def test_the_queued_sync_counts_its_leagues_and_threads_the_job_id_into_the_even
     from sportarr import rootfolder
     from sportarr.sync import events as sync_events_module
 
-    leagues, workflows, queue, session = _scheduled_sync_queue(workflow_library, monkeypatch)
+    leagues, workflows, queue, session = _scheduled_sync_queue(
+        workflow_library, monkeypatch
+    )
     recorded = []
     monkeypatch.setattr(rootfolder, "sync_rootfolders", lambda owner, **kwargs: None)
     monkeypatch.setattr(leagues, "sync_leagues", lambda owner, **kwargs: [51, 53])
-    monkeypatch.setattr(sync_events_module, "sync_event_leagues",
-                        lambda ids, owner, **kwargs: recorded.append(kwargs))
+    monkeypatch.setattr(
+        sync_events_module,
+        "sync_event_leagues",
+        lambda ids, owner, **kwargs: recorded.append(kwargs),
+    )
 
     leagues.sync_sports_for_instance(1)
     rows = queue.list_jobs_from_queue()
@@ -1256,15 +1289,17 @@ def test_the_queued_sync_counts_its_leagues_and_threads_the_job_id_into_the_even
 
     # The direct path carries no job, so it reports no progress and no id.
     progress = []
-    monkeypatch.setattr(queue, "update_job_progress",
-                        lambda job_id, **kwargs: progress.append(kwargs))
+    monkeypatch.setattr(
+        queue, "update_job_progress", lambda job_id, **kwargs: progress.append(kwargs)
+    )
     leagues.update_sports_for_instance(1)
     assert recorded[-1].get("job_id") is None
     assert not progress
 
 
-@pytest.mark.parametrize("synced_ids, summary", [([2, 4], "2 leagues synced"),
-                                                ([1], "1 league synced")])
+@pytest.mark.parametrize(
+    "synced_ids, summary", [([2, 4], "2 leagues synced"), ([1], "1 league synced")]
+)
 def test_a_stop_landing_after_the_last_checkpoint_still_records_the_summary(
     workflow_library, monkeypatch, synced_ids, summary
 ):
@@ -1295,10 +1330,13 @@ def test_a_queued_scheduled_sync_is_cancelled_when_the_master_toggle_goes_off(
     was swept. The queued run rechecks the toggle, so the sync stops as
     cancelled instead of running a whole library sweep the setting just
     turned off."""
-    leagues, workflows, queue, session = _scheduled_sync_queue(workflow_library, monkeypatch)
+    leagues, workflows, queue, session = _scheduled_sync_queue(
+        workflow_library, monkeypatch
+    )
     synced = []
     monkeypatch.setattr(
-        leagues, "update_sports_for_instance",
+        leagues,
+        "update_sports_for_instance",
         lambda owner, **kwargs: synced.append((owner, kwargs)),
     )
 
@@ -1356,7 +1394,9 @@ def test_a_running_scheduled_sync_stops_when_its_owner_goes_away(
         reached.append("after the checkpoint")
 
     monkeypatch.setattr(rootfolder, "sync_rootfolders", owner_changes_mid_sync)
-    monkeypatch.setattr(leagues, "sync_leagues", lambda *a, **k: reached.append("leagues"))
+    monkeypatch.setattr(
+        leagues, "sync_leagues", lambda *a, **k: reached.append("leagues")
+    )
     leagues.sync_sports_for_instance(1)
     job = queue.jobs_pending_queue.popleft()
     queue.jobs_running_queue.append(job)
@@ -1393,7 +1433,9 @@ def test_a_scheduled_sync_whose_owner_goes_away_before_the_sweep_ends_cancelled(
         reached.append("after the checkpoint")
 
     monkeypatch.setattr(rootfolder, "sync_rootfolders", owner_changes_mid_sync)
-    monkeypatch.setattr(leagues, "sync_leagues", lambda *a, **k: reached.append("leagues"))
+    monkeypatch.setattr(
+        leagues, "sync_leagues", lambda *a, **k: reached.append("leagues")
+    )
     leagues.sync_sports_for_instance(1)
     if moment == "before the run":
         _instance_goes_away(session, 1, change)
@@ -1451,7 +1493,9 @@ def test_a_scheduled_tick_queues_nothing_for_an_owner_it_no_longer_serves(
     "queue_work",
     [
         lambda workflows: workflows.automatic_search_sports(61, 1),
-        lambda workflows: workflows.wanted_search_missing_subtitles_sports(arr_instance_id=1),
+        lambda workflows: workflows.wanted_search_missing_subtitles_sports(
+            arr_instance_id=1
+        ),
         lambda workflows: workflows.sports_download_subtitles(51, 1),
         lambda workflows: workflows.upgrade_sports_subtitles(arr_instance_id=1),
         lambda workflows: workflows.blacklist_sports_subtitle(1, 1),
@@ -1474,7 +1518,9 @@ def test_no_sports_search_is_queued_while_sportarr_is_switched_off(
     assert not workflows.jobs_queue.jobs_pending_queue
 
 
-def test_a_stop_after_one_language_published_keeps_that_download(workflow_library, monkeypatch):
+def test_a_stop_after_one_language_published_keeps_that_download(
+    workflow_library, monkeypatch
+):
     """An event missing two languages published the first, then Stop arrived
     before the second. search_event raised before returning, so the job
     reported no result although the subtitle and its history were committed."""
@@ -1482,9 +1528,14 @@ def test_a_stop_after_one_language_published_keeps_that_download(workflow_librar
     from app.database import TableHistorySports
 
     automatic, _, workflows, _, session, folder = workflow_library
-    items = json.loads(session.execute(sa.select(db.TableLanguagesProfiles.items)).scalar_one())
-    session.execute(sa.update(db.TableLanguagesProfiles).values(
-        items=json.dumps(items + [dict(items[0], id=2, language="fr")])))
+    items = json.loads(
+        session.execute(sa.select(db.TableLanguagesProfiles.items)).scalar_one()
+    )
+    session.execute(
+        sa.update(db.TableLanguagesProfiles).values(
+            items=json.dumps(items + [dict(items[0], id=2, language="fr")])
+        )
+    )
     db.update_profile_id_list.invalidate()
     job_id = workflows.automatic_search_sports(61, 1)
     queue = workflows.jobs_queue
@@ -1514,8 +1565,13 @@ def _record_publications(monkeypatch):
         dispatcher,
         "notify_subtitle_mutation",
         lambda event: published.append(
-            (event.media_type, event.video_path, event.operation,
-             event.arr_instance_id, event.subtitle_path)
+            (
+                event.media_type,
+                event.video_path,
+                event.operation,
+                event.arr_instance_id,
+                event.subtitle_path,
+            )
         ),
     )
     return published
@@ -1527,18 +1583,32 @@ def test_a_league_download_publishes_each_subtitle_once(workflow_library, monkey
     workflows.sports_download_subtitles(51, 1, job_id="test")
     assert (folder / "1/event.en.srt").exists()
     assert published == [
-        ("sports", str(folder / "1/event.mkv"), "download", 1, str(folder / "1/event.en.srt")),
+        (
+            "sports",
+            str(folder / "1/event.mkv"),
+            "download",
+            1,
+            str(folder / "1/event.en.srt"),
+        ),
     ]
 
 
-def test_a_single_manual_download_publishes_its_subtitle_once(manual_library, monkeypatch):
+def test_a_single_manual_download_publishes_its_subtitle_once(
+    manual_library, monkeypatch
+):
     service, session, folder = manual_library
     published = _record_publications(monkeypatch)
     result = service.manual_search_sports(61, "en", arr_instance_id=1)[0]
     service.manual_download_sports(61, result, 1)
     assert (folder / "1/event.en.srt").exists()
     assert published == [
-        ("sports", str(folder / "1/event.mkv"), "download", 1, str(folder / "1/event.en.srt")),
+        (
+            "sports",
+            str(folder / "1/event.mkv"),
+            "download",
+            1,
+            str(folder / "1/event.en.srt"),
+        ),
     ]
 
 
@@ -1572,19 +1642,52 @@ def _seed_second_league(session):
     from app.database import TableSportsEvents, TableSportsLeagues, TableHistorySports
     from datetime import datetime
 
-    session.execute(sa.insert(TableSportsLeagues).values(
-        id=53, arr_instance_id=1, sportarrLeagueId=9, title='Second'))
-    session.execute(sa.insert(TableSportsEvents).values(
-        id=63, arr_instance_id=1, league_id=53, sportarrEventId=10, file_id=11,
-        path='/sports/second.mkv', title='Second card', file_size=0,
-        audio_language='[]', subtitles='[]', missing_subtitles='[]',
-        failedAttempts='[]'))
-    session.execute(sa.insert(TableHistorySports), [
-        dict(id=1, arr_instance_id=1, league_id=51, event_id=61, language='en',
-             provider='p1', action=1, timestamp=datetime(2026, 1, 1)),
-        dict(id=2, arr_instance_id=1, league_id=53, event_id=63, language='fr',
-             provider='p2', action=1, timestamp=datetime(2026, 1, 2)),
-    ])
+    session.execute(
+        sa.insert(TableSportsLeagues).values(
+            id=53, arr_instance_id=1, sportarrLeagueId=9, title="Second"
+        )
+    )
+    session.execute(
+        sa.insert(TableSportsEvents).values(
+            id=63,
+            arr_instance_id=1,
+            league_id=53,
+            sportarrEventId=10,
+            file_id=11,
+            path="/sports/second.mkv",
+            title="Second card",
+            file_size=0,
+            audio_language="[]",
+            subtitles="[]",
+            missing_subtitles="[]",
+            failedAttempts="[]",
+        )
+    )
+    session.execute(
+        sa.insert(TableHistorySports),
+        [
+            dict(
+                id=1,
+                arr_instance_id=1,
+                league_id=51,
+                event_id=61,
+                language="en",
+                provider="p1",
+                action=1,
+                timestamp=datetime(2026, 1, 1),
+            ),
+            dict(
+                id=2,
+                arr_instance_id=1,
+                league_id=53,
+                event_id=63,
+                language="fr",
+                provider="p2",
+                action=1,
+                timestamp=datetime(2026, 1, 2),
+            ),
+        ],
+    )
 
 
 def test_history_listing_scopes_to_one_league(indexed_library):
@@ -1592,9 +1695,9 @@ def test_history_listing_scopes_to_one_league(indexed_library):
 
     session, folder = indexed_library
     _seed_second_league(session)
-    rows = list_records(session, 'history', arr_instance_id=1, league_id=51, length=100)
-    assert rows['total'] == 1
-    assert [item['event_id'] for item in rows['data']] == [61]
+    rows = list_records(session, "history", arr_instance_id=1, league_id=51, length=100)
+    assert rows["total"] == 1
+    assert [item["event_id"] for item in rows["data"]] == [61]
 
 
 def test_sports_history_route_accepts_the_league_filter(indexed_library, monkeypatch):
@@ -1637,98 +1740,201 @@ def test_sports_history_route_accepts_the_league_filter(indexed_library, monkeyp
     assert [item["event_id"] for item in response.json["data"]] == [61]
 
 
-@pytest.mark.parametrize('restriction', ['none', 'event', 'league', 'tag', 'sport', 'profile', 'disabled'])
-def test_wanted_badge_preserves_eligibility_without_per_event_work(workflow_library, monkeypatch, restriction):
+@pytest.mark.parametrize(
+    "restriction", ["none", "event", "league", "tag", "sport", "profile", "disabled"]
+)
+def test_wanted_badge_preserves_eligibility_without_per_event_work(
+    workflow_library, monkeypatch, restriction
+):
     from app.database import TableSportsEvents, TableSportsLeagues, TableArrInstances
 
     _, _, workflows, _, session, _ = workflow_library
-    options = {'only_monitored': True, 'excluded_tags': ['blocked'], 'excluded_sports': ['excluded']}
-    session.execute(sa.update(TableArrInstances).values(options=json.dumps({'sports_settings': options})))
-    session.execute(sa.update(TableSportsEvents).values(missing_subtitles="['en', 'en:hi', 'en:forced']"))
+    options = {
+        "only_monitored": True,
+        "excluded_tags": ["blocked"],
+        "excluded_sports": ["excluded"],
+    }
+    session.execute(
+        sa.update(TableArrInstances).values(
+            options=json.dumps({"sports_settings": options})
+        )
+    )
+    session.execute(
+        sa.update(TableSportsEvents).values(
+            missing_subtitles="['en', 'en:hi', 'en:forced']"
+        )
+    )
     for index in range(100, 150):
-        session.add(TableSportsEvents(id=index, arr_instance_id=1, league_id=51,
-                                     sportarrEventId=index, file_id=index,
-                                     title='Race', path=f'/sports/{index}.mkv',
-                                     monitored='True', missing_subtitles="['en', 'en:hi']"))
-    if restriction == 'event':
-        session.execute(sa.update(TableSportsEvents).where(TableSportsEvents.arr_instance_id == 1).values(monitored='False'))
-    elif restriction == 'league':
-        session.execute(sa.update(TableSportsLeagues).where(TableSportsLeagues.id == 51).values(monitored='False'))
-    elif restriction == 'tag':
-        session.execute(sa.update(TableSportsLeagues).where(TableSportsLeagues.id == 51).values(tags="['blocked']"))
-    elif restriction == 'sport':
-        session.execute(sa.update(TableSportsLeagues).where(TableSportsLeagues.id == 51).values(sport='excluded'))
-    elif restriction == 'profile':
-        session.execute(sa.update(TableSportsLeagues).where(TableSportsLeagues.id == 51).values(profileId=None))
-    elif restriction == 'disabled':
-        session.execute(sa.update(TableArrInstances).where(TableArrInstances.id == 1).values(enabled=0))
+        session.add(
+            TableSportsEvents(
+                id=index,
+                arr_instance_id=1,
+                league_id=51,
+                sportarrEventId=index,
+                file_id=index,
+                title="Race",
+                path=f"/sports/{index}.mkv",
+                monitored="True",
+                missing_subtitles="['en', 'en:hi']",
+            )
+        )
+    if restriction == "event":
+        session.execute(
+            sa.update(TableSportsEvents)
+            .where(TableSportsEvents.arr_instance_id == 1)
+            .values(monitored="False")
+        )
+    elif restriction == "league":
+        session.execute(
+            sa.update(TableSportsLeagues)
+            .where(TableSportsLeagues.id == 51)
+            .values(monitored="False")
+        )
+    elif restriction == "tag":
+        session.execute(
+            sa.update(TableSportsLeagues)
+            .where(TableSportsLeagues.id == 51)
+            .values(tags="['blocked']")
+        )
+    elif restriction == "sport":
+        session.execute(
+            sa.update(TableSportsLeagues)
+            .where(TableSportsLeagues.id == 51)
+            .values(sport="excluded")
+        )
+    elif restriction == "profile":
+        session.execute(
+            sa.update(TableSportsLeagues)
+            .where(TableSportsLeagues.id == 51)
+            .values(profileId=None)
+        )
+    elif restriction == "disabled":
+        session.execute(
+            sa.update(TableArrInstances)
+            .where(TableArrInstances.id == 1)
+            .values(enabled=0)
+        )
     session.commit()
-    expected = sum(len(row['missing_subtitles']) for row in workflows.wanted_rows(session))
-    assert expected == (106 if restriction == 'none' else 3)
+    expected = sum(
+        len(row["missing_subtitles"]) for row in workflows.wanted_rows(session)
+    )
+    assert expected == (106 if restriction == "none" else 3)
     queries = []
+
     def count_query(conn, cursor, statement, parameters, context, executemany):
         queries.append(statement)
-    sa.event.listen(session.get_bind(), 'before_cursor_execute', count_query)
+
+    sa.event.listen(session.get_bind(), "before_cursor_execute", count_query)
     try:
         assert workflows.wanted_badge(session) == expected
     finally:
-        sa.event.remove(session.get_bind(), 'before_cursor_execute', count_query)
-    assert len(queries) <= 3, f'Badge needed {len(queries)} queries for 52 events'
-    monkeypatch.setattr(workflows, '_serialize_event', lambda row: pytest.fail('Badge serialized an event'))
+        sa.event.remove(session.get_bind(), "before_cursor_execute", count_query)
+    assert len(queries) <= 3, f"Badge needed {len(queries)} queries for 52 events"
+    monkeypatch.setattr(
+        workflows,
+        "_serialize_event",
+        lambda row: pytest.fail("Badge serialized an event"),
+    )
     assert workflows.wanted_badge(session) == expected
 
 
-@pytest.mark.parametrize('missing', ['broken', "'en'", "{'en': 1}", 'None', '', "('en',)"])
-def test_wanted_badge_ignores_malformed_or_nonlist_missing_languages(workflow_library, missing):
+@pytest.mark.parametrize(
+    "missing", ["broken", "'en'", "{'en': 1}", "None", "", "('en',)"]
+)
+def test_wanted_badge_ignores_malformed_or_nonlist_missing_languages(
+    workflow_library, missing
+):
     from app.database import TableSportsEvents
+
     _, _, workflows, _, session, _ = workflow_library
     session.execute(sa.update(TableSportsEvents).values(missing_subtitles=missing))
     session.commit()
     assert workflows.wanted_badge(session) == 0
 
 
-def test_ineligible_event_does_not_load_its_language_profile(workflow_library, monkeypatch):
+def test_ineligible_event_does_not_load_its_language_profile(
+    workflow_library, monkeypatch
+):
     from app.database import TableSportsEvents, TableArrInstances
     from sportarr.identity import resolve_event_in_session
+
     automatic, _, _, _, session, _ = workflow_library
-    session.execute(sa.update(TableArrInstances).values(options=json.dumps({'sports_settings': {'only_monitored': True}})))
-    session.execute(sa.update(TableSportsEvents).where(TableSportsEvents.id == 61).values(monitored='False'))
+    session.execute(
+        sa.update(TableArrInstances).values(
+            options=json.dumps({"sports_settings": {"only_monitored": True}})
+        )
+    )
+    session.execute(
+        sa.update(TableSportsEvents)
+        .where(TableSportsEvents.id == 61)
+        .values(monitored="False")
+    )
     session.commit()
-    monkeypatch.setattr(automatic, 'get_profiles_list', lambda profile: pytest.fail('Excluded event loaded a profile'))
-    assert automatic.eligibility(session, resolve_event_in_session(session, 61, 1)) == 'Event or league is not monitored'
+    monkeypatch.setattr(
+        automatic,
+        "get_profiles_list",
+        lambda profile: pytest.fail("Excluded event loaded a profile"),
+    )
+    assert (
+        automatic.eligibility(session, resolve_event_in_session(session, 61, 1))
+        == "Event or league is not monitored"
+    )
 
 
-def test_selected_upgrade_filters_reach_the_owned_history_query(workflow_library, monkeypatch):
+def test_selected_upgrade_filters_reach_the_owned_history_query(
+    workflow_library, monkeypatch
+):
     import shutil
     from app.config import settings
     from app.database import TableSportsEvents, TableSportsLeagues
     from subtitles import mass_operations
 
     automatic, _, workflows, _, session, folder = workflow_library
-    monkeypatch.setattr(settings.general, 'upgrade_subs', True)
-    monkeypatch.setattr(settings.general, 'days_to_upgrade_subs', 30)
-    session.execute(sa.insert(TableSportsLeagues).values(id=53, arr_instance_id=1,
-        sportarrLeagueId=8, title='Unselected', profileId=1))
+    monkeypatch.setattr(settings.general, "upgrade_subs", True)
+    monkeypatch.setattr(settings.general, "days_to_upgrade_subs", 30)
+    session.execute(
+        sa.insert(TableSportsLeagues).values(
+            id=53,
+            arr_instance_id=1,
+            sportarrLeagueId=8,
+            title="Unselected",
+            profileId=1,
+        )
+    )
     original = session.get(TableSportsEvents, 61).to_dict()
-    original.update(id=63, league_id=53, sportarrEventId=10, file_id=73,
-                    path='/sports/alternate.mkv', title='Alternate')
+    original.update(
+        id=63,
+        league_id=53,
+        sportarrEventId=10,
+        file_id=73,
+        path="/sports/alternate.mkv",
+        title="Alternate",
+    )
     session.execute(sa.insert(TableSportsEvents).values(**original))
-    shutil.copyfile(folder / '1/event.mkv', folder / '1/alternate.mkv')
+    shutil.copyfile(folder / "1/event.mkv", folder / "1/alternate.mkv")
     for event_id, owner in [(61, 1), (62, 2), (63, 1)]:
-        assert automatic.search_event(event_id, owner)['downloads'] == 1
-    assert {row['event_id'] for row in workflows.upgrade_rows(session)} == {61, 62, 63}
+        assert automatic.search_event(event_id, owner)["downloads"] == 1
+    assert {row["event_id"] for row in workflows.upgrade_rows(session)} == {61, 62, 63}
     calls = []
+
     def record(event_id, owner, **kwargs):
         calls.append((event_id, owner))
-        return {'downloads': 0, 'status': 'empty', 'message': 'No replacement'}
-    monkeypatch.setattr(workflows, 'search_event', record)
-    monkeypatch.setattr(mass_operations, 'upgrade_sports_subtitles', workflows.upgrade_sports_subtitles)
-    result = mass_operations._process_media_action([
-        {'type': 'sportsLeague', 'sportsLeagueId': 51, 'arr_instance_id': 1},
-        {'type': 'sports', 'sportsEventId': 61, 'arr_instance_id': 1},
-        {'type': 'sports', 'sportsEventId': 62, 'arr_instance_id': 1},
-    ], 'upgrade', job_id='fixture')
-    assert result['errors'] == []
+        return {"downloads": 0, "status": "empty", "message": "No replacement"}
+
+    monkeypatch.setattr(workflows, "search_event", record)
+    monkeypatch.setattr(
+        mass_operations, "upgrade_sports_subtitles", workflows.upgrade_sports_subtitles
+    )
+    result = mass_operations._process_media_action(
+        [
+            {"type": "sportsLeague", "sportsLeagueId": 51, "arr_instance_id": 1},
+            {"type": "sports", "sportsEventId": 61, "arr_instance_id": 1},
+            {"type": "sports", "sportsEventId": 62, "arr_instance_id": 1},
+        ],
+        "upgrade",
+        job_id="fixture",
+    )
+    assert result["errors"] == []
     assert calls == [(61, 1)]
     assert workflows.upgrade_rows(session, 1, event_ids=[], league_ids=[]) == []
     assert workflows.upgrade_rows(session, 1, league_ids=[52]) == []
@@ -1740,18 +1946,32 @@ def existing_translation_source(workflow_library):
     from subtitles.indexer.sports import store_subtitles_sports
 
     automatic, history, workflows, service, session, folder = workflow_library
-    items = [dict(id=index, language=language, forced='False', hi='False',
-        audio_exclude='False', audio_only_include='False', translate_from='fr')
-        for index, language in enumerate(('en', 'de'), 1)]
-    session.execute(sa.update(db.TableLanguagesProfiles).where(db.TableLanguagesProfiles.profileId == 1)
-        .values(items=json.dumps(items)))
+    items = [
+        dict(
+            id=index,
+            language=language,
+            forced="False",
+            hi="False",
+            audio_exclude="False",
+            audio_only_include="False",
+            translate_from="fr",
+        )
+        for index, language in enumerate(("en", "de"), 1)
+    ]
+    session.execute(
+        sa.update(db.TableLanguagesProfiles)
+        .where(db.TableLanguagesProfiles.profileId == 1)
+        .values(items=json.dumps(items))
+    )
     db.update_profile_id_list.invalidate()
-    (folder / '1/event.fr.srt').write_text('1\n00:00:00,000 --> 00:00:01,000\nUn événement sportif.\n')
+    (folder / "1/event.fr.srt").write_text(
+        "1\n00:00:00,000 --> 00:00:01,000\nUn événement sportif.\n"
+    )
     store_subtitles_sports(61, 1)
     yield workflow_library
 
 
-@pytest.mark.parametrize('language, targets', [('en', ['en']), (None, ['en', 'de'])])
+@pytest.mark.parametrize("language, targets", [("en", ["en"]), (None, ["en", "de"])])
 def test_wanted_translates_only_requested_missing_targets_from_the_owned_source(
     existing_translation_source, monkeypatch, language, targets
 ):
@@ -1759,21 +1979,31 @@ def test_wanted_translates_only_requested_missing_targets_from_the_owned_source(
 
     automatic, _, _, _, _, folder = existing_translation_source
     queued = []
+
     def queue_translation(**kwargs):
-        kwargs['sports_operation'].validate(wanted=True)
-        queued.append((kwargs['to_lang'], kwargs['arr_instance_id'], kwargs['source_srt_file']))
+        kwargs["sports_operation"].validate(wanted=True)
+        queued.append(
+            (kwargs["to_lang"], kwargs["arr_instance_id"], kwargs["source_srt_file"])
+        )
         return 73
-    monkeypatch.setattr(main, 'translate_subtitles_file', queue_translation)
-    monkeypatch.setattr(automatic, '_init_pool', lambda *args, **kwargs: pytest.fail('Wanted translation searched providers'))
+
+    monkeypatch.setattr(main, "translate_subtitles_file", queue_translation)
+    monkeypatch.setattr(
+        automatic,
+        "_init_pool",
+        lambda *args, **kwargs: pytest.fail("Wanted translation searched providers"),
+    )
 
     result = automatic.search_event(61, 1, language=language)
 
-    assert result['downloads'] == len(targets)
-    assert queued == [(language, 1, str(folder / '1/event.fr.srt')) for language in targets]
-    assert not list((folder / '2').glob('*.srt'))
+    assert result["downloads"] == len(targets)
+    assert queued == [
+        (language, 1, str(folder / "1/event.fr.srt")) for language in targets
+    ]
+    assert not list((folder / "2").glob("*.srt"))
 
 
-@pytest.mark.parametrize('failure', ['error', 'cancelled'])
+@pytest.mark.parametrize("failure", ["error", "cancelled"])
 def test_language_specific_translation_failure_preserves_provider_fallback_and_cancellation(
     existing_translation_source, monkeypatch, failure
 ):
@@ -1783,43 +2013,57 @@ def test_language_specific_translation_failure_preserves_provider_fallback_and_c
 
     automatic, _, _, _, session, folder = existing_translation_source
     attempted = []
-    def queue_translation(**kwargs):
-        attempted.append(kwargs['to_lang'])
-        if failure == 'cancelled':
-            raise JobCancelled('Cancelled fixture translation')
-        raise RuntimeError('Unavailable fixture translator')
-    monkeypatch.setattr(main, 'translate_subtitles_file', queue_translation)
 
-    if failure == 'cancelled':
+    def queue_translation(**kwargs):
+        attempted.append(kwargs["to_lang"])
+        if failure == "cancelled":
+            raise JobCancelled("Cancelled fixture translation")
+        raise RuntimeError("Unavailable fixture translator")
+
+    monkeypatch.setattr(main, "translate_subtitles_file", queue_translation)
+
+    if failure == "cancelled":
         with pytest.raises(JobCancelled):
-            automatic.search_event(61, 1, language='en')
-        assert not (folder / '1/event.en.srt').exists()
+            automatic.search_event(61, 1, language="en")
+        assert not (folder / "1/event.en.srt").exists()
         assert session.execute(sa.select(TableHistorySports)).all() == []
     else:
-        result = automatic.search_event(61, 1, language='en')
-        assert result['downloads'] == 1
-        assert (folder / '1/event.en.srt').exists()
+        result = automatic.search_event(61, 1, language="en")
+        assert result["downloads"] == 1
+        assert (folder / "1/event.en.srt").exists()
         record = session.execute(sa.select(TableHistorySports)).scalar_one()
         assert (record.arr_instance_id, record.event_id, record.action) == (1, 61, 1)
-    assert attempted == ['en']
+    assert attempted == ["en"]
 
 
-def test_a_language_specific_wanted_request_rechecks_missing_and_owner(existing_translation_source, monkeypatch):
+def test_a_language_specific_wanted_request_rechecks_missing_and_owner(
+    existing_translation_source, monkeypatch
+):
     from subtitles.tools.translate import main
     from subtitles.indexer.sports import store_subtitles_sports
 
     automatic, _, _, _, _, folder = existing_translation_source
-    monkeypatch.setattr(main, 'translate_subtitles_file', lambda **kwargs: pytest.fail('Unexpected translation'))
-    monkeypatch.setattr(automatic, '_init_pool', lambda *args, **kwargs: pytest.fail('Unexpected provider search'))
+    monkeypatch.setattr(
+        main,
+        "translate_subtitles_file",
+        lambda **kwargs: pytest.fail("Unexpected translation"),
+    )
+    monkeypatch.setattr(
+        automatic,
+        "_init_pool",
+        lambda *args, **kwargs: pytest.fail("Unexpected provider search"),
+    )
     with pytest.raises(ValueError):
-        automatic.search_event(61, 2, language='en')
-    assert automatic.search_event(61, 1, language='fr')['downloads'] == 0
-    (folder / '1/event.en.srt').write_text('1\n00:00:00,000 --> 00:00:01,000\nAn existing subtitle.\n')
+        automatic.search_event(61, 2, language="en")
+    assert automatic.search_event(61, 1, language="fr")["downloads"] == 0
+    (folder / "1/event.en.srt").write_text(
+        "1\n00:00:00,000 --> 00:00:01,000\nAn existing subtitle.\n"
+    )
     store_subtitles_sports(61, 1)
-    assert automatic.search_event(61, 1, language='en')['downloads'] == 0
+    assert automatic.search_event(61, 1, language="en")["downloads"] == 0
 
 
-@pytest.mark.parametrize('mode', ['upgrade', 'replacement'])
+@pytest.mark.parametrize("mode", ["upgrade", "replacement"])
 def test_provider_upgrades_and_replacements_do_not_translate_existing_sources(
     existing_translation_source, monkeypatch, mode
 ):
@@ -1830,23 +2074,31 @@ def test_provider_upgrades_and_replacements_do_not_translate_existing_sources(
 
     automatic, history, workflows, service, session, _ = existing_translation_source
     # Obtain the initial provider artifact through the real manual publication.
-    result = service.manual_search_sports(61, 'en', arr_instance_id=1)[0]
+    result = service.manual_search_sports(61, "en", arr_instance_id=1)[0]
     service.manual_download_sports(61, result, 1)
     original = session.execute(sa.select(TableHistorySports)).scalar_one()
     session.execute(sa.update(TableHistorySports).values(score=1))
-    monkeypatch.setattr(main, 'translate_subtitles_file', lambda **kwargs: pytest.fail('Provider operation queued translation'))
-    monkeypatch.setattr(profile_hooks, 'translate_from_existing', lambda *args, **kwargs: pytest.fail('Provider operation attempted translation'))
-    if mode == 'upgrade':
-        monkeypatch.setattr(settings.general, 'upgrade_subs', True)
-        monkeypatch.setattr(settings.general, 'upgrade_manual', True)
-        monkeypatch.setattr(settings.general, 'upgrade_translated', False)
-        monkeypatch.setattr(settings.general, 'days_to_upgrade_subs', 30)
-        result = workflows.upgrade_sports_subtitles(job_id='fixture', arr_instance_id=1)
-        assert result['data'][0]['downloads'] == 1
+    monkeypatch.setattr(
+        main,
+        "translate_subtitles_file",
+        lambda **kwargs: pytest.fail("Provider operation queued translation"),
+    )
+    monkeypatch.setattr(
+        profile_hooks,
+        "translate_from_existing",
+        lambda *args, **kwargs: pytest.fail("Provider operation attempted translation"),
+    )
+    if mode == "upgrade":
+        monkeypatch.setattr(settings.general, "upgrade_subs", True)
+        monkeypatch.setattr(settings.general, "upgrade_manual", True)
+        monkeypatch.setattr(settings.general, "upgrade_translated", False)
+        monkeypatch.setattr(settings.general, "days_to_upgrade_subs", 30)
+        result = workflows.upgrade_sports_subtitles(job_id="fixture", arr_instance_id=1)
+        assert result["data"][0]["downloads"] == 1
     else:
         result = history.blacklist_history(original.id, 1)
-        assert result['file_status'] == 'deleted'
-        assert result['replacement']['status'] == 'no_result'
+        assert result["file_status"] == "deleted"
+        assert result["replacement"]["status"] == "no_result"
 
 
 @pytest.fixture
@@ -1856,29 +2108,38 @@ def batch_api(monkeypatch):
     from types import ModuleType
     import sys
 
-    root = Path(__file__).resolve().parents[2] / 'bazarr/api'
-    for name in ('_sports_batch_api', '_sports_batch_api.subtitles'):
+    root = Path(__file__).resolve().parents[2] / "bazarr/api"
+    for name in ("_sports_batch_api", "_sports_batch_api.subtitles"):
         package = ModuleType(name)
         package.__path__ = []
         monkeypatch.setitem(sys.modules, name, package)
-    for name, path in [('utils', 'utils.py'), ('queued_job', 'queued_job.py'), ('swaggerui', 'swaggerui.py'), ('subtitles.batch', 'subtitles/batch.py')]:
-        spec = importlib.util.spec_from_file_location('_sports_batch_api.' + name, root / path)
+    for name, path in [
+        ("utils", "utils.py"),
+        ("queued_job", "queued_job.py"),
+        ("swaggerui", "swaggerui.py"),
+        ("subtitles.batch", "subtitles/batch.py"),
+    ]:
+        spec = importlib.util.spec_from_file_location(
+            "_sports_batch_api." + name, root / path
+        )
         module = importlib.util.module_from_spec(spec)
         monkeypatch.setitem(sys.modules, spec.name, module)
         spec.loader.exec_module(module)
     return module
 
 
-@pytest.mark.parametrize('manual', [False, True])
-def test_translated_null_score_upgrades_use_zero_baseline_and_keep_owned_selection(workflow_library, monkeypatch, manual, batch_api):
+@pytest.mark.parametrize("manual", [False, True])
+def test_translated_null_score_upgrades_use_zero_baseline_and_keep_owned_selection(
+    workflow_library, monkeypatch, manual, batch_api
+):
     from app.config import settings
     from app.database import TableHistorySports
 
     automatic, _, workflows, _, session, _ = workflow_library
-    monkeypatch.setattr(settings.general, 'upgrade_subs', True)
-    monkeypatch.setattr(settings.general, 'upgrade_manual', False)
-    monkeypatch.setattr(settings.general, 'upgrade_translated', manual)
-    monkeypatch.setattr(settings.general, 'days_to_upgrade_subs', 30)
+    monkeypatch.setattr(settings.general, "upgrade_subs", True)
+    monkeypatch.setattr(settings.general, "upgrade_manual", False)
+    monkeypatch.setattr(settings.general, "upgrade_translated", manual)
+    monkeypatch.setattr(settings.general, "days_to_upgrade_subs", 30)
     for event_id, owner in [(61, 1), (62, 2)]:
         automatic.search_event(event_id, owner)
     session.execute(sa.update(TableHistorySports).values(action=6, score=None))
@@ -1886,177 +2147,285 @@ def test_translated_null_score_upgrades_use_zero_baseline_and_keep_owned_selecti
     monkeypatch.setattr(batch, "database", session)
     monkeypatch.setattr(settings.general, "use_sportarr", True)
     markers = batch.get_upgradable_media_ids()
-    assert markers["sportsKeys"] == ([{"sportsLeagueId": 51, "arr_instance_id": 1},
-                                       {"sportsLeagueId": 52, "arr_instance_id": 2}] if manual else [])
+    assert markers["sportsKeys"] == (
+        [
+            {"sportsLeagueId": 51, "arr_instance_id": 1},
+            {"sportsLeagueId": 52, "arr_instance_id": 2},
+        ]
+        if manual
+        else []
+    )
     records = session.execute(sa.select(TableHistorySports)).scalars().all()
     first = next(row for row in records if row.arr_instance_id == 1)
     expected = {row.id for row in records} if manual else set()
-    assert workflows.upgradable_history_ids(session, [row.id for row in records]) == expected
-    assert {row['id'] for row in workflows.upgrade_rows(session)} == expected
+    assert (
+        workflows.upgradable_history_ids(session, [row.id for row in records])
+        == expected
+    )
+    assert {row["id"] for row in workflows.upgrade_rows(session)} == expected
     selected = workflows.upgrade_rows(session, 1, event_ids=[61, 62], league_ids=[52])
-    assert [row['id'] for row in selected] == ([first.id] if manual else [])
+    assert [row["id"] for row in selected] == ([first.id] if manual else [])
     assert workflows.upgrade_rows(session, 1, event_ids=[62], league_ids=[52]) == []
     minimum_scores = []
     real_search = workflows.search_event
+
     def search_with_score(event_id, owner, **kwargs):
-        minimum_scores.append(kwargs['minimum_score'])
+        minimum_scores.append(kwargs["minimum_score"])
         return real_search(event_id, owner, **kwargs)
-    monkeypatch.setattr(workflows, 'search_event', search_with_score)
-    result = workflows.upgrade_sports_subtitles(job_id='fixture', arr_instance_id=1, event_ids=[61])
+
+    monkeypatch.setattr(workflows, "search_event", search_with_score)
+    result = workflows.upgrade_sports_subtitles(
+        job_id="fixture", arr_instance_id=1, event_ids=[61]
+    )
     assert minimum_scores == ([1] if manual else [])
-    rows = session.execute(sa.select(TableHistorySports).order_by(TableHistorySports.id)).scalars().all()
+    rows = (
+        session.execute(sa.select(TableHistorySports).order_by(TableHistorySports.id))
+        .scalars()
+        .all()
+    )
     assert len(rows) == (3 if manual else 2)
     if manual:
-        assert result['data'][0]['downloads'] == 1
-        assert (rows[-1].action, rows[-1].upgradedFromId, rows[-1].arr_instance_id) == (3, first.id, 1)
+        assert result["data"][0]["downloads"] == 1
+        assert (rows[-1].action, rows[-1].upgradedFromId, rows[-1].arr_instance_id) == (
+            3,
+            first.id,
+            1,
+        )
         assert rows[-1].score > 0
     assert len([row for row in rows if row.arr_instance_id == 2]) == 1
 
 
-@pytest.mark.parametrize('change', ['null_download', 'ceiling', 'embedded', 'old', 'excluded', 'disabled'])
-def test_translated_upgrade_support_keeps_other_upgrade_exclusions(workflow_library, monkeypatch, change):
+@pytest.mark.parametrize(
+    "change", ["null_download", "ceiling", "embedded", "old", "excluded", "disabled"]
+)
+def test_translated_upgrade_support_keeps_other_upgrade_exclusions(
+    workflow_library, monkeypatch, change
+):
     from datetime import datetime, timedelta
     from app.config import settings
     from app.database import TableArrInstances, TableHistorySports
 
     automatic, _, workflows, _, session, _ = workflow_library
-    monkeypatch.setattr(settings.general, 'upgrade_subs', True)
-    monkeypatch.setattr(settings.general, 'upgrade_manual', False)
-    monkeypatch.setattr(settings.general, 'upgrade_translated', True)
-    monkeypatch.setattr(settings.general, 'days_to_upgrade_subs', 30)
+    monkeypatch.setattr(settings.general, "upgrade_subs", True)
+    monkeypatch.setattr(settings.general, "upgrade_manual", False)
+    monkeypatch.setattr(settings.general, "upgrade_translated", True)
+    monkeypatch.setattr(settings.general, "days_to_upgrade_subs", 30)
     automatic.search_event(61, 1)
     values = dict(action=6, score=None)
-    if change == 'null_download':
-        values['action'] = 1
-    elif change == 'ceiling':
+    if change == "null_download":
+        values["action"] = 1
+    elif change == "ceiling":
         values.update(score=177, score_out_of=180)
-    elif change == 'embedded':
-        values['action'] = 7
-    elif change == 'old':
-        values['timestamp'] = datetime.now() - timedelta(days=31)
-    elif change == 'excluded':
-        session.execute(sa.update(TableArrInstances).where(TableArrInstances.id == 1)
-            .values(options=json.dumps({'sports_settings': {'excluded_tags': ['NoSubs']}})))
+    elif change == "embedded":
+        values["action"] = 7
+    elif change == "old":
+        values["timestamp"] = datetime.now() - timedelta(days=31)
+    elif change == "excluded":
+        session.execute(
+            sa.update(TableArrInstances)
+            .where(TableArrInstances.id == 1)
+            .values(
+                options=json.dumps({"sports_settings": {"excluded_tags": ["NoSubs"]}})
+            )
+        )
         from app.database import TableSportsLeagues
-        session.execute(sa.update(TableSportsLeagues).where(TableSportsLeagues.id == 51).values(tags="['NoSubs']"))
-    elif change == 'disabled':
-        session.execute(sa.update(TableArrInstances).where(TableArrInstances.id == 1).values(enabled=0))
+
+        session.execute(
+            sa.update(TableSportsLeagues)
+            .where(TableSportsLeagues.id == 51)
+            .values(tags="['NoSubs']")
+        )
+    elif change == "disabled":
+        session.execute(
+            sa.update(TableArrInstances)
+            .where(TableArrInstances.id == 1)
+            .values(enabled=0)
+        )
     session.execute(sa.update(TableHistorySports).values(**values))
     ids = session.execute(sa.select(TableHistorySports.id)).scalars().all()
     assert workflows.upgradable_history_ids(session, ids) == set()
     assert workflows.upgrade_rows(session) == []
 
 
-def test_wanted_page_bounds_queries_and_serialization(workflow_library, monkeypatch, record_property):
+def test_wanted_page_bounds_queries_and_serialization(
+    workflow_library, monkeypatch, record_property
+):
     from app.database import TableSportsEvents
 
     _, _, workflows, _, session, _ = workflow_library
-    session.execute(sa.insert(TableSportsEvents), [dict(
-        id=1000+i, arr_instance_id=1, league_id=51, sportarrEventId=1000+i,
-        file_id=1000+i, partNumber=0, path=f'/sports/{i}.mkv', title=str(i),
-        monitored='True', missing_subtitles="['en', 'hu']") for i in range(5200)])
+    session.execute(
+        sa.insert(TableSportsEvents),
+        [
+            dict(
+                id=1000 + i,
+                arr_instance_id=1,
+                league_id=51,
+                sportarrEventId=1000 + i,
+                file_id=1000 + i,
+                partNumber=0,
+                path=f"/sports/{i}.mkv",
+                title=str(i),
+                monitored="True",
+                missing_subtitles="['en', 'hu']",
+            )
+            for i in range(5200)
+        ],
+    )
     statements, serialized = [], []
+
     def count(*args):
         statements.append(args[2])
+
     original = workflows._serialize_event
+
     def serialize(row):
         serialized.append(row[0].id)
         return original(row)
-    monkeypatch.setattr(workflows, '_serialize_event', serialize)
-    sa.event.listen(session.get_bind(), 'before_cursor_execute', count)
+
+    monkeypatch.setattr(workflows, "_serialize_event", serialize)
+    sa.event.listen(session.get_bind(), "before_cursor_execute", count)
     try:
         result = workflows.list_wanted(session, 1, start=5100, length=25)
     finally:
-        sa.event.remove(session.get_bind(), 'before_cursor_execute', count)
-    assert result['total'] == 5201
-    assert len(result['data']) == 25
-    assert serialized == [row['id'] for row in result['data']]
-    record_property('wanted_5201_events_sql_count', len(statements))
-    record_property('wanted_5201_events_serialized', len(serialized))
+        sa.event.remove(session.get_bind(), "before_cursor_execute", count)
+    assert result["total"] == 5201
+    assert len(result["data"]) == 25
+    assert serialized == [row["id"] for row in result["data"]]
+    record_property("wanted_5201_events_sql_count", len(statements))
+    record_property("wanted_5201_events_serialized", len(serialized))
     assert len(statements) <= 10, len(statements)
-    assert [row['id'] for row in result['data']] == list(range(6099, 6124))
+    assert [row["id"] for row in result["data"]] == list(range(6099, 6124))
 
 
-def test_zero_owner_score_reaches_the_actual_search_threshold(workflow_library, monkeypatch):
+def test_zero_owner_score_reaches_the_actual_search_threshold(
+    workflow_library, monkeypatch
+):
     from app.database import TableArrInstances
     from sportarr.settings import merge_sports_settings
 
     automatic, _, _, _, session, _ = workflow_library
     row = session.get(TableArrInstances, 1, populate_existing=True)
-    row.options = merge_sports_settings(row.options, {'minimum_score': 0})
+    row.options = merge_sports_settings(row.options, {"minimum_score": 0})
     session.flush()
     received = []
+
     def result(video, languages, pool, minimum, *args, **kwargs):
         received.append(minimum)
         return []
-    monkeypatch.setattr(automatic, '_provider_result', result)
+
+    monkeypatch.setattr(automatic, "_provider_result", result)
     automatic.search_event(61, 1)
     assert received == [0]
 
 
-def test_wanted_many_leagues_and_escaped_tags_keep_bounded_queries(workflow_library, monkeypatch):
+def test_wanted_many_leagues_and_escaped_tags_keep_bounded_queries(
+    workflow_library, monkeypatch
+):
     from app.database import TableSportsEvents, TableSportsLeagues, TableArrInstances
     from app.config import settings
 
     _, _, workflows, _, session, _ = workflow_library
     blocked = "a'quoted\\tag"
-    monkeypatch.setattr(settings.sportarr, 'excluded_tags', [blocked])
-    session.execute(sa.update(TableArrInstances).where(TableArrInstances.id == 1).values(options='{}'))
+    monkeypatch.setattr(settings.sportarr, "excluded_tags", [blocked])
+    session.execute(
+        sa.update(TableArrInstances)
+        .where(TableArrInstances.id == 1)
+        .values(options="{}")
+    )
     leagues, events = [], []
     for number in range(5200):
         local = 20000 + number
-        leagues.append(dict(id=local, arr_instance_id=1, sportarrLeagueId=local, title=str(local),
-                            profileId=1, monitored='True', tags=repr([blocked if number % 2 else str(local)])))
-        events.append(dict(id=local, arr_instance_id=1, league_id=local, sportarrEventId=local,
-                           file_id=local, path=f'/sports/{local}.mkv', title=str(local), monitored='True',
-                           missing_subtitles="['en']"))
+        leagues.append(
+            dict(
+                id=local,
+                arr_instance_id=1,
+                sportarrLeagueId=local,
+                title=str(local),
+                profileId=1,
+                monitored="True",
+                tags=repr([blocked if number % 2 else str(local)]),
+            )
+        )
+        events.append(
+            dict(
+                id=local,
+                arr_instance_id=1,
+                league_id=local,
+                sportarrEventId=local,
+                file_id=local,
+                path=f"/sports/{local}.mkv",
+                title=str(local),
+                monitored="True",
+                missing_subtitles="['en']",
+            )
+        )
     session.execute(sa.insert(TableSportsLeagues), leagues)
     session.execute(sa.insert(TableSportsEvents), events)
     calls = []
+
     def count(conn, cursor, statement, parameters, context, many):
         calls.append((statement, len(parameters)))
-    sa.event.listen(session.get_bind(), 'before_cursor_execute', count)
+
+    sa.event.listen(session.get_bind(), "before_cursor_execute", count)
     try:
         result = workflows.list_wanted(session, 1, 2580, 25)
     finally:
-        sa.event.remove(session.get_bind(), 'before_cursor_execute', count)
-    assert result['total'] == 2601
-    assert len(result['data']) == 21
-    assert all(row['id'] % 2 == 0 for row in result['data'])
+        sa.event.remove(session.get_bind(), "before_cursor_execute", count)
+    assert result["total"] == 2601
+    assert len(result["data"]) == 21
+    assert all(row["id"] % 2 == 0 for row in result["data"])
     assert len(calls) <= 10
     assert max(parameters for _, parameters in calls) < 100
 
 
-@pytest.mark.parametrize('kind,args', [('sports', (0,)), ('movie', (0,)), ('series', (None, 0))])
+@pytest.mark.parametrize(
+    "kind,args", [("sports", (0,)), ("movie", (0,)), ("series", (None, 0))]
+)
 def test_explicit_zero_score_keeps_native_and_sports_thresholds(kind, args):
     from subtitles.utils import _get_scores
+
     assert _get_scores(kind, *args)[0] == 0
     assert _get_scores(kind)[0] > 0
 
 
-@pytest.mark.parametrize('later_action,later_score', [(7, None), (6, 177), (1, None)])
-def test_sports_upgrade_marker_uses_the_latest_history_row_including_ties(workflow_library, monkeypatch, later_action, later_score, batch_api):
+@pytest.mark.parametrize("later_action,later_score", [(7, None), (6, 177), (1, None)])
+def test_sports_upgrade_marker_uses_the_latest_history_row_including_ties(
+    workflow_library, monkeypatch, later_action, later_score, batch_api
+):
     from datetime import datetime
     from app.config import settings
     from app.database import TableHistorySports
+
     batch = batch_api
 
     _, _, workflows, _, session, _ = workflow_library
-    monkeypatch.setattr(batch, 'database', session)
-    monkeypatch.setattr(settings.general, 'use_sportarr', True)
-    monkeypatch.setattr(settings.general, 'upgrade_subs', True)
-    monkeypatch.setattr(settings.general, 'upgrade_manual', False)
-    monkeypatch.setattr(settings.general, 'upgrade_translated', True)
-    monkeypatch.setattr(settings.general, 'days_to_upgrade_subs', 30)
+    monkeypatch.setattr(batch, "database", session)
+    monkeypatch.setattr(settings.general, "use_sportarr", True)
+    monkeypatch.setattr(settings.general, "upgrade_subs", True)
+    monkeypatch.setattr(settings.general, "upgrade_manual", False)
+    monkeypatch.setattr(settings.general, "upgrade_translated", True)
+    monkeypatch.setattr(settings.general, "days_to_upgrade_subs", 30)
     now = datetime.now()
     for ident, action, score in [(100, 6, None), (101, later_action, later_score)]:
-        session.execute(sa.insert(TableHistorySports).values(id=ident, event_id=61, league_id=51, arr_instance_id=1,
-                                                             action=action, score=score, language='en', timestamp=now))
-    assert batch.get_upgradable_media_ids()['sportsKeys'] == []
+        session.execute(
+            sa.insert(TableHistorySports).values(
+                id=ident,
+                event_id=61,
+                league_id=51,
+                arr_instance_id=1,
+                action=action,
+                score=score,
+                language="en",
+                timestamp=now,
+            )
+        )
+    assert batch.get_upgradable_media_ids()["sportsKeys"] == []
     assert workflows.upgrade_rows(session, 1) == []
 
 
-@pytest.mark.parametrize("pin_same_path", [True, False], ids=["same-path", "other-path"])
+@pytest.mark.parametrize(
+    "pin_same_path", [True, False], ids=["same-path", "other-path"]
+)
 def test_sports_score_pin_blocks_only_its_file_until_a_newer_provider_download(
     workflow_library, monkeypatch, pin_same_path
 ):
@@ -2078,10 +2447,12 @@ def test_sports_score_pin_blocks_only_its_file_until_a_newer_provider_download(
     candidate = session.execute(sa.select(TableHistorySports)).scalar_one()
     candidate.score = 1
     candidate.timestamp = datetime.now() - timedelta(hours=1)
-    session.get(TableSportsEvents, 61).subtitles = str([
-        ["en", "/sports/event.en.srt", 100],
-        ["en", "/sports/event.alt.en.srt", 100],
-    ])
+    session.get(TableSportsEvents, 61).subtitles = str(
+        [
+            ["en", "/sports/event.en.srt", 100],
+            ["en", "/sports/event.alt.en.srt", 100],
+        ]
+    )
     session.commit()
     pin_path = "/sports/event.en.srt" if pin_same_path else "/sports/event.alt.en.srt"
     set_score_override(session, "sports", 61, pin_path, 0)
@@ -2095,7 +2466,9 @@ def test_sports_score_pin_blocks_only_its_file_until_a_newer_provider_download(
     searches = []
 
     def search(event_id, owner, **kwargs):
-        searches.append((event_id, owner, kwargs["upgraded_from_id"], kwargs["minimum_score"]))
+        searches.append(
+            (event_id, owner, kwargs["upgraded_from_id"], kwargs["minimum_score"])
+        )
         return {"status": "no_result", "downloads": 0, "message": "No replacement"}
 
     monkeypatch.setattr(workflows, "search_event", search)
@@ -2104,23 +2477,40 @@ def test_sports_score_pin_blocks_only_its_file_until_a_newer_provider_download(
 
     if pin_same_path:
         replacement = TableHistorySports(
-            arr_instance_id=1, league_id=51, event_id=61, language="en", action=1,
-            provider=candidate.provider, score=1, score_out_of=180,
-            subtitles_path=candidate.subtitles_path, video_path=candidate.video_path,
-            artifact=candidate.artifact, timestamp=pin.timestamp + timedelta(seconds=1),
+            arr_instance_id=1,
+            league_id=51,
+            event_id=61,
+            language="en",
+            action=1,
+            provider=candidate.provider,
+            score=1,
+            score_out_of=180,
+            subtitles_path=candidate.subtitles_path,
+            video_path=candidate.video_path,
+            artifact=candidate.artifact,
+            timestamp=pin.timestamp + timedelta(seconds=1),
         )
         session.add(replacement)
         session.commit()
         assert workflows.upgradable_history_ids(
             session, [candidate.id, pin.id, replacement.id]
         ) == {replacement.id}
-        assert [row["id"] for row in workflows.upgrade_rows(session, 1)] == [replacement.id]
+        assert [row["id"] for row in workflows.upgrade_rows(session, 1)] == [
+            replacement.id
+        ]
         assert get_event(session, 61, 1).get("manual_subtitle_scores", {}) == {}
-        assert list_events(session, 51, 1)["data"][0].get("manual_subtitle_scores", {}) == {}
+        assert (
+            list_events(session, 51, 1)["data"][0].get("manual_subtitle_scores", {})
+            == {}
+        )
 
 
-@pytest.mark.parametrize('pin', ['destination', 'candidate-during-search', 'other-file'])
-def test_sports_upgrade_protects_pins_at_the_actual_publication_path(workflow_library, monkeypatch, pin):
+@pytest.mark.parametrize(
+    "pin", ["destination", "candidate-during-search", "other-file"]
+)
+def test_sports_upgrade_protects_pins_at_the_actual_publication_path(
+    workflow_library, monkeypatch, pin
+):
     from datetime import datetime, timedelta
 
     from app.config import settings
@@ -2131,31 +2521,33 @@ def test_sports_upgrade_protects_pins_at_the_actual_publication_path(workflow_li
     from subtitles import score_override
 
     automatic, _, workflows, _, session, folder = workflow_library
-    monkeypatch.setattr(score_override, 'event_stream', lambda **kwargs: None)
-    monkeypatch.setattr(settings.general, 'upgrade_subs', True)
-    monkeypatch.setattr(settings.general, 'days_to_upgrade_subs', 30)
-    assert automatic.search_event(61, 1)['downloads'] == 1
+    monkeypatch.setattr(score_override, "event_stream", lambda **kwargs: None)
+    monkeypatch.setattr(settings.general, "upgrade_subs", True)
+    monkeypatch.setattr(settings.general, "days_to_upgrade_subs", 30)
+    assert automatic.search_event(61, 1)["downloads"] == 1
     candidate = session.execute(sa.select(TableHistorySports)).scalar_one()
-    destination = folder / '1/event.en.srt'
-    previous = destination.with_suffix('.ass')
+    destination = folder / "1/event.en.srt"
+    previous = destination.with_suffix(".ass")
     destination.rename(previous)
     previous_bytes = previous.read_bytes()
-    pinned = folder / '1/event.alt.en.srt' if pin == 'other-file' else destination
-    pinned.write_text('1\n00:00:00,000 --> 00:00:01,000\nOriginal sidecar\n')
+    pinned = folder / "1/event.alt.en.srt" if pin == "other-file" else destination
+    pinned.write_text("1\n00:00:00,000 --> 00:00:01,000\nOriginal sidecar\n")
     original = pinned.read_bytes()
     context = resolve_event_in_session(session, 61, 1)
-    candidate.subtitles_path = '/sports/event.en.ass'
-    candidate.artifact = capture_artifact(context, str(previous), candidate_signature(context, session))
+    candidate.subtitles_path = "/sports/event.en.ass"
+    candidate.artifact = capture_artifact(
+        context, str(previous), candidate_signature(context, session)
+    )
     candidate.score = 1
     candidate.timestamp = datetime.now() - timedelta(hours=1)
-    listing = str([['en', f'/sports/{item.name}', 100] for item in (previous, pinned)])
+    listing = str([["en", f"/sports/{item.name}", 100] for item in (previous, pinned)])
     session.get(TableSportsEvents, 61).subtitles = listing
     session.commit()
 
     def pin_file(subtitles_path):
-        score_override.set_score_override(session, 'sports', 61, subtitles_path, 0)
+        score_override.set_score_override(session, "sports", 61, subtitles_path, 0)
 
-    if pin == 'candidate-during-search':
+    if pin == "candidate-during-search":
         provider_result = automatic._provider_result
 
         def pin_during_search(*args, **kwargs):
@@ -2163,20 +2555,24 @@ def test_sports_upgrade_protects_pins_at_the_actual_publication_path(workflow_li
             pin_file(candidate.subtitles_path)
             return provider_result(*args, **kwargs)
 
-        monkeypatch.setattr(automatic, '_provider_result', pin_during_search)
+        monkeypatch.setattr(automatic, "_provider_result", pin_during_search)
     else:
-        pin_file(f'/sports/{pinned.name}')
+        pin_file(f"/sports/{pinned.name}")
 
-    result = workflows.upgrade_sports_subtitles(job_id='score-pin-publication', arr_instance_id=1)
+    result = workflows.upgrade_sports_subtitles(
+        job_id="score-pin-publication", arr_instance_id=1
+    )
     assert pinned.read_bytes() == original
-    assert [item['downloads'] for item in result['data']] == [int(pin == 'other-file')]
-    if pin == 'other-file':
+    assert [item["downloads"] for item in result["data"]] == [int(pin == "other-file")]
+    if pin == "other-file":
         assert not previous.exists()
     else:
         assert previous.read_bytes() == previous_bytes
 
 
-def test_postgresql_upgrade_cannot_miss_a_pin_committed_after_its_snapshot(workflow_library, monkeypatch):
+def test_postgresql_upgrade_cannot_miss_a_pin_committed_after_its_snapshot(
+    workflow_library, monkeypatch
+):
     from sqlalchemy.orm import Session
 
     from app.config import settings
@@ -2185,44 +2581,65 @@ def test_postgresql_upgrade_cannot_miss_a_pin_committed_after_its_snapshot(workf
 
     automatic, _, workflows, _, session, folder = workflow_library
     engine = session.get_bind()
-    if engine.dialect.name != 'postgresql':
-        pytest.skip('Requires PostgreSQL snapshot isolation')
-    monkeypatch.setattr(score_override, 'event_stream', lambda **kwargs: None)
-    monkeypatch.setattr(settings.general, 'upgrade_subs', True)
-    monkeypatch.setattr(settings.general, 'days_to_upgrade_subs', 30)
-    assert automatic.search_event(61, 1)['downloads'] == 1
+    if engine.dialect.name != "postgresql":
+        pytest.skip("Requires PostgreSQL snapshot isolation")
+    monkeypatch.setattr(score_override, "event_stream", lambda **kwargs: None)
+    monkeypatch.setattr(settings.general, "upgrade_subs", True)
+    monkeypatch.setattr(settings.general, "days_to_upgrade_subs", 30)
+    assert automatic.search_event(61, 1)["downloads"] == 1
     session.execute(sa.update(TableHistorySports).values(score=1))
     session.commit()
-    destination = folder / '1/event.en.srt'
+    destination = folder / "1/event.en.srt"
     original = destination.read_bytes()
     snapshots = []
 
-    def commit_pin_between_snapshot_and_lock(connection, cursor, statement, params, context, many):
-        if not snapshots and statement.startswith('LOCK TABLE arr_instances,'):
-            cursor.execute('SELECT pg_current_snapshot()')
+    def commit_pin_between_snapshot_and_lock(
+        connection, cursor, statement, params, context, many
+    ):
+        if not snapshots and statement.startswith("LOCK TABLE arr_instances,"):
+            cursor.execute("SELECT pg_current_snapshot()")
             snapshots.append(cursor.fetchone()[0])
             with Session(engine) as writer:
-                score_override.set_score_override(writer, 'sports', 61, '/sports/event.en.srt', 0, 1)
+                score_override.set_score_override(
+                    writer, "sports", 61, "/sports/event.en.srt", 0, 1
+                )
 
-    sa.event.listen(engine, 'before_cursor_execute', commit_pin_between_snapshot_and_lock)
+    sa.event.listen(
+        engine, "before_cursor_execute", commit_pin_between_snapshot_and_lock
+    )
     try:
-        result = workflows.upgrade_sports_subtitles(job_id='score-pin-race', arr_instance_id=1)
+        result = workflows.upgrade_sports_subtitles(
+            job_id="score-pin-race", arr_instance_id=1
+        )
     finally:
-        sa.event.remove(engine, 'before_cursor_execute', commit_pin_between_snapshot_and_lock)
+        sa.event.remove(
+            engine, "before_cursor_execute", commit_pin_between_snapshot_and_lock
+        )
 
     assert len(snapshots) == 1
-    assert result['data'][0]['status'] == 'skipped'
-    assert result['data'][0]['downloads'] == 0
+    assert result["data"][0]["status"] == "skipped"
+    assert result["data"][0]["downloads"] == 0
     assert destination.read_bytes() == original
-    assert session.execute(sa.select(TableHistorySports.action).order_by(TableHistorySports.id)).scalars().all() == [1, 9]
+    assert session.execute(
+        sa.select(TableHistorySports.action).order_by(TableHistorySports.id)
+    ).scalars().all() == [1, 9]
 
 
-@pytest.mark.parametrize('windows_source', [False, True], ids=['local', 'windows-mapping'])
+@pytest.mark.parametrize(
+    "windows_source", [False, True], ids=["local", "windows-mapping"]
+)
 def test_a_same_path_file_id_renumber_keeps_the_indexed_sidecar_score_and_upload_origin(
-    workflow_library, monkeypatch, windows_source,
+    workflow_library,
+    monkeypatch,
+    windows_source,
 ):
     from app.config import settings
-    from app.database import TableArrInstances, TableHistorySports, TableSportsEvents, TableSportsFileIndex
+    from app.database import (
+        TableArrInstances,
+        TableHistorySports,
+        TableSportsEvents,
+        TableSportsFileIndex,
+    )
     from sportarr.identity import resolve_event_in_session
     from sportarr.library import get_event
     from sportarr.profile_hooks import _source_score_below_threshold
@@ -2232,43 +2649,64 @@ def test_a_same_path_file_id_renumber_keeps_the_indexed_sidecar_score_and_upload
     from test_sportarr_events import event, file, remote
 
     _, _, _, _, session, folder = workflow_library
-    monkeypatch.setattr(score_override, 'event_stream', lambda **kwargs: None)
-    monkeypatch.setattr(settings.translator, 'min_source_score', 90)
-    path = '/sports/event.en.srt'
-    source = folder / '1/event.en.srt'
-    video = source.with_name('event.mkv')
-    source.write_text('1\n00:00:00,000 --> 00:00:01,000\nA surviving subtitle\n')
+    monkeypatch.setattr(score_override, "event_stream", lambda **kwargs: None)
+    monkeypatch.setattr(settings.translator, "min_source_score", 90)
+    path = "/sports/event.en.srt"
+    source = folder / "1/event.en.srt"
+    video = source.with_name("event.mkv")
+    source.write_text("1\n00:00:00,000 --> 00:00:01,000\nA surviving subtitle\n")
     if windows_source:
-        session.execute(sa.update(TableArrInstances).where(TableArrInstances.id == 1).values(
-            path_mappings=json.dumps([['D:/Sports', str(source.parent)]]),
-        ))
-        session.execute(sa.update(TableSportsEvents).where(TableSportsEvents.id == 61).values(
-            path=r'D:\Sports\event.mkv',
-        ))
-        path = 'D:/Sports/event.en.srt'
+        session.execute(
+            sa.update(TableArrInstances)
+            .where(TableArrInstances.id == 1)
+            .values(
+                path_mappings=json.dumps([["D:/Sports", str(source.parent)]]),
+            )
+        )
+        session.execute(
+            sa.update(TableSportsEvents)
+            .where(TableSportsEvents.id == 61)
+            .values(
+                path=r"D:\Sports\event.mkv",
+            )
+        )
+        path = "D:/Sports/event.en.srt"
     original = resolve_event_in_session(session, 61, 1)
-    recording = file(original.file_id, filePath=original.original_path, size=video.stat().st_size)
+    recording = file(
+        original.file_id, filePath=original.original_path, size=video.stat().st_size
+    )
     remote(monkeypatch, sync, [event([recording])])
     assert sync.sync_events(51, 1) == [61]
     stamp = session.get(TableSportsFileIndex, 61, populate_existing=True).stamp
     assert stamp
     store_subtitles_sports(61, 1)
-    session.execute(sa.insert(TableHistorySports).values(
-        event_id=61, league_id=51, arr_instance_id=1, action=4, language='en',
-        subtitles_path=path, video_path=original.original_path.replace('\\', '/'),
-    ))
-    score_override.set_score_override(session, 'sports', 61, path, 0, 1)
-    history = session.execute(sa.select(TableHistorySports).order_by(TableHistorySports.id)).scalars().all()
+    session.execute(
+        sa.insert(TableHistorySports).values(
+            event_id=61,
+            league_id=51,
+            arr_instance_id=1,
+            action=4,
+            language="en",
+            subtitles_path=path,
+            video_path=original.original_path.replace("\\", "/"),
+        )
+    )
+    score_override.set_score_override(session, "sports", 61, path, 0, 1)
+    history = (
+        session.execute(sa.select(TableHistorySports).order_by(TableHistorySports.id))
+        .scalars()
+        .all()
+    )
     before = [row.to_dict() for row in history]
 
-    remote(monkeypatch, sync, [event([recording | {'id': 10}])])
+    remote(monkeypatch, sync, [event([recording | {"id": 10}])])
     assert sync.sync_events(51, 1) == [61]
 
     current = resolve_event_in_session(session, 61, 1)
     assert current.file_id == 10 and current.original_path == original.original_path
     assert session.get(TableSportsFileIndex, 61, populate_existing=True).stamp == stamp
-    assert get_event(session, 61, 1)['manual_subtitle_scores'] == {path: 0}
-    assert _source_score_below_threshold(current, 'en', str(source)) is False
+    assert get_event(session, 61, 1)["manual_subtitle_scores"] == {path: 0}
+    assert _source_score_below_threshold(current, "en", str(source)) is False
     session.expire_all()
     assert [row.to_dict() for row in history] == before
 
@@ -2288,30 +2726,45 @@ def test_an_older_history_row_is_not_flagged_upgradable(workflow_library, monkey
     from app.database import TableHistorySports
 
     automatic, _, workflows, _, session, _ = workflow_library
-    monkeypatch.setattr(settings.general, 'upgrade_subs', True)
-    monkeypatch.setattr(settings.general, 'upgrade_manual', True)
-    monkeypatch.setattr(settings.general, 'upgrade_translated', False)
-    monkeypatch.setattr(settings.general, 'days_to_upgrade_subs', 30)
+    monkeypatch.setattr(settings.general, "upgrade_subs", True)
+    monkeypatch.setattr(settings.general, "upgrade_manual", True)
+    monkeypatch.setattr(settings.general, "upgrade_translated", False)
+    monkeypatch.setattr(settings.general, "days_to_upgrade_subs", 30)
     automatic.search_event(61, 1)
     older = session.execute(sa.select(TableHistorySports)).scalars().one()
     assert workflows.upgradable_history_ids(session, [older.id]) == {older.id}
 
     # The same subtitle, downloaded again at a better score: this is the row
     # the upgrade run sees, and it is already good enough to leave alone.
-    session.execute(sa.insert(TableHistorySports).values(
-        action=older.action, arr_instance_id=older.arr_instance_id,
-        league_id=older.league_id, event_id=older.event_id,
-        language=older.language, provider=older.provider,
-        score=(older.score_out_of or 180), score_out_of=older.score_out_of,
-        description=older.description, subtitles_path=older.subtitles_path,
-        video_path=older.video_path, artifact=older.artifact,
-        timestamp=(older.timestamp or datetime.datetime.now()) + datetime.timedelta(hours=1)))
+    session.execute(
+        sa.insert(TableHistorySports).values(
+            action=older.action,
+            arr_instance_id=older.arr_instance_id,
+            league_id=older.league_id,
+            event_id=older.event_id,
+            language=older.language,
+            provider=older.provider,
+            score=(older.score_out_of or 180),
+            score_out_of=older.score_out_of,
+            description=older.description,
+            subtitles_path=older.subtitles_path,
+            video_path=older.video_path,
+            artifact=older.artifact,
+            timestamp=(older.timestamp or datetime.datetime.now())
+            + datetime.timedelta(hours=1),
+        )
+    )
     session.commit()
-    newer = session.execute(sa.select(TableHistorySports)
-                            .order_by(TableHistorySports.id.desc())).scalars().first()
+    newer = (
+        session.execute(
+            sa.select(TableHistorySports).order_by(TableHistorySports.id.desc())
+        )
+        .scalars()
+        .first()
+    )
 
     assert workflows.upgradable_history_ids(session, [older.id, newer.id]) == set()
-    assert [row['id'] for row in workflows.upgrade_rows(session)] == []
+    assert [row["id"] for row in workflows.upgrade_rows(session)] == []
 
 
 def test_ai_sports_upgrade_candidates_ignore_score_ceiling_only_for_valid_penalty(
@@ -2429,10 +2882,14 @@ def test_sports_upgrade_marker_includes_a_high_score_ai_row_like_the_job(
     monkeypatch.setattr(settings.general, "use_sportarr", True)
     monkeypatch.setattr(settings.general, "upgrade_subs", True)
     monkeypatch.setattr(settings.general, "days_to_upgrade_subs", 30)
-    monkeypatch.setattr(settings.general, "ai_translated_score_penalty", penalty, raising=False)
+    monkeypatch.setattr(
+        settings.general, "ai_translated_score_penalty", penalty, raising=False
+    )
     assert automatic.search_event(61, 1)["downloads"] == 1
     session.execute(
-        sa.update(TableHistorySports).values(score=179, score_out_of=180, ai_translated=True)
+        sa.update(TableHistorySports).values(
+            score=179, score_out_of=180, ai_translated=True
+        )
     )
     session.flush()
 

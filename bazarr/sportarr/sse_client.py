@@ -1,4 +1,5 @@
 """Owned SSE readers with cancellable transports and coalesced repair work."""
+
 from dataclasses import dataclass, field
 import json
 import logging
@@ -25,29 +26,29 @@ class SSEFrame:
 
 def parse_sse(lines):
     """Dispatch only complete frames, with multiline data and per-frame IDs."""
-    event_id, event, data, size = None, 'message', [], 0
+    event_id, event, data, size = None, "message", [], 0
     for line in lines:
         if isinstance(line, bytes):
-            line = line.decode('utf-8')
-        line = line.rstrip('\r\n')
+            line = line.decode("utf-8")
+        line = line.rstrip("\r\n")
         if not line:
             if data:
-                yield SSEFrame(event_id, event, '\n'.join(data))
-            event_id, event, data, size = None, 'message', [], 0
+                yield SSEFrame(event_id, event, "\n".join(data))
+            event_id, event, data, size = None, "message", [], 0
             continue
         size += len(line)
         if size > 1024 * 1024:
-            raise ValueError('Sportarr stream frame is too large')
-        if line.startswith(':'):
+            raise ValueError("Sportarr stream frame is too large")
+        if line.startswith(":"):
             continue
-        name, _, value = line.partition(':')
-        if value.startswith(' '):
+        name, _, value = line.partition(":")
+        if value.startswith(" "):
             value = value[1:]
-        if name == 'id' and '\x00' not in value:
+        if name == "id" and "\x00" not in value:
             event_id = value
-        elif name == 'event':
+        elif name == "event":
             event = value
-        elif name == 'data':
+        elif name == "data":
             data.append(value)
 
 
@@ -58,8 +59,16 @@ class PendingWork:
     event_ids: set[int] = field(default_factory=set)
 
 
-def reconcile_work(owner, batch, *, cancel, expected_connection, http_get=None, lock_timeout=None,
-                   is_signalr=True):
+def reconcile_work(
+    owner,
+    batch,
+    *,
+    cancel,
+    expected_connection,
+    http_get=None,
+    lock_timeout=None,
+    is_signalr=True,
+):
     """Resolve native IDs only within the stream's owner, then use local sync IDs.
 
     ``lock_timeout`` bounds the wait for the owner's sync lock. The SSE repair
@@ -70,12 +79,18 @@ def reconcile_work(owner, batch, *, cancel, expected_connection, http_get=None, 
     """
     from sportarr.sync.leagues import require_sportarr, update_sports_for_instance
     from sportarr.sync.events import sync_events
+
     check_cancelled(cancel)
     instance = require_sportarr(database, owner)
     if connection_identity(instance) != expected_connection:
-        raise ValueError('Sportarr stream connection changed')
-    kwargs = dict(cancel=cancel, expected_connection=expected_connection, http_get=http_get,
-                  lock_timeout=lock_timeout, is_signalr=is_signalr)
+        raise ValueError("Sportarr stream connection changed")
+    kwargs = dict(
+        cancel=cancel,
+        expected_connection=expected_connection,
+        http_get=http_get,
+        lock_timeout=lock_timeout,
+        is_signalr=is_signalr,
+    )
     if batch.full:
         update_sports_for_instance(owner, **kwargs)
         return
@@ -83,29 +98,52 @@ def reconcile_work(owner, batch, *, cancel, expected_connection, http_get=None, 
     client = ArrClientFactory().from_row(instance, http_get=http_get)
     for event_id in batch.event_ids:
         check_cancelled(cancel)
-        found = database.execute(select(TableSportsLeagues.sportarrLeagueId).join(
-            TableSportsEvents, (TableSportsEvents.league_id == TableSportsLeagues.id) &
-            (TableSportsEvents.arr_instance_id == TableSportsLeagues.arr_instance_id)).where(
-                TableSportsEvents.arr_instance_id == owner, TableSportsEvents.sportarrEventId == event_id)
-            .distinct()).scalars().all()
+        found = (
+            database.execute(
+                select(TableSportsLeagues.sportarrLeagueId)
+                .join(
+                    TableSportsEvents,
+                    (TableSportsEvents.league_id == TableSportsLeagues.id)
+                    & (
+                        TableSportsEvents.arr_instance_id
+                        == TableSportsLeagues.arr_instance_id
+                    ),
+                )
+                .where(
+                    TableSportsEvents.arr_instance_id == owner,
+                    TableSportsEvents.sportarrEventId == event_id,
+                )
+                .distinct()
+            )
+            .scalars()
+            .all()
+        )
         if found:
             upstream_leagues.update(found)
             continue
         try:
-            response = client.get(f'/api/events/{event_id}')
+            response = client.get(f"/api/events/{event_id}")
             if response.status_code == 404:
                 batch.full = True
                 break
             if response.status_code != 200:
                 raise ValueError()
             payload = response.json()
-            if not isinstance(payload, dict) or payload.get('id') != event_id or not positive_id(payload.get('leagueId')):
+            if (
+                not isinstance(payload, dict)
+                or payload.get("id") != event_id
+                or not positive_id(payload.get("leagueId"))
+            ):
                 raise ValueError()
         except Exception:
-            raise ValueError('Could not resolve the Sportarr stream event') from None
-        upstream_leagues.add(payload['leagueId'])
-    local_leagues = database.execute(select(TableSportsLeagues.id, TableSportsLeagues.sportarrLeagueId).where(
-        TableSportsLeagues.arr_instance_id == owner, TableSportsLeagues.sportarrLeagueId.in_(upstream_leagues))).all()
+            raise ValueError("Could not resolve the Sportarr stream event") from None
+        upstream_leagues.add(payload["leagueId"])
+    local_leagues = database.execute(
+        select(TableSportsLeagues.id, TableSportsLeagues.sportarrLeagueId).where(
+            TableSportsLeagues.arr_instance_id == owner,
+            TableSportsLeagues.sportarrLeagueId.in_(upstream_leagues),
+        )
+    ).all()
     if batch.full or len(local_leagues) != len(upstream_leagues):
         update_sports_for_instance(owner, **kwargs)
     else:
@@ -118,8 +156,18 @@ def _release_database_session():
 
 
 class SportarrSSEClient:
-    def __init__(self, owner, identity, client, *, transport_factory=OwnedHTTPTransport,
-                 reconcile=reconcile_work, debounce=0.25, retry_min=1, retry_max=30):
+    def __init__(
+        self,
+        owner,
+        identity,
+        client,
+        *,
+        transport_factory=OwnedHTTPTransport,
+        reconcile=reconcile_work,
+        debounce=0.25,
+        retry_min=1,
+        retry_max=30,
+    ):
         self.owner, self.identity, self.client = owner, identity, client
         self.transport_factory, self.reconcile = transport_factory, reconcile
         self.debounce, self.retry_min, self.retry_max = debounce, retry_min, retry_max
@@ -135,8 +183,14 @@ class SportarrSSEClient:
         if self._threads or self._stop.is_set():
             return
         self.enqueue(full=True)
-        threads = [Thread(target=self._read, name=f'sportarr-stream-{self.owner}', daemon=True),
-                   Thread(target=self._work, name=f'sportarr-repair-{self.owner}', daemon=True)]
+        threads = [
+            Thread(
+                target=self._read, name=f"sportarr-stream-{self.owner}", daemon=True
+            ),
+            Thread(
+                target=self._work, name=f"sportarr-repair-{self.owner}", daemon=True
+            ),
+        ]
         started = []
         try:
             for thread in threads:
@@ -162,7 +216,10 @@ class SportarrSSEClient:
                 self._pending.league_ids.add(league_id)
             if event_id is not None:
                 self._pending.event_ids.add(event_id)
-            if self._pending.full or len(self._pending.league_ids) + len(self._pending.event_ids) > 1000:
+            if (
+                self._pending.full
+                or len(self._pending.league_ids) + len(self._pending.event_ids) > 1000
+            ):
                 self._pending = PendingWork(full=True)
             self._wake.set()
             return True
@@ -175,15 +232,17 @@ class SportarrSSEClient:
         except ValueError:
             return self.enqueue(full=True)
         cursor = frame.id
-        if frame.event == 'stream.resync':
+        if frame.event == "stream.resync":
             accepted = self.enqueue(full=True)
-            cursor = str(payload['lastId']) if positive_id(payload.get('lastId')) else None
+            cursor = (
+                str(payload["lastId"]) if positive_id(payload.get("lastId")) else None
+            )
         else:
-            resource = payload.get('resourceType') or frame.event.partition('.')[0]
-            if resource == 'league':
+            resource = payload.get("resourceType") or frame.event.partition(".")[0]
+            if resource == "league":
                 accepted = self.enqueue(full=True)
-            elif resource in ('event', 'file'):
-                league_id, event_id = payload.get('leagueId'), payload.get('eventId')
+            elif resource in ("event", "file"):
+                league_id, event_id = payload.get("leagueId"), payload.get("eventId")
                 if positive_id(league_id):
                     accepted = self.enqueue(league_id=league_id)
                 elif positive_id(event_id):
@@ -196,7 +255,9 @@ class SportarrSSEClient:
             if cursor.isdecimal():
                 # A replaced server can reset cursors. Repair was enqueued before
                 # this acknowledgment; every new connection also queues repair.
-                if self.last_event_id is not None and int(cursor) < int(self.last_event_id):
+                if self.last_event_id is not None and int(cursor) < int(
+                    self.last_event_id
+                ):
                     self.enqueue(full=True)
                 self.last_event_id = cursor
             else:
@@ -219,7 +280,9 @@ class SportarrSSEClient:
             try:
                 if stopped:
                     return
-                for frame in parse_sse(transport.stream(self.client, self.last_event_id, self._opened)):
+                for frame in parse_sse(
+                    transport.stream(self.client, self.last_event_id, self._opened)
+                ):
                     if self._stop.is_set():
                         break
                     self.dispatch(frame)
@@ -228,8 +291,11 @@ class SportarrSSEClient:
                     # exc_info: a network blip and a programming error in the
                     # dispatch path produce the identical line without it, and
                     # the second kind then retries forever unexplained.
-                    logging.debug('Sportarr stream disconnected for instance %s',
-                                  self.owner, exc_info=True)
+                    logging.debug(
+                        "Sportarr stream disconnected for instance %s",
+                        self.owner,
+                        exc_info=True,
+                    )
             finally:
                 self.connected = False
                 transport.close()
@@ -255,16 +321,24 @@ class SportarrSSEClient:
                     self._work_transport = transport
                 try:
                     check_cancelled(self._stop)
-                    self.reconcile(self.owner, batch, cancel=self._stop,
-                                   expected_connection=self.identity, http_get=transport.get)
+                    self.reconcile(
+                        self.owner,
+                        batch,
+                        cancel=self._stop,
+                        expected_connection=self.identity,
+                        http_get=transport.get,
+                    )
                     delay = self.retry_min
                 except Exception:
                     if not self._stop.is_set():
                         # Same reason as _read above: without exc_info a renamed
                         # column or a bad kwarg here retries every 30 seconds
                         # forever while the log says only "will retry".
-                        logging.warning('Sportarr reconciliation will retry for instance %s',
-                                        self.owner, exc_info=True)
+                        logging.warning(
+                            "Sportarr reconciliation will retry for instance %s",
+                            self.owner,
+                            exc_info=True,
+                        )
                         if not self._stop.wait(delay):
                             self.enqueue(full=True)
                         delay = min(self.retry_max, delay * 2)
@@ -284,7 +358,8 @@ class SportarrSSEClient:
         # client also looked healthy to refresh(), so it was never replaced.
         # An empty thread list is not alive either.
         return bool(self._threads) and all(
-            thread.is_alive() for thread in self._threads)
+            thread.is_alive() for thread in self._threads
+        )
 
     def stop(self, timeout=6):
         self._stop.set()
@@ -324,13 +399,18 @@ class SportarrClientManager:
             # do. Mirrors main.py, where Sonarr and Radarr each start their
             # SignalR client only behind their own use_ flag.
             instances = (
-                ArrInstanceRepository(session).list('sportarr', enabled_only=True)
-                if settings.general.use_sportarr else []
+                ArrInstanceRepository(session).list("sportarr", enabled_only=True)
+                if settings.general.use_sportarr
+                else []
             )
             wanted = {row.id: row for row in instances}
             for owner, client in list(self.clients.items()):
                 row = wanted.get(owner)
-                if row is None or client.identity != connection_identity(row) or not client.is_alive():
+                if (
+                    row is None
+                    or client.identity != connection_identity(row)
+                    or not client.is_alive()
+                ):
                     # The class default, not 35s. This refresh job runs every
                     # 30 seconds, so a single stale client could hold it past
                     # its own interval.
@@ -338,7 +418,11 @@ class SportarrClientManager:
                         del self.clients[owner]
             for owner, row in wanted.items():
                 if owner not in self.clients:
-                    client = self._factory(owner, connection_identity(row), ArrClientFactory().from_row(row))
+                    client = self._factory(
+                        owner,
+                        connection_identity(row),
+                        ArrClientFactory().from_row(row),
+                    )
                     # Start first, publish second. Publishing before start()
                     # meant a client that failed to start was still in the map
                     # on the next refresh, where `owner not in self.clients`
@@ -364,9 +448,11 @@ class SportarrClientManager:
         stopped = {}
         threads = []
         for owner, client in clients:
+
             def _stop(owner=owner, client=client):
                 stopped[owner] = client.stop(timeout=timeout)
-            thread = Thread(target=_stop, name=f'sportarr-stop-{owner}', daemon=True)
+
+            thread = Thread(target=_stop, name=f"sportarr-stop-{owner}", daemon=True)
             thread.start()
             threads.append(thread)
         for thread in threads:
@@ -395,7 +481,9 @@ def all_sportarr_sse_connected():
     # A client that exists and is not streaming is down, whatever the database
     # says. This check comes first so a dead or disconnected client is never
     # masked by the expectation set below.
-    if any(not client.connected or not client.is_alive() for client in clients.values()):
+    if any(
+        not client.connected or not client.is_alive() for client in clients.values()
+    ):
         return False
     # Then the other half: an empty client map used to mean two very different
     # things and both read as healthy, namely nothing is enabled, which is
@@ -406,8 +494,12 @@ def all_sportarr_sse_connected():
     expected = set()
     if settings.general.use_sportarr:
         try:
-            expected = {row.id for row in
-                        ArrInstanceRepository(database).list('sportarr', enabled_only=True)}
+            expected = {
+                row.id
+                for row in ArrInstanceRepository(database).list(
+                    "sportarr", enabled_only=True
+                )
+            }
         except Exception:
             # A badge poll must not fail on a lookup problem; fall back to
             # reporting on the clients alone, which is the old behaviour.
@@ -417,6 +509,7 @@ def all_sportarr_sse_connected():
 
 def refresh_sportarr_clients():
     from app.get_args import args
+
     if not args.no_signalr:
         _manager.refresh(database)
 

@@ -29,7 +29,10 @@ NO_STORE = {"Cache-Control": "no-store"}
 class TrendingFeed(Resource):
     @authenticate
     def get(self):
-        if set(request.args) - {"media_type"} or len(request.args.getlist("media_type")) > 1:
+        if (
+            set(request.args) - {"media_type"}
+            or len(request.args.getlist("media_type")) > 1
+        ):
             return {"message": "Invalid trending feed parameters."}, 400
         try:
             return trending(request.args.get("media_type", "all")), 200, NO_STORE

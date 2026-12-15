@@ -1,5 +1,6 @@
 # coding=utf-8
 """Activity actions: retry a translation job, hand it to another back end, or cancel it."""
+
 from __future__ import annotations
 
 import logging
@@ -7,12 +8,25 @@ from typing import Any
 
 from .dispatch import JOB_ROUTING, JobRoutingOverrides
 from .history import HistoryStore
-from .jobs import ACTIVE_STATES, AWAITING_RETRY, QUEUED, RUNNING, JobsQueuePort, TranslationJobs
+from .jobs import (
+    ACTIVE_STATES,
+    AWAITING_RETRY,
+    QUEUED,
+    RUNNING,
+    JobsQueuePort,
+    TranslationJobs,
+)
 from .store import TranslatorStore
 
 logger = logging.getLogger(__name__)
 
-_NON_RETRYABLE_PREFIXES = ("autotranslate:", "editor:", "source:", "source-wanted:", "source-editor:")
+_NON_RETRYABLE_PREFIXES = (
+    "autotranslate:",
+    "editor:",
+    "source:",
+    "source-wanted:",
+    "source-editor:",
+)
 
 
 class JobActionError(ValueError):
@@ -47,7 +61,9 @@ def parse_target_key(target: str) -> tuple[str, bool, bool]:
     return lang, "forced" in flags, "hi" in flags
 
 
-def parse_source_path(source_path: str) -> tuple[str | None, str | None, dict[str, Any] | None]:
+def parse_source_path(
+    source_path: str,
+) -> tuple[str | None, str | None, dict[str, Any] | None]:
     """Extract ``(video_path, source_srt_file, embedded_source)`` from ``TableTranslatorJob.source_path``."""
     if "#embedded:" in source_path:
         video_path, _, track = source_path.partition("#embedded:")
@@ -59,7 +75,9 @@ def parse_source_path(source_path: str) -> tuple[str | None, str | None, dict[st
     return None, source_path, None
 
 
-def _last_connection_id(job, history_row: dict[str, Any] | None, usable: list) -> int | None:
+def _last_connection_id(
+    job, history_row: dict[str, Any] | None, usable: list
+) -> int | None:
     if history_row:
         conns = history_row.get("connections") or []
         for item in reversed(conns):
@@ -91,22 +109,40 @@ def _resolve_target_connection(
             raise JobActionError("No translation engine is configured.", 409)
         return None, None, None
 
-    usable = [item for item in store.list_connections(engine_id) if store.connection_usable(item)]
+    usable = [
+        item
+        for item in store.list_connections(engine_id)
+        if store.connection_usable(item)
+    ]
     last_conn_id = _last_connection_id(job, history_row, usable)
 
     if connection_id is not None:
         chosen = next((item for item in usable if item.id == connection_id), None)
         if chosen is None:
-            raise JobActionError("The selected back end is not enabled or usable on this engine.", 409)
-        skip_id = last_conn_id if last_conn_id is not None and last_conn_id != chosen.id else None
+            raise JobActionError(
+                "The selected back end is not enabled or usable on this engine.", 409
+            )
+        skip_id = (
+            last_conn_id
+            if last_conn_id is not None and last_conn_id != chosen.id
+            else None
+        )
         return chosen, skip_id, last_conn_id
 
     if mode == "next":
         if len(usable) < 2:
-            raise JobActionError("No other usable back end is available on this engine.", 409)
-        idx = next((i for i, item in enumerate(usable) if item.id == last_conn_id), None)
+            raise JobActionError(
+                "No other usable back end is available on this engine.", 409
+            )
+        idx = next(
+            (i for i, item in enumerate(usable) if item.id == last_conn_id), None
+        )
         chosen = usable[(idx + 1) % len(usable)] if idx is not None else usable[0]
-        skip_id = last_conn_id if last_conn_id is not None and last_conn_id != chosen.id else None
+        skip_id = (
+            last_conn_id
+            if last_conn_id is not None and last_conn_id != chosen.id
+            else None
+        )
         return chosen, skip_id, last_conn_id
 
     return None, None, last_conn_id
@@ -170,7 +206,9 @@ def retry_or_handoff_job(
     routing = routing if routing is not None else JOB_ROUTING
     if mode not in ("same", "next"):
         raise JobActionError("mode must be 'same' or 'next'", 400)
-    if connection_id is not None and (isinstance(connection_id, bool) or not isinstance(connection_id, int)):
+    if connection_id is not None and (
+        isinstance(connection_id, bool) or not isinstance(connection_id, int)
+    ):
         raise JobActionError("connection_id must be a whole number", 400)
 
     jobs = TranslationJobs(session)
@@ -191,7 +229,9 @@ def retry_or_handoff_job(
         if target is None:
             raise JobActionError("This translation is already running.", 409)
         if last_conn_id is not None and target.id == last_conn_id:
-            raise JobActionError("This translation is already running on that back end.", 409)
+            raise JobActionError(
+                "This translation is already running on that back end.", 409
+            )
         routing.request_handoff(job.id, target.id)
         return {
             "action": "handoff",
@@ -202,7 +242,9 @@ def retry_or_handoff_job(
 
     if job.state == QUEUED and queue_status == "pending":
         if target is not None:
-            routing.set_start(job.source_path, job.target, target.id, skip_connection_id=skip_id)
+            routing.set_start(
+                job.source_path, job.target, target.id, skip_connection_id=skip_id
+            )
             return {
                 "action": "rerouted",
                 "job_id": str(job.id),
@@ -220,12 +262,17 @@ def retry_or_handoff_job(
     media_id = history_row.get("media_id") if history_row else None
     arr_instance_id = history_row.get("arr_instance_id") if history_row else None
     if not can_retry_job(str(job.id), media_type, media_id, job.source_path):
-        raise JobActionError("This job cannot be retried from Activity. Start it again from its media page.", 409)
+        raise JobActionError(
+            "This job cannot be retried from Activity. Start it again from its media page.",
+            409,
+        )
 
     norm_type, metadata, series_id, episode_id, radarr_id = _resolve_media(
         session, media_type, media_id, arr_instance_id
     )
-    emb_video_path, source_srt_file, embedded_source = parse_source_path(job.source_path)
+    emb_video_path, source_srt_file, embedded_source = parse_source_path(
+        job.source_path
+    )
     from utilities.path_mappings import path_mappings
 
     if emb_video_path:
@@ -233,7 +280,9 @@ def retry_or_handoff_job(
         video_path = emb_video_path
         source_srt_file = emb_video_path
     else:
-        video_path = path_mappings.path_replace_instance(metadata.path, metadata.arr_instance_id, norm_type)
+        video_path = path_mappings.path_replace_instance(
+            metadata.path, metadata.arr_instance_id, norm_type
+        )
 
     to_lang, forced, hi = parse_target_key(job.target)
     from_lang = (history_row.get("source_language") if history_row else None) or (
@@ -244,15 +293,21 @@ def retry_or_handoff_job(
 
         from_lang = subtitles_lang_from_filename(source_srt_file)
     if not from_lang or not to_lang:
-        raise JobActionError("Missing language information needed to retry this translation.", 409)
+        raise JobActionError(
+            "Missing language information needed to retry this translation.", 409
+        )
 
     if job.state == AWAITING_RETRY:
         jobs.make_retry_due(job.id)
     if target is not None:
-        routing.set_start(job.source_path, job.target, target.id, skip_connection_id=skip_id)
+        routing.set_start(
+            job.source_path, job.target, target.id, skip_connection_id=skip_id
+        )
 
     if enqueue_fn is None:
-        from subtitles.tools.translate.main import translate_subtitles_file as enqueue_fn
+        from subtitles.tools.translate.main import (
+            translate_subtitles_file as enqueue_fn,
+        )
 
     try:
         queue_job_id = enqueue_fn(

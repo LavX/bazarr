@@ -19,14 +19,14 @@ import time
 
 from flask import session
 
-SESSION_KEY = 'logged_in'
+SESSION_KEY = "logged_in"
 
 # How long a password confirmation stays live: ten minutes, so one
 # confirmation covers a handful of installs without staying open all day.
 PASSWORD_CONFIRM_WINDOW = 600
 
 # The session key holding the moment the confirmation lapses.
-PASSWORD_CONFIRM_KEY = 'password_confirmed_until'
+PASSWORD_CONFIRM_KEY = "password_confirmed_until"
 
 
 def is_session_authenticated():
@@ -101,5 +101,8 @@ def password_is_confirmed():
     from .generation import session_generation_is_current
 
     until = session.get(PASSWORD_CONFIRM_KEY)
-    return (isinstance(until, (int, float)) and until > time.time()
-            and session_generation_is_current())
+    return (
+        isinstance(until, (int, float))
+        and until > time.time()
+        and session_generation_is_current()
+    )

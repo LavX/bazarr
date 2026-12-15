@@ -1,5 +1,6 @@
 # coding=utf-8
 """Install the official AI engine for a 2.7 migration, using the signed Hub cache."""
+
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -20,9 +21,16 @@ from provider_hub.state import (
 
 from .destinations import schema_for_backend
 from .gate import HOLDS
-from .legacy_migration import (LEGACY_ORIGINS, _fits_connection, _legacy_connections, _verified_scope,
-                               cached_draft_settings, owned_ai_connections, reconcile_cached_connections,
-                               selected_migration_connection)
+from .legacy_migration import (
+    LEGACY_ORIGINS,
+    _fits_connection,
+    _legacy_connections,
+    _verified_scope,
+    cached_draft_settings,
+    owned_ai_connections,
+    reconcile_cached_connections,
+    selected_migration_connection,
+)
 from .store import CONNECTION, OFFICIAL_ENGINE_PLUGIN_ID
 
 PLUGIN = OFFICIAL_ENGINE_PLUGIN_ID
@@ -43,22 +51,34 @@ class Offer:
     automatic: bool
 
     def view(self):
-        return {"source": SOURCE, "version": self.entry["version"],
-                "name": self.entry["name"], "plugin_id": PLUGIN}
+        return {
+            "source": SOURCE,
+            "version": self.entry["version"],
+            "name": self.entry["name"],
+            "plugin_id": PLUGIN,
+        }
 
 
 def _verified_commit(state):
     source = state["catalog_sources"].get(SOURCE)
-    if (not isinstance(source, dict) or source.get("trusted") is not True
-            or source.get("enabled") is False or source.get("dev_ref")
-            or source.get("signature_verified") is not True
-            or source.get("catalog_signature") != catalog_feed.SIGNATURE_VERIFIED
-            or source.get("catalog_channel") != catalog_feed.CHANNEL_MAIN
-            or not catalog_feed.signed_feed_enabled(SOURCE)):
+    if (
+        not isinstance(source, dict)
+        or source.get("trusted") is not True
+        or source.get("enabled") is False
+        or source.get("dev_ref")
+        or source.get("signature_verified") is not True
+        or source.get("catalog_signature") != catalog_feed.SIGNATURE_VERIFIED
+        or source.get("catalog_channel") != catalog_feed.CHANNEL_MAIN
+        or not catalog_feed.signed_feed_enabled(SOURCE)
+    ):
         return None
     feed = catalog_feed.feeds(state, SOURCE).get(catalog_feed.CHANNEL_MAIN)
     commit = source.get("catalog_signed_commit")
-    if not isinstance(feed, dict) or not service._is_commit_sha(commit) or feed.get("source_commit") != commit:
+    if (
+        not isinstance(feed, dict)
+        or not service._is_commit_sha(commit)
+        or feed.get("source_commit") != commit
+    ):
         return None
     for field in ("signed_version", "key_file_version"):
         value = source.get("catalog_" + field)
@@ -69,9 +89,13 @@ def _verified_commit(state):
             datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ")
         except (TypeError, ValueError):
             return None
-    if (source["catalog_expires_at"] != feed.get("expires")
-            or catalog_feed.supply_refusal(state, source)
-            or service._revocations_stale(state, (catalog_feed.CHANNEL_MAIN,), source_id=SOURCE)):
+    if (
+        source["catalog_expires_at"] != feed.get("expires")
+        or catalog_feed.supply_refusal(state, source)
+        or service._revocations_stale(
+            state, (catalog_feed.CHANNEL_MAIN,), source_id=SOURCE
+        )
+    ):
         return None
     return commit
 
@@ -85,17 +109,26 @@ def candidate(state) -> Offer | None:
     usable = service._entry_usable(state, host)
     entries = {}
     for key, entry in state["catalog_entries"].items():
-        if (not isinstance(entry, dict) or entry.get("source") != SOURCE
-                or entry.get("provider_id") != PLUGIN or entry.get("trusted") is not True
-                or entry.get("resolved_commit") != commit
-                or entry.get("catalog_list") != service.CATALOG_LIST_PLUGINS or catalog_kind_of(entry) != TRANSLATOR):
+        if (
+            not isinstance(entry, dict)
+            or entry.get("source") != SOURCE
+            or entry.get("provider_id") != PLUGIN
+            or entry.get("trusted") is not True
+            or entry.get("resolved_commit") != commit
+            or entry.get("catalog_list") != service.CATALOG_LIST_PLUGINS
+            or catalog_kind_of(entry) != TRANSLATOR
+        ):
             continue
         manifest = entry.get("manifest")
         origin = manifest.get("source") if isinstance(manifest, dict) else None
-        if (not isinstance(origin, dict) or origin.get("commit") != commit
-                or origin.get("repo") != OFFICIAL_PLUGIN_CATALOG_REPO
-                or not isinstance(entry.get("name"), str) or manifest.get("version") != entry.get("version")
-                or not usable(entry)):
+        if (
+            not isinstance(origin, dict)
+            or origin.get("commit") != commit
+            or origin.get("repo") != OFFICIAL_PLUGIN_CATALOG_REPO
+            or not isinstance(entry.get("name"), str)
+            or manifest.get("version") != entry.get("version")
+            or not usable(entry)
+        ):
             continue
         entries[key] = entry
     entry = service.select_entry(entries.values(), PLUGIN, usable=lambda entry: True)
@@ -105,15 +138,25 @@ def candidate(state) -> Offer | None:
     if len(resolved.members) != 1 or resolved.external or resolved.satisfied_by:
         return None
     plugin = resolved.members[0].plugin
-    if plugin.artifact != PYTHON_BUNDLE or plugin.process != STDIO_WORKER or plugin.requires or plugin.extends:
+    if (
+        plugin.artifact != PYTHON_BUNDLE
+        or plugin.process != STDIO_WORKER
+        or plugin.requires
+        or plugin.extends
+    ):
         return None
     summary = service._catalog_install_summary(state, entry, resolved)
     # The official plugin offers an unconfigured OpenAI-compatible back end.
     # Migration never creates or enables it, and it must have no default destination.
     custom = dict(plugin.backend_fields).get("openai_compatible", ())
-    automatic = (set(plugin.permissions) <= {"network"} and set(plugin.all_endpoints) <= set(LEGACY_ORIGINS.values())
-                 and consent._destination_fields(plugin) <= {"openai_compatible.base_url"}
-                 and not any(field.get("destination") and field.get("default") for field in custom))
+    automatic = (
+        set(plugin.permissions) <= {"network"}
+        and set(plugin.all_endpoints) <= set(LEGACY_ORIGINS.values())
+        and consent._destination_fields(plugin) <= {"openai_compatible.base_url"}
+        and not any(
+            field.get("destination") and field.get("default") for field in custom
+        )
+    )
     key = next(key for key, item in entries.items() if item is entry)
     return Offer(key, entry, summary["digest"], automatic)
 
@@ -127,7 +170,11 @@ def _legacy(store, row, manifest):
         schema = schema_for_backend(manifest, row.backend_type)
     except ManifestValidationError:
         return None
-    if legacy is None or schema is None or not _verified_scope(schema, store.settings_of(row), legacy):
+    if (
+        legacy is None
+        or schema is None
+        or not _verified_scope(schema, store.settings_of(row), legacy)
+    ):
         return None
     return legacy, schema
 
@@ -139,12 +186,19 @@ def _draft_credential_presence(store, row, manifest, record):
         return None
     legacy, schema = match
     settings, host, missing = cached_draft_settings(store, row, legacy, schema)
-    approved_with_key = (record.get("approved_with_key") or {}).get(row.backend_type) == _owner(row)
+    approved_with_key = (record.get("approved_with_key") or {}).get(
+        row.backend_type
+    ) == _owner(row)
     if not legacy.secret and (missing is None or approved_with_key):
         return None
-    credential = (legacy.secret_field, legacy.secret) if row.awaiting_secrets and legacy.secret else None
+    credential = (
+        (legacy.secret_field, legacy.secret)
+        if row.awaiting_secrets and legacy.secret
+        else None
+    )
     if _verified_scope(schema, settings, legacy) and _fits_connection(
-            store, row, schema, settings, host, credential=credential, pending=missing):
+        store, row, schema, settings, host, credential=credential, pending=missing
+    ):
         return bool(legacy.secret)
     return None
 
@@ -156,14 +210,27 @@ def _may_install(state):
         return False
     if PLUGIN not in state["installations"]:
         return True
-    return (isinstance(row, dict) and row.get("state") == "failed" and row.get("source_id") == SOURCE
-            and kind_of(row) == TRANSLATOR and row.get("origin") == "catalog" and row.get("trusted") is True
-            and row.get("enabled") is not False and not row.get("active_version") and not row.get("staged_version")
-            and not row.get("blocked") and not row.get("revoked"))
+    return (
+        isinstance(row, dict)
+        and row.get("state") == "failed"
+        and row.get("source_id") == SOURCE
+        and kind_of(row) == TRANSLATOR
+        and row.get("origin") == "catalog"
+        and row.get("trusted") is True
+        and row.get("enabled") is not False
+        and not row.get("active_version")
+        and not row.get("staged_version")
+        and not row.get("blocked")
+        and not row.get("revoked")
+    )
 
 
 def _stamp(row):
-    return {"id": row.id, "created_at": row.created_at.isoformat(), "revision": row.revision}
+    return {
+        "id": row.id,
+        "created_at": row.created_at.isoformat(),
+        "revision": row.revision,
+    }
 
 
 def _owner(row):
@@ -171,13 +238,17 @@ def _owner(row):
 
 
 def _identity(offer):
-    return {"digest": offer.digest, "manifest": consent.digest_of(offer.entry["manifest"])}
+    return {
+        "digest": offer.digest,
+        "manifest": consent.digest_of(offer.entry["manifest"]),
+    }
 
 
 def _request_for(request, row):
     connection = request.get("connection") if isinstance(request, dict) else None
-    return (isinstance(connection, dict)
-            and all(connection.get(key) == value for key, value in _owner(row).items()))
+    return isinstance(connection, dict) and all(
+        connection.get(key) == value for key, value in _owner(row).items()
+    )
 
 
 def _request_matches(request, row, offer):
@@ -186,13 +257,19 @@ def _request_matches(request, row, offer):
 
 def _declined(record, row):
     owner = _owner(row)
-    return owner == record.get("declined") or owner in record.get("declined_connections", [])
+    return owner == record.get("declined") or owner in record.get(
+        "declined_connections", []
+    )
 
 
 def _migration_stage(state):
     row = state["installations"].get(PLUGIN)
-    if (isinstance(row, dict) and row.get("state") == "staged"
-            and isinstance(row.get("migration_install"), dict) and not row.get("active_version")):
+    if (
+        isinstance(row, dict)
+        and row.get("state") == "staged"
+        and isinstance(row.get("migration_install"), dict)
+        and not row.get("active_version")
+    ):
         return row
     return None
 
@@ -212,30 +289,63 @@ def view(store, instance):
     request = record.get("request")
     retry_at = _retry_at(record, _now())
     offer = candidate(state)
-    staged_owner = _stage_owner(state, staged, store, offer) if staged is not None else None
+    staged_owner = (
+        _stage_owner(state, staged, store, offer) if staged is not None else None
+    )
     connections = []
     for row in rows:
-        can_install = (offer is not None
-                       and _draft_credential_presence(store, row, offer.entry["manifest"], record) is not None)
+        can_install = (
+            offer is not None
+            and _draft_credential_presence(store, row, offer.entry["manifest"], record)
+            is not None
+        )
         declined = _declined(record, row)
         # A request can still be withdrawn after its draft or release stops qualifying.
-        connections.append({
-            "id": row.id, "revision": row.revision, "backend_type": row.backend_type,
-            "pending": (can_install and not declined and _request_matches(request, row, offer)
-                        and (staged is None or (staged_owner == row and staged["migration_install"]["explicit"]))),
-            "can_decline": (not declined and (_request_for(request, row)
-                            or (staged is not None and _request_for(staged["migration_install"], row))
-                            or selected_migration_connection(store, instance, row))),
-            "can_install": can_install,
-        })
-    return {"offer": offer.view() if offer else None, "retry_at": retry_at, "connections": connections,
-            "staged_eligible": staged_owner is not None if staged is not None else None}
+        connections.append(
+            {
+                "id": row.id,
+                "revision": row.revision,
+                "backend_type": row.backend_type,
+                "pending": (
+                    can_install
+                    and not declined
+                    and _request_matches(request, row, offer)
+                    and (
+                        staged is None
+                        or (
+                            staged_owner == row
+                            and staged["migration_install"]["explicit"]
+                        )
+                    )
+                ),
+                "can_decline": (
+                    not declined
+                    and (
+                        _request_for(request, row)
+                        or (
+                            staged is not None
+                            and _request_for(staged["migration_install"], row)
+                        )
+                        or selected_migration_connection(store, instance, row)
+                    )
+                ),
+                "can_install": can_install,
+            }
+        )
+    return {
+        "offer": offer.view() if offer else None,
+        "retry_at": retry_at,
+        "connections": connections,
+        "staged_eligible": staged_owner is not None if staged is not None else None,
+    }
 
 
 def request_install(store, row, instance, digest):
     """Save explicit consent for this release and connection, or withdraw that choice."""
     if not instance.enabled or row not in owned_ai_connections(store, instance):
-        raise service.ProviderHubInstallError("This back end no longer belongs to the legacy translator migration.")
+        raise service.ProviderHubInstallError(
+            "This back end no longer belongs to the legacy translator migration."
+        )
     stamp = _stamp(row)
     owner = _owner(row)
 
@@ -249,20 +359,34 @@ def request_install(store, row, instance, digest):
             if owner not in declined:
                 declined.append(owner)
             if stage is not None and _request_for(stage["migration_install"], row):
-                service._abandon_staged_release(state, PLUGIN, stage, "The translator install was cancelled.")
+                service._abandon_staged_release(
+                    state, PLUGIN, stage, "The translator install was cancelled."
+                )
             return
         offer = candidate(state) if stage is not None or _may_install(state) else None
         if offer is None:
-            raise service.ProviderHubInstallError("A verified compatible AI translator release is not available in the catalog cache.")
-        presence = _draft_credential_presence(store, row, offer.entry["manifest"], record)
+            raise service.ProviderHubInstallError(
+                "A verified compatible AI translator release is not available in the catalog cache."
+            )
+        presence = _draft_credential_presence(
+            store, row, offer.entry["manifest"], record
+        )
         if presence is None:
-            raise service.ProviderHubInstallError("Check this back end's saved settings and credential before installing.")
+            raise service.ProviderHubInstallError(
+                "Check this back end's saved settings and credential before installing."
+            )
         if digest != offer.digest:
-            raise service.ProviderHubConsentError(service.CONSENT_CHANGED_REASON, changed=True)
+            raise service.ProviderHubConsentError(
+                service.CONSENT_CHANGED_REASON, changed=True
+            )
         request = {"connection": stamp, **_identity(offer)}
-        if stage is not None and (stage["migration_install"] != {**request, "explicit": True}
-                                  or stage.get("staged_manifest") != offer.entry["manifest"]):
-            service._abandon_staged_release(state, PLUGIN, stage, "A new translator install was reviewed.")
+        if stage is not None and (
+            stage["migration_install"] != {**request, "explicit": True}
+            or stage.get("staged_manifest") != offer.entry["manifest"]
+        ):
+            service._abandon_staged_release(
+                state, PLUGIN, stage, "A new translator install was reviewed."
+            )
         record["request"] = request
         if presence:
             # Keep the owner stamp through withdrawal. A clear after this approval
@@ -281,11 +405,18 @@ def _stage_owner(state, installation, store, offer, *, lock=False):
     from . import runtime_v2_flag
 
     authorization = installation.get("migration_install")
-    if (not runtime_v2_flag() or not isinstance(authorization, dict)
-            or installation.get("source_id") != SOURCE or installation.get("origin") != "catalog"
-            or kind_of(installation) != TRANSLATOR or installation.get("trusted") is not True
-            or installation.get("enabled") is False or installation.get("active_version")
-            or installation.get("blocked") or installation.get("revoked")):
+    if (
+        not runtime_v2_flag()
+        or not isinstance(authorization, dict)
+        or installation.get("source_id") != SOURCE
+        or installation.get("origin") != "catalog"
+        or kind_of(installation) != TRANSLATOR
+        or installation.get("trusted") is not True
+        or installation.get("enabled") is False
+        or installation.get("active_version")
+        or installation.get("blocked")
+        or installation.get("revoked")
+    ):
         return None
     if offer is None or offer.entry["manifest"] != installation.get("staged_manifest"):
         return None
@@ -294,20 +425,41 @@ def _stage_owner(state, installation, store, offer, *, lock=False):
         return None
     record = state.get(STATE_KEY) or {}
     explicit = authorization.get("explicit") is True
-    if authorization != {"connection": connection, **_identity(offer), "explicit": explicit}:
+    if authorization != {
+        "connection": connection,
+        **_identity(offer),
+        "explicit": explicit,
+    }:
         return None
     request = record.get("request")
     if explicit and request != {"connection": connection, **_identity(offer)}:
         return None
     row = store.get_connection(connection["id"], fresh=True)
-    instance = store.get_instance(row.instance_id, fresh=True, lock=lock) if row is not None else None
+    instance = (
+        store.get_instance(row.instance_id, fresh=True, lock=lock)
+        if row is not None
+        else None
+    )
     if lock and instance is not None:
         row = store.get_connection(connection["id"], lock=True)
-    if (instance is None or row is None or not instance.enabled or _stamp(row) != connection or _declined(record, row)
-            or row not in owned_ai_connections(store, instance)
-            or (not explicit and (not offer.automatic or _request_for(request, row)
-                                  or not selected_migration_connection(store, instance, row)))
-            or _draft_credential_presence(store, row, offer.entry["manifest"], record) is None):
+    if (
+        instance is None
+        or row is None
+        or not instance.enabled
+        or _stamp(row) != connection
+        or _declined(record, row)
+        or row not in owned_ai_connections(store, instance)
+        or (
+            not explicit
+            and (
+                not offer.automatic
+                or _request_for(request, row)
+                or not selected_migration_connection(store, instance, row)
+            )
+        )
+        or _draft_credential_presence(store, row, offer.entry["manifest"], record)
+        is None
+    ):
         return None
     return row
 
@@ -317,8 +469,13 @@ def authorized_stage(state, installation):
     from . import runtime_v2_enabled
     from .store import TranslatorStore
 
-    return (runtime_v2_enabled()
-            and _stage_owner(state, installation, TranslatorStore(database), candidate(state)) is not None)
+    return (
+        runtime_v2_enabled()
+        and _stage_owner(
+            state, installation, TranslatorStore(database), candidate(state)
+        )
+        is not None
+    )
 
 
 def apply_activation(state, installation, store, manifest):
@@ -328,20 +485,38 @@ def apply_activation(state, installation, store, manifest):
 
     row = _stage_owner(state, installation, store, candidate(state), lock=True)
     if row is None:
-        raise service.ProviderHubInstallError("The cached translator release or its migration authorization changed.")
+        raise service.ProviderHubInstallError(
+            "The cached translator release or its migration authorization changed."
+        )
     explicit = installation["migration_install"]["explicit"]
     match = _legacy(store, row, manifest)
     if match is None or (not explicit and not row.enabled):
-        raise service.ProviderHubInstallError("The migrated back end does not fit the cached release.")
+        raise service.ProviderHubInstallError(
+            "The migrated back end does not fit the cached release."
+        )
     legacy, schema = match
     reconcile_cached_connections(store, store.get_instance(row.instance_id), manifest)
     attention = bring_up_to_date(store, PLUGIN, manifest, preserve_pointers=True)
     if explicit and not row.enabled:
-        if (row.awaiting_secrets or not _fits_connection(store, row, schema, store.settings_of(row), host_of(row))
-                or not store.secrets_for_request((CONNECTION, row.id), frozenset({legacy.origin})).get(legacy.secret_field)):
-            raise service.ProviderHubInstallError("The reviewed back end no longer has a usable migrated credential.")
-        store.update_connection(row.id, schema=schema, enabled=True, expected_revision=row.revision,
-                                preserve_secrets=True)
+        if (
+            row.awaiting_secrets
+            or not _fits_connection(
+                store, row, schema, store.settings_of(row), host_of(row)
+            )
+            or not store.secrets_for_request(
+                (CONNECTION, row.id), frozenset({legacy.origin})
+            ).get(legacy.secret_field)
+        ):
+            raise service.ProviderHubInstallError(
+                "The reviewed back end no longer has a usable migrated credential."
+            )
+        store.update_connection(
+            row.id,
+            schema=schema,
+            enabled=True,
+            expected_revision=row.revision,
+            preserve_secrets=True,
+        )
     if explicit:
         state[STATE_KEY].pop("request")
     return attention
@@ -356,11 +531,16 @@ def promote_with_settings(promote):
     from .transaction import _WRITE_LOCK, write_transaction
 
     store = TranslatorStore(database)
+
     # Match settings writes' lock order. The Hub transaction must never wait for a writer
     # holding the runtime lock while that writer waits on the database transaction.
     def commit(state, connection):
-        with Session(bind=connection, autoflush=False, expire_on_commit=False,
-                     join_transaction_mode="create_savepoint") as session:
+        with Session(
+            bind=connection,
+            autoflush=False,
+            expire_on_commit=False,
+            join_transaction_mode="create_savepoint",
+        ) as session:
             with write_transaction(session):
                 return promote(state, TranslatorStore(session))
 
@@ -368,7 +548,9 @@ def promote_with_settings(promote):
         try:
             result = mutate_state_with_settings(commit)
         except StateNotReadyError as error:
-            raise service.ProviderHubInstallError("The cached translator requires a writable Plugin Hub database.") from error
+            raise service.ProviderHubInstallError(
+                "The cached translator requires a writable Plugin Hub database."
+            ) from error
     if result:
         store._refresh_scrubbing()
     return result
@@ -376,7 +558,12 @@ def promote_with_settings(promote):
 
 def _retry_at(record, now):
     next_attempt = record.get("next_attempt")
-    return next_attempt if type(next_attempt) in (float, int) and now < next_attempt <= now + MAX_BACKOFF else None
+    return (
+        next_attempt
+        if type(next_attempt) in (float, int)
+        and now < next_attempt <= now + MAX_BACKOFF
+        else None
+    )
 
 
 def _reserve(state, expected, now):
@@ -387,7 +574,10 @@ def _reserve(state, expected, now):
         return False
     attempts = record.get("attempts", 0)
     attempts = min(max(attempts, 0) + 1, 7) if type(attempts) is int else 1
-    record.update(attempts=attempts, next_attempt=now + min(BASE_BACKOFF * 2 ** (attempts - 1), MAX_BACKOFF))
+    record.update(
+        attempts=attempts,
+        next_attempt=now + min(BASE_BACKOFF * 2 ** (attempts - 1), MAX_BACKOFF),
+    )
     return True
 
 
@@ -406,9 +596,13 @@ def retry_at_boot(store):
     staged = _migration_stage(state)
     if staged is not None:
         # Drop stale or withdrawn stages even when no retry is due.
-        if not authorized_stage(state, staged) or mutate_state(lambda state: _reserve(state, expected, _now())):
+        if not authorized_stage(state, staged) or mutate_state(
+            lambda state: _reserve(state, expected, _now())
+        ):
             if _activate_staged():
-                row = store.get_connection(staged["migration_install"]["connection"]["id"])
+                row = store.get_connection(
+                    staged["migration_install"]["connection"]["id"]
+                )
                 if row is not None:
                     HOLDS.release_install(row.instance_id)
         return
@@ -416,37 +610,75 @@ def retry_at_boot(store):
         return
     record = state.get(STATE_KEY) or {}
     request = record.get("request")
-    owners = [(instance, row) for instance in store.list_instances(PLUGIN) if instance.enabled
-              for row in owned_ai_connections(store, instance)]
+    owners = [
+        (instance, row)
+        for instance in store.list_instances(PLUGIN)
+        if instance.enabled
+        for row in owned_ai_connections(store, instance)
+    ]
     reviewed = next((row for _, row in owners if _request_for(request, row)), None)
-    current = next((row for instance, row in owners if selected_migration_connection(store, instance, row)
-                    and not _declined(record, row)), None)
+    current = next(
+        (
+            row
+            for instance, row in owners
+            if selected_migration_connection(store, instance, row)
+            and not _declined(record, row)
+        ),
+        None,
+    )
     row = reviewed if reviewed is not None else current
-    if row is None or _declined(record, row) or not mutate_state(lambda state: _reserve(state, expected, _now())):
+    if (
+        row is None
+        or _declined(record, row)
+        or not mutate_state(lambda state: _reserve(state, expected, _now()))
+    ):
         return
     offer = candidate(load_state_strict())
     explicit = reviewed is not None
-    if (offer is None or (explicit and not _request_matches(request, row, offer))
-            or (not explicit and not offer.automatic)
-            or _draft_credential_presence(store, row, offer.entry["manifest"], record) is None):
+    if (
+        offer is None
+        or (explicit and not _request_matches(request, row, offer))
+        or (not explicit and not offer.automatic)
+        or _draft_credential_presence(store, row, offer.entry["manifest"], record)
+        is None
+    ):
         return
     HOLDS.hold_for_install(row.instance_id)
-    authorization = {"connection": _stamp(row), **_identity(offer), "explicit": explicit}
+    authorization = {
+        "connection": _stamp(row),
+        **_identity(offer),
+        "explicit": explicit,
+    }
 
     def guard(state):
         record = state.get(STATE_KEY) or {}
-        if (not _may_install(state) or state["installations"].get(PLUGIN) != expected
-                or candidate(state) != offer or _declined(record, row)
-                or (explicit and record.get("request") != request)
-                or (not explicit and _request_for(record.get("request"), row))):
-            raise service.CatalogRegistrationChanged("The verified AI translator release changed before it was staged.")
+        if (
+            not _may_install(state)
+            or state["installations"].get(PLUGIN) != expected
+            or candidate(state) != offer
+            or _declined(record, row)
+            or (explicit and record.get("request") != request)
+            or (not explicit and _request_for(record.get("request"), row))
+        ):
+            raise service.CatalogRegistrationChanged(
+                "The verified AI translator release changed before it was staged."
+            )
 
     entry = offer.entry
     try:
-        service.install_catalog_entry(SOURCE, PLUGIN, entry["version"], entry_key=offer.key,
-                                      consent_digest=offer.digest, stage_guard=guard, migration_install=authorization,
-                                      install_timeout=INSTALL_TIMEOUT)
+        service.install_catalog_entry(
+            SOURCE,
+            PLUGIN,
+            entry["version"],
+            entry_key=offer.key,
+            consent_digest=offer.digest,
+            stage_guard=guard,
+            migration_install=authorization,
+            install_timeout=INSTALL_TIMEOUT,
+        )
         if _activate_staged():
             HOLDS.release_install(row.instance_id)
     except service.ProviderHubInstallError:
-        logger.warning("The official AI translator could not be installed from the catalog cache. See Plugin Hub activity.")
+        logger.warning(
+            "The official AI translator could not be installed from the catalog cache. See Plugin Hub activity."
+        )

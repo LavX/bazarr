@@ -16,28 +16,34 @@ import pathlib
 
 
 def _load_migration():
-    path = (pathlib.Path(__file__).resolve().parents[2] / 'migrations' / 'versions'
-            / 'b8d2c5f1a604_history_and_wanted_indexes.py')
-    spec = importlib.util.spec_from_file_location('history_wanted_indexes_migration', path)
+    path = (
+        pathlib.Path(__file__).resolve().parents[2]
+        / "migrations"
+        / "versions"
+        / "b8d2c5f1a604_history_and_wanted_indexes.py"
+    )
+    spec = importlib.util.spec_from_file_location(
+        "history_wanted_indexes_migration", path
+    )
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
 
 
 EXPECTED = {
-    'ix_table_history_timestamp': 'table_history',
-    'ix_table_history_movie_timestamp': 'table_history_movie',
-    'ix_table_history_events': 'table_history',
-    'ix_table_history_movie_events': 'table_history_movie',
-    'ix_table_episodes_wanted': 'table_episodes',
-    'ix_table_movies_wanted': 'table_movies',
+    "ix_table_history_timestamp": "table_history",
+    "ix_table_history_movie_timestamp": "table_history_movie",
+    "ix_table_history_events": "table_history",
+    "ix_table_history_movie_events": "table_history_movie",
+    "ix_table_episodes_wanted": "table_episodes",
+    "ix_table_movies_wanted": "table_movies",
 }
 
 
 def _index_names(bind, table):
     import sqlalchemy as sa
 
-    return {index['name'] for index in sa.inspect(bind).get_indexes(table)}
+    return {index["name"] for index in sa.inspect(bind).get_indexes(table)}
 
 
 def test_fresh_metadata_already_carries_the_indexes(schema_session):
@@ -46,20 +52,21 @@ def test_fresh_metadata_already_carries_the_indexes(schema_session):
     proposes dropping them."""
     bind = schema_session.get_bind()
     for name, table in EXPECTED.items():
-        assert name in _index_names(bind, table), f'{name} missing on {table}'
+        assert name in _index_names(bind, table), f"{name} missing on {table}"
 
 
 def test_migration_and_metadata_declare_the_same_index_set():
     """Drift guard: an index added to one side but not the other reintroduces
     the fresh-vs-upgraded schema split."""
     import sys
-    sys.path.insert(0, 'bazarr')
+
+    sys.path.insert(0, "bazarr")
     from app.database import Base
 
     migration = _load_migration()
     for name, table, _column, _predicate in migration.INDEXES:
         declared = {index.name for index in Base.metadata.tables[table].indexes}
-        assert name in declared, f'{name} not declared on {table} metadata'
+        assert name in declared, f"{name} not declared on {table} metadata"
 
 
 def test_upgrade_creates_all_indexes_on_a_pre_upgrade_database(schema_session):
@@ -78,7 +85,7 @@ def test_upgrade_creates_all_indexes_on_a_pre_upgrade_database(schema_session):
 
     assert sorted(created) == sorted(EXPECTED)
     for name, table in EXPECTED.items():
-        assert name in _index_names(bind, table), f'{name} missing on {table}'
+        assert name in _index_names(bind, table), f"{name} missing on {table}"
     assert migration.create_history_and_wanted_indexes(bind) == []
 
 
@@ -90,13 +97,16 @@ def test_wanted_partial_index_matches_the_wanted_predicate(schema_session):
     bind = schema_session.get_bind()
     migration.create_history_and_wanted_indexes(bind)
 
-    plan = schema_session.execute(__import__('sqlalchemy').text(
-        "EXPLAIN QUERY PLAN "
-        "SELECT id FROM table_episodes "
-        "WHERE missing_subtitles IS NOT NULL AND missing_subtitles != '[]' "
-        "ORDER BY \"sonarrEpisodeId\" DESC LIMIT 25")).all()
-    plan_text = ' '.join(str(row) for row in plan)
-    assert 'ix_table_episodes_wanted' in plan_text, plan_text
+    plan = schema_session.execute(
+        __import__("sqlalchemy").text(
+            "EXPLAIN QUERY PLAN "
+            "SELECT id FROM table_episodes "
+            "WHERE missing_subtitles IS NOT NULL AND missing_subtitles != '[]' "
+            'ORDER BY "sonarrEpisodeId" DESC LIMIT 25'
+        )
+    ).all()
+    plan_text = " ".join(str(row) for row in plan)
+    assert "ix_table_episodes_wanted" in plan_text, plan_text
 
 
 def test_history_timestamp_index_plans_the_page_query(schema_session):
@@ -104,11 +114,14 @@ def test_history_timestamp_index_plans_the_page_query(schema_session):
     bind = schema_session.get_bind()
     migration.create_history_and_wanted_indexes(bind)
 
-    plan = schema_session.execute(__import__('sqlalchemy').text(
-        "EXPLAIN QUERY PLAN "
-        "SELECT id FROM table_history ORDER BY timestamp DESC LIMIT 25")).all()
-    plan_text = ' '.join(str(row) for row in plan)
-    assert 'ix_table_history_timestamp' in plan_text, plan_text
+    plan = schema_session.execute(
+        __import__("sqlalchemy").text(
+            "EXPLAIN QUERY PLAN "
+            "SELECT id FROM table_history ORDER BY timestamp DESC LIMIT 25"
+        )
+    ).all()
+    plan_text = " ".join(str(row) for row in plan)
+    assert "ix_table_history_timestamp" in plan_text, plan_text
 
 
 def test_default_history_view_plans_through_the_events_index(schema_session):
@@ -117,12 +130,15 @@ def test_default_history_view_plans_through_the_events_index(schema_session):
     migration = _load_migration()
     migration.create_history_and_wanted_indexes(schema_session.get_bind())
 
-    plan = schema_session.execute(__import__('sqlalchemy').text(
-        "EXPLAIN QUERY PLAN "
-        "SELECT id FROM table_history WHERE action != 7 "
-        "ORDER BY timestamp DESC LIMIT 25")).all()
-    plan_text = ' '.join(str(row) for row in plan)
-    assert 'ix_table_history_events' in plan_text, plan_text
+    plan = schema_session.execute(
+        __import__("sqlalchemy").text(
+            "EXPLAIN QUERY PLAN "
+            "SELECT id FROM table_history WHERE action != 7 "
+            "ORDER BY timestamp DESC LIMIT 25"
+        )
+    ).all()
+    plan_text = " ".join(str(row) for row in plan)
+    assert "ix_table_history_events" in plan_text, plan_text
 
 
 # ------------------------------------------------ links into the library tables
@@ -133,14 +149,25 @@ def test_default_history_view_plans_through_the_events_index(schema_session):
 # so deleting an instance together with its library took minutes on a real
 # library and held the write lock all that time.
 
-_LIBRARY_PARENTS = ('table_shows', 'table_episodes', 'table_movies',
-                    'table_history', 'table_history_movie')
+_LIBRARY_PARENTS = (
+    "table_shows",
+    "table_episodes",
+    "table_movies",
+    "table_history",
+    "table_history_movie",
+)
 
 
 def _load_link_migration():
-    path = (pathlib.Path(__file__).resolve().parents[2] / 'migrations' / 'versions'
-            / 'f8c3d1a7b926_library_link_indexes.py')
-    spec = importlib.util.spec_from_file_location('library_link_indexes_migration', path)
+    path = (
+        pathlib.Path(__file__).resolve().parents[2]
+        / "migrations"
+        / "versions"
+        / "f8c3d1a7b926_library_link_indexes.py"
+    )
+    spec = importlib.util.spec_from_file_location(
+        "library_link_indexes_migration", path
+    )
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -158,8 +185,8 @@ def test_every_link_into_a_library_table_starts_an_index():
             if constraint.referred_table.name not in _LIBRARY_PARENTS:
                 continue
             columns = [column.name for column in constraint.columns]
-            if not any(names[:len(columns)] == columns for names in leading):
-                unindexed.append(f'{table.name}.{",".join(columns)}')
+            if not any(names[: len(columns)] == columns for names in leading):
+                unindexed.append(f"{table.name}.{','.join(columns)}")
     assert unindexed == []
 
 
@@ -169,20 +196,25 @@ def test_the_link_index_migration_declares_what_the_metadata_does():
     from app.database import Base
 
     migration = _load_link_migration()
-    assert migration.down_revision == 'b2c9e741a605'
+    assert migration.down_revision == "b2c9e741a605"
     for name, table, column in migration.INDEXES:
-        declared = {index.name: [c.name for c in index.columns]
-                    for index in Base.metadata.tables[table].indexes}
-        assert declared.get(name) == [column], f'{name} not declared on {table}'
+        declared = {
+            index.name: [c.name for c in index.columns]
+            for index in Base.metadata.tables[table].indexes
+        }
+        assert declared.get(name) == [column], f"{name} not declared on {table}"
 
 
-def test_sqlite_finds_the_rows_pointing_at_a_deleted_one_through_an_index(schema_session):
+def test_sqlite_finds_the_rows_pointing_at_a_deleted_one_through_an_index(
+    schema_session,
+):
     """The lookup SQLite makes for every deleted parent row, planned."""
     import sqlalchemy as sa
 
     migration = _load_link_migration()
     for name, table, column in migration.INDEXES:
-        plan = schema_session.execute(sa.text(
-            f'EXPLAIN QUERY PLAN SELECT 1 FROM {table} WHERE "{column}" = 1')).all()
-        plan_text = ' '.join(str(row) for row in plan)
+        plan = schema_session.execute(
+            sa.text(f'EXPLAIN QUERY PLAN SELECT 1 FROM {table} WHERE "{column}" = 1')
+        ).all()
+        plan_text = " ".join(str(row) for row in plan)
         assert name in plan_text, plan_text

@@ -6,6 +6,7 @@ triggering once the user finishes or skips it. That persistent "done" marker is
 the `general.setup_complete` config flag: it defaults to False on a fresh
 install and is flipped to True when the wizard completes or is skipped.
 """
+
 from app.config import settings
 
 
