@@ -569,11 +569,17 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             config.upstream_host, config.upstream_port, timeout=config.upstream_timeout
         )
         connection.set_debuglevel(0)
+        upstream_sock = None
+
+        def upstream_socket():
+            return connection.sock or upstream_sock
+
         # The whole exchange, reply included, is bounded: a daemon or a client that dribbles cannot hold the slot.
         deadline = _Deadline(
-            config.upstream_timeout, lambda: self.request, lambda: connection.sock
+            config.upstream_timeout, lambda: self.request, upstream_socket
         )
         watcher: _ClientDisconnectWatcher | None = None
+        response: http.client.HTTPResponse | None = None
         try:
             try:
                 connection.putrequest(
@@ -602,7 +608,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                     0.1, body_limit - (time.monotonic() - upload_started)
                 )
                 upload_deadline = _Deadline(
-                    remaining_limit, lambda: self.request, lambda: connection.sock
+                    remaining_limit, lambda: self.request, upstream_socket
                 )
                 try:
                     while remaining_upload > 0:
@@ -625,9 +631,11 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                     upload_deadline.cancel()
 
             try:
-                watcher = _ClientDisconnectWatcher(
-                    self.request, lambda: connection.sock
-                )
+                # HTTPConnection.getresponse() clears connection.sock for a
+                # Connection: close reply, so retain the socket beforehand for
+                # both the overall deadline and the client disconnect watcher.
+                upstream_sock = connection.sock
+                watcher = _ClientDisconnectWatcher(self.request, upstream_socket)
                 response = connection.getresponse()
             except (OSError, http.client.HTTPException):
                 if watcher is not None:
@@ -732,6 +740,8 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             if watcher is not None:
                 watcher.cancel()
             deadline.cancel()
+            if response is not None:
+                response.close()
             connection.close()
 
 

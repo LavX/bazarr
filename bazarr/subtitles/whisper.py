@@ -1292,7 +1292,7 @@ def transcribe_item_with_whisper(
         pool_media_type, video_path, "download", arr_instance_id
     )
 
-    with subtitle_write_locks(video_path, destination):
+    with subtitle_write_locks(video_path, destination, cancel=cancel):
         saved_subtitles = _save_to_disk(
             video,
             subtitle,

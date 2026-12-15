@@ -1244,3 +1244,81 @@ def test_chunked_upstream_response_is_forwarded_up_to_cap_and_aborted_above_cap(
         instance.close()
         srv.shutdown()
         srv.server_close()
+
+
+def test_chunked_closing_upstream_disconnect_frees_front_slot():
+    first_chunk_sent = threading.Event()
+    upstream_closed = threading.Event()
+    release_upstream = threading.Event()
+
+    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(2)
+    upstream_port = listener.getsockname()[1]
+
+    def accept_once():
+        conn, _addr = listener.accept()
+        with conn:
+            conn.settimeout(5)
+            buf = b""
+            while b"\r\n\r\n" not in buf:
+                chunk = conn.recv(4096)
+                if not chunk:
+                    break
+                buf += chunk
+            conn.sendall(
+                b"HTTP/1.1 200 OK\r\n"
+                b"Content-Type: application/json\r\n"
+                b"Transfer-Encoding: chunked\r\n"
+                b"Connection: close\r\n\r\n"
+                b"5\r\nhello\r\n"
+            )
+            first_chunk_sent.set()
+            while not release_upstream.is_set():
+                try:
+                    data = conn.recv(1024)
+                except OSError:
+                    upstream_closed.set()
+                    break
+                if data == b"":
+                    upstream_closed.set()
+                    break
+
+    acceptor = threading.Thread(target=accept_once, daemon=True)
+    acceptor.start()
+
+    config = front.FrontConfig(
+        admin_sha256=digest(ADMIN_SECRET),
+        upstream_host="127.0.0.1",
+        upstream_port=upstream_port,
+        port=0,
+        admin_port=0,
+        upstream_timeout=30,
+        route_profile=front.ROUTE_PROFILE_WHISPER_GPU,
+    )
+    server = front.FrontServer(("127.0.0.1", 0), config, role=front.ROLE_PROXY)
+    server.leases.replace([bytes.fromhex(digest(TOKEN))])
+    proxy_port = server.server_address[1]
+    threading.Thread(
+        target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True
+    ).start()
+
+    try:
+        client = socket.create_connection(("127.0.0.1", proxy_port), timeout=5)
+        client.sendall(
+            f"GET /l/{TOKEN}/v1/models HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n".encode(
+                "ascii"
+            )
+        )
+        assert first_chunk_sent.wait(5), "upstream never sent first chunk"
+        time.sleep(0.05)
+        client.close()
+        assert upstream_closed.wait(5), (
+            "chunked Connection: close upstream socket was not shut down on client disconnect"
+        )
+        assert wait_for(lambda: server._slots._value == front.MAX_CONCURRENT, timeout=5)
+    finally:
+        release_upstream.set()
+        server.shutdown()
+        server.server_close()
+        listener.close()
