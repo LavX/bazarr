@@ -1675,6 +1675,7 @@ class SZProviderPool(ProviderPool):
             return invoked[-1][1] if invoked else owner
 
         # retry downloading on failure until settings' download retry limit hit
+        result = False
         try:
             while True:
                 tries += 1
@@ -1694,7 +1695,7 @@ class SZProviderPool(ProviderPool):
                                     'throttled or discarded); not downloading from it',
                                     subtitle.provider_name)
                         subtitle.skip_reason = 'provider_excluded'
-                        return False
+                        break
                     self._call_current(
                         subtitle.provider_name, initialized_provider, download_from, invoked,
                     )
@@ -1705,31 +1706,31 @@ class SZProviderPool(ProviderPool):
                 except ProviderItemExcludedError as error:
                     logger.info('Provider %r was excluded for this item: %s', subtitle.provider_name, error.reason)
                     subtitle.skip_reason = 'provider_excluded'
-                    return False
+                    break
 
                 except ProviderCallInterruptedError:
                     subtitle.skip_reason = 'provider_excluded'
-                    return False
+                    break
 
                 except ProviderExcludedError:
                     # Refused by the worker once the request got its turn.
                     logger.info('Provider %r was excluded (throttled or discarded) while its request '
                                 'waited for its turn; not downloading from it', subtitle.provider_name)
                     subtitle.skip_reason = 'provider_excluded'
-                    return False
+                    break
 
                 except ProviderBusyError:
                     logger.info('Provider %r did not get a turn within its timeout; not downloading from it',
                                 subtitle.provider_name)
                     subtitle.skip_reason = 'provider_busy'
-                    return False
+                    break
 
                 except SubtitleCandidateRejected as e:
                     logger.warning('Subtitle candidate rejected: %s', e)
                     # Callers that only see False can still tell "nothing usable in
                     # this candidate" apart from a provider error, and name either.
                     subtitle.rejected_reason = str(e)
-                    return False
+                    break
 
                 except (requests.ConnectionError,
                         requests.exceptions.ProxyError,
@@ -1755,7 +1756,7 @@ class SZProviderPool(ProviderPool):
                         recorded = True
                         recorded_error = e
                         recorded_owner = failure_owner()
-                    return False
+                    break
 
                 except Exception as e:
                     # Expected conditions are the callback's to say; everything
@@ -1771,7 +1772,7 @@ class SZProviderPool(ProviderPool):
                         recorded_error = e
                         recorded_owner = failure_owner()
                     self._discard_provider(subtitle.provider_name, failure_owner())
-                    return False
+                    break
 
                 finally:
                     # After the throttle callback and the discard, so the next
@@ -1782,15 +1783,16 @@ class SZProviderPool(ProviderPool):
                     # check subtitle validity
                     if not subtitle.is_valid():
                         logger.error('Invalid subtitle')
-                        return False
+                        break
 
                     if not os.environ.get("SZ_KEEP_ENCODING", False):
                         subtitle.normalize()
 
-                    return True
+                    result = True
+                    break
 
                 if not _matches_provider_owner(subtitle.provider_name, failure_owner()):
-                    return False
+                    break
 
                 if tries == DOWNLOAD_TRIES:
                     self._discard_provider(subtitle.provider_name, failure_owner())
@@ -1799,14 +1801,14 @@ class SZProviderPool(ProviderPool):
                     # the default filter.
                     logger.debug('Maximum retries reached for provider %r, discarding it',
                                  subtitle.provider_name)
-                    return False
+                    break
 
                 # don't hammer the provider
                 logger.debug('Errors while downloading subtitle, retrying provider %r in %s seconds',
                              subtitle.provider_name, DOWNLOAD_RETRY_SLEEP)
                 time.sleep(DOWNLOAD_RETRY_SLEEP)
                 if not _matches_provider_owner(subtitle.provider_name, failure_owner()):
-                    return False
+                    break
         finally:
             # Whatever way the download ended, by success, discard or refusal:
             # a backoff any attempt of this download recorded is standing and
@@ -1818,6 +1820,7 @@ class SZProviderPool(ProviderPool):
             if (recorded and recorded_error is not None
                     and _matches_provider_owner(subtitle.provider_name, recorded_owner)):
                 self._announce_throttle(subtitle.provider_name, recorded_error, operation="download")
+        return result
 
     @classmethod
     def _score_subtitles(cls, subtitles, video, languages, hearing_impaired):
