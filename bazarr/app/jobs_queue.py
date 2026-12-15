@@ -912,7 +912,7 @@ class JobsQueue:
         :return: Returns True if the job's progress was successfully updated, otherwise False.
         :rtype: bool
         """
-        for job in self.jobs_running_queue:
+        for job in list(self.jobs_running_queue):
             if job.job_id == job_id:
                 # Only final accounting of an already committed operation may
                 # report after cancellation. Work checks retain the default.
@@ -993,7 +993,7 @@ class JobsQueue:
         :return: Returns True if the job's progress status was successfully updated, otherwise False.
         :rtype: bool
         """
-        for job in self.jobs_running_queue:
+        for job in list(self.jobs_running_queue):
             if job.job_id == job_id:
                 job.is_progress = is_progress
                 _job_event("update", {"job_id": job.job_id})
@@ -1229,8 +1229,10 @@ class JobsQueue:
         :return: True if the job was found and marked for cancellation, False otherwise.
         :rtype: bool
         """
+        # Hold the queue lock and iterate a snapshot so concurrent appends and
+        # removals from worker threads never raise RuntimeError during iteration.
         with self._queue_lock:
-            for job in self.jobs_running_queue:
+            for job in list(self.jobs_running_queue):
                 if job.job_id == job_id:
                     job.cancelled = True
                     job.cancel_event.set()
