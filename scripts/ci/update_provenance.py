@@ -17,7 +17,8 @@ from pathlib import Path
 
 UPSTREAM_URL = "https://github.com/morpheus65535/bazarr.git"
 UPSTREAM_BRANCH = "development"
-DEFAULT_UPSTREAM_REF = "upstream/development"
+DEFAULT_UPSTREAM_SHA_FILE = Path(__file__).with_name("upstream_provenance_sha.txt")
+PINNED_UPSTREAM_REF = "refs/remotes/upstream/provenance-pin"
 
 # Canonical LavX identity after `.mailmap` resolution.
 LAVX_EMAILS = frozenset({"lavx@lavx.hu"})
@@ -25,6 +26,23 @@ BOT_EMAILS = frozenset(
     {
         "41898282+github-actions[bot]@users.noreply.github.com",
         "49699333+dependabot[bot]@users.noreply.github.com",
+    }
+)
+# Historical commits by Grudging0042 (LavX/bazarr#967, LavX/bazarr#971, LavX/bazarr#972)
+# whose Git client used the default placeholder identity, already mapped in `.mailmap`.
+KNOWN_PLACEHOLDER_COMMITS = frozenset(
+    {
+        "a772623aaf7e2da12b46d38efb5227668c506aa8",
+        "36c8094bf13c7fbbc6bae9d391085aca5e328f9d",
+        "9c06d41bc5a18136edd345c0bffefd297cede907",
+        "328f30bb9cf08e44772d3a9ecedcce913ba79d26",
+    }
+)
+PLACEHOLDER_EMAILS = frozenset(
+    {
+        "you@example.com",
+        "user@example.com",
+        "example@example.com",
     }
 )
 # Files removed from upstream/development that originated upstream and are kept
@@ -75,27 +93,75 @@ def ref_exists(repo: Path, ref: str) -> bool:
     return res.returncode == 0
 
 
-def ensure_upstream_ref(repo: Path, upstream_ref: str, force_fetch: bool) -> None:
-    if not force_fetch and ref_exists(repo, upstream_ref):
-        return
-    fetch_dest = (
-        f"refs/remotes/{upstream_ref}"
-        if not upstream_ref.startswith("refs/")
-        else upstream_ref
-    )
-    subprocess.run(
-        [
-            "git",
-            "-C",
-            str(repo),
-            "fetch",
-            "--no-tags",
-            "--depth=1",
-            UPSTREAM_URL,
-            f"{UPSTREAM_BRANCH}:{fetch_dest}",
-        ],
-        check=True,
-    )
+def resolve_upstream_ref(
+    repo: Path,
+    upstream_ref: str | None,
+    sha_file: Path,
+    fetch_upstream: bool,
+    advance_upstream: bool,
+) -> tuple[str, str | None]:
+    """Ensure the upstream commit is available locally and return (git_ref, new_pinned_sha)."""
+    if advance_upstream:
+        subprocess.run(
+            [
+                "git",
+                "-C",
+                str(repo),
+                "fetch",
+                "--no-tags",
+                "--depth=1",
+                UPSTREAM_URL,
+                f"{UPSTREAM_BRANCH}:{PINNED_UPSTREAM_REF}",
+            ],
+            check=True,
+        )
+        resolved_sha = run_git(repo, ["rev-parse", PINNED_UPSTREAM_REF]).strip()
+        return resolved_sha, resolved_sha
+
+    if upstream_ref is not None:
+        if fetch_upstream or not ref_exists(repo, upstream_ref):
+            fetch_dest = (
+                f"refs/remotes/{upstream_ref}"
+                if not upstream_ref.startswith("refs/")
+                else upstream_ref
+            )
+            subprocess.run(
+                [
+                    "git",
+                    "-C",
+                    str(repo),
+                    "fetch",
+                    "--no-tags",
+                    "--depth=1",
+                    UPSTREAM_URL,
+                    f"{UPSTREAM_BRANCH}:{fetch_dest}",
+                ],
+                check=True,
+            )
+        return upstream_ref, None
+
+    pinned_sha = sha_file.read_text(encoding="utf-8").strip()
+    if not pinned_sha:
+        raise ValueError(f"Pinned upstream SHA file is empty: {sha_file}")
+    if not ref_exists(repo, pinned_sha):
+        if not fetch_upstream:
+            raise RuntimeError(
+                f"Pinned upstream commit {pinned_sha} is not present locally; pass --fetch-upstream"
+            )
+        subprocess.run(
+            [
+                "git",
+                "-C",
+                str(repo),
+                "fetch",
+                "--no-tags",
+                "--depth=1",
+                UPSTREAM_URL,
+                pinned_sha,
+            ],
+            check=True,
+        )
+    return pinned_sha, None
 
 
 def parse_ls_tree(repo: Path, ref: str) -> dict[str, tuple[str, str]]:
@@ -199,7 +265,7 @@ def scan_history_external_commits(
             "log",
             "--use-mailmap",
             "--no-merges",
-            "--format=COMMIT:%h\t%aN\t%aE",
+            "--format=COMMIT:%H\t%aE\t%an\t%ae",
             "--name-only",
             target_ref,
         ],
@@ -209,10 +275,16 @@ def scan_history_external_commits(
     cur_is_external = False
     for line in out.splitlines():
         if line.startswith("COMMIT:"):
-            oid, name, email = line[7:].split("\t", 2)
-            email_l = email.strip().lower()
-            if name.strip().lower() == "your name" and email_l == "you@example.com":
-                unmapped_placeholders.append(f"{oid} ({name} <{email}>)")
+            full_oid, mapped_email, raw_name, raw_email = line[7:].split("\t", 3)
+            email_l = mapped_email.strip().lower()
+            raw_email_l = raw_email.strip().lower()
+            raw_name_l = raw_name.strip().lower()
+            if full_oid not in KNOWN_PLACEHOLDER_COMMITS and (
+                raw_name_l == "your name" or raw_email_l in PLACEHOLDER_EMAILS
+            ):
+                unmapped_placeholders.append(
+                    f"{full_oid[:9]} ({raw_name.strip()} <{raw_email.strip()}>)"
+                )
             cur_is_external = email_l not in LAVX_EMAILS and email_l not in BOT_EMAILS
         elif cur_is_external and line in ext_counts:
             ext_counts[line] += 1
@@ -410,13 +482,24 @@ def main() -> int:
     parser.add_argument("--target", default="HEAD", help="Target Git ref to classify")
     parser.add_argument(
         "--upstream-ref",
-        default=DEFAULT_UPSTREAM_REF,
-        help="Upstream Git ref to compare against",
+        default=None,
+        help="Explicit upstream Git ref to compare against (default: pinned SHA file)",
+    )
+    parser.add_argument(
+        "--upstream-sha-file",
+        type=Path,
+        default=DEFAULT_UPSTREAM_SHA_FILE,
+        help="File recording the pinned upstream commit SHA for deterministic checks",
     )
     parser.add_argument(
         "--fetch-upstream",
         action="store_true",
-        help="Shallow-fetch upstream development ref before scanning",
+        help="Fetch the pinned upstream commit (or --upstream-ref) if missing locally",
+    )
+    parser.add_argument(
+        "--advance-upstream",
+        action="store_true",
+        help="Fetch the latest upstream development tip and update the pinned SHA file",
     )
     parser.add_argument(
         "--check",
@@ -425,17 +508,27 @@ def main() -> int:
     )
     args = parser.parse_args()
 
+    if args.check and args.advance_upstream:
+        parser.error("--check and --advance-upstream cannot be combined")
+
     repo = args.repo.resolve()
-    ensure_upstream_ref(repo, args.upstream_ref, args.fetch_upstream)
+    sha_file = args.upstream_sha_file.resolve()
+    upstream_ref, new_pinned_sha = resolve_upstream_ref(
+        repo,
+        args.upstream_ref,
+        sha_file,
+        args.fetch_upstream,
+        args.advance_upstream,
+    )
 
     generated, counts, unmapped_placeholders = build_reuse_toml(
-        repo, args.target, args.upstream_ref
+        repo, args.target, upstream_ref
     )
     reuse_path = repo / "REUSE.toml"
 
     if unmapped_placeholders:
         print(
-            "WARNING: commits with unmapped placeholder identity 'Your Name <you@example.com>':",
+            "WARNING: commits with unmapped placeholder author identity:",
             file=sys.stderr,
         )
         for item in unmapped_placeholders[:10]:
@@ -467,6 +560,10 @@ def main() -> int:
             return 1
         print("REUSE.toml is up to date.")
         return 0
+
+    if new_pinned_sha is not None:
+        sha_file.write_text(f"{new_pinned_sha}\n", encoding="utf-8")
+        print(f"Pinned upstream SHA {new_pinned_sha} in {sha_file}")
 
     reuse_path.write_text(generated, encoding="utf-8")
     print(f"Wrote {reuse_path}")

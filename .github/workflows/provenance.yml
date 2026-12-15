@@ -39,7 +39,7 @@ jobs:
       - name: Install REUSE tool
         run: python3 -m pip install --no-cache-dir reuse==6.3.0
 
-      - name: Verify REUSE.toml matches git history and upstream
+      - name: Verify REUSE.toml matches git history and pinned upstream SHA
         run: python3 scripts/ci/update_provenance.py --fetch-upstream --check
 
       - name: Run REUSE lint
@@ -81,12 +81,12 @@ jobs:
       - name: Install REUSE tool
         run: python3 -m pip install --no-cache-dir reuse==6.3.0
 
-      - name: Regenerate REUSE.toml
+      - name: Regenerate REUSE.toml and advance upstream pin
         id: sync
         run: |
-          python3 scripts/ci/update_provenance.py --fetch-upstream
+          python3 scripts/ci/update_provenance.py --advance-upstream
           reuse lint
-          if git diff --quiet REUSE.toml; then
+          if git diff --quiet REUSE.toml scripts/ci/upstream_provenance_sha.txt; then
             echo "changed=false" >> "$GITHUB_OUTPUT"
           else
             echo "changed=true" >> "$GITHUB_OUTPUT"
@@ -101,7 +101,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git checkout -B "$BRANCH"
-          git add REUSE.toml
+          git add REUSE.toml scripts/ci/upstream_provenance_sha.txt
           git commit -m "chore: sync REUSE.toml provenance metadata"
           AUTH_HEADER=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
           git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${AUTH_HEADER}" \
