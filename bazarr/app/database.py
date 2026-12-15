@@ -512,6 +512,7 @@ class TableEpisodes(Base):
             sqlite_where=text("forced_search_requested_at IS NOT NULL"),
             postgresql_where=text("forced_search_requested_at IS NOT NULL"),
         ),
+        Index("ix_episodes_tvdb_id", "tvdbId"),
     )
 
     id = mapped_column(Integer, primary_key=True, autoincrement=True)
@@ -704,6 +705,8 @@ class TableMovies(Base):
                 "missing_subtitles IS NOT NULL AND missing_subtitles != '[]'"
             ),
         ),
+        Index("ix_movies_imdb_id", "imdbId"),
+        Index("ix_movies_movie_file_id", "movie_file_id"),
     )
 
     id = mapped_column(Integer, primary_key=True, autoincrement=True)
@@ -904,11 +907,13 @@ class TableShows(Base):
             "sonarrSeriesId",
             unique=True,
         ),
+        Index("ix_shows_imdb_id", "imdbId"),
     )
 
     id = mapped_column(Integer, primary_key=True, autoincrement=True)
     arr_instance_id = mapped_column(Integer)
     tvdbId = mapped_column(Integer)
+    tmdbId = mapped_column(Integer)
     alternativeTitles = mapped_column(Text)
     audio_language = mapped_column(Text)
     created_at_timestamp = mapped_column(DateTime)

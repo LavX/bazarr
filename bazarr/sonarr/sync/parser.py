@@ -25,6 +25,16 @@ def get_matching_profile(tags, language_profiles):
     return matching_profile
 
 
+def _parse_tmdb_id(value):
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError):
+        return None
+    return parsed if parsed > 0 else None
+
+
 def seriesParser(
     show, action, tags_dict, language_profiles, serie_default_profile, audio_profiles
 ):
@@ -59,6 +69,7 @@ def seriesParser(
     tags = [d["label"] for d in tags_dict if d["id"] in show["tags"]]
 
     imdbId = show["imdbId"] if "imdbId" in show else None
+    tmdbId = _parse_tmdb_id(show.get("tmdbId"))
 
     ended = "True" if "ended" in show and show["ended"] else "False"
 
@@ -91,6 +102,7 @@ def seriesParser(
         "tags": str(tags),
         "seriesType": show["seriesType"],
         "imdbId": imdbId,
+        "tmdbId": tmdbId,
         "monitored": str(bool(show["monitored"])),
         "ended": ended,
         "lastAired": lastAired,
