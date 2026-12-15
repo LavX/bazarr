@@ -16,6 +16,7 @@ import { useMovieWhisperTranscribe } from "@/apis/hooks/movies";
 import { useSportsEventWhisperTranscribe } from "@/apis/hooks/sports";
 import { useModals, withModal } from "@/modules/modals";
 import { notification } from "@/modules/notification";
+import { useSourceWhisperTranscribe } from "@/pages/SourceDetail/api";
 import {
   useEnabledLanguages,
   useLanguageProfileBy,
@@ -42,6 +43,12 @@ export type WhisperTranscribeTarget =
       kind: "sports";
       eventId: number;
       arrInstanceId: number;
+      title: string;
+      profileId?: number | null;
+    }
+  | {
+      kind: "source";
+      itemId: number;
       title: string;
       profileId?: number | null;
     };
@@ -128,13 +135,16 @@ const WhisperTranscribeForm: FunctionComponent<Props> = ({
   const episodeMutation = useEpisodeWhisperTranscribe();
   const movieMutation = useMovieWhisperTranscribe();
   const sportsMutation = useSportsEventWhisperTranscribe();
+  const sourceMutation = useSourceWhisperTranscribe();
 
   const isPending =
     target.kind === "episode"
       ? episodeMutation.isPending
       : target.kind === "movie"
         ? movieMutation.isPending
-        : sportsMutation.isPending;
+        : target.kind === "sports"
+          ? sportsMutation.isPending
+          : sourceMutation.isPending;
 
   const handleSubmit = async () => {
     setErrorMessage(null);
@@ -159,13 +169,18 @@ const WhisperTranscribeForm: FunctionComponent<Props> = ({
           arrInstanceId: target.arrInstanceId,
           form,
         });
-      } else {
+      } else if (target.kind === "sports") {
         await sportsMutation.mutateAsync({
           event: {
             id: target.eventId,
             // eslint-disable-next-line camelcase
             arr_instance_id: target.arrInstanceId,
           },
+          form,
+        });
+      } else {
+        await sourceMutation.mutateAsync({
+          itemId: target.itemId,
           form,
         });
       }

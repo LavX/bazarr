@@ -343,4 +343,128 @@ describe("WhisperAI per-item controls", () => {
       },
     });
   });
+
+  it("submits standalone source item transcription and source item/group fallback overrides", async () => {
+    seedBaseApi({ useWhisperFallback: false, useWhisperFallbackSeries: false });
+    const requests: { method: string; url: string; body: unknown }[] = [];
+
+    server.use(
+      http.post("/api/sources/items/42/whisper", async ({ request }) => {
+        requests.push({
+          method: "POST",
+          url: "/api/sources/items/42/whisper",
+          body: await request.json(),
+        });
+        return HttpResponse.json({ queued: true, job_id: 91 }, { status: 202 });
+      }),
+      http.patch("/api/sources/items/42", async ({ request }) => {
+        requests.push({
+          method: "PATCH",
+          url: "/api/sources/items/42",
+          body: await request.json(),
+        });
+        return HttpResponse.json({ id: 42, whisper_fallback: true });
+      }),
+      http.patch("/api/sources/groups/7", async ({ request }) => {
+        requests.push({
+          method: "PATCH",
+          url: "/api/sources/groups/7",
+          body: await request.json(),
+        });
+        return HttpResponse.json({ id: 7, whisper_fallback: false });
+      }),
+    );
+
+    const user = userEvent.setup();
+    const { unmount } = customRender(
+      <WhisperTranscribeForm
+        target={{
+          kind: "source",
+          itemId: 42,
+          title: "NHL Sharks vs Wild",
+          profileId: 1,
+        }}
+      />,
+    );
+
+    await user.click(
+      await screen.findByRole("button", { name: /transcribe with whisperai/i }),
+    );
+    await waitFor(() => {
+      expect(requests[0]).toEqual({
+        method: "POST",
+        url: "/api/sources/items/42/whisper",
+        body: {
+          language: "en",
+          hi: false,
+          forced: false,
+          translate: false,
+        },
+      });
+    });
+
+    unmount();
+
+    const view = customRender(
+      <WhisperOverrideForm
+        target={{
+          kind: "source_item",
+          itemId: 42,
+          itemKind: "sports_event",
+          title: "NHL Sharks vs Wild",
+          whisperFallback: null,
+          effectiveWhisperFallback: false,
+        }}
+      />,
+    );
+
+    const itemSelect = await screen.findByRole("combobox", {
+      name: /whisperai automatic fallback/i,
+    });
+    await user.click(itemSelect);
+    await user.click(
+      await screen.findByRole("option", { name: "Always Allow" }),
+    );
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() => {
+      expect(requests[1]).toEqual({
+        method: "PATCH",
+        url: "/api/sources/items/42",
+        body: { whisper_fallback: true },
+      });
+    });
+
+    view.unmount();
+
+    customRender(
+      <WhisperOverrideForm
+        target={{
+          kind: "source_group",
+          groupId: 7,
+          groupKind: "league",
+          title: "NHL",
+          whisperFallback: null,
+          effectiveWhisperFallback: false,
+        }}
+      />,
+    );
+
+    const groupSelect = await screen.findByRole("combobox", {
+      name: /whisperai automatic fallback/i,
+    });
+    await user.click(groupSelect);
+    await user.click(
+      await screen.findByRole("option", { name: "Never Allow" }),
+    );
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() => {
+      expect(requests[2]).toEqual({
+        method: "PATCH",
+        url: "/api/sources/groups/7",
+        body: { whisper_fallback: false },
+      });
+    });
+  });
 });

@@ -46,6 +46,8 @@ export interface SourceGroup {
   imdb_id: string | null;
   profile_id: number | null;
   effective_profile_id?: number | null;
+  whisper_fallback?: boolean | null;
+  effective_whisper_fallback?: boolean;
   monitored: boolean;
   identity_state: string;
   identity_candidates: IdentityCandidate[];
@@ -255,6 +257,33 @@ class SourceDetailApi extends BaseApi {
       `/${kind}/${id}`,
       { profile_id: profileId },
       { kind: expectedKind },
+    );
+    return data;
+  }
+
+  async updateWhisperFallback(
+    kind: "groups" | "items",
+    id: number,
+    whisperFallback: boolean | null,
+    expectedKind: SourceGroup["kind"] | SourceItem["kind"] = kind === "groups"
+      ? "show"
+      : "movie",
+  ) {
+    const { data } = await this.patchRaw<SourceGroup | SourceItem>(
+      `/${kind}/${id}`,
+      { whisper_fallback: whisperFallback },
+      { kind: expectedKind },
+    );
+    return data;
+  }
+
+  async transcribeWithWhisper(
+    itemId: number,
+    form: FormType.WhisperTranscribe,
+  ) {
+    const { data } = await this.postRaw<QueuedSearch>(
+      `/items/${itemId}/whisper`,
+      form,
     );
     return data;
   }
@@ -557,6 +586,56 @@ export function useSourceScan() {
       item.kind === "league" || item.kind === "sports_event"
         ? refreshAfterSourceScan(client, job.job_id)
         : refreshWhenJobFinishes(client, job.job_id, refresh),
+  });
+}
+
+export function useSourceWhisperTranscribe() {
+  const client = useQueryClient();
+  const refresh = useRefreshSourceDetails();
+  return useMutation({
+    mutationFn: ({
+      itemId,
+      form,
+    }: {
+      itemId: number;
+      form: FormType.WhisperTranscribe;
+    }) =>
+      withInlineErrors(() =>
+        sourceDetailApi.transcribeWithWhisper(itemId, form),
+      ),
+    onSuccess: (job) => {
+      if (job?.job_id) {
+        refreshWhenJobFinishes(client, job.job_id, refresh);
+      } else {
+        void refresh();
+      }
+    },
+  });
+}
+
+export function useSourceWhisperOverride() {
+  const refresh = useRefreshSourceDetails();
+  return useMutation({
+    mutationFn: ({
+      kind,
+      id,
+      whisperFallback,
+      expectedKind,
+    }: {
+      kind: "groups" | "items";
+      id: number;
+      whisperFallback: boolean | null;
+      expectedKind?: SourceGroup["kind"] | SourceItem["kind"];
+    }) =>
+      withInlineErrors(() =>
+        sourceDetailApi.updateWhisperFallback(
+          kind,
+          id,
+          whisperFallback,
+          expectedKind,
+        ),
+      ),
+    onSuccess: refresh,
   });
 }
 

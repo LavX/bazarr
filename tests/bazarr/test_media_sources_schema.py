@@ -29,6 +29,7 @@ PREVIOUS = "c3e8a1f5b972"
 POSTERS = "1f4c2a6b8d03"
 REMOVAL_KEYS = "2a7e4c8f109b"
 PUBLISHED_FILE_VERSION = "81f9c46a2b73"
+WHISPER_FALLBACK = "d8f1b3c4e509"
 
 
 def _migration(revision=REVISION):
@@ -170,6 +171,7 @@ def test_the_migration_builds_what_the_models_build(backend, tmp_path):
         _run(migrated_engine, _migration(POSTERS).upgrade)
         _run(migrated_engine, _migration(REMOVAL_KEYS).upgrade)
         _run(migrated_engine, _migration(PUBLISHED_FILE_VERSION).upgrade)
+        _run(migrated_engine, _migration(WHISPER_FALLBACK).upgrade)
         built, migrated = _shape(model_engine), _shape(migrated_engine)
         for name in SOURCE_TABLES:
             for part in ("columns", "indexes", "foreign_keys", "checks", "primary"):
@@ -191,7 +193,9 @@ def test_the_migration_is_a_no_op_where_the_tables_exist_and_downgrades_cleanly(
         _run(engine, _migration().upgrade)
         _run(engine, _migration(REMOVAL_KEYS).upgrade)
         _run(engine, _migration(PUBLISHED_FILE_VERSION).upgrade)
+        _run(engine, _migration(WHISPER_FALLBACK).upgrade)
         assert _shape(engine) == before
+        _run(engine, _migration(WHISPER_FALLBACK).downgrade)
         _run(engine, _migration(PUBLISHED_FILE_VERSION).downgrade)
         _run(engine, _migration(REMOVAL_KEYS).downgrade)
         _run(engine, _migration(POSTERS).downgrade)
@@ -206,6 +210,7 @@ def test_the_migration_is_a_no_op_where_the_tables_exist_and_downgrades_cleanly(
         _run(engine, _migration(POSTERS).upgrade)
         _run(engine, _migration(REMOVAL_KEYS).upgrade)
         _run(engine, _migration(PUBLISHED_FILE_VERSION).upgrade)
+        _run(engine, _migration(WHISPER_FALLBACK).upgrade)
         assert _shape(engine) == before
     finally:
         cleanup()
@@ -513,6 +518,7 @@ REQUIRED_COLUMNS = {
         "profile_id",
         "monitored",
         "identify_pending",
+        "whisper_fallback",
         "created_at",
         "updated_at",
     },
@@ -560,6 +566,7 @@ REQUIRED_COLUMNS = {
         "failed_attempts",
         "profile_id",
         "monitored",
+        "whisper_fallback",
         "arr_shadow",
         "shadow_instance_id",
         "shadow_owner",

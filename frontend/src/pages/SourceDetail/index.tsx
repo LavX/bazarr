@@ -18,7 +18,9 @@ import {
   faCloudUploadAlt,
   faHardDrive,
   faLanguage,
+  faMicrophone,
   faSearch,
+  faSliders,
   faToolbox,
   faWrench,
 } from "@fortawesome/free-solid-svg-icons";
@@ -30,6 +32,8 @@ import { QueryOverlay } from "@/components/async";
 import Language from "@/components/bazarr/Language";
 import SourceBadge from "@/components/bazarr/SourceBadge";
 import { ChangeProfileModal } from "@/components/forms/ChangeProfileForm";
+import { WhisperOverrideModal } from "@/components/forms/WhisperOverrideForm";
+import { WhisperTranscribeModal } from "@/components/forms/WhisperTranscribeForm";
 import HiddenTracks from "@/components/HiddenTracks";
 import { FullPageDropzone } from "@/components/inputs";
 import PlayOnMenu from "@/components/PlayOnMenu";
@@ -198,6 +202,43 @@ export function SourceMovieActions({
           Manual Search
         </Toolbox.Button>
         <Toolbox.Button
+          icon={faMicrophone}
+          disabled={!filesAvailable}
+          onClick={() =>
+            modals.openContextModal(WhisperTranscribeModal, {
+              target: {
+                kind: "source",
+                itemId: item.id,
+                title: item.title,
+                profileId:
+                  item.effective_profile_id !== undefined
+                    ? item.effective_profile_id
+                    : item.profile_id,
+              },
+            })
+          }
+        >
+          Transcribe with WhisperAI
+        </Toolbox.Button>
+        <Toolbox.Button
+          icon={faSliders}
+          disabled={!available}
+          onClick={() =>
+            modals.openContextModal(WhisperOverrideModal, {
+              target: {
+                kind: "source_item",
+                itemId: item.id,
+                itemKind: item.kind,
+                title: item.title,
+                whisperFallback: item.whisper_fallback,
+                effectiveWhisperFallback: item.effective_whisper_fallback,
+              },
+            })
+          }
+        >
+          WhisperAI Rule
+        </Toolbox.Button>
+        <Toolbox.Button
           icon={faHardDrive}
           loading={scan.isPending}
           disabled={!available}
@@ -289,6 +330,24 @@ export function SourceSeriesActions({ item }: { item: SourceGroup }) {
           Scan Disk
         </Toolbox.Button>
         <SourceProfileAction item={item} kind="groups" />
+        <Toolbox.Button
+          icon={faSliders}
+          disabled={!available}
+          onClick={() =>
+            modals.openContextModal(WhisperOverrideModal, {
+              target: {
+                kind: "source_group",
+                groupId: item.id,
+                groupKind: item.kind,
+                title: item.title,
+                whisperFallback: item.whisper_fallback,
+                effectiveWhisperFallback: item.effective_whisper_fallback,
+              },
+            })
+          }
+        >
+          WhisperAI Rule
+        </Toolbox.Button>
         <Toolbox.Button
           icon={faToolbox}
           disabled={!available || item.kind !== "show"}

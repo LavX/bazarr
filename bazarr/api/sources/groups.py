@@ -65,6 +65,10 @@ def group_to_dict(row):
         "identify_pending": bool(row.identify_pending),
         "profile_id": row.profile_id,
         "monitored": bool(row.monitored),
+        "whisper_fallback": getattr(row, "whisper_fallback", None),
+        "effective_whisper_fallback": service.resolve_source_group_whisper_fallback(
+            row
+        ),
         "resolution_note": row.resolution_note,
         "effective_profile_id": effective_profile_id(row, library=library),
         "path": _group_path(row),
@@ -96,6 +100,10 @@ class SourceGroup(Resource):
         try:
             if isinstance(body, dict) and "profile_id" in body:
                 row = service.update_group_profile(group_id, body, expected_kind=kind)
+            elif isinstance(body, dict) and "whisper_fallback" in body:
+                row = service.update_group_whisper_fallback(
+                    group_id, body, expected_kind=kind
+                )
             else:
                 row = overrides.override_identity(
                     group_id, body, group=True, expected_kind=kind

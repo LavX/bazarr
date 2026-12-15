@@ -654,6 +654,87 @@ def update_item_profile(item_id, payload, session=None, *, expected_kind=None):
     return item
 
 
+def resolve_source_item_whisper_fallback(item, group=None):
+    """Resolve effective automatic WhisperAI fallback permission for a source item."""
+    from subtitles.whisper import resolve_whisper_fallback
+
+    item_override = getattr(item, "whisper_fallback", None)
+    group_override = (
+        getattr(group, "whisper_fallback", None) if group is not None else None
+    )
+    if item.kind == "episode":
+        return resolve_whisper_fallback(
+            "series",
+            series_override=group_override,
+            item_override=item_override,
+        )
+    effective_item_override = (
+        item_override
+        if item_override is not None
+        else (group_override if item.kind == "sports_event" else None)
+    )
+    return resolve_whisper_fallback(
+        "sports" if item.kind == "sports_event" else "movie",
+        item_override=effective_item_override,
+    )
+
+
+def resolve_source_group_whisper_fallback(group):
+    """Resolve effective automatic WhisperAI fallback permission for a source group."""
+    from subtitles.whisper import resolve_whisper_fallback
+
+    group_override = getattr(group, "whisper_fallback", None)
+    if group.kind == "show":
+        return resolve_whisper_fallback("series", series_override=group_override)
+    return resolve_whisper_fallback("sports", item_override=group_override)
+
+
+def update_item_whisper_fallback(item_id, payload, session=None, *, expected_kind=None):
+    """Set or clear a source item's per-item WhisperAI automatic fallback override."""
+    from subtitles.whisper import parse_whisper_fallback_value
+
+    if not isinstance(payload, dict) or payload.keys() != {"whisper_fallback"}:
+        raise SourceError("An item WhisperAI rule edit requires whisper_fallback")
+    try:
+        whisper_fallback = parse_whisper_fallback_value(payload["whisper_fallback"])
+    except ValueError as error:
+        raise SourceError(str(error), 400, "invalid") from error
+    with source_transaction(session) as connection:
+        item = repository.get_item(item_id, connection, for_update=True)
+        if item is None or (expected_kind is not None and item.kind != expected_kind):
+            raise SourceError("No such item", 404, "not_found")
+        if whisper_fallback != getattr(item, "whisper_fallback", None):
+            repository.update_item(
+                item_id, connection, whisper_fallback=whisper_fallback
+            )
+            item = repository.get_item(item_id, connection)
+    return item
+
+
+def update_group_whisper_fallback(
+    group_id, payload, session=None, *, expected_kind=None
+):
+    """Set or clear a source group's WhisperAI automatic fallback override."""
+    from subtitles.whisper import parse_whisper_fallback_value
+
+    if not isinstance(payload, dict) or payload.keys() != {"whisper_fallback"}:
+        raise SourceError("A group WhisperAI rule edit requires whisper_fallback")
+    try:
+        whisper_fallback = parse_whisper_fallback_value(payload["whisper_fallback"])
+    except ValueError as error:
+        raise SourceError(str(error), 400, "invalid") from error
+    with source_transaction(session) as connection:
+        group = repository.get_group(group_id, connection, for_update=True)
+        if group is None or (expected_kind is not None and group.kind != expected_kind):
+            raise SourceError("No such group", 404, "not_found")
+        if whisper_fallback != getattr(group, "whisper_fallback", None):
+            repository.update_group(
+                group_id, connection, whisper_fallback=whisper_fallback
+            )
+            group = repository.get_group(group_id, connection)
+    return group
+
+
 def delete_library(source_id, library_id, session=None):
     """Remove a library. Its items and groups go; their history and blacklist rows stay."""
     library = repository.get_library(library_id, session)
@@ -1322,8 +1403,37 @@ def _download_source_subtitles(
     )
 
     from subtitles.download import generate_subtitles
+    from subtitles.whisper import whisper_fallback_available_for
     from app.event_handler import event_stream
     from app.notifier import send_notifications_source
+
+    fallback_allowed = False
+    if upgrade is None:
+        group = (
+            repository.get_group(item.group_id)
+            if getattr(item, "group_id", None) is not None
+            else None
+        )
+        group_override = (
+            getattr(group, "whisper_fallback", None) if group is not None else None
+        )
+        item_override = getattr(item, "whisper_fallback", None)
+        if item.kind == "episode":
+            fallback_allowed = whisper_fallback_available_for(
+                "series",
+                series_override=group_override,
+                item_override=item_override,
+            )
+        else:
+            effective_override = (
+                item_override
+                if item_override is not None
+                else (group_override if item.kind == "sports_event" else None)
+            )
+            fallback_allowed = whisper_fallback_available_for(
+                "sports" if item.kind == "sports_event" else "movie",
+                item_override=effective_override,
+            )
 
     upgrade_options = (
         {}
@@ -1347,6 +1457,7 @@ def _download_source_subtitles(
             context.profile_id,
             check_if_still_required=upgrade is None,
             job_id=job_id,
+            fallback_allowed=fallback_allowed,
             source=context,
             **upgrade_options,
             **(
