@@ -46,7 +46,7 @@ _MUSIC_SYMBOL_RE = re.compile(r"[*#¶♫♪]")
 _LYRIC_NOTES = frozenset("¶♫♪")
 _LEGACY_LYRIC_MARKS = frozenset("*#")
 _LYRIC_START_RE = re.compile(r"^[-\s>~]*([¶♫♪]+|[*#](?=\s))")
-_LYRIC_END_RE = re.compile(r"(?<![¶♫♪])((?>[¶♫♪]+)|(?<=\s)[*#])[)\]]?$")
+_LYRIC_END_RE = re.compile(r"([¶♫♪]|(?<=\s)[*#])[)\]]?$")
 _BRACKET_SPAN = r"(?:-[ \t]*)?(?:\[[^\[\]]+\]|\([^()]+\))"
 _BRACKET_GAP = rf"(?:[ \t]|{re.escape(LINE_BREAK)})*"
 _BRACKETED_CUE_RE = re.compile(

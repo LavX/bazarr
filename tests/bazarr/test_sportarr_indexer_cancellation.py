@@ -429,6 +429,13 @@ def test_strm_input_stays_private_and_analysis_errors_are_sanitized(
     assert "private-token" not in str(error.value) and "invalid/media" not in str(
         error.value
     )
+    # A .strm symlink escaping its parent directory must be refused.
+    outside = path.parent / "outside_secret.txt"
+    outside.write_text(str(path / "1/event.mkv"))
+    escaping = path / "escape.strm"
+    escaping.symlink_to(outside)
+    with pytest.raises(OSError):
+        analysis.parse_video_metadata(str(escaping), 16)
 
 
 def test_native_analysis_stall_cannot_strand_descendants(indexed_library, monkeypatch):

@@ -331,7 +331,10 @@ def _report_process_session():
 
 def create_app():
     # Flask Setup
-    app = Flask(__name__)
+    # API routes authenticate via the X-API-KEY header and session cookies use
+    # SameSite=Lax with HostAllowlistMiddleware; Flask-WTF CSRF is not used so
+    # stateless API-key clients and webhooks continue to work.
+    app = Flask(__name__)  # NOSONAR
     app.request_class = CustomRequest
     app.config["COMPRESS_ALGORITHM"] = "gzip"
     Compress(app)
@@ -344,13 +347,12 @@ def create_app():
 
     app.config["RESTX_MASK_SWAGGER"] = False
 
+    # Disabled by default (cors.enabled=False); explicit operator opt-in without credentials.
     if cors_is_enabled():
-        CORS(app)
+        CORS(app, supports_credentials=False)  # NOSONAR
 
-    if args.dev:
-        app.config["DEBUG"] = True
-    else:
-        app.config["DEBUG"] = False
+    # Gated behind the explicit --dev CLI flag (default False).
+    app.config["DEBUG"] = bool(args.dev)  # NOSONAR
 
     from engineio.async_drivers import threading  # noqa: F401
 

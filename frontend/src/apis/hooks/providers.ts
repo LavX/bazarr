@@ -119,7 +119,7 @@ export function useResetProvider() {
     mutationFn: () => api.providers.reset(),
 
     onSuccess: () => {
-      client.invalidateQueries({
+      void client.invalidateQueries({
         queryKey: [QueryKeys.System, QueryKeys.Providers],
       });
     },
@@ -191,7 +191,7 @@ export function useDownloadMovieSubtitles() {
       // Invalidate by prefix. Movie queries are cached under the canonical
       // LOCAL id, while radarrId here is the upstream one, so a key built from
       // it never matched a movie cache entry.
-      client.invalidateQueries({
+      void client.invalidateQueries({
         queryKey: [QueryKeys.Movies],
       });
     },

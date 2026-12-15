@@ -36,6 +36,26 @@ _spec.loader.exec_module(ci_plan)
 DASHES = {chr(0x2014): "em dash", chr(0x2013): "en dash"}
 LINK = re.compile(r"\[[^\]]*\]\(\s*<?([^)\s>]+)>?(?:\s+\"[^\"]*\")?\s*\)")
 HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
+GIT_REF_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/@^~-]{0,255}$")
+COMMIT_SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+
+
+def _resolve_commit_sha(ref: str) -> str:
+    if not GIT_REF_RE.fullmatch(ref) or ".." in ref or "@{" in ref or ref.endswith("."):
+        raise SystemExit(f"Invalid git ref for --base: {ref!r}")
+    result = subprocess.run(
+        ["git", "cat-file", "--batch-check=%(objectname) %(objecttype)"],
+        cwd=REPO_ROOT,
+        input=f"{ref}^{{commit}}\n",
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode != 0:
+        raise SystemExit(f"git cat-file failed: {result.stderr.strip()}")
+    parts = result.stdout.strip().split()
+    if len(parts) != 2 or parts[1] != "commit" or not COMMIT_SHA_RE.fullmatch(parts[0]):
+        raise SystemExit(f"Could not resolve commit for --base {ref!r}")
+    return bytes.fromhex(parts[0]).hex()
 
 
 def git(*args: str) -> str:
@@ -95,7 +115,11 @@ def main() -> int:
     args = parser.parse_args()
 
     if args.base:
-        base, head = git("merge-base", args.base, "HEAD").strip(), []
+        base_commit = _resolve_commit_sha(args.base)
+        merged = git("merge-base", base_commit, "HEAD").strip()
+        if not COMMIT_SHA_RE.fullmatch(merged):
+            raise SystemExit(f"Unexpected merge-base output: {merged!r}")
+        base, head = bytes.fromhex(merged).hex(), []
     else:
         base, head = "HEAD^1", ["HEAD"]
 

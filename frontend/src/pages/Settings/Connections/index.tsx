@@ -191,7 +191,7 @@ const SettingsConnectionsView: FunctionComponent = () => {
   const activeTab = parseTabFromHash(location.hash);
   const handleTabChange = (value: string | null) => {
     if (value && isConnectionTab(value)) {
-      navigate({ hash: value }, { replace: true });
+      void navigate({ hash: value }, { replace: true });
     }
   };
 

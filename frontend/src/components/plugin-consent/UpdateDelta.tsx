@@ -46,7 +46,7 @@ export function installedFacts(
       : [];
   return {
     permissions: strings(manifest.permissions),
-    destinations: [...destinations].sort(),
+    destinations: [...destinations].sort((a, b) => a.localeCompare(b)),
     binaries,
   };
 }

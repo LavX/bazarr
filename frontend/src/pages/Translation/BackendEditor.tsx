@@ -35,6 +35,7 @@ import {
   heldBack,
   MANAGED_HARNESS_URL,
   StartingPoint,
+  stripTrailingSlashes,
 } from "./model";
 import { useDraftRevision } from "./useDraftRevision";
 import { useGuardedSave } from "./useGuardedSave";
@@ -172,10 +173,9 @@ const BackendEditor: FunctionComponent<BackendEditorProps> = ({
 
   const isManagedHarnessUrl =
     activeHarness !== null &&
-    String(values.base_url ?? MANAGED_HARNESS_URL)
-      .trim()
-      .replace(/\/+$/, "")
-      .toLowerCase() === MANAGED_HARNESS_URL.toLowerCase();
+    stripTrailingSlashes(
+      String(values.base_url ?? MANAGED_HARNESS_URL).trim(),
+    ).toLowerCase() === MANAGED_HARNESS_URL.toLowerCase();
 
   const visibleFields = useMemo(
     () =>

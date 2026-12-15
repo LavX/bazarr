@@ -729,7 +729,7 @@ def generate_etag(path):
     """Generate an ETag from file mtime and size."""
     stat = os.stat(path)
     tag_input = f"{stat.st_mtime_ns}:{stat.st_size}"
-    return hashlib.md5(tag_input.encode()).hexdigest()
+    return hashlib.sha256(tag_input.encode()).hexdigest()
 
 
 def _refresh_media_subtitles(media_type, media_id, metadata):

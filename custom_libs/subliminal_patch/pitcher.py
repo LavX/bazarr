@@ -104,7 +104,10 @@ class Pitcher(object):
         return max(0.0, self.deadline - time.monotonic())
 
     def _check_live(self):
-        if (self.cancel is not None and self.cancel.is_set()) or self._remaining() == 0.0:
+        remaining = self._remaining()
+        if (self.cancel is not None and self.cancel.is_set()) or (
+            remaining is not None and remaining <= 0
+        ):
             raise CaptchaCancelled()
 
     def _sleep(self, seconds):

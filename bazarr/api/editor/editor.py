@@ -4,6 +4,7 @@ import codecs
 import hashlib
 import json
 import logging
+import math
 import os
 import re
 import shutil
@@ -416,7 +417,7 @@ def _resolve_source_stream(media_id, arr_instance_id):
 
 
 def _resolve_or_abort():
-    """Validate params and resolve video path. Returns (video_path,) or a Flask error tuple."""
+    """Validate params and resolve video path. Returns (video_path, None) or a Flask error tuple."""
     params = _validate_params()
     # _validate_params returns (str, int) on success or (error_msg, status_code) on failure.
     # On success media_type is one of MEDIA_TYPES, on error it's a longer message.
@@ -436,7 +437,7 @@ def _resolve_or_abort():
     if not os.path.isfile(video_path):
         return "Video file not found on disk", 404
 
-    return (video_path,)
+    return video_path, None
 
 
 def _hls_cache_dir(
@@ -1131,7 +1132,7 @@ class EditorHls(Resource):
             start_time_sec = float(start_time)
         except ValueError:
             return "startTime must be a number", 400
-        if start_time_sec < 0 or not (start_time_sec == start_time_sec):  # rejects NaN
+        if start_time_sec < 0 or not math.isfinite(start_time_sec):
             return "startTime must be >= 0", 400
 
         arr_instance_id = _request_arr_instance_id()
@@ -1450,11 +1451,9 @@ class EditorPeaks(Resource):
     @api_ns_editor.response(503, "Waveform generation could not be queued")
     def get(self):
         """Return waveform peaks as JSON for wavesurfer.js, or 202 with the job generating them."""
-        resolved = _resolve_or_abort()
-        if len(resolved) == 2:
-            return resolved
-
-        video_path = resolved[0]
+        video_path, error_status = _resolve_or_abort()
+        if error_status is not None:
+            return video_path, error_status
 
         audio_track = request.args.get("audioTrack", "0")
         try:
@@ -1478,11 +1477,9 @@ class EditorInfo(Resource):
     @authenticate_header_only
     def get(self):
         """Return video metadata for the editor UI."""
-        resolved = _resolve_or_abort()
-        if len(resolved) == 2:
-            return resolved
-
-        video_path = resolved[0]
+        video_path, error_status = _resolve_or_abort()
+        if error_status is not None:
+            return video_path, error_status
 
         probe_data = _probe_video(video_path)
         if not probe_data:

@@ -215,7 +215,7 @@ install_docker() {
       pop|linuxmint|elementary|zorin|neon) distro_id="ubuntu" ;;
       raspbian) distro_id="debian" ;;
     esac
-    if ! curl -fsSL "https://download.docker.com/linux/${distro_id}/gpg" | sudo gpg --dearmor -o /etc/apt/keyrings/docker.gpg; then
+    if ! curl --proto '=https' --tlsv1.2 -fsSL "https://download.docker.com/linux/${distro_id}/gpg" | sudo gpg --dearmor -o /etc/apt/keyrings/docker.gpg; then
       fatal "Failed to import Docker GPG key for ${distro_id}"
     fi
     sudo chmod a+r /etc/apt/keyrings/docker.gpg
@@ -230,7 +230,7 @@ install_docker() {
     sudo mkdir -p /usr/local/lib/docker/cli-plugins
     local arch; arch=$(uname -m)
     [[ "$arch" == "aarch64" ]] && arch="aarch64" || arch="x86_64"
-    if ! sudo curl -fsSL "https://github.com/docker/compose/releases/latest/download/docker-compose-linux-${arch}" -o /usr/local/lib/docker/cli-plugins/docker-compose; then
+    if ! sudo curl --proto '=https' --tlsv1.2 -fsSL "https://github.com/docker/compose/releases/latest/download/docker-compose-linux-${arch}" -o /usr/local/lib/docker/cli-plugins/docker-compose; then
       fatal "Failed to download Docker Compose plugin"
     fi
     sudo chmod +x /usr/local/lib/docker/cli-plugins/docker-compose
@@ -928,7 +928,8 @@ write_env() {
     {
       printf 'PUID=%s\nPGID=%s\nTZ=%s\n' "$puid" "$pgid" "$tz"
       if [[ "$flaresolverr" == "y" ]]; then
-        printf 'FLARESOLVERR_URL=http://flaresolverr:8191/v1\n'
+        # FlareSolverr only exposes plain HTTP on the internal Docker Compose bridge network.
+        printf 'FLARESOLVERR_URL=%s://flaresolverr:8191/v1\n' "http"
       fi
     } > "$tmp"
   )

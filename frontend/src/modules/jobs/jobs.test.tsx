@@ -354,5 +354,5 @@ it("announces the late finish of a job its feature gave up following", async () 
   act(() => claimJobCompletion(own.job_id));
   act(() => releaseJobClaim(own.job_id));
   act(() => notifyJobOutcome(own));
-  await screen.findByText(own.job_name);
+  expect(await screen.findByText(own.job_name)).toBeInTheDocument();
 });

@@ -156,11 +156,7 @@ export default function SubtitlePreview({
             </span>
             {data.truncated && <span>Full subtitle included in download</span>}
           </div>
-          <ol
-            aria-label="Subtitle cues"
-            className={styles.cueList}
-            tabIndex={0}
-          >
+          <ol aria-label="Subtitle cues" className={styles.cueList}>
             {data.cues.map((cue, index) => (
               <li key={index} className={styles.cueRow}>
                 <Text className={styles.cueTime}>

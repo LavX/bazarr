@@ -172,7 +172,7 @@ class JSONStoredVideoSubtitles(object):
 
         sub_key = self.get_sub_key(subtitle.provider_name, subtitle.id)
         subs[sub_key] = JSONStoredSubtitle()
-        subs[sub_key].initialize(subtitle.score, storage_type, hashlib.md5(subtitle.content).hexdigest(),
+        subs[sub_key].initialize(subtitle.score, storage_type, hashlib.sha256(subtitle.content).hexdigest(),
                                  subtitle.provider_name, subtitle.id, date_added=date_added, mode=mode,
                                  content=subtitle.content, mods=subtitle.mods, encoding="utf-8",
                                  last_mod=last_mod)

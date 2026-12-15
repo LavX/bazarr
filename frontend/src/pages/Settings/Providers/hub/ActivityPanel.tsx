@@ -38,7 +38,7 @@ export const ActivityPanel: FunctionComponent = () => {
     client.setQueryDefaults([QueryKeys.ProviderHub, QueryKeys.Jobs], {
       refetchInterval: interval,
     });
-    if (live) refetch();
+    if (live) void refetch();
   }, [live, client, refetch]);
 
   const sorted = useMemo(() => {

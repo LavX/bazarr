@@ -145,9 +145,10 @@ def translation_capture_paths(destination, source_path):
     and the next scan applies the wait to the new file. The destination stays
     first.
     """
+    paths = [destination]
     if settings.translator.min_source_wait_minutes:
-        return (destination, source_path)
-    return (destination,)
+        paths.append(source_path)
+    return paths
 
 
 def _find_existing_subtitle_path(subtitles_field, source_lang, path_replace_fn=None):

@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vitest";
 import type { TranslationState } from "@/types/translation";
 import { connection, engine, lingarr, second } from "./fixtures";
-import { ENGINES_GROUP, pickableChoices } from "./model";
+import {
+  ENGINES_GROUP,
+  harnessOfConnection,
+  MANAGED_HARNESS_URL,
+  pickableChoices,
+  stripTrailingSlashes,
+} from "./model";
 
 const state = (
   ...instances: TranslationState["instances"]
@@ -111,5 +117,32 @@ describe("pickableChoices", () => {
       ),
     ).toEqual([]);
     expect(pickableChoices(state(lingarr()))).toEqual([]);
+  });
+});
+
+describe("stripTrailingSlashes", () => {
+  it("strips trailing slashes in linear time without regex backtracking", () => {
+    const pathological = "/".repeat(50000) + "x";
+    const start = performance.now();
+    expect(stripTrailingSlashes(pathological)).toBe(pathological);
+    expect(performance.now() - start).toBeLessThan(50);
+
+    expect(stripTrailingSlashes(`${MANAGED_HARNESS_URL}///`)).toBe(
+      MANAGED_HARNESS_URL,
+    );
+    expect(stripTrailingSlashes("///")).toBe("");
+    expect(stripTrailingSlashes("")).toBe("");
+  });
+
+  it("detects managed harness connections regardless of trailing slashes", () => {
+    expect(
+      harnessOfConnection(
+        connection(1, {
+          backend_type: "openai_compatible",
+          model: "claude/sonnet",
+          values: { base_url: `${MANAGED_HARNESS_URL}///` },
+        }),
+      ),
+    ).toBe("claude");
   });
 });

@@ -1,7 +1,6 @@
-import { http } from "msw";
-import { HttpResponse } from "msw";
-import { describe, it } from "vitest";
-import { customRender } from "@/tests";
+import { http, HttpResponse } from "msw";
+import { describe, expect, it } from "vitest";
+import { customRender, screen } from "@/tests";
 import server from "@/tests/mocks/node";
 import App from ".";
 
@@ -20,5 +19,7 @@ describe("App", () => {
     );
 
     customRender(<App />);
+
+    expect(screen.getByText("Bazarr+ is starting up")).toBeInTheDocument();
   });
 });

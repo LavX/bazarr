@@ -260,7 +260,7 @@ export function useUpdateServerSourceRoots() {
       // A root edit can remove indexed items immediately and discover new ones in its scan.
       await refreshMediaSources(client, scope);
       if (typeof updated.job_id === "number") {
-        refreshAfterSourceScan(client, updated.job_id);
+        await refreshAfterSourceScan(client, updated.job_id);
       }
     },
   });

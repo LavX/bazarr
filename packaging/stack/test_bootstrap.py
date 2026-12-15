@@ -356,5 +356,19 @@ class CasaOSStackBootstrapTests(BootstrapBehavior, unittest.TestCase):
     COMPOSE = HERE.parent / "casaos/Apps/BazarrPlusStack/docker-compose.yml"
 
 
+class CheckConnectionsArgumentValidationTests(unittest.TestCase):
+    def test_rejects_flag_injection_project_name(self):
+        script = HERE / "check_connections.py"
+        for bad_project in ("--evil-flag", "bad;project", "has space"):
+            result = subprocess.run(
+                [sys.executable, str(script), f"--project={bad_project}"],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("Invalid --project name", result.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

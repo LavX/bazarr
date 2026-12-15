@@ -42,10 +42,10 @@ class DroneAPIClient(object):
             self.api_url = urljoin(base_url, "api/")
 
     def get_guess(self, video, scene_name):
-        raise NotImplemented
+        raise NotImplementedError
 
     def get_additional_data(self, video):
-        raise NotImplemented
+        raise NotImplementedError
 
     def build_params(self, params):
         """

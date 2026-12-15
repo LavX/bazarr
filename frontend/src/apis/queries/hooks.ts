@@ -156,9 +156,7 @@ export function usePaginationQuery<
   ]);
 
   const totalCount = data?.total ?? 0;
-  const pageCount = fetchAll
-    ? Math.ceil(totalCount / pageSize)
-    : Math.ceil(totalCount / pageSize);
+  const pageCount = Math.ceil(totalCount / pageSize);
 
   const gotoPage = useCallback(
     (idx: number) => {

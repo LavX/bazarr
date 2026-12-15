@@ -33,11 +33,11 @@ class TrendingFeed(Resource):
             set(request.args) - {"media_type"}
             or len(request.args.getlist("media_type")) > 1
         ):
-            return {"message": "Invalid trending feed parameters."}, 400
+            return {"message": "Invalid trending feed parameters."}, 400, NO_STORE
         try:
             return trending(request.args.get("media_type", "all")), 200, NO_STORE
         except ValueError as error:
-            return {"message": str(error)}, 400
+            return {"message": str(error)}, 400, NO_STORE
 
 
 @api_ns_discover_feeds.route("discover/feeds/digital")
@@ -45,11 +45,11 @@ class DigitalReleaseFeed(Resource):
     @authenticate
     def get(self):
         if set(request.args) - {"region"} or len(request.args.getlist("region")) > 1:
-            return {"message": "Invalid digital feed parameters."}, 400
+            return {"message": "Invalid digital feed parameters."}, 400, NO_STORE
         try:
             return digital_releases(request.args.get("region", "US")), 200, NO_STORE
         except ValueError as error:
-            return {"message": str(error)}, 400
+            return {"message": str(error)}, 400, NO_STORE
 
 
 @api_ns_discover_feeds.route("discover/feeds/recent-episodes")
@@ -57,5 +57,9 @@ class RecentEpisodeFeed(Resource):
     @authenticate
     def get(self):
         if request.args:
-            return {"message": "Recent episodes do not accept feed parameters."}, 400
+            return (
+                {"message": "Recent episodes do not accept feed parameters."},
+                400,
+                NO_STORE,
+            )
         return recent_episodes(), 200, NO_STORE

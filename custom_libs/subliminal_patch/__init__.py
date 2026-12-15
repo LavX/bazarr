@@ -17,7 +17,7 @@ if not hasattr(subliminal.cache, 'sha1_key_mangler'):
     def sha1_key_mangler(key):
         if isinstance(key, str):
             key = key.encode('utf-8')
-        return hashlib.sha1(key).hexdigest()
+        return hashlib.sha1(key, usedforsecurity=False).hexdigest()  # NOSONAR - dogpile.cache key mangler compatibility shim
 
     subliminal.cache.sha1_key_mangler = sha1_key_mangler
 

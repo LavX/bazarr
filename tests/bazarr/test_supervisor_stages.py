@@ -441,6 +441,17 @@ def test_the_port_file_is_replaced_atomically(tmp_path):
     assert sorted(p.name for p in tmp_path.iterdir()) == ["supervisor.port"]
 
 
+def test_configured_listen_port_ignores_symlink_escaping_config_dir(tmp_path):
+    sup = _load_supervisor()
+    outside = tmp_path / "outside.yaml"
+    outside.write_text("general:\n  port: 7777\n", encoding="utf-8")
+    cfg_dir = tmp_path / "cfg"
+    (cfg_dir / "config").mkdir(parents=True)
+    (cfg_dir / "config" / "config.yaml").symlink_to(outside)
+
+    assert sup._configured_listen_port(str(cfg_dir)) == (sup.DEFAULT_PORT, "default")
+
+
 def test_an_unwritable_port_file_does_not_stop_the_supervisor(tmp_path, capsys):
     sup = _load_supervisor()
 

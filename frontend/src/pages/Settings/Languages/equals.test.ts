@@ -19,10 +19,10 @@ describe("Equals Parser", () => {
     ) {
       const result = decodeEqualData(text);
 
-      if (result === undefined) {
-        expect(false, `Cannot parse '${text}' as language equal data`);
-        return;
-      }
+      expect(
+        result,
+        `Cannot parse '${text}' as language equal data`,
+      ).toBeDefined();
 
       expect(
         result,

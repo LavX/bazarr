@@ -27,7 +27,7 @@ import { useSliderMarks } from "@/utilities";
 
 export type NumberProps = BaseInput<number> & NumberInputProps;
 
-export const Number: FunctionComponent<NumberProps> = (props) => {
+const NumberField: FunctionComponent<NumberProps> = (props) => {
   const { value, update, rest } = useBaseInput(props);
 
   return (
@@ -48,6 +48,8 @@ export const Number: FunctionComponent<NumberProps> = (props) => {
     ></NumberInput>
   );
 };
+
+export { NumberField as Number };
 
 export type TextProps = BaseInput<string | number> & TextInputProps;
 

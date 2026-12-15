@@ -1,9 +1,13 @@
 """Check a running package without printing credentials or submitting translation."""
 
 import argparse
+import os
 from pathlib import Path
+import re
 import subprocess
 import sys
+
+PROJECT_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,62}$")
 
 
 PROBE = r"""
@@ -58,11 +62,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--project", default="bazarr-plus-stack")
     args = parser.parse_args()
+    project = args.project
+    if not PROJECT_NAME_RE.fullmatch(project):
+        parser.error(
+            "Invalid --project name: must match ^[A-Za-z0-9][A-Za-z0-9_-]{0,62}$"
+        )
     command = [
         "docker",
         "compose",
-        "-p",
-        args.project,
         "-f",
         str(Path(__file__).with_name("compose.yaml")),
         "exec",
@@ -72,7 +79,11 @@ def main():
         "-c",
         PROBE,
     ]
-    result = subprocess.run(command, capture_output=True, text=True, check=False)
+    env = dict(os.environ)
+    env["COMPOSE_PROJECT_NAME"] = project
+    result = subprocess.run(
+        command, env=env, capture_output=True, text=True, check=False
+    )
     if result.returncode:
         # A dependency exception could include headers or configuration. Keep it private.
         print(

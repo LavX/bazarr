@@ -360,7 +360,7 @@ it("shows HTTP Test failures without displaying raw errors", async () => {
   );
   const form = within(await edit());
   await userEvent.click(form.getByRole("button", { name: "Test" }));
-  await form.findByText(/Connection test failed/);
+  expect(await form.findByText(/Connection test failed/)).toBeInTheDocument();
 });
 
 it("loads saved-key Silo libraries with current fields and distinguishes empty from failure", async () => {
@@ -823,10 +823,12 @@ it("shows an instance loading failure and retries the list without a settings wr
         : HttpResponse.json({ data: [] }),
     ),
   );
-  await screen.findByText("Could not load Emby instances");
+  expect(
+    await screen.findByText("Could not load Emby instances"),
+  ).toBeInTheDocument();
   fail = false;
   await userEvent.click(screen.getByRole("button", { name: "Retry" }));
-  await screen.findByText("No Emby instances yet");
+  expect(await screen.findByText("No Emby instances yet")).toBeInTheDocument();
 });
 
 it.each([

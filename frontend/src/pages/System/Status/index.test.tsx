@@ -147,7 +147,10 @@ describe("System Status", () => {
 
     customRender(<SystemStatusView />);
 
-    // TODO: Assert
+    expect(await screen.findByText("Health")).toBeInTheDocument();
+    expect(screen.getByText("About")).toBeInTheDocument();
+    expect(screen.getByText("More Info")).toBeInTheDocument();
+    expect(screen.getByText("Credits")).toBeInTheDocument();
   });
 
   it("shows the Sonarr and Radarr versions once they are in use", async () => {

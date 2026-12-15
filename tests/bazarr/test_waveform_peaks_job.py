@@ -269,7 +269,7 @@ def test_the_cache_evicts_the_least_recently_used_beyond_its_limit(queue):
 class TestPeaksEndpoint:
     @staticmethod
     def _get(monkeypatch, video):
-        monkeypatch.setattr(editor_api, "_resolve_or_abort", lambda: (video,))
+        monkeypatch.setattr(editor_api, "_resolve_or_abort", lambda: (video, None))
         app = Flask(__name__)
         with app.test_request_context(
             "/api/editor/peaks?mediaType=movie&mediaId=1&audioTrack=0"

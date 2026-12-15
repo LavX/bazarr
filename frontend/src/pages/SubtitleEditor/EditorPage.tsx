@@ -2142,13 +2142,13 @@ export default function EditorPage() {
 
   const editor = (
     <div
+      role="none"
       inert={isReloading}
       onKeyDown={handleKeyDown}
       onKeyDownCapture={blockEditorEvent}
       onClickCapture={blockEditorEvent}
       onChangeCapture={blockEditorEvent}
       onBlurCapture={blockEditorEvent}
-      tabIndex={-1}
       style={{
         flex: 1,
         minHeight: 0,

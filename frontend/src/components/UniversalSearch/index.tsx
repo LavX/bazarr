@@ -176,6 +176,7 @@ export default function UniversalSearch() {
   const fetching = results.isFetching || Boolean(additional?.isFetching);
   const status = useDiscoverMetadata("status");
   const root = useRef<HTMLElement>(null);
+  const matchesRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const focusSearch = (event: KeyboardEvent) => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
@@ -331,6 +332,37 @@ export default function UniversalSearch() {
     });
   };
 
+  const showMatches =
+    panelOpen && Boolean(browsing.query.trim() || fallbackAvailable);
+
+  useEffect(() => {
+    if (!showMatches) return;
+    const container = matchesRef.current;
+    if (!container) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        document.getElementById(TITLE_QUERY_INPUT_ID)?.focus();
+        updateBrowsing({ suggestionsClosed: true });
+      }
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        const controls = Array.from(
+          container.querySelectorAll<HTMLElement>("button:not(:disabled), a"),
+        );
+        const index = controls.indexOf(document.activeElement as HTMLElement);
+        if (index >= 0) {
+          event.preventDefault();
+          controls[
+            (index + (event.key === "ArrowDown" ? 1 : -1) + controls.length) %
+              controls.length
+          ]?.focus();
+        }
+      }
+    };
+    container.addEventListener("keydown", onKeyDown);
+    return () => container.removeEventListener("keydown", onKeyDown);
+  }, [showMatches, updateBrowsing]);
+
   return (
     <section
       ref={root}
@@ -411,37 +443,8 @@ export default function UniversalSearch() {
             <FontAwesomeIcon icon={faArrowRight} />
           </button>
         </form>
-        {panelOpen && (browsing.query.trim() || fallbackAvailable) && (
-          <div
-            id="bh-matches"
-            className={styles.candidates}
-            onKeyDown={(event) => {
-              if (event.key === "Escape") {
-                event.preventDefault();
-                document.getElementById(TITLE_QUERY_INPUT_ID)?.focus();
-                updateBrowsing({ suggestionsClosed: true });
-              }
-              if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-                const controls = Array.from(
-                  event.currentTarget.querySelectorAll<HTMLElement>(
-                    "button:not(:disabled), a",
-                  ),
-                );
-                const index = controls.indexOf(
-                  document.activeElement as HTMLElement,
-                );
-                if (index >= 0) {
-                  event.preventDefault();
-                  controls[
-                    (index +
-                      (event.key === "ArrowDown" ? 1 : -1) +
-                      controls.length) %
-                      controls.length
-                  ]?.focus();
-                }
-              }
-            }}
-          >
+        {showMatches && (
+          <div id="bh-matches" ref={matchesRef} className={styles.candidates}>
             {contextualMatches.map(
               (source) =>
                 source.matches.length > 0 && (

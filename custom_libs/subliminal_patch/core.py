@@ -1391,7 +1391,7 @@ class SZProviderPool(ProviderPool):
             # No line of its own: the throttle callback writes the one line
             # where the backoff is decided, so a second one here would give the
             # same event two records.
-            self._notify_throttle(provider, e, ids=ids, language=list(languages)[0] if len(languages) else None,
+            self._notify_throttle(provider, e, ids=ids, language=next(iter(languages), None),
                                   sports_context=getattr(video, 'sports_context', None), operation="search",
                                   announce=True, provider_owner=failure_owner(), **_source_kwargs(video))
             discard()
@@ -1409,7 +1409,7 @@ class SZProviderPool(ProviderPool):
             # the throttle callback, which knows the backoff it recorded.
             if provider_failure_words(e) is None:
                 _log_unexpected_provider_error(provider, e)
-            self._notify_throttle(provider, e, ids=ids, language=list(languages)[0] if len(languages) else None,
+            self._notify_throttle(provider, e, ids=ids, language=next(iter(languages), None),
                                   sports_context=getattr(video, 'sports_context', None), operation="search",
                                   announce=True, provider_owner=failure_owner(), **_source_kwargs(video))
             discard()
@@ -1680,6 +1680,7 @@ class SZProviderPool(ProviderPool):
                 tries += 1
                 initialized_provider = None
                 invoked = []
+                succeeded = False
                 try:
                     if self.pre_download_hook:
                         self.pre_download_hook(subtitle)
@@ -1700,7 +1701,7 @@ class SZProviderPool(ProviderPool):
                     if self.post_download_hook:
                         self.post_download_hook(subtitle)
 
-                    break
+                    succeeded = True
                 except ProviderItemExcludedError as error:
                     logger.info('Provider %r was excluded for this item: %s', subtitle.provider_name, error.reason)
                     subtitle.skip_reason = 'provider_excluded'
@@ -1777,6 +1778,17 @@ class SZProviderPool(ProviderPool):
                     # request queued on this provider sees them.
                     _outcome_recorded(invoked[-1][0] if invoked else initialized_provider)
 
+                if succeeded:
+                    # check subtitle validity
+                    if not subtitle.is_valid():
+                        logger.error('Invalid subtitle')
+                        return False
+
+                    if not os.environ.get("SZ_KEEP_ENCODING", False):
+                        subtitle.normalize()
+
+                    return True
+
                 if not _matches_provider_owner(subtitle.provider_name, failure_owner()):
                     return False
 
@@ -1795,16 +1807,6 @@ class SZProviderPool(ProviderPool):
                 time.sleep(DOWNLOAD_RETRY_SLEEP)
                 if not _matches_provider_owner(subtitle.provider_name, failure_owner()):
                     return False
-
-            # check subtitle validity
-            if not subtitle.is_valid():
-                logger.error('Invalid subtitle')
-                return False
-
-            if not os.environ.get("SZ_KEEP_ENCODING", False):
-                subtitle.normalize()
-
-            return True
         finally:
             # Whatever way the download ended, by success, discard or refusal:
             # a backoff any attempt of this download recorded is standing and
@@ -2461,7 +2463,7 @@ def search_external_subtitles_in_directory(path, languages=None, only_one=False,
             language_code = None
 
         if not language and not language_code and only_one:
-            language = Language.rebuild(list(languages)[0], forced=forced, hi=hi)
+            language = Language.rebuild(next(iter(languages)), forced=forced, hi=hi)
 
         subtitles[p] = language
 

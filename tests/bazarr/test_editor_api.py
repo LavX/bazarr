@@ -694,7 +694,7 @@ class TestResolveOrAbort:
             patch.object(os.path, "isfile", return_value=True),
         ):
             result = _resolve_or_abort()
-            assert result == ("/video/ep.mkv",)
+            assert result == ("/video/ep.mkv", None)
 
     def test_validation_failure_propagates(self):
         mock_request = MagicMock()
@@ -1657,7 +1657,9 @@ class TestEditorInfo:
 
         with (
             patch.object(
-                editor_module, "_resolve_or_abort", return_value=("/video/test.mkv",)
+                editor_module,
+                "_resolve_or_abort",
+                return_value=("/video/test.mkv", None),
             ),
             patch.object(editor_module, "_probe_video", return_value=probe_data),
         ):
@@ -1677,7 +1679,9 @@ class TestEditorInfo:
 
         with (
             patch.object(
-                editor_module, "_resolve_or_abort", return_value=("/video/test.mkv",)
+                editor_module,
+                "_resolve_or_abort",
+                return_value=("/video/test.mkv", None),
             ),
             patch.object(editor_module, "_probe_video", return_value=None),
         ):
@@ -1731,7 +1735,9 @@ class TestEditorInfo:
         info_resource = editor_module.EditorInfo()
         with (
             patch.object(
-                editor_module, "_resolve_or_abort", return_value=("/video/test.mkv",)
+                editor_module,
+                "_resolve_or_abort",
+                return_value=("/video/test.mkv", None),
             ),
             patch.object(editor_module, "_probe_video", return_value=probe_data),
         ):
@@ -1760,7 +1766,9 @@ class TestEditorInfo:
         info_resource = editor_module.EditorInfo()
         with (
             patch.object(
-                editor_module, "_resolve_or_abort", return_value=("/video/test.mkv",)
+                editor_module,
+                "_resolve_or_abort",
+                return_value=("/video/test.mkv", None),
             ),
             patch.object(editor_module, "_probe_video", return_value=probe_data),
         ):
