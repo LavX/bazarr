@@ -292,6 +292,13 @@ def test_the_approval_form_accepts_only_names_the_allowlist_can_match():
         ("192.168.1.5", None, False),
         # An explicitly empty one trusts nobody.
         ("127.0.0.1", "", False),
+        # Upstream Bazarr 1.6+ stores trusted_proxy as a YAML list defaulting to [].
+        ("127.0.0.1", [], True),
+        ("192.168.1.5", [], False),
+        ("127.0.0.1", "[]", True),
+        ("10.0.0.5", ["10.0.0.5"], True),
+        ("10.0.0.9", ["10.0.0.5"], False),
+        ("10.0.0.9", ["10.0.0.5", "*"], True),
         # The configured address, and the star.
         ("172.18.0.5", "172.18.0.5", True),
         ("172.18.0.9", "172.18.0.5", False),

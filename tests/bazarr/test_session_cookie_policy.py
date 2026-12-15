@@ -122,6 +122,10 @@ def test_establish_session_marks_the_session_permanent():
         ("  10.0.0.2  ", "10.0.0.2"),
         ("", None),
         (None, None),
+        ([], "127.0.0.1"),
+        ("[]", "127.0.0.1"),
+        (["10.0.0.5"], "10.0.0.5"),
+        (["10.0.0.5", "*"], "*"),
     ],
 )
 def test_trusted_proxy_value(configured, expected):

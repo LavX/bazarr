@@ -1569,6 +1569,35 @@ def is_approvable_host(host):
     return bool(_APPROVABLE_HOSTNAME.match(host))
 
 
+def normalize_trusted_proxy(value, *, default="127.0.0.1"):
+    """Normalize ``general.trusted_proxy`` from Bazarr+ and upstream 1.6+ configs.
+
+    Upstream Bazarr stores ``general.trusted_proxy`` as a YAML list defaulting
+    to ``[]``, whereas Bazarr+ uses a single string defaulting to ``127.0.0.1``
+    so the in-container supervisor loopback hop is trusted. Coercing ``[]``
+    with ``str()`` would yield ``"[]"``, which matches no peer and breaks
+    forwarded headers and same-origin Socket.IO checks in Docker.
+
+    An explicit empty string ``""`` stays empty (trust nobody). An absent
+    value (``None``), an empty list (``[]``), or a previously stringified
+    empty list (``"[]"``) falls back to ``default``. A non-empty list reduces
+    to ``"*"`` if present or its first non-empty address.
+    """
+    if value is None:
+        return default
+    if isinstance(value, (list, tuple)):
+        entries = [str(item).strip() for item in value if str(item or "").strip()]
+        if not entries:
+            return default
+        if "*" in entries:
+            return "*"
+        return entries[0]
+    text = str(value).strip()
+    if text == "[]":
+        return default
+    return text
+
+
 def peer_is_trusted_proxy(remote, trusted_proxy=None):
     """Whether a peer address may name the hostname the client arrived for.
 
@@ -1585,7 +1614,7 @@ def peer_is_trusted_proxy(remote, trusted_proxy=None):
     """
     if not remote:
         return False
-    spec = "127.0.0.1" if trusted_proxy is None else str(trusted_proxy).strip()
+    spec = normalize_trusted_proxy(trusted_proxy)
     if not spec or spec.count(","):
         return False
     if spec == "*":
