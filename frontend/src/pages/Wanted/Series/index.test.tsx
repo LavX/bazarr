@@ -152,7 +152,9 @@ describe("Wanted Series", () => {
 
     customRender(<WantedSeriesView />);
 
-    await screen.findByText(/No missing Series subtitles/i);
+    expect(
+      await screen.findByText(/No missing Series subtitles/i),
+    ).toBeInTheDocument();
   });
 
   it("keeps Search All off when nothing is missing and nothing is pending", async () => {

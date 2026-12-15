@@ -619,7 +619,9 @@ describe("Discover download as a standard job", () => {
     await user.click(row().getByRole("button", { name: "Download SRT" }));
     const toast = await findJobToast("The subtitle was not saved");
     expect(toast).toHaveTextContent(/Use Save to try again/);
-    expect(screen.getByText(/Not saved yet: Breaking Bad S02 E01/));
+    expect(
+      screen.getByText(/Not saved yet: Breaking Bad S02 E01/),
+    ).toBeInTheDocument();
     expect(save).not.toHaveBeenCalled();
     refuse = false;
     await user.click(row().getByRole("button", { name: "Save SRT" }));

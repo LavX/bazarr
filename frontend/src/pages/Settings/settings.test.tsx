@@ -1,7 +1,8 @@
-import { http } from "msw";
-import { HttpResponse } from "msw";
+import { FunctionComponent } from "react";
+import { http, HttpResponse } from "msw";
+import { beforeEach, describe, expect, it } from "vitest";
+import { customRender, screen } from "@/tests";
 import server from "@/tests/mocks/node";
-import { renderTest, RenderTestCase } from "@/tests/render";
 import SettingsGeneralView from "./General";
 import SettingsLanguagesView from "./Languages";
 import SettingsProvidersView from "./Providers";
@@ -9,14 +10,26 @@ import SettingsSchedulerView from "./Scheduler";
 import SettingsSubtitlesView from "./Subtitles";
 import SettingsUIView from "./UI";
 
-const cases: RenderTestCase[] = [
+interface SettingsRenderCase {
+  name: string;
+  ui: FunctionComponent;
+  expectedTitle: string;
+  expectedText: string;
+  setupEach?: () => void;
+}
+
+const cases: SettingsRenderCase[] = [
   {
     name: "general page",
     ui: SettingsGeneralView,
+    expectedTitle: "General",
+    expectedText: "First-time setup",
   },
   {
     name: "languages page",
     ui: SettingsLanguagesView,
+    expectedTitle: "Languages",
+    expectedText: "Subtitles Language",
     setupEach: () => {
       server.use(
         http.get("/api/system/languages", () => {
@@ -41,6 +54,8 @@ const cases: RenderTestCase[] = [
   {
     name: "providers page",
     ui: SettingsProvidersView,
+    expectedTitle: "Subtitle Hub",
+    expectedText: "My Providers",
     setupEach: () => {
       server.use(
         http.get("/api/provider-hub/catalog", () => {
@@ -58,16 +73,36 @@ const cases: RenderTestCase[] = [
   {
     name: "scheduler page",
     ui: SettingsSchedulerView,
+    expectedTitle: "Scheduler",
+    expectedText: "Library Sync",
   },
   // TODO: Test Sonarr Page
   {
     name: "subtitles page",
     ui: SettingsSubtitlesView,
+    expectedTitle: "Subtitles",
+    expectedText: "Subtitle File Options",
   },
   {
     name: "ui page",
     ui: SettingsUIView,
+    expectedTitle: "Interface",
+    expectedText: "List View",
   },
 ];
 
-renderTest("Settings", cases);
+describe("Settings", () => {
+  beforeEach(() => {
+    cases.forEach((element) => {
+      element.setupEach?.();
+    });
+  });
+
+  cases.forEach((element) => {
+    it(`${element.name.toLowerCase()} should render`, () => {
+      customRender(<element.ui />);
+      expect(document.title).toContain(element.expectedTitle);
+      expect(screen.getByText(element.expectedText)).toBeInTheDocument();
+    });
+  });
+});
