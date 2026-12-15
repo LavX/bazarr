@@ -1844,6 +1844,13 @@ validators = [
         is_type_of=str,
         is_in=["overwrite", "keep_all"],
     ),
+    Validator(
+        "subsync.concurrent_syncs",
+        must_exist=True,
+        default=1,
+        is_type_of=int,
+        gte=1,
+    ),
     # ocr section. Where Tesseract language packs are kept; empty means the
     # tessdata folder in the config directory.
     Validator(

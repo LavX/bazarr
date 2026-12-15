@@ -1711,14 +1711,13 @@ class SubsyncEngineRunner:
                 )
 
             except Exception as exc:
-                if before_publish:
-                    from app.jobs_queue import JobCancelled
+                from app.jobs_queue import JobCancelled
 
-                    if isinstance(exc, JobCancelled):
-                        self._discard_engine_output(
-                            srt_path, engine, output_path, exc, record=False
-                        )
-                        raise
+                if isinstance(exc, JobCancelled):
+                    self._discard_engine_output(
+                        srt_path, engine, output_path, exc, record=False
+                    )
+                    raise
                 logging.exception(
                     "BAZARR %s sync engine failed for %s", engine, srt_path
                 )

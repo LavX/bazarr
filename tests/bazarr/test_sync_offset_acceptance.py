@@ -139,7 +139,7 @@ def test_a_subsync_debug_run_logs_into_a_folder_of_its_own_that_goes_away(
     behind to grow in the log folder."""
     import os
 
-    import ffsubsync.ffsubsync
+    from ffsubsync.ffsubsync import make_parser
     from app.config import settings
     from app.get_args import args as bazarr_args
     from subtitles.tools.subsyncer import SubSyncer
@@ -148,7 +148,8 @@ def test_a_subsync_debug_run_logs_into_a_folder_of_its_own_that_goes_away(
     monkeypatch.setattr(SubSyncer, "_ensure_ffmpeg_path", lambda self: "/usr/bin")
     seen = {}
 
-    def fake_run(parsed):
+    def fake_run(self, unparsed_args, **kwargs):
+        parsed = make_parser().parse_args(args=unparsed_args)
         seen["folder"] = parsed.log_dir_path
         seen["existed"] = os.path.isdir(parsed.log_dir_path)
         with open(os.path.join(parsed.log_dir_path, "ffsubsync.log"), "w") as log:
@@ -162,7 +163,7 @@ def test_a_subsync_debug_run_logs_into_a_folder_of_its_own_that_goes_away(
             "framerate_scale_factor": 1.0,
         }
 
-    monkeypatch.setattr(ffsubsync.ffsubsync, "run", fake_run)
+    monkeypatch.setattr(SubSyncer, "_run_ffsubsync_in_subprocess", fake_run)
     syncer = SubSyncer()
     syncer.reference, syncer.srtin = "/media/Movie.mkv", "/media/Movie.en.srt"
 
@@ -184,7 +185,7 @@ def test_a_subsync_debug_run_logs_into_a_folder_of_its_own_that_goes_away(
 
 
 def test_a_normal_run_gives_ffsubsync_no_log_folder(monkeypatch, tmp_path):
-    import ffsubsync.ffsubsync
+    from ffsubsync.ffsubsync import make_parser
     from app.config import settings
     from subtitles.tools.subsyncer import SubSyncer
 
@@ -192,7 +193,11 @@ def test_a_normal_run_gives_ffsubsync_no_log_folder(monkeypatch, tmp_path):
     monkeypatch.setattr(SubSyncer, "_ensure_ffmpeg_path", lambda self: "/usr/bin")
     seen = []
     monkeypatch.setattr(
-        ffsubsync.ffsubsync, "run", lambda parsed: seen.append(parsed) or {"retval": 0}
+        SubSyncer,
+        "_run_ffsubsync_in_subprocess",
+        lambda self, unparsed_args, **kwargs: (
+            seen.append(make_parser().parse_args(args=unparsed_args)) or {"retval": 0}
+        ),
     )
     syncer = SubSyncer()
     syncer.reference, syncer.srtin = "/media/Movie.mkv", "/media/Movie.en.srt"
@@ -217,7 +222,7 @@ def test_a_test_case_and_its_log_folder_come_from_one_reading_of_the_setting(
     import itertools
     from types import SimpleNamespace
 
-    import ffsubsync.ffsubsync
+    from ffsubsync.ffsubsync import make_parser
     from subtitles.tools import subsyncer
     from subtitles.tools.subsyncer import SubSyncer
 
@@ -244,7 +249,11 @@ def test_a_test_case_and_its_log_folder_come_from_one_reading_of_the_setting(
     )
     seen = []
     monkeypatch.setattr(
-        ffsubsync.ffsubsync, "run", lambda parsed: seen.append(parsed) or {"retval": 0}
+        SubSyncer,
+        "_run_ffsubsync_in_subprocess",
+        lambda self, unparsed_args, **kwargs: (
+            seen.append(make_parser().parse_args(args=unparsed_args)) or {"retval": 0}
+        ),
     )
 
     syncer._run_ffsubsync_engine(

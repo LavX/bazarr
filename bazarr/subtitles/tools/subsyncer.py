@@ -1,12 +1,17 @@
 # coding=utf-8
 
+import json
 import logging
 import os
+import signal
+import sys
+import time
 from contextlib import contextmanager
 from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+from threading import Event, Thread
 
 from utilities.binaries import get_binary
 from utilities.cpu_features import (
@@ -48,7 +53,14 @@ from utilities.path_mappings import path_mappings
 from utilities.video_analyzer import subtitles_sync_references
 from app.config import settings
 from app.database import TableMovies, TableShows, database, select
+from app.jobs_queue import JobCancelled, jobs_queue
 from arr_instances.resolution import scoped, default_instance_id
+
+
+WORKER_PATH = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "subsync_worker.py"
+)
+FFSUBSYNC_WORKER_TIMEOUT_SECONDS = 1800
 
 
 # Set once the first sync that had no usable engine has been logged as an error.
@@ -336,7 +348,7 @@ class SubSyncer:
         self.ffmpeg_path = os.path.dirname(ffmpeg_exe)
         return self.ffmpeg_path
 
-    def _build_ffsubsync_args(
+    def _build_ffsubsync_unparsed_args(
         self,
         output_path,
         no_fix_framerate,
@@ -349,7 +361,7 @@ class SubSyncer:
         arr_instance_id=None,
         log_dir_path=None,
     ):
-        """Build the ffsubsync argument namespace.
+        """Build the ffsubsync CLI argument list.
 
         The configured maximum offset is deliberately NOT passed as
         ``--max-offset-seconds``: that flag is a search window, and a window makes
@@ -365,8 +377,6 @@ class SubSyncer:
         to that file on every run and never rotates it, and its records already
         reach bazarr.log.
         """
-        from ffsubsync.ffsubsync import make_parser
-
         ffmpeg_path = self._ensure_ffmpeg_path()
         unparsed_args = [
             self.reference,
@@ -436,8 +446,288 @@ class SubSyncer:
                     "BAZARR subsync: no original-language match; using ffsubsync default reference"
                 )
 
+        return unparsed_args
+
+    def _build_ffsubsync_args(
+        self,
+        output_path,
+        no_fix_framerate,
+        gss,
+        reference=None,
+        sonarr_series_id=None,
+        sonarr_episode_id=None,
+        radarr_id=None,
+        force_sync=False,
+        arr_instance_id=None,
+        log_dir_path=None,
+    ):
+        """Build the parsed ffsubsync argument namespace."""
+        from ffsubsync.ffsubsync import make_parser
+
+        unparsed_args = self._build_ffsubsync_unparsed_args(
+            output_path=output_path,
+            no_fix_framerate=no_fix_framerate,
+            gss=gss,
+            reference=reference,
+            sonarr_series_id=sonarr_series_id,
+            sonarr_episode_id=sonarr_episode_id,
+            radarr_id=radarr_id,
+            force_sync=force_sync,
+            arr_instance_id=arr_instance_id,
+            log_dir_path=log_dir_path,
+        )
         parser = make_parser()
         return parser.parse_args(args=unparsed_args)
+
+    def _on_ffsubsync_progress(
+        self, processed_seconds, total_seconds, engine_position=1, progress_total=1
+    ):
+        if processed_seconds is None or total_seconds is None:
+            return
+        try:
+            total = float(total_seconds)
+            processed = float(processed_seconds)
+        except (TypeError, ValueError):
+            return
+        if total <= 0:
+            return
+        fraction = min(max(processed / total, 0.0), 1.0)
+        percent = int(round(fraction * 100))
+        engine_label = ENGINE_LABELS.get("ffsubsync", "ffsubsync")
+        self._report_progress(
+            f"Running {engine_label} ({engine_position}/{progress_total}) ({percent}%)",
+            engine_position - 1,
+            progress_total,
+        )
+
+    @staticmethod
+    def _forward_worker_logs(stream):
+        if stream is None:
+            return
+        for line in stream:
+            line = line.rstrip("\n")
+            if not line:
+                continue
+            try:
+                record = json.loads(line)
+                logging.getLogger(record["name"]).log(
+                    int(record["levelno"]), record["msg"]
+                )
+            except (ValueError, KeyError, TypeError):
+                logging.debug("BAZARR subsync worker: %s", line)
+
+    @staticmethod
+    def _terminate_worker_process(process, grace_seconds=2.0):
+        """Terminate the worker process (and its process group on POSIX) cleanly."""
+        if process.poll() is not None:
+            return
+        if sys.platform != "win32":
+            try:
+                os.killpg(process.pid, signal.SIGTERM)
+            except (ProcessLookupError, PermissionError, OSError):
+                try:
+                    process.terminate()
+                except OSError:
+                    pass
+        else:
+            try:
+                process.terminate()
+            except OSError:
+                pass
+
+        try:
+            process.wait(timeout=grace_seconds)
+            return
+        except subprocess.TimeoutExpired:
+            pass
+
+        if sys.platform != "win32":
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError, OSError):
+                try:
+                    process.kill()
+                except OSError:
+                    pass
+        else:
+            try:
+                process.kill()
+            except OSError:
+                pass
+
+    @classmethod
+    def _watch_worker(
+        cls,
+        process,
+        cancel_event,
+        job,
+        done_event,
+        timeout,
+        timed_out_event,
+        cancelled_event,
+    ):
+        deadline = time.monotonic() + float(timeout) if timeout is not None else None
+        while not done_event.is_set():
+            if cancel_event.is_set() or (
+                job is not None and getattr(job, "cancelled", False)
+            ):
+                cancelled_event.set()
+                logging.debug(
+                    "BAZARR terminating subsync worker process %s because the job was cancelled",
+                    process.pid,
+                )
+                cls._terminate_worker_process(process)
+                return
+
+            wait_slice = 0.1
+            if deadline is not None:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    timed_out_event.set()
+                    logging.warning(
+                        "BAZARR terminating subsync worker process %s after %.1fs timeout",
+                        process.pid,
+                        float(timeout),
+                    )
+                    cls._terminate_worker_process(process)
+                    return
+                wait_slice = min(wait_slice, remaining)
+
+            cancel_event.wait(timeout=wait_slice)
+
+    def _run_ffsubsync_in_subprocess(
+        self,
+        unparsed_args,
+        timeout=FFSUBSYNC_WORKER_TIMEOUT_SECONDS,
+        engine_position=1,
+        progress_total=1,
+    ):
+        """Run ffsubsync in an isolated worker subprocess (see subsync_worker.py).
+
+        Isolates native crashes and memory bloat from the main daemon, streams
+        progress and logs back over JSON lines, and enforces job cancellation
+        and timeout with process-group termination and guaranteed reaping.
+        """
+        job = jobs_queue.get_job(self.job_id) if self.job_id is not None else None
+        cancel_event = getattr(job, "cancel_event", None) or Event()
+        if cancel_event.is_set() or (
+            job is not None and getattr(job, "cancelled", False)
+        ):
+            raise JobCancelled(job_id=self.job_id)
+
+        popen_kwargs = {}
+        if sys.platform == "win32":
+            popen_kwargs["creationflags"] = (
+                subprocess.CREATE_NO_WINDOW | subprocess.BELOW_NORMAL_PRIORITY_CLASS
+            )
+        else:
+            popen_kwargs["start_new_session"] = True
+
+        process = subprocess.Popen(
+            [sys.executable, WORKER_PATH],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            **popen_kwargs,
+        )
+
+        stderr_thread = Thread(
+            target=self._forward_worker_logs,
+            args=(process.stderr,),
+            daemon=True,
+        )
+        stderr_thread.start()
+
+        done_event = Event()
+        timed_out_event = Event()
+        cancelled_event = Event()
+        watcher_thread = Thread(
+            target=self._watch_worker,
+            args=(
+                process,
+                cancel_event,
+                job,
+                done_event,
+                timeout,
+                timed_out_event,
+                cancelled_event,
+            ),
+            daemon=True,
+        )
+        watcher_thread.start()
+
+        result = None
+        error = None
+        returncode = None
+        try:
+            try:
+                if process.stdin is not None:
+                    process.stdin.write(
+                        json.dumps(
+                            {
+                                "args": list(unparsed_args),
+                                "log_level": logging.getLogger(
+                                    "ffsubsync.ffsubsync"
+                                ).getEffectiveLevel(),
+                            }
+                        )
+                    )
+                    process.stdin.close()
+            except (BrokenPipeError, OSError):
+                # Worker exited or was killed before reading stdin; handled below.
+                pass
+
+            if process.stdout is not None:
+                for line in process.stdout:
+                    try:
+                        message = json.loads(line)
+                    except ValueError:
+                        logging.debug("BAZARR subsync worker: %s", line.rstrip())
+                        continue
+                    message_type = message.get("type")
+                    if message_type == "progress":
+                        self._on_ffsubsync_progress(
+                            message.get("processed"),
+                            message.get("total"),
+                            engine_position=engine_position,
+                            progress_total=progress_total,
+                        )
+                    elif message_type == "result":
+                        result = message.get("result")
+                    elif message_type == "error":
+                        error = message.get("message")
+        finally:
+            done_event.set()
+            if process.poll() is None:
+                self._terminate_worker_process(process)
+            returncode = process.wait()
+            watcher_thread.join(timeout=5)
+            stderr_thread.join(timeout=5)
+            for pipe in (process.stdin, process.stdout, process.stderr):
+                if pipe is not None:
+                    try:
+                        pipe.close()
+                    except OSError:
+                        pass
+
+        if (
+            cancelled_event.is_set()
+            or cancel_event.is_set()
+            or (job is not None and getattr(job, "cancelled", False))
+        ):
+            raise JobCancelled(job_id=self.job_id)
+        if timed_out_event.is_set():
+            raise RuntimeError(f"ffsubsync worker timed out after {timeout} seconds")
+        if error:
+            raise RuntimeError(f"ffsubsync worker failed: {error}")
+        if result is None:
+            raise RuntimeError(
+                f"ffsubsync worker exited with code {returncode} without returning a result"
+            )
+        return result
 
     def _run_ffsubsync_engine(
         self,
@@ -450,9 +740,9 @@ class SubSyncer:
         radarr_id=None,
         force_sync=False,
         arr_instance_id=None,
+        engine_position=1,
+        progress_total=1,
     ):
-        from ffsubsync.ffsubsync import run
-
         # The debug test case archives ffsubsync's log, so that run gets a folder
         # of its own: the archive then holds this run's log alone, and nothing is
         # left to grow in the log folder. Any other run needs no file at all. The
@@ -463,7 +753,7 @@ class SubSyncer:
             else None
         )
         try:
-            self.args = self._build_ffsubsync_args(
+            unparsed_args = self._build_ffsubsync_unparsed_args(
                 output_path=output_path,
                 no_fix_framerate=no_fix_framerate,
                 gss=gss,
@@ -475,7 +765,12 @@ class SubSyncer:
                 arr_instance_id=arr_instance_id,
                 log_dir_path=log_dir_path,
             )
-            return run(self.args)
+            self.args = unparsed_args
+            return self._run_ffsubsync_in_subprocess(
+                unparsed_args,
+                engine_position=engine_position,
+                progress_total=progress_total,
+            )
         finally:
             if log_dir_path:
                 shutil.rmtree(log_dir_path, ignore_errors=True)
@@ -885,6 +1180,8 @@ class SubSyncer:
                     radarr_id=radarr_id,
                     force_sync=force_sync,
                     arr_instance_id=arr_instance_id,
+                    engine_position=engine_position,
+                    progress_total=progress_total,
                 )
             else:
                 raw_result = self._run_external_engine(

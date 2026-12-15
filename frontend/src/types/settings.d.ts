@@ -182,6 +182,7 @@ declare namespace Settings {
     max_offset_seconds: number;
     no_fix_framerate: boolean;
     gss: boolean;
+    concurrent_syncs: number;
   }
 
   interface Notifications {
