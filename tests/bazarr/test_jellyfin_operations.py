@@ -24,6 +24,7 @@ from jellyfin.operations import (  # noqa: E402, RUF100
     jellyfin_refresh_item,
     jellyfin_refresh_all_libraries,
     jellyfin_update_library,
+    jellyfin_update_sports_library,
 )
 from fake_jellyfin import FakeJellyfinClient, make_movie, make_series, make_episode  # noqa: E402, RUF100
 
@@ -281,6 +282,8 @@ def test_refresh_episode_immediate(fake, settings):
     jellyfin_refresh_item(imdb_id="tt456", is_movie=False, season=2, episode=6)
 
     assert fake.refresh_item_calls == ["ep6"]
+    # Unlike ValidationOnly, Default makes Jellyfin pick up newly written external subtitles.
+    assert fake.refresh_item_modes == [("ep6", "Default", "Default")]
 
 
 def test_refresh_episode_async(fake, settings):
@@ -352,7 +355,7 @@ def test_refresh_movie_not_found_falls_back(fake, settings):
 
 
 def test_refresh_episode_not_found_in_season(fake, settings):
-    """Series found but episode not in that season — falls back to library update."""
+    """Series found but episode not in that season: refreshes the series, not the whole library."""
     settings.jellyfin.series_library_ids = ["lib-shows"]
     settings.jellyfin.get.return_value = "immediate"
     fake.items = [make_series(id="s1", imdb_id="tt456")]
@@ -360,8 +363,175 @@ def test_refresh_episode_not_found_in_season(fake, settings):
 
     jellyfin_refresh_item(imdb_id="tt456", is_movie=False, season=1, episode=99)
 
-    # Episode 99 not found, falls back
-    assert fake.refresh_item_calls == ["lib-shows"]
+    assert fake.refresh_item_modes == [("s1", "Default", "Default")]
+
+
+def test_refresh_series_without_episode_number(fake, settings):
+    """Series found with no episode given: refreshes the series, not the whole library."""
+    settings.jellyfin.series_library_ids = ["lib-shows"]
+    settings.jellyfin.get.return_value = "immediate"
+    fake.items = [make_series(id="s1", imdb_id="tt456")]
+
+    jellyfin_refresh_item(imdb_id="tt456", is_movie=False)
+
+    assert fake.refresh_item_modes == [("s1", "Default", "Default")]
+
+
+def test_refresh_searches_with_year_from_database(fake, settings, monkeypatch):
+    """When callers omit year, it comes from Bazarr's database and narrows the query."""
+    settings.jellyfin.series_library_ids = ["lib-shows"]
+    settings.jellyfin.get.return_value = "immediate"
+    monkeypatch.setattr(
+        "jellyfin.operations._year_from_db", lambda *args, **kwargs: 2019
+    )
+    fake.items = [make_series(id="s1", imdb_id="tt456", year=2019)]
+    fake.episodes = {"s1": {2: [make_episode(id="ep7", index=7)]}}
+
+    jellyfin_refresh_item(imdb_id="tt456", is_movie=False, season=2, episode=7)
+
+    assert [c.get("years") for c in fake.get_items_calls] == ["2019"]
+    assert fake.refresh_item_modes == [("ep7", "Default", "Default")]
+
+
+def test_refresh_retries_without_year_when_years_differ(fake, settings, monkeypatch):
+    """When Jellyfin's production year differs from Bazarr's year, retry unfiltered."""
+    settings.jellyfin.series_library_ids = ["lib-shows"]
+    settings.jellyfin.get.return_value = "immediate"
+    monkeypatch.setattr(
+        "jellyfin.operations._year_from_db", lambda *args, **kwargs: 2019
+    )
+    fake.items = [make_series(id="s1", imdb_id="tt456", year=2020)]
+    fake.episodes = {"s1": {1: [make_episode(id="ep1", index=1)]}}
+
+    jellyfin_refresh_item(imdb_id="tt456", is_movie=False, season=1, episode=1)
+
+    assert [c.get("years") for c in fake.get_items_calls] == ["2019", None]
+    assert fake.refresh_item_modes == [("ep1", "Default", "Default")]
+
+
+def test_refresh_movie_retries_without_year_when_years_differ(fake, settings):
+    settings.jellyfin.movie_library_ids = ["lib-movies"]
+    settings.jellyfin.get.return_value = "immediate"
+    fake.items = [make_movie(id="m1", imdb_id="tt123", year=2021)]
+
+    jellyfin_refresh_item(imdb_id="tt123", is_movie=True, year=2020)
+
+    assert [c.get("years") for c in fake.get_items_calls] == ["2020", None]
+    assert fake.refresh_item_modes == [("m1", "ValidationOnly", "ValidationOnly")]
+
+
+def test_year_from_db_series(schema_session, monkeypatch):
+    import app.database as app_database
+    from app.database import TableShows
+    from jellyfin.operations import _year_from_db
+
+    monkeypatch.setattr(app_database, "database", schema_session)
+    schema_session.add(
+        TableShows(
+            path="/tv/a",
+            sonarrSeriesId=1,
+            title="A",
+            tvdbId=100,
+            imdbId="tt1",
+            year="2019",
+        )
+    )
+    schema_session.add(
+        TableShows(
+            path="/tv/b",
+            sonarrSeriesId=2,
+            title="B",
+            tvdbId=200,
+            imdbId="tt2",
+            year="2005",
+        )
+    )
+    schema_session.flush()
+
+    assert _year_from_db(False, tvdb_id=200) == 2005
+    assert _year_from_db(False, imdb_id="tt1") == 2019
+    assert _year_from_db(False, imdb_id="tt9") is None
+
+
+def test_year_from_db_movie(schema_session, monkeypatch):
+    import app.database as app_database
+    from app.database import TableMovies
+    from jellyfin.operations import _year_from_db
+
+    monkeypatch.setattr(app_database, "database", schema_session)
+    schema_session.add(
+        TableMovies(
+            path="/movies/a.mkv",
+            radarrId=1,
+            title="A",
+            tmdbId="555",
+            imdbId="tt5",
+            year="2012",
+        )
+    )
+    schema_session.flush()
+
+    assert _year_from_db(True, tmdb_id="555") == 2012
+    assert _year_from_db(True, imdb_id="tt5") == 2012
+
+
+def test_year_from_db_without_ids_does_not_match_null(schema_session, monkeypatch):
+    """Missing ids must not compile to IS NULL and match an unrelated row."""
+    import app.database as app_database
+    from app.database import TableShows
+    from jellyfin.operations import _year_from_db
+
+    monkeypatch.setattr(app_database, "database", schema_session)
+    schema_session.add(
+        TableShows(
+            path="/tv/a",
+            sonarrSeriesId=1,
+            title="A",
+            tvdbId=None,
+            imdbId=None,
+            year="1999",
+        )
+    )
+    schema_session.flush()
+
+    assert _year_from_db(False) is None
+    assert _year_from_db(True) is None
+
+
+def test_update_library_fills_missing_metadata_and_images(fake, settings):
+    """A library refresh can discover new items, so providers must run for them."""
+    jellyfin_update_library(fake, is_movie_library=True, library_ids=["lib-movies"])
+    assert fake.refresh_item_modes == [("lib-movies", "Default", "Default")]
+
+
+def test_update_sports_library_uses_default_modes(fake, settings):
+    settings.jellyfin.sports_library_ids = ["lib-sports"]
+    jellyfin_update_sports_library()
+    assert fake.refresh_item_modes == [("lib-sports", "Default", "Default")]
+
+
+def test_refresh_movie_stays_lightweight(fake, settings):
+    """A known movie item uses ValidationOnly for metadata and images."""
+    settings.jellyfin.movie_library_ids = ["lib-movies"]
+    settings.jellyfin.get.return_value = "immediate"
+    fake.items = [make_movie(id="m1", imdb_id="tt123")]
+
+    jellyfin_refresh_item(imdb_id="tt123", is_movie=True)
+
+    assert fake.refresh_item_modes == [("m1", "ValidationOnly", "ValidationOnly")]
+
+
+def test_refresh_falls_back_to_library_update_on_error(fake, settings):
+    """An unexpected error during lookup still reaches the library fallback."""
+    settings.jellyfin.series_library_ids = ["lib-shows"]
+    settings.jellyfin.get.return_value = "immediate"
+
+    with patch(
+        "jellyfin.operations._find_item", side_effect=RuntimeError("lookup failed")
+    ):
+        jellyfin_refresh_item(imdb_id="tt123", is_movie=False)
+
+    assert fake.refresh_item_modes == [("lib-shows", "Default", "Default")]
 
 
 def test_update_library_refreshes_each_configured(fake, settings):
@@ -390,6 +560,11 @@ def test_refresh_all_success_counts(fake, settings):
     assert result["series_refreshed"] == 1
     assert "error_code" not in result
     assert fake.refresh_item_calls == ["m1", "m2", "s1"]
+    assert fake.refresh_item_modes == [
+        ("m1", "Default", "Default"),
+        ("m2", "Default", "Default"),
+        ("s1", "Default", "Default"),
+    ]
 
 
 def test_refresh_all_no_libraries_configured(settings):
@@ -434,10 +609,10 @@ def test_refresh_all_partial_success(fake, settings):
 
     real_refresh = fake.refresh_item
 
-    def flaky(item_id):
+    def flaky(item_id, *args, **kwargs):
         if item_id == "bad":
             raise RuntimeError("upstream Jellyfin returned 500")
-        real_refresh(item_id)
+        real_refresh(item_id, *args, **kwargs)
 
     fake.refresh_item = flaky
 
@@ -469,6 +644,7 @@ def test_refresh_episode_async_falls_back_to_item_when_series_path_missing(
     # so Jellyfin re-reads metadata for that series.
     assert fake.report_media_updated_calls == []
     assert fake.refresh_item_calls == ["s1"]
+    assert fake.refresh_item_modes == [("s1", "Default", "Default")]
 
 
 def test_redact_strips_override_apikey_when_test_connection_fails(settings):

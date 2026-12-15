@@ -74,8 +74,35 @@ def test_refresh_item(mock_post, client):
     mock_post.return_value = MagicMock()
     valid_id = "abcdef0123456789abcdef0123456789"  # 32-char hex GUID shape
     client.refresh_item(valid_id)
-    mock_post.assert_called_once()
-    assert f"/Items/{valid_id}/Refresh" in mock_post.call_args[0][0]
+    mock_post.assert_called_once_with(
+        f"/Items/{valid_id}/Refresh",
+        params={
+            "metadataRefreshMode": "ValidationOnly",
+            "imageRefreshMode": "ValidationOnly",
+            "replaceAllMetadata": "false",
+            "replaceAllImages": "false",
+        },
+    )
+
+
+@patch.object(JellyfinClient, "post")
+def test_refresh_item_accepts_explicit_refresh_modes(mock_post, client):
+    mock_post.return_value = MagicMock()
+    valid_id = "abcdef0123456789abcdef0123456789"
+    client.refresh_item(
+        valid_id,
+        metadata_refresh_mode="Default",
+        image_refresh_mode="Default",
+    )
+    mock_post.assert_called_once_with(
+        f"/Items/{valid_id}/Refresh",
+        params={
+            "metadataRefreshMode": "Default",
+            "imageRefreshMode": "Default",
+            "replaceAllMetadata": "false",
+            "replaceAllImages": "false",
+        },
+    )
 
 
 @pytest.mark.parametrize(

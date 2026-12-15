@@ -142,7 +142,11 @@ def jellyfin_refresh_all_libraries() -> dict:
         result[key_total] = len(ids)
         for library_id in ids:
             try:
-                client.refresh_item(library_id)
+                client.refresh_item(
+                    library_id,
+                    metadata_refresh_mode="Default",
+                    image_refresh_mode="Default",
+                )
                 result[key_done] += 1
             except Exception as e:
                 logger.error(
@@ -284,6 +288,23 @@ def _find_item(
             logger.debug(f"Error searching library {library_id}: {_redact(e)}")  # noqa: G004
             continue
 
+    if year:
+        # Jellyfin's production year can differ from the year Bazarr knows:
+        # retry without the filter.
+        logger.debug(
+            f"No match with year {year}, searching again without the year filter"  # noqa: G004
+        )
+        return _find_item(
+            client,
+            is_movie,
+            library_ids,
+            imdb_id=imdb_id,
+            tmdb_id=tmdb_id,
+            tvdb_id=tvdb_id,
+            title=title,
+            year=None,
+        )
+
     return None
 
 
@@ -302,6 +323,33 @@ def _find_episode(
         )
 
     return None
+
+
+def _year_from_db(
+    is_movie: bool,
+    imdb_id: str = None,
+    tmdb_id: str = None,
+    tvdb_id: int = None,
+) -> int | None:
+    """Year of the movie or series from Bazarr's database, None if unknown."""
+    try:
+        from app.database import TableMovies, TableShows, database, select
+
+        table = TableMovies if is_movie else TableShows
+        if is_movie and tmdb_id:
+            cond = TableMovies.tmdbId == str(tmdb_id)
+        elif not is_movie and tvdb_id:
+            cond = TableShows.tvdbId == tvdb_id
+        elif imdb_id:
+            cond = table.imdbId == imdb_id
+        else:
+            # Comparing with None would compile to IS NULL and match an unrelated row.
+            return None
+        row = database.execute(select(table.year).where(cond)).first()
+        return int(str(row[0])[:4]) if row and row[0] else None
+    except Exception as e:
+        logger.debug(f"Could not read the year from the database: {e}")  # noqa: G004
+        return None
 
 
 def jellyfin_refresh_item(
@@ -345,6 +393,12 @@ def jellyfin_refresh_item(
 
         immediate = settings.jellyfin.get("refresh_method", "immediate") == "immediate"
 
+        # Without a year filter Jellyfin may return the whole library with
+        # provider ids on only a few items, so the id match misses. Callers
+        # may omit year: use the database when available.
+        if not year:
+            year = _year_from_db(is_movie, imdb_id, tmdb_id, tvdb_id)
+
         if is_movie:
             item = _find_item(
                 client,
@@ -373,32 +427,57 @@ def jellyfin_refresh_item(
                 title=title,
                 year=year,
             )
-            if series and season is not None and episode is not None:
-                if immediate:
-                    episode_id = _find_episode(client, series["Id"], season, episode)
-                    if episode_id:
-                        client.refresh_item(episode_id)
-                        logger.info(
-                            f"Refreshed episode in Jellyfin (immediate): "  # noqa: G004
-                            f"S{season:02d}E{episode:02d}"
-                        )
-                        return
-                else:
-                    # Pass item_id alongside path so _refresh_or_report can
-                    # fall back to a series-level metadata refresh when
-                    # Jellyfin returns a series match with no Path (some
-                    # libraries / API-key permissions strip Path). Without
-                    # the fallback the async branch silently no-ops and the
-                    # episode never gets a refresh nudge.
-                    _refresh_or_report(
-                        client, immediate, item_id=series["Id"], path=series.get("Path")
+            if series and immediate:
+                # A found series is never given up for a full library update:
+                # refresh the episode, or the whole series when the episode
+                # cannot be matched. "Default" picks up new external subtitles.
+                episode_id = (
+                    _find_episode(client, series["Id"], int(season), int(episode))
+                    if season is not None and episode is not None
+                    else None
+                )
+                if episode_id:
+                    client.refresh_item(
+                        episode_id,
+                        metadata_refresh_mode="Default",
+                        image_refresh_mode="Default",
                     )
                     logger.info(
-                        f"Reported series update to Jellyfin (async): "  # noqa: G004
-                        f"{series.get('Path') or series['Id']} "
-                        f"S{season:02d}E{episode:02d}"
+                        f"Refreshed episode in Jellyfin (immediate): "  # noqa: G004
+                        f"S{int(season):02d}E{int(episode):02d}"
                     )
-                    return
+                else:
+                    client.refresh_item(
+                        series["Id"],
+                        metadata_refresh_mode="Default",
+                        image_refresh_mode="Default",
+                    )
+                    logger.info(
+                        f"Episode not matched, refreshed the series in Jellyfin: "  # noqa: G004
+                        f"{series.get('Path') or series['Id']}"
+                    )
+                return
+            if series and season is not None and episode is not None:
+                # Pass item_id alongside path so _refresh_or_report can
+                # fall back to a series-level metadata refresh when
+                # Jellyfin returns a series match with no Path (some
+                # libraries / API-key permissions strip Path). Without
+                # the fallback the async branch silently no-ops and the
+                # episode never gets a refresh nudge.
+                _refresh_or_report(
+                    client,
+                    immediate,
+                    item_id=series["Id"],
+                    path=series.get("Path"),
+                    metadata_refresh_mode="Default",
+                    image_refresh_mode="Default",
+                )
+                logger.info(
+                    f"Reported series update to Jellyfin (async): "  # noqa: G004
+                    f"{series.get('Path') or series['Id']} "
+                    f"S{int(season):02d}E{int(episode):02d}"
+                )
+                return
 
         # Fallback: full library update
         logger.warning(
@@ -418,15 +497,28 @@ def jellyfin_refresh_item(
 
 
 def _refresh_or_report(
-    client: JellyfinClient, immediate: bool, item_id: str = None, path: str = None
+    client: JellyfinClient,
+    immediate: bool,
+    item_id: str = None,
+    path: str = None,
+    metadata_refresh_mode: str = "ValidationOnly",
+    image_refresh_mode: str = "ValidationOnly",
 ) -> None:
     """Execute the appropriate refresh method based on user setting."""
     if immediate and item_id:
-        client.refresh_item(item_id)
+        client.refresh_item(
+            item_id,
+            metadata_refresh_mode=metadata_refresh_mode,
+            image_refresh_mode=image_refresh_mode,
+        )
     elif path:
         client.report_media_updated(path)
     elif item_id:
-        client.refresh_item(item_id)
+        client.refresh_item(
+            item_id,
+            metadata_refresh_mode=metadata_refresh_mode,
+            image_refresh_mode=image_refresh_mode,
+        )
 
 
 def jellyfin_update_library(
@@ -436,7 +528,7 @@ def jellyfin_update_library(
 ) -> None:
     """
     Trigger a library refresh for configured libraries of the given type.
-    Uses POST /Library/Media/Updated with library paths for a directory rescan.
+    Uses POST /Items/{libraryId}/Refresh to fill missing metadata and images.
     """
     try:
         if client is None:
@@ -462,7 +554,13 @@ def jellyfin_update_library(
                 continue
 
             try:
-                client.refresh_item(library_id)
+                # A library refresh can discover new items. ValidationOnly would
+                # create them without running metadata or image providers.
+                client.refresh_item(
+                    library_id,
+                    metadata_refresh_mode="Default",
+                    image_refresh_mode="Default",
+                )
                 logger.info(f"Triggered refresh for Jellyfin library: {library_id}")  # noqa: G004
                 updated_count += 1
             except Exception as e:
@@ -507,7 +605,11 @@ def jellyfin_update_sports_library() -> None:
     updated_count = 0
     for library_id in library_ids:
         try:
-            client.refresh_item(library_id)
+            client.refresh_item(
+                library_id,
+                metadata_refresh_mode="Default",
+                image_refresh_mode="Default",
+            )
             logger.info(f"Triggered refresh for Jellyfin sports library: {library_id}")  # noqa: G004
             updated_count += 1
         except Exception as e:
