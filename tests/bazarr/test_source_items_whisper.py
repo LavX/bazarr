@@ -396,7 +396,7 @@ def test_source_item_whisper_endpoint_validates_and_queues(
     arr_library.execute(
         repository.Sources.update()
         .where(repository.Sources.c.id == source.source_id)
-        .values(enabled=False)
+        .values(enabled=0)
     )
     arr_library.commit()
     r = client.post(
@@ -408,7 +408,7 @@ def test_source_item_whisper_endpoint_validates_and_queues(
     arr_library.execute(
         repository.Sources.update()
         .where(repository.Sources.c.id == source.source_id)
-        .values(enabled=True)
+        .values(enabled=1)
     )
     arr_library.commit()
 

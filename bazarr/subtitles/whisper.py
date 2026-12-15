@@ -180,6 +180,7 @@ class WhisperSubtitle(Subtitle):
         self._id = subtitle_id or f"whisperai-{digest}"
         self.release_info = "WhisperAI"
         self.arr_instance_id = None
+        self.source_context: object | None = None
         self.score = score
         self.matches = {"hash"}
 
@@ -482,8 +483,8 @@ def _resolve_whisper_queue_target(
         row, error = _lookup_episode(
             series_id, episode_id, arr_instance_id=arr_instance_id
         )
-        if error:
-            return None, None, error
+        if error or row is None:
+            return None, None, error or ("Episode not found", 404)
         label = (
             f"{row.title} - S{row.season:02d}E{row.episode:02d} - {row.episodeTitle}"
         )
@@ -491,8 +492,8 @@ def _resolve_whisper_queue_target(
 
     if media_type == "movie":
         row, error = _lookup_movie(radarr_id, arr_instance_id=arr_instance_id)
-        if error:
-            return None, None, error
+        if error or row is None:
+            return None, None, error or ("Movie not found", 404)
         label = f"{row.title} ({row.year})" if row.year else row.title
         return label, row.arr_instance_id, None
 
