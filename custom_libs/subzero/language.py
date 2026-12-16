@@ -85,9 +85,49 @@ def wrap_forced(f):
     return inner
 
 
+# Official IANA BCP-47 UN M.49 macro-geographical region subtags (RFC 5646).
+# Restricting normalization and filename stripping to registered M.49 region
+# codes prevents arbitrary 3-digit suffixes (such as ".en-123.srt") from being
+# treated as valid language tags.
+VALID_M49_REGION_CODES = frozenset(
+    {
+        "001",  # World
+        "002",  # Africa
+        "003",  # North America
+        "005",  # South America
+        "009",  # Oceania
+        "011",  # Western Africa
+        "013",  # Central America
+        "014",  # Eastern Africa
+        "015",  # Northern Africa
+        "017",  # Middle Africa
+        "018",  # Southern Africa
+        "019",  # Americas
+        "021",  # Northern America
+        "029",  # Caribbean
+        "030",  # Eastern Asia
+        "034",  # Southern Asia
+        "035",  # South-Eastern Asia
+        "039",  # Southern Europe
+        "053",  # Australia and New Zealand
+        "054",  # Melanesia
+        "057",  # Micronesia
+        "061",  # Polynesia
+        "142",  # Asia
+        "143",  # Central Asia
+        "145",  # Western Asia
+        "150",  # Europe
+        "151",  # Eastern Europe
+        "154",  # Northern Europe
+        "155",  # Western Europe
+        "202",  # Sub-Saharan Africa
+        "419",  # Latin America and the Caribbean
+    }
+)
+
 # UN M.49 numeric region codes (e.g. "419" for Latin America in "es-419") are valid BCP-47 subtags,
 # but babelfish reads a 3-digit subtag as a script and rejects it. Codes listed here are rewritten to the
-# ISO 3166-1 alpha-2 country Bazarr uses for that region. Codes not listed fall back to the base language.
+# ISO 3166-1 alpha-2 country Bazarr uses for that region. Other valid M.49 codes fall back to the base language.
 M49_REGION_TO_COUNTRY = {
     "419": "MX",  # Latin America -> Spanish (Latino), which Bazarr maps to Mexico
 }
@@ -99,11 +139,22 @@ M49_REGION_FOR_COUNTRY = {
 _M49_TAG_RE = re.compile(r"^([a-z]{2,3})-(\d{3})$")
 
 
+def is_m49_language_tag(tag: str) -> bool:
+    """Return True if *tag* is a known language code paired with a registered UN M.49 region."""
+    match = _M49_TAG_RE.match(tag.lower())
+    if match is None:
+        return False
+
+    language, region = match.groups()
+    return language in FULL_LANGUAGE_LIST and region in VALID_M49_REGION_CODES
+
+
 def _normalize_m49_region(ietf: str) -> str:
     """Rewrite a BCP-47 tag that carries a UN M.49 numeric region into a form babelfish can parse.
 
     :param str ietf: BCP-47 language tag, e.g. ``es-419`` or ``en-001``.
-    :return: the tag with a mapped ISO alpha-2 region, or the base language when the region is unmapped.
+    :return: the tag with a mapped ISO alpha-2 region, the base language for other valid M.49 regions,
+        or the unchanged tag when the numeric subtag is not a registered UN M.49 region.
     :rtype: str
     """
     match = _M49_TAG_RE.match(ietf.lower())
@@ -111,6 +162,9 @@ def _normalize_m49_region(ietf: str) -> str:
         return ietf
 
     language, region = match.groups()
+    if region not in VALID_M49_REGION_CODES:
+        return ietf
+
     country = M49_REGION_TO_COUNTRY.get(region)
     return f"{language}-{country}" if country else language
 
@@ -218,4 +272,4 @@ class Language(Language_):
         return Language(*Language_.fromalpha3b(s).__getstate__())
 
 
-ENDSWITH_LANGUAGECODE_RE = re.compile(r"\.([^-.]{2,3})(?:-[A-Za-z0-9]{2,})?$")
+ENDSWITH_LANGUAGECODE_RE = re.compile(r"\.([^-.]{2,3})(?:-[A-Za-z]{2,})?$")

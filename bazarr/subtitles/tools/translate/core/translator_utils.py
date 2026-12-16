@@ -97,7 +97,7 @@ def translated_destination_path(video_path, to_lang, forced, hi):
         extension=".srt",
         forced_tag=forced,
         hi_tag=hi,
-        m49_language_tag=settings.general.use_m49_language_tag,
+        m49_language_tag=bool(getattr(settings.general, "use_m49_language_tag", False)),
     )
 
     # Resolved as a write target, not a lookup: the file does not exist yet on a

@@ -467,7 +467,7 @@ def _format_enhanced_notification(media_title, message, links=()):
 def _send(providers, media_variables, media_title, message, links=()):
     asset = AppriseAsset(async_mode=False)
     apobj = Apprise(asset=asset)
-    enhanced_enabled = bool(settings.general.enhanced_notifications)
+    enhanced_enabled = bool(getattr(settings.general, "enhanced_notifications", False))
     enhanced = Apprise(asset=asset) if enhanced_enabled else None
 
     has_legacy = False

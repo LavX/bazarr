@@ -319,7 +319,7 @@ def _save_and_process(video, subtitles, episode, video_path, language, audio_lan
             saved = save_subtitles(path, subtitles,
                                    single=settings.general.single_language,
                                    tags=None,
-                                   m49_language_tag=settings.general.use_m49_language_tag,
+                                   m49_language_tag=bool(getattr(settings.general, "use_m49_language_tag", False)),
                                    directory=fld,
                                    chmod=chmod,
                                    formats=subtitle_formats,

@@ -44,7 +44,9 @@ def validate_lapse_url(url):
 
 def lapse_availability(url=None, path=None):
     """Return non-blocking availability info for the LAPSE sync engine."""
-    configured_url = (settings.subsync.lapse_url if url is None else url) or ""
+    configured_url = (
+        getattr(settings.subsync, "lapse_url", "") if url is None else url
+    ) or ""
     configured_url = str(configured_url).strip()
     if configured_url:
         try:
@@ -63,7 +65,9 @@ def lapse_availability(url=None, path=None):
             "reason": "",
         }
 
-    configured_path = (settings.subsync.lapse_path if path is None else path) or ""
+    configured_path = (
+        getattr(settings.subsync, "lapse_path", "") if path is None else path
+    ) or ""
     configured_path = str(configured_path).strip()
     exe = which(configured_path or "lapse")
     if exe:
@@ -481,10 +485,14 @@ def run_lapse(
 ):
     """Run LAPSE locally or against a remote LAPSE service and normalize the result."""
     effective_timeout = LAPSE_TIMEOUT if timeout is None else timeout
-    configured_url = (settings.subsync.lapse_url if url is None else url) or ""
+    configured_url = (
+        getattr(settings.subsync, "lapse_url", "") if url is None else url
+    ) or ""
     configured_url = str(configured_url).strip()
 
-    configured_path = (settings.subsync.lapse_path if path is None else path) or ""
+    configured_path = (
+        getattr(settings.subsync, "lapse_path", "") if path is None else path
+    ) or ""
     configured_path = str(configured_path).strip()
 
     # LAPSE only writes an output when it is sure; never pick up a stale file.

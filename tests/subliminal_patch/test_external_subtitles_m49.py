@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 import pytest
+from babelfish.exceptions import LanguageError
 
 from subliminal_patch import core
 from subzero.language import Language
@@ -53,6 +54,8 @@ def test_fromietf_preserves_forced_modifier_with_m49_region() -> None:
         ("movie.1080p", "movie.1080p"),
         ("movie.2024", "movie.2024"),
         ("show.01-123", "show.01-123"),
+        ("movie.en-123", "movie.en-123"),
+        ("movie.es-999", "movie.es-999"),
     ],
 )
 def test_external_subtitle_base_strips_m49_and_keeps_non_language_suffixes(
@@ -105,3 +108,19 @@ def test_scanner_still_parses_plain_and_country_codes(tmp_path) -> None:
     assert found["movie.pt-BR.srt"] is not None
     assert found["movie.pt-BR.srt"].alpha3 == "por"
     assert str(found["movie.pt-BR.srt"].country) == "BR"
+
+
+@pytest.mark.parametrize("ietf", ["en-123", "es-999", "fr-777"])
+def test_fromietf_rejects_unregistered_numeric_regions(ietf: str) -> None:
+    with pytest.raises((LanguageError, ValueError)):
+        Language.fromietf(ietf)
+
+
+def test_scanner_ignores_unregistered_numeric_region_tags(tmp_path) -> None:
+    video = tmp_path / "movie.mkv"
+    video.write_text("", encoding="utf-8")
+    _touch(tmp_path, "movie.en-123.srt")
+
+    found = core.search_external_subtitles_in_directory(str(video))
+
+    assert "movie.en-123.srt" not in found
