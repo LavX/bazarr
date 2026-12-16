@@ -21,6 +21,8 @@ from app.database import (
     select,
 )
 from app.event_handler import event_stream
+from app.host_policy import trusted_proxy_error
+from app.proxy_monitor import reset_scheme_mismatch_count
 from app.config import (
     save_settings,
     get_settings,
@@ -279,6 +281,14 @@ class SystemSettings(Resource):
             and not password_confirmation_live()
         ):
             return password_confirm_refusal()
+        trusted_proxy_updated = False
+        for key in request.form.keys():
+            if key.lower() == "settings-general-trusted_proxy":
+                trusted_proxy_updated = True
+                for trusted_proxy in request.form.getlist(key):
+                    proxy_error = trusted_proxy_error(trusted_proxy)
+                    if proxy_error:
+                        return proxy_error, 400
         try:
             validate_metadata_settings(
                 list(zip(request.form.keys(), request.form.listvalues()))
@@ -328,6 +338,9 @@ class SystemSettings(Resource):
             refresh_error = error
         else:
             refresh_error = None
+
+        if trusted_proxy_updated:
+            reset_scheme_mismatch_count()
 
         _write_settings_rows(enabled_languages, profiles, notifications)
         applied = _after_settings_rows(enabled_languages, profiles)

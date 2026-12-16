@@ -302,23 +302,19 @@ def test_the_approval_form_accepts_only_names_the_allowlist_can_match():
         # The configured address, and the star.
         ("172.18.0.5", "172.18.0.5", True),
         ("172.18.0.9", "172.18.0.5", False),
-        # A mapped IPv6 form is a different peer at the backend, whose
-        # forwarded-header middleware compares the peer against the setting
-        # exactly as written, so it is one here too: one spelling of the setting
-        # works at both layers, or neither layer trusts it.
-        ("::ffff:172.18.0.5", "172.18.0.5", False),
+        # A mapped IPv6 form matches its IPv4 equivalent at both layers.
+        ("::ffff:172.18.0.5", "172.18.0.5", True),
+        ("::ffff:172.18.0.5", "172.16.0.0/12", True),
         ("10.0.0.9", "*", True),
-        ("proxy.local", "proxy.local", True),
-        ("proxy.local", "proxy.other", False),
         (None, "*", False),
         ("127.0.0.1", "localhost", False),
-        # Only the forms the backend accepts: a network or a list matches nobody
-        # here, exactly as it does not at the backend, where waitress compares
-        # the peer against the value.
-        ("10.0.0.9", "10.0.0.0/8", False),
+        # CIDR networks and comma-separated lists match consistently across both layers.
+        ("10.0.0.9", "10.0.0.0/8", True),
         ("10.0.0.9", "192.168.0.0/16", False),
-        ("10.0.0.9", "10.0.0.8, 10.0.0.9", False),
+        ("10.0.0.9", "10.0.0.8, 10.0.0.9", True),
         ("10.0.0.9", "10.0.0.8, 10.0.0.7", False),
+        ("::1", "127.0.0.1, ::1", True),
+        ("2001:db8::42", "2001:db8::/32", True),
     ],
 )
 def test_a_peer_may_name_the_client_hostname_only_as_configured(

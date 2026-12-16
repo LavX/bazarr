@@ -20,7 +20,14 @@ import tempfile
 import threading
 import time
 from collections import OrderedDict
-from ipaddress import ip_address
+from ipaddress import (
+    IPv4Address,
+    IPv4Network,
+    IPv6Address,
+    IPv6Network,
+    ip_address,
+    ip_network,
+)
 from pathlib import Path
 
 # The environment variable that carries extra allowed hosts, comma-separated,
@@ -1570,63 +1577,161 @@ def is_approvable_host(host):
     return bool(_APPROVABLE_HOSTNAME.match(host))
 
 
+IPAddress = IPv4Address | IPv6Address
+IPNetwork = IPv4Network | IPv6Network
+
+
+def _iter_trusted_proxy_tokens(value):
+    """Expand a trusted_proxy string or sequence into stripped non-empty tokens."""
+    if value is None:
+        return []
+    raw_items = value if isinstance(value, (list, tuple, set)) else [value]
+    tokens = []
+    for item in raw_items:
+        text = str(item or "").strip()
+        if not text:
+            continue
+        for part in text.split(","):
+            candidate = part.strip()
+            if candidate:
+                tokens.append(candidate)
+    return tokens
+
+
+def parse_proxy_address(value):
+    """Parse an IP address from ``REMOTE_ADDR`` or an ``X-Forwarded-For`` hop.
+
+    Optional brackets around an IPv6 literal are stripped, and IPv4-mapped IPv6
+    addresses (``::ffff:10.0.0.1``) are normalized to IPv4 so they match IPv4
+    addresses and CIDRs consistently across layers.
+    """
+    if not value:
+        return None
+    text = str(value).strip().strip("[]")
+    if not text:
+        return None
+    try:
+        address = ip_address(text)
+    except ValueError:
+        return None
+    if isinstance(address, IPv6Address) and address.ipv4_mapped is not None:
+        return address.ipv4_mapped
+    return address
+
+
+def trusted_proxy_error(value):
+    """Validate one or more trusted proxy entries (single string or sequence).
+
+    Each comma-separated entry must be an IP address, a CIDR network such as
+    ``172.17.0.0/16``, or ``*``. Blank entries are ignored. Returns ``None``
+    when valid, or an error message naming the first invalid entry.
+    """
+    for candidate in _iter_trusted_proxy_tokens(value):
+        if candidate == "*":
+            continue
+        try:
+            ip_network(candidate, strict=False)
+        except ValueError:
+            return (
+                f'"{candidate}" is not an IP address, a CIDR network such as '
+                '172.17.0.0/16, or "*".'
+            )
+    return None
+
+
 def normalize_trusted_proxy(value, *, default="127.0.0.1"):
     """Normalize ``general.trusted_proxy`` from Bazarr+ and upstream 1.6+ configs.
 
-    Upstream Bazarr stores ``general.trusted_proxy`` as a YAML list defaulting
-    to ``[]``, whereas Bazarr+ uses a single string defaulting to ``127.0.0.1``
-    so the in-container supervisor loopback hop is trusted. Coercing ``[]``
-    with ``str()`` would yield ``"[]"``, which matches no peer and breaks
-    forwarded headers and same-origin Socket.IO checks in Docker.
+    Accepts a comma-separated string of IP addresses and CIDR networks, a YAML
+    list of entries, a single address, ``*``, or an empty string.
 
     An explicit empty string ``""`` stays empty (trust nobody). An absent
     value (``None``), an empty list (``[]``), or a previously stringified
-    empty list (``"[]"``) falls back to ``default``. A non-empty list reduces
-    to ``"*"`` if present or its first non-empty address.
+    empty list (``"[]"``) falls back to ``default`` (``127.0.0.1`` so the
+    in-container supervisor loopback hop stays trusted). If ``*`` is among the
+    entries it reduces to ``"*"``; otherwise entries are deduplicated in order
+    and joined with commas.
     """
     if value is None:
         return default
     if isinstance(value, (list, tuple)):
-        entries = [str(item).strip() for item in value if str(item or "").strip()]
+        entries = _iter_trusted_proxy_tokens(value)
         if not entries:
             return default
         if "*" in entries:
             return "*"
-        if len(entries) > 1:
-            logging.warning(
-                "general.trusted_proxy lists %d addresses; only the first address is trusted. "
-                "Set a single address or '*'.",
-                len(entries),
-            )
-        return entries[0]
+        return ",".join(dict.fromkeys(entries))
     text = str(value).strip()
     if text == "[]":
         return default
-    return text
+    if not text:
+        return ""
+    entries = _iter_trusted_proxy_tokens(text)
+    if not entries:
+        return ""
+    if "*" in entries:
+        return "*"
+    return ",".join(dict.fromkeys(entries))
+
+
+def parse_trusted_proxies(value, *, default="127.0.0.1"):
+    """Parse ``general.trusted_proxy`` into ``(trust_any, networks)``.
+
+    Invalid entries are logged and skipped rather than breaking request
+    handling. Single-host IPv4-mapped IPv6 entries are normalized to IPv4
+    ``/32`` networks so they match normalized peer addresses.
+    """
+    spec = normalize_trusted_proxy(value, default=default)
+    if not spec:
+        return False, []
+    if spec == "*":
+        return True, []
+    networks = []
+    for candidate in _iter_trusted_proxy_tokens(spec):
+        if candidate == "*":
+            return True, []
+        try:
+            network = ip_network(candidate, strict=False)
+        except ValueError:
+            logging.error(
+                'Ignoring invalid general.trusted_proxy entry "%s"', candidate
+            )
+            continue
+        if (
+            isinstance(network, IPv6Network)
+            and network.prefixlen == 128
+            and network.network_address.ipv4_mapped is not None
+        ):
+            network = ip_network(network.network_address.ipv4_mapped)
+        networks.append(network)
+    return False, networks
+
+
+def is_trusted_proxy_address(address, trust_any, networks):
+    """Return True when a parsed IP address is trusted under the parsed rules."""
+    if trust_any:
+        return True
+    if address is None:
+        return False
+    return any(address in network for network in networks)
 
 
 def peer_is_trusted_proxy(remote, trusted_proxy=None):
-    """Whether a peer address may name the hostname the client arrived for.
+    """Whether a peer address belongs to ``general.trusted_proxy``.
 
-    One canonical comparison, the one the backend's forwarded-header
-    middleware applies: a lone ``*`` names every address, and any other
-    value is compared with the peer exactly as written (waitress compares
-    ``remote_peer == trusted_proxy``). A mapped IPv6 form of a configured
-    IPv4 address is therefore a different peer here exactly as it is there,
-    so one spelling of the setting works at both layers or neither trusts
-    it. The setting's default applies when it is absent; an explicitly empty
-    setting trusts nobody. Anything that is not one address (a
-    comma-separated list, a network range) matches no one here, exactly as
-    it does not at the backend.
+    Shared by both the backend's forwarded-header middleware and the Docker
+    supervisor so both layers trust the exact same IPs, CIDR networks, and
+    wildcard rule. The setting's default applies when it is absent (``None``);
+    an explicitly empty string trusts nobody.
     """
     if not remote:
         return False
-    spec = normalize_trusted_proxy(trusted_proxy)
-    if not spec or spec.count(","):
-        return False
-    if spec == "*":
+    trust_any, networks = parse_trusted_proxies(trusted_proxy)
+    if trust_any:
         return True
-    return str(remote) == spec
+    if not networks:
+        return False
+    return is_trusted_proxy_address(parse_proxy_address(remote), False, networks)
 
 
 class BoundedRefusalRecorder:
