@@ -39,10 +39,9 @@ class HubWorkerSubtitle(Subtitle):
     provider_name = "providerhub"
     hash_verifiable = False
     hearing_impaired_verifiable = False
-    # Served through the distribution hub. Under a forced hearing-impaired
-    # request, the host keeps this candidate only when the worker flags it as
-    # hearing-impaired (see download_best_subtitles in
-    # custom_libs/subliminal_patch/core.py).
+    # Served through the distribution hub. Under forced hearing-impaired or
+    # forced-subtitle requests, the host keeps this candidate only when the
+    # worker explicitly flags it accordingly (see custom_libs/subliminal_patch/core.py).
     hub_proxy = True
 
     def __init__(
@@ -140,7 +139,7 @@ def language_from_payload(payload: dict[str, Any]):
     script = payload.get("script")
     kwargs = {
         "hi": payload.get("hi") is True,
-        "forced": bool(payload.get("forced", False)),
+        "forced": payload.get("forced") is True,
     }
     if isinstance(script, str) and re.fullmatch(r"[A-Za-z]{4}", script):
         kwargs["script"] = script.title()

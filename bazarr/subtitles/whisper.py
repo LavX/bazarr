@@ -490,6 +490,8 @@ def whisper_fallback_subtitle(
     on_progress=None,
 ):
     """Automatic WhisperAI fallback using the Plugin Hub transcriber plugin."""
+    if getattr(target_language, "forced", False):
+        return []
     from . import whisper_runtime
 
     availability = whisper_runtime.whisper_availability()

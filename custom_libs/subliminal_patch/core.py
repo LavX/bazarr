@@ -432,13 +432,31 @@ class _LanguageEquals(list):
         logger.debug("New set: %s items", len(new_items))
         return new_items
 
+    def _match_forced(self, language):
+        unforced = Language.rebuild(language, forced=False)
+        for from_, to_ in self:
+            if not from_.forced and not to_.forced and from_ == unforced:
+                return Language.rebuild(to_, forced=True)
+        if not language.hi:
+            return None
+        base = Language.rebuild(language, forced=False, hi=False)
+        for from_, to_ in self:
+            if not from_.forced and not to_.forced and not from_.hi and not to_.hi and from_ == base:
+                return Language.rebuild(to_, forced=True, hi=True)
+        return None
+
     def update_subtitle(self, subtitle):
-        for equals in self:
-            from_, to_ = equals
+        for from_, to_ in self:
             if from_ == subtitle.language:
                 logger.debug("Updating language for %r (to %r)", subtitle, to_)
                 subtitle.language = to_
-                break
+                return
+
+        if isinstance(subtitle.language, Language) and subtitle.language.forced:
+            updated = self._match_forced(subtitle.language)
+            if updated is not None:
+                logger.debug("Updating language for %r (to %r)", subtitle, updated)
+                subtitle.language = updated
 
 
 class ProviderExcludedError(KeyError):
@@ -655,25 +673,110 @@ def _accepts_unlocated_episode(provider, provider_class, video):
     return provider in _UNLOCATED_EPISODE_FILE_SEARCH
 
 
-def _hub_search_languages(provider_class, languages):
-    """Return the languages to request from a provider.
+def _language_forced_key(language):
+    """Return ``(basename, forced)`` for subzero and plain babelfish languages."""
+    return (
+        getattr(language, "basename", str(language)),
+        bool(getattr(language, "forced", False)),
+    )
 
-    Hub manifests cannot declare hearing-impaired variants, so a hearing-impaired request never
-    matches the languages a hub provider lists. For a hub provider, such a request is searched as
-    its base language unless the provider lists that exact variant. The candidates the worker
-    returns keep the hearing-impaired flag the worker reports. Any other provider gets the same
-    set back, and the caller's set is never changed.
+
+def _hub_candidate_fails_forced(subtitle, is_forced):
+    """Whether a candidate fails strict forced-flag verification.
+
+    For forced requests, Provider Hub candidates are kept only when both the
+    parsed language carries ``forced=True`` and the worker explicitly reported
+    ``forced: True`` (when ``_reported_forced`` is present). For non-forced
+    requests, any candidate explicitly reported as forced is rejected.
+    """
+    if not is_forced:
+        return getattr(subtitle, "_reported_forced", None) is True
+    if not getattr(subtitle, "hub_proxy", False):
+        return False
+    if getattr(subtitle.language, "forced", False) is not True:
+        return True
+    return hasattr(subtitle, "_reported_forced") and subtitle._reported_forced is not True
+
+
+def _subtitle_matches_requested_languages(subtitle, languages):
+    """Return True if *subtitle* matches a requested ``(basename, forced)`` pair."""
+    requested = {_language_forced_key(lang) for lang in languages}
+    sub_key = _language_forced_key(subtitle.language)
+    if sub_key not in requested:
+        return False
+    return not _hub_candidate_fails_forced(subtitle, sub_key[1])
+
+
+def _hub_match_language(listed, lang, supported=None):
+    """Return the provider-listed language variant used to check hub support for *lang*."""
+    candidates = supported if supported is not None else listed
+    if lang in candidates:
+        return lang
+    forced = bool(getattr(lang, "forced", False))
+    hearing_impaired = bool(getattr(lang, "hi", False) or getattr(lang, "hearing_impaired", False))
+    if forced and hearing_impaired:
+        without_hi = Language.rebuild(lang, hi=False)
+        if without_hi in candidates:
+            return without_hi
+        without_forced = Language.rebuild(lang, forced=False)
+        if without_forced in candidates:
+            return without_forced
+        return Language.rebuild(lang, hi=False, forced=False)
+    if forced:
+        return Language.rebuild(lang, forced=False)
+    if hearing_impaired:
+        return Language.rebuild(lang, hi=False)
+    return lang
+
+
+def _hub_search_languages(provider_class, languages, supported=None):
+    """Return the languages to match against a provider's declared language set.
+
+    Hub manifests declare base language codes only, without hearing-impaired or forced variants,
+    so a hearing-impaired or forced request never matches the languages a hub provider lists.
+    For a hub provider, such a request is matched against its base language unless the provider
+    explicitly lists that variant. Any other provider gets the same set back, and the caller's
+    set is never changed.
     """
 
     if not getattr(provider_class, "hub_proxy", False):
         return languages
 
     listed = set(provider_class.languages)
-    search = set()
-    for lang in languages:
-        hearing_impaired = bool(getattr(lang, "hi", False) or getattr(lang, "hearing_impaired", False))
-        search.add(Language.rebuild(lang, hi=False) if hearing_impaired and lang not in listed else lang)
-    return search
+    return {_hub_match_language(listed, lang, supported=supported) for lang in languages}
+
+
+def _resolve_provider_request_languages(provider_class, use_languages, lang_equals):
+    """Resolve the exact language set to send to *provider_class* for *use_languages*.
+
+    Returns an empty set when the provider supports none of the requested languages.
+    For Provider Hub providers, forced requests match against base manifest languages
+    (including through *lang_equals*) while preserving ``forced=True`` on the request
+    sent to the worker. Hearing-impaired requests continue to search as the base
+    language unless the provider explicitly lists the hearing-impaired variant.
+    """
+    listed = set(provider_class.languages)
+    supported = lang_equals.check_set(listed)
+
+    if not getattr(provider_class, "hub_proxy", False):
+        provider_languages = supported & use_languages
+        if not provider_languages:
+            return set()
+        return lang_equals.translate(provider_languages) & listed
+
+    to_request = set()
+    for lang in use_languages:
+        match_lang = _hub_match_language(listed, lang, supported=supported)
+        if match_lang not in supported:
+            continue
+        translated = lang_equals.translate({match_lang}) & listed
+        forced = bool(getattr(lang, "forced", False))
+        for item in translated:
+            if forced and not getattr(item, "forced", False):
+                to_request.add(Language.rebuild(item, forced=True))
+            else:
+                to_request.add(item)
+    return to_request
 
 
 # Every pool that is alive, so a caller that replaces what a provider runs on
@@ -1285,16 +1388,13 @@ class SZProviderPool(ProviderPool):
             return finish([], "skipped", "excluded_language")
 
         # check supported languages
-        search_languages = _hub_search_languages(provider_class, use_languages)
-        provider_languages = self.lang_equals.check_set(set(provider_class.languages)) & search_languages
-        if not provider_languages:
+        to_request = _resolve_provider_request_languages(provider_class, use_languages, self.lang_equals)
+        if not to_request:
             logger.info('Skipping provider %r: no language to search for', provider)
             return finish([], "skipped", "unsupported_language")
 
         # list subtitles
         results = []
-
-        to_request = self.lang_equals.translate(provider_languages) & set(provider_class.languages)
 
         logger.info('Listing subtitles with provider %r and languages %r', provider, to_request)
 
@@ -1555,7 +1655,7 @@ class SZProviderPool(ProviderPool):
 
         all_subtitles = []
         providers_to_search = provider_order if provider_order else list(self.providers)
-        required_languages = {lang.alpha3 for lang in languages} if languages else set()
+        required_languages = {_language_forced_key(lang) for lang in languages} if languages else set()
         satisfied_languages = set()
 
         for name in providers_to_search:
@@ -1608,7 +1708,11 @@ class SZProviderPool(ProviderPool):
                                  "identify the episode, so it does not satisfy the language",
                                  subtitle, score)
                     continue
-                satisfied_languages.add(subtitle.language.alpha3)
+                if languages and not _subtitle_matches_requested_languages(subtitle, languages):
+                    logger.debug("%r: Skipping satisfaction, language or forced flag does not match requested",
+                                 subtitle)
+                    continue
+                satisfied_languages.add(_language_forced_key(subtitle.language))
 
             all_subtitles.extend(valid_subtitles)
 
@@ -1847,7 +1951,7 @@ class SZProviderPool(ProviderPool):
 
         for s in subtitles:
             # get the matches
-            if s.language.basename not in [x.basename for x in languages]:
+            if not _subtitle_matches_requested_languages(s, languages):
                 logger.debug("%r: Skipping, language not searched for", s)
                 continue
 
