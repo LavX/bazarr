@@ -2,6 +2,7 @@
 
 import ast
 import configparser
+import json
 import os
 import sqlite3
 import shutil
@@ -11,13 +12,14 @@ import re
 import secrets
 import stat
 import tempfile
+from typing import IO
 import yaml
 
 from contextlib import closing, suppress
 from datetime import datetime, timedelta, timezone
-from zipfile import ZipFile, BadZipFile, ZIP_DEFLATED
+from zipfile import ZipFile, ZipInfo, BadZipFile, ZIP_DEFLATED
 from glob import glob
-from pathlib import Path, PureWindowsPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from string import ascii_lowercase, ascii_uppercase
 
 from dynaconf.utils.parse_conf import converters as _DYNACONF_CONVERTERS
@@ -75,6 +77,17 @@ def _create_private_file(path) -> None:
 # belonging to the engine this instance is configured for.
 SQLITE_ARCHIVE_NAME = "bazarr.db"
 POSTGRES_ARCHIVE_NAME = "bazarr_postgres.dump"
+POSTGRES_ALT_ARCHIVE_NAME = "bazarr.dump"
+PLUGINS_ARCHIVE_DIR = "plugins"
+
+# Upload validation bounds aligned with app.app.MAX_REQUEST_BODY_SIZE (256 MiB).
+BACKUP_UPLOAD_MAX_BYTES = 256 * 1024 * 1024
+_BACKUP_UPLOAD_MAX_UNCOMPRESSED_BYTES = 1024**3
+_BACKUP_UPLOAD_MAX_CONFIG_BYTES = 1024 * 1024
+_BACKUP_UPLOAD_MAX_JSON_BYTES = 1024 * 1024
+_BACKUP_UPLOAD_CHUNK_SIZE = 1024 * 1024
+_SQLITE_MAGIC = b"SQLite format 3\x00"
+_POSTGRES_DUMP_MAGIC = b"PGDMP"
 
 # Where a dump is parked when pg_restore failed partway. The name is outside
 # everything restore looks for, so the next start neither applies it nor
@@ -1584,6 +1597,16 @@ def prepare_restore(filename):
             with ZipFile(source) as archive:
                 _safe_extract(archive, payload)
 
+            if (
+                _postgres_enabled()
+                and not (payload / POSTGRES_ARCHIVE_NAME).is_file()
+                and (payload / POSTGRES_ALT_ARCHIVE_NAME).is_file()
+            ):
+                os.replace(
+                    payload / POSTGRES_ALT_ARCHIVE_NAME,
+                    payload / POSTGRES_ARCHIVE_NAME,
+                )
+
             if not (payload / _database_archive_name()).is_file():
                 wrong_engine = _wrong_engine_archive_message(payload)
                 if wrong_engine:
@@ -1704,6 +1727,267 @@ def delete_backup_file(filename):
     except (OSError, FileNotFoundError):
         logging.debug(f"Unable to delete backup file {backup_file_path}")  # noqa: G004
     return False
+
+
+class BackupUploadError(Exception):
+    """Error raised when an uploaded backup archive is refused."""
+
+    def __init__(self, message: str, status_code: int) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+
+
+def _is_safe_zip_member_path(name: str, virtual_root: Path) -> bool:
+    """Verify a ZIP member name cannot escape ``virtual_root`` via Zip Slip."""
+    if not name or "\x00" in name or "\\" in name:
+        return False
+    stripped = name.rstrip("/")
+    if not stripped:
+        return False
+    posix_path = PurePosixPath(stripped)
+    if posix_path.is_absolute():
+        return False
+    parts = posix_path.parts
+    if not parts or ":" in parts[0]:
+        return False
+    if any(part in ("", ".", "..") or PureWindowsPath(part).drive for part in parts):
+        return False
+    root_real = Path(os.path.realpath(virtual_root))
+    candidate_real = Path(os.path.realpath(os.path.join(str(root_real), stripped)))
+    if not str(candidate_real).startswith(str(root_real) + os.sep):
+        return False
+    return candidate_real.is_relative_to(root_real) and candidate_real != root_real
+
+
+def _is_allowed_backup_member(name: str, is_dir: bool) -> bool:
+    """Return True only for members belonging to a recognized Bazarr+ backup layout."""
+    from provider_hub.plugin_manifest import PLUGIN_ID_RE
+
+    allowed_root_files = {
+        "config.yaml",
+        SQLITE_ARCHIVE_NAME,
+        POSTGRES_ARCHIVE_NAME,
+        POSTGRES_ALT_ARCHIVE_NAME,
+        WHISPER_SETTINGS_ARCHIVE_NAME,
+        datadir.OMISSIONS_ARCHIVE,
+        secret_paths.HISTORY_ARCHIVE,
+    }
+    if not is_dir and name in allowed_root_files:
+        return True
+
+    stripped = name.rstrip("/")
+    parts = stripped.split("/")
+    top = parts[0]
+
+    if top == datadir.ARCHIVE_DIR:
+        if is_dir:
+            return True
+        if stripped == f"{datadir.ARCHIVE_DIR}/{datadir.RESTORE_APPLIED_MARKER}":
+            return False
+        return len(parts) >= 3
+
+    if top == PLUGIN_SETTINGS_ARCHIVE_DIR:
+        if is_dir:
+            return len(parts) == 1
+        return (
+            len(parts) == 2
+            and parts[1].endswith(".json")
+            and bool(PLUGIN_ID_RE.match(Path(parts[1]).stem))
+        )
+
+    if top == PLUGINS_ARCHIVE_DIR:
+        return is_dir or len(parts) >= 2
+
+    return False
+
+
+def _read_bounded_member(archive: ZipFile, info: ZipInfo, limit: int) -> bytes:
+    """Read a ZIP member up to ``limit`` bytes, refusing oversized payloads."""
+    with archive.open(info, "r") as stream:
+        data = stream.read(limit + 1)
+    if len(data) > limit:
+        raise BackupUploadError(
+            "The uploaded file is not a valid Bazarr backup archive.", 400
+        )
+    return data
+
+
+def _validate_backup_archive(archive_path: str) -> None:
+    """Verify that an uploaded file is a complete, safe Bazarr+ backup archive."""
+    invalid = BackupUploadError(
+        "The uploaded file is not a valid Bazarr backup archive.", 400
+    )
+    virtual_root = Path(os.path.dirname(os.path.realpath(archive_path))) / ".zip-check"
+    try:
+        with ZipFile(archive_path, "r") as archive:
+            members = archive.infolist()
+            if (
+                sum(member.file_size for member in members)
+                > _BACKUP_UPLOAD_MAX_UNCOMPRESSED_BYTES
+            ):
+                raise BackupUploadError(
+                    "The uploaded backup archive expands to too much data.", 413
+                )
+
+            files_by_name: dict[str, ZipInfo] = {}
+            for member in members:
+                archived_mode = member.external_attr >> 16
+                if stat.S_ISLNK(archived_mode):
+                    raise invalid
+                if not _is_safe_zip_member_path(member.filename, virtual_root):
+                    raise invalid
+                if not _is_allowed_backup_member(member.filename, member.is_dir()):
+                    raise BackupUploadError(
+                        "The uploaded backup archive contains unexpected files.", 400
+                    )
+                if not member.is_dir():
+                    if member.filename in files_by_name:
+                        raise invalid
+                    files_by_name[member.filename] = member
+
+            # Stream every non-directory member in bounded chunks to verify CRC
+            # integrity while enforcing the real decompressed-bytes ceiling
+            # (protecting against both zip bombs and forged file_size headers).
+            total_decompressed = 0
+            for member in files_by_name.values():
+                with archive.open(member, "r") as stream:
+                    while chunk := stream.read(_BACKUP_UPLOAD_CHUNK_SIZE):
+                        total_decompressed += len(chunk)
+                        if total_decompressed > _BACKUP_UPLOAD_MAX_UNCOMPRESSED_BYTES:
+                            raise BackupUploadError(
+                                "The uploaded backup archive expands to too much data.",
+                                413,
+                            )
+
+            config_info = files_by_name.get("config.yaml")
+            if config_info is None:
+                raise invalid
+            if config_info.file_size > _BACKUP_UPLOAD_MAX_CONFIG_BYTES:
+                raise invalid
+            config_bytes = _read_bounded_member(
+                archive, config_info, _BACKUP_UPLOAD_MAX_CONFIG_BYTES
+            )
+            try:
+                parsed_config = yaml.safe_load(config_bytes)
+            except yaml.YAMLError as error:
+                raise invalid from error
+            if not isinstance(parsed_config, dict) or _has_template_values(
+                parsed_config
+            ):
+                raise invalid
+
+            whisper_info = files_by_name.get(WHISPER_SETTINGS_ARCHIVE_NAME)
+            if whisper_info is not None:
+                whisper_bytes = _read_bounded_member(
+                    archive, whisper_info, _BACKUP_UPLOAD_MAX_JSON_BYTES
+                )
+                try:
+                    whisper_data = json.loads(whisper_bytes)
+                except (UnicodeError, json.JSONDecodeError) as error:
+                    raise invalid from error
+                if not isinstance(whisper_data, dict):
+                    raise invalid
+
+            db_names = [
+                name
+                for name in (
+                    SQLITE_ARCHIVE_NAME,
+                    POSTGRES_ARCHIVE_NAME,
+                    POSTGRES_ALT_ARCHIVE_NAME,
+                )
+                if name in files_by_name
+            ]
+            if not db_names:
+                raise BackupUploadError(
+                    "The backup archive must contain a database file.", 400
+                )
+
+            if SQLITE_ARCHIVE_NAME in files_by_name:
+                with archive.open(files_by_name[SQLITE_ARCHIVE_NAME], "r") as db_stream:
+                    if db_stream.read(len(_SQLITE_MAGIC)) != _SQLITE_MAGIC:
+                        raise invalid
+
+            for dump_name in (POSTGRES_ARCHIVE_NAME, POSTGRES_ALT_ARCHIVE_NAME):
+                if dump_name in files_by_name:
+                    with archive.open(files_by_name[dump_name], "r") as dump_stream:
+                        if (
+                            dump_stream.read(len(_POSTGRES_DUMP_MAGIC))
+                            != _POSTGRES_DUMP_MAGIC
+                        ):
+                            raise invalid
+    except (BadZipFile, OSError) as error:
+        raise invalid from error
+
+
+def save_uploaded_backup(
+    stream: IO[bytes], filename: str | None, *, max_bytes: int | None = None
+) -> str:
+    """Validate and store an uploaded backup archive in the backup directory.
+
+    The archive is streamed into a hidden temporary file created with ``0600``
+    permissions, validated as a safe Bazarr+ backup archive, and linked into
+    place without overwriting any existing backup.
+    """
+    safe_filename = _validate_backup_filename(filename)
+    if safe_filename is None:
+        raise BackupUploadError(
+            "Invalid filename. Expected a Bazarr backup archive name.", 400
+        )
+
+    backup_dir = get_backup_path()
+    backup_real = Path(os.path.realpath(backup_dir))
+    final_path = Path(os.path.realpath(os.path.join(str(backup_real), safe_filename)))
+    if not str(final_path).startswith(
+        str(backup_real) + os.sep
+    ) or not final_path.is_relative_to(backup_real):
+        raise BackupUploadError(
+            "Invalid filename. Expected a Bazarr backup archive name.", 400
+        )
+    if final_path.exists():
+        raise BackupUploadError("A backup with this name already exists.", 409)
+
+    limit = BACKUP_UPLOAD_MAX_BYTES if max_bytes is None else max_bytes
+    temp_path = os.path.join(str(backup_real), f".upload_{secrets.token_hex(16)}.tmp")
+    fd = os.open(temp_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        written = 0
+        with os.fdopen(fd, "wb") as temp_file:
+            if os.name != "nt":
+                os.chmod(temp_path, 0o600)
+            while chunk := stream.read(_BACKUP_UPLOAD_CHUNK_SIZE):
+                written += len(chunk)
+                if written > limit:
+                    raise BackupUploadError(
+                        "The uploaded backup archive is too large.", 413
+                    )
+                temp_file.write(chunk)
+        _validate_backup_archive(temp_path)
+        try:
+            os.link(temp_path, final_path)
+        except FileExistsError as error:
+            raise BackupUploadError(
+                "A backup with this name already exists.", 409
+            ) from error
+        except OSError:
+            if final_path.exists():
+                raise BackupUploadError(
+                    "A backup with this name already exists.", 409
+                ) from None
+            os.replace(temp_path, final_path)
+        if os.name != "nt":
+            os.chmod(final_path, 0o600)
+    finally:
+        if os.path.exists(temp_path):
+            try:
+                os.remove(temp_path)
+            except OSError:
+                logging.exception(
+                    "Unable to delete temporary upload file %s", temp_path
+                )
+
+    logging.info("Backup archive uploaded: %s", safe_filename)
+    event_stream(type="backup")
+    return safe_filename
 
 
 def sizeof_fmt(num, suffix="B"):
