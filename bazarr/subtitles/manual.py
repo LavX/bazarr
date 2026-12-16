@@ -706,6 +706,7 @@ def _save_downloaded_subtitles(video, subtitle, path, validate=None, publication
                                    on_publish=on_publish,
                                    **({'publication_guard': publication_guard} if publication_guard is not None else {}))
     saved = save_subtitles(video.original_path, [subtitle], single=settings.general.single_language, tags=None,
+                           m49_language_tag=settings.general.use_m49_language_tag,
                            directory=get_target_folder(path), chmod=chmod if source is None else None,
                            formats=(subtitle.format,),
                            path_decoder=force_unicode, write_subtitle=write)

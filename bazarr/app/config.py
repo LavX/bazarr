@@ -575,6 +575,12 @@ validators = [
     ),
     Validator("general.utf8_encode", must_exist=True, default=True, is_type_of=bool),
     Validator(
+        "general.use_m49_language_tag",
+        must_exist=True,
+        default=False,
+        is_type_of=bool,
+    ),
+    Validator(
         "general.ignore_pgs_subs", must_exist=True, default=False, is_type_of=bool
     ),
     Validator(

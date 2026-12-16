@@ -114,6 +114,7 @@ def upload_sports_subtitle(
                 [sub],
                 single=settings.general.single_language,
                 tags=None,
+                m49_language_tag=settings.general.use_m49_language_tag,
                 directory=directory,
                 chmod=None,
                 formats=formats if original_format else ("srt",),

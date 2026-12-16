@@ -120,6 +120,7 @@ declare namespace Settings {
     use_scenename: boolean;
     use_sonarr: boolean;
     utf8_encode: boolean;
+    use_m49_language_tag?: boolean;
     provider_priorities?: string;
     provider_languages?: Record<string, string[]> | string;
     provider_score_modifiers?: Record<string, number> | string;

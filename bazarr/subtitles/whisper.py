@@ -894,6 +894,7 @@ def _save_to_disk(
         [subtitle],
         single=settings.general.single_language,
         tags=None,
+        m49_language_tag=settings.general.use_m49_language_tag,
         directory=get_target_folder(video_path),
         chmod=chmod,
         formats=(subtitle.format,),

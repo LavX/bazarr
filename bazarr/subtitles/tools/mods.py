@@ -430,6 +430,7 @@ def _apply_mods_locked(
                 hi_tag=False,
                 tags=[],
                 extension=f".{sub.format}",
+                m49_language_tag=settings.general.use_m49_language_tag,
             )
 
             # get the real modded subtitles path taking into account if the user set up Bazarr to store external
