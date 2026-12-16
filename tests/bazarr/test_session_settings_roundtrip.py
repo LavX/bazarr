@@ -42,8 +42,9 @@ def saveable(monkeypatch):
     [
         (["127.0.0.1"], "127.0.0.1"),
         (["10.0.0.5"], "10.0.0.5"),
-        # Cleared in the UI: stored as an empty string, which the helper that
-        # feeds waitress turns into "trust nothing".
+        (["127.0.0.1, 172.17.0.0/16, ::1"], "127.0.0.1,172.17.0.0/16,::1"),
+        (["172.17.0.0/16", "192.168.1.0/24"], "172.17.0.0/16,192.168.1.0/24"),
+        # Cleared in the UI: stored as an empty string, which means trust nothing.
         ([""], ""),
     ],
 )

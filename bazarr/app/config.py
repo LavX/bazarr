@@ -337,17 +337,12 @@ validators = [
     Validator(
         "general.hostname", must_exist=True, default=platform.node(), is_type_of=str
     ),
-    # The one address whose X-Forwarded-* headers waitress may believe. The
+    # Comma-separated IP addresses or CIDR networks whose X-Forwarded-* headers
+    # Bazarr trusts (read live on every request, no restart required). The
     # default covers only the in-container supervisor hop, so a reverse proxy
-    # running in another container is not trusted until it is named here:
-    # without that the request scheme reads as http behind HTTPS, and every
-    # client shares one rate-limit bucket because remote_addr is the proxy's
-    # address. Empty means trust nothing.
-    #
-    # Deliberately a single address rather than a list: waitress compares the
-    # peer against this value exactly (proxy_headers.py), so a comma-separated
-    # list matches no one and would silently trust less than the old hardcoded
-    # default did.
+    # running in another container or host must be added here (for example
+    # "127.0.0.1,172.17.0.0/16") for HTTPS links, Socket.IO same-origin checks,
+    # and per-client login throttling to work. Empty means trust nothing.
     Validator(
         "general.trusted_proxy",
         must_exist=True,
@@ -580,6 +575,12 @@ validators = [
     ),
     Validator("general.utf8_encode", must_exist=True, default=True, is_type_of=bool),
     Validator(
+        "general.use_m49_language_tag",
+        must_exist=True,
+        default=False,
+        is_type_of=bool,
+    ),
+    Validator(
         "general.ignore_pgs_subs", must_exist=True, default=False, is_type_of=bool
     ),
     Validator(
@@ -755,6 +756,12 @@ validators = [
     ),
     Validator(
         "general.notify_if_nothing_is_missing_for_signalr_event",
+        must_exist=True,
+        default=False,
+        is_type_of=bool,
+    ),
+    Validator(
+        "general.enhanced_notifications",
         must_exist=True,
         default=False,
         is_type_of=bool,
@@ -1836,6 +1843,12 @@ validators = [
         must_exist=True,
         default=["ffsubsync", "autosubsync", "alass"],
         is_type_of=list,
+    ),
+    Validator(
+        "subsync.lapse_path", must_exist=True, default="", is_type_of=str, cast=str
+    ),
+    Validator(
+        "subsync.lapse_url", must_exist=True, default="", is_type_of=str, cast=str
     ),
     Validator(
         "subsync.output_mode",

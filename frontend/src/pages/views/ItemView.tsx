@@ -28,6 +28,7 @@ import {
   faServer,
   faTag,
   faTimes,
+  faTv,
   faVolumeUp,
   faVolumeXmark,
 } from "@fortawesome/free-solid-svg-icons";
@@ -56,6 +57,22 @@ const SUBTITLES_FILTER_OPTIONS: { value: SubtitlesFilter; label: string }[] = [
   { value: "missing", label: "Missing some" },
 ];
 
+// Series airing status filter. "all" shows every row including rows whose
+// status is unknown (for example Media Sources shows). Narrowing to
+// "continuing" or "ended" keeps only rows matching that status.
+export type SeriesStatusFilter = "all" | "continuing" | "ended";
+
+export type SeriesAiringStatus = "continuing" | "ended" | "unknown";
+
+const SERIES_STATUS_FILTER_OPTIONS: {
+  value: SeriesStatusFilter;
+  label: string;
+}[] = [
+  { value: "all", label: "All" },
+  { value: "continuing", label: "Continuing" },
+  { value: "ended", label: "Ended" },
+];
+
 // Score filter. "any" does not filter; the others narrow by the item's lowest
 // current-subtitle score. "full" keeps a perfect 100 %; "notFull" keeps
 // anything short of it; "belowThreshold" keeps anything under the configured
@@ -80,6 +97,11 @@ interface Props<T extends Item.Base = Item.Base> {
   subtitlesFilter?: SubtitlesFilter;
   onSubtitlesFilterChange?: (value: SubtitlesFilter) => void;
   subtitlesStatus?: (item: T) => SubtitlesStatus;
+  // Series continuing/ended filter: only wired when the page supplies both
+  // the change handler and `seriesAiringStatus`.
+  seriesStatusFilter?: SeriesStatusFilter;
+  onSeriesStatusFilterChange?: (value: SeriesStatusFilter) => void;
+  seriesAiringStatus?: (item: T) => SeriesAiringStatus;
   // Score filter (Phase 3): only wired when the page supplies both the change
   // handler and `scoreValue` (the item's lowest current-subtitle score, or null
   // when none is known). `scoreThreshold` is the configured acceptance
@@ -126,6 +148,9 @@ function ItemView<T extends Item.Base>({
   subtitlesFilter = "any",
   onSubtitlesFilterChange,
   subtitlesStatus,
+  seriesStatusFilter = "all",
+  onSeriesStatusFilterChange,
+  seriesAiringStatus,
   scoreFilter = "any",
   onScoreFilterChange,
   scoreValue,
@@ -156,6 +181,9 @@ function ItemView<T extends Item.Base>({
       (showSingleInstance && instanceOptions.length > 0));
   const showSubtitlesFilter =
     onSubtitlesFilterChange !== undefined && subtitlesStatus !== undefined;
+  const showSeriesStatusFilter =
+    onSeriesStatusFilterChange !== undefined &&
+    seriesAiringStatus !== undefined;
   const showScoreFilter =
     onScoreFilterChange !== undefined && scoreValue !== undefined;
   const { data: audioLangs = [] } = useAudioLanguages(true, includeSourceAudio);
@@ -261,6 +289,11 @@ function ItemView<T extends Item.Base>({
           return false;
         }
       }
+      if (seriesStatusFilter !== "all" && seriesAiringStatus) {
+        if (seriesAiringStatus(item) !== seriesStatusFilter) {
+          return false;
+        }
+      }
       // The score predicate waits until the scored read answers: while the
       // query client hands back the previous scoreless list, every row would
       // look unknown and the table would empty for the length of the request.
@@ -294,6 +327,8 @@ function ItemView<T extends Item.Base>({
       tagValues,
       subtitlesFilter,
       subtitlesStatus,
+      seriesStatusFilter,
+      seriesAiringStatus,
       scoreFilter,
       scoreValue,
       scoreThreshold,
@@ -308,6 +343,7 @@ function ItemView<T extends Item.Base>({
     instanceValues.length > 0 ||
     tagValues.length > 0 ||
     subtitlesFilter !== "any" ||
+    seriesStatusFilter !== "all" ||
     scoreFilter !== "any";
 
   // Compute active filter count (excluding search which is always visible)
@@ -320,6 +356,7 @@ function ItemView<T extends Item.Base>({
     if (needsAttention) count++;
     if (tagValues.length > 0) count++;
     if (subtitlesFilter !== "any") count++;
+    if (seriesStatusFilter !== "all") count++;
     if (scoreFilter !== "any") count++;
     return count;
   }, [
@@ -330,6 +367,7 @@ function ItemView<T extends Item.Base>({
     needsAttention,
     tagValues,
     subtitlesFilter,
+    seriesStatusFilter,
     scoreFilter,
   ]);
 
@@ -416,6 +454,18 @@ function ItemView<T extends Item.Base>({
       });
     }
 
+    if (seriesStatusFilter !== "all" && onSeriesStatusFilterChange) {
+      const name =
+        SERIES_STATUS_FILTER_OPTIONS.find((o) => o.value === seriesStatusFilter)
+          ?.label ?? seriesStatusFilter;
+      chips.push({
+        key: "series-status",
+        label: `Series status: ${name}`,
+        color: "orange",
+        onRemove: () => onSeriesStatusFilterChange("all"),
+      });
+    }
+
     if (scoreFilter !== "any" && onScoreFilterChange) {
       const name =
         scoreFilterOptions.find((o) => o.value === scoreFilter)?.label ??
@@ -436,6 +486,7 @@ function ItemView<T extends Item.Base>({
     instanceValues,
     tagValues,
     subtitlesFilter,
+    seriesStatusFilter,
     scoreFilter,
     scoreFilterOptions,
     instanceOptions,
@@ -449,6 +500,7 @@ function ItemView<T extends Item.Base>({
     onInstanceValuesChange,
     onTagValuesChange,
     onSubtitlesFilterChange,
+    onSeriesStatusFilterChange,
     onScoreFilterChange,
   ]);
 
@@ -460,6 +512,7 @@ function ItemView<T extends Item.Base>({
     else onInstanceValuesChange?.([]);
     onTagValuesChange?.([]);
     onSubtitlesFilterChange?.("any");
+    onSeriesStatusFilterChange?.("all");
     onScoreFilterChange?.("any");
   }, [
     onSearchChange,
@@ -469,6 +522,7 @@ function ItemView<T extends Item.Base>({
     clearSourceFilters,
     onTagValuesChange,
     onSubtitlesFilterChange,
+    onSeriesStatusFilterChange,
     onScoreFilterChange,
   ]);
 
@@ -479,6 +533,7 @@ function ItemView<T extends Item.Base>({
     onNeedsAttentionChange !== undefined ||
     onTagValuesChange !== undefined ||
     showSubtitlesFilter ||
+    showSeriesStatusFilter ||
     showScoreFilter;
 
   // The band's left side is never empty. While rows are selected it holds the
@@ -830,6 +885,34 @@ function ItemView<T extends Item.Base>({
                   onChange={(value) =>
                     onSubtitlesFilterChange?.(
                       (value as SubtitlesFilter | null) ?? "any",
+                    )
+                  }
+                  allowDeselect={false}
+                  size="sm"
+                  maxDropdownHeight={250}
+                  styles={{
+                    input: {
+                      minHeight: 36,
+                    },
+                  }}
+                />
+              </Box>
+            )}
+            {showSeriesStatusFilter && (
+              <Box style={{ flex: "1 1 200px", maxWidth: 280 }}>
+                <Group gap={6} mb={4}>
+                  <FontAwesomeIcon icon={faTv} size="xs" opacity={0.6} />
+                  <Text size="xs" fw={500} c="var(--bz-text-tertiary)">
+                    Series Status
+                  </Text>
+                </Group>
+                <Select
+                  aria-label="Series status"
+                  data={SERIES_STATUS_FILTER_OPTIONS}
+                  value={seriesStatusFilter}
+                  onChange={(value) =>
+                    onSeriesStatusFilterChange?.(
+                      (value as SeriesStatusFilter | null) ?? "all",
                     )
                   }
                   allowDeselect={false}

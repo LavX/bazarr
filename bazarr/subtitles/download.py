@@ -281,6 +281,7 @@ def generate_subtitles(path, languages, audio_language, sceneName, title, media_
                                 saved_subtitles = save_subtitles(video.original_path, subtitles,
                                                                  single=single,
                                                                  tags=None,  # fixme
+                                                                 m49_language_tag=bool(getattr(settings.general, "use_m49_language_tag", False)),
                                                                  directory=fld,
                                                                  chmod=chmod if source is None else None,
                                                                  formats=subtitle_formats,

@@ -225,4 +225,17 @@ class SystemStatus(Resource):
             }
         )
 
+        try:
+            from subtitles.tools.lapse import lapse_availability
+
+            lapse_avail = lapse_availability()
+        except Exception:
+            lapse_avail = {
+                "available": False,
+                "mode": "unconfigured",
+                "target": "",
+                "reason": "",
+            }
+        system_status.update({"lapse_availability": lapse_avail})
+
         return {"data": system_status}

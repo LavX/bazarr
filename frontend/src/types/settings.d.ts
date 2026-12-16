@@ -62,6 +62,7 @@ declare namespace Settings {
     days_to_upgrade_subs: number;
     debug: boolean;
     dont_notify_manual_actions: boolean;
+    enhanced_notifications?: boolean;
     embedded_subs_show_desired: boolean;
     enabled_providers: string[];
     disabled_providers: string[];
@@ -119,6 +120,7 @@ declare namespace Settings {
     use_scenename: boolean;
     use_sonarr: boolean;
     utf8_encode: boolean;
+    use_m49_language_tag?: boolean;
     provider_priorities?: string;
     provider_languages?: Record<string, string[]> | string;
     provider_score_modifiers?: Record<string, number> | string;
@@ -178,6 +180,8 @@ declare namespace Settings {
     use_original_language: boolean;
     auto_use_original_language: boolean;
     enabled_engines: string[];
+    lapse_path: string;
+    lapse_url: string;
     output_mode: "overwrite" | "keep_all";
     max_offset_seconds: number;
     no_fix_framerate: boolean;

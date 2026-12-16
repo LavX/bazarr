@@ -500,6 +500,105 @@ class SubSyncer:
             progress_total,
         )
 
+    def _on_lapse_progress(self, phase, percent, engine_position=1, progress_total=1):
+        try:
+            clamped = min(max(int(percent), 0), 100)
+        except (TypeError, ValueError):
+            return
+        engine_label = ENGINE_LABELS.get("lapse", "LAPSE")
+        phase_text = str(phase or "").strip()
+        if phase_text:
+            message = (
+                f"Running {engine_label} ({engine_position}/{progress_total}): "
+                f"{phase_text} ({clamped}%)"
+            )
+        else:
+            message = (
+                f"Running {engine_label} ({engine_position}/{progress_total}) "
+                f"({clamped}%)"
+            )
+        self._report_progress(message, engine_position - 1, progress_total)
+
+    def _build_lapse_options(
+        self,
+        video_path,
+        reference=None,
+        sonarr_series_id=None,
+        sonarr_episode_id=None,
+        radarr_id=None,
+        force_sync=False,
+        arr_instance_id=None,
+    ):
+        source = video_path
+        stream = reference if is_sync_stream_reference(reference) else None
+        no_embedded = False
+        if (
+            reference
+            and not stream
+            and reference != video_path
+            and os.path.isfile(reference)
+        ):
+            source = reference
+        elif not stream:
+            force_audio = settings.subsync.force_audio and not force_sync
+            if settings.subsync.use_original_language or (
+                settings.subsync.auto_use_original_language and not force_audio
+            ):
+                stream = self._audio_stream_for_original_language(
+                    sonarr_series_id=sonarr_series_id,
+                    sonarr_episode_id=sonarr_episode_id,
+                    radarr_id=radarr_id,
+                    arr_instance_id=arr_instance_id,
+                )
+            no_embedded = bool(force_audio and not stream)
+
+        kind, track = (stream[0], int(stream[2:])) if stream else (None, None)
+        options = {
+            "no_embedded": no_embedded or kind == "a",
+            "audio_track": track if kind == "a" else None,
+            "sub_track": track if kind == "s" else None,
+        }
+        return source, options
+
+    def _run_lapse_engine(
+        self,
+        output_path,
+        video_path,
+        reference=None,
+        sonarr_series_id=None,
+        sonarr_episode_id=None,
+        radarr_id=None,
+        force_sync=False,
+        arr_instance_id=None,
+        engine_position=1,
+        progress_total=1,
+    ):
+        from subtitles.tools.lapse import run_lapse
+
+        source, options = self._build_lapse_options(
+            video_path=video_path,
+            reference=reference,
+            sonarr_series_id=sonarr_series_id,
+            sonarr_episode_id=sonarr_episode_id,
+            radarr_id=radarr_id,
+            force_sync=force_sync,
+            arr_instance_id=arr_instance_id,
+        )
+        return run_lapse(
+            video_path=video_path,
+            source=source,
+            srt_path=self.srtin,
+            output_path=output_path,
+            options=options,
+            job_id=self.job_id,
+            progress_callback=lambda phase, percent: self._on_lapse_progress(
+                phase,
+                percent,
+                engine_position=engine_position,
+                progress_total=progress_total,
+            ),
+        )
+
     @staticmethod
     def _forward_worker_logs(stream):
         if stream is None:
@@ -981,6 +1080,10 @@ class SubSyncer:
         if quality_of_fit is not None:
             message += f" Quality of fit: {quality_of_fit:.2f}."
 
+        lapse_parts = raw_result.get("lapse_parts")
+        if isinstance(lapse_parts, int) and lapse_parts > 1:
+            message += f" The subtitles were split in {lapse_parts} parts."
+
         if source is not None:
             # The stored path of a source item is already the Bazarr-visible one: nothing is mapped.
             def prr(path):
@@ -1174,6 +1277,19 @@ class SubSyncer:
                     output_path=output_path,
                     no_fix_framerate=no_fix_framerate,
                     gss=gss,
+                    reference=reference,
+                    sonarr_series_id=sonarr_series_id,
+                    sonarr_episode_id=sonarr_episode_id,
+                    radarr_id=radarr_id,
+                    force_sync=force_sync,
+                    arr_instance_id=arr_instance_id,
+                    engine_position=engine_position,
+                    progress_total=progress_total,
+                )
+            elif engine == "lapse":
+                raw_result = self._run_lapse_engine(
+                    output_path=output_path,
+                    video_path=video_path,
                     reference=reference,
                     sonarr_series_id=sonarr_series_id,
                     sonarr_episode_id=sonarr_episode_id,

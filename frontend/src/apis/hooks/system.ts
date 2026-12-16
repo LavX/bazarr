@@ -405,6 +405,26 @@ export function useCreateBackups() {
   });
 }
 
+export function useUploadBackups() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationKey: [QueryKeys.System, QueryKeys.Backups],
+    mutationFn: (file: File) => api.system.uploadBackups(file),
+
+    onSuccess: () => {
+      void client.invalidateQueries({
+        queryKey: [QueryKeys.System, QueryKeys.Backups],
+      });
+      showNotification(
+        notification.info(
+          "Backup uploaded",
+          "The backup can now be restored from the backups list",
+        ),
+      );
+    },
+  });
+}
+
 export function useRestoreBackups() {
   const client = useQueryClient();
   return useMutation({
@@ -655,5 +675,12 @@ export function useSystem({
 export function useSystemWebhookTestMutation() {
   return useMutation({
     mutationFn: () => api.system.testWebhook(),
+  });
+}
+
+export function useLapseTestMutation() {
+  return useMutation({
+    mutationFn: (data: { url: string; path: string }) =>
+      api.system.testLapse(data.url, data.path),
   });
 }

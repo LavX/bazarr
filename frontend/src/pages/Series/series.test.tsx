@@ -685,3 +685,198 @@ describe("Series audio language options", () => {
     },
   );
 });
+
+describe("Series status filter", () => {
+  const continuingShow: Item.Series = {
+    ...series(1, "Northern Light"),
+    ended: false,
+  };
+  const endedShow: Item.Series = {
+    ...series(2, "The Long Shore"),
+    ended: true,
+  };
+  const sourceShowWithNullEnded = {
+    ...series(3, "Folder Drama"),
+    origin: "source",
+    source_key: "source:3",
+    source_id: 3,
+    source_name: "Folder",
+    source_kind: "folder",
+    library_id: 11,
+    identity_state: "identified",
+    shadowed_by: null,
+    needs_attention: false,
+    arr_instance_id: null,
+    sonarrSeriesId: null,
+    ended: null,
+  };
+  const sourceShowWithUndefinedEnded = {
+    ...series(4, "Emby Anthology"),
+    origin: "source",
+    source_key: "source:4",
+    source_id: 4,
+    source_name: "Emby",
+    source_kind: "emby",
+    library_id: 12,
+    identity_state: "identified",
+    shadowed_by: null,
+    needs_attention: false,
+    arr_instance_id: null,
+    sonarrSeriesId: null,
+    ended: undefined,
+  };
+  const sourceShowWithBooleanFalse = {
+    ...series(5, "Plex Serial"),
+    origin: "source",
+    source_key: "source:5",
+    source_id: 5,
+    source_name: "Plex",
+    source_kind: "plex",
+    library_id: 13,
+    identity_state: "identified",
+    shadowed_by: null,
+    needs_attention: false,
+    arr_instance_id: null,
+    sonarrSeriesId: null,
+    ended: false,
+  };
+
+  beforeEach(() => {
+    server.use(
+      http.get("/api/series", () =>
+        HttpResponse.json({
+          data: [
+            continuingShow,
+            endedShow,
+            sourceShowWithNullEnded,
+            sourceShowWithUndefinedEnded,
+            sourceShowWithBooleanFalse,
+          ],
+          total: 5,
+        }),
+      ),
+    );
+  });
+
+  async function pickSeriesStatus(
+    user: ReturnType<typeof userEvent.setup>,
+    option: string,
+  ) {
+    const input = await screen.findByRole("combobox", {
+      name: "Series status",
+    });
+    await user.click(input);
+    if (input.getAttribute("aria-expanded") !== "true") {
+      await user.keyboard("{ArrowDown}");
+    }
+    const controlled = input.getAttribute("aria-controls");
+    const listboxes = await screen.findAllByRole("listbox", { hidden: true });
+    const listbox =
+      listboxes.find((box) => box.getAttribute("id") === controlled) ??
+      listboxes[0];
+    await user.click(
+      within(listbox).getByRole("option", { name: option, hidden: true }),
+    );
+  }
+
+  it("shows every series including Media Sources rows by default under All", async () => {
+    customRender(<SeriesView />);
+    expect(
+      await screen.findByRole("link", { name: "Northern Light" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: "The Long Shore" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: "Folder Drama" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: "Emby Anthology" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: "Plex Serial" }),
+    ).toBeInTheDocument();
+  });
+
+  it("keeps only continuing Sonarr series when Continuing is chosen", async () => {
+    const user = userEvent.setup();
+    customRender(<SeriesView />);
+    await screen.findByRole("link", { name: "Northern Light" });
+
+    await user.click(screen.getByRole("button", { name: "Toggle filters" }));
+    await pickSeriesStatus(user, "Continuing");
+
+    await waitFor(() =>
+      expect(screen.queryByRole("link", { name: "The Long Shore" })).toBeNull(),
+    );
+    expect(
+      screen.getByRole("link", { name: "Northern Light" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Folder Drama" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Emby Anthology" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Plex Serial" })).toBeNull();
+    expect(screen.getByText("Series status: Continuing")).toBeInTheDocument();
+  });
+
+  it("keeps only ended Sonarr series when Ended is chosen", async () => {
+    const user = userEvent.setup();
+    customRender(<SeriesView />);
+    await screen.findByRole("link", { name: "Northern Light" });
+
+    await user.click(screen.getByRole("button", { name: "Toggle filters" }));
+    await pickSeriesStatus(user, "Ended");
+
+    await waitFor(() =>
+      expect(screen.queryByRole("link", { name: "Northern Light" })).toBeNull(),
+    );
+    expect(
+      screen.getByRole("link", { name: "The Long Shore" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Folder Drama" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Emby Anthology" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Plex Serial" })).toBeNull();
+    expect(screen.getByText("Series status: Ended")).toBeInTheDocument();
+  });
+
+  it("restores all series including Media Sources rows when removing the chip or clearing all", async () => {
+    const user = userEvent.setup();
+    customRender(<SeriesView />);
+    await screen.findByRole("link", { name: "Northern Light" });
+
+    await user.click(screen.getByRole("button", { name: "Toggle filters" }));
+    await pickSeriesStatus(user, "Ended");
+    await waitFor(() =>
+      expect(screen.queryByRole("link", { name: "Northern Light" })).toBeNull(),
+    );
+
+    await user.click(
+      screen.getByRole("button", {
+        name: "Remove filter: Series status: Ended",
+      }),
+    );
+
+    expect(
+      await screen.findByRole("link", { name: "Northern Light" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: "Folder Drama" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: "Emby Anthology" }),
+    ).toBeInTheDocument();
+
+    await pickSeriesStatus(user, "Continuing");
+    await waitFor(() =>
+      expect(screen.queryByRole("link", { name: "The Long Shore" })).toBeNull(),
+    );
+
+    await user.click(screen.getByRole("button", { name: "Clear all" }));
+    expect(
+      await screen.findByRole("link", { name: "The Long Shore" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: "Folder Drama" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Series status: Continuing")).toBeNull();
+  });
+});

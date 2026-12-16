@@ -281,6 +281,9 @@ def output_paths(video_path, language, hi, forced, extensions, create=False):
                     extension=extension,
                     forced_tag=forced,
                     hi_tag=hi,
+                    m49_language_tag=bool(
+                        getattr(settings.general, "use_m49_language_tag", False)
+                    ),
                 )
             ),
         )
@@ -880,7 +883,14 @@ def tool_output_paths(track, action):
         track.video_path
     )
     name = os.path.basename(
-        get_subtitle_path(track.video_path, language=language, extension=".srt")
+        get_subtitle_path(
+            track.video_path,
+            language=language,
+            extension=".srt",
+            m49_language_tag=bool(
+                getattr(settings.general, "use_m49_language_tag", False)
+            ),
+        )
     )
     return [os.path.join(folder, name)]
 

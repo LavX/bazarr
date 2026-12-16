@@ -84,7 +84,7 @@ _LANGUAGE_CODE_RE = re.compile(
     # exact DB lookup misses, sending resolution down the on-disk fallback
     # whose suffix checks are case-sensitive.
     r"(:(forced|hi|HI|"
-    r"sync-(ffsubsync|autosubsync|alass)|"
+    r"sync-(ffsubsync|autosubsync|alass|lapse)|"
     r"combined-[a-z]{2}(-[a-z]{2})?"
     # \Z, not $: $ would accept a trailing newline (en%0A in the route).
     r"))*\Z"

@@ -4,10 +4,21 @@ const syncEngineLabels: Record<string, string> = {
   "sync-ffsubsync": "FFsubsync",
   "sync-autosubsync": "Autosubsync",
   "sync-alass": "ALASS",
+  "sync-lapse": "LAPSE",
 };
 
-const syncEngineOrder = ["sync-ffsubsync", "sync-autosubsync", "sync-alass"];
-const syncOutputFilenameEngines = ["ffsubsync", "autosubsync", "alass"];
+const syncEngineOrder = [
+  "sync-ffsubsync",
+  "sync-autosubsync",
+  "sync-alass",
+  "sync-lapse",
+];
+const syncOutputFilenameEngines = [
+  "ffsubsync",
+  "autosubsync",
+  "alass",
+  "lapse",
+];
 const syncOutputLanguageModifiers = Object.keys(syncEngineLabels);
 
 export type SubtitleSyncStatus = {

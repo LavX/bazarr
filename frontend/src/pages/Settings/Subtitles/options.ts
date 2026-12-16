@@ -224,6 +224,10 @@ export const syncEngineOptions: SelectorOption<string>[] = [
     label: "ALASS",
     value: "alass",
   },
+  {
+    label: "LAPSE",
+    value: "lapse",
+  },
 ];
 
 export const syncOutputModeOptions: SelectorOption<string>[] = [

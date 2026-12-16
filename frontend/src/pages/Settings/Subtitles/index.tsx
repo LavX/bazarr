@@ -1,8 +1,18 @@
 import React, { FunctionComponent } from "react";
 import { Link } from "react-router";
-import { Anchor, Code, Space, Table, Text as MantineText } from "@mantine/core";
+import {
+  Anchor,
+  Button,
+  Code,
+  Group,
+  Space,
+  Table,
+  Text as MantineText,
+} from "@mantine/core";
+import { notifications } from "@mantine/notifications";
 import { range } from "lodash";
-import { useSystemStatus } from "@/apis/hooks";
+import { useLapseTestMutation, useSystemStatus } from "@/apis/hooks";
+import { useGatedAction } from "@/components/modals/PasswordConfirmModal";
 import {
   Check,
   CollapseBox,
@@ -15,6 +25,7 @@ import {
   Slider,
   Text,
 } from "@/pages/Settings/components";
+import { useSettingValue } from "@/pages/Settings/utilities/hooks";
 import {
   SubzeroColorModification,
   SubzeroModification,
@@ -133,8 +144,77 @@ const commandOptionElements: React.JSX.Element[] = commandOptions.map(
   ),
 );
 
+const LapseTestButton: FunctionComponent = () => {
+  const testLapse = useLapseTestMutation();
+  const runGated = useGatedAction();
+  const url = useSettingValue<string>("settings-subsync-lapse_url");
+  const path = useSettingValue<string>("settings-subsync-lapse_path");
+
+  const handleTest = () => {
+    void runGated(async () => {
+      try {
+        const result = await testLapse.mutateAsync({
+          url: url ?? "",
+          path: path ?? "",
+        });
+        notifications.show({
+          title: result.success ? "Connection successful" : "Connection failed",
+          message: result.message,
+          color: result.success ? "green" : "red",
+        });
+      } catch {
+        notifications.show({
+          title: "Connection test failed",
+          message: "Could not test LAPSE",
+          color: "red",
+        });
+      }
+    }, "test the LAPSE connection");
+  };
+
+  return (
+    <Group gap="md" align="center">
+      <Button
+        onClick={handleTest}
+        loading={testLapse.isPending}
+        size="sm"
+        variant="light"
+      >
+        Test Connection
+      </Button>
+      <Anchor
+        href="https://github.com/Schwponaco-org/lapse/blob/main/docs/bazarr.md"
+        target="_blank"
+        rel="noopener noreferrer"
+        size="sm"
+      >
+        Installing LAPSE for Bazarr
+      </Anchor>
+    </Group>
+  );
+};
+
+function formatLapseAvailability(
+  availability: System.Status["lapse_availability"],
+): string | null {
+  if (!availability) {
+    return null;
+  }
+  if (availability.available) {
+    if (availability.mode === "remote") {
+      return `LAPSE service configured: ${availability.target}`;
+    }
+    return `LAPSE executable detected: ${availability.target}`;
+  }
+  return (
+    availability.reason ||
+    "LAPSE is not detected locally. Configure a LAPSE URL or executable path below."
+  );
+}
+
 const SettingsSubtitlesView: FunctionComponent = () => {
   const { data: status } = useSystemStatus();
+  const lapseStatusText = formatLapseAvailability(status?.lapse_availability);
 
   return (
     <Layout name="Subtitles">
@@ -176,6 +256,15 @@ const SettingsSubtitlesView: FunctionComponent = () => {
         <Message>
           What file extension to use when saving hearing-impaired subtitles to
           disk (e.g., video.en.sdh.srt).
+        </Message>
+        <Check
+          label="Save Subtitles With M.49 Region Language Tags"
+          settingKey="settings-general-use_m49_language_tag"
+        ></Check>
+        <Message>
+          Write subtitles with UN M.49 region tags where one is mapped, for
+          example es-419 instead of es-MX for Latin American Spanish. Applies to
+          subtitles saved after this is enabled; existing files are not renamed.
         </Message>
         <Check
           label="Encode Subtitles To UTF-8"
@@ -560,8 +649,43 @@ const SettingsSubtitlesView: FunctionComponent = () => {
               settingKey="settings-subsync-enabled_engines"
             ></MultiSelector>
             <Message>
-              Engines run in this order: FFsubsync, Autosubsync, ALASS.
+              Engines run in the selected order (FFsubsync, Autosubsync, ALASS,
+              LAPSE). In overwrite mode, Bazarr+ stops after the first engine
+              that succeeds and falls back to the next enabled engine if one is
+              unavailable or declines.
             </Message>
+            <CollapseBox
+              indent
+              settingKey="settings-subsync-enabled_engines"
+              on={(v) => Array.isArray(v) && v.includes("lapse")}
+            >
+              {lapseStatusText && <Message>{lapseStatusText}</Message>}
+              <Text
+                label="LAPSE URL"
+                placeholder="http://lapse:8080"
+                settingKey="settings-subsync-lapse_url"
+              ></Text>
+              <Message>
+                URL of a LAPSE service container, for Docker. The container
+                needs your media mounted at the same paths as in Bazarr. When
+                set, the executable path below is not used.
+              </Message>
+              <Text
+                label="LAPSE Executable Path"
+                placeholder="lapse"
+                settingKey="settings-subsync-lapse_path"
+              ></Text>
+              <Message>
+                Full path to the lapse executable. Leave empty to look for it in
+                PATH. If LAPSE is unavailable or declines, the next enabled
+                engine is tried.
+              </Message>
+              <LapseTestButton />
+              <Message>
+                LAPSE checks every synchronization itself and only writes a
+                subtitle when its verdict is solid.
+              </Message>
+            </CollapseBox>
             <Selector
               label="Default Output Mode"
               options={syncOutputModeOptions}
@@ -612,8 +736,8 @@ const SettingsSubtitlesView: FunctionComponent = () => {
                 When enabled, automatic synchronization aligns to the audio
                 track matching the show or movie's original language (from
                 Sonarr/Radarr metadata) instead of using the embedded subtitle
-                as reference. Falls back to ffsubsync's default reference if the
-                original language is not present in the file.
+                as reference. Falls back to the engine's default reference if
+                the original language is not present in the file.
               </Message>
             </CollapseBox>
             <Check
@@ -643,8 +767,8 @@ const SettingsSubtitlesView: FunctionComponent = () => {
               subtitles further than this is rejected, and the next enabled
               engine is tried with the original subtitles. Engines search
               without a limit, so the offset checked here is the one they
-              actually settled on. Only FFsubsync reports an offset, so the
-              threshold applies to FFsubsync.
+              actually settled on. Applies to engines that report a measured
+              offset (FFsubsync, Autosubsync, and LAPSE).
             </Message>
             <Check
               label="Generate Debug File Instead of Synchronizing"

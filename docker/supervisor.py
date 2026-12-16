@@ -557,7 +557,21 @@ async def proxy_handler(request: web.Request) -> web.StreamResponse:
             if "x-forwarded-proto" not in fwd_proto_lower:
                 forwarded_headers["X-Forwarded-Proto"] = request.scheme
             if request.remote:
-                forwarded_headers["X-Forwarded-For"] = request.remote
+                existing_xff = [
+                    v
+                    for k, v in forwarded_headers.items()
+                    if k.lower() == "x-forwarded-for" and v
+                ]
+                for k in [
+                    k for k in forwarded_headers if k.lower() == "x-forwarded-for"
+                ]:
+                    forwarded_headers.pop(k, None)
+                if existing_xff:
+                    forwarded_headers["X-Forwarded-For"] = (
+                        f"{', '.join(existing_xff)}, {request.remote}"
+                    )
+                else:
+                    forwarded_headers["X-Forwarded-For"] = request.remote
             if request.body_exists:
                 limit = (
                     MAX_REQUEST_BODY_SIZE - 1

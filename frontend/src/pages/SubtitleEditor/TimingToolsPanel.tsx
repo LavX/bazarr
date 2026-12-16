@@ -73,6 +73,8 @@ function syncEngineLabel(engine: string) {
       return "Autosubsync";
     case "alass":
       return "ALASS";
+    case "lapse":
+      return "LAPSE";
     default:
       return engine;
   }

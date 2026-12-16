@@ -21,6 +21,7 @@ from subtitles.tools.subsync_engines import (
     OUTPUT_MODE_OVERWRITE,
     REASON_ENGINE_DECLINED,
     REASON_ENGINE_FAILED,
+    REASON_ENGINE_UNAVAILABLE,
     REASON_FAILURE_THRESHOLD,
     REASON_GENERATED_SOURCE,
     REASON_MISSING_ENGINE,
@@ -45,6 +46,7 @@ from subtitles.tools.subsync_engines import (
 # one of them is the user's to fix.
 _ENGINE_OUTCOME_SENTENCES = {
     REASON_MISSING_ENGINE: "{label} is not installed.",
+    REASON_ENGINE_UNAVAILABLE: "{label} is unavailable: {message}",
     REASON_FAILURE_THRESHOLD: "{label} was skipped after repeated failures.",
     REASON_OUTPUT_EXISTS: "{label} output already existed and was kept.",
     # {message} carries whatever the engine measured, e.g. the quality of fit
