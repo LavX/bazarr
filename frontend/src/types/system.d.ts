@@ -44,6 +44,8 @@ declare namespace System {
     retryable?: boolean;
     /** The failed job this one retries. */
     retry_of?: number | null;
+    /** Elapsed execution time in whole seconds for finished jobs, or null. */
+    duration?: number | null;
   }
 
   /** A job's outcome with the result it published, from `/system/jobs/result`. */

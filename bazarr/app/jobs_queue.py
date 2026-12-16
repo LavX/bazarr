@@ -162,6 +162,13 @@ def is_sync_job(job) -> bool:
     )
 
 
+def compute_job_duration(started_at, finished_at) -> int | None:
+    """Return elapsed whole seconds between start and finish timestamps, or None."""
+    if started_at is None or finished_at is None:
+        return None
+    return max(0, int(round((finished_at - started_at).total_seconds())))
+
+
 class Job:
     """
     Represents a job with details necessary for its identification and execution.
@@ -228,6 +235,8 @@ class Job:
     :ivar lane: The lane a job a person starts is counted in, one of ``LANE_LIMITS``, or None. Forcing a
         job to start at once is held to its lane's cap.
     :type lane: str, optional
+    :ivar duration: Elapsed execution time in whole seconds once finished, or None while pending/running.
+    :type duration: int, optional
     """
 
     def __init__(
@@ -298,6 +307,11 @@ class Job:
         self.observed_updated_at = None
         self.observed_finished_at = None
         self.observed_monotonic = time.monotonic()
+        self.duration = None
+
+    def compute_duration(self) -> int | None:
+        """Return elapsed whole seconds from observed start to finish, or None."""
+        return compute_job_duration(self.observed_started_at, self.observed_finished_at)
 
     def __eq__(self, other):
         """
@@ -1817,8 +1831,9 @@ class JobsQueue:
             return False
         try:
             job.status = "running"
-            job.last_run_time = datetime.now(timezone.utc)
-            job.observed_started_at = datetime.now(timezone.utc)
+            started_at = datetime.now(timezone.utc)
+            job.last_run_time = started_at
+            job.observed_started_at = started_at
             if "job_id" not in job.kwargs or not job.kwargs["job_id"]:
                 job.kwargs["job_id"] = job.job_id
 
@@ -1853,8 +1868,10 @@ class JobsQueue:
             job.status = "cancelled"
             job.stopped = True
             job.progress_message = "Cancelled by user"
-            job.last_run_time = datetime.now(timezone.utc)
-            job.observed_finished_at = datetime.now(timezone.utc)
+            finished_at = datetime.now(timezone.utc)
+            job.last_run_time = finished_at
+            job.observed_finished_at = finished_at
+            job.duration = job.compute_duration()
             activity.finish(job.activity_id, outcome="cancelled")
             with self._queue_lock:
                 self.jobs_running_queue.remove(job)
@@ -1884,8 +1901,10 @@ class JobsQueue:
             return False
         else:
             job.status = "completed"
-            job.last_run_time = datetime.now(timezone.utc)
-            job.observed_finished_at = datetime.now(timezone.utc)
+            finished_at = datetime.now(timezone.utc)
+            job.last_run_time = finished_at
+            job.observed_finished_at = finished_at
+            job.duration = job.compute_duration()
             # A generic completed envelope is not a publication. Only a typed
             # outcome recorded at a real publication boundary can claim one.
             activity.finish(job.activity_id)
@@ -1942,8 +1961,10 @@ class JobsQueue:
 
     def _mark_failed(self, job):
         job.status = "failed"
-        job.last_run_time = datetime.now(timezone.utc)
-        job.observed_finished_at = datetime.now(timezone.utc)
+        finished_at = datetime.now(timezone.utc)
+        job.last_run_time = finished_at
+        job.observed_finished_at = finished_at
+        job.duration = job.compute_duration()
         activity.finish(job.activity_id, outcome="failed")
         with self._queue_lock:
             self.jobs_running_queue.remove(job)

@@ -694,3 +694,107 @@ def test_job_link_and_live_progress_helpers(scrub_registry):
             "path": "/translation?tab=activity&job=4",
             "label": "View translation",
         }
+
+
+def test_compute_job_duration_handles_zero_rounding_and_missing_bounds():
+    from datetime import datetime, timedelta, timezone
+    from app.jobs_queue import compute_job_duration
+
+    base = datetime(2026, 10, 4, 12, 0, 0, tzinfo=timezone.utc)
+    assert compute_job_duration(None, base) is None
+    assert compute_job_duration(base, None) is None
+    assert compute_job_duration(base, base) == 0
+    assert compute_job_duration(base, base + timedelta(milliseconds=250)) == 0
+    assert compute_job_duration(base, base + timedelta(milliseconds=1600)) == 2
+    assert compute_job_duration(base, base + timedelta(seconds=75)) == 75
+    # Clock skew moving backwards clamps cleanly to 0 rather than negative seconds.
+    assert compute_job_duration(base, base - timedelta(seconds=5)) == 0
+
+
+def test_job_duration_is_recorded_on_terminal_outcomes_and_serialized():
+    from datetime import datetime, timedelta, timezone
+    from flask_restx import marshal
+    from pytest import MonkeyPatch
+    from api.system.jobs import SystemJobs
+    import app.jobs_queue as module
+    from test_sportarr_workflows import private_queue
+
+    with MonkeyPatch.context() as monkeypatch:
+        queue = private_queue(monkeypatch)
+        monkeypatch.setattr(module, "event_stream", lambda **kwargs: None)
+        monkeypatch.setattr(module.activity, "finish", lambda *args, **kwargs: None)
+
+        # Pending job reports null duration.
+        pending_id = queue.feed_jobs_pending_queue(
+            "Pending", __name__, "finished_quietly"
+        )
+        pending_sent = marshal(
+            queue.list_jobs_from_queue(job_id=pending_id), SystemJobs.get_response_model
+        )[0]
+        assert pending_sent["duration"] is None
+
+        # Completed job records non-negative integer duration (including 0s).
+        completed_job = queue.jobs_pending_queue.popleft()
+        queue.jobs_running_queue.append(completed_job)
+        assert queue._run_job(completed_job) is True
+        assert completed_job.duration is not None and completed_job.duration >= 0
+        assert completed_job.last_run_time == completed_job.observed_finished_at
+        completed_sent = marshal(
+            queue.list_jobs_from_queue(job_id=pending_id), SystemJobs.get_response_model
+        )[0]
+        assert completed_sent["duration"] == completed_job.duration
+
+        # Failed job records duration too.
+        failed_id = queue.feed_jobs_pending_queue("Failing", __name__, "named_failure")
+        failed_job = queue.jobs_pending_queue.popleft()
+        queue.jobs_running_queue.append(failed_job)
+        assert queue._run_job(failed_job) is False
+        assert failed_job.duration is not None and failed_job.duration >= 0
+        failed_sent = marshal(
+            queue.list_jobs_from_queue(job_id=failed_id), SystemJobs.get_response_model
+        )[0]
+        assert failed_sent["duration"] == failed_job.duration
+
+        # Cancelled job records duration too.
+        cancelled_id = queue.feed_jobs_pending_queue(
+            "Cancelling", __name__, "cancelled_job", kwargs={"queue": queue}
+        )
+        cancelled_job_obj = queue.jobs_pending_queue.popleft()
+        queue.jobs_running_queue.append(cancelled_job_obj)
+        assert queue._run_job(cancelled_job_obj) is False
+        assert (
+            cancelled_job_obj.duration is not None and cancelled_job_obj.duration >= 0
+        )
+        cancelled_sent = marshal(
+            queue.list_jobs_from_queue(job_id=cancelled_id),
+            SystemJobs.get_response_model,
+        )[0]
+        assert cancelled_sent["duration"] == cancelled_job_obj.duration
+
+        # A job that fails before ever starting (observed_started_at is None) keeps duration null.
+        unstarted = _make_job()
+        queue.jobs_running_queue.append(unstarted)
+        queue._mark_failed(unstarted)
+        assert unstarted.duration is None
+        unstarted_sent = marshal([vars(unstarted)], SystemJobs.get_response_model)[0]
+        assert unstarted_sent["duration"] is None
+
+        # A job with observed timestamps populated directly serializes its derived duration.
+        direct = _make_job()
+        direct.observed_started_at = datetime(
+            2026, 10, 4, 12, 0, 0, tzinfo=timezone.utc
+        )
+        direct.observed_finished_at = direct.observed_started_at + timedelta(
+            seconds=125
+        )
+        assert (
+            marshal([vars(direct)], SystemJobs.get_response_model)[0]["duration"] == 125
+        )
+        # Also works when marshalling the Job object directly rather than vars(job).
+        assert marshal([direct], SystemJobs.get_response_model)[0]["duration"] == 125
+        # Zero-second duration serializes as 0, never None.
+        instant = _make_job()
+        instant.duration = 0
+        assert (
+            marshal([vars(instant)], SystemJobs.get_response_model)[0]["duration"] == 0
+        )
