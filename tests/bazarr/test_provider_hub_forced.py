@@ -20,8 +20,6 @@ class _FakeForcedWorker:
         self.requests = []
 
     def request(self, op, payload, timeout=None, **_kwargs):
-        from types import SimpleNamespace
-
         self.requests.append((op, payload))
         return SimpleNamespace(
             payload={"candidates": list(self.candidates)},
@@ -299,6 +297,29 @@ def test_forced_and_hi_combined_keeps_hi_when_hub_explicitly_lists_hi_variant(
     sent = worker.requests[0][1]["languages"]
     assert len(sent) == 1
     assert (sent[0]["alpha3"], sent[0]["hi"], sent[0]["forced"]) == ("deu", True, True)
+
+
+def test_forced_and_hi_combined_matches_explicitly_listed_forced_variant(monkeypatch):
+    pool, worker = _make_hub_pool(
+        monkeypatch,
+        [
+            _candidate(
+                "deu", forced=True, hi=True, hearing_impaired=True, worker_id="f-hi"
+            )
+        ],
+        provider_id="subdl",
+        manifest_languages=["deu"],
+        listed_languages={Language("deu"), Language("deu", forced=True)},
+    )
+    movie = _movie()
+
+    pool.list_subtitles_provider(
+        "subdl", movie, {Language("deu", forced=True, hi=True)}
+    )
+
+    sent = worker.requests[0][1]["languages"]
+    assert len(sent) == 1
+    assert (sent[0]["alpha3"], sent[0]["hi"], sent[0]["forced"]) == ("deu", False, True)
 
 
 def test_excluded_language_still_excludes_forced_request_for_hub_provider(monkeypatch):
