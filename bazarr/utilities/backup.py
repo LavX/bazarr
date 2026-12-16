@@ -1962,18 +1962,7 @@ def save_uploaded_backup(
                     )
                 temp_file.write(chunk)
         _validate_backup_archive(temp_path)
-        try:
-            os.link(temp_path, final_path)
-        except FileExistsError as error:
-            raise BackupUploadError(
-                "A backup with this name already exists.", 409
-            ) from error
-        except OSError:
-            if final_path.exists():
-                raise BackupUploadError(
-                    "A backup with this name already exists.", 409
-                ) from None
-            os.replace(temp_path, final_path)
+        _publish_uploaded_backup(temp_path, final_path)
         if os.name != "nt":
             os.chmod(final_path, 0o600)
     finally:
@@ -1988,6 +1977,37 @@ def save_uploaded_backup(
     logging.info("Backup archive uploaded: %s", safe_filename)
     event_stream(type="backup")
     return safe_filename
+
+
+def _copy_exclusive_backup(temp_path: str, final_path: Path) -> None:
+    """Fallback no-clobber publication for filesystems without hard-link support."""
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+    with open(temp_path, "rb") as src_file:
+        try:
+            dest_fd = os.open(final_path, flags, 0o600)
+        except FileExistsError as error:
+            raise BackupUploadError(
+                "A backup with this name already exists.", 409
+            ) from error
+        try:
+            with os.fdopen(dest_fd, "wb") as dest_file:
+                shutil.copyfileobj(src_file, dest_file, _BACKUP_UPLOAD_CHUNK_SIZE)
+        except BaseException:
+            with suppress(OSError):
+                os.remove(final_path)
+            raise
+
+
+def _publish_uploaded_backup(temp_path: str, final_path: Path) -> None:
+    """Publish a validated temp archive to *final_path* without ever clobbering."""
+    try:
+        os.link(temp_path, final_path)
+    except FileExistsError as error:
+        raise BackupUploadError(
+            "A backup with this name already exists.", 409
+        ) from error
+    except OSError:
+        _copy_exclusive_backup(temp_path, final_path)
 
 
 def sizeof_fmt(num, suffix="B"):

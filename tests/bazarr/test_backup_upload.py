@@ -635,3 +635,77 @@ def test_endpoint_rejects_missing_file_invalid_archive_conflict_and_oversized(
         content_type="multipart/form-data",
     )
     assert oversized.status_code == 413
+
+
+def test_hardlink_fallback_preserves_atomic_no_clobber_and_cleans_up_on_copy_error(
+    tmp_path, backup_dir, valid_sqlite_archive, monkeypatch
+):
+    import errno
+    import threading
+
+    def unsupported_link(src, dst):
+        raise OSError(errno.EOPNOTSUPP, "hard links unsupported")
+
+    monkeypatch.setattr(os, "link", unsupported_link)
+
+    # Single upload succeeds via O_CREAT | O_EXCL fallback.
+    stored = save_uploaded_backup(io.BytesIO(valid_sqlite_archive), VALID_NAME)
+    assert stored == VALID_NAME
+    assert (backup_dir / VALID_NAME).read_bytes() == valid_sqlite_archive
+
+    # Two concurrent uploads racing past the early final_path.exists() check
+    # must still yield exactly one winner and one 409 conflict without clobbering.
+    race_name = "bazarr_backup_v2.8.2_2026.12.16_01.02.03.zip"
+    second_archive = _make_archive(
+        {
+            "config.yaml": b"general:\n  port: 6768\n",
+            "bazarr.db": _sqlite_bytes(tmp_path),
+        }
+    )
+    barrier = threading.Barrier(2)
+    real_validate = backup_module._validate_backup_archive
+
+    def synchronized_validate(path):
+        real_validate(path)
+        barrier.wait(timeout=5)
+
+    monkeypatch.setattr(
+        backup_module, "_validate_backup_archive", synchronized_validate
+    )
+
+    results = []
+    errors = []
+
+    def worker(payload):
+        try:
+            results.append(save_uploaded_backup(io.BytesIO(payload), race_name))
+        except BackupUploadError as exc:
+            errors.append(exc.status_code)
+
+    threads = [
+        threading.Thread(target=worker, args=(valid_sqlite_archive,)),
+        threading.Thread(target=worker, args=(second_archive,)),
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=10)
+
+    assert results == [race_name]
+    assert errors == [409]
+    assert (backup_dir / race_name).read_bytes() in (
+        valid_sqlite_archive,
+        second_archive,
+    )
+
+    # A failure mid-copy cleans up the newly created destination file.
+    monkeypatch.setattr(backup_module, "_validate_backup_archive", real_validate)
+    fail_name = "bazarr_backup_v2.8.2_2026.12.16_04.05.06.zip"
+
+    def broken_copy(src, dst, length):
+        raise OSError(errno.ENOSPC, "no space left")
+
+    monkeypatch.setattr(backup_module.shutil, "copyfileobj", broken_copy)
+    with pytest.raises(OSError):
+        save_uploaded_backup(io.BytesIO(valid_sqlite_archive), fail_name)
+    assert not (backup_dir / fail_name).exists()
