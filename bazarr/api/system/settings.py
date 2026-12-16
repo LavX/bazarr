@@ -35,7 +35,11 @@ from subtitles.language_profiles import validate_combine_rule, CombineRuleError
 from subtitles.tools.translate.failure_record import clear_failed_translations
 from arr_instances.resolution import forget_deleted_language_profiles
 
-from ..password_confirm import password_confirm_refusal, password_confirmation_live
+from ..password_confirm import (
+    password_confirm_refusal,
+    password_confirmation_live,
+    require_password_confirmation,
+)
 from ..utils import authenticate
 
 api_ns_system_settings = Namespace(
@@ -52,6 +56,7 @@ GATED_SETTINGS_KEYS = frozenset(
     {
         "settings-general-postprocessing_cmd",
         "settings-general-use_postprocessing",
+        "settings-subsync-lapse_path",
         "settings-auth-type",
         "settings-auth-username",
         "settings-auth-password",
@@ -358,3 +363,47 @@ class SystemWebhookTest(Resource):
                     "message": f"Failed to test webhook: {str(e)}",
                 }
             }, 400
+
+
+@api_ns_system_settings.route("system/lapse/test")
+class SystemLapseTest(Resource):
+    @authenticate
+    @require_password_confirmation
+    def post(self):
+        """Test LAPSE using the submitted, unsaved URL or executable path."""
+        from subtitles.tools.lapse import check_lapse
+
+        raw_json = request.get_json(silent=True)
+        if raw_json is not None and not isinstance(raw_json, dict):
+            return {
+                "data": {"success": False, "message": "Invalid request payload"}
+            }, 400
+        body = raw_json or {}
+
+        raw_url = request.form.get("url") if "url" in request.form else body.get("url")
+        raw_path = (
+            request.form.get("path") if "path" in request.form else body.get("path")
+        )
+        if (raw_url is not None and not isinstance(raw_url, str)) or (
+            raw_path is not None and not isinstance(raw_path, str)
+        ):
+            return {
+                "data": {
+                    "success": False,
+                    "message": "LAPSE url and path must be strings",
+                }
+            }, 400
+
+        url = (raw_url or "").strip()
+        path = (raw_path or "").strip()
+        try:
+            version = check_lapse(url=url, path=path)
+        except RuntimeError as error:
+            return {"data": {"success": False, "message": str(error)}}
+
+        return {
+            "data": {
+                "success": True,
+                "message": f"Connected to LAPSE {version}",
+            }
+        }

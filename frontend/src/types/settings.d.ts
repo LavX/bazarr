@@ -178,6 +178,8 @@ declare namespace Settings {
     use_original_language: boolean;
     auto_use_original_language: boolean;
     enabled_engines: string[];
+    lapse_path: string;
+    lapse_url: string;
     output_mode: "overwrite" | "keep_all";
     max_offset_seconds: number;
     no_fix_framerate: boolean;

@@ -1838,6 +1838,12 @@ validators = [
         is_type_of=list,
     ),
     Validator(
+        "subsync.lapse_path", must_exist=True, default="", is_type_of=str, cast=str
+    ),
+    Validator(
+        "subsync.lapse_url", must_exist=True, default="", is_type_of=str, cast=str
+    ),
+    Validator(
         "subsync.output_mode",
         must_exist=True,
         default="overwrite",

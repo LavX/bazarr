@@ -173,6 +173,13 @@ declare namespace System {
       version: string | null;
       reason: string;
     };
+    /** Live availability state for the LAPSE synchronization engine. */
+    lapse_availability?: {
+      available: boolean;
+      mode: "remote" | "local" | "unconfigured";
+      target: string;
+      reason: string;
+    };
     /**
      * What confines plugin workers on this host. Absent on responses from
      * before the field existed, so every reader must tolerate undefined.

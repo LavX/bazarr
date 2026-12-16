@@ -657,3 +657,10 @@ export function useSystemWebhookTestMutation() {
     mutationFn: () => api.system.testWebhook(),
   });
 }
+
+export function useLapseTestMutation() {
+  return useMutation({
+    mutationFn: (data: { url: string; path: string }) =>
+      api.system.testLapse(data.url, data.path),
+  });
+}
