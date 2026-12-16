@@ -1,4 +1,5 @@
 import { FunctionComponent } from "react";
+import { Alert } from "@mantine/core";
 import { Check, Layout, Message, Section } from "@/pages/Settings/components";
 import { NotificationView } from "./components";
 
@@ -24,6 +25,20 @@ const SettingsNotificationsView: FunctionComponent = () => {
           Send a notification when Sonarr, Radarr or Sportarr triggers a sync
           for an item or league that is already fully subtitled. Off by default.
         </Message>
+        <Check
+          label="Enhanced notifications"
+          settingKey="settings-general-enhanced_notifications"
+        ></Check>
+        <Message>
+          Format notifications like Radarr and Sonarr with an event title,
+          language, provider, score and metadata links when available. Form, XML
+          and JSON providers keep the legacy payload.
+        </Message>
+        <Alert color="yellow" variant="light" mt="xs">
+          This changes the title and content of your notifications. Third-party
+          software that parses Bazarr notifications (such as Notifiarr) may stop
+          working. Disabled by default.
+        </Alert>
       </Section>
     </Layout>
   );

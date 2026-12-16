@@ -755,6 +755,12 @@ validators = [
         is_type_of=bool,
     ),
     Validator(
+        "general.enhanced_notifications",
+        must_exist=True,
+        default=False,
+        is_type_of=bool,
+    ),
+    Validator(
         "general.hi_extension",
         must_exist=True,
         default="hi",

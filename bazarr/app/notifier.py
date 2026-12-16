@@ -1,10 +1,11 @@
 # coding=utf-8
 
-from apprise import Apprise, AppriseAsset
+from apprise import Apprise, AppriseAsset, NotifyFormat
 import logging
 import re
 from urllib.parse import quote
 
+from .config import settings
 from .database import (
     TableSettingsNotifier,
     TableEpisodes,
@@ -125,6 +126,8 @@ def send_notifications(
             return
         series_title = series.title
         series_year = series.year
+        series_imdb_id = series.imdbId
+        series_tvdb_id = series.tvdbId
         episode = (
             database.execute(
                 scoped(
@@ -149,16 +152,19 @@ def send_notifications(
     else:
         series_row = database.execute(
             scoped(
-                select(TableShows.title, TableShows.year).where(
-                    TableShows.sonarrSeriesId == sonarr_series_id
-                ),
+                select(
+                    TableShows.title,
+                    TableShows.year,
+                    TableShows.imdbId,
+                    TableShows.tvdbId,
+                ).where(TableShows.sonarrSeriesId == sonarr_series_id),
                 TableShows.arr_instance_id,
                 arr_instance_id,
             )
         ).first()
         if not series_row:
             return
-        series_title, series_year = series_row
+        series_title, series_year, series_imdb_id, series_tvdb_id = series_row
         episode_row = database.execute(
             scoped(
                 select(
@@ -174,20 +180,16 @@ def send_notifications(
         media_variables = None  # not consulted on this path
 
     series_year_suffix = _format_year_suffix(series_year)
-
-    asset = AppriseAsset(async_mode=False)
-
-    apobj = Apprise(asset=asset)
-
-    for provider in providers:
-        if provider.name in _CUSTOM_NOTIFIER_NAMES:
-            apobj.add(_expand_notifier_url(provider.url, media_variables))
-        else:
-            apobj.add(provider.url)
-
-    apobj.notify(
-        title="Bazarr notification",
-        body=f"{series_title}{series_year_suffix} - S{episode_season:02d}E{episode_number:02d} - {episode_title} : {message}",
+    media_title = (
+        f"{series_title}{series_year_suffix} - "
+        f"S{episode_season:02d}E{episode_number:02d} - {episode_title}"
+    )
+    _send(
+        providers,
+        media_variables,
+        media_title,
+        message,
+        _series_links(series_imdb_id, series_tvdb_id),
     )
 
 
@@ -217,37 +219,34 @@ def send_notifications_movie(radarr_id, message, arr_instance_id=None):
             return
         movie_title = movie.title
         movie_year = movie.year
+        movie_tmdb_id = movie.tmdbId
+        movie_imdb_id = movie.imdbId
         media_variables = _build_media_variables(movie, "movie")
     else:
         movie_row = database.execute(
             scoped(
-                select(TableMovies.title, TableMovies.year).where(
-                    TableMovies.radarrId == radarr_id
-                ),
+                select(
+                    TableMovies.title,
+                    TableMovies.year,
+                    TableMovies.tmdbId,
+                    TableMovies.imdbId,
+                ).where(TableMovies.radarrId == radarr_id),
                 TableMovies.arr_instance_id,
                 arr_instance_id,
             )
         ).first()
         if not movie_row:
             return
-        movie_title, movie_year = movie_row
+        movie_title, movie_year, movie_tmdb_id, movie_imdb_id = movie_row
         media_variables = None  # not consulted on this path
 
     movie_year_suffix = _format_year_suffix(movie_year)
-
-    asset = AppriseAsset(async_mode=False)
-
-    apobj = Apprise(asset=asset)
-
-    for provider in providers:
-        if provider.name in _CUSTOM_NOTIFIER_NAMES:
-            apobj.add(_expand_notifier_url(provider.url, media_variables))
-        else:
-            apobj.add(provider.url)
-
-    apobj.notify(
-        title="Bazarr notification",
-        body=f"{movie_title}{movie_year_suffix} : {message}",
+    _send(
+        providers,
+        media_variables,
+        f"{movie_title}{movie_year_suffix}",
+        message,
+        _movie_links(movie_tmdb_id, movie_imdb_id),
     )
 
 
@@ -299,21 +298,7 @@ def send_notifications_sports(sports_event_id, message, arr_instance_id=None):
         media_variables = None  # not consulted on this path
 
     prefix = f"{league_title} - " if league_title else ""
-
-    asset = AppriseAsset(async_mode=False)
-
-    apobj = Apprise(asset=asset)
-
-    for provider in providers:
-        if provider.name in _CUSTOM_NOTIFIER_NAMES:
-            apobj.add(_expand_notifier_url(provider.url, media_variables))
-        else:
-            apobj.add(provider.url)
-
-    apobj.notify(
-        title="Bazarr notification",
-        body=f"{prefix}{event_title} : {message}",
-    )
+    _send(providers, media_variables, f"{prefix}{event_title}", message)
 
 
 def send_notifications_sports_league(league_id, message, arr_instance_id=None):
@@ -354,20 +339,7 @@ def send_notifications_sports_league(league_id, message, arr_instance_id=None):
             return
         media_variables = None  # not consulted on this path
 
-    asset = AppriseAsset(async_mode=False)
-
-    apobj = Apprise(asset=asset)
-
-    for provider in providers:
-        if provider.name in _CUSTOM_NOTIFIER_NAMES:
-            apobj.add(_expand_notifier_url(provider.url, media_variables))
-        else:
-            apobj.add(provider.url)
-
-    apobj.notify(
-        title="Bazarr notification",
-        body=f"{league_title} : {message}",
-    )
+    _send(providers, media_variables, league_title, message)
 
 
 def send_notifications_source(source, message):
@@ -387,15 +359,144 @@ def send_notifications_source(source, message):
     label = source_item_title(source)
     if source.kind == "movie":
         label += _format_year_suffix(source.year)
-    apobj = Apprise(asset=AppriseAsset(async_mode=False))
-    for provider in providers:
-        url = (
-            _expand_notifier_url(provider.url, variables)
-            if provider.name in _CUSTOM_NOTIFIER_NAMES
-            else provider.url
+    _send(providers, variables, label, message, _source_links(source))
+
+
+def _movie_links(tmdb_id, imdb_id):
+    """Metadata links matching Radarr notifications."""
+    links = []
+    if tmdb_id:
+        links.append(("TMDb", f"https://www.themoviedb.org/movie/{tmdb_id}"))
+    if imdb_id:
+        links.append(("IMDb", f"https://www.imdb.com/title/{imdb_id}"))
+        links.append(("Trakt", f"https://trakt.tv/movies/{imdb_id}"))
+    return links
+
+
+def _series_links(imdb_id, tvdb_id):
+    """Metadata links matching Sonarr notifications (TVMaze is not stored by Bazarr)."""
+    links = []
+    if imdb_id:
+        links.append(("IMDb", f"https://www.imdb.com/title/{imdb_id}"))
+    if tvdb_id:
+        links.append(("TVDb", f"https://www.thetvdb.com/?tab=series&id={tvdb_id}"))
+        links.append(("Trakt", f"https://trakt.tv/search/tvdb/{tvdb_id}?id_type=show"))
+    return links
+
+
+def _source_links(source):
+    """Metadata links for standalone media source items when ids are present."""
+    kind = getattr(source, "kind", None)
+    if kind == "movie":
+        return _movie_links(
+            getattr(source, "tmdb_id", None),
+            getattr(source, "imdb_id", None),
         )
-        apobj.add(url)
-    apobj.notify(title="Bazarr notification", body=f"{label} : {message}")
+    if kind == "episode":
+        return _series_links(
+            getattr(source, "series_imdb_id", None),
+            getattr(source, "series_tvdb_id", None),
+        )
+    return []
+
+
+_SUBTITLE_ACTIONS = (
+    (" subtitles manually downloaded from ", "Manually Downloaded"),
+    (" subtitles upgraded from ", "Upgraded"),
+    (" subtitles downloaded from ", "Downloaded"),
+)
+_SCORE_MARKER = " with a score of "
+_UPLOAD_SUFFIX = " Subtitles manually uploaded."
+
+
+def _is_score_number(value):
+    if not value or value.count(".") > 1:
+        return False
+    return any(ch.isdigit() for ch in value) and all(
+        ch.isdigit() or ch == "." for ch in value
+    )
+
+
+def _parse_subtitle_result(message):
+    """Parse subtitle result messages produced by subtitles/processing.py in linear time."""
+    if not isinstance(message, str) or not message.endswith("%."):
+        return None
+    for marker, action_title in _SUBTITLE_ACTIONS:
+        language, sep, remainder = message.partition(marker)
+        if not sep or not language.strip():
+            continue
+        provider, score_sep, score_tail = remainder.rpartition(_SCORE_MARKER)
+        if not score_sep or not provider.strip():
+            continue
+        score = score_tail[:-2]
+        if not _is_score_number(score):
+            continue
+        return action_title, language.strip(), provider.strip(), score
+    return None
+
+
+def _format_enhanced_notification(media_title, message, links=()):
+    """Format a Radarr/Sonarr-style plain-text notification title and body."""
+    title = "Bazarr - Notification"
+    lines = [media_title] if media_title else []
+    text = message if isinstance(message, str) else str(message)
+
+    if text.startswith("There are no missing subtitles"):
+        title = "Bazarr - No Missing Subtitles"
+        lines.append(text)
+    elif parsed := _parse_subtitle_result(text):
+        action_title, language, provider, score = parsed
+        title = f"Bazarr - Subtitle {action_title}"
+        lines.extend(
+            [
+                f"Language: {language}",
+                f"Provider: {provider}",
+                f"Score: {score}%",
+            ]
+        )
+    elif text.endswith(_UPLOAD_SUFFIX) and text[: -len(_UPLOAD_SUFFIX)].strip():
+        title = "Bazarr - Subtitle Manually Uploaded"
+        lines.append(f"Language: {text[: -len(_UPLOAD_SUFFIX)].strip()}")
+    elif text:
+        lines.append(text)
+
+    lines.extend(f"{label}: {url}" for label, url in links)
+    return title, "\n".join(lines)
+
+
+def _send(providers, media_variables, media_title, message, links=()):
+    asset = AppriseAsset(async_mode=False)
+    apobj = Apprise(asset=asset)
+    enhanced_enabled = bool(settings.general.enhanced_notifications)
+    enhanced = Apprise(asset=asset) if enhanced_enabled else None
+
+    has_legacy = False
+    has_enhanced = False
+    for provider in providers:
+        if provider.name in _CUSTOM_NOTIFIER_NAMES:
+            # Machine-readable endpoints always keep the legacy payload
+            apobj.add(_expand_notifier_url(provider.url, media_variables))
+            has_legacy = True
+        elif enhanced is not None:
+            enhanced.add(provider.url)
+            has_enhanced = True
+        else:
+            apobj.add(provider.url)
+            has_legacy = True
+
+    if has_legacy:
+        apobj.notify(
+            title="Bazarr notification",
+            body=f"{media_title} : {message}",
+        )
+
+    if has_enhanced and enhanced is not None:
+        title, body = _format_enhanced_notification(media_title, message, links)
+        enhanced.notify(
+            title=title,
+            body=body,
+            body_format=NotifyFormat.TEXT,
+        )
 
 
 def _sports_league_title(league_id, arr_instance_id=None):

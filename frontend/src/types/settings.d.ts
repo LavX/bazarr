@@ -62,6 +62,7 @@ declare namespace Settings {
     days_to_upgrade_subs: number;
     debug: boolean;
     dont_notify_manual_actions: boolean;
+    enhanced_notifications?: boolean;
     embedded_subs_show_desired: boolean;
     enabled_providers: string[];
     disabled_providers: string[];
