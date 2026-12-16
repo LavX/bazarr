@@ -1979,23 +1979,27 @@ def save_uploaded_backup(
     return safe_filename
 
 
-def _copy_exclusive_backup(temp_path: str, final_path: Path) -> None:
-    """Fallback no-clobber publication for filesystems without hard-link support."""
+def _reserve_and_replace_backup(temp_path: str, final_path: Path) -> None:
+    """Fallback no-clobber publication for filesystems without hard-link support.
+
+    Reserves *final_path* exclusively with O_CREAT|O_EXCL so concurrent uploads
+    never clobber each other, then atomically swaps the complete validated
+    *temp_path* into place so readers never observe a partially copied archive.
+    """
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
-    with open(temp_path, "rb") as src_file:
-        try:
-            dest_fd = os.open(final_path, flags, 0o600)
-        except FileExistsError as error:
-            raise BackupUploadError(
-                "A backup with this name already exists.", 409
-            ) from error
-        try:
-            with os.fdopen(dest_fd, "wb") as dest_file:
-                shutil.copyfileobj(src_file, dest_file, _BACKUP_UPLOAD_CHUNK_SIZE)
-        except BaseException:
-            with suppress(OSError):
-                os.remove(final_path)
-            raise
+    try:
+        reserve_fd = os.open(final_path, flags, 0o600)
+    except FileExistsError as error:
+        raise BackupUploadError(
+            "A backup with this name already exists.", 409
+        ) from error
+    os.close(reserve_fd)
+    try:
+        os.replace(temp_path, final_path)
+    except BaseException:
+        with suppress(OSError):
+            os.remove(final_path)
+        raise
 
 
 def _publish_uploaded_backup(temp_path: str, final_path: Path) -> None:
@@ -2007,7 +2011,7 @@ def _publish_uploaded_backup(temp_path: str, final_path: Path) -> None:
             "A backup with this name already exists.", 409
         ) from error
     except OSError:
-        _copy_exclusive_backup(temp_path, final_path)
+        _reserve_and_replace_backup(temp_path, final_path)
 
 
 def sizeof_fmt(num, suffix="B"):

@@ -698,14 +698,14 @@ def test_hardlink_fallback_preserves_atomic_no_clobber_and_cleans_up_on_copy_err
         second_archive,
     )
 
-    # A failure mid-copy cleans up the newly created destination file.
+    # A failure during atomic replace cleans up the reserved placeholder file.
     monkeypatch.setattr(backup_module, "_validate_backup_archive", real_validate)
     fail_name = "bazarr_backup_v2.8.2_2026.12.16_04.05.06.zip"
 
-    def broken_copy(src, dst, length):
-        raise OSError(errno.ENOSPC, "no space left")
+    def broken_replace(src, dst):
+        raise OSError(errno.EXDEV, "replace failed")
 
-    monkeypatch.setattr(backup_module.shutil, "copyfileobj", broken_copy)
+    monkeypatch.setattr(os, "replace", broken_replace)
     with pytest.raises(OSError):
         save_uploaded_backup(io.BytesIO(valid_sqlite_archive), fail_name)
     assert not (backup_dir / fail_name).exists()
