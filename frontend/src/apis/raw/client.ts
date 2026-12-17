@@ -115,7 +115,15 @@ class BazarrClient {
             message: GetErrorMessage(resp.data),
           };
           this.handleError(error, resp.config?.inlineErrors === true);
-          return Promise.reject(resp);
+          return Promise.reject(
+            new AxiosError(
+              error.message,
+              undefined,
+              resp.config,
+              resp.request,
+              resp,
+            ),
+          );
         }
       },
       (error: AxiosError) => {

@@ -4,6 +4,7 @@ import logging
 import re
 import time
 import threading
+from urllib.parse import quote
 
 from app.signalrcore_compat import build_signalr_connection, patch_signalrcore_stop
 from collections import deque
@@ -28,7 +29,7 @@ from app.jobs_queue import jobs_queue  # noqa: F401
 
 from .config import settings
 from .scheduler import scheduler
-from .get_args import args  # noqa: F401
+from .get_args import args
 
 patch_signalrcore_stop()
 
@@ -318,6 +319,9 @@ class SonarrSignalrClient(_SignalrClientLifecycle):
         return _instance_sonarr_signalr_core_support_state(self.arr_instance_id)
 
     def start(self):
+        if args.no_signalr:
+            self.connected = False
+            return
         try:
             generation = self._begin_generation()
             supports_signalr, sonarr_version = self._support_state()
@@ -353,10 +357,20 @@ class SonarrSignalrClient(_SignalrClientLifecycle):
 
     def restart(self):
         if self.connection:
-            if _signalr_connection_active(self.connection):
+            # Stop the previous connection whatever its state: one that already
+            # lost its link still has a keep-alive checker or reconnect thread
+            # that would keep reconnecting with the old API key.
+            try:
                 self.stop()
-        if settings.general.use_sonarr and not self.idle:
+            except Exception:
+                logging.debug(
+                    "BAZARR could not cleanly stop the previous Sonarr SignalR connection.",
+                    exc_info=True,
+                )
+        if settings.general.use_sonarr and not self.idle and not args.no_signalr:
             self.start()
+        else:
+            self.connected = False
 
     def exception_handler(self):
         sonarr_queue.clear()
@@ -438,8 +452,9 @@ class SonarrSignalrClient(_SignalrClientLifecycle):
             _stop_connection_quietly(self.connection)
         # A new connection is a new feed, so its first connect runs the full sync.
         self._feed_lost = False
+        encoded_apikey = quote(self.apikey_sonarr or "", safe="")
         self.connection = build_signalr_connection(
-            f"{base_url}/signalr/messages?access_token={self.apikey_sonarr}",
+            f"{base_url}/signalr/messages?access_token={encoded_apikey}",
             HEADERS,
         )
         self.connection.on_open(self._current_only(self.on_connect_handler))
@@ -467,6 +482,9 @@ class RadarrSignalrClient(_SignalrClientLifecycle):
         self._feed_lost = False
 
     def start(self):
+        if args.no_signalr:
+            self.connected = False
+            return
         try:
             generation = self._begin_generation()
             connection = self._configure_if_current(generation)
@@ -478,10 +496,20 @@ class RadarrSignalrClient(_SignalrClientLifecycle):
 
     def restart(self):
         if self.connection:
-            if _signalr_connection_active(self.connection):
+            # Stop the previous connection whatever its state: one that already
+            # lost its link still has a keep-alive checker or reconnect thread
+            # that would keep reconnecting with the old API key.
+            try:
                 self.stop()
-        if settings.general.use_radarr and not self.idle:
+            except Exception:
+                logging.debug(
+                    "BAZARR could not cleanly stop the previous Radarr SignalR connection.",
+                    exc_info=True,
+                )
+        if settings.general.use_radarr and not self.idle and not args.no_signalr:
             self.start()
+        else:
+            self.connected = False
 
     def exception_handler(self):
         radarr_queue.clear()
@@ -550,8 +578,9 @@ class RadarrSignalrClient(_SignalrClientLifecycle):
             _stop_connection_quietly(self.connection)
         # A new connection is a new feed, so its first connect runs the full sync.
         self._feed_lost = False
+        encoded_apikey = quote(self.apikey_radarr or "", safe="")
         self.connection = build_signalr_connection(
-            f"{base_url}/signalr/messages?access_token={self.apikey_radarr}",
+            f"{base_url}/signalr/messages?access_token={encoded_apikey}",
             HEADERS,
         )
         self.connection.on_open(self._current_only(self.on_connect_handler))
@@ -897,8 +926,12 @@ def _start_clients_for_kind(kind, singleton, extra_list, client_cls):
     is down, and its restart() leaves it stopped.
     Like the scheduler fan-out, new instances are picked up on (re)start.
     """
-    instances = _enabled_instances(kind)
     _stop_clients_for_kind(singleton, extra_list)
+    if args.no_signalr:
+        singleton.idle = False
+        singleton.connected = False
+        return []
+    instances = _enabled_instances(kind)
 
     singleton.idle = not instances and _has_instances(kind)
     if singleton.idle:
@@ -932,7 +965,7 @@ def start_radarr_signalr():
 
 def restart_sonarr_signalr():
     """Stop every Sonarr client and re-fan-out (used on settings/instance change)."""
-    if settings.general.use_sonarr:
+    if settings.general.use_sonarr and not args.no_signalr:
         start_sonarr_signalr()
     else:
         _stop_clients_for_kind(sonarr_signalr_client, _sonarr_signalr_clients)
@@ -940,7 +973,7 @@ def restart_sonarr_signalr():
 
 def restart_radarr_signalr():
     """Stop every Radarr client and re-fan-out (used on settings/instance change)."""
-    if settings.general.use_radarr:
+    if settings.general.use_radarr and not args.no_signalr:
         start_radarr_signalr()
     else:
         _stop_clients_for_kind(radarr_signalr_client, _radarr_signalr_clients)

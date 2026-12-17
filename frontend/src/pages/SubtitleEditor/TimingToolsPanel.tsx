@@ -73,6 +73,8 @@ function syncEngineLabel(engine: string) {
       return "Autosubsync";
     case "alass":
       return "ALASS";
+    case "lapse":
+      return "LAPSE";
     default:
       return engine;
   }
@@ -999,22 +1001,32 @@ export default function TimingToolsPanel({
   onClose,
 }: TimingToolsPanelProps) {
   const [activeTab, setActiveTab] = useState<TabId>("shift");
+  const containerRef = useRef<HTMLDivElement>(null);
 
   // Close on Escape from anywhere inside the panel
-  const handleKeyDown = useCallback(
-    (e: React.KeyboardEvent) => {
+  useEffect(() => {
+    if (!open) return;
+    const container = containerRef.current;
+    if (!container) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.stopPropagation();
         onClose();
       }
-    },
-    [onClose],
-  );
+    };
+    container.addEventListener("keydown", handleKeyDown);
+    return () => container.removeEventListener("keydown", handleKeyDown);
+  }, [open, onClose]);
 
   if (!open) return null;
 
   return (
-    <div style={styles.container} onKeyDown={handleKeyDown}>
+    <div
+      ref={containerRef}
+      role="region"
+      aria-label="Timing Tools"
+      style={styles.container}
+    >
       <div style={{ display: "flex", alignItems: "center" }}>
         <span
           style={{

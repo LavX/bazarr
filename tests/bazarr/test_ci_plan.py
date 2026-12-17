@@ -469,3 +469,29 @@ def test_local_ci_job_name_stays_linear_on_pathological_50k_whitespace():
     start = time.perf_counter()
     assert local_ci._job_name("backend", {"name": payload}, "3.15") == "x"
     assert (time.perf_counter() - start) * 1000 < 50.0
+
+
+def test_docs_check_rejects_flag_injection_base_refs():
+    spec = importlib.util.spec_from_file_location("_docs_check_sec_test", DOCS_CHECK)
+    docs_check = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(docs_check)
+
+    for bad_ref in ("--exec=id", "-p", "HEAD..main", "HEAD@{0}", "main."):
+        with pytest.raises(SystemExit):
+            docs_check._resolve_commit_sha(bad_ref)
+
+    resolved = docs_check._resolve_commit_sha("HEAD")
+    assert len(resolved) == 40
+    assert all(ch in "0123456789abcdef" for ch in resolved)
+
+
+def test_local_ci_resolve_local_path_rejects_traversal_and_outside_roots(tmp_path):
+    local_ci = _load_local_ci()
+
+    inside = tmp_path / "logs"
+    assert local_ci._resolve_local_path(str(inside), label="--logs") == inside.resolve()
+
+    with pytest.raises(SystemExit):
+        local_ci._resolve_local_path(str(tmp_path / ".." / "escape"), label="--logs")
+    with pytest.raises(SystemExit):
+        local_ci._resolve_local_path("/etc/passwd", label="--history")

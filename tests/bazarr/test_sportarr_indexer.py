@@ -886,15 +886,20 @@ def test_checked_subtitle_writes_lock_owner_until_commit(
                     connection.execute(statement)
                     results.append("committed-before-subtitles")
                 except sa.exc.OperationalError as error:
-                    assert (
+                    expected_lock_error = (
                         error.orig.sqlite_errorcode == 5
                         if engine.dialect.name == "sqlite"
                         else error_sqlstate(error) == "55P03"
                     )
+                    if not expected_lock_error:
+                        raise RuntimeError(
+                            f"Unexpected operational error while competing for lock: {error!r}"
+                        ) from error
                     connection.rollback()
                     results.append("blocked")
                 attempted.set()
-                assert committed.wait(5)
+                if not committed.wait(5):
+                    raise TimeoutError("committed event was not set")
                 connection.execute(statement)
                 results.append("committed-after-subtitles")
         except BaseException as error:

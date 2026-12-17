@@ -1215,7 +1215,8 @@ def test_download_noop_postprocessing_does_not_duplicate_concurrent_publication(
         try:
             with subsync_engines.subtitle_write_locks(run.video, str(run.sidecar)):
                 held.set()
-                assert observer_waiting.wait(5)
+                if not observer_waiting.wait(5):
+                    raise TimeoutError("observer did not reach subtitle_write_lock")
                 subsync_engines.write_subtitle_file(
                     run.video,
                     str(run.sidecar),
@@ -1495,6 +1496,7 @@ def test_the_subtitle_tools_endpoint_publishes_its_mod_action(
         "path_replace_instance",
         lambda path, owner, kind: str(flow.video),
     )
+    monkeypatch.setattr(api_mod, "is_indexed_subtitle_path", lambda *a, **k: True)
     args = {
         "action": "OCR_fixes",
         "language": "en",

@@ -431,6 +431,44 @@ def install_requirements(missing_modules=None):
     return True
 
 
+_RESTART_BOOL_FLAGS = (
+    ("no_update", "--no-update"),
+    ("debug", "--debug"),
+    ("release_update", "--release-update"),
+    ("dev", "--dev"),
+    ("no_tasks", "--no-tasks"),
+    ("no_signalr", "--no-signalr"),
+    ("create_db_revision", "--create-db-revision"),
+)
+
+
+def _build_restart_argv(parsed_args=None):
+    if parsed_args is None:
+        from app.get_args import args as parsed_args
+
+    entrypoint = str(Path(__file__).resolve().parents[1] / "main.py")
+    argv = [sys.executable, entrypoint]
+
+    config_dir = getattr(parsed_args, "config_dir", None)
+    if config_dir:
+        os.environ["BAZARR_CONFIG_DIR"] = os.path.realpath(str(config_dir))
+
+    port = getattr(parsed_args, "port", None)
+    if port is not None:
+        port_num = int(port)
+        if 1 <= port_num <= 65535:
+            argv.extend(["--port", str(port_num)])
+
+    no_update_env = os.environ.get("NO_UPDATE", "false").strip() == "true"
+    for attr, flag in _RESTART_BOOL_FLAGS:
+        if attr == "no_update" and no_update_env:
+            continue
+        if bool(getattr(parsed_args, attr, False)):
+            argv.append(flag)
+
+    return argv
+
+
 def restart_after_requirements_install():
     restart_file = os.environ.get(ENV_RESTARTFILE)
     if restart_file:
@@ -443,7 +481,7 @@ def restart_after_requirements_install():
         else:
             os._exit(EXIT_NORMAL)
 
-    os.execv(sys.executable, [sys.executable] + sys.argv)
+    os.execv(sys.executable, _build_restart_argv())
 
 
 def ensure_requirements(no_update=False):

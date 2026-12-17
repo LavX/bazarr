@@ -24,6 +24,7 @@ remote alias map is capped and expired, so a long-running install cannot grow
 this registry without limit.
 """
 
+import math
 import time
 import uuid
 from collections import OrderedDict
@@ -193,7 +194,7 @@ def _measure(value):
     """A finite non-negative count as an int, or None. Services send floats."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    if value != value or value in (float("inf"), float("-inf")) or value < 0:
+    if (isinstance(value, float) and not math.isfinite(value)) or value < 0:
         return None
     return int(value)
 

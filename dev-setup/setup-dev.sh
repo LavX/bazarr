@@ -46,7 +46,7 @@ fi
 echo "✅ Docker and Docker Compose are installed"
 
 # Check if data directory exists
-if [ ! -d "./data" ]; then
+if [[ ! -d "./data" ]]; then
     echo "📁 Creating data directory..."
     mkdir -p data/config data/cache data/log data/db
 else
@@ -55,8 +55,8 @@ else
 fi
 
 # Create Autopulse data directory (conditional)
-if [ "$SETUP_AUTOPULSE" = true ]; then
-    if [ ! -d "./autopulse" ]; then
+if [[ "$SETUP_AUTOPULSE" == true ]]; then
+    if [[ ! -d "./autopulse" ]]; then
         echo "📁 Creating Autopulse directories..."
         mkdir -p autopulse/data
     else
@@ -69,7 +69,7 @@ else
 fi
 
 # Create a minimal config for development if it doesn't exist
-if [ ! -f "./data/config/config.yaml" ]; then
+if [[ ! -f "./data/config/config.yaml" ]]; then
     echo "📝 Creating minimal config.yaml for development..."
     # The password needs to be stored as MD5 hash
     # MD5 hash of "admin" is: 21232f297a57a5a743894a0e4a801fc3
@@ -90,8 +90,8 @@ else
 fi
 
 # Create Autopulse config if it doesn't exist (conditional)
-if [ "$SETUP_AUTOPULSE" = true ]; then
-    if [ ! -f "./autopulse/config.yaml" ]; then
+if [[ "$SETUP_AUTOPULSE" == true ]]; then
+    if [[ ! -f "./autopulse/config.yaml" ]]; then
         echo "📝 Creating Autopulse config.yaml..."
         cp autopulse/config.yaml ./autopulse/config.yaml 2>/dev/null || cat > autopulse/config.yaml << 'EOF'
 app:
@@ -108,7 +108,7 @@ EOF
     fi
 
     # Create Autopulse Dockerfile if it doesn't exist
-    if [ ! -f "./autopulse/Dockerfile" ]; then
+    if [[ ! -f "./autopulse/Dockerfile" ]]; then
         echo "📝 Creating Autopulse Dockerfile..."
         cat > autopulse/Dockerfile << 'EOF'
 # Dockerfile to build Autopulse from any branch/PR using Debian base
@@ -212,7 +212,7 @@ fi
 
 echo ""
 echo "🎉 Everything looks good! You can now run:"
-if [ "$SETUP_AUTOPULSE" = true ]; then
+if [[ "$SETUP_AUTOPULSE" == true ]]; then
     echo "   docker compose --profile autopulse up --build  # Start with Autopulse (configured)"
     echo "   docker compose up --build                      # Start Bazarr only"
 else
@@ -223,12 +223,12 @@ echo ""
 echo "Once started:"
 echo "   - Frontend will be available at: http://localhost:5173"
 echo "   - Backend API will be available at: http://localhost:6767"
-if [ "$SETUP_AUTOPULSE" = true ]; then
+if [[ "$SETUP_AUTOPULSE" == true ]]; then
     echo "   - Autopulse will be available at: http://localhost:2875"
 fi
 echo ""
 echo "Default credentials:"
 echo "   - Bazarr: admin/admin"
-if [ "$SETUP_AUTOPULSE" = true ]; then
+if [[ "$SETUP_AUTOPULSE" == true ]]; then
     echo "   - Autopulse: admin/password"
 fi

@@ -108,18 +108,24 @@ def test_the_jobs_list_documents_the_fields_a_new_job_sends_as_null(spec):
         [vars(Job(job_id=1, job_name="Example", module="m", func="f"))],
         SystemJobs.get_response_model,
     )[0]
-    assert (sent["error"], sent["action"], sent["retry_of"]) == (None, None, None)
+    assert (sent["error"], sent["action"], sent["retry_of"], sent["duration"]) == (
+        None,
+        None,
+        None,
+        None,
+    )
 
     responses = spec["paths"]["/system/jobs"]["get"]["responses"]
     envelope = spec["definitions"][_schema_ref(responses["200"])]
     job = spec["definitions"][
         envelope["properties"]["data"]["items"]["$ref"].rsplit("/", 1)[-1]
     ]
-    for name in ("error", "action", "retry_of"):
+    for name in ("error", "action", "retry_of", "duration"):
         assert job["properties"][name]["x-nullable"] is True, name
     assert job["properties"]["error"]["type"] == "object"
     assert job["properties"]["action"]["type"] == "object"
     assert job["properties"]["retry_of"]["type"] == "integer"
+    assert job["properties"]["duration"]["type"] == "integer"
 
 
 def test_the_jobs_list_documents_who_started_the_job(spec):

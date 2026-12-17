@@ -149,9 +149,10 @@ class HubProxyProvider(Provider):
     languages = set()
     video_types = (Episode, Movie)
     subtitle_class = None
-    # Served through the distribution hub. For a hearing-impaired request the
-    # host searches the base language unless the provider lists that variant;
-    # see _hub_search_languages in custom_libs/subliminal_patch/core.py.
+    # Served through the distribution hub. For hearing-impaired or forced
+    # requests the host matches against base manifest languages while
+    # preserving forced=True on worker requests; see _hub_search_languages and
+    # _resolve_provider_request_languages in custom_libs/subliminal_patch/core.py.
     hub_proxy = True
     _registered_from_official_catalog = False
     #: Set by the pool that owns this instance: a callable answering whether

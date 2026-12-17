@@ -8,8 +8,9 @@ from threading import Thread
 from media_servers.events import publication_callback
 import subliminal
 
+from guessit.api import GuessitException
 from subzero.language import Language
-from subliminal_patch.core import ListingStopped, save_subtitles
+from subliminal_patch.core import ListingStopped, _subtitle_matches_requested_languages, save_subtitles
 from subtitles.tools.subsync_engines import subtitle_write_locks, write_subtitle_file
 from subliminal_patch.core_persistent import list_all_subtitles, download_subtitles
 from subliminal_patch.score import compute_score, DEFAULT_SCORES
@@ -201,7 +202,8 @@ def _manual_search(path, profile_id, providers, sceneName, title, media_type, *,
             score_handler = DEFAULT_SCORES['episode'] if media_type == "series" else DEFAULT_SCORES['movie']
 
             for s in subtitles[video]:
-                if (context is not None or not normal) and s.language not in language_set:
+                if (not _subtitle_matches_requested_languages(s, language_set)
+                        or ((context is not None or not normal) and s.language not in language_set)):
                     logging.debug(f"Skipping subtitle {s.language} because it's not requested")  # noqa: G004
                     continue
 
@@ -210,6 +212,10 @@ def _manual_search(path, profile_id, providers, sceneName, title, media_type, *,
                         else s.get_matches(video)
                     matches = {match for match in matches if match in score_handler.keys()}  # cleanup unwanted criterion
                 except AttributeError:
+                    continue
+                except GuessitException as e:
+                    logging.error("%r: Match computation failed, subtitle skipped: %s", s,
+                                  (str(e).splitlines() or [""])[0][:200])
                     continue
 
                 # skip wrong season/episodes
@@ -701,6 +707,7 @@ def _save_downloaded_subtitles(video, subtitle, path, validate=None, publication
                                    on_publish=on_publish,
                                    **({'publication_guard': publication_guard} if publication_guard is not None else {}))
     saved = save_subtitles(video.original_path, [subtitle], single=settings.general.single_language, tags=None,
+                           m49_language_tag=bool(getattr(settings.general, "use_m49_language_tag", False)),
                            directory=get_target_folder(path), chmod=chmod if source is None else None,
                            formats=(subtitle.format,),
                            path_decoder=force_unicode, write_subtitle=write)

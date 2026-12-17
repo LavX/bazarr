@@ -53,7 +53,8 @@ from app.notifier import send_notifications
 from media_servers.events import publication_callback
 from sonarr.history import history_log
 import subliminal
-from subliminal_patch.core import ListingStopped, _hub_search_languages, save_subtitles
+from subliminal_patch.core import (ListingStopped, _hub_search_languages,
+                                     _subtitle_matches_requested_languages, save_subtitles)
 from subliminal_patch.core_persistent import list_all_subtitles
 from subliminal_patch.extensions import provider_registry
 from subtitles.indexer.series import (desired_subtitles_for_profile, profile_cutoff_met, store_subtitles,
@@ -161,8 +162,9 @@ def _provider_supports(pool, name, video, language):
         if any((el.alpha3, el.country, el.script) == (language.alpha3, language.country, language.script)
                for el in (excluded or ())):
             return False
-        search = _hub_search_languages(provider_class, {language})
-        return bool(pool.lang_equals.check_set(set(provider_class.languages)) & search)
+        supported = pool.lang_equals.check_set(set(provider_class.languages))
+        search = _hub_search_languages(provider_class, {language}, supported=supported)
+        return bool(supported & search)
     except Exception:
         # A provider this cannot read is treated as applicable: holding the request is the safe error.
         logging.debug('BAZARR forced search could not check what %s supports', name, exc_info=True)
@@ -319,6 +321,7 @@ def _save_and_process(video, subtitles, episode, video_path, language, audio_lan
             saved = save_subtitles(path, subtitles,
                                    single=settings.general.single_language,
                                    tags=None,
+                                   m49_language_tag=bool(getattr(settings.general, "use_m49_language_tag", False)),
                                    directory=fld,
                                    chmod=chmod,
                                    formats=subtitle_formats,
@@ -388,8 +391,7 @@ def _serves(subtitle, language):
     profile language takes forced candidates only, and every other language takes none of them. The
     hearing-impaired requirement is enforced by the download itself, through :func:`hearing_impaired_for`.
     """
-    return (subtitle.language.basename == language.basename
-            and bool(getattr(subtitle.language, 'forced', False)) == bool(language.forced))
+    return _subtitle_matches_requested_languages(subtitle, {language})
 
 
 def _download_language(pool, candidates, video, language, **options):
@@ -558,7 +560,7 @@ def _run(episode, *, profile_id, media_type, job_id, cancel, fallback_allowed):
                         if not downloaded:
                             # A transcription that timed out or found the provider busy is not an answer either.
                             holds = holds + run.download_holds(fallback_candidates)
-                    else:
+                    elif not getattr(language, 'forced', False):
                         from ..whisper import whisper_fallback_subtitle
 
                         try:

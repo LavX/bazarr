@@ -29,7 +29,7 @@ services:
       # Mount data directory for persistence
       - ./data:/app/bazarr/data
     environment:
-      - SZ_USER_AGENT=bazarr-dev
+      - SZ_USER_AGENT=Bazarr+/dev
       - BAZARR_VERSION=dev
       - PYTHONPATH=/app/bazarr/bin/custom_libs:/app/bazarr/bin/libs:/app/bazarr/bin/bazarr:/app/bazarr/bin
     restart: unless-stopped

@@ -17,6 +17,7 @@ import {
 } from "./fixtures";
 import type { PluginCostCaps } from "./InstallSummary";
 import PluginConsent, { PluginConsentTarget } from "./PluginConsent";
+import { installedFacts } from "./UpdateDelta";
 import { usePluginConsentFlow } from "./usePluginConsentFlow";
 
 let calls: Array<{ method: string; path: string; body: unknown }>;
@@ -847,5 +848,32 @@ describe("running an install job in the background", () => {
     await waitFor(() =>
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
     );
+  });
+});
+
+describe("installedFacts", () => {
+  it("sorts deduplicated destinations alphabetically with localeCompare", () => {
+    const facts = installedFacts({
+      ...installedTranslator,
+      manifest: {
+        permissions: ["network"],
+        endpoints: ["https://zeta.example:443", "https://alpha.example:443"],
+        settings: {
+          backend_types: {
+            openai: {
+              endpoints: [
+                "https://beta.example:443",
+                "https://alpha.example:443",
+              ],
+            },
+          },
+        },
+      },
+    });
+    expect(facts?.destinations).toEqual([
+      "https://alpha.example:443",
+      "https://beta.example:443",
+      "https://zeta.example:443",
+    ]);
   });
 });

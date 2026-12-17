@@ -4,7 +4,7 @@ from datetime import timezone
 
 from flask_restx import Resource, Namespace, reqparse, fields, marshal
 
-from app.jobs_queue import jobs_queue
+from app.jobs_queue import compute_job_duration, jobs_queue
 
 from ..swaggerui import NullableInteger, NullableRaw, NullableString, job_queued_model
 from ..utils import authenticate
@@ -32,6 +32,31 @@ class UtcTimestamp(fields.Raw):
             .isoformat(timespec="milliseconds")
             .replace("+00:00", "Z")
         )
+
+
+class JobDuration(NullableInteger):
+    """Elapsed execution time in whole seconds for finished jobs, or null.
+
+    Uses ``duration`` when already recorded on the job, and otherwise derives
+    it from ``observed_started_at`` and ``observed_finished_at`` so callers
+    that populate timestamps directly serialize consistently.
+    """
+
+    def output(self, key, obj, **kwargs):
+        value = obj.get(key) if isinstance(obj, dict) else getattr(obj, key, None)
+        if value is None:
+            started = (
+                obj.get("observed_started_at")
+                if isinstance(obj, dict)
+                else getattr(obj, "observed_started_at", None)
+            )
+            finished = (
+                obj.get("observed_finished_at")
+                if isinstance(obj, dict)
+                else getattr(obj, "observed_finished_at", None)
+            )
+            value = compute_job_duration(started, finished)
+        return None if value is None else self.format(value)
 
 
 @api_ns_system_jobs.route("system/jobs")
@@ -65,6 +90,8 @@ class SystemJobs(Resource):
             "retryable": fields.Boolean(),
             # Null unless the job is a retry.
             "retry_of": NullableInteger(),
+            # Elapsed execution time in whole seconds for finished jobs, or null.
+            "duration": JobDuration(),
         },
     )
 

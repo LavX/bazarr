@@ -35,7 +35,7 @@ jobs:
     # shape is enforced in the step below.
     if: >-
       github.event_name != 'workflow_run' ||
-      (github.event.workflow_run.conclusion == 'success' &&
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == github.repository &&
        startsWith(github.event.workflow_run.head_branch, 'v'))
     permissions:
       contents: read
@@ -59,7 +59,7 @@ jobs:
           persist-credentials: false
 
       - name: Install package test dependency
-        run: python3 -m pip install PyYAML==6.0.3
+        run: "python3 -m pip install --only-binary :all: PyYAML==6.0.3"
 
       - name: Test generation and bootstrap
         run: |
@@ -280,7 +280,7 @@ jobs:
   propose-lock:
     needs: [prepare]
     if: >-
-      github.event_name == 'workflow_run' &&
+      github.event_name == 'workflow_run' && github.event.workflow_run.head_repository.full_name == github.repository &&
       needs.prepare.outputs.lock_resolved == 'true'
     permissions:
       contents: write

@@ -99,6 +99,7 @@ describe("subtitle language helpers", () => {
     expect(isSyncOutputLanguageKey("hu:hi:sync-ffsubsync")).toBe(true);
     expect(isSyncOutputLanguageKey("hu:sync-autosubsync")).toBe(true);
     expect(isSyncOutputLanguageKey("hu:sync-alass")).toBe(true);
+    expect(isSyncOutputLanguageKey("hu:sync-lapse")).toBe(true);
     expect(isSyncOutputLanguageKey("hu")).toBe(false);
   });
 
@@ -106,6 +107,19 @@ describe("subtitle language helpers", () => {
     expect(getSyncEngineLabel("sync-ffsubsync")).toBe("FFsubsync");
     expect(getSyncEngineLabel("sync-autosubsync")).toBe("Autosubsync");
     expect(getSyncEngineLabel("sync-alass")).toBe("ALASS");
+    expect(getSyncEngineLabel("sync-lapse")).toBe("LAPSE");
+  });
+
+  it("detects generated lapse output subtitles by filename", () => {
+    expect(
+      isSyncOutputSubtitle({
+        code2: "hu",
+        name: "Hungarian",
+        forced: false,
+        hi: false,
+        path: "/movie/Movie.hu.lapse.srt",
+      }),
+    ).toBe(true);
   });
 
   it("normalizes comparable variants without sync modifiers", () => {

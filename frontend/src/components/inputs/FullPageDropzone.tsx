@@ -16,6 +16,10 @@ interface FullPageDropzoneProps {
   onDrop: (files: File[]) => void;
   // Assigned a function that opens the native file picker, for a toolbar button.
   openRef?: RefObject<(() => void) | null>;
+  title?: string;
+  description?: string;
+  accept?: string;
+  multiple?: boolean;
 }
 
 function dragHasFiles(event: DragEvent): boolean {
@@ -26,13 +30,18 @@ function dragHasFiles(event: DragEvent): boolean {
 // Dropzone.Idle/Accept/Reject and therefore must live inside a <Dropzone>
 // context - rendering it here would crash with "Dropzone component was not
 // found in tree".
-const Overlay: FunctionComponent = () => (
+interface OverlayProps {
+  title: string;
+  description: string;
+}
+
+const Overlay: FunctionComponent<OverlayProps> = ({ title, description }) => (
   <Group justify="center" gap="xl">
     <FontAwesomeIcon icon={faFileCirclePlus} size="2x" />
     <Stack gap={0}>
-      <Text size="lg">Upload Subtitles</Text>
+      <Text size="lg">{title}</Text>
       <Text c="var(--bz-text-tertiary)" size="sm">
-        Drop subtitle files or a .zip / .rar / .7z archive to upload
+        {description}
       </Text>
     </Stack>
   </Group>
@@ -48,6 +57,10 @@ export const FullPageDropzone: FunctionComponent<FullPageDropzoneProps> = ({
   active,
   onDrop,
   openRef,
+  title = "Upload Subtitles",
+  description = "Drop subtitle files or a .zip / .rar / .7z archive to upload",
+  accept,
+  multiple = true,
 }) => {
   const [visible, setVisible] = useState(false);
   const depth = useRef(0);
@@ -133,7 +146,9 @@ export const FullPageDropzone: FunctionComponent<FullPageDropzoneProps> = ({
       <input
         ref={inputRef}
         type="file"
-        multiple
+        aria-label={title}
+        accept={accept}
+        multiple={multiple}
         style={{ display: "none" }}
         onChange={(event) => {
           const files = Array.from(event.currentTarget.files ?? []);
@@ -158,7 +173,7 @@ export const FullPageDropzone: FunctionComponent<FullPageDropzoneProps> = ({
             pointerEvents: "none",
           }}
         >
-          <Overlay />
+          <Overlay title={title} description={description} />
         </Box>
       )}
     </>

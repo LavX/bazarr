@@ -14,10 +14,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     python3 \
     && rm -rf /var/lib/apt/lists/*
 
-RUN npm install -g \
+RUN npm install -g --ignore-scripts \
     @anthropic-ai/claude-code@2.1.337 \
     @openai/codex@0.174.0 \
     @opencode/cli@2.4.5 \
+    && node "$(npm root -g)/@anthropic-ai/claude-code/install.cjs" \
+    && node "$(npm root -g)/@opencode/cli/postinstall.mjs" \
     && npm cache clean --force
 
 WORKDIR /app

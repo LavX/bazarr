@@ -132,7 +132,7 @@ export default function WaveformTimeline({
         const data = await r.json();
         if (generation !== peaksGeneration.current) return;
         if (data?.peaks && data?.duration) {
-          ws.load("", [new Float32Array(data.peaks)], data.duration);
+          await ws.load("", [new Float32Array(data.peaks)], data.duration);
         } else {
           setLoading(false);
         }

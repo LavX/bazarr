@@ -6,7 +6,9 @@ import { http, HttpResponse } from "msw";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import queryClient from "@/apis/queries";
 import { QueryKeys } from "@/apis/queries/keys";
-import NotificationDrawer from "@/App/NotificationDrawer";
+import NotificationDrawer, {
+  formatJobDuration,
+} from "@/App/NotificationDrawer";
 import { AllProviders } from "@/providers";
 import { rawRender, screen, waitFor, within } from "@/tests";
 import server from "@/tests/mocks/node";
@@ -279,5 +281,83 @@ describe("NotificationDrawer job cards", () => {
     await user.click(linkButton);
     expect(await screen.findByText("Translation view")).toBeInTheDocument();
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("displays 0s duration for completed jobs finishing in under a second", async () => {
+    const drawer = await openDrawer(
+      job({
+        job_name: "Instant job",
+        status: "completed",
+        duration: 0,
+      }),
+    );
+    expect(within(drawer).getByText("Duration: 0s")).toBeInTheDocument();
+  });
+
+  it("displays formatted duration for completed, failed, and stopped jobs", async () => {
+    const drawer = await openDrawer(
+      job({
+        job_name: "Completed scan",
+        status: "completed",
+        duration: 125,
+      }),
+      job({
+        job_name: "Failed sync",
+        status: "failed",
+        duration: 3661,
+      }),
+      job({
+        job_name: "Stopped search",
+        status: "cancelled",
+        duration: 42,
+      }),
+    );
+    expect(within(drawer).getByText("Duration: 2m 5s")).toBeInTheDocument();
+    expect(within(drawer).getByText("Duration: 1h 1m 1s")).toBeInTheDocument();
+    expect(within(drawer).getByText("Duration: 42s")).toBeInTheDocument();
+  });
+
+  it("omits duration for running, pending, and null-duration finished jobs", async () => {
+    const drawer = await openDrawer(
+      job({
+        job_name: "Active job",
+        status: "running",
+        duration: 10,
+      }),
+      job({
+        job_name: "Queued job",
+        status: "pending",
+        duration: null,
+      }),
+      job({
+        job_name: "Unstarted failure",
+        status: "failed",
+        duration: null,
+      }),
+    );
+    expect(within(drawer).queryByText(/^Duration:/)).toBeNull();
+  });
+});
+
+describe("formatJobDuration", () => {
+  it.each([
+    [0, "0s"],
+    [0.4, "0s"],
+    [1, "1s"],
+    [45, "45s"],
+    [59.6, "1m"],
+    [60, "1m"],
+    [125, "2m 5s"],
+    [3599.6, "1h"],
+    [3600, "1h"],
+    [3605, "1h 5s"],
+    [3661, "1h 1m 1s"],
+    [null, ""],
+    [undefined, ""],
+    [-5, ""],
+    [Number.NaN, ""],
+    [Number.POSITIVE_INFINITY, ""],
+  ])("formats %s as %j", (input, expected) => {
+    expect(formatJobDuration(input)).toBe(expected);
   });
 });

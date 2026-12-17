@@ -18,7 +18,11 @@ import {
   Transition,
 } from "@mantine/core";
 import { useForm } from "@mantine/form";
-import { useDocumentTitle, useReducedMotion } from "@mantine/hooks";
+import {
+  useDidUpdate,
+  useDocumentTitle,
+  useReducedMotion,
+} from "@mantine/hooks";
 import { faFloppyDisk } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { isEqual } from "lodash";
@@ -61,11 +65,21 @@ const isMetadataKey = (key: string) =>
 const GATED_SETTINGS_KEYS = new Set([
   "settings-general-postprocessing_cmd",
   "settings-general-use_postprocessing",
+  "settings-subsync-lapse_path",
   "settings-auth-type",
   "settings-auth-username",
   "settings-auth-password",
   "settings-general-trusted_proxy",
 ]);
+
+const AUTH_RELOAD_KEYS = new Set([
+  "settings-auth-type",
+  "settings-auth-username",
+  "settings-auth-password",
+]);
+
+const isAuthReloadKey = (key: string) =>
+  AUTH_RELOAD_KEYS.has(key.toLowerCase());
 
 const isGatedSettingsKey = (key: string) =>
   GATED_SETTINGS_KEYS.has(key.toLowerCase());
@@ -81,6 +95,7 @@ const Layout: FunctionComponent<Props> = (props) => {
 
   const { data: settings, isLoading, isRefetching } = useSystemSettings();
   const [metadataRefreshFailed, setMetadataRefreshFailed] = useState(false);
+  const [isAuthReloadPending, setIsAuthReloadPending] = useState(false);
   const reducedMotion = useReducedMotion();
 
   const form = useForm<FormValues>({
@@ -139,9 +154,14 @@ const Layout: FunctionComponent<Props> = (props) => {
         setMetadataRefreshFailed(true);
       } else if (isSettingsFollowupError(error)) {
         // Written all the same, so the submitted keys clear as after a save:
-        // by the reload, or at once when the save carried a metadata field,
-        // which clears immediately.
-        if (Object.keys(submitted).some(isMetadataKey)) {
+        // by the reload, or at once when the save carried a metadata or auth
+        // field, which clears immediately.
+        const isAuthenticationChanged =
+          Object.keys(submitted).some(isAuthReloadKey);
+        if (
+          Object.keys(submitted).some(isMetadataKey) ||
+          isAuthenticationChanged
+        ) {
           clearSubmittedFields(rawSubmitted);
         } else {
           submittedSettingsRef.current = {
@@ -149,6 +169,9 @@ const Layout: FunctionComponent<Props> = (props) => {
             ...rawSubmitted,
           };
           savedRef.current = true;
+        }
+        if (isAuthenticationChanged) {
+          setIsAuthReloadPending(true);
         }
       }
     },
@@ -181,9 +204,14 @@ const Layout: FunctionComponent<Props> = (props) => {
           mutate(settingsToSubmit, {
             onSuccess: () => {
               setMetadataRefreshFailed(false);
+              const isAuthenticationChanged =
+                Object.keys(settingsToSubmit).some(isAuthReloadKey);
               // Clear only the keys and values this save submitted once the
-              // reload finishes, or at once for metadata saves.
-              if (Object.keys(settingsToSubmit).some(isMetadataKey)) {
+              // reload finishes, or at once for metadata and auth saves.
+              if (
+                Object.keys(settingsToSubmit).some(isMetadataKey) ||
+                isAuthenticationChanged
+              ) {
                 clearSubmittedFields(rawSubmitted);
               } else {
                 submittedSettingsRef.current = {
@@ -191,6 +219,9 @@ const Layout: FunctionComponent<Props> = (props) => {
                   ...rawSubmitted,
                 };
                 savedRef.current = true;
+              }
+              if (isAuthenticationChanged) {
+                setIsAuthReloadPending(true);
               }
             },
             onError: (error) =>
@@ -231,7 +262,12 @@ const Layout: FunctionComponent<Props> = (props) => {
         try {
           await mutateAsync(settingsToSubmit);
           setMetadataRefreshFailed(false);
-          if (Object.keys(settingsToSubmit).some(isMetadataKey)) {
+          const isAuthenticationChanged =
+            Object.keys(settingsToSubmit).some(isAuthReloadKey);
+          if (
+            Object.keys(settingsToSubmit).some(isMetadataKey) ||
+            isAuthenticationChanged
+          ) {
             clearSubmittedFields(rawSubmitted);
           } else {
             submittedSettingsRef.current = {
@@ -239,6 +275,9 @@ const Layout: FunctionComponent<Props> = (props) => {
               ...rawSubmitted,
             };
             savedRef.current = true;
+          }
+          if (isAuthenticationChanged) {
+            setIsAuthReloadPending(true);
           }
         } catch (error) {
           handleSaveError(error, settingsToSubmit, rawSubmitted);
@@ -267,14 +306,25 @@ const Layout: FunctionComponent<Props> = (props) => {
     canSave,
   ]);
 
+  const isLeaveBlocked = totalStagedCount > 0 || metadataRefreshFailed;
+
   usePrompt(
-    totalStagedCount > 0 || metadataRefreshFailed,
+    isLeaveBlocked,
     metadataRefreshFailed
       ? `Your previous settings were saved, but application refresh failed. Leaving keeps those saved settings.${totalStagedCount > 0 ? ` You also have ${totalStagedCount} new unsaved change${totalStagedCount !== 1 ? "s" : ""}, which will be discarded if you leave without saving.` : ""}`
       : `You have ${totalStagedCount} unsaved change${totalStagedCount !== 1 ? "s" : ""}. What would you like to do?`,
     submitAndLeave,
     metadataRefreshFailed,
   );
+
+  // Wait until no unsaved changes remain before reloading after an auth change.
+  useDidUpdate(() => {
+    if (!isAuthReloadPending || isLeaveBlocked) {
+      return;
+    }
+
+    window.location.reload();
+  }, [isAuthReloadPending, isLeaveBlocked]);
 
   useDocumentTitle(`${name} - ${useAppTitle()} (Settings)`);
 

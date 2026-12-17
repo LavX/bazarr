@@ -222,4 +222,37 @@ describe("WhatsNewView wizard", () => {
       pauseSpy.mockRestore();
     }
   });
+
+  it("handles play() returning either a rejected promise or undefined without failing", async () => {
+    const user = userEvent.setup();
+    const playSpy = vi
+      .spyOn(HTMLMediaElement.prototype, "play")
+      .mockRejectedValue(new Error("Autoplay blocked"));
+    const pauseSpy = vi
+      .spyOn(HTMLMediaElement.prototype, "pause")
+      .mockImplementation(() => undefined);
+
+    try {
+      customRender(<WhatsNewView version="2.8.0" slides={VIDEO_SLIDES} />);
+
+      await user.click(
+        screen.getByRole("button", { name: "Play release film" }),
+      );
+      expect(screen.getByTestId("whats-new-video-theater")).toBeInTheDocument();
+      expect(playSpy).toHaveBeenCalled();
+      await user.click(screen.getByRole("button", { name: "Close video" }));
+
+      playSpy.mockClear();
+      playSpy.mockReturnValue(undefined as unknown as Promise<void>);
+
+      await user.click(
+        screen.getByRole("button", { name: "Play release film" }),
+      );
+      expect(screen.getByTestId("whats-new-video-theater")).toBeInTheDocument();
+      expect(playSpy).toHaveBeenCalled();
+    } finally {
+      playSpy.mockRestore();
+      pauseSpy.mockRestore();
+    }
+  });
 });

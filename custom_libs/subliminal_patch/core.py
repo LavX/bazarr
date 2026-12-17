@@ -25,6 +25,7 @@ from collections import defaultdict
 from bs4 import UnicodeDammit
 from babelfish import Language as BabelfishLanguage, LanguageReverseError
 from guessit import guessit
+from guessit.api import GuessitException
 from guessit.jsonutils import GuessitEncoder
 from subliminal import refiner_manager
 from concurrent.futures import as_completed
@@ -43,7 +44,14 @@ except ImportError:
     is_windows_special_path = False
 
 from subliminal_patch.hashes import hash_napiprojekt, hash_opensubtitles, hash_shooter, hash_thesubdb
-from subzero.language import Language, ENDSWITH_LANGUAGECODE_RE, FULL_LANGUAGE_LIST, REGIONAL_LANGUAGE_ALIASES
+from subzero.language import (
+    Language,
+    ENDSWITH_LANGUAGECODE_RE,
+    FULL_LANGUAGE_LIST,
+    REGIONAL_LANGUAGE_ALIASES,
+    is_m49_language_tag,
+    m49_basename,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -424,13 +432,31 @@ class _LanguageEquals(list):
         logger.debug("New set: %s items", len(new_items))
         return new_items
 
+    def _match_forced(self, language):
+        unforced = Language.rebuild(language, forced=False)
+        for from_, to_ in self:
+            if not from_.forced and not to_.forced and from_ == unforced:
+                return Language.rebuild(to_, forced=True)
+        if not language.hi:
+            return None
+        base = Language.rebuild(language, forced=False, hi=False)
+        for from_, to_ in self:
+            if not from_.forced and not to_.forced and not from_.hi and not to_.hi and from_ == base:
+                return Language.rebuild(to_, forced=True, hi=True)
+        return None
+
     def update_subtitle(self, subtitle):
-        for equals in self:
-            from_, to_ = equals
+        for from_, to_ in self:
             if from_ == subtitle.language:
                 logger.debug("Updating language for %r (to %r)", subtitle, to_)
                 subtitle.language = to_
-                break
+                return
+
+        if isinstance(subtitle.language, Language) and subtitle.language.forced:
+            updated = self._match_forced(subtitle.language)
+            if updated is not None:
+                logger.debug("Updating language for %r (to %r)", subtitle, updated)
+                subtitle.language = updated
 
 
 class ProviderExcludedError(KeyError):
@@ -647,25 +673,110 @@ def _accepts_unlocated_episode(provider, provider_class, video):
     return provider in _UNLOCATED_EPISODE_FILE_SEARCH
 
 
-def _hub_search_languages(provider_class, languages):
-    """Return the languages to request from a provider.
+def _language_forced_key(language):
+    """Return ``(basename, forced)`` for subzero and plain babelfish languages."""
+    return (
+        getattr(language, "basename", str(language)),
+        bool(getattr(language, "forced", False)),
+    )
 
-    Hub manifests cannot declare hearing-impaired variants, so a hearing-impaired request never
-    matches the languages a hub provider lists. For a hub provider, such a request is searched as
-    its base language unless the provider lists that exact variant. The candidates the worker
-    returns keep the hearing-impaired flag the worker reports. Any other provider gets the same
-    set back, and the caller's set is never changed.
+
+def _hub_candidate_fails_forced(subtitle, is_forced):
+    """Whether a candidate fails strict forced-flag verification.
+
+    For forced requests, Provider Hub candidates are kept only when both the
+    parsed language carries ``forced=True`` and the worker explicitly reported
+    ``forced: True`` (when ``_reported_forced`` is present). For non-forced
+    requests, any candidate explicitly reported as forced is rejected.
+    """
+    if not is_forced:
+        return getattr(subtitle, "_reported_forced", None) is True
+    if not getattr(subtitle, "hub_proxy", False):
+        return False
+    if getattr(subtitle.language, "forced", False) is not True:
+        return True
+    return hasattr(subtitle, "_reported_forced") and subtitle._reported_forced is not True
+
+
+def _subtitle_matches_requested_languages(subtitle, languages):
+    """Return True if *subtitle* matches a requested ``(basename, forced)`` pair."""
+    requested = {_language_forced_key(lang) for lang in languages}
+    sub_key = _language_forced_key(subtitle.language)
+    if sub_key not in requested:
+        return False
+    return not _hub_candidate_fails_forced(subtitle, sub_key[1])
+
+
+def _hub_match_language(listed, lang, supported=None):
+    """Return the provider-listed language variant used to check hub support for *lang*."""
+    candidates = supported if supported is not None else listed
+    if lang in candidates:
+        return lang
+    forced = bool(getattr(lang, "forced", False))
+    hearing_impaired = bool(getattr(lang, "hi", False) or getattr(lang, "hearing_impaired", False))
+    if forced and hearing_impaired:
+        without_hi = Language.rebuild(lang, hi=False)
+        if without_hi in candidates:
+            return without_hi
+        without_forced = Language.rebuild(lang, forced=False)
+        if without_forced in candidates:
+            return without_forced
+        return Language.rebuild(lang, hi=False, forced=False)
+    if forced:
+        return Language.rebuild(lang, forced=False)
+    if hearing_impaired:
+        return Language.rebuild(lang, hi=False)
+    return lang
+
+
+def _hub_search_languages(provider_class, languages, supported=None):
+    """Return the languages to match against a provider's declared language set.
+
+    Hub manifests declare base language codes only, without hearing-impaired or forced variants,
+    so a hearing-impaired or forced request never matches the languages a hub provider lists.
+    For a hub provider, such a request is matched against its base language unless the provider
+    explicitly lists that variant. Any other provider gets the same set back, and the caller's
+    set is never changed.
     """
 
     if not getattr(provider_class, "hub_proxy", False):
         return languages
 
     listed = set(provider_class.languages)
-    search = set()
-    for lang in languages:
-        hearing_impaired = bool(getattr(lang, "hi", False) or getattr(lang, "hearing_impaired", False))
-        search.add(Language.rebuild(lang, hi=False) if hearing_impaired and lang not in listed else lang)
-    return search
+    return {_hub_match_language(listed, lang, supported=supported) for lang in languages}
+
+
+def _resolve_provider_request_languages(provider_class, use_languages, lang_equals):
+    """Resolve the exact language set to send to *provider_class* for *use_languages*.
+
+    Returns an empty set when the provider supports none of the requested languages.
+    For Provider Hub providers, forced requests match against base manifest languages
+    (including through *lang_equals*) while preserving ``forced=True`` on the request
+    sent to the worker. Hearing-impaired requests continue to search as the base
+    language unless the provider explicitly lists the hearing-impaired variant.
+    """
+    listed = set(provider_class.languages)
+    supported = lang_equals.check_set(listed)
+
+    if not getattr(provider_class, "hub_proxy", False):
+        provider_languages = supported & use_languages
+        if not provider_languages:
+            return set()
+        return lang_equals.translate(provider_languages) & listed
+
+    to_request = set()
+    for lang in use_languages:
+        match_lang = _hub_match_language(listed, lang, supported=supported)
+        if match_lang not in supported:
+            continue
+        translated = lang_equals.translate({match_lang}) & listed
+        forced = bool(getattr(lang, "forced", False))
+        for item in translated:
+            if forced and not getattr(item, "forced", False):
+                to_request.add(Language.rebuild(item, forced=True))
+            else:
+                to_request.add(item)
+    return to_request
 
 
 # Every pool that is alive, so a caller that replaces what a provider runs on
@@ -1277,16 +1388,13 @@ class SZProviderPool(ProviderPool):
             return finish([], "skipped", "excluded_language")
 
         # check supported languages
-        search_languages = _hub_search_languages(provider_class, use_languages)
-        provider_languages = self.lang_equals.check_set(set(provider_class.languages)) & search_languages
-        if not provider_languages:
+        to_request = _resolve_provider_request_languages(provider_class, use_languages, self.lang_equals)
+        if not to_request:
             logger.info('Skipping provider %r: no language to search for', provider)
             return finish([], "skipped", "unsupported_language")
 
         # list subtitles
         results = []
-
-        to_request = self.lang_equals.translate(provider_languages) & set(provider_class.languages)
 
         logger.info('Listing subtitles with provider %r and languages %r', provider, to_request)
 
@@ -1336,7 +1444,11 @@ class SZProviderPool(ProviderPool):
                     if not self.ban_list.is_valid(s):
                         continue
 
-                    if s.id in seen:
+                    # Providers can expose multiple language variants of one archive
+                    # under the same persistent subtitle ID. Language equality includes
+                    # the country, script, forced and hearing-impaired flags.
+                    key = (s.id, s.language)
+                    if key in seen:
                         continue
 
                     s.radarrId = video.radarrId if hasattr(video, 'radarrId') else None
@@ -1352,7 +1464,7 @@ class SZProviderPool(ProviderPool):
 
                     s.plex_media_fps = float(video.fps) if video.fps else None
                     out.append(s)
-                    seen.append(s.id)
+                    seen.append(key)
                 except AttributeError as e:
                     logger.warning('Provider %r returned subtitle with missing attributes: %s', provider, e)
                     continue
@@ -1391,7 +1503,7 @@ class SZProviderPool(ProviderPool):
             # No line of its own: the throttle callback writes the one line
             # where the backoff is decided, so a second one here would give the
             # same event two records.
-            self._notify_throttle(provider, e, ids=ids, language=list(languages)[0] if len(languages) else None,
+            self._notify_throttle(provider, e, ids=ids, language=next(iter(languages), None),
                                   sports_context=getattr(video, 'sports_context', None), operation="search",
                                   announce=True, provider_owner=failure_owner(), **_source_kwargs(video))
             discard()
@@ -1409,7 +1521,7 @@ class SZProviderPool(ProviderPool):
             # the throttle callback, which knows the backoff it recorded.
             if provider_failure_words(e) is None:
                 _log_unexpected_provider_error(provider, e)
-            self._notify_throttle(provider, e, ids=ids, language=list(languages)[0] if len(languages) else None,
+            self._notify_throttle(provider, e, ids=ids, language=next(iter(languages), None),
                                   sports_context=getattr(video, 'sports_context', None), operation="search",
                                   announce=True, provider_owner=failure_owner(), **_source_kwargs(video))
             discard()
@@ -1543,7 +1655,7 @@ class SZProviderPool(ProviderPool):
 
         all_subtitles = []
         providers_to_search = provider_order if provider_order else list(self.providers)
-        required_languages = {lang.alpha3 for lang in languages} if languages else set()
+        required_languages = {_language_forced_key(lang) for lang in languages} if languages else set()
         satisfied_languages = set()
 
         for name in providers_to_search:
@@ -1581,6 +1693,11 @@ class SZProviderPool(ProviderPool):
                 except AttributeError:
                     logger.error("%r: Match computation failed", subtitle, exc_info=True)
                     continue
+                except GuessitException as e:
+                    # guessit cannot parse this subtitle's release text; skip only this subtitle
+                    logger.error("%r: Match computation failed, subtitle skipped: %s", subtitle,
+                                 (str(e).splitlines() or [""])[0][:200])
+                    continue
                 orig_matches = matches.copy()
                 score, _ = compute_score(matches, subtitle, video, False)
                 if score < min_score:
@@ -1591,7 +1708,11 @@ class SZProviderPool(ProviderPool):
                                  "identify the episode, so it does not satisfy the language",
                                  subtitle, score)
                     continue
-                satisfied_languages.add(subtitle.language.alpha3)
+                if languages and not _subtitle_matches_requested_languages(subtitle, languages):
+                    logger.debug("%r: Skipping satisfaction, language or forced flag does not match requested",
+                                 subtitle)
+                    continue
+                satisfied_languages.add(_language_forced_key(subtitle.language))
 
             all_subtitles.extend(valid_subtitles)
 
@@ -1675,11 +1796,13 @@ class SZProviderPool(ProviderPool):
             return invoked[-1][1] if invoked else owner
 
         # retry downloading on failure until settings' download retry limit hit
+        result = False
         try:
             while True:
                 tries += 1
                 initialized_provider = None
                 invoked = []
+                succeeded = False
                 try:
                     if self.pre_download_hook:
                         self.pre_download_hook(subtitle)
@@ -1693,42 +1816,42 @@ class SZProviderPool(ProviderPool):
                                     'throttled or discarded); not downloading from it',
                                     subtitle.provider_name)
                         subtitle.skip_reason = 'provider_excluded'
-                        return False
+                        break
                     self._call_current(
                         subtitle.provider_name, initialized_provider, download_from, invoked,
                     )
                     if self.post_download_hook:
                         self.post_download_hook(subtitle)
 
-                    break
+                    succeeded = True
                 except ProviderItemExcludedError as error:
                     logger.info('Provider %r was excluded for this item: %s', subtitle.provider_name, error.reason)
                     subtitle.skip_reason = 'provider_excluded'
-                    return False
+                    break
 
                 except ProviderCallInterruptedError:
                     subtitle.skip_reason = 'provider_excluded'
-                    return False
+                    break
 
                 except ProviderExcludedError:
                     # Refused by the worker once the request got its turn.
                     logger.info('Provider %r was excluded (throttled or discarded) while its request '
                                 'waited for its turn; not downloading from it', subtitle.provider_name)
                     subtitle.skip_reason = 'provider_excluded'
-                    return False
+                    break
 
                 except ProviderBusyError:
                     logger.info('Provider %r did not get a turn within its timeout; not downloading from it',
                                 subtitle.provider_name)
                     subtitle.skip_reason = 'provider_busy'
-                    return False
+                    break
 
                 except SubtitleCandidateRejected as e:
                     logger.warning('Subtitle candidate rejected: %s', e)
                     # Callers that only see False can still tell "nothing usable in
                     # this candidate" apart from a provider error, and name either.
                     subtitle.rejected_reason = str(e)
-                    return False
+                    break
 
                 except (requests.ConnectionError,
                         requests.exceptions.ProxyError,
@@ -1754,7 +1877,7 @@ class SZProviderPool(ProviderPool):
                         recorded = True
                         recorded_error = e
                         recorded_owner = failure_owner()
-                    return False
+                    break
 
                 except Exception as e:
                     # Expected conditions are the callback's to say; everything
@@ -1770,15 +1893,27 @@ class SZProviderPool(ProviderPool):
                         recorded_error = e
                         recorded_owner = failure_owner()
                     self._discard_provider(subtitle.provider_name, failure_owner())
-                    return False
+                    break
 
                 finally:
                     # After the throttle callback and the discard, so the next
                     # request queued on this provider sees them.
                     _outcome_recorded(invoked[-1][0] if invoked else initialized_provider)
 
+                if succeeded:
+                    # check subtitle validity
+                    if not subtitle.is_valid():
+                        logger.error('Invalid subtitle')
+                        break
+
+                    if not os.environ.get("SZ_KEEP_ENCODING", False):
+                        subtitle.normalize()
+
+                    result = True
+                    break
+
                 if not _matches_provider_owner(subtitle.provider_name, failure_owner()):
-                    return False
+                    break
 
                 if tries == DOWNLOAD_TRIES:
                     self._discard_provider(subtitle.provider_name, failure_owner())
@@ -1787,24 +1922,14 @@ class SZProviderPool(ProviderPool):
                     # the default filter.
                     logger.debug('Maximum retries reached for provider %r, discarding it',
                                  subtitle.provider_name)
-                    return False
+                    break
 
                 # don't hammer the provider
                 logger.debug('Errors while downloading subtitle, retrying provider %r in %s seconds',
                              subtitle.provider_name, DOWNLOAD_RETRY_SLEEP)
                 time.sleep(DOWNLOAD_RETRY_SLEEP)
                 if not _matches_provider_owner(subtitle.provider_name, failure_owner()):
-                    return False
-
-            # check subtitle validity
-            if not subtitle.is_valid():
-                logger.error('Invalid subtitle')
-                return False
-
-            if not os.environ.get("SZ_KEEP_ENCODING", False):
-                subtitle.normalize()
-
-            return True
+                    break
         finally:
             # Whatever way the download ended, by success, discard or refusal:
             # a backoff any attempt of this download recorded is standing and
@@ -1816,6 +1941,7 @@ class SZProviderPool(ProviderPool):
             if (recorded and recorded_error is not None
                     and _matches_provider_owner(subtitle.provider_name, recorded_owner)):
                 self._announce_throttle(subtitle.provider_name, recorded_error, operation="download")
+        return result
 
     @classmethod
     def _score_subtitles(cls, subtitles, video, languages, hearing_impaired):
@@ -1825,7 +1951,7 @@ class SZProviderPool(ProviderPool):
 
         for s in subtitles:
             # get the matches
-            if s.language.basename not in [x.basename for x in languages]:
+            if not _subtitle_matches_requested_languages(s, languages):
                 logger.debug("%r: Skipping, language not searched for", s)
                 continue
 
@@ -1849,6 +1975,11 @@ class SZProviderPool(ProviderPool):
 
             except AttributeError:
                 logger.error("%r: Match computation failed", s, exc_info=True)
+                continue
+            except GuessitException as e:
+                # guessit cannot parse this subtitle's release text; skip only this subtitle
+                logger.error("%r: Match computation failed, subtitle skipped: %s", s,
+                             (str(e).splitlines() or [""])[0][:200])
                 continue
 
             orig_matches = matches.copy()
@@ -2353,7 +2484,7 @@ def scan_video(path, dont_use_actual_file=False, hints=None, providers=None, ski
 def external_subtitle_base(stem):
     """Strip a recognized language tag from a subtitle filename stem."""
     base, separator, suffix = stem.rpartition('.')
-    if separator and suffix.lower() in REGIONAL_LANGUAGE_ALIASES:
+    if separator and (suffix.lower() in REGIONAL_LANGUAGE_ALIASES or is_m49_language_tag(suffix)):
         return base
     return ENDSWITH_LANGUAGECODE_RE.sub(
         lambda match: "" if match.group(1).lower() in FULL_LANGUAGE_LIST else match.group(0), stem)
@@ -2461,7 +2592,7 @@ def search_external_subtitles_in_directory(path, languages=None, only_one=False,
             language_code = None
 
         if not language and not language_code and only_one:
-            language = Language.rebuild(list(languages)[0], forced=forced, hi=hi)
+            language = Language.rebuild(next(iter(languages)), forced=forced, hi=hi)
 
         subtitles[p] = language
 
@@ -2609,7 +2740,8 @@ def download_best_subtitles(videos, languages, min_score=0, hearing_impaired=Fal
     return downloaded_subtitles
 
 
-def get_subtitle_path(video_path, language=None, extension='.srt', forced_tag=False, hi_tag=False, tags=None):
+def get_subtitle_path(video_path, language=None, extension='.srt', forced_tag=False, hi_tag=False, tags=None,
+                      m49_language_tag=False):
     """Get the subtitle path using the `video_path` and `language`.
 
     :param str video_path: path to the video.
@@ -2619,6 +2751,7 @@ def get_subtitle_path(video_path, language=None, extension='.srt', forced_tag=Fa
     :param bool forced_tag: is the subtitles forced/foreign?
     :param bool hi_tag: is the subtitles hearing-impaired?
     :param list tags: list of custom tags
+    :param bool m49_language_tag: write UN M.49 region tags (e.g. ``es-419``) when one is mapped for the country.
     :return: path of the subtitle.
     :rtype: str
 
@@ -2626,7 +2759,7 @@ def get_subtitle_path(video_path, language=None, extension='.srt', forced_tag=Fa
     subtitle_root = os.path.splitext(video_path)[0]
 
     if language:
-        subtitle_root += '.' + str(language.basename)
+        subtitle_root += '.' + (m49_basename(language) if m49_language_tag else str(language.basename))
 
         tags = tags or []
         hi_extension = os.environ.get("SZ_HI_EXTENSION", "hi")
@@ -2656,7 +2789,8 @@ SUBTITLE_FORMAT_EXTENSIONS = {
 
 
 def save_subtitles(file_path, subtitles, single=False, directory=None, chmod=None, formats=("srt",),
-                   tags=None, path_decoder=None, debug_mods=False, write_subtitle=None, *, write_selected_subtitle=None):
+                   tags=None, path_decoder=None, debug_mods=False, write_subtitle=None, *,
+                   write_selected_subtitle=None, m49_language_tag=False):
     """Save subtitles on filesystem.
 
     Subtitles are saved in the order of the list. If a subtitle with a language has already been saved, other subtitles
@@ -2702,8 +2836,11 @@ def save_subtitles(file_path, subtitles, single=False, directory=None, chmod=Non
             getattr(subtitle, 'hearing_impaired_verifiable', False) is True
             and getattr(subtitle, '_reported_hearing_impaired', None) is False
         )
+        # Forced subtitles are never tagged HI: their bracketed cues and lyrics are not HI markers, and
+        # a .hi tag would make the upgrade job treat them as normal subtitles.
         if (not reports_verified_non_hi and subtitle.text and subtitle.format == 'srt' and (hasattr(subtitle.language, 'hi') and
                                                             not subtitle.language.hi) and
+                not getattr(subtitle.language, 'forced', False) and
                 parse_for_hi_regex(subtitle_text=subtitle.text, alpha3_language=subtitle.language.alpha3 if
                                    (hasattr(subtitle, 'language') and hasattr(subtitle.language, 'alpha3')) else None)):
             subtitle.language.hi = True
@@ -2718,7 +2855,8 @@ def save_subtitles(file_path, subtitles, single=False, directory=None, chmod=Non
                 subtitle.language.hi = False
 
         subtitle_path = get_subtitle_path(file_path, None if single else subtitle.language,
-                                          forced_tag=subtitle.language.forced, hi_tag=subtitle.language.hi, tags=tags)
+                                          forced_tag=subtitle.language.forced, hi_tag=subtitle.language.hi, tags=tags,
+                                          m49_language_tag=m49_language_tag)
         if directory is not None:
             subtitle_path = os.path.join(directory, os.path.split(subtitle_path)[1])
 

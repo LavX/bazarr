@@ -1,16 +1,19 @@
 # coding=utf-8
 import logging  # noqa: F401
+import os
 import srt
 
 from flask_restx import Resource, Namespace, reqparse, fields, marshal
 
+from app.database import is_indexed_subtitle_path
 from ..utils import authenticate
-from utilities.security_guards import is_subtitle_path_extension
 
 
 api_ns_subtitle_contents = Namespace(
     "Subtitle Contents", description="Retrieve contents of subtitle file"
 )
+
+SUBTITLE_EXTENSIONS = (".srt", ".ass", ".ssa", ".vtt")
 
 
 @api_ns_subtitle_contents.route("subtitles/contents")
@@ -45,7 +48,9 @@ class SubtitleNameContents(Resource):
 
     @authenticate
     @api_ns_subtitle_contents.response(200, "Success")
+    @api_ns_subtitle_contents.response(400, "Unsupported or missing subtitle path")
     @api_ns_subtitle_contents.response(401, "Not Authenticated")
+    @api_ns_subtitle_contents.response(404, "Subtitles file is not indexed by Bazarr")
     @api_ns_subtitle_contents.doc(parser=get_request_parser)
     def get(self):
         """Retrieve subtitle file contents"""
@@ -53,18 +58,24 @@ class SubtitleNameContents(Resource):
         args = self.get_request_parser.parse_args()
         path = args.get("subtitlePath")
 
-        # Only read recognised subtitle files; refuse arbitrary paths (config,
-        # keys, db) so this endpoint cannot become a file-disclosure primitive
-        # (#GHSA). Subtitle paths always carry a subtitle extension.
-        if not is_subtitle_path_extension(path):
+        # Only read supported subtitle formats that Bazarr has indexed.
+        if (
+            not path
+            or not isinstance(path, str)
+            or not path.casefold().endswith(SUBTITLE_EXTENSIONS)
+        ):
             return "Unsupported or missing subtitle path", 400
 
+        if not is_indexed_subtitle_path(path):
+            return "Subtitles file is not indexed by Bazarr", 404
+
+        resolved_path = os.path.realpath(path)
         results = []
 
         # Load the SRT content. Never surface file contents on failure: srt
         # embeds the raw (mis-parsed) text in SRTParseError, so swallow it.
         try:
-            with open(path, "r", encoding="utf-8") as f:
+            with open(resolved_path, "r", encoding="utf-8") as f:
                 file_content = f.read()
             parsed = list(srt.parse(file_content))
         except (OSError, ValueError, srt.SRTParseError):

@@ -33,6 +33,7 @@ import signal
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -804,6 +805,35 @@ def summarise(tasks: list, total: float) -> bool:
     return ok
 
 
+def _allowed_local_roots() -> tuple[str, ...]:
+    roots = [
+        os.path.realpath(ROOT),
+        os.path.realpath(tempfile.gettempdir()),
+        os.path.realpath(Path.home()),
+    ]
+    for env_var in ("BAZARR_CI_CACHE", "XDG_CACHE_HOME"):
+        val = os.environ.get(env_var, "").strip()
+        if (
+            val
+            and os.path.isabs(val)
+            and "\x00" not in val
+            and ".." not in Path(val).parts
+        ):
+            roots.append(os.path.realpath(val))
+    return tuple(roots)
+
+
+def _resolve_local_path(raw: str, *, label: str) -> Path:
+    if not raw or "\x00" in raw or ".." in Path(raw).parts:
+        raise SystemExit(f"invalid {label} path: {raw!r}")
+    resolved = os.path.realpath(raw)
+    for root in _allowed_local_roots():
+        prefix = root.rstrip(os.sep) + os.sep
+        if resolved == root or resolved.startswith(prefix):
+            return Path(resolved)
+    raise SystemExit(f"{label} path escapes allowed directories: {resolved}")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--mode", choices=["all", "backend", "frontend"], default="all")
@@ -828,12 +858,15 @@ def main() -> int:
     args = parser.parse_args()
 
     workflow = yaml.safe_load(WORKFLOW.read_text())
-    logs = Path(args.logs)
+    logs = _resolve_local_path(args.logs, label="--logs")
     logs.mkdir(parents=True, exist_ok=True)
+    history_path = (
+        _resolve_local_path(args.history, label="--history") if args.history else None
+    )
     history = {}
-    if args.history:
+    if history_path is not None:
         try:
-            history = json.loads(Path(args.history).read_text())
+            history = json.loads(history_path.read_text())
         except (OSError, ValueError):
             history = {}
 
@@ -853,12 +886,12 @@ def main() -> int:
         return 130
     total = time.monotonic() - began
 
-    if args.history:
+    if history_path is not None:
         for task in tasks:
             if task.passed and task.finished:
                 history[task.key] = round(task.finished - task.started, 1)
         try:
-            Path(args.history).write_text(json.dumps(history, indent=1, sort_keys=True))
+            history_path.write_text(json.dumps(history, indent=1, sort_keys=True))
         except OSError:
             pass
 

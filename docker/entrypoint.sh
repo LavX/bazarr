@@ -35,10 +35,10 @@ Repository: https://github.com/LavX/bazarr
 # variables have no meaning here, so skip all of it and run the app as this
 # user. /config has to be writable by it already. Same tini flags and HOME as
 # the root path at the end of this file, minus the privilege drop.
-if [ "$(id -u)" != "0" ]; then
+if [[ "$(id -u)" != "0" ]]; then
     uidgid="$(id -u):$(id -g)"
     echo "Started as non-root $uidgid; PUID/PGID are ignored and /config must already be writable by this user."
-    if ! [ -d /config ]; then
+    if [[ ! -d /config ]]; then
         echo "ERROR: /config is missing or is not a directory. Mount a directory at /config." >&2
         exit 1
     fi
@@ -46,7 +46,7 @@ if [ "$(id -u)" != "0" ]; then
     probe="/config/.write-probe.$$"
     if ( : > "$probe" ) 2>/dev/null; then
         rm -f "$probe"
-    elif [ -w /config ]; then
+    elif [[ -w /config ]]; then
         echo "ERROR: /config accepts no new files for $uidgid although its permissions allow it." >&2
         echo "It is probably mounted read-only (remove :ro), or the disk is full." >&2
         exit 1
@@ -58,7 +58,7 @@ if [ "$(id -u)" != "0" ]; then
     fi
     # Existing subdirectories left over from an older PUID would fail later.
     for sub in config db log; do
-        if [ -d "/config/$sub" ] && ! [ -w "/config/$sub" ]; then
+        if [[ -d "/config/$sub" ]] && [[ ! -w "/config/$sub" ]]; then
             echo "ERROR: /config/$sub is not writable by $uidgid. Run chown -R on the whole" >&2
             echo "config directory on the host, or start the container as root and use PUID/PGID." >&2
             exit 1
@@ -78,12 +78,12 @@ echo "Starting with UID: $PUID, GID: $PGID"
 # read_only: true mounts read-only. The drop below uses the numbers rather than
 # the name so it is correct either way. Going by name would be a trap here, as
 # a rename that failed would silently leave everything running as UID 1000.
-if [ "$(id -u bazarr)" != "$PUID" ]; then
+if [[ "$(id -u bazarr)" != "$PUID" ]]; then
     echo "Updating bazarr user UID to $PUID..."
     usermod -o -u "$PUID" bazarr 2>/dev/null || echo "Read-only /etc, running by UID instead."
 fi
 
-if [ "$(id -g bazarr)" != "$PGID" ]; then
+if [[ "$(id -g bazarr)" != "$PGID" ]]; then
     echo "Updating bazarr group GID to $PGID..."
     groupmod -o -g "$PGID" bazarr 2>/dev/null || echo "Read-only /etc, running by GID instead."
 fi
@@ -113,9 +113,9 @@ chown -R "$PUID:$PGID" /config/log 2>/dev/null || true
 startup_gid=$(id -g)
 supplementary_groups=
 while read -r field groups; do
-    if [ "$field" = 'Groups:' ]; then
+    if [[ "$field" == 'Groups:' ]]; then
         for group in $groups; do
-            if [ "$group" != 0 ] && [ "$group" != "$startup_gid" ]; then
+            if [[ "$group" != "0" ]] && [[ "$group" != "$startup_gid" ]]; then
                 supplementary_groups="${supplementary_groups:+$supplementary_groups,}$group"
             fi
         done
@@ -123,7 +123,7 @@ while read -r field groups; do
     fi
 done < /proc/self/status
 group_option=(--clear-groups)
-if [ -n "$supplementary_groups" ]; then
+if [[ -n "$supplementary_groups" ]]; then
     group_option=(--groups "$supplementary_groups")
 fi
 # Use numeric IDs even if the passwd and group files could not be updated.

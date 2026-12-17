@@ -309,6 +309,12 @@
 .connectionDot[data-status="DOWN"] {
   background: var(--mantine-color-red-6);
 }
+.connectionDot[data-status="OFF"] {
+  background: light-dark(
+    var(--mantine-color-gray-5),
+    var(--mantine-color-gray-6)
+  );
+}
 
 .jobsButton {
   margin-bottom: 6px;

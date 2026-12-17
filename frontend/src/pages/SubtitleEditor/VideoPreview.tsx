@@ -1563,9 +1563,19 @@ const VideoPreview = forwardRef<VideoPreviewHandle, VideoPreviewProps>(
       }
     }, [duration, aspectRatio, volume, playbackRate, nativeSessionKey]);
 
-    const handleKeyDown = useCallback(
-      (e: React.KeyboardEvent) => {
-        if (e.key === " " || e.key === "Spacebar") {
+    useEffect(() => {
+      if (!hasMedia || videoError) return;
+      const container = containerRef.current;
+      if (!container) return;
+      const handleKeyDown = (e: KeyboardEvent) => {
+        const target = e.target as HTMLElement | null;
+        const isNativeControl =
+          target !== null &&
+          (target.tagName === "BUTTON" ||
+            target.tagName === "INPUT" ||
+            target.tagName === "SELECT" ||
+            target.tagName === "TEXTAREA");
+        if ((e.key === " " || e.key === "Spacebar") && !isNativeControl) {
           e.preventDefault();
           togglePlayPause();
         }
@@ -1577,13 +1587,35 @@ const VideoPreview = forwardRef<VideoPreviewHandle, VideoPreviewProps>(
           e.preventDefault();
           seekRelative(5000);
         }
-        if (e.key === "f" || e.key === "F") {
+        if (
+          (e.key === "f" || e.key === "F") &&
+          target?.tagName !== "INPUT" &&
+          target?.tagName !== "TEXTAREA"
+        ) {
           e.preventDefault();
           toggleFullscreen();
         }
-      },
-      [togglePlayPause, seekRelative, toggleFullscreen],
-    );
+      };
+      const handlePointerFocus = (e: MouseEvent) => {
+        const target = e.target as HTMLElement | null;
+        if (
+          target?.closest("button, input, select, textarea, a, [role='slider']")
+        ) {
+          return;
+        }
+        if (document.activeElement !== container) {
+          container.focus({ preventScroll: true });
+        }
+      };
+      container.addEventListener("keydown", handleKeyDown);
+      container.addEventListener("mousedown", handlePointerFocus);
+      container.addEventListener("click", handlePointerFocus);
+      return () => {
+        container.removeEventListener("keydown", handleKeyDown);
+        container.removeEventListener("mousedown", handlePointerFocus);
+        container.removeEventListener("click", handlePointerFocus);
+      };
+    }, [hasMedia, videoError, togglePlayPause, seekRelative, toggleFullscreen]);
 
     // No media placeholder
     if (!hasMedia) {
@@ -1614,6 +1646,7 @@ const VideoPreview = forwardRef<VideoPreviewHandle, VideoPreviewProps>(
     return (
       <div
         ref={containerRef}
+        tabIndex={-1}
         style={
           isFullscreen
             ? { ...containerStyle, height: "100%", background: "#000" }
@@ -1633,8 +1666,6 @@ const VideoPreview = forwardRef<VideoPreviewHandle, VideoPreviewProps>(
             lineHeight: 0,
             ...(isFullscreen ? { flex: 1, minHeight: 0 } : { aspectRatio }),
           }}
-          tabIndex={0}
-          onKeyDown={handleKeyDown}
           role="region"
           aria-label="Video preview"
         >

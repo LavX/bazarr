@@ -189,15 +189,17 @@ const SettingsGeneralView: FunctionComponent = () => {
         </Message>
         <Text
           label="Trusted Proxy"
-          placeholder="127.0.0.1"
+          placeholder="127.0.0.1, 172.17.0.0/16"
           settingKey="settings-general-trusted_proxy"
         ></Text>
         <Message>
-          The one address whose X-Forwarded-* headers Bazarr will believe. Set
-          it to your reverse proxy if it runs on another host or in another
-          container, otherwise its HTTPS looks like plain HTTP to Bazarr and
-          every visitor shares one login rate limit. Leave empty to trust
-          nothing. Requires a restart of Bazarr when changed
+          Comma-separated IP addresses or CIDR networks of your reverse proxies
+          (for example, 127.0.0.1, 172.17.0.0/16, ::1). Trusted proxies may set
+          X-Forwarded-Proto, X-Forwarded-Host, and X-Forwarded-For so HTTPS
+          links, Socket.IO, and per-client login throttling work properly.
+          Requests from other addresses have their forwarded headers stripped.
+          Enter * only if the proxy address cannot be pinned, or leave empty to
+          trust nothing. Changes apply without a restart.
         </Message>
       </Section>
       <Section header="First-time setup">
@@ -256,7 +258,7 @@ const SettingsGeneralView: FunctionComponent = () => {
             Automatic marks the cookie secure only on HTTPS requests, which
             keeps plain HTTP on a local network working. Choose Always when a
             reverse proxy terminates HTTPS and is not listed under Trusted
-            Proxies. Requires a restart of Bazarr when changed
+            Proxy. Requires a restart of Bazarr when changed
           </Message>
         </CollapseBox>
         <Text

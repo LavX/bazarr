@@ -117,6 +117,9 @@ class _Handler(BaseHTTPRequestHandler):
         self.server.calls.append(("GET", route.path, query))
         if route.path == "/Items":
             items = self.server.items.get(query.get("parentId", [""])[0], [])
+            if "years" in query and any("ProductionYear" in i for i in items):
+                years = {int(y) for y in query["years"][0].split(",")}
+                items = [i for i in items if i.get("ProductionYear") in years]
             return self._respond({"Items": items, "TotalRecordCount": len(items)})
         if route.path.startswith("/Shows/"):
             return self._respond(
@@ -4987,3 +4990,131 @@ def test_the_token_the_plex_account_row_holds_is_registered_with_the_scrubber(
     finally:
         clear_secret_values()
         register_secret_values(previous)
+
+
+def test_jellyfin_refresh_client_uses_expected_refresh_modes(jellyfin_server):
+    """Movies stay lightweight (ValidationOnly/ValidationOnly), targeted episodes
+    and libraries use Default/Default."""
+    from jellyfin.refresh import JellyfinRefreshClient
+
+    movie_id = "12" * 16
+    jellyfin_server.items[MOVIE_LIBRARY] = [
+        {"Id": movie_id, "Name": "Metropolis", "ProviderIds": {"Imdb": "tt0017136"}}
+    ]
+    jellyfin_server.items[SERIES_LIBRARY] = [
+        {"Id": SERIES_ITEM, "Name": "Metropolis", "ProviderIds": {"Tvdb": "78874"}}
+    ]
+    jellyfin_server.episodes = [
+        {"Id": EPISODE_ITEM, "IndexNumber": 2, "Path": "/s/e2.mkv"}
+    ]
+
+    with JellyfinRefreshClient(snapshot("jellyfin", jellyfin_server.url)) as client:
+        assert client.refresh_by_provider_id("movie", metadata()) == {
+            "status": "requested"
+        }
+        assert client.refresh_by_provider_id("episode", metadata()) == {
+            "status": "requested"
+        }
+        assert client.refresh_library("movie") == {"status": "requested"}
+
+    posts = [
+        (path, query["metadataRefreshMode"], query["imageRefreshMode"])
+        for method, path, query in jellyfin_server.calls
+        if method == "POST"
+    ]
+    assert posts == [
+        (f"/Items/{movie_id}/Refresh", ["ValidationOnly"], ["ValidationOnly"]),
+        (f"/Items/{EPISODE_ITEM}/Refresh", ["Default"], ["Default"]),
+        (f"/Items/{MOVIE_LIBRARY}/Refresh", ["Default"], ["Default"]),
+    ]
+
+
+def test_jellyfin_refresh_client_retries_without_year_when_production_year_differs(
+    jellyfin_server,
+):
+    """Provider-ID lookup retries without years when Jellyfin's ProductionYear
+    differs from Bazarr's year, while title+year lookup never drops years."""
+    from jellyfin.refresh import JellyfinRefreshClient
+
+    jellyfin_server.items[SERIES_LIBRARY] = [
+        {
+            "Id": SERIES_ITEM,
+            "Name": "Metropolis",
+            "ProductionYear": 1928,
+            "ProviderIds": {"Tvdb": "78874"},
+        }
+    ]
+    jellyfin_server.episodes = [
+        {"Id": EPISODE_ITEM, "IndexNumber": 2, "Path": "/s/e2.mkv"}
+    ]
+
+    with JellyfinRefreshClient(snapshot("jellyfin", jellyfin_server.url)) as client:
+        # Provider-ID rung retries unfiltered and resolves the episode.
+        assert client.refresh_by_provider_id("episode", metadata(year=1927)) == {
+            "status": "requested"
+        }
+        # Title+year rung keeps the year constraint so remakes are never confused.
+        assert client.refresh_by_title_year("episode", metadata(year=1927)) is None
+        # locate() shares the provider-ID year fallback so links match refreshes.
+        assert client.locate("episode", metadata(year=1927)) == EPISODE_ITEM
+
+    item_queries = [
+        query.get("years")
+        for method, path, query in jellyfin_server.calls
+        if method == "GET" and path == "/Items"
+    ]
+    # Provider ID tried imdb (1927, None) then tvdb (1927, None), title+year
+    # tried (1927) only, and locate tried imdb (1927, None) then tvdb (1927, None).
+    assert item_queries == [
+        ["1927"],
+        None,
+        ["1927"],
+        None,
+        ["1927"],
+        ["1927"],
+        None,
+        ["1927"],
+        None,
+    ]
+    posts = [
+        (path, query["metadataRefreshMode"], query["imageRefreshMode"])
+        for method, path, query in jellyfin_server.calls
+        if method == "POST"
+    ]
+    assert posts == [(f"/Items/{EPISODE_ITEM}/Refresh", ["Default"], ["Default"])]
+
+
+def test_jellyfin_refresh_client_refreshes_series_when_episode_unmatched_across_instances(
+    jellyfin_server,
+):
+    """When a series matches but the specific episode does not, each Jellyfin
+    instance refreshes that matched series item with Default/Default instead of
+    falling through to a full library refresh."""
+    from media_servers.dispatcher import NativeConfiguration, RefreshDispatcher
+
+    jellyfin_server.items[SERIES_LIBRARY] = [
+        {"Id": SERIES_ITEM, "Name": "Metropolis", "ProviderIds": {"Tvdb": "78874"}}
+    ]
+    jellyfin_server.episodes = [{"Id": EPISODE_ITEM, "IndexNumber": 1}]
+
+    first = snapshot("jellyfin", jellyfin_server.url, id="jf-one", name="Primary")
+    second = snapshot("jellyfin", jellyfin_server.url, id="jf-two", name="Secondary")
+    configuration = NativeConfiguration(settings(), snapshots=[first, second])
+    dispatcher = RefreshDispatcher(
+        configuration,
+        metadata_factory=lambda _event: metadata(season=1, episode=99),
+    )
+    dispatcher.notify(mutation("episode"))
+    assert dispatcher.wait_idle(20)
+    assert dispatcher.status("jf-one")["state"] == "requested"
+    assert dispatcher.status("jf-two")["state"] == "requested"
+
+    posts = [
+        (path, query["metadataRefreshMode"], query["imageRefreshMode"])
+        for method, path, query in jellyfin_server.calls
+        if method == "POST"
+    ]
+    assert posts == [
+        (f"/Items/{SERIES_ITEM}/Refresh", ["Default"], ["Default"]),
+        (f"/Items/{SERIES_ITEM}/Refresh", ["Default"], ["Default"]),
+    ]

@@ -73,6 +73,7 @@ line protocol in ``provider_hub.worker`` and are selected by ``wire_version``.
 from __future__ import annotations
 
 import json
+import math
 import re
 import struct
 import threading
@@ -479,7 +480,7 @@ def _no_constant(name):
 
 def _finite_float(text):
     value = float(text)
-    if value != value or value in (float("inf"), float("-inf")):
+    if not math.isfinite(value):
         # A literal such as 1e999 overflows to infinity.
         raise ValueError("non-finite number")
     return value
@@ -527,7 +528,7 @@ def _check_tree(value, outbound):
         if node is None or isinstance(node, (bool, int)):
             continue
         if isinstance(node, float):
-            if node != node or node in (float("inf"), float("-inf")):
+            if not math.isfinite(node):
                 raise problem("control frame holds a number that is not finite")
             continue
         if isinstance(node, dict):

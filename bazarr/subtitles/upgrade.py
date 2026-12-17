@@ -18,12 +18,22 @@ from app.get_providers import get_providers
 from app.notifier import send_notifications, send_notifications_movie
 from radarr.history import history_log_movie
 from sonarr.history import history_log
+from subliminal_patch.score import MAX_SCORES
 from subtitles.indexer.movies import store_subtitles_movie
 from subtitles.indexer.series import store_subtitles
 from subtitles.score_override import MANUAL_SCORE_ACTION
 from utilities.path_mappings import path_mappings
 from .download import generate_subtitles
 from app.event_handler import event_stream
+
+
+def upgrade_minimum_score(current_score, score_out_of, minimum_score_pct, default_max_score):
+    """Require strictly better than current_score and at least the configured minimum percentage."""
+    scale = score_out_of or default_max_score
+    return max(
+        int(current_score or 0) + 1,
+        int(round(minimum_score_pct * scale / 100, 0)),
+    )
 
 
 def upgrade_subtitles(wait_for_completion=False):
@@ -108,6 +118,7 @@ def upgrade_episodes_subtitles(job_id=None, sonarr_series_ids=None, sonarr_serie
                TableHistory.video_path,
                TableEpisodes.sceneName,
                TableHistory.score,
+               TableHistory.score_out_of,
                TableHistory.sonarrEpisodeId,
                TableHistory.sonarrSeriesId,
                TableHistory.arr_instance_id,
@@ -154,6 +165,7 @@ def upgrade_episodes_subtitles(job_id=None, sonarr_series_ids=None, sonarr_serie
         'video_path': x.video_path,
         'sceneName': x.sceneName,
         'score': x.score,
+        'score_out_of': x.score_out_of,
         'sonarrEpisodeId': x.sonarrEpisodeId,
         'sonarrSeriesId': x.sonarrSeriesId,
         'arr_instance_id': x.arr_instance_id,
@@ -231,6 +243,13 @@ def upgrade_episodes_subtitles(job_id=None, sonarr_series_ids=None, sonarr_serie
         else:
             audio_language = 'None'
 
+        minimum_score = upgrade_minimum_score(
+            episode['score'],
+            episode['score_out_of'],
+            getattr(settings.general, 'minimum_score', 0),
+            MAX_SCORES['episode'],
+        )
+
         result = list(generate_subtitles(path_mappings.path_replace(episode['video_path']),
                                          [(language, is_hi, is_forced)],
                                          audio_language,
@@ -238,7 +257,7 @@ def upgrade_episodes_subtitles(job_id=None, sonarr_series_ids=None, sonarr_serie
                                          episode['seriesTitle'],
                                          'series',
                                          episode['profileId'],
-                                         forced_minimum_score=int(episode['score'] or 0) + 1,
+                                         forced_minimum_score=minimum_score,
                                          is_upgrade=True,
                                          previous_subtitles_to_delete=path_mappings.path_replace(
                                              episode['subtitles_path']),
@@ -274,6 +293,7 @@ def upgrade_movies_subtitles(job_id=None, radarr_ids=None, radarr_filters=None, 
                TableHistoryMovie.video_path,
                TableMovies.sceneName,
                TableHistoryMovie.score,
+               TableHistoryMovie.score_out_of,
                TableHistoryMovie.radarrId,
                TableHistoryMovie.arr_instance_id,
                TableHistoryMovie.subtitles_path,
@@ -318,6 +338,7 @@ def upgrade_movies_subtitles(job_id=None, radarr_ids=None, radarr_filters=None, 
             'video_path': x.video_path,
             'sceneName': x.sceneName,
             'score': x.score,
+            'score_out_of': x.score_out_of,
             'radarrId': x.radarrId,
             'arr_instance_id': x.arr_instance_id,
             'path': x.path,
@@ -392,6 +413,13 @@ def upgrade_movies_subtitles(job_id=None, radarr_ids=None, radarr_filters=None, 
         else:
             audio_language = 'None'
 
+        minimum_score = upgrade_minimum_score(
+            movie['score'],
+            movie['score_out_of'],
+            getattr(settings.general, 'minimum_score_movie', 0),
+            MAX_SCORES['movie'],
+        )
+
         result = list(generate_subtitles(path_mappings.path_replace_movie(movie['video_path']),
                                          [(language, is_hi, is_forced)],
                                          audio_language,
@@ -399,7 +427,7 @@ def upgrade_movies_subtitles(job_id=None, radarr_ids=None, radarr_filters=None, 
                                          movie['title'],
                                          'movie',
                                          movie['profileId'],
-                                         forced_minimum_score=int(movie['score'] or 0) + 1,
+                                         forced_minimum_score=minimum_score,
                                          is_upgrade=True,
                                          previous_subtitles_to_delete=path_mappings.path_replace_movie(
                                              movie['subtitles_path']),

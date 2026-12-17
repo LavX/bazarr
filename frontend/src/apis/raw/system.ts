@@ -135,6 +135,16 @@ class SystemApi extends BaseApi {
     await this.post("/backups");
   }
 
+  async uploadBackups(file: File) {
+    const form = new FormData();
+    form.append("file", file, file.name);
+    // postRaw with multipart/form-data so axios sends a real
+    // multipart/form-data payload (with boundary) and Flask populates request.files.
+    await this.postRaw("/backups/upload", form, undefined, {
+      "Content-Type": "multipart/form-data",
+    });
+  }
+
   async restoreBackups(filename: string) {
     const response = await this.patch<{ restart: boolean; message: string }>(
       "/backups",
@@ -259,6 +269,13 @@ class SystemApi extends BaseApi {
         "/webhooks/test",
       );
     return response.data;
+  }
+
+  async testLapse(url: string, path: string) {
+    const response = await this.post<
+      DataWrapper<{ success: boolean; message: string }>
+    >("/lapse/test", { url, path });
+    return response.data.data;
   }
 
   async search(query: string, includeSources = false) {

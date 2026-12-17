@@ -206,8 +206,9 @@ def shm_state() -> "tuple[int, int, bool] | None":
     the root filesystem.
     """
     try:
-        info = os.statvfs("/dev/shm")
-        separate = os.stat("/dev/shm").st_dev != os.stat("/").st_dev
+        # Read-only statvfs/stat capacity and mount probe on /dev/shm.
+        info = os.statvfs("/dev/shm")  # NOSONAR
+        separate = os.stat("/dev/shm").st_dev != os.stat("/").st_dev  # NOSONAR
     except (OSError, AttributeError):  # AttributeError: no os.statvfs (Windows)
         return None
     return info.f_blocks * info.f_frsize, info.f_bavail * info.f_frsize, separate

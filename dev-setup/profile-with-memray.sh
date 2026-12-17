@@ -33,7 +33,7 @@ if ! command -v memray >/dev/null 2>&1; then
     exit 1
 fi
 
-if [ "$#" -lt 1 ]; then
+if [[ "$#" -lt 1 ]]; then
     usage
     exit 1
 fi
@@ -50,17 +50,17 @@ BAZARR_ENTRY="${REPO_ROOT}/bazarr.py"
 
 case "${MODE}" in
     run)
-        if [ ! -f "${BAZARR_ENTRY}" ]; then
+        if [[ ! -f "${BAZARR_ENTRY}" ]]; then
             echo "Cannot find bazarr.py at ${BAZARR_ENTRY}" >&2
             exit 1
         fi
         LIVE_FLAG="--live"
-        if [ "${1:-}" = "--no-live" ]; then
+        if [[ "${1:-}" == "--no-live" ]]; then
             LIVE_FLAG=""
             shift || true
         fi
         echo "Recording allocations to ${OUTPUT}"
-        if [ -n "${LIVE_FLAG}" ]; then
+        if [[ -n "${LIVE_FLAG}" ]]; then
             echo "Live TUI enabled. Press q to quit."
             memray run "${LIVE_FLAG}" -o "${OUTPUT}" "${BAZARR_ENTRY}" "$@"
         else
@@ -72,7 +72,7 @@ case "${MODE}" in
         ;;
     attach)
         TARGET_PID="${1:-}"
-        if [ -z "${TARGET_PID}" ]; then
+        if [[ -z "${TARGET_PID}" ]]; then
             echo "attach requires a pid argument" >&2
             usage
             exit 1

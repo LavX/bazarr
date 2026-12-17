@@ -1,5 +1,6 @@
 import { ComponentProps } from "react";
 import { act, fireEvent, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import VideoPreview from "@/pages/SubtitleEditor/VideoPreview";
 
@@ -2297,5 +2298,26 @@ describe("media errors", () => {
     expect(mintCalls()).toHaveLength(5);
     expectNoErrorState(view.container);
     expect(view.video.src).toContain("st=st-token-5");
+  });
+
+  it("keeps Space and Alt+Arrow shortcuts working after clicking the video element", async () => {
+    infoDuration = 120;
+    const view = await mounted();
+    vi.useRealTimers();
+    const user = userEvent.setup();
+
+    // Clicking the video moves programmatic focus into the preview container
+    // without putting a non-interactive region in the sequential tab order.
+    await user.click(view.video);
+
+    // Space toggles playback on the focused container.
+    await user.keyboard(" ");
+    expect(view.video.play).toHaveBeenCalledTimes(1);
+
+    // Alt+ArrowRight seeks forward 5 seconds from 0 -> 5, and Alt+ArrowLeft seeks back -> 0.
+    await user.keyboard("{Alt>}{ArrowRight}{/Alt}");
+    expect(view.video.currentTime).toBe(5);
+    await user.keyboard("{Alt>}{ArrowLeft}{/Alt}");
+    expect(view.video.currentTime).toBe(0);
   });
 });

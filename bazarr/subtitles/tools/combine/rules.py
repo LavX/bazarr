@@ -18,7 +18,7 @@ _PLAIN = 0
 _HI = 1
 _FORCED = 2
 
-_SYNC_ENGINES = ("ffsubsync", "autosubsync", "alass")
+_SYNC_ENGINES = ("ffsubsync", "autosubsync", "alass", "lapse")
 
 
 def resolve_source_paths(video_path, languages):
@@ -27,7 +27,7 @@ def resolve_source_paths(video_path, languages):
     Accepts plain, HI, and forced variants. When one language has several
     variants on disk, prefers plain, then HI, then forced; when it has several
     filename spellings at the same priority, the lowest path wins. Sync-engine
-    outputs (.ffsubsync, .autosubsync, .alass) and combined outputs are never
+    outputs (.ffsubsync, .autosubsync, .alass, .lapse) and combined outputs are never
     picked.
 
     Custom-language filename tags (e.g. .zh-TW.srt to zt, .pt-BR.srt to pb) are

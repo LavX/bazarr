@@ -90,8 +90,8 @@ DEFAULT_PORT = (
 )
 # The port the front listener bound, for the container health check. /tmp is a
 # tmpfs under read_only, and it is private to the container even when the
-# network namespace is shared.
-PORT_FILE = Path("/tmp/bazarr-supervisor.port")
+# network namespace is shared; _write_port_file writes it atomically.
+PORT_FILE = Path("/tmp/bazarr-supervisor.port")  # NOSONAR
 # The backend stamps this header on its responses with the token the supervisor
 # gave it, so the readiness poll can tell its own backend from a neighbour's.
 TOKEN_HEADER = "X-Bazarr-Supervisor-Token"
@@ -203,12 +203,23 @@ class BackendManager:
         self.token = secrets.token_hex(16)
         self.process = None
         self.port = None  # the loopback port of the current launch
-        self._should_run = True
+        self._stop_event = asyncio.Event()
         self.state = self.STATE_STARTING
         self._stage_index = 0  # index into STAGES
         self._last_exit_code = None
         self._child_starts = 0
         self._ready_task = None
+
+    @property
+    def _should_run(self) -> bool:
+        return not self._stop_event.is_set()
+
+    @_should_run.setter
+    def _should_run(self, value: bool) -> None:
+        if value:
+            self._stop_event.clear()
+        else:
+            self._stop_event.set()
 
     async def run(self):
         """Start bazarr as a subprocess, auto-restart on crash."""
@@ -336,7 +347,7 @@ class BackendManager:
                 and self.process is process
             )
 
-        while self._should_run and BACKEND_PORT is None:
+        while not self._stop_event.is_set() and BACKEND_PORT is None:
             if not launch_is_current():
                 return
             try:
@@ -365,7 +376,11 @@ class BackendManager:
             except Exception:
                 pass
             _print_due_refusal_summary_for_active_reporter()
-            await asyncio.sleep(1)
+            try:
+                await asyncio.wait_for(self._stop_event.wait(), timeout=1)
+                return
+            except asyncio.TimeoutError:
+                pass
 
     def get_status(self) -> dict:
         """Return status dict for the /_supervisor/status endpoint."""
@@ -542,7 +557,21 @@ async def proxy_handler(request: web.Request) -> web.StreamResponse:
             if "x-forwarded-proto" not in fwd_proto_lower:
                 forwarded_headers["X-Forwarded-Proto"] = request.scheme
             if request.remote:
-                forwarded_headers["X-Forwarded-For"] = request.remote
+                existing_xff = [
+                    v
+                    for k, v in forwarded_headers.items()
+                    if k.lower() == "x-forwarded-for" and v
+                ]
+                for k in [
+                    k for k in forwarded_headers if k.lower() == "x-forwarded-for"
+                ]:
+                    forwarded_headers.pop(k, None)
+                if existing_xff:
+                    forwarded_headers["X-Forwarded-For"] = (
+                        f"{', '.join(existing_xff)}, {request.remote}"
+                    )
+                else:
+                    forwarded_headers["X-Forwarded-For"] = request.remote
             if request.body_exists:
                 limit = (
                     MAX_REQUEST_BODY_SIZE - 1
@@ -3565,9 +3594,14 @@ def _configured_listen_port(config_dir: str) -> tuple[int, str]:
     1..65535, because the backend resets anything else to 6767.
     """
     default = (DEFAULT_PORT, "default")
-    config_path = _config_yaml(config_dir)
+    if "\x00" in str(config_dir):
+        return default
+    base_dir = os.path.realpath(config_dir)
+    config_path = os.path.realpath(os.path.join(base_dir, "config", "config.yaml"))
+    if not config_path.startswith(base_dir.rstrip(os.sep) + os.sep):
+        return default
     try:
-        if not config_path.is_file():
+        if not os.path.isfile(config_path):
             return default
         with open(config_path) as f:
             cfg = yaml.safe_load(f) or {}
@@ -3627,7 +3661,10 @@ def _write_port_file(port: int, path: Path) -> None:
         try:
             with os.fdopen(fd, "w") as f:
                 f.write(f"{port}\n")
-            os.chmod(tmp, 0o644)
+            # World-readable (0o644) is required: under cap_drop: [ALL] without
+            # CAP_DAC_OVERRIDE, the container HEALTHCHECK (UID 0) cannot read a
+            # non-world-readable file owned by PUID. Contains only the bound TCP port.
+            os.chmod(tmp, 0o644)  # NOSONAR
             os.replace(tmp, path)
         except BaseException:
             os.unlink(tmp)

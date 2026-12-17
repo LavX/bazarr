@@ -38,6 +38,14 @@ export function harnessOfBackendType(
   return HARNESS_BACKEND_TYPE_MAP[typeId] ?? null;
 }
 
+export function stripTrailingSlashes(value: string): string {
+  let end = value.length;
+  while (end > 0 && value.charCodeAt(end - 1) === 47) {
+    end -= 1;
+  }
+  return end === value.length ? value : value.slice(0, end);
+}
+
 export function harnessOfConnection(
   item: Pick<TranslationConnection, "backend_type" | "model" | "values">,
 ): HarnessName | null {
@@ -48,10 +56,9 @@ export function harnessOfConnection(
   if (item.backend_type !== "openai_compatible") {
     return null;
   }
-  const rawUrl = String(item.values.base_url ?? "")
-    .trim()
-    .replace(/\/+$/, "")
-    .toLowerCase();
+  const rawUrl = stripTrailingSlashes(
+    String(item.values.base_url ?? "").trim(),
+  ).toLowerCase();
   if (rawUrl !== MANAGED_HARNESS_URL.toLowerCase()) {
     return null;
   }

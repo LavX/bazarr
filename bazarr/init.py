@@ -42,7 +42,7 @@ global startTime
 startTime = time.time()
 
 # set subliminal_patch user agent
-os.environ["SZ_USER_AGENT"] = f"Bazarr/{os.environ['BAZARR_VERSION']}"
+os.environ["SZ_USER_AGENT"] = f"Bazarr+/{os.environ['BAZARR_VERSION']}"
 
 # Check if args.config_dir exist
 if not os.path.exists(args.config_dir):

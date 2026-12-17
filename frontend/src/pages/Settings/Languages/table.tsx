@@ -2,7 +2,7 @@ import { FunctionComponent, useCallback, useMemo } from "react";
 import { Badge, Button, Group } from "@mantine/core";
 import { faTrash, faWrench } from "@fortawesome/free-solid-svg-icons";
 import { ColumnDef } from "@tanstack/react-table";
-import { cloneDeep, includes, maxBy } from "lodash";
+import { cloneDeep, maxBy } from "lodash";
 import { useLanguageProfiles } from "@/apis/hooks";
 import { Action } from "@/components";
 import {
@@ -168,38 +168,26 @@ const Table: FunctionComponent = () => {
                 c="gray"
                 onClick={() => {
                   const lastId = maxBy(profile.items, "id")?.id || 0;
+                  const seenIds = new Set<number>();
+                  let nextDuplicateId = lastId;
 
                   // We once had an issue on the past where there were duplicated
                   // item ids that needs to become unique upon editing.
+                  const clonedProfile = cloneDeep(profile);
                   const sanitizedProfile = {
-                    ...cloneDeep(profile),
-                    items: profile.items.reduce(
-                      (acc, value) => {
-                        const { ids, duplicatedIds, items } = acc;
+                    ...clonedProfile,
+                    items: clonedProfile.items.map((value) => {
+                      if (seenIds.has(value.id)) {
+                        nextDuplicateId += 1;
+                        return {
+                          ...value,
+                          id: nextDuplicateId,
+                        };
+                      }
 
-                        // We once had an issue on the past where there were duplicated
-                        // item ids that needs to become unique upon editing.
-                        if (includes(ids, value.id)) {
-                          duplicatedIds.push(value.id);
-                          items.push({
-                            ...value,
-                            id: lastId + duplicatedIds.length,
-                          });
-
-                          return acc;
-                        }
-
-                        ids.push(value.id);
-                        items.push(value);
-
-                        return acc;
-                      },
-                      {
-                        ids: [] as number[],
-                        duplicatedIds: [] as number[],
-                        items: [] as typeof profile.items,
-                      },
-                    ).items,
+                      seenIds.add(value.id);
+                      return value;
+                    }),
                     tag: profile.tag || undefined,
                   };
 

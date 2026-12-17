@@ -41,5 +41,12 @@ describe("System Providers", () => {
     );
 
     customRender(<SystemProvidersView />);
+
+    expect(await screen.findByText("Name")).toBeInTheDocument();
+    expect(screen.getByText("Status")).toBeInTheDocument();
+    expect(screen.getByText("Next Retry")).toBeInTheDocument();
+    expect(screen.getByText("Refresh")).toBeInTheDocument();
+    expect(screen.getByText("Reset")).toBeInTheDocument();
+    expect(screen.queryByText("Addic7ed")).not.toBeInTheDocument();
   });
 });

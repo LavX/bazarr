@@ -11,13 +11,24 @@ import importlib
 import json
 import os
 import sys
+import tempfile
 import traceback
 from pathlib import Path
 
 # Adjust to the bazarr root inside the container
 BAZARR_ROOT = Path(os.environ.get("BAZARR_ROOT", "/app"))
 PROVIDERS_DIR = BAZARR_ROOT / "custom_libs" / "subliminal_patch" / "providers"
-OUT_PATH = Path(os.environ.get("OUT_PATH", "/tmp/provider-languages.json"))
+
+
+def resolve_output_path() -> Path:
+    configured = os.environ.get("OUT_PATH", "").strip()
+    if configured:
+        return Path(configured)
+    return (
+        Path(tempfile.mkdtemp(prefix="bazarr-provider-languages-"))
+        / "provider-languages.json"
+    )
+
 
 # Ensure bazarr libs are importable
 for p in [
@@ -114,9 +125,10 @@ def main():
         unique.sort(key=lambda d: d["display"])
         result[module_name] = unique
 
-    OUT_PATH.parent.mkdir(parents=True, exist_ok=True)
-    OUT_PATH.write_text(json.dumps(result, indent=2, sort_keys=True))
-    print(f"wrote {len(result)} providers to {OUT_PATH}")
+    out_path = resolve_output_path()
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(json.dumps(result, indent=2, sort_keys=True))
+    print(f"wrote {len(result)} providers to {out_path}")
     if errors:
         print(f"\n{len(errors)} providers failed to introspect:", file=sys.stderr)
         for k, v in sorted(errors.items()):

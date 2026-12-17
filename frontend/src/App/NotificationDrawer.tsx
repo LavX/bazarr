@@ -40,6 +40,31 @@ import { JobActions } from "@/modules/jobs";
 import { progressPercent } from "@/utilities";
 import classes from "./NotificationDrawer.module.css";
 
+const TERMINAL_DURATION_GROUPS = new Set(["completed", "stopped", "failed"]);
+
+export function formatJobDuration(seconds: number | null | undefined): string {
+  if (
+    seconds === null ||
+    seconds === undefined ||
+    !Number.isFinite(seconds) ||
+    seconds < 0
+  ) {
+    return "";
+  }
+
+  const totalSeconds = Math.round(seconds);
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const secs = totalSeconds % 60;
+
+  const parts: string[] = [];
+  if (hours > 0) parts.push(`${hours}h`);
+  if (minutes > 0) parts.push(`${minutes}m`);
+  if (secs > 0 || parts.length === 0) parts.push(`${secs}s`);
+
+  return parts.join(" ");
+}
+
 interface NotificationDrawerProps {
   opened: boolean;
   onClose: () => void;
@@ -334,286 +359,318 @@ const NotificationDrawer: FunctionComponent<NotificationDrawerProps> = ({
                                 : 0;
                               return bTime - aTime;
                             })
-                            .map((job) => (
-                              <Card
-                                key={`job-${job?.job_id}-${job?.status}`}
-                                withBorder
-                                radius="lg"
-                                padding="xs"
-                              >
-                                <Group
-                                  gap="xs"
-                                  align="flex-start"
-                                  wrap="nowrap"
+                            .map((job) => {
+                              const formattedDuration =
+                                TERMINAL_DURATION_GROUPS.has(status)
+                                  ? formatJobDuration(job?.duration)
+                                  : "";
+                              return (
+                                <Card
+                                  key={`job-${job?.job_id}-${job?.status}`}
+                                  withBorder
+                                  radius="lg"
+                                  padding="xs"
                                 >
-                                  {jobShowsRing(job, status) && (
-                                    <Tooltip
-                                      label={`${job.progress_value}/${job.progress_max}`}
-                                      position="right"
-                                    >
-                                      <RingProgress
-                                        size={status === "running" ? 76 : 58}
-                                        thickness={status === "running" ? 6 : 4}
-                                        sections={[
-                                          {
-                                            value:
-                                              status === "completed" &&
+                                  <Group
+                                    gap="xs"
+                                    align="flex-start"
+                                    wrap="nowrap"
+                                  >
+                                    {jobShowsRing(job, status) && (
+                                      <Tooltip
+                                        label={`${job.progress_value}/${job.progress_max}`}
+                                        position="right"
+                                      >
+                                        <RingProgress
+                                          size={status === "running" ? 76 : 58}
+                                          thickness={
+                                            status === "running" ? 6 : 4
+                                          }
+                                          sections={[
+                                            {
+                                              value:
+                                                status === "completed" &&
+                                                job.progress_max == 0 &&
+                                                job.progress_value == 0
+                                                  ? 100
+                                                  : progressPercent(
+                                                      job.progress_value,
+                                                      job.progress_max,
+                                                    ),
+                                              color:
+                                                status === "completed"
+                                                  ? "green"
+                                                  : status === "failed"
+                                                    ? "red"
+                                                    : "brand",
+                                            },
+                                          ]}
+                                          label={
+                                            <Text
+                                              ta="center"
+                                              size={
+                                                status === "running"
+                                                  ? "sm"
+                                                  : "xs"
+                                              }
+                                              fw={700}
+                                              c={
+                                                status === "completed"
+                                                  ? "green"
+                                                  : status === "failed"
+                                                    ? "red"
+                                                    : undefined
+                                              }
+                                            >
+                                              {status === "completed" &&
                                               job.progress_max == 0 &&
                                               job.progress_value == 0
                                                 ? 100
-                                                : progressPercent(
-                                                    job.progress_value,
-                                                    job.progress_max,
-                                                  ),
-                                            color:
-                                              status === "completed"
-                                                ? "green"
-                                                : status === "failed"
-                                                  ? "red"
-                                                  : "brand",
-                                          },
-                                        ]}
-                                        label={
-                                          <Text
-                                            ta="center"
-                                            size={
-                                              status === "running" ? "sm" : "xs"
-                                            }
-                                            fw={700}
-                                            c={
-                                              status === "completed"
-                                                ? "green"
-                                                : status === "failed"
-                                                  ? "red"
-                                                  : undefined
-                                            }
-                                          >
-                                            {status === "completed" &&
-                                            job.progress_max == 0 &&
-                                            job.progress_value == 0
-                                              ? 100
-                                              : Math.round(
-                                                  progressPercent(
-                                                    job.progress_value,
-                                                    job.progress_max,
-                                                  ),
-                                                )}
-                                            %
-                                          </Text>
-                                        }
-                                        className={
-                                          status === "running"
-                                            ? classes.pulse
-                                            : undefined
-                                        }
-                                      />
-                                    </Tooltip>
-                                  )}
-                                  <Stack
-                                    gap={4}
-                                    style={{ flex: 1, minWidth: 0 }}
-                                  >
-                                    <Group
-                                      justify="space-between"
-                                      gap="xs"
-                                      wrap="nowrap"
-                                    >
-                                      <Tooltip label={`Job ID: ${job?.job_id}`}>
-                                        <Text fw={500} size="sm">
-                                          {job?.job_name}
-                                        </Text>
+                                                : Math.round(
+                                                    progressPercent(
+                                                      job.progress_value,
+                                                      job.progress_max,
+                                                    ),
+                                                  )}
+                                              %
+                                            </Text>
+                                          }
+                                          className={
+                                            status === "running"
+                                              ? classes.pulse
+                                              : undefined
+                                          }
+                                        />
                                       </Tooltip>
-                                      {job?.is_signalr && (
-                                        <Tooltip label={"Live event initiated"}>
-                                          <FontAwesomeIcon
-                                            icon={faTowerBroadcast}
-                                          />
-                                        </Tooltip>
-                                      )}
-                                      <Group gap={4} style={{ flexShrink: 0 }}>
-                                        {status === "running" ? (
-                                          <Group gap={4} wrap="nowrap">
-                                            <TimeAgo
-                                              key={`job-timestamp-${job?.job_id}`}
-                                              date={
-                                                job?.last_run_time || new Date()
-                                              }
-                                              minPeriod={5}
-                                            />
-                                            <Tooltip label="Stop job">
-                                              <ActionIcon
-                                                variant="subtle"
-                                                color="red"
-                                                size="sm"
-                                                onClick={() =>
-                                                  job?.job_id &&
-                                                  debouncedActionOnJobs({
-                                                    id: job.job_id,
-                                                    action: "cancel",
-                                                  })
-                                                }
-                                              >
-                                                <FontAwesomeIcon
-                                                  icon={faStop}
-                                                  size="xs"
-                                                />
-                                              </ActionIcon>
-                                            </Tooltip>
-                                          </Group>
-                                        ) : status === "pending" ? (
-                                          <Menu
-                                            position="bottom-end"
-                                            withArrow
-                                            opened={
-                                              openMenus[`job-${job?.job_id}`] ||
-                                              false
-                                            }
-                                            onChange={(opened) =>
-                                              setOpenMenus((prev) => ({
-                                                ...prev,
-                                                [`job-${job?.job_id}`]: opened,
-                                              }))
-                                            }
-                                          >
-                                            <Menu.Target>
-                                              <ActionIcon
-                                                variant="subtle"
-                                                color="gray"
-                                                size="sm"
-                                              >
-                                                <FontAwesomeIcon
-                                                  icon={faEllipsis}
-                                                />
-                                              </ActionIcon>
-                                            </Menu.Target>
-                                            <Menu.Dropdown>
-                                              <Menu.Item
-                                                leftSection={
-                                                  <FontAwesomeIcon
-                                                    icon={faTurnUp}
-                                                  />
-                                                }
-                                                onClick={() =>
-                                                  handleMenuAction(
-                                                    job?.job_id || 0,
-                                                    () =>
-                                                      job?.job_id &&
-                                                      debouncedActionOnJobs({
-                                                        id: job.job_id,
-                                                        action: "move_top",
-                                                      }),
-                                                    `job-${job?.job_id}`,
-                                                  )
-                                                }
-                                              >
-                                                Move to top
-                                              </Menu.Item>
-                                              <Menu.Item
-                                                leftSection={
-                                                  <FontAwesomeIcon
-                                                    icon={faTurnDown}
-                                                  />
-                                                }
-                                                onClick={() =>
-                                                  handleMenuAction(
-                                                    job?.job_id || 0,
-                                                    () =>
-                                                      job?.job_id &&
-                                                      debouncedActionOnJobs({
-                                                        id: job.job_id,
-                                                        action: "move_bottom",
-                                                      }),
-                                                    `job-${job?.job_id}`,
-                                                  )
-                                                }
-                                              >
-                                                Move to bottom
-                                              </Menu.Item>
-                                              <Menu.Divider />
-                                              <Menu.Item
-                                                leftSection={
-                                                  <FontAwesomeIcon
-                                                    icon={faPlay}
-                                                  />
-                                                }
-                                                onClick={() =>
-                                                  handleMenuAction(
-                                                    job?.job_id || 0,
-                                                    () =>
-                                                      job?.job_id &&
-                                                      debouncedActionOnJobs({
-                                                        id: job.job_id,
-                                                        action: "force_start",
-                                                      }),
-                                                    `job-${job?.job_id}`,
-                                                  )
-                                                }
-                                              >
-                                                Force Start
-                                              </Menu.Item>
-                                              <Menu.Divider />
-                                              <Menu.Item
-                                                color="red"
-                                                leftSection={
-                                                  <FontAwesomeIcon
-                                                    icon={faXmark}
-                                                  />
-                                                }
-                                                onClick={() =>
-                                                  handleMenuAction(
-                                                    job?.job_id || 0,
-                                                    () =>
-                                                      job?.job_id &&
-                                                      debouncedDeleteJob(
-                                                        job.job_id,
-                                                      ),
-                                                    `job-${job?.job_id}`,
-                                                  )
-                                                }
-                                                disabled={isCancelling}
-                                              >
-                                                Cancel
-                                              </Menu.Item>
-                                            </Menu.Dropdown>
-                                          </Menu>
-                                        ) : (
-                                          <TimeAgo
-                                            key={`job-timestamp-${job?.job_id}`}
-                                            date={
-                                              job?.last_run_time || new Date()
-                                            }
-                                            minPeriod={5}
-                                          />
-                                        )}
-                                      </Group>
-                                    </Group>
-                                    {job?.progress_message &&
-                                      job.progress_message !==
-                                        job.error?.message && (
-                                        <Text
-                                          size="xs"
-                                          c="var(--bz-text-tertiary)"
-                                        >
-                                          {job.progress_message}
-                                        </Text>
-                                      )}
-                                    {status === "failed" &&
-                                      job?.error?.message && (
-                                        <Text size="xs" c="red.6">
-                                          {job.error.message}
-                                        </Text>
-                                      )}
-                                    {job?.link?.path && job?.link?.label && (
-                                      <JobLink
-                                        link={job.link}
-                                        onNavigate={onClose}
-                                      />
                                     )}
-                                    {job && <JobActions job={job} />}
-                                  </Stack>
-                                </Group>
-                              </Card>
-                            ))}
+                                    <Stack
+                                      gap={4}
+                                      style={{ flex: 1, minWidth: 0 }}
+                                    >
+                                      <Group
+                                        justify="space-between"
+                                        align="flex-start"
+                                        gap="xs"
+                                        wrap="nowrap"
+                                      >
+                                        <Tooltip
+                                          label={`Job ID: ${job?.job_id}`}
+                                        >
+                                          <Text fw={500} size="sm">
+                                            {job?.job_name}
+                                          </Text>
+                                        </Tooltip>
+                                        {job?.is_signalr && (
+                                          <Tooltip
+                                            label={"Live event initiated"}
+                                          >
+                                            <FontAwesomeIcon
+                                              icon={faTowerBroadcast}
+                                            />
+                                          </Tooltip>
+                                        )}
+                                        <Group
+                                          gap={4}
+                                          style={{ flexShrink: 0 }}
+                                        >
+                                          {status === "running" ? (
+                                            <Group gap={4} wrap="nowrap">
+                                              <TimeAgo
+                                                key={`job-timestamp-${job?.job_id}`}
+                                                date={
+                                                  job?.last_run_time ||
+                                                  new Date()
+                                                }
+                                                minPeriod={5}
+                                              />
+                                              <Tooltip label="Stop job">
+                                                <ActionIcon
+                                                  variant="subtle"
+                                                  color="red"
+                                                  size="sm"
+                                                  onClick={() =>
+                                                    job?.job_id &&
+                                                    debouncedActionOnJobs({
+                                                      id: job.job_id,
+                                                      action: "cancel",
+                                                    })
+                                                  }
+                                                >
+                                                  <FontAwesomeIcon
+                                                    icon={faStop}
+                                                    size="xs"
+                                                  />
+                                                </ActionIcon>
+                                              </Tooltip>
+                                            </Group>
+                                          ) : status === "pending" ? (
+                                            <Menu
+                                              position="bottom-end"
+                                              withArrow
+                                              opened={
+                                                openMenus[
+                                                  `job-${job?.job_id}`
+                                                ] || false
+                                              }
+                                              onChange={(opened) =>
+                                                setOpenMenus((prev) => ({
+                                                  ...prev,
+                                                  [`job-${job?.job_id}`]:
+                                                    opened,
+                                                }))
+                                              }
+                                            >
+                                              <Menu.Target>
+                                                <ActionIcon
+                                                  variant="subtle"
+                                                  color="gray"
+                                                  size="sm"
+                                                >
+                                                  <FontAwesomeIcon
+                                                    icon={faEllipsis}
+                                                  />
+                                                </ActionIcon>
+                                              </Menu.Target>
+                                              <Menu.Dropdown>
+                                                <Menu.Item
+                                                  leftSection={
+                                                    <FontAwesomeIcon
+                                                      icon={faTurnUp}
+                                                    />
+                                                  }
+                                                  onClick={() =>
+                                                    handleMenuAction(
+                                                      job?.job_id || 0,
+                                                      () =>
+                                                        job?.job_id &&
+                                                        debouncedActionOnJobs({
+                                                          id: job.job_id,
+                                                          action: "move_top",
+                                                        }),
+                                                      `job-${job?.job_id}`,
+                                                    )
+                                                  }
+                                                >
+                                                  Move to top
+                                                </Menu.Item>
+                                                <Menu.Item
+                                                  leftSection={
+                                                    <FontAwesomeIcon
+                                                      icon={faTurnDown}
+                                                    />
+                                                  }
+                                                  onClick={() =>
+                                                    handleMenuAction(
+                                                      job?.job_id || 0,
+                                                      () =>
+                                                        job?.job_id &&
+                                                        debouncedActionOnJobs({
+                                                          id: job.job_id,
+                                                          action: "move_bottom",
+                                                        }),
+                                                      `job-${job?.job_id}`,
+                                                    )
+                                                  }
+                                                >
+                                                  Move to bottom
+                                                </Menu.Item>
+                                                <Menu.Divider />
+                                                <Menu.Item
+                                                  leftSection={
+                                                    <FontAwesomeIcon
+                                                      icon={faPlay}
+                                                    />
+                                                  }
+                                                  onClick={() =>
+                                                    handleMenuAction(
+                                                      job?.job_id || 0,
+                                                      () =>
+                                                        job?.job_id &&
+                                                        debouncedActionOnJobs({
+                                                          id: job.job_id,
+                                                          action: "force_start",
+                                                        }),
+                                                      `job-${job?.job_id}`,
+                                                    )
+                                                  }
+                                                >
+                                                  Force Start
+                                                </Menu.Item>
+                                                <Menu.Divider />
+                                                <Menu.Item
+                                                  color="red"
+                                                  leftSection={
+                                                    <FontAwesomeIcon
+                                                      icon={faXmark}
+                                                    />
+                                                  }
+                                                  onClick={() =>
+                                                    handleMenuAction(
+                                                      job?.job_id || 0,
+                                                      () =>
+                                                        job?.job_id &&
+                                                        debouncedDeleteJob(
+                                                          job.job_id,
+                                                        ),
+                                                      `job-${job?.job_id}`,
+                                                    )
+                                                  }
+                                                  disabled={isCancelling}
+                                                >
+                                                  Cancel
+                                                </Menu.Item>
+                                              </Menu.Dropdown>
+                                            </Menu>
+                                          ) : (
+                                            <Stack gap={2} align="flex-end">
+                                              <TimeAgo
+                                                key={`job-timestamp-${job?.job_id}`}
+                                                date={
+                                                  job?.last_run_time ||
+                                                  new Date()
+                                                }
+                                                minPeriod={5}
+                                              />
+                                              {formattedDuration && (
+                                                <Text
+                                                  size="xs"
+                                                  c="var(--bz-text-tertiary)"
+                                                >
+                                                  Duration: {formattedDuration}
+                                                </Text>
+                                              )}
+                                            </Stack>
+                                          )}
+                                        </Group>
+                                      </Group>
+                                      {job?.progress_message &&
+                                        job.progress_message !==
+                                          job.error?.message && (
+                                          <Text
+                                            size="xs"
+                                            c="var(--bz-text-tertiary)"
+                                          >
+                                            {job.progress_message}
+                                          </Text>
+                                        )}
+                                      {status === "failed" &&
+                                        job?.error?.message && (
+                                          <Text size="xs" c="red.6">
+                                            {job.error.message}
+                                          </Text>
+                                        )}
+                                      {job?.link?.path && job?.link?.label && (
+                                        <JobLink
+                                          link={job.link}
+                                          onNavigate={onClose}
+                                        />
+                                      )}
+                                      {job && <JobActions job={job} />}
+                                    </Stack>
+                                  </Group>
+                                </Card>
+                              );
+                            })}
                         </Stack>
                       </Collapse>
                     </Stack>

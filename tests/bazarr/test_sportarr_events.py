@@ -764,7 +764,8 @@ def test_owner_lock_covers_checked_mutations(library, monkeypatch, operation):
                     connection.rollback()
                     outcome["first"] = "blocked"
                 attempted.set()
-                assert release.wait(5)
+                if not release.wait(5):
+                    raise TimeoutError("competing_edit was not released")
                 connection.execute(statement)
                 outcome["second"] = "committed"
         except BaseException as exc:

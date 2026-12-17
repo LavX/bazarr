@@ -59,6 +59,8 @@ import { SUBTITLE_TOOL_ACTIONS } from "@/constants/batch";
 import { useModals } from "@/modules/modals";
 import ItemView, {
   ScoreFilter,
+  SeriesAiringStatus,
+  SeriesStatusFilter,
   SubtitlesFilter,
   SubtitlesStatus,
 } from "@/pages/views/ItemView";
@@ -82,6 +84,8 @@ const SeriesView: FunctionComponent = () => {
   const [excludeLanguages, setExcludeLanguages] = useState<string[]>([]);
   const [subtitlesFilter, setSubtitlesFilter] =
     useState<SubtitlesFilter>("any");
+  const [seriesStatusFilter, setSeriesStatusFilter] =
+    useState<SeriesStatusFilter>("all");
   const [scoreFilter, setScoreFilter] = useState<ScoreFilter>("any");
   const [tagFilter, setTagFilter] = useState<string[]>([]);
 
@@ -103,6 +107,16 @@ const SeriesView: FunctionComponent = () => {
         return "missing";
       if (series.profileId == null) return "untracked";
       return series.episodeMissingCount === 0 ? "complete" : "missing";
+    },
+    [],
+  );
+
+  const seriesAiringStatus = useCallback(
+    (series: LibraryRow<Item.Series>): SeriesAiringStatus => {
+      if (series.origin === "source" || typeof series.ended !== "boolean") {
+        return "unknown";
+      }
+      return series.ended ? "ended" : "continuing";
     },
     [],
   );
@@ -675,6 +689,9 @@ const SeriesView: FunctionComponent = () => {
         subtitlesFilter={subtitlesFilter}
         onSubtitlesFilterChange={setSubtitlesFilter}
         subtitlesStatus={subtitlesStatus}
+        seriesStatusFilter={seriesStatusFilter}
+        onSeriesStatusFilterChange={setSeriesStatusFilter}
+        seriesAiringStatus={seriesAiringStatus}
         scoreFilter={scoreFilter}
         onScoreFilterChange={setScoreFilter}
         scoreValue={scoreValue}

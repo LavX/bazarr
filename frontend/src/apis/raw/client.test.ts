@@ -605,4 +605,27 @@ describe("canceled requests", () => {
     );
     expect(showNotification).not.toHaveBeenCalled();
   });
+
+  it("rejects non-2xx responses with an Error instance when validateStatus accepts them", async () => {
+    server.use(
+      http.get("/api/non-2xx-probe", () =>
+        HttpResponse.json({ message: "Conflict detected" }, { status: 409 }),
+      ),
+    );
+
+    let caught: unknown;
+    try {
+      await client.axios.get("non-2xx-probe", {
+        validateStatus: () => true,
+      });
+    } catch (error) {
+      caught = error;
+    }
+
+    expect(caught).toBeInstanceOf(Error);
+    expect(caught).toMatchObject({
+      message: "Conflict detected",
+      response: { status: 409 },
+    });
+  });
 });

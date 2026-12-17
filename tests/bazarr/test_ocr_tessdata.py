@@ -242,3 +242,22 @@ def test_generator_renders_the_table_module(tmp_path):
         "hun": (3, "a" * 64),
     }
     assert list(namespace["TESSDATA_CHECKSUMS"]) == ["eng", "hun"]
+
+
+def test_generator_rejects_output_path_outside_allowed_roots(monkeypatch):
+    import importlib.util
+
+    root = os.path.join(os.path.dirname(__file__), "..", "..")
+    spec = importlib.util.spec_from_file_location(
+        "generate_tessdata_checksums_sec",
+        os.path.join(root, "scripts", "ocr", "generate_tessdata_checksums.py"),
+    )
+    generator = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(generator)
+    monkeypatch.setattr(
+        generator, "tagged_packs", lambda _r, _t: {"eng": (2, "a" * 40)}
+    )
+    monkeypatch.setattr(generator, "checksum", lambda *_a: "b" * 64)
+
+    with pytest.raises(SystemExit, match="refusing to write output path"):
+        generator.main(["--only", "eng", "--output", "/etc/evil_tessdata.py"])

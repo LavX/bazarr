@@ -672,7 +672,7 @@ def front_refusal_notice(config=settings):
     if not expected or not secrets.compare_digest(
         supplied.encode("utf-8"), expected.encode("utf-8")
     ):
-        return "", 403
+        return "", 403, {}
     notice_id = request.form.get("notice", "").strip()
     if notice_id:
         # The receipt is written before the notice is processed, on the

@@ -8,6 +8,9 @@ rung and needs no path mappings, which is what it has always done and the one
 thing this must not change.
 """
 
+from collections.abc import Callable
+from typing import Any
+
 import requests
 from urllib3.exceptions import ReadTimeoutError
 
@@ -108,7 +111,14 @@ class JellyfinRefreshClient:
             raise MediaServerError("invalid_response")
         return result
 
-    def _refresh_item(self, item, ensure_current):
+    def _refresh_item(
+        self,
+        item,
+        ensure_current,
+        *,
+        metadata_refresh_mode="ValidationOnly",
+        image_refresh_mode="ValidationOnly",
+    ):
         item_id, path = item.get("Id"), item.get("Path")
         if not isinstance(item_id, str) or not item_id:
             raise MediaServerError("invalid_response")
@@ -117,35 +127,70 @@ class JellyfinRefreshClient:
         # The saved refresh_method, unchanged: an immediate item refresh, or a
         # fire-and-forget filesystem notification that Jellyfin batches.
         if self.immediate or not isinstance(path, str) or not path:
-            translated(self.client.refresh_item, item_id)
+            translated(
+                self.client.refresh_item,
+                item_id,
+                metadata_refresh_mode=metadata_refresh_mode,
+                image_refresh_mode=image_refresh_mode,
+            )
         else:
             translated(self.client.report_media_updated, path)
         if ensure_current:
             ensure_current()
         return {"status": "requested"}
 
-    def _find(self, media_type, metadata, ensure_current, match):
+    def _find(
+        self,
+        media_type,
+        metadata,
+        ensure_current,
+        match,
+        *,
+        allow_year_fallback=True,
+    ):
         """The first library holding exactly one matching parent, or nothing."""
-        for library_id in self._libraries(media_type):
-            if ensure_current:
-                ensure_current()
-            params = {"years": str(metadata.year)} if metadata.year else {}
-            matches = [
-                item
-                for item in self._items(media_type, library_id, params)
-                if match(item)
-            ]
-            if not matches:
-                continue
-            if len(matches) != 1:
-                # Two items claiming the same identity is not a resolution, and
-                # guessing one is how the wrong film gets refreshed.
-                raise MediaServerError("item_ambiguous")
-            return matches[0]
+        if metadata.year and allow_year_fallback:
+            # Jellyfin's production year can differ from the year Bazarr knows:
+            # try the narrowed query first, then retry without the years filter.
+            attempts = ({"years": str(metadata.year)}, {})
+        elif metadata.year:
+            attempts = ({"years": str(metadata.year)},)
+        else:
+            attempts = ({},)
+        for params in attempts:
+            for library_id in self._libraries(media_type):
+                if ensure_current:
+                    ensure_current()
+                matches = [
+                    item
+                    for item in self._items(media_type, library_id, params)
+                    if match(item)
+                ]
+                if not matches:
+                    continue
+                if len(matches) != 1:
+                    # Two items claiming the same identity is not a resolution, and
+                    # guessing one is how the wrong film gets refreshed.
+                    raise MediaServerError("item_ambiguous")
+                return matches[0]
         return None
 
-    def _resolve(self, media_type, metadata, ensure_current, match):
-        parent = self._find(media_type, metadata, ensure_current, match)
+    def _resolve(
+        self,
+        media_type,
+        metadata,
+        ensure_current,
+        match,
+        *,
+        allow_year_fallback=True,
+    ):
+        parent = self._find(
+            media_type,
+            metadata,
+            ensure_current,
+            match,
+            allow_year_fallback=allow_year_fallback,
+        )
         if parent is None:
             return None
         if media_type == "movie":
@@ -175,11 +220,32 @@ class JellyfinRefreshClient:
         if not self.immediate:
             # The singleton reports the series path for an async refresh rather
             # than looking the episode up, and Jellyfin rescans it from there.
-            return self._refresh_item(series, ensure_current)
-        episode = self._find_episode(series, metadata)
+            return self._refresh_item(
+                series,
+                ensure_current,
+                metadata_refresh_mode="Default",
+                image_refresh_mode="Default",
+            )
+        episode = (
+            self._find_episode(series, metadata)
+            if metadata.season is not None and metadata.episode is not None
+            else None
+        )
         if episode is None:
-            return None
-        return self._refresh_item(episode, ensure_current)
+            # A found series is never given up for a full library update:
+            # refresh the matched series item when the episode is unmatched.
+            return self._refresh_item(
+                series,
+                ensure_current,
+                metadata_refresh_mode="Default",
+                image_refresh_mode="Default",
+            )
+        return self._refresh_item(
+            episode,
+            ensure_current,
+            metadata_refresh_mode="Default",
+            image_refresh_mode="Default",
+        )
 
     def refresh_by_provider_id(self, media_type, metadata, *, ensure_current=None):
         if media_type not in _PARENT_TYPES:
@@ -224,6 +290,7 @@ class JellyfinRefreshClient:
             lambda item: (
                 isinstance(item.get("Name"), str) and item["Name"].lower() == title
             ),
+            allow_year_fallback=False,
         )
 
     def refresh_library(self, media_type, *, ensure_current=None, coalesce=None):
@@ -247,7 +314,14 @@ class JellyfinRefreshClient:
             if ensure_current:
                 ensure_current()
             try:
-                translated(self.client.refresh_item, library_id)
+                # A library refresh can discover new items. ValidationOnly would
+                # create them without running metadata or image providers.
+                translated(
+                    self.client.refresh_item,
+                    library_id,
+                    metadata_refresh_mode="Default",
+                    image_refresh_mode="Default",
+                )
             except MediaServerError as error:
                 if error.code in _SERVER_WIDE:
                     raise
@@ -277,22 +351,35 @@ class JellyfinRefreshClient:
             raise MediaServerError("internal_error")
         if not metadata.locatable(media_type):
             return None
-        matchers = [
-            lambda item, key=_PROVIDER_KEYS[provider], value=value: (
-                (item.get("ProviderIds") or {}).get(key) == value
+        matchers: list[tuple[Callable[[dict[str, Any]], bool], bool]] = [
+            (
+                lambda item, key=_PROVIDER_KEYS[provider], value=value: (
+                    (item.get("ProviderIds") or {}).get(key) == value
+                ),
+                True,
             )
             for provider, value in metadata.provider_ids(media_type)
         ]
         if metadata.title and metadata.year:
             title = metadata.title.lower()
             matchers.append(
-                lambda item: (
-                    isinstance(item.get("Name"), str) and item["Name"].lower() == title
+                (
+                    lambda item: (
+                        isinstance(item.get("Name"), str)
+                        and item["Name"].lower() == title
+                    ),
+                    False,
                 )
             )
-        for match in matchers:
+        for match, allow_year_fallback in matchers:
             try:
-                parent = self._find(scope, metadata, ensure_current, match)
+                parent = self._find(
+                    scope,
+                    metadata,
+                    ensure_current,
+                    match,
+                    allow_year_fallback=allow_year_fallback,
+                )
                 if ensure_current and parent is not None and media_type == "episode":
                     ensure_current()
                 item = (

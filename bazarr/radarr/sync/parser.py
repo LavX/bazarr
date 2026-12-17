@@ -53,14 +53,22 @@ def movieParser(
         alternativeTitles = None
         if get_radarr_info.is_legacy():
             if "alternativeTitles" in movie:
-                alternativeTitles = str(
-                    [item["title"] for item in movie["alternativeTitles"]]
-                )
+                alternativeTitles = [
+                    item["title"] for item in movie["alternativeTitles"]
+                ]
         else:
             if "alternateTitles" in movie:
-                alternativeTitles = str(
-                    [item["title"] for item in movie["alternateTitles"]]
-                )
+                alternativeTitles = [item["title"] for item in movie["alternateTitles"]]
+
+        original_title = movie.get("originalTitle")
+        if original_title:
+            other_titles = [
+                title for title in (alternativeTitles or []) if title != original_title
+            ]
+            alternativeTitles = [original_title] + other_titles
+
+        if alternativeTitles is not None:
+            alternativeTitles = str(alternativeTitles)
 
         if "imdbId" in movie:
             imdbId = movie["imdbId"]

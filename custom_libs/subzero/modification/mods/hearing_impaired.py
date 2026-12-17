@@ -46,7 +46,7 @@ _MUSIC_SYMBOL_RE = re.compile(r"[*#¶♫♪]")
 _LYRIC_NOTES = frozenset("¶♫♪")
 _LEGACY_LYRIC_MARKS = frozenset("*#")
 _LYRIC_START_RE = re.compile(r"^[-\s>~]*([¶♫♪]+|[*#](?=\s))")
-_LYRIC_END_RE = re.compile(r"(?<![¶♫♪])((?>[¶♫♪]+)|(?<=\s)[*#])[)\]]?$")
+_LYRIC_END_RE = re.compile(r"([¶♫♪]|(?<=\s)[*#])[)\]]?$")
 _BRACKET_SPAN = r"(?:-[ \t]*)?(?:\[[^\[\]]+\]|\([^()]+\))"
 _BRACKET_GAP = rf"(?:[ \t]|{re.escape(LINE_BREAK)})*"
 _BRACKETED_CUE_RE = re.compile(
@@ -279,9 +279,13 @@ class HearingImpaired(SubtitleTextModification):
     long_description = "Removes tags, text and characters from subtitles that are meant for hearing impaired people"
 
     processors = [
-        # full bracket entry, single or multiline; starting with brackets and ending with brackets
+        # full bracket entry, single or multiline; starting with brackets and ending with brackets, with only spaces,
+        # dashes, tags or line breaks between brackets (so that dialogue between two brackets is kept)
         FullBracketEntryProcessor(
-            re.compile(r"(?sux)^-?%(t)s[([].+(?=[^)\]]{3,}).+[)\]]%(t)s$" % {"t": TAG}),
+            re.compile(
+                r"(?sux)^-?%(t)s%(b)s(?:(?:[\s-]|\\N|{\\[iusb][0-1]})*%(b)s)*%(t)s$"
+                % {"t": TAG, "b": r"(?:\[[^\[\]]{4,}\]|\([^()]{4,}\))"}
+            ),
             "",
             name="HI_brackets_full",
         ),
@@ -315,7 +319,7 @@ class HearingImpaired(SubtitleTextModification):
         # brackets (only remove if at least 3 chars in brackets, allow numbers and spaces inside brackets)
         NReProcessor(
             re.compile(
-                r'(?sux)-?%(t)s["\']*\[(?=[^\[\]]{3,})[A-Za-zÀ-ž0-9\s\'".:-_&+]+[)\]]["\']*[\s:]*%(t)s'
+                r'(?sux)-?%(t)s["\']*\[(?=[^\[\]]{3,})[A-Za-zÀ-ž0-9\s\'".:\-_&+]+[)\]]["\']*[\s:]*%(t)s'
                 % {"t": TAG}
             ),
             "",

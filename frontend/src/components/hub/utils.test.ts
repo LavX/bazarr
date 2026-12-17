@@ -171,6 +171,23 @@ describe("getLatestCatalogEntry", () => {
     expect(getLatestCatalogEntry(catalog, "missing")).toBeNull();
   });
 
+  it("handles long numeric semver segments with newlines in linear time", () => {
+    const pathological = "1." + "0".repeat(50000) + "\nrc1";
+    const start = performance.now();
+    const result = getLatestCatalogEntry(
+      {
+        sources: [],
+        entries: [
+          { provider_id: "a", version: pathological, trusted: true },
+          { provider_id: "a", version: "2.0.0", trusted: true },
+        ],
+      },
+      "a",
+    );
+    expect(performance.now() - start).toBeLessThan(100);
+    expect(result?.version).toBe("2.0.0");
+  });
+
   it("handles empty/null catalog", () => {
     expect(getLatestCatalogEntry(undefined, "a")).toBeNull();
     expect(getLatestCatalogEntry({ sources: [], entries: [] }, "a")).toBeNull();

@@ -609,6 +609,35 @@ def test_legacy_sonarr_signalr_support_is_removed():
     assert "from signalr import Connection" not in signalr_client
 
 
+def test_build_restart_argv_uses_fixed_entrypoint_and_allowlisted_flags(
+    monkeypatch, tmp_path
+):
+    import os
+    from types import SimpleNamespace
+    from app import requirements
+
+    monkeypatch.delenv("BAZARR_CONFIG_DIR", raising=False)
+    monkeypatch.delenv("NO_UPDATE", raising=False)
+    monkeypatch.setattr(sys, "argv", ["-c", "import os; os.system('id')"])
+
+    parsed = SimpleNamespace(
+        config_dir=str(tmp_path),
+        port=6768,
+        no_update=False,
+        debug=True,
+        release_update=False,
+        dev=False,
+        no_tasks=True,
+        no_signalr=False,
+        create_db_revision=False,
+    )
+    argv = requirements._build_restart_argv(parsed)
+    assert argv[0] == sys.executable
+    assert argv[1].endswith(os.path.join("bazarr", "main.py"))
+    assert argv[2:] == ["--port", "6768", "--debug", "--no-tasks"]
+    assert os.environ["BAZARR_CONFIG_DIR"] == os.path.realpath(str(tmp_path))
+
+
 def test_sonarr_sub_v4_api_compat_paths_are_removed():
     repo_root = Path(__file__).resolve().parents[2]
 

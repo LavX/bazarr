@@ -1,0 +1,90 @@
+# Canonical author mapping for LavX/bazarr provenance (all duplicate identities)
+
+# LavX canonical identity
+Laszlo Toth <lavx@lavx.hu> <30391756+LavX@users.noreply.github.com>
+Laszlo Toth <lavx@lavx.hu> <laszlo.toth@baxter-it.com>
+Laszlo Toth <lavx@lavx.hu> Laszlo A. Toth <30391756+LavX@users.noreply.github.com>
+
+# External Bazarr+ contributors
+Grudging0042 <you@example.com> Your Name <you@example.com>
+Vladimír Aubrecht <vladimir.aubrecht@me.com> Vladimir Aubrecht <vladimir.aubrecht@me.com>
+
+# Major upstream multi-handle aliases
+Louis Vézina <5130500+morpheus65535@users.noreply.github.com> <louis_vezina@hotmail.com>
+Louis Vézina <5130500+morpheus65535@users.noreply.github.com> morpheus65535 <5130500+morpheus65535@users.noreply.github.com>
+LASER-Yi <liangyi0007@gmail.com> <ly0007@yeah.net>
+LASER-Yi <liangyi0007@gmail.com> Liang Yi <liangyi0007@gmail.com>
+Vitiko <averroista@protonmail.com> <59455966+vitiko98@users.noreply.github.com>
+Vitiko <averroista@protonmail.com> vitiko98 <averroista@protonmail.com>
+Vitiko <averroista@protonmail.com> vitiko98 <averroista@þrotonmail.com>
+
+# Remaining upstream duplicate names and emails
+Halali <moravlvk@gmail.com> halali <moravlvk@gmail.com>
+JayZed <jzarycky@sympatico.ca> JayZed <Jzarycky@sympatico.ca>
+Moravčík, Marian <marian.moravcik@emea.ironmountain.com> Marian Moravcik <marian.moravcik@emea.ironmountain.com>
+Michiel van Baak <michiel@vanbaak.info> Michiel van Baak Jansen <michiel@vanbaak.info>
+Michiel van Baak <michiel@vanbaak.info> Michiel van Baak Jansen <michiel@vanbaak.eu>
+ngosang <ngosang@hotmail.es> Diego Heras <ngosang@hotmail.es>
+German Gutierrez <german.gutierrez@gmail.com> German Gutierrez <GermanG@users.noreply.github.com>
+enoch85 <mailto@danielhansson.nu> Daniel Hansson <mailto@danielhansson.nu>
+Smaarn <antoine.malliarakis@gmail.com> Antoine Malliarakis <antoine.malliarakis@gmail.com>
+zx900930 <zx900930@gmail.com> Xavier Xiong <zx900930@gmail.com>
+e01 <dimitrov.adrian@gmail.com> Adrian Dimitrov <dimitrov.adrian@gmail.com>
+sekkr1 <dekel.reches@pm.me> sekkr1 <dekel1.reches@gmail.com>
+Antoine Aflalo <Belphemur@users.noreply.github.com> Antoine Aflalo <197810+Belphemur@users.noreply.github.com>
+Guy Khmelnitsky <3136012+GuyKh@users.noreply.github.com> Guy Khmelnitsky <guykhmel@gmail.com>
+Alex Yancey <alexyancey3@gmail.com> Alex Yancey <me@alexyancey.com>
+Panagiotis Koutsias <me@pkoutsias.com> Panagiotis Koutsias <pkoutsias@users.noreply.github.com>
+Jakob Koschel <jkl820.git@gmail.com> Jakob Koschel <jkl820.mail@gmail.com>
+The Man <ThisIsntTheWay@users.noreply.github.com> ThisIsntTheWay <ThisIsntTheWay@users.noreply.github.com>
+Matheus Horstmann <11761333+horstmannmat@users.noreply.github.com> Matheus Horstmann <horstmannmat@hotmail.com>
+Mexx62 <8066485+Mexx62@users.noreply.github.com> Mexx62 <ninourap@hotmail.fr>
+saddfox <48035291+saddfox@users.noreply.github.com> saddfox <filip.rutar@gmail.com>
+
+# Ephemeral GitHub Actions runner identities
+github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com> github-actions <runner@fv-az105-35.wy5h1aom0jgehahef1oyr10hrc.bx.internal.cloudapp.net>
+github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com> github-actions <runner@fv-az129-152.unsdhqlsd1aehetrpucgquyceg.gx.internal.cloudapp.net>
+github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com> github-actions <runner@fv-az129-248.unsdhqlsd1aehetrpucgquyceg.gx.internal.cloudapp.net>
+github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com> github-actions <runner@fv-az129-561.unsdhqlsd1aehetrpucgquyceg.gx.internal.cloudapp.net>
+github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com> github-actions <runner@fv-az129-901.rsxjuy5sj22uphvprxvmyblawh.gx.internal.cloudapp.net>
+github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com> github-actions <runner@fv-az129-973.fbexl54wvyjubffgh1ocpman4b.gx.internal.cloudapp.net>
+github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com> github-actions <runner@fv-az132-146.w5jmtgevnbgefpdoz44oxoejwc.bx.internal.cloudapp.net>
+github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com> github-actions <runner@fv-az132-494.w5jmtgevnbgefpdoz44oxoejwc.bx.internal.cloudapp.net>
+github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com> github-actions <runner@fv-az132-741.w5jmtgevnbgefpdoz44oxoejwc.bx.internal.cloudapp.net>
+github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com> github-actions <runner@fv-az132-901.w5jmtgevnbgefpdoz44oxoejwc.bx.internal.cloudapp.net>
+github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com> github-actions <runner@fv-az173-805.h4pcb1qgckmubfchnqyq5btvmd.gx.internal.cloudapp.net>
+github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com> github-actions <runner@fv-az173-849.ncnlszwuko4ehdmwmf1twm4ygd.gx.internal.cloudapp.net>
+github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com> github-actions <runner@fv-az182-229.tjghdfe0a0outjbczpgeeahtth.bx.internal.cloudapp.net>
+github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com> github-actions <runner@fv-az182-719.yupznlr1jhhundjx13vwe4zyla.bx.internal.cloudapp.net>
+github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com> github-actions <runner@fv-az187-222.4biwkquksivelc4kanrnlgeoof.gx.internal.cloudapp.net>
+github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com> github-actions <runner@fv-az190-28.xgarxr3v1cgetcbyou5iqjq2fe.bx.internal.cloudapp.net>
+github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com> github-actions <runner@fv-az190-354.22yfuiovmbsufjzmhpaxkig25b.bx.internal.cloudapp.net>
+github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com> github-actions <runner@fv-az190-632.22yfuiovmbsufjzmhpaxkig25b.bx.internal.cloudapp.net>
+github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com> github-actions <runner@fv-az190-951.22yfuiovmbsufjzmhpaxkig25b.bx.internal.cloudapp.net>
+github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com> github-actions <runner@fv-az193-215.iibvziwps5aefbtupxbaihwfbg.bx.internal.cloudapp.net>
+github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com> github-actions <runner@fv-az193-470.ibjetn2pge3ujnh3vtdq41oyjh.bx.internal.cloudapp.net>
+github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com> github-actions <runner@fv-az193-651.4k3ewycwbycelgzbxdnetrnuuc.bx.internal.cloudapp.net>
+github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com> github-actions <runner@fv-az193-651.axb3gm4sxjgepdlabwj25yl5ba.bx.internal.cloudapp.net>
+github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com> github-actions <runner@fv-az196-261.jtpmctcvnzqejnuy0st5dkw3nb.bx.internal.cloudapp.net>
+github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com> github-actions <runner@fv-az196-336.kyhba5f24jtezenujzmufb2ymh.bx.internal.cloudapp.net>
+github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com> github-actions <runner@fv-az196-453.jtpmctcvnzqejnuy0st5dkw3nb.bx.internal.cloudapp.net>
+github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com> github-actions <runner@fv-az199-620.p34kcttjc52uhdeejc3ryfzuef.xx.internal.cloudapp.net>
+github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com> github-actions <runner@fv-az199-718.p34kcttjc52uhdeejc3ryfzuef.xx.internal.cloudapp.net>
+github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com> github-actions <runner@fv-az199-788.3dzzdkpge4nexb04lprp3fnkja.xx.internal.cloudapp.net>
+github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com> github-actions <runner@fv-az231-223.akiswcsosdhufpxix5ochsriva.xx.internal.cloudapp.net>
+github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com> github-actions <runner@fv-az231-641.akiswcsosdhufpxix5ochsriva.xx.internal.cloudapp.net>
+github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com> github-actions <runner@fv-az231-651.akiswcsosdhufpxix5ochsriva.xx.internal.cloudapp.net>
+github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com> github-actions <runner@fv-az231-694.akiswcsosdhufpxix5ochsriva.xx.internal.cloudapp.net>
+github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com> github-actions <runner@fv-az235-242.ko0vdmmyorfe3ngqwrdfogf4ah.xx.internal.cloudapp.net>
+github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com> github-actions <runner@fv-az245-59.cuaowl3va0uuvf4patuoa5atcb.xx.internal.cloudapp.net>
+github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com> github-actions <runner@fv-az245-842.il5yrhuxlkzejjxue20ofbxpvg.xx.internal.cloudapp.net>
+github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com> github-actions <runner@fv-az269-215.dnsqihrd0cfufgh4sdpraz0tmh.xx.internal.cloudapp.net>
+github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com> github-actions <runner@fv-az269-57.ngy22jzkcuyepamf0t2wagtycd.xx.internal.cloudapp.net>
+github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com> github-actions <runner@fv-az272-167.pipv00pdljkefgdf2xtybwq3aa.xx.internal.cloudapp.net>
+github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com> github-actions <runner@fv-az272-270.pipv00pdljkefgdf2xtybwq3aa.xx.internal.cloudapp.net>
+github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com> github-actions <runner@fv-az272-329.pipv00pdljkefgdf2xtybwq3aa.xx.internal.cloudapp.net>
+github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com> github-actions <runner@fv-az275-447.go2hi5et44qedpdz5zrtt3gknc.xx.internal.cloudapp.net>
+github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com> github-actions <runner@fv-az275-461.go2hi5et44qedpdz5zrtt3gknc.xx.internal.cloudapp.net>
+github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com> github-actions <runner@fv-az278-14.b3qsmdnmz0tudpq43p2gswzmkf.xx.internal.cloudapp.net>
+github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com> github-actions <runner@fv-az278-574.b3qsmdnmz0tudpq43p2gswzmkf.xx.internal.cloudapp.net>
+github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com> github-actions <runner@fv-az278-85.ncon40n5o1ue3hy2aouaimv1yg.xx.internal.cloudapp.net>

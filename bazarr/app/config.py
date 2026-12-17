@@ -337,17 +337,12 @@ validators = [
     Validator(
         "general.hostname", must_exist=True, default=platform.node(), is_type_of=str
     ),
-    # The one address whose X-Forwarded-* headers waitress may believe. The
+    # Comma-separated IP addresses or CIDR networks whose X-Forwarded-* headers
+    # Bazarr trusts (read live on every request, no restart required). The
     # default covers only the in-container supervisor hop, so a reverse proxy
-    # running in another container is not trusted until it is named here:
-    # without that the request scheme reads as http behind HTTPS, and every
-    # client shares one rate-limit bucket because remote_addr is the proxy's
-    # address. Empty means trust nothing.
-    #
-    # Deliberately a single address rather than a list: waitress compares the
-    # peer against this value exactly (proxy_headers.py), so a comma-separated
-    # list matches no one and would silently trust less than the old hardcoded
-    # default did.
+    # running in another container or host must be added here (for example
+    # "127.0.0.1,172.17.0.0/16") for HTTPS links, Socket.IO same-origin checks,
+    # and per-client login throttling to work. Empty means trust nothing.
     Validator(
         "general.trusted_proxy",
         must_exist=True,
@@ -580,6 +575,12 @@ validators = [
     ),
     Validator("general.utf8_encode", must_exist=True, default=True, is_type_of=bool),
     Validator(
+        "general.use_m49_language_tag",
+        must_exist=True,
+        default=False,
+        is_type_of=bool,
+    ),
+    Validator(
         "general.ignore_pgs_subs", must_exist=True, default=False, is_type_of=bool
     ),
     Validator(
@@ -755,6 +756,12 @@ validators = [
     ),
     Validator(
         "general.notify_if_nothing_is_missing_for_signalr_event",
+        must_exist=True,
+        default=False,
+        is_type_of=bool,
+    ),
+    Validator(
+        "general.enhanced_notifications",
         must_exist=True,
         default=False,
         is_type_of=bool,
@@ -1838,11 +1845,24 @@ validators = [
         is_type_of=list,
     ),
     Validator(
+        "subsync.lapse_path", must_exist=True, default="", is_type_of=str, cast=str
+    ),
+    Validator(
+        "subsync.lapse_url", must_exist=True, default="", is_type_of=str, cast=str
+    ),
+    Validator(
         "subsync.output_mode",
         must_exist=True,
         default="overwrite",
         is_type_of=str,
         is_in=["overwrite", "keep_all"],
+    ),
+    Validator(
+        "subsync.concurrent_syncs",
+        must_exist=True,
+        default=1,
+        is_type_of=int,
+        gte=1,
     ),
     # ocr section. Where Tesseract language packs are kept; empty means the
     # tessdata folder in the config directory.
@@ -2777,6 +2797,19 @@ def validate_log_regex():
         except Exception:
             raise ValidationError(
                 f"Exclude filter: invalid regular expression: {settings.log.exclude_filter}"
+            )
+
+
+def validate_auth():
+    """Require non-empty username and password when basic or form auth is enabled."""
+    if settings.auth.type in ("basic", "form"):
+        if not str(settings.auth.username or "").strip():
+            raise ValidationError(
+                "A username is required when authentication is enabled."
+            )
+        if not str(settings.auth.password or ""):
+            raise ValidationError(
+                "A password is required when authentication is enabled."
             )
 
 
@@ -4786,7 +4819,7 @@ def _save_settings(
             if value != settings.auth.password and value is not None:
                 from utilities.helper import hash_password
 
-                value = hash_password(value)
+                value = hash_password(value) if value != "" else ""
 
         if key == "settings-general-debug":
             configure_debug = True
@@ -5105,6 +5138,7 @@ def _save_settings(
     try:
         settings.validators.validate()
         validate_log_regex()
+        validate_auth()
     except ValidationError:
         restore_persisted_settings()
         raise
@@ -5153,6 +5187,9 @@ def _save_settings(
             ) from _last_write_error
 
         if login_changed:
+            from utilities.helper import clear_verified_credentials_cache
+
+            clear_verified_credentials_cache()
             # The save is on disk, so the browser that made it carries on under
             # the new generation; every other browser has to sign in again.
             from app.auth.generation import keep_current_session_signed_in

@@ -835,9 +835,11 @@ def write_floor(lock, data, dest, *, build_runtime=None):
             fd = os.open(name, file_flags, FILE_MODE, dir_fd=directory(tuple(parents)))
             with os.fdopen(fd, "wb") as handle:
                 handle.write(entries[path])
-                os.fchmod(handle.fileno(), FILE_MODE)
+                # Root-owned read-only image file (0o444), readable by any runtime PUID.
+                os.fchmod(handle.fileno(), FILE_MODE)  # NOSONAR
         for parts in sorted(opened, key=len, reverse=True):
-            os.fchmod(opened[parts], DIR_MODE)
+            # Root-owned read-only image directory (0o555), traversable by any runtime PUID.
+            os.fchmod(opened[parts], DIR_MODE)  # NOSONAR
     except OSError as error:
         raise FloorError(
             f"snapshot could not be written under {dest}: {error}"

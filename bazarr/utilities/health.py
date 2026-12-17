@@ -359,6 +359,7 @@ def get_health_issues():
     # old value still have to be told.
     health_issues.extend(replaced_secret_issues())
     health_issues.extend(_host_allowlist_issues())
+    health_issues.extend(_proxy_scheme_issues())
 
     return health_issues
 
@@ -419,6 +420,36 @@ def _host_allowlist_issues():
         return health_issues()
     except Exception:
         logging.exception("BAZARR could not report the request-host health issues")
+        return []
+
+
+def _proxy_scheme_issues():
+    """Report Socket.IO handshakes refused due to reverse-proxy scheme mismatch.
+
+    Never raises: a health check that throws takes the whole page with it.
+    """
+    try:
+        from app.proxy_monitor import scheme_mismatch_count
+
+        mismatches = scheme_mismatch_count()
+        if not mismatches:
+            return []
+        return [
+            {
+                "object": "Reverse proxy scheme not applied",
+                "issue": (
+                    f"{mismatches} Socket.IO connection(s) were refused because the browser uses "
+                    "HTTPS while Bazarr received plain HTTP. Your reverse proxy is probably not "
+                    "forwarding X-Forwarded-Proto from a trusted address. Add the IP address or "
+                    "CIDR network of your proxy under Settings > General > Host > Trusted Proxy. "
+                    "This count resets on restart or when Trusted Proxy is updated."
+                ),
+            }
+        ]
+    except Exception:
+        logging.exception(
+            "BAZARR could not report the reverse-proxy scheme health issues"
+        )
         return []
 
 

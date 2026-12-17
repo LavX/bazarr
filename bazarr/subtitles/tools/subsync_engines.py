@@ -987,10 +987,10 @@ class SubtitleDestinationChanged(Exception):
     """A user changed or deleted this engine's destination after enqueueing."""
 
 
-SYNC_ENGINES = ("ffsubsync", "autosubsync", "alass")
+SYNC_ENGINES = ("ffsubsync", "autosubsync", "alass", "lapse")
 SYNC_ENGINE_OUTPUT_MARKERS = tuple(f".{engine}." for engine in SYNC_ENGINES)
 SYNC_ENGINE_LANGUAGE_MODIFIERS = tuple(f"sync-{engine}" for engine in SYNC_ENGINES)
-DEFAULT_ENABLED_ENGINES = list(SYNC_ENGINES)
+DEFAULT_ENABLED_ENGINES = ["ffsubsync", "autosubsync", "alass"]
 OUTPUT_MODE_OVERWRITE = "overwrite"
 OUTPUT_MODE_KEEP_ALL = "keep_all"
 SUPPORTED_OUTPUT_MODES = (OUTPUT_MODE_OVERWRITE, OUTPUT_MODE_KEEP_ALL)
@@ -1015,6 +1015,7 @@ RESULT_SKIPPED = "skipped"
 #   generated_source  the source subtitle is itself a generated sync output
 #   output_exists     a current output for this engine was already on disk
 #   missing_engine    the executable or Python package is absent
+#   engine_unavailable an optional remote engine service could not be reached
 #   failure_threshold the engine was skipped after repeated failures on this file
 #   engine_declined   the engine ran to completion and rejected its own result
 #   result_rejected   the engine returned a result Bazarr refused to accept
@@ -1023,6 +1024,7 @@ RESULT_SKIPPED = "skipped"
 REASON_GENERATED_SOURCE = "generated_source"
 REASON_OUTPUT_EXISTS = "output_exists"
 REASON_MISSING_ENGINE = "missing_engine"
+REASON_ENGINE_UNAVAILABLE = "engine_unavailable"
 REASON_FAILURE_THRESHOLD = "failure_threshold"
 REASON_ENGINE_DECLINED = "engine_declined"
 REASON_RESULT_REJECTED = "result_rejected"
@@ -1036,6 +1038,7 @@ ENGINE_LABELS = {
     "ffsubsync": "FFsubsync",
     "autosubsync": "Autosubsync",
     "alass": "ALASS",
+    "lapse": "LAPSE",
 }
 
 
@@ -1043,6 +1046,10 @@ class MissingSyncEngineError(RuntimeError):
     def __init__(self, engine, message):
         super().__init__(message)
         self.engine = engine
+
+
+class SyncEngineUnavailableError(MissingSyncEngineError):
+    """An optional sync engine service is configured but currently unreachable."""
 
 
 class SyncResultRejectedError(RuntimeError):
@@ -1347,8 +1354,13 @@ def normalize_enabled_engines(enabled_engines):
         enabled_engines = [
             item.strip() for item in enabled_engines.split(",") if item.strip()
         ]
-    enabled = set(enabled_engines or [])
-    return [engine for engine in SYNC_ENGINES if engine in enabled]
+    seen = set()
+    ordered = []
+    for engine in enabled_engines or []:
+        if engine in SYNC_ENGINES and engine not in seen:
+            seen.add(engine)
+            ordered.append(engine)
+    return ordered
 
 
 def engine_output_path(srt_path, engine):
@@ -1655,12 +1667,17 @@ class SubsyncEngineRunner:
                 continue
             except MissingSyncEngineError as exc:
                 logging.warning("BAZARR %s sync engine skipped: %s", engine, exc)
+                reason = (
+                    REASON_ENGINE_UNAVAILABLE
+                    if isinstance(exc, SyncEngineUnavailableError)
+                    else REASON_MISSING_ENGINE
+                )
                 result.results.append(
                     SyncEngineResult(
                         engine=engine,
                         status=RESULT_SKIPPED,
                         output_path=str(final_engine_output_path),
-                        reason=REASON_MISSING_ENGINE,
+                        reason=reason,
                         message=str(exc),
                     )
                 )
@@ -1711,14 +1728,13 @@ class SubsyncEngineRunner:
                 )
 
             except Exception as exc:
-                if before_publish:
-                    from app.jobs_queue import JobCancelled
+                from app.jobs_queue import JobCancelled
 
-                    if isinstance(exc, JobCancelled):
-                        self._discard_engine_output(
-                            srt_path, engine, output_path, exc, record=False
-                        )
-                        raise
+                if isinstance(exc, JobCancelled):
+                    self._discard_engine_output(
+                        srt_path, engine, output_path, exc, record=False
+                    )
+                    raise
                 logging.exception(
                     "BAZARR %s sync engine failed for %s", engine, srt_path
                 )

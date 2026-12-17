@@ -205,8 +205,21 @@ export default function ShortcutSheet({ open, onClose }: ShortcutSheetProps) {
   if (!open) return null;
 
   return (
-    <div style={overlayStyle} onClick={onClose}>
-      <div style={containerStyle} onClick={(e) => e.stopPropagation()}>
+    <div
+      role="presentation"
+      style={overlayStyle}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) {
+          onClose();
+        }
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Keyboard Shortcuts"
+        style={containerStyle}
+      >
         <div style={titleStyle}>
           <span>Keyboard Shortcuts</span>
           <span style={closeHintStyle}>Press ? or Esc to close</span>

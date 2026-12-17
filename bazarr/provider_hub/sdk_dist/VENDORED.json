@@ -5,7 +5,7 @@
     "_bootstrap.py": "f639c4e61c0828be6e7e08dc4957f5ea0f729ba6cbd2f26564719da1a27adabb",
     "_grace.py": "20dfbabe8e3ba87576e8f6185aee69a611f8fa73702555d94d3ecf846b2a7825",
     "_protocol/__init__.py": "4a53bc8fd53033e754d70df21ec17a5fa4f48606b750c0ad69951fe1cdeb7602",
-    "_protocol/frames.py": "f3920c413b6257a14672e2abda5ddc907a81d0410f485c537b825a1e0914f288",
+    "_protocol/frames.py": "05656cee006b526d929c42d8e656bb7b25af561538f61789e85861502a5a1a3b",
     "_protocol/worker_channel.py": "233f09dc429e69394da293172cbbe0c23942f1219fb1cbb502b459b19105ecdf",
     "_result.py": "30c95fa05abc56a814a4d93fce97f9c6f272fb4b191f5b3e5f37d25d37c4895c",
     "_scrub.py": "d3ae70c646edefc016728c12ab88923bbca681d310ac7fc2e92009f7240bb757",

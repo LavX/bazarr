@@ -155,7 +155,7 @@ const Search: FunctionComponent = () => {
       onBlur={() => setQuery("")}
       filter={optionsFilter}
       onOptionSubmit={(option) => {
-        navigate(results.find((a) => a.value === option)?.link || "/");
+        void navigate(results.find((a) => a.value === option)?.link || "/");
       }}
       renderOption={(input) => {
         const result = results.find((r) => r.value === input.option.value);

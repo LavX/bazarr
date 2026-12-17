@@ -59,7 +59,7 @@ RUN apk del build-dependencies
 EXPOSE 6767
 
 # Environment variables
-ENV SZ_USER_AGENT="bazarr-dev"
+ENV SZ_USER_AGENT="Bazarr+/dev"
 ENV BAZARR_VERSION="dev"
 # Using PYTHONPATH instead of symlinks for cleaner approach
 # The order matters: custom_libs first (to override libs), then libs, then bazarr directory

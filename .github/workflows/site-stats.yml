@@ -38,14 +38,14 @@ permissions:
   contents: write
 
 concurrency:
-  # Shared with the other workflow that pushes gh-pages. They must not
-  # run at once: both check out the branch and push it, and the loser of
-  # the race gets a non-fast-forward rejection.
+  # Shared with the other workflow that pushes gh-pages so both do not race
+  # and fail with a non-fast-forward rejection.
   group: gh-pages-write
   cancel-in-progress: false
 
 jobs:
   stats:
+    if: github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout gh-pages
@@ -81,7 +81,7 @@ jobs:
           # marked "smoketest"; it is not a real provider and is left out by the
           # same rule the setup wizard uses to hide it. site/js/stats.js applies
           # the identical filter, so keep the two in step.
-          providers=$(curl -sfL --max-time 20 \
+          providers=$(curl --proto '=https' --tlsv1.2 -sfL --max-time 20 \
             "https://raw.githubusercontent.com/${{ github.repository_owner }}/bazarr-provider-catalog/main/catalog.json" \
             | jq '[.providers[]
                    | select((.manifest.provider_id // "") + " " + (.manifest.name // "") + " " + (.manifest.description // "")
@@ -102,7 +102,7 @@ jobs:
           # seeded from the previous run for the same reason
           votes=$(echo "$prev" | jq -c '.votes // {}')
           for id in 112323 172013; do
-            n=$(curl -sfL --max-time 20 -A "$UA" \
+            n=$(curl --proto '=https' --tlsv1.2 -sfL --max-time 20 -A "$UA" \
                   "https://bazarr.featureupvote.com/suggestions/$id" \
                 | grep -o 'data-vote-count="[0-9]\+"' | head -1 \
                 | grep -o '[0-9]\+' || true)

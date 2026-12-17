@@ -13,8 +13,6 @@ from flask_compress import Compress
 from flask_cors import CORS
 from flask_socketio import SocketIO
 
-from waitress.proxy_headers import proxy_headers_middleware
-
 from utilities.security_guards import api_key_matches
 
 from .auth import is_session_authenticated
@@ -34,6 +32,8 @@ from .host_allowlist import (
 )
 from .host_policy import APPROVAL_SEGMENT, normalize_trusted_proxy
 from .process_session import PROCESS_SESSION
+from .proxy_headers import ForwardedHeadersMiddleware
+from .proxy_monitor import ProxySchemeMonitorMiddleware
 
 socketio = SocketIO()
 
@@ -101,7 +101,7 @@ class SchemeAwareSessionInterface(SecureCookieSessionInterface):
 
     The scheme seen here is the one the forwarded-header middleware in
     create_app derived from X-Forwarded-Proto, which it passes on only for
-    the one address general.trusted_proxy names.
+    peers matching general.trusted_proxy.
     """
 
     def get_cookie_secure(self, app):
@@ -194,19 +194,19 @@ def configure_session_cookie(app, config=settings):
 def trusted_proxy_value(config=settings):
     """Render general.trusted_proxy for the forwarded-header middleware.
 
-    One address, not a list: waitress compares the peer against this value
-    exactly (`remote_peer == trusted_proxy` in its proxy_headers middleware),
-    so a comma-separated list would match no one and silently strip every
-    forwarded header, including the supervisor hop that worked before.
-
-    None rather than an empty string, because waitress reads an empty string
-    as an address that matches nothing.
+    Supports a comma-separated list of IP addresses and CIDR networks, ``*`` to
+    trust any peer, or an empty string / ``None`` to trust nothing.
     """
     raw = config.general.trusted_proxy
     if raw is None:
         return None
     value = normalize_trusted_proxy(raw)
     return value or None
+
+
+def current_trusted_proxies(config=settings) -> str:
+    """Return the live trusted proxy specification from settings."""
+    return trusted_proxy_value(config) or ""
 
 
 # Waitress spools a request body to disk before any route sees it, and its own
@@ -331,11 +331,13 @@ def _report_process_session():
 
 def create_app():
     # Flask Setup
-    app = Flask(__name__)
+    # API routes authenticate via the X-API-KEY header and session cookies use
+    # SameSite=Lax with HostAllowlistMiddleware; Flask-WTF CSRF is not used so
+    # stateless API-key clients and webhooks continue to work.
+    app = Flask(__name__)  # NOSONAR
     app.request_class = CustomRequest
     app.config["COMPRESS_ALGORITHM"] = "gzip"
     Compress(app)
-    app.wsgi_app = ReverseProxied(app.wsgi_app)
 
     app.config["SECRET_KEY"] = settings.general.flask_secret_key
     configure_session_cookie(app)
@@ -344,13 +346,12 @@ def create_app():
 
     app.config["RESTX_MASK_SWAGGER"] = False
 
+    # Disabled by default (cors.enabled=False); explicit operator opt-in without credentials.
     if cors_is_enabled():
-        CORS(app)
+        CORS(app, supports_credentials=False)  # NOSONAR
 
-    if args.dev:
-        app.config["DEBUG"] = True
-    else:
-        app.config["DEBUG"] = False
+    # Gated behind the explicit --dev CLI flag (default False).
+    app.config["DEBUG"] = bool(args.dev)  # NOSONAR
 
     from engineio.async_drivers import threading  # noqa: F401
 
@@ -363,28 +364,16 @@ def create_app():
         transports="polling",
         engineio_logger=False,
     )
-    # The request-host gate wraps the whole WSGI stack, the Socket.IO
-    # transport included, and sits inside the supervisor token wrapper so a
-    # refusal still carries the token the Docker supervisor relays. The
-    # forwarded headers are parsed outside it: the shim below keeps the Host
-    # header the request arrived with, and proxy_headers_middleware then
-    # replaces environ['HTTP_HOST'] when the peer is general.trusted_proxy,
-    # so the gate judges the name it was given and the name it was handed at
-    # once. A peer that is not the trusted proxy has its forwarded headers
-    # stripped first, as before.
+    # The scheme monitor sits right outside Socket.IO so it sees the resolved
+    # scheme and host after trusted proxy headers are applied (or stripped) and
+    # after the host allowlist passes the request. ForwardedHeadersMiddleware
+    # reads general.trusted_proxy on every request, so updates apply live
+    # without a restart. The shim outside it records the raw Host header so
+    # HostAllowlistMiddleware judges both the arrived Host and a trusted
+    # X-Forwarded-Host.
+    app.wsgi_app = ProxySchemeMonitorMiddleware(app.wsgi_app)
     app.wsgi_app = HostAllowlistMiddleware(app.wsgi_app)
-    app.wsgi_app = proxy_headers_middleware(
-        app.wsgi_app,
-        trusted_proxy=trusted_proxy_value(),
-        trusted_proxy_count=1,
-        trusted_proxy_headers={
-            "x-forwarded-host",
-            "x-forwarded-proto",
-            "x-forwarded-for",
-        },
-        clear_untrusted=True,
-        log_untrusted=False,
-    )
+    app.wsgi_app = ForwardedHeadersMiddleware(app.wsgi_app, current_trusted_proxies)
     app.wsgi_app = _raw_host_shim(app.wsgi_app)
     # Outermost, so it also covers what Flask-SocketIO's middleware answers.
     app.wsgi_app = SupervisorTokenMiddleware(app.wsgi_app)
@@ -443,7 +432,7 @@ def create_app():
 def _raw_host_shim(wsgi_app):
     """Keep the Host header a request arrived with, before it is replaced.
 
-    proxy_headers_middleware overwrites environ['HTTP_HOST'] with the
+    ForwardedHeadersMiddleware overwrites environ['HTTP_HOST'] with the
     forwarded host of a trusted proxy, and the request-host gate wants both
     values, so this runs first and stores the original.
     """
@@ -453,14 +442,3 @@ def _raw_host_shim(wsgi_app):
         return wsgi_app(environ, start_response)
 
     return shim
-
-
-class ReverseProxied(object):
-    def __init__(self, app):
-        self.app = app
-
-    def __call__(self, environ, start_response):
-        scheme = environ.get("HTTP_X_FORWARDED_PROTO")
-        if scheme:
-            environ["wsgi.url_scheme"] = scheme
-        return self.app(environ, start_response)

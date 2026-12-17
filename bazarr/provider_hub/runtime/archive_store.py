@@ -355,7 +355,7 @@ def _write_stamp(extracted_root: Path, plat: str, asset: ArchiveAsset) -> None:
             f"archive entrypoint escapes archive directory: {asset.entrypoint}"
         )
     if os.name != "nt":
-        os.chmod(entry, 0o755)
+        os.chmod(entry, 0o750)
     files = _snapshot_tree(extracted_root)
     if asset.entrypoint not in files:
         raise ArchiveStoreError(
@@ -390,7 +390,7 @@ def _download_verified(
             "archive URL must be HTTPS without embedded credentials"
         )
     request = urllib.request.Request(
-        asset.url, headers={"User-Agent": "Bazarr-Provider-Hub/2"}
+        asset.url, headers={"User-Agent": "Bazarr+-Provider-Hub/2"}
     )
     resolved_opener = opener or _default_opener()
     hasher = hashlib.sha256()
@@ -520,7 +520,7 @@ def verify_extracted(
     if actual != recorded:
         raise ArchiveStoreError("archive contents changed on disk; refusing to start")
     if os.name != "nt" and not os.access(entry, os.X_OK):
-        os.chmod(entry, 0o755)
+        os.chmod(entry, 0o750)
     return entry
 
 
