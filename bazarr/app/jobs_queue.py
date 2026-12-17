@@ -281,6 +281,7 @@ class Job:
         self.error = None
         self.action = None
         self.link = None
+        self.severity = None
         self.result = None
         self.retryable = retryable
         self.retry_of = retry_of
@@ -772,6 +773,18 @@ class JobsQueue:
             for job in self.jobs_running_queue:
                 if job.job_id == job_id:
                     job.action = scrubbed
+                    return True
+        return False
+
+    def set_job_severity(self, job_id: int, severity: str | None) -> bool:
+        """Record an outcome severity ('warning', 'error', or None) on a running job."""
+        normalized = severity if severity in ("warning", "error") else None
+        with self._queue_lock:
+            for job in self.jobs_running_queue:
+                if job.job_id == job_id:
+                    if job.cancelled:
+                        return False
+                    job.severity = normalized
                     return True
         return False
 
@@ -1867,6 +1880,7 @@ class JobsQueue:
             # completed could count a stop as a finish.
             job.status = "cancelled"
             job.stopped = True
+            job.severity = None
             job.progress_message = "Cancelled by user"
             finished_at = datetime.now(timezone.utc)
             job.last_run_time = finished_at

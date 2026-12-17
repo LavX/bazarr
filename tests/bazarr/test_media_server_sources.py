@@ -1824,3 +1824,234 @@ def test_deleting_media_server_instance_aborts_running_scan_mid_enumeration(save
     assert not saved.jobs._run_job(job)
     assert job.status == "cancelled"
     assert len(saved.queried) == 1
+
+
+def test_scan_separates_permission_denied_surfaces_health_and_sets_job_severity(
+    saved, monkeypatch, caplog
+):
+    import builtins
+    import errno
+    import logging
+    import os
+
+    from app import event_handler
+    from media_sources import analysis, indexer, scanner
+    from media_sources.kinds import media_server
+    from utilities import health, video_analyzer
+
+    source = _register(saved, library=_library(saved))
+    library_id = source["libraries"][0]["id"]
+
+    video(saved.root / "Ok.2024.mkv")
+    denied_dir_file = video(saved.root / "DeniedDir" / "Hidden.2024.mkv")
+    denied_read_file = video(saved.root / "Locked.2024.mkv")
+    sidecar_dir_file = video(saved.root / "NoReadDir" / "Sidecar.2024.mkv")
+    strm_file = saved.root / "Stream.2024.strm"
+    strm_file.write_text("http://example.invalid/stream", encoding="utf-8")
+
+    saved.rows[("movies", "Movie")] = [
+        _item(1, "/remote/Movie/Ok.2024.mkv"),
+        _item(2, "/remote/Movie/DeniedDir/Hidden.2024.mkv"),
+        _item(3, "/remote/Movie/Locked.2024.mkv"),
+        _item(4, "/remote/Movie/NoReadDir/Sidecar.2024.mkv"),
+        _item(5, "/remote/Movie/Stream.2024.strm"),
+        _item(6, "/remote/Movie/Missing.2024.mkv"),
+    ]
+
+    deny_active = True
+    real_stat = os.stat
+    real_open = builtins.open
+    real_list_external = indexer.list_external_subtitles
+
+    def guarded_stat(path, *args, **kwargs):
+        if deny_active and os.fspath(path) == str(denied_dir_file):
+            raise PermissionError(
+                errno.EACCES, "Permission denied", str(denied_dir_file)
+            )
+        return real_stat(path, *args, **kwargs)
+
+    def guarded_open(path, *args, **kwargs):
+        if deny_active and os.fspath(path) == str(denied_read_file):
+            raise PermissionError(
+                errno.EACCES, "Permission denied", str(denied_read_file)
+            )
+        return real_open(path, *args, **kwargs)
+
+    def guarded_parse(path, file_size, use_cache=False, **kwargs):
+        if not video_analyzer._ensure_local_video_readable(path):
+            return None
+        return {"ffprobe": {"audio": []}}
+
+    def guarded_external(path, *args, **kwargs):
+        if deny_active and os.fspath(path) == str(sidecar_dir_file):
+            raise PermissionError(
+                errno.EACCES, "Permission denied", str(sidecar_dir_file.parent)
+            )
+        return real_list_external(path, *args, **kwargs)
+
+    monkeypatch.setattr(media_server.os, "stat", guarded_stat)
+    monkeypatch.setattr(builtins, "open", guarded_open)
+    monkeypatch.setattr(analysis.video_analyzer, "parse_video_metadata", guarded_parse)
+    monkeypatch.setattr(indexer, "list_external_subtitles", guarded_external)
+
+    emitted = []
+    monkeypatch.setattr(event_handler.socketio, "server", object())
+    monkeypatch.setattr(
+        event_handler,
+        "event_stream",
+        lambda *args, **kwargs: emitted.append((args, kwargs)),
+    )
+
+    with caplog.at_level(logging.WARNING):
+        response = saved.client.post(
+            f"{SOURCES}/{source['id']}/libraries/{library_id}/scan", headers=HEADERS
+        )
+        assert response.status_code == 202
+        job = saved.jobs._reserve_next_job()
+        assert saved.jobs._run_job(job)
+
+    assert job.status == "completed"
+    assert job.severity == "warning"
+    lib = saved.client.get(f"{SOURCES}/{source['id']}", headers=HEADERS).json[
+        "libraries"
+    ][0]
+    assert lib["last_scan_status"] == "partial"
+    assert "2 listed video file(s) unavailable locally" in lib["last_scan_message"]
+    assert "3 paths could not be read due to permissions" in lib["last_scan_message"]
+    assert str(denied_dir_file) in lib["last_scan_message"]
+    assert str(denied_read_file) in lib["last_scan_message"]
+    assert str(sidecar_dir_file.parent) in lib["last_scan_message"]
+    assert "bazarr.log" in lib["last_scan_message"]
+    assert "Could it be corrupted?" not in caplog.text
+    assert set(_indexed(saved, library_id)) == {"1", "3", "4"}
+    assert any(kwargs.get("type") == "badges" for _, kwargs in emitted)
+
+    issues = health.get_health_issues()
+    assert any(
+        item["object"] == f"{source['name']}: Films"
+        and item["issue"].startswith("Partial scan:")
+        and "3 paths could not be read due to permissions" in item["issue"]
+        for item in issues
+    )
+    assert saved.client.get("/api/badges", headers=HEADERS).json["status"] >= 1
+
+    # Disabling the library removes it from health issues and emits badges.
+    emitted.clear()
+    patch_resp = saved.client.patch(
+        f"{SOURCES}/{source['id']}/libraries/{library_id}",
+        headers=HEADERS,
+        json={"enabled": False},
+    )
+    assert patch_resp.status_code == 200
+    assert not any(
+        item["object"] == f"{source['name']}: Films"
+        for item in health.get_health_issues()
+    )
+    assert any(kwargs.get("type") == "badges" for _, kwargs in emitted)
+
+    # Re-enabling and rescanning after permissions are fixed clears the warning.
+    deny_active = False
+    assert (
+        saved.client.patch(
+            f"{SOURCES}/{source['id']}/libraries/{library_id}",
+            headers=HEADERS,
+            json={"enabled": True},
+        ).status_code
+        == 200
+    )
+    job_id = scanner.scan_media_source(source["id"], library_id)
+    clean_job = saved.jobs._reserve_next_job()
+    assert clean_job.job_id == job_id
+    assert saved.jobs._run_job(clean_job)
+    assert clean_job.severity is None
+    lib = saved.client.get(f"{SOURCES}/{source['id']}", headers=HEADERS).json[
+        "libraries"
+    ][0]
+    assert lib["last_scan_status"] == "ok"
+    assert set(_indexed(saved, library_id)) == {"1", "2", "3", "4"}
+    assert not any(
+        item["object"] == f"{source['name']}: Films"
+        for item in health.get_health_issues()
+    )
+
+
+def test_scan_caps_denied_samples_and_prefixes_multi_library_job(saved, monkeypatch):
+    import errno
+    import os
+
+    from media_sources.kinds import media_server
+
+    source = _register(saved, library=_library(saved))
+    shows_root = saved.root.parent / "shows"
+    shows_root.mkdir()
+    add_shows = saved.client.post(
+        f"{SOURCES}/{source['id']}/libraries",
+        headers=HEADERS,
+        json=_library(saved, locator="shows", server_path="/tv", local_path=shows_root),
+    )
+    assert add_shows.status_code == 201, add_shows.json
+
+    denied = [video(saved.root / f"D{i}" / f"Film.{i}.mkv") for i in range(4)]
+    saved.rows[("movies", "Movie")] = [
+        _item(i, f"/remote/Movie/D{i}/Film.{i}.mkv") for i in range(4)
+    ]
+    saved.rows[("shows", "Series")] = []
+    saved.rows[("shows", "Episode")] = []
+    denied_set = {str(path) for path in denied}
+    real_stat = os.stat
+
+    def guarded_stat(path, *args, **kwargs):
+        if os.fspath(path) in denied_set:
+            raise PermissionError(errno.EACCES, "Permission denied", os.fspath(path))
+        return real_stat(path, *args, **kwargs)
+
+    monkeypatch.setattr(media_server.os, "stat", guarded_stat)
+
+    response = saved.client.post(f"{SOURCES}/{source['id']}/scan", headers=HEADERS)
+    assert response.status_code == 202
+    job = saved.jobs._reserve_next_job()
+    assert saved.jobs._run_job(job)
+    assert job.severity == "warning"
+    assert "Films:" in job.progress_message
+    assert "Shows:" in job.progress_message
+    assert "4 paths could not be read due to permissions" in job.progress_message
+    assert "and 1 more (see bazarr.log)" in job.progress_message
+
+
+def test_server_root_validation_and_preview_return_non_writable_warnings(
+    saved, monkeypatch
+):
+    import os
+
+    from media_sources import paths
+
+    real_access = os.access
+    monkeypatch.setattr(
+        paths.os,
+        "access",
+        lambda path, mode, *a, **kw: (
+            False
+            if os.fspath(path) == str(saved.root) and mode == os.W_OK
+            else real_access(path, mode, *a, **kw)
+        ),
+    )
+
+    roots = _library(saved)["roots"]
+    validate = saved.client.post(
+        f"{SOURCES}/server-roots/validate",
+        headers=HEADERS,
+        json={"content_kind": "movie", "roots": roots},
+    )
+    assert validate.status_code == 200
+    assert any("not writable" in msg for msg in validate.json["warnings"])
+
+    source = _register(saved, library=_library(saved))
+    library_id = source["libraries"][0]["id"]
+    preview = saved.client.post(
+        f"{SOURCES}/{source['id']}/libraries/{library_id}/roots/preview",
+        headers=HEADERS,
+        json={"roots": roots},
+    )
+    assert preview.status_code == 200
+    assert preview.json["removed_items"] == 0
+    assert any("not writable" in msg for msg in preview.json["warnings"])

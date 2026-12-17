@@ -359,4 +359,72 @@ describe("MediaSourcesBar", () => {
     );
     expect(await screen.findByRole("dialog")).toBeInTheDocument();
   });
+
+  it("shows scan status and message in the chip tooltip for partial server and folder scans", async () => {
+    const user = userEvent.setup();
+    const sources: MediaSource[] = [
+      {
+        id: 2,
+        kind: "jellyfin",
+        media_server_instance_id: jellyfinServer.id,
+        name: "Home Jellyfin",
+        enabled: true,
+        scan_frequency_hours: 12,
+        libraries: [
+          {
+            id: 20,
+            locator: "lib-uuid-123",
+            name: "Movies",
+            content_kind: "movie",
+            profile_id: null,
+            enabled: true,
+            last_scan_status: "partial",
+            last_scan_message: "1 path could not be read due to permissions",
+            roots: [
+              { server_path: "/srv/movies", local_path: "/local/movies" },
+            ],
+          },
+        ],
+      },
+      {
+        id: 3,
+        kind: "folder",
+        name: "Local Movies",
+        enabled: true,
+        scan_frequency_hours: 12,
+        libraries: [
+          {
+            id: 21,
+            locator: "/media/movies",
+            content_kind: "movie",
+            profile_id: null,
+            enabled: true,
+            last_scan_status: "root_missing",
+            last_scan_message: "The folder is missing or unreadable.",
+          },
+        ],
+      },
+    ];
+    setupHandlers([], sources, [jellyfinServer]);
+
+    customRender(<MediaSourcesBar mediaKind="movie" />);
+    const serverChip = await screen.findByRole("button", {
+      name: "Home Jellyfin: Movies",
+    });
+    await user.hover(serverChip);
+    expect(
+      await screen.findByText(
+        "Home Jellyfin: Movies (Partial scan: 1 path could not be read due to permissions)",
+      ),
+    ).toBeInTheDocument();
+
+    await user.unhover(serverChip);
+    const folderChip = screen.getByRole("button", { name: "Local Movies" });
+    await user.hover(folderChip);
+    expect(
+      await screen.findByText(
+        "Local Movies: /media/movies (Folder unavailable: The folder is missing or unreadable.)",
+      ),
+    ).toBeInTheDocument();
+  });
 });

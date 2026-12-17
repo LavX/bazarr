@@ -66,6 +66,8 @@ from utilities.helper import get_subtitle_destination_folder, get_target_folder
 from utilities.video_analyzer import (
     audio_languages_from_metadata,
     embedded_subtitles_from_metadata,
+    record_permission_error,
+    was_permission_denied,
 )
 
 from . import repository
@@ -831,9 +833,29 @@ def index_item(
         return None
     stat = local_stat(item.path)
     if stat is None:
-        logging.debug(
-            "BAZARR this file doesn't seem to exist or isn't accessible: %s", item.path
-        )
+        if was_permission_denied(item.path):
+            logging.warning(
+                "BAZARR cannot access source file %s: permission denied", item.path
+            )
+        else:
+            try:
+                os.stat(item.path)
+            except PermissionError as error:
+                logging.warning(
+                    "BAZARR cannot access source file %s: %s",
+                    item.path,
+                    error.strerror or error,
+                )
+            except (OSError, ValueError):
+                logging.debug(
+                    "BAZARR this file doesn't seem to exist or isn't accessible: %s",
+                    item.path,
+                )
+            else:
+                logging.debug(
+                    "BAZARR this file doesn't seem to exist or isn't accessible: %s",
+                    item.path,
+                )
         return None
 
     data, blob = probe_item(item, stat, target=target)
@@ -896,6 +918,15 @@ def index_item(
             previous = (*previous, uploaded_entry)
         try:
             external = list_external_subtitles(item.path, previous, ownership_index)
+        except PermissionError as error:
+            denied_path = error.filename or item.path
+            record_permission_error(denied_path, error.strerror or str(error))
+            logging.warning(
+                "BAZARR cannot read external subtitles for %s: %s",
+                denied_path,
+                error.strerror or error,
+            )
+            return None
         except (OSError, UnicodeDecodeError):
             logging.exception(
                 "BAZARR unable to index external subtitles for this file %s", item.path

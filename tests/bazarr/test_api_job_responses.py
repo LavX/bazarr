@@ -108,7 +108,14 @@ def test_the_jobs_list_documents_the_fields_a_new_job_sends_as_null(spec):
         [vars(Job(job_id=1, job_name="Example", module="m", func="f"))],
         SystemJobs.get_response_model,
     )[0]
-    assert (sent["error"], sent["action"], sent["retry_of"], sent["duration"]) == (
+    assert (
+        sent["error"],
+        sent["action"],
+        sent["severity"],
+        sent["retry_of"],
+        sent["duration"],
+    ) == (
+        None,
         None,
         None,
         None,
@@ -120,12 +127,59 @@ def test_the_jobs_list_documents_the_fields_a_new_job_sends_as_null(spec):
     job = spec["definitions"][
         envelope["properties"]["data"]["items"]["$ref"].rsplit("/", 1)[-1]
     ]
-    for name in ("error", "action", "retry_of", "duration"):
+    for name in ("error", "action", "severity", "retry_of", "duration"):
         assert job["properties"][name]["x-nullable"] is True, name
     assert job["properties"]["error"]["type"] == "object"
     assert job["properties"]["action"]["type"] == "object"
+    assert job["properties"]["severity"]["type"] == "string"
     assert job["properties"]["retry_of"]["type"] == "integer"
     assert job["properties"]["duration"]["type"] == "integer"
+
+
+def test_job_severity_rejects_and_clears_on_cancellation(monkeypatch):
+    import importlib
+    from types import SimpleNamespace
+
+    from app import jobs_queue as jq
+    from app.jobs_queue import Job, JobCancelled, JobsQueue
+
+    monkeypatch.setattr(JobsQueue, "_flush_progress_loop", lambda self: None)
+    monkeypatch.setattr(jq, "_job_event", lambda *a, **kw: None)
+    monkeypatch.setattr(jq, "_release_database_session", lambda: None)
+
+    queue = JobsQueue()
+    running = Job(
+        job_id=42,
+        job_name="Scan",
+        module="fake_mod",
+        func="cancel_me",
+        args=[],
+        kwargs={},
+    )
+
+    def cancel_me(job_id):
+        assert queue.set_job_severity(job_id, "warning") is True
+        assert running.severity == "warning"
+        running.cancelled = True
+        assert queue.set_job_severity(job_id, "error") is False
+        assert running.severity == "warning"
+        raise JobCancelled("stopped", job_id=job_id)
+
+    real_import = importlib.import_module
+    monkeypatch.setattr(
+        importlib,
+        "import_module",
+        lambda name, *a, **kw: (
+            SimpleNamespace(cancel_me=cancel_me)
+            if name == "fake_mod"
+            else real_import(name, *a, **kw)
+        ),
+    )
+    queue.jobs_running_queue.append(running)
+    assert queue._run_job(running) is False
+    assert running.status == "cancelled"
+    assert running.stopped is True
+    assert running.severity is None
 
 
 def test_the_jobs_list_documents_who_started_the_job(spec):

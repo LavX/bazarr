@@ -1,10 +1,13 @@
 # coding=utf-8
 """Shared Jellyfin and Emby discovery over bounded, authenticated collection requests."""
 
+import errno
+import logging
 import os
 import re
 from contextlib import contextmanager
 from datetime import date
+from stat import S_ISREG
 from types import SimpleNamespace
 
 import requests
@@ -258,6 +261,7 @@ def _group_directory(path, root):
 
 
 class MediaServerKind:
+    kind: str
     groups_are_directories = False
 
     def __init__(self, target=None):
@@ -397,10 +401,33 @@ class MediaServerKind:
                 cancel()
             if path in result.ambiguous_paths:
                 continue
-            stat = identity.stat_file(path) if os.path.isfile(path) else None
-            if stat is None:
+            try:
+                info = os.stat(path)
+            except OSError as error:
+                if error.errno in (errno.EACCES, errno.EPERM):
+                    result.permission_denied.append(path)
+                    logging.warning(
+                        "BAZARR cannot access %s listed by %s library %s: %s",
+                        path,
+                        self.kind,
+                        library.name or library.locator,
+                        error.strerror or error,
+                    )
+                    continue
                 result.unavailable += 1
                 continue
+            except ValueError:
+                result.unavailable += 1
+                continue
+            if not S_ISREG(info.st_mode):
+                result.unavailable += 1
+                continue
+            stat = identity.FileStat(
+                identity.unsigned(info.st_dev),
+                identity.unsigned(info.st_ino),
+                info.st_size,
+                info.st_mtime_ns,
+            )
             if (stat.dev, stat.ino) in seen_files:
                 continue
             group_key = None

@@ -681,3 +681,92 @@ def test_embedded_subs_reader_unusable_string_not_claimed_by_und_default(
     ):
         result = video_analyzer.embedded_subs_reader(video_file, 1e6)
         assert result == [["spa", False, False, "SubRip"]]
+
+
+@pytest.mark.parametrize("parser", ["ffprobe", "mediainfo"])
+def test_parse_video_metadata_reports_permission_denied_without_calling_know(
+    tmp_path, monkeypatch, caplog, parser
+):
+    import builtins
+    import errno
+    import os
+    from unittest.mock import Mock
+
+    from utilities import binaries
+
+    locked = tmp_path / "locked.mkv"
+    locked.write_bytes(b"video")
+    monkeypatch.setattr(
+        video_analyzer.settings.general, "embedded_subtitles_parser", parser
+    )
+    monkeypatch.setattr(
+        video_analyzer.settings.general, "enable_strm_support", False, raising=False
+    )
+    monkeypatch.setattr(binaries, "get_binary", lambda name: f"/usr/bin/{name}")
+    know_mock = Mock(return_value={})
+    monkeypatch.setattr(video_analyzer, "know", know_mock)
+    writes = []
+    monkeypatch.setattr(
+        video_analyzer.database, "execute", lambda *a, **kw: writes.append(a)
+    )
+
+    real_open = builtins.open
+
+    def deny_open(path, *args, **kwargs):
+        if os.fspath(path) == str(locked):
+            raise PermissionError(errno.EACCES, "Permission denied", str(locked))
+        return real_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "open", deny_open)
+
+    with caplog.at_level(logging.ERROR):
+        with video_analyzer.capture_permission_errors() as denied:
+            assert (
+                video_analyzer.parse_video_metadata(
+                    str(locked), 5, movie_file_id=9, use_cache=False
+                )
+                is None
+            )
+
+    know_mock.assert_not_called()
+    assert writes == []
+    assert str(locked) in denied
+    assert "cannot read video file" in caplog.text
+    assert "Permission denied" in caplog.text
+    assert "Could it be corrupted?" not in caplog.text
+
+    # An untraversable parent folder causes os.path.exists to return False and
+    # os.stat to raise PermissionError; report permissions rather than missing.
+    caplog.clear()
+    hidden = str(tmp_path / "secret" / "movie.mkv")
+    real_exists = os.path.exists
+    real_stat = os.stat
+    monkeypatch.setattr(
+        video_analyzer.os.path,
+        "exists",
+        lambda p: False if p == hidden else real_exists(p),
+    )
+
+    def deny_stat(p, *args, **kwargs):
+        if p == hidden:
+            raise PermissionError(errno.EACCES, "Permission denied", hidden)
+        return real_stat(p, *args, **kwargs)
+
+    monkeypatch.setattr(video_analyzer.os, "stat", deny_stat)
+
+    with caplog.at_level(logging.ERROR):
+        with video_analyzer.capture_permission_errors() as denied_parent:
+            assert (
+                video_analyzer.parse_video_metadata(hidden, 5, use_cache=False) is None
+            )
+
+    know_mock.assert_not_called()
+    assert hidden in denied_parent
+    assert "cannot read video file" in caplog.text
+    assert "cannot be found" not in caplog.text
+
+    # An embedded NUL byte must return None instead of raising ValueError.
+    assert (
+        video_analyzer.parse_video_metadata("/tmp/bad\x00name.mkv", 5, use_cache=False)
+        is None
+    )
