@@ -13,7 +13,7 @@
 ### Branch model
 
 - `master` contains stable releases, tagged with semver versions (e.g., `v2.0.0`, `v2.1.0`)
-- `development` is the integration branch where upstream merges and new features land
+- `development` is the integration branch where new features and fixes land
 - Feature branches are created from `development` and merged back via PR
 
 ### Rules
@@ -24,7 +24,7 @@
 
 ## Upstream relationship
 
-Bazarr+ is a hard fork of [upstream Bazarr](https://github.com/morpheus65535/bazarr). There is no automatic synchronization. Bug fixes from upstream may be cherry-picked selectively when relevant, but upstream releases are not merged wholesale.
+Bazarr+ is an independent standalone repository originally forked from [Bazarr](https://github.com/morpheus65535/bazarr) by morpheus65535 under GPL-3. It is no longer in the upstream GitHub fork network and has no automatic synchronization. Relevant bug fixes from upstream may be cherry-picked or ported selectively, but upstream releases are not merged wholesale.
 
 ## Subtitle providers go in the catalog, not here
 
@@ -35,26 +35,24 @@ and are installed at runtime through the Provider Hub. That is deliberate: a cat
 users as a plugin release, instead of waiting for a Bazarr+ release, and a provider that breaks
 cannot take the application down with it, because the Hub runs plugins out of process.
 
-The built-in providers under `custom_libs/subliminal_patch/providers/` are **legacy**. They are
-deprecated and will be removed after v3.0.0, and they are not maintained. Each portable one carries
-a header saying so. A pull request that patches one will most likely be asked to move to the
-catalog, which is wasted effort for you, so please start there.
+Built-in subtitle providers were removed from `custom_libs/subliminal_patch/providers/` in v2.8.1.
+Only shared infrastructure (`__init__.py`, `_agent_list.py`, and `utils.py`) remains in that
+directory. Do not add provider implementations here; submit them to the provider catalog instead.
 
-One exception to the release-independence above, worth knowing before you port anything: the
-Provider Hub will not let a plugin quietly take over a built-in provider id. An id has to be
-listed in `bazarr/provider_hub/migration.py` before an official catalog plugin can claim it, and a
-plugin claiming an unlisted id is skipped at registration. Check that file first, because adding an
-id to it needs a release of this repository.
+One exception to the release-independence above, worth knowing before you port a legacy provider
+id: the Provider Hub restricts which legacy built-in provider ids an official catalog plugin may
+claim. An id has to be listed in `bazarr/provider_hub/migration.py` before an official catalog
+plugin can claim it, and a plugin claiming an unlisted legacy id is skipped at registration. Check
+that file first, because adding an id to it needs a release of this repository.
 
 The ids kept off it are ones where the provider's site is gone, `podnapisi`, `subscenter` and
 `xsubs` among them: `podnapisi.net` and `subscenter.info` no longer resolve, and `xsubs.tv` now
 serves an unrelated site. There is nothing left to port for those, so please do not spend time on
 one.
 
-Read `docs/writing-a-scraper-provider.md` in the catalog repository before you begin. One thing
-worth checking early: if the built-in you are porting from uses `CFSession`, the site is behind
-Cloudflare, and the plugin needs cloudscraper plus the anti-captcha or FlareSolverr manifest flags
-rather than the stdlib `urllib` that most plugins use.
+Read `docs/writing-a-scraper-provider.md` in the catalog repository before you begin. If the target
+site is behind Cloudflare, the plugin needs cloudscraper plus the anti-captcha or FlareSolverr
+manifest flags rather than the stdlib `urllib` that most plugins use.
 
 Everything else in this repository, including the subtitle engine, scoring, the search pool, the
 API, the database, and the frontend, is contributed normally. The rule is about providers only.
