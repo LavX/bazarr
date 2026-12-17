@@ -118,15 +118,25 @@ export function defaultObjectRow(
     }
     switch (field.type) {
       case "integer":
-      case "number":
-        row[field.key] = 0;
+      case "number": {
+        const base =
+          typeof field.min === "number" && Number.isFinite(field.min)
+            ? field.min
+            : 0;
+        row[field.key] = field.type === "integer" ? Math.trunc(base) : base;
         break;
+      }
       case "toggle":
         row[field.key] = false;
         break;
+      case "choice":
+        row[field.key] =
+          field.options && field.options.length > 0
+            ? field.options[0].value
+            : "";
+        break;
       case "text":
       case "textarea":
-      case "choice":
       default:
         row[field.key] = "";
         break;

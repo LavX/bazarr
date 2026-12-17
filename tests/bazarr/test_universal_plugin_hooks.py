@@ -2711,7 +2711,57 @@ class TestSdk020Upgrades:
         assert len(calls) == 1
         assert stored["_settings_version"] == 1
 
+        # Re-enabling retries deferred migration automatically.
+        monkeypatch.setattr(plugin_host, "plugin_changed", lambda _pid: None)
+        monkeypatch.setattr(live_mod, "_refresh_contributions", lambda *_a, **_kw: None)
+        assert ext_kind.set_enabled(row, True) is True
+        assert len(calls) == 2
+        assert stored["new_key"] == "HI"
+        assert stored["_settings_version"] == 2
+        assert stored["api_key"] == "enc:secret-value"
+
+        # Undeclared encrypted envelope survives even if new manifest reuses the key name.
+        reuse_manifest = {
+            "settings_version": 2,
+            "settings_page": {
+                "title": "Mig",
+                "sections": [
+                    {
+                        "id": "main",
+                        "title": "Main",
+                        "fields": [
+                            {"key": "old_enc", "type": "text", "label": "Old Enc"},
+                        ],
+                    }
+                ],
+            },
+        }
+        stored.clear()
+        stored.update({"old_key": "x", "old_enc": "enc:never-overwrite"})
+        monkeypatch.setattr(
+            plugin_host,
+            "call_plugin",
+            lambda *_a, **_kw: {"old_enc": "clobbered"},
+        )
+        assert ext_kind.on_activated("mig1", prev_manifest, reuse_manifest) is None
+        assert stored["old_enc"] == "enc:never-overwrite"
+        assert stored["_settings_version"] == 2
+
+        # Failed migration preserves from_ver when stored_ver was previously absent.
+        stored.clear()
+        stored.update({"old_key": "x"})
+        monkeypatch.setattr(
+            plugin_host,
+            "call_plugin",
+            lambda *_a, **_kw: (_ for _ in ()).throw(RuntimeError("boom")),
+        )
+        fail_notice = ext_kind.on_activated("mig1", prev_manifest, new_manifest)
+        assert fail_notice is not None and "Could not migrate" in fail_notice
+        assert stored["_settings_version"] == 1
+
     def test_sdk_backed_contributions_cron_and_spillover(self, tmp_path):
+        import os
+
         from provider_hub import capabilities, contributions
         from provider_hub.hooks.scheduler import validate_schedule
 
@@ -2757,3 +2807,103 @@ class TestSdk020Upgrades:
         with pytest.raises(capabilities.HostTranslationCallError) as sym_err:
             capabilities._read_spillover_json(tmp_path, "link.json")
         assert sym_err.value.code == "invalid"
+        if hasattr(os, "mkfifo"):
+            os.mkfifo(tmp_path / "pipe.json")
+            with pytest.raises(capabilities.HostTranslationCallError) as fifo_err:
+                capabilities._read_spillover_json(tmp_path, "pipe.json")
+            assert fifo_err.value.code == "invalid"
+
+    def test_settings_page_only_settings_version_and_dep_cycles(self):
+        from provider_hub.kinds import get_kind
+        from provider_hub.manifest import ManifestValidationError
+        from provider_hub.plugin_manifest import parse_plugin_manifest
+        from provider_hub.settings_schema import parse_settings_page
+
+        assert get_kind("extension").defer_on_activated is True
+        assert get_kind("post_processor").defer_on_activated is True
+        assert get_kind("workflow").defer_on_activated is True
+
+        parsed = parse_plugin_manifest(
+            {
+                "schema_version": 2,
+                "id": "page_only",
+                "name": "Page Only",
+                "version": "1.0.0",
+                "kind": "extension",
+                "kind_api": "bazarr.extension.v1",
+                "platforms": ["any"],
+                "runtime": {"artifact": "python", "process": "worker"},
+                "settings_version": 2,
+                "settings_page": {
+                    "title": "Page Only",
+                    "sections": [
+                        {
+                            "id": "main",
+                            "title": "Main",
+                            "fields": [
+                                {"key": "note", "type": "text", "label": "Note"}
+                            ],
+                        }
+                    ],
+                },
+            }
+        )
+        assert parsed.settings_version == 2
+
+        with pytest.raises(ManifestValidationError, match="dependency cycle"):
+            parse_settings_page(
+                {
+                    "title": "Cycle",
+                    "sections": [
+                        {
+                            "id": "s",
+                            "title": "S",
+                            "fields": [
+                                {
+                                    "key": "a",
+                                    "type": "choice",
+                                    "label": "A",
+                                    "options_op": "options",
+                                    "options_depends_on": ["b"],
+                                },
+                                {
+                                    "key": "b",
+                                    "type": "choice",
+                                    "label": "B",
+                                    "options_op": "options",
+                                    "options_depends_on": ["a"],
+                                },
+                            ],
+                        }
+                    ],
+                },
+                plugin_id="cyc",
+            )
+        with pytest.raises(ManifestValidationError, match="model actions"):
+            parse_settings_page(
+                {
+                    "title": "Act",
+                    "sections": [
+                        {
+                            "id": "s",
+                            "title": "S",
+                            "fields": [
+                                {
+                                    "key": "items",
+                                    "type": "object_list",
+                                    "label": "Items",
+                                    "fields": [
+                                        {
+                                            "key": "t",
+                                            "type": "text",
+                                            "label": "T",
+                                            "download_action": "dl",
+                                        }
+                                    ],
+                                }
+                            ],
+                        }
+                    ],
+                },
+                plugin_id="act",
+            )

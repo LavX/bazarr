@@ -457,6 +457,10 @@ def validate_contributions(
                 seen_opt: set[str] = set()
                 for entry in entries[:MAX_OPTIONS_PER_SLOT]:
                     if not isinstance(entry, Mapping):
+                        msg = f"selectable_options.{slot} entries must be objects"
+                        if not skip_invalid:
+                            raise ValueError(msg)
+                        _warn(msg)
                         continue
                     try:
                         oid = _check_slug(entry.get("id"), f"selectable_options.{slot}.id")

@@ -265,7 +265,7 @@ class PluginContext:
             code = failure.code if failure.code in ERROR_CODES else INTERNAL
             reason = None if code == failure.code else failure.code
             raise PluginError(code, failure.message, reason=reason) from None
-        if self.temp_dir is not None and isinstance(reply, Mapping):
+        if isinstance(reply, Mapping):
             try:
                 return unpack_fields(self.temp_dir, reply)
             except SpilloverError as error:
@@ -278,7 +278,7 @@ class PluginContext:
 
 
 def _pack_host_call_params(temp_dir: Path | None, name: str, params: dict[str, Any]) -> dict[str, Any]:
-    if temp_dir is None or not isinstance(params, Mapping):
+    if not isinstance(params, Mapping):
         return params
     try:
         if name == "host.ai_transform.v1":

@@ -1,5 +1,6 @@
 import { FunctionComponent } from "react";
 import {
+  Autocomplete,
   Button,
   Group,
   NumberInput,
@@ -93,6 +94,23 @@ export const FieldControl: FunctionComponent<FieldControlProps> = ({
         </Stack>
       );
     case "choice":
+      if (field.free_text) {
+        return (
+          <Stack gap={4}>
+            <Autocomplete
+              id={id}
+              label={field.label}
+              placeholder={field.placeholder}
+              required={field.required}
+              disabled={disabled}
+              data={(field.options ?? []).map((option) => String(option.value))}
+              value={asString(value)}
+              onChange={onChange}
+            />
+            {description}
+          </Stack>
+        );
+      }
       return (
         <Stack gap={4}>
           <Select

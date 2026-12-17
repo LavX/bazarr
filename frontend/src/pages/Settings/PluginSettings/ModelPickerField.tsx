@@ -98,6 +98,8 @@ export const ModelPickerField: FunctionComponent<ModelPickerFieldProps> = ({
 
   const latestDepsRef = useRef(depsKey);
   latestDepsRef.current = depsKey;
+  const currentRef = useRef(current);
+  currentRef.current = current;
   const mountedRef = useRef(true);
   const requestSeqRef = useRef(0);
   useEffect(() => {
@@ -120,24 +122,23 @@ export const ModelPickerField: FunctionComponent<ModelPickerFieldProps> = ({
       // MutationObserver and drop onSuccess or leave isPending stuck.
       void fetchOptions({ field: field.key, draft: buildDraft() }).then(
         (list) => {
-          if (!mountedRef.current) {
+          if (!mountedRef.current || seq !== requestSeqRef.current) {
             return;
           }
-          if (seq === requestSeqRef.current) {
-            setLoadingOptions(false);
-          }
+          setLoadingOptions(false);
           if (list.length > 0) {
             onFetched(requestDeps, list);
           }
           // A value picked from the old list that the new context does not offer is replaced by
           // what the new list recommends. A value the user typed is left alone.
+          const activeValue = currentRef.current;
           if (
             latestDepsRef.current === requestDeps &&
             previous &&
             list.length > 0 &&
-            current !== "" &&
-            previous.some((option) => option.value === current) &&
-            !list.some((option) => option.value === current)
+            activeValue !== "" &&
+            previous.some((option) => option.value === activeValue) &&
+            !list.some((option) => option.value === activeValue)
           ) {
             const recommended = list.find((option) => option.recommended);
             onChange(
@@ -169,12 +170,10 @@ export const ModelPickerField: FunctionComponent<ModelPickerFieldProps> = ({
           );
         },
         (error: unknown) => {
-          if (!mountedRef.current) {
+          if (!mountedRef.current || seq !== requestSeqRef.current) {
             return;
           }
-          if (seq === requestSeqRef.current) {
-            setLoadingOptions(false);
-          }
+          setLoadingOptions(false);
           if (!announce) {
             return;
           }
@@ -189,7 +188,7 @@ export const ModelPickerField: FunctionComponent<ModelPickerFieldProps> = ({
         },
       );
     },
-    [buildDraft, current, depsKey, fetchOptions, field, onChange, onFetched],
+    [buildDraft, depsKey, fetchOptions, field, onChange, onFetched],
   );
 
   // Autoload once per mount, again after an action changed what is on disk, and again when a value

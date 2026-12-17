@@ -86,7 +86,12 @@ def read_json(
         dir_fd = os.open(os.fspath(temp_dir), dir_flags)
     except OSError:
         raise SpilloverError("invalid", "Spillover temp directory is invalid.") from None
-    file_flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+    file_flags = (
+        os.O_RDONLY
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_CLOEXEC", 0)
+        | getattr(os, "O_NONBLOCK", 0)
+    )
     try:
         try:
             fd = os.open(safe_name, file_flags, dir_fd=dir_fd)
@@ -154,30 +159,35 @@ def write_json(
         | getattr(os, "O_NOFOLLOW", 0)
         | getattr(os, "O_CLOEXEC", 0)
     )
-    tmp_name = f".{safe_name}.{uuid.uuid4().hex[:8]}.tmp"
+    tmp_name = f".{safe_name}.{uuid.uuid4().hex}.tmp"
     try:
         dir_fd = os.open(os.fspath(root), dir_flags)
     except OSError:
         raise SpilloverError("failed", "Spillover temp directory is invalid.") from None
     try:
         fd = -1
+        created = False
         try:
             fd = os.open(tmp_name, wflags, 0o600, dir_fd=dir_fd)
+            created = True
             with os.fdopen(fd, "wb") as handle:
                 fd = -1
                 handle.write(raw)
             os.replace(tmp_name, safe_name, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
+            created = False
         except OSError:
             if fd >= 0:
                 os.close(fd)
-            with contextlib.suppress(OSError):
-                os.unlink(tmp_name, dir_fd=dir_fd)
+            if created:
+                with contextlib.suppress(OSError):
+                    os.unlink(tmp_name, dir_fd=dir_fd)
             raise SpilloverError("failed", "Could not write spillover result.") from None
         except BaseException:
             if fd >= 0:
                 os.close(fd)
-            with contextlib.suppress(OSError):
-                os.unlink(tmp_name, dir_fd=dir_fd)
+            if created:
+                with contextlib.suppress(OSError):
+                    os.unlink(tmp_name, dir_fd=dir_fd)
             raise
     finally:
         os.close(dir_fd)

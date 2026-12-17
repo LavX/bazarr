@@ -1574,4 +1574,24 @@ describe("Schema-driven plugin settings", () => {
     ).toBeDisabled();
     expect(addButton).toBeEnabled();
   });
+
+  it("defaultObjectRow honors min and first choice option", async () => {
+    const { defaultObjectRow } = await import("./schema");
+    expect(
+      defaultObjectRow([
+        { key: "count", type: "integer", label: "Count", min: 3 },
+        { key: "ratio", type: "number", label: "Ratio", min: 1.5 },
+        {
+          key: "mode",
+          type: "choice",
+          label: "Mode",
+          options: [
+            { value: "fast", label: "Fast" },
+            { value: "slow", label: "Slow" },
+          ],
+        },
+        { key: "flag", type: "toggle", label: "Flag" },
+      ]),
+    ).toEqual({ count: 3, ratio: 1.5, mode: "fast", flag: false });
+  });
 });

@@ -707,9 +707,19 @@ def _settings(
     settings_version = manifest.get("settings_version")
     if settings is None:
         if settings_version is not None:
-            raise ManifestValidationError(
-                "settings_version is set but there are no settings"
-            )
+            if manifest.get("settings_page") is None:
+                raise ManifestValidationError(
+                    "settings_version is set but there are no settings"
+                )
+            if (
+                isinstance(settings_version, bool)
+                or not isinstance(settings_version, int)
+                or settings_version < 1
+            ):
+                raise ManifestValidationError(
+                    "settings_version must be a positive integer"
+                )
+            return settings_version, (), (), ()
         return None, (), (), ()
     if not isinstance(settings, dict):
         raise ManifestValidationError("settings must be an object")

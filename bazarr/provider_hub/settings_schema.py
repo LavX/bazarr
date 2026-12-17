@@ -466,8 +466,12 @@ def _parse_field(
         options_op is not None
         or options_depends_on
         or raw.get("options_autoload") is not None
+        or raw.get("download_action") is not None
+        or raw.get("delete_action") is not None
     ):
-        raise _fail(f"{where}: dynamic options are not allowed inside object_list")
+        raise _fail(
+            f"{where}: dynamic options and model actions are not allowed inside object_list"
+        )
     if kind == "choice" and not options and not options_op:
         raise _fail(f"{where} is a choice and needs options or options_op")
     minimum = _number(raw.get("min"), f"{where}.min")
@@ -1040,6 +1044,26 @@ def parse_settings_page(
                 raise _fail(
                     f"field {spec.key}.options_depends_on names an undeclared field: {dep}"
                 )
+            if fields[dep].type == "object_list":
+                raise _fail(
+                    f"field {spec.key}.options_depends_on cannot reference object_list field: {dep}"
+                )
+    visit_state: dict[str, int] = {}
+
+    def _check_dep_cycle(node: str) -> None:
+        state = visit_state.get(node, 0)
+        if state == 1:
+            raise _fail(f"field {node}.options_depends_on contains a dependency cycle")
+        if state == 2:
+            return
+        visit_state[node] = 1
+        for dep in fields[node].options_depends_on:
+            _check_dep_cycle(dep)
+        visit_state[node] = 2
+
+    for key in fields:
+        if fields[key].options_depends_on:
+            _check_dep_cycle(key)
     for index, rule in enumerate(assets):
         where = f"local_assets[{index}]"
         for key in rule.when:

@@ -97,6 +97,7 @@ class LiveWorkerKind(Kind):
     kind_api: str = ""
     attach_policy = ATTACH_LIVE
     detach_policy = DETACH_LIVE
+    defer_on_activated = True
     keeps_data = False
     supports_contributions = True
     public_ops: frozenset[str] = frozenset({"run", "run_action"})
@@ -210,6 +211,47 @@ class LiveWorkerKind(Kind):
             | _manifest_secret_keys(previous_manifest)
             | _manifest_secret_keys(manifest)
         )
+        target_page = ctx.page
+        raw_new_page = manifest.get("settings_page")
+        if isinstance(raw_new_page, Mapping):
+            try:
+                target_page = schema.parse_settings_page(
+                    dict(raw_new_page),
+                    plugin_id=plugin_id,
+                    kind_api=self.kind_api
+                    or (
+                        manifest.get("kind_api")
+                        if isinstance(manifest.get("kind_api"), str)
+                        else None
+                    ),
+                )
+            except Exception:
+                target_page = ctx.page
+            secret_keys |= set(target_page.secret_keys)
+
+        def _persist_from_ver(
+            expected_stored: dict[str, Any] | None, version: int
+        ) -> None:
+            with plugin_host._SETTINGS_LOCK:
+                current = dict(plugin_host.load_stored(ctx))
+                if not current:
+                    return
+                if expected_stored is not None and current != expected_stored:
+                    if "_settings_version" in current:
+                        return
+                if "_settings_version" not in current:
+                    current["_settings_version"] = version
+                    try:
+                        plugin_host.write_stored(plugin_id, current)
+                    except Exception:
+                        logger.debug(
+                            "Could not record prior settings_version for %s",
+                            plugin_id,
+                            exc_info=True,
+                        )
+
+        last_from_ver: int | None = None
+        last_stored_ver_missing = False
         for _attempt in range(2):
             with plugin_host._SETTINGS_LOCK:
                 stored_before = copy.deepcopy(dict(plugin_host.load_stored(ctx)))
@@ -226,6 +268,8 @@ class LiveWorkerKind(Kind):
                     return None
                 if not stored_before:
                     return None
+                last_from_ver = from_ver
+                last_stored_ver_missing = stored_ver is None
                 non_secrets = {
                     key: copy.deepcopy(value)
                     for key, value in stored_before.items()
@@ -265,6 +309,8 @@ class LiveWorkerKind(Kind):
                     new_ver,
                     exc_info=True,
                 )
+                if stored_ver is None:
+                    _persist_from_ver(stored_before, from_ver)
                 return (
                     "Could not migrate plugin settings automatically; "
                     "please review the plugin settings."
@@ -275,13 +321,15 @@ class LiveWorkerKind(Kind):
                     plugin_id,
                     type(result).__name__,
                 )
+                if stored_ver is None:
+                    _persist_from_ver(stored_before, from_ver)
                 return (
                     "Plugin settings migration returned an invalid response; "
                     "please review the plugin settings."
                 )
             try:
                 migrated_clean = schema.sanitize_config_patch(
-                    ctx.page,
+                    target_page,
                     {
                         key: value
                         for key, value in result.items()
@@ -294,6 +342,8 @@ class LiveWorkerKind(Kind):
                     plugin_id,
                     exc,
                 )
+                if stored_ver is None:
+                    _persist_from_ver(stored_before, from_ver)
                 return f"Plugin settings migration produced invalid settings: {exc}"
             with plugin_host._SETTINGS_LOCK:
                 current_stored = dict(plugin_host.load_stored(ctx))
@@ -306,12 +356,14 @@ class LiveWorkerKind(Kind):
                     or (isinstance(value, str) and is_encrypted(value))
                 }
                 next_stored = {
-                    **preserved,
                     **migrated_clean,
+                    **preserved,
                     "_settings_version": new_ver,
                 }
                 plugin_host.write_stored(plugin_id, next_stored)
                 return None
+        if last_stored_ver_missing and last_from_ver is not None:
+            _persist_from_ver(None, last_from_ver)
         logger.warning(
             "Plugin %s settings changed concurrently during migration to version %s",
             plugin_id,
@@ -383,6 +435,28 @@ class LiveWorkerKind(Kind):
         plugin_id = str(installation.get("provider_id") or "")
         if plugin_id:
             plugin_host.plugin_changed(plugin_id)
+            if enabled:
+                manifest = installation.get("manifest")
+                if not isinstance(manifest, dict):
+                    row = plugin_host.installation(plugin_id)
+                    manifest = row.get("manifest") if isinstance(row, Mapping) else None
+                if isinstance(manifest, dict):
+                    try:
+                        attention = self._migrate_settings_if_needed(
+                            plugin_id, None, manifest
+                        )
+                        if attention:
+                            logger.warning(
+                                "Deferred settings migration for %s: %s",
+                                plugin_id,
+                                attention,
+                            )
+                    except Exception:
+                        logger.warning(
+                            "Could not run deferred settings migration for %s",
+                            plugin_id,
+                            exc_info=True,
+                        )
             _refresh_contributions(plugin_id, async_scheduler=True)
         _emit_settings_update(self.noun)
         return True

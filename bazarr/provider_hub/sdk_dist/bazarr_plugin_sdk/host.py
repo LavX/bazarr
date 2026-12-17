@@ -464,7 +464,7 @@ class SubtitlesClient:
         content_file: str | None = None,
         format: str | None = None,
         source_language: str | None = None,
-        connection_id: int | None = None,
+        connection_id: int | str | None = None,
         timeout: float | None = None,
     ) -> TranslateResult:
         body = _payload(
@@ -490,7 +490,7 @@ class SubtitlesClient:
         content_file: str | None = None,
         format: str | None = None,
         source_language: str | None = None,
-        connection_id: int | None = None,
+        connection_id: int | str | None = None,
         timeout: float | None = None,
     ) -> TranslateResult:
         body = _payload(

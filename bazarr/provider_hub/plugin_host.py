@@ -1608,8 +1608,8 @@ def call_plugin(
             except _sdk_spillover.SpilloverError as exc:
                 raise PluginHostError(
                     str(exc),
-                    code="invalid_config" if exc.code == "invalid" else "internal",
-                    status_code=400 if exc.code == "invalid" else 502,
+                    code="internal",
+                    status_code=502,
                 ) from exc
         return unpacked
     except Exception as exc:

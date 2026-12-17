@@ -8232,10 +8232,20 @@ def activate_release(
                 and not reconcile_after_commit
                 and kind_of(installation) == SERVICE
             )
+            post_commit_live_hook = (
+                migration_install is None
+                and not reconcile_after_commit
+                and bool(
+                    getattr(
+                        get_kind(kind_of(installation)), "defer_on_activated", False
+                    )
+                )
+            )
             attention = (
                 None
                 if reconcile_after_commit
                 or post_commit_service_hook
+                or post_commit_live_hook
                 or migration_install is not None
                 else activation_attention(manifest)
             )
@@ -8485,7 +8495,9 @@ def activate_release(
             _finish_rollback_activation(
                 load_state_strict(), provider_id, just_promoted=True
             )
-        if post_commit_service_hook and installation.get("enabled", True):
+        if (
+            post_commit_service_hook and installation.get("enabled", True)
+        ) or post_commit_live_hook:
             service_attention = activation_attention(manifest)
             if service_attention:
                 attention_text = refusal_text(service_attention)
