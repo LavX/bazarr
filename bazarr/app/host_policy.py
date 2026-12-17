@@ -1694,7 +1694,7 @@ def parse_trusted_proxies(value, *, default="127.0.0.1"):
             network = ip_network(candidate, strict=False)
         except ValueError:
             logging.error(
-                'Ignoring invalid general.trusted_proxy entry "%s"', candidate
+                "Ignoring invalid general.trusted_proxy entry (not a valid IP address or CIDR network)"
             )
             continue
         if (

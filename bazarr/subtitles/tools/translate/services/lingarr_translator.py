@@ -444,8 +444,12 @@ class LingarrTranslatorService:
         except requests.exceptions.Timeout:
             logger.debug("Lingarr API request timed out")
             raise RequestError("Request timed out")
-        except requests.exceptions.ConnectionError:
-            logger.debug("Lingarr API connection error")
+        except requests.exceptions.ConnectionError as e:
+            logger.error(f"Lingarr API connection error: {str(e)}")  # noqa: G004
+            jobs_queue.update_job_progress(
+                job_id=job_id,
+                progress_message=f"Lingarr API error: Connection error ({str(e)})",
+            )
             raise
         except requests.exceptions.RequestException as e:
             logger.debug(f"Lingarr API request failed: {str(e)}")  # noqa: G004

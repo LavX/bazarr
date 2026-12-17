@@ -46,7 +46,14 @@ def _credentials_fingerprint(stored_username, user, pw, stored_hash):
     message = _to_bytes(
         "\0".join([str(stored_username), str(user), str(pw), str(stored_hash)])
     )
-    return hmac.new(_credentials_cache_key(), message, hashlib.sha256).digest()
+    return hashlib.scrypt(
+        message,
+        salt=_credentials_cache_key(),
+        n=16384,
+        r=8,
+        p=1,
+        dklen=32,
+    )
 
 
 def _is_cached_credentials(stored_username, user, pw, stored_hash):
