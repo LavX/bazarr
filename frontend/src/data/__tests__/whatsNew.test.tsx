@@ -166,3 +166,46 @@ describe("v2.8.1 patch slides", () => {
     expect(silo!.body).toContain("Silo API v2");
   });
 });
+
+describe("v2.8.2 patch slides", () => {
+  const slides = getWhatsNewSlides("2.8.2");
+
+  it("keeps the patch tour concise with no placeholders", () => {
+    expect(slides.length).toBeGreaterThan(0);
+    expect(slides.length).toBeLessThanOrEqual(6);
+    slides.forEach((slide) => {
+      expect(slide.title).not.toContain("PLACEHOLDER");
+      expect(slide.body).not.toContain("PLACEHOLDER");
+      expect(slide.body.trim().split(/\s+/).length).toBeLessThanOrEqual(45);
+    });
+  });
+
+  it("highlights LAPSE sync, forced subtitle routing, WhisperAI progress, and backup uploads", () => {
+    const sync = slides.find(
+      (slide) => slide.cta?.to === "/settings/subtitles",
+    );
+    expect(sync).toBeDefined();
+    expect(sync!.body).toContain("LAPSE");
+    expect(sync!.body).toContain("FFsubsync");
+
+    const forced = slides.find(
+      (slide) => slide.cta?.to === "/settings/providers",
+    );
+    expect(forced).toBeDefined();
+    expect(forced!.body).toContain("forced");
+
+    const progress = slides.find((slide) => slide.cta?.to === "/series");
+    expect(progress).toBeDefined();
+    expect(progress!.body).toContain("WhisperAI");
+
+    const backup = slides.find((slide) => slide.cta?.to === "/system/backup");
+    expect(backup).toBeDefined();
+    expect(backup!.body).toContain("CIDR");
+
+    const notifications = slides.find(
+      (slide) => slide.cta?.to === "/settings/notifications",
+    );
+    expect(notifications).toBeDefined();
+    expect(notifications!.body).toContain("UN M.49");
+  });
+});
