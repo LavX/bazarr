@@ -265,10 +265,16 @@ export function notifyJobOutcome(job: System.Jobs) {
   notified.add(key);
   const id = outcomeId(key);
   const failed = job.status === "failed";
+  const color =
+    failed || job.severity === "error"
+      ? "red"
+      : job.severity === "warning"
+        ? "yellow"
+        : "green";
   showNotification({
     id,
     title: job.job_name,
-    color: failed ? "red" : "green",
+    color,
     autoClose: failed ? 12 * 1000 : 20 * 1000,
     message: (
       <Stack gap={6} mt={4}>

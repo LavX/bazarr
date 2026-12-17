@@ -5946,32 +5946,6 @@
                 }
             }
         ],
-        "./bazarr/media_sources/kinds/media_server.py": [
-            {
-                "code": "reportAttributeAccessIssue",
-                "range": {
-                    "startColumn": 54,
-                    "endColumn": 58,
-                    "lineCount": 1
-                }
-            },
-            {
-                "code": "reportAttributeAccessIssue",
-                "range": {
-                    "startColumn": 21,
-                    "endColumn": 25,
-                    "lineCount": 1
-                }
-            },
-            {
-                "code": "reportAttributeAccessIssue",
-                "range": {
-                    "startColumn": 17,
-                    "endColumn": 21,
-                    "lineCount": 1
-                }
-            }
-        ],
         "./bazarr/media_sources/library_rows.py": [
             {
                 "code": "reportOptionalMemberAccess",

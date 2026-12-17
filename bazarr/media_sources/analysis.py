@@ -176,6 +176,14 @@ def probe_item(item, stat, *, target=None):
             if path
             else None
         )
+    except PermissionError as error:
+        video_analyzer.record_permission_error(item.path, error.strerror or str(error))
+        logging.warning(
+            "BAZARR cannot analyze source file %s: %s. Check file permissions and the user and group Bazarr+ runs as.",
+            item.path,
+            error.strerror or error,
+        )
+        data = None
     except (OSError, BinaryNotFound):
         logging.warning(
             "BAZARR could not analyze the source file %s", item.path, exc_info=True
@@ -191,6 +199,9 @@ def probe_item(item, stat, *, target=None):
 def local_stat(path):
     try:
         return os.stat(path)
+    except PermissionError as error:
+        video_analyzer.record_permission_error(path, error.strerror or str(error))
+        return None
     except OSError:
         return None
 

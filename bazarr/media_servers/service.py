@@ -318,12 +318,14 @@ def delete_instance(session, instance_id):
             cancel_scans_for_source(source_id)
         refresh_tasks()
         if removed_sources["found"]:
-            from app.event_handler import event_stream
+            from app.event_handler import event_stream, socketio
 
             try:
                 event_stream(
                     "source-removed", payload={"kinds": removed_sources["kinds"]}
                 )
+                if getattr(socketio, "server", None) is not None:
+                    event_stream(type="badges")
             except (AttributeError, RuntimeError):
                 logging.debug(
                     "BAZARR could not notify clients of the removed media source",

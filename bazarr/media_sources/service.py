@@ -167,7 +167,22 @@ def _read_server_libraries(saved, session, *, for_write=False):
         ) from error
 
 
-def _checked_server_roots(roots, content_kind, session, library_id=None):
+def _emit_badges():
+    try:
+        from app.event_handler import event_stream, socketio
+
+        if getattr(socketio, "server", None) is not None:
+            event_stream(type="badges")
+    except Exception:
+        logging.debug(
+            "BAZARR could not emit badge update after media source change",
+            exc_info=True,
+        )
+
+
+def _checked_server_roots(
+    roots, content_kind, session, library_id=None, *, collect_warnings=None
+):
     from media_servers.paths import is_media_path, media_paths_equal
 
     from .kinds.folder import is_storable
@@ -189,13 +204,19 @@ def _checked_server_roots(roots, content_kind, session, library_id=None):
             content_kind,
             target=session,
             exclude_library_id=library_id,
-            include_warnings=False,
+            include_warnings=collect_warnings is not None,
         )
         if check.errors:
             problem = check.errors[0]
             raise SourceError(
                 problem.message, 409 if problem.code == "overlap" else 400, problem.code
             )
+        if collect_warnings is not None and check.warnings:
+            prefix = f"{check.path}: " if len(roots) > 1 else ""
+            for warning in check.warnings:
+                text = f"{prefix}{warning}"
+                if text not in collect_warnings:
+                    collect_warnings.append(text)
         if not is_storable(check.path):
             raise SourceError("The local path cannot be stored")
         if any(
@@ -209,14 +230,18 @@ def _checked_server_roots(roots, content_kind, session, library_id=None):
 
 
 def validate_server_roots(payload, session=None):
-    """Check root mappings for a new server library without changing it."""
+    """Check root mappings for a new server library without changing it, returning warnings."""
     _only(payload, ("roots", "content_kind"), "validating server roots")
     content_kind = payload.get("content_kind")
     if content_kind not in repository.CONTENT_KINDS:
         raise SourceError(
             f"content_kind must be one of {', '.join(repository.CONTENT_KINDS)}"
         )
-    _checked_server_roots(payload.get("roots"), content_kind, session)
+    warnings = []
+    _checked_server_roots(
+        payload.get("roots"), content_kind, session, collect_warnings=warnings
+    )
+    return warnings
 
 
 def _server_library_fields(saved, library, session):
@@ -479,6 +504,8 @@ def update_source(source_id, payload, session=None):
                 "A media source with that name already exists", 409, "name_taken"
             ) from error
         refresh_tasks()
+        if "enabled" in values:
+            _emit_badges()
     return describe_source(source_id, session)
 
 
@@ -512,6 +539,7 @@ def delete_source(source_id, session=None):
         logging.debug(
             "BAZARR could not notify clients of the removed media source", exc_info=True
         )
+    _emit_badges()
 
 
 def add_library(source_id, payload, session=None):
@@ -615,6 +643,7 @@ def update_library(source_id, library_id, payload, session=None):
             )
         if "enabled" in values:
             refresh_tasks()
+            _emit_badges()
     return describe_library(library_id, session)
 
 
@@ -787,6 +816,7 @@ def delete_library(source_id, library_id, session=None):
 
     cancel_scans_for_library(source_id, library_id)
     refresh_tasks()
+    _emit_badges()
 
 
 def preview_root_edit(library_id, local_paths, session=None):
@@ -818,9 +848,26 @@ def _server_library_for_edit(source_id, library_id, session, *, for_update=False
 
 
 def preview_library_roots(source_id, library_id, roots, session=None):
+    removed, _ = preview_library_roots_with_warnings(
+        source_id, library_id, roots, session
+    )
+    return removed
+
+
+def preview_library_roots_with_warnings(source_id, library_id, roots, session=None):
     library = _server_library_for_edit(source_id, library_id, session)
-    checked = _checked_server_roots(roots, library.content_kind, session, library_id)
-    return len(preview_root_edit(library_id, [local for _, local in checked], session))
+    warnings = []
+    checked = _checked_server_roots(
+        roots,
+        library.content_kind,
+        session,
+        library_id,
+        collect_warnings=warnings,
+    )
+    removed = len(
+        preview_root_edit(library_id, [local for _, local in checked], session)
+    )
+    return removed, warnings
 
 
 def change_library_roots(

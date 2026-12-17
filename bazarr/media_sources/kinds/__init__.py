@@ -82,6 +82,8 @@ class Listing:
     ambiguous_paths: set = field(default_factory=set)
     unmapped: int = 0
     unavailable: int = 0
+    #: Local paths rejected with EACCES or EPERM during discovery.
+    permission_denied: list = field(default_factory=list)
 
     def __iter__(self):
         return iter(self.files)

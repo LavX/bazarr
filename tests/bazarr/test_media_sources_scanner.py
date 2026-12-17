@@ -1015,3 +1015,42 @@ def test_deleting_library_cancels_active_scan_and_matching_jobs(library, tmp_pat
             if running_job in scanner.jobs_queue.jobs_running_queue:
                 scanner.jobs_queue.jobs_running_queue.remove(running_job)
             scanner.jobs_queue.jobs_pending_queue = original_pending
+
+
+def test_folder_scan_reports_unreadable_file_and_error_severity(library, monkeypatch):
+    from media_sources import repository, scanner
+    from media_sources.kinds import folder
+    from utilities import video_analyzer
+
+    session, source_id, library_id, root = library
+    locked = video(root / "Locked.2024.mkv")
+
+    def deny_index(item_id, *args, **kwargs):
+        video_analyzer.record_permission_error(str(locked), "Permission denied")
+        return None
+
+    monkeypatch.setattr(scanner, "index_item", deny_index)
+    severities = []
+    monkeypatch.setattr(
+        scanner.jobs_queue,
+        "set_job_severity",
+        lambda job_id, severity: severities.append((job_id, severity)) or True,
+    )
+    monkeypatch.setattr(scanner.jobs_queue, "update_job_progress", lambda **kw: True)
+    monkeypatch.setattr(scanner.jobs_queue, "raise_if_cancelled", lambda job_id: None)
+
+    scanner.scan_media_source(source_id, job_id=19)
+    row = repository.get_library(library_id, session)
+    assert row.last_scan_status == "partial"
+    assert f"1 path could not be read due to permissions: {locked}" in (
+        row.last_scan_message
+    )
+    assert severities == [(19, "warning")]
+
+    # A library that fails validation produces status "error" and job severity "error".
+    severities.clear()
+    monkeypatch.setattr(folder, "config_directory", lambda: str(root))
+    scanner.scan_media_source(source_id, job_id=20)
+    row = repository.get_library(library_id, session)
+    assert row.last_scan_status == "error"
+    assert severities == [(20, "error")]

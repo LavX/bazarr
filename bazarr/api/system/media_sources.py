@@ -84,8 +84,8 @@ class MediaSourceServerRootsValidate(Resource):
     def post(self):
         """Check mappings for a new server library without changing it."""
         try:
-            service.validate_server_roots(_body())
-            return {}, 200
+            warnings = service.validate_server_roots(_body())
+            return {"warnings": warnings}, 200
         except SourceError as error:
             return _refused(error)
 
@@ -181,11 +181,13 @@ class MediaSourceRootsPreview(Resource):
     def post(self, source_id, library_id):
         """Count existing media rows that would be removed by a server root edit."""
         try:
-            return {
-                "removed_items": service.preview_library_roots(
-                    source_id, library_id, _body().get("roots")
-                )
-            }
+            removed, warnings = service.preview_library_roots_with_warnings(
+                source_id, library_id, _body().get("roots")
+            )
+            body: dict[str, object] = {"removed_items": removed}
+            if warnings:
+                body["warnings"] = warnings
+            return body
         except SourceError as error:
             return _refused(error)
 

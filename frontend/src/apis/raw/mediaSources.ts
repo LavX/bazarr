@@ -148,12 +148,32 @@ class MediaSourcesApi extends BaseApi {
     contentKind: SourceContentKind,
     signal?: AbortSignal,
   ) {
-    const { data } = await client.axios.post<Record<string, never>>(
+    const { data } = await client.axios.post<{ warnings?: string[] }>(
       `${this.prefix}/server-roots/validate`,
       { roots, content_kind: contentKind },
       { signal },
     );
-    return data;
+    return data?.warnings ?? [];
+  }
+
+  async previewServerRootsDetails(
+    id: number,
+    libraryId: number,
+    roots: ServerRootMapping[],
+    signal?: AbortSignal,
+  ) {
+    const { data } = await client.axios.post<{
+      removed_items: number;
+      warnings?: string[];
+    }>(
+      `${this.prefix}/${id}/libraries/${libraryId}/roots/preview`,
+      { roots },
+      { signal },
+    );
+    return {
+      removedItems: data.removed_items,
+      warnings: data.warnings ?? [],
+    };
   }
 
   async previewServerRoots(
@@ -162,12 +182,13 @@ class MediaSourcesApi extends BaseApi {
     roots: ServerRootMapping[],
     signal?: AbortSignal,
   ) {
-    const { data } = await client.axios.post<{ removed_items: number }>(
-      `${this.prefix}/${id}/libraries/${libraryId}/roots/preview`,
-      { roots },
-      { signal },
+    const { removedItems } = await this.previewServerRootsDetails(
+      id,
+      libraryId,
+      roots,
+      signal,
     );
-    return data.removed_items;
+    return removedItems;
   }
 
   updateServerRoots(
