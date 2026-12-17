@@ -104,6 +104,43 @@ const clockworkSlides: WhatsNewSlide[] = [
 ];
 
 export const whatsNew: Record<string, WhatsNewSlide[]> = {
+  "2.8.2": [
+    {
+      title: "LAPSE sync and isolated ffsubsync",
+      body: "Bazarr+ adds LAPSE as a fourth subtitle sync engine alongside FFsubsync, Autosubsync, and ALASS, with local binary and remote HTTP modes. FFsubsync now runs in an isolated worker process with configurable concurrency caps in Subtitles settings.",
+      icon: faClockRotateLeft,
+      cta: { label: "Open Subtitles settings", to: "/settings/subtitles" },
+    },
+    {
+      title: "Forced subtitle routing and scoring accuracy",
+      body: "Provider Hub now routes forced subtitle searches across every catalog provider and enforces strict forced-flag separation. Upgrade loops on forced subtitles are fixed, score floors apply consistently, and Remove HI preserves dialogue between bracketed cues.",
+      icon: faScaleBalanced,
+      cta: { label: "Open Providers", to: "/settings/providers" },
+    },
+    {
+      title: "Granular WhisperAI progress and job durations",
+      body: "WhisperAI streams live extraction, Silero VAD, and chunk transcription progress straight into Jobs Manager. Completed jobs also record elapsed execution durations, and the Series library adds an All, Continuing, or Ended status filter.",
+      icon: faListCheck,
+      cta: { label: "Open your series", to: "/series" },
+    },
+    {
+      title: "Backup uploads and CIDR trusted proxies",
+      body: "Upload backup archives directly from System Backups with password confirmation and archive hardening. Reverse-proxy setups now support IPv4 and IPv6 CIDR lists for trusted proxies plus a Socket.IO scheme-mismatch check in System Status.",
+      icon: faShieldHalved,
+      cta: { label: "Open Backups", to: "/system/backup" },
+    },
+    {
+      title: "Opt-in enhanced notifications and UN M.49 tags",
+      body: "Enable enhanced notifications for structured multi-line alerts with direct media links, or opt in to UN M.49 language tags like es-419. SignalR connections also support the NO_SIGNALR badge, and Jellyfin uses ValidationOnly image refreshes.",
+      icon: faTowerBroadcast,
+      cta: { label: "Open Notifications", to: "/settings/notifications" },
+    },
+    {
+      title: "Security hardening, zero SonarCloud issues, and one migration",
+      body: "Authentication, subtitle path checks, and update archives are hardened across the stack, clearing all SonarCloud findings. One additive database migration adds Series TMDB IDs and lookup indexes on first start; back up your database before upgrading.",
+      icon: faDatabase,
+    },
+  ],
   "2.8.1": [
     {
       title: "Managed WhisperAI and GPU containers",
