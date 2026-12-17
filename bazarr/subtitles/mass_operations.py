@@ -1676,7 +1676,10 @@ def _process_subtitle_item(
         if raw_params is not None and not isinstance(raw_params, dict):
             return False
         if item.get("source_item_id") or item.get("sourceItemId"):
-            mtype, mid = "source", item.get("source_item_id") or item.get("sourceItemId")
+            mtype, mid = (
+                "source",
+                item.get("source_item_id") or item.get("sourceItemId"),
+            )
         else:
             try:
                 mtype, mid = _embedded_item_media(item)
@@ -1686,12 +1689,20 @@ def _process_subtitle_item(
             plugin_id,
             "process",
             {
-                "target": {"media_type": mtype, "id": mid, "arr_instance_id": item.get("arr_instance_id")},
+                "target": {
+                    "media_type": mtype,
+                    "id": mid,
+                    "arr_instance_id": item.get("arr_instance_id"),
+                },
                 "language": item.get("srt_lang") or "en",
                 "hi": bool(item.get("hi", False)),
                 "forced": bool(item.get("forced", False)),
                 "params": dict(raw_params or {}),
-                "subtitle_ref": {"language": item.get("srt_lang") or "en", "hi": bool(item.get("hi", False)), "forced": bool(item.get("forced", False))},
+                "subtitle_ref": {
+                    "language": item.get("srt_lang") or "en",
+                    "hi": bool(item.get("hi", False)),
+                    "forced": bool(item.get("forced", False)),
+                },
             },
             job_id=job_id,
             host_subtitle_path=item.get("srt_path"),
@@ -2172,13 +2183,17 @@ def mass_batch_operation(items=None, action="sync", options=None, job_id=None):
         matched_action = None
         for bucket in ("media_actions", "subtitle_actions"):
             for cand in contribs.get(bucket) or ():
-                if (action_id or workflow_id) and cand.get("id") == (action_id or workflow_id):
+                if (action_id or workflow_id) and cand.get("id") == (
+                    action_id or workflow_id
+                ):
                     matched_action = cand
                     break
             if matched_action is not None:
                 break
         if matched_action is None and not workflow_id:
-            raise JobFailed(f"Unknown plugin action for '{plugin_id}'.", retryable=False)
+            raise JobFailed(
+                f"Unknown plugin action for '{plugin_id}'.", retryable=False
+            )
         op = str((matched_action or {}).get("op") or "run")
         if op not in ("run", "process"):
             raise JobFailed(f"Unsupported plugin action op '{op}'.", retryable=False)
@@ -2191,7 +2206,9 @@ def mass_batch_operation(items=None, action="sync", options=None, job_id=None):
             if etype == "series" and entry.get("sonarrSeriesId"):
                 ep_rows = database.execute(
                     scoped(
-                        select(TableEpisodes.sonarrEpisodeId, TableEpisodes.arr_instance_id).where(
+                        select(
+                            TableEpisodes.sonarrEpisodeId, TableEpisodes.arr_instance_id
+                        ).where(
                             TableEpisodes.sonarrSeriesId == entry["sonarrSeriesId"]
                         ),
                         TableEpisodes.arr_instance_id,
@@ -2208,17 +2225,16 @@ def mass_batch_operation(items=None, action="sync", options=None, job_id=None):
             elif etype == "sportsLeague" and entry.get("sportsLeagueId"):
                 ev_rows = database.execute(
                     scoped(
-                        select(TableSportsEvents.id, TableSportsEvents.arr_instance_id).where(
-                            TableSportsEvents.league_id == entry["sportsLeagueId"]
-                        ),
+                        select(
+                            TableSportsEvents.id, TableSportsEvents.arr_instance_id
+                        ).where(TableSportsEvents.league_id == entry["sportsLeagueId"]),
                         TableSportsEvents.arr_instance_id,
                         owner,
                     )
                 ).all()
                 if ev_rows:
                     expanded.extend(
-                        ("sports", sr.id, sr.arr_instance_id)
-                        for sr in ev_rows
+                        ("sports", sr.id, sr.arr_instance_id) for sr in ev_rows
                     )
                 else:
                     skipped_n += 1

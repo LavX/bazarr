@@ -203,7 +203,9 @@ class WebHooksSportarr(Resource):
                     from sportarr.identity import resolve_event_in_session
 
                     try:
-                        sctx = resolve_event_in_session(database, event_id, arr_instance_id)
+                        sctx = resolve_event_in_session(
+                            database, event_id, arr_instance_id
+                        )
                         emit_plugin_event(
                             "media_imported",
                             {

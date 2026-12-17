@@ -396,7 +396,8 @@ class Dispatcher:
         budget_wait: float = BUDGET_WAIT_SECONDS,
         worker_wait: float = WORKER_WAIT_SECONDS,
         deadlines: dict | None = None,
-        resolve_model_pricing: Callable[[Any, str], tuple[float, float] | None] | None = None,
+        resolve_model_pricing: Callable[[Any, str], tuple[float, float] | None]
+        | None = None,
     ):
         if session is None:
             from app.database import database
@@ -1027,9 +1028,7 @@ class Dispatcher:
         budget = self._job_budget(spec, state, ledger)
         budget_tight = budget.status in (MONTH_SPENT, JOB_CAP_SPENT)
         override_model_norm = (
-            spec.model_override.strip()
-            if isinstance(spec.model_override, str)
-            else ""
+            spec.model_override.strip() if isinstance(spec.model_override, str) else ""
         )
 
         def _fits_tight_budget(item) -> bool:
@@ -1476,11 +1475,9 @@ class Dispatcher:
                 conn_settings = dict(connection_payload["settings"])
                 if resolved_prices is not None:
                     conn_settings["price_input_per_million"] = float(resolved_prices[0])
-                    conn_settings["price_output_per_million"] = float(resolved_prices[1])
-                else:
-                    # Remove rather than setting None so backend open() does not call float(None).
-                    conn_settings.pop("price_input_per_million", None)
-                    conn_settings.pop("price_output_per_million", None)
+                    conn_settings["price_output_per_million"] = float(
+                        resolved_prices[1]
+                    )
                 connection_payload = {**connection_payload, "settings": conn_settings}
         request = wire.build_request(
             job_id=state.ledger_id,

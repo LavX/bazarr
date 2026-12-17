@@ -390,11 +390,8 @@ def search_event(
                 and not (code or "").endswith(":forced")
             ):
                 whisper_target = next(iter(language_set), None)
-                if (
-                    whisper_target is not None
-                    and not was_transcriber_attempted(
-                        attempted_transcriber_keys, context.mapped_path, whisper_target
-                    )
+                if whisper_target is not None and not was_transcriber_attempted(
+                    attempted_transcriber_keys, context.mapped_path, whisper_target
                 ):
                     whisper_subs = whisper_fallback_subtitle(
                         video,
@@ -419,7 +416,9 @@ def search_event(
                             "forced": str(code or "").endswith(":forced"),
                             "profile_id": context.profile_id,
                             "arr_instance_id": context.arr_instance_id,
-                            "attempted_transcriber_keys": set(attempted_transcriber_keys),
+                            "attempted_transcriber_keys": set(
+                                attempted_transcriber_keys
+                            ),
                         },
                     )
                 except Exception:

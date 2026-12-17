@@ -81,9 +81,7 @@ class WorkflowPinError(ValueError):
 import re as _re  # noqa: E402
 
 _WORKFLOW_SLUG_RE = _re.compile(r"\A[a-z][a-z0-9_-]{0,63}\Z")
-_WORKFLOW_QUALIFIED_RE = _re.compile(
-    r"\A[a-z][a-z0-9_-]{0,63}:[a-z][a-z0-9_-]{0,63}\Z"
-)
+_WORKFLOW_QUALIFIED_RE = _re.compile(r"\A[a-z][a-z0-9_-]{0,63}:[a-z][a-z0-9_-]{0,63}\Z")
 
 
 def validate_workflow_pin(value):
@@ -110,7 +108,11 @@ def get_pinned_workflow_id(profile):
     """Return the validated pinned workflow_id for a profile, or None."""
     if not profile:
         return None
-    raw = profile.get("workflow_id") if isinstance(profile, dict) else getattr(profile, "workflow_id", None)
+    raw = (
+        profile.get("workflow_id")
+        if isinstance(profile, dict)
+        else getattr(profile, "workflow_id", None)
+    )
     try:
         return validate_workflow_pin(raw)
     except WorkflowPinError:

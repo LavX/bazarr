@@ -194,7 +194,10 @@ def detect_release_type_mismatch(
         provider_name = candidate.get("provider_name") or ""
         from provider_hub.traits import is_generated_subtitle_provider
 
-        if provider_name in GENERATED_SUBTITLE_PROVIDERS or is_generated_subtitle_provider(provider_name):
+        if (
+            provider_name in GENERATED_SUBTITLE_PROVIDERS
+            or is_generated_subtitle_provider(provider_name)
+        ):
             continue
 
         release_info = candidate.get("release_info")

@@ -943,7 +943,16 @@ def _is_valid_sync_reference(reference, video_path, media_type, arr_instance_id)
 
 
 def _queue_patch_plugin_action(
-    *, args, action, media_type, media_id, arr_instance_id, subtitles_path, language, hi, forced
+    *,
+    args,
+    action,
+    media_type,
+    media_id,
+    arr_instance_id,
+    subtitles_path,
+    language,
+    hi,
+    forced,
 ):
     import json
     from app.jobs_queue import jobs_queue
@@ -973,10 +982,16 @@ def _queue_patch_plugin_action(
     matched_action = None
     for bucket in ("subtitle_actions", "media_actions"):
         for item in contribs.get(bucket) or ():
-            if (action_id or workflow_id) and item.get("id") == (action_id or workflow_id):
+            if (action_id or workflow_id) and item.get("id") == (
+                action_id or workflow_id
+            ):
                 matched_action = item
                 break
-            if not (action_id or workflow_id) and default_op and item.get("op") == default_op:
+            if (
+                not (action_id or workflow_id)
+                and default_op
+                and item.get("op") == default_op
+            ):
                 matched_action = item
                 break
         if matched_action is not None:

@@ -404,9 +404,12 @@ def update_movies(
                                     stamp_owner(parsed_movie, instance_id)
                                     update_movie(parsed_movie, arr_instance_id)
                                     movies_updated.append(parsed_movie["title"])
-                                    if (
-                                        cached_db_row.get("movie_file_id") != parsed_movie.get("movie_file_id")
-                                        or cached_db_row.get("path") != parsed_movie.get("path")
+                                    if cached_db_row.get(
+                                        "movie_file_id"
+                                    ) != parsed_movie.get(
+                                        "movie_file_id"
+                                    ) or cached_db_row.get("path") != parsed_movie.get(
+                                        "path"
                                     ):
                                         imported_movies_for_plugins.append(parsed_movie)
                             else:
@@ -738,10 +741,11 @@ def update_one_movie(
 
     # Update existing movie in DB
     elif movie and existing_movie:
-        _movie_file_changed = (
-            getattr(existing_movie, "movie_file_id", None) != movie.get("movie_file_id")
-            or getattr(existing_movie, "path", None) != movie.get("path")
-        )
+        _movie_file_changed = getattr(
+            existing_movie, "movie_file_id", None
+        ) != movie.get("movie_file_id") or getattr(
+            existing_movie, "path", None
+        ) != movie.get("path")
         try:
             movie["updated_at_timestamp"] = datetime.now()
             stamp_owner(movie, instance_id)

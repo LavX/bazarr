@@ -51,7 +51,10 @@ def _make_live_row(
                 {
                     "id": "main",
                     "title": "Main",
-                    "fields": fields or [{"key": "note", "type": "text", "label": "Note", "default": ""}],
+                    "fields": fields
+                    or [
+                        {"key": "note", "type": "text", "label": "Note", "default": ""}
+                    ],
                 }
             ],
         },
@@ -108,7 +111,12 @@ class TestKindsAndHostOnlySecrets:
                             "id": "s",
                             "title": "S",
                             "fields": [
-                                {"key": "tok", "type": "text", "label": "Tok", "host_only": True}
+                                {
+                                    "key": "tok",
+                                    "type": "text",
+                                    "label": "Tok",
+                                    "host_only": True,
+                                }
                             ],
                         }
                     ],
@@ -125,7 +133,12 @@ class TestKindsAndHostOnlySecrets:
                         "id": "s",
                         "title": "S",
                         "fields": [
-                            {"key": "hook_sec", "type": "secret", "label": "Hook", "host_only": True},
+                            {
+                                "key": "hook_sec",
+                                "type": "secret",
+                                "label": "Hook",
+                                "host_only": True,
+                            },
                             {"key": "api_key", "type": "secret", "label": "API"},
                         ],
                     }
@@ -137,11 +150,15 @@ class TestKindsAndHostOnlySecrets:
         assert page.fields["hook_sec"].host_only is True
         assert page.fields["api_key"].host_only is False
         ctx = SimpleNamespace(page=page, kind_api="bazarr.extension.v1", plugin_id="ok")
-        out = plugin_host._secrets_for(ctx, {"enabled": True}, {"hook_sec": "topsecret", "api_key": "visible"})
+        out = plugin_host._secrets_for(
+            ctx, {"enabled": True}, {"hook_sec": "topsecret", "api_key": "visible"}
+        )
         assert "hook_sec" not in out
         assert out.get("api_key") == "visible"
 
-    def test_save_plugin_settings_runs_validate_outside_lock_and_handles_conflict(self, monkeypatch):
+    def test_save_plugin_settings_runs_validate_outside_lock_and_handles_conflict(
+        self, monkeypatch
+    ):
         from provider_hub import plugin_host
         from provider_hub.kinds import get_kind
         from provider_hub.settings_schema import parse_settings_page
@@ -155,8 +172,18 @@ class TestKindsAndHostOnlySecrets:
                         "id": "s",
                         "title": "S",
                         "fields": [
-                            {"key": "note", "type": "text", "label": "Note", "default": ""},
-                            {"key": "sec", "type": "secret", "label": "Sec", "host_only": True},
+                            {
+                                "key": "note",
+                                "type": "text",
+                                "label": "Note",
+                                "default": "",
+                            },
+                            {
+                                "key": "sec",
+                                "type": "secret",
+                                "label": "Sec",
+                                "host_only": True,
+                            },
                         ],
                     }
                 ],
@@ -165,7 +192,14 @@ class TestKindsAndHostOnlySecrets:
             kind_api="bazarr.extension.v1",
         )
         row = _make_live_row("ext1", "extension", kind_api="bazarr.extension.v1")
-        ctx = SimpleNamespace(plugin_id="ext1", kind="extension", kind_api="bazarr.extension.v1", name="Ext1", row=row, page=page)
+        ctx = SimpleNamespace(
+            plugin_id="ext1",
+            kind="extension",
+            kind_api="bazarr.extension.v1",
+            name="Ext1",
+            row=row,
+            page=page,
+        )
         stored = {"note": "v0"}
         lock_free_during_validate: list[bool] = []
         saved_calls: list[str] = []
@@ -188,13 +222,25 @@ class TestKindsAndHostOnlySecrets:
 
         ext_kind = get_kind("extension")
         monkeypatch.setattr(ext_kind, "validate_config", fake_validate)
-        monkeypatch.setattr(ext_kind, "on_config_saved", lambda pid: saved_calls.append(pid))
+        monkeypatch.setattr(
+            ext_kind, "on_config_saved", lambda pid: saved_calls.append(pid)
+        )
         monkeypatch.setattr(plugin_host, "context", lambda pid, **kw: ctx)
         monkeypatch.setattr(plugin_host, "load_stored", lambda _ctx: dict(stored))
-        monkeypatch.setattr(plugin_host, "effective_config", lambda _ctx: ({"note": stored.get("note", "")}, {}))
-        monkeypatch.setattr(plugin_host, "write_stored", lambda pid, data: stored.update(data))
+        monkeypatch.setattr(
+            plugin_host,
+            "effective_config",
+            lambda _ctx: ({"note": stored.get("note", "")}, {}),
+        )
+        monkeypatch.setattr(
+            plugin_host, "write_stored", lambda pid, data: stored.update(data)
+        )
         monkeypatch.setattr(plugin_host, "encrypt_secret", lambda v: f"enc:{v}")
-        monkeypatch.setattr(plugin_host, "get_plugin_settings", lambda pid, **kw: {"config": dict(stored)})
+        monkeypatch.setattr(
+            plugin_host,
+            "get_plugin_settings",
+            lambda pid, **kw: {"config": dict(stored)},
+        )
 
         # Secret-only update skips validate_config
         plugin_host.save_plugin_settings("ext1", {"secrets": {"sec": "abc"}})
@@ -209,7 +255,9 @@ class TestKindsAndHostOnlySecrets:
 
         # Live plugin raising 503 (e.g. dependency_unavailable) must NOT save unvalidated settings
         def unavailable_validate(_ctx, _cfg):
-            raise plugin_host.PluginHostError("dep down", code="dependency_unavailable", status_code=503)
+            raise plugin_host.PluginHostError(
+                "dep down", code="dependency_unavailable", status_code=503
+            )
 
         monkeypatch.setattr(ext_kind, "validate_config", unavailable_validate)
         with pytest.raises(plugin_host.PluginHostError) as dep_exc:
@@ -234,7 +282,9 @@ class TestKindsAndHostOnlySecrets:
 
 
 class TestSpilloverAndCapabilities:
-    def test_spillover_validation_rejects_traversal_symlink_and_oversize(self, tmp_path):
+    def test_spillover_validation_rejects_traversal_symlink_and_oversize(
+        self, tmp_path
+    ):
         from provider_hub.capabilities import (
             _SPILLOVER_MAX_BYTES,
             HostTranslationCallError,
@@ -356,7 +406,10 @@ class TestSchedulerAndCron:
             validate_schedule({"type": "interval", "minutes": 14})
         with pytest.raises(ValueError):
             validate_schedule({"type": "interval", "days": 366})
-        assert validate_schedule({"type": "interval", "minutes": 15}) == {"type": "interval", "minutes": 15}
+        assert validate_schedule({"type": "interval", "minutes": 15}) == {
+            "type": "interval",
+            "minutes": 15,
+        }
         assert validate_schedule({"type": "manual"}) == {"type": "manual"}
 
     def test_get_task_list_formats_general_cron_and_exact_interval(self):
@@ -372,8 +425,16 @@ class TestSchedulerAndCron:
         class FakeAPS:
             def get_jobs(self):
                 return [
-                    FakeJob("c1", "Cron General", CronTrigger.from_crontab("*/15 * * * mon-fri")),
-                    FakeJob("c2", "Cron Builtin", CronTrigger(day_of_week="0", hour="4", minute="0", second="0")),
+                    FakeJob(
+                        "c1",
+                        "Cron General",
+                        CronTrigger.from_crontab("*/15 * * * mon-fri"),
+                    ),
+                    FakeJob(
+                        "c2",
+                        "Cron Builtin",
+                        CronTrigger(day_of_week="0", hour="4", minute="0", second="0"),
+                    ),
                     FakeJob("i1", "Hourly", IntervalTrigger(hours=1)),
                 ]
 
@@ -393,8 +454,18 @@ class TestSchedulerAndCron:
         class Store:
             def __init__(self):
                 self.jobs = {
-                    "plugin:p1:stale": SimpleNamespace(id="plugin:p1:stale", name="Old", trigger=IntervalTrigger(hours=1), next_run_time=datetime.now()),
-                    "builtin_sync": SimpleNamespace(id="builtin_sync", name="Sync", trigger=IntervalTrigger(hours=2), next_run_time=datetime(2026, 1, 1, 1, 0)),
+                    "plugin:p1:stale": SimpleNamespace(
+                        id="plugin:p1:stale",
+                        name="Old",
+                        trigger=IntervalTrigger(hours=1),
+                        next_run_time=datetime.now(),
+                    ),
+                    "builtin_sync": SimpleNamespace(
+                        id="builtin_sync",
+                        name="Sync",
+                        trigger=IntervalTrigger(hours=2),
+                        next_run_time=datetime(2026, 1, 1, 1, 0),
+                    ),
                 }
 
             def get_jobs(self):
@@ -416,20 +487,43 @@ class TestSchedulerAndCron:
                     setattr(self.jobs[jid], k, v)
 
         store = Store()
-        monkeypatch.setattr(plugin_host, "load_installations", lambda: {"p1": {"manifest": {"name": "P1"}}})
+        monkeypatch.setattr(
+            plugin_host,
+            "load_installations",
+            lambda: {"p1": {"manifest": {"name": "P1"}}},
+        )
         monkeypatch.setattr(
             contributions,
             "all_contributions",
-            lambda: {"p1": {"tasks": [{"id": "t1", "name": "Sweep", "schedule": {"type": "interval", "minutes": 30}}]}},
+            lambda: {
+                "p1": {
+                    "tasks": [
+                        {
+                            "id": "t1",
+                            "name": "Sweep",
+                            "schedule": {"type": "interval", "minutes": 30},
+                        }
+                    ]
+                }
+            },
         )
-        assert plugin_sched.configure_plugin_jobs(store, timezone.utc, no_tasks=False) is True
+        assert (
+            plugin_sched.configure_plugin_jobs(store, timezone.utc, no_tasks=False)
+            is True
+        )
         assert "plugin:p1:stale" not in store.jobs
         assert "plugin:p1:t1" in store.jobs
         assert store.jobs["builtin_sync"].next_run_time == datetime(2026, 1, 1, 1, 0)
         # Idempotent second call returns False
-        assert plugin_sched.configure_plugin_jobs(store, timezone.utc, no_tasks=False) is False
+        assert (
+            plugin_sched.configure_plugin_jobs(store, timezone.utc, no_tasks=False)
+            is False
+        )
         # no_tasks=True clears next_run_time on plugin job only
-        assert plugin_sched.configure_plugin_jobs(store, timezone.utc, no_tasks=True) is True
+        assert (
+            plugin_sched.configure_plugin_jobs(store, timezone.utc, no_tasks=True)
+            is True
+        )
         assert store.jobs["plugin:p1:t1"].next_run_time is None
         assert store.jobs["builtin_sync"].next_run_time == datetime(2026, 1, 1, 1, 0)
 
@@ -449,7 +543,12 @@ class TestContributionsAndPins:
                         "title": "S",
                         "fields": [
                             {"key": "plain_sec", "type": "secret", "label": "Plain"},
-                            {"key": "webhook_secret", "type": "secret", "label": "Hook", "host_only": True},
+                            {
+                                "key": "webhook_secret",
+                                "type": "secret",
+                                "label": "Hook",
+                                "host_only": True,
+                            },
                         ],
                     }
                 ],
@@ -459,18 +558,31 @@ class TestContributionsAndPins:
         with pytest.raises(ValueError, match="host_only"):
             contributions.validate_contributions(
                 "p1",
-                {"webhooks": [{"id": "w1", "enabled": True, "require_signature": True, "secret_field": "plain_sec"}]},
+                {
+                    "webhooks": [
+                        {
+                            "id": "w1",
+                            "enabled": True,
+                            "require_signature": True,
+                            "secret_field": "plain_sec",
+                        }
+                    ]
+                },
                 page=page,
             )
         with pytest.raises(ValueError, match="unsupported event"):
-            contributions.validate_contributions("p1", {"events": ["bogus_event"]}, page=page)
+            contributions.validate_contributions(
+                "p1", {"events": ["bogus_event"]}, page=page
+            )
 
         ok = contributions.validate_contributions(
             "p1",
             {
                 "webhooks": [{"id": "w1", "enabled": True, "require_signature": True}],
                 "events": [{"event": "subtitle_downloaded", "priority": 50}],
-                "selectable_options": {"fallback_workflow": [{"id": "wf_a", "label": "WF A"}]},
+                "selectable_options": {
+                    "fallback_workflow": [{"id": "wf_a", "label": "WF A"}]
+                },
             },
             page=page,
         )
@@ -480,13 +592,44 @@ class TestContributionsAndPins:
             contributions,
             "all_contributions",
             lambda: {
-                "p1": {"selectable_options": {"fallback_workflow": [{"plugin_id": "p1", "id": "shared", "label": "A", "description": ""}]}},
-                "p2": {"selectable_options": {"fallback_workflow": [{"plugin_id": "p2", "id": "shared", "label": "B", "description": ""}]}},
+                "p1": {
+                    "selectable_options": {
+                        "fallback_workflow": [
+                            {
+                                "plugin_id": "p1",
+                                "id": "shared",
+                                "label": "A",
+                                "description": "",
+                            }
+                        ]
+                    }
+                },
+                "p2": {
+                    "selectable_options": {
+                        "fallback_workflow": [
+                            {
+                                "plugin_id": "p2",
+                                "id": "shared",
+                                "label": "B",
+                                "description": "",
+                            }
+                        ]
+                    }
+                },
             },
         )
-        assert contributions.resolve_selectable_option("fallback_workflow", "shared")[0] == "ambiguous"
-        assert contributions.resolve_selectable_option("fallback_workflow", "p1:shared")[0] == "ok"
-        assert contributions.resolve_selectable_option("fallback_workflow", "missing")[0] == "missing_when_active"
+        assert (
+            contributions.resolve_selectable_option("fallback_workflow", "shared")[0]
+            == "ambiguous"
+        )
+        assert (
+            contributions.resolve_selectable_option("fallback_workflow", "p1:shared")[0]
+            == "ok"
+        )
+        assert (
+            contributions.resolve_selectable_option("fallback_workflow", "missing")[0]
+            == "missing_when_active"
+        )
 
     def test_validate_workflow_pin(self):
         from subtitles.language_profiles import WorkflowPinError, validate_workflow_pin
@@ -494,7 +637,10 @@ class TestContributionsAndPins:
         assert validate_workflow_pin(None) is None
         assert validate_workflow_pin("   ") is None
         assert validate_workflow_pin("transcribe_repair") == "transcribe_repair"
-        assert validate_workflow_pin("workflow:transcribe_repair") == "workflow:transcribe_repair"
+        assert (
+            validate_workflow_pin("workflow:transcribe_repair")
+            == "workflow:transcribe_repair"
+        )
         for bad in ("A", "1bad", "a/b", "a:b:c", "x" * 70, 123):
             with pytest.raises(WorkflowPinError):
                 validate_workflow_pin(bad)
@@ -514,7 +660,9 @@ class TestEventsAndHostOps:
         assert events.emit_plugin_event("subtitle_missing", {"id": 1}) is False
         assert queued == []
 
-        monkeypatch.setattr(contributions, "list_subscribers", lambda ev: [(100, "wf", "workflow")])
+        monkeypatch.setattr(
+            contributions, "list_subscribers", lambda ev: [(100, "wf", "workflow")]
+        )
         token = host_ops._ACTIVE_CALL_STACK.set(("caller",))
         try:
             assert events.emit_plugin_event("subtitle_missing", {"id": 1}) is False
@@ -522,15 +670,18 @@ class TestEventsAndHostOps:
             host_ops._ACTIVE_CALL_STACK.reset(token)
 
         # Strips raw paths and attempted_transcriber_keys paths
-        assert events.emit_plugin_event(
-            "subtitle_missing",
-            {
-                "media_type": "movie",
-                "id": 42,
-                "video_path": "/secret/movie.mkv",
-                "attempted_transcriber_keys": {("/secret/movie.mkv", "eng")},
-            },
-        ) is True
+        assert (
+            events.emit_plugin_event(
+                "subtitle_missing",
+                {
+                    "media_type": "movie",
+                    "id": 42,
+                    "video_path": "/secret/movie.mkv",
+                    "attempted_transcriber_keys": {("/secret/movie.mkv", "eng")},
+                },
+            )
+            is True
+        )
         sent = queued[-1]["kwargs"]["payload"]
         assert "video_path" not in sent
         assert sent["attempted_transcriber_languages"] == ["eng"]
@@ -544,40 +695,57 @@ class TestEventsAndHostOps:
         monkeypatch.setattr(
             events,
             "provider_traits",
-            lambda _p: SimpleNamespace(generated_subtitle=True, skip_auto_translate=True, host_workflow=True),
+            lambda _p: SimpleNamespace(
+                generated_subtitle=True, skip_auto_translate=True, host_workflow=True
+            ),
         )
         queued.clear()
-        assert events.enqueue_post_download_events(
-            media_type="movie",
-            item_id=10,
-            subtitle_path=None,
-            language="en",
-            hi=False,
-            forced=False,
-            provider="custom_wf_prov",
-            percent_score=100.0,
-            is_upgrade=True,
-            is_manual=False,
-            profile_id=1,
-            arr_instance_id=None,
-            expected_file_version="1:2:3:4:5",
-        ) is True
+        assert (
+            events.enqueue_post_download_events(
+                media_type="movie",
+                item_id=10,
+                subtitle_path=None,
+                language="en",
+                hi=False,
+                forced=False,
+                provider="custom_wf_prov",
+                percent_score=100.0,
+                is_upgrade=True,
+                is_manual=False,
+                profile_id=1,
+                arr_instance_id=None,
+                expected_file_version="1:2:3:4:5",
+            )
+            is True
+        )
         assert len(queued) == 1
         assert queued[0]["kwargs"]["plugin_ids"] == ["ai_repair"]
-        assert queued[0]["kwargs"]["events"] == ["subtitle_downloaded", "subtitle_upgraded"]
+        assert queued[0]["kwargs"]["events"] == [
+            "subtitle_downloaded",
+            "subtitle_upgraded",
+        ]
 
     def test_host_plugins_call_guards_recursion_and_video_path(self, monkeypatch):
         from provider_hub import capabilities, host_ops, plugin_host
         from provider_hub.runtime.errors import HostCallError
 
         row = _make_live_row("target_p", "workflow", kind_api="bazarr.workflow.v1")
-        monkeypatch.setattr(plugin_host, "installation", lambda pid: row if pid == "target_p" else None)
+        monkeypatch.setattr(
+            plugin_host, "installation", lambda pid: row if pid == "target_p" else None
+        )
         monkeypatch.setattr(capabilities, "live_trust", lambda pid: True)
-        monkeypatch.setattr(host_ops, "is_installation_active_and_enabled", lambda pid, r: r is not None)
+        monkeypatch.setattr(
+            host_ops, "is_installation_active_and_enabled", lambda pid, r: r is not None
+        )
 
         with pytest.raises(HostCallError, match="Recursive"):
             host_ops.host_plugins_call(
-                {"op": "call", "plugin_id": "self_p", "target_op": "run", "request": {}},
+                {
+                    "op": "call",
+                    "plugin_id": "self_p",
+                    "target_op": "run",
+                    "request": {},
+                },
                 10.0,
                 caller_id="self_p",
             )
@@ -585,7 +753,12 @@ class TestEventsAndHostOps:
         try:
             with pytest.raises(HostCallError, match="depth"):
                 host_ops.host_plugins_call(
-                    {"op": "call", "plugin_id": "target_p", "target_op": "run", "request": {}},
+                    {
+                        "op": "call",
+                        "plugin_id": "target_p",
+                        "target_op": "run",
+                        "request": {},
+                    },
                     10.0,
                     caller_id="c",
                 )
@@ -594,14 +767,24 @@ class TestEventsAndHostOps:
 
         with pytest.raises(HostCallError, match="not callable"):
             host_ops.host_plugins_call(
-                {"op": "call", "plugin_id": "target_p", "target_op": "on_webhook", "request": {}},
+                {
+                    "op": "call",
+                    "plugin_id": "target_p",
+                    "target_op": "on_webhook",
+                    "request": {},
+                },
                 10.0,
                 caller_id="c",
             )
 
         with pytest.raises(HostCallError, match="video_path"):
             host_ops.host_plugins_call(
-                {"op": "call", "plugin_id": "target_p", "target_op": "run", "request": {"video_path": "/etc/passwd"}},
+                {
+                    "op": "call",
+                    "plugin_id": "target_p",
+                    "target_op": "run",
+                    "request": {"video_path": "/etc/passwd"},
+                },
                 10.0,
                 caller_id="c",
             )
@@ -625,17 +808,29 @@ class TestPluginWebhookEndpoint:
 
         client = self._client(monkeypatch)
         # 415 without API key, with Cache-Control: no-store
-        r = client.post("/api/webhooks/plugins/wf/h1", data="x=1", content_type="application/x-www-form-urlencoded")
+        r = client.post(
+            "/api/webhooks/plugins/wf/h1",
+            data="x=1",
+            content_type="application/x-www-form-urlencoded",
+        )
         assert r.status_code == 415
         assert "no-store" in r.headers.get("Cache-Control", "")
 
         # 413 declared content length without API key
-        r = client.post("/api/webhooks/plugins/wf/h1", data=b"{}" * 40000, content_type="application/json")
+        r = client.post(
+            "/api/webhooks/plugins/wf/h1",
+            data=b"{}" * 40000,
+            content_type="application/json",
+        )
         assert r.status_code == 413
         assert "no-store" in r.headers.get("Cache-Control", "")
 
         # 401 when apikey passed in query string
-        r = client.post("/api/webhooks/plugins/wf/h1?apikey=test-api-key", data="{}", content_type="application/json")
+        r = client.post(
+            "/api/webhooks/plugins/wf/h1?apikey=test-api-key",
+            data="{}",
+            content_type="application/json",
+        )
         assert r.status_code == 401
 
         page = parse_settings_page(
@@ -646,7 +841,14 @@ class TestPluginWebhookEndpoint:
                     {
                         "id": "s",
                         "title": "S",
-                        "fields": [{"key": "webhook_secret", "type": "secret", "label": "Secret", "host_only": True}],
+                        "fields": [
+                            {
+                                "key": "webhook_secret",
+                                "type": "secret",
+                                "label": "Secret",
+                                "host_only": True,
+                            }
+                        ],
                     }
                 ],
             },
@@ -654,16 +856,41 @@ class TestPluginWebhookEndpoint:
             kind_api="bazarr.workflow.v1",
         )
         row = _make_live_row("wf", "workflow", kind_api="bazarr.workflow.v1")
-        ctx = SimpleNamespace(plugin_id="wf", kind="workflow", kind_api="bazarr.workflow.v1", page=page, row=row)
-        monkeypatch.setattr(plugin_host, "installation", lambda pid: row if pid == "wf" else None)
-        monkeypatch.setattr("api.webhooks.plugins.is_installation_active_and_enabled", lambda pid, r: True)
+        ctx = SimpleNamespace(
+            plugin_id="wf",
+            kind="workflow",
+            kind_api="bazarr.workflow.v1",
+            page=page,
+            row=row,
+        )
+        monkeypatch.setattr(
+            plugin_host, "installation", lambda pid: row if pid == "wf" else None
+        )
+        monkeypatch.setattr(
+            "api.webhooks.plugins.is_installation_active_and_enabled",
+            lambda pid, r: True,
+        )
         monkeypatch.setattr(
             contributions,
             "get_webhook",
-            lambda pid, hid: {"id": "h1", "enabled": True, "require_signature": True, "secret_field": "webhook_secret", "rate_limit_per_minute": 30} if hid == "h1" else None,
+            lambda pid, hid: (
+                {
+                    "id": "h1",
+                    "enabled": True,
+                    "require_signature": True,
+                    "secret_field": "webhook_secret",
+                    "rate_limit_per_minute": 30,
+                }
+                if hid == "h1"
+                else None
+            ),
         )
         monkeypatch.setattr(plugin_host, "context", lambda pid: ctx)
-        monkeypatch.setattr(plugin_host, "effective_config", lambda _ctx: ({"note": ""}, {"webhook_secret": "s3cr3t"}))
+        monkeypatch.setattr(
+            plugin_host,
+            "effective_config",
+            lambda _ctx: ({"note": ""}, {"webhook_secret": "s3cr3t"}),
+        )
         seen_calls = []
 
         def fake_call(pid, op, params, **kw):
@@ -674,7 +901,12 @@ class TestPluginWebhookEndpoint:
 
         body = json.dumps({"media_type": "movie", "id": 1}).encode("utf-8")
         # Missing signature -> 401
-        r = client.post("/api/webhooks/plugins/wf/h1", data=body, content_type="application/json", headers={"X-API-KEY": "test-api-key"})
+        r = client.post(
+            "/api/webhooks/plugins/wf/h1",
+            data=body,
+            content_type="application/json",
+            headers={"X-API-KEY": "test-api-key"},
+        )
         assert r.status_code == 401
 
         # Valid HMAC -> 202
@@ -688,7 +920,10 @@ class TestPluginWebhookEndpoint:
         assert r.status_code == 202
         assert r.get_json() == {"job_id": 99, "queued": 1}
         assert seen_calls[0][1] == "on_webhook"
-        assert seen_calls[0][2]["request"]["body_sha256"] == hashlib.sha256(body).hexdigest()
+        assert (
+            seen_calls[0][2]["request"]["body_sha256"]
+            == hashlib.sha256(body).hexdigest()
+        )
         assert seen_calls[0][3].get("secrets") is None
 
         # Unknown hook -> 404
@@ -742,12 +977,27 @@ class TestPluginActionsApi:
                     }
                 ],
                 "media_actions": [],
-                "selectable_options": {"fallback_workflow": [{"plugin_id": "pp1", "id": "wf1", "label": "WF1", "description": ""}]},
+                "selectable_options": {
+                    "fallback_workflow": [
+                        {
+                            "plugin_id": "pp1",
+                            "id": "wf1",
+                            "label": "WF1",
+                            "description": "",
+                        }
+                    ]
+                },
             }
         }
         monkeypatch.setattr(contributions, "all_contributions", lambda: contribs)
-        monkeypatch.setattr(contributions, "get_plugin_contributions", lambda pid: contribs.get(pid, contributions.empty_contributions()))
-        monkeypatch.setattr("api.subtitles.plugin_actions.has_enabled_workflow_provider", lambda: False)
+        monkeypatch.setattr(
+            contributions,
+            "get_plugin_contributions",
+            lambda pid: contribs.get(pid, contributions.empty_contributions()),
+        )
+        monkeypatch.setattr(
+            "api.subtitles.plugin_actions.has_enabled_workflow_provider", lambda: False
+        )
 
         r = client.get("/api/subtitles/plugin-actions", headers={"X-API-KEY": "k"})
         assert r.status_code == 200
@@ -755,18 +1005,43 @@ class TestPluginActionsApi:
         assert len(data["subtitle_actions"]) == 1
         assert data["has_workflow_provider"] is False
 
-        row = _make_live_row("pp1", "post_processor", kind_api="bazarr.post_processor.v1")
-        monkeypatch.setattr(plugin_host, "installation", lambda pid: row if pid == "pp1" else None)
-        monkeypatch.setattr("api.subtitles.plugin_actions.is_installation_active_and_enabled", lambda pid, r: True)
-        ctx = SimpleNamespace(plugin_id="pp1", page=SimpleNamespace(fields={}), kind_api="bazarr.post_processor.v1")
+        row = _make_live_row(
+            "pp1", "post_processor", kind_api="bazarr.post_processor.v1"
+        )
+        monkeypatch.setattr(
+            plugin_host, "installation", lambda pid: row if pid == "pp1" else None
+        )
+        monkeypatch.setattr(
+            "api.subtitles.plugin_actions.is_installation_active_and_enabled",
+            lambda pid, r: True,
+        )
+        ctx = SimpleNamespace(
+            plugin_id="pp1",
+            page=SimpleNamespace(fields={}),
+            kind_api="bazarr.post_processor.v1",
+        )
         monkeypatch.setattr(plugin_host, "context", lambda pid: ctx)
         monkeypatch.setattr(plugin_host, "effective_config", lambda _ctx: ({}, {}))
         monkeypatch.setattr(plugin_host, "_secrets_for", lambda *a, **kw: {})
-        monkeypatch.setattr(plugin_host, "call_plugin", lambda pid, op, params, **kw: {"summary": "1 fixed", "diff": [], "content": "hi"})
+        monkeypatch.setattr(
+            plugin_host,
+            "call_plugin",
+            lambda pid, op, params, **kw: {
+                "summary": "1 fixed",
+                "diff": [],
+                "content": "hi",
+            },
+        )
 
         r = client.post(
             "/api/subtitles/plugin-action/preview",
-            json={"plugin_id": "pp1", "action_id": "repair", "content": "hello", "format": "srt", "language": "en"},
+            json={
+                "plugin_id": "pp1",
+                "action_id": "repair",
+                "content": "hello",
+                "format": "srt",
+                "language": "en",
+            },
             headers={"X-API-KEY": "k"},
         )
         assert r.status_code == 200
@@ -775,7 +1050,12 @@ class TestPluginActionsApi:
         # Invalid base64 -> 400
         r = client.post(
             "/api/subtitles/plugin-action/preview",
-            json={"plugin_id": "pp1", "action_id": "repair", "content_b64": "!!!notb64!!!", "format": "srt"},
+            json={
+                "plugin_id": "pp1",
+                "action_id": "repair",
+                "content_b64": "!!!notb64!!!",
+                "format": "srt",
+            },
             headers={"X-API-KEY": "k"},
         )
         assert r.status_code == 400
@@ -850,8 +1130,12 @@ class TestWireTransformMode:
             missing_subtitles=[],
             audio_language=[],
         )
-        monkeypatch.setattr("subtitles.tools.embedded_extract.log_extracted", lambda *a, **kw: None)
-        monkeypatch.setattr("subtitles.tools.embedded_extract.reindex", lambda *a, **kw: None)
+        monkeypatch.setattr(
+            "subtitles.tools.embedded_extract.log_extracted", lambda *a, **kw: None
+        )
+        monkeypatch.setattr(
+            "subtitles.tools.embedded_extract.reindex", lambda *a, **kw: None
+        )
         monkeypatch.setattr("utilities.post_processing.set_chmod", lambda **kw: None)
 
         with pytest.raises(HostCallError, match="changed"):
@@ -891,9 +1175,14 @@ class TestWireTransformMode:
         from provider_hub.runtime.errors import HostCallError
 
         with pytest.raises(HostCallError, match="target_op"):
-            host_jobs_call({"op": "enqueue", "target_op": "on_webhook", "request": {}}, 10.0)
+            host_jobs_call(
+                {"op": "enqueue", "target_op": "on_webhook", "request": {}}, 10.0
+            )
         with pytest.raises(HostCallError, match="video_path"):
-            host_jobs_call({"op": "enqueue", "target_op": "run", "request": {"video_path": "/x"}}, 10.0)
+            host_jobs_call(
+                {"op": "enqueue", "target_op": "run", "request": {"video_path": "/x"}},
+                10.0,
+            )
 
     def test_webhook_disabled_and_rate_limit(self, monkeypatch):
         from api.webhooks.plugins import _BUCKETS, api_ns_webhooks_plugins
@@ -909,21 +1198,63 @@ class TestWireTransformMode:
 
         row = _make_live_row("wf", "workflow", kind_api="bazarr.workflow.v1")
         monkeypatch.setattr(plugin_host, "installation", lambda pid: row)
-        monkeypatch.setattr("api.webhooks.plugins.is_installation_active_and_enabled", lambda pid, r: True)
-        monkeypatch.setattr(contributions, "get_webhook", lambda pid, hid: {"id": hid, "enabled": False})
-        r = client.post("/api/webhooks/plugins/wf/h1", data=b"{}", content_type="application/json", headers={"X-API-KEY": "k"})
+        monkeypatch.setattr(
+            "api.webhooks.plugins.is_installation_active_and_enabled",
+            lambda pid, r: True,
+        )
+        monkeypatch.setattr(
+            contributions, "get_webhook", lambda pid, hid: {"id": hid, "enabled": False}
+        )
+        r = client.post(
+            "/api/webhooks/plugins/wf/h1",
+            data=b"{}",
+            content_type="application/json",
+            headers={"X-API-KEY": "k"},
+        )
         assert r.status_code == 403
 
-        monkeypatch.setattr(contributions, "get_webhook", lambda pid, hid: {"id": hid, "enabled": True, "require_signature": False, "rate_limit_per_minute": 1})
-        monkeypatch.setattr(plugin_host, "context", lambda pid: SimpleNamespace(page=SimpleNamespace(fields={})))
+        monkeypatch.setattr(
+            contributions,
+            "get_webhook",
+            lambda pid, hid: {
+                "id": hid,
+                "enabled": True,
+                "require_signature": False,
+                "rate_limit_per_minute": 1,
+            },
+        )
+        monkeypatch.setattr(
+            plugin_host,
+            "context",
+            lambda pid: SimpleNamespace(page=SimpleNamespace(fields={})),
+        )
         monkeypatch.setattr(plugin_host, "effective_config", lambda _c: ({}, {}))
-        monkeypatch.setattr(plugin_host, "call_plugin", lambda *a, **kw: {"status": 200, "body": {"ok": True}})
-        assert client.post("/api/webhooks/plugins/wf/h1", data=b"{}", content_type="application/json", headers={"X-API-KEY": "k"}).status_code == 200
-        limited = client.post("/api/webhooks/plugins/wf/h1", data=b"{}", content_type="application/json", headers={"X-API-KEY": "k"})
+        monkeypatch.setattr(
+            plugin_host,
+            "call_plugin",
+            lambda *a, **kw: {"status": 200, "body": {"ok": True}},
+        )
+        assert (
+            client.post(
+                "/api/webhooks/plugins/wf/h1",
+                data=b"{}",
+                content_type="application/json",
+                headers={"X-API-KEY": "k"},
+            ).status_code
+            == 200
+        )
+        limited = client.post(
+            "/api/webhooks/plugins/wf/h1",
+            data=b"{}",
+            content_type="application/json",
+            headers={"X-API-KEY": "k"},
+        )
         assert limited.status_code == 429
         assert "Retry-After" in limited.headers
 
-    def test_worker_session_suspends_heartbeat_during_host_call_and_cancels_on_fail(self):
+    def test_worker_session_suspends_heartbeat_during_host_call_and_cancels_on_fail(
+        self,
+    ):
         from provider_hub.runtime.session import SessionLimits, WorkerSession, _Request
 
         sess = object.__new__(WorkerSession)
@@ -986,7 +1317,9 @@ class TestWireTransformMode:
 
 
 class TestReviewRegressions:
-    def test_b1_host_jobs_rejects_underscore_keys_and_ignores_host_subtitle_path(self, tmp_path, monkeypatch):
+    def test_b1_host_jobs_rejects_underscore_keys_and_ignores_host_subtitle_path(
+        self, tmp_path, monkeypatch
+    ):
         from app.jobs_queue import JobFailed
         from provider_hub import host_ops, plugin_host
         from provider_hub.runtime.errors import HostCallError
@@ -1006,29 +1339,63 @@ class TestReviewRegressions:
         assert exc.value.code == "invalid"
 
         # Even if queued directly, _host_subtitle_path in request_payload is stripped/ignored.
-        monkeypatch.setattr(plugin_host, "installation", lambda pid: _make_live_row(pid, "post_processor", kind_api="bazarr.post_processor.v1"))
-        monkeypatch.setattr(plugin_host, "context", lambda pid: SimpleNamespace(page=SimpleNamespace(fields={}, origin_field=None, field_visible=lambda *a: False)))
+        monkeypatch.setattr(
+            plugin_host,
+            "installation",
+            lambda pid: _make_live_row(
+                pid, "post_processor", kind_api="bazarr.post_processor.v1"
+            ),
+        )
+        monkeypatch.setattr(
+            plugin_host,
+            "context",
+            lambda pid: SimpleNamespace(
+                page=SimpleNamespace(
+                    fields={}, origin_field=None, field_visible=lambda *a: False
+                )
+            ),
+        )
         monkeypatch.setattr(plugin_host, "effective_config", lambda ctx: ({}, {}))
-        monkeypatch.setattr(host_ops, "is_installation_active_and_enabled", lambda pid, r: True)
+        monkeypatch.setattr(
+            host_ops, "is_installation_active_and_enabled", lambda pid, r: True
+        )
         monkeypatch.setattr(
             host_ops,
             "resolve_media_target",
             lambda t: host_ops.ResolvedTarget(
-                media_type="movie", item_id=1, arr_instance_id=None, video_path=str(tmp_path / "m.mkv"),
-                db_path="/m.mkv", title="M", year=2024, profile_id=1, series_id=None, scene_name=None,
-                raw_subtitles=[], missing_subtitles=[], audio_language=[],
+                media_type="movie",
+                item_id=1,
+                arr_instance_id=None,
+                video_path=str(tmp_path / "m.mkv"),
+                db_path="/m.mkv",
+                title="M",
+                year=2024,
+                profile_id=1,
+                series_id=None,
+                scene_name=None,
+                raw_subtitles=[],
+                missing_subtitles=[],
+                audio_language=[],
             ),
         )
         with pytest.raises(JobFailed):
             host_ops.run_queued_plugin_job(
                 "evil",
                 "process",
-                {"target": {"media_type": "movie", "id": 1}, "_host_subtitle_path": str(secret_file), "subtitle_ref": {"language": "en"}},
+                {
+                    "target": {"media_type": "movie", "id": 1},
+                    "_host_subtitle_path": str(secret_file),
+                    "subtitle_ref": {"language": "en"},
+                },
             )
         assert secret_file.read_text(encoding="utf-8") == "DO_NOT_READ"
 
     def test_b2_spillover_rejects_nan_and_replaces_symlink_atomically(self, tmp_path):
-        from provider_hub.capabilities import HostTranslationCallError, _read_spillover_json, _write_spillover_json
+        from provider_hub.capabilities import (
+            HostTranslationCallError,
+            _read_spillover_json,
+            _write_spillover_json,
+        )
 
         with pytest.raises(HostTranslationCallError):
             _write_spillover_json(tmp_path, "nan.json", {"x": float("nan")})
@@ -1045,7 +1412,9 @@ class TestReviewRegressions:
         assert json.loads(outside.read_text(encoding="utf-8")) == {"orig": True}
         assert _read_spillover_json(tmp_path, "out.json") == {"ok": 1}
 
-    def test_b4_run_plugin_task_binds_cleanly_in_add_job_from_function(self, monkeypatch):
+    def test_b4_run_plugin_task_binds_cleanly_in_add_job_from_function(
+        self, monkeypatch
+    ):
         import inspect
         from app.jobs_queue import jobs_queue
         from provider_hub.hooks import scheduler as plugin_scheduler
@@ -1060,7 +1429,9 @@ class TestReviewRegressions:
             captured["name"] = job_name
 
         monkeypatch.setattr(jobs_queue, "add_job_from_function", fake_add_job)
-        plugin_scheduler.run_plugin_task("workflow", "nightly", "Nightly sweep", wait_for_completion=False)
+        plugin_scheduler.run_plugin_task(
+            "workflow", "nightly", "Nightly sweep", wait_for_completion=False
+        )
         assert captured["bound"]["plugin_id"] == "workflow"
         assert captured["bound"]["task_id"] == "nightly"
         assert captured["name"] == "Nightly sweep"
@@ -1070,21 +1441,36 @@ class TestReviewRegressions:
         from subtitles.tools.translate.runtime import dispatch, wire
 
         fake_conn = SimpleNamespace(
-            id=7, instance_id=1, backend_type="openrouter", model="base-model",
-            plugin_id="ai_translator", enabled=True, price_input_per_million=0.0, price_output_per_million=0.0,
+            id=7,
+            instance_id=1,
+            backend_type="openrouter",
+            model="base-model",
+            plugin_id="ai_translator",
+            enabled=True,
+            price_input_per_million=0.0,
+            price_output_per_million=0.0,
         )
 
         # Verify tight budget excludes mismatched override unless resolved (0, 0).
         disp = object.__new__(dispatch.Dispatcher)
-        disp.resolve_model_pricing = lambda c, m: (0.0, 0.0) if m.endswith(":free") else (1.0, 2.0)
+        disp.resolve_model_pricing = lambda c, m: (
+            (0.0, 0.0) if m.endswith(":free") else (1.0, 2.0)
+        )
         disp.limits = lambda: SimpleNamespace(month_cap=10.0, job_cap=None)
         disp.routing = SimpleNamespace(pop_start=lambda *a: None)
-        disp._languages = lambda s: (SimpleNamespace(code="en"), SimpleNamespace(code="en"))
+        disp._languages = lambda s: (
+            SimpleNamespace(code="en"),
+            SimpleNamespace(code="en"),
+        )
         disp._candidates = lambda *a, **kw: [fake_conn]
         disp._job_budget = lambda *a: SimpleNamespace(status=dispatch.MONTH_SPENT)
         spec_paid = dispatch.JobSpec(
-            source_key="s", target_key="t", lines=["hi"], source_language="en",
-            target_language="en", model_override="  paid-model ",
+            source_key="s",
+            target_key="t",
+            lines=["hi"],
+            source_language="en",
+            target_language="en",
+            model_override="  paid-model ",
         )
         with pytest.raises(dispatch.AttemptFailure) as cap_exc:
             disp._run_plugin(
@@ -1104,7 +1490,11 @@ class TestReviewRegressions:
         class _StopAfterBuild(RuntimeError):
             pass
 
-        monkeypatch.setattr(wire, "connection_wire", lambda conn, settings: {"id": conn.id, "settings": dict(settings)})
+        monkeypatch.setattr(
+            wire,
+            "connection_wire",
+            lambda conn, settings: {"id": conn.id, "settings": dict(settings)},
+        )
 
         def fake_build_request(**kw):
             built_req.update(kw)
@@ -1114,7 +1504,9 @@ class TestReviewRegressions:
         disp_attempt = object.__new__(dispatch.Dispatcher)
         disp_attempt.resolve_model_pricing = lambda c, m: (1.5, 4.5)
         disp_attempt.limits = lambda: SimpleNamespace(month_cap=10.0, job_cap=None)
-        disp_attempt.store = SimpleNamespace(settings_of=lambda obj: {"model": "base-model"} if obj is fake_conn else {})
+        disp_attempt.store = SimpleNamespace(
+            settings_of=lambda obj: {"model": "base-model"} if obj is fake_conn else {}
+        )
         disp_attempt.session = None
         disp_attempt.clock = lambda: 0.0
         disp_attempt.monotonic = lambda: 0.0
@@ -1147,16 +1539,32 @@ class TestReviewRegressions:
 
         class FakeDispatcher:
             def __init__(self, resolve_model_pricing=None):
-                captured_prices["val"] = resolve_model_pricing(fake_conn, "openrouter/model-x")
+                captured_prices["val"] = resolve_model_pricing(
+                    fake_conn, "openrouter/model-x"
+                )
 
             def run(self, spec):
-                return SimpleNamespace(kind="ok", lines=["fixed"], model="openrouter/model-x", partial_error=None, complete=None)
+                return SimpleNamespace(
+                    kind="ok",
+                    lines=["fixed"],
+                    model="openrouter/model-x",
+                    partial_error=None,
+                    complete=None,
+                )
 
-        monkeypatch.setattr("subtitles.tools.translate.runtime.dispatch.Dispatcher", FakeDispatcher)
+        monkeypatch.setattr(
+            "subtitles.tools.translate.runtime.dispatch.Dispatcher", FakeDispatcher
+        )
         monkeypatch.setattr(
             "subtitles.tools.translate.runtime.settings_service.TranslatorSettingsService.options",
             lambda self, iid, bt, field, saved: {
-                "items": [{"id": "openrouter/model-x", "prompt_price": 0.15, "completion_price": 0.6}]
+                "items": [
+                    {
+                        "id": "openrouter/model-x",
+                        "prompt_price": 0.15,
+                        "completion_price": 0.6,
+                    }
+                ]
             },
         )
         monkeypatch.setattr(
@@ -1164,22 +1572,43 @@ class TestReviewRegressions:
             lambda self, conn: {"model": "base-model"},
         )
         reply = capabilities.host_ai_transform_call(
-            {"op": "transform_lines", "lines": ["raw"], "language": "en", "system_prompt": "Fix", "model_override": "openrouter/model-x"},
+            {
+                "op": "transform_lines",
+                "lines": ["raw"],
+                "language": "en",
+                "system_prompt": "Fix",
+                "model_override": "openrouter/model-x",
+            },
             timeout=10.0,
         )
         assert captured_prices["val"] == (0.15, 0.6)
         assert reply["lines"] == ["fixed"]
 
-    def test_b6_content_file_rejected_without_temp_dir_and_staged_in_call_plugin(self, tmp_path, monkeypatch):
+    def test_b6_content_file_rejected_without_temp_dir_and_staged_in_call_plugin(
+        self, tmp_path, monkeypatch
+    ):
         from provider_hub import capabilities, host_ops, plugin_host
         from provider_hub.runtime.errors import HostCallError
 
-        monkeypatch.setattr(plugin_host, "installation", lambda pid: _make_live_row(pid, "post_processor", kind_api="bazarr.post_processor.v1"))
-        monkeypatch.setattr(host_ops, "is_installation_active_and_enabled", lambda pid, r: True)
+        monkeypatch.setattr(
+            plugin_host,
+            "installation",
+            lambda pid: _make_live_row(
+                pid, "post_processor", kind_api="bazarr.post_processor.v1"
+            ),
+        )
+        monkeypatch.setattr(
+            host_ops, "is_installation_active_and_enabled", lambda pid, r: True
+        )
         monkeypatch.setattr(capabilities, "live_trust", lambda pid: True)
         with pytest.raises(HostCallError) as exc:
             host_ops.host_plugins_call(
-                {"op": "call", "plugin_id": "ai_repair", "target_op": "process", "request": {"content_file": "x.json"}},
+                {
+                    "op": "call",
+                    "plugin_id": "ai_repair",
+                    "target_op": "process",
+                    "request": {"content_file": "x.json"},
+                },
                 timeout=5.0,
                 caller_id="workflow",
                 call_temp_dir=None,
@@ -1187,7 +1616,10 @@ class TestReviewRegressions:
         assert exc.value.code == "invalid"
 
     def test_b7_async_provider_pool_propagates_search_context(self):
-        from provider_hub.capabilities import current_search_context, host_search_context
+        from provider_hub.capabilities import (
+            current_search_context,
+            host_search_context,
+        )
         from subliminal_patch.core import SZAsyncProviderPool
 
         seen = []
@@ -1197,7 +1629,9 @@ class TestReviewRegressions:
                 self.providers = ["p1", "p2"]
                 self.max_workers = 2
 
-            def list_subtitles_provider(self, provider, video, languages, discard_on_failure=True):
+            def list_subtitles_provider(
+                self, provider, video, languages, discard_on_failure=True
+            ):
                 ctx = current_search_context()
                 seen.append((provider, ctx.get("pinned_workflow_id") if ctx else None))
                 return provider, []
@@ -1235,15 +1669,29 @@ class TestReviewRegressions:
                 pass
 
         resolved = plugin_host.ResolvedWorker(
-            plugin_id="wf", interpreter=tmp_path / "py", bundle=tmp_path, entry="m:C",
-            manifest={"kind_api": "bazarr.workflow.v1"}, kind="workflow",
+            plugin_id="wf",
+            interpreter=tmp_path / "py",
+            bundle=tmp_path,
+            entry="m:C",
+            manifest={"kind_api": "bazarr.workflow.v1"},
+            kind="workflow",
         )
         monkeypatch.setattr(plugin_host, "require_worker", lambda pid: resolved)
-        monkeypatch.setattr(plugin_host, "plugin_dirs", lambda pid: (tmp_path / "run", tmp_path / "data"))
+        monkeypatch.setattr(
+            plugin_host,
+            "plugin_dirs",
+            lambda pid: (tmp_path / "run", tmp_path / "data"),
+        )
         monkeypatch.setattr(plugin_host, "call_ports", lambda **kw: ())
         monkeypatch.setattr(rt_pool, "launcher_spawn", lambda fn, **kw: fn)
         monkeypatch.setattr(rt_session, "WorkerSession", FakeSession)
-        plugin_host.call_plugin("wf", "run", {"request": {}}, secrets={"api_key": "leak"}, apply_grants=False)
+        plugin_host.call_plugin(
+            "wf",
+            "run",
+            {"request": {}},
+            secrets={"api_key": "leak"},
+            apply_grants=False,
+        )
         assert submitted["secrets"] is None
 
     def test_i3_non_ascii_webhook_signature_returns_false_not_typeerror(self):
@@ -1252,7 +1700,24 @@ class TestReviewRegressions:
         from provider_hub.settings_schema import parse_settings_page
 
         page = parse_settings_page(
-            {"slug": "p", "title": "P", "sections": [{"id": "s", "title": "S", "fields": [{"key": "ws", "type": "secret", "label": "S", "host_only": True}]}]},
+            {
+                "slug": "p",
+                "title": "P",
+                "sections": [
+                    {
+                        "id": "s",
+                        "title": "S",
+                        "fields": [
+                            {
+                                "key": "ws",
+                                "type": "secret",
+                                "label": "S",
+                                "host_only": True,
+                            }
+                        ],
+                    }
+                ],
+            },
             plugin_id="p",
             kind_api="bazarr.extension.v1",
         )
@@ -1263,12 +1728,18 @@ class TestReviewRegressions:
 
     def test_i6_transcriber_attempt_key_normalizes_alpha2_and_auto(self, tmp_path):
         import os as _os
-        from provider_hub.capabilities import transcriber_attempt_key, was_transcriber_attempted
+        from provider_hub.capabilities import (
+            transcriber_attempt_key,
+            was_transcriber_attempted,
+        )
 
         vid = str(tmp_path / "ep.mkv")
         assert transcriber_attempt_key(vid, "en") == (_os.path.realpath(vid), "eng")
         attempted = {transcriber_attempt_key(vid, "auto")}
-        assert was_transcriber_attempted(attempted, vid, SimpleNamespace(alpha3="hun")) is True
+        assert (
+            was_transcriber_attempted(attempted, vid, SimpleNamespace(alpha3="hun"))
+            is True
+        )
 
     def test_i7_and_x1_pinned_workflow_owner_and_match_ambiguity(self, monkeypatch):
         from provider_hub import capabilities, contributions, host_ops, plugin_host
@@ -1278,22 +1749,52 @@ class TestReviewRegressions:
             contributions,
             "all_contributions",
             lambda: {
-                "wf_a": {"selectable_options": {"fallback_workflow": [{"id": "shared", "label": "S", "plugin_id": "wf_a"}, {"id": "only_a", "label": "A", "plugin_id": "wf_a"}]}},
-                "wf_b": {"selectable_options": {"fallback_workflow": [{"id": "shared", "label": "S", "plugin_id": "wf_b"}]}},
+                "wf_a": {
+                    "selectable_options": {
+                        "fallback_workflow": [
+                            {"id": "shared", "label": "S", "plugin_id": "wf_a"},
+                            {"id": "only_a", "label": "A", "plugin_id": "wf_a"},
+                        ]
+                    }
+                },
+                "wf_b": {
+                    "selectable_options": {
+                        "fallback_workflow": [
+                            {"id": "shared", "label": "S", "plugin_id": "wf_b"}
+                        ]
+                    }
+                },
             },
         )
         with pytest.raises(HostCallError):
-            host_ops._check_pinned_workflow_allowed("wf_b", {"workflow_id": "only_a"}, "only_a")
+            host_ops._check_pinned_workflow_allowed(
+                "wf_b", {"workflow_id": "only_a"}, "only_a"
+            )
         with pytest.raises(HostCallError):
-            host_ops._check_pinned_workflow_allowed("wf_a", {"workflow_id": "ghost"}, "ghost")
-        host_ops._check_pinned_workflow_allowed("wf_a", {"workflow_id": "only_a"}, "only_a")
+            host_ops._check_pinned_workflow_allowed(
+                "wf_a", {"workflow_id": "ghost"}, "ghost"
+            )
+        host_ops._check_pinned_workflow_allowed(
+            "wf_a", {"workflow_id": "only_a"}, "only_a"
+        )
 
-        monkeypatch.setattr(plugin_host, "installation", lambda pid: _make_live_row(pid, "workflow", kind_api="bazarr.workflow.v1"))
-        monkeypatch.setattr(host_ops, "is_installation_active_and_enabled", lambda pid, r: True)
+        monkeypatch.setattr(
+            plugin_host,
+            "installation",
+            lambda pid: _make_live_row(pid, "workflow", kind_api="bazarr.workflow.v1"),
+        )
+        monkeypatch.setattr(
+            host_ops, "is_installation_active_and_enabled", lambda pid, r: True
+        )
         monkeypatch.setattr(capabilities, "live_trust", lambda pid: True)
         with capabilities.host_search_context(pinned_workflow_id="shared"):
             res = host_ops.host_plugins_call(
-                {"op": "call", "plugin_id": "wf_a", "target_op": "match", "request": {}},
+                {
+                    "op": "call",
+                    "plugin_id": "wf_a",
+                    "target_op": "match",
+                    "request": {},
+                },
                 timeout=5.0,
                 caller_id="workflow_provider",
             )
@@ -1302,28 +1803,51 @@ class TestReviewRegressions:
                 "ambiguous": True,
                 "pinned_workflow_id": "shared",
                 "is_upgrade": False,
-                "search_context": {"is_upgrade": False, "profile_id": None, "pinned_workflow_id": "shared"},
+                "search_context": {
+                    "is_upgrade": False,
+                    "profile_id": None,
+                    "pinned_workflow_id": "shared",
+                },
             }
         with capabilities.host_search_context(pinned_workflow_id="only_a"):
             wrong_owner = host_ops.host_plugins_call(
-                {"op": "call", "plugin_id": "wf_b", "target_op": "match", "request": {}},
+                {
+                    "op": "call",
+                    "plugin_id": "wf_b",
+                    "target_op": "match",
+                    "request": {},
+                },
                 timeout=5.0,
                 caller_id="workflow_provider",
             )
             assert wrong_owner["candidates"] == []
             assert wrong_owner["pinned_workflow_id"] == "only_a"
         with pytest.raises(HostCallError):
-            host_ops._check_pinned_workflow_allowed("wf_a", {"workflow_id": "manual_only"}, "wf_a:manual_only")
+            host_ops._check_pinned_workflow_allowed(
+                "wf_a", {"workflow_id": "manual_only"}, "wf_a:manual_only"
+            )
 
-    def test_transcribe_reads_content_b64_and_output_language(self, tmp_path, monkeypatch):
+    def test_transcribe_reads_content_b64_and_output_language(
+        self, tmp_path, monkeypatch
+    ):
         from provider_hub import host_ops
 
         vid = tmp_path / "ep.mkv"
         vid.write_bytes(b"video")
         rt = host_ops.ResolvedTarget(
-            media_type="episode", item_id=1, arr_instance_id=None, video_path=str(vid), db_path=str(vid),
-            title="Ep", year=2024, profile_id=1, series_id=1, scene_name=None,
-            raw_subtitles=[], missing_subtitles=[], audio_language=["eng"],
+            media_type="episode",
+            item_id=1,
+            arr_instance_id=None,
+            video_path=str(vid),
+            db_path=str(vid),
+            title="Ep",
+            year=2024,
+            profile_id=1,
+            series_id=1,
+            scene_name=None,
+            raw_subtitles=[],
+            missing_subtitles=[],
+            audio_language=["eng"],
         )
         monkeypatch.setattr(host_ops, "resolve_media_target", lambda t: rt)
         import base64 as _b64
@@ -1331,10 +1855,18 @@ class TestReviewRegressions:
         srt = "1\n00:00:01,000 --> 00:00:02,000\nHello\n"
         monkeypatch.setattr(
             "subtitles.whisper_runtime.transcribe_video",
-            lambda *a, **kw: {"content_b64": _b64.b64encode(srt.encode()).decode("ascii"), "output_language": "en", "format": "srt"},
+            lambda *a, **kw: {
+                "content_b64": _b64.b64encode(srt.encode()).decode("ascii"),
+                "output_language": "en",
+                "format": "srt",
+            },
         )
         out = host_ops.host_subtitles_call(
-            {"op": "transcribe", "target": {"media_type": "episode", "id": 1}, "target_language": "en"},
+            {
+                "op": "transcribe",
+                "target": {"media_type": "episode", "id": 1},
+                "target_language": "en",
+            },
             timeout=10.0,
         )
         assert _b64.b64decode(out["content_b64"]).decode() == srt
@@ -1356,7 +1888,12 @@ class TestReviewRegressions:
         from subtitles.tools.subsync_engines import regular_subtitle_version
 
         ver = events.serialize_file_version(regular_subtitle_version(str(sub)))
-        events._deliver_post_download_job(["subtitle_downloaded"], {"file_version": ver}, ["p1", "p2"], subtitle_path=str(sub))
+        events._deliver_post_download_job(
+            ["subtitle_downloaded"],
+            {"file_version": ver},
+            ["p1", "p2"],
+            subtitle_path=str(sub),
+        )
         assert called == ["p1"]
 
     def test_i17_contributions_fail_closed_and_cache_only_check(self, monkeypatch):
@@ -1364,43 +1901,97 @@ class TestReviewRegressions:
 
         with pytest.raises(ValueError):
             contributions.validate_contributions(
-                "p", {"webhooks": [{"id": "default", "enabled": True, "require_signature": True}]}, page=None
+                "p",
+                {
+                    "webhooks": [
+                        {"id": "default", "enabled": True, "require_signature": True}
+                    ]
+                },
+                page=None,
             )
         contributions.invalidate()
-        monkeypatch.setattr(contributions, "list_subscribers", lambda ev: (_ for _ in ()).throw(AssertionError("should not spawn")))
+        monkeypatch.setattr(
+            contributions,
+            "list_subscribers",
+            lambda ev: (_ for _ in ()).throw(AssertionError("should not spawn")),
+        )
         assert contributions.has_cached_subscribers("subtitle_downloaded") is False
 
-    def test_i18_find_indexed_subtitle_requires_matching_language_and_version(self, monkeypatch):
+    def test_i18_find_indexed_subtitle_requires_matching_language_and_version(
+        self, monkeypatch
+    ):
         from provider_hub import host_ops
         from provider_hub.runtime.errors import HostCallError
 
         rt = host_ops.ResolvedTarget(
-            media_type="movie", item_id=1, arr_instance_id=None, video_path="/m.mkv", db_path="/m.mkv",
-            title="M", year=2024, profile_id=1, series_id=None, scene_name=None,
-            raw_subtitles=[], missing_subtitles=[], audio_language=[],
+            media_type="movie",
+            item_id=1,
+            arr_instance_id=None,
+            video_path="/m.mkv",
+            db_path="/m.mkv",
+            title="M",
+            year=2024,
+            profile_id=1,
+            series_id=None,
+            scene_name=None,
+            raw_subtitles=[],
+            missing_subtitles=[],
+            audio_language=[],
         )
         monkeypatch.setattr(
             host_ops,
             "_subtitle_entries",
             lambda _rt: [
-                ({"language": "fr", "hi": False, "forced": False, "embedded": False, "file_version": "1:2:3:4:5"}, "/m.fr.srt"),
-                ({"language": "en", "hi": False, "forced": False, "embedded": False, "file_version": "9:9:9:9:9"}, "/m.en.srt"),
+                (
+                    {
+                        "language": "fr",
+                        "hi": False,
+                        "forced": False,
+                        "embedded": False,
+                        "file_version": "1:2:3:4:5",
+                    },
+                    "/m.fr.srt",
+                ),
+                (
+                    {
+                        "language": "en",
+                        "hi": False,
+                        "forced": False,
+                        "embedded": False,
+                        "file_version": "9:9:9:9:9",
+                    },
+                    "/m.en.srt",
+                ),
             ],
         )
         with pytest.raises(HostCallError) as exc:
-            host_ops._find_indexed_subtitle(rt, {"language": "en", "file_version": "1:2:3:4:5"})
+            host_ops._find_indexed_subtitle(
+                rt, {"language": "en", "file_version": "1:2:3:4:5"}
+            )
         assert exc.value.code == "conflict"
 
-    def test_v1_inline_over_512k_and_v2_spillover_over_512k(self, tmp_path, monkeypatch):
+    def test_v1_inline_over_512k_and_v2_spillover_over_512k(
+        self, tmp_path, monkeypatch
+    ):
         from provider_hub import capabilities, host_ops, plugin_host
 
         big_b64 = "A" * (capabilities._SPILLOVER_INLINE_LIMIT + 1024)
-        monkeypatch.setattr(plugin_host, "installation", lambda pid: _make_live_row(pid, "workflow", kind_api="bazarr.workflow.v1"))
-        monkeypatch.setattr(plugin_host, "context", lambda pid: SimpleNamespace(page=None))
+        monkeypatch.setattr(
+            plugin_host,
+            "installation",
+            lambda pid: _make_live_row(pid, "workflow", kind_api="bazarr.workflow.v1"),
+        )
+        monkeypatch.setattr(
+            plugin_host, "context", lambda pid: SimpleNamespace(page=None)
+        )
         monkeypatch.setattr(plugin_host, "effective_config", lambda ctx: ({}, {}))
-        monkeypatch.setattr(host_ops, "is_installation_active_and_enabled", lambda pid, r: True)
+        monkeypatch.setattr(
+            host_ops, "is_installation_active_and_enabled", lambda pid, r: True
+        )
         monkeypatch.setattr(capabilities, "live_trust", lambda pid: True)
-        monkeypatch.setattr(plugin_host, "call_plugin", lambda *a, **kw: {"content_b64": big_b64})
+        monkeypatch.setattr(
+            plugin_host, "call_plugin", lambda *a, **kw: {"content_b64": big_b64}
+        )
 
         # v1 provider worker (call_temp_dir=None, 16 MiB inline reply pipe): stays inline.
         v1_res = host_ops.host_plugins_call(
@@ -1419,9 +2010,13 @@ class TestReviewRegressions:
             call_temp_dir=tmp_path,
         )
         assert "content_b64" not in v2_res
-        assert capabilities._read_spillover_json(tmp_path, v2_res["content_file"]) == {"content_b64": big_b64}
+        assert capabilities._read_spillover_json(tmp_path, v2_res["content_file"]) == {
+            "content_b64": big_b64
+        }
 
-    def test_save_copy_suffix_preserves_original_and_checks_version(self, tmp_path, monkeypatch):
+    def test_save_copy_suffix_preserves_original_and_checks_version(
+        self, tmp_path, monkeypatch
+    ):
         from app.get_args import args
         from provider_hub import host_ops
         from provider_hub.runtime.errors import HostCallError
@@ -1434,30 +2029,62 @@ class TestReviewRegressions:
         orig.write_text("original", encoding="utf-8")
         ver = host_ops._serialize_version(regular_subtitle_version(str(orig)))
         rt = host_ops.ResolvedTarget(
-            media_type="movie", item_id=1, arr_instance_id=None, video_path=str(vid), db_path=str(vid),
-            title="Movie", year=2024, profile_id=1, series_id=None, scene_name=None,
-            raw_subtitles=[], missing_subtitles=[], audio_language=[],
+            media_type="movie",
+            item_id=1,
+            arr_instance_id=None,
+            video_path=str(vid),
+            db_path=str(vid),
+            title="Movie",
+            year=2024,
+            profile_id=1,
+            series_id=None,
+            scene_name=None,
+            raw_subtitles=[],
+            missing_subtitles=[],
+            audio_language=[],
         )
-        monkeypatch.setattr("subtitles.tools.embedded_extract.reindex", lambda *a, **kw: None)
-        monkeypatch.setattr("subtitles.tools.embedded_extract.log_extracted", lambda *a, **kw: None)
+        monkeypatch.setattr(
+            "subtitles.tools.embedded_extract.reindex", lambda *a, **kw: None
+        )
+        monkeypatch.setattr(
+            "subtitles.tools.embedded_extract.log_extracted", lambda *a, **kw: None
+        )
         dest, _ = host_ops._write_subtitle_atomically(
-            rt, content=b"repaired", language="en", hi=False, forced=False, fmt="srt",
-            expected_file_version=ver, create_backup=False, destination_override=str(orig),
+            rt,
+            content=b"repaired",
+            language="en",
+            hi=False,
+            forced=False,
+            fmt="srt",
+            expected_file_version=ver,
+            create_backup=False,
+            destination_override=str(orig),
             save_copy_suffix="repaired",
         )
         assert dest.endswith("Movie.repaired.en.srt")
         assert orig.read_text(encoding="utf-8") == "original"
-        assert (tmp_path / "Movie.repaired.en.srt").read_text(encoding="utf-8") == "repaired"
+        assert (tmp_path / "Movie.repaired.en.srt").read_text(
+            encoding="utf-8"
+        ) == "repaired"
 
         with pytest.raises(HostCallError) as exc:
             host_ops._write_subtitle_atomically(
-                rt, content=b"repaired2", language="en", hi=False, forced=False, fmt="srt",
-                expected_file_version="0:0:0:0:0", create_backup=False, destination_override=str(orig),
+                rt,
+                content=b"repaired2",
+                language="en",
+                hi=False,
+                forced=False,
+                fmt="srt",
+                expected_file_version="0:0:0:0:0",
+                create_backup=False,
+                destination_override=str(orig),
                 save_copy_suffix="repaired",
             )
         assert exc.value.code == "conflict"
 
-    def test_delta_regressions_spillover_bundle_false_jid_hi_suffix_and_uncapped_override(self, tmp_path, monkeypatch):
+    def test_delta_regressions_spillover_bundle_false_jid_hi_suffix_and_uncapped_override(
+        self, tmp_path, monkeypatch
+    ):
         from app.get_args import args
         from app.jobs_queue import jobs_queue
         from provider_hub import capabilities, host_ops, plugin_host
@@ -1466,11 +2093,27 @@ class TestReviewRegressions:
 
         # 1. Both content_b64 and srt_b64 > 512 KiB packed into ONE content_file for v2 caller; settings-less plugin (404 context) works.
         chunk = "A" * (capabilities._SPILLOVER_INLINE_LIMIT + 512)
-        monkeypatch.setattr(plugin_host, "installation", lambda pid: _make_live_row(pid, "workflow", kind_api="bazarr.workflow.v1"))
-        monkeypatch.setattr(plugin_host, "context", lambda pid: (_ for _ in ()).throw(plugin_host.PluginHostError("no settings", status_code=404)))
-        monkeypatch.setattr(host_ops, "is_installation_active_and_enabled", lambda pid, r: True)
+        monkeypatch.setattr(
+            plugin_host,
+            "installation",
+            lambda pid: _make_live_row(pid, "workflow", kind_api="bazarr.workflow.v1"),
+        )
+        monkeypatch.setattr(
+            plugin_host,
+            "context",
+            lambda pid: (_ for _ in ()).throw(
+                plugin_host.PluginHostError("no settings", status_code=404)
+            ),
+        )
+        monkeypatch.setattr(
+            host_ops, "is_installation_active_and_enabled", lambda pid, r: True
+        )
         monkeypatch.setattr(capabilities, "live_trust", lambda pid: True)
-        monkeypatch.setattr(plugin_host, "call_plugin", lambda *a, **kw: {"content_b64": chunk, "srt_b64": chunk})
+        monkeypatch.setattr(
+            plugin_host,
+            "call_plugin",
+            lambda *a, **kw: {"content_b64": chunk, "srt_b64": chunk},
+        )
         v2 = host_ops.host_plugins_call(
             {"op": "call", "plugin_id": "wf", "target_op": "run", "request": {}},
             timeout=5.0,
@@ -1478,11 +2121,18 @@ class TestReviewRegressions:
             call_temp_dir=tmp_path,
         )
         assert "content_b64" not in v2 and "srt_b64" not in v2
-        assert capabilities._read_spillover_json(tmp_path, v2["content_file"]) == {"content_b64": chunk, "srt_b64": chunk}
+        assert capabilities._read_spillover_json(tmp_path, v2["content_file"]) == {
+            "content_b64": chunk,
+            "srt_b64": chunk,
+        }
 
         # Combined > 16 MiB rejected for v1 inline caller.
         huge = "B" * (10 * 1024 * 1024)
-        monkeypatch.setattr(plugin_host, "call_plugin", lambda *a, **kw: {"content_b64": huge, "srt_b64": huge})
+        monkeypatch.setattr(
+            plugin_host,
+            "call_plugin",
+            lambda *a, **kw: {"content_b64": huge, "srt_b64": huge},
+        )
         with pytest.raises(HostCallError) as size_exc:
             host_ops.host_plugins_call(
                 {"op": "call", "plugin_id": "wf", "target_op": "run", "request": {}},
@@ -1495,7 +2145,11 @@ class TestReviewRegressions:
         # 2. Duplicate feed_jobs_pending_queue returning False does not consume a slot.
         monkeypatch.setattr(jobs_queue, "feed_jobs_pending_queue", lambda **kw: False)
         host_ops._ENQUEUED_BY_PLUGIN.pop("dup_plugin", None)
-        host_ops.host_jobs_call({"op": "enqueue", "target_op": "run", "request": {}}, timeout=5.0, caller_id="dup_plugin")
+        host_ops.host_jobs_call(
+            {"op": "enqueue", "target_op": "run", "request": {}},
+            timeout=5.0,
+            caller_id="dup_plugin",
+        )
         assert host_ops._ENQUEUED_BY_PLUGIN.get("dup_plugin") == set()
 
         # 3. keep_original_and_save_copy preserves trailing .en.hi tokens.
@@ -1505,43 +2159,97 @@ class TestReviewRegressions:
         orig = tmp_path / "Show.en.hi.srt"
         orig.write_text("orig", encoding="utf-8")
         rt = host_ops.ResolvedTarget(
-            media_type="episode", item_id=1, arr_instance_id=None, video_path=str(vid), db_path=str(vid),
-            title="Show", year=2024, profile_id=1, series_id=1, scene_name=None,
-            raw_subtitles=[], missing_subtitles=[], audio_language=[],
+            media_type="episode",
+            item_id=1,
+            arr_instance_id=None,
+            video_path=str(vid),
+            db_path=str(vid),
+            title="Show",
+            year=2024,
+            profile_id=1,
+            series_id=1,
+            scene_name=None,
+            raw_subtitles=[],
+            missing_subtitles=[],
+            audio_language=[],
         )
-        monkeypatch.setattr("subtitles.tools.embedded_extract.reindex", lambda *a, **kw: None)
-        monkeypatch.setattr("subtitles.tools.embedded_extract.log_extracted", lambda *a, **kw: None)
+        monkeypatch.setattr(
+            "subtitles.tools.embedded_extract.reindex", lambda *a, **kw: None
+        )
+        monkeypatch.setattr(
+            "subtitles.tools.embedded_extract.log_extracted", lambda *a, **kw: None
+        )
         dest, _ = host_ops._write_subtitle_atomically(
-            rt, content=b"rep", language="en", hi=True, forced=False, fmt="srt",
-            expected_file_version=None, create_backup=False, destination_override=str(orig),
+            rt,
+            content=b"rep",
+            language="en",
+            hi=True,
+            forced=False,
+            fmt="srt",
+            expected_file_version=None,
+            create_backup=False,
+            destination_override=str(orig),
             save_copy_suffix="repaired",
         )
         assert dest.endswith("Show.repaired.en.hi.srt")
 
-        # 4. Uncapped unresolved model_override pops price keys instead of setting None.
+        # 4. Uncapped unresolved model_override preserves base connection price keys (so open() never sees None or fails requires_price).
         built = {}
 
         class _Stop(RuntimeError):
             pass
 
-        fake_conn = SimpleNamespace(id=9, instance_id=1, backend_type="custom", model="base", plugin_id="ai_translator")
-        monkeypatch.setattr(wire, "connection_wire", lambda c, s: {"id": c.id, "settings": dict(s)})
-        monkeypatch.setattr(wire, "build_request", lambda **kw: (built.update(kw), (_ for _ in ()).throw(_Stop())))
+        fake_conn = SimpleNamespace(
+            id=9,
+            instance_id=1,
+            backend_type="custom",
+            model="base",
+            plugin_id="ai_translator",
+        )
+        monkeypatch.setattr(
+            wire, "connection_wire", lambda c, s: {"id": c.id, "settings": dict(s)}
+        )
+        monkeypatch.setattr(
+            wire,
+            "build_request",
+            lambda **kw: (built.update(kw), (_ for _ in ()).throw(_Stop())),
+        )
         d = object.__new__(dispatch.Dispatcher)
         d.resolve_model_pricing = lambda c, m: None
         d.limits = lambda: SimpleNamespace(month_cap=None, job_cap=None)
-        d.store = SimpleNamespace(settings_of=lambda o: {"model": "base", "price_input_per_million": 3.0, "price_output_per_million": 15.0} if o is fake_conn else {})
+        d.store = SimpleNamespace(
+            settings_of=lambda o: (
+                {
+                    "model": "base",
+                    "price_input_per_million": 3.0,
+                    "price_output_per_million": 15.0,
+                }
+                if o is fake_conn
+                else {}
+            )
+        )
         d.session = None
         d.clock = lambda: 0.0
         d.monotonic = lambda: 0.0
         d.plugins = lambda pid: SimpleNamespace(plugin_id=pid, name="AI")
         d._remaining_budget = lambda *a: None
         d._secrets = lambda *a: {}
-        spec = dispatch.JobSpec(source_key="s", target_key="t", lines=["hi"], source_language="en", target_language="en", model_override="custom-uncapped")
+        spec = dispatch.JobSpec(
+            source_key="s",
+            target_key="t",
+            lines=["hi"],
+            source_language="en",
+            target_language="en",
+            model_override="custom-uncapped",
+        )
         with pytest.raises(_Stop):
             d._attempt(
                 spec,
-                SimpleNamespace(ledger_id=1, job_id=None, watch=SimpleNamespace(activity=lambda: None)),
+                SimpleNamespace(
+                    ledger_id=1,
+                    job_id=None,
+                    watch=SimpleNamespace(activity=lambda: None),
+                ),
                 SimpleNamespace(finished_batches=lambda lid: {}),
                 None,
                 SimpleNamespace(id=1),
@@ -1550,8 +2258,7 @@ class TestReviewRegressions:
                 SimpleNamespace(code="en"),
                 SimpleNamespace(code="en"),
             )
-        assert "price_input_per_million" not in built["connection"]["settings"]
-        assert "price_output_per_million" not in built["connection"]["settings"]
-
-
-
+        assert built["connection"]["settings"]["price_input_per_million"] == 3.0
+        assert built["connection"]["settings"]["price_output_per_million"] == 15.0
+        assert built["connection"]["settings"]["model"] == "base"
+        assert built["model_override"] == "custom-uncapped"

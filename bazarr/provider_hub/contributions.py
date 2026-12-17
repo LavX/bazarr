@@ -68,7 +68,9 @@ def _check_slug(value: Any, label: str) -> str:
     return value
 
 
-def _check_str(value: Any, label: str, *, max_len: int = 256, allow_empty: bool = False) -> str:
+def _check_str(
+    value: Any, label: str, *, max_len: int = 256, allow_empty: bool = False
+) -> str:
     if not isinstance(value, str) or len(value) > max_len or "\x00" in value:
         raise ValueError(f"{label} must be a string up to {max_len} characters")
     cleaned = value.strip()
@@ -77,7 +79,13 @@ def _check_str(value: Any, label: str, *, max_len: int = 256, allow_empty: bool 
     return cleaned
 
 
-def _check_str_list(value: Any, label: str, *, allowed: frozenset[str] | None = None, max_items: int = 64) -> list[str]:
+def _check_str_list(
+    value: Any,
+    label: str,
+    *,
+    allowed: frozenset[str] | None = None,
+    max_items: int = 64,
+) -> list[str]:
     if value is None:
         return []
     if not isinstance(value, list) or len(value) > max_items:
@@ -138,7 +146,9 @@ def validate_contributions(
             parsed.append(entry)
         return parsed
 
-    def _parse_action(item: Any, idx: int, seen: set[str], *, subtitle: bool) -> dict[str, Any]:
+    def _parse_action(
+        item: Any, idx: int, seen: set[str], *, subtitle: bool
+    ) -> dict[str, Any]:
         if not isinstance(item, Mapping):
             raise ValueError(f"action[{idx}] must be an object")
         aid = _check_slug(item.get("id"), f"action[{idx}].id")
@@ -146,7 +156,12 @@ def validate_contributions(
             raise ValueError(f"duplicate action id '{aid}'")
         seen.add(aid)
         label = _check_str(item.get("label"), f"action[{idx}].label", max_len=128)
-        desc = _check_str(item.get("description") or "", f"action[{idx}].description", max_len=512, allow_empty=True)
+        desc = _check_str(
+            item.get("description") or "",
+            f"action[{idx}].description",
+            max_len=512,
+            allow_empty=True,
+        )
         op = item.get("op") or ("process" if subtitle else "run")
         if not isinstance(op, str) or not _OP_RE.match(op):
             raise ValueError(f"action[{idx}].op is invalid")
@@ -156,19 +171,34 @@ def validate_contributions(
             "label": label,
             "description": desc,
             "op": op,
-            "media_types": _check_str_list(item.get("media_types"), f"action[{idx}].media_types", allowed=MEDIA_TYPES) or sorted(MEDIA_TYPES),
-            "requires_existing_subtitle": bool(item.get("requires_existing_subtitle", subtitle)),
-            "group": _check_str(item.get("group") or ("Plugin Tools" if subtitle else "Workflows"), f"action[{idx}].group", max_len=64),
+            "media_types": _check_str_list(
+                item.get("media_types"),
+                f"action[{idx}].media_types",
+                allowed=MEDIA_TYPES,
+            )
+            or sorted(MEDIA_TYPES),
+            "requires_existing_subtitle": bool(
+                item.get("requires_existing_subtitle", subtitle)
+            ),
+            "group": _check_str(
+                item.get("group") or ("Plugin Tools" if subtitle else "Workflows"),
+                f"action[{idx}].group",
+                max_len=64,
+            ),
         }
         if subtitle:
             entry["supports_preview"] = bool(item.get("supports_preview", False))
-            entry["formats"] = _check_str_list(item.get("formats"), f"action[{idx}].formats")
+            entry["formats"] = _check_str_list(
+                item.get("formats"), f"action[{idx}].formats"
+            )
             profiles = item.get("profiles")
             if isinstance(profiles, list):
                 entry["profiles"] = [
                     {
                         "id": _check_str(p.get("id"), "profile.id", max_len=64),
-                        "label": _check_str(p.get("label") or p.get("id"), "profile.label", max_len=128),
+                        "label": _check_str(
+                            p.get("label") or p.get("id"), "profile.label", max_len=128
+                        ),
                     }
                     for p in profiles[:64]
                     if isinstance(p, Mapping) and p.get("id")
@@ -194,8 +224,15 @@ def validate_contributions(
         elif isinstance(item, Mapping):
             event_name = item.get("event")
             raw_prio = item.get("priority", 100)
-            if isinstance(raw_prio, bool) or not isinstance(raw_prio, int) or raw_prio < -1000 or raw_prio > 10000:
-                raise ValueError(f"events[{idx}].priority must be an integer between -1000 and 10000")
+            if (
+                isinstance(raw_prio, bool)
+                or not isinstance(raw_prio, int)
+                or raw_prio < -1000
+                or raw_prio > 10000
+            ):
+                raise ValueError(
+                    f"events[{idx}].priority must be an integer between -1000 and 10000"
+                )
             priority = raw_prio
         else:
             raise ValueError(f"events[{idx}] must be a string or object")
@@ -215,7 +252,11 @@ def validate_contributions(
         seen.add(hid)
         enabled = bool(item.get("enabled", False))
         require_sig = bool(item.get("require_signature", False))
-        secret_field = _check_str(item.get("secret_field") or "webhook_secret", f"webhooks[{idx}].secret_field", max_len=64)
+        secret_field = _check_str(
+            item.get("secret_field") or "webhook_secret",
+            f"webhooks[{idx}].secret_field",
+            max_len=64,
+        )
         if require_sig:
             if page is None:
                 raise ValueError(
@@ -227,8 +268,15 @@ def validate_contributions(
                     f"webhook '{hid}' require_signature requires '{secret_field}' to be a host_only secret field"
                 )
         rate_limit = item.get("rate_limit_per_minute", 30)
-        if isinstance(rate_limit, bool) or not isinstance(rate_limit, int) or rate_limit < 1 or rate_limit > 120:
-            raise ValueError(f"webhooks[{idx}].rate_limit_per_minute must be between 1 and 120")
+        if (
+            isinstance(rate_limit, bool)
+            or not isinstance(rate_limit, int)
+            or rate_limit < 1
+            or rate_limit > 120
+        ):
+            raise ValueError(
+                f"webhooks[{idx}].rate_limit_per_minute must be between 1 and 120"
+            )
         return {
             "plugin_id": plugin_id,
             "id": hid,
@@ -238,8 +286,16 @@ def validate_contributions(
             "rate_limit_per_minute": rate_limit,
         }
 
-    result["subtitle_actions"] = _handle_list("subtitle_actions", _MAX_ACTIONS, lambda i, n, s: _parse_action(i, n, s, subtitle=True))
-    result["media_actions"] = _handle_list("media_actions", _MAX_ACTIONS, lambda i, n, s: _parse_action(i, n, s, subtitle=False))
+    result["subtitle_actions"] = _handle_list(
+        "subtitle_actions",
+        _MAX_ACTIONS,
+        lambda i, n, s: _parse_action(i, n, s, subtitle=True),
+    )
+    result["media_actions"] = _handle_list(
+        "media_actions",
+        _MAX_ACTIONS,
+        lambda i, n, s: _parse_action(i, n, s, subtitle=False),
+    )
     result["tasks"] = _handle_list("tasks", _MAX_TASKS, _parse_task)
     result["events"] = _handle_list("events", _MAX_EVENTS, _parse_event)
     result["webhooks"] = _handle_list("webhooks", _MAX_WEBHOOKS, _parse_webhook)
@@ -251,7 +307,11 @@ def validate_contributions(
                 raise ValueError("contributions.selectable_options must be an object")
         else:
             for slot, entries in raw_opts.items():
-                if not isinstance(slot, str) or not _SLOT_RE.match(slot) or not isinstance(entries, list):
+                if (
+                    not isinstance(slot, str)
+                    or not _SLOT_RE.match(slot)
+                    or not isinstance(entries, list)
+                ):
                     if not skip_invalid:
                         raise ValueError(f"invalid selectable_options slot '{slot}'")
                     continue
@@ -261,16 +321,34 @@ def validate_contributions(
                     if not isinstance(entry, Mapping):
                         continue
                     try:
-                        oid = _check_slug(entry.get("id"), f"selectable_options.{slot}.id")
-                        label = _check_str(entry.get("label") or oid, f"selectable_options.{slot}.label", max_len=128)
-                        desc = _check_str(entry.get("description") or "", f"selectable_options.{slot}.description", max_len=256, allow_empty=True)
+                        oid = _check_slug(
+                            entry.get("id"), f"selectable_options.{slot}.id"
+                        )
+                        label = _check_str(
+                            entry.get("label") or oid,
+                            f"selectable_options.{slot}.label",
+                            max_len=128,
+                        )
+                        desc = _check_str(
+                            entry.get("description") or "",
+                            f"selectable_options.{slot}.description",
+                            max_len=256,
+                            allow_empty=True,
+                        )
                     except ValueError:
                         if not skip_invalid:
                             raise
                         continue
                     if oid not in seen_opt:
                         seen_opt.add(oid)
-                        slot_list.append({"plugin_id": plugin_id, "id": oid, "label": label, "description": desc})
+                        slot_list.append(
+                            {
+                                "plugin_id": plugin_id,
+                                "id": oid,
+                                "label": label,
+                                "description": desc,
+                            }
+                        )
                 if slot_list:
                     result["selectable_options"][slot] = slot_list
 
@@ -291,7 +369,9 @@ def get_plugin_contributions(plugin_id: str) -> dict[str, Any]:
         if cached is not None:
             return cached
     row = plugin_host.installation(plugin_id)
-    if not is_installation_active_and_enabled(plugin_id, row) or not _supports_contributions(row or {}):
+    if not is_installation_active_and_enabled(
+        plugin_id, row
+    ) or not _supports_contributions(row or {}):
         return empty_contributions()
     try:
         ctx, cfg, _ = plugin_host.optional_context_config(plugin_id)
@@ -311,7 +391,9 @@ def get_plugin_contributions(plugin_id: str) -> dict[str, Any]:
             skip_invalid=True,
         )
     except Exception:
-        logger.warning("Could not load contributions from plugin %s", plugin_id, exc_info=True)
+        logger.warning(
+            "Could not load contributions from plugin %s", plugin_id, exc_info=True
+        )
         return empty_contributions()
     with _LOCK:
         _CACHE[plugin_id] = normalized
@@ -323,7 +405,9 @@ def all_contributions() -> dict[str, dict[str, Any]]:
     out: dict[str, dict[str, Any]] = {}
     for plugin_id in sorted(installations):
         row = installations[plugin_id]
-        if is_installation_active_and_enabled(plugin_id, row) and _supports_contributions(row):
+        if is_installation_active_and_enabled(
+            plugin_id, row
+        ) and _supports_contributions(row):
             out[plugin_id] = get_plugin_contributions(plugin_id)
     return out
 
@@ -347,7 +431,10 @@ def list_subscribers(event_type: str) -> list[tuple[int, str, str]]:
     installations = plugin_host.load_installations()
     subs: list[tuple[int, str, str]] = []
     for plugin_id, row in installations.items():
-        if not (is_installation_active_and_enabled(plugin_id, row) and _supports_contributions(row)):
+        if not (
+            is_installation_active_and_enabled(plugin_id, row)
+            and _supports_contributions(row)
+        ):
             continue
         contribs = get_plugin_contributions(plugin_id)
         for ev in contribs.get("events") or ():
@@ -366,9 +453,7 @@ def get_webhook(plugin_id: str, hook_id: str) -> dict[str, Any] | None:
     return None
 
 
-def resolve_selectable_option(
-    slot: str, value: str
-) -> tuple[str, str]:
+def resolve_selectable_option(slot: str, value: str) -> tuple[str, str]:
     """Validate a bare slug or ``<plugin_id>:<id>`` against active plugins for ``slot``."""
     status, reason, _owner = resolve_selectable_option_owner(slot, value)
     return (status, reason)
@@ -379,19 +464,25 @@ def resolve_selectable_option_owner(
 ) -> tuple[str, str, str | None]:
     """Like ``resolve_selectable_option``, also returning the owning plugin ID when resolved."""
     all_c = all_contributions()
-    providers = [pid for pid, c in all_c.items() if slot in (c.get("selectable_options") or {})]
+    providers = [
+        pid for pid, c in all_c.items() if slot in (c.get("selectable_options") or {})
+    ]
     if not providers:
         return ("missing_no_plugins", "", None)
     if ":" in value:
         target_pid, target_id = value.split(":", 1)
-        opts = (all_c.get(target_pid) or {}).get("selectable_options", {}).get(slot) or []
+        opts = (all_c.get(target_pid) or {}).get("selectable_options", {}).get(
+            slot
+        ) or []
         if any(o["id"] == target_id for o in opts):
             return ("ok", "", target_pid)
         return ("missing_when_active", f"'{value}' is not an active option.", None)
     matches = [
         pid
         for pid in providers
-        if any(o["id"] == value for o in all_c[pid]["selectable_options"].get(slot) or [])
+        if any(
+            o["id"] == value for o in all_c[pid]["selectable_options"].get(slot) or []
+        )
     ]
     if len(matches) == 1:
         return ("ok", "", matches[0])

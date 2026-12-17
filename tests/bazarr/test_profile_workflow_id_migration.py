@@ -57,19 +57,33 @@ def _exercise(connection):
     cols = {c["name"]: c for c in sa.inspect(connection).get_columns(TABLE)}
     assert "workflow_id" in cols
     assert cols["workflow_id"]["nullable"] is True
-    assert connection.execute(sa.text(f"SELECT workflow_id FROM {TABLE} WHERE profileId = 1")).scalar() is None
-    connection.execute(sa.text(f"UPDATE {TABLE} SET workflow_id = 'wf_a' WHERE profileId = 1"))
+    assert (
+        connection.execute(
+            sa.text(f"SELECT workflow_id FROM {TABLE} WHERE profileId = 1")
+        ).scalar()
+        is None
+    )
+    connection.execute(
+        sa.text(f"UPDATE {TABLE} SET workflow_id = 'wf_a' WHERE profileId = 1")
+    )
 
     with Operations.context(ctx):
         mig.downgrade()
         mig.downgrade()  # idempotent
     cols_after_down = {c["name"] for c in sa.inspect(connection).get_columns(TABLE)}
     assert "workflow_id" not in cols_after_down
-    assert connection.execute(sa.text(f"SELECT name FROM {TABLE} WHERE profileId = 1")).scalar() == "Default"
+    assert (
+        connection.execute(
+            sa.text(f"SELECT name FROM {TABLE} WHERE profileId = 1")
+        ).scalar()
+        == "Default"
+    )
 
     with Operations.context(ctx):
         mig.upgrade()
-    assert "workflow_id" in {c["name"] for c in sa.inspect(connection).get_columns(TABLE)}
+    assert "workflow_id" in {
+        c["name"] for c in sa.inspect(connection).get_columns(TABLE)
+    }
 
 
 def test_single_alembic_head():
@@ -81,7 +95,11 @@ def test_single_alembic_head():
             continue
         tree = ast.parse(path.read_text(encoding="utf-8"))
         for node in tree.body:
-            if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+            if (
+                isinstance(node, ast.Assign)
+                and len(node.targets) == 1
+                and isinstance(node.targets[0], ast.Name)
+            ):
                 name = node.targets[0].id
                 if name == "revision":
                     revs.add(ast.literal_eval(node.value))
@@ -114,8 +132,16 @@ def test_fresh_column_matches_migration(tmp_path):
             _create_base_table(conn)
             with Operations.context(MigrationContext.configure(conn)):
                 _migration().upgrade()
-        f_col = next(c for c in sa.inspect(fresh).get_columns(TABLE) if c["name"] == "workflow_id")
-        m_col = next(c for c in sa.inspect(migrated).get_columns(TABLE) if c["name"] == "workflow_id")
+        f_col = next(
+            c
+            for c in sa.inspect(fresh).get_columns(TABLE)
+            if c["name"] == "workflow_id"
+        )
+        m_col = next(
+            c
+            for c in sa.inspect(migrated).get_columns(TABLE)
+            if c["name"] == "workflow_id"
+        )
         assert str(f_col["type"]) == str(m_col["type"])
         assert bool(f_col["nullable"]) == bool(m_col["nullable"])
     finally:

@@ -794,10 +794,11 @@ def sync_one_episode(
 
     # Update existing episodes in DB
     elif episode and existing_episode:
-        _single_file_changed = (
-            getattr(existing_episode, "episode_file_id", None) != episode.get("episode_file_id")
-            or getattr(existing_episode, "path", None) != episode.get("path")
-        )
+        _single_file_changed = getattr(
+            existing_episode, "episode_file_id", None
+        ) != episode.get("episode_file_id") or getattr(
+            existing_episode, "path", None
+        ) != episode.get("path")
         try:
             episode["updated_at_timestamp"] = datetime.now()
             stamp_owner(episode, owner_instance_id)

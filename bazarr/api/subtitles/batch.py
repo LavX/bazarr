@@ -90,11 +90,19 @@ class BatchOperation(Resource):
             "engine_id": fields.Integer(
                 description="Translate only: the id of one engine with no back ends to run every job on"
             ),
-            "plugin_id": fields.String(description="Plugin ID for plugin batch actions"),
-            "action_id": fields.String(description="Action ID for plugin batch actions"),
-            "workflow_id": fields.String(description="Workflow ID for workflow batch actions"),
+            "plugin_id": fields.String(
+                description="Plugin ID for plugin batch actions"
+            ),
+            "action_id": fields.String(
+                description="Action ID for plugin batch actions"
+            ),
+            "workflow_id": fields.String(
+                description="Workflow ID for workflow batch actions"
+            ),
             "params": fields.Raw(description="Optional plugin parameter object"),
-            "target_language": fields.String(description="Optional target language for workflow actions"),
+            "target_language": fields.String(
+                description="Optional target language for workflow actions"
+            ),
         },
     )
 
@@ -211,7 +219,9 @@ class BatchOperation(Resource):
             opts = raw_opts if isinstance(raw_opts, dict) else {}
             if not str(opts.get("plugin_id") or "").strip():
                 return {"error": "options.plugin_id is required."}, 400
-            if opts.get("params") is not None and not isinstance(opts.get("params"), dict):
+            if opts.get("params") is not None and not isinstance(
+                opts.get("params"), dict
+            ):
                 return {"error": "options.params must be an object."}, 400
 
         # Use Sportarr off leaves the instance rows enabled, so the Sports

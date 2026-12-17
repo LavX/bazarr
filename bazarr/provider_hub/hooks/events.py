@@ -45,13 +45,17 @@ def _call_subscriber(
     try:
         ctx, cfg, secrets = plugin_host.optional_context_config(plugin_id)
     except Exception:
-        logger.debug("Skipping event delivery to unavailable plugin %s", plugin_id, exc_info=True)
+        logger.debug(
+            "Skipping event delivery to unavailable plugin %s", plugin_id, exc_info=True
+        )
         return True
 
     manifest = row.get("manifest") if isinstance(row, Mapping) else {}
     perms = manifest.get("permissions") if isinstance(manifest, Mapping) else ()
     allow_network = isinstance(perms, list) and "network" in perms
-    call_secrets = plugin_host._secrets_for(ctx, cfg, secrets) if ctx is not None else None
+    call_secrets = (
+        plugin_host._secrets_for(ctx, cfg, secrets) if ctx is not None else None
+    )
 
     def _is_cancelled() -> bool:
         if job_id is None:
@@ -185,7 +189,11 @@ def emit_plugin_event(event_type: str, payload: Mapping[str, Any]) -> bool:
                 clean_payload["source_version"] = serialize_file_version(
                     subtitle_source_version(str(video_path))
                 )
-            if clean_payload.get("target") is None and clean_payload.get("id") is None and clean_payload.get("media_type"):
+            if (
+                clean_payload.get("target") is None
+                and clean_payload.get("id") is None
+                and clean_payload.get("media_type")
+            ):
                 resolved = host_ops.resolve_target_by_path(
                     str(clean_payload["media_type"]),
                     str(video_path),
@@ -195,7 +203,11 @@ def emit_plugin_event(event_type: str, payload: Mapping[str, Any]) -> bool:
                     clean_payload["target"] = resolved
                     clean_payload["id"] = resolved["id"]
                     clean_payload["arr_instance_id"] = resolved["arr_instance_id"]
-        if clean_payload.get("target") is None and clean_payload.get("id") is not None and clean_payload.get("media_type"):
+        if (
+            clean_payload.get("target") is None
+            and clean_payload.get("id") is not None
+            and clean_payload.get("media_type")
+        ):
             mtype = str(clean_payload["media_type"])
             clean_payload["target"] = {
                 "media_type": "episode" if mtype == "series" else mtype,
@@ -240,7 +252,11 @@ def enqueue_post_download_events(
 ) -> bool:
     """Queue one sequential async job running all matching post-download subscribers."""
     try:
-        events = ["subtitle_downloaded", "subtitle_upgraded"] if is_upgrade else ["subtitle_downloaded"]
+        events = (
+            ["subtitle_downloaded", "subtitle_upgraded"]
+            if is_upgrade
+            else ["subtitle_downloaded"]
+        )
         merged: dict[str, tuple[int, str]] = {}
         for ev in events:
             for prio, pid, kind in contributions.list_subscribers(ev):
@@ -307,7 +323,11 @@ def enqueue_post_download_events(
             "file_version": file_ver,
             "source_version": source_version,
         }
-        filename = os.path.basename(subtitle_path) if subtitle_path else f"{normalized_media}:{item_id}"
+        filename = (
+            os.path.basename(subtitle_path)
+            if subtitle_path
+            else f"{normalized_media}:{item_id}"
+        )
         from app.jobs_queue import jobs_queue
 
         jobs_queue.feed_jobs_pending_queue(

@@ -44,7 +44,9 @@ def _validate_cron_expression(expression: str) -> CronTrigger:
     if not expr or len(expr) > 256 or "\x00" in expr:
         raise ValueError("cron expression must be a non-empty 5-field crontab string")
     if len(expr.split()) != 5:
-        raise ValueError("cron expression must have exactly 5 whitespace-separated fields")
+        raise ValueError(
+            "cron expression must have exactly 5 whitespace-separated fields"
+        )
     try:
         trigger = CronTrigger.from_crontab(expr)
     except (TypeError, ValueError) as exc:
@@ -62,7 +64,9 @@ def _validate_cron_expression(expression: str) -> CronTrigger:
     minute_f = trigger.fields[6]
 
     ref = datetime(2024, 1, 1, 0, 0)
-    minutes = [m for m in range(60) if _cron_field_matches(minute_f, ref.replace(minute=m))]
+    minutes = [
+        m for m in range(60) if _cron_field_matches(minute_f, ref.replace(minute=m))
+    ]
     if not minutes:
         raise ValueError(f"cron expression '{expr}' matches no minutes")
     for prev_m, next_m in zip(minutes, minutes[1:]):
@@ -72,7 +76,9 @@ def _validate_cron_expression(expression: str) -> CronTrigger:
             )
 
     if minutes[0] + 60 - minutes[-1] < MIN_INTERVAL_MINUTES:
-        hours = [h for h in range(24) if _cron_field_matches(hour_f, ref.replace(hour=h))]
+        hours = [
+            h for h in range(24) if _cron_field_matches(hour_f, ref.replace(hour=h))
+        ]
         if not hours:
             raise ValueError(f"cron expression '{expr}' matches no hours")
         for prev_h, next_h in zip(hours, hours[1:]):
@@ -116,13 +122,17 @@ def validate_schedule(schedule: Any) -> dict[str, Any]:
             if schedule.get(k) is not None
         }
         if len(units) != 1:
-            raise ValueError("interval schedule must set exactly one of minutes, hours, or days")
+            raise ValueError(
+                "interval schedule must set exactly one of minutes, hours, or days"
+            )
         unit, raw_val = next(iter(units.items()))
         if isinstance(raw_val, bool) or not isinstance(raw_val, int) or raw_val <= 0:
             raise ValueError(f"interval.{unit} must be a positive integer")
         delta = timedelta(**{unit: raw_val})
         if delta < timedelta(minutes=MIN_INTERVAL_MINUTES):
-            raise ValueError(f"interval must be at least {MIN_INTERVAL_MINUTES} minutes")
+            raise ValueError(
+                f"interval must be at least {MIN_INTERVAL_MINUTES} minutes"
+            )
         if delta > timedelta(days=MAX_INTERVAL_DAYS):
             raise ValueError(f"interval must be at most {MAX_INTERVAL_DAYS} days")
         return {"type": "interval", unit: raw_val}
@@ -197,7 +207,9 @@ def run_plugin_task(
     manifest = row.get("manifest") if isinstance(row, Mapping) else {}
     perms = manifest.get("permissions") if isinstance(manifest, Mapping) else ()
     allow_network = isinstance(perms, list) and "network" in perms
-    call_secrets = plugin_host._secrets_for(ctx, cfg, secrets) if ctx is not None else None
+    call_secrets = (
+        plugin_host._secrets_for(ctx, cfg, secrets) if ctx is not None else None
+    )
 
     def _on_progress(event: dict[str, Any]) -> None:
         if not isinstance(event, Mapping):
@@ -261,18 +273,30 @@ def configure_plugin_jobs(
         row = installations.get(plugin_id) or {}
         manifest = row.get("manifest") if isinstance(row, Mapping) else {}
         plugin_name = str(
-            (manifest.get("name") if isinstance(manifest, Mapping) else None) or plugin_id
+            (manifest.get("name") if isinstance(manifest, Mapping) else None)
+            or plugin_id
         )
         for task in all_c[plugin_id].get("tasks") or ():
             tid = task["id"]
             job_key = f"{JOB_PREFIX}{plugin_id}:{tid}"
             base_name = str(task["name"])
             display = f"{base_name} ({plugin_name})" if multiple_plugins else base_name
-            desired[job_key] = (display, task["schedule"], {"plugin_id": plugin_id, "task_id": tid, "task_name": display, "wait_for_completion": True})
+            desired[job_key] = (
+                display,
+                task["schedule"],
+                {
+                    "plugin_id": plugin_id,
+                    "task_id": tid,
+                    "task_name": display,
+                    "wait_for_completion": True,
+                },
+            )
 
     changed = False
     existing_plugin_jobs = {
-        job.id: job for job in aps_scheduler.get_jobs() if str(job.id).startswith(JOB_PREFIX)
+        job.id: job
+        for job in aps_scheduler.get_jobs()
+        if str(job.id).startswith(JOB_PREFIX)
     }
     for stale_id in set(existing_plugin_jobs) - set(desired):
         aps_scheduler.remove_job(stale_id)
@@ -282,13 +306,19 @@ def configure_plugin_jobs(
         try:
             trigger = build_trigger(schedule, timezone)
         except ValueError as exc:
-            logger.warning("Skipping invalid plugin task schedule for %s: %s", job_key, exc)
+            logger.warning(
+                "Skipping invalid plugin task schedule for %s: %s", job_key, exc
+            )
             if job_key in existing_plugin_jobs:
                 aps_scheduler.remove_job(job_key)
                 changed = True
             continue
         existing = existing_plugin_jobs.get(job_key)
-        if existing is not None and existing.name == display and _trigger_signature(existing.trigger) == _trigger_signature(trigger):
+        if (
+            existing is not None
+            and existing.name == display
+            and _trigger_signature(existing.trigger) == _trigger_signature(trigger)
+        ):
             if no_tasks and existing.next_run_time is not None:
                 aps_scheduler.modify_job(job_key, next_run_time=None)
                 changed = True

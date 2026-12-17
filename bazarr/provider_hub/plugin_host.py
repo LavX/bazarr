@@ -1466,7 +1466,9 @@ def call_plugin(
                 eff_timeout = float(timeout if req_remaining is None else req_remaining)
                 req_cancel = call.session.request_cancel_event(call.request_id)
                 eff_cancel = (
-                    hub_capabilities._combine_cancel_events(req_cancel, call_cancel_event)
+                    hub_capabilities._combine_cancel_events(
+                        req_cancel, call_cancel_event
+                    )
                     or call_cancel_event
                 )
                 try:
@@ -1521,7 +1523,9 @@ def call_plugin(
             )
             if not raw_kind_api and resolved.kind:
                 try:
-                    raw_kind_api = str(getattr(get_kind(resolved.kind), "kind_api", "") or "")
+                    raw_kind_api = str(
+                        getattr(get_kind(resolved.kind), "kind_api", "") or ""
+                    )
                 except Exception:
                     raw_kind_api = ""
             if raw_kind_api:
@@ -1540,15 +1544,21 @@ def call_plugin(
             req_copy = dict(params["request"])
             raw_b64 = req_copy.get("content_b64")
             raw_txt = req_copy.get("content")
-            if isinstance(raw_b64, str) and len(raw_b64) > hub_capabilities._SPILLOVER_INLINE_LIMIT:
+            if (
+                isinstance(raw_b64, str)
+                and len(raw_b64) > hub_capabilities._SPILLOVER_INLINE_LIMIT
+            ):
                 hub_capabilities._write_spillover_json(
-                    temp_dir, "req_content.json", {"content_b64": req_copy.pop("content_b64")}
+                    temp_dir,
+                    "req_content.json",
+                    {"content_b64": req_copy.pop("content_b64")},
                 )
                 req_copy["content_file"] = "req_content.json"
                 submit_params = {**params, "request": req_copy}
             elif (
                 isinstance(raw_txt, str)
-                and len(raw_txt.encode("utf-8")) > hub_capabilities._SPILLOVER_INLINE_LIMIT
+                and len(raw_txt.encode("utf-8"))
+                > hub_capabilities._SPILLOVER_INLINE_LIMIT
             ):
                 hub_capabilities._write_spillover_json(
                     temp_dir, "req_content.json", {"content": req_copy.pop("content")}

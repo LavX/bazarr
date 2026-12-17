@@ -292,7 +292,10 @@ def resolve(capability: str, installation, settings=None) -> Binding:
             if manifest.get("host_workflow") is True:
                 if not req_slot:
                     req_slot = "fallback_workflow"
-                if not (isinstance(req_provides, (list, tuple)) and "workflow.v1" in req_provides):
+                if not (
+                    isinstance(req_provides, (list, tuple))
+                    and "workflow.v1" in req_provides
+                ):
                     from . import host_ops
 
                     active_plugins = host_ops._build_catalog()["plugins"]
@@ -733,7 +736,9 @@ class _CallbackCancelEvent(threading.Event):
     def wait(self, timeout: float | None = None) -> bool:
         if self.is_set():
             return True
-        deadline = None if timeout is None else time.monotonic() + max(0.0, float(timeout))
+        deadline = (
+            None if timeout is None else time.monotonic() + max(0.0, float(timeout))
+        )
         while not self.is_set():
             if deadline is not None:
                 rem = deadline - time.monotonic()
@@ -791,7 +796,9 @@ class _CombinedCancelEvent(threading.Event):
     def wait(self, timeout: float | None = None) -> bool:
         if self.is_set():
             return True
-        deadline = None if timeout is None else time.monotonic() + max(0.0, float(timeout))
+        deadline = (
+            None if timeout is None else time.monotonic() + max(0.0, float(timeout))
+        )
         while not self.is_set():
             if deadline is not None:
                 rem = deadline - time.monotonic()
@@ -1068,7 +1075,9 @@ def _validate_spillover_filename(name: Any, field: str) -> str:
         or name in (".", "..")
         or ".." in name
     ):
-        raise HostTranslationCallError("invalid", f"{field} must be a relative filename.")
+        raise HostTranslationCallError(
+            "invalid", f"{field} must be a relative filename."
+        )
     return name
 
 
@@ -1082,7 +1091,9 @@ def _read_spillover_json(call_temp_dir: Any, filename: str) -> Any:
     import stat
 
     if call_temp_dir is None:
-        raise HostTranslationCallError("invalid", "Spillover temp directory is unavailable.")
+        raise HostTranslationCallError(
+            "invalid", "Spillover temp directory is unavailable."
+        )
     safe_name = _validate_spillover_filename(filename, "filename")
     dir_flags = (
         os.O_RDONLY
@@ -1093,21 +1104,33 @@ def _read_spillover_json(call_temp_dir: Any, filename: str) -> Any:
     try:
         dir_fd = os.open(os.fspath(call_temp_dir), dir_flags)
     except OSError:
-        raise HostTranslationCallError("invalid", "Spillover temp directory is invalid.") from None
-    file_flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+        raise HostTranslationCallError(
+            "invalid", "Spillover temp directory is invalid."
+        ) from None
+    file_flags = (
+        os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+    )
     try:
         try:
             fd = os.open(safe_name, file_flags, dir_fd=dir_fd)
         except OSError as exc:
             if exc.errno == errno.ELOOP:
-                raise HostTranslationCallError("invalid", "Spillover payload must be a regular file.") from None
-            raise HostTranslationCallError("invalid", "Spillover payload file was not found.") from None
+                raise HostTranslationCallError(
+                    "invalid", "Spillover payload must be a regular file."
+                ) from None
+            raise HostTranslationCallError(
+                "invalid", "Spillover payload file was not found."
+            ) from None
         try:
             st = os.fstat(fd)
             if not stat.S_ISREG(st.st_mode):
-                raise HostTranslationCallError("invalid", "Spillover payload must be a regular file.")
+                raise HostTranslationCallError(
+                    "invalid", "Spillover payload must be a regular file."
+                )
             if st.st_size > _SPILLOVER_MAX_BYTES:
-                raise HostTranslationCallError("invalid", "Spillover payload exceeds 16 MiB.")
+                raise HostTranslationCallError(
+                    "invalid", "Spillover payload exceeds 16 MiB."
+                )
             with os.fdopen(fd, "rb") as handle:
                 fd = -1
                 raw = handle.read(_SPILLOVER_MAX_BYTES + 1)
@@ -1121,7 +1144,9 @@ def _read_spillover_json(call_temp_dir: Any, filename: str) -> Any:
     try:
         return json.loads(raw.decode("utf-8"), parse_constant=_reject_json_constant)
     except (UnicodeDecodeError, ValueError):
-        raise HostTranslationCallError("invalid", "Spillover payload is not valid JSON.") from None
+        raise HostTranslationCallError(
+            "invalid", "Spillover payload is not valid JSON."
+        ) from None
 
 
 def _write_spillover_json(call_temp_dir: Any, filename: str, data: Any) -> str:
@@ -1130,12 +1155,16 @@ def _write_spillover_json(call_temp_dir: Any, filename: str, data: Any) -> str:
     from pathlib import Path
 
     if call_temp_dir is None:
-        raise HostTranslationCallError("failed", "Spillover temp directory is unavailable.")
+        raise HostTranslationCallError(
+            "failed", "Spillover temp directory is unavailable."
+        )
     safe_name = _validate_spillover_filename(filename, "filename")
     try:
         raw = json.dumps(data, separators=(",", ":"), allow_nan=False).encode("utf-8")
     except (TypeError, ValueError):
-        raise HostTranslationCallError("failed", "Spillover result is not valid finite JSON.") from None
+        raise HostTranslationCallError(
+            "failed", "Spillover result is not valid finite JSON."
+        ) from None
     if len(raw) > _SPILLOVER_MAX_BYTES:
         raise HostTranslationCallError("failed", "Spillover result exceeds 16 MiB.")
     root = Path(call_temp_dir)
@@ -1159,7 +1188,9 @@ def _write_spillover_json(call_temp_dir: Any, filename: str, data: Any) -> str:
     try:
         dir_fd = os.open(os.fspath(root), dir_flags)
     except OSError:
-        raise HostTranslationCallError("failed", "Spillover temp directory is invalid.") from None
+        raise HostTranslationCallError(
+            "failed", "Spillover temp directory is invalid."
+        ) from None
     try:
         fd = -1
         try:
@@ -1173,7 +1204,9 @@ def _write_spillover_json(call_temp_dir: Any, filename: str, data: Any) -> str:
                 os.close(fd)
             with contextlib.suppress(OSError):
                 os.unlink(tmp_name, dir_fd=dir_fd)
-            raise HostTranslationCallError("failed", "Could not write spillover result.") from None
+            raise HostTranslationCallError(
+                "failed", "Could not write spillover result."
+            ) from None
     finally:
         os.close(dir_fd)
     return safe_name
@@ -1203,7 +1236,9 @@ def host_ai_transform_call(
     if float(timeout) <= 0:
         raise HostTranslationCallError("timeout", "The request ran out of time.")
     if not isinstance(payload, dict):
-        raise HostTranslationCallError("invalid", "AI transform payload must be an object.")
+        raise HostTranslationCallError(
+            "invalid", "AI transform payload must be an object."
+        )
 
     op = payload.get("op")
     if op == "list_connections":
@@ -1218,7 +1253,11 @@ def host_ai_transform_call(
             items.extend(
                 {
                     "id": str(conn.id),
-                    "label": str(getattr(conn, "label", None) or getattr(conn, "name", None) or f"{conn.backend_type} ({conn.model})"),
+                    "label": str(
+                        getattr(conn, "label", None)
+                        or getattr(conn, "name", None)
+                        or f"{conn.backend_type} ({conn.model})"
+                    ),
                     "backend_type": str(conn.backend_type or ""),
                     "model": str(conn.model or ""),
                     "enabled": bool(conn.enabled),
@@ -1234,7 +1273,9 @@ def host_ai_transform_call(
         try:
             conn_id = int(raw_conn_id)
         except (TypeError, ValueError):
-            raise HostTranslationCallError("invalid", "connection_id must be an integer.") from None
+            raise HostTranslationCallError(
+                "invalid", "connection_id must be an integer."
+            ) from None
         from app.database import database
         from subtitles.tools.translate.runtime.probe import worker_options
         from subtitles.tools.translate.runtime.settings_service import (
@@ -1270,12 +1311,16 @@ def host_ai_transform_call(
 
         lines = payload.get("lines")
         if payload.get("payload_file") is not None:
-            fname = _validate_spillover_filename(payload.get("payload_file"), "payload_file")
+            fname = _validate_spillover_filename(
+                payload.get("payload_file"), "payload_file"
+            )
             lines = _read_spillover_json(call_temp_dir, fname)
             if isinstance(lines, dict) and "lines" in lines:
                 lines = lines["lines"]
         if not isinstance(lines, list) or not all(isinstance(x, str) for x in lines):
-            raise HostTranslationCallError("invalid", "lines must be a list of strings.")
+            raise HostTranslationCallError(
+                "invalid", "lines must be a list of strings."
+            )
         system_prompt = payload.get("system_prompt")
         if not isinstance(system_prompt, str) or not system_prompt.strip():
             raise HostTranslationCallError("invalid", "system_prompt is required.")
@@ -1289,19 +1334,35 @@ def host_ai_transform_call(
             try:
                 pinned_conn_id = int(raw_conn_id)
             except (TypeError, ValueError):
-                raise HostTranslationCallError("invalid", "connection_id must be an integer.") from None
+                raise HostTranslationCallError(
+                    "invalid", "connection_id must be an integer."
+                ) from None
         model_override = _optional_str(payload.get("model_override"), "model_override")
         chunk_size = payload.get("chunk_size")
-        if chunk_size is not None and (isinstance(chunk_size, bool) or not isinstance(chunk_size, int) or chunk_size <= 0):
-            raise HostTranslationCallError("invalid", "chunk_size must be a positive integer.")
+        if chunk_size is not None and (
+            isinstance(chunk_size, bool)
+            or not isinstance(chunk_size, int)
+            or chunk_size <= 0
+        ):
+            raise HostTranslationCallError(
+                "invalid", "chunk_size must be a positive integer."
+            )
         overlap_context = payload.get("overlap_context")
-        if overlap_context is not None and (isinstance(overlap_context, bool) or not isinstance(overlap_context, int) or overlap_context < 0):
-            raise HostTranslationCallError("invalid", "overlap_context must be a non-negative integer.")
+        if overlap_context is not None and (
+            isinstance(overlap_context, bool)
+            or not isinstance(overlap_context, int)
+            or overlap_context < 0
+        ):
+            raise HostTranslationCallError(
+                "invalid", "overlap_context must be a non-negative integer."
+            )
         raw_media = payload.get("media")
         media: Mapping[str, Any] = raw_media if isinstance(raw_media, Mapping) else {}
         run_key = str(job_id) if job_id is not None else uuid.uuid4().hex[:12]
         source_key = (
-            f"repair:{run_key}" if task_tag == "repair" else f"transform:{task_tag}:{run_key}"
+            f"repair:{run_key}"
+            if task_tag == "repair"
+            else f"transform:{task_tag}:{run_key}"
         )
         target_key = f"{task_tag}:{language}"
 
@@ -1314,7 +1375,9 @@ def host_ai_transform_call(
         def _progress(done: int, total: int, message: str) -> None:
             if on_progress is not None:
                 try:
-                    on_progress({"message": message, "data": {"done": done, "total": total}})
+                    on_progress(
+                        {"message": message, "data": {"done": done, "total": total}}
+                    )
                 except Exception:
                     pass
             if job_id is not None:
@@ -1335,7 +1398,10 @@ def host_ai_transform_call(
             source_language=language,
             target_language=language,
             media=dict(media),
-            history_media={"media_type": str(media.get("type") or task_tag), "media_title": media.get("title")},
+            history_media={
+                "media_type": str(media.get("type") or task_tag),
+                "media_title": media.get("title"),
+            },
             pinned_connection_id=pinned_conn_id,
             queue_job_id=job_id,
             check_cancel=_check_cancel,
@@ -1346,6 +1412,7 @@ def host_ai_transform_call(
             overlap_context=overlap_context,
             model_override=model_override,
         )
+
         def _resolve_model_pricing(
             connection: Any, override_model: str
         ) -> tuple[float, float] | None:
@@ -1364,7 +1431,17 @@ def host_ai_transform_call(
                     return (0.0, 0.0)
                 if btype == "openai_compatible":
                     preset = str((saved or {}).get("preset") or "").lower()
-                    if preset in ("ollama", "lmstudio", "llamacpp", "vllm", "localai"):
+                    saved_pin = float(
+                        getattr(connection, "price_input_per_million", 0.0) or 0.0
+                    )
+                    saved_pout = float(
+                        getattr(connection, "price_output_per_million", 0.0) or 0.0
+                    )
+                    if (
+                        preset in ("ollama", "lmstudio", "llamacpp", "vllm")
+                        and saved_pin == 0.0
+                        and saved_pout == 0.0
+                    ):
                         return (0.0, 0.0)
                 if btype == "openrouter" and override_model.endswith(":free"):
                     return (0.0, 0.0)
@@ -1380,7 +1457,11 @@ def host_ai_transform_call(
                 for item in res.get("items") or ():
                     if not isinstance(item, Mapping):
                         continue
-                    item_id = item.get("id") if item.get("id") is not None else item.get("value")
+                    item_id = (
+                        item.get("id")
+                        if item.get("id") is not None
+                        else item.get("value")
+                    )
                     if item_id not in match_ids:
                         continue
                     pin = item.get("prompt_price")
@@ -1395,7 +1476,10 @@ def host_ai_transform_call(
                         prompt = pricing.get("prompt")
                         completion = pricing.get("completion")
                         if prompt is not None and completion is not None:
-                            return (float(prompt) * 1_000_000.0, float(completion) * 1_000_000.0)
+                            return (
+                                float(prompt) * 1_000_000.0,
+                                float(completion) * 1_000_000.0,
+                            )
             except Exception:
                 return None
             return None
@@ -1403,7 +1487,9 @@ def host_ai_transform_call(
         try:
             outcome = Dispatcher(resolve_model_pricing=_resolve_model_pricing).run(spec)
         except JobCancelled as exc:
-            raise HostTranslationCallError("cancelled", "The transform was cancelled.") from exc
+            raise HostTranslationCallError(
+                "cancelled", "The transform was cancelled."
+            ) from exc
         except (DispatchFailed, GateClosed) as exc:
             err_reason = str(getattr(exc, "reason", "") or "").lower()
             err_class = str(getattr(exc, "error_class", "") or "").lower()
@@ -1415,7 +1501,9 @@ def host_ai_transform_call(
                 code = "failed"
             raise HostTranslationCallError(code, scrub_text(str(exc))) from exc
         if outcome.kind == "skipped" or outcome.lines is None:
-            raise HostTranslationCallError("failed", "The transform did not produce output lines.")
+            raise HostTranslationCallError(
+                "failed", "The transform did not produce output lines."
+            )
         if outcome.complete is not None:
             outcome.complete()
         out_lines = list(outcome.lines)
@@ -1423,7 +1511,9 @@ def host_ai_transform_call(
             "model": str(getattr(outcome, "model", "") or model_override or ""),
             "partial_error": outcome.partial_error,
         }
-        encoded = json.dumps({"lines": out_lines}, separators=(",", ":")).encode("utf-8")
+        encoded = json.dumps({"lines": out_lines}, separators=(",", ":")).encode(
+            "utf-8"
+        )
         if len(encoded) > _SPILLOVER_INLINE_LIMIT:
             reply["result_file"] = _write_spillover_json(
                 call_temp_dir, "transform_out.json", {"lines": out_lines}
@@ -1473,6 +1563,7 @@ def host_call_handlers(
             )
 
         handlers[HOST_TRANSLATION] = translate
+
     def trusted_and_active_now() -> bool:
         if not live_trust(provider_id):
             return False
@@ -1507,43 +1598,51 @@ def host_call_handlers(
     if _eligible(HOST_MEDIA, installation):
         from . import host_ops
 
-        handlers[HOST_MEDIA] = lambda payload, timeout, cancelled: host_ops.host_media_call(
-            payload, timeout, cancelled, allowed=trusted_and_active_now
+        handlers[HOST_MEDIA] = lambda payload, timeout, cancelled: (
+            host_ops.host_media_call(
+                payload, timeout, cancelled, allowed=trusted_and_active_now
+            )
         )
     if _eligible(HOST_SUBTITLES, installation):
         from . import host_ops
 
-        handlers[HOST_SUBTITLES] = lambda payload, timeout, cancelled: host_ops.host_subtitles_call(
-            payload,
-            timeout,
-            cancelled,
-            allowed=trusted_and_active_now,
-            caller_id=str(provider_id or "plugin"),
-            call_temp_dir=call_temp_dir,
-            on_progress=on_progress,
-            job_id=job_id,
+        handlers[HOST_SUBTITLES] = lambda payload, timeout, cancelled: (
+            host_ops.host_subtitles_call(
+                payload,
+                timeout,
+                cancelled,
+                allowed=trusted_and_active_now,
+                caller_id=str(provider_id or "plugin"),
+                call_temp_dir=call_temp_dir,
+                on_progress=on_progress,
+                job_id=job_id,
+            )
         )
     if _eligible(HOST_PLUGINS, installation):
         from . import host_ops
 
-        handlers[HOST_PLUGINS] = lambda payload, timeout, cancelled: host_ops.host_plugins_call(
-            payload,
-            timeout,
-            cancelled,
-            allowed=trusted_and_active_now,
-            caller_id=str(provider_id or "plugin"),
-            call_temp_dir=call_temp_dir,
-            job_id=job_id,
+        handlers[HOST_PLUGINS] = lambda payload, timeout, cancelled: (
+            host_ops.host_plugins_call(
+                payload,
+                timeout,
+                cancelled,
+                allowed=trusted_and_active_now,
+                caller_id=str(provider_id or "plugin"),
+                call_temp_dir=call_temp_dir,
+                job_id=job_id,
+            )
         )
     if _eligible(HOST_JOBS, installation):
         from . import host_ops
 
-        handlers[HOST_JOBS] = lambda payload, timeout, cancelled: host_ops.host_jobs_call(
-            payload,
-            timeout,
-            cancelled,
-            allowed=trusted_and_active_now,
-            caller_id=str(provider_id or "plugin"),
+        handlers[HOST_JOBS] = lambda payload, timeout, cancelled: (
+            host_ops.host_jobs_call(
+                payload,
+                timeout,
+                cancelled,
+                allowed=trusted_and_active_now,
+                caller_id=str(provider_id or "plugin"),
+            )
         )
     return handlers
 

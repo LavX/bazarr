@@ -28,7 +28,9 @@ def _emit_settings_update(noun: str) -> None:
         logger.debug("Could not emit settings refresh event for %s change", noun)
 
 
-def _refresh_contributions(plugin_id: str | None = None, *, async_scheduler: bool = False) -> None:
+def _refresh_contributions(
+    plugin_id: str | None = None, *, async_scheduler: bool = False
+) -> None:
     try:
         from .. import contributions
 
@@ -246,9 +248,7 @@ class LiveWorkerKind(Kind):
             manifest, allow_local_source=allow_local_source
         )
         if validated.kind != self.name or validated.api_version != self.kind_api:
-            raise ManifestValidationError(
-                f"this is not a {self.kind_api} manifest"
-            )
+            raise ManifestValidationError(f"this is not a {self.kind_api} manifest")
         entry_module = _require_text(manifest.get("entry_module"), "entry_module")
         if not _ENTRY_MODULE_RE.match(entry_module):
             raise ManifestValidationError(

@@ -55,7 +55,9 @@ def _check_rate_limit(plugin_id: str, hook_id: str, per_minute: int) -> int | No
     return None
 
 
-def _no_store_response(body: Any, status: int, headers: Mapping[str, str] | None = None):
+def _no_store_response(
+    body: Any, status: int, headers: Mapping[str, str] | None = None
+):
     resp = make_response(json.dumps(body), status)
     resp.headers["Content-Type"] = "application/json"
     resp.headers["Cache-Control"] = "no-store"
@@ -74,7 +76,10 @@ def _header_envelope_before_auth(fn):
             return _no_store_response(
                 {"error": "Content-Type must be application/json."}, 415
             )
-        if request.content_length is not None and request.content_length > MAX_BODY_BYTES:
+        if (
+            request.content_length is not None
+            and request.content_length > MAX_BODY_BYTES
+        ):
             return _no_store_response(
                 {"error": f"Request body exceeds {MAX_BODY_BYTES} bytes."}, 413
             )
@@ -83,7 +88,9 @@ def _header_envelope_before_auth(fn):
     return wrapper
 
 
-def _verify_signature(ctx: Any, secret_field: str, raw_body: bytes, secrets: Mapping[str, Any]) -> bool:
+def _verify_signature(
+    ctx: Any, secret_field: str, raw_body: bytes, secrets: Mapping[str, Any]
+) -> bool:
     spec = ctx.page.fields.get(secret_field)
     if spec is None or not spec.secret or not spec.host_only:
         return False
@@ -135,7 +142,9 @@ def _dispatch_plugin_webhook(plugin_id: str, hook_id: str):
         parsed = (
             json.loads(
                 raw_body.decode("utf-8"),
-                parse_constant=lambda _t: (_ for _ in ()).throw(ValueError("non-finite")),
+                parse_constant=lambda _t: (_ for _ in ()).throw(
+                    ValueError("non-finite")
+                ),
             )
             if raw_body
             else {}
@@ -168,7 +177,11 @@ def _dispatch_plugin_webhook(plugin_id: str, hook_id: str):
     if not isinstance(reply, Mapping):
         return _no_store_response({"ok": True}, 200)
     raw_status = reply.get("status", 200)
-    status = int(raw_status) if isinstance(raw_status, int) and 200 <= raw_status <= 599 else 200
+    status = (
+        int(raw_status)
+        if isinstance(raw_status, int) and 200 <= raw_status <= 599
+        else 200
+    )
     body = reply.get("body", reply if "status" not in reply else {})
     return _no_store_response(body, status)
 

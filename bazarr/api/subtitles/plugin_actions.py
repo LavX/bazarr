@@ -35,7 +35,9 @@ api_ns_plugin_actions = Namespace(
 )
 
 
-def _find_action(plugin_id: str, action_id: str | None, op: str | None) -> dict[str, Any] | None:
+def _find_action(
+    plugin_id: str, action_id: str | None, op: str | None
+) -> dict[str, Any] | None:
     contribs = contributions.get_plugin_contributions(plugin_id)
     for bucket in ("subtitle_actions", "media_actions"):
         for item in contribs.get(bucket) or ():
@@ -89,7 +91,9 @@ class PluginActionRun(Resource):
         if op not in ("process", "run"):
             return {"error": f"Unsupported action op '{op}'."}, 400
 
-        media_type = str(data.get("media_type") or data.get("type") or "").strip().lower()
+        media_type = (
+            str(data.get("media_type") or data.get("type") or "").strip().lower()
+        )
         target_id = data.get("id")
         arr_instance_id = data.get("arr_instance_id")
         target = data.get("target")
@@ -111,7 +115,9 @@ class PluginActionRun(Resource):
             "arr_instance_id": rt.arr_instance_id,
         }
         raw_params = data.get("params")
-        params: Mapping[str, Any] = raw_params if isinstance(raw_params, Mapping) else {}
+        params: Mapping[str, Any] = (
+            raw_params if isinstance(raw_params, Mapping) else {}
+        )
         req_payload: dict[str, Any] = {
             "target": canonical_target,
             "action_id": action_id,
@@ -137,9 +143,13 @@ class PluginActionRun(Resource):
                 "forced": bool(data.get("forced", False)),
             }
         if op == "process" and "subtitle_ref" not in req_payload:
-            return {"error": "subtitle_ref or language is required for post-processor actions."}, 400
+            return {
+                "error": "subtitle_ref or language is required for post-processor actions."
+            }, 400
 
-        label = str((action or {}).get("label") or action_id or workflow_id or plugin_id)
+        label = str(
+            (action or {}).get("label") or action_id or workflow_id or plugin_id
+        )
         jid = jobs_queue.feed_jobs_pending_queue(
             job_name=f"{label}: {rt.title}"[:160],
             module="provider_hub.host_ops",
@@ -189,12 +199,16 @@ class PluginActionPreview(Resource):
         if fmt not in host_ops.ALLOWED_FORMATS:
             fmt = "srt"
         raw_params = data.get("params")
-        params: Mapping[str, Any] = raw_params if isinstance(raw_params, Mapping) else {}
+        params: Mapping[str, Any] = (
+            raw_params if isinstance(raw_params, Mapping) else {}
+        )
         raw_media = data.get("media")
         media: Mapping[str, Any] = raw_media if isinstance(raw_media, Mapping) else {}
         try:
             ctx, cfg, secrets = plugin_host.optional_context_config(plugin_id)
-            call_secrets = plugin_host._secrets_for(ctx, cfg, secrets) if ctx is not None else None
+            call_secrets = (
+                plugin_host._secrets_for(ctx, cfg, secrets) if ctx is not None else None
+            )
             result = plugin_host.call_plugin(
                 plugin_id,
                 "process",
