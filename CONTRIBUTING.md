@@ -40,15 +40,16 @@ Only shared infrastructure (`__init__.py`, `_agent_list.py`, and `utils.py`) rem
 directory. Do not add provider implementations here; submit them to the provider catalog instead.
 
 One exception to the release-independence above, worth knowing before you port a legacy provider
-id: the Provider Hub restricts which legacy built-in provider ids an official catalog plugin may
-claim. An id has to be listed in `bazarr/provider_hub/migration.py` before an official catalog
-plugin can claim it, and a plugin claiming an unlisted legacy id is skipped at registration. Check
-that file first, because adding an id to it needs a release of this repository.
+id: `bazarr/provider_hub/migration.py` tracks legacy built-in provider ids in two sets,
+`MIGRATED_BUILT_IN_PROVIDER_IDS` and `RETIRED_BUILT_IN_PROVIDER_IDS`, so only a trusted official
+catalog source may claim them (untrusted catalogs can never impersonate a legacy built-in id).
+Check that file first if you need to add or update a legacy id, because changes to it require a
+release of this repository.
 
-The ids kept off it are ones where the provider's site is gone, `podnapisi`, `subscenter` and
-`xsubs` among them: `podnapisi.net` and `subscenter.info` no longer resolve, and `xsubs.tv` now
-serves an unrelated site. There is nothing left to port for those, so please do not spend time on
-one.
+Retired ids whose sites are gone, including `podnapisi`, `subscenter`, and `xsubs`, are listed in
+`RETIRED_BUILT_IN_PROVIDER_IDS` rather than `MIGRATED_BUILT_IN_PROVIDER_IDS`: `podnapisi.net` and
+`subscenter.info` no longer resolve, and `xsubs.tv` now serves an unrelated site. There is nothing
+left to port for those, so please do not spend time on one.
 
 Read `docs/writing-a-scraper-provider.md` in the catalog repository before you begin. If the target
 site is behind Cloudflare, the plugin needs cloudscraper plus the anti-captcha or FlareSolverr

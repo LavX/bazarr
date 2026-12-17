@@ -15,11 +15,14 @@ maintain a provider plugin.
 
 ## Legacy provider ID migration
 
-The Provider Hub tracks which legacy built-in provider ids an official catalog plugin may claim in
-`bazarr/provider_hub/migration.py`. Existing installs with removed or retired provider ids remain
-safe: startup strips unknown ids from the enabled-providers list, and the settings page renders an
-unknown enabled id as a placeholder rather than failing.
+`bazarr/provider_hub/migration.py` tracks legacy built-in provider ids in
+`MIGRATED_BUILT_IN_PROVIDER_IDS` and `RETIRED_BUILT_IN_PROVIDER_IDS` so only a trusted official
+catalog source may claim them, blocking untrusted catalogs from impersonating legacy ids. Existing
+installs with removed or retired provider ids remain safe: startup strips unknown ids from the
+enabled-providers list, and the settings page renders an unknown enabled id as a placeholder rather
+than failing.
 
-Ids omitted from `bazarr/provider_hub/migration.py` are omitted on purpose because their sites are
-gone (`podnapisi.net` and `subscenter.info` no longer resolve, and `xsubs.tv` serves an unrelated
-site). There is nothing left to port for those ids.
+Retired ids whose sites are gone (`podnapisi`, `subscenter`, and `xsubs`, where `podnapisi.net` and
+`subscenter.info` no longer resolve and `xsubs.tv` serves an unrelated site) are kept in
+`RETIRED_BUILT_IN_PROVIDER_IDS` rather than `MIGRATED_BUILT_IN_PROVIDER_IDS`. There is nothing left
+to port for those ids.

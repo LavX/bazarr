@@ -53,7 +53,7 @@ Bazarr+ publishes multi-arch images (`linux/amd64`, `linux/arm64`) to both GitHu
 
 **Tags published:**
 
-- `latest` (on stable `v*` tags without a prerelease suffix)
+- `latest` (on stable `v*` tags without a prerelease suffix, and on a manual `workflow_dispatch` from `master` with a non-prerelease `version_tag`)
 - `X.Y.Z` (versioned release tag)
 - `sha-XXXXXXX` (short Git SHA tag)
 - Branch ref tag
