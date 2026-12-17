@@ -1,7 +1,13 @@
 import BaseApi from "./base";
 
+/** One primitive value a field may take. */
+export type PluginFieldScalar = string | number | boolean | null;
+
+/** One row inside an object_list field. */
+export type PluginObjectRow = Record<string, PluginFieldScalar>;
+
 /** One value a field may take. */
-export type PluginFieldValue = string | number | boolean | null;
+export type PluginFieldValue = PluginFieldScalar | PluginObjectRow[];
 
 /**
  * A condition on the form state: every key must match. An array matches when the current value is any of
@@ -9,7 +15,7 @@ export type PluginFieldValue = string | number | boolean | null;
  */
 export type PluginVisibleWhen = Record<
   string,
-  PluginFieldValue | PluginFieldValue[]
+  PluginFieldScalar | PluginFieldScalar[]
 >;
 
 export type PluginFieldType =
@@ -21,7 +27,8 @@ export type PluginFieldType =
   | "toggle"
   | "textarea"
   | "model_picker"
-  | "service_picker";
+  | "service_picker"
+  | "object_list";
 
 export interface PluginFieldOption {
   value: string;
@@ -59,6 +66,11 @@ export interface PluginSettingsField {
   grant?: "executable" | "read_file";
   executable_names?: string[];
   origin_bound_secret?: boolean;
+  fields?: PluginSettingsField[];
+  min_items?: number;
+  max_items?: number;
+  item_label_field?: string;
+  add_label?: string;
 }
 
 export interface PluginSettingsSection {

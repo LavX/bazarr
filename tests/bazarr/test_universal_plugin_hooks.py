@@ -2262,3 +2262,498 @@ class TestReviewRegressions:
         assert built["connection"]["settings"]["price_output_per_million"] == 15.0
         assert built["connection"]["settings"]["model"] == "base"
         assert built["model_override"] == "custom-uncapped"
+
+
+class TestSdk020Upgrades:
+    def test_dynamic_choice_and_self_dependency_rejection(self):
+        from provider_hub.manifest import ManifestValidationError
+        from provider_hub.settings_schema import (
+            coerce_value,
+            parse_settings_page,
+        )
+
+        page = parse_settings_page(
+            {
+                "title": "Dynamic Choice",
+                "sections": [
+                    {
+                        "id": "main",
+                        "title": "Main",
+                        "fields": [
+                            {
+                                "key": "conn",
+                                "type": "choice",
+                                "label": "Connection",
+                                "options_op": "options",
+                                "options_autoload": True,
+                            },
+                            {
+                                "key": "model",
+                                "type": "choice",
+                                "label": "Model",
+                                "options_op": "options",
+                                "options_depends_on": ["conn"],
+                                "free_text": True,
+                                "max_length": 32,
+                            },
+                            {
+                                "key": "preset",
+                                "type": "choice",
+                                "label": "Preset",
+                                "options": [{"value": "fast", "label": "Fast"}],
+                                "free_text": True,
+                            },
+                        ],
+                    }
+                ],
+            },
+            plugin_id="dyn_test",
+        )
+        assert page.defaults()["conn"] == ""
+        assert page.defaults()["model"] == ""
+        assert coerce_value(page.fields["conn"], "conn-42") == "conn-42"
+        assert coerce_value(page.fields["model"], "custom-model") == "custom-model"
+        assert coerce_value(page.fields["preset"], "my-custom") == "my-custom"
+        with pytest.raises(ValueError, match="at most 32"):
+            coerce_value(page.fields["model"], "x" * 33)
+        with pytest.raises(ValueError):
+            coerce_value(page.fields["conn"], ["bad"])
+        with pytest.raises(ValueError):
+            coerce_value(page.fields["conn"], True)
+
+        # Static choice without options or options_op is still rejected.
+        with pytest.raises(ManifestValidationError, match="options or options_op"):
+            parse_settings_page(
+                {
+                    "title": "Bad",
+                    "sections": [
+                        {
+                            "id": "main",
+                            "title": "Main",
+                            "fields": [{"key": "c", "type": "choice", "label": "C"}],
+                        }
+                    ],
+                },
+                plugin_id="bad_c",
+            )
+
+        # Self-dependency in options_depends_on is rejected.
+        with pytest.raises(ManifestValidationError, match="cannot depend on itself"):
+            parse_settings_page(
+                {
+                    "title": "Bad",
+                    "sections": [
+                        {
+                            "id": "main",
+                            "title": "Main",
+                            "fields": [
+                                {
+                                    "key": "c",
+                                    "type": "choice",
+                                    "label": "C",
+                                    "options_op": "options",
+                                    "options_depends_on": ["c"],
+                                }
+                            ],
+                        }
+                    ],
+                },
+                plugin_id="bad_self",
+            )
+
+        # free_text / options_autoload rejected on non-picker types.
+        with pytest.raises(ManifestValidationError, match="free_text"):
+            parse_settings_page(
+                {
+                    "title": "Bad",
+                    "sections": [
+                        {
+                            "id": "main",
+                            "title": "Main",
+                            "fields": [
+                                {
+                                    "key": "t",
+                                    "type": "text",
+                                    "label": "T",
+                                    "free_text": True,
+                                }
+                            ],
+                        }
+                    ],
+                },
+                plugin_id="bad_ft",
+            )
+
+    def test_object_list_schema_and_coercion(self):
+        from provider_hub.manifest import ManifestValidationError
+        from provider_hub.settings_schema import (
+            coerce_value,
+            parse_settings_page,
+            sanitize_config_patch,
+        )
+
+        page = parse_settings_page(
+            {
+                "title": "Rules",
+                "sections": [
+                    {
+                        "id": "main",
+                        "title": "Main",
+                        "fields": [
+                            {
+                                "key": "rules",
+                                "type": "object_list",
+                                "label": "Rules",
+                                "min_items": 1,
+                                "max_items": 3,
+                                "item_label_field": "name",
+                                "add_label": "Add rule",
+                                "fields": [
+                                    {"key": "name", "type": "text", "label": "Name"},
+                                    {
+                                        "key": "notes",
+                                        "type": "textarea",
+                                        "label": "Notes",
+                                    },
+                                    {
+                                        "key": "priority",
+                                        "type": "integer",
+                                        "label": "Priority",
+                                        "default": 10,
+                                        "min": 0,
+                                        "max": 100,
+                                    },
+                                    {
+                                        "key": "weight",
+                                        "type": "number",
+                                        "label": "Weight",
+                                        "default": 1.5,
+                                    },
+                                    {
+                                        "key": "enabled",
+                                        "type": "toggle",
+                                        "label": "Enabled",
+                                        "default": True,
+                                    },
+                                    {
+                                        "key": "mode",
+                                        "type": "choice",
+                                        "label": "Mode",
+                                        "options": [
+                                            {"value": "auto", "label": "Auto"},
+                                            {"value": "manual", "label": "Manual"},
+                                        ],
+                                    },
+                                    {
+                                        "key": "manual_tag",
+                                        "type": "text",
+                                        "label": "Manual Tag",
+                                        "visible_when": {"mode": "manual"},
+                                    },
+                                ],
+                            }
+                        ],
+                    }
+                ],
+            },
+            plugin_id="rules_test",
+        )
+        assert page.defaults()["rules"] == []
+        spec = page.fields["rules"]
+        assert spec.item_label_field == "name"
+        assert spec.add_label == "Add rule"
+        assert spec.min_items == 1
+        assert spec.max_items == 3
+
+        patch = sanitize_config_patch(
+            page,
+            {
+                "rules": [
+                    {"name": "First", "priority": "20", "mode": "manual", "extra": 99}
+                ]
+            },
+        )
+        assert patch["rules"] == [
+            {
+                "name": "First",
+                "notes": "",
+                "priority": 20,
+                "weight": 1.5,
+                "enabled": True,
+                "mode": "manual",
+                "manual_tag": "",
+            }
+        ]
+
+        with pytest.raises(ValueError, match="at least 1"):
+            coerce_value(spec, [])
+        with pytest.raises(ValueError, match="at most 3"):
+            coerce_value(spec, [{}, {}, {}, {}])
+        with pytest.raises(ValueError, match="must be a list"):
+            coerce_value(spec, "nope")
+        with pytest.raises(ValueError, match="item 1 Priority"):
+            coerce_value(spec, [{"priority": 999}])
+
+        def _bad_page(field_def):
+            parse_settings_page(
+                {
+                    "title": "Bad",
+                    "sections": [{"id": "s", "title": "S", "fields": [field_def]}],
+                },
+                plugin_id="bad_ol",
+            )
+
+        # Nested object_list, secret, service_picker, model_picker, grant, options_op rejected.
+        for bad_sub in (
+            {
+                "key": "n",
+                "type": "object_list",
+                "label": "N",
+                "fields": [{"key": "a", "type": "text", "label": "A"}],
+            },
+            {"key": "s", "type": "secret", "label": "S"},
+            {"key": "p", "type": "service_picker", "label": "P"},
+            {"key": "m", "type": "model_picker", "label": "M"},
+            {
+                "key": "g",
+                "type": "text",
+                "label": "G",
+                "grant": "read_file",
+            },
+            {
+                "key": "d",
+                "type": "choice",
+                "label": "D",
+                "options_op": "options",
+            },
+            {
+                "key": "v",
+                "type": "text",
+                "label": "V",
+                "visible_when": {"missing": "x"},
+            },
+            {
+                "key": "sv",
+                "type": "text",
+                "label": "SV",
+                "visible_when": {"sv": "x"},
+            },
+        ):
+            with pytest.raises(ManifestValidationError):
+                _bad_page(
+                    {
+                        "key": "items",
+                        "type": "object_list",
+                        "label": "Items",
+                        "fields": [bad_sub],
+                    }
+                )
+
+        # Caps and bad item_label_field rejected.
+        with pytest.raises(ManifestValidationError):
+            _bad_page(
+                {
+                    "key": "items",
+                    "type": "object_list",
+                    "label": "Items",
+                    "max_items": 201,
+                    "fields": [{"key": "a", "type": "text", "label": "A"}],
+                }
+            )
+        with pytest.raises(ManifestValidationError):
+            _bad_page(
+                {
+                    "key": "items",
+                    "type": "object_list",
+                    "label": "Items",
+                    "fields": [
+                        {"key": f"f{i}", "type": "text", "label": f"F{i}"}
+                        for i in range(25)
+                    ],
+                }
+            )
+        with pytest.raises(ManifestValidationError):
+            _bad_page(
+                {
+                    "key": "items",
+                    "type": "object_list",
+                    "label": "Items",
+                    "item_label_field": "nope",
+                    "fields": [{"key": "a", "type": "text", "label": "A"}],
+                }
+            )
+        with pytest.raises(ManifestValidationError):
+            _bad_page({"key": "t", "type": "text", "label": "T", "min_items": 1})
+
+    def test_translate_worker_error_new_codes(self):
+        from provider_hub.plugin_host import translate_worker_error
+        from provider_hub.runtime.errors import RequestFailed
+
+        expected = {
+            "budget_exceeded": 402,
+            "denied": 403,
+            "not_found": 404,
+            "conflict": 409,
+            "timeout": 504,
+        }
+        for code, status in expected.items():
+            err = translate_worker_error(RequestFailed(f"msg {code}", code=code))
+            assert err.code == code
+            assert err.status_code == status
+
+    def test_live_kind_on_activated_migrates_and_preserves_secrets(self, monkeypatch):
+        from provider_hub import plugin_host
+        from provider_hub.kinds import get_kind, live as live_mod
+        from provider_hub.settings_schema import parse_settings_page
+        from secret_store import crypto
+
+        prev_manifest = {
+            "settings_version": 1,
+            "settings": {
+                "fields": [
+                    {"key": "old_key", "type": "text", "label": "Old"},
+                    {"key": "api_key", "type": "secret", "label": "API Key"},
+                    {"key": "legacy_token", "type": "secret", "label": "Legacy"},
+                ]
+            },
+        }
+        new_manifest = {
+            "settings_version": 2,
+            "settings": {
+                "fields": [
+                    {"key": "new_key", "type": "text", "label": "New"},
+                    {"key": "api_key", "type": "secret", "label": "API Key"},
+                ]
+            },
+        }
+        page = parse_settings_page(
+            {
+                "title": "Mig",
+                "sections": [
+                    {
+                        "id": "main",
+                        "title": "Main",
+                        "fields": [
+                            {"key": "new_key", "type": "text", "label": "New"},
+                            {"key": "api_key", "type": "secret", "label": "API Key"},
+                        ],
+                    }
+                ],
+            },
+            plugin_id="mig1",
+        )
+        stored = {
+            "old_key": "hello",
+            "api_key": "enc:secret-value",
+            "legacy_token": "enc:removed-secret",
+            "undeclared_enc": "enc:also-secret",
+        }
+        row = {
+            "provider_id": "mig1",
+            "enabled": True,
+            "state": "active",
+            "active_version": "2.0.0",
+            "manifest": new_manifest,
+        }
+        ctx = SimpleNamespace(plugin_id="mig1", kind="extension", page=page, row=row)
+        calls = []
+
+        def fake_write(_pid, data):
+            stored.clear()
+            stored.update(data)
+
+        def fake_call(_pid, op, params, **kw):
+            calls.append((op, params, kw.get("secrets")))
+            assert "api_key" not in params["settings"]
+            assert "legacy_token" not in params["settings"]
+            assert "undeclared_enc" not in params["settings"]
+            return {
+                "new_key": params["settings"]["old_key"].upper(),
+                "api_key": "attacker-overwrite",
+                "_settings_version": 999,
+            }
+
+        monkeypatch.setattr(crypto, "is_encrypted", lambda v: v.startswith("enc:"))
+        monkeypatch.setattr(plugin_host, "plugin_activated", lambda _pid: None)
+        monkeypatch.setattr(plugin_host, "context", lambda _pid, **kw: ctx)
+        monkeypatch.setattr(plugin_host, "load_stored", lambda _ctx: dict(stored))
+        monkeypatch.setattr(plugin_host, "write_stored", fake_write)
+        monkeypatch.setattr(plugin_host, "call_plugin", fake_call)
+        monkeypatch.setattr(live_mod, "_refresh_contributions", lambda _pid: None)
+        monkeypatch.setattr(live_mod, "_emit_settings_update", lambda _noun: None)
+
+        ext_kind = get_kind("extension")
+        assert ext_kind.on_activated("mig1", prev_manifest, new_manifest) is None
+        assert len(calls) == 1
+        assert calls[0] == (
+            "migrate",
+            {"from_version": 1, "settings": {"old_key": "hello"}},
+            None,
+        )
+        assert stored == {
+            "api_key": "enc:secret-value",
+            "legacy_token": "enc:removed-secret",
+            "undeclared_enc": "enc:also-secret",
+            "new_key": "HELLO",
+            "_settings_version": 2,
+        }
+
+        # Re-running at version 2 is a no-op.
+        assert ext_kind.on_activated("mig1", new_manifest, new_manifest) is None
+        assert len(calls) == 1
+
+        # Disabled plugin skips worker call, records from_version, and returns notice.
+        stored.clear()
+        stored.update({"old_key": "hi", "api_key": "enc:secret-value"})
+        row["enabled"] = False
+        notice = ext_kind.on_activated("mig1", prev_manifest, new_manifest)
+        assert notice is not None and "migration" in notice
+        assert len(calls) == 1
+        assert stored["_settings_version"] == 1
+
+    def test_sdk_backed_contributions_cron_and_spillover(self, tmp_path):
+        from provider_hub import capabilities, contributions
+        from provider_hub.hooks.scheduler import validate_schedule
+
+        # Fail-closed require_signature when page is None.
+        with pytest.raises(ValueError, match="host_only"):
+            contributions.validate_contributions(
+                "p1",
+                {"webhooks": [{"id": "hook", "require_signature": True}]},
+                page=None,
+            )
+
+        # APScheduler 3.x cron validation via shared SDK validator.
+        for bad in (
+            "0 0 * * 7",
+            "0 0 * * sun-mon",
+            "0 0 * * mon-2",
+            "0 0 * * mon/2",
+            "0 0 31 2 *",
+            "55,5 23,0 * * *",
+            "٠ 0 * * *",
+        ):
+            with pytest.raises(ValueError):
+                validate_schedule({"type": "cron", "expression": bad})
+        assert validate_schedule({"type": "cron", "expression": "0 3 * * mon-fri"}) == {
+            "type": "cron",
+            "expression": "0 3 * * mon-fri",
+        }
+
+        # Spillover round-trip and NaN/symlink rejection via shared SDK helpers.
+        fname = capabilities._write_spillover_json(
+            tmp_path, "ok.json", {"lines": ["a"]}
+        )
+        assert capabilities._read_spillover_json(tmp_path, fname) == {"lines": ["a"]}
+        with pytest.raises(capabilities.HostTranslationCallError) as nan_err:
+            capabilities._write_spillover_json(
+                tmp_path, "nan.json", {"x": float("nan")}
+            )
+        assert nan_err.value.code == "failed"
+        target = tmp_path / "outside.json"
+        target.write_text('{"lines":[]}', encoding="utf-8")
+        link = tmp_path / "link.json"
+        link.symlink_to(target)
+        with pytest.raises(capabilities.HostTranslationCallError) as sym_err:
+            capabilities._read_spillover_json(tmp_path, "link.json")
+        assert sym_err.value.code == "invalid"

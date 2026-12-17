@@ -24,6 +24,11 @@ PARTIAL = "partial"
 INTERNAL = "internal"
 # Raised by the host side, never by a plugin: a connection the sandbox refused.
 SANDBOX_BLOCKED = "sandbox_blocked"
+TIMEOUT = "timeout"
+NOT_FOUND = "not_found"
+CONFLICT = "conflict"
+BUDGET_EXCEEDED = "budget_exceeded"
+DENIED = "denied"
 
 ERROR_CODES = frozenset(
     {
@@ -37,6 +42,11 @@ ERROR_CODES = frozenset(
         PARTIAL,
         INTERNAL,
         SANDBOX_BLOCKED,
+        TIMEOUT,
+        NOT_FOUND,
+        CONFLICT,
+        BUDGET_EXCEEDED,
+        DENIED,
     }
 )
 
@@ -143,3 +153,27 @@ class PluginError(OperationError):
         if isinstance(detail, str):
             error.detail = detail
         return error
+
+
+__all__ = [
+    "AUTH_REQUIRED",
+    "BUDGET_EXCEEDED",
+    "CANCELLED",
+    "CONFLICT",
+    "DECLINED",
+    "DENIED",
+    "DEPENDENCY_UNAVAILABLE",
+    "ERROR_CODES",
+    "INTERNAL",
+    "INVALID_CONFIG",
+    "NOT_FOUND",
+    "PARTIAL",
+    "QUOTA_EXHAUSTED",
+    "RATE_LIMITED",
+    "REASON_LANGUAGE_UNSUPPORTED",
+    "REASON_SERVER_UNREACHABLE",
+    "RETRYABLE_CODES",
+    "SANDBOX_BLOCKED",
+    "TIMEOUT",
+    "PluginError",
+]

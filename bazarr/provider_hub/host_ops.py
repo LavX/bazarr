@@ -39,6 +39,7 @@ from . import capabilities as hub_caps
 from . import contributions, plugin_host
 from .kinds import get_kind, kind_of
 from .runtime.errors import HostCallError
+from .sdk_dist.bazarr_plugin_sdk import spillover as _sdk_spillover
 from .traits import (
     is_fallback_provider,
     is_generated_subtitle_provider,
@@ -1738,17 +1739,19 @@ def host_plugins_call(
         if "video_path" in req_dict:
             raise _err("invalid", "Caller may not pass video_path across plugins.")
         if req_dict.get("content_file") is not None:
-            if call_temp_dir is None:
-                raise _err("invalid", "Spillover temp directory is unavailable.")
-            fname = hub_caps._validate_spillover_filename(
-                req_dict.pop("content_file"), "content_file"
-            )
-            data = hub_caps._read_spillover_json(call_temp_dir, fname)
-            if isinstance(data, Mapping) and isinstance(data.get("content_b64"), str):
-                req_dict["content_b64"] = data["content_b64"]
-            elif isinstance(data, Mapping) and isinstance(data.get("content"), str):
-                req_dict["content"] = data["content"]
-            else:
+            try:
+                req_dict = _sdk_spillover.unpack_fields(
+                    call_temp_dir,
+                    req_dict,
+                    file_keys=("content_file",),
+                    allowed_keys=("content_b64", "srt_b64", "content"),
+                )
+            except _sdk_spillover.SpilloverError as exc:
+                raise _err(exc.code, str(exc)) from exc
+            if not any(
+                isinstance(req_dict.get(key), str)
+                for key in ("content_b64", "srt_b64", "content")
+            ):
                 raise _err("invalid", "Spillover file content_file is missing content.")
 
         # Attach sanitized read-only search context and host-verified target when called from a provider search.
@@ -1898,31 +1901,16 @@ def host_plugins_call(
         out = _with_match_context(
             dict(result) if isinstance(result, dict) else {"result": result}
         )
-        payload_keys = ("content_b64", "srt_b64", "content")
-        total_inline_bytes = 0
-        oversized_bundle: dict[str, str] = {}
-        for key in payload_keys:
-            val = out.get(key)
-            if isinstance(val, str):
-                val_len = len(val.encode("utf-8")) if key == "content" else len(val)
-                total_inline_bytes += val_len
-                if val_len > hub_caps._SPILLOVER_INLINE_LIMIT:
-                    oversized_bundle[key] = val
-        if total_inline_bytes + 128 > hub_caps._SPILLOVER_MAX_BYTES:
-            raise _err("failed", "Plugin response exceeds size limit.")
-        if call_temp_dir is not None and (
-            oversized_bundle or total_inline_bytes > hub_caps._SPILLOVER_INLINE_LIMIT
-        ):
-            bundle = (
-                oversized_bundle
-                if oversized_bundle
-                else {k: out[k] for k in payload_keys if isinstance(out.get(k), str)}
+        try:
+            out = _sdk_spillover.pack_fields(
+                call_temp_dir,
+                out,
+                file_key="content_file",
+                keys=("content_b64", "srt_b64", "content"),
+                prefix="plugin_res",
             )
-            for k in bundle:
-                out.pop(k, None)
-            fname = f"plugin_res_{uuid.uuid4().hex[:8]}.json"
-            hub_caps._write_spillover_json(call_temp_dir, fname, bundle)
-            out["content_file"] = fname
+        except _sdk_spillover.SpilloverError as exc:
+            raise _err("failed", str(exc)) from exc
         return out
 
     raise _err("unsupported", "Unsupported host.plugins.v1 operation.")

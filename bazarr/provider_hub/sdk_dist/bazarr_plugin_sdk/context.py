@@ -25,11 +25,11 @@ from functools import partial
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence, TypeVar
 
-from ._protocol.frames import Codes
 from ._protocol.worker_channel import HostCallFailed, Operation, OperationCancelled
 from ._grace import Grace
 from ._scrub import channel_secrets, scrub
-from .errors import CANCELLED, ERROR_CODES, INTERNAL, PluginError
+from .errors import CANCELLED, ERROR_CODES, INTERNAL, INVALID_CONFIG, TIMEOUT, PluginError
+from .spillover import SpilloverError, pack_fields, unpack_fields
 
 T = TypeVar("T")
 
@@ -221,6 +221,11 @@ class PluginContext:
             return None
         return max(0.0, self._deadline - time.monotonic())
 
+    @property
+    def remaining_deadline(self) -> float | None:
+        """Seconds remaining until this request's deadline, or ``None`` if unbounded."""
+        return self._remaining_deadline()
+
     def _call(
         self,
         name: str,
@@ -247,19 +252,65 @@ class PluginContext:
             resolved = min(resolved, max(self._grace.remaining(), 0.05))
         elif remaining is not None and resolved <= 0.0:
             raise PluginError(
-                INTERNAL,
+                TIMEOUT,
                 f"operation deadline expired before host call {name}",
-                reason=Codes.TIMEOUT,
             )
         resolved = min(resolved, _MAX_HOST_CALL_TIMEOUT)
+        wire_params = _pack_host_call_params(self.temp_dir, name, params)
         try:
-            return self._operation.call(name, params, timeout=resolved, cancellable=cancellable)
+            reply = self._operation.call(name, wire_params, timeout=resolved, cancellable=cancellable)
         except OperationCancelled:
             raise PluginError(CANCELLED, "the host cancelled this request") from None
         except HostCallFailed as failure:
             code = failure.code if failure.code in ERROR_CODES else INTERNAL
             reason = None if code == failure.code else failure.code
             raise PluginError(code, failure.message, reason=reason) from None
+        if self.temp_dir is not None and isinstance(reply, Mapping):
+            try:
+                return unpack_fields(self.temp_dir, reply)
+            except SpilloverError as error:
+                raise PluginError(
+                    INVALID_CONFIG if error.code == "invalid" else INTERNAL,
+                    str(error),
+                    reason=error.code,
+                ) from None
+        return reply
+
+
+def _pack_host_call_params(temp_dir: Path | None, name: str, params: dict[str, Any]) -> dict[str, Any]:
+    if temp_dir is None or not isinstance(params, Mapping):
+        return params
+    try:
+        if name == "host.ai_transform.v1":
+            return pack_fields(
+                temp_dir,
+                params,
+                file_key="payload_file",
+                keys=("lines",),
+                prefix="ai_transform",
+            )
+        if name == "host.plugins.v1" and isinstance(params.get("request"), Mapping):
+            packed_request = pack_fields(
+                temp_dir,
+                params["request"],
+                file_key="content_file",
+                keys=("content_b64", "srt_b64", "content"),
+                prefix="plugin_req",
+            )
+            return {**params, "request": packed_request}
+        return pack_fields(
+            temp_dir,
+            params,
+            file_key="content_file",
+            keys=("content_b64", "srt_b64", "content"),
+            prefix="host_call",
+        )
+    except SpilloverError as error:
+        raise PluginError(
+            INVALID_CONFIG if error.code == "invalid" else INTERNAL,
+            str(error),
+            reason=error.code,
+        ) from None
 
 
 def _money(value: Any, name: str) -> float:

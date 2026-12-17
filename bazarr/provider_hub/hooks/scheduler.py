@@ -13,136 +13,46 @@ from __future__ import annotations
 
 import logging
 import sys
-from datetime import date, datetime, timedelta
+from datetime import datetime
 from typing import Any, Mapping
 
 from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.interval import IntervalTrigger
 
 from .. import contributions, plugin_host
+from ..sdk_dist.bazarr_plugin_sdk import contributions as _sdk_contributions
 from ..traits import is_installation_active_and_enabled
 
 logger = logging.getLogger(__name__)
 
 JOB_PREFIX = "plugin:"
-MIN_INTERVAL_MINUTES = 15
-MAX_INTERVAL_DAYS = 365
+MIN_INTERVAL_MINUTES = _sdk_contributions.MIN_INTERVAL_MINUTES
+MAX_INTERVAL_DAYS = _sdk_contributions.MAX_INTERVAL_DAYS
 TASK_TIMEOUT_SECONDS = 3600.0
-_GREGORIAN_CYCLE_YEARS = 28
 
 
 def _in_a_century() -> int:
     return datetime.now().year + 100
 
 
-def _cron_field_matches(field: Any, dt: datetime) -> bool:
-    return field.get_next_value(dt) == field.get_value(dt)
-
-
 def _validate_cron_expression(expression: str) -> CronTrigger:
-    expr = expression.strip()
-    if not expr or len(expr) > 256 or "\x00" in expr:
-        raise ValueError("cron expression must be a non-empty 5-field crontab string")
-    if len(expr.split()) != 5:
-        raise ValueError(
-            "cron expression must have exactly 5 whitespace-separated fields"
-        )
+    expr = _sdk_contributions.validate_cron_expression(expression)
     try:
         trigger = CronTrigger.from_crontab(expr)
     except (TypeError, ValueError) as exc:
         raise ValueError(f"invalid cron expression '{expr}': {exc}") from exc
-
     now = datetime.now(trigger.timezone)
     if trigger.get_next_fire_time(None, now) is None:
         raise ValueError(f"cron expression '{expr}' never fires")
-
-    # APScheduler CronTrigger fields: year(0), month(1), day(2), week(3), dow(4), hour(5), minute(6), second(7).
-    month_f = trigger.fields[1]
-    day_f = trigger.fields[2]
-    dow_f = trigger.fields[4]
-    hour_f = trigger.fields[5]
-    minute_f = trigger.fields[6]
-
-    ref = datetime(2024, 1, 1, 0, 0)
-    minutes = [
-        m for m in range(60) if _cron_field_matches(minute_f, ref.replace(minute=m))
-    ]
-    if not minutes:
-        raise ValueError(f"cron expression '{expr}' matches no minutes")
-    for prev_m, next_m in zip(minutes, minutes[1:]):
-        if next_m - prev_m < MIN_INTERVAL_MINUTES:
-            raise ValueError(
-                f"cron expression '{expr}' fires more often than every {MIN_INTERVAL_MINUTES} minutes"
-            )
-
-    if minutes[0] + 60 - minutes[-1] < MIN_INTERVAL_MINUTES:
-        hours = [
-            h for h in range(24) if _cron_field_matches(hour_f, ref.replace(hour=h))
-        ]
-        if not hours:
-            raise ValueError(f"cron expression '{expr}' matches no hours")
-        for prev_h, next_h in zip(hours, hours[1:]):
-            if next_h - prev_h == 1:
-                raise ValueError(
-                    f"cron expression '{expr}' fires more often than every {MIN_INTERVAL_MINUTES} minutes across hour boundary {prev_h:02d}->{next_h:02d}"
-                )
-        if 23 in hours and 0 in hours:
-            start_year = now.year
-            cur = date(start_year, 1, 1)
-            end = date(start_year + _GREGORIAN_CYCLE_YEARS, 1, 1) + timedelta(days=1)
-            prev_matched = False
-            one_day = timedelta(days=1)
-            while cur <= end:
-                dt = datetime(cur.year, cur.month, cur.day)
-                matched = (
-                    _cron_field_matches(month_f, dt)
-                    and _cron_field_matches(day_f, dt)
-                    and _cron_field_matches(dow_f, dt)
-                )
-                if matched and prev_matched:
-                    raise ValueError(
-                        f"cron expression '{expr}' fires more often than every {MIN_INTERVAL_MINUTES} minutes across midnight"
-                    )
-                prev_matched = matched
-                cur += one_day
     return trigger
 
 
 def validate_schedule(schedule: Any) -> dict[str, Any]:
     """Validate and normalize a plugin task schedule definition."""
-    if not isinstance(schedule, Mapping):
-        raise ValueError("task schedule must be an object")
-    kind = schedule.get("type")
-    if kind == "manual":
-        return {"type": "manual"}
-    if kind == "interval":
-        units = {
-            k: schedule[k]
-            for k in ("minutes", "hours", "days")
-            if schedule.get(k) is not None
-        }
-        if len(units) != 1:
-            raise ValueError(
-                "interval schedule must set exactly one of minutes, hours, or days"
-            )
-        unit, raw_val = next(iter(units.items()))
-        if isinstance(raw_val, bool) or not isinstance(raw_val, int) or raw_val <= 0:
-            raise ValueError(f"interval.{unit} must be a positive integer")
-        delta = timedelta(**{unit: raw_val})
-        if delta < timedelta(minutes=MIN_INTERVAL_MINUTES):
-            raise ValueError(
-                f"interval must be at least {MIN_INTERVAL_MINUTES} minutes"
-            )
-        if delta > timedelta(days=MAX_INTERVAL_DAYS):
-            raise ValueError(f"interval must be at most {MAX_INTERVAL_DAYS} days")
-        return {"type": "interval", unit: raw_val}
-    if kind == "cron":
-        expr = schedule.get("expression")
-        if not isinstance(expr, str):
-            raise ValueError("cron schedule requires an expression string")
-        _validate_cron_expression(expr)
-        return {"type": "cron", "expression": expr.strip()}
-    raise ValueError("schedule.type must be 'manual', 'interval', or 'cron'")
+    normalized = _sdk_contributions.validate_schedule(schedule)
+    if normalized.get("type") == "cron":
+        _validate_cron_expression(str(normalized["expression"]))
+    return normalized
 
 
 def build_trigger(schedule: Mapping[str, Any], timezone: Any):

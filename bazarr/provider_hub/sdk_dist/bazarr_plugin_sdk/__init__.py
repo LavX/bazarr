@@ -14,6 +14,28 @@ __version__ = "0.2.0"
 
 from ._protocol.frames import PROTOCOL_MAJOR, PROTOCOL_MINOR
 from .context import PluginContext
-from .errors import ERROR_CODES, PluginError
+from .errors import (
+    BUDGET_EXCEEDED,
+    CONFLICT,
+    DENIED,
+    ERROR_CODES,
+    NOT_FOUND,
+    TIMEOUT,
+    PluginError,
+)
+from .host import HostClient
 
-__all__ = ["ERROR_CODES", "PROTOCOL_MAJOR", "PROTOCOL_MINOR", "PluginContext", "PluginError", "__version__"]
+__all__ = [
+    "BUDGET_EXCEEDED",
+    "CONFLICT",
+    "DENIED",
+    "ERROR_CODES",
+    "HostClient",
+    "NOT_FOUND",
+    "PROTOCOL_MAJOR",
+    "PROTOCOL_MINOR",
+    "PluginContext",
+    "PluginError",
+    "TIMEOUT",
+    "__version__",
+]

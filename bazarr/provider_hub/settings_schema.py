@@ -34,7 +34,11 @@ FIELD_TYPES = frozenset(
         "textarea",
         "model_picker",
         "service_picker",
+        "object_list",
     }
+)
+OBJECT_LIST_SUBFIELD_TYPES = frozenset(
+    {"text", "textarea", "integer", "number", "toggle", "choice"}
 )
 GRANTS = frozenset({"executable", "read_file"})
 RESERVED_ACTION_IDS = frozenset({"prepare_service", "service_status"})
@@ -51,6 +55,8 @@ PATH_PART_RE = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9._-]{0,127}\Z")
 
 MAX_SECTIONS = 32
 MAX_FIELDS_PER_SECTION = 64
+MAX_OBJECT_LIST_ITEMS = 200
+MAX_OBJECT_LIST_FIELDS = 24
 MAX_OPTIONS = 256
 MAX_ACTIONS = 16
 MAX_LOCAL_ASSETS = 16
@@ -111,6 +117,11 @@ _FIELD_KEYS = frozenset(
         "max_length",
         "pattern",
         "url",
+        "fields",
+        "min_items",
+        "max_items",
+        "item_label_field",
+        "add_label",
     }
 )
 _OPTION_KEYS = frozenset({"value", "label", "description"})
@@ -172,6 +183,7 @@ class FieldSpec:
     section_visible_when: Mapping[str, tuple[Any, ...]] | None = None
     options_op: str | None = None
     options_depends_on: tuple[str, ...] = ()
+    free_text: bool = False
     grant: str | None = None
     executable_names: tuple[str, ...] = ()
     companion_names: tuple[str, ...] = ()
@@ -181,6 +193,11 @@ class FieldSpec:
     max_length: int = MAX_TEXT_LENGTH
     pattern: re.Pattern[str] | None = None
     url: bool = False
+    fields: tuple[FieldSpec, ...] = ()
+    min_items: int = 0
+    max_items: int = MAX_OBJECT_LIST_ITEMS
+    item_label_field: str | None = None
+    add_label: str = ""
 
     @property
     def secret(self) -> bool:
@@ -409,6 +426,8 @@ def _parse_field(
     raw: Any,
     where: str,
     section_when: Mapping[str, tuple[Any, ...]] | None,
+    *,
+    allow_object_list: bool = True,
 ) -> FieldSpec:
     if not isinstance(raw, dict):
         raise _fail(f"{where} must be an object")
@@ -420,6 +439,8 @@ def _parse_field(
     kind = raw.get("type")
     if kind not in FIELD_TYPES:
         raise _fail(f"{where}.type must be one of {', '.join(sorted(FIELD_TYPES))}")
+    if not allow_object_list and kind not in OBJECT_LIST_SUBFIELD_TYPES:
+        raise _fail(f"{where}.type {kind!r} is not allowed inside an object_list field")
     label = _text(raw.get("label"), f"{where}.label", limit=MAX_LABEL)
     _text(
         raw.get("description"),
@@ -431,8 +452,24 @@ def _parse_field(
         raw.get("placeholder"), f"{where}.placeholder", limit=MAX_LABEL, required=False
     )
     options = _options(raw.get("options"), f"{where}.options")
-    if kind == "choice" and not options:
-        raise _fail(f"{where} is a choice and needs options")
+    options_op = raw.get("options_op")
+    if options_op is not None and (
+        not isinstance(options_op, str) or not OP_RE.match(options_op)
+    ):
+        raise _fail(f"{where}.options_op must be an operation name")
+    options_depends_on = _names(
+        raw.get("options_depends_on"), f"{where}.options_depends_on", KEY_RE
+    )
+    if key in options_depends_on:
+        raise _fail(f"{where}.options_depends_on cannot depend on itself")
+    if not allow_object_list and (
+        options_op is not None
+        or options_depends_on
+        or raw.get("options_autoload") is not None
+    ):
+        raise _fail(f"{where}: dynamic options are not allowed inside object_list")
+    if kind == "choice" and not options and not options_op:
+        raise _fail(f"{where} is a choice and needs options or options_op")
     minimum = _number(raw.get("min"), f"{where}.min")
     maximum = _number(raw.get("max"), f"{where}.max")
     _number(raw.get("step"), f"{where}.step")
@@ -458,8 +495,13 @@ def _parse_field(
         except re.error as exc:
             raise _fail(f"{where}.pattern is not a valid regular expression") from exc
     url = _bool(raw.get("url"), f"{where}.url")
-    for flag in ("required", "free_text", "options_autoload"):
-        _bool(raw.get(flag), f"{where}.{flag}")
+    required_flag = _bool(raw.get("required"), f"{where}.required")
+    free_text = _bool(raw.get("free_text"), f"{where}.free_text")
+    options_autoload = _bool(raw.get("options_autoload"), f"{where}.options_autoload")
+    if (free_text or options_autoload) and kind not in ("model_picker", "choice"):
+        raise _fail(
+            f"{where}: free_text and options_autoload apply to choice and model_picker fields only"
+        )
     origin_bound = _bool(raw.get("origin_bound_secret"), f"{where}.origin_bound_secret")
     if origin_bound and kind != "secret":
         raise _fail(f"{where}: origin_bound_secret applies to secret fields only")
@@ -472,19 +514,21 @@ def _parse_field(
         "model_picker",
     ):
         raise _fail(f"{where}: url and pattern apply to text fields only")
-    options_op = raw.get("options_op")
-    if options_op is not None and (
-        not isinstance(options_op, str) or not OP_RE.match(options_op)
+    if kind == "object_list" and (
+        options
+        or options_op is not None
+        or options_depends_on
+        or raw.get("download_action") is not None
+        or raw.get("delete_action") is not None
     ):
-        raise _fail(f"{where}.options_op must be an operation name")
-    options_depends_on = _names(
-        raw.get("options_depends_on"), f"{where}.options_depends_on", KEY_RE
-    )
+        raise _fail(f"{where}: object_list cannot declare options or model actions")
     grant = raw.get("grant")
     executable_names: tuple[str, ...] = ()
     companion_names: tuple[str, ...] = ()
     extensions: tuple[str, ...] = ()
     if grant is not None:
+        if not allow_object_list:
+            raise _fail(f"{where}: grants are not allowed inside object_list")
         if grant not in GRANTS:
             raise _fail(f"{where}.grant must be executable or read_file")
         if kind != "text":
@@ -512,12 +556,89 @@ def _parse_field(
         )
     elif raw.get("extensions") is not None:
         raise _fail(f"{where}: extensions need grant read_file")
+
+    sub_fields: tuple[FieldSpec, ...] = ()
+    min_items = 0
+    max_items = MAX_OBJECT_LIST_ITEMS
+    item_label_field: str | None = None
+    add_label = ""
+    if kind == "object_list":
+        raw_sub = raw.get("fields")
+        if (
+            not isinstance(raw_sub, list)
+            or not raw_sub
+            or len(raw_sub) > MAX_OBJECT_LIST_FIELDS
+        ):
+            raise _fail(
+                f"{where}.fields must list 1..{MAX_OBJECT_LIST_FIELDS} sub-fields"
+            )
+        parsed_sub: list[FieldSpec] = []
+        sub_keys: set[str] = set()
+        for sub_idx, raw_sf in enumerate(raw_sub):
+            sf_spec = _parse_field(
+                raw_sf,
+                f"{where}.fields[{sub_idx}]",
+                None,
+                allow_object_list=False,
+            )
+            if sf_spec.key in sub_keys:
+                raise _fail(
+                    f"{where}.fields declares duplicate sub-field {sf_spec.key}"
+                )
+            sub_keys.add(sf_spec.key)
+            parsed_sub.append(sf_spec)
+        for sf_spec in parsed_sub:
+            for dep in sf_spec.visible_when or {}:
+                if dep not in sub_keys or dep == sf_spec.key:
+                    raise _fail(
+                        f"{where}.fields.{sf_spec.key}.visible_when names an invalid sub-field: {dep}"
+                    )
+        sub_fields = tuple(parsed_sub)
+        raw_min = raw.get("min_items", 0)
+        if isinstance(raw_min, bool) or not isinstance(raw_min, int) or raw_min < 0:
+            raise _fail(f"{where}.min_items must be a non-negative integer")
+        min_items = raw_min
+        raw_max = raw.get("max_items", MAX_OBJECT_LIST_ITEMS)
+        if (
+            isinstance(raw_max, bool)
+            or not isinstance(raw_max, int)
+            or not 1 <= raw_max <= MAX_OBJECT_LIST_ITEMS
+        ):
+            raise _fail(
+                f"{where}.max_items must be an integer 1..{MAX_OBJECT_LIST_ITEMS}"
+            )
+        max_items = raw_max
+        if min_items > max_items:
+            raise _fail(f"{where}.min_items must not exceed max_items")
+        raw_label_field = raw.get("item_label_field")
+        if raw_label_field is not None:
+            if (
+                not isinstance(raw_label_field, str)
+                or not KEY_RE.match(raw_label_field)
+                or raw_label_field not in sub_keys
+            ):
+                raise _fail(f"{where}.item_label_field must name a declared sub-field")
+            item_label_field = raw_label_field
+        add_label = _text(
+            raw.get("add_label"), f"{where}.add_label", limit=MAX_LABEL, required=False
+        )
+    else:
+        for ol_key in (
+            "fields",
+            "min_items",
+            "max_items",
+            "item_label_field",
+            "add_label",
+        ):
+            if raw.get(ol_key) is not None:
+                raise _fail(f"{where}: {ol_key} applies to object_list fields only")
+
     spec = FieldSpec(
         key=key,
         type=kind,
         label=label,
         default=None,
-        required=bool(raw.get("required")),
+        required=required_flag,
         options=options,
         minimum=minimum,
         maximum=maximum,
@@ -525,6 +646,7 @@ def _parse_field(
         section_visible_when=section_when,
         options_op=options_op,
         options_depends_on=options_depends_on,
+        free_text=free_text,
         grant=grant,
         executable_names=executable_names,
         companion_names=companion_names,
@@ -534,6 +656,11 @@ def _parse_field(
         max_length=max_length,
         pattern=pattern,
         url=url,
+        fields=sub_fields,
+        min_items=min_items,
+        max_items=max_items,
+        item_label_field=item_label_field,
+        add_label=add_label,
     )
     return replace(
         spec, default=_default_for(spec, raw.get("default"), "default" in raw)
@@ -553,7 +680,9 @@ def _default_for(spec: FieldSpec, value: Any, present: bool) -> Any:
         if spec.type == "toggle":
             return False
         if spec.type == "choice":
-            return spec.options[0]
+            return spec.options[0] if spec.options else ""
+        if spec.type == "object_list":
+            return []
         if spec.type in ("integer", "number"):
             base = spec.minimum if spec.minimum is not None else 0
             return int(base) if spec.type == "integer" else float(base)
@@ -887,6 +1016,10 @@ def parse_settings_page(
         for key in condition or {}:
             if key not in fields or fields[key].secret:
                 raise _fail(f"{where}.visible_when names an undeclared field: {key}")
+            if fields[key].type == "object_list":
+                raise _fail(
+                    f"{where}.visible_when cannot reference object_list field: {key}"
+                )
     for spec in fields.values():
         for attr in ("download_action", "delete_action"):
             ref = _raw_field(value, spec.key).get(attr)
@@ -942,7 +1075,7 @@ def parse_settings_page(
                 "service_capability needs origin_field to hand the lease address over"
             )
         mode_spec = fields.get(mode_field) if isinstance(mode_field, str) else None
-        if mode_spec is None or mode_spec.secret:
+        if mode_spec is None or mode_spec.secret or mode_spec.type == "object_list":
             raise _fail("service_mode_field must name a declared field")
         if not _scalar(mode_value) or mode_value is None:
             raise _fail("service_mode_value must be a scalar")
@@ -1049,8 +1182,12 @@ def coerce_value(spec: FieldSpec, value: Any) -> Any:
         _check_range(spec, number)
         return number
     if kind == "choice":
-        if isinstance(value, bool):
-            raise ValueError("must be one of the listed options")
+        if isinstance(value, (bool, dict, list)):
+            raise ValueError(
+                "must be one of the listed options"
+                if spec.options
+                else "must be a string"
+            )
         for option in spec.options:
             if value == option or (
                 isinstance(option, str) and _clean_text(value) == option
@@ -1060,8 +1197,39 @@ def coerce_value(spec: FieldSpec, value: Any) -> Any:
         for option in spec.options:
             if isinstance(option, str) and option.lower() == lowered:
                 return option
+        if spec.options_op or spec.free_text:
+            text = _clean_text(value)
+            if len(text) > spec.max_length:
+                raise ValueError(f"must be at most {spec.max_length} characters")
+            return text
         listed = ", ".join(str(option) for option in spec.options)
         raise ValueError(f"must be one of {listed}")
+    if kind == "object_list":
+        if value is None:
+            items_raw: list[Any] = []
+        elif isinstance(value, list):
+            items_raw = value
+        else:
+            raise ValueError("must be a list of objects")
+        if len(items_raw) < spec.min_items:
+            raise ValueError(f"must contain at least {spec.min_items} items")
+        if len(items_raw) > spec.max_items:
+            raise ValueError(f"must contain at most {spec.max_items} items")
+        coerced_rows: list[dict[str, Any]] = []
+        for idx, row in enumerate(items_raw):
+            if not isinstance(row, Mapping):
+                raise ValueError(f"item {idx + 1} must be an object")
+            out_row: dict[str, Any] = {}
+            for sub in spec.fields:
+                if sub.key in row and row[sub.key] is not None:
+                    try:
+                        out_row[sub.key] = coerce_value(sub, row[sub.key])
+                    except ValueError as exc:
+                        raise ValueError(f"item {idx + 1} {sub.label}: {exc}") from exc
+                else:
+                    out_row[sub.key] = copy.deepcopy(sub.default)
+            coerced_rows.append(out_row)
+        return coerced_rows
     if kind == "service_picker":
         text = _clean_text(value).lower()
         if text and not SERVICE_ID_RE.match(text):
@@ -1214,6 +1382,8 @@ def origin_bound_to_clear(
 
 
 def _same(spec: FieldSpec | None, actual: Any, expected: Any) -> bool:
+    if isinstance(actual, (list, dict)) or isinstance(expected, (list, dict)):
+        return actual == expected
     if spec is not None and spec.type == "toggle":
         return coerce_bool(actual) == coerce_bool(expected)
     if spec is not None and spec.type in ("integer", "number"):

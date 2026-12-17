@@ -34,6 +34,7 @@ from typing import Any, Callable, Mapping
 from . import endpoints, leases, service_health
 from .kinds import SUBTITLE_PROVIDER, get_kind, kind_of
 from .plugin_manifest import PluginManifest
+from .sdk_dist.bazarr_plugin_sdk import spillover as _sdk_spillover
 
 logger = logging.getLogger(__name__)
 
@@ -47,8 +48,8 @@ HOST_SUBTITLES = "host.subtitles.v1"
 HOST_PLUGINS = "host.plugins.v1"
 HOST_JOBS = "host.jobs.v1"
 
-_SPILLOVER_INLINE_LIMIT = 512 * 1024
-_SPILLOVER_MAX_BYTES = 16 * 1024 * 1024
+_SPILLOVER_INLINE_LIMIT = _sdk_spillover.SPILLOVER_INLINE_LIMIT
+_SPILLOVER_MAX_BYTES = _sdk_spillover.SPILLOVER_MAX_BYTES
 
 DELIVERY_URL = "url"
 DELIVERY_CALL = "call"
@@ -1065,151 +1066,26 @@ def host_translation_call(
 
 
 def _validate_spillover_filename(name: Any, field: str) -> str:
-    if (
-        not isinstance(name, str)
-        or not name
-        or len(name) > 128
-        or "/" in name
-        or "\\" in name
-        or "\x00" in name
-        or name in (".", "..")
-        or ".." in name
-    ):
-        raise HostTranslationCallError(
-            "invalid", f"{field} must be a relative filename."
-        )
-    return name
-
-
-def _reject_json_constant(token: str) -> Any:
-    raise ValueError(f"Non-finite JSON constant: {token}")
+    try:
+        return _sdk_spillover.validate_filename(name, field)
+    except _sdk_spillover.SpilloverError as exc:
+        raise HostTranslationCallError(exc.code, str(exc)) from None
 
 
 def _read_spillover_json(call_temp_dir: Any, filename: str) -> Any:
-    import errno
-    import json
-    import stat
-
-    if call_temp_dir is None:
-        raise HostTranslationCallError(
-            "invalid", "Spillover temp directory is unavailable."
-        )
-    safe_name = _validate_spillover_filename(filename, "filename")
-    dir_flags = (
-        os.O_RDONLY
-        | getattr(os, "O_DIRECTORY", 0)
-        | getattr(os, "O_NOFOLLOW", 0)
-        | getattr(os, "O_CLOEXEC", 0)
-    )
     try:
-        dir_fd = os.open(os.fspath(call_temp_dir), dir_flags)
-    except OSError:
-        raise HostTranslationCallError(
-            "invalid", "Spillover temp directory is invalid."
-        ) from None
-    file_flags = (
-        os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
-    )
-    try:
-        try:
-            fd = os.open(safe_name, file_flags, dir_fd=dir_fd)
-        except OSError as exc:
-            if exc.errno == errno.ELOOP:
-                raise HostTranslationCallError(
-                    "invalid", "Spillover payload must be a regular file."
-                ) from None
-            raise HostTranslationCallError(
-                "invalid", "Spillover payload file was not found."
-            ) from None
-        try:
-            st = os.fstat(fd)
-            if not stat.S_ISREG(st.st_mode):
-                raise HostTranslationCallError(
-                    "invalid", "Spillover payload must be a regular file."
-                )
-            if st.st_size > _SPILLOVER_MAX_BYTES:
-                raise HostTranslationCallError(
-                    "invalid", "Spillover payload exceeds 16 MiB."
-                )
-            with os.fdopen(fd, "rb") as handle:
-                fd = -1
-                raw = handle.read(_SPILLOVER_MAX_BYTES + 1)
-        finally:
-            if fd >= 0:
-                os.close(fd)
-    finally:
-        os.close(dir_fd)
-    if len(raw) > _SPILLOVER_MAX_BYTES:
-        raise HostTranslationCallError("invalid", "Spillover payload exceeds 16 MiB.")
-    try:
-        return json.loads(raw.decode("utf-8"), parse_constant=_reject_json_constant)
-    except (UnicodeDecodeError, ValueError):
-        raise HostTranslationCallError(
-            "invalid", "Spillover payload is not valid JSON."
-        ) from None
+        return _sdk_spillover.read_json(call_temp_dir, filename, field="filename")
+    except _sdk_spillover.SpilloverError as exc:
+        raise HostTranslationCallError(exc.code, str(exc)) from None
 
 
 def _write_spillover_json(call_temp_dir: Any, filename: str, data: Any) -> str:
-    import json
-    import uuid
-    from pathlib import Path
-
-    if call_temp_dir is None:
-        raise HostTranslationCallError(
-            "failed", "Spillover temp directory is unavailable."
+    try:
+        return _sdk_spillover.write_json(
+            call_temp_dir, filename, data, field="filename"
         )
-    safe_name = _validate_spillover_filename(filename, "filename")
-    try:
-        raw = json.dumps(data, separators=(",", ":"), allow_nan=False).encode("utf-8")
-    except (TypeError, ValueError):
-        raise HostTranslationCallError(
-            "failed", "Spillover result is not valid finite JSON."
-        ) from None
-    if len(raw) > _SPILLOVER_MAX_BYTES:
-        raise HostTranslationCallError("failed", "Spillover result exceeds 16 MiB.")
-    root = Path(call_temp_dir)
-    if root.is_symlink():
-        raise HostTranslationCallError("failed", "Spillover temp directory is invalid.")
-    root.mkdir(parents=True, exist_ok=True, mode=0o700)
-    dir_flags = (
-        os.O_RDONLY
-        | getattr(os, "O_DIRECTORY", 0)
-        | getattr(os, "O_NOFOLLOW", 0)
-        | getattr(os, "O_CLOEXEC", 0)
-    )
-    wflags = (
-        os.O_WRONLY
-        | os.O_CREAT
-        | os.O_EXCL
-        | getattr(os, "O_NOFOLLOW", 0)
-        | getattr(os, "O_CLOEXEC", 0)
-    )
-    tmp_name = f".{safe_name}.{uuid.uuid4().hex[:8]}.tmp"
-    try:
-        dir_fd = os.open(os.fspath(root), dir_flags)
-    except OSError:
-        raise HostTranslationCallError(
-            "failed", "Spillover temp directory is invalid."
-        ) from None
-    try:
-        fd = -1
-        try:
-            fd = os.open(tmp_name, wflags, 0o600, dir_fd=dir_fd)
-            with os.fdopen(fd, "wb") as handle:
-                fd = -1
-                handle.write(raw)
-            os.replace(tmp_name, safe_name, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
-        except OSError:
-            if fd >= 0:
-                os.close(fd)
-            with contextlib.suppress(OSError):
-                os.unlink(tmp_name, dir_fd=dir_fd)
-            raise HostTranslationCallError(
-                "failed", "Could not write spillover result."
-            ) from None
-    finally:
-        os.close(dir_fd)
-    return safe_name
+    except _sdk_spillover.SpilloverError as exc:
+        raise HostTranslationCallError(exc.code, str(exc)) from None
 
 
 def host_ai_transform_call(

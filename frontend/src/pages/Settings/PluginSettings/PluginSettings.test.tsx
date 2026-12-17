@@ -4,10 +4,16 @@ import { http, HttpResponse } from "msw";
 import { beforeEach, describe, expect, it } from "vitest";
 import type {
   LinkedServices,
+  PluginObjectRow,
   PluginSettingsData,
   PluginSettingsPageSchema,
 } from "@/apis/raw/pluginSettings";
 import PluginSettingsView from "@/pages/Settings/PluginSettings";
+import {
+  initialConfig,
+  isEmpty,
+  matchesWhen,
+} from "@/pages/Settings/PluginSettings/schema";
 import { AllProviders } from "@/providers";
 import { useRoutes } from "@/Router";
 import type { CustomRouteObject } from "@/Router/type";
@@ -1284,5 +1290,288 @@ describe("Schema-driven plugin settings", () => {
         "sudo nvidia-ctk runtime configure --runtime=docker",
       ),
     ).toBeVisible();
+  });
+
+  it("loads dynamic options for choice fields with options_op and options_depends_on without model download or delete buttons", async () => {
+    const requestedRegions: unknown[] = [];
+    const dynamicPage: PluginSettingsPageSchema = {
+      slug: "dynamic-choice",
+      title: "Dynamic Choice Plugin",
+      sections: [
+        {
+          id: "general",
+          title: "General",
+          fields: [
+            {
+              key: "region",
+              type: "choice",
+              label: "Region",
+              default: "us",
+              options: [
+                { value: "us", label: "United States" },
+                { value: "eu", label: "Europe" },
+                { value: "ap", label: "Asia Pacific" },
+              ],
+            },
+            {
+              key: "preset",
+              type: "choice",
+              label: "Preset",
+              options_op: "options",
+              options_autoload: true,
+              options_depends_on: ["region"],
+            },
+          ],
+        },
+      ],
+    };
+
+    server.use(
+      http.get(settingsUrl, () =>
+        HttpResponse.json({
+          data: payload({
+            settings_page: dynamicPage,
+            config: { region: "us", preset: "us-alpha" },
+            host_flags: null,
+          }),
+        }),
+      ),
+      http.post(`/api/plugins/${PLUGIN}/options`, async ({ request }) => {
+        const body = (await request.json()) as {
+          field: string;
+          config: Record<string, unknown>;
+        };
+        if (body.field === "preset") {
+          requestedRegions.push(body.config.region);
+          if (body.config.region === "us") {
+            return HttpResponse.json({
+              data: [
+                { value: "us-alpha", label: "US Alpha", downloaded: true },
+                { value: "us-beta", label: "US Beta" },
+              ],
+            });
+          }
+          if (body.config.region === "eu") {
+            return HttpResponse.json({
+              data: [{ value: "eu-gamma", label: "EU Gamma" }],
+            });
+          }
+          return HttpResponse.json({ data: [] });
+        }
+        return HttpResponse.json({ data: [] });
+      }),
+    );
+
+    const user = userEvent.setup();
+    customRender(<PluginSettingsView pluginId={PLUGIN} />);
+
+    await waitFor(() => expect(requestedRegions).toEqual(["us"]));
+    const presetInput = screen.getByRole("combobox", {
+      name: "Preset",
+    });
+    expect(presetInput).toHaveAttribute("placeholder", "Select an option");
+    await waitFor(() => expect(presetInput).toHaveValue("US Alpha"));
+    expect(
+      screen.queryByRole("button", { name: /Download/i }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /Delete|Remove/i }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText(/stored locally/i)).not.toBeInTheDocument();
+
+    await chooseOption(user, /^Region$/i, /^Europe$/);
+    await waitFor(() => expect(requestedRegions).toEqual(["us", "eu"]));
+    await waitFor(() => expect(presetInput).toHaveValue("EU Gamma"));
+
+    await chooseOption(user, /^Region$/i, /^Asia Pacific$/);
+    await waitFor(() => expect(requestedRegions).toEqual(["us", "eu", "ap"]));
+    await user.click(presetInput);
+    expect(await screen.findByText("No options available")).toBeVisible();
+  });
+
+  it("supports adding, editing, reordering, removing, bounds, and row-scoped visibility in object_list", async () => {
+    const schemaDefault: PluginObjectRow[] = [
+      { name: "Seed", kind: "local", retries: 1, enabled: true },
+    ];
+    const seededData = payload({
+      settings_page: {
+        slug: "seed",
+        title: "Seed",
+        sections: [
+          {
+            id: "s",
+            title: "S",
+            fields: [
+              {
+                key: "rules",
+                type: "object_list",
+                label: "Rules",
+                default: schemaDefault,
+                fields: [],
+              },
+            ],
+          },
+        ],
+      },
+      config: {},
+    });
+    const initialized = initialConfig(seededData);
+    (initialized.rules as PluginObjectRow[])[0].name = "Mutated";
+    expect(schemaDefault[0].name).toBe("Seed");
+    expect(isEmpty([])).toBe(true);
+    expect(isEmpty([{ name: "x" }])).toBe(false);
+    expect(matchesWhen({ rules: "" }, { rules: [] })).toBe(false);
+    expect(matchesWhen({ rules: false }, { rules: [] })).toBe(false);
+
+    const savedPayloads: Array<Record<string, unknown>> = [];
+    const listPage: PluginSettingsPageSchema = {
+      slug: "rules",
+      title: "Rules Plugin",
+      sections: [
+        {
+          id: "rules-section",
+          title: "Rules",
+          fields: [
+            {
+              key: "rules",
+              type: "object_list",
+              label: "Processing Rules",
+              description: "Ordered list of rules.",
+              min_items: 1,
+              max_items: 2,
+              item_label_field: "name",
+              add_label: "Add rule",
+              fields: [
+                { key: "name", type: "text", label: "Rule Name" },
+                {
+                  key: "kind",
+                  type: "choice",
+                  label: "Kind",
+                  default: "local",
+                  options: [
+                    { value: "local", label: "Local" },
+                    { value: "remote", label: "Remote" },
+                  ],
+                },
+                {
+                  key: "endpoint",
+                  type: "text",
+                  label: "Endpoint",
+                  visible_when: { kind: "remote" },
+                },
+                { key: "retries", type: "integer", label: "Retries" },
+                { key: "enabled", type: "toggle", label: "Enabled" },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+
+    server.use(
+      http.get(settingsUrl, () =>
+        HttpResponse.json({
+          data: payload({
+            settings_page: listPage,
+            config: {},
+            host_flags: null,
+          }),
+        }),
+      ),
+      http.post(settingsUrl, async ({ request }) => {
+        const body = (await request.json()) as {
+          config: Record<string, unknown>;
+        };
+        savedPayloads.push(body.config);
+        return HttpResponse.json({
+          data: payload({
+            settings_page: listPage,
+            config: body.config as PluginSettingsData["config"],
+            host_flags: null,
+          }),
+        });
+      }),
+    );
+
+    const user = userEvent.setup();
+    customRender(<PluginSettingsView pluginId={PLUGIN} />);
+
+    expect(await screen.findByText("No items configured.")).toBeVisible();
+    const addButton = screen.getByRole("button", { name: "Add rule" });
+    await user.click(addButton);
+
+    expect(screen.getByText("Item 1")).toBeVisible();
+    expect(
+      screen.getByRole("button", { name: "Move item 1 up" }),
+    ).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: "Move item 1 down" }),
+    ).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: "Remove item 1" }),
+    ).toBeDisabled();
+    expect(screen.queryByLabelText("Endpoint")).not.toBeInTheDocument();
+
+    await user.type(screen.getByLabelText("Rule Name"), "Primary");
+    expect(screen.getByText("Primary")).toBeVisible();
+
+    await chooseOption(user, /^Kind$/i, /^Remote$/);
+    const endpointInput = await screen.findByLabelText("Endpoint");
+    await user.type(endpointInput, "https://example.test");
+
+    await user.click(addButton);
+    expect(addButton).toBeDisabled();
+    expect(screen.getByText("Item 2")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Remove item 1" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Remove item 2" })).toBeEnabled();
+    // Row 2 defaults to local, so only row 1 shows Endpoint.
+    expect(screen.getAllByLabelText("Endpoint")).toHaveLength(1);
+
+    const nameInputs = screen.getAllByLabelText("Rule Name");
+    await user.type(nameInputs[1], "Secondary");
+    expect(screen.getByText("Secondary")).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: "Move item 2 up" }));
+    expect(
+      (screen.getAllByLabelText("Rule Name") as HTMLInputElement[]).map(
+        (input) => input.value,
+      ),
+    ).toEqual(["Secondary", "Primary"]);
+    await user.click(screen.getByRole("button", { name: "Move item 1 down" }));
+    expect(
+      (screen.getAllByLabelText("Rule Name") as HTMLInputElement[]).map(
+        (input) => input.value,
+      ),
+    ).toEqual(["Primary", "Secondary"]);
+    await user.click(screen.getByRole("button", { name: "Move item 2 up" }));
+
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(savedPayloads).toHaveLength(1));
+    expect(savedPayloads[0].rules).toEqual([
+      {
+        name: "Secondary",
+        kind: "local",
+        endpoint: "",
+        retries: 0,
+        enabled: false,
+      },
+      {
+        name: "Primary",
+        kind: "remote",
+        endpoint: "https://example.test",
+        retries: 0,
+        enabled: false,
+      },
+    ]);
+
+    await user.click(screen.getByRole("button", { name: "Remove item 1" }));
+    const remainingNames = screen.getAllByLabelText(
+      "Rule Name",
+    ) as HTMLInputElement[];
+    expect(remainingNames.map((input) => input.value)).toEqual(["Primary"]);
+    expect(
+      screen.getByRole("button", { name: "Remove item 1" }),
+    ).toBeDisabled();
+    expect(addButton).toBeEnabled();
   });
 });

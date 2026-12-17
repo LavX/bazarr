@@ -52,7 +52,7 @@ import sys
 import threading
 import traceback
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import Any, BinaryIO, Sequence
 
 from . import __version__
@@ -64,6 +64,7 @@ from ._grace import Grace
 from ._result import IN_DATA, RESERVED, WRAPPED
 from ._scrub import SecretFilter, channel_secrets, held_secrets, scrub, scrubbed_traceback
 from .kinds import KindSpec, MethodSpec, get_kind
+from .spillover import SpilloverError, unpack_fields
 
 EXIT_OK = 0
 EXIT_PROTOCOL = 3
@@ -196,6 +197,19 @@ class PluginWorker:
             heartbeat_interval=self.channel._heartbeat_interval or frames.DEFAULT_HEARTBEAT_INTERVAL,
             budget=float(budget) if isinstance(budget, (int, float)) and not isinstance(budget, bool) else None,
         )
+        for slot in ("request", "payload"):
+            slot_value = params.get(slot)
+            if isinstance(slot_value, Mapping) and (
+                slot_value.get("content_file") is not None or slot_value.get("payload_file") is not None
+            ):
+                try:
+                    params[slot] = unpack_fields(
+                        ctx.temp_dir,
+                        slot_value,
+                        file_keys=("content_file", "payload_file"),
+                    )
+                except SpilloverError as error:
+                    raise OperationError(frames.Codes.INVALID_REQUEST, str(error)) from None
         func = getattr(self.plugin, method.name)
         kwargs = self._kwargs(method, func, params, operation.secrets, ctx)
         try:

@@ -29,6 +29,7 @@ import time
 from typing import Any, Callable, Mapping
 
 from .._protocol import frames
+from ..contributions import validate_contributions
 from ..errors import ERROR_CODES
 from ..kinds import get_kind
 from .host import HostCallHandler, HostFailure, LoopbackHost, ProcessHost, Response
@@ -39,6 +40,7 @@ _CANCEL_OPERATIONS = ("translate", "transcribe", "process", "run")
 _EXTENSION_KIND_API = "bazarr.extension.v1"
 _POST_PROCESSOR_KIND_API = "bazarr.post_processor.v1"
 _WORKFLOW_KIND_API = "bazarr.workflow.v1"
+_CONTRIBUTIONS_KIND_APIS = frozenset({_EXTENSION_KIND_API, _POST_PROCESSOR_KIND_API, _WORKFLOW_KIND_API})
 
 
 class ConformanceError(AssertionError):
@@ -104,18 +106,19 @@ def run_conformance(
                 _assert_no_required_secrets(plugin_class, method.name)
 
         check("no_secrets", no_secrets)
-    elif kind_api == _EXTENSION_KIND_API:
+    elif kind_api in (_EXTENSION_KIND_API, _POST_PROCESSOR_KIND_API):
 
-        def webhook_no_secrets() -> None:
-            webhook = spec.methods["on_webhook"]
-            assert not webhook.secrets and webhook.embed_secrets_in is None, (
-                "on_webhook must not declare worker-side secrets"
-            )
+        def secret_free_methods() -> None:
+            for required_secret_free in ("on_webhook", "migrate"):
+                method = spec.methods[required_secret_free]
+                assert not method.secrets and method.embed_secrets_in is None, (
+                    f"{required_secret_free} must not declare worker-side secrets"
+                )
             for method in spec.methods.values():
                 if not method.secrets and method.embed_secrets_in is None:
                     _assert_no_required_secrets(plugin_class, method.name)
 
-        check("no_secrets", webhook_no_secrets)
+        check("no_secrets", secret_free_methods)
 
     kind_versions = ((spec.major, spec.minor),)
     host = LoopbackHost(
@@ -189,6 +192,30 @@ def run_conformance(
                     _check_sample_result(kind_api, name, response.value)
 
             check(f"request {name}", sampled)
+
+        if kind_api in _CONTRIBUTIONS_KIND_APIS:
+            if "contributions" not in samples:
+                validate_args = (samples.get("validate") or {}).get("args") or {}
+                sample_config = validate_args.get("config") if isinstance(validate_args, Mapping) else None
+                probe_config = dict(sample_config) if isinstance(sample_config, Mapping) else {}
+
+                def contributions_check() -> str | None:
+                    response = host.request("contributions", {"config": probe_config}, wait=timeout)
+                    if not response.ok:
+                        return "skipped (contributions did not return a result)"
+                    validate_contributions("conformance", response.value, skip_invalid=False)
+                    return None
+
+                check("contributions", contributions_check)
+
+            if "migrate" not in samples:
+
+                def migrate_check() -> None:
+                    response = host.request("migrate", {"from_version": 1, "settings": {}}, wait=timeout)
+                    _need_ok(response)
+                    assert isinstance(response.value, dict), "migrate must return an object"
+
+                check("migrate", migrate_check)
 
         cancel_op = next(
             (op for op in _CANCEL_OPERATIONS if op in spec.methods and op in samples and "expect_error" not in samples[op]),
@@ -293,14 +320,25 @@ def _assert_no_required_secrets(plugin_class: type, method_name: str) -> None:
 
 
 def _check_sample_result(kind_api: str, name: str, value: Any) -> None:
-    if kind_api not in (_POST_PROCESSOR_KIND_API, _WORKFLOW_KIND_API, _EXTENSION_KIND_API):
+    if kind_api not in _CONTRIBUTIONS_KIND_APIS:
         return
     if name == "contributions":
         assert isinstance(value, dict), "contributions must return an object"
+        validate_contributions("conformance", value, skip_invalid=False)
+    elif name == "migrate":
+        assert isinstance(value, dict), "migrate must return an object"
     elif name == "on_event":
         assert isinstance(value, dict), "on_event must return an object"
         if "handled" in value:
             assert isinstance(value["handled"], bool), "on_event handled flag must be a boolean"
+    elif name == "on_task":
+        assert isinstance(value, dict), "on_task must return an object"
+    elif name == "on_webhook":
+        assert isinstance(value, dict), "on_webhook must return an object"
+        status = value.get("status")
+        assert isinstance(status, int) and not isinstance(status, bool), (
+            "on_webhook result must include an integer status"
+        )
     elif name == "run_action":
         assert isinstance(value, dict), "run_action must return an object"
 
@@ -327,14 +365,8 @@ def _check_sample_result(kind_api: str, name: str, value: Any) -> None:
         elif name == "match" and kind_api == _WORKFLOW_KIND_API:
             assert isinstance(value, dict), "match must return an object"
             assert isinstance(value.get("candidates"), list), "match result must include a candidates list"
-        elif name in ("run", "on_task"):
-            assert isinstance(value, dict), f"{name} must return an object"
-        elif name == "on_webhook":
-            assert isinstance(value, dict), "on_webhook must return an object"
-            status = value.get("status")
-            assert isinstance(status, int) and not isinstance(status, bool), (
-                "on_webhook result must include an integer status"
-            )
+        elif name == "run":
+            assert isinstance(value, dict), "run must return an object"
 
 
 def _need_ok(response: Response) -> None:

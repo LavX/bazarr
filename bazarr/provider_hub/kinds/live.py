@@ -9,6 +9,7 @@ attributes instead of duplicating lifecycle boilerplate.
 
 from __future__ import annotations
 
+import copy
 import logging
 import threading
 from typing import Any, Mapping, Sequence
@@ -17,6 +18,40 @@ from . import ATTACH_LIVE, DETACH_LIVE, Kind
 from .transcriber import _remove_run_dir
 
 logger = logging.getLogger(__name__)
+
+
+def _manifest_settings_version(manifest: Mapping[str, Any] | None) -> int | None:
+    if not isinstance(manifest, Mapping):
+        return None
+    raw = manifest.get("settings_version")
+    if isinstance(raw, bool) or not isinstance(raw, int) or raw < 1:
+        return None
+    return raw
+
+
+def _manifest_secret_keys(manifest: Mapping[str, Any] | None) -> set[str]:
+    keys: set[str] = set()
+    if not isinstance(manifest, Mapping):
+        return keys
+    settings = manifest.get("settings")
+    if isinstance(settings, Mapping):
+        for item in settings.get("fields") or ():
+            if isinstance(item, Mapping) and isinstance(item.get("key"), str):
+                if item.get("type") == "secret" or item.get("secret") is True:
+                    keys.add(item["key"])
+    page = manifest.get("settings_page")
+    if isinstance(page, Mapping):
+        for section in page.get("sections") or ():
+            if not isinstance(section, Mapping):
+                continue
+            for item in section.get("fields") or ():
+                if (
+                    isinstance(item, Mapping)
+                    and isinstance(item.get("key"), str)
+                    and item.get("type") == "secret"
+                ):
+                    keys.add(item["key"])
+    return keys
 
 
 def _emit_settings_update(noun: str) -> None:
@@ -147,6 +182,146 @@ class LiveWorkerKind(Kind):
         _emit_settings_update(self.noun)
         return True
 
+    def _migrate_settings_if_needed(
+        self,
+        plugin_id: str,
+        previous_manifest: dict[str, Any] | None,
+        manifest: dict[str, Any],
+    ) -> str | None:
+        from secret_store.crypto import is_encrypted
+
+        from .. import plugin_host
+        from .. import settings_schema as schema
+
+        new_ver = _manifest_settings_version(manifest)
+        if new_ver is None:
+            return None
+        prev_ver = _manifest_settings_version(previous_manifest)
+        if previous_manifest is None and new_ver <= 1:
+            return None
+        try:
+            ctx = plugin_host.context(
+                plugin_id, kind=self.name, require_installed=False
+            )
+        except plugin_host.PluginHostError:
+            return None
+        secret_keys = (
+            set(ctx.page.secret_keys)
+            | _manifest_secret_keys(previous_manifest)
+            | _manifest_secret_keys(manifest)
+        )
+        for _attempt in range(2):
+            with plugin_host._SETTINGS_LOCK:
+                stored_before = copy.deepcopy(dict(plugin_host.load_stored(ctx)))
+                raw_stored_ver = stored_before.get("_settings_version")
+                stored_ver = (
+                    raw_stored_ver
+                    if isinstance(raw_stored_ver, int)
+                    and not isinstance(raw_stored_ver, bool)
+                    and raw_stored_ver >= 1
+                    else None
+                )
+                from_ver = stored_ver if stored_ver is not None else prev_ver
+                if from_ver is None or from_ver >= new_ver:
+                    return None
+                if not stored_before:
+                    return None
+                non_secrets = {
+                    key: copy.deepcopy(value)
+                    for key, value in stored_before.items()
+                    if key != "_settings_version"
+                    and key not in secret_keys
+                    and not (isinstance(value, str) and is_encrypted(value))
+                }
+                if not non_secrets:
+                    stamped = dict(stored_before)
+                    stamped["_settings_version"] = new_ver
+                    plugin_host.write_stored(plugin_id, stamped)
+                    return None
+                if ctx.row is not None and not plugin_host.is_live(ctx.row):
+                    if stored_ver is None:
+                        stamped = dict(stored_before)
+                        stamped["_settings_version"] = from_ver
+                        plugin_host.write_stored(plugin_id, stamped)
+                    return (
+                        f"Plugin settings need migration from version {from_ver} "
+                        f"to {new_ver}; re-enable and review settings."
+                    )
+            try:
+                result = plugin_host.call_plugin(
+                    plugin_id,
+                    "migrate",
+                    {"from_version": from_ver, "settings": non_secrets},
+                    secrets=None,
+                    timeout=15.0,
+                    heavy=False,
+                    network=False,
+                )
+            except Exception:
+                logger.warning(
+                    "Could not migrate settings for plugin %s from version %s to %s",
+                    plugin_id,
+                    from_ver,
+                    new_ver,
+                    exc_info=True,
+                )
+                return (
+                    "Could not migrate plugin settings automatically; "
+                    "please review the plugin settings."
+                )
+            if not isinstance(result, Mapping):
+                logger.warning(
+                    "Plugin %s migrate() returned non-object %s",
+                    plugin_id,
+                    type(result).__name__,
+                )
+                return (
+                    "Plugin settings migration returned an invalid response; "
+                    "please review the plugin settings."
+                )
+            try:
+                migrated_clean = schema.sanitize_config_patch(
+                    ctx.page,
+                    {
+                        key: value
+                        for key, value in result.items()
+                        if key != "_settings_version" and key not in secret_keys
+                    },
+                )
+            except schema.SettingsValidationError as exc:
+                logger.warning(
+                    "Plugin %s migrate() produced invalid settings: %s",
+                    plugin_id,
+                    exc,
+                )
+                return f"Plugin settings migration produced invalid settings: {exc}"
+            with plugin_host._SETTINGS_LOCK:
+                current_stored = dict(plugin_host.load_stored(ctx))
+                if current_stored != stored_before:
+                    continue
+                preserved = {
+                    key: value
+                    for key, value in current_stored.items()
+                    if key in secret_keys
+                    or (isinstance(value, str) and is_encrypted(value))
+                }
+                next_stored = {
+                    **preserved,
+                    **migrated_clean,
+                    "_settings_version": new_ver,
+                }
+                plugin_host.write_stored(plugin_id, next_stored)
+                return None
+        logger.warning(
+            "Plugin %s settings changed concurrently during migration to version %s",
+            plugin_id,
+            new_ver,
+        )
+        return (
+            "Plugin settings changed during migration; "
+            "please review the plugin settings."
+        )
+
     def on_activated(
         self,
         plugin_id: str,
@@ -156,9 +331,12 @@ class LiveWorkerKind(Kind):
         from .. import plugin_host
 
         plugin_host.plugin_activated(plugin_id)
+        attention = self._migrate_settings_if_needed(
+            plugin_id, previous_manifest, manifest
+        )
         _refresh_contributions(plugin_id)
         _emit_settings_update(self.noun)
-        return None
+        return attention
 
     def on_attached_live(
         self,

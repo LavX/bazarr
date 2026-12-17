@@ -41,6 +41,7 @@ from . import settings_schema as schema
 from .kinds import get_kind, kind_of, known_kinds
 from .manifest import ManifestValidationError
 from .plugin_manifest import PLUGIN_ID_RE
+from .sdk_dist.bazarr_plugin_sdk import spillover as _sdk_spillover
 
 logger = logging.getLogger(__name__)
 
@@ -495,6 +496,13 @@ def merge_draft(
     return merged, secrets
 
 
+def _stamp_settings_version(ctx: PluginContext, stored: dict[str, Any]) -> None:
+    manifest = (ctx.row or {}).get("manifest") if isinstance(ctx.row, Mapping) else None
+    raw = manifest.get("settings_version") if isinstance(manifest, Mapping) else None
+    if isinstance(raw, int) and not isinstance(raw, bool) and raw >= 1:
+        stored["_settings_version"] = raw
+
+
 def save_plugin_settings(
     plugin_id: str,
     payload: Mapping[str, Any],
@@ -547,6 +555,7 @@ def save_plugin_settings(
                         current_stored.pop(key, None)
                     for key, value in values.items():
                         current_stored[key] = encrypt_secret(value)
+                    _stamp_settings_version(ctx, current_stored)
                     write_stored(ctx.plugin_id, current_stored)
                     saved = True
                     break
@@ -567,6 +576,7 @@ def save_plugin_settings(
                     stored.pop(key, None)
                 for key, value in values.items():
                     stored[key] = encrypt_secret(value)
+                _stamp_settings_version(ctx, stored)
                 write_stored(ctx.plugin_id, stored)
         saved_hook = (
             _kind_hook(ctx.kind, "on_config_saved")
@@ -1342,8 +1352,13 @@ def translate_worker_error(exc: Exception) -> PluginHostError:
         status_map = {
             "invalid_config": 400,
             "auth_required": 401,
-            "dependency_unavailable": 503,
+            "budget_exceeded": 402,
+            "denied": 403,
+            "not_found": 404,
+            "conflict": 409,
             "cancelled": 499,
+            "dependency_unavailable": 503,
+            "timeout": 504,
         }
         return PluginHostError(
             str(exc) or "Plugin worker error",
@@ -1541,30 +1556,21 @@ def call_plugin(
 
         submit_params = params
         if spillover_io and isinstance(params.get("request"), Mapping):
-            req_copy = dict(params["request"])
-            raw_b64 = req_copy.get("content_b64")
-            raw_txt = req_copy.get("content")
-            if (
-                isinstance(raw_b64, str)
-                and len(raw_b64) > hub_capabilities._SPILLOVER_INLINE_LIMIT
-            ):
-                hub_capabilities._write_spillover_json(
+            try:
+                packed_req = _sdk_spillover.pack_fields(
                     temp_dir,
-                    "req_content.json",
-                    {"content_b64": req_copy.pop("content_b64")},
+                    params["request"],
+                    file_key="content_file",
+                    keys=("content_b64", "srt_b64", "content"),
+                    prefix="req_content",
                 )
-                req_copy["content_file"] = "req_content.json"
-                submit_params = {**params, "request": req_copy}
-            elif (
-                isinstance(raw_txt, str)
-                and len(raw_txt.encode("utf-8"))
-                > hub_capabilities._SPILLOVER_INLINE_LIMIT
-            ):
-                hub_capabilities._write_spillover_json(
-                    temp_dir, "req_content.json", {"content": req_copy.pop("content")}
-                )
-                req_copy["content_file"] = "req_content.json"
-                submit_params = {**params, "request": req_copy}
+            except _sdk_spillover.SpilloverError as exc:
+                raise PluginHostError(
+                    str(exc),
+                    code="invalid_config" if exc.code == "invalid" else "internal",
+                    status_code=400 if exc.code == "invalid" else 500,
+                ) from exc
+            submit_params = {**params, "request": packed_req}
 
         session.start()
         handle = session.submit(
@@ -1592,18 +1598,19 @@ def call_plugin(
             result = handle.wait(timeout=float(timeout) + 5.0)
         unpacked = unpack_result(result)
         if spillover_io and isinstance(unpacked, Mapping):
-            for file_key in ("content_file", "result_file"):
-                if isinstance(unpacked.get(file_key), str):
-                    fname = hub_capabilities._validate_spillover_filename(
-                        unpacked[file_key], file_key
-                    )
-                    spilled = hub_capabilities._read_spillover_json(temp_dir, fname)
-                    if isinstance(spilled, Mapping):
-                        unpacked = dict(unpacked)
-                        unpacked.pop(file_key, None)
-                        for data_key in ("content_b64", "srt_b64", "content", "lines"):
-                            if data_key in spilled:
-                                unpacked[data_key] = spilled[data_key]
+            try:
+                unpacked = _sdk_spillover.unpack_fields(
+                    temp_dir,
+                    unpacked,
+                    file_keys=("content_file", "result_file"),
+                    allowed_keys=("content_b64", "srt_b64", "content", "lines"),
+                )
+            except _sdk_spillover.SpilloverError as exc:
+                raise PluginHostError(
+                    str(exc),
+                    code="invalid_config" if exc.code == "invalid" else "internal",
+                    status_code=400 if exc.code == "invalid" else 502,
+                ) from exc
         return unpacked
     except Exception as exc:
         raise translate_worker_error(exc) from exc

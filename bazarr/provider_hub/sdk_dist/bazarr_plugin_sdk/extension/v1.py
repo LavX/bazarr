@@ -42,6 +42,13 @@ class ExtensionPlugin:
         """Validate ``config`` and return ``{"valid": bool, "errors": [...], "contributions": {...}}``."""
         return {"valid": True, "errors": [], "contributions": {}}
 
+    def migrate(self, from_version: int, settings: dict[str, Any], ctx: PluginContext | None = None) -> dict[str, Any]:
+        """Bring settings saved under an older ``settings_version`` to the current one.
+
+        Return the migrated settings mapping. Receives no worker-side secrets.
+        """
+        return dict(settings)
+
     def contributions(self, config: dict[str, Any], ctx: PluginContext | None = None) -> dict[str, Any]:
         """Return actions, tasks, events, webhooks, and selectable options derived from ``config``."""
         return {}
@@ -113,6 +120,7 @@ SPEC = KindSpec(
     methods={
         "describe": MethodSpec("describe", secrets=False),
         "validate": MethodSpec("validate", ("config",), secrets=False),
+        "migrate": MethodSpec("migrate", ("from_version", "settings"), secrets=False),
         "contributions": MethodSpec("contributions", ("config",), secrets=False),
         "options": MethodSpec("options", ("field", "config"), secrets=True),
         "test": MethodSpec("test", ("config",), secrets=True),
