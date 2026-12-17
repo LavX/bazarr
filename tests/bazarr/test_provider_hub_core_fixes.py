@@ -617,6 +617,28 @@ class TestLingarrTranslatorFixes:
             service._translate_content(["Hello"], job_id=1)
         assert len(exhausted_calls) == 5
 
+        conn_progress_updates = []
+        monkeypatch.setattr(
+            lingarr_translator.jobs_queue,
+            "update_job_progress",
+            lambda **kw: conn_progress_updates.append(kw) or True,
+        )
+        conn_attempts = []
+
+        def always_conn_error(url, **kwargs):
+            conn_attempts.append(url)
+            raise requests.exceptions.ConnectionError("refused")
+
+        monkeypatch.setattr(lingarr_translator.requests, "post", always_conn_error)
+        with pytest.raises(requests.exceptions.ConnectionError):
+            service._translate_content(["Hello"], job_id=7)
+        assert len(conn_attempts) == 5
+        assert len(conn_progress_updates) == 5
+        assert all(
+            u["job_id"] == 7 and "Lingarr API error:" in u["progress_message"]
+            for u in conn_progress_updates
+        )
+
 
 class TestJobsRunningQueueSnapshotIteration:
     def test_concurrent_mutations_do_not_raise_runtime_error(self, monkeypatch):

@@ -106,7 +106,8 @@ def test_parse_trusted_proxies_handles_invalid_entries_and_mapped_ipv6(caplog):
         )
     assert trust_any is False
     assert len(networks) == 3
-    assert "bogus.host" in caplog.text
+    assert "Ignoring invalid general.trusted_proxy entry" in caplog.text
+    assert "bogus.host" not in caplog.text
     assert peer_is_trusted_proxy("10.0.0.2", "::ffff:10.0.0.2") is True
     assert normalize_trusted_proxy("127.0.0.1, 127.0.0.1, 172.17.0.0/16") == (
         "127.0.0.1,172.17.0.0/16"
