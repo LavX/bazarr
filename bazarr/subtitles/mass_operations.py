@@ -2156,7 +2156,7 @@ def mass_batch_operation(items=None, action="sync", options=None, job_id=None):
         return _process_media_action(items, action, job_id)
 
     if action in ("plugin_action", "workflow"):
-        from arr_instances.scope import scoped
+        from arr_instances.resolution import scoped
         from provider_hub import contributions, host_ops
 
         opts = options if isinstance(options, dict) else {}

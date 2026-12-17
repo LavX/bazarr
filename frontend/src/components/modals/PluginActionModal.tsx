@@ -67,6 +67,7 @@ function PluginActionContent({
   const actionKey = `${action.plugin_id}:${action.id}`;
   useEffect(() => {
     runSeqRef.current += 1;
+    setSubmitting(false);
     setPendingTargets(targets);
     setQueuedCount(0);
     setError(null);

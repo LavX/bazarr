@@ -294,15 +294,8 @@ def get_plugin_contributions(plugin_id: str) -> dict[str, Any]:
     if not is_installation_active_and_enabled(plugin_id, row) or not _supports_contributions(row or {}):
         return empty_contributions()
     try:
-        try:
-            ctx = plugin_host.context(plugin_id)
-            cfg, _ = plugin_host.effective_config(ctx)
-            page = ctx.page
-        except plugin_host.PluginHostError as exc:
-            if exc.status_code != 404:
-                raise
-            cfg = {}
-            page = None
+        ctx, cfg, _ = plugin_host.optional_context_config(plugin_id)
+        page = ctx.page if ctx is not None else None
         raw = plugin_host.call_plugin(
             plugin_id,
             "contributions",

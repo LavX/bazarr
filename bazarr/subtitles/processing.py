@@ -616,18 +616,24 @@ def process_subtitle(subtitle, media_type, audio_language, path, max_score, is_u
             from provider_hub.hooks.events import enqueue_post_download_events, serialize_file_version
             from subtitles.tools.subsync_engines import subtitle_source_version
 
+            cur_src = source_kwargs.get('source')
+            raw_item_id = (
+                cur_src.item_id
+                if cur_src is not None
+                else (episode_id if media_type == 'series' else radarr_id)
+            )
             enqueue_post_download_events(
                 media_type='source' if source is not None else media_type,
-                item_id=current_source.item_id if source is not None else (episode_id if media_type == 'series' else radarr_id),
+                item_id=raw_item_id if isinstance(raw_item_id, int) and not isinstance(raw_item_id, bool) else None,
                 subtitle_path=downloaded_path,
-                language=downloaded_language_code2,
+                language=str(downloaded_language_code2 or ''),
                 hi=bool(subtitle.language.hi),
                 forced=bool(subtitle.language.forced),
                 provider=downloaded_provider,
                 percent_score=percent_score,
                 is_upgrade=bool(is_upgrade),
                 is_manual=bool(is_manual),
-                profile_id=getattr(current_source, 'profile_id', None) if source is not None else None,
+                profile_id=getattr(cur_src, 'profile_id', None) if cur_src is not None else None,
                 arr_instance_id=owner_instance_id,
                 expected_file_version=published_file_version if source is not None else None,
                 source_version=serialize_file_version(subtitle_source_version(path)),

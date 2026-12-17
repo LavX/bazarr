@@ -302,6 +302,14 @@ def resolve_instance_id(
     return enabled[0].id if len(enabled) == 1 else None
 
 
+def _scope_owner(stmt: Any, col: Any, arr_instance_id: int | None, *, match_null: bool = False) -> Any:
+    if match_null and arr_instance_id is None:
+        return stmt.where(col.is_(None))
+    from arr_instances.resolution import scoped
+
+    return scoped(stmt, col, arr_instance_id)
+
+
 def resolve_media_target(target: Any, *, allow_legacy_unscoped: bool = False) -> ResolvedTarget:
     """Resolve a DB-ID-only target descriptor into host-internal metadata."""
     if not isinstance(target, Mapping):
@@ -310,10 +318,12 @@ def resolve_media_target(target: Any, *, allow_legacy_unscoped: bool = False) ->
     if media_type == "series":
         media_type = "episode"
     item_id = _parse_int_id(target.get("id"), "target.id")
+    match_null = False
     if allow_legacy_unscoped and target.get("arr_instance_id") is None and target.get("arr_instance_key") in (None, ""):
         if media_type != "source" and media_type not in _ARR_KIND_MAP:
             raise _err("invalid", f"Unsupported media_type '{media_type}'.")
         arr_instance_id = None
+        match_null = True
     else:
         arr_instance_id = resolve_instance_id(
             media_type, target.get("arr_instance_id"), target.get("arr_instance_key")
@@ -327,7 +337,6 @@ def resolve_media_target(target: Any, *, allow_legacy_unscoped: bool = False) ->
         database,
         select,
     )
-    from arr_instances.scope import scoped
     from utilities.path_mappings import path_mappings
 
     if media_type == "episode":
@@ -338,12 +347,13 @@ def resolve_media_target(target: Any, *, allow_legacy_unscoped: bool = False) ->
             and_(TableEpisodes.arr_instance_id.is_(None), TableShows.arr_instance_id.is_(None)),
         )
         row = database.execute(
-            scoped(
+            _scope_owner(
                 select(TableEpisodes, TableShows.profileId, TableShows.title.label("series_title"), TableShows.year)
                 .join(TableShows, and_(TableEpisodes.sonarrSeriesId == TableShows.sonarrSeriesId, same_owner))
                 .where(TableEpisodes.sonarrEpisodeId == item_id),
                 TableEpisodes.arr_instance_id,
                 arr_instance_id,
+                match_null=match_null,
             )
         ).first()
         if row is None:
@@ -354,8 +364,8 @@ def resolve_media_target(target: Any, *, allow_legacy_unscoped: bool = False) ->
             media_type="episode",
             item_id=ep.sonarrEpisodeId,
             arr_instance_id=ep.arr_instance_id,
-            video_path=mapped,
-            db_path=ep.path,
+            video_path=str(mapped or ep.path or ""),
+            db_path=str(ep.path or ""),
             title=f"{row.series_title} - {ep.title}",
             year=int(row.year) if str(row.year or "").isdigit() else None,
             profile_id=row.profileId,
@@ -368,10 +378,11 @@ def resolve_media_target(target: Any, *, allow_legacy_unscoped: bool = False) ->
 
     if media_type == "movie":
         mv = database.execute(
-            scoped(
+            _scope_owner(
                 select(TableMovies).where(TableMovies.radarrId == item_id),
                 TableMovies.arr_instance_id,
                 arr_instance_id,
+                match_null=match_null,
             )
         ).scalar_one_or_none()
         if mv is None:
@@ -381,8 +392,8 @@ def resolve_media_target(target: Any, *, allow_legacy_unscoped: bool = False) ->
             media_type="movie",
             item_id=mv.radarrId,
             arr_instance_id=mv.arr_instance_id,
-            video_path=mapped,
-            db_path=mv.path,
+            video_path=str(mapped or mv.path or ""),
+            db_path=str(mv.path or ""),
             title=str(mv.title or ""),
             year=int(mv.year) if str(mv.year or "").isdigit() else None,
             profile_id=mv.profileId,
@@ -395,10 +406,11 @@ def resolve_media_target(target: Any, *, allow_legacy_unscoped: bool = False) ->
 
     if media_type == "sports":
         ev = database.execute(
-            scoped(
+            _scope_owner(
                 select(TableSportsEvents).where(TableSportsEvents.id == item_id),
                 TableSportsEvents.arr_instance_id,
                 arr_instance_id,
+                match_null=match_null,
             )
         ).scalar_one_or_none()
         if ev is None:
@@ -457,7 +469,7 @@ def resolve_media_target(target: Any, *, allow_legacy_unscoped: bool = False) ->
 def resolve_target_by_path(media_type: str, video_path: str, arr_instance_id: int | None = None) -> dict[str, Any] | None:
     """Internal helper to map a host-verified video path to its DB target descriptor."""
     from app.database import TableEpisodes, TableMovies, TableSportsEvents, database, select
-    from arr_instances.scope import scoped
+    from arr_instances.resolution import scoped
     from utilities.path_mappings import path_mappings
 
     norm = "episode" if media_type == "series" else media_type
@@ -515,9 +527,11 @@ def _subtitle_entries(rt: ResolvedTarget) -> list[tuple[dict[str, Any], str | No
                     mapped = path_mappings.path_replace_instance(path_str, rt.arr_instance_id, map_kind)
                 except Exception:
                     mapped = path_str
-            ext = os.path.splitext(mapped)[1].lstrip(".").lower()
+            mapped_str = str(mapped or path_str)
+            mapped = mapped_str
+            ext = os.path.splitext(mapped_str)[1].lstrip(".").lower()
             fmt = ext if ext else "srt"
-            fver = _serialize_version(regular_subtitle_version(mapped))
+            fver = _serialize_version(regular_subtitle_version(mapped_str))
         desc = {
             "language": code,
             "hi": hi,
@@ -769,12 +783,23 @@ def _write_subtitle_atomically(
     if save_copy_suffix:
         safe_suffix = re.sub(r"[^A-Za-z0-9_-]+", "", str(save_copy_suffix))[:24] or "copy"
         stem, _cur_ext = os.path.splitext(destination)
-        lang_tag = f".{lang_code}"
-        if lang_code and stem.lower().endswith(lang_tag.lower()):
-            stem = f"{stem[:-len(lang_tag)]}.{safe_suffix}{stem[-len(lang_tag):]}"
-        else:
-            stem = f"{stem}.{safe_suffix}"
-        destination = f"{stem}.{ext}"
+        # Keep trailing language and HI/forced tokens (e.g. .en.hi.forced) at the end
+        # so Bazarr reindexing and media servers preserve language and flag detection.
+        trailing_tokens: list[str] = []
+        flag_tokens = {"hi", "sdh", "cc", "forced"}
+        while "." in stem:
+            base, tail = stem.rsplit(".", 1)
+            if tail.lower() in flag_tokens:
+                trailing_tokens.insert(0, tail)
+                stem = base
+            else:
+                break
+        if lang_code and stem.lower().endswith(f".{lang_code.lower()}"):
+            cut = len(lang_code) + 1
+            trailing_tokens.insert(0, stem[-(cut - 1) :])
+            stem = stem[:-cut]
+        suffix_part = ".".join([safe_suffix, *trailing_tokens])
+        destination = f"{stem}.{suffix_part}.{ext}"
 
     def _do_replace() -> str | None:
         if expected_file_version is not None:
@@ -859,17 +884,22 @@ def _write_subtitle_atomically(
         log_extracted(track, destination, provider=provider_label, description=history_note or f"Updated by {provider_label}")
     reindex(track)
     with contextlib.suppress(Exception):
-        from arr_instances.clients import client_for_instance
+        from arr_instances.resolution import client_for_instance
         from app.database import database
 
+        arr_client = (
+            client_for_instance(database, rt.arr_instance_id, enabled_only=False)
+            if rt.arr_instance_id is not None
+            else None
+        )
         if rt.media_type == "episode" and rt.series_id is not None:
             from sonarr.notify import notify_sonarr
 
-            notify_sonarr(rt.series_id, arr_client=client_for_instance(database, rt.arr_instance_id, enabled_only=False))
+            notify_sonarr(rt.series_id, arr_client=arr_client)
         elif rt.media_type == "movie":
             from radarr.notify import notify_radarr
 
-            notify_radarr(rt.item_id, arr_client=client_for_instance(database, rt.arr_instance_id, enabled_only=False))
+            notify_radarr(rt.item_id, arr_client=arr_client)
     return destination, new_ver
 
 
@@ -892,9 +922,12 @@ def host_subtitles_call(
 
     if op == "read":
         desc, mapped = _find_indexed_subtitle(rt, payload.get("subtitle_ref"))
-        if os.path.islink(mapped) or not os.path.isfile(mapped):
-            raise _err("not_found", "Subtitle file is missing or not a regular file.")
-        raw = Path(mapped).read_bytes()
+        try:
+            raw = _read_regular_file_capped(mapped, MAX_SUBTITLE_BYTES)
+        except ValueError as exc:
+            raise _err("invalid", str(exc)) from None
+        except OSError:
+            raise _err("not_found", "Subtitle file is missing or not a regular file.") from None
         return {
             **_encode_bytes(raw, call_temp_dir, "read"),
             "format": desc["format"],
@@ -949,7 +982,8 @@ def host_subtitles_call(
         from subtitles import whisper_runtime
 
         target_lang = str(payload.get("target_language") or "en").strip()
-        params = payload.get("params") if isinstance(payload.get("params"), Mapping) else {}
+        raw_params = payload.get("params")
+        t_params: Mapping[str, Any] = raw_params if isinstance(raw_params, Mapping) else {}
         search_ctx = hub_caps.current_search_context()
         if search_ctx is not None:
             keys = search_ctx.get("attempted_transcriber_keys")
@@ -961,7 +995,7 @@ def host_subtitles_call(
             rt.video_path,
             target_lang,
             audio_languages=rt.audio_language or None,
-            task=str(params["task"]) if params.get("task") else None,
+            task=str(t_params["task"]) if t_params.get("task") else None,
             on_progress=on_progress,
             cancel_check=(lambda: bool(cancelled and cancelled.is_set())),
         )
@@ -1054,7 +1088,8 @@ def host_subtitles_call(
 
     if op == "run_tool":
         tool = str(payload.get("tool") or "").strip().lower()
-        params = payload.get("params") if isinstance(payload.get("params"), Mapping) else {}
+        raw_params = payload.get("params")
+        params: Mapping[str, Any] = raw_params if isinstance(raw_params, Mapping) else {}
         fmt = str(payload.get("format") or "srt").lower()
         if fmt not in ALLOWED_FORMATS:
             fmt = "srt"
@@ -1277,6 +1312,9 @@ def _check_pinned_workflow_allowed(target_plugin: str, request_obj: Mapping[str,
         pin_pid, pin_wf = pin.split(":", 1)
         if (target_plugin, wf_id) != (pin_pid, pin_wf):
             raise _err("denied", f"Workflow '{target_plugin}:{wf_id}' does not match pinned workflow '{pin}'.")
+        status, reason = contributions.resolve_selectable_option("fallback_workflow", pin)
+        if status != "ok":
+            raise _err("denied", reason or f"Pinned workflow '{pin}' is not active.")
         return
     status, reason, owner = contributions.resolve_selectable_option_owner("fallback_workflow", pin)
     if status != "ok":
@@ -1348,22 +1386,42 @@ def host_plugins_call(
         # Attach sanitized read-only search context and host-verified target when called from a provider search.
         search_ctx = hub_caps.current_search_context()
         pin = str(search_ctx.get("pinned_workflow_id") or "").strip() if search_ctx is not None else ""
+        sc_out: dict[str, Any] | None = None
         if search_ctx is not None:
-            if pin and target_op == "match":
-                if ":" in pin:
-                    if pin.split(":", 1)[0] != target_plugin:
-                        return {"candidates": [], "pinned_workflow_id": pin}
-                else:
-                    pin_status, _ = contributions.resolve_selectable_option("fallback_workflow", pin)
-                    if pin_status == "ambiguous":
-                        return {"candidates": [], "ambiguous": True, "pinned_workflow_id": pin}
-            if pin and target_op == "run":
-                _check_pinned_workflow_allowed(target_plugin, req_dict, pin)
-            req_dict["search_context"] = {
+            sc_out = {
                 "is_upgrade": bool(search_ctx.get("is_upgrade", False)),
                 "profile_id": search_ctx.get("profile_id"),
                 "pinned_workflow_id": pin or None,
             }
+
+        def _with_match_context(body: dict[str, Any]) -> dict[str, Any]:
+            if sc_out is not None and target_op == "match":
+                body["search_context"] = dict(sc_out)
+                body["is_upgrade"] = bool(sc_out["is_upgrade"])
+                if pin:
+                    body["pinned_workflow_id"] = pin
+            return body
+
+        if search_ctx is not None:
+            if pin and target_op == "match":
+                if ":" in pin:
+                    if pin.split(":", 1)[0] != target_plugin:
+                        return _with_match_context({"candidates": []})
+                    pin_status, _ = contributions.resolve_selectable_option("fallback_workflow", pin)
+                    if pin_status != "ok":
+                        return _with_match_context({"candidates": []})
+                else:
+                    pin_status, _reason, pin_owner = contributions.resolve_selectable_option_owner(
+                        "fallback_workflow", pin
+                    )
+                    if pin_status == "ambiguous":
+                        return _with_match_context({"candidates": [], "ambiguous": True})
+                    if pin_status != "ok" or pin_owner != target_plugin:
+                        return _with_match_context({"candidates": []})
+            if pin and target_op == "run":
+                _check_pinned_workflow_allowed(target_plugin, req_dict, pin)
+            assert sc_out is not None
+            req_dict["search_context"] = dict(sc_out)
             if job_id is None:
                 job_id = search_ctx.get("job_id")
             cancelled = hub_caps._combine_cancel_events(search_ctx.get("cancel_event"), cancelled)
@@ -1384,16 +1442,20 @@ def host_plugins_call(
                             break
 
         if target_op == "match" and req_dict.get("target") is not None:
-            with contextlib.suppress(HostCallError):
+            try:
                 serialized = _serialize_target(resolve_media_target(req_dict["target"]))
-                req_dict.setdefault("subtitles", serialized["subtitles"])
-                req_dict.setdefault(
-                    "has_existing_subtitle",
-                    any(not s.get("embedded") for s in serialized["subtitles"]),
+                req_dict["subtitles"] = serialized["subtitles"]
+                req_dict["has_existing_subtitle"] = any(
+                    not s.get("embedded") for s in serialized["subtitles"]
                 )
+            except HostCallError:
+                req_dict.pop("subtitles", None)
+                req_dict.pop("has_existing_subtitle", None)
 
-        ctx = plugin_host.context(target_plugin)
-        cfg, _ = plugin_host.effective_config(ctx)
+        try:
+            _ctx, cfg, _ = plugin_host.optional_context_config(target_plugin)
+        except plugin_host.PluginHostError as exc:
+            raise _err(exc.code or "failed", exc.message) from exc
         req_dict["config"] = cfg
         raw_timeout = payload.get("timeout")
         if raw_timeout is None:
@@ -1437,20 +1499,32 @@ def host_plugins_call(
             raise _err(exc.code or "failed", exc.message) from exc
         finally:
             _ACTIVE_CALL_STACK.reset(token)
-        out = dict(result) if isinstance(result, dict) else {"result": result}
-        if search_ctx is not None and target_op == "match":
-            out.setdefault("search_context", dict(req_dict["search_context"]))
-            out["is_upgrade"] = bool(search_ctx.get("is_upgrade", False))
-            if pin:
-                out["pinned_workflow_id"] = pin
-        for key in ("content_b64", "srt_b64"):
-            if isinstance(out.get(key), str):
-                if len(out[key]) + 64 > hub_caps._SPILLOVER_MAX_BYTES:
-                    raise _err("failed", "Plugin response exceeds size limit.")
-                if len(out[key]) > hub_caps._SPILLOVER_INLINE_LIMIT and call_temp_dir is not None:
-                    fname = f"plugin_res_{uuid.uuid4().hex[:8]}.json"
-                    hub_caps._write_spillover_json(call_temp_dir, fname, {key: out.pop(key)})
-                    out["content_file"] = fname
+        out = _with_match_context(dict(result) if isinstance(result, dict) else {"result": result})
+        payload_keys = ("content_b64", "srt_b64", "content")
+        total_inline_bytes = 0
+        oversized_bundle: dict[str, str] = {}
+        for key in payload_keys:
+            val = out.get(key)
+            if isinstance(val, str):
+                val_len = len(val.encode("utf-8")) if key == "content" else len(val)
+                total_inline_bytes += val_len
+                if val_len > hub_caps._SPILLOVER_INLINE_LIMIT:
+                    oversized_bundle[key] = val
+        if total_inline_bytes + 128 > hub_caps._SPILLOVER_MAX_BYTES:
+            raise _err("failed", "Plugin response exceeds size limit.")
+        if call_temp_dir is not None and (
+            oversized_bundle or total_inline_bytes > hub_caps._SPILLOVER_INLINE_LIMIT
+        ):
+            bundle = (
+                oversized_bundle
+                if oversized_bundle
+                else {k: out[k] for k in payload_keys if isinstance(out.get(k), str)}
+            )
+            for k in bundle:
+                out.pop(k, None)
+            fname = f"plugin_res_{uuid.uuid4().hex[:8]}.json"
+            hub_caps._write_spillover_json(call_temp_dir, fname, bundle)
+            out["content_file"] = fname
         return out
 
     raise _err("unsupported", "Unsupported host.plugins.v1 operation.")
@@ -1474,14 +1548,16 @@ def run_queued_plugin_job(
         row = plugin_host.installation(plugin_id)
         if not is_installation_active_and_enabled(plugin_id, row):
             raise JobFailed(f"Plugin '{plugin_id}' is not active.", retryable=False)
-        ctx = plugin_host.context(plugin_id)
-        cfg, secrets = plugin_host.effective_config(ctx)
+        try:
+            ctx, cfg, secrets = plugin_host.optional_context_config(plugin_id)
+        except plugin_host.PluginHostError as exc:
+            raise JobFailed(exc.message, retryable=False) from exc
         req = {k: v for k, v in request_payload.items() if not str(k).startswith("_")}
         req["config"] = cfg
         manifest = row.get("manifest") if isinstance(row, Mapping) else {}
         perms = manifest.get("permissions") if isinstance(manifest, Mapping) else ()
         allow_network = isinstance(perms, list) and "network" in perms
-        call_secrets = plugin_host._secrets_for(ctx, cfg, secrets)
+        call_secrets = plugin_host._secrets_for(ctx, cfg, secrets) if ctx is not None else None
 
         def _on_progress(event: dict[str, Any]) -> None:
             if job_id is None or not isinstance(event, Mapping):
@@ -1489,7 +1565,8 @@ def run_queued_plugin_job(
             kwargs: dict[str, Any] = {}
             if event.get("message"):
                 kwargs["progress_message"] = str(event["message"])
-            data = event.get("data") if isinstance(event.get("data"), Mapping) else {}
+            raw_data = event.get("data")
+            data: Mapping[str, Any] = raw_data if isinstance(raw_data, Mapping) else {}
             raw_done = data.get("done") if "done" in data else data.get("value")
             raw_total = data.get("total") if "total" in data else data.get("max")
             if isinstance(raw_done, int) and not isinstance(raw_done, bool):
@@ -1641,7 +1718,7 @@ def host_jobs_call(
             bucket = _ENQUEUED_BY_PLUGIN.setdefault(caller_id, set())
             if len(bucket) >= MAX_SELF_ENQUEUED_JOBS:
                 raise _err("rate_limited", "Too many queued jobs for this plugin.")
-            jid = jobs_queue.feed_jobs_pending_queue(
+            raw_jid = jobs_queue.feed_jobs_pending_queue(
                 job_name=job_name,
                 module="provider_hub.host_ops",
                 func="run_queued_plugin_job",
@@ -1651,6 +1728,11 @@ def host_jobs_call(
                     "request_payload": req_dict,
                 },
                 is_progress=True,
+            )
+            jid: int | None = (
+                raw_jid
+                if isinstance(raw_jid, int) and not isinstance(raw_jid, bool)
+                else None
             )
             if jid is not None:
                 bucket.add(jid)
@@ -1665,11 +1747,13 @@ def host_jobs_call(
                         b.discard(removed_id)
 
             jobs_queue.set_pending_remove_callback(jid, _discard_pending)
-        return queued_job_response(jid or None)
+        return queued_job_response(jid)
     if op == "status":
-        jid = _parse_int_id(payload.get("job_id"), "job_id")
+        status_jid = _parse_int_id(payload.get("job_id"), "job_id")
+        if status_jid is None:
+            raise _err("invalid", "job_id must be a positive integer.")
         with _ENQUEUED_LOCK:
-            if _JOB_OWNER.get(jid) != caller_id:
-                raise _err("not_found", f"Job {jid} was not found.")
-        return {"job_id": jid, "status": jobs_queue.get_job_status(jid)}
+            if _JOB_OWNER.get(status_jid) != caller_id:
+                raise _err("not_found", f"Job {status_jid} was not found.")
+        return {"job_id": status_jid, "status": jobs_queue.get_job_status(status_jid)}
     raise _err("unsupported", "Unsupported host.jobs.v1 operation.")

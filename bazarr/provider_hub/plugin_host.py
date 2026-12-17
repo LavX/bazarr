@@ -1416,6 +1416,7 @@ def call_plugin(
     call_dir = run_dir / "call" / uuid.uuid4().hex[:12]
     temp_dir = call_dir / "tmp"
     session = None
+    call_cancel_event: threading.Event | None = None
     session_key = f"{plugin_id}:{call_dir.name}"
     try:
         if cancel_check and cancel_check():
@@ -1597,7 +1598,7 @@ def call_plugin(
     except Exception as exc:
         raise translate_worker_error(exc) from exc
     finally:
-        if "call_cancel_event" in locals():
+        if call_cancel_event is not None:
             call_cancel_event.set()
         with _POOL_LOCK:
             _ACTIVE_SESSIONS.pop(session_key, None)
@@ -1719,6 +1720,20 @@ def method_params(
     if missing:
         raise _invalid(f"{missing[0]} is required.")
     return params
+
+
+def optional_context_config(
+    plugin_id: str,
+) -> tuple[PluginContext | None, dict[str, Any], dict[str, str]]:
+    """Return ``(ctx, cfg, secrets)``, allowing settings-less plugins (404 from ``context``)."""
+    try:
+        ctx = context(plugin_id)
+        cfg, secrets = effective_config(ctx)
+        return ctx, cfg, secrets
+    except PluginHostError as exc:
+        if exc.status_code == 404:
+            return None, {}, {}
+        raise
 
 
 def _secrets_for(

@@ -110,7 +110,8 @@ class PluginActionRun(Resource):
             "id": rt.item_id,
             "arr_instance_id": rt.arr_instance_id,
         }
-        params = data.get("params") if isinstance(data.get("params"), Mapping) else {}
+        raw_params = data.get("params")
+        params: Mapping[str, Any] = raw_params if isinstance(raw_params, Mapping) else {}
         req_payload: dict[str, Any] = {
             "target": canonical_target,
             "action_id": action_id,
@@ -175,11 +176,11 @@ class PluginActionPreview(Resource):
         if not isinstance(content, str) and not isinstance(content_b64, str):
             return {"error": "content or content_b64 is required."}, 400
         try:
-            raw_bytes = (
-                content.encode("utf-8")
-                if isinstance(content, str)
-                else base64.b64decode(content_b64, validate=True)
-            )
+            if isinstance(content, str):
+                raw_bytes = content.encode("utf-8")
+            else:
+                assert isinstance(content_b64, str)
+                raw_bytes = base64.b64decode(content_b64, validate=True)
         except (ValueError, TypeError):
             return {"error": "content_b64 must be valid base64."}, 400
         if len(raw_bytes) > host_ops.MAX_SUBTITLE_BYTES:
@@ -187,12 +188,13 @@ class PluginActionPreview(Resource):
         fmt = str(data.get("format") or "srt").strip().lower()
         if fmt not in host_ops.ALLOWED_FORMATS:
             fmt = "srt"
-        params = data.get("params") if isinstance(data.get("params"), Mapping) else {}
-        media = data.get("media") if isinstance(data.get("media"), Mapping) else {}
+        raw_params = data.get("params")
+        params: Mapping[str, Any] = raw_params if isinstance(raw_params, Mapping) else {}
+        raw_media = data.get("media")
+        media: Mapping[str, Any] = raw_media if isinstance(raw_media, Mapping) else {}
         try:
-            ctx = plugin_host.context(plugin_id)
-            cfg, secrets = plugin_host.effective_config(ctx)
-            call_secrets = plugin_host._secrets_for(ctx, cfg, secrets)
+            ctx, cfg, secrets = plugin_host.optional_context_config(plugin_id)
+            call_secrets = plugin_host._secrets_for(ctx, cfg, secrets) if ctx is not None else None
             result = plugin_host.call_plugin(
                 plugin_id,
                 "process",

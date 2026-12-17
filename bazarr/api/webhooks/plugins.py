@@ -124,13 +124,12 @@ def _dispatch_plugin_webhook(plugin_id: str, hook_id: str):
             {"Retry-After": str(retry_after)},
         )
     try:
-        ctx = plugin_host.context(plugin_id)
-        cfg, secrets = plugin_host.effective_config(ctx)
+        ctx, cfg, secrets = plugin_host.optional_context_config(plugin_id)
     except plugin_host.PluginHostError as exc:
         return _no_store_response({"error": exc.message}, exc.status_code)
     if hook.get("require_signature"):
         secret_field = str(hook.get("secret_field") or "webhook_secret")
-        if not _verify_signature(ctx, secret_field, raw_body, secrets):
+        if ctx is None or not _verify_signature(ctx, secret_field, raw_body, secrets):
             return _no_store_response({"error": "Invalid webhook signature."}, 401)
     try:
         parsed = (

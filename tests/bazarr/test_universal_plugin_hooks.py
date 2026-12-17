@@ -1297,7 +1297,23 @@ class TestReviewRegressions:
                 timeout=5.0,
                 caller_id="workflow_provider",
             )
-            assert res == {"candidates": [], "ambiguous": True, "pinned_workflow_id": "shared"}
+            assert res == {
+                "candidates": [],
+                "ambiguous": True,
+                "pinned_workflow_id": "shared",
+                "is_upgrade": False,
+                "search_context": {"is_upgrade": False, "profile_id": None, "pinned_workflow_id": "shared"},
+            }
+        with capabilities.host_search_context(pinned_workflow_id="only_a"):
+            wrong_owner = host_ops.host_plugins_call(
+                {"op": "call", "plugin_id": "wf_b", "target_op": "match", "request": {}},
+                timeout=5.0,
+                caller_id="workflow_provider",
+            )
+            assert wrong_owner["candidates"] == []
+            assert wrong_owner["pinned_workflow_id"] == "only_a"
+        with pytest.raises(HostCallError):
+            host_ops._check_pinned_workflow_allowed("wf_a", {"workflow_id": "manual_only"}, "wf_a:manual_only")
 
     def test_transcribe_reads_content_b64_and_output_language(self, tmp_path, monkeypatch):
         from provider_hub import host_ops
@@ -1440,6 +1456,102 @@ class TestReviewRegressions:
                 save_copy_suffix="repaired",
             )
         assert exc.value.code == "conflict"
+
+    def test_delta_regressions_spillover_bundle_false_jid_hi_suffix_and_uncapped_override(self, tmp_path, monkeypatch):
+        from app.get_args import args
+        from app.jobs_queue import jobs_queue
+        from provider_hub import capabilities, host_ops, plugin_host
+        from provider_hub.runtime.errors import HostCallError
+        from subtitles.tools.translate.runtime import dispatch, wire
+
+        # 1. Both content_b64 and srt_b64 > 512 KiB packed into ONE content_file for v2 caller; settings-less plugin (404 context) works.
+        chunk = "A" * (capabilities._SPILLOVER_INLINE_LIMIT + 512)
+        monkeypatch.setattr(plugin_host, "installation", lambda pid: _make_live_row(pid, "workflow", kind_api="bazarr.workflow.v1"))
+        monkeypatch.setattr(plugin_host, "context", lambda pid: (_ for _ in ()).throw(plugin_host.PluginHostError("no settings", status_code=404)))
+        monkeypatch.setattr(host_ops, "is_installation_active_and_enabled", lambda pid, r: True)
+        monkeypatch.setattr(capabilities, "live_trust", lambda pid: True)
+        monkeypatch.setattr(plugin_host, "call_plugin", lambda *a, **kw: {"content_b64": chunk, "srt_b64": chunk})
+        v2 = host_ops.host_plugins_call(
+            {"op": "call", "plugin_id": "wf", "target_op": "run", "request": {}},
+            timeout=5.0,
+            caller_id="other",
+            call_temp_dir=tmp_path,
+        )
+        assert "content_b64" not in v2 and "srt_b64" not in v2
+        assert capabilities._read_spillover_json(tmp_path, v2["content_file"]) == {"content_b64": chunk, "srt_b64": chunk}
+
+        # Combined > 16 MiB rejected for v1 inline caller.
+        huge = "B" * (10 * 1024 * 1024)
+        monkeypatch.setattr(plugin_host, "call_plugin", lambda *a, **kw: {"content_b64": huge, "srt_b64": huge})
+        with pytest.raises(HostCallError) as size_exc:
+            host_ops.host_plugins_call(
+                {"op": "call", "plugin_id": "wf", "target_op": "run", "request": {}},
+                timeout=5.0,
+                caller_id="workflow_provider",
+                call_temp_dir=None,
+            )
+        assert size_exc.value.code == "failed"
+
+        # 2. Duplicate feed_jobs_pending_queue returning False does not consume a slot.
+        monkeypatch.setattr(jobs_queue, "feed_jobs_pending_queue", lambda **kw: False)
+        host_ops._ENQUEUED_BY_PLUGIN.pop("dup_plugin", None)
+        host_ops.host_jobs_call({"op": "enqueue", "target_op": "run", "request": {}}, timeout=5.0, caller_id="dup_plugin")
+        assert host_ops._ENQUEUED_BY_PLUGIN.get("dup_plugin") == set()
+
+        # 3. keep_original_and_save_copy preserves trailing .en.hi tokens.
+        monkeypatch.setattr(args, "config_dir", str(tmp_path / "cfg2"))
+        vid = tmp_path / "Show.mkv"
+        vid.write_bytes(b"v")
+        orig = tmp_path / "Show.en.hi.srt"
+        orig.write_text("orig", encoding="utf-8")
+        rt = host_ops.ResolvedTarget(
+            media_type="episode", item_id=1, arr_instance_id=None, video_path=str(vid), db_path=str(vid),
+            title="Show", year=2024, profile_id=1, series_id=1, scene_name=None,
+            raw_subtitles=[], missing_subtitles=[], audio_language=[],
+        )
+        monkeypatch.setattr("subtitles.tools.embedded_extract.reindex", lambda *a, **kw: None)
+        monkeypatch.setattr("subtitles.tools.embedded_extract.log_extracted", lambda *a, **kw: None)
+        dest, _ = host_ops._write_subtitle_atomically(
+            rt, content=b"rep", language="en", hi=True, forced=False, fmt="srt",
+            expected_file_version=None, create_backup=False, destination_override=str(orig),
+            save_copy_suffix="repaired",
+        )
+        assert dest.endswith("Show.repaired.en.hi.srt")
+
+        # 4. Uncapped unresolved model_override pops price keys instead of setting None.
+        built = {}
+
+        class _Stop(RuntimeError):
+            pass
+
+        fake_conn = SimpleNamespace(id=9, instance_id=1, backend_type="custom", model="base", plugin_id="ai_translator")
+        monkeypatch.setattr(wire, "connection_wire", lambda c, s: {"id": c.id, "settings": dict(s)})
+        monkeypatch.setattr(wire, "build_request", lambda **kw: (built.update(kw), (_ for _ in ()).throw(_Stop())))
+        d = object.__new__(dispatch.Dispatcher)
+        d.resolve_model_pricing = lambda c, m: None
+        d.limits = lambda: SimpleNamespace(month_cap=None, job_cap=None)
+        d.store = SimpleNamespace(settings_of=lambda o: {"model": "base", "price_input_per_million": 3.0, "price_output_per_million": 15.0} if o is fake_conn else {})
+        d.session = None
+        d.clock = lambda: 0.0
+        d.monotonic = lambda: 0.0
+        d.plugins = lambda pid: SimpleNamespace(plugin_id=pid, name="AI")
+        d._remaining_budget = lambda *a: None
+        d._secrets = lambda *a: {}
+        spec = dispatch.JobSpec(source_key="s", target_key="t", lines=["hi"], source_language="en", target_language="en", model_override="custom-uncapped")
+        with pytest.raises(_Stop):
+            d._attempt(
+                spec,
+                SimpleNamespace(ledger_id=1, job_id=None, watch=SimpleNamespace(activity=lambda: None)),
+                SimpleNamespace(finished_batches=lambda lid: {}),
+                None,
+                SimpleNamespace(id=1),
+                SimpleNamespace(plugin_id="ai_translator", name="AI"),
+                fake_conn,
+                SimpleNamespace(code="en"),
+                SimpleNamespace(code="en"),
+            )
+        assert "price_input_per_million" not in built["connection"]["settings"]
+        assert "price_output_per_million" not in built["connection"]["settings"]
 
 
 

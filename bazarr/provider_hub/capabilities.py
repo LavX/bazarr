@@ -676,7 +676,7 @@ def current_search_context() -> dict[str, Any] | None:
     return _HOST_SEARCH_CONTEXT.get()
 
 
-def transcriber_attempt_key(video_path: str, language: Any) -> tuple[str, str]:
+def transcriber_attempt_key(video_path: str | None, language: Any) -> tuple[str, str]:
     """Canonical deduplication key shared by workflow transcriber steps and whisper fallback."""
     real_path = os.path.realpath(str(video_path or ""))
     if hasattr(language, "alpha3") and getattr(language, "alpha3", None):
@@ -704,7 +704,7 @@ def transcriber_attempt_key(video_path: str, language: Any) -> tuple[str, str]:
 
 
 def was_transcriber_attempted(
-    attempted: set[tuple[str, str]], video_path: str, language: Any
+    attempted: set[tuple[str, str]], video_path: str | None, language: Any
 ) -> bool:
     """True when ``video_path`` was already transcribed for ``language`` or with ``auto``."""
     key = transcriber_attempt_key(video_path, language)
@@ -759,8 +759,9 @@ def cancel_event_for(
 
     def _poll() -> bool:
         if check is not None:
-            if hasattr(check, "is_set") and callable(check.is_set):
-                if check.is_set():
+            is_set_fn = getattr(check, "is_set", None)
+            if callable(is_set_fn):
+                if is_set_fn():
                     return True
             elif callable(check) and check():
                 return True
@@ -1296,7 +1297,8 @@ def host_ai_transform_call(
         overlap_context = payload.get("overlap_context")
         if overlap_context is not None and (isinstance(overlap_context, bool) or not isinstance(overlap_context, int) or overlap_context < 0):
             raise HostTranslationCallError("invalid", "overlap_context must be a non-negative integer.")
-        media = payload.get("media") if isinstance(payload.get("media"), Mapping) else {}
+        raw_media = payload.get("media")
+        media: Mapping[str, Any] = raw_media if isinstance(raw_media, Mapping) else {}
         run_key = str(job_id) if job_id is not None else uuid.uuid4().hex[:12]
         source_key = (
             f"repair:{run_key}" if task_tag == "repair" else f"transform:{task_tag}:{run_key}"
@@ -1356,8 +1358,22 @@ def host_ai_transform_call(
                 from subtitles.tools.translate.runtime.store import TranslatorStore
 
                 store = TranslatorStore(database)
-                svc = TranslatorSettingsService(store, options_source=worker_options)
                 saved = store.settings_of(connection)
+                btype = str(getattr(connection, "backend_type", "") or "").lower()
+                if btype in ("claude_code", "codex_cli", "opencode"):
+                    return (0.0, 0.0)
+                if btype == "openai_compatible":
+                    preset = str((saved or {}).get("preset") or "").lower()
+                    if preset in ("ollama", "lmstudio", "llamacpp", "vllm", "localai"):
+                        return (0.0, 0.0)
+                if btype == "openrouter" and override_model.endswith(":free"):
+                    return (0.0, 0.0)
+                match_ids = {override_model}
+                if btype == "openrouter" and ":" in override_model:
+                    base_id, suffix = override_model.rsplit(":", 1)
+                    if suffix in ("nitro", "floor", "online", "exacto", "extended"):
+                        match_ids.add(base_id)
+                svc = TranslatorSettingsService(store, options_source=worker_options)
                 res = svc.options(
                     connection.instance_id, connection.backend_type, "model", saved
                 )
@@ -1365,7 +1381,7 @@ def host_ai_transform_call(
                     if not isinstance(item, Mapping):
                         continue
                     item_id = item.get("id") if item.get("id") is not None else item.get("value")
-                    if item_id != override_model:
+                    if item_id not in match_ids:
                         continue
                     pin = item.get("prompt_price")
                     pout = item.get("completion_price")

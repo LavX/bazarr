@@ -1478,8 +1478,9 @@ class Dispatcher:
                     conn_settings["price_input_per_million"] = float(resolved_prices[0])
                     conn_settings["price_output_per_million"] = float(resolved_prices[1])
                 else:
-                    conn_settings["price_input_per_million"] = None
-                    conn_settings["price_output_per_million"] = None
+                    # Remove rather than setting None so backend open() does not call float(None).
+                    conn_settings.pop("price_input_per_million", None)
+                    conn_settings.pop("price_output_per_million", None)
                 connection_payload = {**connection_payload, "settings": conn_settings}
         request = wire.build_request(
             job_id=state.ledger_id,

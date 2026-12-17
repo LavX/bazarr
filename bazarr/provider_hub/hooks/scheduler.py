@@ -190,18 +190,21 @@ def run_plugin_task(
     if not is_installation_active_and_enabled(plugin_id, row):
         raise JobFailed(f"Plugin '{plugin_id}' is not active.", retryable=False)
 
-    ctx = plugin_host.context(plugin_id)
-    cfg, secrets = plugin_host.effective_config(ctx)
+    try:
+        ctx, cfg, secrets = plugin_host.optional_context_config(plugin_id)
+    except plugin_host.PluginHostError as exc:
+        raise JobFailed(exc.message, retryable=False) from exc
     manifest = row.get("manifest") if isinstance(row, Mapping) else {}
     perms = manifest.get("permissions") if isinstance(manifest, Mapping) else ()
     allow_network = isinstance(perms, list) and "network" in perms
-    call_secrets = plugin_host._secrets_for(ctx, cfg, secrets)
+    call_secrets = plugin_host._secrets_for(ctx, cfg, secrets) if ctx is not None else None
 
     def _on_progress(event: dict[str, Any]) -> None:
         if not isinstance(event, Mapping):
             return
         msg = str(event.get("message") or "")
-        data = event.get("data") if isinstance(event.get("data"), Mapping) else {}
+        raw_data = event.get("data")
+        data: Mapping[str, Any] = raw_data if isinstance(raw_data, Mapping) else {}
         kwargs: dict[str, Any] = {}
         if msg:
             kwargs["progress_message"] = msg
