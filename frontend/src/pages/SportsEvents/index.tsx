@@ -57,6 +57,7 @@ import { SubtitleDownloadModal } from "@/components/forms/SubtitleDownloadForm";
 import SubtitleToolsModal, {
   SportsToolsItem,
 } from "@/components/modals/SubtitleToolsModal";
+import PluginMediaActionsMenu from "@/components/PluginMediaActionsMenu";
 import { useModals } from "@/modules/modals";
 import { notification } from "@/modules/notification";
 import FolderMediaNotice from "@/pages/views/FolderMediaNotice";
@@ -185,6 +186,18 @@ const SportsEventsView: FunctionComponent = () => {
   const overviewItem = useMemo(
     () => (league ? toSportsLeagueRow(league) : null),
     [league],
+  );
+
+  const pluginEventTargets = useMemo(
+    () =>
+      (events ?? [])
+        .filter((event) => event.hasFile)
+        .map((event) => ({
+          id: event.id,
+          arrInstanceId: event.arr_instance_id,
+          label: event.title,
+        })),
+    [events],
   );
 
   const details = useMemo(
@@ -370,6 +383,16 @@ const SportsEventsView: FunctionComponent = () => {
             >
               History
             </Toolbox.Button>
+            {league && (
+              <PluginMediaActionsMenu
+                mediaType="sports"
+                targets={pluginEventTargets}
+                itemLabel={league.title}
+                scopeLabel="loaded events"
+                variant="toolbox"
+                disabled={automatic.isPending}
+              />
+            )}
           </Group>
           <Group gap="xs">
             <Toolbox.Button

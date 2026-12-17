@@ -104,6 +104,7 @@ _FIELD_KEYS = frozenset(
         "companion_names",
         "extensions",
         "origin_bound_secret",
+        "host_only",
         "free_text",
         "options_autoload",
         "options_depends_on",
@@ -176,6 +177,7 @@ class FieldSpec:
     companion_names: tuple[str, ...] = ()
     extensions: tuple[str, ...] = ()
     origin_bound_secret: bool = False
+    host_only: bool = False
     max_length: int = MAX_TEXT_LENGTH
     pattern: re.Pattern[str] | None = None
     url: bool = False
@@ -461,6 +463,9 @@ def _parse_field(
     origin_bound = _bool(raw.get("origin_bound_secret"), f"{where}.origin_bound_secret")
     if origin_bound and kind != "secret":
         raise _fail(f"{where}: origin_bound_secret applies to secret fields only")
+    host_only = _bool(raw.get("host_only"), f"{where}.host_only")
+    if host_only and kind != "secret":
+        raise _fail(f"{where}: host_only applies to secret fields only")
     if (url or pattern is not None) and kind not in (
         "text",
         "textarea",
@@ -525,6 +530,7 @@ def _parse_field(
         companion_names=companion_names,
         extensions=extensions,
         origin_bound_secret=origin_bound,
+        host_only=host_only,
         max_length=max_length,
         pattern=pattern,
         url=url,

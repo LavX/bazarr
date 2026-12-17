@@ -55,6 +55,7 @@ declare namespace Language {
     originalFormat: boolean | null;
     tag: string | undefined;
     combine?: CombineRule | null;
+    workflow_id?: string | null;
   }
 }
 

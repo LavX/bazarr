@@ -197,6 +197,22 @@ class WebHooksSportarr(Resource):
         for event_id in local_ids:
             try:
                 store_subtitles_sports(event_id, arr_instance_id)
+                from provider_hub.hooks.events import emit_plugin_event
+                from sportarr.identity import resolve_event_in_session
+
+                try:
+                    sctx = resolve_event_in_session(database, event_id, arr_instance_id)
+                    emit_plugin_event(
+                        "media_imported",
+                        {
+                            "media_type": "sports",
+                            "id": event_id,
+                            "arr_instance_id": arr_instance_id,
+                            "video_path": sctx.mapped_path,
+                        },
+                    )
+                except Exception:
+                    pass
                 automatic_search_sports(event_id, arr_instance_id)
             except Exception:
                 # One unreadable file must not cost the rest of the batch.

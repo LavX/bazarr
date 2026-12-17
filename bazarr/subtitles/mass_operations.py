@@ -55,6 +55,9 @@ VALID_ACTIONS = {
     "upgrade",
     "extract",
     "ocr",
+    "post_process",
+    "plugin_action",
+    "workflow",
 }
 
 MEDIA_ACTIONS = {"scan-disk", "search-missing", "upgrade"}
@@ -1662,6 +1665,29 @@ def _process_subtitle_item(
                     "Sports subtitles were indexed but the UI refresh failed"
                 )
         return True
+    elif action == "post_process":
+        from provider_hub import host_ops
+
+        opts = options or {}
+        plugin_id = str(opts.get("plugin_id") or "").strip()
+        if not plugin_id:
+            return False
+        mtype, mid = _embedded_item_media(item)
+        host_ops.run_queued_plugin_job(
+            plugin_id,
+            "process",
+            {
+                "target": {"media_type": mtype, "id": mid, "arr_instance_id": item.get("arr_instance_id")},
+                "language": item.get("srt_lang") or "en",
+                "hi": bool(item.get("hi", False)),
+                "forced": bool(item.get("forced", False)),
+                "params": dict(opts.get("params") or {}),
+                "subtitle_ref": {"language": item.get("srt_lang") or "en", "hi": bool(item.get("hi", False)), "forced": bool(item.get("forced", False))},
+                "_host_subtitle_path": item.get("srt_path"),
+            },
+            job_id=job_id,
+        )
+        return True
     return False
 
 
@@ -2119,6 +2145,55 @@ def mass_batch_operation(items=None, action="sync", options=None, job_id=None):
         if not items:
             return {"queued": 0, "skipped": 0, "errors": []}
         return _process_media_action(items, action, job_id)
+
+    if action in ("plugin_action", "workflow"):
+        from provider_hub import host_ops
+
+        opts = options or {}
+        plugin_id = str(opts.get("plugin_id") or "").strip()
+        if not plugin_id or not items:
+            return {"queued": 0, "skipped": len(items or ()), "errors": []}
+        processed, skipped_n, errs = 0, 0, []
+        jobs_queue.update_job_progress(job_id=job_id, progress_max=len(items))
+        for idx, entry in enumerate(items, 1):
+            jobs_queue.raise_if_cancelled(job_id)
+            etype = entry.get("type")
+            mid = (
+                entry.get("sonarrEpisodeId")
+                if etype == "episode"
+                else entry.get("radarrId")
+                if etype == "movie"
+                else entry.get("sportsEventId")
+                if etype == "sports"
+                else entry.get("sourceItemId")
+                if etype == "source"
+                else None
+            )
+            if mid is None:
+                skipped_n += 1
+                continue
+            try:
+                host_ops.run_queued_plugin_job(
+                    plugin_id,
+                    "run",
+                    {
+                        "target": {"media_type": etype, "id": mid, "arr_instance_id": entry.get("arr_instance_id")},
+                        "action_id": opts.get("action_id"),
+                        "workflow_id": opts.get("workflow_id") or opts.get("action_id"),
+                        "mode": "manual",
+                        "target_language": opts.get("target_language"),
+                        "params": dict(opts.get("params") or {}),
+                        "write": True,
+                    },
+                    job_id=job_id,
+                )
+                processed += 1
+            except JobCancelled:
+                raise
+            except Exception as exc:
+                errs.append(f"{etype}:{mid}: {exc}")
+            jobs_queue.update_job_progress(job_id=job_id, progress_value=idx)
+        return {"queued": processed, "skipped": skipped_n, "errors": errs}
 
     # Subtitle actions: collect subtitle files, then process them
     if items is not None and len(items) == 0:

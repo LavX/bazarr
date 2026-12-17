@@ -33,7 +33,12 @@ from app.config import (
 )
 from app.scheduler import scheduler  # noqa: F401
 from subtitles.indexer.missing_refresh import queue_missing_subtitles_recalculation
-from subtitles.language_profiles import validate_combine_rule, CombineRuleError
+from subtitles.language_profiles import (
+    validate_combine_rule,
+    CombineRuleError,
+    validate_workflow_pin,
+    WorkflowPinError,
+)
 from subtitles.tools.translate.failure_record import clear_failed_translations
 from arr_instances.resolution import forget_deleted_language_profiles
 
@@ -123,6 +128,7 @@ def _write_settings_rows(enabled_languages, profiles, notifications):
         for item in profiles:
             combine_rule = item.get("combine")
             combine_value = json.dumps(combine_rule) if combine_rule else None
+            workflow_value = validate_workflow_pin(item.get("workflow_id"))
             # A client may omit the optional per-language keys, and the
             # migration that adds them runs at startup only. Storing the
             # item as sent left every indexing pass raising KeyError on it
@@ -145,6 +151,7 @@ def _write_settings_rows(enabled_languages, profiles, notifications):
                         else None,
                         tag=item["tag"] if "tag" in item else None,
                         combine=combine_value,
+                        workflow_id=workflow_value,
                     )
                     .where(TableLanguagesProfiles.profileId == item["profileId"])
                 )
@@ -166,6 +173,7 @@ def _write_settings_rows(enabled_languages, profiles, notifications):
                         else None,
                         tag=item["tag"] if "tag" in item else None,
                         combine=combine_value,
+                        workflow_id=workflow_value,
                     )
                 )
         for profileId in existing:
@@ -317,6 +325,32 @@ class SystemSettings(Resource):
                         f"Invalid combine rule for profile '{item.get('name')}': {error}",
                         400,
                     )
+            raw_workflow_id = item.get("workflow_id")
+            try:
+                normalized_wf = validate_workflow_pin(raw_workflow_id)
+            except WorkflowPinError as error:
+                return (
+                    f"Invalid workflow_id for profile '{item.get('name')}': {error}",
+                    400,
+                )
+            if normalized_wf:
+                prior_row = database.execute(
+                    select(TableLanguagesProfiles.workflow_id).where(
+                        TableLanguagesProfiles.profileId == item.get("profileId")
+                    )
+                ).first()
+                prior_wf = prior_row.workflow_id if prior_row else None
+                if normalized_wf != prior_wf:
+                    from provider_hub.contributions import resolve_selectable_option
+
+                    status, reason = resolve_selectable_option(
+                        "fallback_workflow", normalized_wf
+                    )
+                    if status in ("ambiguous", "invalid", "missing_when_active"):
+                        return (
+                            f"Invalid workflow_id for profile '{item.get('name')}': {reason}",
+                            400,
+                        )
         notifications = [
             json.loads(item) for item in request.form.getlist("notifications-providers")
         ]

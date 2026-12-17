@@ -40,7 +40,10 @@ import {
 import { useTranslationRefusal } from "@/apis/hooks/system";
 import { QueryKeys } from "@/apis/queries/keys";
 import api from "@/apis/raw";
+import type { PluginSubtitleAction } from "@/apis/raw/pluginTools";
+import PluginPreviewDiffModal from "@/components/modals/PluginPreviewDiffModal";
 import { useSearchSource } from "@/contexts/UniversalSearch";
+import { notification } from "@/modules/notification";
 import {
   readStoredValue,
   removeStoredValue,
@@ -59,6 +62,7 @@ import {
   createEditTiming,
   createInitialDocumentState,
   createMergeCues,
+  createReplaceCues,
   createSplitCue,
   type CueWarning,
   DEFAULT_QC_PRESET,
@@ -618,6 +622,71 @@ export default function EditorPage() {
     content: string;
     via: "create" | "put";
   } | null>(null);
+  const [activePluginAction, setActivePluginAction] =
+    useState<PluginSubtitleAction | null>(null);
+
+  const getSerializedBuffer = useCallback(() => {
+    const uncommitted = detailPaneRef.current?.getUncommittedText();
+    const cues =
+      uncommitted !== null && uncommitted !== undefined
+        ? docState.cues.map((cue, index) =>
+            index === selectedIndex ? { ...cue, text: uncommitted } : cue,
+          )
+        : docState.cues;
+    return getSerializer(format).serialize({
+      metadata: parseResult?.metadata ?? { format },
+      cues,
+    });
+  }, [docState.cues, format, parseResult?.metadata, selectedIndex]);
+
+  const mediaTitle = data?.mediaTitle;
+  const episodeTitle = data?.episodeTitle;
+  const pluginPreviewMedia = useMemo(() => {
+    const info: Record<string, unknown> = {};
+    if (mediaType) info.type = mediaType;
+    const numericId = mediaId ? Number(mediaId) : NaN;
+    if (Number.isFinite(numericId)) info.id = numericId;
+    if (mediaTitle) info.title = mediaTitle;
+    if (episodeTitle) info["episode_title"] = episodeTitle;
+    return Object.keys(info).length > 0 ? info : undefined;
+  }, [episodeTitle, mediaId, mediaTitle, mediaType]);
+
+  const activePluginActionLabel = activePluginAction?.label;
+  const handleAcceptPluginPreview = useCallback(
+    (updatedContent: string, summary?: string) => {
+      try {
+        const parsed = parseReplacementSubtitle(format, updatedContent);
+        const nextCues =
+          parsed.cues.length === docState.cues.length
+            ? parsed.cues.map((cue, index) => ({
+                ...cue,
+                id: docState.cues[index].id,
+              }))
+            : parsed.cues;
+        dispatch({ type: "APPLY_OP", op: createReplaceCues(nextCues) });
+        setSelectedIndex((index) =>
+          Math.min(index, Math.max(0, nextCues.length - 1)),
+        );
+        showNotification(
+          notification.info(
+            activePluginActionLabel ?? "Plugin action applied",
+            summary || "Changes applied to the editor. Save to write the file.",
+          ),
+        );
+        setActivePluginAction(null);
+      } catch (err) {
+        showNotification(
+          notification.error(
+            "Could not apply preview",
+            err instanceof Error
+              ? err.message
+              : "The preview output could not be parsed.",
+          ),
+        );
+      }
+    },
+    [activePluginActionLabel, docState.cues, format],
+  );
 
   // The file exists now, so the editor edits it. Opened on an embedded
   // track, the editor moves to the file's own URL: the next Save is a normal
@@ -2304,6 +2373,9 @@ export default function EditorPage() {
         canRedo={docState.redoStack.length > 0}
         format={format}
         language={data?.language ?? language ?? ""}
+        mediaType={mediaType}
+        onSelectPluginAction={setActivePluginAction}
+        pluginActionDisabled={isReloading}
         canSaveAs={mediaType !== "source"}
         saveDisabled={sourceSaveDisabled}
         bookmarkFilterActive={bookmarkFilterActive}
@@ -2959,6 +3031,16 @@ export default function EditorPage() {
           </Group>
         </Stack>
       </Modal>
+
+      <PluginPreviewDiffModal
+        action={activePluginAction}
+        getContent={getSerializedBuffer}
+        format={format}
+        language={data?.language ?? language ?? "auto"}
+        media={pluginPreviewMedia}
+        onAccept={handleAcceptPluginPreview}
+        onClose={() => setActivePluginAction(null)}
+      />
     </div>
   );
 

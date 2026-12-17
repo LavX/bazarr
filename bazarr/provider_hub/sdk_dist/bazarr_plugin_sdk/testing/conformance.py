@@ -17,11 +17,13 @@ and heartbeats. Give it samples to also run real requests and the cancel check::
     )
 
 A sample may carry ``expect_error`` (an error code) when the request is meant
-to fail. A ``translate`` sample also drives the cancel check.
+to fail. A primary work sample (such as ``translate``, ``process``, or ``run``)
+also drives the cancel check.
 """
 
 from __future__ import annotations
 
+import inspect
 import time
 
 from typing import Any, Callable, Mapping
@@ -29,10 +31,14 @@ from typing import Any, Callable, Mapping
 from .._protocol import frames
 from ..errors import ERROR_CODES
 from ..kinds import get_kind
-from .host import HostFailure, LoopbackHost, ProcessHost, Response
+from .host import HostCallHandler, HostFailure, LoopbackHost, ProcessHost, Response
 
 CANCEL_GRACE = 5.0
 _SPENDING_CALLS = ("reserve", "checkpoint")
+_CANCEL_OPERATIONS = ("translate", "transcribe", "process", "run")
+_EXTENSION_KIND_API = "bazarr.extension.v1"
+_POST_PROCESSOR_KIND_API = "bazarr.post_processor.v1"
+_WORKFLOW_KIND_API = "bazarr.workflow.v1"
 
 
 class ConformanceError(AssertionError):
@@ -48,6 +54,7 @@ def run_conformance(
     *,
     kind_api: str,
     samples: Mapping[str, Mapping[str, Any]] | None = None,
+    host_calls: Mapping[str, HostCallHandler] | None = None,
     entry: str | None = None,
     paths: tuple[str, ...] = (),
     timeout: float = 10.0,
@@ -87,7 +94,38 @@ def run_conformance(
     if failures:
         raise ConformanceError(failures)
 
-    host = LoopbackHost(plugin_class, heartbeat_interval=0.05, wait_grace=1.0)
+    if kind_api == _WORKFLOW_KIND_API:
+
+        def no_secrets() -> None:
+            for method in spec.methods.values():
+                assert not method.secrets and method.embed_secrets_in is None, (
+                    f"{method.name} must not declare worker-side secrets"
+                )
+                _assert_no_required_secrets(plugin_class, method.name)
+
+        check("no_secrets", no_secrets)
+    elif kind_api == _EXTENSION_KIND_API:
+
+        def webhook_no_secrets() -> None:
+            webhook = spec.methods["on_webhook"]
+            assert not webhook.secrets and webhook.embed_secrets_in is None, (
+                "on_webhook must not declare worker-side secrets"
+            )
+            for method in spec.methods.values():
+                if not method.secrets and method.embed_secrets_in is None:
+                    _assert_no_required_secrets(plugin_class, method.name)
+
+        check("no_secrets", webhook_no_secrets)
+
+    kind_versions = ((spec.major, spec.minor),)
+    host = LoopbackHost(
+        plugin_class,
+        kind=spec.wire_kind,
+        kind_versions=kind_versions,
+        heartbeat_interval=0.05,
+        wait_grace=1.0,
+        host_calls=host_calls,
+    )
     try:
 
         def handshake() -> None:
@@ -148,18 +186,29 @@ def run_conformance(
                     assert response.code == expected, f"expected {expected}, got {response.code or 'a result'}"
                 else:
                     _need_ok(response)
+                    _check_sample_result(kind_api, name, response.value)
 
             check(f"request {name}", sampled)
 
-        if "translate" in samples and "expect_error" not in samples["translate"]:
-            check("cancel", lambda: _cancel_check(host, samples["translate"], timeout))
+        cancel_op = next(
+            (op for op in _CANCEL_OPERATIONS if op in spec.methods and op in samples and "expect_error" not in samples[op]),
+            None,
+        )
+        if cancel_op is not None:
+            check("cancel", lambda op=cancel_op: _cancel_check(host, op, samples[op], timeout))
     finally:
         host.close()
 
     if entry:
 
         def process() -> None:
-            with ProcessHost(entry, paths=paths) as process_host:
+            with ProcessHost(
+                entry,
+                paths=paths,
+                kind=spec.wire_kind,
+                kind_versions=kind_versions,
+                host_calls=host_calls,
+            ) as process_host:
                 welcome = process_host.wait_ready(timeout)
                 assert welcome["kind"] == spec.offer()
                 _need_ok(process_host.request("describe", wait=timeout))
@@ -171,18 +220,135 @@ def run_conformance(
     return passed
 
 
+def run_extension_conformance(
+    plugin_class: type,
+    *,
+    samples: Mapping[str, Mapping[str, Any]] | None = None,
+    host_calls: Mapping[str, HostCallHandler] | None = None,
+    entry: str | None = None,
+    paths: tuple[str, ...] = (),
+    timeout: float = 10.0,
+) -> list[str]:
+    """Run the conformance suite for a ``bazarr.extension.v1`` plugin."""
+    return run_conformance(
+        plugin_class,
+        kind_api=_EXTENSION_KIND_API,
+        samples=samples,
+        host_calls=host_calls,
+        entry=entry,
+        paths=paths,
+        timeout=timeout,
+    )
+
+
+def run_post_processor_conformance(
+    plugin_class: type,
+    *,
+    samples: Mapping[str, Mapping[str, Any]] | None = None,
+    host_calls: Mapping[str, HostCallHandler] | None = None,
+    entry: str | None = None,
+    paths: tuple[str, ...] = (),
+    timeout: float = 10.0,
+) -> list[str]:
+    """Run the conformance suite for a ``bazarr.post_processor.v1`` plugin."""
+    return run_conformance(
+        plugin_class,
+        kind_api=_POST_PROCESSOR_KIND_API,
+        samples=samples,
+        host_calls=host_calls,
+        entry=entry,
+        paths=paths,
+        timeout=timeout,
+    )
+
+
+def run_workflow_conformance(
+    plugin_class: type,
+    *,
+    samples: Mapping[str, Mapping[str, Any]] | None = None,
+    host_calls: Mapping[str, HostCallHandler] | None = None,
+    entry: str | None = None,
+    paths: tuple[str, ...] = (),
+    timeout: float = 10.0,
+) -> list[str]:
+    """Run the conformance suite for a ``bazarr.workflow.v1`` plugin."""
+    return run_conformance(
+        plugin_class,
+        kind_api=_WORKFLOW_KIND_API,
+        samples=samples,
+        host_calls=host_calls,
+        entry=entry,
+        paths=paths,
+        timeout=timeout,
+    )
+
+
+def _assert_no_required_secrets(plugin_class: type, method_name: str) -> None:
+    func = getattr(plugin_class, method_name, None)
+    if func is not None:
+        param = inspect.signature(func).parameters.get("secrets")
+        assert param is None or param.default is not inspect.Parameter.empty, (
+            f"{method_name} must not require a secrets argument"
+        )
+
+
+def _check_sample_result(kind_api: str, name: str, value: Any) -> None:
+    if kind_api not in (_POST_PROCESSOR_KIND_API, _WORKFLOW_KIND_API, _EXTENSION_KIND_API):
+        return
+    if name == "contributions":
+        assert isinstance(value, dict), "contributions must return an object"
+    elif name == "on_event":
+        assert isinstance(value, dict), "on_event must return an object"
+        if "handled" in value:
+            assert isinstance(value["handled"], bool), "on_event handled flag must be a boolean"
+    elif name == "run_action":
+        assert isinstance(value, dict), "run_action must return an object"
+
+    if kind_api == _POST_PROCESSOR_KIND_API:
+        if name == "validate":
+            assert isinstance(value, dict), "validate must return an object"
+            if "valid" in value:
+                assert isinstance(value["valid"], bool), "validate valid flag must be a boolean"
+            if "errors" in value:
+                assert isinstance(value["errors"], list), "validate errors must be a list"
+            if "contributions" in value:
+                assert isinstance(value["contributions"], dict), "validate contributions must be an object"
+        elif name == "process":
+            assert isinstance(value, dict), "process must return an object"
+            if "warnings" in value:
+                assert isinstance(value["warnings"], list), "process warnings must be a list"
+    else:
+        if name == "validate":
+            assert isinstance(value, dict), "validate must return an object"
+            assert isinstance(value.get("valid"), bool), "validate result must include a boolean valid flag"
+            assert isinstance(value.get("errors"), list), "validate result must include an errors list"
+            if "contributions" in value:
+                assert isinstance(value["contributions"], dict), "validate contributions must be an object"
+        elif name == "match" and kind_api == _WORKFLOW_KIND_API:
+            assert isinstance(value, dict), "match must return an object"
+            assert isinstance(value.get("candidates"), list), "match result must include a candidates list"
+        elif name in ("run", "on_task"):
+            assert isinstance(value, dict), f"{name} must return an object"
+        elif name == "on_webhook":
+            assert isinstance(value, dict), "on_webhook must return an object"
+            status = value.get("status")
+            assert isinstance(status, int) and not isinstance(status, bool), (
+                "on_webhook result must include an integer status"
+            )
+
+
 def _need_ok(response: Response) -> None:
     if response.error is not None:
         tail = response.error.get("traceback") or ""
         raise AssertionError(f"the request failed: {response.code}: {response.error.get('message')}{' | ' + tail[-300:] if tail else ''}")
 
 
-def _cancel_check(host: Any, sample: Mapping[str, Any], timeout: float) -> str | None:
+def _cancel_check(host: Any, op: str, sample: Mapping[str, Any], timeout: float) -> str | None:
     params = dict(sample.get("args") or {})
     if sample.get("budget") is not None:
         params["budget"] = sample["budget"]
     seen_calls = len(host.calls)
-    response = host.submit("translate", params, sample.get("secrets"))
+    response = host.submit(op, params, sample.get("secrets"))
     deadline = time.monotonic() + 0.5
     while time.monotonic() < deadline and not response.progress and len(host.calls) == seen_calls and not response.done.is_set():
         time.sleep(0.01)
@@ -197,3 +363,13 @@ def _cancel_check(host: Any, sample: Mapping[str, Any], timeout: float) -> str |
     late = [name for at, name, _ in host.calls if name in _SPENDING_CALLS and at > (response.cancel_sent_at or 0) + 0.05]
     assert not late, "the plugin started new spending or a checkpoint after the cancel"
     return None
+
+
+__all__ = [
+    "CANCEL_GRACE",
+    "ConformanceError",
+    "run_conformance",
+    "run_extension_conformance",
+    "run_post_processor_conformance",
+    "run_workflow_conformance",
+]

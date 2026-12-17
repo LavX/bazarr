@@ -65,6 +65,7 @@ import { WhisperTranscribeModal } from "@/components/forms/WhisperTranscribeForm
 import { MovieHistoryModal, SubtitleToolsModal } from "@/components/modals";
 import { MovieSearchModal } from "@/components/modals/ManualSearchModal";
 import PlayOnMenu from "@/components/PlayOnMenu";
+import PluginMediaActionsMenu from "@/components/PluginMediaActionsMenu";
 import { useModals } from "@/modules/modals";
 import { notification } from "@/modules/notification";
 import ItemOverview from "@/pages/views/ItemOverview";
@@ -407,12 +408,22 @@ const MovieDetailView: FunctionComponent = () => {
               Combine Subtitles
             </Toolbox.Button>
             {movie && (
-              <PlayOnMenu
-                mediaType="movie"
-                id={movie.id}
-                itemLabel={movie.title}
-                variant="toolbox"
-              />
+              <>
+                <PluginMediaActionsMenu
+                  mediaType="movie"
+                  id={movie.radarrId}
+                  arrInstanceId={movie.arr_instance_id}
+                  itemLabel={movie.title}
+                  variant="toolbox"
+                  disabled={hasTask}
+                />
+                <PlayOnMenu
+                  mediaType="movie"
+                  id={movie.id}
+                  itemLabel={movie.title}
+                  variant="toolbox"
+                />
+              </>
             )}
           </Group>
           <Group gap="xs">

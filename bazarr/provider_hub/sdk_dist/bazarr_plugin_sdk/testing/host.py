@@ -301,6 +301,7 @@ class LoopbackHost(Host):
         self,
         plugin_class: type,
         *,
+        kind: str | None = None,
         heartbeat_interval: float = 15.0,
         max_in_flight: int = 4,
         host_calls: Mapping[str, HostCallHandler] | None = None,
@@ -329,6 +330,7 @@ class LoopbackHost(Host):
         super().__init__(
             self._files[1],
             self._files[2],
+            kind=spec.wire_kind if kind is None else kind,
             heartbeat_interval=heartbeat_interval,
             max_in_flight=max_in_flight,
             host_calls=host_calls,

@@ -39,12 +39,17 @@ def build_request(
     connection: Mapping[str, Any] | None,
     checkpoints: Sequence[Mapping[str, Any]],
     budget: float | None,
+    task_mode: str | None = None,
+    system_prompt: str | None = None,
+    chunk_size: int | None = None,
+    overlap_context: int | None = None,
+    model_override: str | None = None,
 ) -> dict[str, Any]:
     """The ``request`` argument of a translator ``translate`` call, without its secrets."""
     config: dict[str, Any] = {"settings": dict(engine_settings)}
     if connection is not None:
         config["connection"] = dict(connection)
-    return {
+    payload: dict[str, Any] = {
         "job_id": job_id,
         "source": source.to_wire(),
         "target": target.to_wire(),
@@ -56,6 +61,17 @@ def build_request(
         "checkpoints": [dict(item) for item in checkpoints],
         "budget": budget,
     }
+    if task_mode and task_mode != "translate":
+        payload["task_mode"] = task_mode
+    if system_prompt is not None:
+        payload["system_prompt"] = system_prompt
+    if chunk_size is not None:
+        payload["chunk_size"] = int(chunk_size)
+    if overlap_context is not None:
+        payload["overlap_context"] = int(overlap_context)
+    if model_override:
+        payload["model_override"] = str(model_override)
+    return payload
 
 
 def connection_wire(connection, settings: Mapping[str, Any]) -> dict[str, Any]:

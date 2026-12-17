@@ -197,6 +197,7 @@ class Scheduler:
         self.__mass_sync_task()
         self.__provider_hub_update_task()
         self.__media_sources_task()
+        self.__plugin_tasks()
         self.__randomize_interval_task()
         self.__automatic_backup()
         if args.no_tasks:
@@ -224,26 +225,40 @@ class Scheduler:
                 return NO_INTERVAL
             strings = []
             for period_name, period_seconds in periods:
-                if seconds > period_seconds:
+                if seconds >= period_seconds:
                     period_value, seconds = divmod(seconds, period_seconds)
                     has_s = "s" if period_value > 1 else ""
                     strings.append("%s %s%s" % (period_value, period_name, has_s))
 
-            return ", ".join(strings)
+            return ", ".join(strings) if strings else "0 seconds"
 
         def get_time_from_cron(cron):
+            month = str(cron[1])
+            day_of_month = str(cron[2])
+            week = str(cron[3])
             day = str(cron[4])
             hour = str(cron[5])
+            minute = str(cron[6])
+            second = str(cron[7])
 
-            if day == "*":
-                text = "every day"
-            else:
-                text = f"every {day_name[int(day)]}"
+            if (
+                month == "*"
+                and day_of_month == "*"
+                and week == "*"
+                and minute == "0"
+                and second == "0"
+                and (day == "*" or day.isdigit())
+                and (hour == "*" or hour.isdigit())
+            ):
+                if day == "*":
+                    text = "every day"
+                else:
+                    text = f"every {day_name[int(day)]}"
+                if hour != "*":
+                    text += f" at {hour}:00"
+                return text
 
-            if hour != "*":
-                text += f" at {hour}:00"
-
-            return text
+            return f"cron: {minute} {hour} {day_of_month} {month} {day}"
 
         task_list = []
         for job in self.aps_scheduler.get_jobs():
@@ -363,6 +378,29 @@ class Scheduler:
             configure_source_jobs(self.aps_scheduler, database)
         except Exception:
             logging.exception("BAZARR could not configure the media source tasks")
+
+    def __plugin_tasks(self):
+        try:
+            from provider_hub.hooks.scheduler import configure_plugin_jobs
+
+            configure_plugin_jobs(
+                self.aps_scheduler, self.timezone, no_tasks=bool(args.no_tasks)
+            )
+        except Exception:
+            logging.exception("BAZARR could not configure the plugin tasks")
+
+    def reconcile_plugin_tasks(self):
+        """Sync only ``plugin:*`` jobs without randomizing unrelated intervals."""
+        try:
+            from provider_hub.hooks.scheduler import configure_plugin_jobs
+
+            changed = configure_plugin_jobs(
+                self.aps_scheduler, self.timezone, no_tasks=bool(args.no_tasks)
+            )
+            if changed:
+                event_stream(type="task")
+        except Exception:
+            logging.exception("BAZARR could not reconcile the plugin tasks")
 
     def __sportarr_update_task(self):
         from sportarr.scheduler import configure_sports_jobs

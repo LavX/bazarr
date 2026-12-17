@@ -1,6 +1,6 @@
 {
   "files": {
-    "__init__.py": "811b8c90ba415b1a4ae2a3e0394a9a4bdbf7e6ea44c9891a8a55d73a33b7ddb0",
+    "__init__.py": "fc1d696adcefc3d3e08f613f29491eabdf7e83551f64c97a0311ab5eb3577766",
     "__main__.py": "4a8ab7e3ad54a474e86fb87d164ccc6de14d9f2fdb61241f1af6f84a9807b648",
     "_bootstrap.py": "f639c4e61c0828be6e7e08dc4957f5ea0f729ba6cbd2f26564719da1a27adabb",
     "_grace.py": "20dfbabe8e3ba87576e8f6185aee69a611f8fa73702555d94d3ecf846b2a7825",
@@ -9,23 +9,29 @@
     "_protocol/worker_channel.py": "233f09dc429e69394da293172cbbe0c23942f1219fb1cbb502b459b19105ecdf",
     "_result.py": "30c95fa05abc56a814a4d93fce97f9c6f272fb4b191f5b3e5f37d25d37c4895c",
     "_scrub.py": "d3ae70c646edefc016728c12ab88923bbca681d310ac7fc2e92009f7240bb757",
-    "context.py": "03750fd4ea90ded40a60899fc4ec5fae851e9479b5b600cdd7aad4d433722412",
+    "context.py": "7db5f6bdf4aedc6c7705d8ea186dd90213e6dfbe177570d1d7712e71969faa54",
     "errors.py": "5031056f09e6db8d934aeab6d0ef298801a35cbd3feb8b74356e03eddc0930df",
+    "extension/__init__.py": "ca22fa143731dafebed332d858f6c7c09b7a1eefab0dff4ceeb9213ec6313ab1",
+    "extension/v1.py": "09cd592e5964485e51241a18c0d826afc9643ed5246064995a26503ec12ea08a",
     "fs.py": "a12f89733a1446e334ece18ff30f75a0ed19f60c4c45a984db54c49f7c3b3e26",
-    "kinds.py": "2ed321a71da47816bbc5e68ba1e5341b5639f4ad10a71bc4ad733f423940c8e0",
+    "kinds.py": "5a9985caffa78c16cc4122994ca1128ac49383ccd93a49129e5134ab59dc4b82",
+    "post_processor/__init__.py": "479698d202b7eaf8751ae574786a228a2af6aad24c91b0d18c85fe78c7e5a47e",
+    "post_processor/v1.py": "b6b012d0c64344f26b6659e873ce8ea25818acf08bc45c07eb1fc1ae0168d7fa",
     "protocol.py": "be0480366543156bc52f7586fb30d5a90c1838533fd37786a1780d86a51c6ab7",
     "py.typed": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "runner.py": "0e51977c303bfced90d165cc71b4a5e84bd20c8a2051fab37067c86170c1bbd9",
-    "testing/__init__.py": "618f7a95cababa6f883b02248993a2a86fca785706957357316b0073fc6585c0",
-    "testing/conformance.py": "39a3e8dd3b4c74591c863b7b24a5afa76bc7e793386669199a604d2041b5ffc1",
-    "testing/host.py": "4491efa3e082e06f254da1361776429cb10636588931527016a020d3067112cb",
+    "testing/__init__.py": "7426aa76b684f8686d3d67baa41d17eaff5718d9c08e9075318ee613a98b707c",
+    "testing/conformance.py": "ba7e45ee5acafd25b6af6d90e2fb03b9fbd8c93274c5e8752fd6e172b6a1ad74",
+    "testing/host.py": "ffab21e12da1f203b730dd4dbe510c6e632c86e41d1824054ea83ae04614d285",
     "transcriber/__init__.py": "8e617c2948977dbbc1525da9a0685bef03f6cf6cbb4f64890ac7f29e0e53b1ce",
     "transcriber/v1.py": "3c2d02842e62db1518d9dac65b53b82447d2cb5e25c11edf666cf8ff65ac4043",
     "translator/__init__.py": "421ef78a4384852dee8a5116ca50ff769108db41853a1967bf7d8825836b00cd",
-    "translator/v1.py": "edf65cd90819f5886cd9479ca4e69e2392425b3a7b453866018b657ab6fa8292"
+    "translator/v1.py": "edf65cd90819f5886cd9479ca4e69e2392425b3a7b453866018b657ab6fa8292",
+    "workflow/__init__.py": "85fb87a906244d8264c5b98ca16fba338657fac513fbb11b2fdc490dfad0369b",
+    "workflow/v1.py": "61c4bd71a9ab8f66a742566ea33c94b73011cb90e027090a086429160ed2530f"
   },
   "package": "bazarr_plugin_sdk",
-  "source_commit": "cbd544e50a19c1b6cf322bbf30a3beea22308bf7",
-  "tag": "v0.1.0",
-  "version": "0.1.0"
+  "source_commit": "ea294fb858b12edc039af960cfc0a4644a7f3087",
+  "tag": null,
+  "version": "0.2.0"
 }

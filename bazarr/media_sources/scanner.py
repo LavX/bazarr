@@ -1083,9 +1083,31 @@ def _scan_library_snapshot(
         if result.status == "ok":
             result.status = "partial"
 
-    return refuse(
+    scan_result = refuse(
         result.status, _summary(result, matching, listing, denied_paths=denied_paths)
     )
+    if rows:
+        from provider_hub.hooks.events import emit_plugin_event
+
+        imported_ids = {entry[0] for entry in (inserted or ())}
+        for group_attr in ("updated", "repathed", "path_only"):
+            for entry in getattr(decisions, group_attr, ()) or ():
+                row_obj = getattr(entry, "row", None)
+                if row_obj is not None and getattr(row_obj, "id", None) is not None:
+                    imported_ids.add(row_obj.id)
+        for imp_id in sorted(imported_ids):
+            rec = repository.get_item(imp_id, session)
+            if rec is not None and getattr(rec, "path", None):
+                emit_plugin_event(
+                    "media_imported",
+                    {
+                        "media_type": "source",
+                        "id": imp_id,
+                        "arr_instance_id": None,
+                        "video_path": rec.path,
+                    },
+                )
+    return scan_result
 
 
 def _write_library(

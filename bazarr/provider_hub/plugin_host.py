@@ -21,6 +21,8 @@ names any one plugin.
 
 from __future__ import annotations
 
+import contextvars
+import copy
 import json
 import logging
 import os
@@ -144,6 +146,10 @@ def _cancelled() -> PluginHostError:
     return PluginHostError(
         "The request was cancelled.", code="cancelled", status_code=499
     )
+
+
+def _conflict(message: str) -> PluginHostError:
+    return PluginHostError(message, code="conflict", status_code=409)
 
 
 # --------------------------------------------------------------------------- installations
@@ -507,19 +513,77 @@ def save_plugin_settings(
     if host_flags is not None and not isinstance(host_flags, Mapping):
         raise _invalid("host_flags must be an object")
     if patch or values or cleared:
-        with _SETTINGS_LOCK:
-            stored = dict(load_stored(ctx))
-            old_config, _ = effective_config(ctx)
-            new_config = {**old_config, **patch}
-            drop = cleared | schema.origin_bound_to_clear(
-                ctx.page, old_config, new_config, values
-            )
-            stored.update(patch)
-            for key in drop:
-                stored.pop(key, None)
-            for key, value in values.items():
-                stored[key] = encrypt_secret(value)
-            write_stored(ctx.plugin_id, stored)
+        validate_hook = (
+            _kind_hook(ctx.kind, "validate_config")
+            if (patch and ctx.kind and ctx.row is not None)
+            else None
+        )
+        if validate_hook is not None:
+            saved = False
+            for _attempt in range(2):
+                with _SETTINGS_LOCK:
+                    stored_before = copy.deepcopy(dict(load_stored(ctx)))
+                    old_config, _ = effective_config(ctx)
+                    new_config = {**old_config, **patch}
+                try:
+                    validate_hook(ctx, new_config)
+                except PluginHostError as exc:
+                    if exc.status_code == 503:
+                        logger.debug(
+                            "Skipping worker-backed config validation for inactive plugin %s",
+                            ctx.plugin_id,
+                        )
+                    else:
+                        raise
+                except schema.SettingsValidationError as exc:
+                    raise _invalid(str(exc), exc.field_errors) from exc
+                with _SETTINGS_LOCK:
+                    current_stored = dict(load_stored(ctx))
+                    if current_stored != stored_before:
+                        continue
+                    drop = cleared | schema.origin_bound_to_clear(
+                        ctx.page, old_config, new_config, values
+                    )
+                    current_stored.update(patch)
+                    for key in drop:
+                        current_stored.pop(key, None)
+                    for key, value in values.items():
+                        current_stored[key] = encrypt_secret(value)
+                    write_stored(ctx.plugin_id, current_stored)
+                    saved = True
+                    break
+            if not saved:
+                raise _conflict(
+                    "Plugin settings changed concurrently. Please save again."
+                )
+        else:
+            with _SETTINGS_LOCK:
+                stored = dict(load_stored(ctx))
+                old_config, _ = effective_config(ctx)
+                new_config = {**old_config, **patch}
+                drop = cleared | schema.origin_bound_to_clear(
+                    ctx.page, old_config, new_config, values
+                )
+                stored.update(patch)
+                for key in drop:
+                    stored.pop(key, None)
+                for key, value in values.items():
+                    stored[key] = encrypt_secret(value)
+                write_stored(ctx.plugin_id, stored)
+        saved_hook = (
+            _kind_hook(ctx.kind, "on_config_saved")
+            if (ctx.kind and ctx.row is not None)
+            else None
+        )
+        if saved_hook is not None:
+            try:
+                saved_hook(ctx.plugin_id)
+            except Exception:
+                logger.warning(
+                    "Could not run on_config_saved hook for plugin %s",
+                    ctx.plugin_id,
+                    exc_info=True,
+                )
     if host_flags:
         hook = _kind_hook(ctx.kind, "save_host_flags") if ctx.kind else None
         if hook is not None:
@@ -1323,15 +1387,20 @@ def call_plugin(
     network: bool = False,
     apply_grants: bool = True,
     skip_op_lock: bool = False,
+    allow_video_path_from_params: bool = True,
+    host_calls: Mapping[str, Callable[..., Any]] | None = None,
+    job_id: int | None = None,
 ) -> Any:
     """Run one operation of exactly ``plugin_id`` in a fresh sandboxed worker."""
+    from . import capabilities as hub_capabilities
+    from .runtime.errors import HostCallError
     from .runtime.pool import launcher_spawn
     from .runtime.session import SessionLimits, WorkerSession
 
     resolved = require_worker(plugin_id)
     run_dir, data_dir = plugin_dirs(plugin_id)
     cfg = _call_config(params)
-    if video_path is None:
+    if video_path is None and allow_video_path_from_params:
         request = params.get("request")
         if isinstance(request, Mapping) and request.get("video_path"):
             video_path = str(request["video_path"])
@@ -1372,6 +1441,50 @@ def call_plugin(
                         if value:
                             companions[value] = spec.companion_names
 
+        temp_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        call_cancel_event = threading.Event()
+        raw_host_calls = (
+            dict(host_calls)
+            if host_calls is not None
+            else hub_capabilities.host_call_handlers(
+                {
+                    "provider_id": plugin_id,
+                    "manifest": resolved.manifest,
+                    "trusted": hub_capabilities.live_trust(plugin_id),
+                },
+                call_temp_dir=temp_dir,
+                on_progress=on_progress,
+                job_id=job_id,
+            )
+        )
+
+        caller_ctx = contextvars.copy_context()
+
+        def _wrap_host_call(fn: Callable[..., Any]) -> Callable[[Any], Any]:
+            def _dispatch(call: Any) -> Any:
+                req_remaining = call.session.request_remaining_timeout(call.request_id)
+                eff_timeout = float(timeout if req_remaining is None else req_remaining)
+                req_cancel = call.session.request_cancel_event(call.request_id)
+                if req_cancel is not None and req_cancel.is_set():
+                    call_cancel_event.set()
+                try:
+                    return caller_ctx.copy().run(
+                        fn, call.params, eff_timeout, call_cancel_event
+                    )
+                except HostCallError:
+                    raise
+                except Exception as err:
+                    code = getattr(err, "code", None)
+                    message = getattr(err, "message", None)
+                    if isinstance(code, str) and isinstance(message, str):
+                        raise HostCallError(code, message) from err
+                    raise
+
+            return _dispatch
+
+        session_host_calls = {
+            name: _wrap_host_call(fn) for name, fn in raw_host_calls.items()
+        }
         spawn = launcher_spawn(
             lambda: worker_spec(
                 resolved,
@@ -1387,7 +1500,11 @@ def call_plugin(
         )
         limits = SessionLimits(handshake_timeout=min(30.0, max(5.0, float(timeout))))
         session = WorkerSession(
-            spawn=spawn, kind=resolved.kind, limits=limits, name=plugin_id
+            spawn=spawn,
+            kind=resolved.kind,
+            limits=limits,
+            name=plugin_id,
+            host_calls=session_host_calls or None,
         )
         with _POOL_LOCK:
             if plugin_id in _WITHDRAWN_PLUGINS:
@@ -1401,9 +1518,13 @@ def call_plugin(
             secrets=dict(secrets or {}) or None,
             on_progress=on_progress,
         )
+        add_done = getattr(handle, "add_done_callback", None)
+        if callable(add_done):
+            add_done(call_cancel_event.set)
         if cancel_check is not None:
             while True:
                 if cancel_check():
+                    call_cancel_event.set()
                     handle.cancel("cancelled")
                     raise _cancelled()
                 try:
@@ -1417,6 +1538,8 @@ def call_plugin(
     except Exception as exc:
         raise translate_worker_error(exc) from exc
     finally:
+        if "call_cancel_event" in locals():
+            call_cancel_event.set()
         with _POOL_LOCK:
             _ACTIVE_SESSIONS.pop(session_key, None)
         if session is not None:
@@ -1549,7 +1672,7 @@ def _secrets_for(
     filtered: dict[str, str] = {}
     for key, value in secrets.items():
         spec = ctx.page.fields.get(key)
-        if spec is None or not spec.secret or not value:
+        if spec is None or not spec.secret or spec.host_only or not value:
             continue
         if not ctx.page.field_visible(key, config):
             continue

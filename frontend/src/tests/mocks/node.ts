@@ -23,6 +23,19 @@ const server = setupServer(
   http.get("/api/plugins/settings-pages", () =>
     HttpResponse.json({ data: [] }),
   ),
+  // Subtitle menus, detail bars, the editor, and profile forms query plugin actions.
+  http.get(
+    "/api/subtitles/plugin-actions",
+    () =>
+      /* eslint-disable camelcase -- backend API contract */
+      HttpResponse.json({
+        subtitle_actions: [],
+        media_actions: [],
+        selectable_options: {},
+        has_workflow_provider: false,
+      }),
+    /* eslint-enable camelcase */
+  ),
   // The movie, episode and sports tables ask which embedded tracks are
   // hidden as soon as they render. Nothing hidden unless a test says so.
   http.get("/api/subtitles/embedded-hidden", () =>

@@ -10,7 +10,7 @@ Python interface of each kind is the contract.
 Standard library only.
 """
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 from ._protocol.frames import PROTOCOL_MAJOR, PROTOCOL_MINOR
 from .context import PluginContext

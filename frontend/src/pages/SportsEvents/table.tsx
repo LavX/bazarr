@@ -48,6 +48,7 @@ import HiddenTracks from "@/components/HiddenTracks";
 import { SportsSearchModal } from "@/components/modals/SportsSearchModal";
 import SyncOutputCompareModal from "@/components/modals/SyncOutputCompareModal";
 import PlayOnMenu from "@/components/PlayOnMenu";
+import PluginMediaActionsMenu from "@/components/PluginMediaActionsMenu";
 import SubtitleToolsMenu from "@/components/SubtitleToolsMenu";
 import TextPopover from "@/components/TextPopover";
 import { useModals } from "@/modules/modals";
@@ -657,6 +658,15 @@ const EventRowActions: FunctionComponent<{
         }}
         icon={faMicrophone}
       ></Action>
+      <PluginMediaActionsMenu
+        mediaType="sports"
+        id={event.id}
+        arrInstanceId={event.arr_instance_id}
+        itemLabel={event.title}
+        variant="action"
+        disabled={disabled || !event.hasFile}
+        className={tableStyles.actionIcon}
+      />
     </Group>
   );
 };

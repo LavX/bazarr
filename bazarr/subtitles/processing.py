@@ -358,7 +358,8 @@ def describe_subtitle_download(subtitle, media_type, video_path, subtitles_path,
 def process_subtitle(subtitle, media_type, audio_language, path, max_score, is_upgrade=False, is_manual=False,
                      job_id=None, arr_instance_id=None, *,
                      context=None, validate=None, cancel=None, publication_guard=None, auto_translate=True,
-                     source=None, published_file_version=None, source_upgrade_history_id=None) -> ProcessSubtitlesResult | None:
+                     source=None, published_file_version=None, source_upgrade_history_id=None,
+                     run_post_download_hooks: bool = True) -> ProcessSubtitlesResult | None:
     if media_type == 'sports' and (context is None or validate is None or publication_guard is None):
         raise ValueError('Sports processing requires its owned publication guard')
     if context is not None and media_type != 'sports':
@@ -611,10 +612,32 @@ def process_subtitle(subtitle, media_type, audio_language, path, max_score, is_u
     if media_type != 'sports':
         radarr_id = movie_metadata.radarrId if source is None and media_type != 'series' else None
         source_kwargs = {'source': current_source} if source is not None else {}
+        if run_post_download_hooks:
+            from provider_hub.hooks.events import enqueue_post_download_events, serialize_file_version
+            from subtitles.tools.subsync_engines import subtitle_source_version
+
+            enqueue_post_download_events(
+                media_type='source' if source is not None else media_type,
+                item_id=current_source.item_id if source is not None else (episode_id if media_type == 'series' else radarr_id),
+                subtitle_path=downloaded_path,
+                language=downloaded_language_code2,
+                hi=bool(subtitle.language.hi),
+                forced=bool(subtitle.language.forced),
+                provider=downloaded_provider,
+                percent_score=percent_score,
+                is_upgrade=bool(is_upgrade),
+                is_manual=bool(is_manual),
+                profile_id=getattr(current_source, 'profile_id', None) if source is not None else None,
+                arr_instance_id=owner_instance_id,
+                expected_file_version=published_file_version if source is not None else None,
+                source_version=serialize_file_version(subtitle_source_version(path)),
+            )
         # Auto-translate: trigger translation to any profile language configured with translate_from.
         # A caller that downloads on purpose to replace a source it distrusts (the forced duplicate search)
         # turns it off, so the new file is not turned into translations of other languages.
-        if auto_translate and downloaded_provider != 'autotranslate':
+        from provider_hub.traits import is_skip_auto_translate_provider
+
+        if auto_translate and not is_skip_auto_translate_provider(downloaded_provider):
             _trigger_auto_translation(
                 downloaded_lang=downloaded_language_code2,
                 subtitle_path=downloaded_path,

@@ -16,8 +16,11 @@ from typing import Any
 
 # kind_api -> module that defines SPEC. Imported on demand so a worker loads one kind only.
 _KIND_MODULES = {
+    "bazarr.extension.v1": "bazarr_plugin_sdk.extension.v1",
+    "bazarr.post_processor.v1": "bazarr_plugin_sdk.post_processor.v1",
     "bazarr.transcriber.v1": "bazarr_plugin_sdk.transcriber.v1",
     "bazarr.translator.v1": "bazarr_plugin_sdk.translator.v1",
+    "bazarr.workflow.v1": "bazarr_plugin_sdk.workflow.v1",
 }
 
 

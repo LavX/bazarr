@@ -115,6 +115,11 @@ class JobSpec:
     # A source scan may requeue a recorded retry when setup failed before any engine invocation.
     retry_setup_errors: bool = False
     owns_native_queue_job: bool = False
+    transform_mode: bool = False
+    system_prompt: str | None = None
+    chunk_size: int | None = None
+    overlap_context: int | None = None
+    model_override: str | None = None
 
 
 @dataclass
@@ -391,6 +396,7 @@ class Dispatcher:
         budget_wait: float = BUDGET_WAIT_SECONDS,
         worker_wait: float = WORKER_WAIT_SECONDS,
         deadlines: dict | None = None,
+        resolve_model_pricing: Callable[[Any, str], tuple[float, float] | None] | None = None,
     ):
         if session is None:
             from app.database import database
@@ -411,6 +417,7 @@ class Dispatcher:
         self.budget_wait = budget_wait
         self.worker_wait = worker_wait
         self.deadlines = dict(deadlines or {})
+        self.resolve_model_pricing = resolve_model_pricing
 
     @property
     def workers(self) -> WorkerPort:
@@ -979,6 +986,18 @@ class Dispatcher:
     # -------------------------------------------------------------------------------------------- plugin
     def _languages(self, spec: JobSpec) -> tuple[LanguageSpec, LanguageSpec]:
         try:
+            if spec.transform_mode:
+                from .request import AUTO_DETECT, normalize_source_language
+
+                raw_target = (spec.target_language or "").strip()
+                if not raw_target or raw_target.lower() in (AUTO_DETECT, "und"):
+                    source = normalize_source_language(
+                        spec.source_language, spec.source_name
+                    )
+                    target = normalize_source_language(
+                        raw_target or AUTO_DETECT, spec.target_name
+                    )
+                    return source, target
             return normalize_request_languages(
                 spec.source_language,
                 spec.target_language,
@@ -1009,8 +1028,18 @@ class Dispatcher:
         budget_tight = budget.status in (MONTH_SPENT, JOB_CAP_SPENT)
         if budget_tight:
             # Nothing can be reserved. A call whose worst-case charge is 0 still fits, so a free connection runs
-            # and a priced one is skipped.
-            free = [item for item in candidates if _is_free(item)]
+            # and a priced one is skipped. A model override that differs from the connection model is not assumed
+            # free unless pricing is explicitly resolved as (0, 0).
+            free = [
+                item
+                for item in candidates
+                if _is_free(item)
+                and (
+                    not spec.model_override
+                    or item is None
+                    or spec.model_override == item.model
+                )
+            ]
             if not free:
                 raise AttemptFailure(
                     fail.MONTH_CAP if budget.status == MONTH_SPENT else fail.JOB_CAP,
@@ -1387,12 +1416,48 @@ class Dispatcher:
             job_id=state.job_id,
             connection_id=None if connection is None else connection.id,
             backend_type="" if connection is None else connection.backend_type,
-            model="" if connection is None else connection.model,
+            model=(
+                spec.model_override.strip()
+                if isinstance(spec.model_override, str) and spec.model_override.strip()
+                else ("" if connection is None else connection.model)
+            ),
             limits=self.limits,
             clock=self.clock,
             next_batch=(max(stored) + 1) if stored else 0,
             activity=state.watch.activity,
         )
+        connection_payload = None
+        if connection is not None:
+            connection_payload = wire.connection_wire(
+                connection, self.store.settings_of(connection)
+            )
+            if spec.model_override and spec.model_override != connection.model:
+                override_model = str(spec.model_override).strip()
+                resolved_prices = (
+                    self.resolve_model_pricing(connection, override_model)
+                    if self.resolve_model_pricing is not None
+                    else None
+                )
+                active_limits = self.limits()
+                has_cap = (
+                    active_limits.month_cap is not None
+                    or active_limits.job_cap is not None
+                )
+                if resolved_prices is None and has_cap:
+                    raise AttemptFailure(
+                        fail.INVALID_CONFIG,
+                        f"Pricing for overridden model '{override_model}' is unknown while a spend cap is active.",
+                        reason="unknown_model_pricing",
+                    )
+                conn_settings = dict(connection_payload["settings"])
+                conn_settings["model"] = override_model
+                if resolved_prices is not None:
+                    conn_settings["price_input_per_million"] = float(resolved_prices[0])
+                    conn_settings["price_output_per_million"] = float(resolved_prices[1])
+                else:
+                    conn_settings["price_input_per_million"] = None
+                    conn_settings["price_output_per_million"] = None
+                connection_payload = {**connection_payload, "settings": conn_settings}
         request = wire.build_request(
             job_id=state.ledger_id,
             source=source,
@@ -1400,11 +1465,14 @@ class Dispatcher:
             lines=list(spec.lines),
             media=spec.media,
             engine_settings=self.store.settings_of(instance),
-            connection=None
-            if connection is None
-            else wire.connection_wire(connection, self.store.settings_of(connection)),
+            connection=connection_payload,
             checkpoints=stored_checkpoints(stored),
             budget=self._remaining_budget(ledger, state),
+            task_mode="transform" if spec.transform_mode else None,
+            system_prompt=spec.system_prompt if spec.transform_mode else None,
+            chunk_size=spec.chunk_size,
+            overlap_context=spec.overlap_context,
+            model_override=spec.model_override,
         )
         secrets = self._secrets(instance, connection, info, serving)
         conn_label = _connection_label(serving, connection, info)
@@ -1693,11 +1761,12 @@ class Dispatcher:
                     f"{fail.MESSAGES[fail.OUTPUT_CHECK_FAILED]} {violations[0].message}.",
                     reason=violations[0].code,
                 )
-        marked = add_rtl_marks(
-            [output[position] for position in translated], target.rtl
-        )
-        for position, text in zip(translated, marked):
-            output[position] = text
+        if not spec.transform_mode:
+            marked = add_rtl_marks(
+                [output[position] for position in translated], target.rtl
+            )
+            for position, text in zip(translated, marked):
+                output[position] = text
         partial_error = None
         if result.partial or untranslated:
             partial_error = (

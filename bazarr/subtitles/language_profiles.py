@@ -72,3 +72,46 @@ def get_combine_rule(profile):
     except CombineRuleError:
         return None
     return {"languages": list(rule["languages"]), "format": rule["format"]}
+
+
+class WorkflowPinError(ValueError):
+    pass
+
+
+import re as _re  # noqa: E402
+
+_WORKFLOW_SLUG_RE = _re.compile(r"\A[a-z][a-z0-9_-]{1,63}\Z")
+_WORKFLOW_QUALIFIED_RE = _re.compile(
+    r"\A[a-z][a-z0-9_-]{0,63}:[a-z][a-z0-9_-]{1,63}\Z"
+)
+
+
+def validate_workflow_pin(value):
+    """Validate an optional Language Profile workflow_id pin.
+
+    Accepts None / empty string (unpinned), a bare workflow slug, or a qualified
+    ``<plugin_id>:<workflow_id>`` identifier. Returns the normalized string or None.
+    """
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise WorkflowPinError("workflow_id must be a string or null")
+    cleaned = value.strip()
+    if not cleaned:
+        return None
+    if _WORKFLOW_SLUG_RE.match(cleaned) or _WORKFLOW_QUALIFIED_RE.match(cleaned):
+        return cleaned
+    raise WorkflowPinError(
+        "workflow_id must be a workflow slug or '<plugin_id>:<workflow_id>'"
+    )
+
+
+def get_pinned_workflow_id(profile):
+    """Return the validated pinned workflow_id for a profile, or None."""
+    if not profile:
+        return None
+    raw = profile.get("workflow_id") if isinstance(profile, dict) else getattr(profile, "workflow_id", None)
+    try:
+        return validate_workflow_pin(raw)
+    except WorkflowPinError:
+        return None

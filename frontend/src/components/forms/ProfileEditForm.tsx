@@ -19,6 +19,7 @@ import { useForm } from "@mantine/form";
 import { faTrash } from "@fortawesome/free-solid-svg-icons";
 import { ColumnDef } from "@tanstack/react-table";
 import { useTranslationAvailability } from "@/apis/hooks";
+import { usePluginActions } from "@/apis/hooks/pluginTools";
 import { Action, Selector, SelectorOption } from "@/components";
 import ChipInput from "@/components/inputs/ChipInput";
 import SimpleTable from "@/components/tables/SimpleTable";
@@ -212,6 +213,7 @@ const ProfileEditForm: FunctionComponent<Props> = ({
 }) => {
   const modals = useModals();
   const translation = useTranslationAvailability();
+  const pluginActions = usePluginActions();
 
   const normalizedInitialProfile = useMemo(
     () => ({
@@ -283,6 +285,52 @@ const ProfileEditForm: FunctionComponent<Props> = ({
   const action = useArrayAction<Language.ProfileItem>((fn) => {
     form.setValues((values) => ({ ...values, items: fn(values.items ?? []) }));
   });
+
+  const fallbackWorkflowOptions = useMemo(
+    () => pluginActions.data?.selectable_options?.fallback_workflow ?? [],
+    [pluginActions.data],
+  );
+  const initialWorkflowId = (profile.workflow_id ?? "").trim();
+  const currentWorkflowId = (form.values.workflow_id ?? "").trim() || null;
+  const hasWorkflowProvider = pluginActions.data?.has_workflow_provider;
+  const showWorkflowSelect =
+    fallbackWorkflowOptions.length > 0 ||
+    initialWorkflowId.length > 0 ||
+    currentWorkflowId !== null;
+
+  const workflowSelectData = useMemo(() => {
+    const idCounts = new Map<string, number>();
+    for (const opt of fallbackWorkflowOptions) {
+      idCounts.set(opt.id, (idCounts.get(opt.id) ?? 0) + 1);
+    }
+
+    const active = fallbackWorkflowOptions.map((opt) => {
+      const qualified = `${opt.plugin_id}:${opt.id}`;
+      const ambiguous = (idCounts.get(opt.id) ?? 0) > 1;
+      const keepQualified = currentWorkflowId === qualified;
+      return {
+        value: ambiguous || keepQualified ? qualified : opt.id,
+        label: ambiguous ? `${opt.label} (${opt.plugin_id})` : opt.label,
+      };
+    });
+
+    if (
+      currentWorkflowId &&
+      !active.some((item) => item.value === currentWorkflowId)
+    ) {
+      return [
+        {
+          value: currentWorkflowId,
+          label: pluginActions.isFetched
+            ? `${currentWorkflowId} (unavailable)`
+            : currentWorkflowId,
+        },
+        ...active,
+      ];
+    }
+
+    return active;
+  }, [currentWorkflowId, fallbackWorkflowOptions, pluginActions.isFetched]);
 
   const addItem = useCallback(() => {
     const id =
@@ -599,6 +647,35 @@ const ProfileEditForm: FunctionComponent<Props> = ({
           value={form.values.combine ?? null}
           onChange={(next) => form.setFieldValue("combine", next)}
         />
+        {showWorkflowSelect && (
+          <Stack gap="xs">
+            <Divider
+              label="Fallback workflow (optional)"
+              labelPosition="left"
+            />
+            <Select
+              label="Pinned Fallback Workflow"
+              placeholder="None"
+              clearable
+              clearButtonProps={{
+                "aria-label": "Clear pinned fallback workflow",
+                "aria-hidden": false,
+                tabIndex: 0,
+              }}
+              data={workflowSelectData}
+              value={currentWorkflowId}
+              onChange={(next) => {
+                form.setFieldValue("workflow_id", next || null);
+              }}
+            />
+            {currentWorkflowId && hasWorkflowProvider === false && (
+              <Text size="xs" c="dimmed">
+                No fallback workflow provider is currently enabled. This pin
+                remains saved until you clear it or enable a provider.
+              </Text>
+            )}
+          </Stack>
+        )}
         <Button type="submit">Save</Button>
       </Stack>
     </form>

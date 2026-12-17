@@ -137,6 +137,11 @@ def generate_subtitles(path, languages, audio_language, sceneName, title, media_
             # save_subtitles can still fail, and clearing early would drop the
             # badge while the language is in fact still missing.
             languages_that_landed = []
+            from provider_hub.capabilities import host_search_context, transcriber_attempt_key
+            from subtitles.language_profiles import get_pinned_workflow_id
+
+            pinned_workflow_id = get_pinned_workflow_id(profile)
+            attempted_transcriber_keys: set[tuple[str, str]] = set()
             for language in language_set:
                 hi_required = "force HI" if language.hi else "don't prefer"
                 # The saver may adjust the provider's HI flag. Keep the originally requested variant.
@@ -159,15 +164,22 @@ def generate_subtitles(path, languages, audio_language, sceneName, title, media_
                     candidate_sink = []
                     if providers:
                         try:
-                            downloaded_subtitles = download_best_subtitles(videos={video},
-                                                                           languages={language},
-                                                                           pool_instance=pool,
-                                                                           min_score=int(min_score),
-                                                                           hearing_impaired=hi_required,  # pyright: ignore[reportArgumentType]
-                                                                           use_original_format=original_format in (1, "1", "True", True),
-                                                                           use_provider_priority=settings.general.use_provider_priority,
-                                                                           fallback_allowed=fallback_allowed,
-                                                                           candidate_sink=candidate_sink)
+                            with host_search_context(
+                                is_upgrade=bool(is_upgrade),
+                                job_id=job_id,
+                                attempted_transcriber_keys=attempted_transcriber_keys,
+                                profile_id=profile_id,
+                                pinned_workflow_id=pinned_workflow_id,
+                            ):
+                                downloaded_subtitles = download_best_subtitles(videos={video},
+                                                                               languages={language},
+                                                                               pool_instance=pool,
+                                                                               min_score=int(min_score),
+                                                                               hearing_impaired=hi_required,  # pyright: ignore[reportArgumentType]
+                                                                               use_original_format=original_format in (1, "1", "True", True),
+                                                                               use_provider_priority=settings.general.use_provider_priority,
+                                                                               fallback_allowed=fallback_allowed,
+                                                                               candidate_sink=candidate_sink)
                         except Exception as e:
                             if isinstance(e, JobCancelled) and e.job_id == job_id:
                                 # The provider callback raised through the pool
@@ -190,6 +202,7 @@ def generate_subtitles(path, languages, audio_language, sceneName, title, media_
                         and not is_upgrade
                         and not forced_minimum_score
                         and not getattr(language, "forced", False)
+                        and transcriber_attempt_key(path, language) not in attempted_transcriber_keys
                     ):
                         from .manual import _JobStop
                         from .whisper import whisper_fallback_subtitle
@@ -228,6 +241,27 @@ def generate_subtitles(path, languages, audio_language, sceneName, title, media_
                         # would drop the badge and the once-only record while
                         # the language is still missing.
                         languages_that_landed.append((video, language))
+
+                    if not downloaded_subtitles.get(video) and not is_upgrade and not forced_minimum_score:
+                        try:
+                            from provider_hub.hooks.events import emit_plugin_event
+
+                            emit_plugin_event(
+                                "subtitle_missing",
+                                {
+                                    "media_type": "source" if source is not None else ("episode" if media_type == "series" else media_type),
+                                    "id": source.item_id if source is not None else None,
+                                    "video_path": path,
+                                    "language": getattr(language, "alpha3", None) or str(language),
+                                    "hi": bool(getattr(language, "hi", False)),
+                                    "forced": bool(getattr(language, "forced", False)),
+                                    "profile_id": profile_id,
+                                    "arr_instance_id": arr_instance_id,
+                                    "attempted_transcriber_keys": set(attempted_transcriber_keys),
+                                },
+                            )
+                        except Exception:
+                            logging.debug("BAZARR Could not emit subtitle_missing event", exc_info=True)
 
                 if downloaded_subtitles:
                     for video, subtitles in downloaded_subtitles.items():

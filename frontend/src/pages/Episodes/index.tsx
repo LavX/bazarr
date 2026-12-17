@@ -63,6 +63,7 @@ import {
 } from "@/components/forms/WhisperOverrideForm";
 import { SubtitleToolsModal } from "@/components/modals";
 import PlayOnMenu from "@/components/PlayOnMenu";
+import PluginMediaActionsMenu from "@/components/PluginMediaActionsMenu";
 import { useModals } from "@/modules/modals";
 import { notification } from "@/modules/notification";
 import ItemOverview from "@/pages/views/ItemOverview";
@@ -212,6 +213,18 @@ const SeriesEpisodesView: FunctionComponent = () => {
             .map((e) => e.season),
         ),
       ).sort((a, b) => a - b),
+    [episodes],
+  );
+
+  const pluginEpisodeTargets = useMemo(
+    () =>
+      (episodes ?? [])
+        .filter((e) => Boolean(e.path))
+        .map((e) => ({
+          id: e.sonarrEpisodeId,
+          arrInstanceId: e.arr_instance_id,
+          label: e.title,
+        })),
     [episodes],
   );
 
@@ -380,12 +393,22 @@ const SeriesEpisodesView: FunctionComponent = () => {
               Download
             </Toolbox.Button>
             {series && (
-              <PlayOnMenu
-                mediaType="series"
-                id={series.id}
-                itemLabel={series.title}
-                variant="toolbox"
-              />
+              <>
+                <PluginMediaActionsMenu
+                  mediaType="episode"
+                  targets={pluginEpisodeTargets}
+                  itemLabel={series.title}
+                  scopeLabel="episodes"
+                  variant="toolbox"
+                  disabled={hasTask || !available}
+                />
+                <PlayOnMenu
+                  mediaType="series"
+                  id={series.id}
+                  itemLabel={series.title}
+                  variant="toolbox"
+                />
+              </>
             )}
           </Group>
           <Group gap="xs">

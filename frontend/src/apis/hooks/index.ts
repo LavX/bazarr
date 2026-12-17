@@ -7,6 +7,7 @@ export * from "./languages";
 export * from "./movies";
 export * from "./providers";
 export * from "./plugins";
+export * from "./pluginTools";
 export * from "./providerHub";
 export * from "./series";
 export * from "./status";

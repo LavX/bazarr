@@ -302,6 +302,8 @@ def update_movies(
                 ).all()
             }
             current_movies_id_db = list(current_movies_in_db_dict.keys())
+            initial_empty_radarr = len(current_movies_id_db) == 0
+            imported_movies_for_plugins = []
 
             current_movies_radarr = [
                 movie["id"]
@@ -402,6 +404,11 @@ def update_movies(
                                     stamp_owner(parsed_movie, instance_id)
                                     update_movie(parsed_movie, arr_instance_id)
                                     movies_updated.append(parsed_movie["title"])
+                                    if (
+                                        cached_db_row.get("movie_file_id") != parsed_movie.get("movie_file_id")
+                                        or cached_db_row.get("path") != parsed_movie.get("path")
+                                    ):
+                                        imported_movies_for_plugins.append(parsed_movie)
                             else:
                                 parsed_movie = movieParser(
                                     movie,
@@ -415,6 +422,7 @@ def update_movies(
                                 stamp_owner(parsed_movie, instance_id)
                                 add_movie(parsed_movie)
                                 movies_added.append(parsed_movie["title"])
+                                imported_movies_for_plugins.append(parsed_movie)
                 else:
                     trace(f"{i}: (Skipped File Missing) {movie['title']}")
                     files_missing += 1
@@ -436,6 +444,21 @@ def update_movies(
                 )
 
             logging.debug("BAZARR All movies synced from Radarr into database.")
+            if imported_movies_for_plugins and not initial_empty_radarr:
+                from provider_hub.hooks.events import emit_plugin_event
+
+                for imp_mv in imported_movies_for_plugins:
+                    emit_plugin_event(
+                        "media_imported",
+                        {
+                            "media_type": "movie",
+                            "id": imp_mv["radarrId"],
+                            "arr_instance_id": instance_id,
+                            "video_path": path_mappings.path_replace_instance(
+                                imp_mv["path"], arr_instance_id, "movie"
+                            ),
+                        },
+                    )
     jobs_queue.update_job_name(job_id=job_id, new_job_name="Synced movies with Radarr")
 
 
@@ -715,6 +738,10 @@ def update_one_movie(
 
     # Update existing movie in DB
     elif movie and existing_movie:
+        _movie_file_changed = (
+            getattr(existing_movie, "movie_file_id", None) != movie.get("movie_file_id")
+            or getattr(existing_movie, "path", None) != movie.get("path")
+        )
         try:
             movie["updated_at_timestamp"] = datetime.now()
             stamp_owner(movie, instance_id)
@@ -745,6 +772,20 @@ def update_one_movie(
                 "BAZARR updated this movie into the database:%s",
                 path_mappings.path_replace_movie(movie["path"]),
             )
+            if _movie_file_changed:
+                from provider_hub.hooks.events import emit_plugin_event
+
+                emit_plugin_event(
+                    "media_imported",
+                    {
+                        "media_type": "movie",
+                        "id": movie["radarrId"],
+                        "arr_instance_id": instance_id,
+                        "video_path": path_mappings.path_replace_instance(
+                            movie["path"], arr_instance_id, "movie"
+                        ),
+                    },
+                )
 
     # Insert new movie in DB
     elif movie and not existing_movie:
@@ -769,6 +810,19 @@ def update_one_movie(
             logging.debug(
                 "BAZARR inserted this movie into the database:%s",
                 path_mappings.path_replace_movie(movie["path"]),
+            )
+            from provider_hub.hooks.events import emit_plugin_event
+
+            emit_plugin_event(
+                "media_imported",
+                {
+                    "media_type": "movie",
+                    "id": movie["radarrId"],
+                    "arr_instance_id": instance_id,
+                    "video_path": path_mappings.path_replace_instance(
+                        movie["path"], arr_instance_id, "movie"
+                    ),
+                },
             )
 
     # Downloading missing subtitles

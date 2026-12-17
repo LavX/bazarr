@@ -154,6 +154,17 @@ def sync_episodes(
             )
             return SYNC_SKIPPED_UNREADABLE_EPISODE_FILES
 
+    initial_empty_instance = (
+        database.execute(
+            scoped(
+                select(TableEpisodes.id).limit(1),
+                TableEpisodes.arr_instance_id,
+                arr_instance_id,
+            )
+        ).first()
+        is None
+    )
+    imported_episodes_for_plugins = []
     current_episodes_in_db_row_as_dict = {
         row.sonarrEpisodeId: {
             "sonarrSeriesId": row.sonarrSeriesId,
@@ -471,6 +482,7 @@ def sync_episodes(
                             ),
                             arr_instance_id=arr_instance_id,
                         )
+                        imported_episodes_for_plugins.append(added_episode)
                         rows_changed = True
             else:
                 for added_episode in chunk:
@@ -481,6 +493,7 @@ def sync_episodes(
                         ),
                         arr_instance_id=arr_instance_id,
                     )
+                    imported_episodes_for_plugins.append(added_episode)
                     rows_changed = True
 
     # Update existing episodes in DB
@@ -535,6 +548,7 @@ def sync_episodes(
                         ),
                         arr_instance_id=arr_instance_id,
                     )
+                    imported_episodes_for_plugins.append(updated_episode)
                 else:
                     logging.debug(
                         "BAZARR skipping subtitle update for episode %s as path "
@@ -542,6 +556,23 @@ def sync_episodes(
                         updated_episode["path"],
                     )
                 rows_changed = True
+
+    if imported_episodes_for_plugins and not initial_empty_instance:
+        from provider_hub.hooks.events import emit_plugin_event
+
+        for imp_ep in imported_episodes_for_plugins:
+            mapped_imp = path_mappings.path_replace_instance(
+                imp_ep["path"], arr_instance_id, "episode"
+            )
+            emit_plugin_event(
+                "media_imported",
+                {
+                    "media_type": "episode",
+                    "id": imp_ep["sonarrEpisodeId"],
+                    "arr_instance_id": owner_instance_id,
+                    "video_path": mapped_imp,
+                },
+            )
 
     # Downloading missing subtitles
     series_data = database.execute(
@@ -761,6 +792,10 @@ def sync_one_episode(
 
     # Update existing episodes in DB
     elif episode and existing_episode:
+        _single_file_changed = (
+            getattr(existing_episode, "episode_file_id", None) != episode.get("episode_file_id")
+            or getattr(existing_episode, "path", None) != episode.get("path")
+        )
         try:
             episode["updated_at_timestamp"] = datetime.now()
             stamp_owner(episode, owner_instance_id)
@@ -808,6 +843,20 @@ def sync_one_episode(
                 "BAZARR updated this episode into the database:%s",
                 path_mappings.path_replace(episode["path"]),
             )
+            if _single_file_changed:
+                from provider_hub.hooks.events import emit_plugin_event
+
+                emit_plugin_event(
+                    "media_imported",
+                    {
+                        "media_type": "episode",
+                        "id": episode_id,
+                        "arr_instance_id": owner_instance_id,
+                        "video_path": path_mappings.path_replace_instance(
+                            episode["path"], arr_instance_id, "episode"
+                        ),
+                    },
+                )
 
     # Insert new episodes in DB
     elif episode and not existing_episode:
@@ -847,6 +896,19 @@ def sync_one_episode(
             logging.debug(
                 "BAZARR inserted this episode into the database:%s",
                 path_mappings.path_replace(episode["path"]),
+            )
+            from provider_hub.hooks.events import emit_plugin_event
+
+            emit_plugin_event(
+                "media_imported",
+                {
+                    "media_type": "episode",
+                    "id": episode_id,
+                    "arr_instance_id": owner_instance_id,
+                    "video_path": path_mappings.path_replace_instance(
+                        episode["path"], arr_instance_id, "episode"
+                    ),
+                },
             )
 
     # Downloading missing subtitles

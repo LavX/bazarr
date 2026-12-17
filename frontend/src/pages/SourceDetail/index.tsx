@@ -40,6 +40,7 @@ import { WhisperTranscribeModal } from "@/components/forms/WhisperTranscribeForm
 import HiddenTracks from "@/components/HiddenTracks";
 import { FullPageDropzone } from "@/components/inputs";
 import PlayOnMenu from "@/components/PlayOnMenu";
+import PluginMediaActionsMenu from "@/components/PluginMediaActionsMenu";
 import SimpleTable from "@/components/tables/SimpleTable";
 import { useModals, withModal } from "@/modules/modals";
 import ItemOverview, { OverviewItem } from "@/pages/views/ItemOverview";
@@ -299,19 +300,29 @@ export function SourceMovieActions({
           Identity fix
         </Toolbox.Button>
         {!item.server_missing && (
-          <PlayOnMenu
-            mediaType={
-              item.kind === "sports_event"
-                ? "sports"
-                : item.kind === "episode"
-                  ? "episode"
-                  : "movie"
-            }
-            origin="source"
-            id={item.id}
-            itemLabel={item.title}
-            variant="toolbox"
-          />
+          <>
+            {hasFile && (
+              <PluginMediaActionsMenu
+                mediaType="source"
+                id={item.id}
+                itemLabel={item.title}
+                variant="toolbox"
+              />
+            )}
+            <PlayOnMenu
+              mediaType={
+                item.kind === "sports_event"
+                  ? "sports"
+                  : item.kind === "episode"
+                    ? "episode"
+                    : "movie"
+              }
+              origin="source"
+              id={item.id}
+              itemLabel={item.title}
+              variant="toolbox"
+            />
+          </>
         )}
       </Group>
       {search.isError && <Alert color="red">{sourceError(search.error)}</Alert>}
@@ -320,12 +331,30 @@ export function SourceMovieActions({
   );
 }
 
-export function SourceSeriesActions({ item }: { item: SourceGroup }) {
+export function SourceSeriesActions({
+  item,
+  episodes = [],
+}: {
+  item: SourceGroup;
+  episodes?: SourceItem[];
+}) {
   const modals = useModals();
   const openEditor = useNavigate();
   const scan = useSourceScan();
   const search = useSourceSearch("groups");
   const available = useSourceOwnerAvailable(item);
+  const pluginTargets = useMemo(
+    () =>
+      episodes
+        .filter(
+          (episode) => sourceItemHasFile(episode) && !episode.server_missing,
+        )
+        .map((episode) => ({
+          id: episode.id,
+          label: episode.title,
+        })),
+    [episodes],
+  );
   return (
     <Stack gap="xs">
       <Group gap="xs">
@@ -388,13 +417,22 @@ export function SourceSeriesActions({ item }: { item: SourceGroup }) {
           Identity fix
         </Toolbox.Button>
         {item.kind === "show" && available && (
-          <PlayOnMenu
-            mediaType="series"
-            origin="source"
-            id={item.id}
-            itemLabel={item.title}
-            variant="toolbox"
-          />
+          <>
+            <PluginMediaActionsMenu
+              mediaType="source"
+              targets={pluginTargets}
+              itemLabel={item.title}
+              scopeLabel="episodes"
+              variant="toolbox"
+            />
+            <PlayOnMenu
+              mediaType="series"
+              origin="source"
+              id={item.id}
+              itemLabel={item.title}
+              variant="toolbox"
+            />
+          </>
         )}
       </Group>
       {scan.isError && <Alert color="red">{sourceError(scan.error)}</Alert>}
@@ -678,7 +716,7 @@ export function SourceSeriesDetailView() {
         {item && (
           <>
             <Toolbox wrapOnPhone>
-              <SourceSeriesActions item={item} />
+              <SourceSeriesActions item={item} episodes={episodes} />
               <Group gap="xs">
                 <Toolbox.Button
                   icon={
@@ -744,6 +782,16 @@ function SourceLeagueActions({
       ),
     [events],
   );
+  const pluginTargets = useMemo(
+    () =>
+      events
+        .filter((event) => sourceItemHasFile(event) && !event.server_missing)
+        .map((event) => ({
+          id: event.id,
+          label: event.title,
+        })),
+    [events],
+  );
   return (
     <Stack gap="xs">
       <Group gap="xs">
@@ -786,6 +834,15 @@ function SourceLeagueActions({
         >
           Subtitle Tools
         </Toolbox.Button>
+        {available && (
+          <PluginMediaActionsMenu
+            mediaType="source"
+            targets={pluginTargets}
+            itemLabel={item.title}
+            scopeLabel="events"
+            variant="toolbox"
+          />
+        )}
       </Group>
       {scan.isError && <Alert color="red">{sourceError(scan.error)}</Alert>}
     </Stack>
