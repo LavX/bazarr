@@ -402,7 +402,7 @@ Maintained by **LavX**. Related projects and services:
 - [Managed Services Setup](docs/managed-services.md): shared FlareSolverr, AI Harness, and Whisper GPU Docker or bare-metal configuration
 - [PostgreSQL Backups](docs/postgresql-backups.md): backup and restore checkpoints with plugin data
 - [Share Bazarr+](docs/share-bazarr-plus.md): concise project summary, proof points, and visual assets
-- [Fork Maintenance Guide](docs/FORK_MAINTENANCE.md): how upstream sync works
+- [Maintenance Guide](docs/MAINTENANCE.md): standalone repo structure, versioning, provenance, and Docker builds
 - [LavX Forge](https://forge.lavx.hu/p/bazarr-plus) | [Provider Catalog](https://github.com/LavX/bazarr-provider-catalog) | [Plugin Catalog](https://github.com/LavX/bazarr-plugin-catalog) | [AI Subtitle Translator](https://github.com/LavX/ai-subtitle-translator)
 
 ## Contributing
