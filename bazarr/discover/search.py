@@ -33,11 +33,22 @@ _IMDB = re.compile(r"tt[0-9]{7,10}\Z")
 _LANGUAGE = re.compile(r"[a-z]{2,3}(?:-[A-Za-z]{2,4})?\Z")
 
 
-def _provider_requires_file(name: str) -> bool:
+def _provider_requires_file(name: str, cls=None, installation=None) -> bool:
     try:
+        from collections.abc import Mapping
+
         from provider_hub.traits import provider_traits
 
-        traits = provider_traits(name)
+        raw_cls = getattr(getattr(cls, "manifest", None), "raw", None)
+        raw_inst = getattr(installation, "manifest", None)
+        manifest = (
+            raw_cls
+            if isinstance(raw_cls, Mapping)
+            else raw_inst
+            if isinstance(raw_inst, Mapping)
+            else {}
+        )
+        traits = provider_traits(name, manifest=manifest)
         return traits.generated_subtitle or traits.local_only
     except Exception:
         return False
@@ -552,7 +563,8 @@ def _coverage(pool, state, *, has_file=False):
         ):
             status, reason = "setup_required", "missing_configuration"
         elif not has_file and (
-            name in service._SKIP_FOR_VIRTUAL_VIDEO or _provider_requires_file(name)
+            name in service._SKIP_FOR_VIRTUAL_VIDEO
+            or _provider_requires_file(name, cls=cls, installation=trusted[name])
         ):
             status, reason = "skipped", "requires_file"
         elif name in cooldowns and cooldowns[name][0] > now:

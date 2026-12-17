@@ -96,7 +96,9 @@ COPY bazarr/provider_hub/__init__.py bazarr/provider_hub/bundle.py bazarr/provid
      bazarr/provider_hub/venv.py bazarr/provider_hub/versions.py /opt/provider_hub/
 COPY bazarr/provider_hub/kinds/__init__.py bazarr/provider_hub/kinds/service.py \
      bazarr/provider_hub/kinds/subtitle_provider.py bazarr/provider_hub/kinds/transcriber.py \
-     bazarr/provider_hub/kinds/translator.py /opt/provider_hub/kinds/
+     bazarr/provider_hub/kinds/translator.py bazarr/provider_hub/kinds/live.py \
+     bazarr/provider_hub/kinds/post_processor.py bazarr/provider_hub/kinds/workflow.py \
+     bazarr/provider_hub/kinds/extension.py /opt/provider_hub/kinds/
 COPY bazarr/provider_hub/sdk_dist /opt/provider_hub/sdk_dist
 COPY docker/catalog-pin.lock.json /opt/catalog-pin.lock.json
 COPY docker/plugin-catalog-pin.lock.json /opt/plugin-catalog-pin.lock.json
