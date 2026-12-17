@@ -137,7 +137,10 @@ def generate_subtitles(path, languages, audio_language, sceneName, title, media_
             # save_subtitles can still fail, and clearing early would drop the
             # badge while the language is in fact still missing.
             languages_that_landed = []
-            from provider_hub.capabilities import host_search_context, transcriber_attempt_key
+            from provider_hub.capabilities import (
+                host_search_context,
+                was_transcriber_attempted,
+            )
             from subtitles.language_profiles import get_pinned_workflow_id
 
             pinned_workflow_id = get_pinned_workflow_id(profile)
@@ -170,6 +173,7 @@ def generate_subtitles(path, languages, audio_language, sceneName, title, media_
                                 attempted_transcriber_keys=attempted_transcriber_keys,
                                 profile_id=profile_id,
                                 pinned_workflow_id=pinned_workflow_id,
+                                target_language=language,
                             ):
                                 downloaded_subtitles = download_best_subtitles(videos={video},
                                                                                languages={language},
@@ -202,7 +206,7 @@ def generate_subtitles(path, languages, audio_language, sceneName, title, media_
                         and not is_upgrade
                         and not forced_minimum_score
                         and not getattr(language, "forced", False)
-                        and transcriber_attempt_key(path, language) not in attempted_transcriber_keys
+                        and not was_transcriber_attempted(attempted_transcriber_keys, path, language)
                     ):
                         from .manual import _JobStop
                         from .whisper import whisper_fallback_subtitle

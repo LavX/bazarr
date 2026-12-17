@@ -947,7 +947,7 @@ def _queue_patch_plugin_action(
 ):
     import json
     from app.jobs_queue import jobs_queue
-    from provider_hub import plugin_host
+    from provider_hub import contributions, plugin_host
     from provider_hub.traits import is_installation_active_and_enabled
 
     plugin_id = str(args.get("plugin_id") or "").strip()
@@ -966,8 +966,26 @@ def _queue_patch_plugin_action(
             params = parsed
         except ValueError:
             return "params must be valid JSON.", 400
-    op = "process" if action == "post_process" else "run"
     action_id = str(args.get("action_id") or "").strip() or None
+    workflow_id = str(args.get("workflow_id") or "").strip() or None
+    contribs = contributions.get_plugin_contributions(plugin_id)
+    default_op = "process" if action == "post_process" else None
+    matched_action = None
+    for bucket in ("subtitle_actions", "media_actions"):
+        for item in contribs.get(bucket) or ():
+            if (action_id or workflow_id) and item.get("id") == (action_id or workflow_id):
+                matched_action = item
+                break
+            if not (action_id or workflow_id) and default_op and item.get("op") == default_op:
+                matched_action = item
+                break
+        if matched_action is not None:
+            break
+    if matched_action is None and not workflow_id:
+        return "Unknown plugin action.", 404
+    op = str((matched_action or {}).get("op") or "run")
+    if op not in ("process", "run"):
+        return f"Unsupported action op '{op}'.", 400
     req_payload = {
         "target": {
             "media_type": media_type,
@@ -975,7 +993,7 @@ def _queue_patch_plugin_action(
             "arr_instance_id": arr_instance_id,
         },
         "action_id": action_id,
-        "workflow_id": action_id if op == "run" else None,
+        "workflow_id": workflow_id or (action_id if op == "run" else None),
         "mode": "manual",
         "language": language,
         "hi": bool(hi),
@@ -983,13 +1001,15 @@ def _queue_patch_plugin_action(
         "params": params,
         "write": True,
         "subtitle_ref": {"language": language, "hi": bool(hi), "forced": bool(forced)},
-        "_host_subtitle_path": subtitles_path if op == "process" else None,
     }
+    job_kwargs = {"plugin_id": plugin_id, "op": op, "request_payload": req_payload}
+    if op == "process" and subtitles_path:
+        job_kwargs["host_subtitle_path"] = subtitles_path
     jid = jobs_queue.feed_jobs_pending_queue(
-        job_name=f"Plugin {plugin_id}: {action_id or op}",
+        job_name=f"Plugin {plugin_id}: {action_id or workflow_id or op}",
         module="provider_hub.host_ops",
         func="run_queued_plugin_job",
-        kwargs={"plugin_id": plugin_id, "op": op, "request_payload": req_payload},
+        kwargs=job_kwargs,
         is_progress=True,
     )
     return queued_job_response(jid or None), 202

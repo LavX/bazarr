@@ -289,8 +289,20 @@ def resolve(capability: str, installation, settings=None) -> Binding:
                             f"Install and enable a plugin providing '{needed}'.",
                         )
             req_slot = manifest.get("requires_option_slot")
-            if not req_slot and manifest.get("host_workflow") is True:
-                req_slot = "fallback_workflow"
+            if manifest.get("host_workflow") is True:
+                if not req_slot:
+                    req_slot = "fallback_workflow"
+                if not (isinstance(req_provides, (list, tuple)) and "workflow.v1" in req_provides):
+                    from . import host_ops
+
+                    active_plugins = host_ops._build_catalog()["plugins"]
+                    if not any("workflow.v1" in p["provides"] for p in active_plugins):
+                        return Binding(
+                            capability,
+                            SOURCE_NONE,
+                            False,
+                            "Install and enable a plugin providing 'workflow.v1'.",
+                        )
             if isinstance(req_slot, str) and req_slot:
                 from .contributions import has_selectable_option
 
@@ -634,12 +646,16 @@ def host_search_context(
     attempted_transcriber_keys: set[tuple[str, str]] | None = None,
     profile_id: int | None = None,
     pinned_workflow_id: str | None = None,
+    target_language: Any = None,
 ):
     """Bind per-search state without changing provider method signatures."""
+    eff_cancel = cancel_event
+    if job_id is not None:
+        eff_cancel = _combine_cancel_events(eff_cancel, cancel_event_for(job_id=job_id))
     ctx: dict[str, Any] = {
         "is_upgrade": bool(is_upgrade),
         "job_id": job_id,
-        "cancel_event": cancel_event,
+        "cancel_event": eff_cancel,
         "attempted_transcriber_keys": (
             attempted_transcriber_keys
             if attempted_transcriber_keys is not None
@@ -647,6 +663,7 @@ def host_search_context(
         ),
         "profile_id": profile_id,
         "pinned_workflow_id": pinned_workflow_id,
+        "target_language": target_language,
     }
     token = _HOST_SEARCH_CONTEXT.set(ctx)
     try:
@@ -666,7 +683,97 @@ def transcriber_attempt_key(video_path: str, language: Any) -> tuple[str, str]:
         code = str(language.alpha3).strip().lower()
     else:
         code = str(language or "").split(":", 1)[0].strip().lower()
+        if len(code) == 2:
+            mapped = None
+            try:
+                from languages.get_languages import alpha3_from_alpha2
+
+                mapped = alpha3_from_alpha2(code)
+            except Exception:
+                mapped = None
+            if not mapped:
+                try:
+                    from babelfish import Language as _BabelfishLanguage
+
+                    mapped = _BabelfishLanguage.fromalpha2(code).alpha3
+                except Exception:
+                    mapped = None
+            if mapped:
+                code = str(mapped).strip().lower()
     return (real_path, code)
+
+
+def was_transcriber_attempted(
+    attempted: set[tuple[str, str]], video_path: str, language: Any
+) -> bool:
+    """True when ``video_path`` was already transcribed for ``language`` or with ``auto``."""
+    key = transcriber_attempt_key(video_path, language)
+    return key in attempted or (key[0], "auto") in attempted
+
+
+class _CallbackCancelEvent(threading.Event):
+    """Event wrapper that polls a boolean or raising cancellation callback."""
+
+    def __init__(self, check: Callable[[], bool]):
+        super().__init__()
+        self._check = check
+
+    def is_set(self) -> bool:
+        if super().is_set():
+            return True
+        try:
+            if self._check():
+                super().set()
+                return True
+        except Exception:
+            super().set()
+            return True
+        return False
+
+    def wait(self, timeout: float | None = None) -> bool:
+        if self.is_set():
+            return True
+        deadline = None if timeout is None else time.monotonic() + max(0.0, float(timeout))
+        while not self.is_set():
+            if deadline is not None:
+                rem = deadline - time.monotonic()
+                if rem <= 0:
+                    return self.is_set()
+                step = min(0.05, rem)
+            else:
+                step = 0.05
+            super().wait(step)
+        return True
+
+
+def cancel_event_for(
+    *,
+    job_id: int | None = None,
+    check: Callable[[], Any] | None = None,
+) -> threading.Event | None:
+    """Adapt a ``job_id`` and/or raising/boolean cancel callable into a ``threading.Event``."""
+    if job_id is None and check is None:
+        return None
+    if isinstance(check, threading.Event) and job_id is None:
+        return check
+
+    def _poll() -> bool:
+        if check is not None:
+            if hasattr(check, "is_set") and callable(check.is_set):
+                if check.is_set():
+                    return True
+            elif callable(check) and check():
+                return True
+        if job_id is not None:
+            from app.jobs_queue import JobCancelled, jobs_queue
+
+            try:
+                jobs_queue.raise_if_cancelled(job_id)
+            except JobCancelled:
+                return True
+        return False
+
+    return _CallbackCancelEvent(_poll)
 
 
 class _CombinedCancelEvent(threading.Event):
@@ -964,51 +1071,111 @@ def _validate_spillover_filename(name: Any, field: str) -> str:
     return name
 
 
+def _reject_json_constant(token: str) -> Any:
+    raise ValueError(f"Non-finite JSON constant: {token}")
+
+
 def _read_spillover_json(call_temp_dir: Any, filename: str) -> Any:
+    import errno
     import json
     import stat
-    from pathlib import Path
 
     if call_temp_dir is None:
         raise HostTranslationCallError("invalid", "Spillover temp directory is unavailable.")
-    root = Path(call_temp_dir)
-    if root.is_symlink():
-        raise HostTranslationCallError("invalid", "Spillover temp directory is invalid.")
-    target = root / filename
+    safe_name = _validate_spillover_filename(filename, "filename")
+    dir_flags = (
+        os.O_RDONLY
+        | getattr(os, "O_DIRECTORY", 0)
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_CLOEXEC", 0)
+    )
     try:
-        st = os.lstat(target)
+        dir_fd = os.open(os.fspath(call_temp_dir), dir_flags)
     except OSError:
-        raise HostTranslationCallError("invalid", "Spillover payload file was not found.") from None
-    if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
-        raise HostTranslationCallError("invalid", "Spillover payload must be a regular file.")
-    if st.st_size > _SPILLOVER_MAX_BYTES:
-        raise HostTranslationCallError("invalid", "Spillover payload exceeds 16 MiB.")
-    real_root = os.path.realpath(root)
-    real_target = os.path.realpath(target)
-    if os.path.dirname(real_target) != real_root:
-        raise HostTranslationCallError("invalid", "Spillover payload escaped temp directory.")
+        raise HostTranslationCallError("invalid", "Spillover temp directory is invalid.") from None
+    file_flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
     try:
-        return json.loads(target.read_bytes().decode("utf-8"))
-    except (OSError, UnicodeDecodeError, ValueError):
+        try:
+            fd = os.open(safe_name, file_flags, dir_fd=dir_fd)
+        except OSError as exc:
+            if exc.errno == errno.ELOOP:
+                raise HostTranslationCallError("invalid", "Spillover payload must be a regular file.") from None
+            raise HostTranslationCallError("invalid", "Spillover payload file was not found.") from None
+        try:
+            st = os.fstat(fd)
+            if not stat.S_ISREG(st.st_mode):
+                raise HostTranslationCallError("invalid", "Spillover payload must be a regular file.")
+            if st.st_size > _SPILLOVER_MAX_BYTES:
+                raise HostTranslationCallError("invalid", "Spillover payload exceeds 16 MiB.")
+            with os.fdopen(fd, "rb") as handle:
+                fd = -1
+                raw = handle.read(_SPILLOVER_MAX_BYTES + 1)
+        finally:
+            if fd >= 0:
+                os.close(fd)
+    finally:
+        os.close(dir_fd)
+    if len(raw) > _SPILLOVER_MAX_BYTES:
+        raise HostTranslationCallError("invalid", "Spillover payload exceeds 16 MiB.")
+    try:
+        return json.loads(raw.decode("utf-8"), parse_constant=_reject_json_constant)
+    except (UnicodeDecodeError, ValueError):
         raise HostTranslationCallError("invalid", "Spillover payload is not valid JSON.") from None
 
 
 def _write_spillover_json(call_temp_dir: Any, filename: str, data: Any) -> str:
     import json
+    import uuid
     from pathlib import Path
 
     if call_temp_dir is None:
         raise HostTranslationCallError("failed", "Spillover temp directory is unavailable.")
-    raw = json.dumps(data, separators=(",", ":")).encode("utf-8")
+    safe_name = _validate_spillover_filename(filename, "filename")
+    try:
+        raw = json.dumps(data, separators=(",", ":"), allow_nan=False).encode("utf-8")
+    except (TypeError, ValueError):
+        raise HostTranslationCallError("failed", "Spillover result is not valid finite JSON.") from None
     if len(raw) > _SPILLOVER_MAX_BYTES:
         raise HostTranslationCallError("failed", "Spillover result exceeds 16 MiB.")
     root = Path(call_temp_dir)
+    if root.is_symlink():
+        raise HostTranslationCallError("failed", "Spillover temp directory is invalid.")
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
-    target = root / filename
-    if target.is_symlink():
-        target.unlink()
-    target.write_bytes(raw)
-    return filename
+    dir_flags = (
+        os.O_RDONLY
+        | getattr(os, "O_DIRECTORY", 0)
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_CLOEXEC", 0)
+    )
+    wflags = (
+        os.O_WRONLY
+        | os.O_CREAT
+        | os.O_EXCL
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_CLOEXEC", 0)
+    )
+    tmp_name = f".{safe_name}.{uuid.uuid4().hex[:8]}.tmp"
+    try:
+        dir_fd = os.open(os.fspath(root), dir_flags)
+    except OSError:
+        raise HostTranslationCallError("failed", "Spillover temp directory is invalid.") from None
+    try:
+        fd = -1
+        try:
+            fd = os.open(tmp_name, wflags, 0o600, dir_fd=dir_fd)
+            with os.fdopen(fd, "wb") as handle:
+                fd = -1
+                handle.write(raw)
+            os.replace(tmp_name, safe_name, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
+        except OSError:
+            if fd >= 0:
+                os.close(fd)
+            with contextlib.suppress(OSError):
+                os.unlink(tmp_name, dir_fd=dir_fd)
+            raise HostTranslationCallError("failed", "Could not write spillover result.") from None
+    finally:
+        os.close(dir_fd)
+    return safe_name
 
 
 def host_ai_transform_call(
@@ -1138,7 +1305,7 @@ def host_ai_transform_call(
 
         def _check_cancel() -> None:
             if cancelled is not None and cancelled.is_set():
-                raise JobCancelled("Cancelled")
+                raise JobCancelled("Cancelled", job_id=job_id)
             if job_id is not None:
                 jobs_queue.raise_if_cancelled(job_id)
 
@@ -1195,10 +1362,16 @@ def host_ai_transform_call(
                     connection.instance_id, connection.backend_type, "model", saved
                 )
                 for item in res.get("items") or ():
-                    if not isinstance(item, Mapping) or item.get("id") != override_model:
+                    if not isinstance(item, Mapping):
                         continue
-                    pin = item.get("price_input_per_million")
-                    pout = item.get("price_output_per_million")
+                    item_id = item.get("id") if item.get("id") is not None else item.get("value")
+                    if item_id != override_model:
+                        continue
+                    pin = item.get("prompt_price")
+                    pout = item.get("completion_price")
+                    if pin is None or pout is None:
+                        pin = item.get("price_input_per_million")
+                        pout = item.get("price_output_per_million")
                     if pin is not None and pout is not None:
                         return (float(pin), float(pout))
                     pricing = item.get("pricing")
@@ -1216,7 +1389,14 @@ def host_ai_transform_call(
         except JobCancelled as exc:
             raise HostTranslationCallError("cancelled", "The transform was cancelled.") from exc
         except (DispatchFailed, GateClosed) as exc:
-            code = "budget_exceeded" if "cap" in str(getattr(exc, "error_class", "") or getattr(exc, "reason", "")).lower() else "failed"
+            err_reason = str(getattr(exc, "reason", "") or "").lower()
+            err_class = str(getattr(exc, "error_class", "") or "").lower()
+            if err_reason == "unknown_model_pricing":
+                code = "unknown_model_pricing"
+            elif "cap" in err_class or "cap" in err_reason:
+                code = "budget_exceeded"
+            else:
+                code = "failed"
             raise HostTranslationCallError(code, scrub_text(str(exc))) from exc
         if outcome.kind == "skipped" or outcome.lines is None:
             raise HostTranslationCallError("failed", "The transform did not produce output lines.")
@@ -1287,7 +1467,11 @@ def host_call_handlers(
             return False
         if row.get("state") is None and row.get("active_version") is None:
             # Minimal test/in-memory installation record without slot fields.
-            return bool(row.get("enabled", True))
+            return (
+                bool(row.get("enabled", True))
+                and not row.get("revoked")
+                and not row.get("blocked")
+            )
         return is_installation_active_and_enabled(str(provider_id or ""), row)
 
     if _eligible(HOST_AI_TRANSFORM, installation):

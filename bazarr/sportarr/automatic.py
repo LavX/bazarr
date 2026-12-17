@@ -346,8 +346,9 @@ def search_event(
                 raise OSError("Could not analyze sports video")
             candidate_sink = []
             from provider_hub.capabilities import (
+                cancel_event_for,
                 host_search_context,
-                transcriber_attempt_key,
+                was_transcriber_attempted,
             )
             from subtitles.language_profiles import get_pinned_workflow_id
 
@@ -366,9 +367,11 @@ def search_event(
                 with host_search_context(
                     is_upgrade=upgraded_from_id is not None,
                     job_id=getattr(cancel, "job_id", None),
+                    cancel_event=cancel_event_for(check=cancel),
                     attempted_transcriber_keys=attempted_transcriber_keys,
                     profile_id=context.profile_id,
                     pinned_workflow_id=get_pinned_workflow_id(profile),
+                    target_language=next(iter(language_set), None),
                 ):
                     selected = _provider_result(
                         video,
@@ -389,8 +392,9 @@ def search_event(
                 whisper_target = next(iter(language_set), None)
                 if (
                     whisper_target is not None
-                    and transcriber_attempt_key(context.mapped_path, whisper_target)
-                    not in attempted_transcriber_keys
+                    and not was_transcriber_attempted(
+                        attempted_transcriber_keys, context.mapped_path, whisper_target
+                    )
                 ):
                     whisper_subs = whisper_fallback_subtitle(
                         video,

@@ -525,18 +525,16 @@ def save_plugin_settings(
                     stored_before = copy.deepcopy(dict(load_stored(ctx)))
                     old_config, _ = effective_config(ctx)
                     new_config = {**old_config, **patch}
-                try:
-                    validate_hook(ctx, new_config)
-                except PluginHostError as exc:
-                    if exc.status_code == 503:
-                        logger.debug(
-                            "Skipping worker-backed config validation for inactive plugin %s",
-                            ctx.plugin_id,
-                        )
-                    else:
-                        raise
-                except schema.SettingsValidationError as exc:
-                    raise _invalid(str(exc), exc.field_errors) from exc
+                if is_live(ctx.row):
+                    try:
+                        validate_hook(ctx, new_config)
+                    except schema.SettingsValidationError as exc:
+                        raise _invalid(str(exc), exc.field_errors) from exc
+                else:
+                    logger.debug(
+                        "Skipping worker-backed config validation for inactive plugin %s",
+                        ctx.plugin_id,
+                    )
                 with _SETTINGS_LOCK:
                     current_stored = dict(load_stored(ctx))
                     if current_stored != stored_before:
@@ -1390,6 +1388,7 @@ def call_plugin(
     allow_video_path_from_params: bool = True,
     host_calls: Mapping[str, Callable[..., Any]] | None = None,
     job_id: int | None = None,
+    spillover_io: bool = False,
 ) -> Any:
     """Run one operation of exactly ``plugin_id`` in a fresh sandboxed worker."""
     from . import capabilities as hub_capabilities
@@ -1465,11 +1464,13 @@ def call_plugin(
                 req_remaining = call.session.request_remaining_timeout(call.request_id)
                 eff_timeout = float(timeout if req_remaining is None else req_remaining)
                 req_cancel = call.session.request_cancel_event(call.request_id)
-                if req_cancel is not None and req_cancel.is_set():
-                    call_cancel_event.set()
+                eff_cancel = (
+                    hub_capabilities._combine_cancel_events(req_cancel, call_cancel_event)
+                    or call_cancel_event
+                )
                 try:
                     return caller_ctx.copy().run(
-                        fn, call.params, eff_timeout, call_cancel_event
+                        fn, call.params, eff_timeout, eff_cancel
                     )
                 except HostCallError:
                     raise
@@ -1510,12 +1511,56 @@ def call_plugin(
             if plugin_id in _WITHDRAWN_PLUGINS:
                 raise _unavailable(f"Plugin '{plugin_id}' is not active.")
             _ACTIVE_SESSIONS[session_key] = session
+        wire_secrets = dict(secrets or {}) or None
+        if wire_secrets is not None:
+            raw_kind_api = (
+                resolved.manifest.get("kind_api")
+                if isinstance(resolved.manifest.get("kind_api"), str)
+                else ""
+            )
+            if not raw_kind_api and resolved.kind:
+                try:
+                    raw_kind_api = str(getattr(get_kind(resolved.kind), "kind_api", "") or "")
+                except Exception:
+                    raw_kind_api = ""
+            if raw_kind_api:
+                method_spec = schema.sdk_method_specs(raw_kind_api).get(op)
+                if (
+                    method_spec is not None
+                    and not getattr(method_spec, "secrets", False)
+                    and not getattr(method_spec, "embed_secrets_in", None)
+                ):
+                    wire_secrets = None
+            elif resolved.kind == "workflow":
+                wire_secrets = None
+
+        submit_params = params
+        if spillover_io and isinstance(params.get("request"), Mapping):
+            req_copy = dict(params["request"])
+            raw_b64 = req_copy.get("content_b64")
+            raw_txt = req_copy.get("content")
+            if isinstance(raw_b64, str) and len(raw_b64) > hub_capabilities._SPILLOVER_INLINE_LIMIT:
+                hub_capabilities._write_spillover_json(
+                    temp_dir, "req_content.json", {"content_b64": req_copy.pop("content_b64")}
+                )
+                req_copy["content_file"] = "req_content.json"
+                submit_params = {**params, "request": req_copy}
+            elif (
+                isinstance(raw_txt, str)
+                and len(raw_txt.encode("utf-8")) > hub_capabilities._SPILLOVER_INLINE_LIMIT
+            ):
+                hub_capabilities._write_spillover_json(
+                    temp_dir, "req_content.json", {"content": req_copy.pop("content")}
+                )
+                req_copy["content_file"] = "req_content.json"
+                submit_params = {**params, "request": req_copy}
+
         session.start()
         handle = session.submit(
             op,
-            params,
+            submit_params,
             timeout=float(timeout),
-            secrets=dict(secrets or {}) or None,
+            secrets=wire_secrets,
             on_progress=on_progress,
         )
         add_done = getattr(handle, "add_done_callback", None)
@@ -1534,7 +1579,21 @@ def call_plugin(
                     continue
         else:
             result = handle.wait(timeout=float(timeout) + 5.0)
-        return unpack_result(result)
+        unpacked = unpack_result(result)
+        if spillover_io and isinstance(unpacked, Mapping):
+            for file_key in ("content_file", "result_file"):
+                if isinstance(unpacked.get(file_key), str):
+                    fname = hub_capabilities._validate_spillover_filename(
+                        unpacked[file_key], file_key
+                    )
+                    spilled = hub_capabilities._read_spillover_json(temp_dir, fname)
+                    if isinstance(spilled, Mapping):
+                        unpacked = dict(unpacked)
+                        unpacked.pop(file_key, None)
+                        for data_key in ("content_b64", "srt_b64", "content", "lines"):
+                            if data_key in spilled:
+                                unpacked[data_key] = spilled[data_key]
+        return unpacked
     except Exception as exc:
         raise translate_worker_error(exc) from exc
     finally:

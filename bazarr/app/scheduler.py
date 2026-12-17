@@ -247,7 +247,7 @@ class Scheduler:
                 and week == "*"
                 and minute == "0"
                 and second == "0"
-                and (day == "*" or day.isdigit())
+                and (day == "*" or (day.isdigit() and 0 <= int(day) < 7))
                 and (hour == "*" or hour.isdigit())
             ):
                 if day == "*":

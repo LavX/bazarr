@@ -131,7 +131,7 @@ def is_installation_active_and_enabled(
 
 
 def has_enabled_workflow_provider() -> bool:
-    """True when any installed, enabled, active provider declares ``host.workflow.v1``."""
+    """True when any installed, enabled, active provider declares ``host_workflow`` / ``host.plugins.v1``."""
     try:
         from . import state
 

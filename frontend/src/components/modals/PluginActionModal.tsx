@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Alert,
   Button,
@@ -57,8 +57,20 @@ function PluginActionContent({
   const runAction = useRunPluginAction();
   const [profileId, setProfileId] = useState<string | null>(null);
   const [targetLanguage, setTargetLanguage] = useState(initialTargetLanguage);
+  const [pendingTargets, setPendingTargets] =
+    useState<PluginActionTarget[]>(targets);
+  const [queuedCount, setQueuedCount] = useState(0);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const runSeqRef = useRef(0);
+
+  const actionKey = `${action.plugin_id}:${action.id}`;
+  useEffect(() => {
+    runSeqRef.current += 1;
+    setPendingTargets(targets);
+    setQueuedCount(0);
+    setError(null);
+  }, [actionKey, targets]);
 
   const profiles = useMemo(
     () => ("profiles" in action ? action.profiles : []),
@@ -76,15 +88,19 @@ function PluginActionContent({
   const showTargetLanguage = action.op === "run";
 
   const targetSummary = useMemo(() => {
-    if (targets.length === 0) return null;
-    if (targets.length === 1) {
-      const label = targets[0].label ?? subjectLabel;
+    if (pendingTargets.length === 0) return null;
+    if (queuedCount > 0) {
+      const unit = pendingTargets.length === 1 ? "item" : scopeLabel;
+      return `${queuedCount} of ${targets.length} already queued. Confirm retries ${pendingTargets.length} remaining ${unit}.`;
+    }
+    if (pendingTargets.length === 1) {
+      const label = pendingTargets[0].label ?? subjectLabel;
       return label ? `Target: ${label}` : null;
     }
     return subjectLabel
-      ? `Runs on ${targets.length} ${scopeLabel} in ${subjectLabel}.`
-      : `Runs on ${targets.length} selected ${scopeLabel}.`;
-  }, [scopeLabel, subjectLabel, targets]);
+      ? `Runs on ${pendingTargets.length} ${scopeLabel} in ${subjectLabel}.`
+      : `Runs on ${pendingTargets.length} selected ${scopeLabel}.`;
+  }, [pendingTargets, queuedCount, scopeLabel, subjectLabel, targets.length]);
 
   const handleClose = () => {
     if (onClose) {
@@ -95,7 +111,9 @@ function PluginActionContent({
   };
 
   const handleConfirm = async () => {
-    if (targets.length === 0 || submitting) return;
+    if (pendingTargets.length === 0 || submitting) return;
+    const seq = ++runSeqRef.current;
+    const batch = pendingTargets;
     setSubmitting(true);
     setError(null);
 
@@ -103,7 +121,7 @@ function PluginActionContent({
 
     try {
       const settled = await Promise.allSettled(
-        targets.map(async (target) => {
+        batch.map(async (target) => {
           if (target.validateSource) {
             await target.validateSource();
           }
@@ -133,17 +151,27 @@ function PluginActionContent({
         }),
       );
 
-      const fulfilled = settled.filter(
-        (entry): entry is PromiseFulfilledResult<{ job_id: number | null }> =>
-          entry.status === "fulfilled",
-      );
-      const rejected = settled.filter(
-        (entry): entry is PromiseRejectedResult => entry.status === "rejected",
-      );
+      if (seq !== runSeqRef.current) return;
 
-      if (rejected.length === 0) {
+      const succeeded: { target: PluginActionTarget; jobId: number | null }[] =
+        [];
+      const failed: { target: PluginActionTarget; reason: unknown }[] = [];
+      settled.forEach((entry, index) => {
+        if (entry.status === "fulfilled") {
+          succeeded.push({
+            target: batch[index],
+            jobId: entry.value.job_id ?? null,
+          });
+        } else {
+          failed.push({ target: batch[index], reason: entry.reason });
+        }
+      });
+
+      const totalQueued = queuedCount + succeeded.length;
+
+      if (failed.length === 0) {
         if (targets.length === 1) {
-          const jobId = fulfilled[0]?.value.job_id ?? null;
+          const jobId = succeeded[0]?.jobId ?? null;
           showNotification(
             notification.info(
               action.label,
@@ -156,7 +184,7 @@ function PluginActionContent({
           showNotification(
             notification.info(
               action.label,
-              `Queued ${fulfilled.length} jobs. Follow progress in Jobs.`,
+              `Queued ${totalQueued} jobs. Follow progress in Jobs.`,
             ),
           );
         }
@@ -164,16 +192,22 @@ function PluginActionContent({
         return;
       }
 
-      if (fulfilled.length > 0) {
-        const message = `Queued ${fulfilled.length} of ${targets.length} jobs. ${rejected.length} failed: ${formatErrorMessage(rejected[0].reason)}`;
-        showNotification(notification.warn(action.label, message));
+      if (totalQueued > 0) {
+        const message = `${totalQueued} of ${targets.length} already queued. ${failed.length} failed: ${formatErrorMessage(failed[0].reason)}`;
+        setPendingTargets(failed.map((entry) => entry.target));
+        setQueuedCount(totalQueued);
+        if (succeeded.length > 0) {
+          showNotification(notification.warn(action.label, message));
+        }
         setError(message);
         return;
       }
 
-      setError(formatErrorMessage(rejected[0].reason));
+      setError(formatErrorMessage(failed[0].reason));
     } finally {
-      setSubmitting(false);
+      if (seq === runSeqRef.current) {
+        setSubmitting(false);
+      }
     }
   };
 
@@ -222,7 +256,7 @@ function PluginActionContent({
         <Button
           onClick={() => void handleConfirm()}
           loading={submitting}
-          disabled={targets.length === 0}
+          disabled={pendingTargets.length === 0}
         >
           Confirm
         </Button>

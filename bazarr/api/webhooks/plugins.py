@@ -95,7 +95,7 @@ def _verify_signature(ctx: Any, secret_field: str, raw_body: bytes, secrets: Map
         return False
     provided = header[7:].strip().lower()
     expected = hmac.new(secret.encode("utf-8"), raw_body, hashlib.sha256).hexdigest()
-    return hmac.compare_digest(provided, expected)
+    return hmac.compare_digest(provided.encode("utf-8"), expected.encode("utf-8"))
 
 
 def _dispatch_plugin_webhook(plugin_id: str, hook_id: str):

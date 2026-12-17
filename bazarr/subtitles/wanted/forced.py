@@ -517,16 +517,22 @@ def _run(episode, *, profile_id, media_type, job_id, cancel, fallback_allowed):
     audio_language_list = get_audio_profile_languages(episode.audio_language)
     audio_language = audio_language_list[0]['name'] if len(audio_language_list) > 0 else 'None'
 
-    from provider_hub.capabilities import host_search_context, transcriber_attempt_key
+    from provider_hub.capabilities import (
+        cancel_event_for,
+        host_search_context,
+        was_transcriber_attempted,
+    )
     from subtitles.language_profiles import get_pinned_workflow_id
 
     pinned_workflow_id = get_pinned_workflow_id(profile)
     attempted_transcriber_keys: set[tuple[str, str]] = set()
+    search_cancel_event = cancel_event_for(job_id=job_id, check=stop)
     run = _Run(pool, video, _throttled_at_start())
     try:
         with host_search_context(
             is_upgrade=False,
             job_id=job_id,
+            cancel_event=search_cancel_event,
             attempted_transcriber_keys=attempted_transcriber_keys,
             profile_id=profile_id,
             pinned_workflow_id=pinned_workflow_id,
@@ -559,9 +565,11 @@ def _run(episode, *, profile_id, media_type, job_id, cancel, fallback_allowed):
             with host_search_context(
                 is_upgrade=False,
                 job_id=job_id,
+                cancel_event=search_cancel_event,
                 attempted_transcriber_keys=attempted_transcriber_keys,
                 profile_id=profile_id,
                 pinned_workflow_id=pinned_workflow_id,
+                target_language=language,
             ):
                 downloaded = _download_language(pool, language_candidates, video, language, **download_options)
             if not downloaded:
@@ -579,7 +587,7 @@ def _run(episode, *, profile_id, media_type, job_id, cancel, fallback_allowed):
                         if not downloaded:
                             # A transcription that timed out or found the provider busy is not an answer either.
                             holds = holds + run.download_holds(fallback_candidates)
-                    elif not getattr(language, 'forced', False) and transcriber_attempt_key(video_path, language) not in attempted_transcriber_keys:
+                    elif not getattr(language, 'forced', False) and not was_transcriber_attempted(attempted_transcriber_keys, video_path, language):
                         from ..whisper import whisper_fallback_subtitle
 
                         try:

@@ -656,13 +656,33 @@ export default function EditorPage() {
     (updatedContent: string, summary?: string) => {
       try {
         const parsed = parseReplacementSubtitle(format, updatedContent);
+        const uncommitted = detailPaneRef.current?.getUncommittedText();
+        const hasUncommitted =
+          uncommitted !== null &&
+          uncommitted !== undefined &&
+          selectedIndex >= 0 &&
+          selectedIndex < docState.cues.length &&
+          uncommitted !== docState.cues[selectedIndex].text;
         const nextCues =
           parsed.cues.length === docState.cues.length
-            ? parsed.cues.map((cue, index) => ({
-                ...cue,
-                id: docState.cues[index].id,
-              }))
+            ? parsed.cues.map((cue, index) => {
+                const prevCue = docState.cues[index];
+                // If the plugin reverts an uncommitted draft back to the prior
+                // committed text in the same batched render, rotate the cue id
+                // so DetailPane refreshes its local textarea draft.
+                const revertedUncommitted =
+                  hasUncommitted &&
+                  index === selectedIndex &&
+                  cue.text === prevCue.text;
+                return revertedUncommitted ? cue : { ...cue, id: prevCue.id };
+              })
             : parsed.cues;
+        if (hasUncommitted) {
+          dispatch({
+            type: "APPLY_OP",
+            op: createEditText(selectedIndex, uncommitted),
+          });
+        }
         dispatch({ type: "APPLY_OP", op: createReplaceCues(nextCues) });
         setSelectedIndex((index) =>
           Math.min(index, Math.max(0, nextCues.length - 1)),
@@ -685,7 +705,7 @@ export default function EditorPage() {
         );
       }
     },
-    [activePluginActionLabel, docState.cues, format],
+    [activePluginActionLabel, docState.cues, format, selectedIndex],
   );
 
   // The file exists now, so the editor edits it. Opened on an embedded

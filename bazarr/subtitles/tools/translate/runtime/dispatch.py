@@ -1026,20 +1026,35 @@ class Dispatcher:
         )
         budget = self._job_budget(spec, state, ledger)
         budget_tight = budget.status in (MONTH_SPENT, JOB_CAP_SPENT)
+        override_model_norm = (
+            spec.model_override.strip()
+            if isinstance(spec.model_override, str)
+            else ""
+        )
+
+        def _fits_tight_budget(item) -> bool:
+            if not _is_free(item):
+                return False
+            if (
+                not override_model_norm
+                or item is None
+                or override_model_norm == item.model
+            ):
+                return True
+            if self.resolve_model_pricing is None:
+                return False
+            prices = self.resolve_model_pricing(item, override_model_norm)
+            return (
+                prices is not None
+                and float(prices[0]) == 0.0
+                and float(prices[1]) == 0.0
+            )
+
         if budget_tight:
             # Nothing can be reserved. A call whose worst-case charge is 0 still fits, so a free connection runs
             # and a priced one is skipped. A model override that differs from the connection model is not assumed
             # free unless pricing is explicitly resolved as (0, 0).
-            free = [
-                item
-                for item in candidates
-                if _is_free(item)
-                and (
-                    not spec.model_override
-                    or item is None
-                    or spec.model_override == item.model
-                )
-            ]
+            free = [item for item in candidates if _fits_tight_budget(item)]
             if not free:
                 raise AttemptFailure(
                     fail.MONTH_CAP if budget.status == MONTH_SPENT else fail.JOB_CAP,
@@ -1098,7 +1113,9 @@ class Dispatcher:
                     skip_connection_id=None if connection is None else connection.id,
                 )
                 if budget_tight:
-                    free = [item for item in next_candidates if _is_free(item)]
+                    free = [
+                        item for item in next_candidates if _fits_tight_budget(item)
+                    ]
                     if not free:
                         raise AttemptFailure(
                             fail.MONTH_CAP
@@ -1431,8 +1448,12 @@ class Dispatcher:
             connection_payload = wire.connection_wire(
                 connection, self.store.settings_of(connection)
             )
-            if spec.model_override and spec.model_override != connection.model:
-                override_model = str(spec.model_override).strip()
+            override_model = (
+                str(spec.model_override).strip()
+                if isinstance(spec.model_override, str)
+                else ""
+            )
+            if override_model and override_model != connection.model:
                 resolved_prices = (
                     self.resolve_model_pricing(connection, override_model)
                     if self.resolve_model_pricing is not None
@@ -1449,8 +1470,10 @@ class Dispatcher:
                         f"Pricing for overridden model '{override_model}' is unknown while a spend cap is active.",
                         reason="unknown_model_pricing",
                     )
+                # Leave conn_settings["model"] unchanged so the translator worker sees
+                # opened.model != model_override and executes resolve_model_override
+                # (output ceiling clamping, pricing override, and fail-closed checks).
                 conn_settings = dict(connection_payload["settings"])
-                conn_settings["model"] = override_model
                 if resolved_prices is not None:
                     conn_settings["price_input_per_million"] = float(resolved_prices[0])
                     conn_settings["price_output_per_million"] = float(resolved_prices[1])
@@ -1472,7 +1495,11 @@ class Dispatcher:
             system_prompt=spec.system_prompt if spec.transform_mode else None,
             chunk_size=spec.chunk_size,
             overlap_context=spec.overlap_context,
-            model_override=spec.model_override,
+            model_override=(
+                spec.model_override.strip()
+                if isinstance(spec.model_override, str) and spec.model_override.strip()
+                else None
+            ),
         )
         secrets = self._secrets(instance, connection, info, serving)
         conn_label = _connection_label(serving, connection, info)

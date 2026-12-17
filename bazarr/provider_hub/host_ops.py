@@ -21,9 +21,11 @@ import contextlib
 import contextvars
 import json
 import logging
+import math
 import os
 import re
 import shutil
+import stat
 import tempfile
 import threading
 import uuid
@@ -65,6 +67,8 @@ _HOST_VERSION_TRACKER: contextvars.ContextVar[dict[str, str | None] | None] = (
 
 _ENQUEUED_LOCK = threading.Lock()
 _ENQUEUED_BY_PLUGIN: dict[str, set[int]] = {}
+_JOB_OWNER: dict[int, str] = {}
+_MAX_TRACKED_JOB_OWNERS = 5000
 
 
 def active_call_depth() -> int:
@@ -164,10 +168,32 @@ def _decode_bytes(payload: Mapping[str, Any], call_temp_dir: Any, b64_key: str =
     return raw
 
 
+def _read_regular_file_capped(path: str, max_bytes: int = MAX_SUBTITLE_BYTES) -> bytes:
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+    fd = os.open(path, flags)
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise OSError("Not a regular file")
+        if st.st_size > max_bytes:
+            raise ValueError(f"File exceeds {max_bytes} bytes")
+        with os.fdopen(fd, "rb") as handle:
+            fd = -1
+            data = handle.read(max_bytes + 1)
+    finally:
+        if fd >= 0:
+            os.close(fd)
+    if len(data) > max_bytes:
+        raise ValueError(f"File exceeds {max_bytes} bytes")
+    return data
+
+
 def _encode_bytes(raw: bytes, call_temp_dir: Any, prefix: str = "sub") -> dict[str, Any]:
     if len(raw) > MAX_SUBTITLE_BYTES:
         raise _err("failed", "Subtitle output exceeds 16 MiB.")
     encoded = base64.b64encode(raw).decode("ascii")
+    if len(encoded) + 64 > hub_caps._SPILLOVER_MAX_BYTES:
+        raise _err("failed", "Encoded subtitle output exceeds spillover limit.")
     if len(encoded) > hub_caps._SPILLOVER_INLINE_LIMIT and call_temp_dir is not None:
         fname = f"{prefix}_{uuid.uuid4().hex[:8]}.json"
         hub_caps._write_spillover_json(call_temp_dir, fname, {"content_b64": encoded})
@@ -276,7 +302,7 @@ def resolve_instance_id(
     return enabled[0].id if len(enabled) == 1 else None
 
 
-def resolve_media_target(target: Any) -> ResolvedTarget:
+def resolve_media_target(target: Any, *, allow_legacy_unscoped: bool = False) -> ResolvedTarget:
     """Resolve a DB-ID-only target descriptor into host-internal metadata."""
     if not isinstance(target, Mapping):
         raise _err("invalid", "target must be an object.")
@@ -284,9 +310,14 @@ def resolve_media_target(target: Any) -> ResolvedTarget:
     if media_type == "series":
         media_type = "episode"
     item_id = _parse_int_id(target.get("id"), "target.id")
-    arr_instance_id = resolve_instance_id(
-        media_type, target.get("arr_instance_id"), target.get("arr_instance_key")
-    )
+    if allow_legacy_unscoped and target.get("arr_instance_id") is None and target.get("arr_instance_key") in (None, ""):
+        if media_type != "source" and media_type not in _ARR_KIND_MAP:
+            raise _err("invalid", f"Unsupported media_type '{media_type}'.")
+        arr_instance_id = None
+    else:
+        arr_instance_id = resolve_instance_id(
+            media_type, target.get("arr_instance_id"), target.get("arr_instance_key")
+        )
 
     from app.database import (
         TableEpisodes,
@@ -531,13 +562,17 @@ def _find_indexed_subtitle(rt: ResolvedTarget, sub_ref: Any) -> tuple[dict[str, 
     if "forced" in sub_ref:
         ref_forced = bool(sub_ref["forced"])
     wanted_ver = sub_ref.get("file_version")
+    version_mismatch = False
     for desc, mapped in _subtitle_entries(rt):
         if desc["embedded"] or not mapped:
             continue
-        if wanted_ver and desc["file_version"] == wanted_ver:
-            return desc, mapped
         if desc["language"] == wanted_lang and desc["hi"] == ref_hi and desc["forced"] == ref_forced:
+            if wanted_ver is not None and desc["file_version"] != wanted_ver:
+                version_mismatch = True
+                continue
             return desc, mapped
+    if version_mismatch:
+        raise _err("conflict", "Indexed subtitle file version no longer matches.")
     raise _err("not_found", "Matching indexed external subtitle was not found.")
 
 
@@ -604,7 +639,14 @@ def host_media_call(
                         seen += 1
                         continue
                     try:
-                        items.append(_serialize_target(resolve_media_target({"media_type": "episode", "id": r.sonarrEpisodeId, "arr_instance_id": r.arr_instance_id})))
+                        items.append(
+                            _serialize_target(
+                                resolve_media_target(
+                                    {"media_type": "episode", "id": r.sonarrEpisodeId, "arr_instance_id": r.arr_instance_id},
+                                    allow_legacy_unscoped=True,
+                                )
+                            )
+                        )
                     except HostCallError:
                         continue
                     if len(items) >= limit:
@@ -620,7 +662,14 @@ def host_media_call(
                         seen += 1
                         continue
                     try:
-                        items.append(_serialize_target(resolve_media_target({"media_type": "movie", "id": r.radarrId, "arr_instance_id": r.arr_instance_id})))
+                        items.append(
+                            _serialize_target(
+                                resolve_media_target(
+                                    {"media_type": "movie", "id": r.radarrId, "arr_instance_id": r.arr_instance_id},
+                                    allow_legacy_unscoped=True,
+                                )
+                            )
+                        )
                     except HostCallError:
                         continue
                     if len(items) >= limit:
@@ -630,14 +679,17 @@ def host_media_call(
                 for r in database.execute(stmt).all():
                     if missing_only and not _parse_json_or_literal(r.missing_subtitles):
                         continue
-                    if seen < raw_offset:
-                        seen += 1
-                        continue
                     try:
-                        rt = resolve_media_target({"media_type": "sports", "id": r.id, "arr_instance_id": r.arr_instance_id})
+                        rt = resolve_media_target(
+                            {"media_type": "sports", "id": r.id, "arr_instance_id": r.arr_instance_id},
+                            allow_legacy_unscoped=True,
+                        )
                     except Exception:
                         continue
                     if pid_set is not None and rt.profile_id not in pid_set:
+                        continue
+                    if seen < raw_offset:
+                        seen += 1
                         continue
                     items.append(_serialize_target(rt))
                     if len(items) >= limit:
@@ -645,21 +697,30 @@ def host_media_call(
             elif norm == "source":
                 from media_sources import repository
 
-                for r in repository.list_items(limit=limit + raw_offset, offset=0):
-                    if missing_only and not _parse_json_or_literal(getattr(r, "missing_subtitles", None)):
-                        continue
-                    if seen < raw_offset:
-                        seen += 1
-                        continue
-                    try:
-                        rt = resolve_media_target({"media_type": "source", "id": r.id})
-                    except Exception:
-                        continue
-                    if pid_set is not None and rt.profile_id not in pid_set:
-                        continue
-                    items.append(_serialize_target(rt))
-                    if len(items) >= limit:
+                page_size = min(MAX_LIST_ITEMS, max(50, limit))
+                src_offset = 0
+                while len(items) < limit:
+                    batch = repository.list_items(limit=page_size, offset=src_offset)
+                    if not batch:
                         break
+                    for r in batch:
+                        if missing_only and not _parse_json_or_literal(getattr(r, "missing_subtitles", None)):
+                            continue
+                        try:
+                            rt = resolve_media_target({"media_type": "source", "id": r.id})
+                        except Exception:
+                            continue
+                        if pid_set is not None and rt.profile_id not in pid_set:
+                            continue
+                        if seen < raw_offset:
+                            seen += 1
+                            continue
+                        items.append(_serialize_target(rt))
+                        if len(items) >= limit:
+                            break
+                    if len(batch) < page_size:
+                        break
+                    src_offset += len(batch)
         return {"items": items}
     raise _err("unsupported", "Unsupported host.media.v1 operation.")
 
@@ -678,6 +739,7 @@ def _write_subtitle_atomically(
     expected_file_version: str | None,
     create_backup: bool,
     destination_override: str | None = None,
+    save_copy_suffix: str | None = None,
     history_note: str | None = None,
     provider_label: str = "plugin",
 ) -> tuple[str, str | None]:
@@ -703,9 +765,20 @@ def _write_subtitle_atomically(
             candidates = output_paths(rt.video_path, lang_code, hi, forced, (f".{ext}",), create=True)
             destination = candidates[0] if candidates else f"{os.path.splitext(rt.video_path)[0]}.{lang_code}.{ext}"
 
+    orig_destination = destination
+    if save_copy_suffix:
+        safe_suffix = re.sub(r"[^A-Za-z0-9_-]+", "", str(save_copy_suffix))[:24] or "copy"
+        stem, _cur_ext = os.path.splitext(destination)
+        lang_tag = f".{lang_code}"
+        if lang_code and stem.lower().endswith(lang_tag.lower()):
+            stem = f"{stem[:-len(lang_tag)]}.{safe_suffix}{stem[-len(lang_tag):]}"
+        else:
+            stem = f"{stem}.{safe_suffix}"
+        destination = f"{stem}.{ext}"
+
     def _do_replace() -> str | None:
         if expected_file_version is not None:
-            actual = _serialize_version(regular_subtitle_version(destination))
+            actual = _serialize_version(regular_subtitle_version(orig_destination))
             if actual != expected_file_version:
                 raise _err("conflict", "Subtitle file changed before write.")
         if create_backup and os.path.isfile(destination):
@@ -842,7 +915,12 @@ def host_subtitles_call(
             raise _err("invalid", "expected_file_version must be a string.")
         create_backup = bool(payload.get("create_backup", True))
         note = str(payload.get("history_note") or "").strip()[:256] or None
-        _, new_ver = _write_subtitle_atomically(
+        save_copy_suffix = (
+            str(payload.get("output_suffix") or "copy")
+            if payload.get("output_mode") == "keep_original_and_save_copy"
+            else None
+        )
+        written_dest, new_ver = _write_subtitle_atomically(
             rt,
             content=raw,
             language=lang,
@@ -851,13 +929,19 @@ def host_subtitles_call(
             fmt=fmt,
             expected_file_version=expected_ver,
             create_backup=create_backup,
+            save_copy_suffix=save_copy_suffix,
             history_note=note,
             provider_label=caller_id,
         )
         tracker = _HOST_VERSION_TRACKER.get()
         if tracker is not None and new_ver is not None:
-            tracker["file_version"] = new_ver
-        return {"file_version": new_ver, "language": _parse_lang_tag(lang)[0], "hi": hi, "forced": forced, "format": fmt}
+            tracked_path = tracker.get("path")
+            if tracked_path is None or os.path.realpath(written_dest) == tracked_path:
+                tracker["file_version"] = new_ver
+        ext = fmt.lstrip(".").lower()
+        if ext not in ALLOWED_FORMATS:
+            ext = "srt"
+        return {"file_version": new_ver, "language": _parse_lang_tag(lang)[0], "hi": hi, "forced": forced, "format": ext}
 
     if op == "transcribe":
         if not os.path.isfile(rt.video_path):
@@ -871,6 +955,8 @@ def host_subtitles_call(
             keys = search_ctx.get("attempted_transcriber_keys")
             if isinstance(keys, set):
                 keys.add(hub_caps.transcriber_attempt_key(rt.video_path, target_lang))
+                if target_lang.lower() == "auto" and search_ctx.get("target_language") is not None:
+                    keys.add(hub_caps.transcriber_attempt_key(rt.video_path, search_ctx["target_language"]))
         res = whisper_runtime.transcribe_video(
             rt.video_path,
             target_lang,
@@ -879,31 +965,65 @@ def host_subtitles_call(
             on_progress=on_progress,
             cancel_check=(lambda: bool(cancelled and cancelled.is_set())),
         )
-        text = res.get("srt") if isinstance(res, Mapping) else None
-        if not isinstance(text, str):
-            text = res.get("content") if isinstance(res, Mapping) else None
-        if not isinstance(text, str):
+        if isinstance(res, Mapping) and res.get("empty"):
+            raise _err("not_found", "Transcriber produced no subtitle cues.")
+        raw_out: bytes | None = None
+        if isinstance(res, Mapping) and isinstance(res.get("content_b64"), str) and res.get("content_b64"):
+            try:
+                raw_out = base64.b64decode(res["content_b64"], validate=True)
+            except (ValueError, TypeError):
+                raise _err("failed", "Transcriber returned invalid base64 content.") from None
+        elif isinstance(res, Mapping) and isinstance(res.get("srt"), str):
+            raw_out = res["srt"].encode("utf-8")
+        elif isinstance(res, Mapping) and isinstance(res.get("content"), str):
+            raw_out = res["content"].encode("utf-8")
+        if not raw_out or not raw_out.strip():
             raise _err("failed", "Transcriber returned no subtitle content.")
+        out_lang = (
+            str(res.get("output_language") or res.get("language") or target_lang)
+            if isinstance(res, Mapping)
+            else target_lang
+        )
         return {
-            **_encode_bytes(text.encode("utf-8"), call_temp_dir, "transcribe"),
+            **_encode_bytes(raw_out, call_temp_dir, "transcribe"),
             "format": str(res.get("format") or "srt") if isinstance(res, Mapping) else "srt",
-            "language": str(res.get("language") or target_lang) if isinstance(res, Mapping) else target_lang,
+            "language": out_lang,
         }
 
     if op == "translate":
         import pysubs2
         from app.jobs_queue import JobCancelled
+        from secret_store.scrub import scrub_text
         from subtitles.tools.translate.runtime.dispatch import DispatchFailed, Dispatcher, GateClosed, JobSpec
 
         raw = _decode_bytes(payload, call_temp_dir)
-        fmt = str(payload.get("format") or "srt").lower()
+        fmt = str(payload.get("format") or "srt").lstrip(".").lower()
+        if fmt not in ALLOWED_FORMATS:
+            raise _err("invalid", f"Unsupported subtitle format '{fmt}'.")
         src_lang = str(payload.get("source_language") or "auto")
         dst_lang = str(payload.get("target_language") or "").strip()
         if not dst_lang:
             raise _err("invalid", "target_language is required.")
+        pinned_conn_id = None
+        raw_conn_id = payload.get("connection_id")
+        if raw_conn_id not in (None, ""):
+            try:
+                if isinstance(raw_conn_id, bool):
+                    raise ValueError("bool")
+                pinned_conn_id = int(raw_conn_id)
+                if pinned_conn_id <= 0:
+                    raise ValueError("non-positive")
+            except (TypeError, ValueError):
+                raise _err("invalid", "connection_id must be a positive integer.") from None
         subs = pysubs2.SSAFile.from_string(raw.decode("utf-8", errors="replace"), format_=fmt)
-        lines = [ev.text for ev in subs.events]
+        dialogue_events = [ev for ev in subs.events if not ev.is_comment]
+        lines = [ev.text for ev in dialogue_events]
         run_key = str(job_id) if job_id is not None else uuid.uuid4().hex[:12]
+
+        def _check_translate_cancel() -> None:
+            if cancelled is not None and cancelled.is_set():
+                raise JobCancelled("Cancelled", job_id=job_id)
+
         spec = JobSpec(
             source_key=f"plugin:{caller_id}:{run_key}",
             target_key=f"translate:{dst_lang}",
@@ -912,8 +1032,9 @@ def host_subtitles_call(
             target_language=dst_lang,
             media={"type": rt.media_type, "title": rt.title, "year": rt.year},
             history_media={"media_type": rt.media_type, "media_id": rt.item_id, "media_title": rt.title, "arr_instance_id": rt.arr_instance_id},
+            pinned_connection_id=pinned_conn_id,
             queue_job_id=job_id,
-            check_cancel=(lambda: (_ for _ in ()).throw(JobCancelled(job_id)) if cancelled and cancelled.is_set() else None),
+            check_cancel=_check_translate_cancel,
         )
         try:
             outcome = Dispatcher().run(spec)
@@ -921,10 +1042,10 @@ def host_subtitles_call(
             raise _err("cancelled", "Translation cancelled.") from exc
         except (DispatchFailed, GateClosed) as exc:
             code = "budget_exceeded" if "cap" in str(getattr(exc, "error_class", "") or getattr(exc, "reason", "")).lower() else "failed"
-            raise _err(code, str(exc)) from exc
-        if outcome.lines is None or len(outcome.lines) != len(subs.events):
+            raise _err(code, scrub_text(str(exc))) from exc
+        if outcome.lines is None or len(outcome.lines) != len(dialogue_events):
             raise _err("failed", "Translation produced incomplete output.")
-        for ev, new_text in zip(subs.events, outcome.lines):
+        for ev, new_text in zip(dialogue_events, outcome.lines):
             ev.text = new_text
         if outcome.complete is not None:
             outcome.complete()
@@ -942,7 +1063,8 @@ def host_subtitles_call(
             os.chmod(stage, 0o700)
             if tool in ("sync", "mods"):
                 raw = _decode_bytes(payload, call_temp_dir)
-                staged = os.path.join(stage, f"staged.{lang}.{fmt}")
+                safe_lang = _SAFE_NAME_RE.sub("_", lang.replace("/", "_").replace("\\", "_")).strip(".")[:32] or "en"
+                staged = os.path.join(stage, f"staged.{safe_lang}.{fmt}")
                 Path(staged).write_bytes(raw)
                 if tool == "sync":
                     from subtitles.sync import sync_subtitles
@@ -1046,6 +1168,14 @@ def host_subtitles_call(
             and not is_fallback_provider(p)
             and not is_generated_subtitle_provider(p)
         ]
+        req_providers = payload.get("providers")
+        if req_providers is not None:
+            if not isinstance(req_providers, list):
+                raise _err("invalid", "providers must be a list.")
+            wanted_providers = {
+                str(p).strip() for p in req_providers if isinstance(p, str) and p.strip()
+            }
+            allowed_providers = [p for p in allowed_providers if p in wanted_providers]
         if not allowed_providers:
             return {"found": False}
         lang_raw = str(payload.get("target_language") or "en").strip()
@@ -1148,11 +1278,11 @@ def _check_pinned_workflow_allowed(target_plugin: str, request_obj: Mapping[str,
         if (target_plugin, wf_id) != (pin_pid, pin_wf):
             raise _err("denied", f"Workflow '{target_plugin}:{wf_id}' does not match pinned workflow '{pin}'.")
         return
-    status, reason = contributions.resolve_selectable_option("fallback_workflow", pin)
-    if status == "ambiguous":
-        raise _err("denied", reason)
-    if wf_id != pin:
-        raise _err("denied", f"Workflow '{wf_id}' does not match pinned workflow '{pin}'.")
+    status, reason, owner = contributions.resolve_selectable_option_owner("fallback_workflow", pin)
+    if status != "ok":
+        raise _err("denied", reason or f"Pinned workflow '{pin}' is not active.")
+    if owner != target_plugin or wf_id != pin:
+        raise _err("denied", f"Workflow '{target_plugin}:{wf_id}' does not match pinned workflow '{pin}'.")
 
 
 def host_plugins_call(
@@ -1203,24 +1333,36 @@ def host_plugins_call(
         req_dict = dict(req) if isinstance(req, Mapping) else {}
         if "video_path" in req_dict:
             raise _err("invalid", "Caller may not pass video_path across plugins.")
-        if req_dict.get("content_file") is not None and call_temp_dir is not None:
+        if req_dict.get("content_file") is not None:
+            if call_temp_dir is None:
+                raise _err("invalid", "Spillover temp directory is unavailable.")
             fname = hub_caps._validate_spillover_filename(req_dict.pop("content_file"), "content_file")
             data = hub_caps._read_spillover_json(call_temp_dir, fname)
             if isinstance(data, Mapping) and isinstance(data.get("content_b64"), str):
                 req_dict["content_b64"] = data["content_b64"]
             elif isinstance(data, Mapping) and isinstance(data.get("content"), str):
                 req_dict["content"] = data["content"]
+            else:
+                raise _err("invalid", "Spillover file content_file is missing content.")
 
         # Attach sanitized read-only search context and host-verified target when called from a provider search.
         search_ctx = hub_caps.current_search_context()
+        pin = str(search_ctx.get("pinned_workflow_id") or "").strip() if search_ctx is not None else ""
         if search_ctx is not None:
-            pin = search_ctx.get("pinned_workflow_id")
+            if pin and target_op == "match":
+                if ":" in pin:
+                    if pin.split(":", 1)[0] != target_plugin:
+                        return {"candidates": [], "pinned_workflow_id": pin}
+                else:
+                    pin_status, _ = contributions.resolve_selectable_option("fallback_workflow", pin)
+                    if pin_status == "ambiguous":
+                        return {"candidates": [], "ambiguous": True, "pinned_workflow_id": pin}
             if pin and target_op == "run":
-                _check_pinned_workflow_allowed(target_plugin, req_dict, str(pin))
+                _check_pinned_workflow_allowed(target_plugin, req_dict, pin)
             req_dict["search_context"] = {
                 "is_upgrade": bool(search_ctx.get("is_upgrade", False)),
                 "profile_id": search_ctx.get("profile_id"),
-                "pinned_workflow_id": pin,
+                "pinned_workflow_id": pin or None,
             }
             if job_id is None:
                 job_id = search_ctx.get("job_id")
@@ -1241,10 +1383,41 @@ def host_plugins_call(
                             req_dict["target"] = resolved_target
                             break
 
+        if target_op == "match" and req_dict.get("target") is not None:
+            with contextlib.suppress(HostCallError):
+                serialized = _serialize_target(resolve_media_target(req_dict["target"]))
+                req_dict.setdefault("subtitles", serialized["subtitles"])
+                req_dict.setdefault(
+                    "has_existing_subtitle",
+                    any(not s.get("embedded") for s in serialized["subtitles"]),
+                )
+
         ctx = plugin_host.context(target_plugin)
         cfg, _ = plugin_host.effective_config(ctx)
         req_dict["config"] = cfg
-        call_timeout = min(remaining, float(payload.get("timeout") or remaining))
+        raw_timeout = payload.get("timeout")
+        if raw_timeout is None:
+            call_timeout = remaining
+        else:
+            if isinstance(raw_timeout, bool) or not isinstance(raw_timeout, (int, float)):
+                raise _err("invalid", "timeout must be a positive finite number.")
+            req_timeout = float(raw_timeout)
+            if not math.isfinite(req_timeout) or req_timeout <= 0:
+                raise _err("invalid", "timeout must be a positive finite number.")
+            call_timeout = min(remaining, req_timeout)
+
+        def _is_plugin_call_cancelled() -> bool:
+            if cancelled is not None and cancelled.is_set():
+                return True
+            if job_id is not None:
+                from app.jobs_queue import JobCancelled, jobs_queue
+
+                try:
+                    jobs_queue.raise_if_cancelled(job_id)
+                except JobCancelled:
+                    return True
+            return False
+
         token = _ACTIVE_CALL_STACK.set((*stack, caller_id))
         try:
             call_params = {} if target_op == "describe" else {"request": req_dict}
@@ -1252,18 +1425,33 @@ def host_plugins_call(
                 target_plugin,
                 target_op,
                 call_params,
-                timeout=max(1.0, call_timeout),
+                timeout=call_timeout,
                 heavy=(target_op in ("run", "process")),
                 network=False,
                 job_id=job_id,
-                cancel_check=(lambda: bool(cancelled and cancelled.is_set())),
+                cancel_check=_is_plugin_call_cancelled,
                 allow_video_path_from_params=False,
+                spillover_io=True,
             )
         except plugin_host.PluginHostError as exc:
             raise _err(exc.code or "failed", exc.message) from exc
         finally:
             _ACTIVE_CALL_STACK.reset(token)
-        return result if isinstance(result, dict) else {"result": result}
+        out = dict(result) if isinstance(result, dict) else {"result": result}
+        if search_ctx is not None and target_op == "match":
+            out.setdefault("search_context", dict(req_dict["search_context"]))
+            out["is_upgrade"] = bool(search_ctx.get("is_upgrade", False))
+            if pin:
+                out["pinned_workflow_id"] = pin
+        for key in ("content_b64", "srt_b64"):
+            if isinstance(out.get(key), str):
+                if len(out[key]) + 64 > hub_caps._SPILLOVER_MAX_BYTES:
+                    raise _err("failed", "Plugin response exceeds size limit.")
+                if len(out[key]) > hub_caps._SPILLOVER_INLINE_LIMIT and call_temp_dir is not None:
+                    fname = f"plugin_res_{uuid.uuid4().hex[:8]}.json"
+                    hub_caps._write_spillover_json(call_temp_dir, fname, {key: out.pop(key)})
+                    out["content_file"] = fname
+        return out
 
     raise _err("unsupported", "Unsupported host.plugins.v1 operation.")
 
@@ -1277,6 +1465,7 @@ def run_queued_plugin_job(
     request_payload: dict[str, Any],
     *,
     job_id: int | None = None,
+    host_subtitle_path: str | None = None,
 ) -> Any:
     """``JobsQueue`` worker entry for self-enqueued plugin jobs and UI actions."""
     from app.jobs_queue import JobCancelled, JobFailed, jobs_queue
@@ -1287,12 +1476,12 @@ def run_queued_plugin_job(
             raise JobFailed(f"Plugin '{plugin_id}' is not active.", retryable=False)
         ctx = plugin_host.context(plugin_id)
         cfg, secrets = plugin_host.effective_config(ctx)
-        req = dict(request_payload)
+        req = {k: v for k, v in request_payload.items() if not str(k).startswith("_")}
         req["config"] = cfg
         manifest = row.get("manifest") if isinstance(row, Mapping) else {}
         perms = manifest.get("permissions") if isinstance(manifest, Mapping) else ()
         allow_network = isinstance(perms, list) and "network" in perms
-        call_secrets = plugin_host._secrets_for(ctx, op, secrets)
+        call_secrets = plugin_host._secrets_for(ctx, cfg, secrets)
 
         def _on_progress(event: dict[str, Any]) -> None:
             if job_id is None or not isinstance(event, Mapping):
@@ -1301,10 +1490,12 @@ def run_queued_plugin_job(
             if event.get("message"):
                 kwargs["progress_message"] = str(event["message"])
             data = event.get("data") if isinstance(event.get("data"), Mapping) else {}
-            if isinstance(data.get("value"), int):
-                kwargs["progress_value"] = data["value"]
-            if isinstance(data.get("max"), int):
-                kwargs["progress_max"] = data["max"]
+            raw_done = data.get("done") if "done" in data else data.get("value")
+            raw_total = data.get("total") if "total" in data else data.get("max")
+            if isinstance(raw_done, int) and not isinstance(raw_done, bool):
+                kwargs["progress_value"] = raw_done
+            if isinstance(raw_total, int) and not isinstance(raw_total, bool):
+                kwargs["progress_max"] = raw_total
             if kwargs:
                 with contextlib.suppress(Exception):
                     jobs_queue.update_job_progress(job_id=job_id, **kwargs)
@@ -1318,8 +1509,8 @@ def run_queued_plugin_job(
                 return True
             return False
 
-        # When op == "process" and a target + subtitle_path/subtitle_ref are given without raw bytes,
-        # read on the host, run the plugin in memory, and publish atomically on return.
+        # When op == "process" and a target + subtitle_ref (or host-supplied host_subtitle_path)
+        # are given without raw bytes, read on the host, run the plugin in memory, and publish atomically.
         auto_io_target = None
         auto_io_path = None
         auto_io_ver = None
@@ -1327,24 +1518,30 @@ def run_queued_plugin_job(
         if op == "process" and "content" not in req and "content_b64" not in req and req.get("target"):
             from subtitles.tools.subsync_engines import regular_subtitle_version
 
-            auto_io_target = resolve_media_target(req["target"])
-            explicit_path = req.pop("_host_subtitle_path", None)
-            if isinstance(explicit_path, str) and explicit_path:
-                auto_io_path = explicit_path
-                fmt = os.path.splitext(explicit_path)[1].lstrip(".").lower() or "srt"
-                auto_io_meta = {
-                    "language": str(req.get("language") or "en"),
-                    "hi": bool(req.get("hi", False)),
-                    "forced": bool(req.get("forced", False)),
-                    "format": fmt,
-                }
-            else:
-                desc, auto_io_path = _find_indexed_subtitle(auto_io_target, req.get("subtitle_ref"))
-                auto_io_meta = desc
-            if os.path.islink(auto_io_path) or not os.path.isfile(auto_io_path):
-                raise JobFailed("Subtitle file is missing or not a regular file.", retryable=False)
+            try:
+                auto_io_target = resolve_media_target(req["target"])
+                if isinstance(host_subtitle_path, str) and host_subtitle_path:
+                    auto_io_path = host_subtitle_path
+                    fmt = os.path.splitext(host_subtitle_path)[1].lstrip(".").lower() or "srt"
+                    auto_io_meta = {
+                        "language": str(req.get("language") or "en"),
+                        "hi": bool(req.get("hi", False)),
+                        "forced": bool(req.get("forced", False)),
+                        "format": fmt,
+                    }
+                else:
+                    desc, auto_io_path = _find_indexed_subtitle(auto_io_target, req.get("subtitle_ref"))
+                    auto_io_meta = desc
+            except HostCallError as exc:
+                raise JobFailed(exc.message, retryable=False) from exc
+            try:
+                raw_sub = _read_regular_file_capped(auto_io_path, MAX_SUBTITLE_BYTES)
+            except ValueError as exc:
+                raise JobFailed(str(exc), retryable=False) from exc
+            except OSError as exc:
+                raise JobFailed("Subtitle file is missing or not a regular file.", retryable=False) from exc
             auto_io_ver = _serialize_version(regular_subtitle_version(auto_io_path))
-            req["content_b64"] = base64.b64encode(Path(auto_io_path).read_bytes()).decode("ascii")
+            req["content_b64"] = base64.b64encode(raw_sub).decode("ascii")
             req["format"] = auto_io_meta["format"]
             req["language"] = auto_io_meta["language"]
             req["media"] = {"type": auto_io_target.media_type, "title": auto_io_target.title, "year": auto_io_target.year}
@@ -1370,6 +1567,7 @@ def run_queued_plugin_job(
                 on_progress=_on_progress,
                 cancel_check=_is_cancelled,
                 allow_video_path_from_params=False,
+                spillover_io=True,
             )
             if auto_io_target is not None and isinstance(result, Mapping):
                 out_raw: bytes | None = None
@@ -1380,6 +1578,12 @@ def run_queued_plugin_job(
                 if out_raw is not None:
                     create_backup = bool(cfg.get("create_backup", True))
                     summary = str(result.get("summary") or f"Processed by {plugin_id}")[:256]
+                    out_mode = str(result.get("output_mode") or cfg.get("default_output_mode") or "overwrite_with_backup")
+                    save_copy_suffix = (
+                        str(result.get("output_suffix") or "copy")
+                        if out_mode == "keep_original_and_save_copy"
+                        else None
+                    )
                     _write_subtitle_atomically(
                         auto_io_target,
                         content=out_raw,
@@ -1390,13 +1594,14 @@ def run_queued_plugin_job(
                         expected_file_version=auto_io_ver,
                         create_backup=create_backup,
                         destination_override=auto_io_path,
+                        save_copy_suffix=save_copy_suffix,
                         history_note=summary,
                         provider_label=plugin_id,
                     )
             return result
         except (plugin_host.PluginHostError, HostCallError) as exc:
             if exc.code == "cancelled":
-                raise JobCancelled(job_id) from exc
+                raise JobCancelled("Cancelled", job_id=job_id) from exc
             raise JobFailed(exc.message, retryable=False) from exc
     finally:
         if job_id is not None:
@@ -1429,6 +1634,8 @@ def host_jobs_call(
         req_dict = dict(req) if isinstance(req, Mapping) else {}
         if "video_path" in req_dict:
             raise _err("invalid", "Queued plugin jobs may not carry video_path.")
+        if any(isinstance(k, str) and k.startswith("_") for k in req_dict):
+            raise _err("invalid", "Reserved '_' keys are not allowed in queued plugin requests.")
         job_name = str(payload.get("job_name") or f"Plugin {caller_id}: {target_op}")[:160]
         with _ENQUEUED_LOCK:
             bucket = _ENQUEUED_BY_PLUGIN.setdefault(caller_id, set())
@@ -1447,8 +1654,22 @@ def host_jobs_call(
             )
             if jid is not None:
                 bucket.add(jid)
+                _JOB_OWNER[jid] = caller_id
+                while len(_JOB_OWNER) > _MAX_TRACKED_JOB_OWNERS:
+                    _JOB_OWNER.pop(next(iter(_JOB_OWNER)))
+        if jid is not None and hasattr(jobs_queue, "set_pending_remove_callback"):
+            def _discard_pending(owner: str = caller_id, removed_id: int = jid) -> None:
+                with _ENQUEUED_LOCK:
+                    b = _ENQUEUED_BY_PLUGIN.get(owner)
+                    if b is not None:
+                        b.discard(removed_id)
+
+            jobs_queue.set_pending_remove_callback(jid, _discard_pending)
         return queued_job_response(jid or None)
     if op == "status":
         jid = _parse_int_id(payload.get("job_id"), "job_id")
+        with _ENQUEUED_LOCK:
+            if _JOB_OWNER.get(jid) != caller_id:
+                raise _err("not_found", f"Job {jid} was not found.")
         return {"job_id": jid, "status": jobs_queue.get_job_status(jid)}
     raise _err("unsupported", "Unsupported host.jobs.v1 operation.")

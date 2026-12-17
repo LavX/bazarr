@@ -52,7 +52,7 @@ def _call_subscriber(
     manifest = row.get("manifest") if isinstance(row, Mapping) else {}
     perms = manifest.get("permissions") if isinstance(manifest, Mapping) else ()
     allow_network = isinstance(perms, list) and "network" in perms
-    call_secrets = plugin_host._secrets_for(ctx, "on_event", secrets)
+    call_secrets = plugin_host._secrets_for(ctx, cfg, secrets)
 
     def _is_cancelled() -> bool:
         if job_id is None:
@@ -109,7 +109,7 @@ def _deliver_event_job(
     event_obj = {"type": event_type, "payload": payload}
     for plugin_id in plugin_ids:
         if not _call_subscriber(plugin_id, event_obj, job_id=job_id):
-            raise JobCancelled(job_id)
+            raise JobCancelled("Cancelled", job_id=job_id)
 
 
 def _deliver_post_download_job(
@@ -122,13 +122,16 @@ def _deliver_post_download_job(
     from app.jobs_queue import JobCancelled
     from subtitles.tools.subsync_engines import regular_subtitle_version
 
-    tracker: dict[str, str | None] = {"file_version": payload.get("file_version")}
+    tracker: dict[str, str | None] = {
+        "file_version": payload.get("file_version"),
+        "path": os.path.realpath(subtitle_path) if subtitle_path else None,
+    }
     current_payload = dict(payload)
     for plugin_id in plugin_ids:
         expected = tracker.get("file_version")
         if subtitle_path and expected is not None:
             actual = serialize_file_version(regular_subtitle_version(subtitle_path))
-            if actual is not None and actual != expected:
+            if actual != expected:
                 logger.info(
                     "Stopping post-download plugin chain before %s: subtitle changed externally",
                     plugin_id,
@@ -143,7 +146,7 @@ def _deliver_post_download_job(
         if not _call_subscriber(
             plugin_id, event_obj, job_id=job_id, version_tracker=tracker
         ):
-            raise JobCancelled(job_id)
+            raise JobCancelled("Cancelled", job_id=job_id)
 
 
 def emit_plugin_event(event_type: str, payload: Mapping[str, Any]) -> bool:

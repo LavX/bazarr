@@ -192,7 +192,7 @@ class PluginActionPreview(Resource):
         try:
             ctx = plugin_host.context(plugin_id)
             cfg, secrets = plugin_host.effective_config(ctx)
-            call_secrets = plugin_host._secrets_for(ctx, "process", secrets)
+            call_secrets = plugin_host._secrets_for(ctx, cfg, secrets)
             result = plugin_host.call_plugin(
                 plugin_id,
                 "process",
@@ -212,6 +212,7 @@ class PluginActionPreview(Resource):
                 heavy=True,
                 network=False,
                 allow_video_path_from_params=False,
+                spillover_io=True,
             )
         except plugin_host.PluginHostError as exc:
             return {"error": exc.message}, exc.status_code

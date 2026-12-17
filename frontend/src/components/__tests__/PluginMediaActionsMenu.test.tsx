@@ -197,4 +197,90 @@ describe("PluginMediaActionsMenu", () => {
       },
     ]);
   });
+
+  it("retries only failed targets after a partial failure without re-queuing succeeded items", async () => {
+    const user = userEvent.setup();
+    const postedIds: number[] = [];
+    let fail102 = true;
+    queryClient.setQueryData(
+      [QueryKeys.System, QueryKeys.Jobs],
+      [
+        { job_id: 51, status: "completed" },
+        { job_id: 52, status: "completed" },
+        { job_id: 53, status: "completed" },
+      ],
+    );
+    server.use(
+      http.get("/api/subtitles/plugin-actions", () =>
+        HttpResponse.json({
+          subtitle_actions: [],
+          media_actions: MEDIA_ACTIONS,
+          selectable_options: {},
+          has_workflow_provider: true,
+        }),
+      ),
+      http.post("/api/subtitles/plugin-action", async ({ request }) => {
+        const body = (await request.json()) as { id: number };
+        postedIds.push(body.id);
+        if (body.id === 102 && fail102) {
+          return HttpResponse.json(
+            { error: "Temporary failure." },
+            { status: 500 },
+          );
+        }
+        return HttpResponse.json({ job_id: body.id - 50 }, { status: 202 });
+      }),
+    );
+
+    customRender(
+      <PluginMediaActionsMenu
+        mediaType="source"
+        targets={[
+          { id: 101, label: "Clip 1" },
+          { id: 102, label: "Clip 2" },
+          { id: 103, label: "Clip 3" },
+        ]}
+        itemLabel="Season 1"
+        scopeLabel="episodes"
+      />,
+    );
+    await waitForActionsLoaded();
+
+    await user.click(
+      screen.getByRole("button", { name: "Plugin Actions: Season 1" }),
+    );
+    await user.click(
+      await screen.findByRole("menuitem", { name: "Generate Track" }),
+    );
+    const dialog = await screen.findByRole("dialog", {
+      name: "Generate Track",
+    });
+
+    await user.click(within(dialog).getByRole("button", { name: "Confirm" }));
+    await waitFor(() => expect(postedIds).toHaveLength(3));
+    expect(postedIds).toEqual([101, 102, 103]);
+    expect(
+      await within(dialog).findByText(
+        "2 of 3 already queued. 1 failed: Temporary failure.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      within(dialog).getByText(
+        "2 of 3 already queued. Confirm retries 1 remaining item.",
+      ),
+    ).toBeInTheDocument();
+
+    fail102 = false;
+    await user.click(within(dialog).getByRole("button", { name: "Confirm" }));
+    await waitFor(() => expect(postedIds).toHaveLength(4));
+    expect(postedIds).toEqual([101, 102, 103, 102]);
+    expect(
+      await screen.findByText("Queued 3 jobs. Follow progress in Jobs."),
+    ).toBeInTheDocument();
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("dialog", { name: "Generate Track" }),
+      ).not.toBeInTheDocument(),
+    );
+  });
 });

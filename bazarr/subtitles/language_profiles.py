@@ -80,9 +80,9 @@ class WorkflowPinError(ValueError):
 
 import re as _re  # noqa: E402
 
-_WORKFLOW_SLUG_RE = _re.compile(r"\A[a-z][a-z0-9_-]{1,63}\Z")
+_WORKFLOW_SLUG_RE = _re.compile(r"\A[a-z][a-z0-9_-]{0,63}\Z")
 _WORKFLOW_QUALIFIED_RE = _re.compile(
-    r"\A[a-z][a-z0-9_-]{0,63}:[a-z][a-z0-9_-]{1,63}\Z"
+    r"\A[a-z][a-z0-9_-]{0,63}:[a-z][a-z0-9_-]{0,63}\Z"
 )
 
 

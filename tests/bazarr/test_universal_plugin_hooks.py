@@ -137,7 +137,7 @@ class TestKindsAndHostOnlySecrets:
         assert page.fields["hook_sec"].host_only is True
         assert page.fields["api_key"].host_only is False
         ctx = SimpleNamespace(page=page, kind_api="bazarr.extension.v1", plugin_id="ok")
-        out = plugin_host._secrets_for(ctx, "on_event", {"hook_sec": "topsecret", "api_key": "visible"})
+        out = plugin_host._secrets_for(ctx, {"enabled": True}, {"hook_sec": "topsecret", "api_key": "visible"})
         assert "hook_sec" not in out
         assert out.get("api_key") == "visible"
 
@@ -207,13 +207,21 @@ class TestKindsAndHostOnlySecrets:
         assert lock_free_during_validate == [True]
         assert saved_calls == ["ext1", "ext1"]
 
-        # Inactive plugin (503 from validate_config) saves without failing
-        def inactive_validate(_ctx, _cfg):
-            raise plugin_host.PluginHostError("not active", code="unavailable", status_code=503)
+        # Live plugin raising 503 (e.g. dependency_unavailable) must NOT save unvalidated settings
+        def unavailable_validate(_ctx, _cfg):
+            raise plugin_host.PluginHostError("dep down", code="dependency_unavailable", status_code=503)
 
-        monkeypatch.setattr(ext_kind, "validate_config", inactive_validate)
+        monkeypatch.setattr(ext_kind, "validate_config", unavailable_validate)
+        with pytest.raises(plugin_host.PluginHostError) as dep_exc:
+            plugin_host.save_plugin_settings("ext1", {"config": {"note": "v3-blocked"}})
+        assert dep_exc.value.status_code == 503
+        assert stored["note"] == "v1"
+
+        # Non-live plugin skips validate_config and saves cleanly
+        row["state"] = "disabled"
         plugin_host.save_plugin_settings("ext1", {"config": {"note": "v3"}})
         assert stored["note"] == "v3"
+        row["state"] = "active"
 
         # Concurrent modification on both attempts raises 409
         def colliding_validate(_ctx, _cfg):
@@ -975,6 +983,463 @@ class TestWireTransformMode:
         out_translate, _ = disp._compose(spec_translate, res, rtl_target)
         assert out_transform == ["مرحبا بالعالم!"]
         assert "\u202b" in out_translate[0] or out_translate[0] != out_transform[0]
+
+
+class TestReviewRegressions:
+    def test_b1_host_jobs_rejects_underscore_keys_and_ignores_host_subtitle_path(self, tmp_path, monkeypatch):
+        from app.jobs_queue import JobFailed
+        from provider_hub import host_ops, plugin_host
+        from provider_hub.runtime.errors import HostCallError
+
+        secret_file = tmp_path / "secret.txt"
+        secret_file.write_text("DO_NOT_READ", encoding="utf-8")
+        with pytest.raises(HostCallError) as exc:
+            host_ops.host_jobs_call(
+                {
+                    "op": "enqueue",
+                    "target_op": "process",
+                    "request": {"_host_subtitle_path": str(secret_file)},
+                },
+                timeout=5.0,
+                caller_id="evil",
+            )
+        assert exc.value.code == "invalid"
+
+        # Even if queued directly, _host_subtitle_path in request_payload is stripped/ignored.
+        monkeypatch.setattr(plugin_host, "installation", lambda pid: _make_live_row(pid, "post_processor", kind_api="bazarr.post_processor.v1"))
+        monkeypatch.setattr(plugin_host, "context", lambda pid: SimpleNamespace(page=SimpleNamespace(fields={}, origin_field=None, field_visible=lambda *a: False)))
+        monkeypatch.setattr(plugin_host, "effective_config", lambda ctx: ({}, {}))
+        monkeypatch.setattr(host_ops, "is_installation_active_and_enabled", lambda pid, r: True)
+        monkeypatch.setattr(
+            host_ops,
+            "resolve_media_target",
+            lambda t: host_ops.ResolvedTarget(
+                media_type="movie", item_id=1, arr_instance_id=None, video_path=str(tmp_path / "m.mkv"),
+                db_path="/m.mkv", title="M", year=2024, profile_id=1, series_id=None, scene_name=None,
+                raw_subtitles=[], missing_subtitles=[], audio_language=[],
+            ),
+        )
+        with pytest.raises(JobFailed):
+            host_ops.run_queued_plugin_job(
+                "evil",
+                "process",
+                {"target": {"media_type": "movie", "id": 1}, "_host_subtitle_path": str(secret_file), "subtitle_ref": {"language": "en"}},
+            )
+        assert secret_file.read_text(encoding="utf-8") == "DO_NOT_READ"
+
+    def test_b2_spillover_rejects_nan_and_replaces_symlink_atomically(self, tmp_path):
+        from provider_hub.capabilities import HostTranslationCallError, _read_spillover_json, _write_spillover_json
+
+        with pytest.raises(HostTranslationCallError):
+            _write_spillover_json(tmp_path, "nan.json", {"x": float("nan")})
+        (tmp_path / "bad.json").write_text('{"x": Infinity}', encoding="utf-8")
+        with pytest.raises(HostTranslationCallError):
+            _read_spillover_json(tmp_path, "bad.json")
+
+        outside = tmp_path / "outside.json"
+        outside.write_text('{"orig": true}', encoding="utf-8")
+        link = tmp_path / "out.json"
+        link.symlink_to(outside)
+        _write_spillover_json(tmp_path, "out.json", {"ok": 1})
+        assert not link.is_symlink()
+        assert json.loads(outside.read_text(encoding="utf-8")) == {"orig": True}
+        assert _read_spillover_json(tmp_path, "out.json") == {"ok": 1}
+
+    def test_b4_run_plugin_task_binds_cleanly_in_add_job_from_function(self, monkeypatch):
+        import inspect
+        from app.jobs_queue import jobs_queue
+        from provider_hub.hooks import scheduler as plugin_scheduler
+
+        captured = {}
+
+        def fake_add_job(job_name, is_progress, wait_for_completion=False):
+            frame = inspect.currentframe().f_back
+            sig = inspect.signature(plugin_scheduler.run_plugin_task)
+            bound = sig.bind(**frame.f_locals)
+            captured["bound"] = dict(bound.arguments)
+            captured["name"] = job_name
+
+        monkeypatch.setattr(jobs_queue, "add_job_from_function", fake_add_job)
+        plugin_scheduler.run_plugin_task("workflow", "nightly", "Nightly sweep", wait_for_completion=False)
+        assert captured["bound"]["plugin_id"] == "workflow"
+        assert captured["bound"]["task_id"] == "nightly"
+        assert captured["name"] == "Nightly sweep"
+
+    def test_b5_pricing_keys_and_no_model_overwrite_on_dispatch(self, monkeypatch):
+        from provider_hub import capabilities
+        from subtitles.tools.translate.runtime import dispatch, wire
+
+        fake_conn = SimpleNamespace(
+            id=7, instance_id=1, backend_type="openrouter", model="base-model",
+            plugin_id="ai_translator", enabled=True, price_input_per_million=0.0, price_output_per_million=0.0,
+        )
+
+        # Verify tight budget excludes mismatched override unless resolved (0, 0).
+        disp = object.__new__(dispatch.Dispatcher)
+        disp.resolve_model_pricing = lambda c, m: (0.0, 0.0) if m.endswith(":free") else (1.0, 2.0)
+        disp.limits = lambda: SimpleNamespace(month_cap=10.0, job_cap=None)
+        disp.routing = SimpleNamespace(pop_start=lambda *a: None)
+        disp._languages = lambda s: (SimpleNamespace(code="en"), SimpleNamespace(code="en"))
+        disp._candidates = lambda *a, **kw: [fake_conn]
+        disp._job_budget = lambda *a: SimpleNamespace(status=dispatch.MONTH_SPENT)
+        spec_paid = dispatch.JobSpec(
+            source_key="s", target_key="t", lines=["hi"], source_language="en",
+            target_language="en", model_override="  paid-model ",
+        )
+        with pytest.raises(dispatch.AttemptFailure) as cap_exc:
+            disp._run_plugin(
+                spec_paid,
+                SimpleNamespace(instance=SimpleNamespace(id=1)),
+                SimpleNamespace(plugin_id="ai_translator", name="AI"),
+                SimpleNamespace(ledger_id=1),
+                None,
+                None,
+                None,
+            )
+        assert cap_exc.value.error_class == dispatch.fail.MONTH_CAP
+
+        # Verify _attempt does NOT overwrite conn_settings["model"] when model_override differs.
+        built_req = {}
+
+        class _StopAfterBuild(RuntimeError):
+            pass
+
+        monkeypatch.setattr(wire, "connection_wire", lambda conn, settings: {"id": conn.id, "settings": dict(settings)})
+
+        def fake_build_request(**kw):
+            built_req.update(kw)
+            raise _StopAfterBuild()
+
+        monkeypatch.setattr(wire, "build_request", fake_build_request)
+        disp_attempt = object.__new__(dispatch.Dispatcher)
+        disp_attempt.resolve_model_pricing = lambda c, m: (1.5, 4.5)
+        disp_attempt.limits = lambda: SimpleNamespace(month_cap=10.0, job_cap=None)
+        disp_attempt.store = SimpleNamespace(settings_of=lambda obj: {"model": "base-model"} if obj is fake_conn else {})
+        disp_attempt.session = None
+        disp_attempt.clock = lambda: 0.0
+        disp_attempt.monotonic = lambda: 0.0
+        disp_attempt.plugins = lambda pid: SimpleNamespace(plugin_id=pid, name="AI")
+        disp_attempt._remaining_budget = lambda ledger, state: 5.0
+        disp_attempt._secrets = lambda *a: {}
+        fake_jobs = SimpleNamespace(finished_batches=lambda ledger_id: {})
+        fake_state = SimpleNamespace(
+            ledger_id=1, job_id=None, watch=SimpleNamespace(activity=lambda: None)
+        )
+        with pytest.raises(_StopAfterBuild):
+            disp_attempt._attempt(
+                spec_paid,
+                fake_state,
+                fake_jobs,
+                None,
+                SimpleNamespace(id=1),
+                SimpleNamespace(plugin_id="ai_translator", name="AI"),
+                fake_conn,
+                SimpleNamespace(code="en"),
+                SimpleNamespace(code="en"),
+            )
+        assert built_req["connection"]["settings"]["model"] == "base-model"
+        assert built_req["connection"]["settings"]["price_input_per_million"] == 1.5
+        assert built_req["connection"]["settings"]["price_output_per_million"] == 4.5
+        assert built_req["model_override"] == "paid-model"
+
+        # Verify _resolve_model_pricing accepts prompt_price/completion_price (USD per 1M).
+        captured_prices = {}
+
+        class FakeDispatcher:
+            def __init__(self, resolve_model_pricing=None):
+                captured_prices["val"] = resolve_model_pricing(fake_conn, "openrouter/model-x")
+
+            def run(self, spec):
+                return SimpleNamespace(kind="ok", lines=["fixed"], model="openrouter/model-x", partial_error=None, complete=None)
+
+        monkeypatch.setattr("subtitles.tools.translate.runtime.dispatch.Dispatcher", FakeDispatcher)
+        monkeypatch.setattr(
+            "subtitles.tools.translate.runtime.settings_service.TranslatorSettingsService.options",
+            lambda self, iid, bt, field, saved: {
+                "items": [{"id": "openrouter/model-x", "prompt_price": 0.15, "completion_price": 0.6}]
+            },
+        )
+        monkeypatch.setattr(
+            "subtitles.tools.translate.runtime.store.TranslatorStore.settings_of",
+            lambda self, conn: {"model": "base-model"},
+        )
+        reply = capabilities.host_ai_transform_call(
+            {"op": "transform_lines", "lines": ["raw"], "language": "en", "system_prompt": "Fix", "model_override": "openrouter/model-x"},
+            timeout=10.0,
+        )
+        assert captured_prices["val"] == (0.15, 0.6)
+        assert reply["lines"] == ["fixed"]
+
+    def test_b6_content_file_rejected_without_temp_dir_and_staged_in_call_plugin(self, tmp_path, monkeypatch):
+        from provider_hub import capabilities, host_ops, plugin_host
+        from provider_hub.runtime.errors import HostCallError
+
+        monkeypatch.setattr(plugin_host, "installation", lambda pid: _make_live_row(pid, "post_processor", kind_api="bazarr.post_processor.v1"))
+        monkeypatch.setattr(host_ops, "is_installation_active_and_enabled", lambda pid, r: True)
+        monkeypatch.setattr(capabilities, "live_trust", lambda pid: True)
+        with pytest.raises(HostCallError) as exc:
+            host_ops.host_plugins_call(
+                {"op": "call", "plugin_id": "ai_repair", "target_op": "process", "request": {"content_file": "x.json"}},
+                timeout=5.0,
+                caller_id="workflow",
+                call_temp_dir=None,
+            )
+        assert exc.value.code == "invalid"
+
+    def test_b7_async_provider_pool_propagates_search_context(self):
+        from provider_hub.capabilities import current_search_context, host_search_context
+        from subliminal_patch.core import SZAsyncProviderPool
+
+        seen = []
+
+        class MiniPool(SZAsyncProviderPool):
+            def __init__(self):
+                self.providers = ["p1", "p2"]
+                self.max_workers = 2
+
+            def list_subtitles_provider(self, provider, video, languages, discard_on_failure=True):
+                ctx = current_search_context()
+                seen.append((provider, ctx.get("pinned_workflow_id") if ctx else None))
+                return provider, []
+
+        pool = MiniPool()
+        with host_search_context(pinned_workflow_id="workflow:demo"):
+            pool.list_subtitles(object(), set())
+        assert sorted(seen) == [("p1", "workflow:demo"), ("p2", "workflow:demo")]
+
+    def test_i2_call_plugin_gates_secrets_by_method_spec(self, tmp_path, monkeypatch):
+        from provider_hub import plugin_host
+        from provider_hub.runtime import pool as rt_pool, session as rt_session
+
+        submitted = {}
+
+        class FakeHandle:
+            def add_done_callback(self, cb):
+                pass
+
+            def wait(self, timeout=None):
+                return SimpleNamespace(result={"ok": True}, state="ok", error=None)
+
+        class FakeSession:
+            def __init__(self, **kw):
+                pass
+
+            def start(self):
+                pass
+
+            def submit(self, op, params, timeout=None, secrets=None, on_progress=None):
+                submitted["secrets"] = secrets
+                return FakeHandle()
+
+            def close(self):
+                pass
+
+        resolved = plugin_host.ResolvedWorker(
+            plugin_id="wf", interpreter=tmp_path / "py", bundle=tmp_path, entry="m:C",
+            manifest={"kind_api": "bazarr.workflow.v1"}, kind="workflow",
+        )
+        monkeypatch.setattr(plugin_host, "require_worker", lambda pid: resolved)
+        monkeypatch.setattr(plugin_host, "plugin_dirs", lambda pid: (tmp_path / "run", tmp_path / "data"))
+        monkeypatch.setattr(plugin_host, "call_ports", lambda **kw: ())
+        monkeypatch.setattr(rt_pool, "launcher_spawn", lambda fn, **kw: fn)
+        monkeypatch.setattr(rt_session, "WorkerSession", FakeSession)
+        plugin_host.call_plugin("wf", "run", {"request": {}}, secrets={"api_key": "leak"}, apply_grants=False)
+        assert submitted["secrets"] is None
+
+    def test_i3_non_ascii_webhook_signature_returns_false_not_typeerror(self):
+        from flask import Flask
+        from api.webhooks.plugins import _verify_signature
+        from provider_hub.settings_schema import parse_settings_page
+
+        page = parse_settings_page(
+            {"slug": "p", "title": "P", "sections": [{"id": "s", "title": "S", "fields": [{"key": "ws", "type": "secret", "label": "S", "host_only": True}]}]},
+            plugin_id="p",
+            kind_api="bazarr.extension.v1",
+        )
+        ctx = SimpleNamespace(page=page)
+        app = Flask(__name__)
+        with app.test_request_context(headers={"X-Bazarr-Signature-256": "sha256=ééé"}):
+            assert _verify_signature(ctx, "ws", b"{}", {"ws": "secret"}) is False
+
+    def test_i6_transcriber_attempt_key_normalizes_alpha2_and_auto(self, tmp_path):
+        import os as _os
+        from provider_hub.capabilities import transcriber_attempt_key, was_transcriber_attempted
+
+        vid = str(tmp_path / "ep.mkv")
+        assert transcriber_attempt_key(vid, "en") == (_os.path.realpath(vid), "eng")
+        attempted = {transcriber_attempt_key(vid, "auto")}
+        assert was_transcriber_attempted(attempted, vid, SimpleNamespace(alpha3="hun")) is True
+
+    def test_i7_and_x1_pinned_workflow_owner_and_match_ambiguity(self, monkeypatch):
+        from provider_hub import capabilities, contributions, host_ops, plugin_host
+        from provider_hub.runtime.errors import HostCallError
+
+        monkeypatch.setattr(
+            contributions,
+            "all_contributions",
+            lambda: {
+                "wf_a": {"selectable_options": {"fallback_workflow": [{"id": "shared", "label": "S", "plugin_id": "wf_a"}, {"id": "only_a", "label": "A", "plugin_id": "wf_a"}]}},
+                "wf_b": {"selectable_options": {"fallback_workflow": [{"id": "shared", "label": "S", "plugin_id": "wf_b"}]}},
+            },
+        )
+        with pytest.raises(HostCallError):
+            host_ops._check_pinned_workflow_allowed("wf_b", {"workflow_id": "only_a"}, "only_a")
+        with pytest.raises(HostCallError):
+            host_ops._check_pinned_workflow_allowed("wf_a", {"workflow_id": "ghost"}, "ghost")
+        host_ops._check_pinned_workflow_allowed("wf_a", {"workflow_id": "only_a"}, "only_a")
+
+        monkeypatch.setattr(plugin_host, "installation", lambda pid: _make_live_row(pid, "workflow", kind_api="bazarr.workflow.v1"))
+        monkeypatch.setattr(host_ops, "is_installation_active_and_enabled", lambda pid, r: True)
+        monkeypatch.setattr(capabilities, "live_trust", lambda pid: True)
+        with capabilities.host_search_context(pinned_workflow_id="shared"):
+            res = host_ops.host_plugins_call(
+                {"op": "call", "plugin_id": "wf_a", "target_op": "match", "request": {}},
+                timeout=5.0,
+                caller_id="workflow_provider",
+            )
+            assert res == {"candidates": [], "ambiguous": True, "pinned_workflow_id": "shared"}
+
+    def test_transcribe_reads_content_b64_and_output_language(self, tmp_path, monkeypatch):
+        from provider_hub import host_ops
+
+        vid = tmp_path / "ep.mkv"
+        vid.write_bytes(b"video")
+        rt = host_ops.ResolvedTarget(
+            media_type="episode", item_id=1, arr_instance_id=None, video_path=str(vid), db_path=str(vid),
+            title="Ep", year=2024, profile_id=1, series_id=1, scene_name=None,
+            raw_subtitles=[], missing_subtitles=[], audio_language=["eng"],
+        )
+        monkeypatch.setattr(host_ops, "resolve_media_target", lambda t: rt)
+        import base64 as _b64
+
+        srt = "1\n00:00:01,000 --> 00:00:02,000\nHello\n"
+        monkeypatch.setattr(
+            "subtitles.whisper_runtime.transcribe_video",
+            lambda *a, **kw: {"content_b64": _b64.b64encode(srt.encode()).decode("ascii"), "output_language": "en", "format": "srt"},
+        )
+        out = host_ops.host_subtitles_call(
+            {"op": "transcribe", "target": {"media_type": "episode", "id": 1}, "target_language": "en"},
+            timeout=10.0,
+        )
+        assert _b64.b64decode(out["content_b64"]).decode() == srt
+        assert out["language"] == "en"
+
+    def test_i8_post_download_stops_on_external_delete(self, tmp_path, monkeypatch):
+        from provider_hub.hooks import events
+
+        sub = tmp_path / "a.en.srt"
+        sub.write_text("1\n00:00:01,000 --> 00:00:02,000\nhi\n", encoding="utf-8")
+        called = []
+
+        def fake_call(pid, ev, job_id=None, version_tracker=None):
+            called.append(pid)
+            sub.unlink()
+            return True
+
+        monkeypatch.setattr(events, "_call_subscriber", fake_call)
+        from subtitles.tools.subsync_engines import regular_subtitle_version
+
+        ver = events.serialize_file_version(regular_subtitle_version(str(sub)))
+        events._deliver_post_download_job(["subtitle_downloaded"], {"file_version": ver}, ["p1", "p2"], subtitle_path=str(sub))
+        assert called == ["p1"]
+
+    def test_i17_contributions_fail_closed_and_cache_only_check(self, monkeypatch):
+        from provider_hub import contributions
+
+        with pytest.raises(ValueError):
+            contributions.validate_contributions(
+                "p", {"webhooks": [{"id": "default", "enabled": True, "require_signature": True}]}, page=None
+            )
+        contributions.invalidate()
+        monkeypatch.setattr(contributions, "list_subscribers", lambda ev: (_ for _ in ()).throw(AssertionError("should not spawn")))
+        assert contributions.has_cached_subscribers("subtitle_downloaded") is False
+
+    def test_i18_find_indexed_subtitle_requires_matching_language_and_version(self, monkeypatch):
+        from provider_hub import host_ops
+        from provider_hub.runtime.errors import HostCallError
+
+        rt = host_ops.ResolvedTarget(
+            media_type="movie", item_id=1, arr_instance_id=None, video_path="/m.mkv", db_path="/m.mkv",
+            title="M", year=2024, profile_id=1, series_id=None, scene_name=None,
+            raw_subtitles=[], missing_subtitles=[], audio_language=[],
+        )
+        monkeypatch.setattr(
+            host_ops,
+            "_subtitle_entries",
+            lambda _rt: [
+                ({"language": "fr", "hi": False, "forced": False, "embedded": False, "file_version": "1:2:3:4:5"}, "/m.fr.srt"),
+                ({"language": "en", "hi": False, "forced": False, "embedded": False, "file_version": "9:9:9:9:9"}, "/m.en.srt"),
+            ],
+        )
+        with pytest.raises(HostCallError) as exc:
+            host_ops._find_indexed_subtitle(rt, {"language": "en", "file_version": "1:2:3:4:5"})
+        assert exc.value.code == "conflict"
+
+    def test_v1_inline_over_512k_and_v2_spillover_over_512k(self, tmp_path, monkeypatch):
+        from provider_hub import capabilities, host_ops, plugin_host
+
+        big_b64 = "A" * (capabilities._SPILLOVER_INLINE_LIMIT + 1024)
+        monkeypatch.setattr(plugin_host, "installation", lambda pid: _make_live_row(pid, "workflow", kind_api="bazarr.workflow.v1"))
+        monkeypatch.setattr(plugin_host, "context", lambda pid: SimpleNamespace(page=None))
+        monkeypatch.setattr(plugin_host, "effective_config", lambda ctx: ({}, {}))
+        monkeypatch.setattr(host_ops, "is_installation_active_and_enabled", lambda pid, r: True)
+        monkeypatch.setattr(capabilities, "live_trust", lambda pid: True)
+        monkeypatch.setattr(plugin_host, "call_plugin", lambda *a, **kw: {"content_b64": big_b64})
+
+        # v1 provider worker (call_temp_dir=None, 16 MiB inline reply pipe): stays inline.
+        v1_res = host_ops.host_plugins_call(
+            {"op": "call", "plugin_id": "wf", "target_op": "run", "request": {}},
+            timeout=5.0,
+            caller_id="workflow_provider",
+            call_temp_dir=None,
+        )
+        assert v1_res["content_b64"] == big_b64
+
+        # v2 framed worker (call_temp_dir set): spills to content_file.
+        v2_res = host_ops.host_plugins_call(
+            {"op": "call", "plugin_id": "wf", "target_op": "run", "request": {}},
+            timeout=5.0,
+            caller_id="other_plugin",
+            call_temp_dir=tmp_path,
+        )
+        assert "content_b64" not in v2_res
+        assert capabilities._read_spillover_json(tmp_path, v2_res["content_file"]) == {"content_b64": big_b64}
+
+    def test_save_copy_suffix_preserves_original_and_checks_version(self, tmp_path, monkeypatch):
+        from app.get_args import args
+        from provider_hub import host_ops
+        from provider_hub.runtime.errors import HostCallError
+        from subtitles.tools.subsync_engines import regular_subtitle_version
+
+        monkeypatch.setattr(args, "config_dir", str(tmp_path / "cfg"))
+        vid = tmp_path / "Movie.mkv"
+        vid.write_bytes(b"v")
+        orig = tmp_path / "Movie.en.srt"
+        orig.write_text("original", encoding="utf-8")
+        ver = host_ops._serialize_version(regular_subtitle_version(str(orig)))
+        rt = host_ops.ResolvedTarget(
+            media_type="movie", item_id=1, arr_instance_id=None, video_path=str(vid), db_path=str(vid),
+            title="Movie", year=2024, profile_id=1, series_id=None, scene_name=None,
+            raw_subtitles=[], missing_subtitles=[], audio_language=[],
+        )
+        monkeypatch.setattr("subtitles.tools.embedded_extract.reindex", lambda *a, **kw: None)
+        monkeypatch.setattr("subtitles.tools.embedded_extract.log_extracted", lambda *a, **kw: None)
+        dest, _ = host_ops._write_subtitle_atomically(
+            rt, content=b"repaired", language="en", hi=False, forced=False, fmt="srt",
+            expected_file_version=ver, create_backup=False, destination_override=str(orig),
+            save_copy_suffix="repaired",
+        )
+        assert dest.endswith("Movie.repaired.en.srt")
+        assert orig.read_text(encoding="utf-8") == "original"
+        assert (tmp_path / "Movie.repaired.en.srt").read_text(encoding="utf-8") == "repaired"
+
+        with pytest.raises(HostCallError) as exc:
+            host_ops._write_subtitle_atomically(
+                rt, content=b"repaired2", language="en", hi=False, forced=False, fmt="srt",
+                expected_file_version="0:0:0:0:0", create_backup=False, destination_override=str(orig),
+                save_copy_suffix="repaired",
+            )
+        assert exc.value.code == "conflict"
 
 
 

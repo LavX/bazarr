@@ -13,7 +13,6 @@ import weakref
 import time
 import operator
 import unicodedata
-import itertools
 import rarfile
 import requests
 
@@ -2339,11 +2338,23 @@ class SZAsyncProviderPool(SZProviderPool):
 
         subtitles = []
 
+        import contextvars
+
+        parent_ctx = contextvars.copy_context()
+
+        def _run_provider(ctx, provider):
+            return ctx.run(
+                self.list_subtitles_provider,
+                provider,
+                video,
+                languages,
+                discard_on_failure=True,
+            )
+
         with ThreadPoolExecutor(self.max_workers) as executor:
-            for _, provider_subtitles in executor.map(partial(self.list_subtitles_provider,
-                                                                     discard_on_failure=True), providers,
-                                                             itertools.repeat(video, len(providers)),
-                                                             itertools.repeat(languages, len(providers))):
+            futures = [executor.submit(_run_provider, parent_ctx.copy(), p) for p in providers]
+            for future in futures:
+                _, provider_subtitles = future.result()
                 if provider_subtitles is not None:
                     subtitles.extend(provider_subtitles)
 

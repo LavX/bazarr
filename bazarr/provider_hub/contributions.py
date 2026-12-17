@@ -216,7 +216,11 @@ def validate_contributions(
         enabled = bool(item.get("enabled", False))
         require_sig = bool(item.get("require_signature", False))
         secret_field = _check_str(item.get("secret_field") or "webhook_secret", f"webhooks[{idx}].secret_field", max_len=64)
-        if require_sig and page is not None:
+        if require_sig:
+            if page is None:
+                raise ValueError(
+                    f"webhook '{hid}' require_signature requires a settings page with host_only secret '{secret_field}'"
+                )
             spec = page.fields.get(secret_field)
             if spec is None or not spec.secret or not spec.host_only:
                 raise ValueError(
@@ -290,8 +294,15 @@ def get_plugin_contributions(plugin_id: str) -> dict[str, Any]:
     if not is_installation_active_and_enabled(plugin_id, row) or not _supports_contributions(row or {}):
         return empty_contributions()
     try:
-        ctx = plugin_host.context(plugin_id)
-        cfg, _ = plugin_host.effective_config(ctx)
+        try:
+            ctx = plugin_host.context(plugin_id)
+            cfg, _ = plugin_host.effective_config(ctx)
+            page = ctx.page
+        except plugin_host.PluginHostError as exc:
+            if exc.status_code != 404:
+                raise
+            cfg = {}
+            page = None
         raw = plugin_host.call_plugin(
             plugin_id,
             "contributions",
@@ -300,10 +311,15 @@ def get_plugin_contributions(plugin_id: str) -> dict[str, Any]:
             heavy=False,
             network=False,
         )
-        normalized = validate_contributions(plugin_id, raw if isinstance(raw, Mapping) else {}, page=ctx.page, skip_invalid=True)
+        normalized = validate_contributions(
+            plugin_id,
+            raw if isinstance(raw, Mapping) else {},
+            page=page,
+            skip_invalid=True,
+        )
     except Exception:
         logger.warning("Could not load contributions from plugin %s", plugin_id, exc_info=True)
-        normalized = empty_contributions()
+        return empty_contributions()
     with _LOCK:
         _CACHE[plugin_id] = normalized
     return normalized
@@ -320,10 +336,15 @@ def all_contributions() -> dict[str, dict[str, Any]]:
 
 
 def has_cached_subscribers(event_type: str) -> bool:
-    """Fast O(1) check when no live contribution-capable plugins are active."""
+    """Fast cache-only check for subscribers without spawning worker processes."""
     if event_type not in CANONICAL_EVENTS:
         return False
-    return bool(list_subscribers(event_type))
+    with _LOCK:
+        for contribs in _CACHE.values():
+            for ev in contribs.get("events") or ():
+                if ev.get("event") == event_type:
+                    return True
+    return False
 
 
 def list_subscribers(event_type: str) -> list[tuple[int, str, str]]:
@@ -352,31 +373,42 @@ def get_webhook(plugin_id: str, hook_id: str) -> dict[str, Any] | None:
     return None
 
 
-def resolve_selectable_option(slot: str, value: str) -> tuple[str, str]:
+def resolve_selectable_option(
+    slot: str, value: str
+) -> tuple[str, str]:
     """Validate a bare slug or ``<plugin_id>:<id>`` against active plugins for ``slot``."""
+    status, reason, _owner = resolve_selectable_option_owner(slot, value)
+    return (status, reason)
+
+
+def resolve_selectable_option_owner(
+    slot: str, value: str
+) -> tuple[str, str, str | None]:
+    """Like ``resolve_selectable_option``, also returning the owning plugin ID when resolved."""
     all_c = all_contributions()
     providers = [pid for pid, c in all_c.items() if slot in (c.get("selectable_options") or {})]
     if not providers:
-        return ("missing_no_plugins", "")
+        return ("missing_no_plugins", "", None)
     if ":" in value:
         target_pid, target_id = value.split(":", 1)
         opts = (all_c.get(target_pid) or {}).get("selectable_options", {}).get(slot) or []
         if any(o["id"] == target_id for o in opts):
-            return ("ok", "")
-        return ("missing_when_active", f"'{value}' is not an active option.")
+            return ("ok", "", target_pid)
+        return ("missing_when_active", f"'{value}' is not an active option.", None)
     matches = [
         pid
         for pid in providers
         if any(o["id"] == value for o in all_c[pid]["selectable_options"].get(slot) or [])
     ]
     if len(matches) == 1:
-        return ("ok", "")
+        return ("ok", "", matches[0])
     if len(matches) > 1:
         return (
             "ambiguous",
             f"'{value}' matches multiple active plugins ({', '.join(matches)}); use '<plugin_id>:{value}'.",
+            None,
         )
-    return ("missing_when_active", f"'{value}' is not an active option.")
+    return ("missing_when_active", f"'{value}' is not an active option.", None)
 
 
 def has_selectable_option(slot: str) -> tuple[bool, str]:

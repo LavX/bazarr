@@ -1668,11 +1668,20 @@ def _process_subtitle_item(
     elif action == "post_process":
         from provider_hub import host_ops
 
-        opts = options or {}
+        opts = options if isinstance(options, dict) else {}
         plugin_id = str(opts.get("plugin_id") or "").strip()
         if not plugin_id:
             return False
-        mtype, mid = _embedded_item_media(item)
+        raw_params = opts.get("params")
+        if raw_params is not None and not isinstance(raw_params, dict):
+            return False
+        if item.get("source_item_id") or item.get("sourceItemId"):
+            mtype, mid = "source", item.get("source_item_id") or item.get("sourceItemId")
+        else:
+            try:
+                mtype, mid = _embedded_item_media(item)
+            except KeyError:
+                return False
         host_ops.run_queued_plugin_job(
             plugin_id,
             "process",
@@ -1681,11 +1690,11 @@ def _process_subtitle_item(
                 "language": item.get("srt_lang") or "en",
                 "hi": bool(item.get("hi", False)),
                 "forced": bool(item.get("forced", False)),
-                "params": dict(opts.get("params") or {}),
+                "params": dict(raw_params or {}),
                 "subtitle_ref": {"language": item.get("srt_lang") or "en", "hi": bool(item.get("hi", False)), "forced": bool(item.get("forced", False))},
-                "_host_subtitle_path": item.get("srt_path"),
             },
             job_id=job_id,
+            host_subtitle_path=item.get("srt_path"),
         )
         return True
     return False
@@ -2147,44 +2156,113 @@ def mass_batch_operation(items=None, action="sync", options=None, job_id=None):
         return _process_media_action(items, action, job_id)
 
     if action in ("plugin_action", "workflow"):
-        from provider_hub import host_ops
+        from arr_instances.scope import scoped
+        from provider_hub import contributions, host_ops
 
-        opts = options or {}
+        opts = options if isinstance(options, dict) else {}
         plugin_id = str(opts.get("plugin_id") or "").strip()
+        raw_params = opts.get("params")
+        if raw_params is not None and not isinstance(raw_params, dict):
+            raise JobFailed("options.params must be an object.", retryable=False)
         if not plugin_id or not items:
             return {"queued": 0, "skipped": len(items or ()), "errors": []}
-        processed, skipped_n, errs = 0, 0, []
-        jobs_queue.update_job_progress(job_id=job_id, progress_max=len(items))
-        for idx, entry in enumerate(items, 1):
-            jobs_queue.raise_if_cancelled(job_id)
+        action_id = str(opts.get("action_id") or "").strip() or None
+        workflow_id = str(opts.get("workflow_id") or "").strip() or None
+        contribs = contributions.get_plugin_contributions(plugin_id)
+        matched_action = None
+        for bucket in ("media_actions", "subtitle_actions"):
+            for cand in contribs.get(bucket) or ():
+                if (action_id or workflow_id) and cand.get("id") == (action_id or workflow_id):
+                    matched_action = cand
+                    break
+            if matched_action is not None:
+                break
+        if matched_action is None and not workflow_id:
+            raise JobFailed(f"Unknown plugin action for '{plugin_id}'.", retryable=False)
+        op = str((matched_action or {}).get("op") or "run")
+        if op not in ("run", "process"):
+            raise JobFailed(f"Unsupported plugin action op '{op}'.", retryable=False)
+
+        expanded: list[tuple[str, int, int | None]] = []
+        skipped_n = 0
+        for entry in items:
             etype = entry.get("type")
-            mid = (
-                entry.get("sonarrEpisodeId")
-                if etype == "episode"
-                else entry.get("radarrId")
-                if etype == "movie"
-                else entry.get("sportsEventId")
-                if etype == "sports"
-                else entry.get("sourceItemId")
-                if etype == "source"
-                else None
-            )
-            if mid is None:
-                skipped_n += 1
-                continue
+            owner = entry.get("arr_instance_id")
+            if etype == "series" and entry.get("sonarrSeriesId"):
+                ep_rows = database.execute(
+                    scoped(
+                        select(TableEpisodes.sonarrEpisodeId, TableEpisodes.arr_instance_id).where(
+                            TableEpisodes.sonarrSeriesId == entry["sonarrSeriesId"]
+                        ),
+                        TableEpisodes.arr_instance_id,
+                        owner,
+                    )
+                ).all()
+                if ep_rows:
+                    expanded.extend(
+                        ("episode", er.sonarrEpisodeId, er.arr_instance_id)
+                        for er in ep_rows
+                    )
+                else:
+                    skipped_n += 1
+            elif etype == "sportsLeague" and entry.get("sportsLeagueId"):
+                ev_rows = database.execute(
+                    scoped(
+                        select(TableSportsEvents.id, TableSportsEvents.arr_instance_id).where(
+                            TableSportsEvents.league_id == entry["sportsLeagueId"]
+                        ),
+                        TableSportsEvents.arr_instance_id,
+                        owner,
+                    )
+                ).all()
+                if ev_rows:
+                    expanded.extend(
+                        ("sports", sr.id, sr.arr_instance_id)
+                        for sr in ev_rows
+                    )
+                else:
+                    skipped_n += 1
+            else:
+                mid = (
+                    entry.get("sonarrEpisodeId")
+                    if etype == "episode"
+                    else entry.get("radarrId")
+                    if etype == "movie"
+                    else entry.get("sportsEventId")
+                    if etype == "sports"
+                    else entry.get("sourceItemId")
+                    if etype == "source"
+                    else None
+                )
+                if mid is None:
+                    skipped_n += 1
+                else:
+                    expanded.append((str(etype), mid, owner))
+
+        processed, errs = 0, []
+        jobs_queue.update_job_progress(job_id=job_id, progress_max=len(expanded))
+        for idx, (etype, mid, owner) in enumerate(expanded, 1):
+            jobs_queue.raise_if_cancelled(job_id)
+            req_body: dict = {
+                "target": {"media_type": etype, "id": mid, "arr_instance_id": owner},
+                "action_id": action_id,
+                "workflow_id": workflow_id or (action_id if op == "run" else None),
+                "mode": "manual",
+                "target_language": opts.get("target_language"),
+                "params": dict(raw_params or {}),
+                "write": True,
+            }
+            if op == "process" and opts.get("language"):
+                req_body["subtitle_ref"] = {
+                    "language": str(opts["language"]),
+                    "hi": bool(opts.get("hi", False)),
+                    "forced": bool(opts.get("forced", False)),
+                }
             try:
                 host_ops.run_queued_plugin_job(
                     plugin_id,
-                    "run",
-                    {
-                        "target": {"media_type": etype, "id": mid, "arr_instance_id": entry.get("arr_instance_id")},
-                        "action_id": opts.get("action_id"),
-                        "workflow_id": opts.get("workflow_id") or opts.get("action_id"),
-                        "mode": "manual",
-                        "target_language": opts.get("target_language"),
-                        "params": dict(opts.get("params") or {}),
-                        "write": True,
-                    },
+                    op,
+                    req_body,
                     job_id=job_id,
                 )
                 processed += 1

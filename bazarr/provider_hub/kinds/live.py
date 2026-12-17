@@ -10,6 +10,7 @@ attributes instead of duplicating lifecycle boilerplate.
 from __future__ import annotations
 
 import logging
+import threading
 from typing import Any, Mapping, Sequence
 
 from . import ATTACH_LIVE, DETACH_LIVE, Kind
@@ -27,19 +28,30 @@ def _emit_settings_update(noun: str) -> None:
         logger.debug("Could not emit settings refresh event for %s change", noun)
 
 
-def _refresh_contributions(plugin_id: str | None = None) -> None:
+def _refresh_contributions(plugin_id: str | None = None, *, async_scheduler: bool = False) -> None:
     try:
         from .. import contributions
 
         contributions.invalidate(plugin_id)
     except Exception:
         logger.debug("Could not invalidate plugin contribution cache", exc_info=True)
-    try:
-        from ..hooks import scheduler as plugin_scheduler
 
-        plugin_scheduler.refresh()
-    except Exception:
-        logger.warning("Could not refresh plugin scheduled tasks", exc_info=True)
+    def _run_refresh() -> None:
+        try:
+            from ..hooks import scheduler as plugin_scheduler
+
+            plugin_scheduler.refresh()
+        except Exception:
+            logger.warning("Could not refresh plugin scheduled tasks", exc_info=True)
+
+    if async_scheduler:
+        threading.Thread(
+            target=_run_refresh,
+            name="bazarr-plugin-sched-refresh",
+            daemon=True,
+        ).start()
+    else:
+        _run_refresh()
 
 
 class LiveWorkerKind(Kind):
@@ -191,7 +203,7 @@ class LiveWorkerKind(Kind):
         plugin_id = str(installation.get("provider_id") or "")
         if plugin_id:
             plugin_host.plugin_changed(plugin_id)
-            _refresh_contributions(plugin_id)
+            _refresh_contributions(plugin_id, async_scheduler=True)
         _emit_settings_update(self.noun)
         return True
 

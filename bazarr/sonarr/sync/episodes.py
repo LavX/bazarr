@@ -100,6 +100,7 @@ def sync_episodes(
     episodes_data=None,
     arr_instance_id=None,
     arr_client=None,
+    initial_empty_instance=None,
 ):
     """Sync one series' episodes between Sonarr and the local DB.
 
@@ -154,16 +155,17 @@ def sync_episodes(
             )
             return SYNC_SKIPPED_UNREADABLE_EPISODE_FILES
 
-    initial_empty_instance = (
-        database.execute(
-            scoped(
-                select(TableEpisodes.id).limit(1),
-                TableEpisodes.arr_instance_id,
-                arr_instance_id,
-            )
-        ).first()
-        is None
-    )
+    if initial_empty_instance is None:
+        initial_empty_instance = (
+            database.execute(
+                scoped(
+                    select(TableEpisodes.id).limit(1),
+                    TableEpisodes.arr_instance_id,
+                    arr_instance_id,
+                )
+            ).first()
+            is None
+        )
     imported_episodes_for_plugins = []
     current_episodes_in_db_row_as_dict = {
         row.sonarrEpisodeId: {

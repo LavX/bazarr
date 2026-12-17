@@ -1,4 +1,6 @@
 /* eslint-disable camelcase -- API fixtures use backend field names */
+import { forwardRef, useEffect, useImperativeHandle } from "react";
+import { createMemoryRouter, RouterProvider } from "react-router";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { describe, expect, it, vi } from "vitest";
@@ -6,15 +8,55 @@ import { pluginActionsQueryKey } from "@/apis/hooks/pluginTools";
 import queryClient from "@/apis/queries";
 import type { PluginSubtitleAction } from "@/apis/raw/pluginTools";
 import PluginPreviewDiffModal from "@/components/modals/PluginPreviewDiffModal";
+import type { DetailPaneHandle } from "@/pages/SubtitleEditor/DetailPane";
 import {
   createInitialDocumentState,
   createReplaceCues,
   subtitleDocumentReducer,
 } from "@/pages/SubtitleEditor/document";
+import EditorPage from "@/pages/SubtitleEditor/EditorPage";
 import EditorToolbar from "@/pages/SubtitleEditor/EditorToolbar";
-import { customRender, screen, waitFor, within } from "@/tests";
+import type { Cue } from "@/pages/SubtitleEditor/types";
+import { AllProviders } from "@/providers";
+import { customRender, rawRender, screen, waitFor, within } from "@/tests";
 import server from "@/tests/mocks/node";
 import { openSelect } from "@/tests/select";
+
+let mockUncommittedText: string | null = null;
+
+vi.mock("@/pages/SubtitleEditor/VideoPreview", () => ({
+  default: () => null,
+}));
+vi.mock("@/pages/SubtitleEditor/WaveformTimeline", () => ({
+  default: () => null,
+}));
+vi.mock("@/pages/SubtitleEditor/DetailPane", () => ({
+  default: forwardRef<DetailPaneHandle, { cue: Cue | null }>(
+    function MockDetailPane({ cue }, ref) {
+      const cueText = cue?.text ?? "";
+      useEffect(() => {
+        if (mockUncommittedText !== null && cueText === mockUncommittedText) {
+          mockUncommittedText = null;
+        }
+      }, [cueText]);
+      useImperativeHandle(
+        ref,
+        () => ({
+          focus: () => undefined,
+          flushFocusedTiming: () => undefined,
+          getUncommittedText: () =>
+            cue &&
+            mockUncommittedText !== null &&
+            mockUncommittedText !== cue.text
+              ? mockUncommittedText
+              : null,
+        }),
+        [cue],
+      );
+      return <output aria-label="Selected cue text">{cueText}</output>;
+    },
+  ),
+}));
 
 const PREVIEW_ACTION: PluginSubtitleAction = {
   plugin_id: "acme_tool",
@@ -289,5 +331,119 @@ describe("EditorToolbar preview plugin actions and undoable replacement", () => 
 
     state = subtitleDocumentReducer(state, { type: "REDO" });
     expect(state.cues).toEqual(replaced);
+  });
+
+  it("commits uncommitted DetailPane text before replacing cues so Undo restores it", async () => {
+    const user = userEvent.setup();
+    const previewRequests: { content: string }[] = [];
+    const savedRequests: unknown[] = [];
+    mockUncommittedText = "Uncommitted draft";
+
+    server.use(
+      http.get("/api/editor/subtitles", () =>
+        HttpResponse.json({ subtitles: [{ language: "en", format: "srt" }] }),
+      ),
+      http.get("/api/system/languages", () =>
+        HttpResponse.json([{ code2: "en", name: "English", enabled: true }]),
+      ),
+      http.get("/api/system/jobs", () => HttpResponse.json({ data: [] })),
+      http.get("/api/system/status", () => HttpResponse.json({ data: {} })),
+      http.get("/api/sources/items/42/subtitles/en/content", () =>
+        HttpResponse.json(
+          {
+            content: "1\n00:00:01,000 --> 00:00:02,000\nOriginal en\n",
+            format: "srt",
+            encoding: "utf-8",
+            language: "en",
+            mediaTitle: "Local film",
+            mediaId: 42,
+            exists: true,
+          },
+          { headers: { ETag: '"en-v1"' } },
+        ),
+      ),
+      http.put(
+        "/api/sources/items/42/subtitles/en/content",
+        async ({ request }) => {
+          savedRequests.push(await request.json());
+          return new HttpResponse(null, { status: 204 });
+        },
+      ),
+      http.get("/api/subtitles/plugin-actions", () =>
+        HttpResponse.json({
+          subtitle_actions: [
+            { ...PREVIEW_ACTION, media_types: ["source"], profiles: [] },
+          ],
+          media_actions: [],
+          selectable_options: {},
+          has_workflow_provider: false,
+        }),
+      ),
+      http.post("/api/subtitles/plugin-action/preview", async ({ request }) => {
+        previewRequests.push((await request.json()) as { content: string });
+        return HttpResponse.json({
+          content: "1\n00:00:01,000 --> 00:00:02,000\nPolished en\n",
+          summary: "Polished 1 cue",
+          diff: [
+            {
+              index: 1,
+              before: "Uncommitted draft",
+              after: "Polished en",
+            },
+          ],
+        });
+      }),
+    );
+
+    const router = createMemoryRouter(
+      [
+        {
+          path: "/subtitles/edit/:mediaType/:mediaId/:language",
+          element: <EditorPage />,
+        },
+      ],
+      { initialEntries: ["/subtitles/edit/source/42/en"] },
+    );
+    rawRender(
+      <AllProviders>
+        <RouterProvider router={router} />
+      </AllProviders>,
+    );
+
+    const selectedCue = await screen.findByRole("status", {
+      name: "Selected cue text",
+    });
+    expect(selectedCue).toHaveTextContent("Original en");
+
+    await user.click(
+      await screen.findByRole("button", { name: "Plugin Tools" }),
+    );
+    await user.click(
+      await screen.findByRole("menuitem", { name: "Tidy Text" }),
+    );
+    const dialog = await screen.findByRole("dialog", { name: "Tidy Text" });
+    await user.click(
+      within(dialog).getByRole("button", { name: "Run Preview" }),
+    );
+    await waitFor(() => expect(previewRequests).toHaveLength(1));
+    expect(previewRequests[0].content).toContain("Uncommitted draft");
+
+    const accept = await within(dialog).findByRole("button", {
+      name: "Accept",
+    });
+    await waitFor(() => expect(accept).toBeEnabled());
+    await user.click(accept);
+
+    await waitFor(() => expect(selectedCue).toHaveTextContent("Polished en"));
+    mockUncommittedText = null;
+    expect(savedRequests).toHaveLength(0);
+
+    await user.click(screen.getByRole("button", { name: "Undo" }));
+    await waitFor(() =>
+      expect(selectedCue).toHaveTextContent("Uncommitted draft"),
+    );
+
+    await user.click(screen.getByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(selectedCue).toHaveTextContent("Original en"));
   });
 });

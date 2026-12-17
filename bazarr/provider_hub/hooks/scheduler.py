@@ -159,6 +159,12 @@ def _trigger_signature(trigger: Any) -> tuple[Any, ...]:
     return (type(trigger).__name__, str(trigger))
 
 
+def _jobs_queue():
+    from app.jobs_queue import jobs_queue
+
+    return jobs_queue
+
+
 def run_plugin_task(
     plugin_id: str,
     task_id: str,
@@ -168,15 +174,17 @@ def run_plugin_task(
     wait_for_completion: bool = True,
 ) -> Any:
     """Execute one plugin-declared task on ``JobsQueue``."""
-    from app.jobs_queue import JobCancelled, JobFailed, jobs_queue
-
+    # Keep zero local bindings before add_job_from_function because it inspects
+    # caller_frame.f_locals and binds every local against this function signature.
     if not job_id:
-        jobs_queue.add_job_from_function(
+        _jobs_queue().add_job_from_function(
             task_name or f"Plugin task: {plugin_id}/{task_id}",
             is_progress=True,
             wait_for_completion=wait_for_completion,
         )
         return None
+
+    from app.jobs_queue import JobCancelled, JobFailed, jobs_queue
 
     row = plugin_host.installation(plugin_id)
     if not is_installation_active_and_enabled(plugin_id, row):
@@ -187,7 +195,7 @@ def run_plugin_task(
     manifest = row.get("manifest") if isinstance(row, Mapping) else {}
     perms = manifest.get("permissions") if isinstance(manifest, Mapping) else ()
     allow_network = isinstance(perms, list) and "network" in perms
-    call_secrets = plugin_host._secrets_for(ctx, "on_task", secrets)
+    call_secrets = plugin_host._secrets_for(ctx, cfg, secrets)
 
     def _on_progress(event: dict[str, Any]) -> None:
         if not isinstance(event, Mapping):
@@ -197,10 +205,12 @@ def run_plugin_task(
         kwargs: dict[str, Any] = {}
         if msg:
             kwargs["progress_message"] = msg
-        if isinstance(data.get("value"), int):
-            kwargs["progress_value"] = data["value"]
-        if isinstance(data.get("max"), int):
-            kwargs["progress_max"] = data["max"]
+        raw_done = data.get("done") if "done" in data else data.get("value")
+        raw_total = data.get("total") if "total" in data else data.get("max")
+        if isinstance(raw_done, int) and not isinstance(raw_done, bool):
+            kwargs["progress_value"] = raw_done
+        if isinstance(raw_total, int) and not isinstance(raw_total, bool):
+            kwargs["progress_max"] = raw_total
         if kwargs:
             try:
                 jobs_queue.update_job_progress(job_id=job_id, **kwargs)
@@ -230,7 +240,7 @@ def run_plugin_task(
         )
     except plugin_host.PluginHostError as exc:
         if exc.code == "cancelled":
-            raise JobCancelled(job_id) from exc
+            raise JobCancelled("Cancelled", job_id=job_id) from exc
         raise JobFailed(exc.message, retryable=False) from exc
 
 
