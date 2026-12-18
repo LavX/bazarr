@@ -198,6 +198,26 @@ def _list_entries(plain: str) -> list[str]:
     )
 
 
+def _plugin_declares_backend_types(plugin_id: str) -> bool:
+    """True when the active translator plugin manifest defines ``settings.backend_types``."""
+    try:
+        from provider_hub.capabilities import live_row
+
+        row = live_row(plugin_id)
+    except Exception:
+        return False
+    if not isinstance(row, dict):
+        return False
+    manifest = row.get("manifest")
+    settings_block = manifest.get("settings") if isinstance(manifest, dict) else None
+    backend_types = (
+        settings_block.get("backend_types")
+        if isinstance(settings_block, dict)
+        else None
+    )
+    return isinstance(backend_types, dict) and bool(backend_types)
+
+
 def default_plugin_active(plugin_id: str) -> bool:
     """True when the plugin is installed with a running release and is switched on."""
     from provider_hub import state as hub_state
@@ -319,7 +339,11 @@ class TranslatorStore:
         if not self._plugin_active(instance.plugin_id):
             return False
         connections = self.list_connections(instance.id)
-        if instance.plugin_id == OFFICIAL_ENGINE_PLUGIN_ID or connections:
+        if (
+            instance.plugin_id == OFFICIAL_ENGINE_PLUGIN_ID
+            or connections
+            or _plugin_declares_backend_types(instance.plugin_id)
+        ):
             return any(self.connection_usable(connection) for connection in connections)
         return True
 

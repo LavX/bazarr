@@ -3095,3 +3095,28 @@ class TestLiveWorkflowRegressions:
         assert dest == str(srt)
         assert srt.read_bytes() == b"new"
         assert stat.S_IMODE(os.stat(srt).st_mode) == 0o644
+
+    def test_third_party_multi_backend_translator_requires_usable_connection(
+        self, monkeypatch
+    ):
+        from provider_hub import capabilities
+        from subtitles.tools.translate.runtime.store import TranslatorStore
+
+        rows = {
+            "custom_ai": {"manifest": {"settings": {"backend_types": {"openai": {}}}}},
+            "simple_mt": {"manifest": {}},
+        }
+        monkeypatch.setattr(capabilities, "live_row", lambda pid: rows.get(pid))
+        store = object.__new__(TranslatorStore)
+        store._plugin_active = lambda pid: True
+        store.list_connections = lambda iid: []
+        store.connection_usable = lambda conn: True
+
+        custom = SimpleNamespace(
+            id=1, plugin_id="custom_ai", enabled=True, awaiting_secrets=False
+        )
+        simple = SimpleNamespace(
+            id=2, plugin_id="simple_mt", enabled=True, awaiting_secrets=False
+        )
+        assert store.instance_configured(custom) is False
+        assert store.instance_configured(simple) is True
