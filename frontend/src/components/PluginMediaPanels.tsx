@@ -14,6 +14,7 @@ import {
   extractPluginErrorMessage,
   type PluginIframeMessageContext,
   PluginIframePanel,
+  resolvePluginUiUrl,
 } from "@/components/PluginIframePanel";
 import styles from "./PluginMediaPanels.module.scss";
 
@@ -79,7 +80,8 @@ const MediaPanelSection: FunctionComponent<MediaPanelSectionProps> = ({
 
   const label = panel.label || panel.plugin_id;
   const initData = useMemo(() => ({ name: label }), [label]);
-  const frameKey = `${panel.plugin_id}:${target.media_type}:${target.entity ?? ""}:${target.id}:${target.arr_instance_id ?? ""}`;
+  const resolvedUrl = resolvePluginUiUrl(panel.url, panel.version ?? null);
+  const frameKey = `${panel.plugin_id}:${resolvedUrl}:${target.media_type}:${target.entity ?? ""}:${target.id}:${target.arr_instance_id ?? ""}`;
 
   return (
     <section

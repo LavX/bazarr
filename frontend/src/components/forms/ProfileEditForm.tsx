@@ -220,14 +220,39 @@ function formatOptionSlotLabel(slot: string): string {
     .join(" ");
 }
 
+const RESERVED_SLOT_KEYS = new Set(["constructor", "__proto__", "prototype"]);
+const hasOwn = Object.prototype.hasOwnProperty;
+
+function isSafeSlotKey(slot: string): boolean {
+  return slot.length > 0 && !RESERVED_SLOT_KEYS.has(slot);
+}
+
+function getOwnSlotValue<T>(
+  record: Record<string, T> | null | undefined,
+  slot: string,
+): T | undefined {
+  if (
+    !isSafeSlotKey(slot) ||
+    !record ||
+    typeof record !== "object" ||
+    Array.isArray(record)
+  ) {
+    return undefined;
+  }
+  return hasOwn.call(record, slot) ? record[slot] : undefined;
+}
+
 function normalizePluginOptions(
   raw: Record<string, string> | null | undefined,
 ): Record<string, string> {
   const out: Record<string, string> = {};
-  if (!raw || typeof raw !== "object") {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
     return out;
   }
   for (const [key, value] of Object.entries(raw)) {
+    if (!isSafeSlotKey(key)) {
+      continue;
+    }
     const trimmed = typeof value === "string" ? value.trim() : "";
     if (trimmed) {
       out[key] = trimmed;
@@ -362,23 +387,31 @@ const ProfileEditForm: FunctionComponent<Props> = ({
 
   const selectableOptions = pluginActions.data?.selectable_options;
   const optionSlotsMeta = pluginActions.data?.option_slots;
-  const currentPluginOptions = useMemo(
-    () => form.values.plugin_options ?? {},
-    [form.values.plugin_options],
-  );
+  const currentPluginOptions = useMemo(() => {
+    const raw = form.values.plugin_options;
+    return raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
+  }, [form.values.plugin_options]);
 
   const optionSlotKeys = useMemo(() => {
     const keys = new Set<string>();
-    for (const [slot, items] of Object.entries(selectableOptions ?? {})) {
-      if (Array.isArray(items) && items.length > 0) {
-        keys.add(slot);
+    if (
+      selectableOptions &&
+      typeof selectableOptions === "object" &&
+      !Array.isArray(selectableOptions)
+    ) {
+      for (const [slot, items] of Object.entries(selectableOptions)) {
+        if (isSafeSlotKey(slot) && Array.isArray(items) && items.length > 0) {
+          keys.add(slot);
+        }
       }
     }
     for (const slot of Object.keys(initialPluginOptions)) {
-      keys.add(slot);
+      if (isSafeSlotKey(slot)) {
+        keys.add(slot);
+      }
     }
     for (const [slot, value] of Object.entries(currentPluginOptions)) {
-      if (typeof value === "string" && value.trim()) {
+      if (isSafeSlotKey(slot) && typeof value === "string" && value.trim()) {
         keys.add(slot);
       }
     }
@@ -710,13 +743,21 @@ const ProfileEditForm: FunctionComponent<Props> = ({
           <Stack gap="xs">
             <Divider label="Plugin options (optional)" labelPosition="left" />
             {optionSlotKeys.map((slot) => {
-              const meta = optionSlotsMeta?.[slot];
-              const label = meta?.label?.trim() || formatOptionSlotLabel(slot);
-              const description = meta?.description?.trim() || undefined;
+              const meta = getOwnSlotValue(optionSlotsMeta, slot);
+              const label =
+                typeof meta?.label === "string" && meta.label.trim()
+                  ? meta.label.trim()
+                  : formatOptionSlotLabel(slot);
+              const description =
+                typeof meta?.description === "string" && meta.description.trim()
+                  ? meta.description.trim()
+                  : undefined;
+              const rawValue = getOwnSlotValue(currentPluginOptions, slot);
               const currentValue =
-                (currentPluginOptions[slot] ?? "").trim() || null;
+                typeof rawValue === "string" ? rawValue.trim() || null : null;
+              const rawOptions = getOwnSlotValue(selectableOptions, slot);
               const selectData = buildOptionSlotData(
-                selectableOptions?.[slot] ?? [],
+                Array.isArray(rawOptions) ? rawOptions : [],
                 currentValue,
                 pluginActions.isFetched,
               );
@@ -737,8 +778,13 @@ const ProfileEditForm: FunctionComponent<Props> = ({
                     data={selectData}
                     value={currentValue}
                     onChange={(next) => {
-                      const updated = { ...currentPluginOptions };
-                      const trimmed = (next ?? "").trim();
+                      if (!isSafeSlotKey(slot)) {
+                        return;
+                      }
+                      const updated =
+                        normalizePluginOptions(currentPluginOptions);
+                      const trimmed =
+                        typeof next === "string" ? next.trim() : "";
                       if (trimmed) {
                         updated[slot] = trimmed;
                       } else {

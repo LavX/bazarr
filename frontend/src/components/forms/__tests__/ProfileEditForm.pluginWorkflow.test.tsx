@@ -291,4 +291,109 @@ describe("ProfileEditForm generic plugin options", () => {
       }),
     );
   });
+
+  it("ignores reserved prototype slot keys and guards inherited Object.prototype lookups", async () => {
+    const user = userEvent.setup();
+    const onComplete = vi.fn();
+    const rawSelectable = JSON.parse(
+      JSON.stringify({
+        constructor: [
+          {
+            plugin_id: "runner_a",
+            id: "bad",
+            label: "Bad Constructor",
+            description: "",
+          },
+        ],
+        prototype: [
+          {
+            plugin_id: "runner_a",
+            id: "bad_proto",
+            label: "Bad Prototype",
+            description: "",
+          },
+        ],
+        toString: [
+          {
+            plugin_id: "runner_a",
+            id: "safe_fmt",
+            label: "Safe Format",
+            description: "",
+          },
+        ],
+      }).replace(
+        "{",
+        '{"__proto__":[{"plugin_id":"runner_a","id":"bad_dunder","label":"Bad Dunder","description":""}],',
+      ),
+    ) as Record<string, PluginSelectableOption[]>;
+    const rawSaved = JSON.parse(
+      '{"constructor":"evil","prototype":"evil","__proto__":"evil","safe_slot":"kept"}',
+    ) as Record<string, string>;
+
+    mockStatusAndActions({
+      selectableOptions: rawSelectable,
+      optionSlots: {},
+    });
+
+    // Unset plugin_options with a contributed `constructor` slot must not crash.
+    const { unmount } = customRender(
+      <ProfileEditForm languages={LANGUAGES} profile={makeProfile()} />,
+    );
+    await waitForActionsLoaded();
+    expect(
+      screen.queryByRole("combobox", { name: /constructor/i }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("combobox", { name: "ToString" }),
+    ).toBeInTheDocument();
+    unmount();
+
+    customRender(
+      <ProfileEditForm
+        languages={LANGUAGES}
+        profile={makeProfile({ plugin_options: rawSaved })}
+        onComplete={onComplete}
+      />,
+    );
+    await waitForActionsLoaded();
+
+    expect(
+      screen.queryByRole("combobox", { name: /constructor/i }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("combobox", { name: /prototype/i }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("combobox", { name: /proto/i }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("combobox", { name: "ToString" }),
+    ).toBeInTheDocument();
+    expect(
+      await screen.findByDisplayValue("kept (unavailable)"),
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(onComplete).toHaveBeenCalledTimes(1);
+    const submitted = onComplete.mock.calls[0][0] as Language.Profile;
+    expect(submitted.plugin_options).toEqual({ safe_slot: "kept" });
+    expect(
+      Object.prototype.hasOwnProperty.call(
+        submitted.plugin_options,
+        "constructor",
+      ),
+    ).toBe(false);
+    expect(
+      Object.prototype.hasOwnProperty.call(
+        submitted.plugin_options,
+        "prototype",
+      ),
+    ).toBe(false);
+    expect(
+      Object.prototype.hasOwnProperty.call(
+        submitted.plugin_options,
+        "__proto__",
+      ),
+    ).toBe(false);
+  });
 });

@@ -17,7 +17,10 @@ import { usePluginInstallation } from "@/apis/hooks/plugins";
 import { usePluginSettings } from "@/apis/hooks/pluginSettings";
 import { useAppTitle } from "@/apis/hooks/site";
 import { SUBTITLE_PROVIDER_KIND } from "@/apis/raw/plugins";
-import { extractPluginErrorCode } from "@/components/PluginIframePanel";
+import {
+  extractPluginErrorCode,
+  resolvePluginUiUrl,
+} from "@/components/PluginIframePanel";
 import { PluginSettingsForm } from "./PluginSettingsForm";
 import { PluginSettingsPanel } from "./PluginSettingsPanel";
 import { errorStatus } from "./schema";
@@ -189,9 +192,13 @@ const PluginSettingsView: FunctionComponent<PluginSettingsViewProps> = ({
       </Alert>
     );
   } else if (data?.ui_settings_panel) {
+    const panelSrc = resolvePluginUiUrl(
+      data.ui_settings_panel.url,
+      data.version,
+    );
     body = (
       <PluginSettingsPanel
-        key={pluginId}
+        key={`${pluginId}:${panelSrc}`}
         pluginId={pluginId}
         data={data}
         panel={data.ui_settings_panel}

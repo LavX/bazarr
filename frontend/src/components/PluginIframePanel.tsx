@@ -1,13 +1,21 @@
 import {
   CSSProperties,
   FunctionComponent,
+  SyntheticEvent,
   useCallback,
   useEffect,
   useMemo,
   useRef,
   useState,
 } from "react";
-import { Alert, Box, useComputedColorScheme } from "@mantine/core";
+import {
+  Alert,
+  Box,
+  Button,
+  Stack,
+  Text,
+  useComputedColorScheme,
+} from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import {
   notificationColor,
@@ -211,7 +219,10 @@ function buildTheme(colorScheme: "light" | "dark"): PluginIframeTheme {
   return { colorScheme, vars, tokens };
 }
 
-function resolveUiUrl(url: string, version: string | null | undefined): string {
+export function resolvePluginUiUrl(
+  url: string,
+  version: string | null | undefined,
+): string {
   if (!url.startsWith("/api/plugins/") || url.includes("\\")) {
     return "about:blank";
   }
@@ -364,16 +375,22 @@ export const PluginIframePanel: FunctionComponent<PluginIframePanelProps> = ({
   onMessage,
 }) => {
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
-  const readyRef = useRef(false);
+  const handshakeDoneRef = useRef(false);
   const loadCountRef = useRef(0);
   const channelSeveredRef = useRef(false);
+  const generationRef = useRef(0);
+  const portRef = useRef<MessagePort | null>(null);
   const toastTimestampsRef = useRef<number[]>([]);
   const [dirty, setDirty] = useState(false);
   const [channelSevered, setChannelSevered] = useState(false);
+  const [reloadNonce, setReloadNonce] = useState(0);
 
   const colorScheme = useComputedColorScheme("dark");
   const theme = useMemo(() => buildTheme(colorScheme), [colorScheme]);
-  const iframeSrc = useMemo(() => resolveUiUrl(url, version), [url, version]);
+  const iframeSrc = useMemo(
+    () => resolvePluginUiUrl(url, version),
+    [url, version],
+  );
 
   const latestRef = useRef({
     title,
@@ -392,19 +409,54 @@ export const PluginIframePanel: FunctionComponent<PluginIframePanelProps> = ({
     onMessage,
   };
 
+  const closePort = useCallback(() => {
+    const port = portRef.current;
+    if (port) {
+      port.onmessage = null;
+      port.close();
+      portRef.current = null;
+    }
+  }, []);
+
+  const severChannel = useCallback(() => {
+    if (channelSeveredRef.current) {
+      return;
+    }
+    channelSeveredRef.current = true;
+    handshakeDoneRef.current = false;
+    generationRef.current += 1;
+    closePort();
+    setDirty(false);
+    setChannelSevered(true);
+  }, [closePort]);
+
+  const handleReload = useCallback(() => {
+    closePort();
+    generationRef.current += 1;
+    handshakeDoneRef.current = false;
+    channelSeveredRef.current = false;
+    loadCountRef.current = 0;
+    setDirty(false);
+    setChannelSevered(false);
+    setReloadNonce((count) => count + 1);
+  }, [closePort]);
+
   useEffect(() => {
     toastTimestampsRef.current = [];
   }, [pluginId]);
 
-  const handleLoad = useCallback(() => {
-    loadCountRef.current += 1;
-    if (loadCountRef.current > 1) {
-      channelSeveredRef.current = true;
-      readyRef.current = false;
-      setDirty(false);
-      setChannelSevered(true);
-    }
-  }, []);
+  const handleLoad = useCallback(
+    (event: SyntheticEvent<HTMLIFrameElement>) => {
+      if (event.currentTarget !== iframeRef.current) {
+        return;
+      }
+      loadCountRef.current += 1;
+      if (loadCountRef.current > 1) {
+        severChannel();
+      }
+    },
+    [severChannel],
+  );
 
   useEffect(() => {
     if (!allowDirty || !dirty) {
@@ -418,38 +470,30 @@ export const PluginIframePanel: FunctionComponent<PluginIframePanelProps> = ({
   }, [allowDirty, dirty]);
 
   useEffect(() => {
-    readyRef.current = false;
+    closePort();
+    const generation = generationRef.current + 1;
+    generationRef.current = generation;
+    handshakeDoneRef.current = false;
     loadCountRef.current = 0;
     channelSeveredRef.current = false;
     setDirty(false);
     setChannelSevered(false);
 
-    const handleMessage = (event: MessageEvent) => {
-      if (channelSeveredRef.current) {
+    const handlePortMessage = (port: MessagePort, portEvent: MessageEvent) => {
+      if (
+        channelSeveredRef.current ||
+        !handshakeDoneRef.current ||
+        generation !== generationRef.current ||
+        portRef.current !== port
+      ) {
         return;
       }
-      const source = iframeRef.current?.contentWindow;
-      if (!source || event.source !== source) {
-        return;
-      }
-      const record = asRecord(event.data);
+      const record = asRecord(portEvent.data);
       const type = record.type;
-      const current = latestRef.current;
-
       if (type === "bazarr:plugin-ui-ready") {
-        readyRef.current = true;
-        source.postMessage(
-          buildInitPayload(
-            pluginId,
-            panelKind,
-            current.theme,
-            current.initData,
-            current.target,
-          ),
-          "*",
-        );
         return;
       }
+      const current = latestRef.current;
 
       if (type === "bazarr:plugin-dirty") {
         if (current.allowDirty) {
@@ -508,22 +552,26 @@ export const PluginIframePanel: FunctionComponent<PluginIframePanelProps> = ({
 
       const id = record.id;
       const validId = typeof id === "string" || typeof id === "number";
+      const isCurrentChannel = () =>
+        !channelSeveredRef.current &&
+        handshakeDoneRef.current &&
+        generation === generationRef.current &&
+        portRef.current === port;
       const reply: PluginIframeReply = (replyId, ok, result, error, code) => {
-        if (
-          !channelSeveredRef.current &&
-          iframeRef.current?.contentWindow === source
-        ) {
-          source.postMessage(
-            {
-              type: "bazarr:plugin-rpc-result",
-              id: replyId,
-              ok,
-              data: result,
-              error,
-              ...(!ok && code ? { code } : {}),
-            },
-            "*",
-          );
+        if (isCurrentChannel()) {
+          port.postMessage({
+            type: "bazarr:plugin-rpc-result",
+            id: replyId,
+            ok,
+            data: result,
+            error,
+            ...(!ok && code ? { code } : {}),
+          });
+        }
+      };
+      const setDirtyIfCurrent = (nextDirty: boolean) => {
+        if (isCurrentChannel() && latestRef.current.allowDirty) {
+          setDirty(nextDirty);
         }
       };
 
@@ -533,20 +581,73 @@ export const PluginIframePanel: FunctionComponent<PluginIframePanelProps> = ({
         id,
         validId,
         reply,
-        setDirty,
+        setDirty: setDirtyIfCurrent,
       });
     };
 
-    window.addEventListener("message", handleMessage);
-    return () => window.removeEventListener("message", handleMessage);
-  }, [pluginId, panelKind, iframeSrc]);
+    const handleWindowMessage = (event: MessageEvent) => {
+      if (
+        channelSeveredRef.current ||
+        generation !== generationRef.current ||
+        iframeSrc === "about:blank"
+      ) {
+        return;
+      }
+      const source = iframeRef.current?.contentWindow;
+      if (!source || event.source !== source) {
+        return;
+      }
+      const record = asRecord(event.data);
+      if (record.type !== "bazarr:plugin-ui-ready") {
+        return;
+      }
+      if (handshakeDoneRef.current) {
+        severChannel();
+        return;
+      }
+      handshakeDoneRef.current = true;
+      const channel = new MessageChannel();
+      const port = channel.port1;
+      portRef.current = port;
+      port.onmessage = (portEvent) => handlePortMessage(port, portEvent);
+      port.start();
+      const current = latestRef.current;
+      try {
+        source.postMessage(
+          buildInitPayload(
+            pluginId,
+            panelKind,
+            current.theme,
+            current.initData,
+            current.target,
+          ),
+          "*",
+          [channel.port2],
+        );
+      } catch {
+        severChannel();
+      }
+    };
+
+    window.addEventListener("message", handleWindowMessage);
+    return () => {
+      window.removeEventListener("message", handleWindowMessage);
+      generationRef.current += 1;
+      handshakeDoneRef.current = false;
+      loadCountRef.current = 0;
+      closePort();
+    };
+  }, [pluginId, panelKind, iframeSrc, reloadNonce, closePort, severChannel]);
 
   useEffect(() => {
-    if (!readyRef.current || channelSeveredRef.current) return;
-    iframeRef.current?.contentWindow?.postMessage(
-      { type: "bazarr:plugin-theme", theme },
-      "*",
-    );
+    if (
+      !handshakeDoneRef.current ||
+      channelSeveredRef.current ||
+      !portRef.current
+    ) {
+      return;
+    }
+    portRef.current.postMessage({ type: "bazarr:plugin-theme", theme });
   }, [theme]);
 
   return (
@@ -564,12 +665,20 @@ export const PluginIframePanel: FunctionComponent<PluginIframePanelProps> = ({
           m="md"
           style={{ border: "1px solid var(--bz-border-card)" }}
         >
-          This plugin panel navigated away from its initial page, so
-          communication with Bazarr+ was closed.
+          <Stack gap="xs" align="flex-start">
+            <Text size="sm">
+              This plugin panel reloaded or navigated away from its initial
+              page, so communication with Bazarr+ was closed.
+            </Text>
+            <Button size="xs" variant="light" onClick={handleReload}>
+              Reload panel
+            </Button>
+          </Stack>
         </Alert>
       ) : (
         // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- onLoad detects iframe navigation after initial load.
         <iframe
+          key={`${iframeSrc}:${reloadNonce}`}
           ref={iframeRef}
           title={title}
           src={iframeSrc}

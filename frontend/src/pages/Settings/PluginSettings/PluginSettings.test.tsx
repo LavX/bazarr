@@ -1840,103 +1840,148 @@ describe("Schema-driven plugin settings", () => {
     );
 
     const received: unknown[] = [];
+    const portMessages: unknown[] = [];
+    let port: MessagePort | null = null;
     const fakeWindow = {
-      postMessage: (msg: unknown) => received.push(msg),
+      postMessage: (
+        msg: unknown,
+        _origin?: string,
+        transfer?: Transferable[],
+      ) => {
+        received.push(msg);
+        const transferred = Array.isArray(transfer) ? transfer[0] : undefined;
+        if (
+          transferred &&
+          "onmessage" in transferred &&
+          "postMessage" in transferred
+        ) {
+          port = transferred as MessagePort;
+          port.onmessage = (event: MessageEvent) => {
+            portMessages.push(event.data);
+          };
+          port.start();
+        }
+      },
     } as unknown as Window;
     Object.defineProperty(iframe, "contentWindow", { value: fakeWindow });
 
-    // Ignore foreign event.source.
-    window.dispatchEvent(
-      new MessageEvent("message", {
-        data: { type: "bazarr:plugin-ui-ready" },
-        source: window,
-      }),
-    );
-    expect(received).toHaveLength(0);
-
-    // Ready -> init (without secret values).
-    window.dispatchEvent(
-      new MessageEvent("message", {
-        data: { type: "bazarr:plugin-ui-ready" },
-        source: fakeWindow,
-      }),
-    );
-    expect(received[0]).toMatchObject({
-      type: "bazarr:plugin-init",
-      protocolVersion: 1,
-      sdkVersion: "0.3.0",
-      pluginId: PLUGIN,
-      panelKind: "settings",
-      trusted: true,
-      config: { items_json: "[]" },
-      secretsConfigured: { webhook_secret: true },
-      theme: {
-        colorScheme: expect.stringMatching(/^(light|dark)$/),
-        vars: expect.objectContaining({ "--bg": expect.any(String) }),
-        tokens: expect.objectContaining({
-          "--bz-surface-base": expect.any(String),
+    try {
+      // Ignore foreign event.source.
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          data: { type: "bazarr:plugin-ui-ready" },
+          source: window,
         }),
-      },
-    });
-    expect(received[0]).not.toHaveProperty("hostVersion");
+      );
+      expect(received).toHaveLength(0);
 
-    // Action RPC.
-    window.dispatchEvent(
-      new MessageEvent("message", {
-        data: {
-          type: "bazarr:plugin-settings-action",
-          id: "a1",
-          actionId: "validate_all",
-          config: { items_json: "[]" },
+      // Ignore settings save sent over window before handshake.
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          data: {
+            type: "bazarr:plugin-settings-save",
+            id: "s-pre",
+            config: { items_json: "[9]" },
+          },
+          source: fakeWindow,
+        }),
+      );
+      expect(savedBodies).toHaveLength(0);
+
+      // Ready -> init (without secret values) and transferred MessagePort.
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          data: { type: "bazarr:plugin-ui-ready" },
+          source: fakeWindow,
+        }),
+      );
+      expect(received[0]).toMatchObject({
+        type: "bazarr:plugin-init",
+        protocolVersion: 1,
+        sdkVersion: "0.3.0",
+        pluginId: PLUGIN,
+        panelKind: "settings",
+        trusted: true,
+        config: { items_json: "[]" },
+        secretsConfigured: { webhook_secret: true },
+        theme: {
+          colorScheme: expect.stringMatching(/^(light|dark)$/),
+          vars: expect.objectContaining({ "--bg": expect.any(String) }),
+          tokens: expect.objectContaining({
+            "--bz-surface-base": expect.any(String),
+          }),
         },
-        source: fakeWindow,
-      }),
-    );
-    await waitFor(() =>
-      expect(received).toContainEqual({
-        type: "bazarr:plugin-rpc-result",
+      });
+      expect(received[0]).not.toHaveProperty("hostVersion");
+      expect(port).not.toBeNull();
+      const boundPort = port!;
+
+      // Window RPC remains ignored after handshake.
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          data: {
+            type: "bazarr:plugin-settings-save",
+            id: "s-win",
+            config: { items_json: "[8]" },
+          },
+          source: fakeWindow,
+        }),
+      );
+      expect(savedBodies).toHaveLength(0);
+
+      // Action RPC over MessagePort.
+      boundPort.postMessage({
+        type: "bazarr:plugin-settings-action",
         id: "a1",
-        ok: true,
-        data: { ok: true, message: "Valid" },
-        error: null,
-      }),
-    );
-    expect(actionBodies).toHaveLength(1);
+        actionId: "validate_all",
+        config: { items_json: "[]" },
+      });
+      await waitFor(() =>
+        expect(portMessages).toContainEqual({
+          type: "bazarr:plugin-rpc-result",
+          id: "a1",
+          ok: true,
+          data: { ok: true, message: "Valid" },
+          error: null,
+        }),
+      );
+      expect(actionBodies).toHaveLength(1);
+      expect(received).toHaveLength(1);
 
-    // Invalid actionId refused before network.
-    window.dispatchEvent(
-      new MessageEvent("message", {
-        data: {
-          type: "bazarr:plugin-settings-action",
+      // Invalid actionId refused over port before network.
+      boundPort.postMessage({
+        type: "bazarr:plugin-settings-action",
+        id: "a2",
+        actionId: "../bad",
+        config: {},
+      });
+      await waitFor(() =>
+        expect(portMessages).toContainEqual({
+          type: "bazarr:plugin-rpc-result",
           id: "a2",
-          actionId: "../bad",
-          config: {},
-        },
-        source: fakeWindow,
-      }),
-    );
-    expect(received).toContainEqual({
-      type: "bazarr:plugin-rpc-result",
-      id: "a2",
-      ok: false,
-      data: null,
-      error: "Invalid plugin action.",
-    });
+          ok: false,
+          data: null,
+          error: "Invalid plugin action.",
+        }),
+      );
 
-    // Save RPC.
-    window.dispatchEvent(
-      new MessageEvent("message", {
-        data: {
-          type: "bazarr:plugin-settings-save",
-          id: "s1",
-          config: { items_json: "[1]" },
-        },
-        source: fakeWindow,
-      }),
-    );
-    await waitFor(() =>
-      expect(savedBodies).toEqual([{ config: { items_json: "[1]" } }]),
-    );
-    expect(received.some((m) => (m as { id?: string }).id === "s1")).toBe(true);
+      // Save RPC over MessagePort.
+      boundPort.postMessage({
+        type: "bazarr:plugin-settings-save",
+        id: "s1",
+        config: { items_json: "[1]" },
+      });
+      await waitFor(() =>
+        expect(savedBodies).toEqual([{ config: { items_json: "[1]" } }]),
+      );
+      await waitFor(() =>
+        expect(
+          portMessages.some((m) => (m as { id?: string }).id === "s1"),
+        ).toBe(true),
+      );
+      expect(received).toHaveLength(1);
+    } finally {
+      (port as MessagePort | null)?.close();
+    }
   });
 });

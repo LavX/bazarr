@@ -1,9 +1,14 @@
 /* eslint-disable camelcase -- API fixtures use backend field names */
 import { notifications } from "@mantine/notifications";
+import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import queryClient from "@/apis/queries";
 import type { MediaPanelType } from "@/apis/raw/plugins";
+import {
+  type PluginIframeMessageContext,
+  PluginIframePanel,
+} from "@/components/PluginIframePanel";
 import PluginMediaPanels, {
   mediaPanelsQueryKey,
 } from "@/components/PluginMediaPanels";
@@ -13,6 +18,74 @@ import type { BazarrServer } from "@/types/window";
 import * as fileUtils from "@/utilities/files";
 
 let originalBazarr: BazarrServer;
+const openPorts: MessagePort[] = [];
+
+interface IframeBridgeHarness {
+  fakeWindow: Window;
+  windowMessages: unknown[];
+  portMessages: unknown[];
+  getPort: () => MessagePort | null;
+  sendOnWindow: (data: unknown) => void;
+  sendReady: (extra?: Record<string, unknown>) => void;
+  sendOnPort: (data: unknown) => void;
+}
+
+function attachIframeBridge(iframe: HTMLIFrameElement): IframeBridgeHarness {
+  const windowMessages: unknown[] = [];
+  const portMessages: unknown[] = [];
+  let port: MessagePort | null = null;
+
+  const fakeWindow = {
+    postMessage: (
+      msg: unknown,
+      _origin?: string,
+      transfer?: Transferable[],
+    ) => {
+      windowMessages.push(msg);
+      const transferred = Array.isArray(transfer) ? transfer[0] : undefined;
+      if (
+        transferred &&
+        "onmessage" in transferred &&
+        "postMessage" in transferred
+      ) {
+        const nextPort = transferred as MessagePort;
+        openPorts.push(nextPort);
+        port = nextPort;
+        nextPort.onmessage = (event: MessageEvent) => {
+          portMessages.push(event.data);
+        };
+        nextPort.start();
+      }
+    },
+  } as unknown as Window;
+  Object.defineProperty(iframe, "contentWindow", { value: fakeWindow });
+
+  const sendOnWindow = (data: unknown) => {
+    window.dispatchEvent(
+      new MessageEvent("message", { data, source: fakeWindow }),
+    );
+  };
+
+  return {
+    fakeWindow,
+    windowMessages,
+    portMessages,
+    getPort: () => port,
+    sendOnWindow,
+    sendReady: (extra = {}) =>
+      sendOnWindow({ type: "bazarr:plugin-ui-ready", ...extra }),
+    sendOnPort: (data: unknown) => {
+      if (!port) {
+        throw new Error("MessagePort not bound yet.");
+      }
+      port.postMessage(data);
+    },
+  };
+}
+
+async function flushPort() {
+  await new Promise((resolve) => setTimeout(resolve, 25));
+}
 
 async function waitForPanelsLoaded(mediaType: MediaPanelType) {
   await waitFor(() =>
@@ -29,6 +102,9 @@ describe("PluginMediaPanels", () => {
   });
 
   afterEach(() => {
+    while (openPorts.length > 0) {
+      openPorts.pop()?.close();
+    }
     window.Bazarr = originalBazarr;
     vi.restoreAllMocks();
   });
@@ -100,11 +176,7 @@ describe("PluginMediaPanels", () => {
       "/api/plugins/sample_ext/ui/panel.html?v=0.4.0",
     );
 
-    const received: unknown[] = [];
-    const fakeWindow = {
-      postMessage: (msg: unknown) => received.push(msg),
-    } as unknown as Window;
-    Object.defineProperty(iframe, "contentWindow", { value: fakeWindow });
+    const bridge = attachIframeBridge(iframe);
 
     // Ignore messages from another window.
     window.dispatchEvent(
@@ -113,16 +185,26 @@ describe("PluginMediaPanels", () => {
         source: window,
       }),
     );
-    expect(received).toHaveLength(0);
+    expect(bridge.windowMessages).toHaveLength(0);
 
-    // Ready -> versioned init.
-    window.dispatchEvent(
-      new MessageEvent("message", {
-        data: { type: "bazarr:plugin-ui-ready", protocolVersion: 1 },
-        source: fakeWindow,
-      }),
-    );
-    expect(received[0]).toMatchObject({
+    // Ignore privileged RPC and toast sent over window before handshake.
+    const showSpy = vi.spyOn(notifications, "show").mockReturnValue("id");
+    bridge.sendOnWindow({
+      type: "bazarr:plugin-panel-action",
+      id: "pre-1",
+      action: "inspect-item",
+    });
+    bridge.sendOnWindow({
+      type: "bazarr:plugin-toast",
+      message: "too early",
+    });
+    await flushPort();
+    expect(postedBodies).toHaveLength(0);
+    expect(showSpy).not.toHaveBeenCalled();
+
+    // Ready -> versioned init with transferred MessagePort.
+    bridge.sendReady({ protocolVersion: 1 });
+    expect(bridge.windowMessages[0]).toMatchObject({
       type: "bazarr:plugin-init",
       protocolVersion: 1,
       hostVersion: "2.8.3",
@@ -143,23 +225,34 @@ describe("PluginMediaPanels", () => {
         }),
       },
     });
+    expect(bridge.getPort()).not.toBeNull();
 
-    // Action RPC: spoofed target in message is ignored in favor of host-bound target.
-    window.dispatchEvent(
-      new MessageEvent("message", {
-        data: {
-          type: "bazarr:plugin-panel-action",
-          id: "req-1",
-          action: "inspect-item",
-          target: { media_type: "movie", id: 9999, arr_instance_id: 99 },
-          params: { detail: true },
-        },
-        source: fakeWindow,
-      }),
-    );
+    // Privileged RPC sent over window after handshake is still ignored.
+    bridge.sendOnWindow({
+      type: "bazarr:plugin-panel-action",
+      id: "win-1",
+      action: "inspect-item",
+    });
+    bridge.sendOnWindow({
+      type: "bazarr:plugin-toast",
+      message: "wrong channel",
+    });
+    await flushPort();
+    expect(postedBodies).toHaveLength(0);
+    expect(bridge.portMessages).toHaveLength(0);
+    expect(showSpy).not.toHaveBeenCalled();
+
+    // Action RPC over MessagePort: spoofed target is ignored in favor of host-bound target.
+    bridge.sendOnPort({
+      type: "bazarr:plugin-panel-action",
+      id: "req-1",
+      action: "inspect-item",
+      target: { media_type: "movie", id: 9999, arr_instance_id: 99 },
+      params: { detail: true },
+    });
 
     await waitFor(() =>
-      expect(received).toContainEqual({
+      expect(bridge.portMessages).toContainEqual({
         type: "bazarr:plugin-rpc-result",
         id: "req-1",
         ok: true,
@@ -167,6 +260,7 @@ describe("PluginMediaPanels", () => {
         error: null,
       }),
     );
+    expect(bridge.windowMessages).toHaveLength(1);
     expect(postedBodies).toEqual([
       {
         pluginId: "sample_ext",
@@ -182,28 +276,25 @@ describe("PluginMediaPanels", () => {
       },
     ]);
 
-    // Invalid action id is rejected before hitting the network.
-    window.dispatchEvent(
-      new MessageEvent("message", {
-        data: {
-          type: "bazarr:plugin-panel-action",
-          id: "req-bad",
-          action: "../escape",
-        },
-        source: fakeWindow,
+    // Invalid action id is rejected over the port before hitting the network.
+    bridge.sendOnPort({
+      type: "bazarr:plugin-panel-action",
+      id: "req-bad",
+      action: "../escape",
+    });
+    await waitFor(() =>
+      expect(bridge.portMessages).toContainEqual({
+        type: "bazarr:plugin-rpc-result",
+        id: "req-bad",
+        ok: false,
+        data: null,
+        error: "Invalid plugin action.",
       }),
     );
-    expect(received).toContainEqual({
-      type: "bazarr:plugin-rpc-result",
-      id: "req-bad",
-      ok: false,
-      data: null,
-      error: "Invalid plugin action.",
-    });
     expect(postedBodies).toHaveLength(1);
   });
 
-  it("omits hostVersion when unset, forwards sports league entity, and surfaces API errors", async () => {
+  it("neutralizes unsafe URLs, omits hostVersion when unset, forwards sports league entity, and surfaces API errors", async () => {
     const postedBodies: unknown[] = [];
     window.Bazarr = {
       baseUrl: "",
@@ -216,10 +307,17 @@ describe("PluginMediaPanels", () => {
         HttpResponse.json({
           panels: [
             {
+              plugin_id: "evil_ext",
+              label: "Unsafe Panel",
+              icon: "puzzle",
+              url: "https://evil.example/panel.html",
+              media_types: ["sports"],
+            },
+            {
               plugin_id: "league_ext",
               label: "League Panel",
               icon: "puzzle",
-              url: "https://evil.example/panel.html",
+              url: "/api/plugins/league_ext/ui/panel.html",
               media_types: ["sports"],
             },
           ],
@@ -246,26 +344,21 @@ describe("PluginMediaPanels", () => {
       />,
     );
 
-    const iframe = (await screen.findByTitle(
-      "League Panel",
+    const unsafeIframe = (await screen.findByTitle(
+      "Unsafe Panel",
     )) as HTMLIFrameElement;
-    // Non-/api/plugins/ URLs are neutralized.
-    expect(iframe).toHaveAttribute("src", "about:blank");
+    // Non-/api/plugins/ URLs are neutralized and never handed a MessagePort.
+    expect(unsafeIframe).toHaveAttribute("src", "about:blank");
+    const unsafeBridge = attachIframeBridge(unsafeIframe);
+    unsafeBridge.sendReady();
+    expect(unsafeBridge.windowMessages).toHaveLength(0);
+    expect(unsafeBridge.getPort()).toBeNull();
 
-    const received: unknown[] = [];
-    const fakeWindow = {
-      postMessage: (msg: unknown) => received.push(msg),
-    } as unknown as Window;
-    Object.defineProperty(iframe, "contentWindow", { value: fakeWindow });
-
-    window.dispatchEvent(
-      new MessageEvent("message", {
-        data: { type: "bazarr:plugin-ui-ready" },
-        source: fakeWindow,
-      }),
-    );
-    expect(received[0]).not.toHaveProperty("hostVersion");
-    expect(received[0]).toMatchObject({
+    const iframe = screen.getByTitle("League Panel") as HTMLIFrameElement;
+    const bridge = attachIframeBridge(iframe);
+    bridge.sendReady();
+    expect(bridge.windowMessages[0]).not.toHaveProperty("hostVersion");
+    expect(bridge.windowMessages[0]).toMatchObject({
       name: "League Panel",
       target: {
         media_type: "sports",
@@ -275,19 +368,14 @@ describe("PluginMediaPanels", () => {
       },
     });
 
-    window.dispatchEvent(
-      new MessageEvent("message", {
-        data: {
-          type: "bazarr:plugin-panel-action",
-          id: 2,
-          action: "refresh",
-        },
-        source: fakeWindow,
-      }),
-    );
+    bridge.sendOnPort({
+      type: "bazarr:plugin-panel-action",
+      id: 2,
+      action: "refresh",
+    });
 
     await waitFor(() =>
-      expect(received).toContainEqual({
+      expect(bridge.portMessages).toContainEqual({
         type: "bazarr:plugin-rpc-result",
         id: 2,
         ok: false,
@@ -325,7 +413,8 @@ describe("PluginMediaPanels", () => {
     expect(screen.queryByTestId("plugin-media-panels")).not.toBeInTheDocument();
   });
 
-  it("rejects action IDs starting with punctuation and severs RPC on second iframe load", async () => {
+  it("rejects action IDs starting with punctuation, severs RPC on second load, and reloads with a fresh port", async () => {
+    const user = userEvent.setup();
     let calls = 0;
     server.use(
       http.get("/api/plugins/media-panels", () =>
@@ -343,42 +432,34 @@ describe("PluginMediaPanels", () => {
       ),
       http.post("/api/plugins/nav_ext/media-panel-action", () => {
         calls += 1;
-        return HttpResponse.json({ data: { ok: true } });
+        return HttpResponse.json({ data: { ok: true, calls } });
       }),
     );
 
     customRender(<PluginMediaPanels mediaType="movie" itemId={9} />);
     const iframe = (await screen.findByTitle("Nav Panel")) as HTMLIFrameElement;
-    const received: unknown[] = [];
-    const fakeWindow = {
-      postMessage: (msg: unknown) => received.push(msg),
-    } as unknown as Window;
-    Object.defineProperty(iframe, "contentWindow", { value: fakeWindow });
+    const bridge1 = attachIframeBridge(iframe);
 
     // First load stays connected.
     fireEvent.load(iframe);
-    window.dispatchEvent(
-      new MessageEvent("message", {
-        data: { type: "bazarr:plugin-ui-ready" },
-        source: fakeWindow,
-      }),
-    );
-    expect(received).toHaveLength(1);
+    bridge1.sendReady();
+    expect(bridge1.windowMessages).toHaveLength(1);
 
     // Leading punctuation rejected before network.
-    window.dispatchEvent(
-      new MessageEvent("message", {
-        data: { type: "bazarr:plugin-panel-action", id: "p1", action: "-bad" },
-        source: fakeWindow,
+    bridge1.sendOnPort({
+      type: "bazarr:plugin-panel-action",
+      id: "p1",
+      action: "-bad",
+    });
+    await waitFor(() =>
+      expect(bridge1.portMessages).toContainEqual({
+        type: "bazarr:plugin-rpc-result",
+        id: "p1",
+        ok: false,
+        data: null,
+        error: "Invalid plugin action.",
       }),
     );
-    expect(received).toContainEqual({
-      type: "bazarr:plugin-rpc-result",
-      id: "p1",
-      ok: false,
-      data: null,
-      error: "Invalid plugin action.",
-    });
     expect(calls).toBe(0);
 
     // Second load severs the channel and shows an inline error state.
@@ -388,21 +469,166 @@ describe("PluginMediaPanels", () => {
     );
     expect(screen.queryByTitle("Nav Panel")).not.toBeInTheDocument();
 
-    const countBefore = received.length;
-    window.dispatchEvent(
-      new MessageEvent("message", {
-        data: { type: "bazarr:plugin-panel-action", id: "p2", action: "valid" },
-        source: fakeWindow,
-      }),
-    );
-    window.dispatchEvent(
-      new MessageEvent("message", {
-        data: { type: "bazarr:plugin-ui-ready" },
-        source: fakeWindow,
-      }),
-    );
-    expect(received).toHaveLength(countBefore);
+    const portCountBefore = bridge1.portMessages.length;
+    bridge1.sendOnPort({
+      type: "bazarr:plugin-panel-action",
+      id: "p2",
+      action: "valid",
+    });
+    bridge1.sendReady();
+    await flushPort();
+    expect(bridge1.portMessages).toHaveLength(portCountBefore);
+    expect(bridge1.windowMessages).toHaveLength(1);
     expect(calls).toBe(0);
+
+    // Reload panel remounts a fresh iframe and establishes a new MessagePort.
+    await user.click(screen.getByRole("button", { name: "Reload panel" }));
+    const reloadedIframe = (await screen.findByTitle(
+      "Nav Panel",
+    )) as HTMLIFrameElement;
+    expect(reloadedIframe).not.toBe(iframe);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+
+    const bridge2 = attachIframeBridge(reloadedIframe);
+    fireEvent.load(reloadedIframe);
+    bridge2.sendReady();
+    expect(bridge2.windowMessages).toHaveLength(1);
+    expect(bridge2.getPort()).not.toBeNull();
+    expect(bridge2.getPort()).not.toBe(bridge1.getPort());
+
+    // Old port remains ignored after reload.
+    bridge1.sendOnPort({
+      type: "bazarr:plugin-panel-action",
+      id: "stale",
+      action: "valid",
+    });
+    await flushPort();
+    expect(calls).toBe(0);
+
+    bridge2.sendOnPort({
+      type: "bazarr:plugin-panel-action",
+      id: "p3",
+      action: "valid",
+    });
+    await waitFor(() =>
+      expect(bridge2.portMessages).toContainEqual({
+        type: "bazarr:plugin-rpc-result",
+        id: "p3",
+        ok: true,
+        data: { ok: true, calls: 1 },
+        error: null,
+      }),
+    );
+    expect(calls).toBe(1);
+  });
+
+  it("severs the channel immediately on duplicate bazarr:plugin-ui-ready", async () => {
+    const onMessage = vi.fn();
+    customRender(
+      <PluginIframePanel
+        pluginId="dup_ext"
+        panelKind="media"
+        title="Dup Panel"
+        url="/api/plugins/dup_ext/ui/panel.html"
+        onMessage={onMessage}
+      />,
+    );
+
+    const iframe = screen.getByTitle("Dup Panel") as HTMLIFrameElement;
+    const bridge = attachIframeBridge(iframe);
+    bridge.sendReady();
+    expect(bridge.windowMessages).toHaveLength(1);
+
+    // Duplicate ready before any second load event must sever immediately.
+    bridge.sendReady();
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      /navigated away from its initial page/i,
+    );
+    expect(screen.queryByTitle("Dup Panel")).not.toBeInTheDocument();
+    expect(bridge.windowMessages).toHaveLength(1);
+
+    bridge.sendOnPort({
+      type: "bazarr:plugin-panel-action",
+      id: "after-dup",
+      action: "ping",
+    });
+    await flushPort();
+    expect(onMessage).not.toHaveBeenCalled();
+  });
+
+  it("remounts iframe when resolved src changes and discards stale in-flight replies", async () => {
+    const pending: PluginIframeMessageContext[] = [];
+    const onMessage = (ctx: PluginIframeMessageContext) => {
+      pending.push(ctx);
+    };
+    const { rerender } = customRender(
+      <PluginIframePanel
+        pluginId="ver_ext"
+        panelKind="media"
+        title="Versioned Panel"
+        url="/api/plugins/ver_ext/ui/panel.html"
+        version="1.0.0"
+        onMessage={onMessage}
+      />,
+    );
+
+    const iframe1 = screen.getByTitle("Versioned Panel") as HTMLIFrameElement;
+    expect(iframe1).toHaveAttribute(
+      "src",
+      "/api/plugins/ver_ext/ui/panel.html?v=1.0.0",
+    );
+    const bridge1 = attachIframeBridge(iframe1);
+    bridge1.sendReady();
+    bridge1.sendOnPort({
+      type: "bazarr:plugin-panel-action",
+      id: "old-req",
+      action: "slow",
+    });
+    await waitFor(() => expect(pending).toHaveLength(1));
+
+    rerender(
+      <PluginIframePanel
+        pluginId="ver_ext"
+        panelKind="media"
+        title="Versioned Panel"
+        url="/api/plugins/ver_ext/ui/panel.html"
+        version="2.0.0"
+        onMessage={onMessage}
+      />,
+    );
+
+    const iframe2 = screen.getByTitle("Versioned Panel") as HTMLIFrameElement;
+    expect(iframe2).not.toBe(iframe1);
+    expect(iframe2).toHaveAttribute(
+      "src",
+      "/api/plugins/ver_ext/ui/panel.html?v=2.0.0",
+    );
+    const bridge2 = attachIframeBridge(iframe2);
+    bridge2.sendReady();
+
+    // Resolving the prior generation's reply must not reach either port.
+    pending[0].reply("old-req", true, { stale: true }, null);
+    await flushPort();
+    expect(bridge1.portMessages).toHaveLength(0);
+    expect(bridge2.portMessages).toHaveLength(0);
+
+    // New generation continues working cleanly.
+    bridge2.sendOnPort({
+      type: "bazarr:plugin-panel-action",
+      id: "new-req",
+      action: "fresh",
+    });
+    await waitFor(() => expect(pending).toHaveLength(2));
+    pending[1].reply("new-req", true, { fresh: true }, null);
+    await waitFor(() =>
+      expect(bridge2.portMessages).toContainEqual({
+        type: "bazarr:plugin-rpc-result",
+        id: "new-req",
+        ok: true,
+        data: { fresh: true },
+        error: null,
+      }),
+    );
   });
 
   it("attributes and rate-limits plugin toasts with severity icons and enforces UTF-8 byte cap on downloads", async () => {
@@ -431,8 +657,8 @@ describe("PluginMediaPanels", () => {
     const iframe = (await screen.findByTitle(
       "Toast Plugin",
     )) as HTMLIFrameElement;
-    const fakeWindow = { postMessage: vi.fn() } as unknown as Window;
-    Object.defineProperty(iframe, "contentWindow", { value: fakeWindow });
+    const bridge = attachIframeBridge(iframe);
+    bridge.sendReady();
 
     // 7 toasts within window -> capped at 5.
     const levels = [
@@ -445,19 +671,16 @@ describe("PluginMediaPanels", () => {
       "info",
     ];
     levels.forEach((level, index) => {
-      window.dispatchEvent(
-        new MessageEvent("message", {
-          data: {
-            type: "bazarr:plugin-toast",
-            title: index === 0 ? "Failed" : undefined,
-            message: `msg-${index}`,
-            level,
-          },
-          source: fakeWindow,
-        }),
-      );
+      bridge.sendOnPort({
+        type: "bazarr:plugin-toast",
+        title: index === 0 ? "Failed" : undefined,
+        message: `msg-${index}`,
+        level,
+      });
     });
 
+    await waitFor(() => expect(showSpy).toHaveBeenCalledTimes(5));
+    await flushPort();
     expect(showSpy).toHaveBeenCalledTimes(5);
     const firstCall = showSpy.mock.calls[0][0];
     expect(firstCall.title).toBe("Toast Plugin: Failed");
@@ -473,29 +696,20 @@ describe("PluginMediaPanels", () => {
     // 6,000,000 UTF-16 code units of a 3-byte UTF-8 character exceed 16 MiB (18 MB > 16 MiB).
     const multibyteOversize = "\u4e2d".repeat(6 * 1024 * 1024);
     expect(multibyteOversize.length).toBeLessThan(16 * 1024 * 1024);
-    window.dispatchEvent(
-      new MessageEvent("message", {
-        data: {
-          type: "bazarr:plugin-download",
-          filename: "big.json",
-          content: multibyteOversize,
-        },
-        source: fakeWindow,
-      }),
-    );
+    bridge.sendOnPort({
+      type: "bazarr:plugin-download",
+      filename: "big.json",
+      content: multibyteOversize,
+    });
+    await flushPort();
     expect(saveSpy).not.toHaveBeenCalled();
 
     // Small payload downloads normally.
-    window.dispatchEvent(
-      new MessageEvent("message", {
-        data: {
-          type: "bazarr:plugin-download",
-          filename: "ok.json",
-          content: '{"ok":true}',
-        },
-        source: fakeWindow,
-      }),
-    );
-    expect(saveSpy).toHaveBeenCalledTimes(1);
+    bridge.sendOnPort({
+      type: "bazarr:plugin-download",
+      filename: "ok.json",
+      content: '{"ok":true}',
+    });
+    await waitFor(() => expect(saveSpy).toHaveBeenCalledTimes(1));
   });
 });
