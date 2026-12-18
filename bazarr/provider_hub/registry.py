@@ -383,10 +383,13 @@ class HubProxyProvider(Provider):
             options["source_media"] = lambda: self._source_media(source_context)
             if consume_source_reply is not None:
                 options["consume_source_reply"] = consume_source_reply
+        from . import host_ops
+
         try:
             if self.admit is not None:
                 options["admit"] = self.admit
-            return self._worker().request(op, request, timeout=timeout, **options)
+            with host_ops.provider_no_subtitle_write():
+                return self._worker().request(op, request, timeout=timeout, **options)
         except SourceMediaRefused as error:
             from subliminal_patch.core import ProviderItemExcludedError
 
@@ -631,6 +634,7 @@ class HubProxyProvider(Provider):
             return False
 
     def list_subtitles(self, video, languages):
+        from . import host_ops
         from .capabilities import extract_video_ownership, host_video_ownership
 
         timeout = self._request_timeout()
@@ -650,7 +654,11 @@ class HubProxyProvider(Provider):
             "video": video_to_payload(video),
             "languages": [language_to_payload(item) for item in languages],
         }
-        with self._operation() as call, host_video_ownership(video_ownership):
+        with (
+            self._operation() as call,
+            host_video_ownership(video_ownership),
+            host_ops.provider_no_subtitle_write(),
+        ):
             request["config"] = call.config(self.config)
             result = self._gated_request(
                 "search",
@@ -686,9 +694,11 @@ class HubProxyProvider(Provider):
         return subtitles
 
     def download_subtitle(self, subtitle):
+        from . import host_ops
+
         # The archive member selection inside the download talks to the same
         # worker, so the whole download is one admitted operation.
-        with self._operation() as call:
+        with self._operation() as call, host_ops.provider_no_subtitle_write():
             return self._download_subtitle(subtitle, call)
 
     def _download_subtitle(self, subtitle, call=None):
@@ -738,6 +748,7 @@ class HubProxyProvider(Provider):
                 ),
             )
 
+        from . import host_ops
         from .capabilities import host_video_ownership
 
         raw_ownership = getattr(subtitle, "_host_video_ownership", None)
@@ -750,7 +761,10 @@ class HubProxyProvider(Provider):
                 video_ownership["arr_instance_id"] = None
             elif getattr(subtitle, "arr_instance_id", None) is not None:
                 video_ownership["arr_instance_id"] = subtitle.arr_instance_id
-        with host_video_ownership(video_ownership):
+        with (
+            host_video_ownership(video_ownership),
+            host_ops.provider_no_subtitle_write(),
+        ):
             if (
                 source_context is not None
                 and self._source_media_permission() is not None
@@ -888,7 +902,7 @@ class SdkHubProxyProvider(HubProxyProvider):
         )
         from subliminal_patch.exceptions import TooManyRequests
 
-        from . import plugin_host
+        from . import host_ops, plugin_host
 
         if self.admit is not None and not self.admit():
             raise ProviderExcludedWhileQueuedError(self.provider_name)
@@ -936,19 +950,20 @@ class SdkHubProxyProvider(HubProxyProvider):
                     return True
                 return bool(self._stopping)
 
-            return plugin_host.call_plugin(
-                self.provider_name,
-                op,
-                {**params, "config": merged_cfg},
-                secrets=call_secrets or None,
-                timeout=self._request_timeout(),
-                cancel_check=_is_cancelled,
-                heavy=False,
-                network=allow_network,
-                allow_video_path_from_params=False,
-                job_id=job_id,
-                spillover_io=True,
-            )
+            with host_ops.provider_no_subtitle_write():
+                return plugin_host.call_plugin(
+                    self.provider_name,
+                    op,
+                    {**params, "config": merged_cfg},
+                    secrets=call_secrets or None,
+                    timeout=self._request_timeout(),
+                    cancel_check=_is_cancelled,
+                    heavy=False,
+                    network=allow_network,
+                    allow_video_path_from_params=False,
+                    job_id=job_id,
+                    spillover_io=True,
+                )
         except plugin_host.PluginHostError as exc:
             if exc.code == "cancelled":
                 raise ProviderCallInterruptedError(self.provider_name) from exc
@@ -961,6 +976,7 @@ class SdkHubProxyProvider(HubProxyProvider):
             raise WorkerError(exc.message) from exc
 
     def list_subtitles(self, video, languages):
+        from . import host_ops
         from .capabilities import extract_video_ownership, host_video_ownership
 
         video_ownership = extract_video_ownership(video)
@@ -971,7 +987,11 @@ class SdkHubProxyProvider(HubProxyProvider):
             video_ownership["arr_instance_id"] = None
         video_payload = video_to_payload(video)
         lang_payloads = [language_to_payload(item) for item in languages]
-        with self._operation() as call, host_video_ownership(video_ownership):
+        with (
+            self._operation() as call,
+            host_video_ownership(video_ownership),
+            host_ops.provider_no_subtitle_write(),
+        ):
             result = self._call_sdk(
                 "search",
                 {"video": video_payload, "languages": lang_payloads},
@@ -991,6 +1011,7 @@ class SdkHubProxyProvider(HubProxyProvider):
         ]
 
     def _download_subtitle(self, subtitle, call=None):
+        from . import host_ops
         from .capabilities import host_video_ownership
 
         raw_ownership = getattr(subtitle, "_host_video_ownership", None)
@@ -1009,7 +1030,10 @@ class SdkHubProxyProvider(HubProxyProvider):
             "provider_payload": subtitle.provider_payload,
             "language": language_to_payload(subtitle.language),
         }
-        with host_video_ownership(video_ownership):
+        with (
+            host_video_ownership(video_ownership),
+            host_ops.provider_no_subtitle_write(),
+        ):
             result = self._call_sdk(
                 "download", {"subtitle": subtitle_payload}, call=call
             )

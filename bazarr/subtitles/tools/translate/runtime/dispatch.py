@@ -623,9 +623,9 @@ class Dispatcher:
                     gate_module.PICK_ENGINE_MISSING, gate_module.ENGINE_MISSING
                 )
             if spec.transform_mode:
-                from provider_hub.capabilities import instance_supports_ai_transform
+                from provider_hub.capabilities import connection_supports_ai_transform
 
-                if not instance_supports_ai_transform(instance):
+                if not connection_supports_ai_transform(instance):
                     raise GateClosed(
                         "The selected engine does not support AI transform.",
                         gate_module.NOT_CONFIGURED,
@@ -651,9 +651,9 @@ class Dispatcher:
                     gate_module.ENGINE_MISSING,
                 )
             if spec.transform_mode:
-                from provider_hub.capabilities import instance_supports_ai_transform
+                from provider_hub.capabilities import connection_supports_ai_transform
 
-                if not instance_supports_ai_transform(instance):
+                if not connection_supports_ai_transform(instance, connection):
                     raise GateClosed(
                         "The selected back end does not support AI transform.",
                         gate_module.NOT_CONFIGURED,
@@ -670,7 +670,7 @@ class Dispatcher:
                 )
             return [_Choice(instance, connection)], notices
         if spec.transform_mode:
-            from provider_hub.capabilities import instance_supports_ai_transform
+            from provider_hub.capabilities import connection_supports_ai_transform
 
             engine_id, fallback_id = store.pointers()
             seen: set[int] = set()
@@ -692,7 +692,15 @@ class Dispatcher:
             for inst in candidates:
                 if not getattr(inst, "enabled", True):
                     continue
-                if not instance_supports_ai_transform(inst):
+                inst_conns = store.list_connections(inst.id)
+                if inst_conns:
+                    if not any(
+                        store.connection_usable(conn)
+                        and connection_supports_ai_transform(inst, conn)
+                        for conn in inst_conns
+                    ):
+                        continue
+                elif not connection_supports_ai_transform(inst):
                     continue
                 state = gate_module.engine_state(store, inst, self.holds, self.workers)
                 if state.available:
@@ -1077,7 +1085,11 @@ class Dispatcher:
         override = self.routing.pop_start(spec.source_key, spec.target_key)
         start_id, skip_id = override if override is not None else (None, None)
         candidates = self._candidates(
-            choice, instance, start_connection_id=start_id, skip_connection_id=skip_id
+            choice,
+            instance,
+            start_connection_id=start_id,
+            skip_connection_id=skip_id,
+            transform_mode=bool(spec.transform_mode),
         )
         budget = self._job_budget(spec, state, ledger)
         budget_tight = budget.status in (MONTH_SPENT, JOB_CAP_SPENT)
@@ -1121,12 +1133,13 @@ class Dispatcher:
         while remaining:
             connection = remaining.pop(0)
             more = bool(remaining)
+            from .settings_service import serving_plugin_id
+
+            serving_id = serving_plugin_id(info, connection)
             serving_info = (
                 info
-                if connection is None
-                or not connection.plugin_id
-                or connection.plugin_id == info.plugin_id
-                else self.plugins(connection.plugin_id)
+                if not serving_id or serving_id == info.plugin_id
+                else self.plugins(serving_id)
             )
             conn_label = _connection_label(serving_info, connection, info)
             if connection is not None:
@@ -1164,6 +1177,7 @@ class Dispatcher:
                     instance,
                     start_connection_id=handoff.target_connection_id,
                     skip_connection_id=None if connection is None else connection.id,
+                    transform_mode=bool(spec.transform_mode),
                 )
                 if budget_tight:
                     free = [
@@ -1286,10 +1300,19 @@ class Dispatcher:
         *,
         start_connection_id: int | None = None,
         skip_connection_id: int | None = None,
+        transform_mode: bool = False,
     ) -> list:
         """The connections to try, in order. A connectionless engine is one attempt with ``None``."""
         store = self.store
         if choice.pinned is not None and start_connection_id is None:
+            if transform_mode:
+                from provider_hub.capabilities import connection_supports_ai_transform
+
+                if not connection_supports_ai_transform(instance, choice.pinned):
+                    raise GateClosed(
+                        "The selected back end does not support AI transform.",
+                        gate_module.NOT_CONFIGURED,
+                    )
             # A pick still respects the retry time the back end reported: it is answered with that reason, and the
             # job waits for it like any other that hit the window.
             waiting = self.windows.waiting(choice.pinned.id)
@@ -1307,6 +1330,14 @@ class Dispatcher:
         if start_connection_id is not None:
             self.windows.clear_connection(start_connection_id)
         usable = [item for item in connections if store.connection_usable(item)]
+        if transform_mode:
+            from provider_hub.capabilities import connection_supports_ai_transform
+
+            usable = [
+                item
+                for item in usable
+                if connection_supports_ai_transform(instance, item)
+            ]
         if not usable:
             raise AttemptFailure(
                 fail.NO_USABLE_CONNECTION, fail.MESSAGES[fail.NO_USABLE_CONNECTION]
@@ -1467,12 +1498,9 @@ class Dispatcher:
         target,
     ):
         from app.jobs_queue import JobCancelled
+        from .settings_service import serving_plugin_id
 
-        serving_id = (
-            info.plugin_id
-            if connection is None or not connection.plugin_id
-            else connection.plugin_id
-        )
+        serving_id = serving_plugin_id(info, connection)
         serving = info if serving_id == info.plugin_id else self.plugins(serving_id)
         if serving is None:
             raise AttemptFailure(

@@ -1372,7 +1372,49 @@ def test_settings_api_validates_profile_plugin_options_per_slot(monkeypatch, tmp
         ).scalar()
         assert json.loads(stored) == {"slot_b": "b2", "slot_keep": "orphan_val"}
 
-        # Clearing all slots stores NULL.
+        # Omitting plugin_options on update preserves the saved options without resolving.
+        checked.clear()
+        omitted = base_profile({})
+        omitted.pop("plugin_options")
+        r_omit = client.post(
+            "/api/system/settings",
+            headers=headers,
+            data={"languages-profiles": json.dumps([omitted])},
+        )
+        assert r_omit.status_code in (200, 204)
+        assert checked == []
+        stored_kept = conn.execute(
+            select(TableLanguagesProfiles.plugin_options).where(
+                TableLanguagesProfiles.profileId == 1
+            )
+        ).scalar()
+        assert json.loads(stored_kept) == {"slot_b": "b2", "slot_keep": "orphan_val"}
+
+        # Explicitly passing {} clears stored options to NULL.
+        checked.clear()
+        r_empty = client.post(
+            "/api/system/settings",
+            headers=headers,
+            data={"languages-profiles": json.dumps([base_profile({})])},
+        )
+        assert r_empty.status_code in (200, 204)
+        assert checked == []
+        assert (
+            conn.execute(
+                select(TableLanguagesProfiles.plugin_options).where(
+                    TableLanguagesProfiles.profileId == 1
+                )
+            ).scalar()
+            is None
+        )
+
+        # Re-populate, then clear via None values in dict.
+        conn.execute(
+            sa.update(TableLanguagesProfiles)
+            .values(plugin_options=json.dumps({"slot_b": "b2"}))
+            .where(TableLanguagesProfiles.profileId == 1)
+        )
+        conn.commit()
         checked.clear()
         r_clear = client.post(
             "/api/system/settings",
@@ -1391,6 +1433,238 @@ def test_settings_api_validates_profile_plugin_options_per_slot(monkeypatch, tmp
             )
         ).scalar()
         assert stored_cleared is None
+
+        # Re-populate, then clear via explicit plugin_options: None.
+        conn.execute(
+            sa.update(TableLanguagesProfiles)
+            .values(plugin_options=json.dumps({"slot_b": "b2"}))
+            .where(TableLanguagesProfiles.profileId == 1)
+        )
+        conn.commit()
+        r_null = client.post(
+            "/api/system/settings",
+            headers=headers,
+            data={"languages-profiles": json.dumps([base_profile(None)])},
+        )
+        assert r_null.status_code in (200, 204)
+        assert (
+            conn.execute(
+                select(TableLanguagesProfiles.plugin_options).where(
+                    TableLanguagesProfiles.profileId == 1
+                )
+            ).scalar()
+            is None
+        )
     finally:
         conn.close()
         engine.dispose()
+
+
+def test_reserved_prototype_option_slots_are_rejected_and_stripped():
+    from subtitles.language_profiles import (
+        ProfilePluginOptionError,
+        get_profile_plugin_options,
+        validate_profile_plugin_options,
+    )
+
+    for reserved in ("constructor", "__proto__", "prototype"):
+        with pytest.raises(ProfilePluginOptionError):
+            validate_profile_plugin_options({reserved: "opt_a"})
+        assert get_profile_plugin_options(
+            {"plugin_options": {reserved: "opt_a", "valid_slot": "opt_b"}}
+        ) == {"valid_slot": "opt_b"}
+        assert get_profile_plugin_options(
+            SimpleNamespace(
+                plugin_options=json.dumps({reserved: "opt_a", "valid_slot": "opt_b"})
+            )
+        ) == {"valid_slot": "opt_b"}
+
+
+def test_provider_proxies_block_subtitle_writes_without_search_context(monkeypatch):
+    from subzero.language import Language
+
+    from provider_hub import capabilities, host_ops, plugin_host
+    from provider_hub.registry import HubProxyProvider, SdkHubProxyProvider
+
+    assert capabilities.current_search_context() is None
+    assert host_ops.subtitle_writes_blocked() is False
+
+    observed: list[tuple[str, bool]] = []
+
+    class FakeWorker:
+        def request(self, op, request, timeout=None, **options):
+            observed.append((f"legacy:{op}", host_ops.subtitle_writes_blocked()))
+            if op == "search":
+                return SimpleNamespace(payload={"candidates": []}, events=[])
+            return SimpleNamespace(
+                payload={"empty": True},
+                events=[],
+            )
+
+    class LegacyProxy(HubProxyProvider):
+        provider_name = "legacy_ro"
+        manifest = SimpleNamespace(
+            schema_version=1,
+            source_repo="LavX/bazarr_catalog",
+            raw={},
+            bundle_sha256="a" * 64,
+        )
+
+    class SdkProxy(SdkHubProxyProvider):
+        provider_name = "sdk_ro"
+        manifest = SimpleNamespace(raw={"permissions": []}, secret_fields=())
+
+    monkeypatch.setattr(
+        plugin_host, "optional_context_config", lambda pid: (None, {}, {})
+    )
+    monkeypatch.setattr(
+        plugin_host,
+        "call_plugin",
+        lambda pid, op, params, **kw: (
+            observed.append((f"sdk:{op}", host_ops.subtitle_writes_blocked()))
+            or ({"candidates": []} if op == "search" else {"empty": True})
+        ),
+    )
+
+    video = SimpleNamespace(name="/tmp/movie.mkv", original_path="/tmp/movie.mkv")
+    subtitle = SimpleNamespace(
+        worker_id="1",
+        source_provider="demo",
+        provider_payload={},
+        language=Language("eng"),
+        content=None,
+    )
+
+    legacy = LegacyProxy(worker_client=FakeWorker())
+    legacy.list_subtitles(video, {Language("eng")})
+    legacy.download_subtitle(subtitle)
+
+    sdk = SdkProxy()
+    sdk.list_subtitles(video, {Language("eng")})
+    sdk.download_subtitle(subtitle)
+    sdk._call_sdk("search", {})
+
+    assert observed == [
+        ("legacy:search", True),
+        ("legacy:download", True),
+        ("sdk:search", True),
+        ("sdk:download", True),
+        ("sdk:search", True),
+    ]
+    assert host_ops.subtitle_writes_blocked() is False
+
+
+def test_rollback_consent_requires_consent_when_provider_regains_ui_panel():
+    from plugin_platform_helpers import provider_manifest_v2
+
+    from provider_hub import service
+
+    ui_files = {"ui/index.html": "c" * 64}
+    v1_with_panel = provider_manifest_v2(
+        "panelsub",
+        "1.0.0",
+        files=ui_files,
+        ui={"entry": "ui/index.html", "settings_panel": {"label": "Panel"}},
+    )
+    v2_no_panel = provider_manifest_v2("panelsub", "2.0.0", files=ui_files)
+    row = {
+        "provider_id": "panelsub",
+        "kind": "subtitle_provider",
+        "name": "Panel Sub",
+        "active_version": "2.0.0",
+        "state": "active",
+        "manifest": v2_no_panel,
+    }
+    target_with_panel = SimpleNamespace(version="1.0.0", manifest=v1_with_panel)
+    delta = service.rollback_consent(
+        "panelsub",
+        _state={"installations": {"panelsub": row}},
+        _row=row,
+        _target=target_with_panel,
+        _provider_plan={"changed": {}},
+    )
+    assert delta is not None
+    assert delta["needs_consent"] is True
+    assert delta["added"]["ui_panels"] == ["settings_panel"]
+
+    target_plain = SimpleNamespace(
+        version="1.5.0",
+        manifest=provider_manifest_v2("panelsub", "1.5.0", files=ui_files),
+    )
+    assert (
+        service.rollback_consent(
+            "panelsub",
+            _state={"installations": {"panelsub": row}},
+            _row=row,
+            _target=target_plain,
+            _provider_plan={"changed": {}},
+        )
+        is None
+    )
+
+
+def test_update_provider_fires_hooks_on_effective_enabled_transitions(
+    tmp_path, monkeypatch
+):
+    from provider_hub import plugin_host, service
+    from provider_hub.kinds import subtitle_provider as sp_kind_mod
+
+    sdk_manifest = _sdk_subtitle_manifest("1.0.0")
+    row = {
+        "provider_id": "demo_sdk_sub",
+        "kind": "subtitle_provider",
+        "name": "Demo SDK Sub",
+        "state": "active",
+        "active_version": "1.0.0",
+        "enabled": True,  # stale stored shadow while absent from enabled_providers
+        "manifest": sdk_manifest,
+    }
+    state_file = write_state(
+        tmp_path / "state.json", installations={"demo_sdk_sub": row}
+    )
+    monkeypatch.setenv("BAZARR_PROVIDER_HUB_STATE", str(state_file))
+
+    enabled_set: set[str] = set()
+    monkeypatch.setattr(
+        sp_kind_mod, "bazarr_enabled_providers", lambda: sorted(enabled_set)
+    )
+    monkeypatch.setattr(
+        sp_kind_mod,
+        "set_bazarr_provider_enabled",
+        lambda pid, on: (
+            (enabled_set.add(pid) if on else enabled_set.discard(pid)) or True
+        ),
+    )
+    monkeypatch.setattr(service, "_stop_serving", lambda *a, **kw: None)
+    hooks: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        plugin_host,
+        "invoke_lifecycle_hook",
+        lambda pid, hook, **kw: hooks.append((pid, hook)) or True,
+    )
+
+    # Stale enabled=True, actually absent: disabling is a no-op; enabling fires on_enable.
+    service.update_provider("demo_sdk_sub", enabled=False)
+    assert hooks == []
+    service.update_provider("demo_sdk_sub", enabled=True)
+    assert hooks == [("demo_sdk_sub", "on_enable")]
+    service.update_provider("demo_sdk_sub", enabled=True)
+    assert hooks == [("demo_sdk_sub", "on_enable")]
+    service.update_provider("demo_sdk_sub", enabled=False)
+    assert hooks == [("demo_sdk_sub", "on_enable"), ("demo_sdk_sub", "on_disable")]
+
+    # Reset to stale enabled=True while absent and call enabled=True directly.
+    hooks.clear()
+    write_state(state_file, installations={"demo_sdk_sub": {**row, "enabled": True}})
+    enabled_set.clear()
+    service.update_provider("demo_sdk_sub", enabled=True)
+    assert hooks == [("demo_sdk_sub", "on_enable")]
+
+    # Stale enabled=False while actually present: enabling is a no-op; disabling fires on_disable.
+    hooks.clear()
+    write_state(state_file, installations={"demo_sdk_sub": {**row, "enabled": False}})
+    enabled_set.add("demo_sdk_sub")
+    service.update_provider("demo_sdk_sub", enabled=True)
+    assert hooks == []
+    service.update_provider("demo_sdk_sub", enabled=False)
+    assert hooks == [("demo_sdk_sub", "on_disable")]

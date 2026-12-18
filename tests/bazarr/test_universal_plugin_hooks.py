@@ -1634,6 +1634,12 @@ class TestReviewRegressions:
             "subtitles.tools.translate.runtime.store.TranslatorStore.settings_of",
             lambda self, conn: {"model": "base-model"},
         )
+        monkeypatch.setattr(
+            "subtitles.tools.translate.runtime.store.TranslatorStore.get_instance",
+            lambda self, iid, fresh=False: SimpleNamespace(
+                id=iid, plugin_id="ai_translator"
+            ),
+        )
         reply = capabilities.host_ai_transform_call(
             {
                 "op": "transform_lines",
@@ -1847,9 +1853,11 @@ class TestReviewRegressions:
         host_ops._check_pinned_option_allowed(
             "fallback_workflow", "wf_a", {"option_id": "only_a"}, "only_a"
         )
-        host_ops._check_pinned_option_allowed(
-            "fallback_workflow", "wf_a", {"workflow_id": "only_a"}, "only_a"
-        )
+        with pytest.raises(HostCallError) as exc_legacy:
+            host_ops._check_pinned_option_allowed(
+                "fallback_workflow", "wf_a", {"workflow_id": "only_a"}, "only_a"
+            )
+        assert exc_legacy.value.code == "denied"
 
         caller_row = {
             "provider_id": "custom_caller",
@@ -3705,3 +3713,463 @@ class TestReviewFixWave:
             is None
         )
         assert svc.resolve_model_pricing(1, "claude_code", "sonnet", {}) is None
+
+
+class TestRound2ReviewFixes:
+    def test_provider_no_subtitle_write_nestable_and_internal_search_blocked(
+        self, tmp_path, monkeypatch
+    ):
+        from provider_hub import host_ops
+
+        assert host_ops.subtitle_writes_blocked() is False
+        with host_ops.provider_no_subtitle_write():
+            assert host_ops.subtitle_writes_blocked() is True
+            with host_ops.provider_no_subtitle_write():
+                assert host_ops.subtitle_writes_blocked() is True
+            assert host_ops.subtitle_writes_blocked() is True
+        assert host_ops.subtitle_writes_blocked() is False
+
+        vid = tmp_path / "m.mkv"
+        vid.write_bytes(b"v")
+        rt = host_ops.ResolvedTarget(
+            media_type="movie",
+            item_id=1,
+            arr_instance_id=None,
+            video_path=str(vid),
+            db_path=str(vid),
+            title="M",
+            year=2025,
+            profile_id=1,
+            series_id=None,
+            scene_name=None,
+            raw_subtitles=[],
+            missing_subtitles=[],
+            audio_language=[],
+        )
+        monkeypatch.setattr(host_ops, "resolve_media_target", lambda _t: rt)
+        monkeypatch.setattr(
+            "subtitles.download._get_pool",
+            lambda *_a: SimpleNamespace(
+                providers=["opensubtitlescom"], provider_configs={}
+            ),
+        )
+        monkeypatch.setattr(host_ops, "is_fallback_provider", lambda _p: False)
+        monkeypatch.setattr(
+            host_ops, "is_generated_subtitle_provider", lambda _p: False
+        )
+        monkeypatch.setattr("subtitles.utils.get_video", lambda *_a, **_kw: object())
+        monkeypatch.setattr("subtitles.utils._get_scores", lambda *_a: (0, 120, {}))
+        observed: list[tuple[str, bool]] = []
+
+        class _FakePool:
+            _FALLBACK_PROVIDER_NAMES = frozenset()
+
+            def __init__(self, **_kw):
+                pass
+
+            def list_subtitles(self, *_a):
+                observed.append(("list", host_ops.subtitle_writes_blocked()))
+                return [SimpleNamespace()]
+
+            def download_best_subtitles(self, *_a, **_kw):
+                observed.append(("download", host_ops.subtitle_writes_blocked()))
+                return []
+
+            def terminate(self):
+                pass
+
+        monkeypatch.setattr("subliminal_patch.core.SZProviderPool", _FakePool)
+        res = host_ops.host_subtitles_call(
+            {
+                "op": "search",
+                "target": {"media_type": "movie", "id": 1},
+                "target_language": "eng",
+            },
+            5.0,
+            caller_id="ext_p",
+        )
+        assert res == {"found": False}
+        assert observed == [("list", True), ("download", True)]
+        assert host_ops.subtitle_writes_blocked() is False
+
+    def test_auto_io_process_refuses_before_call_plugin_when_write_blocked(
+        self, monkeypatch
+    ):
+        from app.jobs_queue import JobFailed
+        from provider_hub import host_ops, plugin_host
+
+        monkeypatch.setattr(
+            plugin_host,
+            "installation",
+            lambda pid: _make_live_row(
+                pid, "post_processor", kind_api="bazarr.post_processor.v1"
+            ),
+        )
+        monkeypatch.setattr(
+            host_ops, "is_installation_active_and_enabled", lambda *_a: True
+        )
+        monkeypatch.setattr(
+            plugin_host, "optional_context_config", lambda _pid: (None, {}, {})
+        )
+        monkeypatch.setattr(
+            host_ops,
+            "resolve_media_target",
+            lambda *_a: (_ for _ in ()).throw(
+                AssertionError("resolve_media_target must not run")
+            ),
+        )
+        monkeypatch.setattr(
+            plugin_host,
+            "call_plugin",
+            lambda *_a, **_kw: (_ for _ in ()).throw(
+                AssertionError("call_plugin must not run")
+            ),
+        )
+        with pytest.raises(JobFailed, match="provider search"):
+            host_ops.run_queued_plugin_job(
+                "pp1",
+                "process",
+                {"target": {"media_type": "movie", "id": 1}},
+                no_subtitle_write=True,
+            )
+
+    def test_reserved_prototype_slot_keys_rejected(self, monkeypatch):
+        from provider_hub import capabilities, contributions, plugin_host
+
+        for reserved in ("constructor", "__proto__", "prototype"):
+            assert contributions.is_valid_slot_name(reserved) is False
+            with pytest.raises(ValueError):
+                contributions.validate_contributions(
+                    "p1",
+                    {"selectable_options": {reserved: [{"id": "a", "label": "A"}]}},
+                )
+            with pytest.raises(ValueError):
+                contributions.validate_contributions(
+                    "p1",
+                    {"option_slots": {reserved: {"label": "Bad"}}},
+                )
+            skipped = contributions.validate_contributions(
+                "p1",
+                {
+                    "selectable_options": {
+                        reserved: [{"id": "a", "label": "A"}],
+                        "ok_slot": [{"id": "b", "label": "B"}],
+                    },
+                    "option_slots": {reserved: {"label": "Bad"}},
+                },
+                skip_invalid=True,
+            )
+            assert list(skipped["selectable_options"]) == ["ok_slot"]
+            assert "option_slots" not in skipped
+            assert (
+                capabilities.required_option_slot({"requires_option_slot": reserved})
+                is None
+            )
+
+        monkeypatch.setattr(
+            plugin_host,
+            "load_installations",
+            lambda: {
+                "c1": {
+                    "state": "active",
+                    "enabled": True,
+                    "manifest": {"requires_option_slot": "constructor"},
+                }
+            },
+        )
+        monkeypatch.setattr(
+            contributions, "is_installation_active_and_enabled", lambda *_a: True
+        )
+        monkeypatch.setattr(
+            contributions,
+            "all_contributions",
+            lambda: {
+                "p1": {
+                    "selectable_options": {
+                        "constructor": [{"id": "a", "label": "A"}],
+                        "prototype": [{"id": "b", "label": "B"}],
+                        "good_slot": [{"id": "c", "label": "C"}],
+                    }
+                }
+            },
+        )
+        assert list(contributions.option_slot_metadata()) == ["good_slot"]
+
+    def test_extension_owned_connection_identity_across_transform_and_pricing(
+        self, monkeypatch
+    ):
+        from provider_hub import capabilities
+        from subtitles.tools.translate.runtime import (
+            dispatch,
+            gate,
+            probe,
+            settings_service,
+            workers,
+        )
+
+        parent_inst = SimpleNamespace(id=1, plugin_id="ai_translator", enabled=True)
+        plain_parent = SimpleNamespace(id=2, plugin_id="plain_parent", enabled=True)
+        conn_ext_no_cap = SimpleNamespace(
+            id=11,
+            instance_id=1,
+            plugin_id="ext_no_cap",
+            backend_type="ext_a",
+            model="m1",
+            enabled=True,
+            price_input_per_million=0.0,
+            price_output_per_million=0.0,
+        )
+        conn_ext_cap = SimpleNamespace(
+            id=12,
+            instance_id=2,
+            plugin_id="ext_with_cap",
+            backend_type="ext_b",
+            model="m2",
+            enabled=True,
+            price_input_per_million=0.0,
+            price_output_per_million=0.0,
+        )
+        assert settings_service.serving_plugin_id(parent_inst, None) == "ai_translator"
+        assert (
+            settings_service.serving_plugin_id(parent_inst, conn_ext_no_cap)
+            == "ext_no_cap"
+        )
+
+        rows = {
+            "ai_translator": {
+                "manifest": {"provides": [capabilities.AI_TRANSFORM_BACKEND_CAPABILITY]}
+            },
+            "plain_parent": {"manifest": {"provides": []}},
+            "ext_no_cap": {"manifest": {"provides": []}},
+            "ext_with_cap": {
+                "manifest": {"provides": [capabilities.AI_TRANSFORM_BACKEND_CAPABILITY]}
+            },
+        }
+        monkeypatch.setattr(capabilities, "live_row", lambda pid: rows.get(pid))
+        assert (
+            capabilities.connection_supports_ai_transform(parent_inst, conn_ext_no_cap)
+            is False
+        )
+        assert (
+            capabilities.connection_supports_ai_transform(plain_parent, conn_ext_cap)
+            is True
+        )
+
+        # resolve(HOST_AI_TRANSFORM) checks effective serving plugin
+        active_conns = {1: [conn_ext_no_cap], 2: []}
+        monkeypatch.setattr(
+            "subtitles.tools.translate.runtime.store.TranslatorStore.list_instances",
+            lambda _s: [parent_inst, plain_parent],
+        )
+        monkeypatch.setattr(
+            "subtitles.tools.translate.runtime.store.TranslatorStore.list_connections",
+            lambda _s, iid: list(active_conns.get(iid, ())),
+        )
+        inst_row = {"manifest": {"requires": [capabilities.HOST_AI_TRANSFORM]}}
+        assert (
+            capabilities.resolve(capabilities.HOST_AI_TRANSFORM, inst_row).ready
+            is False
+        )
+
+        active_conns[2] = [conn_ext_cap]
+        assert (
+            capabilities.resolve(capabilities.HOST_AI_TRANSFORM, inst_row).ready is True
+        )
+
+        # list_connections returns only ext_with_cap
+        listed = capabilities.host_ai_transform_call(
+            {"op": "list_connections"}, timeout=5.0
+        )
+        assert [c["id"] for c in listed["connections"]] == ["12"]
+
+        # list_models rejects ext_no_cap and passes ext_with_cap InstalledPlugin for conn_ext_cap
+        monkeypatch.setattr(
+            "subtitles.tools.translate.runtime.store.TranslatorStore.get_connection",
+            lambda _s, cid: {11: conn_ext_no_cap, 12: conn_ext_cap}.get(cid),
+        )
+        monkeypatch.setattr(
+            "subtitles.tools.translate.runtime.store.TranslatorStore.get_instance",
+            lambda _s, iid, fresh=False: {1: parent_inst, 2: plain_parent}.get(iid),
+        )
+        monkeypatch.setattr(
+            "subtitles.tools.translate.runtime.store.TranslatorStore.settings_of",
+            lambda _s, _obj: {"region": "eu"},
+        )
+        assert capabilities.host_ai_transform_call(
+            {"op": "list_models", "connection_id": 11}, timeout=5.0
+        ) == {"models": []}
+
+        seen_opt_plugin: list[str] = []
+        ext_installed = SimpleNamespace(plugin_id="ext_with_cap", name="Ext Cap")
+        monkeypatch.setattr(
+            settings_service,
+            "installed_plugin",
+            lambda pid: ext_installed if pid == "ext_with_cap" else None,
+        )
+        monkeypatch.setattr(
+            settings_service.TranslatorSettingsService,
+            "options",
+            lambda self, iid, bt, field, saved, *, plugin=None: (
+                seen_opt_plugin.append(plugin.plugin_id if plugin else "")
+                or {"items": [{"id": "ext-model", "name": "Ext Model"}]}
+            ),
+        )
+        models = capabilities.host_ai_transform_call(
+            {"op": "list_models", "connection_id": 12}, timeout=5.0
+        )
+        assert models == {"models": [{"value": "ext-model", "label": "Ext Model"}]}
+        assert seen_opt_plugin == ["ext_with_cap"]
+
+        # Dispatcher._plan and _candidates enforce connection_supports_ai_transform
+        monkeypatch.setattr(
+            gate,
+            "engine_state",
+            lambda store, inst, holds, workers, connection=None: gate.GateResult(
+                True, "", "", inst.id
+            ),
+        )
+        fake_store = SimpleNamespace(
+            pointers=lambda: (1, 2),
+            get_instance=lambda iid, fresh=False: {1: parent_inst, 2: plain_parent}.get(
+                iid
+            ),
+            list_instances=lambda: [parent_inst, plain_parent],
+            get_connection=lambda cid, fresh=False: {
+                11: conn_ext_no_cap,
+                12: conn_ext_cap,
+            }.get(cid),
+            list_connections=lambda iid: list(active_conns.get(iid, ())),
+            connection_usable=lambda _c: True,
+        )
+        disp = object.__new__(dispatch.Dispatcher)
+        disp.store = fake_store
+        disp.holds = SimpleNamespace(paused=lambda *_a: False)
+        disp.windows = SimpleNamespace(
+            waiting=lambda *_a: None, clear_connection=lambda *_a: None
+        )
+        disp._workers = SimpleNamespace()
+        pinned_bad = dispatch.JobSpec(
+            source_key="r:1",
+            target_key="r:en",
+            lines=["hi"],
+            source_language="en",
+            target_language="en",
+            transform_mode=True,
+            pinned_connection_id=11,
+        )
+        with pytest.raises(dispatch.GateClosed, match="does not support AI transform"):
+            disp._plan(pinned_bad)
+        unpinned = dispatch.JobSpec(
+            source_key="r:1",
+            target_key="r:en",
+            lines=["hi"],
+            source_language="en",
+            target_language="en",
+            transform_mode=True,
+        )
+        chain, _ = disp._plan(unpinned)
+        assert [c.instance.id for c in chain] == [2]
+        assert disp._candidates(
+            dispatch._Choice(plain_parent), plain_parent, transform_mode=True
+        ) == [conn_ext_cap]
+        with pytest.raises(dispatch.AttemptFailure):
+            disp._candidates(
+                dispatch._Choice(parent_inst), parent_inst, transform_mode=True
+            )
+
+        # TranslatorSettingsService.resolve_model_pricing filters against extension schema and fails closed if missing
+        seen_pricing: list[tuple[str | None, dict]] = []
+
+        def _pricing_src(
+            iid,
+            bt,
+            model,
+            settings,
+            *,
+            default_input_price,
+            default_output_price,
+            plugin_id=None,
+        ):
+            seen_pricing.append((plugin_id, dict(settings)))
+            return (0.4, 0.8) if model == "priced" else None
+
+        svc = settings_service.TranslatorSettingsService(
+            fake_store, pricing_source=_pricing_src
+        )
+        monkeypatch.setattr(svc, "_instance", lambda _iid: parent_inst)
+        monkeypatch.setattr(
+            svc,
+            "_plugin",
+            lambda pid: (
+                SimpleNamespace(plugin_id=pid)
+                if pid in ("ai_translator", "ext_with_cap")
+                else None
+            ),
+        )
+        monkeypatch.setattr(
+            svc,
+            "_display_schema",
+            lambda plugin: {
+                "backend_types": {
+                    "ext_b": {
+                        "fields": (
+                            [
+                                {"key": "ext_flag", "type": "text", "secret": False},
+                                {"key": "ext_key", "type": "secret", "secret": True},
+                            ]
+                            if plugin.plugin_id == "ext_with_cap"
+                            else [
+                                {"key": "parent_only", "type": "text", "secret": False}
+                            ]
+                        )
+                    }
+                }
+            },
+        )
+        assert svc.resolve_model_pricing(
+            1,
+            "ext_b",
+            "priced",
+            {
+                "ext_flag": "on",
+                "ext_key": "secret-val",  # pragma: allowlist secret
+                "parent_only": "leak",
+            },
+            plugin_id="ext_with_cap",
+        ) == (0.4, 0.8)
+        assert seen_pricing[-1] == ("ext_with_cap", {"ext_flag": "on"})
+        # Missing extension fails closed without calling parent
+        assert (
+            svc.resolve_model_pricing(1, "ext_b", "priced", {}, plugin_id="missing_ext")
+            is None
+        )
+
+        # probe.worker_options and probe.worker_resolve_model_pricing route to explicit plugin_id
+        port_calls: list[tuple[str, str]] = []
+
+        class _Port:
+            def call(self, plugin_id, op, params, secrets, *, timeout):
+                port_calls.append((plugin_id, op))
+                return SimpleNamespace(
+                    result=(
+                        {
+                            "price_input_per_million": 1.0,
+                            "price_output_per_million": 2.0,
+                        }
+                        if op == probe.RESOLVE_MODEL_PRICING_OP
+                        else [{"id": "m"}]
+                    ),
+                    data=b"",
+                )
+
+        monkeypatch.setattr(workers, "bound_port", lambda: _Port())
+        monkeypatch.setattr(workers, "is_bound", lambda _p: True)
+        assert probe.worker_resolve_model_pricing(
+            1, "ext_b", "m", {}, plugin_id="ext_with_cap"
+        ) == (1.0, 2.0)
+        opts = probe.worker_options(1, "ext_b", "model", {}, plugin_id="ext_with_cap")
+        assert opts == {"items": [{"id": "m"}]}
+        assert port_calls == [
+            ("ext_with_cap", "resolve_model_pricing"),
+            ("ext_with_cap", workers.OPTIONS_OP),
+        ]

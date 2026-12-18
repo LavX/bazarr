@@ -254,6 +254,8 @@ class Job:
         retryable: bool = False,
         retry_of: int = None,
         lane: str = None,
+        on_pending_remove=None,
+        on_terminal=None,
     ):
         self.job_id = job_id
         self.session = PROCESS_SESSION
@@ -292,7 +294,10 @@ class Job:
         self.cancelled = False
         self.cancel_event = Event()
         self.stopped = False
-        self.on_pending_remove = None
+        self.on_pending_remove = on_pending_remove
+        self.on_terminal = on_terminal
+        self._terminal_fired = False
+        self._terminal_lock = Lock()
         # Who started the job, read from the enqueuing thread: an
         # authenticated request says the user, and the scheduler's task pool
         # says routine work. Unlike the observations below it is sent with
@@ -406,6 +411,7 @@ class JobsQueue:
         lane: str = None,
         *,
         return_created: bool = False,
+        on_terminal=None,
     ):
         """
         Adds a new job to the pending jobs queue with specified details and triggers an event
@@ -524,6 +530,7 @@ class JobsQueue:
                     retryable=retryable,
                     retry_of=retry_of,
                     lane=lane,
+                    on_terminal=on_terminal,
                 )
             )
 
@@ -1131,6 +1138,48 @@ class JobsQueue:
 
         return result
 
+    @staticmethod
+    def _fire_terminal(
+        job, *, pending_removed: bool = False, entered_worker: bool = False
+    ) -> None:
+        """Invoke a job's terminal (and pre-worker pending-removal) callback at most once."""
+        lock = getattr(job, "_terminal_lock", None)
+        terminal_cb = None
+        remove_cb = None
+        if lock is not None:
+            with lock:
+                if getattr(job, "_terminal_fired", False):
+                    return
+                job._terminal_fired = True
+                terminal_cb = getattr(job, "on_terminal", None)
+                job.on_terminal = None
+                if pending_removed or not entered_worker:
+                    remove_cb = getattr(job, "on_pending_remove", None)
+                job.on_pending_remove = None
+        else:
+            if getattr(job, "_terminal_fired", False):
+                return
+            job._terminal_fired = True
+            terminal_cb = getattr(job, "on_terminal", None)
+            job.on_terminal = None
+            if pending_removed or not entered_worker:
+                remove_cb = getattr(job, "on_pending_remove", None)
+            job.on_pending_remove = None
+        for label, cb in (
+            ("Pending job removal", remove_cb),
+            ("Job terminal", terminal_cb),
+        ):
+            if callable(cb):
+                try:
+                    cb()
+                except Exception:
+                    logging.debug(
+                        "%s callback failed for job %s",
+                        label,
+                        getattr(job, "job_id", None),
+                        exc_info=True,
+                    )
+
     def set_pending_remove_callback(self, job_id: int, callback) -> bool:
         """Attach a cleanup callback run if this pending job is removed before starting."""
         with self._queue_lock:
@@ -1158,7 +1207,6 @@ class JobsQueue:
         """
         # The consumer scans pending under this lock, so an edit made without it can end that scan with
         # "deque mutated during iteration". The event goes out after the lock is let go.
-        on_remove = None
         with self._queue_lock:
             job = next(
                 (
@@ -1174,16 +1222,7 @@ class JobsQueue:
                 self.jobs_pending_queue.remove(job)
             except ValueError:
                 return False
-            on_remove = getattr(job, "on_pending_remove", None)
-        if callable(on_remove):
-            try:
-                on_remove()
-            except Exception:
-                logging.debug(
-                    "Pending job removal callback failed for job %s",
-                    job.job_id,
-                    exc_info=True,
-                )
+        self._fire_terminal(job, pending_removed=True)
         logging.debug(f"Task {job.job_name} ({job.job_id}) removed from queue")  # noqa: G004
         _job_event("delete", {"job_id": job.job_id})
         self._run_callbacks_of_removed_jobs([job])
@@ -1399,6 +1438,7 @@ class JobsQueue:
                 logging.exception(
                     "BAZARR could not announce that job %s failed to start", job.job_id
                 )
+            self._fire_terminal(job, entered_worker=False)
             return False
 
     def _starting_with(self, job) -> list:
@@ -1438,26 +1478,14 @@ class JobsQueue:
         """
         if queue_name in ["pending", "failed", "completed"]:
             logging.debug(f"Emptying jobs queue for {queue_name} jobs")  # noqa: G004
-            removed_callbacks = []
             removed_jobs = []
             with self._queue_lock:
                 target_queue = getattr(self, f"jobs_{queue_name}_queue")
                 if queue_name == "pending":
                     removed_jobs = list(target_queue)
-                    for job in removed_jobs:
-                        cb = getattr(job, "on_pending_remove", None)
-                        if callable(cb):
-                            removed_callbacks.append((job.job_id, cb))
                 target_queue.clear()
-            for removed_id, cb in removed_callbacks:
-                try:
-                    cb()
-                except Exception:
-                    logging.debug(
-                        "Pending job removal callback failed for job %s",
-                        removed_id,
-                        exc_info=True,
-                    )
+            for job in removed_jobs:
+                self._fire_terminal(job, pending_removed=True)
             if queue_name == "pending":
                 # Other queues hold jobs that already ran, including their callback.
                 self._run_callbacks_of_removed_jobs(removed_jobs)
@@ -1842,6 +1870,7 @@ class JobsQueue:
         if not job:
             sleep(0.1)
             return False
+        entered_worker = False
         try:
             job.status = "running"
             started_at = datetime.now(timezone.utc)
@@ -1872,7 +1901,9 @@ class JobsQueue:
             with self._import_lock:
                 module = importlib.import_module(job.module)
 
-            job.job_returned_value = getattr(module, job.func)(*job.args, **job.kwargs)
+            worker_fn = getattr(module, job.func)
+            entered_worker = True
+            job.job_returned_value = worker_fn(*job.args, **job.kwargs)
         except JobCancelled:
             logging.info(f"Job {job.job_name} ({job.job_id}) was cancelled by user")  # noqa: G004
             # A terminal status of its own: anything reading the API directly
@@ -1930,6 +1961,7 @@ class JobsQueue:
             self._trim_results()
             return True
         finally:
+            self._fire_terminal(job, entered_worker=entered_worker)
             _release_database_session()
             try:
                 # Discard any buffered progress for this job so the completion
@@ -2076,16 +2108,7 @@ class JobsQueue:
                     removed_pending.append(job)
                     count += 1
         for job in removed_pending:
-            on_remove = getattr(job, "on_pending_remove", None)
-            if callable(on_remove):
-                try:
-                    on_remove()
-                except Exception:
-                    logging.debug(
-                        "Pending job removal callback failed for job %s",
-                        job.job_id,
-                        exc_info=True,
-                    )
+            self._fire_terminal(job, pending_removed=True)
             try:
                 _job_event("delete", {"job_id": job.job_id})
             except (AttributeError, RuntimeError):

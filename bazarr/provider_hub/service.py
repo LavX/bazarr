@@ -3430,6 +3430,8 @@ def update_provider(
     # locks.
     from .state import state_write_lock
 
+    was_enabled: bool | None = None
+    now_enabled: bool | None = None
     with state_write_lock():
         if config is None:
             outcome = mutate_state(update_installation)
@@ -3453,8 +3455,17 @@ def update_provider(
             # The toggle writes Bazarr's own settings store. It runs once, after
             # the state commit is known, and a refusal puts the row back so the
             # whole update is refused, configuration included.
+            kind = get_kind(kind_of(provider))
+            previous, _written = changes
+            before_row = {**provider, "provider_id": provider_id}
+            prev_enabled_raw = previous.get("enabled", _ABSENT)
+            if prev_enabled_raw is _ABSENT:
+                before_row.pop("enabled", None)
+            else:
+                before_row["enabled"] = prev_enabled_raw
+            was_enabled = bool(kind.is_enabled(before_row))
             try:
-                saved = get_kind(kind_of(provider)).set_enabled(provider, bool(enabled))
+                saved = kind.set_enabled(provider, bool(enabled))
             except Exception:
                 _restore_after_refused_update(provider_id, changes, restore_previous)
                 raise
@@ -3464,14 +3475,13 @@ def update_provider(
                     f"Could not {'enable' if enabled else 'disable'} {provider_id}: "
                     f"{ENABLED_PROVIDERS_NOT_SAVED}"
                 )
-    if enabled is not None:
-        previous, _written = changes
-        prev_enabled_raw = previous.get("enabled", _ABSENT)
-        was_enabled = True if prev_enabled_raw is _ABSENT else bool(prev_enabled_raw)
-        if bool(enabled) != was_enabled:
-            notify = getattr(get_kind(kind_of(provider)), "on_enabled_changed", None)
-            if callable(notify):
-                notify(provider_id, bool(enabled), row=provider)
+            now_enabled = bool(
+                kind.is_enabled({**provider, "provider_id": provider_id})
+            )
+    if enabled is not None and was_enabled is not None and now_enabled != was_enabled:
+        notify = getattr(get_kind(kind_of(provider)), "on_enabled_changed", None)
+        if callable(notify):
+            notify(provider_id, bool(now_enabled), row=provider)
     if enabled is False:
         _stop_serving(provider_id, provider)
     if config is not None:
@@ -9212,8 +9222,8 @@ def rollback_consent(
     """What going back to the previous release adds to what the active release is allowed, or None.
 
     Uses the retained manifest and settings rather than relying on the catalog to list the old release.
-    The Subtitle Hub has no consent step for a provider without dependencies, as for an update. The digest in the
-    result is what ``rollback_release`` takes as ``consent_digest``.
+    A subtitle provider with neither added access nor restored destination changes returns None. The digest
+    in the result is what ``rollback_release`` takes as ``consent_digest``.
     """
     state = _state if _state is not None else load_state()
     row = (
@@ -9225,22 +9235,10 @@ def rollback_consent(
     if not isinstance(row, dict) or target is None or target.manifest is None:
         return None
     settings_copy = release_settings.read(release_settings.record_for(row, target))
-    from .capabilities import declared_capabilities_of
-
-    provider = kind_of(row) == SUBTITLE_PROVIDER
-    ordinary_provider = (
-        provider
-        and not closure.has_needs(target.manifest)
-        and not declared_capabilities_of(target.manifest)
+    delta = consent.update_delta(
+        state, row.get("manifest"), {"manifest": target.manifest}, closure.Closure()
     )
-    delta = (
-        None
-        if ordinary_provider
-        else consent.update_delta(
-            state, row.get("manifest"), {"manifest": target.manifest}, closure.Closure()
-        )
-    )
-    if provider:
+    if kind_of(row) == SUBTITLE_PROVIDER:
         plan = (
             _provider_rollback_plan(state, provider_id, row, target, settings_copy)
             if _provider_plan is _UNSET
@@ -9248,28 +9246,7 @@ def rollback_consent(
         )
         changed = plan["changed"]
         if not changed:
-            return delta
-        if delta is None:
-            delta = {
-                "plugin": {
-                    "id": provider_id,
-                    "name": row.get("name") or provider_id,
-                    "from_version": row.get("active_version"),
-                    "to_version": target.version,
-                    "kind": SUBTITLE_PROVIDER,
-                },
-                "added": {
-                    key: []
-                    for key in (
-                        "destinations",
-                        "destination_fields",
-                        "permissions",
-                        "binaries",
-                        "plugins",
-                    )
-                },
-                "digest": _rollback_confirmation(state, row, target),
-            }
+            return delta if delta["needs_consent"] else None
         restored = [address for addresses in changed.values() for address in addresses]
         delta["added"]["destination_fields"] = sorted(
             set(delta["added"]["destination_fields"]) | set(changed)

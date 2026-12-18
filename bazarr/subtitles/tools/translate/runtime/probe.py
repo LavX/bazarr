@@ -28,7 +28,12 @@ from provider_hub.runtime.errors import RequestError, RequestTimeout
 from . import wire, workers
 from .failure import AttemptFailure
 from .host_calls import ProbeUsage
-from .settings_service import OPEN_TEST, UNFINISHED_TEST, ProbeRequest
+from .settings_service import (
+    OPEN_TEST,
+    UNFINISHED_TEST,
+    ProbeRequest,
+    serving_plugin_id,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -223,7 +228,12 @@ def _normalize_option_item(item: Any) -> Any:
 
 
 def worker_options(
-    instance_id: int, backend_type: str, field_key: str, values: Mapping[str, Any]
+    instance_id: int,
+    backend_type: str,
+    field_key: str,
+    values: Mapping[str, Any],
+    *,
+    plugin_id: str | None = None,
 ):
     """The live choices a plugin offers for an ``options`` field, as ``{"items": [...]}``, or None when it has none.
 
@@ -241,7 +251,13 @@ def worker_options(
     instance = store.get_instance(instance_id, fresh=True)
     if instance is None:
         return None
-    plugin_id = instance.plugin_id
+    resolved_plugin_id = (
+        plugin_id.strip()
+        if isinstance(plugin_id, str) and plugin_id.strip()
+        else serving_plugin_id(instance)
+    )
+    if not resolved_plugin_id:
+        return None
     engine_settings = dict(store.settings_of(instance))
     if backend_type:
         config: dict[str, Any] = {
@@ -261,7 +277,7 @@ def worker_options(
     try:
         with ai_harness.leased_connection(config.get("connection"), options_secrets):
             outcome = port.call(
-                plugin_id,
+                resolved_plugin_id,
                 workers.OPTIONS_OP,
                 {"field": field_key, "config": config},
                 options_secrets,
@@ -293,17 +309,25 @@ def worker_resolve_model_pricing(
     *,
     default_input_price: float = 0.0,
     default_output_price: float = 0.0,
+    plugin_id: str | None = None,
 ) -> tuple[float, float] | None:
     """Ask a translator plugin's optional ``resolve_model_pricing`` op for USD per 1M prices."""
     port = workers.bound_port()
     if not workers.is_bound(port):
         return None
-    from app.database import database
-    from .store import TranslatorStore
+    resolved_plugin_id = (
+        plugin_id.strip() if isinstance(plugin_id, str) and plugin_id.strip() else ""
+    )
+    if not resolved_plugin_id:
+        from app.database import database
+        from .store import TranslatorStore
 
-    store = TranslatorStore(database)
-    instance = store.get_instance(instance_id, fresh=True)
-    if instance is None:
+        store = TranslatorStore(database)
+        instance = store.get_instance(instance_id, fresh=True)
+        if instance is None:
+            return None
+        resolved_plugin_id = serving_plugin_id(instance)
+    if not resolved_plugin_id:
         return None
     def_in = _clean_price(default_input_price)
     def_out = _clean_price(default_output_price)
@@ -316,7 +340,7 @@ def worker_resolve_model_pricing(
     }
     try:
         outcome = port.call(
-            instance.plugin_id,
+            resolved_plugin_id,
             RESOLVE_MODEL_PRICING_OP,
             params,
             {},

@@ -86,8 +86,9 @@ _HOST_VERSION_TRACKER: contextvars.ContextVar[dict[str, str | None] | None] = (
 )
 
 _ENQUEUED_LOCK = threading.Lock()
-_ENQUEUED_BY_PLUGIN: dict[str, set[int]] = {}
+_ENQUEUED_BY_PLUGIN: dict[str, set[int | str]] = {}
 _JOB_OWNER: dict[int, str] = {}
+_JOB_RELEASE: dict[int, Callable[[], None]] = {}
 _MAX_TRACKED_JOB_OWNERS = 5000
 
 
@@ -107,6 +108,16 @@ def subtitle_writes_blocked() -> bool:
     return bool(
         _NO_SUBTITLE_WRITE.get() or hub_caps.current_search_context() is not None
     )
+
+
+@contextlib.contextmanager
+def provider_no_subtitle_write():
+    """Block host subtitle writes for the duration of a provider search or download."""
+    token = _NO_SUBTITLE_WRITE.set(True)
+    try:
+        yield
+    finally:
+        _NO_SUBTITLE_WRITE.reset(token)
 
 
 @contextlib.contextmanager
@@ -1721,17 +1732,18 @@ def host_subtitles_call(
             provider_configs=getattr(base_pool, "provider_configs", None) or {},
         )
         try:
-            filtered = list(filtered_pool.list_subtitles(video, {lang_obj}) or ())
-            if not filtered:
-                return {"found": False}
-            best = filtered_pool.download_best_subtitles(
-                filtered,
-                video,
-                {lang_obj},
-                min_score=int(min_score),
-                only_one=True,
-                fallback_allowed=False,
-            )
+            with provider_no_subtitle_write():
+                filtered = list(filtered_pool.list_subtitles(video, {lang_obj}) or ())
+                if not filtered:
+                    return {"found": False}
+                best = filtered_pool.download_best_subtitles(
+                    filtered,
+                    video,
+                    {lang_obj},
+                    min_score=int(min_score),
+                    only_one=True,
+                    fallback_allowed=False,
+                )
         finally:
             with contextlib.suppress(Exception):
                 filtered_pool.terminate()
@@ -1813,10 +1825,7 @@ def _check_pinned_option_allowed(
     slot: str, target_plugin: str, request_obj: Mapping[str, Any], pin: str
 ) -> None:
     option_id = str(
-        request_obj.get("action_id")
-        or request_obj.get("option_id")
-        or request_obj.get("workflow_id")
-        or ""
+        request_obj.get("action_id") or request_obj.get("option_id") or ""
     ).strip()
     if not option_id:
         raise _err(
@@ -2265,6 +2274,11 @@ def run_queued_plugin_job(
             and "content_b64" not in req
             and req.get("target")
         ):
+            if subtitle_writes_blocked():
+                raise JobFailed(
+                    "Subtitle writes are not permitted during provider search.",
+                    retryable=False,
+                )
             from subtitles.tools.subsync_engines import regular_subtitle_version
 
             try:
@@ -2379,10 +2393,14 @@ def run_queued_plugin_job(
         _EVENT_ANCESTORS.reset(ancestors_token)
         _EVENT_DEPTH.reset(depth_token)
         if job_id is not None:
+            release_fn: Callable[[], None] | None = None
             with _ENQUEUED_LOCK:
+                release_fn = _JOB_RELEASE.pop(job_id, None)
                 bucket = _ENQUEUED_BY_PLUGIN.get(plugin_id)
                 if bucket is not None:
                     bucket.discard(job_id)
+            if release_fn is not None:
+                release_fn()
 
 
 def host_jobs_call(
@@ -2432,36 +2450,55 @@ def host_jobs_call(
             job_kwargs["event_ancestors"] = list(cur_event_ancestors)
         if cur_no_write:
             job_kwargs["no_subtitle_write"] = True
+        token_id = uuid.uuid4().hex
+        released_flag = threading.Event()
+        bound_jid: list[int] = []
+
+        def _release_slot(owner: str = caller_id, slot_token: str = token_id) -> None:
+            with _ENQUEUED_LOCK:
+                if released_flag.is_set():
+                    return
+                released_flag.set()
+                b = _ENQUEUED_BY_PLUGIN.get(owner)
+                if b is not None:
+                    b.discard(slot_token)
+                if bound_jid:
+                    _JOB_RELEASE.pop(bound_jid[0], None)
+
         with _ENQUEUED_LOCK:
             bucket = _ENQUEUED_BY_PLUGIN.setdefault(caller_id, set())
             if len(bucket) >= MAX_SELF_ENQUEUED_JOBS:
                 raise _err("rate_limited", "Too many queued jobs for this plugin.")
+            bucket.add(token_id)
+        try:
             raw_jid = jobs_queue.feed_jobs_pending_queue(
                 job_name=job_name,
                 module="provider_hub.host_ops",
                 func="run_queued_plugin_job",
                 kwargs=job_kwargs,
                 is_progress=True,
+                on_terminal=_release_slot,
             )
-            jid: int | None = (
-                raw_jid
-                if isinstance(raw_jid, int) and not isinstance(raw_jid, bool)
-                else None
-            )
-            if jid is not None:
-                bucket.add(jid)
+        except Exception:
+            _release_slot()
+            raise
+        jid: int | None = (
+            raw_jid
+            if isinstance(raw_jid, int) and not isinstance(raw_jid, bool)
+            else None
+        )
+        if jid is None:
+            _release_slot()
+        else:
+            with _ENQUEUED_LOCK:
+                if not released_flag.is_set():
+                    bound_jid.append(jid)
+                    _JOB_RELEASE[jid] = _release_slot
                 _JOB_OWNER[jid] = caller_id
                 while len(_JOB_OWNER) > _MAX_TRACKED_JOB_OWNERS:
-                    _JOB_OWNER.pop(next(iter(_JOB_OWNER)))
-        if jid is not None and hasattr(jobs_queue, "set_pending_remove_callback"):
-
-            def _discard_pending(owner: str = caller_id, removed_id: int = jid) -> None:
-                with _ENQUEUED_LOCK:
-                    b = _ENQUEUED_BY_PLUGIN.get(owner)
-                    if b is not None:
-                        b.discard(removed_id)
-
-            jobs_queue.set_pending_remove_callback(jid, _discard_pending)
+                    evicted = next(iter(_JOB_OWNER))
+                    _JOB_OWNER.pop(evicted, None)
+                    _JOB_RELEASE.pop(evicted, None)
         return queued_job_response(jid)
     if op == "status":
         status_jid = _parse_int_id(payload.get("job_id"), "job_id")
@@ -2535,6 +2572,7 @@ def host_events_call(
         clean_payload,
         caller_id=caller_id,
         depth=current_depth + 1,
+        no_subtitle_write=subtitle_writes_blocked(),
     )
     if isinstance(emitted, Mapping):
         queued = int(emitted.get("queued", 0))

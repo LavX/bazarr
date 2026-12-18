@@ -84,6 +84,7 @@ import re as _re  # noqa: E402
 _OPTION_SLOT_RE = _re.compile(r"\A[a-z][a-z0-9_.-]{0,63}\Z")
 _OPTION_SLUG_RE = _re.compile(r"\A[a-z][a-z0-9_.-]{0,63}\Z")
 _OPTION_QUALIFIED_RE = _re.compile(r"\A[a-z][a-z0-9_-]{0,63}:[a-z][a-z0-9_.-]{0,63}\Z")
+_RESERVED_OPTION_SLOTS = frozenset({"constructor", "__proto__", "prototype"})
 
 
 def validate_profile_plugin_options(options):
@@ -98,6 +99,10 @@ def validate_profile_plugin_options(options):
         raise ProfilePluginOptionError("plugin_options must be an object or null")
     normalized = {}
     for slot, value in options.items():
+        if isinstance(slot, str) and slot in _RESERVED_OPTION_SLOTS:
+            raise ProfilePluginOptionError(
+                f"plugin_options slot {slot!r} is a reserved key"
+            )
         if not isinstance(slot, str) or not _OPTION_SLOT_RE.match(slot):
             raise ProfilePluginOptionError(
                 f"plugin_options slot {slot!r} must be a lowercase identifier"
@@ -133,6 +138,12 @@ def get_profile_plugin_options(profile):
             raw = _json.loads(raw)
         except ValueError:
             return {}
+    if isinstance(raw, dict):
+        raw = {
+            slot: value
+            for slot, value in raw.items()
+            if not (isinstance(slot, str) and slot in _RESERVED_OPTION_SLOTS)
+        }
     try:
         return validate_profile_plugin_options(raw)
     except ProfilePluginOptionError:

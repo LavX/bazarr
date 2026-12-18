@@ -19,6 +19,7 @@ Rules kept here:
 
 from __future__ import annotations
 
+import inspect
 import json
 import logging
 import math
@@ -168,10 +169,42 @@ def installed_plugin(plugin_id: str) -> InstalledPlugin | None:
 # Hooks the translation worker binds once it exists. With no worker, a value that passes the schema is accepted as is and the
 # model list is unavailable, which the page shows as a free-text model field.
 PluginValidator = Callable[[str, str, str, Mapping[str, Any]], Mapping[str, str] | None]
-# (engine instance id, back-end type or '' for the engine's own field, field key, draft values without secrets)
-OptionsSource = Callable[[int, str, str, Mapping[str, Any]], Mapping[str, Any] | None]
-# Optional pricing resolver: (instance_id, backend_type, model, non_secret_settings, *, default_input_price, default_output_price)
+# (engine instance id, back-end type or '' for the engine's own field, field key, draft values without secrets[, plugin_id])
+OptionsSource = Callable[..., Mapping[str, Any] | None]
+# Optional pricing resolver: (instance_id, backend_type, model, non_secret_settings, *, default_input_price, default_output_price[, plugin_id])
 PricingSource = Callable[..., tuple[float, float] | Mapping[str, Any] | None]
+
+
+def serving_plugin_id(instance: Any, connection: Any = None) -> str:
+    """Return the effective plugin ID serving ``connection`` when set, else ``instance``'s plugin ID."""
+    conn_pid = (
+        getattr(connection, "plugin_id", None) if connection is not None else None
+    )
+    if isinstance(conn_pid, str) and conn_pid.strip():
+        return conn_pid.strip()
+    inst_pid = getattr(instance, "plugin_id", None) if instance is not None else None
+    if isinstance(inst_pid, str) and inst_pid.strip():
+        return inst_pid.strip()
+    return ""
+
+
+def _accepts_kwarg(fn: Callable[..., Any], name: str) -> bool:
+    try:
+        params = inspect.signature(fn).parameters.values()
+    except (TypeError, ValueError):
+        return False
+    return any(
+        param.kind is inspect.Parameter.VAR_KEYWORD
+        or (
+            param.name == name
+            and param.kind
+            in (
+                inspect.Parameter.POSITIONAL_OR_KEYWORD,
+                inspect.Parameter.KEYWORD_ONLY,
+            )
+        )
+        for param in params
+    )
 
 
 def _clean_strict_price(value: Any) -> float | None:
@@ -553,12 +586,8 @@ class TranslatorSettingsService:
         return schema.secret_fields
 
     def _serving_plugin(self, instance, connection=None) -> InstalledPlugin | None:
-        plugin_id = (
-            connection.plugin_id
-            if connection is not None and connection.plugin_id
-            else instance.plugin_id
-        )
-        return self._plugin(plugin_id)
+        plugin_id = serving_plugin_id(instance, connection)
+        return self._plugin(plugin_id) if plugin_id else None
 
     def _display_schema(self, plugin: InstalledPlugin | None) -> dict[str, Any] | None:
         parsed = self._parsed(plugin)
@@ -1146,7 +1175,10 @@ class TranslatorSettingsService:
         plugin_id = payload.get("plugin_id") or ""
         if not isinstance(plugin_id, str):
             raise ServiceError("plugin_id must be text")
-        plugin = self._plugin(plugin_id or instance.plugin_id)
+        plugin = self._serving_plugin(
+            instance,
+            type("_ConnRef", (), {"plugin_id": plugin_id})(),
+        )
         if plugin is None or not plugin.active:
             raise PluginUnavailableError(
                 "The plugin that serves this back end is not installed."
@@ -1504,11 +1536,19 @@ class TranslatorSettingsService:
         if errors:
             raise InvalidValuesError("The values are not valid.", field_errors=errors)
         source = self._options_source
-        answer = (
-            source(instance_id, backend_type, field_key, clean)
-            if source is not None
-            else None
-        )
+        if source is not None:
+            if plugin is not None and _accepts_kwarg(source, "plugin_id"):
+                answer = source(
+                    instance_id,
+                    backend_type,
+                    field_key,
+                    clean,
+                    plugin_id=plugin.plugin_id,
+                )
+            else:
+                answer = source(instance_id, backend_type, field_key, clean)
+        else:
+            answer = None
         choices = answer.get("items") if answer else None
         return choices if isinstance(choices, list) else None
 
@@ -1521,18 +1561,38 @@ class TranslatorSettingsService:
         *,
         default_input_price: float = 0.0,
         default_output_price: float = 0.0,
+        plugin_id: str | None = None,
     ) -> tuple[float, float] | None:
         """Resolve per-1M USD ``(input, output)`` pricing for ``model``, or None when unknown."""
         if not isinstance(model, str) or not model.strip():
             return None
+        instance: Any = None
+        try:
+            instance = self._instance(instance_id)
+        except Exception:
+            instance = None
+        explicit_pid = (
+            plugin_id.strip()
+            if isinstance(plugin_id, str) and plugin_id.strip()
+            else ""
+        )
+        inst_pid = serving_plugin_id(instance)
+        effective_pid = explicit_pid or inst_pid
+        is_extension = bool(explicit_pid and explicit_pid != inst_pid)
+        serving_plugin: InstalledPlugin | None = None
+        if effective_pid:
+            try:
+                serving_plugin = self._plugin(effective_pid)
+            except Exception:
+                serving_plugin = None
+        if is_extension and serving_plugin is None:
+            return None
         source = self._pricing_source
         if source is not None:
             clean_settings: dict[str, Any] = {}
-            if isinstance(saved_settings, Mapping):
+            if isinstance(saved_settings, Mapping) and serving_plugin is not None:
                 try:
-                    instance = self._instance(instance_id)
-                    plugin = self._plugin(instance.plugin_id)
-                    display = self._display_schema(plugin)
+                    display = self._display_schema(serving_plugin)
                     if display is not None:
                         if backend_type:
                             definition = display["backend_types"].get(backend_type)
@@ -1550,26 +1610,38 @@ class TranslatorSettingsService:
                 except Exception:
                     clean_settings = {}
             try:
-                raw = source(
-                    instance_id,
-                    backend_type,
-                    model,
-                    clean_settings,
-                    default_input_price=default_input_price,
-                    default_output_price=default_output_price,
-                )
+                if effective_pid and _accepts_kwarg(source, "plugin_id"):
+                    raw = source(
+                        instance_id,
+                        backend_type,
+                        model,
+                        clean_settings,
+                        default_input_price=default_input_price,
+                        default_output_price=default_output_price,
+                        plugin_id=effective_pid,
+                    )
+                else:
+                    raw = source(
+                        instance_id,
+                        backend_type,
+                        model,
+                        clean_settings,
+                        default_input_price=default_input_price,
+                        default_output_price=default_output_price,
+                    )
             except Exception:
                 raw = None
             parsed = _parse_pricing_pair(raw)
             if parsed is not None:
                 return parsed
         try:
-            res = self.options(
-                instance_id,
-                backend_type,
-                "model",
-                saved_settings if isinstance(saved_settings, Mapping) else {},
-            )
+            draft = saved_settings if isinstance(saved_settings, Mapping) else {}
+            if is_extension and serving_plugin is not None:
+                res = self.options(
+                    instance_id, backend_type, "model", draft, plugin=serving_plugin
+                )
+            else:
+                res = self.options(instance_id, backend_type, "model", draft)
         except Exception:
             return None
         for item in res.get("items") or ():

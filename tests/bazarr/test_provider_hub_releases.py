@@ -5778,7 +5778,12 @@ def test_legacy_rollback_refuses_to_replace_a_working_release_without_its_data(s
     _seed(alpha=_row("alpha", active="1.0.0", manifest=old_manifest))
     _seed(alpha=_row("alpha", active="2.0.0"))
 
-    assert service.rollback_release("alpha").outcome == service.ACTIVATION_WAITING
+    delta = service.rollback_consent("alpha")
+    assert delta is not None and delta["needs_consent"] is True
+    assert (
+        service.rollback_release("alpha", consent_digest=delta["digest"]).outcome
+        == service.ACTIVATION_WAITING
+    )
     assert not service.activate_staged_installations()
     row = load_state()["installations"]["alpha"]
     assert row["active_version"] == "2.0.0"

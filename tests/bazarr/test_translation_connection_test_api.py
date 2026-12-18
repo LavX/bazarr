@@ -1015,7 +1015,9 @@ def test_a_back_end_served_by_an_extension_is_tested_against_that_plugin_s_model
         "extension_backend", "Ext", "1.0.0", True, extension
     )
     asked = []
-    world.hooks["options_source"] = lambda *args: asked.append(args) or {"items": []}
+    world.hooks["options_source"] = lambda *args, **kwargs: (
+        asked.append((args, kwargs)) or {"items": []}
+    )
     response = world.call(
         "post",
         f"engines/{world.instance.id}/connections",
@@ -1030,7 +1032,8 @@ def test_a_back_end_served_by_an_extension_is_tested_against_that_plugin_s_model
     connection_id = response.json["connection"]["id"]
     result = world.call("post", f"connections/{connection_id}/test", {})
     assert result.status_code == 200 and result.json["ok"] is True, result.json
-    assert asked and asked[0][1] == "ext"
+    assert asked and asked[0][0][1] == "ext"
+    assert asked[0][1] == {"plugin_id": "extension_backend"}
 
 
 def test_our_own_programming_errors_are_not_turned_into_a_failed_test(world, caplog):

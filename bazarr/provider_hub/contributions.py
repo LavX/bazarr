@@ -33,6 +33,7 @@ _MAX_EVENTS = _sdk_contributions.MAX_EVENTS
 _MAX_WEBHOOKS = _sdk_contributions.MAX_WEBHOOKS
 _MAX_OPTIONS_PER_SLOT = _sdk_contributions.MAX_OPTIONS_PER_SLOT
 _SLOT_RE = _sdk_contributions._SLOT_RE
+RESERVED_SLOT_KEYS = frozenset({"constructor", "__proto__", "prototype"})
 
 _LOCK = threading.RLock()
 _CACHE: dict[str, dict[str, Any]] = {}
@@ -102,6 +103,15 @@ def _validate_events(
     return parsed
 
 
+def is_valid_slot_name(slot: Any) -> bool:
+    """Return True for a valid option slot identifier that is not a reserved JS key."""
+    return (
+        isinstance(slot, str)
+        and bool(_SLOT_RE.match(slot))
+        and slot not in RESERVED_SLOT_KEYS
+    )
+
+
 def _extract_option_slots(
     raw: Mapping[str, Any],
     *,
@@ -132,11 +142,7 @@ def _extract_option_slots(
                 raise ValueError(msg)
         else:
             for slot, entry in raw_slots.items():
-                if (
-                    not isinstance(slot, str)
-                    or not _SLOT_RE.match(slot)
-                    or not isinstance(entry, Mapping)
-                ):
+                if not is_valid_slot_name(slot) or not isinstance(entry, Mapping):
                     msg = f"invalid option_slots entry '{slot}'"
                     if skip_invalid:
                         logger.warning("Plugin %s: %s", plugin_id, msg)
@@ -159,11 +165,7 @@ def _extract_option_slots(
     raw_opts = raw.get("selectable_options")
     if isinstance(raw_opts, Mapping):
         for slot, entries in raw_opts.items():
-            if (
-                not isinstance(slot, str)
-                or not _SLOT_RE.match(slot)
-                or not isinstance(entries, list)
-            ):
+            if not is_valid_slot_name(slot) or not isinstance(entries, list):
                 continue
             for entry in entries[:_MAX_OPTIONS_PER_SLOT]:
                 if not isinstance(entry, Mapping):
@@ -229,6 +231,31 @@ def validate_contributions(
             raw_for_sdk = {
                 k: v for k, v in raw.items() if k not in ("events", "option_slots")
             }
+        raw_sel = raw.get("selectable_options")
+        if isinstance(raw_sel, Mapping):
+            reserved_slots = [
+                slot
+                for slot in raw_sel
+                if isinstance(slot, str) and slot in RESERVED_SLOT_KEYS
+            ]
+            if reserved_slots:
+                if not skip_invalid:
+                    raise ValueError(
+                        f"reserved selectable_options slot '{reserved_slots[0]}'"
+                    )
+                for bad_slot in reserved_slots:
+                    logger.warning(
+                        "Plugin %s: skipping reserved selectable_options slot '%s'",
+                        plugin_id,
+                        bad_slot,
+                    )
+                base_raw = dict(raw_for_sdk) if isinstance(raw_for_sdk, Mapping) else {}
+                base_raw["selectable_options"] = {
+                    k: v
+                    for k, v in raw_sel.items()
+                    if not (isinstance(k, str) and k in RESERVED_SLOT_KEYS)
+                }
+                raw_for_sdk = base_raw
     normalized = _sdk_contributions.validate_contributions(
         plugin_id,
         raw_for_sdk,
@@ -236,6 +263,10 @@ def validate_contributions(
         skip_invalid=skip_invalid,
         on_warning=lambda msg: logger.warning("Plugin %s: %s", plugin_id, msg),
     )
+    sel_out = normalized.get("selectable_options")
+    if isinstance(sel_out, dict):
+        for bad_slot in RESERVED_SLOT_KEYS:
+            sel_out.pop(bad_slot, None)
     if has_events:
         assert isinstance(raw, Mapping)
         normalized["events"] = _validate_events(
@@ -427,7 +458,7 @@ def option_slot_metadata() -> dict[str, dict[str, Any]]:
             continue
         manifest = row.get("manifest") if isinstance(row, Mapping) else None
         slot = required_option_slot(manifest)
-        if slot:
+        if slot and is_valid_slot_name(slot):
             consumers.add(slot)
 
     all_c = all_contributions()
@@ -440,7 +471,7 @@ def option_slot_metadata() -> dict[str, dict[str, Any]]:
         sel = contribs.get("selectable_options") or {}
         if isinstance(sel, Mapping):
             for slot in sel:
-                if isinstance(slot, str) and slot:
+                if is_valid_slot_name(slot):
                     slots.add(slot)
     for plugin_id in sorted(all_c):
         contribs = all_c[plugin_id]

@@ -1062,69 +1062,77 @@ def test_folder_scan_emits_media_imported_on_empty_library_and_repath_and_path_o
     from provider_hub.hooks import events as plugin_events
 
     _session, source_id, library_id, root = library
-    emitted = []
+    batches: list[list[dict]] = []
     monkeypatch.setattr(
         plugin_events,
-        "emit_plugin_event",
-        lambda event, payload: emitted.append((event, dict(payload))),
+        "enqueue_media_imported_batch",
+        lambda items, **kw: batches.append([dict(item) for item in items]),
     )
 
     first = video(root / f"{MATRIX}.mkv", size=1000)
+    second = video(root / "Dune.2021.1080p.mkv", size=1100)
     (initial,) = _scan(source_id)
-    assert (initial.status, initial.inserted) == ("ok", 1)
-    first_item = _items(library_id)[str(first)]
-    assert emitted == [
-        (
-            "media_imported",
+    assert (initial.status, initial.inserted) == ("ok", 2)
+    items_map = _items(library_id)
+    first_item = items_map[str(first)]
+    second_item = items_map[str(second)]
+    assert len(batches) == 1
+    assert batches[0] == sorted(
+        [
             {
                 "media_type": "source",
                 "id": first_item.id,
                 "arr_instance_id": None,
                 "video_path": str(first),
             },
-        )
-    ]
+            {
+                "media_type": "source",
+                "id": second_item.id,
+                "arr_instance_id": None,
+                "video_path": str(second),
+            },
+        ],
+        key=lambda entry: entry["id"],
+    )
 
-    # An unchanged rescan emits nothing.
-    emitted.clear()
+    # An unchanged rescan emits no batch.
+    batches.clear()
     (unchanged,) = _scan(source_id)
-    assert (unchanged.status, unchanged.unchanged) == ("ok", 1)
-    assert emitted == []
+    assert (unchanged.status, unchanged.unchanged) == ("ok", 2)
+    assert batches == []
 
-    # Renaming the same inode triggers repathed (3-tuple) and emits media_imported.
-    emitted.clear()
+    # Renaming the same inode triggers repathed (3-tuple) and batches media_imported.
+    batches.clear()
     renamed = root / f"{ALIEN}.mkv"
     os.rename(first, renamed)
     (moved,) = _scan(source_id)
     assert (moved.status, moved.moved) == ("ok", 1)
-    assert emitted == [
-        (
-            "media_imported",
+    assert batches == [
+        [
             {
                 "media_type": "source",
                 "id": first_item.id,
                 "arr_instance_id": None,
                 "video_path": str(renamed),
-            },
-        )
+            }
+        ]
     ]
 
     # Replacing the file at the same path with a new inode and size triggers path_only (2-tuple).
-    emitted.clear()
+    batches.clear()
     replacement = video(root / "tmp_replacement.mkv", size=2048)
     os.replace(replacement, renamed)
     (replaced,) = _scan(source_id)
     assert (replaced.status, replaced.updated) == ("ok", 1)
-    assert emitted == [
-        (
-            "media_imported",
+    assert batches == [
+        [
             {
                 "media_type": "source",
                 "id": first_item.id,
                 "arr_instance_id": None,
                 "video_path": str(renamed),
-            },
-        )
+            }
+        ]
     ]
 
 
@@ -1139,11 +1147,11 @@ def test_folder_scan_skips_media_imported_for_permission_denied_items(
     readable = video(root / f"{MATRIX}.mkv", size=1000)
     locked = video(root / f"{ALIEN}.mkv", size=1200)
 
-    emitted = []
+    batches: list[list[dict]] = []
     monkeypatch.setattr(
         plugin_events,
-        "emit_plugin_event",
-        lambda event, payload: emitted.append((event, dict(payload))),
+        "enqueue_media_imported_batch",
+        lambda items, **kw: batches.append([dict(item) for item in items]),
     )
 
     real_index = scanner.index_item
@@ -1161,4 +1169,25 @@ def test_folder_scan_skips_media_imported_for_permission_denied_items(
     (result,) = _scan(source_id)
     assert result.status == "partial"
     assert result.permission_denied == 1
-    assert [payload["video_path"] for _ev, payload in emitted] == [str(readable)]
+    assert len(batches) == 1
+    assert [payload["video_path"] for payload in batches[0]] == [str(readable)]
+
+    # When every newly imported item is denied, no batch is enqueued at all.
+    batches.clear()
+    second_locked = video(root / "Arrival.2016.mkv", size=1300)
+
+    def deny_second(item_id, *args, **kwargs):
+        from media_sources import repository
+
+        rec = repository.get_item(item_id, args[0])
+        if rec is not None and rec.path == str(second_locked):
+            video_analyzer.record_permission_error(
+                str(second_locked), "Permission denied"
+            )
+            return None
+        return real_index(item_id, *args, **kwargs)
+
+    monkeypatch.setattr(scanner, "index_item", deny_second)
+    (result_all_denied,) = _scan(source_id)
+    assert result_all_denied.status == "partial"
+    assert batches == []

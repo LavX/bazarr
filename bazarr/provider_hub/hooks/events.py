@@ -22,6 +22,7 @@ from ..traits import is_installation_active_and_enabled, provider_traits
 logger = logging.getLogger(__name__)
 
 EVENT_TIMEOUT_SECONDS = 1800.0
+DEFAULT_MEDIA_IMPORTED_BATCH_SIZE = 50
 MAX_PENDING_EVENTS_PER_PLUGIN = 32
 MAX_PENDING_EVENTS_GLOBAL = 256
 
@@ -138,6 +139,21 @@ def _deliver_event_job(
             raise JobCancelled("Cancelled", job_id=job_id)
 
 
+def _deliver_event_batch_job(
+    event_type: str,
+    payloads: list[dict[str, Any]],
+    plugin_ids: list[str],
+    job_id: int | None = None,
+) -> None:
+    from app.jobs_queue import JobCancelled
+
+    for payload in payloads:
+        event_obj = {"type": event_type, "payload": payload}
+        for plugin_id in plugin_ids:
+            if not _call_subscriber(plugin_id, event_obj, job_id=job_id):
+                raise JobCancelled("Cancelled", job_id=job_id)
+
+
 def _deliver_custom_event_job(
     event_name: str,
     source_plugin: str,
@@ -147,6 +163,7 @@ def _deliver_custom_event_job(
     call_stack: Sequence[str] = (),
     depth: int = 1,
     event_id: str | None = None,
+    no_subtitle_write: bool = False,
     job_id: int | None = None,
 ) -> None:
     from app.jobs_queue import JobCancelled
@@ -175,11 +192,15 @@ def _deliver_custom_event_job(
             event_obj["event_id"] = event_id
         depth_token = host_ops._EVENT_DEPTH.set(target_depth)
         ancestors_token = host_ops._EVENT_ANCESTORS.set(tuple(restored))
+        no_write_token = host_ops._NO_SUBTITLE_WRITE.set(
+            bool(no_subtitle_write or host_ops._NO_SUBTITLE_WRITE.get())
+        )
         try:
             for plugin_id in plugin_ids:
                 if not _call_subscriber(plugin_id, event_obj, job_id=job_id):
                     raise JobCancelled("Cancelled", job_id=job_id)
         finally:
+            host_ops._NO_SUBTITLE_WRITE.reset(no_write_token)
             host_ops._EVENT_ANCESTORS.reset(ancestors_token)
             host_ops._EVENT_DEPTH.reset(depth_token)
     finally:
@@ -223,6 +244,61 @@ def _deliver_post_download_job(
             raise JobCancelled("Cancelled", job_id=job_id)
 
 
+def _prepare_event_payload(
+    event_type: str, payload: Mapping[str, Any]
+) -> dict[str, Any] | None:
+    """Normalize a canonical event payload, returning None when the item should be skipped."""
+    clean_payload = dict(payload)
+    video_path = clean_payload.pop("video_path", None)
+    clean_payload.pop("subtitle_path", None)
+    if "attempted_transcriber_keys" in clean_payload:
+        raw_keys = clean_payload.pop("attempted_transcriber_keys") or ()
+        langs = sorted(
+            {
+                str(k[1]).lower()
+                for k in raw_keys
+                if isinstance(k, (tuple, list)) and len(k) >= 2 and k[1]
+            }
+        )
+        clean_payload["attempted_transcriber_languages"] = langs
+    if video_path:
+        from subtitles.tools.subsync_engines import subtitle_source_version
+        from .. import host_ops
+
+        if not os.path.isfile(str(video_path)) and event_type == "media_imported":
+            return None
+        if clean_payload.get("source_version") is None:
+            clean_payload["source_version"] = serialize_file_version(
+                subtitle_source_version(str(video_path))
+            )
+        if (
+            clean_payload.get("target") is None
+            and clean_payload.get("id") is None
+            and clean_payload.get("media_type")
+        ):
+            resolved = host_ops.resolve_target_by_path(
+                str(clean_payload["media_type"]),
+                str(video_path),
+                clean_payload.get("arr_instance_id"),
+            )
+            if resolved is not None:
+                clean_payload["target"] = resolved
+                clean_payload["id"] = resolved["id"]
+                clean_payload["arr_instance_id"] = resolved["arr_instance_id"]
+    if (
+        clean_payload.get("target") is None
+        and clean_payload.get("id") is not None
+        and clean_payload.get("media_type")
+    ):
+        mtype = str(clean_payload["media_type"])
+        clean_payload["target"] = {
+            "media_type": "episode" if mtype == "series" else mtype,
+            "id": clean_payload["id"],
+            "arr_instance_id": clean_payload.get("arr_instance_id"),
+        }
+    return clean_payload
+
+
 def emit_plugin_event(event_type: str, payload: Mapping[str, Any]) -> bool:
     """Enqueue an async event notification if any active plugin subscribes."""
     try:
@@ -237,54 +313,9 @@ def emit_plugin_event(event_type: str, payload: Mapping[str, Any]) -> bool:
         if not subs:
             return False
         plugin_ids = [pid for _, pid, _ in subs]
-        clean_payload = dict(payload)
-        video_path = clean_payload.pop("video_path", None)
-        clean_payload.pop("subtitle_path", None)
-        if "attempted_transcriber_keys" in clean_payload:
-            raw_keys = clean_payload.pop("attempted_transcriber_keys") or ()
-            langs = sorted(
-                {
-                    str(k[1]).lower()
-                    for k in raw_keys
-                    if isinstance(k, (tuple, list)) and len(k) >= 2 and k[1]
-                }
-            )
-            clean_payload["attempted_transcriber_languages"] = langs
-        if video_path:
-            from subtitles.tools.subsync_engines import subtitle_source_version
-            from .. import host_ops
-
-            if not os.path.isfile(str(video_path)) and event_type == "media_imported":
-                return False
-            if clean_payload.get("source_version") is None:
-                clean_payload["source_version"] = serialize_file_version(
-                    subtitle_source_version(str(video_path))
-                )
-            if (
-                clean_payload.get("target") is None
-                and clean_payload.get("id") is None
-                and clean_payload.get("media_type")
-            ):
-                resolved = host_ops.resolve_target_by_path(
-                    str(clean_payload["media_type"]),
-                    str(video_path),
-                    clean_payload.get("arr_instance_id"),
-                )
-                if resolved is not None:
-                    clean_payload["target"] = resolved
-                    clean_payload["id"] = resolved["id"]
-                    clean_payload["arr_instance_id"] = resolved["arr_instance_id"]
-        if (
-            clean_payload.get("target") is None
-            and clean_payload.get("id") is not None
-            and clean_payload.get("media_type")
-        ):
-            mtype = str(clean_payload["media_type"])
-            clean_payload["target"] = {
-                "media_type": "episode" if mtype == "series" else mtype,
-                "id": clean_payload["id"],
-                "arr_instance_id": clean_payload.get("arr_instance_id"),
-            }
+        clean_payload = _prepare_event_payload(event_type, payload)
+        if clean_payload is None:
+            return False
         from app.jobs_queue import jobs_queue
 
         jobs_queue.feed_jobs_pending_queue(
@@ -304,12 +335,69 @@ def emit_plugin_event(event_type: str, payload: Mapping[str, Any]) -> bool:
         return False
 
 
+def enqueue_media_imported_batch(
+    items: Sequence[Mapping[str, Any]],
+    *,
+    chunk_size: int = DEFAULT_MEDIA_IMPORTED_BATCH_SIZE,
+) -> int:
+    """Enqueue ``media_imported`` notifications in chunked jobs preserving per-item delivery.
+
+    Returns the number of queued batch jobs.
+    """
+    try:
+        if not items:
+            return 0
+        size = (
+            chunk_size
+            if isinstance(chunk_size, int)
+            and not isinstance(chunk_size, bool)
+            and chunk_size > 0
+            else DEFAULT_MEDIA_IMPORTED_BATCH_SIZE
+        )
+        subs = contributions.list_subscribers("media_imported")
+        if not subs:
+            return 0
+        plugin_ids = [pid for _, pid, _ in subs]
+        prepared: list[dict[str, Any]] = []
+        for item in items:
+            if not isinstance(item, Mapping):
+                continue
+            clean = _prepare_event_payload("media_imported", item)
+            if clean is not None:
+                prepared.append(clean)
+        if not prepared:
+            return 0
+        from app.jobs_queue import jobs_queue
+
+        queued_jobs = 0
+        for offset in range(0, len(prepared), size):
+            chunk = prepared[offset : offset + size]
+            raw_jid = jobs_queue.feed_jobs_pending_queue(
+                job_name=f"Plugin event: media_imported ({len(chunk)} items)",
+                module="provider_hub.hooks.events",
+                func="_deliver_event_batch_job",
+                kwargs={
+                    "event_type": "media_imported",
+                    "payloads": chunk,
+                    "plugin_ids": plugin_ids,
+                },
+                is_progress=False,
+            )
+            if isinstance(raw_jid, int) and not isinstance(raw_jid, bool):
+                queued_jobs += 1
+        return queued_jobs
+    except Exception:
+        logger.debug("Could not enqueue media_imported batch", exc_info=True)
+        return 0
+
+
 def emit_custom_plugin_event(
     event_name: str,
     payload: Mapping[str, Any],
     *,
     caller_id: str,
     depth: int = 1,
+    no_subtitle_write: bool | None = None,
 ) -> dict[str, int]:
     """Enqueue an async custom plugin event for matching active subscribers."""
     try:
@@ -349,6 +437,20 @@ def emit_custom_plugin_event(
             return {"queued": 0, "dropped": 0}
 
         event_id = uuid.uuid4().hex
+        released_event = threading.Event()
+
+        def _discard_pending(owner: str = caller_id, eid: str = event_id) -> None:
+            with _PENDING_EVENTS_LOCK:
+                if released_event.is_set():
+                    return
+                released_event.set()
+                _PENDING_EVENTS_GLOBAL.discard(eid)
+                b = _PENDING_EVENTS_BY_PLUGIN.get(owner)
+                if b is not None:
+                    b.discard(eid)
+                    if not b:
+                        _PENDING_EVENTS_BY_PLUGIN.pop(owner, None)
+
         with _PENDING_EVENTS_LOCK:
             if len(_PENDING_EVENTS_GLOBAL) >= MAX_PENDING_EVENTS_GLOBAL:
                 raise HostCallError(
@@ -364,24 +466,30 @@ def emit_custom_plugin_event(
 
         from app.jobs_queue import jobs_queue
 
+        blocked_writes = bool(no_subtitle_write) or host_ops.subtitle_writes_blocked()
+        job_kwargs: dict[str, Any] = {
+            "event_id": event_id,
+            "event_name": event_name,
+            "source_plugin": caller_id,
+            "payload": dict(payload),
+            "plugin_ids": plugin_ids,
+            "ancestors": list(next_ancestors),
+            "depth": max(depth, active_depth + 1),
+        }
+        if blocked_writes:
+            job_kwargs["no_subtitle_write"] = True
+
         try:
             raw_jid = jobs_queue.feed_jobs_pending_queue(
                 job_name=f"Plugin event: {event_name}",
                 module="provider_hub.hooks.events",
                 func="_deliver_custom_event_job",
-                kwargs={
-                    "event_id": event_id,
-                    "event_name": event_name,
-                    "source_plugin": caller_id,
-                    "payload": dict(payload),
-                    "plugin_ids": plugin_ids,
-                    "ancestors": list(next_ancestors),
-                    "depth": max(depth, active_depth + 1),
-                },
+                kwargs=job_kwargs,
                 is_progress=False,
+                on_terminal=_discard_pending,
             )
         except Exception:
-            _release_pending_event(caller_id, event_id)
+            _discard_pending()
             raise
         jid: int | None = (
             raw_jid
@@ -389,14 +497,8 @@ def emit_custom_plugin_event(
             else None
         )
         if jid is None:
-            _release_pending_event(caller_id, event_id)
+            _discard_pending()
             return {"queued": 0, "dropped": len(plugin_ids)}
-        if hasattr(jobs_queue, "set_pending_remove_callback"):
-
-            def _discard_pending(owner: str = caller_id, eid: str = event_id) -> None:
-                _release_pending_event(owner, eid)
-
-            jobs_queue.set_pending_remove_callback(jid, _discard_pending)
         return {"queued": len(plugin_ids), "dropped": 0}
     except HostCallError:
         raise

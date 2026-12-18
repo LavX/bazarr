@@ -148,7 +148,7 @@ class TestHostEventsValidationAndDispatch:
         monkeypatch.setattr(
             events,
             "emit_custom_plugin_event",
-            lambda ev, payload, *, caller_id, depth=1: (
+            lambda ev, payload, *, caller_id, depth=1, no_subtitle_write=None: (
                 emitted.append((ev, dict(payload), caller_id, depth)) or 2
             ),
         )
@@ -268,7 +268,10 @@ class TestHostEventsValidationAndDispatch:
         monkeypatch.setattr(
             events,
             "emit_custom_plugin_event",
-            lambda ev, payload, *, caller_id, depth=1: {"queued": 0, "dropped": 2},
+            lambda ev, payload, *, caller_id, depth=1, no_subtitle_write=None: {
+                "queued": 0,
+                "dropped": 2,
+            },
         )
         drop_res = host_ops.host_events_call(
             {"op": "emit", "event": "dropped"}, 5.0, caller_id="alpha"
@@ -723,6 +726,254 @@ class TestHostEventsValidationAndDispatch:
             with events._PENDING_EVENTS_LOCK:
                 events._PENDING_EVENTS_BY_PLUGIN.clear()
                 events._PENDING_EVENTS_GLOBAL.clear()
+
+    def test_custom_event_no_write_and_atomic_terminal_cleanup(self, monkeypatch):
+        from app.jobs_queue import JobsQueue
+        from provider_hub import contributions, host_ops, plugin_host
+        from provider_hub.hooks import events
+        from provider_hub.runtime.errors import HostCallError
+
+        monkeypatch.setattr("app.jobs_queue._job_event", lambda *_a, **_kw: None)
+        monkeypatch.setattr("app.jobs_queue.event_stream", lambda *_a, **_kw: None)
+        with events._PENDING_EVENTS_LOCK:
+            events._PENDING_EVENTS_BY_PLUGIN.clear()
+            events._PENDING_EVENTS_GLOBAL.clear()
+        host_ops._ENQUEUED_BY_PLUGIN.pop("alpha", None)
+        try:
+            monkeypatch.setattr(
+                contributions,
+                "list_subscribers",
+                lambda _ev: [(10, "sub_a", "extension")],
+            )
+            captured_events: list[dict] = []
+            monkeypatch.setattr(
+                "app.jobs_queue.jobs_queue.feed_jobs_pending_queue",
+                lambda **kw: captured_events.append(kw) or len(captured_events),
+            )
+            with host_ops.provider_no_subtitle_write():
+                host_ops.host_events_call(
+                    {"op": "emit", "event": "ro", "payload": {}},
+                    5.0,
+                    caller_id="alpha",
+                )
+            assert captured_events[0]["kwargs"]["no_subtitle_write"] is True
+            assert callable(captured_events[0]["on_terminal"])
+
+            monkeypatch.setattr(
+                plugin_host,
+                "installation",
+                lambda pid: {
+                    "provider_id": pid,
+                    "kind": "extension",
+                    "state": "active",
+                    "enabled": True,
+                    "manifest": {"permissions": []},
+                },
+            )
+            monkeypatch.setattr(
+                events, "is_installation_active_and_enabled", lambda *_a: True
+            )
+            monkeypatch.setattr(
+                plugin_host, "optional_context_config", lambda _pid: (None, {}, {})
+            )
+            write_errors: list[str] = []
+
+            def _sub_call(_pid, _op, _params, **_kw):
+                try:
+                    host_ops.host_subtitles_call(
+                        {"op": "write", "target": {"media_type": "movie", "id": 1}},
+                        5.0,
+                        caller_id="sub_a",
+                    )
+                except HostCallError as exc:
+                    write_errors.append(exc.code)
+                host_ops.host_jobs_call(
+                    {"op": "enqueue", "target_op": "run", "request": {}},
+                    5.0,
+                    caller_id="sub_a",
+                )
+                return {"ok": True}
+
+            monkeypatch.setattr(plugin_host, "call_plugin", _sub_call)
+            host_ops._ENQUEUED_BY_PLUGIN.pop("sub_a", None)
+            events._deliver_custom_event_job(**captured_events[0]["kwargs"])
+            assert write_errors == ["denied"]
+            assert captured_events[1]["kwargs"]["no_subtitle_write"] is True
+            assert host_ops.subtitle_writes_blocked() is False
+            # Firing on_terminal after _deliver_custom_event_job is idempotent and safe.
+            captured_events[0]["on_terminal"]()
+            captured_events[0]["on_terminal"]()
+            assert events._PENDING_EVENTS_GLOBAL == set()
+
+            # Atomic registration with real JobsQueue across empty, cancel, thread-start failure, and import failure.
+            real_q = JobsQueue()
+            monkeypatch.setattr(
+                "app.jobs_queue.jobs_queue.feed_jobs_pending_queue",
+                real_q.feed_jobs_pending_queue,
+            )
+
+            # empty_jobs_queue("pending")
+            events.emit_custom_plugin_event("plugin.alpha.a", {}, caller_id="alpha")
+            host_ops.host_jobs_call(
+                {"op": "enqueue", "target_op": "run", "request": {"i": 1}},
+                5.0,
+                caller_id="alpha",
+            )
+            assert len(events._PENDING_EVENTS_BY_PLUGIN["alpha"]) == 1
+            assert len(host_ops._ENQUEUED_BY_PLUGIN["alpha"]) == 1
+            assert all(callable(j.on_terminal) for j in real_q.jobs_pending_queue)
+            real_q.empty_jobs_queue("pending")
+            assert "alpha" not in events._PENDING_EVENTS_BY_PLUGIN
+            assert host_ops._ENQUEUED_BY_PLUGIN["alpha"] == set()
+
+            # cancel_running_job_matches
+            events.emit_custom_plugin_event("plugin.alpha.b", {}, caller_id="alpha")
+            real_q.cancel_running_job_matches(
+                "provider_hub.hooks.events",
+                "_deliver_custom_event_job",
+                lambda _a, kw: kw.get("source_plugin") == "alpha",
+            )
+            assert events._PENDING_EVENTS_GLOBAL == set()
+
+            # Thread-start failure in _start_job_thread
+            events.emit_custom_plugin_event("plugin.alpha.c", {}, caller_id="alpha")
+            host_ops.host_jobs_call(
+                {"op": "enqueue", "target_op": "run", "request": {"i": 2}},
+                5.0,
+                caller_id="alpha",
+            )
+
+            class _BrokenThread:
+                def __init__(self, **_kw):
+                    self.daemon = False
+
+                def start(self):
+                    raise RuntimeError("can't start new thread")
+
+            monkeypatch.setattr("app.jobs_queue.Thread", _BrokenThread)
+            for pending in list(real_q.jobs_pending_queue):
+                real_q.jobs_pending_queue.remove(pending)
+                real_q.jobs_running_queue.append(pending)
+                assert real_q._start_job_thread(pending) is False
+            assert events._PENDING_EVENTS_GLOBAL == set()
+            assert host_ops._ENQUEUED_BY_PLUGIN["alpha"] == set()
+
+            # Pre-worker import failure in _run_job fires both on_terminal and on_pending_remove once.
+            fired: list[str] = []
+            jid = real_q.feed_jobs_pending_queue(
+                job_name="broken import",
+                module="nonexistent_module_for_test_xyz",
+                func="missing",
+                on_terminal=lambda: fired.append("terminal"),
+            )
+            assert real_q.set_pending_remove_callback(
+                jid, lambda: fired.append("pending_remove")
+            )
+            job = real_q.jobs_pending_queue.popleft()
+            real_q.jobs_running_queue.append(job)
+            assert real_q._run_job(job) is False
+            assert sorted(fired) == ["pending_remove", "terminal"]
+            real_q._fire_terminal(job)
+            assert len(fired) == 2
+
+            # Raising callback is swallowed and never double-fired.
+            calls = {"n": 0}
+
+            def _boom_cb():
+                calls["n"] += 1
+                raise RuntimeError("cb boom")
+
+            jid2 = real_q.feed_jobs_pending_queue(
+                job_name="boom cb",
+                module="m",
+                func="f",
+                on_terminal=_boom_cb,
+            )
+            assert real_q.remove_job_from_pending_queue(jid2) is True
+            assert calls["n"] == 1
+        finally:
+            host_ops._ENQUEUED_BY_PLUGIN.pop("alpha", None)
+            host_ops._ENQUEUED_BY_PLUGIN.pop("sub_a", None)
+            host_ops._JOB_RELEASE.clear()
+            with events._PENDING_EVENTS_LOCK:
+                events._PENDING_EVENTS_BY_PLUGIN.clear()
+                events._PENDING_EVENTS_GLOBAL.clear()
+
+    def test_enqueue_media_imported_batch(self, tmp_path: Path, monkeypatch):
+        from app.jobs_queue import JobCancelled
+        from provider_hub import contributions
+        from provider_hub.hooks import events
+
+        queued: list[dict] = []
+        monkeypatch.setattr(
+            "app.jobs_queue.jobs_queue.feed_jobs_pending_queue",
+            lambda **kw: queued.append(kw) or len(queued),
+        )
+        monkeypatch.setattr(contributions, "list_subscribers", lambda _ev: [])
+        assert events.enqueue_media_imported_batch([]) == 0
+        assert (
+            events.enqueue_media_imported_batch([{"media_type": "source", "id": 1}])
+            == 0
+        )
+
+        monkeypatch.setattr(
+            contributions,
+            "list_subscribers",
+            lambda ev: (
+                [(10, "p1", "extension"), (20, "p2", "extension")]
+                if ev == "media_imported"
+                else []
+            ),
+        )
+        monkeypatch.setattr(
+            "subtitles.tools.subsync_engines.subtitle_source_version",
+            lambda _p: (1, 2, 3, 4, 5),
+        )
+        items = []
+        for idx in range(1, 6):
+            fpath = tmp_path / f"v{idx}.mkv"
+            fpath.write_bytes(b"data")
+            items.append(
+                {
+                    "media_type": "source",
+                    "id": idx,
+                    "arr_instance_id": None,
+                    "video_path": str(fpath),
+                }
+            )
+        items.append(
+            {
+                "media_type": "source",
+                "id": 99,
+                "arr_instance_id": None,
+                "video_path": str(tmp_path / "missing.mkv"),
+            }
+        )
+        assert events.enqueue_media_imported_batch(items, chunk_size=2) == 3
+        assert [len(q["kwargs"]["payloads"]) for q in queued] == [2, 2, 1]
+        first = queued[0]["kwargs"]["payloads"][0]
+        assert "video_path" not in first
+        assert first["source_version"] == "1:2:3:4:5"
+        assert first["target"] == {
+            "media_type": "source",
+            "id": 1,
+            "arr_instance_id": None,
+        }
+
+        delivered: list[tuple[str, dict]] = []
+        monkeypatch.setattr(
+            events,
+            "_call_subscriber",
+            lambda pid, ev_obj, **_kw: delivered.append((pid, ev_obj)) or True,
+        )
+        events._deliver_event_batch_job(**queued[0]["kwargs"])
+        assert len(delivered) == 4
+        assert delivered[0] == ("p1", {"type": "media_imported", "payload": first})
+        assert delivered[2][1]["payload"]["id"] == 2
+
+        monkeypatch.setattr(events, "_call_subscriber", lambda *_a, **_kw: False)
+        with pytest.raises(JobCancelled):
+            events._deliver_event_batch_job(**queued[0]["kwargs"], job_id=7)
 
 
 class TestSchema2SdkSubtitleProvider:

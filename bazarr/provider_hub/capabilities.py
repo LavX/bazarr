@@ -140,13 +140,19 @@ def declared_capabilities_of(manifest: Mapping[str, Any] | None) -> frozenset[st
     return frozenset(found)
 
 
+_RESERVED_OPTION_SLOT_KEYS = frozenset({"constructor", "__proto__", "prototype"})
+
+
 def required_option_slot(manifest: Mapping[str, Any] | None) -> str | None:
     """Return the profile option slot required by ``manifest``, or None."""
     if not isinstance(manifest, Mapping):
         return None
     raw_slot = manifest.get("requires_option_slot")
     if isinstance(raw_slot, str) and raw_slot.strip():
-        return raw_slot.strip()
+        cleaned = raw_slot.strip()
+        if cleaned in _RESERVED_OPTION_SLOT_KEYS:
+            return None
+        return cleaned
     if manifest.get("host_workflow") is True:
         return "fallback_workflow"
     return None
@@ -296,9 +302,9 @@ def resolve(capability: str, installation, settings=None) -> Binding:
             store = TranslatorStore(database)
             has_ai_conn = any(
                 bool(getattr(conn, "enabled", False))
+                and connection_supports_ai_transform(instance, conn)
                 for instance in store.list_instances()
                 if getattr(instance, "enabled", True)
-                and instance_supports_ai_transform(instance)
                 for conn in store.list_connections(instance.id)
             )
             if not has_ai_conn:
@@ -1130,12 +1136,12 @@ def _write_spillover_json(call_temp_dir: Any, filename: str, data: Any) -> str:
         raise HostTranslationCallError(exc.code, str(exc)) from None
 
 
-def instance_supports_ai_transform(instance: Any) -> bool:
-    """True when the translator instance's active plugin declares ``ai_translator.backend.v1``."""
-    plugin_id = str(getattr(instance, "plugin_id", "") or "").strip()
-    if not plugin_id:
+def plugin_supports_ai_transform(plugin_id: str | None) -> bool:
+    """True when ``plugin_id`` is live and declares ``ai_translator.backend.v1``."""
+    pid = str(plugin_id or "").strip()
+    if not pid:
         return False
-    row = live_row(plugin_id)
+    row = live_row(pid)
     if row is None:
         return False
     provides = _manifest_of(row).get("provides")
@@ -1143,6 +1149,18 @@ def instance_supports_ai_transform(instance: Any) -> bool:
         isinstance(provides, (list, tuple))
         and AI_TRANSFORM_BACKEND_CAPABILITY in provides
     )
+
+
+def connection_supports_ai_transform(instance: Any, connection: Any = None) -> bool:
+    """True when the effective plugin serving ``connection`` (or ``instance``) supports AI transform."""
+    from subtitles.tools.translate.runtime.settings_service import serving_plugin_id
+
+    return plugin_supports_ai_transform(serving_plugin_id(instance, connection))
+
+
+def instance_supports_ai_transform(instance: Any) -> bool:
+    """True when the translator instance's active plugin declares ``ai_translator.backend.v1``."""
+    return connection_supports_ai_transform(instance)
 
 
 def host_ai_transform_call(
@@ -1183,8 +1201,6 @@ def host_ai_transform_call(
         for instance in store.list_instances():
             if not getattr(instance, "enabled", True):
                 continue
-            if not instance_supports_ai_transform(instance):
-                continue
             items.extend(
                 {
                     "id": str(conn.id),
@@ -1198,6 +1214,7 @@ def host_ai_transform_call(
                     "enabled": bool(conn.enabled),
                 }
                 for conn in store.list_connections(instance.id)
+                if connection_supports_ai_transform(instance, conn)
             )
         return {"connections": items}
 
@@ -1223,12 +1240,17 @@ def host_ai_transform_call(
         if conn is None:
             return {"models": []}
         instance = store.get_instance(conn.instance_id)
-        if instance is None or not instance_supports_ai_transform(instance):
+        if instance is None or not connection_supports_ai_transform(instance, conn):
             return {"models": []}
         svc = TranslatorSettingsService(store, options_source=worker_options)
+        serving = svc._serving_plugin(instance, conn)
+        if getattr(conn, "plugin_id", None) and serving is None:
+            return {"models": []}
         saved = store.settings_of(conn)
         try:
-            res = svc.options(conn.instance_id, conn.backend_type, "model", saved)
+            res = svc.options(
+                conn.instance_id, conn.backend_type, "model", saved, plugin=serving
+            )
         except Exception:
             return {"models": []}
         models = [
@@ -1362,11 +1384,18 @@ def host_ai_transform_call(
                 )
                 from subtitles.tools.translate.runtime.settings_service import (
                     TranslatorSettingsService,
+                    serving_plugin_id,
                 )
                 from subtitles.tools.translate.runtime.store import TranslatorStore
 
                 store = TranslatorStore(database)
                 saved = store.settings_of(connection)
+                instance: Any = None
+                try:
+                    instance = store.get_instance(connection.instance_id, fresh=True)
+                except Exception:
+                    instance = None
+                target_plugin_id = serving_plugin_id(instance, connection) or None
                 default_in = float(
                     getattr(connection, "price_input_per_million", 0.0) or 0.0
                 )
@@ -1389,6 +1418,7 @@ def host_ai_transform_call(
                     saved or {},
                     default_input_price=default_in,
                     default_output_price=default_out,
+                    plugin_id=target_plugin_id,
                 )
             except Exception:
                 return None
