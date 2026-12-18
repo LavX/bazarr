@@ -278,7 +278,9 @@ class PluginsApi extends BaseApi {
   }
 
   installation(id: string) {
-    return this.get<PluginInstallation>(`/installations/${id}`);
+    return this.get<PluginInstallation>(
+      `/installations/${encodeURIComponent(id)}`,
+    );
   }
 
   installConsent(source: string, id: string, version: string) {

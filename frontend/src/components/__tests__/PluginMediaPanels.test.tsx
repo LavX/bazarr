@@ -126,6 +126,7 @@ describe("PluginMediaPanels", () => {
       hostVersion: "2.8.3",
       sdkVersion: "0.3.0",
       pluginId: "sample_ext",
+      name: "Sample Insights",
       panelKind: "media",
       target: {
         media_type: "movie",
@@ -263,6 +264,7 @@ describe("PluginMediaPanels", () => {
     );
     expect(received[0]).not.toHaveProperty("hostVersion");
     expect(received[0]).toMatchObject({
+      name: "League Panel",
       target: {
         media_type: "sports",
         id: 7,

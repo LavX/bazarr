@@ -354,6 +354,10 @@ const STATIC_ROUTES: CustomRouteObject[] = [
             element: <SettingsSubtitlesView></SettingsSubtitlesView>,
           },
           {
+            path: "plugins",
+            element: <Navigate to="/plugin-hub" replace />,
+          },
+          {
             path: "plugins/:pluginId",
             element: <PluginSettingsView></PluginSettingsView>,
           },
@@ -778,6 +782,11 @@ export function useRoutes(): CustomRouteObject[] {
                 path: "subtitles",
                 name: "Subtitles",
                 element: <SettingsSubtitlesView></SettingsSubtitlesView>,
+              },
+              {
+                path: "plugins",
+                hidden: true,
+                element: <Navigate to="/plugin-hub" replace />,
               },
               ...pluginSettingsRoutes,
               {

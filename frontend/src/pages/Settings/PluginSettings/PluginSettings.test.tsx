@@ -1,4 +1,5 @@
 /* eslint-disable camelcase -- transport field names match backend API. */
+import { createMemoryRouter, RouterProvider } from "react-router";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { beforeEach, describe, expect, it } from "vitest";
@@ -264,6 +265,49 @@ describe("Schema-driven plugin settings", () => {
     });
   });
 
+  it("redirects /settings/plugins to /plugin-hub while keeping /settings/plugins/:pluginId", async () => {
+    server.use(
+      http.get("/api/system/status", () => HttpResponse.json({ data: {} })),
+      http.get("/api/badges", () => HttpResponse.json({})),
+    );
+    function PluginsIndexProbe() {
+      const [{ children }] = useRoutes();
+      const top: CustomRouteObject[] = children ?? [];
+      const settings = top.find((route) => route.path === "settings");
+      const { children: settingsChildren = [] } = settings ?? {};
+      const pluginsRoute = settingsChildren.find(
+        (route: CustomRouteObject) => route.path === "plugins",
+      ) as CustomRouteObject | undefined;
+      const router = createMemoryRouter(
+        [
+          {
+            path: "/settings/plugins",
+            element: pluginsRoute?.element ?? <span>Missing</span>,
+          },
+          {
+            path: "/settings/plugins/:pluginId",
+            element: <span>Plugin Detail</span>,
+          },
+          { path: "/plugin-hub", element: <span>Plugin Hub Page</span> },
+        ],
+        { initialEntries: ["/settings/plugins"] },
+      );
+      return (
+        <>
+          {pluginsRoute?.hidden && <span>Hidden</span>}
+          <RouterProvider router={router} />
+        </>
+      );
+    }
+    rawRender(
+      <AllProviders>
+        <PluginsIndexProbe />
+      </AllProviders>,
+    );
+    expect(await screen.findByText("Plugin Hub Page")).toBeVisible();
+    expect(screen.getByText("Hidden")).toBeInTheDocument();
+  });
+
   it("shows an install prompt when the plugin is not installed", async () => {
     server.use(
       http.get(settingsUrl, () =>
@@ -279,6 +323,86 @@ describe("Schema-driven plugin settings", () => {
     expect(
       screen.getByRole("link", { name: /Open Plugin Hub/i }),
     ).toHaveAttribute("href", "/plugin-hub");
+  });
+
+  it("shows No Settings Page linking to Subtitle Hub for an installed subtitle provider", async () => {
+    server.use(
+      http.get("/api/plugins/workflow_provider/settings", () =>
+        HttpResponse.json(
+          { message: "This plugin has no settings page.", code: "not_found" },
+          { status: 404 },
+        ),
+      ),
+      http.get("/api/plugins/installations/workflow_provider", () =>
+        HttpResponse.json({
+          provider_id: "workflow_provider",
+          name: "Workflow Provider",
+          kind: "subtitle_provider",
+          state: "active",
+        }),
+      ),
+    );
+
+    customRender(<PluginSettingsView pluginId="workflow_provider" />);
+    expect(await screen.findByText("No Settings Page")).toBeVisible();
+    expect(
+      screen.getByRole("heading", { name: "Workflow Provider" }),
+    ).toBeVisible();
+    expect(screen.queryByText(/Plugin Not Installed/i)).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: "Open Subtitle Hub" }),
+    ).toHaveAttribute("href", "/subtitle-hub");
+  });
+
+  it("shows No Settings Page linking to Plugin Hub for an installed plugin without settings", async () => {
+    server.use(
+      http.get("/api/plugins/sample_ext/settings", () =>
+        HttpResponse.json(
+          { message: "This plugin has no settings page.", code: "not_found" },
+          { status: 404 },
+        ),
+      ),
+      http.get("/api/plugins/installations/sample_ext", () =>
+        HttpResponse.json({
+          provider_id: "sample_ext",
+          name: "Sample Extension",
+          kind: "extension",
+          state: "active",
+        }),
+      ),
+    );
+
+    customRender(<PluginSettingsView pluginId="sample_ext" />);
+    expect(await screen.findByText("No Settings Page")).toBeVisible();
+    expect(
+      screen.getByRole("heading", { name: "Sample Extension" }),
+    ).toBeVisible();
+    expect(screen.queryByText(/Plugin Not Installed/i)).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: "Open Plugin Hub" }),
+    ).toHaveAttribute("href", "/plugin-hub?tab=installed&type=extension");
+  });
+
+  it("still shows No Settings Page from the 404 message if the installation lookup fails", async () => {
+    server.use(
+      http.get("/api/plugins/sample_ext/settings", () =>
+        HttpResponse.json(
+          { message: "This plugin has no settings page.", code: "not_found" },
+          { status: 404 },
+        ),
+      ),
+      http.get(
+        "/api/plugins/installations/sample_ext",
+        () => new HttpResponse(null, { status: 500 }),
+      ),
+    );
+
+    customRender(<PluginSettingsView pluginId="sample_ext" />);
+    expect(await screen.findByText("No Settings Page")).toBeVisible();
+    expect(screen.queryByText(/Plugin Not Installed/i)).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: "Open Plugin Hub" }),
+    ).toHaveAttribute("href", "/plugin-hub?tab=installed");
   });
 
   it("renders declared fields, follows visible_when, and saves config, secrets and host flags", async () => {

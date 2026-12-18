@@ -19,6 +19,10 @@ const server = setupServer(
     HttpResponse.json({ data: [] }),
   ),
   http.get("/api/plugins/installations", () => HttpResponse.json({ data: [] })),
+  http.get(
+    "/api/plugins/installations/:id",
+    () => new HttpResponse("Plugin not found", { status: 404 }),
+  ),
   // The Settings menu lists every plugin settings page. None unless a test says so.
   http.get("/api/plugins/settings-pages", () =>
     HttpResponse.json({ data: [] }),

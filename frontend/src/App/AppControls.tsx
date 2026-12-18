@@ -1,3 +1,4 @@
+import { useState } from "react";
 import {
   Menu,
   Tooltip,
@@ -24,14 +25,21 @@ export default function AppControls({
 }: {
   expanded?: boolean;
 }) {
+  const [opened, setOpened] = useState(false);
   const { toggleColorScheme } = useMantineColorScheme();
   const dark = useComputedColorScheme("light") === "dark";
   const { data: status } = useSystemStatus();
   const openWhatsNew = useOpenWhatsNew();
   return (
     <Menu
+      opened={opened}
+      onChange={setOpened}
       position={expanded ? "top-start" : "right-end"}
+      offset={expanded ? 8 : 12}
       withinPortal={!expanded}
+      floatingStrategy={expanded ? undefined : "fixed"}
+      transitionProps={{ duration: 0 }}
+      zIndex={10002}
       width={240}
       classNames={{ dropdown: styles.navigationMenu }}
     >
@@ -39,6 +47,7 @@ export default function AppControls({
         label="Appearance and account controls"
         position={expanded ? "top" : "right"}
         openDelay={500}
+        disabled={opened}
       >
         <Menu.Target>
           <button

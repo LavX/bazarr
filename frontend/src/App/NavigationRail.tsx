@@ -114,8 +114,12 @@ export default function NavigationRail({
         <Menu
           key={route.path}
           position="right-start"
+          offset={12}
           width={240}
           withinPortal
+          floatingStrategy="fixed"
+          transitionProps={{ duration: 0 }}
+          zIndex={10002}
           classNames={{ dropdown: styles.navigationMenu }}
         >
           <Menu.Target>

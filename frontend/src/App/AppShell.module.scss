@@ -190,10 +190,22 @@
     outline-offset: -2px;
   }
 }
-.navigationMenu {
+// Qualified with the Mantine Menu dropdown class to outrank the repeated
+// single-class rule appended from _bazarr.scss and guarantee an opaque surface
+// when floating above embedded plugin iframes.
+.navigationMenu:global(.mantine-Menu-dropdown) {
   width: 240px;
   max-height: min(650px, calc(100dvh - 24px));
   overflow-y: auto;
+  background: var(--bz-surface-overlay);
+  border: 1px solid color-mix(in srgb, var(--bz-text-primary) 12%, transparent);
+  border-radius: var(--bz-radius-lg);
+  box-shadow: var(--bz-shadow-float);
+  color: var(--bz-text-primary);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  opacity: 1;
+  isolation: isolate;
 }
 .navigationMenu :global(.mantine-Menu-item) {
   min-height: 40px;

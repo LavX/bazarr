@@ -1,0 +1,36 @@
+// Unlayered so these rules outrank Mantine's @layer mantine defaults: remove
+// the default thick colored left pill stripe and match Bazarr+ overlay surfaces.
+.root {
+  background: var(--bz-surface-overlay);
+  border: 1px solid color-mix(in srgb, var(--bz-text-primary) 12%, transparent);
+  border-radius: var(--bz-radius-lg);
+  box-shadow: var(--bz-shadow-float);
+  color: var(--bz-text-primary);
+  padding: 12px 14px;
+
+  &::before {
+    display: none;
+  }
+
+  &[data-with-border] {
+    border-color: color-mix(in srgb, var(--bz-text-primary) 12%, transparent);
+  }
+}
+
+.title {
+  color: var(--bz-text-primary);
+  font-weight: 600;
+}
+
+.description {
+  color: var(--bz-text-secondary);
+}
+
+.closeButton {
+  color: var(--bz-text-tertiary);
+
+  &:hover {
+    background: var(--bz-hover-bg);
+    color: var(--bz-text-primary);
+  }
+}

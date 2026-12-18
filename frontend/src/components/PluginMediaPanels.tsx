@@ -76,6 +76,7 @@ const MediaPanelSection: FunctionComponent<MediaPanelSectionProps> = ({
   );
 
   const label = panel.label || panel.plugin_id;
+  const initData = useMemo(() => ({ name: label }), [label]);
   const frameKey = `${panel.plugin_id}:${target.media_type}:${target.entity ?? ""}:${target.id}:${target.arr_instance_id ?? ""}`;
 
   return (
@@ -94,6 +95,7 @@ const MediaPanelSection: FunctionComponent<MediaPanelSectionProps> = ({
         title={label}
         url={panel.url}
         version={panel.version ?? null}
+        initData={initData}
         target={target}
         allowDirty={false}
         className={styles.frame}
