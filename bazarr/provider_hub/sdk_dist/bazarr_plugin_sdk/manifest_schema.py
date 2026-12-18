@@ -2275,8 +2275,8 @@ _PEP440_RE = re.compile(
 _PEP508_IDENT_RE = re.compile(r"\A[A-Za-z0-9](?:[A-Za-z0-9_.-]*[A-Za-z0-9])?\Z")
 _PEP508_REQ_RE = re.compile(
     r"\A(?P<name>[A-Za-z0-9](?:[A-Za-z0-9_.-]*[A-Za-z0-9])?)"
-    r"(?:\s*\[(?P<extras>[^\[\]]*)\])?"
-    r"\s*(?P<rest>.*)\Z",
+    r"(?:[ \t]*\[(?P<extras>[^\[\]]*)\])?"
+    r"[ \t]*(?P<rest>.*)\Z",
     re.DOTALL,
 )
 _MARKER_TOKEN_RE = re.compile(
@@ -2380,7 +2380,9 @@ def _prefix_match(candidate: _ParsedVersion, target: _ParsedVersion) -> bool:
 
 def _validate_specifier_clause(op: str, rhs_str: str, where: str) -> None:
     if op == "===":
-        if not rhs_str or any(ch.isspace() for ch in rhs_str):
+        # Match packaging.requirements.Requirement: arbitrary equality takes any
+        # non-empty token containing no whitespace, ';', ',', or ')'.
+        if not rhs_str or any(ch.isspace() or ch in ";,)" for ch in rhs_str):
             raise ManifestValidationError(f"{where} has invalid version specifier {op}{rhs_str!r}")
         return
     if op in ("==", "!=") and rhs_str.endswith(".*"):
@@ -2411,19 +2413,19 @@ def _validate_specifier_clause(op: str, rhs_str: str, where: str) -> None:
 
 
 def _parse_specifier(specifier: str, where: str) -> tuple[tuple[str, str], ...]:
-    cleaned = specifier.strip()
+    cleaned = specifier.strip(" \t")
     if len(cleaned) > MAX_REQUIRES_DIST_LINE_LEN:
         raise ManifestValidationError(f"{where} has overly long version specifier")
     if cleaned.startswith("(") and cleaned.endswith(")"):
-        cleaned = cleaned[1:-1].strip()
+        cleaned = cleaned[1:-1].strip(" \t")
     if not cleaned:
         return ()
     parts = cleaned.split(",")
-    if parts and not parts[-1].strip() and len(parts) > 1:
+    if parts and not parts[-1].strip(" \t") and len(parts) > 1:
         parts = parts[:-1]
     clauses: list[tuple[str, str]] = []
     for raw_clause in parts:
-        clause = raw_clause.strip()
+        clause = raw_clause.strip(" \t")
         if not clause or len(clause) > _MAX_VERSION_LEN + 8:
             raise ManifestValidationError(f"{where} has invalid version specifier {_preview_text(specifier)}")
         match = _SPEC_CLAUSE_RE.match(clause)
@@ -2544,7 +2546,7 @@ def _tokenize_marker(marker: str, where: str) -> list[tuple[str, str]]:
     pos = 0
     length = len(marker)
     while pos < length:
-        if marker[pos].isspace():
+        if marker[pos] in " \t":
             pos += 1
             continue
         match = _MARKER_TOKEN_RE.match(marker, pos)
@@ -2733,29 +2735,29 @@ def _parse_requires_dist(line: str, path: str) -> _ParsedRequirement:
         )
     if ";" in line:
         req_part, marker_part = line.split(";", 1)
-        marker = marker_part.strip()
+        marker = marker_part.strip(" \t")
         if not marker:
             raise ManifestValidationError(f"{path} asks for {_preview_text(line)}, which has an empty marker")
     else:
         req_part = line
         marker = None
-    match = _PEP508_REQ_RE.match(req_part.strip())
+    match = _PEP508_REQ_RE.match(req_part.strip(" \t"))
     if match is None:
         raise ManifestValidationError(f"{path} asks for {_preview_text(line)}, which is not a valid requirement")
     name = match.group("name")
     raw_extras_group = match.group("extras")
     raw_extra_items: list[str] = []
-    if raw_extras_group is not None and raw_extras_group.strip():
+    if raw_extras_group is not None and raw_extras_group.strip(" \t"):
         for raw_item in raw_extras_group.split(","):
-            item = raw_item.strip()
+            item = raw_item.strip(" \t")
             if not item or not _PEP508_IDENT_RE.match(item):
                 raise ManifestValidationError(f"{path} asks for {_preview_text(line)}, which has malformed extras")
             raw_extra_items.append(item)
     if len(raw_extra_items) > MAX_EXTRAS:
         raise ManifestValidationError(f"{path} asks for {name} with more than {MAX_EXTRAS} extras")
     extras = tuple(normalize_package_name(item) for item in raw_extra_items)
-    rest = match.group("rest").strip()
-    if rest.startswith("[") or "]" in rest:
+    rest = match.group("rest").strip(" \t")
+    if rest.startswith("["):
         raise ManifestValidationError(f"{path} asks for {_preview_text(line)}, which has malformed extras")
     if rest.startswith("@"):
         url = rest[1:].strip()

@@ -231,6 +231,42 @@
       }
     }
 
+    function cleanup(rejectError) {
+      if (destroyed) {
+        return;
+      }
+      destroyed = true;
+      if (activeConnectPromise === readyPromise) {
+        activeConnectPromise = null;
+      }
+      if (initTimer !== null) {
+        global.clearTimeout(initTimer);
+        initTimer = null;
+      }
+      if (typeof global.removeEventListener === "function") {
+        global.removeEventListener("message", onMessage);
+      }
+      if (hostPort !== null) {
+        hostPort.onmessage = null;
+        if (typeof hostPort.close === "function") {
+          hostPort.close();
+        }
+        hostPort = null;
+      }
+      for (const entry of pending.values()) {
+        global.clearTimeout(entry.timer);
+        entry.reject(rejectError);
+      }
+      pending.clear();
+      themeListeners.clear();
+      updateListeners.clear();
+      if (!initialized && rejectInit) {
+        rejectInit(rejectError);
+        rejectInit = null;
+        resolveInit = null;
+      }
+    }
+
     function buildBridge() {
       const bridge = {
         get init() {
@@ -425,38 +461,7 @@
         },
 
         destroy() {
-          if (destroyed) return;
-          destroyed = true;
-          if (activeConnectPromise === readyPromise) {
-            activeConnectPromise = null;
-          }
-          if (initTimer !== null) {
-            global.clearTimeout(initTimer);
-            initTimer = null;
-          }
-          if (typeof global.removeEventListener === "function") {
-            global.removeEventListener("message", onMessage);
-          }
-          if (hostPort !== null) {
-            hostPort.onmessage = null;
-            if (typeof hostPort.close === "function") {
-              hostPort.close();
-            }
-            hostPort = null;
-          }
-          const err = makeRpcError("Plugin UI bridge destroyed.", "destroyed");
-          for (const entry of pending.values()) {
-            global.clearTimeout(entry.timer);
-            entry.reject(err);
-          }
-          pending.clear();
-          themeListeners.clear();
-          updateListeners.clear();
-          if (!initialized && rejectInit) {
-            rejectInit(err);
-            rejectInit = null;
-            resolveInit = null;
-          }
+          cleanup(makeRpcError("Plugin UI bridge destroyed.", "destroyed"));
         },
       };
       return bridge;
@@ -575,23 +580,17 @@
       }
     }
 
-    global.addEventListener("message", onMessage);
-    initTimer = global.setTimeout(() => {
-      if (!initialized && !destroyed) {
-        destroyed = true;
-        if (activeConnectPromise === readyPromise) {
-          activeConnectPromise = null;
+    try {
+      global.addEventListener("message", onMessage);
+      initTimer = global.setTimeout(() => {
+        if (!initialized && !destroyed) {
+          cleanup(makeRpcError("Timed out waiting for host bazarr:plugin-ui-init handshake.", "timeout"));
         }
-        global.removeEventListener("message", onMessage);
-        if (rejectInit) {
-          rejectInit(makeRpcError("Timed out waiting for host bazarr:plugin-ui-init handshake.", "timeout"));
-          rejectInit = null;
-          resolveInit = null;
-        }
-      }
-    }, initTimeoutMs);
-
-    post({ type: "bazarr:plugin-ui-ready", protocolVersion: PROTOCOL_VERSION });
+      }, initTimeoutMs);
+      post({ type: "bazarr:plugin-ui-ready", protocolVersion: PROTOCOL_VERSION });
+    } catch (err) {
+      cleanup(err);
+    }
     return readyPromise;
   }
 
