@@ -861,6 +861,39 @@ def _host_flags(kind: str) -> dict[str, Any] | None:
     return dict(flags) if isinstance(flags, Mapping) and flags.get("flags") else None
 
 
+def _ui_settings_panel(ctx: PluginContext) -> dict[str, Any] | None:
+    """Return the sandboxed UI settings panel descriptor when the active plugin declares one."""
+    row = ctx.row
+    if row is None or not is_live(row):
+        return None
+    manifest = row.get("manifest")
+    if not isinstance(manifest, Mapping):
+        return None
+    ui = manifest.get("ui")
+    if not isinstance(ui, Mapping):
+        return None
+    panel = ui.get("settings_panel")
+    if not isinstance(panel, Mapping):
+        return None
+    raw_entry = panel.get("entry") or ui.get("entry")
+    if not isinstance(raw_entry, str) or not raw_entry.startswith("ui/"):
+        return None
+    rel = raw_entry[len("ui/") :]
+    if not rel or "\\" in rel or "\x00" in rel or ".." in Path(rel).parts:
+        return None
+    if not rel.lower().endswith(".html"):
+        return None
+    manifest_files = manifest.get("files")
+    if not isinstance(manifest_files, Mapping) or raw_entry not in manifest_files:
+        return None
+    label = panel.get("label")
+    return {
+        "url": f"/api/plugins/{ctx.plugin_id}/ui/{rel}",
+        "label": str(label) if isinstance(label, str) and label.strip() else ctx.name,
+        "full_bleed": panel.get("full_bleed") is True,
+    }
+
+
 def get_plugin_settings(
     plugin_id: str,
     *,
@@ -890,6 +923,8 @@ def get_plugin_settings(
             ctx, config, include_image_inspect=include_image_inspect
         ),
         "host_flags": _host_flags(ctx.kind),
+        "trusted": bool(ctx.row is not None and ctx.row.get("trusted") is True),
+        "ui_settings_panel": _ui_settings_panel(ctx),
     }
 
 

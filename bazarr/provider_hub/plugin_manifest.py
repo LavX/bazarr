@@ -126,6 +126,10 @@ BACKEND_HOST_FIELD_KEYS = frozenset(
 # type marked secret would be drawn as a plain input, so a manifest that does that is refused.
 SECRET_FLAG_TYPES = frozenset({"text", "secret", "key_list"})
 HOST_CAPABILITY_PREFIX = "host."
+UI_MEDIA_TYPES = frozenset(
+    {"movie", "series", "episode", "source", "source_group", "sports"}
+)
+UI_KEYS = frozenset({"entry", "media_panel", "settings_panel"})
 # CPython compatibility tags of the wheels an entry's closure ships (cp312,
 # cp313, cp314, cp315), or py3 when every wheel is pure Python.
 PYTHON_TAG_RE = re.compile(r"^(?:cp3[0-9]{1,2}|py3)$")
@@ -186,6 +190,8 @@ class PluginManifest:
     service_spec: ServiceSpec | None = None
     # The validated declarative settings page (settings_schema.SettingsPage), or None when none is declared.
     settings_page: Any = None
+    # Optional sandboxed plugin UI declaration (``entry`` under ``ui/``, optional ``media_panel`` / ``settings_panel``).
+    ui: dict[str, Any] | None = None
 
     def archive_for(self, plat: str) -> ArchiveAsset | None:
         """Return the pinned archive asset for ``plat``, or None if not declared."""
@@ -774,6 +780,111 @@ def _settings_page(manifest: dict[str, Any], plugin_id: str, kind_api: str) -> A
     )
 
 
+def _ui_html_entry(raw_value: Any, field: str, raw_files: Any) -> str:
+    entry = _text(raw_value, field)
+    if entry.startswith("/") or "\\" in entry or "\x00" in entry:
+        raise ManifestValidationError(f"unsafe {field} path: {entry}")
+    parsed = PurePosixPath(entry)
+    if any(part in ("", ".", "..") for part in parsed.parts):
+        raise ManifestValidationError(f"unsafe {field} path: {entry}")
+    if len(parsed.parts) < 2 or parsed.parts[0] != "ui":
+        raise ManifestValidationError(f"{field} must be a relative path under ui/")
+    if parsed.suffix.lower() != ".html":
+        raise ManifestValidationError(f"{field} must end with .html")
+    entry_posix = parsed.as_posix()
+    if raw_files is not None:
+        if not isinstance(raw_files, dict) or entry_posix not in raw_files:
+            raise ManifestValidationError(
+                f"{field} must be declared in files with a SHA-256 digest: {entry_posix}"
+            )
+        digest = raw_files.get(entry_posix)
+        if not isinstance(digest, str) or not ARCHIVE_SHA256_RE.fullmatch(
+            digest.lower()
+        ):
+            raise ManifestValidationError(
+                f"files.{entry_posix} must be a SHA256 hex digest"
+            )
+    return entry_posix
+
+
+def _ui(manifest: dict[str, Any]) -> dict[str, Any] | None:
+    """Validate optional ``ui`` block for sandboxed plugin-bundled UIs."""
+    raw = manifest.get("ui")
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        raise ManifestValidationError("ui must be an object")
+    unknown = sorted(str(key) for key in raw if key not in UI_KEYS)
+    if unknown:
+        raise ManifestValidationError(
+            f"ui contains unsupported keys: {', '.join(unknown)}"
+        )
+    raw_files = manifest.get("files")
+    entry_posix = _ui_html_entry(raw.get("entry"), "ui.entry", raw_files)
+    result: dict[str, Any] = {"entry": entry_posix}
+    panel = raw.get("media_panel")
+    if panel is not None:
+        if not isinstance(panel, dict):
+            raise ManifestValidationError("ui.media_panel must be an object")
+        label = _text(panel.get("label"), "ui.media_panel.label")
+        icon_raw = panel.get("icon")
+        icon = (
+            _text(icon_raw, "ui.media_panel.icon") if icon_raw is not None else "puzzle"
+        )
+        media_types = _string_list(
+            panel.get("media_types"), "ui.media_panel.media_types"
+        )
+        if not media_types:
+            raise ManifestValidationError(
+                "ui.media_panel.media_types must not be empty"
+            )
+        unknown_types = [mt for mt in media_types if mt not in UI_MEDIA_TYPES]
+        if unknown_types:
+            raise ManifestValidationError(
+                f"ui.media_panel.media_types contains unsupported types: {', '.join(unknown_types)}"
+            )
+        result["media_panel"] = {
+            "label": label,
+            "icon": icon,
+            "media_types": media_types,
+        }
+    settings_panel = raw.get("settings_panel")
+    if settings_panel is not None:
+        if not isinstance(settings_panel, dict):
+            raise ManifestValidationError("ui.settings_panel must be an object")
+        unknown_sp = sorted(
+            str(key)
+            for key in settings_panel
+            if key not in ("entry", "label", "full_bleed")
+        )
+        if unknown_sp:
+            raise ManifestValidationError(
+                f"ui.settings_panel contains unsupported keys: {', '.join(unknown_sp)}"
+            )
+        sp_entry = (
+            _ui_html_entry(
+                settings_panel.get("entry"), "ui.settings_panel.entry", raw_files
+            )
+            if settings_panel.get("entry") is not None
+            else entry_posix
+        )
+        sp_label = (
+            _text(settings_panel.get("label"), "ui.settings_panel.label")
+            if settings_panel.get("label") is not None
+            else None
+        )
+        full_bleed = settings_panel.get("full_bleed", False)
+        if not isinstance(full_bleed, bool):
+            raise ManifestValidationError(
+                "ui.settings_panel.full_bleed must be a boolean"
+            )
+        sp_out: dict[str, Any] = {"entry": sp_entry, "full_bleed": full_bleed}
+        if sp_label is not None:
+            sp_out["label"] = sp_label
+        result["settings_panel"] = sp_out
+    return result
+
+
 def parse_plugin_manifest(manifest: Any) -> PluginManifest:
     """Validate the shared envelope of a schema 1 or 2 manifest."""
     from .kinds import SUBTITLE_PROVIDER
@@ -881,6 +992,7 @@ def parse_plugin_manifest(manifest: Any) -> PluginManifest:
         memory_request=memory_request,
         service_spec=service_spec,
         settings_page=_settings_page(manifest, plugin_id, kind_api),
+        ui=_ui(manifest),
     )
 
 

@@ -1594,4 +1594,151 @@ describe("Schema-driven plugin settings", () => {
       ]),
     ).toEqual({ count: 3, ratio: 1.5, mode: "fast", flag: false });
   });
+
+  it("mounts sandboxed iframe and bridges save/action when ui_settings_panel is declared", async () => {
+    const savedBodies: unknown[] = [];
+    const actionBodies: unknown[] = [];
+    const panelData: PluginSettingsData = {
+      plugin_id: PLUGIN,
+      name: "Acme Builder",
+      kind: "workflow",
+      installed: true,
+      enabled: true,
+      available: true,
+      configured: true,
+      version: "0.1.0",
+      trusted: true,
+      settings_page: { slug: "acme", title: "Acme Builder", sections: [] },
+      ui_settings_panel: {
+        url: `/api/plugins/${PLUGIN}/ui/index.html`,
+        label: "Acme Builder",
+        full_bleed: true,
+      },
+      config: { items_json: "[]" },
+      secrets_configured: { webhook_secret: true },
+    };
+
+    server.use(
+      http.get(`/api/plugins/${PLUGIN}/settings`, () =>
+        HttpResponse.json({ data: panelData }),
+      ),
+      http.post(`/api/plugins/${PLUGIN}/settings`, async ({ request }) => {
+        const body = (await request.json()) as Record<string, unknown>;
+        savedBodies.push(body);
+        return HttpResponse.json({
+          data: { ...panelData, config: body.config },
+        });
+      }),
+      http.post(
+        `/api/plugins/${PLUGIN}/actions/validate_all`,
+        async ({ request }) => {
+          actionBodies.push(await request.json());
+          return HttpResponse.json({ data: { ok: true, message: "Valid" } });
+        },
+      ),
+    );
+
+    customRender(<PluginSettingsView pluginId={PLUGIN} />);
+    const iframe = (await screen.findByTitle(
+      "Acme Builder",
+    )) as HTMLIFrameElement;
+    expect(iframe.getAttribute("sandbox")).toBe("allow-scripts");
+    expect(iframe.getAttribute("referrerpolicy")).toBe("no-referrer");
+    expect(iframe.getAttribute("src")).toContain(
+      `/api/plugins/${PLUGIN}/ui/index.html?v=0.1.0`,
+    );
+    expect(screen.getByTestId("plugin-settings-panel")).toHaveAttribute(
+      "data-fills-viewport",
+      "",
+    );
+
+    const received: unknown[] = [];
+    const fakeWindow = {
+      postMessage: (msg: unknown) => received.push(msg),
+    } as unknown as Window;
+    Object.defineProperty(iframe, "contentWindow", { value: fakeWindow });
+
+    // Ignore foreign event.source.
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        data: { type: "bazarr:plugin-ui-ready" },
+        source: window,
+      }),
+    );
+    expect(received).toHaveLength(0);
+
+    // Ready -> init (without secret values).
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        data: { type: "bazarr:plugin-ui-ready" },
+        source: fakeWindow,
+      }),
+    );
+    expect(received[0]).toMatchObject({
+      type: "bazarr:plugin-init",
+      pluginId: PLUGIN,
+      trusted: true,
+      config: { items_json: "[]" },
+      secretsConfigured: { webhook_secret: true },
+    });
+
+    // Action RPC.
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        data: {
+          type: "bazarr:plugin-settings-action",
+          id: "a1",
+          actionId: "validate_all",
+          config: { items_json: "[]" },
+        },
+        source: fakeWindow,
+      }),
+    );
+    await waitFor(() =>
+      expect(received).toContainEqual({
+        type: "bazarr:plugin-rpc-result",
+        id: "a1",
+        ok: true,
+        data: { ok: true, message: "Valid" },
+        error: null,
+      }),
+    );
+    expect(actionBodies).toHaveLength(1);
+
+    // Invalid actionId refused before network.
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        data: {
+          type: "bazarr:plugin-settings-action",
+          id: "a2",
+          actionId: "../bad",
+          config: {},
+        },
+        source: fakeWindow,
+      }),
+    );
+    expect(received).toContainEqual({
+      type: "bazarr:plugin-rpc-result",
+      id: "a2",
+      ok: false,
+      data: null,
+      error: "Invalid plugin action.",
+    });
+
+    // Save RPC.
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        data: {
+          type: "bazarr:plugin-settings-save",
+          id: "s1",
+          config: { items_json: "[1]" },
+        },
+        source: fakeWindow,
+      }),
+    );
+    await waitFor(() =>
+      expect(savedBodies).toEqual([{ config: { items_json: "[1]" } }]),
+    );
+    expect(received.some((m) => (m as { id?: string }).id === "s1")).toBe(true);
+  });
 });

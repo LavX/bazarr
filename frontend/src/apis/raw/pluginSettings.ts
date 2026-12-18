@@ -185,6 +185,12 @@ export interface PluginHostFlags {
   flags: PluginHostFlag[];
 }
 
+export interface PluginUiSettingsPanel {
+  url: string;
+  label?: string;
+  full_bleed?: boolean;
+}
+
 export interface PluginSettingsData {
   plugin_id: string;
   name?: string;
@@ -195,7 +201,9 @@ export interface PluginSettingsData {
   configured?: boolean;
   reason?: string;
   version: string | null;
+  trusted?: boolean;
   settings_page: PluginSettingsPageSchema | null;
+  ui_settings_panel?: PluginUiSettingsPanel | null;
   config: Record<string, PluginFieldValue>;
   secrets_configured: Record<string, boolean>;
   linked_services?: LinkedServices | null;

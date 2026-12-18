@@ -16,6 +16,7 @@ import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { usePluginSettings } from "@/apis/hooks/pluginSettings";
 import { useAppTitle } from "@/apis/hooks/site";
 import { PluginSettingsForm } from "./PluginSettingsForm";
+import { PluginSettingsPanel } from "./PluginSettingsPanel";
 import { errorStatus } from "./schema";
 
 interface PluginSettingsViewProps {
@@ -100,6 +101,15 @@ const PluginSettingsView: FunctionComponent<PluginSettingsViewProps> = ({
         </Alert>
       </Stack>
     );
+  } else if (data?.ui_settings_panel) {
+    body = (
+      <PluginSettingsPanel
+        key={pluginId}
+        pluginId={pluginId}
+        data={data}
+        panel={data.ui_settings_panel}
+      />
+    );
   } else if (data?.settings_page) {
     body = (
       <PluginSettingsForm
@@ -108,6 +118,15 @@ const PluginSettingsView: FunctionComponent<PluginSettingsViewProps> = ({
         data={data}
         schema={data.settings_page}
       />
+    );
+  }
+
+  if (data?.ui_settings_panel?.full_bleed) {
+    return (
+      <div style={{ position: "relative", width: "100%" }}>
+        <LoadingOverlay visible={isLoading} />
+        {body}
+      </div>
     );
   }
 
