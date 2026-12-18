@@ -112,7 +112,7 @@
       hostVersion: typeof msg.hostVersion === "string" ? msg.hostVersion : null,
       sdkVersion: typeof msg.sdkVersion === "string" ? msg.sdkVersion : null,
       pluginId,
-      name: typeof msg.name === "string" && msg.name ? msg.name : pluginId,
+      name: typeof msg.name === "string" && msg.name.trim() ? msg.name.trim() : pluginId,
       kind: typeof msg.kind === "string" ? msg.kind : "",
       version: typeof msg.version === "string" ? msg.version : "",
       enabled: Boolean(msg.enabled),
@@ -454,6 +454,7 @@
       if (typeof msg.configured === "boolean") state.configured = msg.configured;
       if (typeof msg.reason === "string") state.reason = msg.reason;
       if (typeof msg.trusted === "boolean") state.trusted = msg.trusted;
+      if (typeof msg.name === "string" && msg.name.trim()) state.name = msg.name.trim();
       if (typeof msg.version === "string") state.version = msg.version;
       if (isPlainObject(msg.schema)) state.schema = msg.schema;
       if (isPlainObject(msg.settingsPage)) state.schema = msg.settingsPage;

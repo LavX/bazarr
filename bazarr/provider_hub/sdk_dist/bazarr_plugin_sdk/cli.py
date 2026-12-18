@@ -501,6 +501,7 @@ def _render_ui_css() -> str:
     return """:root {
   color-scheme: dark;
   --surface-base: var(--bz-surface-base, var(--bg, #121125));
+  --surface-raised: var(--bz-surface-raised, var(--surface, #1a1a2e));
   --surface-card: var(--bz-surface-card, var(--card, #22223a));
   --text-primary: var(--bz-text-primary, var(--text, #e8e8f0));
   --text-secondary: var(--bz-text-secondary, var(--muted, #b8b8cc));
@@ -515,6 +516,7 @@ def _render_ui_css() -> str:
 :root[data-color-scheme="light"] {
   color-scheme: light;
   --surface-base: var(--bz-surface-base, var(--bg, #f8f9fa));
+  --surface-raised: var(--bz-surface-raised, var(--surface, #f1f3f5));
   --surface-card: var(--bz-surface-card, var(--card, #ffffff));
   --text-primary: var(--bz-text-primary, var(--text, #12121f));
   --text-secondary: var(--bz-text-secondary, var(--muted, #343a40));
@@ -633,7 +635,7 @@ body {
   margin: 0;
   padding: 12px;
   border-radius: var(--radius-sm);
-  background: var(--surface-base);
+  background: var(--surface-raised);
 }
 
 .meta-row dt {
@@ -684,7 +686,12 @@ def _render_ui_js(supports_actions: bool) -> str:
 
     const title = byId("panel-title");
     const subtitle = byId("panel-subtitle");
-    if (title && bridge.name) title.textContent = bridge.name;
+    const applyTitle = (state) => {{
+      const label = state && typeof state.name === "string" ? state.name.trim() : "";
+      const fallback = state && typeof state.pluginId === "string" ? state.pluginId.trim() : "";
+      if (title && (label || fallback)) title.textContent = label || fallback;
+    }};
+    applyTitle(bridge);
 
     if (bridge.panelKind === "media") {{
       if (subtitle) subtitle.textContent = "Media panel connected.";

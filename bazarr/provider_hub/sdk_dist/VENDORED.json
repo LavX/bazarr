@@ -9,7 +9,7 @@
     "_protocol/worker_channel.py": "233f09dc429e69394da293172cbbe0c23942f1219fb1cbb502b459b19105ecdf",
     "_result.py": "30c95fa05abc56a814a4d93fce97f9c6f272fb4b191f5b3e5f37d25d37c4895c",
     "_scrub.py": "d3ae70c646edefc016728c12ab88923bbca681d310ac7fc2e92009f7240bb757",
-    "cli.py": "0038f048c3307ef813ed7d5f01c4219ec3a66b7f544b654602c4e630eeac2eb2",
+    "cli.py": "fffed3b93ad8774bbf648db7008218a1368e28823a7fd3e1f90a984889838710",
     "context.py": "dadcd863234613e8f10c39a6602d9f00280a4338281b03609469ca45eb5315fe",
     "contributions.py": "46b7c5b163da575a5b194e2647ee349ee653177e8f3473b696ec5c9bb6d71192",
     "errors.py": "6c0e1573c04972c33b059a32e67174b695cc17fb398bd0a9c4f20069671e1b10",
@@ -36,12 +36,12 @@
     "translator/__init__.py": "421ef78a4384852dee8a5116ca50ff769108db41853a1967bf7d8825836b00cd",
     "translator/v1.py": "edf65cd90819f5886cd9479ca4e69e2392425b3a7b453866018b657ab6fa8292",
     "ui/bazarr-ui-bridge.v1.d.ts": "c830941ca8672b40ef178d9fd2bd6f5acbc95b9dc20d720e8b3b690b90c1b841",
-    "ui/bazarr-ui-bridge.v1.js": "469989c9cf6cc4e4190c642ce282f1c9bb522fa9ecfff918d8f9ea7ab992840f",
+    "ui/bazarr-ui-bridge.v1.js": "1cefb8a3547639c7e893f9c71963837594f20931086e63a1e290218c8b306e03",
     "workflow/__init__.py": "85fb87a906244d8264c5b98ca16fba338657fac513fbb11b2fdc490dfad0369b",
     "workflow/v1.py": "ce36ad4a51ac5e371b162c79f7f1d7a9d150b992ced417a41b4bac69c8e66268"
   },
   "package": "bazarr_plugin_sdk",
-  "source_commit": "afc33a1be78fe9b92db0e93fdac5f9fe1823d353",
+  "source_commit": "8687c1deebd332764a33749a1e03bbe1d0c88457",
   "tag": null,
   "version": "0.3.0"
 }
