@@ -4,14 +4,19 @@ import { http, HttpResponse } from "msw";
 import { describe, expect, it, vi } from "vitest";
 import { pluginActionsQueryKey } from "@/apis/hooks/pluginTools";
 import queryClient from "@/apis/queries";
+import type {
+  PluginOptionSlotMeta,
+  PluginSelectableOption,
+} from "@/apis/raw/pluginTools";
 import ProfileEditForm from "@/components/forms/ProfileEditForm";
 import { customRender, screen, waitFor, within } from "@/tests";
 import server from "@/tests/mocks/node";
 
-async function openWorkflowSelect(user: ReturnType<typeof userEvent.setup>) {
-  const input = await screen.findByRole("combobox", {
-    name: "Pinned Fallback Workflow",
-  });
+async function openOptionSelect(
+  user: ReturnType<typeof userEvent.setup>,
+  label: string,
+) {
+  const input = await screen.findByRole("combobox", { name: label });
   await user.click(input);
   if (input.getAttribute("aria-expanded") !== "true") {
     await user.keyboard("{ArrowDown}");
@@ -56,13 +61,8 @@ function makeProfile(
 }
 
 function mockStatusAndActions(payload: {
-  options: {
-    plugin_id: string;
-    id: string;
-    label: string;
-    description: string;
-  }[];
-  hasWorkflowProvider: boolean;
+  selectableOptions?: Record<string, PluginSelectableOption[]>;
+  optionSlots?: Record<string, PluginOptionSlotMeta>;
 }) {
   server.use(
     http.get("/api/system/status", () =>
@@ -74,11 +74,8 @@ function mockStatusAndActions(payload: {
       HttpResponse.json({
         subtitle_actions: [],
         media_actions: [],
-        selectable_options:
-          payload.options.length > 0
-            ? { fallback_workflow: payload.options }
-            : {},
-        has_workflow_provider: payload.hasWorkflowProvider,
+        selectable_options: payload.selectableOptions ?? {},
+        option_slots: payload.optionSlots ?? {},
       }),
     ),
   );
@@ -92,44 +89,60 @@ async function waitForActionsLoaded() {
   );
 }
 
-describe("ProfileEditForm pinned fallback workflow", () => {
-  it("hides the select when no options exist and the profile has no saved workflow_id", async () => {
-    mockStatusAndActions({ options: [], hasWorkflowProvider: false });
+describe("ProfileEditForm generic plugin options", () => {
+  it("hides the plugin options section when no slots exist and profile has no saved plugin_options", async () => {
+    mockStatusAndActions({});
     customRender(
       <ProfileEditForm languages={LANGUAGES} profile={makeProfile()} />,
     );
     await waitForActionsLoaded();
 
     expect(
-      screen.queryByRole("combobox", { name: "Pinned Fallback Workflow" }),
+      screen.queryByText("Plugin options (optional)"),
     ).not.toBeInTheDocument();
   });
 
-  it("uses bare id when unique and qualified plugin_id:id when ambiguous, storing null when cleared", async () => {
+  it("renders slots from selectable_options with metadata or title-cased fallback labels, supports bare and qualified ids, and clears cleanly", async () => {
     const user = userEvent.setup();
     const onComplete = vi.fn();
     mockStatusAndActions({
-      hasWorkflowProvider: true,
-      options: [
-        {
-          plugin_id: "runner_a",
-          id: "unique_plan",
-          label: "Unique Plan",
-          description: "",
+      optionSlots: {
+        fallback_pipeline: {
+          label: "Fallback Pipeline",
+          description: "Choose the pipeline used when no match is found.",
+          has_consumer: true,
         },
-        {
-          plugin_id: "runner_a",
-          id: "shared_plan",
-          label: "Shared Plan",
-          description: "",
-        },
-        {
-          plugin_id: "runner_b",
-          id: "shared_plan",
-          label: "Shared Plan",
-          description: "",
-        },
-      ],
+      },
+      selectableOptions: {
+        fallback_pipeline: [
+          {
+            plugin_id: "runner_a",
+            id: "unique_plan",
+            label: "Unique Plan",
+            description: "",
+          },
+          {
+            plugin_id: "runner_a",
+            id: "shared_plan",
+            label: "Shared Plan",
+            description: "",
+          },
+          {
+            plugin_id: "runner_b",
+            id: "shared_plan",
+            label: "Shared Plan",
+            description: "",
+          },
+        ],
+        post_check_mode: [
+          {
+            plugin_id: "checker_a",
+            id: "strict",
+            label: "Strict Check",
+            description: "",
+          },
+        ],
+      },
     });
 
     customRender(
@@ -141,42 +154,72 @@ describe("ProfileEditForm pinned fallback workflow", () => {
     );
     await waitForActionsLoaded();
 
-    const listbox = await openWorkflowSelect(user);
+    expect(
+      screen.getByText("Choose the pipeline used when no match is found."),
+    ).toBeVisible();
+    expect(
+      screen.getByRole("combobox", { name: "Post Check Mode" }),
+    ).toBeInTheDocument();
+
+    const listbox = await openOptionSelect(user, "Fallback Pipeline");
     await user.click(
       within(listbox).getByRole("option", { name: "Unique Plan" }),
     );
     await user.click(screen.getByRole("button", { name: "Save" }));
     expect(onComplete).toHaveBeenLastCalledWith(
-      expect.objectContaining({ workflow_id: "unique_plan" }),
+      expect.objectContaining({
+        plugin_options: { fallback_pipeline: "unique_plan" },
+      }),
     );
 
-    const listbox2 = await openWorkflowSelect(user);
+    const listbox2 = await openOptionSelect(user, "Fallback Pipeline");
     await user.click(
       within(listbox2).getByRole("option", { name: "Shared Plan (runner_b)" }),
     );
+    const listbox3 = await openOptionSelect(user, "Post Check Mode");
+    await user.click(
+      within(listbox3).getByRole("option", { name: "Strict Check" }),
+    );
     await user.click(screen.getByRole("button", { name: "Save" }));
     expect(onComplete).toHaveBeenLastCalledWith(
-      expect.objectContaining({ workflow_id: "runner_b:shared_plan" }),
+      expect.objectContaining({
+        plugin_options: {
+          fallback_pipeline: "runner_b:shared_plan",
+          post_check_mode: "strict",
+        },
+      }),
     );
 
     await user.click(
-      screen.getByRole("button", { name: "Clear pinned fallback workflow" }),
+      screen.getByRole("button", { name: "Clear Fallback Pipeline" }),
+    );
+    await user.click(
+      screen.getByRole("button", { name: "Clear Post Check Mode" }),
     );
     await user.click(screen.getByRole("button", { name: "Save" }));
     expect(onComplete).toHaveBeenLastCalledWith(
-      expect.objectContaining({ workflow_id: null }),
+      expect.objectContaining({ plugin_options: {} }),
     );
   });
 
-  it("keeps an orphaned workflow_id visible as unavailable, displays provider-disabled note, and allows clearing", async () => {
+  it("keeps an orphaned saved option visible as unavailable, shows note when has_consumer is false, and allows clearing", async () => {
     const user = userEvent.setup();
     const onComplete = vi.fn();
-    mockStatusAndActions({ options: [], hasWorkflowProvider: false });
+    mockStatusAndActions({
+      optionSlots: {
+        fallback_pipeline: {
+          label: "Fallback Pipeline",
+          has_consumer: false,
+        },
+      },
+    });
 
     customRender(
       <ProfileEditForm
         languages={LANGUAGES}
-        profile={makeProfile({ workflow_id: "removed_plan" })}
+        profile={makeProfile({
+          plugin_options: { fallback_pipeline: "removed_plan" },
+        })}
         onComplete={onComplete}
       />,
     );
@@ -186,21 +229,19 @@ describe("ProfileEditForm pinned fallback workflow", () => {
       await screen.findByDisplayValue("removed_plan (unavailable)"),
     ).toBeInTheDocument();
     expect(
-      screen.getByText(/No fallback workflow provider is currently enabled\./),
+      screen.getByText(/No enabled plugin currently uses this option\./),
     ).toBeInTheDocument();
 
     await user.click(
-      screen.getByRole("button", { name: "Clear pinned fallback workflow" }),
+      screen.getByRole("button", { name: "Clear Fallback Pipeline" }),
     );
     expect(
-      screen.queryByText(
-        /No fallback workflow provider is currently enabled\./,
-      ),
+      screen.queryByText(/No enabled plugin currently uses this option\./),
     ).not.toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Save" }));
     expect(onComplete).toHaveBeenCalledWith(
-      expect.objectContaining({ workflow_id: null }),
+      expect.objectContaining({ plugin_options: {} }),
     );
   });
 
@@ -208,21 +249,30 @@ describe("ProfileEditForm pinned fallback workflow", () => {
     const user = userEvent.setup();
     const onComplete = vi.fn();
     mockStatusAndActions({
-      hasWorkflowProvider: true,
-      options: [
-        {
-          plugin_id: "runner_a",
-          id: "solo_plan",
-          label: "Solo Plan",
-          description: "",
+      optionSlots: {
+        fallback_pipeline: {
+          label: "Fallback Pipeline",
+          has_consumer: true,
         },
-      ],
+      },
+      selectableOptions: {
+        fallback_pipeline: [
+          {
+            plugin_id: "runner_a",
+            id: "solo_plan",
+            label: "Solo Plan",
+            description: "",
+          },
+        ],
+      },
     });
 
     customRender(
       <ProfileEditForm
         languages={LANGUAGES}
-        profile={makeProfile({ workflow_id: "runner_a:solo_plan" })}
+        profile={makeProfile({
+          plugin_options: { fallback_pipeline: "runner_a:solo_plan" },
+        })}
         onComplete={onComplete}
       />,
     );
@@ -231,14 +281,14 @@ describe("ProfileEditForm pinned fallback workflow", () => {
     expect(await screen.findByDisplayValue("Solo Plan")).toBeInTheDocument();
     expect(screen.queryByDisplayValue(/unavailable/)).not.toBeInTheDocument();
     expect(
-      screen.queryByText(
-        /No fallback workflow provider is currently enabled\./,
-      ),
+      screen.queryByText(/No enabled plugin currently uses this option\./),
     ).not.toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Save" }));
     expect(onComplete).toHaveBeenCalledWith(
-      expect.objectContaining({ workflow_id: "runner_a:solo_plan" }),
+      expect.objectContaining({
+        plugin_options: { fallback_pipeline: "runner_a:solo_plan" },
+      }),
     );
   });
 });

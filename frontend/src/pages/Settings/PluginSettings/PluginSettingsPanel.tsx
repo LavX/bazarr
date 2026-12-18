@@ -14,6 +14,7 @@ import type {
 } from "@/apis/raw/pluginSettings";
 import {
   asRecord,
+  extractPluginErrorCode,
   extractPluginErrorMessage,
   type PluginIframeMessageContext,
   PluginIframePanel,
@@ -133,6 +134,7 @@ export const PluginSettingsPanel: FunctionComponent<
                 error,
                 "Could not save plugin settings.",
               ),
+              extractPluginErrorCode(error),
             );
           });
         return;
@@ -149,6 +151,7 @@ export const PluginSettingsPanel: FunctionComponent<
               false,
               null,
               extractPluginErrorMessage(error, "Plugin test failed."),
+              extractPluginErrorCode(error),
             );
           });
         return;
@@ -182,6 +185,7 @@ export const PluginSettingsPanel: FunctionComponent<
               false,
               null,
               extractPluginErrorMessage(error, "Plugin action failed."),
+              extractPluginErrorCode(error),
             );
           });
         return;
@@ -207,6 +211,7 @@ export const PluginSettingsPanel: FunctionComponent<
               false,
               null,
               extractPluginErrorMessage(error, "Could not load field options."),
+              extractPluginErrorCode(error),
             );
           });
       }

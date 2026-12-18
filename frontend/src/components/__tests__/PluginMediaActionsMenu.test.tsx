@@ -74,7 +74,7 @@ describe("PluginMediaActionsMenu", () => {
           subtitle_actions: [],
           media_actions: MEDIA_ACTIONS,
           selectable_options: {},
-          has_workflow_provider: true,
+          option_slots: {},
         }),
       ),
       http.post("/api/subtitles/plugin-action", async ({ request }) => {
@@ -118,7 +118,6 @@ describe("PluginMediaActionsMenu", () => {
     expect(posted[0]).toEqual({
       plugin_id: "runner_a",
       action_id: "generate_sub",
-      workflow_id: "generate_sub",
       media_type: "movie",
       id: 55,
       arr_instance_id: 2,
@@ -143,7 +142,7 @@ describe("PluginMediaActionsMenu", () => {
           subtitle_actions: [],
           media_actions: MEDIA_ACTIONS,
           selectable_options: {},
-          has_workflow_provider: true,
+          option_slots: {},
         }),
       ),
       http.post("/api/subtitles/plugin-action", async ({ request }) => {
@@ -184,14 +183,12 @@ describe("PluginMediaActionsMenu", () => {
       {
         plugin_id: "runner_a",
         action_id: "generate_sub",
-        workflow_id: "generate_sub",
         media_type: "source",
         id: 101,
       },
       {
         plugin_id: "runner_a",
         action_id: "generate_sub",
-        workflow_id: "generate_sub",
         media_type: "source",
         id: 102,
       },
@@ -216,7 +213,7 @@ describe("PluginMediaActionsMenu", () => {
           subtitle_actions: [],
           media_actions: MEDIA_ACTIONS,
           selectable_options: {},
-          has_workflow_provider: true,
+          option_slots: {},
         }),
       ),
       http.post("/api/subtitles/plugin-action", async ({ request }) => {

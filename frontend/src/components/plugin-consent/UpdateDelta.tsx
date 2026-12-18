@@ -4,7 +4,7 @@ import type {
   PluginInstallation,
   PluginUpdateDelta,
 } from "@/apis/raw/plugins";
-import { permissionLabel } from "./format";
+import { permissionLabel, uiPanelLabel } from "./format";
 import { binaryText, MarkNote, PermissionList, Section } from "./parts";
 import styles from "./PluginConsent.module.scss";
 
@@ -77,6 +77,7 @@ export const UpdateDelta: FunctionComponent<{
 }> = ({ delta, before, action = "update" }) => {
   const { added } = delta;
   const addedRequirements = added.external_requirements ?? [];
+  const addedUiPanels = added.ui_panels ?? [];
   const beforeBinaries = before?.binaries.map(binaryText) ?? [];
   return (
     <>
@@ -152,6 +153,19 @@ export const UpdateDelta: FunctionComponent<{
           </ul>
         </Section>
       )}
+      {addedUiPanels.length > 0 && (
+        <Section title="New UI panels">
+          <p className={styles.quiet}>
+            This {action} adds sandboxed interface panels the installed release
+            did not include:
+          </p>
+          <ul className={styles.lines}>
+            {addedUiPanels.map((panel) => (
+              <li key={panel}>{uiPanelLabel(panel)}</li>
+            ))}
+          </ul>
+        </Section>
+      )}
       {added.plugins.length > 0 && (
         <Section title="Plugins it adds">
           <ul className={styles.lines}>
@@ -180,8 +194,8 @@ export const UpdateDelta: FunctionComponent<{
       )}
       {!delta.needs_consent && (
         <p className={styles.quiet}>
-          This {action} adds no new destination, permission, requirement,
-          program or plugin.
+          This {action} adds no new destination, permission, requirement, UI
+          panel, program or plugin.
         </p>
       )}
     </>

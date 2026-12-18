@@ -15,6 +15,27 @@
   &[data-with-border] {
     border-color: color-mix(in srgb, var(--bz-text-primary) 12%, transparent);
   }
+
+  // Keep severity visible for direct showNotification({ color }) callers that
+  // omit an icon, using a uniform 1px border tint instead of a left stripe.
+  &[style*="--notification-color"]:not([data-with-icon]),
+  &[style*="--notification-color"][data-with-border]:not([data-with-icon]) {
+    border-color: color-mix(
+      in srgb,
+      var(--notification-color) 45%,
+      transparent
+    );
+  }
+}
+
+.icon {
+  background: transparent;
+  color: var(--notification-color);
+  margin-inline-end: var(--mantine-spacing-sm);
+  width: 20px;
+  height: 20px;
+  font-size: 16px;
+  flex-shrink: 0;
 }
 
 .title {

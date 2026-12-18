@@ -130,7 +130,6 @@ function PluginActionContent({
           const payload: PluginActionRunRequest = {
             plugin_id: action.plugin_id,
             action_id: action.id,
-            ...(action.op === "run" ? { workflow_id: action.id } : {}),
             media_type: target.mediaType,
             id: target.id,
             ...(target.arrInstanceId !== undefined

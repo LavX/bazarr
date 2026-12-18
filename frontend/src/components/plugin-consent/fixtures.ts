@@ -124,6 +124,7 @@ export const updateDelta: PluginUpdateDelta = {
     binaries: [],
     plugins: [],
     external_requirements: [],
+    ui_panels: [],
   },
   digest: "sha256:delta",
 };
@@ -138,6 +139,7 @@ export const quietDelta: PluginUpdateDelta = {
     binaries: [],
     plugins: [],
     external_requirements: [],
+    ui_panels: [],
   },
   digest: "sha256:quiet",
 };

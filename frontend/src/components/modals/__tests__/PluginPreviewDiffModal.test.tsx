@@ -275,7 +275,7 @@ describe("EditorToolbar preview plugin actions and undoable replacement", () => 
           ],
           media_actions: [],
           selectable_options: {},
-          has_workflow_provider: false,
+          option_slots: {},
         }),
       ),
     );
@@ -376,7 +376,7 @@ describe("EditorToolbar preview plugin actions and undoable replacement", () => 
           ],
           media_actions: [],
           selectable_options: {},
-          has_workflow_provider: false,
+          option_slots: {},
         }),
       ),
       http.post("/api/subtitles/plugin-action/preview", async ({ request }) => {

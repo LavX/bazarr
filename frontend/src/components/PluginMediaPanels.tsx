@@ -10,6 +10,7 @@ import type {
 } from "@/apis/raw/plugins";
 import {
   asRecord,
+  extractPluginErrorCode,
   extractPluginErrorMessage,
   type PluginIframeMessageContext,
   PluginIframePanel,
@@ -17,7 +18,7 @@ import {
 import styles from "./PluginMediaPanels.module.scss";
 
 const MEDIA_PANELS_STALE_TIME = 30_000;
-const VALID_PANEL_ACTION_RE = /^[a-z0-9_.:-]{1,128}$/i;
+const VALID_PANEL_ACTION_RE = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/;
 
 export function mediaPanelsQueryKey(mediaType: MediaPanelType) {
   return [QueryKeys.Plugins, "media-panels", mediaType] as const;
@@ -69,6 +70,7 @@ const MediaPanelSection: FunctionComponent<MediaPanelSectionProps> = ({
             false,
             null,
             extractPluginErrorMessage(error, "Plugin action failed."),
+            extractPluginErrorCode(error),
           );
         });
     },

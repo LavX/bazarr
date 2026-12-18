@@ -1,13 +1,19 @@
 import {
   CSSProperties,
   FunctionComponent,
+  useCallback,
   useEffect,
   useMemo,
   useRef,
   useState,
 } from "react";
-import { Box, useComputedColorScheme } from "@mantine/core";
+import { Alert, Box, useComputedColorScheme } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
+import {
+  notificationColor,
+  notificationIcon,
+  notificationLevelFromColor,
+} from "@/modules/notification";
 import { Environment } from "@/utilities";
 import { saveBlobAs } from "@/utilities/files";
 
@@ -16,6 +22,11 @@ const PLUGIN_UI_SDK_VERSION = "0.3.0";
 
 const MAX_DOWNLOAD_BYTES = 16 * 1024 * 1024;
 const MAX_TOAST_CHARS = 300;
+const MAX_TOAST_TITLE_CHARS = 100;
+const MAX_PLUGIN_LABEL_CHARS = 60;
+const TOAST_RATE_LIMIT_MAX = 5;
+const TOAST_RATE_LIMIT_WINDOW_MS = 10_000;
+const UTF8_ENCODER = new TextEncoder();
 
 type PluginPanelKind = "settings" | "media";
 
@@ -37,6 +48,7 @@ type PluginIframeReply = (
   ok: boolean,
   result: unknown,
   error: string | null,
+  code?: string,
 ) => void;
 
 export interface PluginIframeMessageContext {
@@ -260,6 +272,17 @@ export function extractPluginErrorMessage(
   return fallback;
 }
 
+export function extractPluginErrorCode(error: unknown): string | undefined {
+  if (error && typeof error === "object") {
+    const resp = (error as { response?: { data?: { code?: unknown } } })
+      .response;
+    if (typeof resp?.data?.code === "string" && resp.data.code.trim()) {
+      return resp.data.code.trim();
+    }
+  }
+  return undefined;
+}
+
 function sanitizeJsonFilename(raw: unknown, fallback: string): string {
   const input = typeof raw === "string" ? raw : "";
   const base = input.replace(/^.*[/\\]/, "").replace(/[^a-zA-Z0-9._-]/g, "-");
@@ -267,11 +290,24 @@ function sanitizeJsonFilename(raw: unknown, fallback: string): string {
   return clean.toLowerCase().endsWith(".json") ? clean : `${clean}.json`;
 }
 
-function toastColor(level: unknown): string {
-  if (level === "success") return "green";
-  if (level === "warning") return "yellow";
-  if (level === "error") return "red";
-  return "blue";
+function formatPluginToastTitle(
+  rawTitle: unknown,
+  pluginLabel: string,
+): string {
+  const label = pluginLabel.trim().slice(0, MAX_PLUGIN_LABEL_CHARS);
+  const supplied = typeof rawTitle === "string" ? rawTitle.trim() : "";
+  if (!supplied) {
+    return label;
+  }
+  const lowerLabel = label.toLowerCase();
+  const lowerSupplied = supplied.toLowerCase();
+  if (
+    lowerSupplied === lowerLabel ||
+    lowerSupplied.startsWith(`${lowerLabel}:`)
+  ) {
+    return supplied.slice(0, MAX_TOAST_TITLE_CHARS);
+  }
+  return `${label}: ${supplied}`.slice(0, MAX_TOAST_TITLE_CHARS);
 }
 
 function buildInitPayload(
@@ -329,13 +365,18 @@ export const PluginIframePanel: FunctionComponent<PluginIframePanelProps> = ({
 }) => {
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const readyRef = useRef(false);
+  const loadCountRef = useRef(0);
+  const channelSeveredRef = useRef(false);
+  const toastTimestampsRef = useRef<number[]>([]);
   const [dirty, setDirty] = useState(false);
+  const [channelSevered, setChannelSevered] = useState(false);
 
   const colorScheme = useComputedColorScheme("dark");
   const theme = useMemo(() => buildTheme(colorScheme), [colorScheme]);
   const iframeSrc = useMemo(() => resolveUiUrl(url, version), [url, version]);
 
   const latestRef = useRef({
+    title,
     initData,
     target,
     theme,
@@ -343,12 +384,27 @@ export const PluginIframePanel: FunctionComponent<PluginIframePanelProps> = ({
     onMessage,
   });
   latestRef.current = {
+    title,
     initData,
     target,
     theme,
     allowDirty,
     onMessage,
   };
+
+  useEffect(() => {
+    toastTimestampsRef.current = [];
+  }, [pluginId]);
+
+  const handleLoad = useCallback(() => {
+    loadCountRef.current += 1;
+    if (loadCountRef.current > 1) {
+      channelSeveredRef.current = true;
+      readyRef.current = false;
+      setDirty(false);
+      setChannelSevered(true);
+    }
+  }, []);
 
   useEffect(() => {
     if (!allowDirty || !dirty) {
@@ -363,9 +419,15 @@ export const PluginIframePanel: FunctionComponent<PluginIframePanelProps> = ({
 
   useEffect(() => {
     readyRef.current = false;
+    loadCountRef.current = 0;
+    channelSeveredRef.current = false;
     setDirty(false);
+    setChannelSevered(false);
 
     const handleMessage = (event: MessageEvent) => {
+      if (channelSeveredRef.current) {
+        return;
+      }
       const source = iframeRef.current?.contentWindow;
       if (!source || event.source !== source) {
         return;
@@ -404,14 +466,26 @@ export const PluginIframePanel: FunctionComponent<PluginIframePanelProps> = ({
         if (!message) {
           return;
         }
-        const toastTitle =
-          typeof record.title === "string"
-            ? record.title.slice(0, 100)
-            : undefined;
+        const now = Date.now();
+        const recent = toastTimestampsRef.current.filter(
+          (timestamp) => now - timestamp < TOAST_RATE_LIMIT_WINDOW_MS,
+        );
+        if (recent.length >= TOAST_RATE_LIMIT_MAX) {
+          toastTimestampsRef.current = recent;
+          return;
+        }
+        recent.push(now);
+        toastTimestampsRef.current = recent;
+
+        const level = notificationLevelFromColor(record.level ?? record.kind);
         notifications.show({
-          title: toastTitle,
+          title: formatPluginToastTitle(
+            record.title,
+            current.title || pluginId,
+          ),
           message,
-          color: toastColor(record.level ?? record.kind),
+          color: notificationColor(level),
+          icon: notificationIcon(level),
         });
         return;
       }
@@ -421,7 +495,7 @@ export const PluginIframePanel: FunctionComponent<PluginIframePanelProps> = ({
           typeof record.content === "string"
             ? record.content
             : JSON.stringify(record.content ?? {}, null, 2);
-        if (content.length > MAX_DOWNLOAD_BYTES) {
+        if (UTF8_ENCODER.encode(content).byteLength > MAX_DOWNLOAD_BYTES) {
           return;
         }
         const filename = sanitizeJsonFilename(
@@ -434,8 +508,11 @@ export const PluginIframePanel: FunctionComponent<PluginIframePanelProps> = ({
 
       const id = record.id;
       const validId = typeof id === "string" || typeof id === "number";
-      const reply: PluginIframeReply = (replyId, ok, result, error) => {
-        if (iframeRef.current?.contentWindow === source) {
+      const reply: PluginIframeReply = (replyId, ok, result, error, code) => {
+        if (
+          !channelSeveredRef.current &&
+          iframeRef.current?.contentWindow === source
+        ) {
           source.postMessage(
             {
               type: "bazarr:plugin-rpc-result",
@@ -443,6 +520,7 @@ export const PluginIframePanel: FunctionComponent<PluginIframePanelProps> = ({
               ok,
               data: result,
               error,
+              ...(!ok && code ? { code } : {}),
             },
             "*",
           );
@@ -464,7 +542,7 @@ export const PluginIframePanel: FunctionComponent<PluginIframePanelProps> = ({
   }, [pluginId, panelKind, iframeSrc]);
 
   useEffect(() => {
-    if (!readyRef.current) return;
+    if (!readyRef.current || channelSeveredRef.current) return;
     iframeRef.current?.contentWindow?.postMessage(
       { type: "bazarr:plugin-theme", theme },
       "*",
@@ -478,20 +556,35 @@ export const PluginIframePanel: FunctionComponent<PluginIframePanelProps> = ({
       className={className}
       style={style}
     >
-      <iframe
-        ref={iframeRef}
-        title={title}
-        src={iframeSrc}
-        sandbox="allow-scripts"
-        referrerPolicy="no-referrer"
-        style={{
-          width: "100%",
-          height: "100%",
-          border: 0,
-          display: "block",
-          background: "transparent",
-        }}
-      />
+      {channelSevered ? (
+        <Alert
+          color="red"
+          role="alert"
+          title="Plugin panel disconnected"
+          m="md"
+          style={{ border: "1px solid var(--bz-border-card)" }}
+        >
+          This plugin panel navigated away from its initial page, so
+          communication with Bazarr+ was closed.
+        </Alert>
+      ) : (
+        // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- onLoad detects iframe navigation after initial load.
+        <iframe
+          ref={iframeRef}
+          title={title}
+          src={iframeSrc}
+          sandbox="allow-scripts"
+          referrerPolicy="no-referrer"
+          onLoad={handleLoad}
+          style={{
+            width: "100%",
+            height: "100%",
+            border: 0,
+            display: "block",
+            background: "transparent",
+          }}
+        />
+      )}
     </Box>
   );
 };

@@ -40,11 +40,17 @@ export interface PluginSelectableOption {
   description: string;
 }
 
+export interface PluginOptionSlotMeta {
+  label: string;
+  description?: string;
+  has_consumer: boolean;
+}
+
 export interface PluginActionsResponse {
   subtitle_actions: PluginSubtitleAction[];
   media_actions: PluginMediaAction[];
   selectable_options: Record<string, PluginSelectableOption[]>;
-  has_workflow_provider: boolean;
+  option_slots: Record<string, PluginOptionSlotMeta>;
 }
 
 export interface PluginSubtitleRef {
@@ -56,7 +62,6 @@ export interface PluginSubtitleRef {
 export interface PluginActionRunRequest {
   plugin_id: string;
   action_id?: string;
-  workflow_id?: string;
   media_type: PluginMediaType;
   id: number;
   arr_instance_id?: number | null;
@@ -127,7 +132,10 @@ class PluginToolsApi extends BaseApi {
         typeof response.selectable_options === "object"
           ? response.selectable_options
           : {},
-      has_workflow_provider: Boolean(response?.has_workflow_provider),
+      option_slots:
+        response?.option_slots && typeof response.option_slots === "object"
+          ? response.option_slots
+          : {},
     };
   }
 

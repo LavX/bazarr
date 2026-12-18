@@ -95,16 +95,12 @@ export interface PluginUpdateDelta {
     binaries: PluginBinary[];
     plugins: PluginAddedMember[];
     external_requirements?: string[];
+    ui_panels?: string[];
   };
   digest: string;
 }
 
-export type MediaPanelType =
-  | "episode"
-  | "movie"
-  | "series"
-  | "sports"
-  | "source";
+export type MediaPanelType = "movie" | "series" | "source" | "sports";
 
 /** One sandboxed media panel declared by an installed, enabled plugin. */
 export interface MediaPanelItem {
@@ -296,12 +292,14 @@ class PluginsApi extends BaseApi {
   }
 
   rollbackPreview(id: string) {
-    return this.get<PluginRollbackPreview>(`/installations/${id}/rollback`);
+    return this.get<PluginRollbackPreview>(
+      `/installations/${encodeURIComponent(id)}/rollback`,
+    );
   }
 
   async rollback(id: string, request: PluginRollbackRequest) {
     const response = await this.postRaw<PluginRollbackResult>(
-      `/installations/${id}/rollback`,
+      `/installations/${encodeURIComponent(id)}/rollback`,
       request,
     );
     return response.data;
@@ -364,7 +362,7 @@ class PluginsApi extends BaseApi {
 
   async setEnabled(id: string, enabled: boolean) {
     const response = await this.patchRaw<PluginInstallation>(
-      `/installations/${id}`,
+      `/installations/${encodeURIComponent(id)}`,
       { enabled },
     );
     return response.data;
@@ -372,7 +370,7 @@ class PluginsApi extends BaseApi {
 
   async repair(id: string) {
     const response = await this.postRaw<ProviderHubJobRef>(
-      `/installations/${id}/repair`,
+      `/installations/${encodeURIComponent(id)}/repair`,
     );
     return response.data;
   }
@@ -380,7 +378,7 @@ class PluginsApi extends BaseApi {
   /** `keepData` keeps the plugin's saved settings and data folder, and false deletes them. */
   async remove(id: string, keepData: boolean) {
     const response = await this.delete<ProviderHubJobRef>(
-      `/installations/${id}`,
+      `/installations/${encodeURIComponent(id)}`,
       undefined,
       // eslint-disable-next-line camelcase -- transport name
       { keep_data: keepData },
@@ -389,11 +387,13 @@ class PluginsApi extends BaseApi {
   }
 
   log(id: string) {
-    return this.get<PluginLog>(`/installations/${id}/log`);
+    return this.get<PluginLog>(`/installations/${encodeURIComponent(id)}/log`);
   }
 
   async dismissReview(id: string) {
-    await this.postRaw(`/installations/${id}/review/dismiss`);
+    await this.postRaw(
+      `/installations/${encodeURIComponent(id)}/review/dismiss`,
+    );
   }
 
   async fetchMediaPanels(

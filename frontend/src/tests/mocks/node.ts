@@ -40,7 +40,7 @@ const server = setupServer(
         subtitle_actions: [],
         media_actions: [],
         selectable_options: {},
-        has_workflow_provider: false,
+        option_slots: {},
       }),
     /* eslint-enable camelcase */
   ),

@@ -48,7 +48,9 @@ describe("pluginTools hooks and helpers", () => {
           ],
           media_actions: [],
           selectable_options: {},
-          has_workflow_provider: true,
+          option_slots: {
+            fallback_slot: { label: "Fallback Slot", has_consumer: true },
+          },
         });
       }),
     );
@@ -58,7 +60,9 @@ describe("pluginTools hooks and helpers", () => {
     });
     await waitFor(() => expect(firstResult.current.isSuccess).toBe(true));
     expect(firstResult.current.data?.subtitle_actions).toHaveLength(1);
-    expect(firstResult.current.data?.has_workflow_provider).toBe(true);
+    expect(firstResult.current.data?.option_slots).toEqual({
+      fallback_slot: { label: "Fallback Slot", has_consumer: true },
+    });
     expect(calls).toBe(1);
 
     const { result: secondResult } = renderHook(() => usePluginActions(), {

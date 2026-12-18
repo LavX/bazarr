@@ -17,9 +17,10 @@ import { usePluginInstallation } from "@/apis/hooks/plugins";
 import { usePluginSettings } from "@/apis/hooks/pluginSettings";
 import { useAppTitle } from "@/apis/hooks/site";
 import { SUBTITLE_PROVIDER_KIND } from "@/apis/raw/plugins";
+import { extractPluginErrorCode } from "@/components/PluginIframePanel";
 import { PluginSettingsForm } from "./PluginSettingsForm";
 import { PluginSettingsPanel } from "./PluginSettingsPanel";
-import { errorStatus, extractErrorMessage } from "./schema";
+import { errorStatus } from "./schema";
 
 interface PluginSettingsViewProps {
   /** Overrides the `:pluginId` route parameter. */
@@ -67,17 +68,41 @@ const PluginSettingsView: FunctionComponent<PluginSettingsViewProps> = ({
     usePluginSettings(pluginId);
 
   const settingsNotFound = isError && errorStatus(error) === 404;
+  const settingsErrorCode = settingsNotFound
+    ? extractPluginErrorCode(error)
+    : undefined;
+  const reportedNoSettingsPage =
+    settingsNotFound && settingsErrorCode === "no_settings_page";
+
   // GET /api/plugins/:id/settings returns 404 both when absent and when installed
-  // without a settings page; look up the installation record only on 404.
+  // without a settings page. Fetch a fresh installation record on 404 (ignoring
+  // stale or placeholder entries) for the display name, hub link, and removed check.
   const installationQuery = usePluginInstallation(
     settingsNotFound && pluginId ? pluginId : null,
+    { staleTime: 0, refetchOnMount: "always" },
   );
-  const checkingInstallation =
-    settingsNotFound && Boolean(pluginId) && installationQuery.isLoading;
-  const installedRecord = settingsNotFound ? installationQuery.data : undefined;
-  const hasNoSettingsPageMessage =
+  const installationBusy =
     settingsNotFound &&
-    /no settings page/i.test(extractErrorMessage(error, ""));
+    Boolean(pluginId) &&
+    (installationQuery.isPending || installationQuery.isFetching);
+  const installationError =
+    settingsNotFound &&
+    Boolean(pluginId) &&
+    !installationBusy &&
+    (installationQuery.isError || installationQuery.isRefetchError);
+  const installationNotFound =
+    installationError && errorStatus(installationQuery.error) === 404;
+  const installationLookupFailed = installationError && !installationNotFound;
+  const freshInstallation =
+    settingsNotFound &&
+    !installationBusy &&
+    !installationError &&
+    !installationQuery.isPlaceholderData
+      ? installationQuery.data
+      : undefined;
+  const isRemovedRecord = freshInstallation?.state === "removed";
+  const installedRecord =
+    freshInstallation && !isRemovedRecord ? freshInstallation : undefined;
 
   const resolvedKind = data?.kind ?? installedRecord?.kind;
   const title =
@@ -90,12 +115,20 @@ const PluginSettingsView: FunctionComponent<PluginSettingsViewProps> = ({
 
   const noSettingsPage =
     (data !== undefined && !data.settings_page && !data.ui_settings_panel) ||
-    (settingsNotFound &&
-      !checkingInstallation &&
-      (Boolean(installedRecord) || hasNoSettingsPageMessage));
+    (reportedNoSettingsPage && !isRemovedRecord && !installationNotFound) ||
+    (settingsNotFound && !installationBusy && Boolean(installedRecord));
   const notInstalled =
     (data !== undefined && !data.installed) ||
-    (settingsNotFound && !checkingInstallation && !noSettingsPage);
+    (settingsNotFound &&
+      !installationBusy &&
+      !noSettingsPage &&
+      !installationLookupFailed &&
+      (!pluginId || installationNotFound || isRemovedRecord));
+  const checkingInstallation =
+    installationBusy && !reportedNoSettingsPage && !notInstalled;
+  const showError =
+    (isError && !settingsNotFound) ||
+    (installationLookupFailed && !reportedNoSettingsPage);
 
   let body;
   if (notInstalled) {
@@ -132,12 +165,24 @@ const PluginSettingsView: FunctionComponent<PluginSettingsViewProps> = ({
         </Alert>
       </Stack>
     );
-  } else if (isError && !checkingInstallation) {
+  } else if (showError) {
+    const errorMessage = installationLookupFailed
+      ? `Could not verify whether ${title} is installed. Try again.`
+      : `Failed to load settings for ${title}.`;
     body = (
       <Alert color="red" title="Could Not Load Plugin Settings">
         <Group justify="space-between">
-          <Text size="sm">{`Failed to load settings for ${title}.`}</Text>
-          <Button size="xs" variant="light" onClick={() => void refetch()}>
+          <Text size="sm">{errorMessage}</Text>
+          <Button
+            size="xs"
+            variant="light"
+            onClick={() => {
+              void refetch();
+              if (settingsNotFound && pluginId) {
+                void installationQuery.refetch();
+              }
+            }}
+          >
             Retry
           </Button>
         </Group>

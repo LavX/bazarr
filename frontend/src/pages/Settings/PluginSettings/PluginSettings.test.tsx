@@ -383,11 +383,14 @@ describe("Schema-driven plugin settings", () => {
     ).toHaveAttribute("href", "/plugin-hub?tab=installed&type=extension");
   });
 
-  it("still shows No Settings Page from the 404 message if the installation lookup fails", async () => {
+  it("still shows No Settings Page when settings returns code no_settings_page and installation lookup fails", async () => {
     server.use(
       http.get("/api/plugins/sample_ext/settings", () =>
         HttpResponse.json(
-          { message: "This plugin has no settings page.", code: "not_found" },
+          {
+            message: "This plugin has no settings page.",
+            code: "no_settings_page",
+          },
           { status: 404 },
         ),
       ),
@@ -403,6 +406,66 @@ describe("Schema-driven plugin settings", () => {
     expect(
       screen.getByRole("link", { name: "Open Plugin Hub" }),
     ).toHaveAttribute("href", "/plugin-hub?tab=installed");
+  });
+
+  it("treats an installation with state removed as not installed", async () => {
+    server.use(
+      http.get("/api/plugins/sample_ext/settings", () =>
+        HttpResponse.json(
+          { message: "Plugin not found.", code: "not_found" },
+          { status: 404 },
+        ),
+      ),
+      http.get("/api/plugins/installations/sample_ext", () =>
+        HttpResponse.json({
+          provider_id: "sample_ext",
+          name: "Sample Extension",
+          kind: "extension",
+          state: "removed",
+        }),
+      ),
+    );
+
+    customRender(<PluginSettingsView pluginId="sample_ext" />);
+    expect(await screen.findByText(/Plugin Not Installed/i)).toBeVisible();
+    expect(screen.queryByText("No Settings Page")).not.toBeInTheDocument();
+  });
+
+  it("shows an error with retry instead of Plugin Not Installed when installation lookup fails with a non-404 status", async () => {
+    let attempts = 0;
+    server.use(
+      http.get("/api/plugins/sample_ext/settings", () =>
+        HttpResponse.json(
+          { message: "Plugin not found.", code: "not_found" },
+          { status: 404 },
+        ),
+      ),
+      http.get("/api/plugins/installations/sample_ext", () => {
+        attempts += 1;
+        if (attempts === 1) {
+          return new HttpResponse(null, { status: 503 });
+        }
+        return HttpResponse.json({
+          provider_id: "sample_ext",
+          name: "Sample Extension",
+          kind: "extension",
+          state: "active",
+        });
+      }),
+    );
+
+    const user = userEvent.setup();
+    customRender(<PluginSettingsView pluginId="sample_ext" />);
+    expect(
+      await screen.findByText("Could Not Load Plugin Settings"),
+    ).toBeVisible();
+    expect(
+      screen.getByText(/Could not verify whether sample_ext is installed\./),
+    ).toBeVisible();
+    expect(screen.queryByText(/Plugin Not Installed/i)).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText("No Settings Page")).toBeVisible();
   });
 
   it("renders declared fields, follows visible_when, and saves config, secrets and host flags", async () => {

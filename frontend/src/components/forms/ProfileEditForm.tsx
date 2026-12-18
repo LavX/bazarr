@@ -20,6 +20,7 @@ import { faTrash } from "@fortawesome/free-solid-svg-icons";
 import { ColumnDef } from "@tanstack/react-table";
 import { useTranslationAvailability } from "@/apis/hooks";
 import { usePluginActions } from "@/apis/hooks/pluginTools";
+import type { PluginSelectableOption } from "@/apis/raw/pluginTools";
 import { Action, Selector, SelectorOption } from "@/components";
 import ChipInput from "@/components/inputs/ChipInput";
 import SimpleTable from "@/components/tables/SimpleTable";
@@ -206,6 +207,68 @@ function normalizeProfileItems(
   }));
 }
 
+function formatOptionSlotLabel(slot: string): string {
+  const words = slot
+    .split(/[_\-.]+/)
+    .map((part) => part.trim())
+    .filter(Boolean);
+  if (words.length === 0) {
+    return slot;
+  }
+  return words
+    .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
+    .join(" ");
+}
+
+function normalizePluginOptions(
+  raw: Record<string, string> | null | undefined,
+): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!raw || typeof raw !== "object") {
+    return out;
+  }
+  for (const [key, value] of Object.entries(raw)) {
+    const trimmed = typeof value === "string" ? value.trim() : "";
+    if (trimmed) {
+      out[key] = trimmed;
+    }
+  }
+  return out;
+}
+
+function buildOptionSlotData(
+  options: readonly PluginSelectableOption[],
+  currentValue: string | null,
+  isFetched: boolean,
+): { value: string; label: string }[] {
+  const idCounts = new Map<string, number>();
+  for (const opt of options) {
+    idCounts.set(opt.id, (idCounts.get(opt.id) ?? 0) + 1);
+  }
+
+  const active = options.map((opt) => {
+    const qualified = `${opt.plugin_id}:${opt.id}`;
+    const ambiguous = (idCounts.get(opt.id) ?? 0) > 1;
+    const keepQualified = currentValue === qualified;
+    return {
+      value: ambiguous || keepQualified ? qualified : opt.id,
+      label: ambiguous ? `${opt.label} (${opt.plugin_id})` : opt.label,
+    };
+  });
+
+  if (currentValue && !active.some((item) => item.value === currentValue)) {
+    return [
+      {
+        value: currentValue,
+        label: isFetched ? `${currentValue} (unavailable)` : currentValue,
+      },
+      ...active,
+    ];
+  }
+
+  return active;
+}
+
 const ProfileEditForm: FunctionComponent<Props> = ({
   onComplete,
   languages,
@@ -215,12 +278,23 @@ const ProfileEditForm: FunctionComponent<Props> = ({
   const translation = useTranslationAvailability();
   const pluginActions = usePluginActions();
 
+  const initialPluginOptions = useMemo(
+    () => normalizePluginOptions(profile.plugin_options),
+    [profile.plugin_options],
+  );
+
   const normalizedInitialProfile = useMemo(
     () => ({
       ...profile,
       items: normalizeProfileItems(profile.items),
+      ...(profile.plugin_options !== undefined
+        ? {
+            // eslint-disable-next-line camelcase -- backend API contract
+            plugin_options: initialPluginOptions,
+          }
+        : {}),
     }),
-    [profile],
+    [initialPluginOptions, profile],
   );
 
   const form = useForm({
@@ -286,51 +360,30 @@ const ProfileEditForm: FunctionComponent<Props> = ({
     form.setValues((values) => ({ ...values, items: fn(values.items ?? []) }));
   });
 
-  const fallbackWorkflowOptions = useMemo(
-    () => pluginActions.data?.selectable_options?.fallback_workflow ?? [],
-    [pluginActions.data],
+  const selectableOptions = pluginActions.data?.selectable_options;
+  const optionSlotsMeta = pluginActions.data?.option_slots;
+  const currentPluginOptions = useMemo(
+    () => form.values.plugin_options ?? {},
+    [form.values.plugin_options],
   );
-  const initialWorkflowId = (profile.workflow_id ?? "").trim();
-  const currentWorkflowId = (form.values.workflow_id ?? "").trim() || null;
-  const hasWorkflowProvider = pluginActions.data?.has_workflow_provider;
-  const showWorkflowSelect =
-    fallbackWorkflowOptions.length > 0 ||
-    initialWorkflowId.length > 0 ||
-    currentWorkflowId !== null;
 
-  const workflowSelectData = useMemo(() => {
-    const idCounts = new Map<string, number>();
-    for (const opt of fallbackWorkflowOptions) {
-      idCounts.set(opt.id, (idCounts.get(opt.id) ?? 0) + 1);
+  const optionSlotKeys = useMemo(() => {
+    const keys = new Set<string>();
+    for (const [slot, items] of Object.entries(selectableOptions ?? {})) {
+      if (Array.isArray(items) && items.length > 0) {
+        keys.add(slot);
+      }
     }
-
-    const active = fallbackWorkflowOptions.map((opt) => {
-      const qualified = `${opt.plugin_id}:${opt.id}`;
-      const ambiguous = (idCounts.get(opt.id) ?? 0) > 1;
-      const keepQualified = currentWorkflowId === qualified;
-      return {
-        value: ambiguous || keepQualified ? qualified : opt.id,
-        label: ambiguous ? `${opt.label} (${opt.plugin_id})` : opt.label,
-      };
-    });
-
-    if (
-      currentWorkflowId &&
-      !active.some((item) => item.value === currentWorkflowId)
-    ) {
-      return [
-        {
-          value: currentWorkflowId,
-          label: pluginActions.isFetched
-            ? `${currentWorkflowId} (unavailable)`
-            : currentWorkflowId,
-        },
-        ...active,
-      ];
+    for (const slot of Object.keys(initialPluginOptions)) {
+      keys.add(slot);
     }
-
-    return active;
-  }, [currentWorkflowId, fallbackWorkflowOptions, pluginActions.isFetched]);
+    for (const [slot, value] of Object.entries(currentPluginOptions)) {
+      if (typeof value === "string" && value.trim()) {
+        keys.add(slot);
+      }
+    }
+    return [...keys].sort((a, b) => a.localeCompare(b));
+  }, [currentPluginOptions, initialPluginOptions, selectableOptions]);
 
   const addItem = useCallback(() => {
     const id =
@@ -547,6 +600,12 @@ const ProfileEditForm: FunctionComponent<Props> = ({
         const normalizedValue: Language.Profile = {
           ...value,
           items: normalizeProfileItems(value.items),
+          ...(value.plugin_options !== undefined
+            ? {
+                // eslint-disable-next-line camelcase -- backend API contract
+                plugin_options: normalizePluginOptions(value.plugin_options),
+              }
+            : {}),
         };
         LOG("info", "Submitting language profile", normalizedValue);
         onComplete?.(normalizedValue);
@@ -647,33 +706,57 @@ const ProfileEditForm: FunctionComponent<Props> = ({
           value={form.values.combine ?? null}
           onChange={(next) => form.setFieldValue("combine", next)}
         />
-        {showWorkflowSelect && (
+        {optionSlotKeys.length > 0 && (
           <Stack gap="xs">
-            <Divider
-              label="Fallback workflow (optional)"
-              labelPosition="left"
-            />
-            <Select
-              label="Pinned Fallback Workflow"
-              placeholder="None"
-              clearable
-              clearButtonProps={{
-                "aria-label": "Clear pinned fallback workflow",
-                "aria-hidden": false,
-                tabIndex: 0,
-              }}
-              data={workflowSelectData}
-              value={currentWorkflowId}
-              onChange={(next) => {
-                form.setFieldValue("workflow_id", next || null);
-              }}
-            />
-            {currentWorkflowId && hasWorkflowProvider === false && (
-              <Text size="xs" c="dimmed">
-                No fallback workflow provider is currently enabled. This pin
-                remains saved until you clear it or enable a provider.
-              </Text>
-            )}
+            <Divider label="Plugin options (optional)" labelPosition="left" />
+            {optionSlotKeys.map((slot) => {
+              const meta = optionSlotsMeta?.[slot];
+              const label = meta?.label?.trim() || formatOptionSlotLabel(slot);
+              const description = meta?.description?.trim() || undefined;
+              const currentValue =
+                (currentPluginOptions[slot] ?? "").trim() || null;
+              const selectData = buildOptionSlotData(
+                selectableOptions?.[slot] ?? [],
+                currentValue,
+                pluginActions.isFetched,
+              );
+              const missingConsumer =
+                currentValue !== null && meta?.has_consumer === false;
+              return (
+                <Stack key={slot} gap={4}>
+                  <Select
+                    label={label}
+                    description={description}
+                    placeholder="None"
+                    clearable
+                    clearButtonProps={{
+                      "aria-label": `Clear ${label}`,
+                      "aria-hidden": false,
+                      tabIndex: 0,
+                    }}
+                    data={selectData}
+                    value={currentValue}
+                    onChange={(next) => {
+                      const updated = { ...currentPluginOptions };
+                      const trimmed = (next ?? "").trim();
+                      if (trimmed) {
+                        updated[slot] = trimmed;
+                      } else {
+                        delete updated[slot];
+                      }
+                      form.setFieldValue("plugin_options", updated);
+                    }}
+                  />
+                  {missingConsumer && (
+                    <Text size="xs" c="dimmed">
+                      No enabled plugin currently uses this option. The saved
+                      selection remains until you clear it or enable a matching
+                      plugin.
+                    </Text>
+                  )}
+                </Stack>
+              );
+            })}
           </Stack>
         )}
         <Button type="submit">Save</Button>

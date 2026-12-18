@@ -123,7 +123,7 @@ describe("SubtitleToolsMenu dynamic plugin actions", () => {
           subtitle_actions: SAMPLE_ACTIONS,
           media_actions: [],
           selectable_options: {},
-          has_workflow_provider: true,
+          option_slots: {},
         }),
       ),
       http.post("/api/subtitles/plugin-action", async ({ request }) => {
@@ -201,7 +201,7 @@ describe("SubtitleToolsMenu dynamic plugin actions", () => {
           subtitle_actions: SAMPLE_ACTIONS,
           media_actions: [],
           selectable_options: {},
-          has_workflow_provider: true,
+          option_slots: {},
         }),
       ),
       http.post("/api/subtitles/plugin-action", async ({ request }) => {
@@ -261,7 +261,6 @@ describe("SubtitleToolsMenu dynamic plugin actions", () => {
     expect(posted[1]).toEqual({
       plugin_id: "delta_runner",
       action_id: "build_track",
-      workflow_id: "build_track",
       media_type: "movie",
       id: 42,
       arr_instance_id: 3,
@@ -277,7 +276,7 @@ describe("SubtitleToolsMenu dynamic plugin actions", () => {
           subtitle_actions: SAMPLE_ACTIONS,
           media_actions: [],
           selectable_options: {},
-          has_workflow_provider: false,
+          option_slots: {},
         }),
       ),
     );

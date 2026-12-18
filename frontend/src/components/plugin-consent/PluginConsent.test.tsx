@@ -488,6 +488,47 @@ describe("the update dialog", () => {
       }),
     );
   });
+
+  it("shows newly added UI panels with readable labels and omits the section when empty", async () => {
+    const user = userEvent.setup();
+    const { unmount } = customRender(<Alone target={updateTarget} />);
+    const plainDialog = await open(user);
+    await within(plainDialog).findByRole("group", { name: "What changes" });
+    expect(
+      within(plainDialog).queryByRole("group", { name: "New UI panels" }),
+    ).not.toBeInTheDocument();
+    unmount();
+
+    queryClient.clear();
+    server.use(
+      http.get("/api/plugins/updates/consent", () =>
+        HttpResponse.json({
+          ...quietDelta,
+          needs_consent: true,
+          added: {
+            ...quietDelta.added,
+            ui_panels: ["settings_panel", "media_panel", "toolbar_panel"],
+          },
+          digest: "sha256:panels",
+        }),
+      ),
+    );
+    customRender(<Alone target={updateTarget} />);
+    const dialog = await open(user);
+    const panels = await within(dialog).findByRole("group", {
+      name: "New UI panels",
+    });
+    expect(within(panels).getByText("Custom settings panel")).toBeVisible();
+    expect(within(panels).getByText("Media detail panel")).toBeVisible();
+    expect(within(panels).getByText("Toolbar panel")).toBeVisible();
+    await user.click(within(dialog).getByRole("button", { name: "Update" }));
+    await waitFor(() =>
+      expect(calls.find((call) => call.path === "apply")?.body).toEqual({
+        id: "ai_translator",
+        consent: "sha256:panels",
+      }),
+    );
+  });
 });
 
 describe("an update through the flow", () => {

@@ -76,13 +76,18 @@ export function usePluginInstallations(kind?: string, enabled = true) {
 }
 
 /** One installation, for the dialog that shows what an update changes in it. Null asks for nothing. */
-export function usePluginInstallation(id: string | null) {
+export function usePluginInstallation(
+  id: string | null,
+  options?: { staleTime?: number; refetchOnMount?: "always" | boolean },
+) {
   return useQuery({
     queryKey: [...pluginsKey, "installation", id],
     queryFn: () => withInlineErrors(() => api.plugins.installation(id!)),
     enabled: id !== null,
     retry: false,
     refetchOnWindowFocus: false,
+    staleTime: options?.staleTime,
+    refetchOnMount: options?.refetchOnMount,
   });
 }
 

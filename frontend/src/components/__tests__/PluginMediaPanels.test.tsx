@@ -1,19 +1,20 @@
 /* eslint-disable camelcase -- API fixtures use backend field names */
+import { notifications } from "@mantine/notifications";
 import { http, HttpResponse } from "msw";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import queryClient from "@/apis/queries";
+import type { MediaPanelType } from "@/apis/raw/plugins";
 import PluginMediaPanels, {
   mediaPanelsQueryKey,
 } from "@/components/PluginMediaPanels";
-import { customRender, screen, waitFor } from "@/tests";
+import { customRender, fireEvent, screen, waitFor } from "@/tests";
 import server from "@/tests/mocks/node";
 import type { BazarrServer } from "@/types/window";
+import * as fileUtils from "@/utilities/files";
 
 let originalBazarr: BazarrServer;
 
-async function waitForPanelsLoaded(
-  mediaType: "episode" | "movie" | "series" | "sports" | "source",
-) {
+async function waitForPanelsLoaded(mediaType: MediaPanelType) {
   await waitFor(() =>
     expect(
       queryClient.getQueryState(mediaPanelsQueryKey(mediaType))?.status,
@@ -29,6 +30,7 @@ describe("PluginMediaPanels", () => {
 
   afterEach(() => {
     window.Bazarr = originalBazarr;
+    vi.restoreAllMocks();
   });
 
   it("renders nothing when no plugin provides a media panel", async () => {
@@ -228,7 +230,7 @@ describe("PluginMediaPanels", () => {
         async ({ request }) => {
           postedBodies.push(await request.json());
           return HttpResponse.json(
-            { error: "Target not found." },
+            { error: "Target not found.", code: "not_found" },
             { status: 404 },
           );
         },
@@ -291,6 +293,7 @@ describe("PluginMediaPanels", () => {
         ok: false,
         data: null,
         error: "Target not found.",
+        code: "not_found",
       }),
     );
     expect(postedBodies).toEqual([
@@ -320,5 +323,179 @@ describe("PluginMediaPanels", () => {
       ).toBe("error"),
     );
     expect(screen.queryByTestId("plugin-media-panels")).not.toBeInTheDocument();
+  });
+
+  it("rejects action IDs starting with punctuation and severs RPC on second iframe load", async () => {
+    let calls = 0;
+    server.use(
+      http.get("/api/plugins/media-panels", () =>
+        HttpResponse.json({
+          panels: [
+            {
+              plugin_id: "nav_ext",
+              label: "Nav Panel",
+              icon: "puzzle",
+              url: "/api/plugins/nav_ext/ui/panel.html",
+              media_types: ["movie"],
+            },
+          ],
+        }),
+      ),
+      http.post("/api/plugins/nav_ext/media-panel-action", () => {
+        calls += 1;
+        return HttpResponse.json({ data: { ok: true } });
+      }),
+    );
+
+    customRender(<PluginMediaPanels mediaType="movie" itemId={9} />);
+    const iframe = (await screen.findByTitle("Nav Panel")) as HTMLIFrameElement;
+    const received: unknown[] = [];
+    const fakeWindow = {
+      postMessage: (msg: unknown) => received.push(msg),
+    } as unknown as Window;
+    Object.defineProperty(iframe, "contentWindow", { value: fakeWindow });
+
+    // First load stays connected.
+    fireEvent.load(iframe);
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        data: { type: "bazarr:plugin-ui-ready" },
+        source: fakeWindow,
+      }),
+    );
+    expect(received).toHaveLength(1);
+
+    // Leading punctuation rejected before network.
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        data: { type: "bazarr:plugin-panel-action", id: "p1", action: "-bad" },
+        source: fakeWindow,
+      }),
+    );
+    expect(received).toContainEqual({
+      type: "bazarr:plugin-rpc-result",
+      id: "p1",
+      ok: false,
+      data: null,
+      error: "Invalid plugin action.",
+    });
+    expect(calls).toBe(0);
+
+    // Second load severs the channel and shows an inline error state.
+    fireEvent.load(iframe);
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      /navigated away from its initial page/i,
+    );
+    expect(screen.queryByTitle("Nav Panel")).not.toBeInTheDocument();
+
+    const countBefore = received.length;
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        data: { type: "bazarr:plugin-panel-action", id: "p2", action: "valid" },
+        source: fakeWindow,
+      }),
+    );
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        data: { type: "bazarr:plugin-ui-ready" },
+        source: fakeWindow,
+      }),
+    );
+    expect(received).toHaveLength(countBefore);
+    expect(calls).toBe(0);
+  });
+
+  it("attributes and rate-limits plugin toasts with severity icons and enforces UTF-8 byte cap on downloads", async () => {
+    const showSpy = vi.spyOn(notifications, "show").mockReturnValue("id");
+    const saveSpy = vi
+      .spyOn(fileUtils, "saveBlobAs")
+      .mockImplementation(() => undefined);
+
+    server.use(
+      http.get("/api/plugins/media-panels", () =>
+        HttpResponse.json({
+          panels: [
+            {
+              plugin_id: "toast_ext",
+              label: "Toast Plugin",
+              icon: "puzzle",
+              url: "/api/plugins/toast_ext/ui/panel.html",
+              media_types: ["movie"],
+            },
+          ],
+        }),
+      ),
+    );
+
+    customRender(<PluginMediaPanels mediaType="movie" itemId={12} />);
+    const iframe = (await screen.findByTitle(
+      "Toast Plugin",
+    )) as HTMLIFrameElement;
+    const fakeWindow = { postMessage: vi.fn() } as unknown as Window;
+    Object.defineProperty(iframe, "contentWindow", { value: fakeWindow });
+
+    // 7 toasts within window -> capped at 5.
+    const levels = [
+      "error",
+      "warning",
+      "success",
+      "info",
+      "error",
+      "info",
+      "info",
+    ];
+    levels.forEach((level, index) => {
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          data: {
+            type: "bazarr:plugin-toast",
+            title: index === 0 ? "Failed" : undefined,
+            message: `msg-${index}`,
+            level,
+          },
+          source: fakeWindow,
+        }),
+      );
+    });
+
+    expect(showSpy).toHaveBeenCalledTimes(5);
+    const firstCall = showSpy.mock.calls[0][0];
+    expect(firstCall.title).toBe("Toast Plugin: Failed");
+    expect(firstCall.color).toBe("red");
+    expect(firstCall.icon).toBeTruthy();
+    const secondCall = showSpy.mock.calls[1][0];
+    expect(secondCall.title).toBe("Toast Plugin");
+    expect(secondCall.color).toBe("yellow");
+    expect(secondCall.icon).toBeTruthy();
+    expect(showSpy.mock.calls[2][0].color).toBe("green");
+    expect(showSpy.mock.calls[3][0].color).toBe("blue");
+
+    // 6,000,000 UTF-16 code units of a 3-byte UTF-8 character exceed 16 MiB (18 MB > 16 MiB).
+    const multibyteOversize = "\u4e2d".repeat(6 * 1024 * 1024);
+    expect(multibyteOversize.length).toBeLessThan(16 * 1024 * 1024);
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        data: {
+          type: "bazarr:plugin-download",
+          filename: "big.json",
+          content: multibyteOversize,
+        },
+        source: fakeWindow,
+      }),
+    );
+    expect(saveSpy).not.toHaveBeenCalled();
+
+    // Small payload downloads normally.
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        data: {
+          type: "bazarr:plugin-download",
+          filename: "ok.json",
+          content: '{"ok":true}',
+        },
+        source: fakeWindow,
+      }),
+    );
+    expect(saveSpy).toHaveBeenCalledTimes(1);
   });
 });
