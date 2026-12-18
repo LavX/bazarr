@@ -1,7 +1,9 @@
 # coding=utf-8
 from __future__ import annotations
 
+import base64
 import contextlib
+import hashlib
 import itertools
 import logging
 import json
@@ -10,8 +12,10 @@ import threading
 import weakref
 import time
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from subliminal.video import Episode, Movie
 from subliminal_patch.extensions import provider_registry
@@ -769,6 +773,207 @@ class HubProxyProvider(Provider):
         return True
 
 
+def _normalize_sdk_candidate(item):
+    """Accept both legacy dict languages and SDK string language tags plus optional provider_payload."""
+    if not isinstance(item, Mapping):
+        return item
+    normalized = dict(item)
+    raw_lang = normalized.get("language")
+    if isinstance(raw_lang, str) and raw_lang.strip():
+        from subzero.language import Language
+
+        code = raw_lang.strip()
+        try:
+            lang_obj = Language.fromietf(code)
+        except Exception:
+            try:
+                lang_obj = Language(code)
+            except Exception as exc:
+                from .protocol import WorkerProtocolError
+
+                raise WorkerProtocolError(
+                    f"unsupported candidate language: {code!r}"
+                ) from exc
+        normalized["language"] = language_to_payload(lang_obj)
+    if normalized.get("provider_payload") is None:
+        normalized["provider_payload"] = {}
+    return normalized
+
+
+def _normalize_sdk_download_payload(result):
+    if result is None:
+        return {"empty": True}
+    if isinstance(result, (bytes, bytearray)):
+        raw_bytes = bytes(result)
+        return {
+            "content_b64": base64.b64encode(raw_bytes).decode("ascii"),
+            "content_sha256": hashlib.sha256(raw_bytes).hexdigest(),
+            "empty": False,
+        }
+    if isinstance(result, str):
+        raw_bytes = result.encode("utf-8")
+        return {
+            "content_b64": base64.b64encode(raw_bytes).decode("ascii"),
+            "content_sha256": hashlib.sha256(raw_bytes).hexdigest(),
+            "encoding": "utf-8",
+            "empty": False,
+        }
+    if isinstance(result, Mapping):
+        payload = dict(result)
+        if (
+            "content" in payload
+            and "content_b64" not in payload
+            and "archive_b64" not in payload
+        ):
+            raw = payload.pop("content")
+            if isinstance(raw, str):
+                raw_bytes = raw.encode("utf-8")
+                payload.setdefault("encoding", "utf-8")
+            elif isinstance(raw, (bytes, bytearray)):
+                raw_bytes = bytes(raw)
+            else:
+                return payload
+            payload["content_b64"] = base64.b64encode(raw_bytes).decode("ascii")
+            payload["content_sha256"] = hashlib.sha256(raw_bytes).hexdigest()
+            payload.setdefault("empty", False)
+        return payload
+    return result
+
+
+class SdkHubProxyProvider(HubProxyProvider):
+    """Subliminal proxy backed by ``plugin_host.call_plugin`` for schema-2 SDK providers."""
+
+    def _wrap_candidate(self, item, video, video_ownership, video_payload):
+        subtitle: Any = candidate_from_worker(self.provider_name, item)
+        if self._registered_from_official_catalog:
+            subtitle._official_catalog_ids_allowed = self._official_catalog_ids_allowed
+        subtitle.source_context = getattr(video, "source_context", None)
+        subtitle._host_video_ownership = (
+            dict(video_ownership) if video_ownership is not None else None
+        )
+        subtitle._requested_archive_context = {
+            "season": video_payload["season"],
+            "episode": video_payload["episode"],
+            "absolute_episode": video_payload["absolute_episode"],
+        }
+        return subtitle
+
+    def _call_sdk(self, op: str, params: dict, call=None):
+        from subliminal.exceptions import AuthenticationError, ServiceUnavailable
+        from subliminal_patch.core import (
+            ProviderCallInterruptedError,
+            ProviderExcludedWhileQueuedError,
+        )
+        from subliminal_patch.exceptions import TooManyRequests
+
+        from . import plugin_host
+
+        if self.admit is not None and not self.admit():
+            raise ProviderExcludedWhileQueuedError(self.provider_name)
+        manifest = getattr(self.__class__, "manifest", None)
+        raw_manifest = getattr(manifest, "raw", None)
+        perms = (
+            raw_manifest.get("permissions") if isinstance(raw_manifest, Mapping) else ()
+        )
+        allow_network = isinstance(perms, list) and "network" in perms
+        try:
+            ctx, sdk_cfg, sdk_secrets = plugin_host.optional_context_config(
+                self.provider_name
+            )
+            merged_cfg = {**dict(self.config), **dict(sdk_cfg)}
+            if call is not None:
+                merged_cfg = call.config(merged_cfg)
+            call_secrets: dict[str, str] = {}
+            legacy_secrets: dict[str, str] = {}
+            for key in getattr(manifest, "secret_fields", ()) or ():
+                val = merged_cfg.pop(key, None)
+                if isinstance(val, str) and val:
+                    legacy_secrets[key] = val
+            if ctx is not None:
+                filtered = plugin_host._secrets_for(ctx, merged_cfg, sdk_secrets)
+                if filtered:
+                    call_secrets.update(filtered)
+            else:
+                call_secrets.update(legacy_secrets)
+            return plugin_host.call_plugin(
+                self.provider_name,
+                op,
+                {**params, "config": merged_cfg},
+                secrets=call_secrets or None,
+                timeout=self._request_timeout(),
+                heavy=False,
+                network=allow_network,
+                allow_video_path_from_params=False,
+                spillover_io=True,
+            )
+        except plugin_host.PluginHostError as exc:
+            if exc.code == "cancelled":
+                raise ProviderCallInterruptedError(self.provider_name) from exc
+            if exc.code == "auth_required":
+                raise AuthenticationError(exc.message) from exc
+            if exc.code == "rate_limited":
+                raise TooManyRequests(exc.message) from exc
+            if exc.code in ("dependency_unavailable", "unavailable", "not_configured"):
+                raise ServiceUnavailable(exc.message) from exc
+            raise WorkerError(exc.message) from exc
+
+    def list_subtitles(self, video, languages):
+        from .capabilities import extract_video_ownership, host_video_ownership
+
+        video_ownership = extract_video_ownership(video)
+        if (
+            video_ownership is not None
+            and getattr(video, "source_context", None) is not None
+        ):
+            video_ownership["arr_instance_id"] = None
+        video_payload = video_to_payload(video)
+        lang_payloads = [language_to_payload(item) for item in languages]
+        with self._operation() as call, host_video_ownership(video_ownership):
+            result = self._call_sdk(
+                "search",
+                {"video": video_payload, "languages": lang_payloads},
+                call=call,
+            )
+        if isinstance(result, Mapping):
+            raw_candidates = result.get("candidates", [])
+        elif isinstance(result, list):
+            raw_candidates = result
+        else:
+            raw_candidates = []
+        return [
+            self._wrap_candidate(
+                _normalize_sdk_candidate(item), video, video_ownership, video_payload
+            )
+            for item in raw_candidates
+        ]
+
+    def _download_subtitle(self, subtitle, call=None):
+        from .capabilities import host_video_ownership
+
+        raw_ownership = getattr(subtitle, "_host_video_ownership", None)
+        video_ownership = (
+            dict(raw_ownership) if isinstance(raw_ownership, dict) else None
+        )
+        source_context = getattr(subtitle, "source_context", None)
+        if video_ownership is not None:
+            if source_context is not None:
+                video_ownership["arr_instance_id"] = None
+            elif getattr(subtitle, "arr_instance_id", None) is not None:
+                video_ownership["arr_instance_id"] = subtitle.arr_instance_id
+        subtitle_payload = {
+            "id": subtitle.worker_id,
+            "provider": subtitle.source_provider,
+            "provider_payload": subtitle.provider_payload,
+            "language": language_to_payload(subtitle.language),
+        }
+        with host_video_ownership(video_ownership):
+            result = self._call_sdk(
+                "download", {"subtitle": subtitle_payload}, call=call
+            )
+        worker_download_to_content(subtitle, _normalize_sdk_download_payload(result))
+        return True
+
+
 def _languages_from_manifest(manifest):
     import logging
     from subzero.language import Language
@@ -792,6 +997,9 @@ def _languages_from_manifest(manifest):
 
 
 def _make_provider_class(manifest, worker_client=None, installation=None):
+    from .kinds.subtitle_provider import is_sdk_subtitle_provider
+
+    is_sdk = is_sdk_subtitle_provider(getattr(manifest, "raw", None))
     attrs = {
         "provider_name": manifest.provider_id,
         "languages": _languages_from_manifest(manifest),
@@ -864,9 +1072,12 @@ def _make_provider_class(manifest, worker_client=None, installation=None):
                 )
             # The validated path is the one that is run, not the stored string.
             attrs["python_path"] = str(interpreter)
+    if is_sdk:
+        attrs["pooled_worker"] = False
+    base_cls = SdkHubProxyProvider if is_sdk else HubProxyProvider
     return type(
         f"{manifest.provider_id.title().replace('_', '')}HubProvider",
-        (HubProxyProvider,),
+        (base_cls,),
         attrs,
     )
 
@@ -965,16 +1176,30 @@ def register_active_provider_classes(installations=None) -> list[str]:
         if signed_seed and (startup_disabled() or signed_provider_ids() is None):
             _suspend_signed_seed(provider_id)
             continue
+        from .kinds.subtitle_provider import (
+            is_sdk_subtitle_provider,
+            validate_sdk_subtitle_provider_manifest,
+        )
+
         try:
-            manifest = validate_manifest(
-                installation.manifest,
-                built_in_provider_ids=validation_built_in_provider_ids(
-                    provider_id,
-                    built_in_provider_ids,
-                    trusted,
-                ),
-                allow_local_source=(getattr(installation, "origin", None) == "local"),
+            owner_built_ins = validation_built_in_provider_ids(
+                provider_id,
+                built_in_provider_ids,
+                trusted,
             )
+            allow_local = getattr(installation, "origin", None) == "local"
+            if is_sdk_subtitle_provider(installation.manifest):
+                manifest = validate_sdk_subtitle_provider_manifest(
+                    installation.manifest,
+                    built_in_provider_ids=owner_built_ins,
+                    allow_local_source=allow_local,
+                )
+            else:
+                manifest = validate_manifest(
+                    installation.manifest,
+                    built_in_provider_ids=owner_built_ins,
+                    allow_local_source=allow_local,
+                )
         except ManifestValidationError:
             logger.exception(
                 "Skipping invalid Provider Hub manifest for %s", provider_id

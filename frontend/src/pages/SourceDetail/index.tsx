@@ -41,6 +41,7 @@ import HiddenTracks from "@/components/HiddenTracks";
 import { FullPageDropzone } from "@/components/inputs";
 import PlayOnMenu from "@/components/PlayOnMenu";
 import PluginMediaActionsMenu from "@/components/PluginMediaActionsMenu";
+import PluginMediaPanels from "@/components/PluginMediaPanels";
 import SimpleTable from "@/components/tables/SimpleTable";
 import { useModals, withModal } from "@/modules/modals";
 import ItemOverview, { OverviewItem } from "@/pages/views/ItemOverview";
@@ -551,6 +552,7 @@ function SourceEpisodeView({
           <>
             <SourceMovieActions item={current} openEditor={openEditor} />
             <SourceSubtitleTable item={current} openEditor={openEditor} />
+            <PluginMediaPanels mediaType="source" itemId={current.id} />
           </>
         )}
       </Stack>
@@ -619,6 +621,7 @@ export function SourceMovieDetailView() {
               <SourceDetailBadge item={item} />
               <ItemOverview item={asOverview(item, tmdb)} />
               <SourceSubtitleTable item={item} openEditor={openEditor} />
+              <PluginMediaPanels mediaType="source" itemId={item.id} />
             </Stack>
           </>
         )}

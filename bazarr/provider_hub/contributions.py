@@ -11,6 +11,7 @@ names) and caches the normalized snapshot until the plugin changes.
 from __future__ import annotations
 
 import logging
+import re
 import threading
 from typing import Any, Mapping
 
@@ -22,6 +23,9 @@ from .traits import is_installation_active_and_enabled
 logger = logging.getLogger(__name__)
 
 CANONICAL_EVENTS = _sdk_contributions.CANONICAL_EVENTS
+CUSTOM_EVENT_RE = re.compile(
+    r"\Aplugin\.[a-z][a-z0-9_-]{0,63}\.[a-z][a-z0-9_.-]{0,63}\Z"
+)
 MEDIA_TYPES = _sdk_contributions.MEDIA_TYPES
 _MAX_ACTIONS = _sdk_contributions.MAX_ACTIONS
 _MAX_TASKS = _sdk_contributions.MAX_TASKS
@@ -33,6 +37,68 @@ _LOCK = threading.RLock()
 _CACHE: dict[str, dict[str, Any]] = {}
 
 empty_contributions = _sdk_contributions.empty_contributions
+
+
+def is_valid_event_name(event_name: Any) -> bool:
+    """Return True for a core canonical event or a namespaced plugin event."""
+    return isinstance(event_name, str) and (
+        event_name in CANONICAL_EVENTS or bool(CUSTOM_EVENT_RE.fullmatch(event_name))
+    )
+
+
+def _validate_events(
+    plugin_id: str,
+    items: Any,
+    *,
+    skip_invalid: bool,
+) -> list[dict[str, Any]]:
+    if items is None:
+        return []
+    if not isinstance(items, list) or len(items) > _MAX_EVENTS:
+        msg = f"contributions.events must be a list of at most {_MAX_EVENTS} entries"
+        if skip_invalid:
+            logger.warning("Plugin %s: %s", plugin_id, msg)
+            return []
+        raise ValueError(msg)
+    parsed: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for idx, item in enumerate(items):
+        try:
+            if isinstance(item, str):
+                event_name: Any = item
+                priority = 100
+            elif isinstance(item, Mapping):
+                event_name = item.get("event")
+                raw_prio = item.get("priority", 100)
+                if (
+                    isinstance(raw_prio, bool)
+                    or not isinstance(raw_prio, int)
+                    or raw_prio < -1000
+                    or raw_prio > 10000
+                ):
+                    raise ValueError(
+                        f"events[{idx}].priority must be an integer between -1000 and 10000"
+                    )
+                priority = raw_prio
+            else:
+                raise ValueError(f"events[{idx}] must be a string or object")
+            if not is_valid_event_name(event_name):
+                raise ValueError(f"unsupported event '{event_name}'")
+            if event_name in seen:
+                raise ValueError(f"duplicate event subscription '{event_name}'")
+            seen.add(event_name)
+            parsed.append({"event": event_name, "priority": priority})
+        except ValueError as exc:
+            if skip_invalid:
+                logger.warning(
+                    "Plugin %s: skipping invalid contributions.events[%d]: %s",
+                    plugin_id,
+                    idx,
+                    exc,
+                )
+                continue
+            raise
+    return parsed
 
 
 def invalidate(plugin_id: str | None = None) -> None:
@@ -60,13 +126,23 @@ def validate_contributions(
         if page is not None
         else frozenset()
     )
+    raw_for_sdk: Mapping[str, Any] | None = raw
+    has_events = isinstance(raw, Mapping) and "events" in raw
+    if has_events:
+        assert isinstance(raw, Mapping)
+        raw_for_sdk = {k: v for k, v in raw.items() if k != "events"}
     normalized = _sdk_contributions.validate_contributions(
         plugin_id,
-        raw,
+        raw_for_sdk,
         host_only_secret_fields=host_only_secret_fields,
         skip_invalid=skip_invalid,
         on_warning=lambda msg: logger.warning("Plugin %s: %s", plugin_id, msg),
     )
+    if has_events:
+        assert isinstance(raw, Mapping)
+        normalized["events"] = _validate_events(
+            plugin_id, raw.get("events"), skip_invalid=skip_invalid
+        )
     checked_tasks: list[dict[str, Any]] = []
     for task in normalized["tasks"]:
         sched = task.get("schedule") or {}
@@ -147,7 +223,7 @@ def all_contributions() -> dict[str, dict[str, Any]]:
 
 def has_cached_subscribers(event_type: str) -> bool:
     """Fast cache-only check for subscribers without spawning worker processes."""
-    if event_type not in CANONICAL_EVENTS:
+    if not is_valid_event_name(event_type):
         return False
     with _LOCK:
         for contribs in _CACHE.values():
@@ -159,7 +235,7 @@ def has_cached_subscribers(event_type: str) -> bool:
 
 def list_subscribers(event_type: str) -> list[tuple[int, str, str]]:
     """Return sorted ``(priority, plugin_id, kind)`` for enabled subscribers of ``event_type``."""
-    if event_type not in CANONICAL_EVENTS:
+    if not is_valid_event_name(event_type):
         return []
     installations = plugin_host.load_installations()
     subs: list[tuple[int, str, str]] = []

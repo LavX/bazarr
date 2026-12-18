@@ -47,6 +47,7 @@ HOST_MEDIA = "host.media.v1"
 HOST_SUBTITLES = "host.subtitles.v1"
 HOST_PLUGINS = "host.plugins.v1"
 HOST_JOBS = "host.jobs.v1"
+HOST_EVENTS = "host.events.v1"
 AI_TRANSFORM_BACKEND_CAPABILITY = "ai_translator.backend.v1"
 
 _SPILLOVER_INLINE_LIMIT = _sdk_spillover.SPILLOVER_INLINE_LIMIT
@@ -75,6 +76,7 @@ CAPABILITIES: Mapping[str, str] = {
     HOST_SUBTITLES: DELIVERY_CALL,
     HOST_PLUGINS: DELIVERY_CALL,
     HOST_JOBS: DELIVERY_CALL,
+    HOST_EVENTS: DELIVERY_CALL,
 }
 
 # Catalog manifests that predate ``requires`` say the same thing with a flag.
@@ -160,6 +162,7 @@ def _eligible(capability: str, installation) -> bool:
         HOST_SUBTITLES,
         HOST_PLUGINS,
         HOST_JOBS,
+        HOST_EVENTS,
     ):
         return capability in declared_capabilities(_manifest_of(installation))
     return False
@@ -276,7 +279,7 @@ def resolve(capability: str, installation, settings=None) -> Binding:
                     "No enabled AI Subtitle Translator connection is configured.",
                 )
             return Binding(capability, SOURCE_HOST, True)
-        if capability in (HOST_MEDIA, HOST_SUBTITLES, HOST_JOBS):
+        if capability in (HOST_MEDIA, HOST_SUBTITLES, HOST_JOBS, HOST_EVENTS):
             return Binding(capability, SOURCE_HOST, True)
         if capability == HOST_PLUGINS:
             manifest = _manifest_of(installation)
@@ -1542,6 +1545,18 @@ def host_call_handlers(
 
         handlers[HOST_JOBS] = lambda payload, timeout, cancelled: (
             host_ops.host_jobs_call(
+                payload,
+                timeout,
+                cancelled,
+                allowed=active_now,
+                caller_id=str(provider_id or "plugin"),
+            )
+        )
+    if _eligible(HOST_EVENTS, installation):
+        from . import host_ops
+
+        handlers[HOST_EVENTS] = lambda payload, timeout, cancelled: (
+            host_ops.host_events_call(
                 payload,
                 timeout,
                 cancelled,

@@ -66,6 +66,7 @@ import { MovieHistoryModal, SubtitleToolsModal } from "@/components/modals";
 import { MovieSearchModal } from "@/components/modals/ManualSearchModal";
 import PlayOnMenu from "@/components/PlayOnMenu";
 import PluginMediaActionsMenu from "@/components/PluginMediaActionsMenu";
+import PluginMediaPanels from "@/components/PluginMediaPanels";
 import { useModals } from "@/modules/modals";
 import { notification } from "@/modules/notification";
 import ItemOverview from "@/pages/views/ItemOverview";
@@ -517,6 +518,13 @@ const MovieDetailView: FunctionComponent = () => {
             history={movieHistory}
             metadataPending={metadataPending}
           ></Table>
+          {movie && (
+            <PluginMediaPanels
+              mediaType="movie"
+              itemId={movie.radarrId}
+              arrInstanceId={movie.arr_instance_id}
+            />
+          )}
         </Stack>
       </QueryOverlay>
     </Container>

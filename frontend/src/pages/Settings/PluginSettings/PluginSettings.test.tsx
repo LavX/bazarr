@@ -1676,11 +1676,22 @@ describe("Schema-driven plugin settings", () => {
     );
     expect(received[0]).toMatchObject({
       type: "bazarr:plugin-init",
+      protocolVersion: 1,
+      sdkVersion: "0.3.0",
       pluginId: PLUGIN,
+      panelKind: "settings",
       trusted: true,
       config: { items_json: "[]" },
       secretsConfigured: { webhook_secret: true },
+      theme: {
+        colorScheme: expect.stringMatching(/^(light|dark)$/),
+        vars: expect.objectContaining({ "--bg": expect.any(String) }),
+        tokens: expect.objectContaining({
+          "--bz-surface-base": expect.any(String),
+        }),
+      },
     });
+    expect(received[0]).not.toHaveProperty("hostVersion");
 
     // Action RPC.
     window.dispatchEvent(

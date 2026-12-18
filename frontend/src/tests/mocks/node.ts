@@ -23,6 +23,10 @@ const server = setupServer(
   http.get("/api/plugins/settings-pages", () =>
     HttpResponse.json({ data: [] }),
   ),
+  // Media detail views query plugin-supplied media panels. None unless a test says so.
+  http.get("/api/plugins/media-panels", () =>
+    HttpResponse.json({ panels: [] }),
+  ),
   // Subtitle menus, detail bars, the editor, and profile forms query plugin actions.
   http.get(
     "/api/subtitles/plugin-actions",

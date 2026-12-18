@@ -106,7 +106,7 @@ class PluginActionRun(Resource):
         try:
             rt = host_ops.resolve_media_target(target)
         except HostCallError as exc:
-            status = 404 if exc.code == "not_found" else 400
+            status = plugin_host.status_code_for_error(exc.code, default=400)
             return {"error": exc.message}, status
 
         canonical_target = {

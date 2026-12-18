@@ -26,21 +26,27 @@ from __future__ import annotations
 import inspect
 import time
 
-from typing import Any, Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
+from typing import Any
 
+from .. import __version__
 from .._protocol import frames
 from ..contributions import validate_contributions
 from ..errors import ERROR_CODES
-from ..kinds import get_kind
+from ..kinds import LIFECYCLE_METHOD_NAMES, get_kind
 from .host import HostCallHandler, HostFailure, LoopbackHost, ProcessHost, Response
 
 CANCEL_GRACE = 5.0
 _SPENDING_CALLS = ("reserve", "checkpoint")
-_CANCEL_OPERATIONS = ("translate", "transcribe", "process", "run")
+_CANCEL_OPERATIONS = ("translate", "transcribe", "process", "run", "search", "download")
 _EXTENSION_KIND_API = "bazarr.extension.v1"
 _POST_PROCESSOR_KIND_API = "bazarr.post_processor.v1"
+_SUBTITLE_PROVIDER_KIND_API = "bazarr.subtitle_provider.v1"
 _WORKFLOW_KIND_API = "bazarr.workflow.v1"
 _CONTRIBUTIONS_KIND_APIS = frozenset({_EXTENSION_KIND_API, _POST_PROCESSOR_KIND_API, _WORKFLOW_KIND_API})
+_LIFECYCLE_KIND_APIS = frozenset(
+    {_EXTENSION_KIND_API, _POST_PROCESSOR_KIND_API, _SUBTITLE_PROVIDER_KIND_API, _WORKFLOW_KIND_API}
+)
 
 
 class ConformanceError(AssertionError):
@@ -56,7 +62,8 @@ def run_conformance(
     *,
     kind_api: str,
     samples: Mapping[str, Mapping[str, Any]] | None = None,
-    host_calls: Mapping[str, HostCallHandler] | None = None,
+    host_calls: Mapping[str, HostCallHandler | None] | None = None,
+    granted_capabilities: Iterable[str] | None = None,
     entry: str | None = None,
     paths: tuple[str, ...] = (),
     timeout: float = 10.0,
@@ -109,7 +116,7 @@ def run_conformance(
     elif kind_api in (_EXTENSION_KIND_API, _POST_PROCESSOR_KIND_API):
 
         def secret_free_methods() -> None:
-            for required_secret_free in ("on_webhook", "migrate"):
+            for required_secret_free in ("on_webhook", "migrate", *LIFECYCLE_METHOD_NAMES):
                 method = spec.methods[required_secret_free]
                 assert not method.secrets and method.embed_secrets_in is None, (
                     f"{required_secret_free} must not declare worker-side secrets"
@@ -119,6 +126,19 @@ def run_conformance(
                     _assert_no_required_secrets(plugin_class, method.name)
 
         check("no_secrets", secret_free_methods)
+    elif kind_api == _SUBTITLE_PROVIDER_KIND_API:
+
+        def provider_secret_free_methods() -> None:
+            for required_secret_free in ("describe", "validate", *LIFECYCLE_METHOD_NAMES):
+                method = spec.methods[required_secret_free]
+                assert not method.secrets and method.embed_secrets_in is None, (
+                    f"{required_secret_free} must not declare worker-side secrets"
+                )
+            for method in spec.methods.values():
+                if not method.secrets and method.embed_secrets_in is None:
+                    _assert_no_required_secrets(plugin_class, method.name)
+
+        check("no_secrets", provider_secret_free_methods)
 
     kind_versions = ((spec.major, spec.minor),)
     host = LoopbackHost(
@@ -128,6 +148,7 @@ def run_conformance(
         heartbeat_interval=0.05,
         wait_grace=1.0,
         host_calls=host_calls,
+        granted_capabilities=granted_capabilities,
     )
     try:
 
@@ -173,6 +194,23 @@ def run_conformance(
 
         check("heartbeat", heartbeat)
 
+        def granted_capabilities_check() -> None:
+            assert isinstance(host.granted_capabilities, frozenset), "host.granted_capabilities must be a frozenset"
+            assert isinstance(host.recorded_host_calls, list), "host.recorded_host_calls must be a list"
+            if granted_capabilities is not None:
+                expected = frozenset(cap for cap in granted_capabilities if isinstance(cap, str) and cap)
+                assert host.granted_capabilities == expected, (
+                    f"expected granted_capabilities {sorted(expected)!r}, got {sorted(host.granted_capabilities)!r}"
+                )
+            assert host.worker.granted_capabilities == host.granted_capabilities, (
+                "worker granted_capabilities must match host granted_capabilities"
+            )
+            assert host.hello.get("worker", {}).get("sdk_version") == __version__, (
+                "hello worker.sdk_version does not match bazarr_plugin_sdk.__version__"
+            )
+
+        check("granted_capabilities", granted_capabilities_check)
+
         for name, sample in samples.items():
             if name not in spec.methods:
                 failures.append(f"samples: {name} is not an operation of {kind_api}")
@@ -217,6 +255,26 @@ def run_conformance(
 
                 check("migrate", migrate_check)
 
+        if kind_api in _LIFECYCLE_KIND_APIS:
+
+            def lifecycle_hooks_check() -> None:
+                canary_secret = {"_conformance_secret": "do-not-pass"}
+                for op in LIFECYCLE_METHOD_NAMES:
+                    if op in samples:
+                        continue
+                    params = {"from_version": "0.1.0"} if op == "on_upgrade" else {}
+                    response = host.request(op, params, canary_secret, wait=timeout)
+                    _need_ok(response)
+                    assert response.value is None or isinstance(response.value, dict), (
+                        f"{op} must return None or an object"
+                    )
+                bad_upgrade = host.request("on_upgrade", {}, wait=timeout)
+                assert bad_upgrade.code == frames.Codes.INVALID_REQUEST, (
+                    "on_upgrade without from_version must be an invalid_request error"
+                )
+
+            check("lifecycle_hooks", lifecycle_hooks_check)
+
         cancel_op = next(
             (op for op in _CANCEL_OPERATIONS if op in spec.methods and op in samples and "expect_error" not in samples[op]),
             None,
@@ -235,9 +293,11 @@ def run_conformance(
                 kind=spec.wire_kind,
                 kind_versions=kind_versions,
                 host_calls=host_calls,
+                granted_capabilities=granted_capabilities,
             ) as process_host:
                 welcome = process_host.wait_ready(timeout)
                 assert welcome["kind"] == spec.offer()
+                assert process_host.granted_capabilities == host.granted_capabilities
                 _need_ok(process_host.request("describe", wait=timeout))
 
         check("process", process)
@@ -251,7 +311,8 @@ def run_extension_conformance(
     plugin_class: type,
     *,
     samples: Mapping[str, Mapping[str, Any]] | None = None,
-    host_calls: Mapping[str, HostCallHandler] | None = None,
+    host_calls: Mapping[str, HostCallHandler | None] | None = None,
+    granted_capabilities: Iterable[str] | None = None,
     entry: str | None = None,
     paths: tuple[str, ...] = (),
     timeout: float = 10.0,
@@ -262,6 +323,7 @@ def run_extension_conformance(
         kind_api=_EXTENSION_KIND_API,
         samples=samples,
         host_calls=host_calls,
+        granted_capabilities=granted_capabilities,
         entry=entry,
         paths=paths,
         timeout=timeout,
@@ -272,7 +334,8 @@ def run_post_processor_conformance(
     plugin_class: type,
     *,
     samples: Mapping[str, Mapping[str, Any]] | None = None,
-    host_calls: Mapping[str, HostCallHandler] | None = None,
+    host_calls: Mapping[str, HostCallHandler | None] | None = None,
+    granted_capabilities: Iterable[str] | None = None,
     entry: str | None = None,
     paths: tuple[str, ...] = (),
     timeout: float = 10.0,
@@ -283,6 +346,7 @@ def run_post_processor_conformance(
         kind_api=_POST_PROCESSOR_KIND_API,
         samples=samples,
         host_calls=host_calls,
+        granted_capabilities=granted_capabilities,
         entry=entry,
         paths=paths,
         timeout=timeout,
@@ -293,7 +357,8 @@ def run_workflow_conformance(
     plugin_class: type,
     *,
     samples: Mapping[str, Mapping[str, Any]] | None = None,
-    host_calls: Mapping[str, HostCallHandler] | None = None,
+    host_calls: Mapping[str, HostCallHandler | None] | None = None,
+    granted_capabilities: Iterable[str] | None = None,
     entry: str | None = None,
     paths: tuple[str, ...] = (),
     timeout: float = 10.0,
@@ -304,6 +369,30 @@ def run_workflow_conformance(
         kind_api=_WORKFLOW_KIND_API,
         samples=samples,
         host_calls=host_calls,
+        granted_capabilities=granted_capabilities,
+        entry=entry,
+        paths=paths,
+        timeout=timeout,
+    )
+
+
+def run_subtitle_provider_conformance(
+    plugin_class: type,
+    *,
+    samples: Mapping[str, Mapping[str, Any]] | None = None,
+    host_calls: Mapping[str, HostCallHandler | None] | None = None,
+    granted_capabilities: Iterable[str] | None = None,
+    entry: str | None = None,
+    paths: tuple[str, ...] = (),
+    timeout: float = 10.0,
+) -> list[str]:
+    """Run the conformance suite for a ``bazarr.subtitle_provider.v1`` plugin."""
+    return run_conformance(
+        plugin_class,
+        kind_api=_SUBTITLE_PROVIDER_KIND_API,
+        samples=samples,
+        host_calls=host_calls,
+        granted_capabilities=granted_capabilities,
         entry=entry,
         paths=paths,
         timeout=timeout,
@@ -320,6 +409,37 @@ def _assert_no_required_secrets(plugin_class: type, method_name: str) -> None:
 
 
 def _check_sample_result(kind_api: str, name: str, value: Any) -> None:
+    if name in LIFECYCLE_METHOD_NAMES:
+        assert value is None or isinstance(value, dict), f"{name} must return None or an object"
+        return
+    if kind_api == _SUBTITLE_PROVIDER_KIND_API:
+        if name == "validate":
+            assert isinstance(value, dict), "validate must return an object"
+            if "valid" in value:
+                assert isinstance(value["valid"], bool), "validate valid flag must be a boolean"
+            if "errors" in value:
+                assert isinstance(value["errors"], (list, dict)), "validate errors must be a list or object"
+        elif name == "test":
+            assert isinstance(value, dict), "test must return an object"
+            if "ok" in value:
+                assert isinstance(value["ok"], bool), "test ok flag must be a boolean"
+        elif name == "search":
+            if isinstance(value, list):
+                assert all(isinstance(item, dict) for item in value), "search list entries must be objects"
+            elif isinstance(value, dict) and isinstance(value.get("candidates"), list):
+                assert all(isinstance(item, dict) for item in value["candidates"]), (
+                    "search candidates entries must be objects"
+                )
+            else:
+                raise AssertionError("search must return a list of objects or {'candidates': [...]}")
+        elif name == "download":
+            assert isinstance(value, dict), "download must return an object"
+            for text_key in ("content_b64", "content", "archive_b64"):
+                if text_key in value and value[text_key] is not None:
+                    assert isinstance(value[text_key], str), f"download {text_key} must be a string"
+            if "empty" in value:
+                assert isinstance(value["empty"], bool), "download empty flag must be a boolean"
+        return
     if kind_api not in _CONTRIBUTIONS_KIND_APIS:
         return
     if name == "contributions":
@@ -403,5 +523,6 @@ __all__ = [
     "run_conformance",
     "run_extension_conformance",
     "run_post_processor_conformance",
+    "run_subtitle_provider_conformance",
     "run_workflow_conformance",
 ]

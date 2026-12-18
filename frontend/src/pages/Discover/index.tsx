@@ -505,11 +505,11 @@ export default function Discover() {
   };
   const detailsPage = !browsingPage && !releaseMode;
   const providers = snapshot?.coverage.providers ?? [];
-  // Knowable before a search: Discover searches trusted catalog providers
+  // Knowable before a search: Discover searches installed catalog providers
   // only, so an install whose enabled providers are all built-ins has nothing
   // Discover can search. That is said here, next to the action, rather than
   // discovered by burning a search. The rule mirrors the server's own:
-  // enabled, installed from the Hub, trusted, active, not awaiting restart.
+  // enabled, installed from the Hub, active, not awaiting restart.
   const hub = useProviderHubProviders();
   const enabledProviders = settings.data?.general.enabled_providers ?? [];
   const hubInstall = (name: string) =>
@@ -517,16 +517,13 @@ export default function Discover() {
   const catalogReady = enabledProviders.filter((name) => {
     const install = hubInstall(name);
     return Boolean(
-      install &&
-      install.trusted &&
-      install.state === "active" &&
-      !install.needs_restart,
+      install && install.state === "active" && !install.needs_restart,
     );
   });
   // Why each enabled provider is not searchable, from what the Hub actually
   // says. Absence from the Hub is the only evidence that a provider is not a
-  // catalog install; an install that is present but untrusted, inactive or
-  // awaiting a restart is none of those things, and saying it is built in
+  // catalog install; an install that is present but inactive or awaiting a
+  // restart is none of those things, and saying it is built in
   // would be false at exactly the moment a reader returns from installing one.
   // Each reason carries both numbers. Grouping puts several providers under one
   // of them, so a phrase that only reads correctly for a single provider gives
@@ -549,8 +546,6 @@ export default function Discover() {
           one: "is waiting for a restart",
           many: "are waiting for a restart",
         };
-      if (!install.trusted)
-        return { label, one: "is not trusted", many: "are not trusted" };
       if (install.state !== "active")
         return {
           label,
@@ -646,7 +641,7 @@ export default function Discover() {
     ) : !releaseMode && readiness === "no-catalog" ? (
       <Alert color="yellow" className={styles.readiness} role="status">
         Discover cannot search any of your enabled providers, because it
-        searches installed, trusted catalog providers only.{" "}
+        searches installed catalog providers only.{" "}
         {groupedReasons.map(({ one, many, names }, index) => (
           <span key={one}>
             {index > 0 ? " " : ""}
@@ -1134,7 +1129,7 @@ export default function Discover() {
               {state.error && <Alert color="red">{state.error}</Alert>}
               {noProviders && (
                 <Alert color="yellow" title="Set up a subtitle provider">
-                  No subtitle provider is enabled. Discover searches trusted
+                  No subtitle provider is enabled. Discover searches installed
                   catalog providers from the Subtitle Hub; install or enable
                   one, then return to this search and try again. {hubLink}
                 </Alert>
@@ -1155,7 +1150,7 @@ export default function Discover() {
                           {skippedBuiltIns.length === 1
                             ? "is a built-in provider"
                             : "are built-in providers"}
-                          , and Discover searches trusted catalog providers
+                          , and Discover searches installed catalog providers
                           only.{" "}
                         </>
                       )}

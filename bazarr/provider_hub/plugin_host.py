@@ -81,6 +81,31 @@ _OP_LOCKS: dict[str, threading.Lock] = {}
 _SETTINGS_LOCK = threading.RLock()
 
 
+_ERROR_STATUS_MAP: dict[str, int] = {
+    "invalid": 400,
+    "invalid_request": 400,
+    "invalid_config": 400,
+    "auth_required": 401,
+    "budget_exceeded": 402,
+    "denied": 403,
+    "unauthorized": 403,
+    "forbidden": 403,
+    "not_found": 404,
+    "conflict": 409,
+    "rate_limited": 429,
+    "cancelled": 499,
+    "unavailable": 503,
+    "not_configured": 503,
+    "dependency_unavailable": 503,
+    "timeout": 504,
+}
+
+
+def status_code_for_error(code: str, default: int = 502) -> int:
+    """Return the HTTP status code mapped from a plugin or host error code."""
+    return _ERROR_STATUS_MAP.get(str(code or "").strip().lower(), default)
+
+
 class PluginHostError(RuntimeError):
     """A plugin host operation failed; carries the API code and HTTP status."""
 
@@ -89,13 +114,15 @@ class PluginHostError(RuntimeError):
         message: str,
         *,
         code: str = "internal",
-        status_code: int = 502,
+        status_code: int | None = None,
         field_errors: Mapping[str, str] | None = None,
     ):
         super().__init__(message)
         self.message = message
         self.code = code
-        self.status_code = status_code
+        self.status_code = (
+            status_code_for_error(code) if status_code is None else status_code
+        )
         self.field_errors = dict(field_errors or {})
 
 
@@ -1039,9 +1066,26 @@ def resolve_worker(
     )
 
 
-def require_worker(plugin_id: str) -> ResolvedWorker:
-    row = require_live(plugin_id)
-    resolved = resolve_worker(plugin_id, row)
+def require_worker(plugin_id: str, *, allow_disabled: bool = False) -> ResolvedWorker:
+    if allow_disabled:
+        row = installation(plugin_id)
+        if row is None:
+            raise _unavailable(f"Plugin '{plugin_id}' is not installed.")
+        name = str((row.get("manifest") or {}).get("name") or plugin_id)
+        if (
+            not row.get("active_version")
+            or row.get("state") != "active"
+            or row.get("revoked")
+            or row.get("blocked")
+            or plugin_id in _WITHDRAWN_PLUGINS
+        ):
+            raise _unavailable(f"{name} is not active.")
+        resolved = resolve_worker(
+            plugin_id, {**row, "provider_id": plugin_id, "enabled": True}
+        )
+    else:
+        row = require_live(plugin_id)
+        resolved = resolve_worker(plugin_id, row)
     if resolved is None:
         name = str((row.get("manifest") or {}).get("name") or plugin_id)
         raise _unavailable(f"{name} has no active release.")
@@ -1183,6 +1227,7 @@ def worker_spec(
     extra_read_files: Iterable[str | os.PathLike[str]] = (),
     extra_execute_files: Iterable[str | os.PathLike[str]] = (),
     companion_names: Mapping[str, tuple[str, ...]] | None = None,
+    granted_host_calls: Iterable[str] = (),
 ):
     """The sandboxed RuntimeSpec of one worker process."""
     from app.get_args import args
@@ -1325,6 +1370,9 @@ def worker_spec(
         extra={
             "BAZARR_PLUGIN_DATA_DIR": os.fspath(data),
             "BAZARR_PLUGIN_TEMP_DIR": os.fspath(temp),
+            "BAZARR_HOST_CALLS": json.dumps(
+                sorted({str(name) for name in granted_host_calls if name})
+            ),
         },
     )
     interp_bin = os.fspath(resolved.interpreter.parent)
@@ -1384,21 +1432,10 @@ def translate_worker_error(exc: Exception) -> PluginHostError:
         )
     if isinstance(exc, RequestFailed):
         code = str(getattr(exc, "code", "") or "internal")
-        status_map = {
-            "invalid_config": 400,
-            "auth_required": 401,
-            "budget_exceeded": 402,
-            "denied": 403,
-            "not_found": 404,
-            "conflict": 409,
-            "cancelled": 499,
-            "dependency_unavailable": 503,
-            "timeout": 504,
-        }
         return PluginHostError(
             str(exc) or "Plugin worker error",
             code=code,
-            status_code=status_map.get(code, 502),
+            status_code=status_code_for_error(code),
         )
     return PluginHostError(str(exc) or "Plugin worker error", code="internal")
 
@@ -1439,6 +1476,7 @@ def call_plugin(
     host_calls: Mapping[str, Callable[..., Any]] | None = None,
     job_id: int | None = None,
     spillover_io: bool = False,
+    allow_disabled: bool = False,
 ) -> Any:
     """Run one operation of exactly ``plugin_id`` in a fresh sandboxed worker."""
     from . import capabilities as hub_capabilities
@@ -1446,7 +1484,11 @@ def call_plugin(
     from .runtime.pool import launcher_spawn
     from .runtime.session import SessionLimits, WorkerSession
 
-    resolved = require_worker(plugin_id)
+    resolved = (
+        require_worker(plugin_id, allow_disabled=True)
+        if allow_disabled
+        else require_worker(plugin_id)
+    )
     run_dir, data_dir = plugin_dirs(plugin_id)
     cfg = _call_config(params)
     if video_path is None and allow_video_path_from_params:
@@ -1474,7 +1516,11 @@ def call_plugin(
         if acquired:
             # Re-check this exact installation after the wait: a plugin switched off, removed or revoked
             # meanwhile stops queued work instead of running on.
-            resolved = require_worker(plugin_id)
+            resolved = (
+                require_worker(plugin_id, allow_disabled=True)
+                if allow_disabled
+                else require_worker(plugin_id)
+            )
         read_files: list[Path] = []
         execute_files: list[Path] = []
         companions: dict[str, tuple[str, ...]] = {}
@@ -1548,6 +1594,7 @@ def call_plugin(
                 extra_read_files=read_files,
                 extra_execute_files=execute_files,
                 companion_names=companions,
+                granted_host_calls=sorted(raw_host_calls),
             ),
             require_sandbox=False,
         )
@@ -2322,6 +2369,94 @@ def smoke_test_worker(
                 datadir.remove(base_dir)
 
 
+LIFECYCLE_HOOK_OPS = frozenset(
+    {"on_install", "on_upgrade", "on_uninstall", "on_enable", "on_disable"}
+)
+_UNSUPPORTED_HOOK_CODES = frozenset(
+    {"unknown_op", "not_found", "method_not_found", "unsupported", "not_implemented"}
+)
+LIFECYCLE_HOOK_TIMEOUT = 15.0
+
+
+def invoke_lifecycle_hook(
+    plugin_id: str,
+    hook: str,
+    *,
+    from_version: str | None = None,
+    row: Mapping[str, Any] | None = None,
+    timeout: float = LIFECYCLE_HOOK_TIMEOUT,
+) -> bool:
+    """Invoke an optional lifecycle hook on a worker plugin without passing secrets.
+
+    Returns True when the hook succeeded and False when the plugin is not runnable,
+    does not implement the hook, or the hook failed (logged as a warning so install,
+    upgrade, enable, disable, and uninstall are never blocked).
+    """
+    if hook not in LIFECYCLE_HOOK_OPS:
+        raise ValueError(f"Unsupported lifecycle hook: {hook!r}")
+    if not isinstance(plugin_id, str) or not PLUGIN_ID_RE.match(plugin_id):
+        return False
+    target_row = row if row is not None else installation(plugin_id)
+    if not isinstance(target_row, Mapping):
+        return False
+    if (
+        not target_row.get("active_version")
+        or target_row.get("state") != "active"
+        or target_row.get("revoked")
+        or target_row.get("blocked")
+        or plugin_id in _WITHDRAWN_PLUGINS
+    ):
+        return False
+    if hook != "on_disable" and not target_row.get("enabled", True):
+        return False
+    check_row: dict[str, Any] = {**target_row, "provider_id": plugin_id}
+    if hook == "on_disable":
+        check_row["enabled"] = True
+    if resolve_worker(plugin_id, check_row) is None:
+        return False
+
+    params: dict[str, Any] = (
+        {"from_version": str(from_version or "")} if hook == "on_upgrade" else {}
+    )
+    call_kwargs: dict[str, Any] = {
+        "secrets": None,
+        "timeout": timeout,
+        "heavy": False,
+        "network": False,
+        "apply_grants": False,
+    }
+    if hook == "on_disable":
+        call_kwargs["allow_disabled"] = True
+    try:
+        call_plugin(plugin_id, hook, params, **call_kwargs)
+        return True
+    except PluginHostError as exc:
+        if str(exc.code or "").strip().lower() in _UNSUPPORTED_HOOK_CODES:
+            logger.debug(
+                "Plugin %s does not implement lifecycle hook %s (%s)",
+                plugin_id,
+                hook,
+                exc.code,
+            )
+        else:
+            logger.warning(
+                "Lifecycle hook %s failed for plugin %s (%s): %s",
+                hook,
+                plugin_id,
+                exc.code,
+                exc.message,
+            )
+        return False
+    except Exception:
+        logger.warning(
+            "Lifecycle hook %s failed for plugin %s",
+            hook,
+            plugin_id,
+            exc_info=True,
+        )
+        return False
+
+
 def plugin_changed(plugin_id: str) -> None:
     """Close in-flight sessions of ``plugin_id`` and cancel any service prepare it owns."""
     _invalidate_prepare(plugin_id, cancel=True)
@@ -2361,6 +2496,7 @@ class PluginWorkerHost:
     call_plugin = staticmethod(call_plugin)
     execute = staticmethod(execute)
     smoke_test_worker = staticmethod(smoke_test_worker)
+    invoke_lifecycle_hook = staticmethod(invoke_lifecycle_hook)
     plugin_changed = staticmethod(plugin_changed)
     plugin_activated = staticmethod(plugin_activated)
     plugin_detached = staticmethod(plugin_detached)

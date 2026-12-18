@@ -1,0 +1,270 @@
+# Building Plugins for Bazarr+
+
+Bazarr+ runs third-party and official plugins in isolated out-of-process workers (or managed containers and native daemons for service plugins) and exposes the host boundary through the standalone, standard-library-only [`bazarr-plugin-sdk`](https://github.com/LavX/bazarr-plugin-sdk) package (Python 3.10+, MIT licensed).
+
+Bazarr+ bundles `bazarr-plugin-sdk` onto every worker's import path, so a plugin does not list it as a runtime dependency. Install it locally only for development, the `bazarr-plugin` CLI, and unit tests:
+
+```bash
+pip install bazarr-plugin-sdk
+```
+
+To install directly from a GitHub tag instead:
+
+```bash
+pip install "git+https://github.com/LavX/bazarr-plugin-sdk@v0.3.0"
+```
+
+For the full Python API, wire lifecycle, and conformance helpers, see the SDK documentation:
+
+- [Building Plugins](https://github.com/LavX/bazarr-plugin-sdk/blob/main/docs/BUILDING_PLUGINS.md)
+- [UI Bridge Reference](https://github.com/LavX/bazarr-plugin-sdk/blob/main/docs/UI_BRIDGE.md)
+- [Publishing and Packaging](https://github.com/LavX/bazarr-plugin-sdk/blob/main/docs/PUBLISHING.md)
+- [Stability and Versioning](https://github.com/LavX/bazarr-plugin-sdk/blob/main/docs/STABILITY.md)
+- [Manifest JSON Schema (`plugin.schema.json`)](https://github.com/LavX/bazarr-plugin-sdk/blob/main/schemas/plugin.schema.json)
+
+## Plugin Kinds
+
+Bazarr+ defines seven plugin kinds. Every kind attaches and detaches live.
+
+| Kind | `kind_api` | SDK base class | Role |
+| --- | --- | --- | --- |
+| `subtitle_provider` | `bazarr.subtitle_provider.v1` (legacy schema 1: `bazarr.provider-hub.v1`) | `bazarr_plugin_sdk.subtitle_provider.v1.SubtitleProviderPlugin` (optional on schema 2) | Searches and downloads subtitles in the provider pool and Discover. Schema-1 `provider.json` bundles and optional schema-2 `plugin.json` bundles are both supported. |
+| `translator` | `bazarr.translator.v1` | `bazarr_plugin_sdk.translator.v1.TranslatorPlugin` | Translates subtitles and manages translator connections and usage accounting. |
+| `transcriber` | `bazarr.transcriber.v1` | `bazarr_plugin_sdk.transcriber.v1.TranscriberPlugin` | Transcribes video audio into subtitles on demand or as a fallback. |
+| `service` | `bazarr.service.v1` | Declarative (`service_spec`) or native archive daemon | Runs a shared companion service (for example `flaresolverr.v1` or `ai_harness.v1`) reachable by other plugins through short-lived host leases. |
+| `post_processor` | `bazarr.post_processor.v1` | `bazarr_plugin_sdk.post_processor.v1.PostProcessorPlugin` | Transforms subtitle content in memory with optional `dry_run` preview; the host handles atomic file writes and backups. |
+| `workflow` | `bazarr.workflow.v1` | `bazarr_plugin_sdk.workflow.v1.WorkflowPlugin` | Coordinates multi-step subtitle pipelines through host capabilities without reading worker-side secrets. |
+| `extension` | `bazarr.extension.v1` | `bazarr_plugin_sdk.extension.v1.ExtensionPlugin` | Contributes subtitle or media actions, scheduled tasks, event handlers, inbound webhooks, selectable options, and optional custom UI panels. |
+
+Supported `runtime` (`artifact`, `process`) combinations in schema-2 manifests are:
+
+- `python` + `worker` (default when `runtime` is omitted; stdio framed worker)
+- `archive` + `worker` (platform-specific prebuilt worker)
+- `archive` + `daemon` (platform-specific prebuilt daemon; requires `binaries` permission and explicit `platforms`)
+- `oci` + `daemon` (managed container pinned by multi-arch `index_digest` with declarative `service_spec`; requires `docker` permission)
+- `none` + `external` (external integration declaration)
+
+## Zero Trusted-Only Capability Gate
+
+Official plugins from [LavX/bazarr-provider-catalog](https://github.com/LavX/bazarr-provider-catalog) (Subtitle Hub, `/subtitle-hub`) and [LavX/bazarr-plugin-catalog](https://github.com/LavX/bazarr-plugin-catalog) (Plugin Hub, `/plugin-hub`) display the **Official** badge when verified against the offline signing root outside development mode. Community and local plugins cannot shadow built-in provider IDs, official catalog plugin IDs, or reserved Bazarr+ configuration sections.
+
+Bazarr+ does **not** restrict host capabilities or Discover participation to official or trusted plugins. Any installed, active, enabled plugin (official, community catalog, or local `.zip`) may use the host capabilities it explicitly declares in `requires`, as long as it is not revoked, blocked, or removed. Every host call re-checks that state at runtime. Likewise, Discover uses all installed, active, enabled Subtitle Hub providers regardless of source trust.
+
+Available host capabilities:
+
+- `host.media.v1`: resolve and inspect media items, metadata, profiles, and instance IDs.
+- `host.subtitles.v1`: read, atomically write, transcribe, translate, run built-in tools, and search subtitles.
+- `host.ai_transform.v1`: reuse configured AI translator connections and models without exposing raw credentials.
+- `host.plugins.v1`: discover and call other installed, enabled plugins through the host boundary.
+- `host.jobs.v1`: enqueue and inspect self-targeted background jobs.
+- `host.events.v1`: emit custom namespaced events (`plugin.<plugin_id>.<event_name>`, JSON object payload up to 32 KiB, no self-delivery, bounded call depth to prevent loops). Subscribers can listen to the four core events (`subtitle_downloaded`, `subtitle_upgraded`, `media_imported`, `subtitle_missing`) or any valid `plugin.<plugin_id>.<event_name>`.
+- `host.translation.v1`: invoke the configured host translation pipeline.
+- `host.captcha.v1`: request captcha solving through the host-configured captcha service without exposing credentials.
+- URL-leased service capabilities such as `flaresolverr.v1` and `ai_harness.v1`: supplied only for the duration of a call via ephemeral host leases when declared in `requires` (or legacy provider flags).
+
+At runtime, workers receive their granted capabilities via `ctx.granted_capabilities` (a `frozenset[str]`), `ctx.has_capability(name)`, and the bundled SDK version via `ctx.sdk_version`.
+
+Security boundaries apply equally to all sources:
+
+- **Explicit consent and update deltas**: installing or updating presents permissions, fixed outbound origins (`endpoints`), runtime artifacts, and external requirements (including newly added capabilities on upgrade). The request must echo back the matching SHA-256 consent digest.
+- **Sandboxing and secret isolation**: workers run under the host's configured sandbox (for example Linux Landlock when enabled). Settings marked `host_only: true` stay inside Bazarr+ and never enter the worker process.
+- **Optional lifecycle hooks**: `on_install`, `on_upgrade(from_version, ctx)`, `on_uninstall`, `on_enable`, and `on_disable` are optional no-ops by default and never receive secrets.
+- **Manifest and compatibility checks**: every file in `files` is verified by SHA-256 along with `bundle_sha256`. Optional `min_host_version` and `min_sdk_version` semver fields are enforced on install so incompatible releases fail with a clear message.
+- **Password confirmation when login is enabled**: when form or basic authentication is configured, actions that install, update, or remove plugins or modify catalog sources require a signed-in user session with recent password confirmation. An API key alone receives HTTP `403` with code `confirm_password`.
+
+## Manifest and SDK Features
+
+A schema-2 plugin is described by `plugin.json` at the root of the plugin directory (with `schema_version: 2`). Optional `"$schema"` and `"min_sdk_version"` fields are accepted alongside `"min_host_version"`:
+
+```json
+{
+  "$schema": "https://raw.githubusercontent.com/LavX/bazarr-plugin-sdk/main/schemas/plugin.schema.json",
+  "schema_version": 2,
+  "id": "my_extension",
+  "kind": "extension",
+  "kind_api": "bazarr.extension.v1",
+  "name": "My Extension",
+  "version": "0.1.0",
+  "min_host_version": "2.8.3",
+  "min_sdk_version": "0.3.0",
+  "entry_module": "my_extension",
+  "entry_class": "MyExtension",
+  "runtime": { "artifact": "python", "process": "worker" },
+  "platforms": ["any"],
+  "python_tags": ["py3"],
+  "permissions": [],
+  "requires": ["host.media.v1", "host.events.v1"],
+  "provides": [],
+  "endpoints": [],
+  "dependencies": { "requirements": [] },
+  "files": {},
+  "bundle_sha256": ""
+}
+```
+
+Use `settings` (with `settings_version`) and `settings_page` for a host-rendered declarative settings page, or add a `ui` block for custom sandboxed panels.
+
+For schema-2 `subtitle_provider` plugins using `SubtitleProviderPlugin`, declare `kind: "subtitle_provider"`, `kind_api: "bazarr.subtitle_provider.v1"`, and `runtime: {"artifact": "python", "process": "worker"}` (or `settings_page` or omit `config_schema`). Schema-1 `provider.json` subtitle providers continue to work unchanged.
+
+Raise `PluginError(code, message, ...)` for predictable HTTP status mapping on plugin endpoints:
+
+| Error code | HTTP status |
+| --- | --- |
+| `invalid`, `invalid_request`, `invalid_config` | `400` |
+| `denied`, `unauthorized`, `forbidden` | `403` |
+| `not_found` | `404` |
+| `conflict` | `409` |
+| `rate_limited` | `429` |
+| `cancelled` | `499` |
+| `unavailable`, `not_configured`, `dependency_unavailable` | `503` |
+| `timeout` | `504` |
+| Other unhandled errors | `502` |
+
+## The `bazarr-plugin` CLI
+
+`bazarr-plugin-sdk` 0.3.0 provides a pure-stdlib CLI named `bazarr-plugin` covering the full authoring loop:
+
+```bash
+# Scaffold a new plugin (kinds: extension, post_processor, workflow, translator, transcriber, subtitle_provider)
+bazarr-plugin init my_extension --kind extension --with-ui
+
+# Compute and write per-file SHA-256 hashes and bundle_sha256 (works for plugin.json and provider.json; add --json for JSON output)
+bazarr-plugin hash my_extension --write
+
+# Validate manifest schema, declared files, and hashes (supports --ignore-hashes, --strict-source, and --json)
+bazarr-plugin validate my_extension
+
+# Export the draft 2020-12 JSON Schema (add --generate to rebuild instead of reading the packaged copy)
+bazarr-plugin schema --output plugin.schema.json
+
+# Build a deterministic .zip archive (optionally refreshing hashes and bundling wheels under wheels/)
+bazarr-plugin pack my_extension -o dist/my_extension.zip --update-hashes
+```
+
+Test plugins locally before uploading using `LoopbackHost` (in-process), `ProcessHost` (real stdio worker), `default_host_calls()` (stateful in-memory fake host handlers), `recorded_host_calls`, and `run_conformance` from `bazarr_plugin_sdk.testing`.
+
+## Local `.zip` Install and `--replace`
+
+Local archives may be up to 100 MiB and are checked for zip-slip, symlinks, and oversized extraction. You can omit `source` in `plugin.json` for local packages (Bazarr+ treats an omitted source as local, and `bazarr-plugin pack` adds a local source entry automatically).
+
+Install or iterate on a live Bazarr+ instance with `--replace`:
+
+```bash
+# Initial install or same-version in-place replacement (prompts for consent unless --yes is passed;
+# --api-key may be omitted when BAZARR_API_KEY is exported; pass --update-hashes to refresh before packing)
+bazarr-plugin install my_extension \
+  --url http://127.0.0.1:6767 \
+  --api-key "$BAZARR_API_KEY" \
+  --replace
+
+# Watch for file changes and automatically pack and reinstall with --replace (add --once to run a single pass)
+bazarr-plugin dev my_extension \
+  --url http://127.0.0.1:6767 \
+  --api-key "$BAZARR_API_KEY" \
+  --yes --interval 1.0
+```
+
+When `replace=true` is set, Bazarr+ replaces an already installed plugin cleanly in place even when the `version` string is unchanged (re-extracting when `bundle_sha256` differs), while preserving saved user settings and keeping an enabled `subtitle_provider` enabled.
+
+If you prefer calling the HTTP API directly (for example from your own script), send the `X-API-KEY` header (or an authenticated, password-confirmed browser session when login is enabled):
+
+1. Request the consent summary and digest with multipart field `package` (or `file`):
+   ```bash
+   POST /api/plugins/installations/local/consent
+   ```
+2. Queue the install with the same archive, the returned `consent` digest, and optional `replace=true`:
+   ```bash
+   POST /api/plugins/installations/local
+   ```
+   This returns HTTP `202` with `{"job_id": <id>}`. Poll `GET /api/system/jobs?id=<id>` until `status` is `completed` (or `failed`).
+3. To remove a plugin, call `DELETE /api/plugins/installations/<plugin_id>?keep_data=false` (omit or pass `true` to keep saved settings and data) and poll the returned `job_id`.
+
+You can also upload `.zip` packages directly from the **Plugin Hub** (`/plugin-hub`) or **Subtitle Hub** (`/subtitle-hub`) UI.
+
+## Sandboxed UI Bridge
+
+Plugins can ship static UI assets (`.html`, `.js`, `.css`, `.svg`, `.json`, up to 2 MiB per file) under `ui/` inside the bundle. Every served asset must be listed in `files` with its SHA-256 digest and declared through the `ui` block in `plugin.json`:
+
+```json
+"ui": {
+  "entry": "ui/panel.html",
+  "settings_panel": {
+    "entry": "ui/settings.html",
+    "label": "My Extension",
+    "full_bleed": false
+  },
+  "media_panel": {
+    "label": "My Panel",
+    "icon": "puzzle",
+    "media_types": ["movie", "series"]
+  }
+}
+```
+
+- `settings_panel` loads on `/settings/plugins/<plugin_id>`.
+- `media_panel` renders automatically on matching detail pages (movies, series, sports, and media source items). The manifest accepts `movie`, `series`, `episode`, `source`, `source_group`, and `sports` in `media_types`; the host discovery and action endpoints (`GET /api/plugins/media-panels` and `POST /api/plugins/<plugin_id>/media-panel-action`) accept `episode`, `movie`, `series`, `sports`, and `source` (returning `400` for other values). When no active plugin declares a panel for a view, Bazarr+ renders nothing.
+- Bazarr+ serves plugin assets at `GET /api/plugins/<plugin_id>/ui/<asset_path>` inside `<iframe sandbox="allow-scripts" referrerPolicy="no-referrer">` with a strict Content Security Policy (`default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; frame-ancestors 'self'; base-uri 'none'; form-action 'none'`), `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, and `Cache-Control: no-store`.
+- Because `allow-same-origin` is intentionally omitted, the iframe runs in an opaque origin: do not access `localStorage`, `sessionStorage`, or cookies, and keep JavaScript in external `.js` files (no inline scripts).
+
+Load the host-served bridge helper at `/api/plugins/_sdk/ui-bridge.v1.js` (served without authentication, matching `/api/plugins/<plugin_id>/ui/<asset_path>`, because opaque-origin sandboxed iframes cannot send `X-API-KEY`) and connect with `await window.BazarrPluginUI.connect(...)`:
+
+```html
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <script src="/api/plugins/_sdk/ui-bridge.v1.js" defer></script>
+    <script src="./panel.js" defer></script>
+  </head>
+  <body>
+    <div id="app">Loading...</div>
+  </body>
+</html>
+```
+
+```js
+const bridge = await window.BazarrPluginUI.connect();
+```
+
+Key bridge behavior:
+
+- Sends `bazarr:plugin-ui-ready` and resolves once the host replies with `bazarr:plugin-init` (the bridge also accepts `bazarr:plugin-ui-init`). The payload includes `protocolVersion: 1`, `hostVersion` (when set), `sdkVersion`, `pluginId`, `panelKind` (`"settings"` or `"media"`), `target` (for media panels), `config`, `secretsConfigured`, `trusted`, `schema` (for settings when available), and `theme` (`{ colorScheme, vars, tokens }`).
+- Applies `data-color-scheme`, `--bz-*` tokens, and `--*` theme variables onto `document.documentElement` on init and on `bazarr:plugin-theme` updates.
+- Exposes `save(config, options?)`, `test(config?)`, `callAction(action, params?, config?)`, `getOptions(field, values?)`, `callPanelAction(action, params?)`, `toast(message, kind?, title?)`, `setDirty(dirty)`, `download(filename, content, mimeType?)` (host-sanitized to `.json`), `onThemeChange(fn)`, `onUpdate(fn)`, and `destroy()`.
+- Media panel discovery runs through authenticated `GET /api/plugins/media-panels?media_type=<type>` (returning `{"panels": [...]}` with `plugin_id`, `label`, `icon`, `url`, `media_types`, and `version`). Panel actions post to authenticated `POST /api/plugins/<plugin_id>/media-panel-action` with the target bound by the host component, so an iframe cannot spoof another media item's target (for sports league detail pages, the host passes `target.entity: "league"`; sports event targets default to `"event"`). The backend calls `run_action` with `{"action", "target", "params", "config"}` (where `target` and `params` are optional parameters on `run_action` and are forwarded only if your method accepts them or `**kwargs`).
+
+## Bundling Dependencies and Community Catalogs
+
+### Locking and bundling Python wheels
+
+Declare third-party Python dependencies under `dependencies.requirements` with bare distribution names (no extras, markers, or URLs), exact versions, and `sha256:` wheel hashes. For ABI-specific packages, include hashes across every supported Python ABI (`cp313`, `cp314`, `cp315`, or compatible `abi3`) and target platform (`manylinux2014_x86_64`, `manylinux2014_aarch64`). Do not bundle archive libraries (`py7zz`, `py7zr`, `rarfile`); Bazarr+ extracts subtitle archives on the host.
+
+To ship wheels directly inside a schema-2 bundle (so installs can work without fetching from PyPI), pass `--wheels-dir <dir>` to `bazarr-plugin pack`. Every file under `wheels/` must match a locked dependency name, version, and hash in `dependencies.requirements` and appear in `files` and `bundle_sha256`.
+
+### Hosting a community catalog
+
+Bazarr+ reads community catalogs from public GitHub HTTPS file URLs:
+
+```text
+https://github.com/<owner>/<repo>/blob/<branch>/catalog.json
+```
+
+(`raw` URLs in the same shape are also accepted.)
+
+- Place schema-1 subtitle providers in the top-level `providers` array (`[{"manifest": {...}}]`). Do not include schema-2 entries in `providers`; the host refuses schema-2 manifests there.
+- Place schema-2 plugins (including optional schema-2 `subtitle_provider` plugins) in the top-level `plugins` array (`[{"manifest": {...}}]`).
+- Each manifest points `source` at its GitHub repository (`type: "github"`, `repo: "<owner>/<repo>"`, `ref: "<branch>"`, a 40-character hex `commit`, and relative `path`). On refresh, Bazarr+ pins entries to the resolved catalog commit and marks community sources untrusted (no Official badge), while still granting every capability the plugin declares and the user consents to.
+
+Users add a community catalog in **Plugin Hub** (`/plugin-hub`) or **Subtitle Hub** (`/subtitle-hub`), or via API:
+
+```bash
+POST /api/plugins/catalog/sources
+Content-Type: application/json
+
+{
+  "name": "my-community-catalog",
+  "url": "https://github.com/<owner>/<repo>/blob/main/catalog.json"
+}
+```
+
+Official source names are reserved and cannot be reused.

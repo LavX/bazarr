@@ -58,6 +58,7 @@ import SubtitleToolsModal, {
   SportsToolsItem,
 } from "@/components/modals/SubtitleToolsModal";
 import PluginMediaActionsMenu from "@/components/PluginMediaActionsMenu";
+import PluginMediaPanels from "@/components/PluginMediaPanels";
 import { useModals } from "@/modules/modals";
 import { notification } from "@/modules/notification";
 import FolderMediaNotice from "@/pages/views/FolderMediaNotice";
@@ -488,6 +489,14 @@ const SportsEventsView: FunctionComponent = () => {
           onIndex={onIndex}
           onAllRowsExpandedChanged={setIsAllRowExpanded}
         ></Table>
+        {league && (
+          <PluginMediaPanels
+            mediaType="sports"
+            entity="league"
+            itemId={league.id}
+            arrInstanceId={league.arr_instance_id}
+          />
+        )}
       </QueryOverlay>
     </Container>
   );

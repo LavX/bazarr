@@ -94,8 +94,39 @@ export interface PluginUpdateDelta {
     permissions: PluginPermission[];
     binaries: PluginBinary[];
     plugins: PluginAddedMember[];
+    external_requirements?: string[];
   };
   digest: string;
+}
+
+export type MediaPanelType =
+  | "episode"
+  | "movie"
+  | "series"
+  | "sports"
+  | "source";
+
+/** One sandboxed media panel declared by an installed, enabled plugin. */
+export interface MediaPanelItem {
+  plugin_id: string;
+  label: string;
+  icon: string;
+  url: string;
+  media_types: string[];
+  version?: string | null;
+}
+
+export interface MediaPanelTarget {
+  media_type: MediaPanelType;
+  id: number;
+  arr_instance_id?: number | null;
+  entity?: "league";
+}
+
+export interface MediaPanelActionRequest {
+  action: string;
+  target: MediaPanelTarget;
+  params?: Record<string, unknown>;
 }
 
 export interface PluginCatalogEntry extends ProviderHubCatalogEntry {
@@ -361,6 +392,30 @@ class PluginsApi extends BaseApi {
 
   async dismissReview(id: string) {
     await this.postRaw(`/installations/${id}/review/dismiss`);
+  }
+
+  async fetchMediaPanels(
+    mediaType: MediaPanelType,
+    signal?: AbortSignal,
+  ): Promise<MediaPanelItem[]> {
+    const response = await this.get<{ panels?: MediaPanelItem[] }>(
+      "/media-panels",
+      // eslint-disable-next-line camelcase -- transport name
+      { media_type: mediaType },
+      signal,
+    );
+    return Array.isArray(response?.panels) ? response.panels : [];
+  }
+
+  async runMediaPanelAction(
+    pluginId: string,
+    payload: MediaPanelActionRequest,
+  ): Promise<unknown> {
+    const response = await this.postRaw<{ data?: unknown }>(
+      `/${encodeURIComponent(pluginId)}/media-panel-action`,
+      payload,
+    );
+    return response.data?.data;
   }
 }
 

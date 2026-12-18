@@ -192,6 +192,10 @@ class PluginManifest:
     settings_page: Any = None
     # Optional sandboxed plugin UI declaration (``entry`` under ``ui/``, optional ``media_panel`` / ``settings_panel``).
     ui: dict[str, Any] | None = None
+    # Optional JSON Schema URI from ``$schema`` on schema-2 manifests.
+    schema_uri: str | None = None
+    # Optional minimum bazarr-plugin-sdk semantic version on schema-2 manifests.
+    min_sdk_version: str | None = None
 
     def archive_for(self, plat: str) -> ArchiveAsset | None:
         """Return the pinned archive asset for ``plat``, or None if not declared."""
@@ -941,9 +945,18 @@ def parse_plugin_manifest(manifest: Any) -> PluginManifest:
     kind_api = _text(manifest.get("kind_api"), "kind_api")
     if not KIND_API_RE.match(kind_api):
         raise ManifestValidationError("kind_api must look like bazarr.<kind>.v<major>")
+    schema_uri = manifest.get("$schema")
+    if schema_uri is not None:
+        if not isinstance(schema_uri, str) or not schema_uri.strip():
+            raise ManifestValidationError("$schema must be a non-empty string")
+        if len(schema_uri) > 2048 or any(ord(ch) < 32 for ch in schema_uri):
+            raise ManifestValidationError("$schema must be a clean string")
     min_host_version = manifest.get("min_host_version")
     if min_host_version is not None:
         min_host_version = _validate_version_text(min_host_version, "min_host_version")
+    min_sdk_version = manifest.get("min_sdk_version")
+    if min_sdk_version is not None:
+        min_sdk_version = _validate_version_text(min_sdk_version, "min_sdk_version")
     artifact, process = _runtime(manifest.get("runtime"))
     settings_version, settings_fields, backend_endpoints, backend_fields = _settings(
         manifest
@@ -993,6 +1006,8 @@ def parse_plugin_manifest(manifest: Any) -> PluginManifest:
         service_spec=service_spec,
         settings_page=_settings_page(manifest, plugin_id, kind_api),
         ui=_ui(manifest),
+        schema_uri=schema_uri,
+        min_sdk_version=min_sdk_version,
     )
 
 

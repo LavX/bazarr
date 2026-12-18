@@ -595,14 +595,25 @@ def test_exact_episode_and_language_do_not_cross_cache(authenticated_client, pro
     ]
 
 
-def test_only_actual_trusted_catalog_proxies_can_search(
+def test_all_active_hub_proxies_can_search_regardless_of_trust(
     authenticated_client, providers, monkeypatch
 ):
+    from provider_hub import registry
     from subliminal_patch.extensions import provider_registry
     from subliminal_patch.providers import Provider
 
     providers.add("discover_good")
     providers.add("discover_untrusted", trusted=False)
+    providers.add("discover_inactive")
+    orig_active = registry.active_installations
+    monkeypatch.setattr(
+        registry,
+        "active_installations",
+        lambda: [
+            item for item in orig_active() if item.provider_id != "discover_inactive"
+        ],
+    )
+    assert issubclass(provider_registry["discover_inactive"], registry.HubProxyProvider)
     providers.add("discover_legacy")
     # Assigned directly: monkeypatch.setitem would undo after the providers fixture
     # deletes the entry and put the fixture class back into the shared registry.
@@ -612,10 +623,14 @@ def test_only_actual_trusted_catalog_proxies_can_search(
         authenticated_client,
         {"media_type": "movie", "imdb_id": "tt0133093", "language": "eng"},
     ).json
-    assert [name for name, _, _ in providers.videos] == ["discover_good"]
+    assert [name for name, _, _ in providers.videos] == [
+        "discover_good",
+        "discover_untrusted",
+    ]
     assert {p["provider"]: p["reason"] for p in response["coverage"]["providers"]} == {
         "discover_good": None,
-        "discover_untrusted": "not_catalog_provider",
+        "discover_untrusted": None,
+        "discover_inactive": "not_catalog_provider",
         "discover_legacy": "not_catalog_provider",
         "discover_missing": "provider_unavailable",
     }

@@ -64,6 +64,7 @@ import {
 import { SubtitleToolsModal } from "@/components/modals";
 import PlayOnMenu from "@/components/PlayOnMenu";
 import PluginMediaActionsMenu from "@/components/PluginMediaActionsMenu";
+import PluginMediaPanels from "@/components/PluginMediaPanels";
 import { useModals } from "@/modules/modals";
 import { notification } from "@/modules/notification";
 import ItemOverview from "@/pages/views/ItemOverview";
@@ -484,6 +485,13 @@ const SeriesEpisodesView: FunctionComponent = () => {
               onAllRowsExpandedChanged={setIsAllRowExpanded}
             ></Table>
           </QueryOverlay>
+          {series && (
+            <PluginMediaPanels
+              mediaType="series"
+              itemId={series.sonarrSeriesId}
+              arrInstanceId={series.arr_instance_id}
+            />
+          )}
         </Stack>
       </QueryOverlay>
     </Container>

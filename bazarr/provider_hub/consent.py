@@ -255,6 +255,14 @@ def install_summary(
     }
 
 
+def _declared_requirements(plugin: PluginManifest | None) -> set[str]:
+    """Host capabilities and non-self-provided requirements declared by ``plugin``."""
+    if plugin is None:
+        return set()
+    provided = set(plugin.provides)
+    return {capability for capability in plugin.requires if capability not in provided}
+
+
 def update_delta(
     state: dict[str, Any],
     installed_manifest: Any,
@@ -265,9 +273,9 @@ def update_delta(
     """What updating to ``new_entry`` adds to what is installed, and whether that needs the person's consent.
 
     A new destination (a fixed origin, or a settings field the user points at an address), a new
-    permission, a binary or container the plugin did not run before, or a plugin joining its closure
-    asks again. A changed package set inside the plugin's own hashed environment, or a new version of a
-    binary it already runs, asks nothing.
+    permission, a new declared capability requirement, a binary or container the plugin did not run
+    before, or a plugin joining its closure asks again. A changed package set inside the plugin's
+    own hashed environment, or a new version of a binary it already runs, asks nothing.
     """
     from .plugin_manifest import parse_plugin_manifest
 
@@ -280,10 +288,12 @@ def update_delta(
     old_permissions = set(old.permissions) if old else set()
     old_fields = _destination_fields(old) if old else set()
     old_hardware = set(_hardware_access(old)) if old else set()
+    old_requirements = _declared_requirements(old)
     added_destinations = sorted(set(new.all_endpoints) - old_destinations)
     added_fields = sorted(_destination_fields(new) - old_fields)
     added_permissions = sorted(set(new.permissions) - old_permissions)
     added_hardware = sorted(set(_hardware_access(new)) - old_hardware)
+    added_requirements = sorted(_declared_requirements(new) - old_requirements)
     added_binaries = [
         binary
         for binary in _binaries(new)
@@ -336,6 +346,7 @@ def update_delta(
         ],
         "binaries": added_binaries,
         "hardware_access": added_hardware,
+        "external_requirements": added_requirements,
         "plugins": added_plugins,
     }
     needs = any(added[key] for key in added)
@@ -349,6 +360,7 @@ def update_delta(
         "permissions": added_permissions,
         "binaries": added_binaries,
         "hardware_access": added_hardware,
+        "external_requirements": added_requirements,
         # Everything about each plugin that joins, so a dependency changed after the person agreed no
         # longer matches.
         "plugins": [_member_facts(member) for member in joining],
@@ -391,6 +403,8 @@ def delta_text(delta: Mapping[str, Any]) -> str:
             + ", ".join(added["hardware_access"])
             + ")"
         )
+    if added.get("external_requirements"):
+        parts.append("it requires " + ", ".join(added["external_requirements"]))
     if added["plugins"]:
         parts.append(
             "it installs "

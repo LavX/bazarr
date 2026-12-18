@@ -539,11 +539,7 @@ def _coverage(pool, state, *, has_file=False):
     from provider_hub import registry
     from subliminal_patch.provider_health import get_tracker
 
-    trusted = {
-        item.provider_id: item
-        for item in registry.active_installations()
-        if item.trusted
-    }
+    active = {item.provider_id: item for item in registry.active_installations()}
     discarded = get_tracker().currently_discarded() | set(pool.discarded_providers)
     now = time.time()
     planned, outcomes = [], {}
@@ -554,17 +550,17 @@ def _coverage(pool, state, *, has_file=False):
         status, reason, retry_at = None, None, None
         if cls is None:
             status, reason = "setup_required", "provider_unavailable"
-        elif not issubclass(cls, registry.HubProxyProvider) or name not in trusted:
+        elif not issubclass(cls, registry.HubProxyProvider) or name not in active:
             status, reason = "skipped", "not_catalog_provider"
         elif _missing_configuration(
             pool.provider_configs.get(name, {}),
             getattr(cls, "manifest", None),
-            trusted[name],
+            active[name],
         ):
             status, reason = "setup_required", "missing_configuration"
         elif not has_file and (
             name in service._SKIP_FOR_VIRTUAL_VIDEO
-            or _provider_requires_file(name, cls=cls, installation=trusted[name])
+            or _provider_requires_file(name, cls=cls, installation=active[name])
         ):
             status, reason = "skipped", "requires_file"
         elif name in cooldowns and cooldowns[name][0] > now:

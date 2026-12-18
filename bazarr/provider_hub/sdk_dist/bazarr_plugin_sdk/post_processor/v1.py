@@ -22,7 +22,7 @@ from __future__ import annotations
 from typing import Any, ClassVar
 
 from ..context import PluginContext
-from ..kinds import KindSpec, MethodSpec
+from ..kinds import KindSpec, MethodSpec, lifecycle_methods
 
 KIND_API = "bazarr.post_processor.v1"
 
@@ -115,9 +115,32 @@ class PostProcessorPlugin:
         config: dict[str, Any],
         secrets: dict[str, Any],
         ctx: PluginContext | None = None,
+        *,
+        target: dict[str, Any] | None = None,
+        params: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        """Run a manifest-declared settings action."""
+        """Run a manifest-declared settings or media-panel action."""
         raise NotImplementedError
+
+    async def on_install(self, ctx: PluginContext | None = None) -> dict[str, Any] | None:
+        """Optional hook called after the plugin is installed. Receives no secrets."""
+        return None
+
+    async def on_upgrade(self, from_version: str, ctx: PluginContext | None = None) -> dict[str, Any] | None:
+        """Optional hook called after upgrading from ``from_version``. Receives no secrets."""
+        return None
+
+    async def on_uninstall(self, ctx: PluginContext | None = None) -> dict[str, Any] | None:
+        """Optional hook called when the plugin is uninstalled. Receives no secrets."""
+        return None
+
+    async def on_enable(self, ctx: PluginContext | None = None) -> dict[str, Any] | None:
+        """Optional hook called when the plugin is enabled. Receives no secrets."""
+        return None
+
+    async def on_disable(self, ctx: PluginContext | None = None) -> dict[str, Any] | None:
+        """Optional hook called when the plugin is disabled. Receives no secrets."""
+        return None
 
 
 SPEC = KindSpec(
@@ -137,7 +160,10 @@ SPEC = KindSpec(
         "on_task": MethodSpec("on_task", ("task_id", "config"), secrets=True),
         "on_event": MethodSpec("on_event", ("event", "config"), secrets=True),
         "on_webhook": MethodSpec("on_webhook", ("request", "config"), secrets=False),
-        "run_action": MethodSpec("run_action", ("action", "config"), secrets=True),
+        "run_action": MethodSpec(
+            "run_action", ("action", "config"), secrets=True, optional_params=("target", "params")
+        ),
+        **lifecycle_methods(),
     },
 )
 

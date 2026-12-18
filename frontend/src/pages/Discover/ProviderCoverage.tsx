@@ -33,7 +33,7 @@ const skipLabels: Record<string, string> = {
   ["requires_file"]:
     "Extracts subtitles from a local video. Select a library copy to use this provider.",
   ["not_catalog_provider"]:
-    "Built-in provider, skipped. Discover searches trusted catalog providers only.",
+    "Built-in provider, skipped. Discover searches installed catalog providers only.",
   ["provider_unavailable"]:
     "Not installed or not loaded, skipped. Check it in the Subtitle Hub.",
   ["rate_limited"]: "Too many requests were sent to this provider recently",

@@ -123,6 +123,7 @@ export const updateDelta: PluginUpdateDelta = {
     permissions: [{ name: "media_read", mark: "enforced" }],
     binaries: [],
     plugins: [],
+    external_requirements: [],
   },
   digest: "sha256:delta",
 };
@@ -136,6 +137,7 @@ export const quietDelta: PluginUpdateDelta = {
     permissions: [],
     binaries: [],
     plugins: [],
+    external_requirements: [],
   },
   digest: "sha256:quiet",
 };

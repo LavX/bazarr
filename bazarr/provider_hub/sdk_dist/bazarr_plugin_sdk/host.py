@@ -3,14 +3,14 @@
 Wraps :meth:`~bazarr_plugin_sdk.context.PluginContext.host_call` and
 :meth:`~bazarr_plugin_sdk.context.PluginContext.host_call_sync` with typed
 sub-clients for ``host.media.v1``, ``host.subtitles.v1``,
-``host.ai_transform.v1``, ``host.plugins.v1``, and ``host.jobs.v1``.
-Standard library only and Python 3.10 compatible.
+``host.ai_transform.v1``, ``host.plugins.v1``, ``host.jobs.v1``, and
+``host.events.v1``. Standard library only and Python 3.10 compatible.
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from typing import Any, TypedDict
+from typing import Any, TypedDict, cast
 
 from .context import PluginContext
 
@@ -19,35 +19,48 @@ HOST_SUBTITLES = "host.subtitles.v1"
 HOST_AI_TRANSFORM = "host.ai_transform.v1"
 HOST_PLUGINS = "host.plugins.v1"
 HOST_JOBS = "host.jobs.v1"
+HOST_EVENTS = "host.events.v1"
 
 
-class MediaTarget(TypedDict, total=False):
+class _MediaTargetRequired(TypedDict):
     media_type: str
     id: int
+
+
+class MediaTarget(_MediaTargetRequired, total=False):
     arr_instance_id: int | None
     arr_instance_key: str | None
 
 
-class SubtitleRef(TypedDict, total=False):
+class _SubtitleRefRequired(TypedDict):
     language: str
+
+
+class SubtitleRef(_SubtitleRefRequired, total=False):
     hi: bool
     forced: bool
     file_version: str | None
 
 
-class SubtitleDescriptor(TypedDict, total=False):
+class _SubtitleDescriptorRequired(TypedDict):
     language: str
     hi: bool
     forced: bool
-    embedded: bool
     format: str
+
+
+class SubtitleDescriptor(_SubtitleDescriptorRequired, total=False):
+    embedded: bool
     file_version: str | None
     combined: bool
 
 
-class MediaItem(TypedDict, total=False):
+class _MediaItemRequired(TypedDict):
     target: MediaTarget
     title: str
+
+
+class MediaItem(_MediaItemRequired, total=False):
     year: int | None
     profile_id: int | None
     has_file: bool
@@ -57,16 +70,31 @@ class MediaItem(TypedDict, total=False):
     missing_subtitles: list[str]
 
 
+class ResolveInstanceResult(TypedDict):
+    arr_instance_id: int | None
+
+
+class MediaItemResult(TypedDict):
+    item: MediaItem
+
+
+class MediaListResult(TypedDict):
+    items: list[MediaItem]
+
+
 class SearchContext(TypedDict, total=False):
     is_upgrade: bool
     profile_id: int | None
     pinned_workflow_id: str | None
 
 
-class PluginAction(TypedDict, total=False):
-    plugin_id: str
+class _PluginActionRequired(TypedDict):
     id: str
     label: str
+
+
+class PluginAction(_PluginActionRequired, total=False):
+    plugin_id: str
     description: str
     op: str
     media_types: list[str]
@@ -77,38 +105,53 @@ class PluginAction(TypedDict, total=False):
     profiles: list[dict[str, str]]
 
 
-class PluginTaskSchedule(TypedDict, total=False):
+class _PluginTaskScheduleRequired(TypedDict):
     type: str
+
+
+class PluginTaskSchedule(_PluginTaskScheduleRequired, total=False):
     minutes: int
     hours: int
     days: int
     expression: str
 
 
-class PluginTask(TypedDict, total=False):
-    plugin_id: str
+class _PluginTaskRequired(TypedDict):
     id: str
     name: str
     schedule: PluginTaskSchedule
 
 
-class PluginEventSubscription(TypedDict, total=False):
+class PluginTask(_PluginTaskRequired, total=False):
+    plugin_id: str
+
+
+class _PluginEventSubscriptionRequired(TypedDict):
     event: str
+
+
+class PluginEventSubscription(_PluginEventSubscriptionRequired, total=False):
     priority: int
 
 
-class PluginWebhook(TypedDict, total=False):
-    plugin_id: str
+class _PluginWebhookRequired(TypedDict):
     id: str
+
+
+class PluginWebhook(_PluginWebhookRequired, total=False):
+    plugin_id: str
     enabled: bool
     require_signature: bool
     secret_field: str
     rate_limit_per_minute: int
 
 
-class SelectableOption(TypedDict, total=False):
-    plugin_id: str
+class _SelectableOptionRequired(TypedDict):
     id: str
+
+
+class SelectableOption(_SelectableOptionRequired, total=False):
+    plugin_id: str
     label: str
     description: str
 
@@ -122,42 +165,71 @@ class Contributions(TypedDict, total=False):
     selectable_options: dict[str, list[SelectableOption]]
 
 
-class ValidateResult(TypedDict, total=False):
+class _ValidateResultRequired(TypedDict):
     valid: bool
+
+
+class ValidateResult(_ValidateResultRequired, total=False):
     errors: list[str] | dict[str, str]
     contributions: Contributions | None
     message: str
 
 
-class ProgressData(TypedDict, total=False):
+class ProgressData(TypedDict):
     done: int
     total: int
 
 
-class WriteSubtitleResult(TypedDict, total=False):
+class _ReadSubtitleResultRequired(TypedDict):
+    format: str
+    language: str
+    hi: bool
+    forced: bool
+
+
+class ReadSubtitleResult(_ReadSubtitleResultRequired, total=False):
+    content_b64: str
+    content_file: str
+    content: str
     file_version: str | None
+
+
+class _WriteSubtitleResultRequired(TypedDict):
     language: str
     hi: bool
     forced: bool
     format: str
 
 
-class TranscribeResult(TypedDict, total=False):
-    content_b64: str
-    content_file: str
+class WriteSubtitleResult(_WriteSubtitleResultRequired, total=False):
+    file_version: str | None
+
+
+class _TranscribeResultRequired(TypedDict):
     format: str
     language: str
 
 
-class TranslateResult(TypedDict, total=False):
+class TranscribeResult(_TranscribeResultRequired, total=False):
     content_b64: str
     content_file: str
+
+
+class _TranslateResultRequired(TypedDict):
     format: str
     language: str
 
 
-class SearchSubtitleResult(TypedDict, total=False):
+class TranslateResult(_TranslateResultRequired, total=False):
+    content_b64: str
+    content_file: str
+
+
+class _SearchSubtitleResultRequired(TypedDict):
     found: bool
+
+
+class SearchSubtitleResult(_SearchSubtitleResultRequired, total=False):
     content_b64: str
     content_file: str
     format: str
@@ -165,37 +237,58 @@ class SearchSubtitleResult(TypedDict, total=False):
     score: float
 
 
-class AiTransformResult(TypedDict, total=False):
+class _AiTransformResultRequired(TypedDict):
     model: str
+
+
+class AiTransformResult(_AiTransformResultRequired, total=False):
     partial_error: Any
     lines: list[str]
     result_file: str
 
 
-class PluginCatalog(TypedDict, total=False):
+class PluginCatalog(TypedDict):
     plugins: list[dict[str, Any]]
     builtin_tools: list[str]
     regular_providers: list[str]
 
 
-class QueuedJobResult(TypedDict, total=False):
+class PluginListResult(TypedDict):
+    plugins: list[dict[str, Any]]
+
+
+class _QueuedJobResultRequired(TypedDict):
     job_id: int | None
+
+
+class QueuedJobResult(_QueuedJobResultRequired, total=False):
     session: str
 
 
-class JobStatusResult(TypedDict, total=False):
+class JobStatusResult(TypedDict):
     job_id: int
     status: str
 
 
-class WebhookRequest(TypedDict, total=False):
+class EmitEventResult(TypedDict):
+    event: str
+    queued: int
+
+
+class _WebhookRequestRequired(TypedDict):
     hook_id: str
     body: dict[str, Any]
+
+
+class WebhookRequest(_WebhookRequestRequired, total=False):
     body_sha256: str
 
 
-class WebhookResponse(TypedDict, total=False):
+class _WebhookResponseRequired(TypedDict):
     status: int
+
+
+class WebhookResponse(_WebhookResponseRequired, total=False):
     body: Any
 
 
@@ -220,14 +313,14 @@ class MediaClient:
         arr_instance_id: int | None = None,
         arr_instance_key: str | None = None,
         timeout: float | None = None,
-    ) -> dict[str, Any]:
+    ) -> ResolveInstanceResult:
         params = _payload(
             "resolve_instance",
             media_type=media_type,
             arr_instance_id=arr_instance_id,
             arr_instance_key=arr_instance_key,
         )
-        return await self._ctx.host_call(HOST_MEDIA, params, timeout=timeout)
+        return cast(ResolveInstanceResult, cast(object, await self._ctx.host_call(HOST_MEDIA, params, timeout=timeout)))
 
     def resolve_instance_sync(
         self,
@@ -236,20 +329,20 @@ class MediaClient:
         arr_instance_id: int | None = None,
         arr_instance_key: str | None = None,
         timeout: float | None = None,
-    ) -> dict[str, Any]:
+    ) -> ResolveInstanceResult:
         params = _payload(
             "resolve_instance",
             media_type=media_type,
             arr_instance_id=arr_instance_id,
             arr_instance_key=arr_instance_key,
         )
-        return self._ctx.host_call_sync(HOST_MEDIA, params, timeout=timeout)
+        return cast(ResolveInstanceResult, cast(object, self._ctx.host_call_sync(HOST_MEDIA, params, timeout=timeout)))
 
-    async def get_item(self, target: MediaTarget | Mapping[str, Any], *, timeout: float | None = None) -> dict[str, Any]:
-        return await self._ctx.host_call(HOST_MEDIA, _payload("get_item", target=dict(target)), timeout=timeout)
+    async def get_item(self, target: MediaTarget | Mapping[str, Any], *, timeout: float | None = None) -> MediaItemResult:
+        return cast(MediaItemResult, cast(object, await self._ctx.host_call(HOST_MEDIA, _payload("get_item", target=dict(target)), timeout=timeout)))
 
-    def get_item_sync(self, target: MediaTarget | Mapping[str, Any], *, timeout: float | None = None) -> dict[str, Any]:
-        return self._ctx.host_call_sync(HOST_MEDIA, _payload("get_item", target=dict(target)), timeout=timeout)
+    def get_item_sync(self, target: MediaTarget | Mapping[str, Any], *, timeout: float | None = None) -> MediaItemResult:
+        return cast(MediaItemResult, cast(object, self._ctx.host_call_sync(HOST_MEDIA, _payload("get_item", target=dict(target)), timeout=timeout)))
 
     async def list_items(
         self,
@@ -260,7 +353,7 @@ class MediaClient:
         profile_ids: Sequence[int] | None = None,
         missing_only: bool | None = None,
         timeout: float | None = None,
-    ) -> dict[str, Any]:
+    ) -> MediaListResult:
         params = _payload(
             "list_items",
             media_types=list(media_types) if media_types is not None else None,
@@ -269,7 +362,7 @@ class MediaClient:
             profile_ids=list(profile_ids) if profile_ids is not None else None,
             missing_only=missing_only,
         )
-        return await self._ctx.host_call(HOST_MEDIA, params, timeout=timeout)
+        return cast(MediaListResult, cast(object, await self._ctx.host_call(HOST_MEDIA, params, timeout=timeout)))
 
     def list_items_sync(
         self,
@@ -280,7 +373,7 @@ class MediaClient:
         profile_ids: Sequence[int] | None = None,
         missing_only: bool | None = None,
         timeout: float | None = None,
-    ) -> dict[str, Any]:
+    ) -> MediaListResult:
         params = _payload(
             "list_items",
             media_types=list(media_types) if media_types is not None else None,
@@ -289,7 +382,7 @@ class MediaClient:
             profile_ids=list(profile_ids) if profile_ids is not None else None,
             missing_only=missing_only,
         )
-        return self._ctx.host_call_sync(HOST_MEDIA, params, timeout=timeout)
+        return cast(MediaListResult, cast(object, self._ctx.host_call_sync(HOST_MEDIA, params, timeout=timeout)))
 
 
 class SubtitlesClient:
@@ -304,9 +397,9 @@ class SubtitlesClient:
         subtitle_ref: SubtitleRef | Mapping[str, Any],
         *,
         timeout: float | None = None,
-    ) -> dict[str, Any]:
+    ) -> ReadSubtitleResult:
         params = _payload("read", target=dict(target), subtitle_ref=dict(subtitle_ref))
-        return await self._ctx.host_call(HOST_SUBTITLES, params, timeout=timeout)
+        return cast(ReadSubtitleResult, cast(object, await self._ctx.host_call(HOST_SUBTITLES, params, timeout=timeout)))
 
     def read_sync(
         self,
@@ -314,9 +407,9 @@ class SubtitlesClient:
         subtitle_ref: SubtitleRef | Mapping[str, Any],
         *,
         timeout: float | None = None,
-    ) -> dict[str, Any]:
+    ) -> ReadSubtitleResult:
         params = _payload("read", target=dict(target), subtitle_ref=dict(subtitle_ref))
-        return self._ctx.host_call_sync(HOST_SUBTITLES, params, timeout=timeout)
+        return cast(ReadSubtitleResult, cast(object, self._ctx.host_call_sync(HOST_SUBTITLES, params, timeout=timeout)))
 
     @staticmethod
     def _write_params(
@@ -385,7 +478,7 @@ class SubtitlesClient:
             output_mode=output_mode,
             output_suffix=output_suffix,
         )
-        return await self._ctx.host_call(HOST_SUBTITLES, params, timeout=timeout)  # type: ignore[return-value]
+        return cast(WriteSubtitleResult, cast(object, await self._ctx.host_call(HOST_SUBTITLES, params, timeout=timeout)))
 
     def write_sync(
         self,
@@ -420,7 +513,7 @@ class SubtitlesClient:
             output_mode=output_mode,
             output_suffix=output_suffix,
         )
-        return self._ctx.host_call_sync(HOST_SUBTITLES, params, timeout=timeout)  # type: ignore[return-value]
+        return cast(WriteSubtitleResult, cast(object, self._ctx.host_call_sync(HOST_SUBTITLES, params, timeout=timeout)))
 
     async def transcribe(
         self,
@@ -436,7 +529,7 @@ class SubtitlesClient:
             target_language=target_language,
             params=dict(params) if params is not None else None,
         )
-        return await self._ctx.host_call(HOST_SUBTITLES, body, timeout=timeout)  # type: ignore[return-value]
+        return cast(TranscribeResult, cast(object, await self._ctx.host_call(HOST_SUBTITLES, body, timeout=timeout)))
 
     def transcribe_sync(
         self,
@@ -452,7 +545,7 @@ class SubtitlesClient:
             target_language=target_language,
             params=dict(params) if params is not None else None,
         )
-        return self._ctx.host_call_sync(HOST_SUBTITLES, body, timeout=timeout)  # type: ignore[return-value]
+        return cast(TranscribeResult, cast(object, self._ctx.host_call_sync(HOST_SUBTITLES, body, timeout=timeout)))
 
     async def translate(
         self,
@@ -478,7 +571,7 @@ class SubtitlesClient:
             source_language=source_language,
             connection_id=connection_id,
         )
-        return await self._ctx.host_call(HOST_SUBTITLES, body, timeout=timeout)  # type: ignore[return-value]
+        return cast(TranslateResult, cast(object, await self._ctx.host_call(HOST_SUBTITLES, body, timeout=timeout)))
 
     def translate_sync(
         self,
@@ -504,7 +597,7 @@ class SubtitlesClient:
             source_language=source_language,
             connection_id=connection_id,
         )
-        return self._ctx.host_call_sync(HOST_SUBTITLES, body, timeout=timeout)  # type: ignore[return-value]
+        return cast(TranslateResult, cast(object, self._ctx.host_call_sync(HOST_SUBTITLES, body, timeout=timeout)))
 
     async def run_tool(
         self,
@@ -586,7 +679,7 @@ class SubtitlesClient:
             providers=list(providers) if providers is not None else None,
             min_score=min_score,
         )
-        return await self._ctx.host_call(HOST_SUBTITLES, body, timeout=timeout)  # type: ignore[return-value]
+        return cast(SearchSubtitleResult, cast(object, await self._ctx.host_call(HOST_SUBTITLES, body, timeout=timeout)))
 
     def search_sync(
         self,
@@ -608,7 +701,7 @@ class SubtitlesClient:
             providers=list(providers) if providers is not None else None,
             min_score=min_score,
         )
-        return self._ctx.host_call_sync(HOST_SUBTITLES, body, timeout=timeout)  # type: ignore[return-value]
+        return cast(SearchSubtitleResult, cast(object, self._ctx.host_call_sync(HOST_SUBTITLES, body, timeout=timeout)))
 
 
 class AiTransformClient:
@@ -659,7 +752,7 @@ class AiTransformClient:
             overlap_context=overlap_context,
             media=dict(media) if media is not None else None,
         )
-        return await self._ctx.host_call(HOST_AI_TRANSFORM, body, timeout=timeout)  # type: ignore[return-value]
+        return cast(AiTransformResult, cast(object, await self._ctx.host_call(HOST_AI_TRANSFORM, body, timeout=timeout)))
 
     def transform_lines_sync(
         self,
@@ -687,7 +780,7 @@ class AiTransformClient:
             overlap_context=overlap_context,
             media=dict(media) if media is not None else None,
         )
-        return self._ctx.host_call_sync(HOST_AI_TRANSFORM, body, timeout=timeout)  # type: ignore[return-value]
+        return cast(AiTransformResult, cast(object, self._ctx.host_call_sync(HOST_AI_TRANSFORM, body, timeout=timeout)))
 
 
 class PluginsClient:
@@ -697,10 +790,10 @@ class PluginsClient:
         self._ctx = ctx
 
     async def catalog(self, *, timeout: float | None = None) -> PluginCatalog:
-        return await self._ctx.host_call(HOST_PLUGINS, _payload("catalog"), timeout=timeout)  # type: ignore[return-value]
+        return cast(PluginCatalog, cast(object, await self._ctx.host_call(HOST_PLUGINS, _payload("catalog"), timeout=timeout)))
 
     def catalog_sync(self, *, timeout: float | None = None) -> PluginCatalog:
-        return self._ctx.host_call_sync(HOST_PLUGINS, _payload("catalog"), timeout=timeout)  # type: ignore[return-value]
+        return cast(PluginCatalog, cast(object, self._ctx.host_call_sync(HOST_PLUGINS, _payload("catalog"), timeout=timeout)))
 
     async def list(
         self,
@@ -708,10 +801,10 @@ class PluginsClient:
         kind: str | None = None,
         provides: str | None = None,
         timeout: float | None = None,
-    ) -> dict[str, Any]:
-        return await self._ctx.host_call(
+    ) -> PluginListResult:
+        return cast(PluginListResult, cast(object, await self._ctx.host_call(
             HOST_PLUGINS, _payload("list", kind=kind, provides=provides), timeout=timeout
-        )
+        )))
 
     def list_sync(
         self,
@@ -719,8 +812,8 @@ class PluginsClient:
         kind: str | None = None,
         provides: str | None = None,
         timeout: float | None = None,
-    ) -> dict[str, Any]:
-        return self._ctx.host_call_sync(HOST_PLUGINS, _payload("list", kind=kind, provides=provides), timeout=timeout)
+    ) -> PluginListResult:
+        return cast(PluginListResult, cast(object, self._ctx.host_call_sync(HOST_PLUGINS, _payload("list", kind=kind, provides=provides), timeout=timeout)))
 
     async def call(
         self,
@@ -777,7 +870,7 @@ class JobsClient:
             request=dict(request) if request is not None else None,
             job_name=job_name,
         )
-        return await self._ctx.host_call(HOST_JOBS, body, timeout=timeout)  # type: ignore[return-value]
+        return cast(QueuedJobResult, cast(object, await self._ctx.host_call(HOST_JOBS, body, timeout=timeout)))
 
     def enqueue_sync(
         self,
@@ -793,13 +886,48 @@ class JobsClient:
             request=dict(request) if request is not None else None,
             job_name=job_name,
         )
-        return self._ctx.host_call_sync(HOST_JOBS, body, timeout=timeout)  # type: ignore[return-value]
+        return cast(QueuedJobResult, cast(object, self._ctx.host_call_sync(HOST_JOBS, body, timeout=timeout)))
 
     async def status(self, job_id: int, *, timeout: float | None = None) -> JobStatusResult:
-        return await self._ctx.host_call(HOST_JOBS, _payload("status", job_id=job_id), timeout=timeout)  # type: ignore[return-value]
+        return cast(JobStatusResult, cast(object, await self._ctx.host_call(HOST_JOBS, _payload("status", job_id=job_id), timeout=timeout)))
 
     def status_sync(self, job_id: int, *, timeout: float | None = None) -> JobStatusResult:
-        return self._ctx.host_call_sync(HOST_JOBS, _payload("status", job_id=job_id), timeout=timeout)  # type: ignore[return-value]
+        return cast(JobStatusResult, cast(object, self._ctx.host_call_sync(HOST_JOBS, _payload("status", job_id=job_id), timeout=timeout)))
+
+
+class EventsClient:
+    """Sub-client for ``host.events.v1``."""
+
+    def __init__(self, ctx: PluginContext) -> None:
+        self._ctx = ctx
+
+    @staticmethod
+    def _emit_params(event: str, payload: Mapping[str, Any] | None) -> dict[str, Any]:
+        if not isinstance(event, str) or not event:
+            raise ValueError("event must be a non-empty string")
+        if payload is not None and not isinstance(payload, Mapping):
+            raise TypeError("payload must be a mapping")
+        return {"op": "emit", "event": event, "payload": dict(payload) if payload is not None else {}}
+
+    async def emit(
+        self,
+        event: str,
+        payload: Mapping[str, Any] | None = None,
+        *,
+        timeout: float | None = None,
+    ) -> EmitEventResult:
+        """Emit a namespaced custom event; the host prefixes ``plugin.<plugin_id>.``."""
+        return cast(EmitEventResult, cast(object, await self._ctx.host_call(HOST_EVENTS, self._emit_params(event, payload), timeout=timeout)))
+
+    def emit_sync(
+        self,
+        event: str,
+        payload: Mapping[str, Any] | None = None,
+        *,
+        timeout: float | None = None,
+    ) -> EmitEventResult:
+        """Blocking form of :meth:`emit`."""
+        return cast(EmitEventResult, cast(object, self._ctx.host_call_sync(HOST_EVENTS, self._emit_params(event, payload), timeout=timeout)))
 
 
 class HostClient:
@@ -811,10 +939,12 @@ class HostClient:
         self.ai_transform = AiTransformClient(ctx)
         self.plugins = PluginsClient(ctx)
         self.jobs = JobsClient(ctx)
+        self.events = EventsClient(ctx)
 
 
 __all__ = [
     "HOST_AI_TRANSFORM",
+    "HOST_EVENTS",
     "HOST_JOBS",
     "HOST_MEDIA",
     "HOST_PLUGINS",
@@ -822,21 +952,28 @@ __all__ = [
     "AiTransformClient",
     "AiTransformResult",
     "Contributions",
+    "EmitEventResult",
+    "EventsClient",
     "HostClient",
     "JobStatusResult",
     "JobsClient",
     "MediaClient",
     "MediaItem",
+    "MediaItemResult",
+    "MediaListResult",
     "MediaTarget",
     "PluginAction",
     "PluginCatalog",
     "PluginEventSubscription",
+    "PluginListResult",
     "PluginTask",
     "PluginTaskSchedule",
     "PluginWebhook",
     "PluginsClient",
     "ProgressData",
     "QueuedJobResult",
+    "ReadSubtitleResult",
+    "ResolveInstanceResult",
     "SearchContext",
     "SearchSubtitleResult",
     "SelectableOption",

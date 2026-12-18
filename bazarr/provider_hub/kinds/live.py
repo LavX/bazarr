@@ -386,6 +386,14 @@ class LiveWorkerKind(Kind):
         attention = self._migrate_settings_if_needed(
             plugin_id, previous_manifest, manifest
         )
+        if isinstance(previous_manifest, Mapping):
+            prev_version = str(previous_manifest.get("version") or "").strip()
+            if prev_version:
+                plugin_host.invoke_lifecycle_hook(
+                    plugin_id, "on_upgrade", from_version=prev_version
+                )
+        else:
+            plugin_host.invoke_lifecycle_hook(plugin_id, "on_install")
         _refresh_contributions(plugin_id)
         _emit_settings_update(self.noun)
         return attention
@@ -407,6 +415,7 @@ class LiveWorkerKind(Kind):
     def on_removed(self, plugin_id: str) -> bool:
         from .. import plugin_host
 
+        plugin_host.invoke_lifecycle_hook(plugin_id, "on_uninstall")
         plugin_host.plugin_changed(plugin_id)
         return True
 
@@ -460,6 +469,19 @@ class LiveWorkerKind(Kind):
             _refresh_contributions(plugin_id, async_scheduler=True)
         _emit_settings_update(self.noun)
         return True
+
+    def on_enabled_changed(
+        self,
+        plugin_id: str,
+        enabled: bool,
+        *,
+        row: Mapping[str, Any] | None = None,
+    ) -> None:
+        from .. import plugin_host
+
+        plugin_host.invoke_lifecycle_hook(
+            plugin_id, "on_enable" if enabled else "on_disable", row=row
+        )
 
     def smoke_test(
         self,

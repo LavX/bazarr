@@ -1778,3 +1778,68 @@ def test_oci_and_archive_permissions_stay_declared_in_summary_and_update_delta(
         {"name": "data_dir", "mark": "declared"},
         {"name": "network", "mark": "declared"},
     ]
+
+
+def test_update_delta_requires_consent_for_added_external_requirements(
+    world, monkeypatch
+):
+    from provider_hub import service
+    from provider_hub.consent import delta_text
+
+    old = _plugin("addon", "1.0.0", requires=["host.media.v1"])
+    same = _plugin("addon", "1.1.0", requires=["host.media.v1"])
+    _update_world(world, old, same)
+    unchanged = _delta()
+    assert unchanged["needs_consent"] is False
+    assert unchanged["added"]["external_requirements"] == []
+
+    # Self-provided capabilities do not count as new external requirements.
+    self_provided = _plugin(
+        "addon",
+        "1.1.0",
+        requires=["host.media.v1", "addon.self.v1"],
+        provides=["addon.self.v1"],
+    )
+    _update_world(world, old, self_provided)
+    assert _delta()["needs_consent"] is False
+    assert _delta()["added"]["external_requirements"] == []
+
+    # Adding a host capability or non-host requirement triggers consent and updates digest.
+    added_manifest = _plugin(
+        "addon",
+        "1.1.0",
+        requires=["host.media.v1", "llm.openai.v1", "host.events.v1"],
+    )
+    _update_world(world, old, added_manifest)
+    delta = _delta()
+    assert delta["needs_consent"] is True
+    assert delta["added"]["external_requirements"] == [
+        "host.events.v1",
+        "llm.openai.v1",
+    ]
+    assert delta["digest"] != unchanged["digest"]
+    text = delta_text(delta)
+    assert "host.events.v1" in text and "llm.openai.v1" in text
+
+    different_manifest = _plugin(
+        "addon",
+        "1.1.0",
+        requires=["host.media.v1", "host.jobs.v1"],
+    )
+    _update_world(world, old, different_manifest)
+    assert _delta()["digest"] != delta["digest"]
+
+    _update_world(world, old, added_manifest)
+    staged = []
+    monkeypatch.setattr(
+        service,
+        "stage_install",
+        lambda manifest, **kwargs: (
+            staged.append(manifest["version"]) or {"state": "staged"}
+        ),
+    )
+    refused = service.apply_update("addon")
+    assert staged == []
+    assert "host.events.v1" in refused["last_error"]
+    service.apply_update("addon", consent_digest=delta["digest"])
+    assert staged == ["1.1.0"]

@@ -2,8 +2,28 @@
 
 A plugin raises :class:`PluginError` with one of the codes below. The host
 reads the code to decide what to do next (ask the user to sign in, wait and
-retry, fail over to another connection, give up), so a plugin should pick the
-code that names the cause and keep the message for people.
+retry, fail over to another connection, surface an HTTP status, or give up),
+so a plugin should pick the code that names the cause and keep the message
+for people.
+
+Codes and typical host HTTP status mapping:
+
+* ``invalid_config`` (400): invalid or missing plugin settings or request values.
+* ``auth_required`` (401): missing, expired, or rejected credentials.
+* ``budget_exceeded`` (402): a configured spending or budget cap was reached.
+* ``denied`` (403): the host or capability policy refused the operation.
+* ``not_found`` (404): the requested media item, subtitle, plugin, or job does not exist.
+* ``conflict`` (409): state or optimistic file version no longer matches.
+* ``rate_limited`` (429, retryable): upstream or host rate limit reached.
+* ``cancelled`` (499): the host cancelled the request.
+* ``not_configured`` (503): a required backend, connection, or external service is not configured.
+* ``dependency_unavailable`` (503, retryable): an upstream service or companion is temporarily unavailable.
+* ``timeout`` (504): the operation or host call exceeded its deadline.
+* ``quota_exhausted``: upstream quota or account allowance is exhausted.
+* ``declined``: the plugin intentionally declined the request (see ``REASON_*``).
+* ``partial``: the request completed only part of the work.
+* ``sandbox_blocked``: raised by the host side when the sandbox refused a connection.
+* ``internal``: unexpected or unmapped failure.
 """
 
 from __future__ import annotations
@@ -18,6 +38,7 @@ INVALID_CONFIG = "invalid_config"
 RATE_LIMITED = "rate_limited"
 QUOTA_EXHAUSTED = "quota_exhausted"
 DEPENDENCY_UNAVAILABLE = "dependency_unavailable"
+NOT_CONFIGURED = "not_configured"
 DECLINED = "declined"
 CANCELLED = "cancelled"
 PARTIAL = "partial"
@@ -37,6 +58,7 @@ ERROR_CODES = frozenset(
         RATE_LIMITED,
         QUOTA_EXHAUSTED,
         DEPENDENCY_UNAVAILABLE,
+        NOT_CONFIGURED,
         DECLINED,
         CANCELLED,
         PARTIAL,
@@ -141,12 +163,15 @@ class PluginError(OperationError):
             reason = reason if isinstance(reason, str) else (code if isinstance(code, str) else None)
             message = f"{code}: {message}" if message else str(code)
             code = INTERNAL
-        field_errors = data.get("field_errors")
+        raw_field_errors = data.get("field_errors")
+        clean_field_errors = (
+            {str(k): str(v) for k, v in raw_field_errors.items()} if isinstance(raw_field_errors, Mapping) else None
+        )
         error = cls(
             code,
             message if isinstance(message, str) else "",
             retry_after=data.get("retry_after"),
-            field_errors=field_errors if isinstance(field_errors, Mapping) else None,
+            field_errors=clean_field_errors,
             reason=reason if isinstance(reason, str) else None,
         )
         detail = data.get("traceback")
@@ -166,6 +191,7 @@ __all__ = [
     "ERROR_CODES",
     "INTERNAL",
     "INVALID_CONFIG",
+    "NOT_CONFIGURED",
     "NOT_FOUND",
     "PARTIAL",
     "QUOTA_EXHAUSTED",

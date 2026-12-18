@@ -15,28 +15,41 @@ runner executes on a worker thread.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import math
 import os
+import sys
 import threading
 import time
 
+from collections.abc import Iterable, Mapping, Sequence
 from functools import partial
 from pathlib import Path
-from typing import Any, Callable, Mapping, Sequence, TypeVar
+from typing import Any, Callable, TypeVar
 
 from ._protocol.worker_channel import HostCallFailed, Operation, OperationCancelled
 from ._grace import Grace
 from ._scrub import channel_secrets, scrub
-from .errors import CANCELLED, ERROR_CODES, INTERNAL, INVALID_CONFIG, TIMEOUT, PluginError
+from .errors import (
+    CANCELLED,
+    DENIED,
+    DEPENDENCY_UNAVAILABLE,
+    ERROR_CODES,
+    INTERNAL,
+    INVALID_CONFIG,
+    TIMEOUT,
+    PluginError,
+)
 from .spillover import SpilloverError, pack_fields, unpack_fields
 
 T = TypeVar("T")
 
-# Where the launcher puts a plugin's folders. The host sets these in the worker's environment.
+# Where the launcher puts a plugin's folders and granted host calls. The host sets these in the worker's environment.
 ENV_DATA_DIR = "BAZARR_PLUGIN_DATA_DIR"
 ENV_TEMP_DIR = "BAZARR_PLUGIN_TEMP_DIR"
 ENV_ARTIFACTS_DIR = "BAZARR_PLUGIN_ARTIFACTS_DIR"
+ENV_HOST_CALLS = "BAZARR_HOST_CALLS"
 
 # Progress reports closer together than this are dropped, except the final one.
 PROGRESS_MIN_INTERVAL = 0.1
@@ -46,10 +59,43 @@ HOST_CALL_TIMEOUT = 60.0
 # Keep every computed wait safely inside the platform's Event.wait ceiling.
 _MAX_HOST_CALL_TIMEOUT = threading.TIMEOUT_MAX / 2.0
 
+# Host-call wire codes outside ERROR_CODES that map cleanly to canonical SDK error codes
+# (preserving the original code in PluginError.reason) so rethrown failures keep their HTTP status.
+_HOST_CALL_ERROR_MAP: dict[str, str] = {
+    "unavailable": DEPENDENCY_UNAVAILABLE,
+    "invalid": INVALID_CONFIG,
+    "invalid_request": INVALID_CONFIG,
+    "unauthorized": DENIED,
+    "forbidden": DENIED,
+}
+
 
 def _env_path(name: str) -> Path | None:
     value = os.environ.get(name)
     return Path(value) if value else None
+
+
+def _default_sdk_version() -> str:
+    pkg = sys.modules.get(__package__ or "bazarr_plugin_sdk")
+    version = getattr(pkg, "__version__", None)
+    return version if isinstance(version, str) else ""
+
+
+def parse_host_calls_env(raw: str | None = None) -> frozenset[str]:
+    """Parse ``BAZARR_HOST_CALLS`` (a JSON array of capability names) into a frozenset.
+
+    Returns an empty frozenset when the variable is unset, empty, or malformed.
+    """
+    text = os.environ.get(ENV_HOST_CALLS) if raw is None else raw
+    if not text:
+        return frozenset()
+    try:
+        parsed = json.loads(text)
+    except (TypeError, ValueError):
+        return frozenset()
+    if not isinstance(parsed, list):
+        return frozenset()
+    return frozenset(item for item in parsed if isinstance(item, str) and item)
 
 
 class PluginContext:
@@ -64,6 +110,8 @@ class PluginContext:
         budget: float | None = None,
         logger: logging.Logger | None = None,
         grace: Grace | None = None,
+        granted_capabilities: Iterable[str] | None = None,
+        sdk_version: str | None = None,
     ) -> None:
         # The wire-level operation. Not part of the plugin API.
         self._operation = operation
@@ -80,11 +128,21 @@ class PluginContext:
         self.data_dir = _env_path(ENV_DATA_DIR)
         self.temp_dir = _env_path(ENV_TEMP_DIR)
         self.artifacts_dir = _env_path(ENV_ARTIFACTS_DIR)
+        self.granted_capabilities: frozenset[str] = (
+            frozenset()
+            if granted_capabilities is None
+            else frozenset(cap for cap in granted_capabilities if isinstance(cap, str) and cap)
+        )
+        self.sdk_version: str = _default_sdk_version() if sdk_version is None else sdk_version
         self.logger = logger or logging.getLogger("bazarr_plugin_sdk.plugin")
         # Set when the host cancels this request. For ``async def`` methods only;
         # plain methods read ``is_cancelled``.
         self.cancelled = asyncio.Event()
         self._last_progress = 0.0
+
+    def has_capability(self, name: str) -> bool:
+        """Return True when the host granted ``name`` to this worker."""
+        return isinstance(name, str) and name in self.granted_capabilities
 
     # cancel
 
@@ -262,8 +320,12 @@ class PluginContext:
         except OperationCancelled:
             raise PluginError(CANCELLED, "the host cancelled this request") from None
         except HostCallFailed as failure:
-            code = failure.code if failure.code in ERROR_CODES else INTERNAL
-            reason = None if code == failure.code else failure.code
+            if failure.code in ERROR_CODES:
+                code = failure.code
+                reason = None
+            else:
+                code = _HOST_CALL_ERROR_MAP.get(failure.code, INTERNAL)
+                reason = failure.code
             raise PluginError(code, failure.message, reason=reason) from None
         if isinstance(reply, Mapping):
             try:
@@ -338,4 +400,13 @@ def _operation_deadline(operation: Any) -> float | None:
     return time.monotonic() + max(0.0, float(deadline_ms) / 1000.0)
 
 
-__all__ = ["ENV_ARTIFACTS_DIR", "ENV_DATA_DIR", "ENV_TEMP_DIR", "HOST_CALL_TIMEOUT", "PROGRESS_MIN_INTERVAL", "PluginContext"]
+__all__ = [
+    "ENV_ARTIFACTS_DIR",
+    "ENV_DATA_DIR",
+    "ENV_HOST_CALLS",
+    "ENV_TEMP_DIR",
+    "HOST_CALL_TIMEOUT",
+    "PROGRESS_MIN_INTERVAL",
+    "PluginContext",
+    "parse_host_calls_env",
+]

@@ -86,7 +86,7 @@ def _call_subscriber(
         logger.warning(
             "Plugin %s failed handling event %s: %s",
             plugin_id,
-            event_payload.get("type"),
+            event_payload.get("type") or event_payload.get("event"),
             exc.message,
         )
     except JobCancelled:
@@ -95,7 +95,7 @@ def _call_subscriber(
         logger.warning(
             "Plugin %s raised while handling event %s",
             plugin_id,
-            event_payload.get("type"),
+            event_payload.get("type") or event_payload.get("event"),
             exc_info=True,
         )
     return True
@@ -113,6 +113,43 @@ def _deliver_event_job(
     for plugin_id in plugin_ids:
         if not _call_subscriber(plugin_id, event_obj, job_id=job_id):
             raise JobCancelled("Cancelled", job_id=job_id)
+
+
+def _deliver_custom_event_job(
+    event_name: str,
+    source_plugin: str,
+    payload: dict[str, Any],
+    plugin_ids: list[str],
+    call_stack: Sequence[str] = (),
+    depth: int = 1,
+    job_id: int | None = None,
+) -> None:
+    from app.jobs_queue import JobCancelled
+    from .. import host_ops
+
+    restored: list[str] = [
+        str(item) for item in call_stack if isinstance(item, str) and item
+    ]
+    if source_plugin and source_plugin not in restored:
+        restored.append(source_plugin)
+    target_depth = (
+        max(1, depth) if isinstance(depth, int) and not isinstance(depth, bool) else 1
+    )
+    while len(restored) < target_depth:
+        restored.append(f"__event_depth_{len(restored)}")
+    event_obj = {
+        "event": event_name,
+        "type": event_name,
+        "source_plugin": source_plugin,
+        "payload": payload,
+    }
+    token = host_ops._ACTIVE_CALL_STACK.set(tuple(restored))
+    try:
+        for plugin_id in plugin_ids:
+            if not _call_subscriber(plugin_id, event_obj, job_id=job_id):
+                raise JobCancelled("Cancelled", job_id=job_id)
+    finally:
+        host_ops._ACTIVE_CALL_STACK.reset(token)
 
 
 def _deliver_post_download_job(
@@ -231,6 +268,66 @@ def emit_plugin_event(event_type: str, payload: Mapping[str, Any]) -> bool:
     except Exception:
         logger.debug("Could not emit plugin event %s", event_type, exc_info=True)
         return False
+
+
+def emit_custom_plugin_event(
+    event_name: str,
+    payload: Mapping[str, Any],
+    *,
+    caller_id: str,
+    depth: int = 1,
+) -> int:
+    """Enqueue an async custom plugin event for matching active subscribers."""
+    try:
+        from .. import host_ops
+
+        if not isinstance(caller_id, str) or not caller_id:
+            return 0
+        if not isinstance(
+            event_name, str
+        ) or not contributions.CUSTOM_EVENT_RE.fullmatch(event_name):
+            return 0
+        if not event_name.startswith(f"plugin.{caller_id}."):
+            return 0
+        if isinstance(depth, bool) or not isinstance(depth, int) or depth < 1:
+            return 0
+        if depth > host_ops.MAX_CALL_DEPTH:
+            return 0
+        active_stack = host_ops._ACTIVE_CALL_STACK.get()
+        if len(active_stack) >= host_ops.MAX_CALL_DEPTH:
+            return 0
+        next_stack = (*active_stack, caller_id)
+        ancestors = set(next_stack)
+        subs = contributions.list_subscribers(event_name)
+        if not subs:
+            return 0
+        plugin_ids = [
+            pid
+            for _prio, pid, _kind in subs
+            if pid != caller_id and pid not in ancestors
+        ]
+        if not plugin_ids:
+            return 0
+        from app.jobs_queue import jobs_queue
+
+        jobs_queue.feed_jobs_pending_queue(
+            job_name=f"Plugin event: {event_name}",
+            module="provider_hub.hooks.events",
+            func="_deliver_custom_event_job",
+            kwargs={
+                "event_name": event_name,
+                "source_plugin": caller_id,
+                "payload": dict(payload),
+                "plugin_ids": plugin_ids,
+                "call_stack": list(next_stack),
+                "depth": max(depth, len(next_stack)),
+            },
+            is_progress=False,
+        )
+        return len(plugin_ids)
+    except Exception:
+        logger.debug("Could not emit custom plugin event %s", event_name, exc_info=True)
+        return 0
 
 
 def enqueue_post_download_events(

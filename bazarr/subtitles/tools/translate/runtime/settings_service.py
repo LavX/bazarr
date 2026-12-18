@@ -578,14 +578,16 @@ class TranslatorSettingsService:
             if plugin is not None and self._parsed(plugin)
             else None
         )
-        if instance.plugin_id == OFFICIAL_ENGINE_PLUGIN_ID and plugin is not None:
+        if plugin is not None:
             parsed = self._parsed(plugin)
-            if parsed is not None:
+            if parsed is not None and parsed.backend_fields:
                 from . import ai_harness
 
-                ai_harness.migrate_legacy_harness_connections(
-                    store, instance.id, dict(parsed.backend_fields).keys()
-                )
+                declared_types = dict(parsed.backend_fields).keys()
+                if declared_types & ai_harness.HARNESS_BACKEND_TYPES.keys():
+                    ai_harness.migrate_legacy_harness_connections(
+                        store, instance.id, declared_types
+                    )
         view = {
             "id": instance.id,
             "plugin_id": instance.plugin_id,
@@ -615,6 +617,7 @@ class TranslatorSettingsService:
         }
         if isinstance(description, str) and description.strip():
             view["description"] = description.strip()[:300]
+        # Legacy 2.7 migration only: cached-install takeover state belongs solely to the official engine.
         if instance.plugin_id == OFFICIAL_ENGINE_PLUGIN_ID and self._legacy:
             from . import cached_install, runtime_v2_flag
 
@@ -1209,6 +1212,8 @@ class TranslatorSettingsService:
         retired = False
         pending = None
         with self._store.transaction():
+            # Legacy 2.7 migration only: only the official engine owns TableTranslatorLegacyMigration
+            # receipts for pre-2.8 OpenRouter and Gemini credentials; third-party plugins must never touch them.
             if instance.plugin_id == OFFICIAL_ENGINE_PLUGIN_ID:
                 from . import runtime_v2_flag
                 from .legacy_migration import (
@@ -1310,6 +1315,7 @@ class TranslatorSettingsService:
             raise StaleRevisionError(
                 "The back end changed since it was loaded.", revision=error.revision
             ) from error
+        # Legacy 2.7 migration only: retire migrated OpenRouter and Gemini credentials tied to the official engine receipt.
         if instance.plugin_id == OFFICIAL_ENGINE_PLUGIN_ID:
             from .legacy_migration import retire_legacy_credentials
 

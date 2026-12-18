@@ -34,6 +34,8 @@ _GREGORIAN_CYCLE_YEARS = 28
 _SLUG_RE = re.compile(r"\A[a-z][a-z0-9_-]{0,63}\Z")
 _SLOT_RE = re.compile(r"\A[a-z][a-z0-9_-]{0,63}\Z")
 _OP_RE = re.compile(r"\A[a-z][a-z0-9_]{0,63}\Z")
+PLUGIN_EVENT_RE = re.compile(r"\Aplugin\.[a-z][a-z0-9_-]{0,63}\.[a-z][a-z0-9_.-]{0,63}\Z")
+PLUGIN_EVENT_SHORT_RE = re.compile(r"\A[a-z][a-z0-9_.-]{0,63}\Z")
 _MONTH_NAMES = {
     "jan": 1,
     "feb": 2,
@@ -58,6 +60,13 @@ _DOW_NAMES = {
     "sat": 5,
     "sun": 6,
 }
+
+
+def is_valid_event_name(event_name: Any) -> bool:
+    """Return True for a canonical core event or a valid ``plugin.<id>.<event>`` subscription."""
+    return isinstance(event_name, str) and (
+        event_name in CANONICAL_EVENTS or PLUGIN_EVENT_RE.match(event_name) is not None
+    )
 
 
 def empty_contributions() -> dict[str, Any]:
@@ -387,7 +396,7 @@ def validate_contributions(
             priority = raw_prio
         else:
             raise ValueError(f"events[{idx}] must be a string or object")
-        if not isinstance(event_name, str) or event_name not in CANONICAL_EVENTS:
+        if not is_valid_event_name(event_name):
             raise ValueError(f"unsupported event '{event_name}'")
         if event_name in seen:
             raise ValueError(f"duplicate event subscription '{event_name}'")
@@ -502,7 +511,10 @@ __all__ = [
     "MAX_WEBHOOKS",
     "MEDIA_TYPES",
     "MIN_INTERVAL_MINUTES",
+    "PLUGIN_EVENT_RE",
+    "PLUGIN_EVENT_SHORT_RE",
     "empty_contributions",
+    "is_valid_event_name",
     "validate_contributions",
     "validate_cron_expression",
     "validate_schedule",

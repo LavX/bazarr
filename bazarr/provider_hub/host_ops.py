@@ -3,7 +3,7 @@
 
 All filesystem I/O, subtitle write locks, atomic publication, backup snapshots,
 Sportarr artifact proofs, Media Sources ownership guards, filtered provider
-searches, transcription, and translation stay here behind five minimal host
+searches, transcription, and translation stay here behind six minimal host
 capabilities:
 
 - ``host.media.v1``: read-only media metadata and instance lookup (no raw paths)
@@ -11,6 +11,7 @@ capabilities:
 - ``host.ai_transform.v1``: delegated in ``capabilities.py``
 - ``host.plugins.v1``: discovery, step catalog, and cross-plugin RPC (cycle/depth guarded)
 - ``host.jobs.v1``: self-targeted async ``JobsQueue`` enqueue and status
+- ``host.events.v1``: caller-namespaced async custom plugin event emission (depth/cycle guarded)
 """
 
 from __future__ import annotations
@@ -49,6 +50,7 @@ from .traits import (
 logger = logging.getLogger(__name__)
 
 MAX_CALL_DEPTH = 2
+MAX_EVENT_PAYLOAD_BYTES = 32768
 MAX_SELF_ENQUEUED_JOBS = 200
 MAX_LIST_ITEMS = 500
 MAX_SUBTITLE_BYTES = 16 * 1024 * 1024
@@ -58,6 +60,8 @@ ALLOWED_SELF_JOB_OPS = frozenset({"run", "on_task", "on_event", "process"})
 ALLOWED_FORMATS = frozenset({"srt", "ass", "ssa", "vtt"})
 _ARR_KIND_MAP = {"episode": "sonarr", "movie": "radarr", "sports": "sportarr"}
 _SAFE_NAME_RE = re.compile(r"[^A-Za-z0-9._-]+")
+_EVENT_CALLER_RE = re.compile(r"\A[a-z][a-z0-9_-]{0,63}\Z")
+_EVENT_SHORT_NAME_RE = re.compile(r"\A[a-z][a-z0-9_.-]{0,63}\Z")
 
 _ACTIVE_CALL_STACK: contextvars.ContextVar[tuple[str, ...]] = contextvars.ContextVar(
     "provider_hub_active_call_stack", default=()
@@ -557,6 +561,84 @@ def resolve_media_target(
         )
 
     raise _err("invalid", f"Unsupported media_type '{media_type}'.")
+
+
+def resolve_series_target(target: Any) -> ResolvedTarget:
+    """Resolve a DB-ID-only series target against ``TableShows.sonarrSeriesId``."""
+    if not isinstance(target, Mapping):
+        raise _err("invalid", "target must be an object.")
+    media_type = str(target.get("media_type") or "").strip().lower()
+    if media_type != "series":
+        raise _err("invalid", f"Unsupported media_type '{media_type}'.")
+    item_id = _parse_int_id(target.get("id"), "target.id")
+    arr_instance_id = resolve_instance_id(
+        "episode", target.get("arr_instance_id"), target.get("arr_instance_key")
+    )
+    from app.database import TableShows, database, select
+
+    show = database.execute(
+        _scope_owner(
+            select(TableShows).where(TableShows.sonarrSeriesId == item_id),
+            TableShows.arr_instance_id,
+            arr_instance_id,
+        )
+    ).scalar_one_or_none()
+    if show is None:
+        raise _err("not_found", f"Series {item_id} not found.")
+    return ResolvedTarget(
+        media_type="series",
+        item_id=show.sonarrSeriesId,
+        arr_instance_id=show.arr_instance_id,
+        video_path="",
+        db_path=str(show.path or ""),
+        title=str(show.title or ""),
+        year=int(show.year) if str(show.year or "").isdigit() else None,
+        profile_id=show.profileId,
+        series_id=show.sonarrSeriesId,
+        scene_name=None,
+        raw_subtitles=[],
+        missing_subtitles=[],
+        audio_language=[],
+    )
+
+
+def resolve_sports_league_target(target: Any) -> ResolvedTarget:
+    """Resolve a DB-ID-only sports league target against ``TableSportsLeagues.id``."""
+    if not isinstance(target, Mapping):
+        raise _err("invalid", "target must be an object.")
+    media_type = str(target.get("media_type") or "").strip().lower()
+    if media_type != "sports":
+        raise _err("invalid", f"Unsupported media_type '{media_type}'.")
+    item_id = _parse_int_id(target.get("id"), "target.id")
+    arr_instance_id = resolve_instance_id(
+        "sports", target.get("arr_instance_id"), target.get("arr_instance_key")
+    )
+    from app.database import TableSportsLeagues, database, select
+
+    league = database.execute(
+        _scope_owner(
+            select(TableSportsLeagues).where(TableSportsLeagues.id == item_id),
+            TableSportsLeagues.arr_instance_id,
+            arr_instance_id,
+        )
+    ).scalar_one_or_none()
+    if league is None:
+        raise _err("not_found", f"Sports league {item_id} not found.")
+    return ResolvedTarget(
+        media_type="sports",
+        item_id=league.id,
+        arr_instance_id=league.arr_instance_id,
+        video_path="",
+        db_path=str(league.path or ""),
+        title=str(league.title or ""),
+        year=None,
+        profile_id=league.profileId,
+        series_id=None,
+        scene_name=None,
+        raw_subtitles=[],
+        missing_subtitles=[],
+        audio_language=[],
+    )
 
 
 def resolve_target_by_path(
@@ -2212,3 +2294,68 @@ def host_jobs_call(
                 raise _err("not_found", f"Job {status_jid} was not found.")
         return {"job_id": status_jid, "status": jobs_queue.get_job_status(status_jid)}
     raise _err("unsupported", "Unsupported host.jobs.v1 operation.")
+
+
+# --------------------------------------------------------------------------- host.events.v1
+
+
+def host_events_call(
+    payload: Any,
+    timeout: float,
+    cancelled: threading.Event | None = None,
+    *,
+    allowed: Callable[[], bool] | None = None,
+    caller_id: str = "plugin",
+) -> dict[str, Any]:
+    _check_guard(allowed, cancelled, timeout)
+    if not isinstance(payload, Mapping):
+        raise _err("invalid", "Payload must be an object.")
+    if payload.get("op") != "emit":
+        raise _err("unsupported", "Unsupported host.events.v1 operation.")
+    if not isinstance(caller_id, str) or not _EVENT_CALLER_RE.fullmatch(caller_id):
+        raise _err("denied", "Invalid caller plugin id.")
+    short_name = payload.get("event")
+    if not isinstance(short_name, str) or not _EVENT_SHORT_NAME_RE.fullmatch(
+        short_name
+    ):
+        raise _err(
+            "invalid",
+            "event must match ^[a-z][a-z0-9_.-]{0,63}$.",
+        )
+    if "payload" in payload:
+        raw_event_payload = payload["payload"]
+        if not isinstance(raw_event_payload, Mapping):
+            raise _err("invalid", "Event payload must be a JSON object.")
+    else:
+        raw_event_payload = {}
+    try:
+        encoded = json.dumps(
+            dict(raw_event_payload),
+            allow_nan=False,
+            ensure_ascii=False,
+            separators=(",", ":"),
+        ).encode("utf-8")
+    except (TypeError, ValueError, OverflowError, RecursionError):
+        raise _err(
+            "invalid",
+            "Event payload must be a JSON-serializable object without NaN or Infinity.",
+        ) from None
+    if len(encoded) > MAX_EVENT_PAYLOAD_BYTES:
+        raise _err(
+            "invalid",
+            f"Event payload exceeds {MAX_EVENT_PAYLOAD_BYTES} bytes.",
+        )
+    clean_payload = json.loads(encoded.decode("utf-8"))
+    stack = _ACTIVE_CALL_STACK.get()
+    if len(stack) >= MAX_CALL_DEPTH:
+        raise _err("denied", "Maximum plugin event call depth exceeded.")
+    full_event = f"plugin.{caller_id}.{short_name}"
+    from .hooks import events as plugin_events
+
+    queued = plugin_events.emit_custom_plugin_event(
+        full_event,
+        clean_payload,
+        caller_id=caller_id,
+        depth=len(stack) + 1,
+    )
+    return {"event": full_event, "queued": int(queued)}

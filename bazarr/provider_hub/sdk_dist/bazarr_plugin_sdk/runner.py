@@ -52,13 +52,13 @@ import sys
 import threading
 import traceback
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from typing import Any, BinaryIO, Sequence
 
 from . import __version__
 from ._protocol import frames
 from ._protocol.worker_channel import ChannelClosed, Operation, OperationCancelled, OperationError, OperationResult, WorkerChannel
-from .context import PluginContext
+from .context import PluginContext, parse_host_calls_env
 from .errors import INTERNAL, PluginError
 from ._grace import Grace
 from ._result import IN_DATA, RESERVED, WRAPPED
@@ -157,10 +157,16 @@ class PluginWorker:
         redirect_stdout: bool = True,
         heartbeat_interval: float | None = None,
         wait_grace: float = 5.0,
+        granted_capabilities: Iterable[str] | None = None,
     ) -> None:
         self.plugin = plugin
         self.spec = spec
-        kinds = [get_kind(api).offer() for api in plugin.kind_apis if get_kind(api) is not None]  # type: ignore[union-attr]
+        self.granted_capabilities: frozenset[str] = (
+            parse_host_calls_env()
+            if granted_capabilities is None
+            else frozenset(cap for cap in granted_capabilities if isinstance(cap, str) and cap)
+        )
+        kinds = [offered.offer() for api in plugin.kind_apis if (offered := get_kind(api)) is not None]
         declared = getattr(plugin, "max_in_flight", 1)
         self.channel = SdkChannel(
             self.handle,
@@ -185,10 +191,20 @@ class PluginWorker:
             raise OperationError(frames.Codes.UNKNOWN_OP, f"no operation named {operation.op}")
         params = dict(operation.params)
         budget = params.pop(BUDGET_PARAM, None)
-        if set(params) != set(method.params):
+        required = set(method.params)
+        allowed = required | set(method.optional_params)
+        if not (required <= set(params) <= allowed):
+            if method.optional_params:
+                raise OperationError(
+                    frames.Codes.INVALID_REQUEST,
+                    f"{method.name} requires {list(method.params)} (optional: {list(method.optional_params)})",
+                )
             raise OperationError(frames.Codes.INVALID_REQUEST, f"{method.name} takes exactly {list(method.params)}")
         if method.embed_secrets_in and not isinstance(params[method.embed_secrets_in], dict):
             raise OperationError(frames.Codes.INVALID_REQUEST, f"{method.embed_secrets_in} must be an object")
+        func = getattr(self.plugin, method.name, None)
+        if func is None or not callable(func):
+            raise OperationError(frames.Codes.UNKNOWN_OP, f"no operation named {operation.op}")
         grace = Grace(SHUTDOWN_TIMEOUT)
         ctx = PluginContext(
             operation,
@@ -196,6 +212,7 @@ class PluginWorker:
             kind_api=self.spec.kind_api,
             heartbeat_interval=self.channel._heartbeat_interval or frames.DEFAULT_HEARTBEAT_INTERVAL,
             budget=float(budget) if isinstance(budget, (int, float)) and not isinstance(budget, bool) else None,
+            granted_capabilities=self.granted_capabilities,
         )
         for slot in ("request", "payload"):
             slot_value = params.get(slot)
@@ -210,7 +227,6 @@ class PluginWorker:
                     )
                 except SpilloverError as error:
                     raise OperationError(frames.Codes.INVALID_REQUEST, str(error)) from None
-        func = getattr(self.plugin, method.name)
         kwargs = self._kwargs(method, func, params, operation.secrets, ctx)
         try:
             if inspect.iscoroutinefunction(func):
@@ -233,12 +249,16 @@ class PluginWorker:
     @staticmethod
     def _kwargs(method: MethodSpec, func: Any, params: dict[str, Any], secrets: dict[str, Any], ctx: PluginContext) -> dict[str, Any]:
         kwargs = dict(params)
-        if method.secrets:
+        parameters = inspect.signature(func).parameters
+        accepts_var_kw = any(p.kind is inspect.Parameter.VAR_KEYWORD for p in parameters.values())
+        for opt_name in method.optional_params:
+            if opt_name in kwargs and opt_name not in parameters and not accepts_var_kw:
+                kwargs.pop(opt_name)
+        if method.secrets and ("secrets" in parameters or accepts_var_kw):
             kwargs["secrets"] = dict(secrets)
         if method.embed_secrets_in:
             kwargs[method.embed_secrets_in] = {**kwargs[method.embed_secrets_in], "secrets": dict(secrets)}
-        parameters = inspect.signature(func).parameters
-        if "ctx" in parameters or any(p.kind is inspect.Parameter.VAR_KEYWORD for p in parameters.values()):
+        if "ctx" in parameters or accepts_var_kw:
             kwargs["ctx"] = ctx
         return kwargs
 
@@ -537,7 +557,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     except Exception:
         traceback.print_exc()
         return EXIT_START
-    worker = PluginWorker(plugin, spec, stdin=stdin, stdout=stdout, redirect_stdout=False)
+    worker = PluginWorker(
+        plugin,
+        spec,
+        stdin=stdin,
+        stdout=stdout,
+        redirect_stdout=False,
+        granted_capabilities=parse_host_calls_env(),
+    )
     secret_filter.channel = worker.channel
     return worker.run()
 
