@@ -33,6 +33,7 @@ MAX_OPTIONS_PER_SLOT = 64
 _GREGORIAN_CYCLE_YEARS = 28
 _SLUG_RE = re.compile(r"\A[a-z][a-z0-9_-]{0,63}\Z")
 _SLOT_RE = re.compile(r"\A[a-z][a-z0-9_-]{0,63}\Z")
+RESERVED_OPTION_SLOTS = frozenset({"constructor", "__proto__", "prototype"})
 _OP_RE = re.compile(r"\A[a-z][a-z0-9_]{0,63}\Z")
 PLUGIN_EVENT_RE = re.compile(r"\Aplugin\.[a-z][a-z0-9_-]{0,63}\.[a-z][a-z0-9_.-]{0,63}\Z")
 PLUGIN_EVENT_SHORT_RE = re.compile(r"\A[a-z][a-z0-9_.-]{0,63}\Z")
@@ -456,7 +457,12 @@ def validate_contributions(
             _warn(msg)
         else:
             for slot, entries in raw_opts.items():
-                if not isinstance(slot, str) or not _SLOT_RE.match(slot) or not isinstance(entries, list):
+                if (
+                    not isinstance(slot, str)
+                    or not _SLOT_RE.match(slot)
+                    or slot in RESERVED_OPTION_SLOTS
+                    or not isinstance(entries, list)
+                ):
                     msg = f"invalid selectable_options slot '{slot}'"
                     if not skip_invalid:
                         raise ValueError(msg)
@@ -520,7 +526,12 @@ def validate_contributions(
                     return None
 
             for slot, entry in raw_slots.items():
-                if not isinstance(slot, str) or not _SLOT_RE.match(slot) or not isinstance(entry, Mapping):
+                if (
+                    not isinstance(slot, str)
+                    or not _SLOT_RE.match(slot)
+                    or slot in RESERVED_OPTION_SLOTS
+                    or not isinstance(entry, Mapping)
+                ):
                     msg = f"invalid option_slots entry '{slot}'"
                     if not skip_invalid:
                         raise ValueError(msg)
@@ -553,6 +564,7 @@ __all__ = [
     "MIN_INTERVAL_MINUTES",
     "PLUGIN_EVENT_RE",
     "PLUGIN_EVENT_SHORT_RE",
+    "RESERVED_OPTION_SLOTS",
     "empty_contributions",
     "is_valid_event_name",
     "validate_contributions",

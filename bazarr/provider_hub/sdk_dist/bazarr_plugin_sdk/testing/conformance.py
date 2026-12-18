@@ -23,6 +23,8 @@ also drives the cancel check.
 
 from __future__ import annotations
 
+import base64
+import binascii
 import inspect
 import time
 
@@ -472,7 +474,15 @@ def _check_sample_result(kind_api: str, name: str, value: Any) -> None:
             assert isinstance(value, dict), "download must return an object"
             for text_key in ("content_b64", "content", "archive_b64"):
                 if text_key in value and value[text_key] is not None:
-                    assert isinstance(value[text_key], str), f"download {text_key} must be a string"
+                    raw_text = value[text_key]
+                    assert isinstance(raw_text, str), f"download {text_key} must be a string"
+                    if text_key in ("content_b64", "archive_b64"):
+                        try:
+                            decoded = base64.b64decode(raw_text.encode("ascii"), validate=True)
+                        except (UnicodeEncodeError, binascii.Error, ValueError) as exc:
+                            raise AssertionError(f"download {text_key} must be valid ASCII base64: {exc}") from None
+                        if text_key == "archive_b64":
+                            assert decoded, "download archive_b64 must not be empty"
             if "empty" in value:
                 assert isinstance(value["empty"], bool), "download empty flag must be a boolean"
             has_content = any(isinstance(value.get(key), str) for key in ("content_b64", "content", "archive_b64"))

@@ -6,6 +6,8 @@ Entry point: ``bazarr-plugin`` (``bazarr_plugin_sdk.cli:main``).
 from __future__ import annotations
 
 import argparse
+import base64
+import hashlib
 import html
 import io
 import ipaddress
@@ -1042,6 +1044,7 @@ def pack_plugin(
     *,
     update_hashes: bool = False,
     wheels_dir: str | os.PathLike[str] | None = None,
+    snapshot_out: dict[str, tuple[int, int, str]] | None = None,
 ) -> tuple[Path, dict[str, Any]]:
     """Validate and pack a plugin or provider directory into a deterministic zip."""
     root = Path(directory).resolve()
@@ -1058,11 +1061,25 @@ def pack_plugin(
         raise CliError(msg) from exc
 
     assert validated.files is not None
+    packaged_snap: dict[str, tuple[int, int, str]] = {}
     entries: dict[str, bytes] = {}
     for rel in sorted(validated.files):
-        entries[rel] = (root / rel).read_bytes()
+        file_path = root / rel
+        with file_path.open("rb") as handle:
+            data = handle.read()
+            st = os.fstat(handle.fileno())
+        entries[rel] = data
+        packaged_snap[rel] = (st.st_mtime_ns, len(data), hashlib.sha256(data).hexdigest())
 
-    packed_manifest = dict(read_manifest(manifest_path))
+    with manifest_path.open("rb") as handle:
+        raw_manifest_bytes = handle.read()
+        mst = os.fstat(handle.fileno())
+    packaged_snap[manifest_path.name] = (
+        mst.st_mtime_ns,
+        len(raw_manifest_bytes),
+        hashlib.sha256(raw_manifest_bytes).hexdigest(),
+    )
+    packed_manifest = dict(json.loads(raw_manifest_bytes.decode("utf-8")))
     packed_files = dict(validated.files)
 
     if wheels_dir is not None:
@@ -1076,11 +1093,15 @@ def pack_plugin(
             if wheel_path.is_symlink():
                 raise CliError(f"symlink not allowed in wheels directory: {wheel_path}")
             rel = f"{WHEELS_DIR}/{wheel_path.name}"
-            data = wheel_path.read_bytes()
+            with wheel_path.open("rb") as handle:
+                data = handle.read()
+                wst = os.fstat(handle.fileno())
             if rel in entries and entries[rel] != data:
                 raise CliError(f"conflicting wheel already present in bundle: {rel}")
             entries[rel] = data
-            packed_files[rel] = file_sha256(wheel_path)
+            digest = hashlib.sha256(data).hexdigest()
+            packed_files[rel] = digest
+            packaged_snap[rel] = (wst.st_mtime_ns, len(data), digest)
         packed_manifest["files"] = dict(sorted(packed_files.items()))
         packed_manifest["bundle_sha256"] = bundle_sha256_bytes(entries)
 
@@ -1115,6 +1136,9 @@ def pack_plugin(
             info.external_attr = 0o644 << 16
             archive.writestr(info, all_entries[rel])
     _atomic_write_bytes(out_path, buf.getvalue())
+    if snapshot_out is not None:
+        snapshot_out.clear()
+        snapshot_out.update(packaged_snap)
     return out_path, packed_manifest
 
 
@@ -1255,12 +1279,44 @@ class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
         )
 
 
+class _AuthoritativeProxyHandler(urllib.request.ProxyHandler):
+    """Route requests strictly from explicit proxies and _matches_no_proxy.
+
+    Avoids urllib.request.proxy_bypass(), which ignores NO_PROXY ports and
+    suffix-matches IP literals.
+    """
+
+    def proxy_open(self, req: urllib.request.Request, proxy: str, type: str) -> Any:
+        parsed = urllib.parse.urlsplit(req.full_url)
+        if _is_loopback_host(parsed.hostname) or _matches_no_proxy(parsed.hostname, parsed.scheme, parsed.port):
+            return None
+        orig_type = req.type
+        proxy_url = proxy if "://" in proxy else f"{type}://{proxy}"
+        split_proxy = urllib.parse.urlsplit(proxy_url)
+        proxy_type = (split_proxy.scheme or orig_type).lower()
+        host = urllib.parse.unquote(split_proxy.hostname or "")
+        if ":" in host and not host.startswith("["):
+            host = f"[{host}]"
+        hostport = f"{host}:{split_proxy.port}" if split_proxy.port is not None else host
+        if split_proxy.username is not None and split_proxy.password is not None:
+            user = urllib.parse.unquote(split_proxy.username)
+            password = urllib.parse.unquote(split_proxy.password)
+            creds = base64.b64encode(f"{user}:{password}".encode("utf-8")).decode("ascii")
+            req.add_header("Proxy-authorization", f"Basic {creds}")
+        req.set_proxy(hostport, proxy_type)
+        if orig_type == proxy_type or orig_type == "https":
+            return None
+        return self.parent.open(req, timeout=req.timeout)
+
+
 def _build_opener(url: str) -> urllib.request.OpenerDirector:
     parsed = urllib.parse.urlsplit(url)
-    handlers: list[urllib.request.BaseHandler] = [_NoRedirectHandler()]
     if _is_loopback_host(parsed.hostname) or _matches_no_proxy(parsed.hostname, parsed.scheme, parsed.port):
-        handlers.insert(0, urllib.request.ProxyHandler({}))
-    return urllib.request.build_opener(*handlers)
+        proxy_handler: urllib.request.ProxyHandler = urllib.request.ProxyHandler({})
+    else:
+        proxies = {k.lower(): v for k, v in urllib.request.getproxies().items() if k.lower() != "no" and v}
+        proxy_handler = _AuthoritativeProxyHandler(proxies)
+    return urllib.request.build_opener(proxy_handler, _NoRedirectHandler())
 
 
 def _encode_multipart(
@@ -1426,6 +1482,7 @@ def install_package(
     poll_interval: float = 0.5,
     prompt_fn: Callable[[str], str] | None = None,
     sleep_fn: Callable[[float], None] = time.sleep,
+    snapshot_out: dict[str, tuple[int, int, str]] | None = None,
 ) -> dict[str, Any]:
     """Pack (if directory), inspect consent, upload, and poll install completion."""
     if not api_key or not api_key.strip():
@@ -1446,6 +1503,7 @@ def install_package(
                 zip_path,
                 update_hashes=update_hashes,
                 wheels_dir=wheels_dir,
+                snapshot_out=snapshot_out,
             )
             pid = packed.get("id") or packed.get("provider_id") or "plugin"
             ver = packed.get("version") or "0.0.0"
@@ -1606,6 +1664,15 @@ def _safe_snapshot(root: Path, wheels_dir: Path | None) -> dict[str, tuple[int, 
         return None
 
 
+_MAX_BACKOFF_EXPONENT = 10
+
+
+def _backoff_delay(poll_step: float, failures: int, max_backoff: float) -> float:
+    exponent = min(max(failures - 1, 0), _MAX_BACKOFF_EXPONENT)
+    cap = max(max_backoff, poll_step)
+    return min(poll_step * float(1 << exponent), cap)
+
+
 def watch_and_install(
     directory: str | os.PathLike[str],
     *,
@@ -1628,8 +1695,10 @@ def watch_and_install(
     find_manifest_path(root)
     poll_step = max(interval, 0.05)
 
-    def _deploy(reason: str) -> bool:
+    def _deploy(reason: str) -> tuple[bool, dict[str, tuple[int, int, str]] | None]:
         print(f"dev: {reason}; packing and installing with --replace")
+        pre_snapshot = _safe_snapshot(root, wdir)
+        packaged_snapshot: dict[str, tuple[int, int, str]] = {}
         try:
             install_package(
                 root,
@@ -1640,19 +1709,20 @@ def watch_and_install(
                 update_hashes=True,
                 wheels_dir=wdir,
                 poll_interval=poll_interval,
+                snapshot_out=packaged_snapshot,
             )
-            return True
+            return True, (packaged_snapshot or pre_snapshot)
         except CliError as exc:
             if exc.fatal:
                 raise
             print(f"error: {_sanitize_secret(str(exc), api_key)}", file=sys.stderr)
-            return False
+            return False, (packaged_snapshot or pre_snapshot)
         except ManifestValidationError as exc:
             print(f"error: {_sanitize_secret(str(exc), api_key)}", file=sys.stderr)
-            return False
+            return False, (packaged_snapshot or pre_snapshot)
 
     try:
-        initial_ok = _deploy("initial sync")
+        initial_ok, initial_snapshot = _deploy("initial sync")
     except CliError as exc:
         print(f"error: {_sanitize_secret(str(exc), api_key)}", file=sys.stderr)
         return 1
@@ -1660,13 +1730,13 @@ def watch_and_install(
     if max_polls == 0:
         return 0 if initial_ok else 1
 
-    initial_snapshot = _safe_snapshot(root, wdir)
     last_success_snapshot = initial_snapshot if initial_ok else None
     last_attempted_snapshot = initial_snapshot
     consecutive_failures = 0 if initial_ok else 1
+    snapshot_failed = not initial_ok and initial_snapshot is None
     next_retry_at: float | None = None
     if not initial_ok:
-        delay = min(poll_step * (2 ** (consecutive_failures - 1)), max(max_backoff, poll_step))
+        delay = _backoff_delay(poll_step, consecutive_failures, max_backoff)
         next_retry_at = monotonic_fn() + delay
         print(f"dev: retrying in {delay:.1f}s (or sooner on file change)", file=sys.stderr)
 
@@ -1675,14 +1745,19 @@ def watch_and_install(
         while max_polls is None or polls < max_polls:
             sleep_fn(poll_step)
             polls += 1
+            now = monotonic_fn()
+            if snapshot_failed and next_retry_at is not None and now < next_retry_at:
+                continue
             try:
                 current = _snapshot_plugin_dir(root, wdir)
             except (ManifestValidationError, OSError) as exc:
-                print(f"error: {exc}", file=sys.stderr)
                 consecutive_failures += 1
-                delay = min(poll_step * (2 ** (consecutive_failures - 1)), max(max_backoff, poll_step))
-                next_retry_at = monotonic_fn() + delay
+                delay = _backoff_delay(poll_step, consecutive_failures, max_backoff)
+                next_retry_at = now + delay
+                snapshot_failed = True
+                print(f"error: {exc} (retrying in {delay:.1f}s)", file=sys.stderr)
                 continue
+            snapshot_failed = False
 
             needs_deploy = last_success_snapshot is None or current != last_success_snapshot
             if not needs_deploy:
@@ -1701,27 +1776,27 @@ def watch_and_install(
                     label += f" (+{len(changed) - 4} more)"
                 reason = f"change detected ({label})" if label else "change detected"
                 consecutive_failures = 0
-            elif next_retry_at is not None and monotonic_fn() >= next_retry_at:
+            elif next_retry_at is not None and now >= next_retry_at:
                 reason = "retrying failed sync"
 
             if reason is None:
                 continue
 
             try:
-                ok = _deploy(reason)
+                ok, packaged_snapshot = _deploy(reason)
             except CliError as exc:
                 print(f"error: {_sanitize_secret(str(exc), api_key)}", file=sys.stderr)
                 return 1
 
-            after_snapshot = _safe_snapshot(root, wdir) or current
-            last_attempted_snapshot = after_snapshot
+            recorded_snapshot = packaged_snapshot if packaged_snapshot is not None else current
+            last_attempted_snapshot = recorded_snapshot
             if ok:
-                last_success_snapshot = after_snapshot
+                last_success_snapshot = recorded_snapshot
                 consecutive_failures = 0
                 next_retry_at = None
             else:
                 consecutive_failures += 1
-                delay = min(poll_step * (2 ** (consecutive_failures - 1)), max(max_backoff, poll_step))
+                delay = _backoff_delay(poll_step, consecutive_failures, max_backoff)
                 next_retry_at = monotonic_fn() + delay
                 print(f"dev: retrying in {delay:.1f}s (or sooner on file change)", file=sys.stderr)
     except KeyboardInterrupt:

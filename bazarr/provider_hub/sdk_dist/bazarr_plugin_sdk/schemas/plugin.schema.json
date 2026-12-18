@@ -141,6 +141,35 @@
       },
       "description": "Host or plugin capabilities required at runtime."
     },
+    "requires_option_slot": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+      "not": {
+        "enum": [
+          "__proto__",
+          "constructor",
+          "prototype"
+        ]
+      },
+      "description": "Optional profile option slot consumed by this plugin (matches a producer's selectable_options key)."
+    },
+    "requires_provides": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "allOf": [
+          {
+            "$ref": "#/$defs/capability"
+          },
+          {
+            "not": {
+              "pattern": "^host\\."
+            }
+          }
+        ]
+      },
+      "description": "Optional plugin-provided capabilities (such as workflow.v1) expected alongside this plugin."
+    },
     "provides": {
       "type": "array",
       "uniqueItems": true,

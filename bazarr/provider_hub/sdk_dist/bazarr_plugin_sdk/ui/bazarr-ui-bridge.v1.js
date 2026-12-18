@@ -169,6 +169,7 @@
 
     let destroyed = false;
     let initialized = false;
+    let hostPort = null;
     let seq = 0;
     let initTimer = null;
     const pending = new Map();
@@ -185,6 +186,10 @@
 
     function post(message) {
       if (destroyed) {
+        return;
+      }
+      if (hostPort !== null) {
+        hostPort.postMessage(message);
         return;
       }
       parentWindow.postMessage(message, targetOrigin);
@@ -423,6 +428,13 @@
           if (typeof global.removeEventListener === "function") {
             global.removeEventListener("message", onMessage);
           }
+          if (hostPort !== null) {
+            hostPort.onmessage = null;
+            if (typeof hostPort.close === "function") {
+              hostPort.close();
+            }
+            hostPort = null;
+          }
           const err = makeRpcError("Plugin UI bridge destroyed.", "destroyed");
           for (const entry of pending.values()) {
             global.clearTimeout(entry.timer);
@@ -465,12 +477,24 @@
       notify(updateListeners, Object.assign({}, state));
     }
 
+    function handlePortMessage(event) {
+      if (destroyed || !event) {
+        return;
+      }
+      handleMessage(event.data, null);
+    }
+
     function onMessage(event) {
-      if (destroyed) return;
+      if (destroyed || hostPort !== null) {
+        return;
+      }
       if (!event || event.source !== parentWindow) {
         return;
       }
-      const msg = event.data;
+      handleMessage(event.data, event.ports);
+    }
+
+    function handleMessage(msg, ports) {
       if (!isPlainObject(msg) || typeof msg.type !== "string") {
         return;
       }
@@ -481,6 +505,16 @@
           if (initTimer !== null) {
             global.clearTimeout(initTimer);
             initTimer = null;
+          }
+          if (ports && ports.length > 0 && ports[0] && typeof ports[0].postMessage === "function") {
+            hostPort = ports[0];
+            hostPort.onmessage = handlePortMessage;
+            if (typeof hostPort.start === "function") {
+              hostPort.start();
+            }
+            if (typeof global.removeEventListener === "function") {
+              global.removeEventListener("message", onMessage);
+            }
           }
           state = normalizeInit(msg);
           if (autoApplyTheme) {

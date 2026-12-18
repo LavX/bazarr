@@ -63,6 +63,8 @@ PLUGIN_ID_RE = re.compile(r"^[a-z][a-z0-9_]{1,63}$")
 KIND_RE = re.compile(r"^[a-z][a-z0-9_]{1,63}$")
 KIND_API_RE = re.compile(r"^bazarr\.(?P<kind>[a-z][a-z0-9_]*)\.v(?P<major>[1-9][0-9]*)$")
 CAPABILITY_RE = re.compile(r"^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*\.v[1-9][0-9]*$")
+OPTION_SLOT_RE = re.compile(r"\A[a-z][a-z0-9_-]{0,63}\Z")
+RESERVED_OPTION_SLOTS = frozenset({"constructor", "__proto__", "prototype"})
 SETTING_KEY_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 CONFIG_KEY_RE = SETTING_KEY_RE
 ENTRY_MODULE_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
@@ -562,6 +564,8 @@ class ValidatedManifest:
     entry_class: str = ""
     permissions: tuple[str, ...] = ()
     requires: tuple[str, ...] = ()
+    requires_option_slot: str | None = None
+    requires_provides: tuple[str, ...] = ()
     provides: tuple[str, ...] = ()
     extends: Extends | None = None
     endpoints: tuple[str, ...] = ()
@@ -879,6 +883,30 @@ def _capabilities(value: Any, field: str) -> tuple[str, ...]:
     for item in items:
         if not CAPABILITY_RE.match(item):
             raise ManifestValidationError(f"{field} entry {item!r} must look like name.v1")
+    return tuple(items)
+
+
+def _validate_option_slot(value: Any, field: str = "requires_option_slot") -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str) or not value or value != value.strip():
+        raise ManifestValidationError(f"{field} must be a non-empty slot key string")
+    if value in RESERVED_OPTION_SLOTS:
+        raise ManifestValidationError(f"{field} cannot use reserved name {value!r}")
+    if not OPTION_SLOT_RE.match(value):
+        raise ManifestValidationError(f"{field} entry {value!r} must match ^[a-z][a-z0-9_-]{{0,63}}$")
+    return value
+
+
+def _validate_requires_provides(value: Any, field: str = "requires_provides") -> tuple[str, ...]:
+    items = _string_list(value, field)
+    for item in items:
+        if not item.strip():
+            raise ManifestValidationError(f"{field} entries must be non-empty strings")
+        if not CAPABILITY_RE.match(item):
+            raise ManifestValidationError(f"{field} entry {item!r} must look like name.v1")
+        if item.startswith(HOST_CAPABILITY_PREFIX):
+            raise ManifestValidationError(f"{field} entry {item!r} must be a plugin capability, not a host capability")
     return tuple(items)
 
 
@@ -1978,6 +2006,8 @@ def validate_provider_manifest(
         bundle_digest=bundle_digest,
         allow_local_source=allow_local_source,
     )
+    requires_option_slot = _validate_option_slot(data.get("requires_option_slot"))
+    requires_provides = _validate_requires_provides(data.get("requires_provides"))
     deps = _validate_dependencies(data.get("dependencies", {}))
     return ValidatedManifest(
         raw=dict(data),
@@ -1989,6 +2019,8 @@ def validate_provider_manifest(
         version=version,
         entry_module=entry_module,
         entry_class=entry_class,
+        requires_option_slot=requires_option_slot,
+        requires_provides=requires_provides,
         files=files,
         bundle_sha256=bundle_digest,
         source_type=source_type,
@@ -2054,6 +2086,8 @@ def validate_plugin_manifest(
     if any(item.startswith(HOST_CAPABILITY_PREFIX) for item in provides):
         raise ManifestValidationError("a plugin cannot provide a host capability")
     requires = _capabilities(data.get("requires"), "requires")
+    requires_option_slot = _validate_option_slot(data.get("requires_option_slot"))
+    requires_provides = _validate_requires_provides(data.get("requires_provides"))
     extends = _validate_extends(data.get("extends"))
     if extends is not None and extends.plugin_id == plugin_id:
         raise ManifestValidationError("a plugin cannot extend itself")
@@ -2156,6 +2190,8 @@ def validate_plugin_manifest(
         entry_class=entry_class,
         permissions=permissions,
         requires=requires,
+        requires_option_slot=requires_option_slot,
+        requires_provides=requires_provides,
         provides=provides,
         extends=extends,
         endpoints=endpoints,
@@ -2208,33 +2244,44 @@ def validate_manifest(
 
 
 WHEEL_METADATA_MAX_BYTES = 4 * 1024 * 1024
+MAX_REQUIRES_DIST_LINE_LEN = 4096
+MAX_MARKER_DEPTH = 32
+MAX_MARKER_TOKENS = 256
+MAX_REQUIRES_DIST = 512
+MAX_EXTRAS = 128
+_MAX_VERSION_LEN = 256
 _PEP440_RE = re.compile(
-    r"^\s*v?(?:(?P<epoch>[0-9]+)!)?"
+    r"\Av?(?:(?P<epoch>[0-9]+)!)?"
     r"(?P<release>[0-9]+(?:\.[0-9]+)*)"
     r"(?:[-_.]?(?P<pre_l>a|b|c|rc|alpha|beta|pre|preview)[-_.]?(?P<pre_n>[0-9]+)?)?"
     r"(?:-(?P<post_n1>[0-9]+)|[-_.]?(?P<post_l>post|rev|r)[-_.]?(?P<post_n2>[0-9]+)?)?"
     r"(?:[-_.]?(?P<dev_l>dev)[-_.]?(?P<dev_n>[0-9]+)?)?"
-    r"(?:\+(?P<local>[a-z0-9]+(?:[-_.][a-z0-9]+)*))?\s*$",
+    r"(?:\+(?P<local>[a-z0-9]+(?:[-_.][a-z0-9]+)*))?\Z",
     re.IGNORECASE,
 )
 _PEP508_REQ_RE = re.compile(
-    r"^\s*(?P<name>[A-Za-z0-9](?:[A-Za-z0-9_.-]*[A-Za-z0-9])?)"
-    r"(?:\s*\[\s*(?P<extras>[^\]]*)\s*\])?"
-    r"\s*(?P<rest>.*)$"
+    r"\A(?P<name>[A-Za-z0-9](?:[A-Za-z0-9_.-]*[A-Za-z0-9])?)"
+    r"(?:\s*\[(?P<extras>[^\[\]]*)\])?"
+    r"\s*(?P<rest>.*)\Z",
+    re.DOTALL,
 )
 _MARKER_TOKEN_RE = re.compile(
-    r"\s*(?:"
     r"(?P<lparen>\()"
     r"|(?P<rparen>\))"
     r"|(?P<op>===|==|!=|<=|>=|~=|not\s+in\b|in\b|<|>)"
     r"|(?P<logic>\band\b|\bor\b)"
     r"|(?P<str>'[^']*'|\"[^\"]*\")"
     r"|(?P<ident>[a-zA-Z_][a-zA-Z0-9_.]*)"
-    r")"
 )
-_SPEC_CLAUSE_RE = re.compile(r"^\s*(===|==|!=|<=|>=|~=|<(?!>)|>)\s*([^\s,]+)\s*$")
+_SPEC_CLAUSE_RE = re.compile(r"\A(===|==|!=|<=|>=|~=|<(?!>)|>)\s*([^\s,]+)\Z")
 _VERSION_MARKER_VARS = frozenset({"python_version", "python_full_version", "implementation_version"})
 _PRE_LABEL_MAP = {"alpha": "a", "beta": "b", "c": "rc", "pre": "rc", "preview": "rc"}
+
+
+def _preview_text(text: str, limit: int = 120) -> str:
+    if len(text) <= limit:
+        return repr(text)
+    return repr(text[:limit] + "...")
 
 
 @dataclass(frozen=True)
@@ -2242,8 +2289,16 @@ class _ParsedVersion:
     raw: str
     epoch: int
     release: tuple[int, ...]
+    trimmed: tuple[int, ...]
+    pre: tuple[str, int] | None
+    post: int | None
+    dev: int | None
     key_no_local: tuple[int, tuple[int, ...], tuple[int, str, int], tuple[int, int], tuple[int, int]]
     local: tuple[tuple[int, int, str], ...]
+
+    @property
+    def is_prerelease(self) -> bool:
+        return self.pre is not None or self.dev is not None
 
     @property
     def full_key(
@@ -2260,7 +2315,10 @@ class _ParsedVersion:
 
 
 def _parse_pep440(text: str) -> _ParsedVersion | None:
-    match = _PEP440_RE.match(text)
+    stripped = text.strip()
+    if not stripped or len(stripped) > _MAX_VERSION_LEN:
+        return None
+    match = _PEP440_RE.match(stripped)
     if match is None:
         return None
     epoch = int(match.group("epoch") or 0)
@@ -2286,9 +2344,13 @@ def _parse_pep440(text: str) -> _ParsedVersion | None:
     post_key = (-1, 0) if post is None else (0, post)
     dev_key = (0, dev) if dev is not None else (1, 0)
     return _ParsedVersion(
-        raw=text.strip(),
+        raw=stripped,
         epoch=epoch,
         release=release,
+        trimmed=trimmed,
+        pre=pre,
+        post=post,
+        dev=dev,
         key_no_local=(epoch, trimmed, pre_key, post_key, dev_key),
         local=local,
     )
@@ -2310,7 +2372,7 @@ def _version_matches_clause(candidate_str: str, op: str, rhs_str: str, where: st
         raise ManifestValidationError(f"{where} has invalid version {candidate_str!r}")
     if op in ("==", "!=") and rhs_str.endswith(".*"):
         target = _parse_pep440(rhs_str[:-2])
-        if target is None:
+        if target is None or target.local:
             raise ManifestValidationError(f"{where} has invalid version specifier {op}{rhs_str!r}")
         matched = _prefix_match(cand, target)
         return matched if op == "==" else not matched
@@ -2318,35 +2380,53 @@ def _version_matches_clause(candidate_str: str, op: str, rhs_str: str, where: st
     if target is None:
         raise ManifestValidationError(f"{where} has invalid version specifier {op}{rhs_str!r}")
     if op == "~=":
-        if len(target.release) < 2:
-            raise ManifestValidationError(f"{where} compatible release {op}{rhs_str!r} needs at least two segments")
+        if target.local or len(target.release) < 2:
+            raise ManifestValidationError(
+                f"{where} compatible release {op}{rhs_str!r} needs at least two segments and no local label"
+            )
         prefix_target = _ParsedVersion(
             raw=rhs_str,
             epoch=target.epoch,
             release=target.release[:-1],
+            trimmed=target.trimmed,
+            pre=None,
+            post=None,
+            dev=None,
             key_no_local=target.key_no_local,
             local=(),
         )
         return cand.key_no_local >= target.key_no_local and _prefix_match(cand, prefix_target)
-    lhs_key = cand.full_key if target.local else cand.key_no_local
-    rhs_key = target.full_key if target.local else target.key_no_local
+    if op in ("<=", ">=", "<", ">") and target.local:
+        raise ManifestValidationError(f"{where} ordering specifier {op}{rhs_str!r} cannot include a local version")
     if op == "==":
-        return lhs_key == rhs_key
+        return (cand.full_key == target.full_key) if target.local else (cand.key_no_local == target.key_no_local)
     if op == "!=":
-        return lhs_key != rhs_key
+        return (cand.full_key != target.full_key) if target.local else (cand.key_no_local != target.key_no_local)
     if op == "<=":
-        return lhs_key <= rhs_key
+        return cand.key_no_local <= target.key_no_local
     if op == ">=":
-        return lhs_key >= rhs_key
+        return cand.key_no_local >= target.key_no_local
     if op == "<":
-        return lhs_key < rhs_key
+        # PEP 440 exclusive ordered comparison: <V excludes pre/dev releases of V
+        # when V is not itself a pre-release (and dev releases of V.postN).
+        if target.is_prerelease:
+            return cand.key_no_local < target.key_no_local
+        bound_pre_key = (-1, "", 0) if target.post is None else target.key_no_local[2]
+        upper_bound = (target.epoch, target.trimmed, bound_pre_key, target.key_no_local[3], (0, 0))
+        return cand.key_no_local < upper_bound
     if op == ">":
-        return lhs_key > rhs_key
+        # PEP 440 exclusive ordered comparison: >V excludes V, V+local, and any
+        # post-release of V (including V.postN.devM) when V has no post or dev label.
+        if target.dev is not None or target.post is not None:
+            return cand.key_no_local > target.key_no_local
+        return cand.key_no_local[:3] > target.key_no_local[:3]
     raise ManifestValidationError(f"{where} has unsupported specifier operator {op!r}")
 
 
 def _version_matches_specifier(candidate_str: str, specifier: str, where: str) -> bool:
     cleaned = specifier.strip()
+    if len(cleaned) > MAX_REQUIRES_DIST_LINE_LEN:
+        raise ManifestValidationError(f"{where} has overly long version specifier")
     if cleaned.startswith("(") and cleaned.endswith(")"):
         cleaned = cleaned[1:-1].strip()
     if not cleaned:
@@ -2355,9 +2435,11 @@ def _version_matches_specifier(candidate_str: str, specifier: str, where: str) -
         clause = raw_clause.strip()
         if not clause:
             continue
+        if len(clause) > _MAX_VERSION_LEN + 8:
+            raise ManifestValidationError(f"{where} has invalid version specifier {_preview_text(specifier)}")
         match = _SPEC_CLAUSE_RE.match(clause)
         if match is None:
-            raise ManifestValidationError(f"{where} has invalid version specifier {specifier!r}")
+            raise ManifestValidationError(f"{where} has invalid version specifier {_preview_text(specifier)}")
         if not _version_matches_clause(candidate_str, match.group(1), match.group(2), where):
             return False
     return True
@@ -2390,6 +2472,8 @@ def _marker_environment(extra: str) -> dict[str, str]:
 
 
 def _evaluate_marker(marker: str, extra: str, where: str) -> bool:
+    if len(marker) > MAX_REQUIRES_DIST_LINE_LEN:
+        raise ManifestValidationError(f"{where} has a marker exceeding {MAX_REQUIRES_DIST_LINE_LEN} characters")
     tokens: list[tuple[str, str]] = []
     pos = 0
     length = len(marker)
@@ -2399,17 +2483,20 @@ def _evaluate_marker(marker: str, extra: str, where: str) -> bool:
             continue
         match = _MARKER_TOKEN_RE.match(marker, pos)
         if match is None:
-            raise ManifestValidationError(f"{where} has a marker that cannot be parsed: {marker!r}")
+            raise ManifestValidationError(f"{where} has a marker that cannot be parsed: {_preview_text(marker)}")
         kind = match.lastgroup
         assert kind is not None
         val = match.group(kind)
         if kind == "op":
             val = " ".join(val.split())
+        if len(tokens) >= MAX_MARKER_TOKENS:
+            raise ManifestValidationError(f"{where} has a marker exceeding {MAX_MARKER_TOKENS} tokens")
         tokens.append((kind, val))
         pos = match.end()
 
     env = _marker_environment(extra)
     idx = 0
+    depth = 0
 
     def parse_or() -> bool:
         nonlocal idx
@@ -2432,27 +2519,33 @@ def _evaluate_marker(marker: str, extra: str, where: str) -> bool:
     def parse_value() -> tuple[str | None, str]:
         nonlocal idx
         if idx >= len(tokens):
-            raise ManifestValidationError(f"{where} has an incomplete marker: {marker!r}")
+            raise ManifestValidationError(f"{where} has an incomplete marker: {_preview_text(marker)}")
         kind, val = tokens[idx]
         idx += 1
         if kind == "str":
             return None, val[1:-1]
         if kind == "ident" and val in env:
             return val, env[val]
-        raise ManifestValidationError(f"{where} has an unsupported marker term {val!r} in {marker!r}")
+        raise ManifestValidationError(f"{where} has an unsupported marker term {val!r} in {_preview_text(marker)}")
 
     def parse_atom() -> bool:
-        nonlocal idx
+        nonlocal idx, depth
         if idx < len(tokens) and tokens[idx][0] == "lparen":
+            depth += 1
+            if depth > MAX_MARKER_DEPTH:
+                raise ManifestValidationError(f"{where} has a marker exceeding nesting depth {MAX_MARKER_DEPTH}")
             idx += 1
-            result = parse_or()
+            try:
+                result = parse_or()
+            finally:
+                depth -= 1
             if idx >= len(tokens) or tokens[idx][0] != "rparen":
-                raise ManifestValidationError(f"{where} has an unmatched '(' in marker {marker!r}")
+                raise ManifestValidationError(f"{where} has an unmatched '(' in marker {_preview_text(marker)}")
             idx += 1
             return result
         lhs_var, lhs_val = parse_value()
         if idx >= len(tokens) or tokens[idx][0] != "op":
-            raise ManifestValidationError(f"{where} expects a comparison operator in marker {marker!r}")
+            raise ManifestValidationError(f"{where} expects a comparison operator in marker {_preview_text(marker)}")
         op = tokens[idx][1]
         idx += 1
         rhs_var, rhs_val = parse_value()
@@ -2480,11 +2573,14 @@ def _evaluate_marker(marker: str, extra: str, where: str) -> bool:
             return lhs_val > rhs_val
         if op == ">=":
             return lhs_val >= rhs_val
-        raise ManifestValidationError(f"{where} has unsupported marker operator {op!r} in {marker!r}")
+        raise ManifestValidationError(f"{where} has unsupported marker operator {op!r} in {_preview_text(marker)}")
 
-    outcome = parse_or()
+    try:
+        outcome = parse_or()
+    except RecursionError as exc:
+        raise ManifestValidationError(f"{where} has a marker exceeding nesting depth {MAX_MARKER_DEPTH}") from exc
     if idx != len(tokens):
-        raise ManifestValidationError(f"{where} has trailing tokens in marker {marker!r}")
+        raise ManifestValidationError(f"{where} has trailing tokens in marker {_preview_text(marker)}")
     return outcome
 
 
@@ -2499,19 +2595,28 @@ class _ParsedRequirement:
 
 
 def _parse_requires_dist(line: str, path: str) -> _ParsedRequirement:
+    if len(line) > MAX_REQUIRES_DIST_LINE_LEN:
+        raise ManifestValidationError(
+            f"{path} has a Requires-Dist line exceeding {MAX_REQUIRES_DIST_LINE_LEN} characters: {_preview_text(line)}"
+        )
     if ";" in line:
         req_part, marker_part = line.split(";", 1)
         marker = marker_part.strip() or None
     else:
         req_part = line
         marker = None
-    match = _PEP508_REQ_RE.match(req_part)
+    match = _PEP508_REQ_RE.match(req_part.strip())
     if match is None:
-        raise ManifestValidationError(f"{path} asks for {line!r}, which is not a valid requirement")
+        raise ManifestValidationError(f"{path} asks for {_preview_text(line)}, which is not a valid requirement")
     name = match.group("name")
     raw_extras = match.group("extras") or ""
-    extras = tuple(normalize_package_name(item.strip()) for item in raw_extras.split(",") if item.strip())
+    raw_extra_items = [item.strip() for item in raw_extras.split(",") if item.strip()]
+    if len(raw_extra_items) > MAX_EXTRAS:
+        raise ManifestValidationError(f"{path} asks for {name} with more than {MAX_EXTRAS} extras")
+    extras = tuple(normalize_package_name(item) for item in raw_extra_items)
     rest = match.group("rest").strip()
+    if rest.startswith("[") or "]" in rest:
+        raise ManifestValidationError(f"{path} asks for {_preview_text(line)}, which has malformed extras")
     if rest.startswith("@"):
         url = rest[1:].strip()
         raise ManifestValidationError(f"{path} asks for {name} from a URL ({url}), which is not allowed")
@@ -2544,7 +2649,10 @@ def _read_wheel_requires_dist(path: str, data: bytes) -> list[str]:
     except (zipfile.BadZipFile, OSError) as exc:
         raise ManifestValidationError(f"{path} is not a readable wheel: {exc}") from exc
     message = email.parser.BytesParser().parsebytes(raw, headersonly=True)
-    return [str(value) for value in message.get_all("Requires-Dist") or []]
+    values = [str(value) for value in message.get_all("Requires-Dist") or []]
+    if len(values) > MAX_REQUIRES_DIST:
+        raise ManifestValidationError(f"{path} declares more than {MAX_REQUIRES_DIST} Requires-Dist entries")
+    return values
 
 
 def _validate_wheel_requires_dist(
@@ -2559,12 +2667,21 @@ def _validate_wheel_requires_dist(
 
     requested: dict[str, set[str]] = {key: set() for key in versions}
     applying: set[tuple[str, str, int]] = set()
+    marker_cache: dict[tuple[str, str], bool] = {}
     changed = True
     while changed:
         changed = False
         for index, (key, path, req) in enumerate(parsed):
             for extra in {""} | requested[key]:
-                applies = req.marker is None or _evaluate_marker(req.marker, extra, f"{path} requirement {req.raw!r}")
+                if req.marker is None:
+                    applies = True
+                else:
+                    cache_key = (req.marker, extra)
+                    cached = marker_cache.get(cache_key)
+                    if cached is None:
+                        cached = _evaluate_marker(req.marker, extra, f"{path} requirement {_preview_text(req.raw)}")
+                        marker_cache[cache_key] = cached
+                    applies = cached
                 if not applies:
                     continue
                 applying.add((key, path, index))
@@ -2572,6 +2689,10 @@ def _validate_wheel_requires_dist(
                     continue
                 wanted = set(req.extras) - requested[req.normalized]
                 if wanted:
+                    if len(requested[req.normalized]) + len(wanted) > MAX_EXTRAS:
+                        raise ManifestValidationError(
+                            f"{path} requests more than {MAX_EXTRAS} cumulative extras for {req.name}"
+                        )
                     requested[req.normalized] |= wanted
                     changed = True
 
@@ -2804,6 +2925,23 @@ def generate_plugin_json_schema() -> dict[str, Any]:
                 "uniqueItems": True,
                 "items": {"$ref": "#/$defs/capability"},
                 "description": "Host or plugin capabilities required at runtime.",
+            },
+            "requires_option_slot": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+                "not": {"enum": sorted(RESERVED_OPTION_SLOTS)},
+                "description": "Optional profile option slot consumed by this plugin (matches a producer's selectable_options key).",
+            },
+            "requires_provides": {
+                "type": "array",
+                "uniqueItems": True,
+                "items": {
+                    "allOf": [
+                        {"$ref": "#/$defs/capability"},
+                        {"not": {"pattern": "^host\\."}},
+                    ]
+                },
+                "description": "Optional plugin-provided capabilities (such as workflow.v1) expected alongside this plugin.",
             },
             "provides": {
                 "type": "array",
@@ -3516,6 +3654,7 @@ __all__ = [
     "LOGIN_KEYS",
     "ManifestValidationError",
     "OCI",
+    "OPTION_SLOT_RE",
     "PERMISSIONS",
     "PLATFORMS",
     "PLUGIN_ID_RE",
@@ -3525,6 +3664,7 @@ __all__ = [
     "PROVIDER_MANIFEST_FILE",
     "PYTHON_BUNDLE",
     "PYTHON_TAG_RE",
+    "RESERVED_OPTION_SLOTS",
     "RUNTIME_COMBINATIONS",
     "SCHEMA_VERSION_PLUGIN",
     "SCHEMA_VERSION_PROVIDER",
