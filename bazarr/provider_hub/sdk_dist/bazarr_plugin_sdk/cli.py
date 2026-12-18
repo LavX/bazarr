@@ -21,8 +21,9 @@ import urllib.request
 import uuid
 import zipfile
 from collections.abc import Callable, Sequence
+from email.message import Message
 from pathlib import Path
-from typing import Any
+from typing import IO, Any
 
 from .manifest_schema import (
     EXTENSION,
@@ -77,6 +78,10 @@ JOBS_PATH = "/api/system/jobs"
 class CliError(Exception):
     """User-facing CLI error printed cleanly to stderr without a traceback."""
 
+    def __init__(self, message: str, *, fatal: bool = False) -> None:
+        super().__init__(message)
+        self.fatal = fatal
+
 
 def _sanitize_secret(text: str, secret: str | None) -> str:
     if secret:
@@ -110,12 +115,38 @@ def _derive_display_name(plugin_id: str) -> str:
     return " ".join(parts) or plugin_id
 
 
+def _safe_output_path(raw: str | os.PathLike[str]) -> Path:
+    """Resolve only the output parent directory, preserving the lexical filename.
+
+    Refuses any existing symlink at the destination so atomic replacement cannot
+    dereference and overwrite a symlink target.
+    """
+    candidate = Path(os.path.expanduser(os.fspath(raw)))
+    if not candidate.name or candidate.name in (".", ".."):
+        raise CliError(f"invalid output file path: {raw}")
+    if not candidate.is_absolute():
+        candidate = Path.cwd() / candidate
+    parent_resolved = candidate.parent.resolve()
+    if parent_resolved.exists() and not parent_resolved.is_dir():
+        raise CliError(f"output parent is not a directory: {candidate.parent}")
+    dest = parent_resolved / candidate.name
+    if os.path.lexists(dest) and os.path.islink(dest):
+        raise CliError(f"refusing to overwrite symlink output path: {dest}")
+    if dest.exists() and dest.is_dir():
+        raise CliError(f"output path is a directory: {dest}")
+    return dest
+
+
 def _atomic_write_bytes(path: Path, data: bytes) -> None:
+    if os.path.lexists(path) and os.path.islink(path):
+        raise CliError(f"refusing to overwrite symlink output path: {path}")
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
     try:
         with os.fdopen(fd, "wb") as handle:
             handle.write(data)
+        if os.path.lexists(path) and os.path.islink(path):
+            raise CliError(f"refusing to overwrite symlink output path: {path}")
         os.replace(tmp_name, path)
     except BaseException:
         try:
@@ -450,7 +481,7 @@ def _render_ui_html(display_name: str) -> str:
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{safe_name}</title>
   <link rel="stylesheet" href="styles.css">
-  <script src="/api/plugins/_sdk/ui-bridge.v1.js" defer></script>
+  <script src="../../_sdk/ui-bridge.v1.js" defer></script>
   <script src="app.js" defer></script>
 </head>
 <body>
@@ -1038,7 +1069,7 @@ def pack_plugin(
         wdir = Path(wheels_dir).resolve()
         if not wdir.is_dir():
             raise CliError(f"wheels directory not found: {wdir}")
-        wheel_paths = sorted(p for p in wdir.iterdir() if p.is_file() and p.suffix == ".whl")
+        wheel_paths = sorted(p for p in wdir.iterdir() if (p.is_symlink() or p.is_file()) and p.suffix == ".whl")
         if not wheel_paths:
             raise CliError(f"no .whl files found in {wdir}")
         for wheel_path in wheel_paths:
@@ -1062,18 +1093,19 @@ def pack_plugin(
     try:
         validate_manifest(packed_manifest, allow_local_source=True, require_files=True)
         if validated.schema_version == SCHEMA_VERSION_PLUGIN:
-            validate_baked_wheels(packed_manifest, packed_files)
+            validate_baked_wheels(packed_manifest, packed_files, wheel_bytes=entries)
     except ManifestValidationError as exc:
         raise CliError(str(exc)) from exc
 
     manifest_bytes = dump_manifest(packed_manifest).encode("utf-8")
     all_entries: dict[str, bytes] = {manifest_path.name: manifest_bytes, **entries}
 
-    out_path = (
-        Path(output).resolve()
-        if output is not None
-        else (Path.cwd() / f"{validated.plugin_id}-{validated.version}.zip").resolve()
+    raw_output: str | os.PathLike[str] = (
+        output if output is not None else (Path.cwd() / f"{validated.plugin_id}-{validated.version}.zip")
     )
+    out_path = _safe_output_path(raw_output)
+    if out_path == manifest_path.resolve() or any(out_path == (root / rel) for rel in validated.files):
+        raise CliError(f"refusing to overwrite bundle source file: {out_path}")
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, mode="w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
         for rel in sorted(all_entries):
@@ -1105,7 +1137,7 @@ def cmd_schema(args: argparse.Namespace) -> int:
     schema = load_plugin_json_schema() if not args.generate else generate_plugin_json_schema()
     rendered = json.dumps(schema, indent=2) + "\n"
     if args.output:
-        out_path = Path(args.output).resolve()
+        out_path = _safe_output_path(args.output)
         _atomic_write_text(out_path, rendered)
         print(f"wrote {out_path}")
     else:
@@ -1125,34 +1157,110 @@ def _is_loopback_host(hostname: str | None) -> bool:
         return False
 
 
-def _matches_no_proxy(hostname: str | None) -> bool:
+def _effective_port(scheme: str | None, port: int | None) -> int | None:
+    if port is not None:
+        return port
+    if scheme:
+        lower = scheme.strip().lower()
+        if lower == "http":
+            return 80
+        if lower == "https":
+            return 443
+    return None
+
+
+def _parse_no_proxy_entry(entry: str) -> tuple[str, int | None] | None:
+    if entry.startswith("["):
+        end = entry.find("]")
+        if end < 0:
+            return None
+        host = entry[1:end]
+        rest = entry[end + 1 :]
+        if not rest:
+            return host, None
+        if rest.startswith(":") and rest[1:].isdigit():
+            port = int(rest[1:])
+            return (host, port) if 1 <= port <= 65535 else None
+        return None
+    if entry.count(":") == 1:
+        host, port_text = entry.rsplit(":", 1)
+        if not port_text:
+            return host, None
+        if not port_text.isdigit():
+            return None
+        port = int(port_text)
+        return (host, port) if 1 <= port <= 65535 else None
+    return entry, None
+
+
+def _is_ip_literal(value: str) -> bool:
+    try:
+        ipaddress.ip_address(value)
+        return True
+    except ValueError:
+        return False
+
+
+def _matches_no_proxy(hostname: str | None, scheme: str | None = None, port: int | None = None) -> bool:
     if not hostname:
         return False
     raw = os.environ.get("NO_PROXY") or os.environ.get("no_proxy") or ""
     if not raw.strip():
         return False
-    host = hostname.strip().lower()
+    host = hostname.strip().lower().rstrip(".")
+    host_is_ip = _is_ip_literal(host)
+    target_port = _effective_port(scheme, port)
     for token in raw.split(","):
         entry = token.strip().lower()
         if not entry:
             continue
         if entry == "*":
             return True
-        if entry.startswith("[") and "]" in entry:
-            entry = entry[1 : entry.index("]")]
-        elif entry.count(":") == 1:
-            entry = entry.rsplit(":", 1)[0]
-        entry = entry.lstrip(".")
-        if host == entry or host.endswith(f".{entry}"):
+        parsed_entry = _parse_no_proxy_entry(entry)
+        if parsed_entry is None:
+            continue
+        entry_host, entry_port = parsed_entry
+        entry_host = entry_host.lstrip(".").rstrip(".")
+        if not entry_host:
+            continue
+        if entry_port is not None and entry_port != target_port:
+            continue
+        if host == entry_host:
+            return True
+        if not host_is_ip and not _is_ip_literal(entry_host) and host.endswith(f".{entry_host}"):
             return True
     return False
 
 
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Reject all HTTP redirects so X-API-KEY is never forwarded to another origin or downgraded."""
+
+    def redirect_request(
+        self,
+        req: urllib.request.Request,
+        fp: IO[bytes],
+        code: int,
+        msg: str,
+        headers: Message,
+        newurl: str,
+    ) -> urllib.request.Request | None:
+        try:
+            fp.close()
+        except Exception:
+            pass
+        location = headers.get("Location") or newurl or "<unknown>"
+        raise CliError(
+            f"refusing HTTP {code} redirect from {req.full_url} to {location} "
+            "to avoid leaking X-API-KEY; pass the final Bazarr+ base URL directly"
+        )
+
+
 def _build_opener(url: str) -> urllib.request.OpenerDirector:
     parsed = urllib.parse.urlsplit(url)
-    if _is_loopback_host(parsed.hostname) or _matches_no_proxy(parsed.hostname):
-        return urllib.request.build_opener(urllib.request.ProxyHandler({}))
-    return urllib.request.build_opener()
+    handlers: list[urllib.request.BaseHandler] = [_NoRedirectHandler()]
+    if _is_loopback_host(parsed.hostname) or _matches_no_proxy(parsed.hostname, parsed.scheme, parsed.port):
+        handlers.insert(0, urllib.request.ProxyHandler({}))
+    return urllib.request.build_opener(*handlers)
 
 
 def _encode_multipart(
@@ -1197,12 +1305,27 @@ def _http_json(
         with opener.open(request, timeout=timeout) as response:
             status = int(response.status)
             raw = response.read().decode("utf-8", errors="replace")
+    except CliError as exc:
+        raise CliError(_sanitize_secret(str(exc), api_key), fatal=exc.fatal) from None
     except urllib.error.HTTPError as exc:
         raw_err = ""
         try:
             raw_err = exc.read().decode("utf-8", errors="replace").strip()
         except Exception:
             pass
+        if exc.code == 403 and raw_err:
+            try:
+                err_payload = json.loads(raw_err)
+            except json.JSONDecodeError:
+                err_payload = None
+            if isinstance(err_payload, dict) and err_payload.get("code") == "confirm_password":
+                raise CliError(
+                    "HTTP 403 (confirm_password): this Bazarr+ instance has form or basic login enabled. "
+                    "Installing local plugins requires a signed-in browser session with recent password "
+                    "confirmation rather than an API key alone. Upload the packed .zip in Plugin Hub, "
+                    "or target an instance without login enabled.",
+                    fatal=True,
+                ) from None
         detail = _sanitize_secret(raw_err or str(exc.reason), api_key)
         raise CliError(f"HTTP {exc.code} from {method} {url}: {detail}") from None
     except urllib.error.URLError as exc:
@@ -1306,7 +1429,7 @@ def install_package(
 ) -> dict[str, Any]:
     """Pack (if directory), inspect consent, upload, and poll install completion."""
     if not api_key or not api_key.strip():
-        raise CliError("an API key is required (pass --api-key or set BAZARR_API_KEY)")
+        raise CliError("an API key is required (set BAZARR_API_KEY, or pass --api-key-file or --api-key-stdin)")
     base = url.strip().rstrip("/")
     parsed = urllib.parse.urlsplit(base)
     if parsed.scheme not in ("http", "https") or not parsed.netloc:
@@ -1403,8 +1526,43 @@ def install_package(
         sleep_fn(max(poll_interval, 0.01))
 
 
+def _resolve_api_key(args: argparse.Namespace) -> str:
+    raw_cli = getattr(args, "api_key", None)
+    key_file = getattr(args, "api_key_file", None)
+    from_stdin = bool(getattr(args, "api_key_stdin", False))
+    if raw_cli is not None:
+        key = str(raw_cli).strip()
+        if not key:
+            raise CliError("an API key is required (set BAZARR_API_KEY, or pass --api-key-file or --api-key-stdin)")
+        print(
+            "warning: passing --api-key on the command line exposes it in the process list; "
+            "prefer BAZARR_API_KEY, --api-key-file, or --api-key-stdin",
+            file=sys.stderr,
+        )
+    elif key_file is not None:
+        path = Path(os.path.expanduser(str(key_file)))
+        try:
+            key = path.read_text(encoding="utf-8").strip()
+        except OSError as exc:
+            raise CliError(f"could not read API key file {key_file}: {exc}") from None
+        if not key:
+            raise CliError(f"API key file is empty: {key_file}")
+    elif from_stdin:
+        if not bool(getattr(args, "yes", False)):
+            raise CliError("--api-key-stdin cannot be combined with interactive prompts; pass --yes")
+        key = sys.stdin.read().strip()
+        if not key:
+            raise CliError("no API key provided on stdin")
+    else:
+        key = os.environ.get("BAZARR_API_KEY", "").strip()
+        if not key:
+            raise CliError("an API key is required (set BAZARR_API_KEY, or pass --api-key-file or --api-key-stdin)")
+    setattr(args, "_resolved_api_key", key)
+    return key
+
+
 def cmd_install(args: argparse.Namespace) -> int:
-    api_key = args.api_key or os.environ.get("BAZARR_API_KEY", "")
+    api_key = _resolve_api_key(args)
     install_package(
         args.target,
         url=args.url,
@@ -1441,6 +1599,13 @@ def _snapshot_plugin_dir(
     return snap
 
 
+def _safe_snapshot(root: Path, wheels_dir: Path | None) -> dict[str, tuple[int, int, str]] | None:
+    try:
+        return _snapshot_plugin_dir(root, wheels_dir)
+    except (ManifestValidationError, OSError):
+        return None
+
+
 def watch_and_install(
     directory: str | os.PathLike[str],
     *,
@@ -1451,15 +1616,19 @@ def watch_and_install(
     wheels_dir: str | os.PathLike[str] | None = None,
     max_polls: int | None = None,
     sleep_fn: Callable[[float], None] = time.sleep,
+    monotonic_fn: Callable[[], float] = time.monotonic,
+    max_backoff: float = 30.0,
+    poll_interval: float = 0.5,
 ) -> int:
     """Poll plugin files for changes and run pack + install --replace on each change."""
     if not api_key or not api_key.strip():
-        raise CliError("an API key is required (pass --api-key or set BAZARR_API_KEY)")
+        raise CliError("an API key is required (set BAZARR_API_KEY, or pass --api-key-file or --api-key-stdin)")
     root = Path(directory).resolve()
     wdir = Path(wheels_dir).resolve() if wheels_dir is not None else None
     find_manifest_path(root)
+    poll_step = max(interval, 0.05)
 
-    def _deploy(reason: str) -> None:
+    def _deploy(reason: str) -> bool:
         print(f"dev: {reason}; packing and installing with --replace")
         try:
             install_package(
@@ -1470,41 +1639,98 @@ def watch_and_install(
                 replace=True,
                 update_hashes=True,
                 wheels_dir=wdir,
+                poll_interval=poll_interval,
             )
-        except (CliError, ManifestValidationError) as exc:
+            return True
+        except CliError as exc:
+            if exc.fatal:
+                raise
             print(f"error: {_sanitize_secret(str(exc), api_key)}", file=sys.stderr)
+            return False
+        except ManifestValidationError as exc:
+            print(f"error: {_sanitize_secret(str(exc), api_key)}", file=sys.stderr)
+            return False
 
-    _deploy("initial sync")
-    last_snapshot = _snapshot_plugin_dir(root, wdir)
+    try:
+        initial_ok = _deploy("initial sync")
+    except CliError as exc:
+        print(f"error: {_sanitize_secret(str(exc), api_key)}", file=sys.stderr)
+        return 1
+
+    if max_polls == 0:
+        return 0 if initial_ok else 1
+
+    initial_snapshot = _safe_snapshot(root, wdir)
+    last_success_snapshot = initial_snapshot if initial_ok else None
+    last_attempted_snapshot = initial_snapshot
+    consecutive_failures = 0 if initial_ok else 1
+    next_retry_at: float | None = None
+    if not initial_ok:
+        delay = min(poll_step * (2 ** (consecutive_failures - 1)), max(max_backoff, poll_step))
+        next_retry_at = monotonic_fn() + delay
+        print(f"dev: retrying in {delay:.1f}s (or sooner on file change)", file=sys.stderr)
+
     polls = 0
     try:
         while max_polls is None or polls < max_polls:
-            sleep_fn(max(interval, 0.05))
+            sleep_fn(poll_step)
             polls += 1
             try:
                 current = _snapshot_plugin_dir(root, wdir)
             except (ManifestValidationError, OSError) as exc:
                 print(f"error: {exc}", file=sys.stderr)
+                consecutive_failures += 1
+                delay = min(poll_step * (2 ** (consecutive_failures - 1)), max(max_backoff, poll_step))
+                next_retry_at = monotonic_fn() + delay
                 continue
-            if current != last_snapshot:
-                changed = sorted(
-                    key for key in set(current) | set(last_snapshot) if current.get(key) != last_snapshot.get(key)
-                )
+
+            needs_deploy = last_success_snapshot is None or current != last_success_snapshot
+            if not needs_deploy:
+                last_attempted_snapshot = current
+                consecutive_failures = 0
+                next_retry_at = None
+                continue
+
+            changed_since_attempt = last_attempted_snapshot is None or current != last_attempted_snapshot
+            reason: str | None = None
+            if changed_since_attempt:
+                base_snap = last_attempted_snapshot or last_success_snapshot or {}
+                changed = sorted(key for key in set(current) | set(base_snap) if current.get(key) != base_snap.get(key))
                 label = ", ".join(changed[:4])
                 if len(changed) > 4:
                     label += f" (+{len(changed) - 4} more)"
-                _deploy(f"change detected ({label})")
-                try:
-                    last_snapshot = _snapshot_plugin_dir(root, wdir)
-                except (ManifestValidationError, OSError):
-                    last_snapshot = current
+                reason = f"change detected ({label})" if label else "change detected"
+                consecutive_failures = 0
+            elif next_retry_at is not None and monotonic_fn() >= next_retry_at:
+                reason = "retrying failed sync"
+
+            if reason is None:
+                continue
+
+            try:
+                ok = _deploy(reason)
+            except CliError as exc:
+                print(f"error: {_sanitize_secret(str(exc), api_key)}", file=sys.stderr)
+                return 1
+
+            after_snapshot = _safe_snapshot(root, wdir) or current
+            last_attempted_snapshot = after_snapshot
+            if ok:
+                last_success_snapshot = after_snapshot
+                consecutive_failures = 0
+                next_retry_at = None
+            else:
+                consecutive_failures += 1
+                delay = min(poll_step * (2 ** (consecutive_failures - 1)), max(max_backoff, poll_step))
+                next_retry_at = monotonic_fn() + delay
+                print(f"dev: retrying in {delay:.1f}s (or sooner on file change)", file=sys.stderr)
     except KeyboardInterrupt:
         print("dev: stopped")
     return 0
 
 
 def cmd_dev(args: argparse.Namespace) -> int:
-    api_key = args.api_key or os.environ.get("BAZARR_API_KEY", "")
+    api_key = _resolve_api_key(args)
     return watch_and_install(
         args.directory,
         url=args.url,
@@ -1559,10 +1785,30 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_schema.set_defaults(func=cmd_schema)
 
-    p_install = sub.add_parser("install", help="install a local plugin directory or zip into Bazarr+")
+    def _add_api_key_options(cmd: argparse.ArgumentParser) -> None:
+        group = cmd.add_mutually_exclusive_group()
+        group.add_argument(
+            "--api-key-file",
+            metavar="PATH",
+            help="read Bazarr+ API key from file (whitespace trimmed); preferred over --api-key (or set BAZARR_API_KEY)",
+        )
+        group.add_argument(
+            "--api-key-stdin",
+            action="store_true",
+            help="read Bazarr+ API key from stdin (requires --yes; cannot be combined with interactive prompts)",
+        )
+        group.add_argument(
+            "--api-key",
+            help="Bazarr+ API key (discouraged: visible in process list; prefer BAZARR_API_KEY, --api-key-file, or --api-key-stdin)",
+        )
+
+    p_install = sub.add_parser(
+        "install",
+        help="install a local plugin directory or zip into Bazarr+ (reads BAZARR_API_KEY by default)",
+    )
     p_install.add_argument("target", help="plugin directory or .zip package")
     p_install.add_argument("--url", required=True, help="Bazarr+ base URL (e.g. http://127.0.0.1:6767)")
-    p_install.add_argument("--api-key", help="Bazarr+ API key (or set BAZARR_API_KEY)")
+    _add_api_key_options(p_install)
     p_install.add_argument("--yes", action="store_true", help="skip interactive consent prompt")
     p_install.add_argument("--replace", action="store_true", help="replace an existing installation")
     p_install.add_argument("--update-hashes", action="store_true", help="refresh hashes before packing a directory")
@@ -1571,10 +1817,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_install.add_argument("--poll-interval", type=float, default=0.5, help="job poll interval in seconds")
     p_install.set_defaults(func=cmd_install)
 
-    p_dev = sub.add_parser("dev", help="watch a plugin directory and reinstall on every change")
+    p_dev = sub.add_parser(
+        "dev",
+        help="watch a plugin directory and reinstall on every change (reads BAZARR_API_KEY by default)",
+    )
     p_dev.add_argument("directory", nargs="?", default=".", help="plugin directory (default: .)")
     p_dev.add_argument("--url", required=True, help="Bazarr+ base URL")
-    p_dev.add_argument("--api-key", help="Bazarr+ API key (or set BAZARR_API_KEY)")
+    _add_api_key_options(p_dev)
     p_dev.add_argument("--yes", action="store_true", help="skip interactive consent prompt")
     p_dev.add_argument("--interval", type=float, default=1.0, help="poll interval in seconds")
     p_dev.add_argument("--wheels-dir", help="directory of locked .whl files to bundle under wheels/")
@@ -1590,7 +1839,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         return int(args.func(args))
     except (CliError, ManifestValidationError) as exc:
-        api_key = getattr(args, "api_key", None) or os.environ.get("BAZARR_API_KEY", "")
+        api_key = (
+            getattr(args, "_resolved_api_key", None)
+            or getattr(args, "api_key", None)
+            or os.environ.get("BAZARR_API_KEY", "")
+        )
         print(f"error: {_sanitize_secret(str(exc), api_key)}", file=sys.stderr)
         return 1
     except KeyboardInterrupt:

@@ -9,10 +9,16 @@ manifests (``provider.json``), and computes per-file SHA-256 and
 
 from __future__ import annotations
 
+import email.parser
 import hashlib
+import io
+import itertools
 import json
 import os
+import platform
 import re
+import sys
+import zipfile
 from collections.abc import Mapping
 from dataclasses import dataclass
 from importlib import resources
@@ -144,7 +150,7 @@ HOST_CAPABILITY_PREFIX = "host."
 UI_KEYS = frozenset({"entry", "media_panel", "settings_panel"})
 UI_MEDIA_PANEL_KEYS = frozenset({"label", "icon", "media_types"})
 UI_SETTINGS_PANEL_KEYS = frozenset({"entry", "label", "full_bleed"})
-UI_MEDIA_TYPES = frozenset({"movie", "series", "episode", "source", "source_group", "sports"})
+UI_MEDIA_TYPES = frozenset({"movie", "series", "source", "sports"})
 UI_ICON_RE = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
 
 SUPPORTED_PROVIDER_MEDIA = frozenset({"movie", "episode"})
@@ -619,6 +625,10 @@ def find_manifest_path(directory: str | os.PathLike[str]) -> Path:
         raise ManifestValidationError(f"not a directory: {root}")
     plugin_path = root / PLUGIN_MANIFEST_FILE
     provider_path = root / PROVIDER_MANIFEST_FILE
+    if plugin_path.is_symlink():
+        raise ManifestValidationError(f"symlink not allowed: {PLUGIN_MANIFEST_FILE}")
+    if provider_path.is_symlink():
+        raise ManifestValidationError(f"symlink not allowed: {PROVIDER_MANIFEST_FILE}")
     has_plugin = plugin_path.is_file()
     has_provider = provider_path.is_file()
     if has_plugin and has_provider:
@@ -703,7 +713,7 @@ def bundle_sha256(manifest: Mapping[str, Any], root: str | os.PathLike[str]) -> 
     return digest.hexdigest()
 
 
-def _is_ignored_rel_parts(parts: tuple[str, ...], *, include_tests: bool = False) -> bool:
+def _is_ignored_dir_parts(parts: tuple[str, ...], *, include_tests: bool = False) -> bool:
     if not parts:
         return True
     if not include_tests and parts[0] in _IGNORED_TOP_DIRS:
@@ -711,6 +721,12 @@ def _is_ignored_rel_parts(parts: tuple[str, ...], *, include_tests: bool = False
     for part in parts[:-1]:
         if part.startswith(".") or part in _IGNORED_DIR_NAMES:
             return True
+    return False
+
+
+def _is_ignored_rel_parts(parts: tuple[str, ...], *, include_tests: bool = False) -> bool:
+    if _is_ignored_dir_parts(parts, include_tests=include_tests):
+        return True
     filename = parts[-1]
     if filename.startswith("."):
         return True
@@ -731,10 +747,12 @@ def discover_bundle_files(
     for path in sorted(root_path.rglob("*")):
         rel = path.relative_to(root_path)
         parts = rel.parts
-        if _is_ignored_rel_parts(parts, include_tests=include_tests):
+        if _is_ignored_dir_parts(parts, include_tests=include_tests):
             continue
         if path.is_symlink():
             raise ManifestValidationError(f"symlink not allowed: {rel.as_posix()}")
+        if _is_ignored_rel_parts(parts, include_tests=include_tests):
+            continue
         if not path.is_file():
             continue
         posix = rel.as_posix()
@@ -2060,12 +2078,16 @@ def validate_plugin_manifest(
     ui = _validate_ui(data, ignore_hashes=ignore_hashes)
 
     if kind == SUBTITLE_PROVIDER:
-        if "config_schema" in data:
-            secret_fields = data.get("secret_fields", [])
-            if not isinstance(secret_fields, list) or not all(isinstance(x, str) for x in secret_fields):
-                raise ManifestValidationError("secret_fields must be a string list")
-            _validate_config_schema(data.get("config_schema"), secret_fields)
-        if "supported_media" in data:
+        raw_secret_fields = data.get("secret_fields", [])
+        if not isinstance(raw_secret_fields, list) or not all(isinstance(x, str) for x in raw_secret_fields):
+            raise ManifestValidationError("secret_fields must be a string list")
+        raw_config_schema = data.get("config_schema")
+        if raw_config_schema is None:
+            if raw_secret_fields:
+                raise ManifestValidationError("secret_fields requires a matching config_schema declaration")
+        else:
+            _validate_config_schema(raw_config_schema, raw_secret_fields)
+        if data.get("supported_media") is not None:
             supported_media = data.get("supported_media")
             if (
                 not isinstance(supported_media, list)
@@ -2073,7 +2095,7 @@ def validate_plugin_manifest(
                 or any(item not in SUPPORTED_PROVIDER_MEDIA for item in supported_media)
             ):
                 raise ManifestValidationError("supported_media must contain movie and/or episode")
-        if "languages" in data:
+        if data.get("languages") is not None:
             languages = data.get("languages")
             if not isinstance(languages, list) or not all(isinstance(x, str) for x in languages):
                 raise ManifestValidationError("languages must be a string list")
@@ -2185,11 +2207,397 @@ def validate_manifest(
     raise ManifestValidationError("schema_version must be 1 or 2")
 
 
+WHEEL_METADATA_MAX_BYTES = 4 * 1024 * 1024
+_PEP440_RE = re.compile(
+    r"^\s*v?(?:(?P<epoch>[0-9]+)!)?"
+    r"(?P<release>[0-9]+(?:\.[0-9]+)*)"
+    r"(?:[-_.]?(?P<pre_l>a|b|c|rc|alpha|beta|pre|preview)[-_.]?(?P<pre_n>[0-9]+)?)?"
+    r"(?:-(?P<post_n1>[0-9]+)|[-_.]?(?P<post_l>post|rev|r)[-_.]?(?P<post_n2>[0-9]+)?)?"
+    r"(?:[-_.]?(?P<dev_l>dev)[-_.]?(?P<dev_n>[0-9]+)?)?"
+    r"(?:\+(?P<local>[a-z0-9]+(?:[-_.][a-z0-9]+)*))?\s*$",
+    re.IGNORECASE,
+)
+_PEP508_REQ_RE = re.compile(
+    r"^\s*(?P<name>[A-Za-z0-9](?:[A-Za-z0-9_.-]*[A-Za-z0-9])?)"
+    r"(?:\s*\[\s*(?P<extras>[^\]]*)\s*\])?"
+    r"\s*(?P<rest>.*)$"
+)
+_MARKER_TOKEN_RE = re.compile(
+    r"\s*(?:"
+    r"(?P<lparen>\()"
+    r"|(?P<rparen>\))"
+    r"|(?P<op>===|==|!=|<=|>=|~=|not\s+in\b|in\b|<|>)"
+    r"|(?P<logic>\band\b|\bor\b)"
+    r"|(?P<str>'[^']*'|\"[^\"]*\")"
+    r"|(?P<ident>[a-zA-Z_][a-zA-Z0-9_.]*)"
+    r")"
+)
+_SPEC_CLAUSE_RE = re.compile(r"^\s*(===|==|!=|<=|>=|~=|<(?!>)|>)\s*([^\s,]+)\s*$")
+_VERSION_MARKER_VARS = frozenset({"python_version", "python_full_version", "implementation_version"})
+_PRE_LABEL_MAP = {"alpha": "a", "beta": "b", "c": "rc", "pre": "rc", "preview": "rc"}
+
+
+@dataclass(frozen=True)
+class _ParsedVersion:
+    raw: str
+    epoch: int
+    release: tuple[int, ...]
+    key_no_local: tuple[int, tuple[int, ...], tuple[int, str, int], tuple[int, int], tuple[int, int]]
+    local: tuple[tuple[int, int, str], ...]
+
+    @property
+    def full_key(
+        self,
+    ) -> tuple[
+        int,
+        tuple[int, ...],
+        tuple[int, str, int],
+        tuple[int, int],
+        tuple[int, int],
+        tuple[tuple[int, int, str], ...],
+    ]:
+        return (*self.key_no_local, self.local)
+
+
+def _parse_pep440(text: str) -> _ParsedVersion | None:
+    match = _PEP440_RE.match(text)
+    if match is None:
+        return None
+    epoch = int(match.group("epoch") or 0)
+    release = tuple(int(part) for part in match.group("release").split("."))
+    trimmed = tuple(reversed(list(itertools.dropwhile(lambda x: x == 0, reversed(release)))))
+    pre_l = match.group("pre_l")
+    pre = (_PRE_LABEL_MAP.get(pre_l.lower(), pre_l.lower()), int(match.group("pre_n") or 0)) if pre_l else None
+    post_raw = match.group("post_n1") if match.group("post_n1") is not None else match.group("post_n2")
+    post = int(post_raw or 0) if (match.group("post_n1") is not None or match.group("post_l") is not None) else None
+    dev = int(match.group("dev_n") or 0) if match.group("dev_l") is not None else None
+    local_raw = match.group("local")
+    local = (
+        tuple((1, int(seg), "") if seg.isdigit() else (0, 0, seg.lower()) for seg in re.split(r"[-_.]", local_raw))
+        if local_raw
+        else ()
+    )
+    if pre is None and post is None and dev is not None:
+        pre_key = (-1, "", 0)
+    elif pre is None:
+        pre_key = (1, "", 0)
+    else:
+        pre_key = (0, pre[0], pre[1])
+    post_key = (-1, 0) if post is None else (0, post)
+    dev_key = (0, dev) if dev is not None else (1, 0)
+    return _ParsedVersion(
+        raw=text.strip(),
+        epoch=epoch,
+        release=release,
+        key_no_local=(epoch, trimmed, pre_key, post_key, dev_key),
+        local=local,
+    )
+
+
+def _prefix_match(candidate: _ParsedVersion, target: _ParsedVersion) -> bool:
+    if candidate.epoch != target.epoch:
+        return False
+    n = len(target.release)
+    padded = candidate.release + (0,) * max(0, n - len(candidate.release))
+    return padded[:n] == target.release
+
+
+def _version_matches_clause(candidate_str: str, op: str, rhs_str: str, where: str) -> bool:
+    if op == "===":
+        return candidate_str.strip().lower() == rhs_str.strip().lower()
+    cand = _parse_pep440(candidate_str)
+    if cand is None:
+        raise ManifestValidationError(f"{where} has invalid version {candidate_str!r}")
+    if op in ("==", "!=") and rhs_str.endswith(".*"):
+        target = _parse_pep440(rhs_str[:-2])
+        if target is None:
+            raise ManifestValidationError(f"{where} has invalid version specifier {op}{rhs_str!r}")
+        matched = _prefix_match(cand, target)
+        return matched if op == "==" else not matched
+    target = _parse_pep440(rhs_str)
+    if target is None:
+        raise ManifestValidationError(f"{where} has invalid version specifier {op}{rhs_str!r}")
+    if op == "~=":
+        if len(target.release) < 2:
+            raise ManifestValidationError(f"{where} compatible release {op}{rhs_str!r} needs at least two segments")
+        prefix_target = _ParsedVersion(
+            raw=rhs_str,
+            epoch=target.epoch,
+            release=target.release[:-1],
+            key_no_local=target.key_no_local,
+            local=(),
+        )
+        return cand.key_no_local >= target.key_no_local and _prefix_match(cand, prefix_target)
+    lhs_key = cand.full_key if target.local else cand.key_no_local
+    rhs_key = target.full_key if target.local else target.key_no_local
+    if op == "==":
+        return lhs_key == rhs_key
+    if op == "!=":
+        return lhs_key != rhs_key
+    if op == "<=":
+        return lhs_key <= rhs_key
+    if op == ">=":
+        return lhs_key >= rhs_key
+    if op == "<":
+        return lhs_key < rhs_key
+    if op == ">":
+        return lhs_key > rhs_key
+    raise ManifestValidationError(f"{where} has unsupported specifier operator {op!r}")
+
+
+def _version_matches_specifier(candidate_str: str, specifier: str, where: str) -> bool:
+    cleaned = specifier.strip()
+    if cleaned.startswith("(") and cleaned.endswith(")"):
+        cleaned = cleaned[1:-1].strip()
+    if not cleaned:
+        return True
+    for raw_clause in cleaned.split(","):
+        clause = raw_clause.strip()
+        if not clause:
+            continue
+        match = _SPEC_CLAUSE_RE.match(clause)
+        if match is None:
+            raise ManifestValidationError(f"{where} has invalid version specifier {specifier!r}")
+        if not _version_matches_clause(candidate_str, match.group(1), match.group(2), where):
+            return False
+    return True
+
+
+def _marker_environment(extra: str) -> dict[str, str]:
+    impl_ver_info = getattr(sys, "implementation", None)
+    impl_name = getattr(impl_ver_info, "name", "") if impl_ver_info is not None else ""
+    if impl_ver_info is not None and hasattr(impl_ver_info, "version"):
+        vi = impl_ver_info.version
+        impl_ver = f"{vi.major}.{vi.minor}.{vi.micro}"
+        if vi.releaselevel != "final":
+            impl_ver += vi.releaselevel[0] + str(vi.serial)
+    else:
+        impl_ver = "0"
+    return {
+        "os_name": os.name,
+        "sys_platform": sys.platform,
+        "platform_machine": platform.machine(),
+        "platform_python_implementation": platform.python_implementation(),
+        "platform_release": platform.release(),
+        "platform_system": platform.system(),
+        "platform_version": platform.version(),
+        "python_version": ".".join(platform.python_version_tuple()[:2]),
+        "python_full_version": platform.python_version(),
+        "implementation_name": impl_name,
+        "implementation_version": impl_ver,
+        "extra": extra,
+    }
+
+
+def _evaluate_marker(marker: str, extra: str, where: str) -> bool:
+    tokens: list[tuple[str, str]] = []
+    pos = 0
+    length = len(marker)
+    while pos < length:
+        if marker[pos].isspace():
+            pos += 1
+            continue
+        match = _MARKER_TOKEN_RE.match(marker, pos)
+        if match is None:
+            raise ManifestValidationError(f"{where} has a marker that cannot be parsed: {marker!r}")
+        kind = match.lastgroup
+        assert kind is not None
+        val = match.group(kind)
+        if kind == "op":
+            val = " ".join(val.split())
+        tokens.append((kind, val))
+        pos = match.end()
+
+    env = _marker_environment(extra)
+    idx = 0
+
+    def parse_or() -> bool:
+        nonlocal idx
+        left = parse_and()
+        while idx < len(tokens) and tokens[idx] == ("logic", "or"):
+            idx += 1
+            right = parse_and()
+            left = left or right
+        return left
+
+    def parse_and() -> bool:
+        nonlocal idx
+        left = parse_atom()
+        while idx < len(tokens) and tokens[idx] == ("logic", "and"):
+            idx += 1
+            right = parse_atom()
+            left = left and right
+        return left
+
+    def parse_value() -> tuple[str | None, str]:
+        nonlocal idx
+        if idx >= len(tokens):
+            raise ManifestValidationError(f"{where} has an incomplete marker: {marker!r}")
+        kind, val = tokens[idx]
+        idx += 1
+        if kind == "str":
+            return None, val[1:-1]
+        if kind == "ident" and val in env:
+            return val, env[val]
+        raise ManifestValidationError(f"{where} has an unsupported marker term {val!r} in {marker!r}")
+
+    def parse_atom() -> bool:
+        nonlocal idx
+        if idx < len(tokens) and tokens[idx][0] == "lparen":
+            idx += 1
+            result = parse_or()
+            if idx >= len(tokens) or tokens[idx][0] != "rparen":
+                raise ManifestValidationError(f"{where} has an unmatched '(' in marker {marker!r}")
+            idx += 1
+            return result
+        lhs_var, lhs_val = parse_value()
+        if idx >= len(tokens) or tokens[idx][0] != "op":
+            raise ManifestValidationError(f"{where} expects a comparison operator in marker {marker!r}")
+        op = tokens[idx][1]
+        idx += 1
+        rhs_var, rhs_val = parse_value()
+        if op == "in":
+            return lhs_val in rhs_val
+        if op == "not in":
+            return lhs_val not in rhs_val
+        if (lhs_var == "extra" or rhs_var == "extra") and op in ("==", "!="):
+            same = normalize_package_name(lhs_val) == normalize_package_name(rhs_val)
+            return same if op == "==" else not same
+        if lhs_var in _VERSION_MARKER_VARS and rhs_var is None:
+            return _version_matches_clause(lhs_val, op, rhs_val, where)
+        if rhs_var in _VERSION_MARKER_VARS and lhs_var is None:
+            flipped = {"<": ">", ">": "<", "<=": ">=", ">=": "<="}.get(op, op)
+            return _version_matches_clause(rhs_val, flipped, lhs_val, where)
+        if op in ("==", "==="):
+            return lhs_val == rhs_val
+        if op == "!=":
+            return lhs_val != rhs_val
+        if op == "<":
+            return lhs_val < rhs_val
+        if op == "<=":
+            return lhs_val <= rhs_val
+        if op == ">":
+            return lhs_val > rhs_val
+        if op == ">=":
+            return lhs_val >= rhs_val
+        raise ManifestValidationError(f"{where} has unsupported marker operator {op!r} in {marker!r}")
+
+    outcome = parse_or()
+    if idx != len(tokens):
+        raise ManifestValidationError(f"{where} has trailing tokens in marker {marker!r}")
+    return outcome
+
+
+@dataclass(frozen=True)
+class _ParsedRequirement:
+    raw: str
+    name: str
+    normalized: str
+    extras: tuple[str, ...]
+    specifier: str
+    marker: str | None
+
+
+def _parse_requires_dist(line: str, path: str) -> _ParsedRequirement:
+    if ";" in line:
+        req_part, marker_part = line.split(";", 1)
+        marker = marker_part.strip() or None
+    else:
+        req_part = line
+        marker = None
+    match = _PEP508_REQ_RE.match(req_part)
+    if match is None:
+        raise ManifestValidationError(f"{path} asks for {line!r}, which is not a valid requirement")
+    name = match.group("name")
+    raw_extras = match.group("extras") or ""
+    extras = tuple(normalize_package_name(item.strip()) for item in raw_extras.split(",") if item.strip())
+    rest = match.group("rest").strip()
+    if rest.startswith("@"):
+        url = rest[1:].strip()
+        raise ManifestValidationError(f"{path} asks for {name} from a URL ({url}), which is not allowed")
+    return _ParsedRequirement(
+        raw=line,
+        name=name,
+        normalized=normalize_package_name(name),
+        extras=extras,
+        specifier=rest,
+        marker=marker,
+    )
+
+
+def _read_wheel_requires_dist(path: str, data: bytes) -> list[str]:
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            names = [
+                name for name in archive.namelist() if name.count("/") == 1 and name.endswith(".dist-info/METADATA")
+            ]
+            if len(names) != 1:
+                raise ManifestValidationError(f"{path} has no single dist-info/METADATA")
+            if archive.getinfo(names[0]).file_size > WHEEL_METADATA_MAX_BYTES:
+                raise ManifestValidationError(f"{path} has oversized metadata")
+            with archive.open(names[0]) as handle:
+                raw = handle.read(WHEEL_METADATA_MAX_BYTES + 1)
+            if len(raw) > WHEEL_METADATA_MAX_BYTES:
+                raise ManifestValidationError(f"{path} has oversized metadata")
+    except ManifestValidationError:
+        raise
+    except (zipfile.BadZipFile, OSError) as exc:
+        raise ManifestValidationError(f"{path} is not a readable wheel: {exc}") from exc
+    message = email.parser.BytesParser().parsebytes(raw, headersonly=True)
+    return [str(value) for value in message.get_all("Requires-Dist") or []]
+
+
+def _validate_wheel_requires_dist(
+    wheels: list[tuple[str, str, str]],
+    payloads: Mapping[str, bytes],
+) -> None:
+    versions = {key: version for key, version, _path in wheels}
+    parsed: list[tuple[str, str, _ParsedRequirement]] = []
+    for key, _version, path in wheels:
+        for line in _read_wheel_requires_dist(path, payloads[path]):
+            parsed.append((key, path, _parse_requires_dist(line, path)))
+
+    requested: dict[str, set[str]] = {key: set() for key in versions}
+    applying: set[tuple[str, str, int]] = set()
+    changed = True
+    while changed:
+        changed = False
+        for index, (key, path, req) in enumerate(parsed):
+            for extra in {""} | requested[key]:
+                applies = req.marker is None or _evaluate_marker(req.marker, extra, f"{path} requirement {req.raw!r}")
+                if not applies:
+                    continue
+                applying.add((key, path, index))
+                if req.normalized not in versions:
+                    continue
+                wanted = set(req.extras) - requested[req.normalized]
+                if wanted:
+                    requested[req.normalized] |= wanted
+                    changed = True
+
+    for _key, path, index in sorted(applying, key=lambda item: (item[1], item[2])):
+        req = parsed[index][2]
+        found = versions.get(req.normalized)
+        if found is None:
+            raise ManifestValidationError(f"{path} needs {req.name}, which the bundle carries no wheel for")
+        if req.specifier and not _version_matches_specifier(found, req.specifier, f"{path} requirement {req.raw!r}"):
+            raise ManifestValidationError(f"{path} needs {req.name}{req.specifier}, but the bundle carries {found}")
+
+
 def validate_baked_wheels(
     manifest: Mapping[str, Any],
     wheel_digests: Mapping[str, str],
+    *,
+    root: str | os.PathLike[str] | None = None,
+    wheel_bytes: Mapping[str, bytes] | None = None,
 ) -> None:
-    """Verify bundled ``wheels/*.whl`` files against ``dependencies.requirements``."""
+    """Verify bundled ``wheels/*.whl`` files against ``dependencies.requirements``.
+
+    When ``root`` or ``wheel_bytes`` is supplied, also inspects each wheel's
+    ``.dist-info/METADATA`` and verifies every applicable ``Requires-Dist``
+    (evaluated for the current Python interpreter and platform, including
+    transitive requested extras) is satisfied by another bundled wheel.
+    """
     baked = sorted(path for path in wheel_digests if path == WHEELS_DIR or path.startswith(f"{WHEELS_DIR}/"))
     if not baked:
         return
@@ -2198,6 +2606,9 @@ def validate_baked_wheels(
         raise ManifestValidationError("bundle carries wheels under wheels/ but dependencies.requirements is empty")
     locked = {normalize_package_name(req.name): req for req in deps}
     covered: set[str] = set()
+    wheels: list[tuple[str, str, str]] = []
+    payloads: dict[str, bytes] = {}
+    root_path = Path(root).resolve() if root is not None else None
     for relative in baked:
         filename = relative.removeprefix(f"{WHEELS_DIR}/")
         identity = parse_wheel_filename(filename) if "/" not in filename else None
@@ -2217,11 +2628,21 @@ def validate_baked_wheels(
                 f"{relative} digest sha256:{digest} is not among the hashes locked for {requirement.name}"
             )
         covered.add(dist_name)
+        wheels.append((dist_name, requirement.version.replace("_", "-"), relative))
+        if wheel_bytes is not None and relative in wheel_bytes:
+            payloads[relative] = wheel_bytes[relative]
+        elif root_path is not None:
+            wheel_file = root_path / relative
+            if wheel_file.is_symlink() or not wheel_file.is_file():
+                raise ManifestValidationError(f"{relative} is missing from the bundle")
+            payloads[relative] = wheel_file.read_bytes()
     missing = sorted(set(locked) - covered)
     if missing:
         raise ManifestValidationError(
             f"dependencies.requirements locks {', '.join(missing)} but {WHEELS_DIR}/ carries no wheel for it"
         )
+    if len(payloads) == len(wheels):
+        _validate_wheel_requires_dist(wheels, payloads)
 
 
 def validate_manifest_dir(
@@ -2274,7 +2695,7 @@ def validate_manifest_dir(
         if undeclared:
             raise ManifestValidationError(f"undeclared bundle file: {', '.join(undeclared)}")
     if validated.schema_version == SCHEMA_VERSION_PLUGIN:
-        validate_baked_wheels(raw, actual_digests)
+        validate_baked_wheels(raw, actual_digests, root=root)
     return validated
 
 
@@ -2512,6 +2933,13 @@ def generate_plugin_json_schema() -> dict[str, Any]:
                 "then": {
                     "not": {"required": ["settings"]},
                 },
+            },
+            {
+                "if": {
+                    "required": ["secret_fields"],
+                    "properties": {"secret_fields": {"type": "array", "minItems": 1}},
+                },
+                "then": {"required": ["config_schema"]},
             },
             {
                 "if": {
@@ -2961,6 +3389,10 @@ def generate_plugin_json_schema() -> dict[str, Any]:
                                 "minItems": 1,
                                 "uniqueItems": True,
                                 "items": {"type": "string", "enum": sorted(UI_MEDIA_TYPES)},
+                                "description": (
+                                    "Supported mounted detail-page types: movie, series, source, and sports "
+                                    "(sports currently mounts on the league view with entity 'league')."
+                                ),
                             },
                         },
                     },

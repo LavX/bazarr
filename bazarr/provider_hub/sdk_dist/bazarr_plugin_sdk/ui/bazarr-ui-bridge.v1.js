@@ -470,7 +470,7 @@
       if (!event || event.source !== parentWindow) {
         return;
       }
-      const msg = event ? event.data : null;
+      const msg = event.data;
       if (!isPlainObject(msg) || typeof msg.type !== "string") {
         return;
       }

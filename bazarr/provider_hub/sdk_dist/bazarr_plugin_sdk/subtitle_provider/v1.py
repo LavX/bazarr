@@ -46,9 +46,13 @@ class SubtitleCandidate(_SubtitleCandidateRequired, total=False):
     provider: str
     provider_payload: dict[str, Any]
     release_info: str
+    filename: str
+    uploader: str
     matches: list[str]
     score: float
+    # Top-level boolean flags are normalized into the nested language payload by the host.
     hearing_impaired: bool
+    hi: bool
     forced: bool
     page_link: str
     format: str

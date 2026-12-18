@@ -229,7 +229,9 @@ def _lookup_subtitle_key(subtitles: Mapping[SubtitleKey, Any], key: SubtitleKey)
     return None
 
 
-def _sync_media_subtitle(media: dict[MediaKey, dict[str, Any]], media_key: MediaKey, descriptor: Mapping[str, Any]) -> None:
+def _sync_media_subtitle(
+    media: dict[MediaKey, dict[str, Any]], media_key: MediaKey, descriptor: Mapping[str, Any]
+) -> None:
     matched = _lookup_media_key(media, media_key)
     if matched is None:
         return
@@ -436,7 +438,11 @@ def default_host_calls(
             with store.lock:
                 candidates = list(store.search_results)
             for candidate in candidates:
-                if wanted_lang and candidate.get("language") and _norm_lang(candidate["language"]) != _norm_lang(wanted_lang):
+                if (
+                    wanted_lang
+                    and candidate.get("language")
+                    and _norm_lang(candidate["language"]) != _norm_lang(wanted_lang)
+                ):
                     continue
                 if wanted_providers is not None and candidate.get("provider") not in wanted_providers:
                     continue
@@ -535,19 +541,27 @@ def default_host_calls(
         short_name = params.get("event")
         if not isinstance(short_name, str) or PLUGIN_EVENT_SHORT_RE.match(short_name) is None:
             raise HostFailure(f"Invalid event name: {short_name!r}", code="invalid")
-        raw_payload = params.get("payload")
-        if raw_payload is None:
-            payload_dict: dict[str, Any] = {}
-        elif isinstance(raw_payload, Mapping):
-            payload_dict = dict(raw_payload)
+        if "payload" in params:
+            raw_payload = params["payload"]
+            if not isinstance(raw_payload, Mapping):
+                raise HostFailure("Event payload must be a JSON object.", code="invalid")
         else:
-            raise HostFailure("event payload must be an object.", code="invalid")
+            raw_payload = {}
         try:
-            encoded = json.dumps(payload_dict, allow_nan=False, separators=(",", ":")).encode("utf-8")
-        except (TypeError, ValueError) as exc:
-            raise HostFailure(f"event payload is not valid JSON: {exc}", code="invalid") from None
+            encoded = json.dumps(
+                dict(raw_payload),
+                allow_nan=False,
+                ensure_ascii=False,
+                separators=(",", ":"),
+            ).encode("utf-8")
+        except (TypeError, ValueError, OverflowError, RecursionError):
+            raise HostFailure(
+                "Event payload must be a JSON-serializable object without NaN or Infinity.",
+                code="invalid",
+            ) from None
         if len(encoded) > _MAX_EVENT_PAYLOAD_BYTES:
-            raise HostFailure("event payload exceeds 32768 bytes.", code="invalid")
+            raise HostFailure(f"Event payload exceeds {_MAX_EVENT_PAYLOAD_BYTES} bytes.", code="invalid")
+        clean_payload = json.loads(encoded.decode("utf-8"))
         full_event = f"plugin.{plugin_id}.{short_name}"
         with store.lock:
             store.emitted_events.append(
@@ -555,12 +569,17 @@ def default_host_calls(
                     "event": full_event,
                     "short_name": short_name,
                     "source_plugin": plugin_id,
-                    "payload": copy.deepcopy(payload_dict),
+                    "payload": clean_payload,
                 }
             )
             subs = store.event_subscribers.get(full_event, 0)
-            queued = subs if isinstance(subs, int) else sum(1 for item in subs if item != plugin_id)
-        return {"event": full_event, "queued": queued}
+            if isinstance(subs, list):
+                queued = sum(1 for item in subs if item != plugin_id)
+            elif isinstance(subs, int) and not isinstance(subs, bool):
+                queued = subs
+            else:
+                queued = 0
+        return {"event": full_event, "queued": int(queued)}
 
     return {
         "reserve": handle_reserve,
@@ -622,7 +641,8 @@ class Host:
     ) -> None:
         self._writer = frames.FrameWriter(to_worker, sender="host")
         self._reader = frames.FrameReader(
-            from_worker, {frames.FRAME_CONTROL: frames.HANDSHAKE_CONTROL_BYTES, frames.FRAME_DATA: frames.MAX_DATA_BYTES}
+            from_worker,
+            {frames.FRAME_CONTROL: frames.HANDSHAKE_CONTROL_BYTES, frames.FRAME_DATA: frames.MAX_DATA_BYTES},
         )
         self.kind = kind
         self._kind_versions = tuple(kind_versions)

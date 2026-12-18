@@ -174,9 +174,7 @@ def validate_cron_expression(expression: str) -> str:
 
     for prev_m, next_m in zip(minutes, minutes[1:]):
         if next_m - prev_m < MIN_INTERVAL_MINUTES:
-            raise ValueError(
-                f"cron expression '{expr}' fires more often than every {MIN_INTERVAL_MINUTES} minutes"
-            )
+            raise ValueError(f"cron expression '{expr}' fires more often than every {MIN_INTERVAL_MINUTES} minutes")
 
     if minutes[0] + 60 - minutes[-1] < MIN_INTERVAL_MINUTES:
         for prev_h, next_h in zip(hours, hours[1:]):
@@ -297,7 +295,9 @@ def validate_contributions(
 
     result = empty_contributions()
 
-    def _handle_list(key: str, limit: int, parser: Callable[[Any, int, set[str]], dict[str, Any]]) -> list[dict[str, Any]]:
+    def _handle_list(
+        key: str, limit: int, parser: Callable[[Any, int, set[str]], dict[str, Any]]
+    ) -> list[dict[str, Any]]:
         items = raw.get(key)
         if items is None:
             return []
@@ -497,6 +497,46 @@ def validate_contributions(
                         )
                 if slot_list:
                     result["selectable_options"][slot] = slot_list
+
+    raw_slots = raw.get("option_slots")
+    if raw_slots is not None:
+        if not isinstance(raw_slots, Mapping):
+            msg = "contributions.option_slots must be an object"
+            if not skip_invalid:
+                raise ValueError(msg)
+            _warn(msg)
+        else:
+            parsed_slots: dict[str, dict[str, str]] = {}
+
+            def _clean_slot_text(value: Any, max_len: int, field: str) -> str | None:
+                if value is None:
+                    return None
+                try:
+                    return _check_str(value, field, max_len=max_len, allow_empty=True)
+                except ValueError as exc:
+                    if not skip_invalid:
+                        raise
+                    _warn(f"skipping invalid contributions.{field}: {exc}")
+                    return None
+
+            for slot, entry in raw_slots.items():
+                if not isinstance(slot, str) or not _SLOT_RE.match(slot) or not isinstance(entry, Mapping):
+                    msg = f"invalid option_slots entry '{slot}'"
+                    if not skip_invalid:
+                        raise ValueError(msg)
+                    _warn(msg)
+                    continue
+                label = _clean_slot_text(entry.get("label"), 128, f"option_slots.{slot}.label")
+                desc = _clean_slot_text(entry.get("description"), 256, f"option_slots.{slot}.description")
+                slot_info: dict[str, str] = {}
+                if label:
+                    slot_info["label"] = label
+                if desc:
+                    slot_info["description"] = desc
+                if slot_info:
+                    parsed_slots[slot] = slot_info
+            if parsed_slots:
+                result["option_slots"] = parsed_slots
 
     return result
 

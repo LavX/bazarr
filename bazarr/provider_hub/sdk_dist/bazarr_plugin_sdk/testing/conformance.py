@@ -97,7 +97,9 @@ def run_conformance(
         )
         assert kind_api in plugin_class.kind_apis, f"kind_apis {plugin_class.kind_apis!r} lacks {kind_api}"
         limit = plugin_class.max_in_flight
-        assert isinstance(limit, int) and not isinstance(limit, bool) and limit > 0, "max_in_flight must be a positive int"
+        assert isinstance(limit, int) and not isinstance(limit, bool) and limit > 0, (
+            "max_in_flight must be a positive int"
+        )
 
     check("structure", structure)
     if failures:
@@ -157,7 +159,9 @@ def run_conformance(
             assert spec.offer() in host.hello["kinds"], "hello does not offer the kind"
             assert welcome["kind"] == spec.offer(), f"the host settled on {welcome['kind']!r}"
             assert host.hello["protocols"] == [{"major": frames.PROTOCOL_MAJOR, "minor": frames.PROTOCOL_MINOR}]
-            assert host.hello["max_in_flight"] == plugin_class.max_in_flight, "hello max_in_flight differs from the class"
+            assert host.hello["max_in_flight"] == plugin_class.max_in_flight, (
+                "hello max_in_flight differs from the class"
+            )
 
         check("handshake", handshake)
         if failures:
@@ -276,7 +280,11 @@ def run_conformance(
             check("lifecycle_hooks", lifecycle_hooks_check)
 
         cancel_op = next(
-            (op for op in _CANCEL_OPERATIONS if op in spec.methods and op in samples and "expect_error" not in samples[op]),
+            (
+                op
+                for op in _CANCEL_OPERATIONS
+                if op in spec.methods and op in samples and "expect_error" not in samples[op]
+            ),
             None,
         )
         if cancel_op is not None:
@@ -408,6 +416,34 @@ def _assert_no_required_secrets(plugin_class: type, method_name: str) -> None:
         )
 
 
+def _check_subtitle_candidate(item: Any, idx: int) -> None:
+    assert isinstance(item, dict), f"search candidate[{idx}] must be an object"
+    raw_id = item.get("id")
+    assert isinstance(raw_id, str) and raw_id.strip(), f"search candidate[{idx}] must include a non-empty string id"
+    lang = item.get("language")
+    if isinstance(lang, str):
+        assert lang.strip(), f"search candidate[{idx}].language must be non-empty"
+    elif isinstance(lang, dict):
+        alpha3 = lang.get("alpha3")
+        assert isinstance(alpha3, str) and alpha3.strip(), (
+            f"search candidate[{idx}].language object must include a non-empty alpha3"
+        )
+        for nested_flag in ("hi", "forced"):
+            if nested_flag in lang:
+                assert isinstance(lang[nested_flag], bool), (
+                    f"search candidate[{idx}].language.{nested_flag} must be a boolean"
+                )
+    else:
+        raise AssertionError(f"search candidate[{idx}] must include a language string or object")
+    if "provider_payload" in item and item["provider_payload"] is not None:
+        assert isinstance(item["provider_payload"], dict), (
+            f"search candidate[{idx}].provider_payload must be an object or null"
+        )
+    for flag in ("forced", "hearing_impaired", "hi"):
+        if flag in item:
+            assert isinstance(item[flag], bool), f"search candidate[{idx}].{flag} must be a boolean"
+
+
 def _check_sample_result(kind_api: str, name: str, value: Any) -> None:
     if name in LIFECYCLE_METHOD_NAMES:
         assert value is None or isinstance(value, dict), f"{name} must return None or an object"
@@ -425,13 +461,13 @@ def _check_sample_result(kind_api: str, name: str, value: Any) -> None:
                 assert isinstance(value["ok"], bool), "test ok flag must be a boolean"
         elif name == "search":
             if isinstance(value, list):
-                assert all(isinstance(item, dict) for item in value), "search list entries must be objects"
+                candidates = value
             elif isinstance(value, dict) and isinstance(value.get("candidates"), list):
-                assert all(isinstance(item, dict) for item in value["candidates"]), (
-                    "search candidates entries must be objects"
-                )
+                candidates = value["candidates"]
             else:
                 raise AssertionError("search must return a list of objects or {'candidates': [...]}")
+            for idx, item in enumerate(candidates):
+                _check_subtitle_candidate(item, idx)
         elif name == "download":
             assert isinstance(value, dict), "download must return an object"
             for text_key in ("content_b64", "content", "archive_b64"):
@@ -439,6 +475,10 @@ def _check_sample_result(kind_api: str, name: str, value: Any) -> None:
                     assert isinstance(value[text_key], str), f"download {text_key} must be a string"
             if "empty" in value:
                 assert isinstance(value["empty"], bool), "download empty flag must be a boolean"
+            has_content = any(isinstance(value.get(key), str) for key in ("content_b64", "content", "archive_b64"))
+            assert has_content or value.get("empty") is True, (
+                "download must include content_b64, content, or archive_b64, or set empty=True"
+            )
         return
     if kind_api not in _CONTRIBUTIONS_KIND_APIS:
         return
@@ -492,7 +532,9 @@ def _check_sample_result(kind_api: str, name: str, value: Any) -> None:
 def _need_ok(response: Response) -> None:
     if response.error is not None:
         tail = response.error.get("traceback") or ""
-        raise AssertionError(f"the request failed: {response.code}: {response.error.get('message')}{' | ' + tail[-300:] if tail else ''}")
+        raise AssertionError(
+            f"the request failed: {response.code}: {response.error.get('message')}{' | ' + tail[-300:] if tail else ''}"
+        )
 
 
 def _cancel_check(host: Any, op: str, sample: Mapping[str, Any], timeout: float) -> str | None:
@@ -502,7 +544,12 @@ def _cancel_check(host: Any, op: str, sample: Mapping[str, Any], timeout: float)
     seen_calls = len(host.calls)
     response = host.submit(op, params, sample.get("secrets"))
     deadline = time.monotonic() + 0.5
-    while time.monotonic() < deadline and not response.progress and len(host.calls) == seen_calls and not response.done.is_set():
+    while (
+        time.monotonic() < deadline
+        and not response.progress
+        and len(host.calls) == seen_calls
+        and not response.done.is_set()
+    ):
         time.sleep(0.01)
     if response.done.is_set():
         return "finished before it could be cancelled"
@@ -512,7 +559,9 @@ def _cancel_check(host: Any, op: str, sample: Mapping[str, Any], timeout: float)
         return "finished before the cancel arrived"
     assert response.code == frames.Codes.CANCELLED, f"a cancelled request answered {response.code}, not cancelled"
     time.sleep(0.3)
-    late = [name for at, name, _ in host.calls if name in _SPENDING_CALLS and at > (response.cancel_sent_at or 0) + 0.05]
+    late = [
+        name for at, name, _ in host.calls if name in _SPENDING_CALLS and at > (response.cancel_sent_at or 0) + 0.05
+    ]
     assert not late, "the plugin started new spending or a checkpoint after the cancel"
     return None
 

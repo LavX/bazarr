@@ -11,7 +11,7 @@ export interface PluginTheme {
 }
 
 export interface PluginMediaTarget {
-  media_type: "movie" | "series" | "episode" | "source" | "source_group" | "sports" | string;
+  media_type: "movie" | "series" | "source" | "sports";
   id: number | string;
   arr_instance_id?: number | string | null;
   [key: string]: unknown;

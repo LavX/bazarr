@@ -85,7 +85,7 @@ class MediaListResult(TypedDict):
 class SearchContext(TypedDict, total=False):
     is_upgrade: bool
     profile_id: int | None
-    pinned_workflow_id: str | None
+    profile_options: dict[str, str]
 
 
 class _PluginActionRequired(TypedDict):
@@ -156,6 +156,11 @@ class SelectableOption(_SelectableOptionRequired, total=False):
     description: str
 
 
+class OptionSlotMetadata(TypedDict, total=False):
+    label: str
+    description: str
+
+
 class Contributions(TypedDict, total=False):
     subtitle_actions: list[PluginAction]
     media_actions: list[PluginAction]
@@ -163,6 +168,7 @@ class Contributions(TypedDict, total=False):
     events: list[PluginEventSubscription | str]
     webhooks: list[PluginWebhook]
     selectable_options: dict[str, list[SelectableOption]]
+    option_slots: dict[str, OptionSlotMetadata]
 
 
 class _ValidateResultRequired(TypedDict):
@@ -338,11 +344,26 @@ class MediaClient:
         )
         return cast(ResolveInstanceResult, cast(object, self._ctx.host_call_sync(HOST_MEDIA, params, timeout=timeout)))
 
-    async def get_item(self, target: MediaTarget | Mapping[str, Any], *, timeout: float | None = None) -> MediaItemResult:
-        return cast(MediaItemResult, cast(object, await self._ctx.host_call(HOST_MEDIA, _payload("get_item", target=dict(target)), timeout=timeout)))
+    async def get_item(
+        self, target: MediaTarget | Mapping[str, Any], *, timeout: float | None = None
+    ) -> MediaItemResult:
+        return cast(
+            MediaItemResult,
+            cast(
+                object,
+                await self._ctx.host_call(HOST_MEDIA, _payload("get_item", target=dict(target)), timeout=timeout),
+            ),
+        )
 
-    def get_item_sync(self, target: MediaTarget | Mapping[str, Any], *, timeout: float | None = None) -> MediaItemResult:
-        return cast(MediaItemResult, cast(object, self._ctx.host_call_sync(HOST_MEDIA, _payload("get_item", target=dict(target)), timeout=timeout)))
+    def get_item_sync(
+        self, target: MediaTarget | Mapping[str, Any], *, timeout: float | None = None
+    ) -> MediaItemResult:
+        return cast(
+            MediaItemResult,
+            cast(
+                object, self._ctx.host_call_sync(HOST_MEDIA, _payload("get_item", target=dict(target)), timeout=timeout)
+            ),
+        )
 
     async def list_items(
         self,
@@ -399,7 +420,9 @@ class SubtitlesClient:
         timeout: float | None = None,
     ) -> ReadSubtitleResult:
         params = _payload("read", target=dict(target), subtitle_ref=dict(subtitle_ref))
-        return cast(ReadSubtitleResult, cast(object, await self._ctx.host_call(HOST_SUBTITLES, params, timeout=timeout)))
+        return cast(
+            ReadSubtitleResult, cast(object, await self._ctx.host_call(HOST_SUBTITLES, params, timeout=timeout))
+        )
 
     def read_sync(
         self,
@@ -478,7 +501,9 @@ class SubtitlesClient:
             output_mode=output_mode,
             output_suffix=output_suffix,
         )
-        return cast(WriteSubtitleResult, cast(object, await self._ctx.host_call(HOST_SUBTITLES, params, timeout=timeout)))
+        return cast(
+            WriteSubtitleResult, cast(object, await self._ctx.host_call(HOST_SUBTITLES, params, timeout=timeout))
+        )
 
     def write_sync(
         self,
@@ -513,7 +538,9 @@ class SubtitlesClient:
             output_mode=output_mode,
             output_suffix=output_suffix,
         )
-        return cast(WriteSubtitleResult, cast(object, self._ctx.host_call_sync(HOST_SUBTITLES, params, timeout=timeout)))
+        return cast(
+            WriteSubtitleResult, cast(object, self._ctx.host_call_sync(HOST_SUBTITLES, params, timeout=timeout))
+        )
 
     async def transcribe(
         self,
@@ -679,7 +706,9 @@ class SubtitlesClient:
             providers=list(providers) if providers is not None else None,
             min_score=min_score,
         )
-        return cast(SearchSubtitleResult, cast(object, await self._ctx.host_call(HOST_SUBTITLES, body, timeout=timeout)))
+        return cast(
+            SearchSubtitleResult, cast(object, await self._ctx.host_call(HOST_SUBTITLES, body, timeout=timeout))
+        )
 
     def search_sync(
         self,
@@ -752,7 +781,9 @@ class AiTransformClient:
             overlap_context=overlap_context,
             media=dict(media) if media is not None else None,
         )
-        return cast(AiTransformResult, cast(object, await self._ctx.host_call(HOST_AI_TRANSFORM, body, timeout=timeout)))
+        return cast(
+            AiTransformResult, cast(object, await self._ctx.host_call(HOST_AI_TRANSFORM, body, timeout=timeout))
+        )
 
     def transform_lines_sync(
         self,
@@ -790,10 +821,14 @@ class PluginsClient:
         self._ctx = ctx
 
     async def catalog(self, *, timeout: float | None = None) -> PluginCatalog:
-        return cast(PluginCatalog, cast(object, await self._ctx.host_call(HOST_PLUGINS, _payload("catalog"), timeout=timeout)))
+        return cast(
+            PluginCatalog, cast(object, await self._ctx.host_call(HOST_PLUGINS, _payload("catalog"), timeout=timeout))
+        )
 
     def catalog_sync(self, *, timeout: float | None = None) -> PluginCatalog:
-        return cast(PluginCatalog, cast(object, self._ctx.host_call_sync(HOST_PLUGINS, _payload("catalog"), timeout=timeout)))
+        return cast(
+            PluginCatalog, cast(object, self._ctx.host_call_sync(HOST_PLUGINS, _payload("catalog"), timeout=timeout))
+        )
 
     async def list(
         self,
@@ -802,9 +837,15 @@ class PluginsClient:
         provides: str | None = None,
         timeout: float | None = None,
     ) -> PluginListResult:
-        return cast(PluginListResult, cast(object, await self._ctx.host_call(
-            HOST_PLUGINS, _payload("list", kind=kind, provides=provides), timeout=timeout
-        )))
+        return cast(
+            PluginListResult,
+            cast(
+                object,
+                await self._ctx.host_call(
+                    HOST_PLUGINS, _payload("list", kind=kind, provides=provides), timeout=timeout
+                ),
+            ),
+        )
 
     def list_sync(
         self,
@@ -813,7 +854,13 @@ class PluginsClient:
         provides: str | None = None,
         timeout: float | None = None,
     ) -> PluginListResult:
-        return cast(PluginListResult, cast(object, self._ctx.host_call_sync(HOST_PLUGINS, _payload("list", kind=kind, provides=provides), timeout=timeout)))
+        return cast(
+            PluginListResult,
+            cast(
+                object,
+                self._ctx.host_call_sync(HOST_PLUGINS, _payload("list", kind=kind, provides=provides), timeout=timeout),
+            ),
+        )
 
     async def call(
         self,
@@ -889,10 +936,16 @@ class JobsClient:
         return cast(QueuedJobResult, cast(object, self._ctx.host_call_sync(HOST_JOBS, body, timeout=timeout)))
 
     async def status(self, job_id: int, *, timeout: float | None = None) -> JobStatusResult:
-        return cast(JobStatusResult, cast(object, await self._ctx.host_call(HOST_JOBS, _payload("status", job_id=job_id), timeout=timeout)))
+        return cast(
+            JobStatusResult,
+            cast(object, await self._ctx.host_call(HOST_JOBS, _payload("status", job_id=job_id), timeout=timeout)),
+        )
 
     def status_sync(self, job_id: int, *, timeout: float | None = None) -> JobStatusResult:
-        return cast(JobStatusResult, cast(object, self._ctx.host_call_sync(HOST_JOBS, _payload("status", job_id=job_id), timeout=timeout)))
+        return cast(
+            JobStatusResult,
+            cast(object, self._ctx.host_call_sync(HOST_JOBS, _payload("status", job_id=job_id), timeout=timeout)),
+        )
 
 
 class EventsClient:
@@ -917,7 +970,10 @@ class EventsClient:
         timeout: float | None = None,
     ) -> EmitEventResult:
         """Emit a namespaced custom event; the host prefixes ``plugin.<plugin_id>.``."""
-        return cast(EmitEventResult, cast(object, await self._ctx.host_call(HOST_EVENTS, self._emit_params(event, payload), timeout=timeout)))
+        return cast(
+            EmitEventResult,
+            cast(object, await self._ctx.host_call(HOST_EVENTS, self._emit_params(event, payload), timeout=timeout)),
+        )
 
     def emit_sync(
         self,
@@ -927,7 +983,10 @@ class EventsClient:
         timeout: float | None = None,
     ) -> EmitEventResult:
         """Blocking form of :meth:`emit`."""
-        return cast(EmitEventResult, cast(object, self._ctx.host_call_sync(HOST_EVENTS, self._emit_params(event, payload), timeout=timeout)))
+        return cast(
+            EmitEventResult,
+            cast(object, self._ctx.host_call_sync(HOST_EVENTS, self._emit_params(event, payload), timeout=timeout)),
+        )
 
 
 class HostClient:
@@ -962,6 +1021,7 @@ __all__ = [
     "MediaItemResult",
     "MediaListResult",
     "MediaTarget",
+    "OptionSlotMetadata",
     "PluginAction",
     "PluginCatalog",
     "PluginEventSubscription",
