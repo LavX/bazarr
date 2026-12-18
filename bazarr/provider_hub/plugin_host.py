@@ -282,8 +282,14 @@ def context(
     resolved_kind = kind_of(row) if row is not None else (kind or "")
     page = settings_page_for(plugin_id, row, resolved_kind or None)
     if page is None:
+        if row is None:
+            raise PluginHostError(
+                "Plugin not found.", code="not_found", status_code=404
+            )
         raise PluginHostError(
-            "This plugin has no settings page.", code="not_found", status_code=404
+            "This plugin has no settings page.",
+            code="no_settings_page",
+            status_code=404,
         )
     return PluginContext(plugin_id, resolved_kind, row, page)
 
@@ -888,9 +894,10 @@ def _host_flags(kind: str) -> dict[str, Any] | None:
     return dict(flags) if isinstance(flags, Mapping) and flags.get("flags") else None
 
 
-def _ui_settings_panel(ctx: PluginContext) -> dict[str, Any] | None:
+def _ui_settings_panel_for(
+    plugin_id: str, name: str, row: Mapping[str, Any] | None
+) -> dict[str, Any] | None:
     """Return the sandboxed UI settings panel descriptor when the active plugin declares one."""
-    row = ctx.row
     if row is None or not is_live(row):
         return None
     manifest = row.get("manifest")
@@ -915,9 +922,67 @@ def _ui_settings_panel(ctx: PluginContext) -> dict[str, Any] | None:
         return None
     label = panel.get("label")
     return {
-        "url": f"/api/plugins/{ctx.plugin_id}/ui/{rel}",
-        "label": str(label) if isinstance(label, str) and label.strip() else ctx.name,
+        "url": f"/api/plugins/{plugin_id}/ui/{rel}",
+        "label": str(label) if isinstance(label, str) and label.strip() else name,
         "full_bleed": panel.get("full_bleed") is True,
+    }
+
+
+def _ui_settings_panel(ctx: PluginContext) -> dict[str, Any] | None:
+    """Return the sandboxed UI settings panel descriptor when the active plugin declares one."""
+    return _ui_settings_panel_for(ctx.plugin_id, ctx.name, ctx.row)
+
+
+def _panel_only_settings(
+    plugin_id: str,
+    installations: Mapping[str, Any] | None = None,
+) -> dict[str, Any] | None:
+    """Return a panel-only settings payload when an installed plugin has ``ui.settings_panel`` and no ``settings_page``."""
+    row = installation(plugin_id, installations)
+    if row is None or kind_of(row) not in known_kinds():
+        return None
+    manifest = row.get("manifest")
+    name = (
+        str(manifest["name"])
+        if isinstance(manifest, Mapping) and isinstance(manifest.get("name"), str)
+        else plugin_id
+    )
+    panel = _ui_settings_panel_for(plugin_id, name, row)
+    if panel is None:
+        return None
+    resolved_kind = kind_of(row)
+    enabled = bool(row.get("enabled", True))
+    active = bool(
+        row.get("active_version")
+        and row.get("state") == "active"
+        and not row.get("revoked")
+        and not row.get("blocked")
+        and plugin_id not in _WITHDRAWN_PLUGINS
+    )
+    reason = ""
+    if not enabled:
+        reason = f"{name} is disabled in Plugin Hub."
+    elif not active:
+        reason = f"{name} is not active."
+    available = enabled and active
+    return {
+        "plugin_id": plugin_id,
+        "version": _row_version(row),
+        "installed": True,
+        "enabled": enabled,
+        "active": active,
+        "configured": available,
+        "available": available,
+        "reason": reason,
+        "name": name,
+        "kind": resolved_kind,
+        "settings_page": None,
+        "config": {},
+        "secrets_configured": {},
+        "linked_services": None,
+        "host_flags": _host_flags(resolved_kind),
+        "trusted": bool(row.get("trusted") is True),
+        "ui_settings_panel": panel,
     }
 
 
@@ -928,7 +993,14 @@ def get_plugin_settings(
     require_installed: bool = True,
     include_image_inspect: bool = True,
 ) -> dict[str, Any]:
-    ctx = context(plugin_id, kind=kind, require_installed=require_installed)
+    try:
+        ctx = context(plugin_id, kind=kind, require_installed=require_installed)
+    except PluginHostError as exc:
+        if exc.code == "no_settings_page":
+            panel_settings = _panel_only_settings(plugin_id)
+            if panel_settings is not None:
+                return panel_settings
+        raise
     try:
         config, secrets = effective_config(ctx)
     except Exception:
@@ -962,7 +1034,25 @@ def list_settings_pages() -> list[dict[str, Any]]:
     for plugin_id in sorted(installations):
         try:
             ctx = context(plugin_id, installations=installations)
-        except PluginHostError:
+        except PluginHostError as exc:
+            if exc.code == "no_settings_page":
+                panel_settings = _panel_only_settings(
+                    plugin_id, installations=installations
+                )
+                if panel_settings is not None:
+                    panel = panel_settings["ui_settings_panel"]
+                    pages.append(
+                        {
+                            "plugin_id": plugin_id,
+                            "slug": plugin_id,
+                            "title": str(panel.get("label") or panel_settings["name"]),
+                            "kind": panel_settings["kind"],
+                            "enabled": panel_settings["enabled"],
+                            "available": panel_settings["available"],
+                            "version": panel_settings["version"],
+                            "route": f"/settings/plugins/{plugin_id}",
+                        }
+                    )
             continue
         availability = plugin_availability(ctx)
         pages.append(
@@ -1619,9 +1709,35 @@ def call_plugin(
             )
             if not raw_kind_api and resolved.kind:
                 try:
-                    raw_kind_api = str(
-                        getattr(get_kind(resolved.kind), "kind_api", "") or ""
-                    )
+                    kind_obj = get_kind(resolved.kind)
+                    raw_kind_api = str(getattr(kind_obj, "kind_api", "") or "")
+                    if not raw_kind_api:
+                        kind_apis = sorted(
+                            str(api)
+                            for api in getattr(kind_obj, "kind_apis", ())
+                            if api
+                        )
+                        if kind_apis:
+                            raw_kind_api = kind_apis[-1]
+                except Exception:
+                    raw_kind_api = ""
+            if not raw_kind_api and resolved.kind:
+                try:
+                    import importlib
+
+                    from .sdk_dist.bazarr_plugin_sdk import kinds as sdk_kinds
+
+                    for api, module_name in sorted(sdk_kinds._KIND_MODULES.items()):
+                        sdk_mod: Any = importlib.import_module(
+                            f"provider_hub.sdk_dist.{module_name}"
+                        )
+                        sdk_spec = getattr(sdk_mod, "SPEC", None)
+                        if (
+                            sdk_spec is not None
+                            and getattr(sdk_spec, "wire_kind", None) == resolved.kind
+                        ):
+                            raw_kind_api = api
+                            break
                 except Exception:
                     raw_kind_api = ""
             if raw_kind_api:
@@ -1632,8 +1748,6 @@ def call_plugin(
                     and not getattr(method_spec, "embed_secrets_in", None)
                 ):
                     wire_secrets = None
-            elif resolved.kind == "workflow":
-                wire_secrets = None
 
         submit_params = params
         if spillover_io and isinstance(params.get("request"), Mapping):
@@ -2407,10 +2521,11 @@ def invoke_lifecycle_hook(
         or plugin_id in _WITHDRAWN_PLUGINS
     ):
         return False
-    if hook != "on_disable" and not target_row.get("enabled", True):
+    allow_disabled = hook in ("on_disable", "on_uninstall")
+    if not allow_disabled and not target_row.get("enabled", True):
         return False
     check_row: dict[str, Any] = {**target_row, "provider_id": plugin_id}
-    if hook == "on_disable":
+    if allow_disabled:
         check_row["enabled"] = True
     if resolve_worker(plugin_id, check_row) is None:
         return False
@@ -2425,7 +2540,7 @@ def invoke_lifecycle_hook(
         "network": False,
         "apply_grants": False,
     }
-    if hook == "on_disable":
+    if allow_disabled:
         call_kwargs["allow_disabled"] = True
     try:
         call_plugin(plugin_id, hook, params, **call_kwargs)

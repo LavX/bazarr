@@ -2178,23 +2178,30 @@ def mass_batch_operation(items=None, action="sync", options=None, job_id=None):
         if not plugin_id or not items:
             return {"queued": 0, "skipped": len(items or ()), "errors": []}
         action_id = str(opts.get("action_id") or "").strip() or None
-        workflow_id = str(opts.get("workflow_id") or "").strip() or None
+        option_id = str(opts.get("option_id") or "").strip() or None
+        lookup_id = action_id or option_id
         contribs = contributions.get_plugin_contributions(plugin_id)
         matched_action = None
         for bucket in ("media_actions", "subtitle_actions"):
             for cand in contribs.get(bucket) or ():
-                if (action_id or workflow_id) and cand.get("id") == (
-                    action_id or workflow_id
-                ):
+                if lookup_id and cand.get("id") == lookup_id:
                     matched_action = cand
                     break
             if matched_action is not None:
                 break
-        if matched_action is None and not workflow_id:
+        if matched_action is None and not action_id and option_id:
+            for slot_opts in (contribs.get("selectable_options") or {}).values():
+                for cand in slot_opts or ():
+                    if cand.get("id") == option_id:
+                        matched_action = cand
+                        break
+                if matched_action is not None:
+                    break
+        if matched_action is None:
             raise JobFailed(
                 f"Unknown plugin action for '{plugin_id}'.", retryable=False
             )
-        op = str((matched_action or {}).get("op") or "run")
+        op = str(matched_action.get("op") or "run")
         if op not in ("run", "process"):
             raise JobFailed(f"Unsupported plugin action op '{op}'.", retryable=False)
 
@@ -2261,13 +2268,14 @@ def mass_batch_operation(items=None, action="sync", options=None, job_id=None):
             jobs_queue.raise_if_cancelled(job_id)
             req_body: dict = {
                 "target": {"media_type": etype, "id": mid, "arr_instance_id": owner},
-                "action_id": action_id,
-                "workflow_id": workflow_id or (action_id if op == "run" else None),
+                "action_id": lookup_id,
                 "mode": "manual",
                 "target_language": opts.get("target_language"),
                 "params": dict(raw_params or {}),
                 "write": True,
             }
+            if option_id is not None:
+                req_body["option_id"] = option_id
             if op == "process" and opts.get("language"):
                 req_body["subtitle_ref"] = {
                     "language": str(opts["language"]),

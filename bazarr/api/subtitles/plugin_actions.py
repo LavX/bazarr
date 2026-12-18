@@ -3,7 +3,7 @@
 
 Exposes:
 - ``GET /api/subtitles/plugin-actions``: aggregated ``subtitle_actions``,
-  ``media_actions``, ``selectable_options``, and ``has_workflow_provider``.
+  ``media_actions``, ``selectable_options``, and ``option_slots``.
 - ``POST /api/subtitles/plugin-action``: queue any contributed plugin action on
   ``JobsQueue`` (returns 202 ``{job_id, session}``).
 - ``POST /api/subtitles/plugin-action/preview``: run a ``supports_preview``
@@ -21,10 +21,7 @@ from flask_restx import Namespace, Resource
 from app.jobs_queue import jobs_queue
 from provider_hub import contributions, host_ops, plugin_host
 from provider_hub.runtime.errors import HostCallError
-from provider_hub.traits import (
-    has_enabled_workflow_provider,
-    is_installation_active_and_enabled,
-)
+from provider_hub.traits import is_installation_active_and_enabled
 
 from ..queued_job import queued_job_response
 from ..utils import authenticate
@@ -36,15 +33,25 @@ api_ns_plugin_actions = Namespace(
 
 
 def _find_action(
-    plugin_id: str, action_id: str | None, op: str | None
+    plugin_id: str,
+    action_id: str | None,
+    op: str | None,
+    *,
+    option_id: str | None = None,
 ) -> dict[str, Any] | None:
     contribs = contributions.get_plugin_contributions(plugin_id)
+    lookup_id = action_id or option_id
     for bucket in ("subtitle_actions", "media_actions"):
         for item in contribs.get(bucket) or ():
-            if action_id and item.get("id") == action_id:
+            if lookup_id and item.get("id") == lookup_id:
                 return item
-            if not action_id and op and item.get("op") == op:
+            if not lookup_id and op and item.get("op") == op:
                 return item
+    if not action_id and option_id:
+        for opts in (contribs.get("selectable_options") or {}).values():
+            for item in opts or ():
+                if item.get("id") == option_id:
+                    return item
     return None
 
 
@@ -65,7 +72,7 @@ class PluginActionsList(Resource):
             "subtitle_actions": subtitle_actions,
             "media_actions": media_actions,
             "selectable_options": selectable_options,
-            "has_workflow_provider": has_enabled_workflow_provider(),
+            "option_slots": contributions.option_slot_metadata(),
         }, 200
 
 
@@ -83,9 +90,10 @@ class PluginActionRun(Resource):
         if not is_installation_active_and_enabled(plugin_id, row):
             return {"error": f"Plugin '{plugin_id}' is not active."}, 404
         action_id = str(data.get("action_id") or "").strip() or None
-        workflow_id = str(data.get("workflow_id") or "").strip() or None
-        action = _find_action(plugin_id, action_id or workflow_id, None)
-        if action is None and not workflow_id:
+        option_id = str(data.get("option_id") or "").strip() or None
+        resolved_action_id = action_id or option_id
+        action = _find_action(plugin_id, action_id, None, option_id=option_id)
+        if action is None:
             return {"error": "Unknown plugin action."}, 404
         op = str((action or {}).get("op") or "run")
         if op not in ("process", "run"):
@@ -120,12 +128,13 @@ class PluginActionRun(Resource):
         )
         req_payload: dict[str, Any] = {
             "target": canonical_target,
-            "action_id": action_id,
-            "workflow_id": workflow_id or (action_id if op == "run" else None),
+            "action_id": resolved_action_id,
             "mode": "manual",
             "params": dict(params),
             "write": True,
         }
+        if option_id is not None:
+            req_payload["option_id"] = option_id
         if data.get("target_language"):
             req_payload["target_language"] = str(data["target_language"]).strip()
         if data.get("language"):
@@ -147,9 +156,7 @@ class PluginActionRun(Resource):
                 "error": "subtitle_ref or language is required for post-processor actions."
             }, 400
 
-        label = str(
-            (action or {}).get("label") or action_id or workflow_id or plugin_id
-        )
+        label = str((action or {}).get("label") or resolved_action_id or plugin_id)
         jid = jobs_queue.feed_jobs_pending_queue(
             job_name=f"{label}: {rt.title}"[:160],
             module="provider_hub.host_ops",

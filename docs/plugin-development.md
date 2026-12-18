@@ -57,7 +57,7 @@ Available host capabilities:
 - `host.ai_transform.v1`: reuse configured AI translator connections and models without exposing raw credentials.
 - `host.plugins.v1`: discover and call other installed, enabled plugins through the host boundary.
 - `host.jobs.v1`: enqueue and inspect self-targeted background jobs.
-- `host.events.v1`: emit custom namespaced events (`plugin.<plugin_id>.<event_name>`, JSON object payload up to 32 KiB, no self-delivery, bounded call depth to prevent loops). Subscribers can listen to the four core events (`subtitle_downloaded`, `subtitle_upgraded`, `media_imported`, `subtitle_missing`) or any valid `plugin.<plugin_id>.<event_name>`.
+- `host.events.v1`: emit custom namespaced events (`plugin.<plugin_id>.<event_name>`, JSON object payload up to 32 KiB, unique `event_id` per emission so identical events are not coalesced, no self-delivery, max async event hop depth of 2 tracked across `host.jobs.v1`, and pending-queue caps of 32 per plugin and 256 globally returning `rate_limited`, HTTP `429`). Subscribers can listen to the four core events (`subtitle_downloaded`, `subtitle_upgraded`, `media_imported`, `subtitle_missing`) or any valid `plugin.<plugin_id>.<event_name>`.
 - `host.translation.v1`: invoke the configured host translation pipeline.
 - `host.captcha.v1`: request captcha solving through the host-configured captcha service without exposing credentials.
 - URL-leased service capabilities such as `flaresolverr.v1` and `ai_harness.v1`: supplied only for the duration of a call via ephemeral host leases when declared in `requires` (or legacy provider flags).
@@ -147,22 +147,24 @@ Test plugins locally before uploading using `LoopbackHost` (in-process), `Proces
 
 Local archives may be up to 100 MiB and are checked for zip-slip, symlinks, and oversized extraction. You can omit `source` in `plugin.json` for local packages (Bazarr+ treats an omitted source as local, and `bazarr-plugin pack` adds a local source entry automatically).
 
-Install or iterate on a live Bazarr+ instance with `--replace`:
+Install or iterate on a live Bazarr+ instance with `--replace`. Export `BAZARR_API_KEY` (or pass `--api-key-file` or `--api-key-stdin`) instead of putting a raw API key in `--api-key` command-line arguments:
 
 ```bash
+export BAZARR_API_KEY="..."
+
 # Initial install or same-version in-place replacement (prompts for consent unless --yes is passed;
-# --api-key may be omitted when BAZARR_API_KEY is exported; pass --update-hashes to refresh before packing)
+# pass --update-hashes to refresh before packing)
 bazarr-plugin install my_extension \
   --url http://127.0.0.1:6767 \
-  --api-key "$BAZARR_API_KEY" \
   --replace
 
 # Watch for file changes and automatically pack and reinstall with --replace (add --once to run a single pass)
 bazarr-plugin dev my_extension \
   --url http://127.0.0.1:6767 \
-  --api-key "$BAZARR_API_KEY" \
   --yes --interval 1.0
 ```
+
+> **Note:** When form or basic login is enabled on the target Bazarr+ instance, `bazarr-plugin install` and `bazarr-plugin dev` cannot complete with an API key alone: the server rejects `POST /api/plugins/installations/local` with HTTP `403` and `code: "confirm_password"` because package installs require a signed-in browser session with recent password confirmation. Upload the `.zip` from **Plugin Hub** or **Subtitle Hub** in the browser, or iterate against a local development instance without login enabled.
 
 When `replace=true` is set, Bazarr+ replaces an already installed plugin cleanly in place even when the `version` string is unchanged (re-extracting when `bundle_sha256` differs), while preserving saved user settings and keeping an enabled `subtitle_provider` enabled.
 
@@ -202,18 +204,18 @@ Plugins can ship static UI assets (`.html`, `.js`, `.css`, `.svg`, `.json`, up t
 ```
 
 - `settings_panel` loads on `/settings/plugins/<plugin_id>`.
-- `media_panel` renders automatically on matching detail pages (movies, series, sports, and media source items). The manifest accepts `movie`, `series`, `episode`, `source`, `source_group`, and `sports` in `media_types`; the host discovery and action endpoints (`GET /api/plugins/media-panels` and `POST /api/plugins/<plugin_id>/media-panel-action`) accept `episode`, `movie`, `series`, `sports`, and `source` (returning `400` for other values). When no active plugin declares a panel for a view, Bazarr+ renders nothing.
-- Bazarr+ serves plugin assets at `GET /api/plugins/<plugin_id>/ui/<asset_path>` inside `<iframe sandbox="allow-scripts" referrerPolicy="no-referrer">` with a strict Content Security Policy (`default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; frame-ancestors 'self'; base-uri 'none'; form-action 'none'`), `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, and `Cache-Control: no-store`.
+- `media_panel` renders automatically on matching detail pages (movies, series, sports leagues, and media source items). Both the manifest validator (`ui.media_panel.media_types`) and the host endpoints (`GET /api/plugins/media-panels` and `POST /api/plugins/<plugin_id>/media-panel-action`) accept the canonical set `movie`, `series`, `source`, and `sports` (returning `400` for other values such as `episode` or `source_group`). When no active plugin declares a panel for a view, Bazarr+ renders nothing.
+- Bazarr+ serves plugin assets at `GET /api/plugins/<plugin_id>/ui/<asset_path>` inside `<iframe sandbox="allow-scripts" referrerPolicy="no-referrer">` with `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, and `Cache-Control: no-store`. `.html` assets include a response-level Content Security Policy with `sandbox allow-scripts; default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; object-src 'none'; frame-src 'none'; frame-ancestors 'self'; base-uri 'none'; form-action 'none'` so direct tab navigation stays sandboxed in an opaque origin. `.svg` assets include `sandbox; script-src 'none'` (without `allow-scripts`). `.js`, `.css`, and `.json` files are served as subresources without `sandbox`. The Bazarr+ SPA shell sets `frame-src 'self'`.
 - Because `allow-same-origin` is intentionally omitted, the iframe runs in an opaque origin: do not access `localStorage`, `sessionStorage`, or cookies, and keep JavaScript in external `.js` files (no inline scripts).
 
-Load the host-served bridge helper at `/api/plugins/_sdk/ui-bridge.v1.js` (served without authentication, matching `/api/plugins/<plugin_id>/ui/<asset_path>`, because opaque-origin sandboxed iframes cannot send `X-API-KEY`) and connect with `await window.BazarrPluginUI.connect(...)`:
+Load the host-served bridge helper with a relative path such as `../../_sdk/ui-bridge.v1.js` (from top-level `ui/panel.html`, adjust `../` depth for nested HTML files; relative paths remain valid under a non-root `base_url`) and connect with `await window.BazarrPluginUI.connect(...)`. The bridge script is served at `<base_url>/api/plugins/_sdk/ui-bridge.v1.js` without authentication, matching `<base_url>/api/plugins/<plugin_id>/ui/<asset_path>`, because opaque-origin sandboxed iframes cannot send `X-API-KEY`:
 
 ```html
 <!doctype html>
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <script src="/api/plugins/_sdk/ui-bridge.v1.js" defer></script>
+    <script src="../../_sdk/ui-bridge.v1.js" defer></script>
     <script src="./panel.js" defer></script>
   </head>
   <body>
@@ -231,7 +233,7 @@ Key bridge behavior:
 - Sends `bazarr:plugin-ui-ready` and resolves once the host replies with `bazarr:plugin-init` (the bridge also accepts `bazarr:plugin-ui-init`). The payload includes `protocolVersion: 1`, `hostVersion` (when set), `sdkVersion`, `pluginId`, `panelKind` (`"settings"` or `"media"`), `target` (for media panels), `config`, `secretsConfigured`, `trusted`, `schema` (for settings when available), and `theme` (`{ colorScheme, vars, tokens }`).
 - Applies `data-color-scheme`, `--bz-*` tokens, and `--*` theme variables onto `document.documentElement` on init and on `bazarr:plugin-theme` updates.
 - Exposes `save(config, options?)`, `test(config?)`, `callAction(action, params?, config?)`, `getOptions(field, values?)`, `callPanelAction(action, params?)`, `toast(message, kind?, title?)`, `setDirty(dirty)`, `download(filename, content, mimeType?)` (host-sanitized to `.json`), `onThemeChange(fn)`, `onUpdate(fn)`, and `destroy()`.
-- Media panel discovery runs through authenticated `GET /api/plugins/media-panels?media_type=<type>` (returning `{"panels": [...]}` with `plugin_id`, `label`, `icon`, `url`, `media_types`, and `version`). Panel actions post to authenticated `POST /api/plugins/<plugin_id>/media-panel-action` with the target bound by the host component, so an iframe cannot spoof another media item's target (for sports league detail pages, the host passes `target.entity: "league"`; sports event targets default to `"event"`). The backend calls `run_action` with `{"action", "target", "params", "config"}` (where `target` and `params` are optional parameters on `run_action` and are forwarded only if your method accepts them or `**kwargs`).
+- Media panel discovery runs through authenticated `GET /api/plugins/media-panels?media_type=<type>` (returning `{"panels": [...]}` with `plugin_id`, `label`, `icon`, `url`, `media_types`, and `version`). Panel actions post to authenticated `POST /api/plugins/<plugin_id>/media-panel-action` with the target bound by the host component, so an iframe cannot spoof another media item's target (for `sports` targets, only league detail pages are mounted, so `target.entity` defaults to `"league"` and other values such as `"event"` return `400`). Error responses include both `error` and `code` (for example `invalid_request`, `not_found`, `denied`, or the plugin's `PluginError` code). The backend calls `run_action` synchronously with `{"action", "target", "params", "config"}` (where `target` and `params` are optional parameters on `run_action` and are forwarded only if your method accepts them or `**kwargs`), honoring the plugin's declared `network` permission. Because media-panel actions execute inside the HTTP request with the 60-second `LIGHT_TIMEOUT`, keep them fast and offload long-running work to `host.jobs.v1`.
 
 ## Bundling Dependencies and Community Catalogs
 

@@ -522,9 +522,9 @@ def _run(episode, *, profile_id, media_type, job_id, cancel, fallback_allowed):
         host_search_context,
         was_transcriber_attempted,
     )
-    from subtitles.language_profiles import get_pinned_workflow_id
+    from subtitles.language_profiles import get_profile_plugin_options
 
-    pinned_workflow_id = get_pinned_workflow_id(profile)
+    profile_options = get_profile_plugin_options(profile)
     attempted_transcriber_keys: set[tuple[str, str]] = set()
     search_cancel_event = cancel_event_for(job_id=job_id, check=stop)
     run = _Run(pool, video, _throttled_at_start())
@@ -535,7 +535,7 @@ def _run(episode, *, profile_id, media_type, job_id, cancel, fallback_allowed):
             cancel_event=search_cancel_event,
             attempted_transcriber_keys=attempted_transcriber_keys,
             profile_id=profile_id,
-            pinned_workflow_id=pinned_workflow_id,
+            profile_options=profile_options,
         ):
             listed = list_all_subtitles([video], language_set, _ListingPool(pool, job_id), min_score=int(min_score),
                                         cancel=stop, on_outcome=run.collect)
@@ -568,7 +568,7 @@ def _run(episode, *, profile_id, media_type, job_id, cancel, fallback_allowed):
                 cancel_event=search_cancel_event,
                 attempted_transcriber_keys=attempted_transcriber_keys,
                 profile_id=profile_id,
-                pinned_workflow_id=pinned_workflow_id,
+                profile_options=profile_options,
                 target_language=language,
             ):
                 downloaded = _download_language(pool, language_candidates, video, language, **download_options)

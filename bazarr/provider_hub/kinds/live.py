@@ -20,6 +20,43 @@ from .transcriber import _remove_run_dir
 logger = logging.getLogger(__name__)
 
 
+def dispatch_activated_hook(
+    plugin_id: str, previous_manifest: Mapping[str, Any] | None
+) -> None:
+    """Invoke ``on_upgrade`` or ``on_install`` for a newly activated worker plugin."""
+    from .. import plugin_host
+
+    if isinstance(previous_manifest, Mapping):
+        prev_version = str(previous_manifest.get("version") or "").strip()
+        if prev_version:
+            plugin_host.invoke_lifecycle_hook(
+                plugin_id, "on_upgrade", from_version=prev_version
+            )
+    else:
+        plugin_host.invoke_lifecycle_hook(plugin_id, "on_install")
+
+
+def dispatch_removed_hook(plugin_id: str) -> None:
+    """Invoke ``on_uninstall`` for a worker plugin being removed."""
+    from .. import plugin_host
+
+    plugin_host.invoke_lifecycle_hook(plugin_id, "on_uninstall")
+
+
+def dispatch_enabled_changed_hook(
+    plugin_id: str,
+    enabled: bool,
+    *,
+    row: Mapping[str, Any] | None = None,
+) -> None:
+    """Invoke ``on_enable`` or ``on_disable`` when a worker plugin's enabled state changes."""
+    from .. import plugin_host
+
+    plugin_host.invoke_lifecycle_hook(
+        plugin_id, "on_enable" if enabled else "on_disable", row=row
+    )
+
+
 def _manifest_settings_version(manifest: Mapping[str, Any] | None) -> int | None:
     if not isinstance(manifest, Mapping):
         return None
@@ -386,14 +423,7 @@ class LiveWorkerKind(Kind):
         attention = self._migrate_settings_if_needed(
             plugin_id, previous_manifest, manifest
         )
-        if isinstance(previous_manifest, Mapping):
-            prev_version = str(previous_manifest.get("version") or "").strip()
-            if prev_version:
-                plugin_host.invoke_lifecycle_hook(
-                    plugin_id, "on_upgrade", from_version=prev_version
-                )
-        else:
-            plugin_host.invoke_lifecycle_hook(plugin_id, "on_install")
+        dispatch_activated_hook(plugin_id, previous_manifest)
         _refresh_contributions(plugin_id)
         _emit_settings_update(self.noun)
         return attention
@@ -415,7 +445,7 @@ class LiveWorkerKind(Kind):
     def on_removed(self, plugin_id: str) -> bool:
         from .. import plugin_host
 
-        plugin_host.invoke_lifecycle_hook(plugin_id, "on_uninstall")
+        dispatch_removed_hook(plugin_id)
         plugin_host.plugin_changed(plugin_id)
         return True
 
@@ -477,11 +507,7 @@ class LiveWorkerKind(Kind):
         *,
         row: Mapping[str, Any] | None = None,
     ) -> None:
-        from .. import plugin_host
-
-        plugin_host.invoke_lifecycle_hook(
-            plugin_id, "on_enable" if enabled else "on_disable", row=row
-        )
+        dispatch_enabled_changed_hook(plugin_id, enabled, row=row)
 
     def smoke_test(
         self,

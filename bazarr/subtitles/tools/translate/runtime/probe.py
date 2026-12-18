@@ -280,3 +280,64 @@ def worker_options(
         if isinstance(items, list)
         else None
     )
+
+
+RESOLVE_MODEL_PRICING_OP = "resolve_model_pricing"
+
+
+def worker_resolve_model_pricing(
+    instance_id: int,
+    backend_type: str,
+    model: str,
+    values: Mapping[str, Any],
+    *,
+    default_input_price: float = 0.0,
+    default_output_price: float = 0.0,
+) -> tuple[float, float] | None:
+    """Ask a translator plugin's optional ``resolve_model_pricing`` op for USD per 1M prices."""
+    port = workers.bound_port()
+    if not workers.is_bound(port):
+        return None
+    from app.database import database
+    from .store import TranslatorStore
+
+    store = TranslatorStore(database)
+    instance = store.get_instance(instance_id, fresh=True)
+    if instance is None:
+        return None
+    def_in = _clean_price(default_input_price)
+    def_out = _clean_price(default_output_price)
+    params: dict[str, Any] = {
+        "backend_type": str(backend_type or ""),
+        "model": str(model or ""),
+        "settings": dict(values),
+        "default_price_input_per_million": def_in if def_in is not None else 0.0,
+        "default_price_output_per_million": def_out if def_out is not None else 0.0,
+    }
+    try:
+        outcome = port.call(
+            instance.plugin_id,
+            RESOLVE_MODEL_PRICING_OP,
+            params,
+            {},
+            timeout=15.0,
+        )
+    except workers.NotSent:
+        return None
+    except Exception as error:
+        logger.debug(
+            "Model pricing could not be resolved by plugin: %s",
+            type(error).__name__,
+        )
+        return None
+    try:
+        answer = wire.unwrap(outcome.result, outcome.data)
+    except Exception:
+        return None
+    if not isinstance(answer, Mapping):
+        return None
+    pin = _clean_price(answer.get("price_input_per_million"))
+    pout = _clean_price(answer.get("price_output_per_million"))
+    if pin is None or pout is None:
+        return None
+    return (pin, pout)

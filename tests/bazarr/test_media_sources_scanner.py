@@ -1054,3 +1054,111 @@ def test_folder_scan_reports_unreadable_file_and_error_severity(library, monkeyp
     row = repository.get_library(library_id, session)
     assert row.last_scan_status == "error"
     assert severities == [(20, "error")]
+
+
+def test_folder_scan_emits_media_imported_on_empty_library_and_repath_and_path_only(
+    library, monkeypatch
+):
+    from provider_hub.hooks import events as plugin_events
+
+    _session, source_id, library_id, root = library
+    emitted = []
+    monkeypatch.setattr(
+        plugin_events,
+        "emit_plugin_event",
+        lambda event, payload: emitted.append((event, dict(payload))),
+    )
+
+    first = video(root / f"{MATRIX}.mkv", size=1000)
+    (initial,) = _scan(source_id)
+    assert (initial.status, initial.inserted) == ("ok", 1)
+    first_item = _items(library_id)[str(first)]
+    assert emitted == [
+        (
+            "media_imported",
+            {
+                "media_type": "source",
+                "id": first_item.id,
+                "arr_instance_id": None,
+                "video_path": str(first),
+            },
+        )
+    ]
+
+    # An unchanged rescan emits nothing.
+    emitted.clear()
+    (unchanged,) = _scan(source_id)
+    assert (unchanged.status, unchanged.unchanged) == ("ok", 1)
+    assert emitted == []
+
+    # Renaming the same inode triggers repathed (3-tuple) and emits media_imported.
+    emitted.clear()
+    renamed = root / f"{ALIEN}.mkv"
+    os.rename(first, renamed)
+    (moved,) = _scan(source_id)
+    assert (moved.status, moved.moved) == ("ok", 1)
+    assert emitted == [
+        (
+            "media_imported",
+            {
+                "media_type": "source",
+                "id": first_item.id,
+                "arr_instance_id": None,
+                "video_path": str(renamed),
+            },
+        )
+    ]
+
+    # Replacing the file at the same path with a new inode and size triggers path_only (2-tuple).
+    emitted.clear()
+    replacement = video(root / "tmp_replacement.mkv", size=2048)
+    os.replace(replacement, renamed)
+    (replaced,) = _scan(source_id)
+    assert (replaced.status, replaced.updated) == ("ok", 1)
+    assert emitted == [
+        (
+            "media_imported",
+            {
+                "media_type": "source",
+                "id": first_item.id,
+                "arr_instance_id": None,
+                "video_path": str(renamed),
+            },
+        )
+    ]
+
+
+def test_folder_scan_skips_media_imported_for_permission_denied_items(
+    library, monkeypatch
+):
+    from media_sources import scanner
+    from provider_hub.hooks import events as plugin_events
+    from utilities import video_analyzer
+
+    _session, source_id, library_id, root = library
+    readable = video(root / f"{MATRIX}.mkv", size=1000)
+    locked = video(root / f"{ALIEN}.mkv", size=1200)
+
+    emitted = []
+    monkeypatch.setattr(
+        plugin_events,
+        "emit_plugin_event",
+        lambda event, payload: emitted.append((event, dict(payload))),
+    )
+
+    real_index = scanner.index_item
+
+    def deny_locked(item_id, *args, **kwargs):
+        from media_sources import repository
+
+        rec = repository.get_item(item_id, args[0])
+        if rec is not None and rec.path == str(locked):
+            video_analyzer.record_permission_error(str(locked), "Permission denied")
+            return None
+        return real_index(item_id, *args, **kwargs)
+
+    monkeypatch.setattr(scanner, "index_item", deny_locked)
+    (result,) = _scan(source_id)
+    assert result.status == "partial"
+    assert result.permission_denied == 1
+    assert [payload["video_path"] for _ev, payload in emitted] == [str(readable)]

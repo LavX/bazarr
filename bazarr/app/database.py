@@ -676,7 +676,7 @@ class TableLanguagesProfiles(Base):
     mustNotContain = mapped_column(Text)
     tag = mapped_column(Text)
     combine = mapped_column(Text)
-    workflow_id = mapped_column(Text)
+    plugin_options = mapped_column(Text)
 
 
 class TableMovies(Base):
@@ -2433,6 +2433,22 @@ def describe_exclusion_reasons(exclusion_type, row):
     return reasons
 
 
+def _parse_profile_plugin_options(raw):
+    if not raw:
+        return {}
+    try:
+        parsed = json.loads(raw)
+    except (TypeError, ValueError):
+        return {}
+    if not isinstance(parsed, dict):
+        return {}
+    return {
+        slot: value
+        for slot, value in parsed.items()
+        if isinstance(slot, str) and isinstance(value, str) and slot and value
+    }
+
+
 @region.cache_on_arguments()
 def update_profile_id_list():
     return [
@@ -2448,7 +2464,7 @@ def update_profile_id_list():
             "originalFormat": x.originalFormat,
             "tag": x.tag,
             "combine": json.loads(x.combine) if x.combine else None,
-            "workflow_id": x.workflow_id or None,
+            "plugin_options": _parse_profile_plugin_options(x.plugin_options),
         }
         for x in database.execute(
             select(
@@ -2461,7 +2477,7 @@ def update_profile_id_list():
                 TableLanguagesProfiles.originalFormat,
                 TableLanguagesProfiles.tag,
                 TableLanguagesProfiles.combine,
-                TableLanguagesProfiles.workflow_id,
+                TableLanguagesProfiles.plugin_options,
             )
         ).all()
     ]

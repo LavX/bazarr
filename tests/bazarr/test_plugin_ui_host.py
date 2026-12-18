@@ -12,9 +12,14 @@ import pytest
 from flask import Flask
 from flask_restx import Api
 
-from api.plugins.plugin_ui import api_ns_plugin_ui, _safe_ui_asset
+from api.plugins.plugin_ui import _safe_ui_asset, api_ns_plugin_ui
 from provider_hub.plugin_host import _ui_settings_panel
-from provider_hub.plugin_manifest import ManifestValidationError, parse_plugin_manifest
+from provider_hub.plugin_manifest import (
+    MEDIA_PANEL_TYPES,
+    ManifestValidationError,
+    UI_MEDIA_TYPES,
+    parse_plugin_manifest,
+)
 
 
 def _sha(text: str) -> str:
@@ -89,7 +94,15 @@ def test_safe_ui_asset_serves_pinned_and_blocks_escapes(tmp_path: Path, monkeypa
     ui_dir = bundle / "ui"
     ui_dir.mkdir(parents=True)
     html = "<!doctype html><html><body>ok</body></html>"
+    svg = '<svg xmlns="http://www.w3.org/2000/svg"></svg>'
+    css = "body { color: #111; }"
+    js = "console.log('ok');"
+    data_json = '{"ok": true}'
     (ui_dir / "index.html").write_text(html, encoding="utf-8")
+    (ui_dir / "icon.svg").write_text(svg, encoding="utf-8")
+    (ui_dir / "style.css").write_text(css, encoding="utf-8")
+    (ui_dir / "app.js").write_text(js, encoding="utf-8")
+    (ui_dir / "data.json").write_text(data_json, encoding="utf-8")
     (ui_dir / "undeclared.js").write_text("alert(1)", encoding="utf-8")
     (bundle / "secret.py").write_text("SECRET = 1\n", encoding="utf-8")
     outside = tmp_path / "outside.html"
@@ -102,6 +115,10 @@ def test_safe_ui_asset_serves_pinned_and_blocks_escapes(tmp_path: Path, monkeypa
         {"entry": "ui/index.html", "settings_panel": {"full_bleed": True}},
         extra_files={
             "ui/index.html": _sha(html),
+            "ui/icon.svg": _sha(svg),
+            "ui/style.css": _sha(css),
+            "ui/app.js": _sha(js),
+            "ui/data.json": _sha(data_json),
             "ui/link.html": _sha("nope"),
             "ui/pipe.json": _sha(""),
         },
@@ -141,9 +158,35 @@ def test_safe_ui_asset_serves_pinned_and_blocks_escapes(tmp_path: Path, monkeypa
     assert resp.headers["X-Content-Type-Options"] == "nosniff"
     assert resp.headers["Referrer-Policy"] == "no-referrer"
     assert resp.headers["Cache-Control"] == "no-store"
-    assert "script-src 'self'" in resp.headers["Content-Security-Policy"]
-    assert "connect-src 'none'" in resp.headers["Content-Security-Policy"]
-    assert client.get("/api/plugins/demo_ui_plugin/ui/undeclared.js").status_code == 404
+    html_csp = resp.headers["Content-Security-Policy"]
+    assert "sandbox allow-scripts;" in html_csp
+    assert "allow-same-origin" not in html_csp
+    assert "object-src 'none'" in html_csp
+    assert "frame-src 'none'" in html_csp
+    assert "script-src 'self'" in html_csp
+    assert "connect-src 'none'" in html_csp
+    assert "frame-ancestors 'self'" in html_csp
+    assert "base-uri 'none'" in html_csp
+    assert "form-action 'none'" in html_csp
+
+    svg_resp = client.get("/api/plugins/demo_ui_plugin/ui/icon.svg")
+    assert svg_resp.status_code == 200
+    svg_csp = svg_resp.headers["Content-Security-Policy"]
+    assert "sandbox;" in svg_csp
+    assert "allow-scripts" not in svg_csp
+    assert "allow-same-origin" not in svg_csp
+    assert "script-src 'none'" in svg_csp
+    assert svg_resp.headers["X-Content-Type-Options"] == "nosniff"
+
+    for sub_asset in ("app.js", "style.css", "data.json"):
+        sub_resp = client.get(f"/api/plugins/demo_ui_plugin/ui/{sub_asset}")
+        assert sub_resp.status_code == 200
+        assert sub_resp.headers["X-Content-Type-Options"] == "nosniff"
+        assert "sandbox" not in sub_resp.headers.get("Content-Security-Policy", "")
+
+    missing_asset = client.get("/api/plugins/demo_ui_plugin/ui/undeclared.js")
+    assert missing_asset.status_code == 404
+    assert missing_asset.get_json()["code"] == "not_found"
 
 
 def test_ui_settings_panel_descriptor(monkeypatch):
@@ -195,6 +238,7 @@ def _media_panel_row(
     enabled: bool = True,
     state: str = "active",
     version: str = "0.2.0",
+    permissions: list[str] | None = None,
 ) -> dict:
     files = {"entry.py": _sha("class Demo: pass\n")}
     target_entry = panel_entry or entry
@@ -222,6 +266,7 @@ def _media_panel_row(
             "version": version,
             "kind": "extension",
             "kind_api": "bazarr.extension.v1",
+            "permissions": list(permissions or ()),
             "files": files,
             "ui": {"entry": entry, "media_panel": panel},
         },
@@ -232,12 +277,16 @@ def test_ui_bridge_sdk_route(tmp_path: Path, monkeypatch):
     client = _make_ui_client(monkeypatch)
     missing = tmp_path / "bazarr-ui-bridge.v1.js"
     monkeypatch.setattr("api.plugins.plugin_ui._ui_bridge_path", lambda: missing)
-    assert client.get("/api/plugins/_sdk/ui-bridge.v1.js").status_code == 404
+    missing_bridge = client.get("/api/plugins/_sdk/ui-bridge.v1.js")
+    assert missing_bridge.status_code == 404
+    assert missing_bridge.get_json()["code"] == "not_found"
 
     target = tmp_path / "real-bridge.js"
     target.write_text("window.BazarrPluginUI = {};\n", encoding="utf-8")
     os.symlink(target, missing)
-    assert client.get("/api/plugins/_sdk/ui-bridge.v1.js").status_code == 404
+    missing_bridge = client.get("/api/plugins/_sdk/ui-bridge.v1.js")
+    assert missing_bridge.status_code == 404
+    assert missing_bridge.get_json()["code"] == "not_found"
 
     missing.unlink()
     missing.write_text("window.BazarrPluginUI = {v: 1};\n", encoding="utf-8")
@@ -254,20 +303,18 @@ def test_media_panels_list_auth_validation_and_filtering(monkeypatch):
     client = _make_ui_client(monkeypatch)
     headers = {"X-API-KEY": _TEST_API_KEY}
 
+    assert MEDIA_PANEL_TYPES == frozenset({"movie", "series", "source", "sports"})
+    assert UI_MEDIA_TYPES == MEDIA_PANEL_TYPES
     assert client.get("/api/plugins/media-panels?media_type=movie").status_code == 401
-    assert client.get("/api/plugins/media-panels", headers=headers).status_code == 400
-    assert (
-        client.get(
-            "/api/plugins/media-panels?media_type=invalid", headers=headers
-        ).status_code
-        == 400
-    )
-    assert (
-        client.get(
-            "/api/plugins/media-panels?media_type=source_group", headers=headers
-        ).status_code
-        == 400
-    )
+    for bad_query in (
+        "/api/plugins/media-panels",
+        "/api/plugins/media-panels?media_type=invalid",
+        "/api/plugins/media-panels?media_type=source_group",
+        "/api/plugins/media-panels?media_type=episode",
+    ):
+        bad_resp = client.get(bad_query, headers=headers)
+        assert bad_resp.status_code == 400
+        assert bad_resp.get_json()["code"] == "invalid_request"
 
     installations = {
         "zeta_ext": _media_panel_row("zeta_ext", label="Zeta", media_types=["movie"]),
@@ -275,7 +322,7 @@ def test_media_panels_list_auth_validation_and_filtering(monkeypatch):
             "alpha_ext",
             label="Alpha",
             icon="wand",
-            media_types=["movie", "episode"],
+            media_types=["movie", "episode", "series"],
             entry="ui/panel/view.html",
             version="1.2.3",
         ),
@@ -315,7 +362,7 @@ def test_media_panels_list_auth_validation_and_filtering(monkeypatch):
                 "label": "Alpha",
                 "icon": "wand",
                 "url": "/api/plugins/alpha_ext/ui/panel/view.html",
-                "media_types": ["movie", "episode"],
+                "media_types": ["movie", "series"],
                 "version": "1.2.3",
             },
             {
@@ -328,7 +375,7 @@ def test_media_panels_list_auth_validation_and_filtering(monkeypatch):
             },
         ]
     }
-    for valid_type in ("episode", "movie", "series", "sports", "source"):
+    for valid_type in ("movie", "series", "sports", "source"):
         check = client.get(
             f"/api/plugins/media-panels?media_type={valid_type}", headers=headers
         )
@@ -345,10 +392,14 @@ def test_media_panel_action_dispatch_and_validation(monkeypatch):
     row = _media_panel_row(
         "demo_panel", media_types=["movie", "series", "sports", "source"]
     )
+    net_panel = _media_panel_row(
+        "net_panel", media_types=["movie"], permissions=["network"]
+    )
     inactive = _media_panel_row("off_panel", enabled=False)
     movie_only = _media_panel_row("movie_only", media_types=["movie"])
     rows = {
         "demo_panel": row,
+        "net_panel": net_panel,
         "off_panel": inactive,
         "movie_only": movie_only,
     }
@@ -366,18 +417,19 @@ def test_media_panel_action_dispatch_and_validation(monkeypatch):
         client.post("/api/plugins/demo_panel/media-panel-action", json={}).status_code
         == 401
     )
-    assert (
-        client.post(
-            "/api/plugins/BAD-ID/media-panel-action", json={}, headers=headers
-        ).status_code
-        == 404
+    bad_id_resp = client.post(
+        "/api/plugins/BAD-ID/media-panel-action", json={}, headers=headers
     )
+    assert bad_id_resp.status_code == 404
+    assert bad_id_resp.get_json()["code"] == "not_found"
     for bad_body in (
         "not-json",
         {"action": "", "target": {"media_type": "movie", "id": 1}},
         {"action": "run\n", "target": {"media_type": "movie", "id": 1}},
         {"action": "run", "target": "movie:1"},
         {"action": "run", "target": {"media_type": "bogus", "id": 1}},
+        {"action": "run", "target": {"media_type": "episode", "id": 1}},
+        {"action": "run", "target": {"media_type": "source_group", "id": 1}},
         {
             "action": "run",
             "target": {"media_type": "movie", "id": 1, "video_path": "/etc/passwd"},
@@ -389,6 +441,10 @@ def test_media_panel_action_dispatch_and_validation(monkeypatch):
         {
             "action": "run",
             "target": {"media_type": "sports", "id": 1, "entity": "team"},
+        },
+        {
+            "action": "run",
+            "target": {"media_type": "sports", "id": 1, "entity": "event"},
         },
         {"action": "run", "target": {"media_type": "movie", "id": 1}, "params": []},
     ):
@@ -406,23 +462,22 @@ def test_media_panel_action_dispatch_and_validation(monkeypatch):
                 headers=headers,
             )
         assert resp.status_code == 400, bad_body
+        assert resp.get_json()["code"] == "invalid_request", bad_body
 
-    assert (
-        client.post(
-            "/api/plugins/off_panel/media-panel-action",
-            json={"action": "run", "target": {"media_type": "movie", "id": 1}},
-            headers=headers,
-        ).status_code
-        == 404
+    off_resp = client.post(
+        "/api/plugins/off_panel/media-panel-action",
+        json={"action": "run", "target": {"media_type": "movie", "id": 1}},
+        headers=headers,
     )
-    assert (
-        client.post(
-            "/api/plugins/movie_only/media-panel-action",
-            json={"action": "run", "target": {"media_type": "series", "id": 1}},
-            headers=headers,
-        ).status_code
-        == 403
+    assert off_resp.status_code == 404
+    assert off_resp.get_json()["code"] == "not_found"
+    wrong_type_resp = client.post(
+        "/api/plugins/movie_only/media-panel-action",
+        json={"action": "run", "target": {"media_type": "series", "id": 1}},
+        headers=headers,
     )
+    assert wrong_type_resp.status_code == 403
+    assert wrong_type_resp.get_json()["code"] == "denied"
 
     def _rt(media_type: str, item_id: int, arr_id: int | None = None):
         return ResolvedTarget(
@@ -558,14 +613,38 @@ def test_media_panel_action_dispatch_and_validation(monkeypatch):
         "entity": "league",
     }
 
-    ok_event = client.post(
+    ok_default_sports = client.post(
         "/api/plugins/demo_panel/media-panel-action",
-        json={"action": "event_info", "target": {"media_type": "sports", "id": 9}},
+        json={"action": "league_default", "target": {"media_type": "sports", "id": 9}},
         headers=headers,
     )
-    assert ok_event.status_code == 200
-    assert resolved_calls[-1][0] == "media"
-    assert "entity" not in calls[-1]["params"]["target"]
+    assert ok_default_sports.status_code == 200
+    assert resolved_calls[-1][0] == "league"
+    assert calls[-1]["params"]["target"]["entity"] == "league"
+
+    ok_net = client.post(
+        "/api/plugins/net_panel/media-panel-action",
+        json={"action": "fetch", "target": {"media_type": "movie", "id": 12}},
+        headers=headers,
+    )
+    assert ok_net.status_code == 200
+    assert calls[-1]["kwargs"]["network"] is True
+
+    monkeypatch.setattr(
+        "api.plugins.plugin_ui.plugin_host.optional_context_config",
+        lambda pid: (SimpleNamespace(plugin_id=pid, page=None), {}, {}),
+    )
+    monkeypatch.setattr(
+        "api.plugins.plugin_ui.plugin_host._secrets_for",
+        lambda *_a: (_ for _ in ()).throw(AssertionError("should not be called")),
+    )
+    ok_panel_only = client.post(
+        "/api/plugins/demo_panel/media-panel-action",
+        json={"action": "ping", "target": {"media_type": "movie", "id": 12}},
+        headers=headers,
+    )
+    assert ok_panel_only.status_code == 200
+    assert calls[-1]["kwargs"]["secrets"] is None
 
     monkeypatch.setattr(
         "api.plugins.plugin_ui.host_ops.resolve_media_target",
@@ -579,7 +658,10 @@ def test_media_panel_action_dispatch_and_validation(monkeypatch):
         headers=headers,
     )
     assert missing_resp.status_code == 404
-    assert missing_resp.get_json() == {"error": "Movie 99 not found."}
+    assert missing_resp.get_json() == {
+        "error": "Movie 99 not found.",
+        "code": "not_found",
+    }
 
     monkeypatch.setattr(
         "api.plugins.plugin_ui.host_ops.resolve_media_target",
@@ -597,7 +679,10 @@ def test_media_panel_action_dispatch_and_validation(monkeypatch):
         headers=headers,
     )
     assert err_resp.status_code == 503
-    assert err_resp.get_json() == {"error": "Backend unavailable"}
+    assert err_resp.get_json() == {
+        "error": "Backend unavailable",
+        "code": "unavailable",
+    }
 
 
 def test_resolve_series_and_sports_league_targets(monkeypatch):
@@ -662,3 +747,28 @@ def test_resolve_series_and_sports_league_targets(monkeypatch):
     with pytest.raises(HostCallError) as bad_exc:
         host_ops.resolve_sports_league_target({"media_type": "movie", "id": 7})
     assert bad_exc.value.code == "invalid"
+
+
+def test_spa_shell_sets_frame_src_self_csp(monkeypatch):
+    from app.config import settings
+    from app.ui import _with_frame_src_self, catch_all
+
+    assert _with_frame_src_self(None) == "frame-src 'self'"
+    assert _with_frame_src_self("") == "frame-src 'self'"
+    assert (
+        _with_frame_src_self("default-src 'self'; object-src 'none';")
+        == "default-src 'self'; object-src 'none'; frame-src 'self'"
+    )
+    assert (
+        _with_frame_src_self("default-src 'self'; frame-src 'none'")
+        == "default-src 'self'; frame-src 'none'"
+    )
+
+    monkeypatch.setattr(settings.auth, "type", "None")
+    monkeypatch.setattr(settings.auth, "apikey", _TEST_API_KEY)
+    monkeypatch.setattr("app.ui.render_template", lambda *_a, **_kw: "<html></html>")
+    monkeypatch.setattr("app.ui.database.scalar", lambda *_a, **_kw: "1")
+    app = Flask(__name__)
+    with app.test_request_context("/"):
+        resp = catch_all("")
+    assert resp.headers["Content-Security-Policy"] == "frame-src 'self'"

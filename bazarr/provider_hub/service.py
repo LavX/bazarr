@@ -9225,8 +9225,14 @@ def rollback_consent(
     if not isinstance(row, dict) or target is None or target.manifest is None:
         return None
     settings_copy = release_settings.read(release_settings.record_for(row, target))
+    from .capabilities import declared_capabilities_of
+
     provider = kind_of(row) == SUBTITLE_PROVIDER
-    ordinary_provider = provider and not closure.has_needs(target.manifest)
+    ordinary_provider = (
+        provider
+        and not closure.has_needs(target.manifest)
+        and not declared_capabilities_of(target.manifest)
+    )
     delta = (
         None
         if ordinary_provider
@@ -11189,9 +11195,6 @@ def _update_delta(
     ``marks`` asks the sandbox probe which permissions this host enforces, which only a summary shown to
     a person needs; the digest and the decision do not.
     """
-    # Legacy manifests cannot declare consent facts. A schema 2 update can add them even when it needs no plugins.
-    if entry["manifest"].get("schema_version") == 1:
-        return None
     return consent.update_delta(
         state,
         provider.get("manifest"),
@@ -11202,7 +11205,7 @@ def _update_delta(
 
 
 def update_consent(provider_id: str) -> dict[str, Any] | None:
-    """The consent delta of the update ``apply_update`` would stage, or None for a legacy or unavailable update."""
+    """The consent delta of the update ``apply_update`` would stage, or None for an unavailable update."""
     provider = get_provider(provider_id, redact=False)
     if not provider or provider.get("origin") == "local":
         return None

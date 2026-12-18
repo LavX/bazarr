@@ -11,15 +11,36 @@ from __future__ import annotations
 
 import logging
 import os
+import threading
+import uuid
 from typing import Any, Mapping, Sequence
 
 from .. import contributions, plugin_host
-from ..kinds import WORKFLOW
+from ..runtime.errors import HostCallError
 from ..traits import is_installation_active_and_enabled, provider_traits
 
 logger = logging.getLogger(__name__)
 
 EVENT_TIMEOUT_SECONDS = 1800.0
+MAX_PENDING_EVENTS_PER_PLUGIN = 32
+MAX_PENDING_EVENTS_GLOBAL = 256
+
+_PENDING_EVENTS_LOCK = threading.Lock()
+_PENDING_EVENTS_BY_PLUGIN: dict[str, set[str]] = {}
+_PENDING_EVENTS_GLOBAL: set[str] = set()
+_UNSET = object()
+
+
+def _release_pending_event(source_plugin: str, event_id: str | None) -> None:
+    if not event_id:
+        return
+    with _PENDING_EVENTS_LOCK:
+        _PENDING_EVENTS_GLOBAL.discard(event_id)
+        bucket = _PENDING_EVENTS_BY_PLUGIN.get(source_plugin)
+        if bucket is not None:
+            bucket.discard(event_id)
+            if not bucket:
+                _PENDING_EVENTS_BY_PLUGIN.pop(source_plugin, None)
 
 
 def serialize_file_version(version: Sequence[Any] | None) -> str | None:
@@ -54,7 +75,9 @@ def _call_subscriber(
     perms = manifest.get("permissions") if isinstance(manifest, Mapping) else ()
     allow_network = isinstance(perms, list) and "network" in perms
     call_secrets = (
-        plugin_host._secrets_for(ctx, cfg, secrets) if ctx is not None else None
+        plugin_host._secrets_for(ctx, cfg, secrets)
+        if ctx is not None and getattr(ctx, "page", _UNSET) is not None
+        else None
     )
 
     def _is_cancelled() -> bool:
@@ -120,36 +143,47 @@ def _deliver_custom_event_job(
     source_plugin: str,
     payload: dict[str, Any],
     plugin_ids: list[str],
+    ancestors: Sequence[str] = (),
     call_stack: Sequence[str] = (),
     depth: int = 1,
+    event_id: str | None = None,
     job_id: int | None = None,
 ) -> None:
     from app.jobs_queue import JobCancelled
     from .. import host_ops
 
-    restored: list[str] = [
-        str(item) for item in call_stack if isinstance(item, str) and item
-    ]
-    if source_plugin and source_plugin not in restored:
-        restored.append(source_plugin)
-    target_depth = (
-        max(1, depth) if isinstance(depth, int) and not isinstance(depth, bool) else 1
-    )
-    while len(restored) < target_depth:
-        restored.append(f"__event_depth_{len(restored)}")
-    event_obj = {
-        "event": event_name,
-        "type": event_name,
-        "source_plugin": source_plugin,
-        "payload": payload,
-    }
-    token = host_ops._ACTIVE_CALL_STACK.set(tuple(restored))
     try:
-        for plugin_id in plugin_ids:
-            if not _call_subscriber(plugin_id, event_obj, job_id=job_id):
-                raise JobCancelled("Cancelled", job_id=job_id)
+        raw_ancestors = ancestors if ancestors else call_stack
+        restored: list[str] = []
+        for item in raw_ancestors:
+            if isinstance(item, str) and item and item not in restored:
+                restored.append(item)
+        if source_plugin and source_plugin not in restored:
+            restored.append(source_plugin)
+        target_depth = (
+            max(1, depth)
+            if isinstance(depth, int) and not isinstance(depth, bool)
+            else 1
+        )
+        event_obj: dict[str, Any] = {
+            "event": event_name,
+            "type": event_name,
+            "source_plugin": source_plugin,
+            "payload": payload,
+        }
+        if event_id:
+            event_obj["event_id"] = event_id
+        depth_token = host_ops._EVENT_DEPTH.set(target_depth)
+        ancestors_token = host_ops._EVENT_ANCESTORS.set(tuple(restored))
+        try:
+            for plugin_id in plugin_ids:
+                if not _call_subscriber(plugin_id, event_obj, job_id=job_id):
+                    raise JobCancelled("Cancelled", job_id=job_id)
+        finally:
+            host_ops._EVENT_ANCESTORS.reset(ancestors_token)
+            host_ops._EVENT_DEPTH.reset(depth_token)
     finally:
-        host_ops._ACTIVE_CALL_STACK.reset(token)
+        _release_pending_event(source_plugin, event_id)
 
 
 def _deliver_post_download_job(
@@ -197,7 +231,7 @@ def emit_plugin_event(event_type: str, payload: Mapping[str, Any]) -> bool:
         if event_type == "subtitle_missing":
             from .. import host_ops
 
-            if host_ops.active_call_depth() > 0:
+            if host_ops.active_call_depth() > 0 or host_ops.event_depth() > 0:
                 return False
         subs = contributions.list_subscribers(event_type)
         if not subs:
@@ -276,58 +310,99 @@ def emit_custom_plugin_event(
     *,
     caller_id: str,
     depth: int = 1,
-) -> int:
+) -> dict[str, int]:
     """Enqueue an async custom plugin event for matching active subscribers."""
     try:
         from .. import host_ops
 
         if not isinstance(caller_id, str) or not caller_id:
-            return 0
+            return {"queued": 0, "dropped": 0}
         if not isinstance(
             event_name, str
         ) or not contributions.CUSTOM_EVENT_RE.fullmatch(event_name):
-            return 0
+            return {"queued": 0, "dropped": 0}
         if not event_name.startswith(f"plugin.{caller_id}."):
-            return 0
+            return {"queued": 0, "dropped": 0}
         if isinstance(depth, bool) or not isinstance(depth, int) or depth < 1:
-            return 0
-        if depth > host_ops.MAX_CALL_DEPTH:
-            return 0
-        active_stack = host_ops._ACTIVE_CALL_STACK.get()
-        if len(active_stack) >= host_ops.MAX_CALL_DEPTH:
-            return 0
-        next_stack = (*active_stack, caller_id)
-        ancestors = set(next_stack)
+            return {"queued": 0, "dropped": 0}
+        if depth > host_ops.MAX_EVENT_DEPTH:
+            return {"queued": 0, "dropped": 0}
+        active_depth = host_ops.event_depth()
+        if active_depth >= host_ops.MAX_EVENT_DEPTH:
+            return {"queued": 0, "dropped": 0}
+        active_ancestors = host_ops.event_ancestors()
+        next_ancestors = (
+            active_ancestors
+            if caller_id in active_ancestors
+            else (*active_ancestors, caller_id)
+        )
+        ancestors = set(next_ancestors)
         subs = contributions.list_subscribers(event_name)
         if not subs:
-            return 0
+            return {"queued": 0, "dropped": 0}
         plugin_ids = [
             pid
             for _prio, pid, _kind in subs
             if pid != caller_id and pid not in ancestors
         ]
         if not plugin_ids:
-            return 0
+            return {"queued": 0, "dropped": 0}
+
+        event_id = uuid.uuid4().hex
+        with _PENDING_EVENTS_LOCK:
+            if len(_PENDING_EVENTS_GLOBAL) >= MAX_PENDING_EVENTS_GLOBAL:
+                raise HostCallError(
+                    "rate_limited", "Too many pending plugin events globally."
+                )
+            bucket = _PENDING_EVENTS_BY_PLUGIN.get(caller_id)
+            if bucket is not None and len(bucket) >= MAX_PENDING_EVENTS_PER_PLUGIN:
+                raise HostCallError(
+                    "rate_limited", "Too many pending events for this plugin."
+                )
+            _PENDING_EVENTS_GLOBAL.add(event_id)
+            _PENDING_EVENTS_BY_PLUGIN.setdefault(caller_id, set()).add(event_id)
+
         from app.jobs_queue import jobs_queue
 
-        jobs_queue.feed_jobs_pending_queue(
-            job_name=f"Plugin event: {event_name}",
-            module="provider_hub.hooks.events",
-            func="_deliver_custom_event_job",
-            kwargs={
-                "event_name": event_name,
-                "source_plugin": caller_id,
-                "payload": dict(payload),
-                "plugin_ids": plugin_ids,
-                "call_stack": list(next_stack),
-                "depth": max(depth, len(next_stack)),
-            },
-            is_progress=False,
+        try:
+            raw_jid = jobs_queue.feed_jobs_pending_queue(
+                job_name=f"Plugin event: {event_name}",
+                module="provider_hub.hooks.events",
+                func="_deliver_custom_event_job",
+                kwargs={
+                    "event_id": event_id,
+                    "event_name": event_name,
+                    "source_plugin": caller_id,
+                    "payload": dict(payload),
+                    "plugin_ids": plugin_ids,
+                    "ancestors": list(next_ancestors),
+                    "depth": max(depth, active_depth + 1),
+                },
+                is_progress=False,
+            )
+        except Exception:
+            _release_pending_event(caller_id, event_id)
+            raise
+        jid: int | None = (
+            raw_jid
+            if isinstance(raw_jid, int) and not isinstance(raw_jid, bool)
+            else None
         )
-        return len(plugin_ids)
+        if jid is None:
+            _release_pending_event(caller_id, event_id)
+            return {"queued": 0, "dropped": len(plugin_ids)}
+        if hasattr(jobs_queue, "set_pending_remove_callback"):
+
+            def _discard_pending(owner: str = caller_id, eid: str = event_id) -> None:
+                _release_pending_event(owner, eid)
+
+            jobs_queue.set_pending_remove_callback(jid, _discard_pending)
+        return {"queued": len(plugin_ids), "dropped": 0}
+    except HostCallError:
+        raise
     except Exception:
         logger.debug("Could not emit custom plugin event %s", event_name, exc_info=True)
-        return 0
+        return {"queued": 0, "dropped": 0}
 
 
 def enqueue_post_download_events(
@@ -362,12 +437,39 @@ def enqueue_post_download_events(
         if not merged:
             return False
         traits = provider_traits(provider or "")
+        provider_name = str(provider or "").strip()
+        provider_requires: frozenset[str] = frozenset()
+        installations: Mapping[str, Any] = {}
+        if provider_name:
+            from ..capabilities import required_provided_capabilities
+
+            installations = plugin_host.load_installations()
+            provider_row = installations.get(provider_name)
+            provider_manifest = (
+                provider_row.get("manifest")
+                if isinstance(provider_row, Mapping)
+                else None
+            )
+            provider_requires = required_provided_capabilities(provider_manifest)
+
+        def _is_producing_plugin(pid: str) -> bool:
+            if provider_name and pid == provider_name:
+                return True
+            if not provider_requires:
+                return False
+            sub_row = installations.get(pid)
+            sub_manifest = (
+                sub_row.get("manifest") if isinstance(sub_row, Mapping) else None
+            )
+            if not isinstance(sub_manifest, Mapping):
+                return False
+            provides = sub_manifest.get("provides")
+            return isinstance(provides, (list, tuple)) and any(
+                isinstance(item, str) and item in provider_requires for item in provides
+            )
+
         ordered = sorted(merged.items(), key=lambda kv: (kv[1][0], kv[0]))
-        plugin_ids = [
-            pid
-            for pid, (_, kind) in ordered
-            if not (traits.host_workflow and kind == WORKFLOW)
-        ]
+        plugin_ids = [pid for pid, _ in ordered if not _is_producing_plugin(pid)]
         if not plugin_ids:
             return False
 

@@ -795,6 +795,28 @@ def _normalize_sdk_candidate(item):
                     f"unsupported candidate language: {code!r}"
                 ) from exc
         normalized["language"] = language_to_payload(lang_obj)
+    elif isinstance(raw_lang, Mapping):
+        normalized["language"] = dict(raw_lang)
+    lang_payload = normalized.get("language")
+    if isinstance(lang_payload, dict):
+        top_forced = normalized.get("forced")
+        if type(top_forced) is bool and (
+            "forced" not in lang_payload
+            or isinstance(raw_lang, str)
+            or (top_forced and lang_payload.get("forced") is False)
+        ):
+            lang_payload["forced"] = top_forced
+        top_hi = normalized.get("hearing_impaired")
+        if type(top_hi) is not bool:
+            top_hi = normalized.get("hi")
+            if type(top_hi) is bool and "hearing_impaired" not in normalized:
+                normalized["hearing_impaired"] = top_hi
+        if type(top_hi) is bool and (
+            "hi" not in lang_payload
+            or isinstance(raw_lang, str)
+            or (top_hi and lang_payload.get("hi") is False)
+        ):
+            lang_payload["hi"] = top_hi
     if normalized.get("provider_payload") is None:
         normalized["provider_payload"] = {}
     return normalized
@@ -895,15 +917,36 @@ class SdkHubProxyProvider(HubProxyProvider):
                     call_secrets.update(filtered)
             else:
                 call_secrets.update(legacy_secrets)
+            from .capabilities import cancel_event_for, current_search_context
+
+            search_ctx = current_search_context()
+            job_id = (
+                search_ctx.get("job_id") if isinstance(search_ctx, Mapping) else None
+            )
+            cancel_event = (
+                search_ctx.get("cancel_event")
+                if isinstance(search_ctx, Mapping)
+                else None
+            )
+            if cancel_event is None and job_id is not None:
+                cancel_event = cancel_event_for(job_id=job_id)
+
+            def _is_cancelled() -> bool:
+                if cancel_event is not None and cancel_event.is_set():
+                    return True
+                return bool(self._stopping)
+
             return plugin_host.call_plugin(
                 self.provider_name,
                 op,
                 {**params, "config": merged_cfg},
                 secrets=call_secrets or None,
                 timeout=self._request_timeout(),
+                cancel_check=_is_cancelled,
                 heavy=False,
                 network=allow_network,
                 allow_video_path_from_params=False,
+                job_id=job_id,
                 spillover_io=True,
             )
         except plugin_host.PluginHostError as exc:

@@ -124,24 +124,54 @@ def _manifest_of(installation) -> dict:
     return manifest if isinstance(manifest, dict) else {}
 
 
-def declared_capabilities(manifest) -> tuple[str, ...]:
-    """The capabilities the host binds that a manifest declares, in a fixed order."""
-    if not isinstance(manifest, dict):
-        return ()
-    found = set()
+def declared_capabilities_of(manifest: Mapping[str, Any] | None) -> frozenset[str]:
+    """Return all declared capabilities from ``requires`` and legacy schema-1 flags."""
+    if not isinstance(manifest, Mapping):
+        return frozenset()
+    found: set[str] = set()
     requires = manifest.get("requires")
     if isinstance(requires, (list, tuple)):
         for item in requires:
-            if (
-                isinstance(item, str)
-                and _CAPABILITY_RE.match(item)
-                and item in CAPABILITIES
-            ):
+            if isinstance(item, str) and _CAPABILITY_RE.match(item):
                 found.add(item)
     for flag, capability in _LEGACY_FLAGS.items():
         if manifest.get(flag) is True:
             found.add(capability)
-    return tuple(sorted(found))
+    return frozenset(found)
+
+
+def required_option_slot(manifest: Mapping[str, Any] | None) -> str | None:
+    """Return the profile option slot required by ``manifest``, or None."""
+    if not isinstance(manifest, Mapping):
+        return None
+    raw_slot = manifest.get("requires_option_slot")
+    if isinstance(raw_slot, str) and raw_slot.strip():
+        return raw_slot.strip()
+    if manifest.get("host_workflow") is True:
+        return "fallback_workflow"
+    return None
+
+
+def required_provided_capabilities(
+    manifest: Mapping[str, Any] | None,
+) -> frozenset[str]:
+    """Return plugin-provided capabilities required by ``manifest``."""
+    if not isinstance(manifest, Mapping):
+        return frozenset()
+    found: set[str] = set()
+    req_provides = manifest.get("requires_provides")
+    if isinstance(req_provides, (list, tuple)):
+        for item in req_provides:
+            if isinstance(item, str) and item.strip():
+                found.add(item.strip())
+    if manifest.get("host_workflow") is True:
+        found.add("workflow.v1")
+    return frozenset(found)
+
+
+def declared_capabilities(manifest) -> tuple[str, ...]:
+    """The capabilities the host binds that a manifest declares, in a fixed order."""
+    return tuple(sorted(declared_capabilities_of(manifest) & CAPABILITIES.keys()))
 
 
 def _eligible(capability: str, installation) -> bool:
@@ -283,8 +313,8 @@ def resolve(capability: str, installation, settings=None) -> Binding:
             return Binding(capability, SOURCE_HOST, True)
         if capability == HOST_PLUGINS:
             manifest = _manifest_of(installation)
-            req_provides = manifest.get("requires_provides")
-            if isinstance(req_provides, (list, tuple)) and req_provides:
+            req_provides = sorted(required_provided_capabilities(manifest))
+            if req_provides:
                 from . import host_ops
 
                 active_plugins = host_ops._build_catalog()["plugins"]
@@ -296,25 +326,8 @@ def resolve(capability: str, installation, settings=None) -> Binding:
                             False,
                             f"Install and enable a plugin providing '{needed}'.",
                         )
-            req_slot = manifest.get("requires_option_slot")
-            if manifest.get("host_workflow") is True:
-                if not req_slot:
-                    req_slot = "fallback_workflow"
-                if not (
-                    isinstance(req_provides, (list, tuple))
-                    and "workflow.v1" in req_provides
-                ):
-                    from . import host_ops
-
-                    active_plugins = host_ops._build_catalog()["plugins"]
-                    if not any("workflow.v1" in p["provides"] for p in active_plugins):
-                        return Binding(
-                            capability,
-                            SOURCE_NONE,
-                            False,
-                            "Install and enable a plugin providing 'workflow.v1'.",
-                        )
-            if isinstance(req_slot, str) and req_slot:
+            req_slot = required_option_slot(manifest)
+            if req_slot:
                 from .contributions import has_selectable_option
 
                 ok, reason = has_selectable_option(req_slot)
@@ -678,7 +691,7 @@ def host_search_context(
     cancel_event: threading.Event | None = None,
     attempted_transcriber_keys: set[tuple[str, str]] | None = None,
     profile_id: int | None = None,
-    pinned_workflow_id: str | None = None,
+    profile_options: Mapping[str, str] | None = None,
     target_language: Any = None,
 ):
     """Bind per-search state without changing provider method signatures."""
@@ -695,7 +708,7 @@ def host_search_context(
             else set()
         ),
         "profile_id": profile_id,
-        "pinned_workflow_id": pinned_workflow_id,
+        "profile_options": dict(profile_options) if profile_options else {},
         "target_language": target_language,
     }
     token = _HOST_SEARCH_CONTEXT.set(ctx)
@@ -1343,7 +1356,10 @@ def host_ai_transform_call(
         ) -> tuple[float, float] | None:
             try:
                 from app.database import database
-                from subtitles.tools.translate.runtime.probe import worker_options
+                from subtitles.tools.translate.runtime.probe import (
+                    worker_options,
+                    worker_resolve_model_pricing,
+                )
                 from subtitles.tools.translate.runtime.settings_service import (
                     TranslatorSettingsService,
                 )
@@ -1351,63 +1367,31 @@ def host_ai_transform_call(
 
                 store = TranslatorStore(database)
                 saved = store.settings_of(connection)
-                btype = str(getattr(connection, "backend_type", "") or "").lower()
-                if btype in ("claude_code", "codex_cli", "opencode"):
-                    return (0.0, 0.0)
-                if btype == "openai_compatible":
-                    preset = str((saved or {}).get("preset") or "").lower()
-                    saved_pin = float(
-                        getattr(connection, "price_input_per_million", 0.0) or 0.0
-                    )
-                    saved_pout = float(
-                        getattr(connection, "price_output_per_million", 0.0) or 0.0
-                    )
-                    if (
-                        preset in ("ollama", "lmstudio", "llamacpp", "vllm")
-                        and saved_pin == 0.0
-                        and saved_pout == 0.0
-                    ):
-                        return (0.0, 0.0)
-                if btype == "openrouter" and override_model.endswith(":free"):
-                    return (0.0, 0.0)
-                match_ids = {override_model}
-                if btype == "openrouter" and ":" in override_model:
-                    base_id, suffix = override_model.rsplit(":", 1)
-                    if suffix in ("nitro", "floor", "online", "exacto", "extended"):
-                        match_ids.add(base_id)
-                svc = TranslatorSettingsService(store, options_source=worker_options)
-                res = svc.options(
-                    connection.instance_id, connection.backend_type, "model", saved
+                default_in = float(
+                    getattr(connection, "price_input_per_million", 0.0) or 0.0
                 )
-                for item in res.get("items") or ():
-                    if not isinstance(item, Mapping):
-                        continue
-                    item_id = (
-                        item.get("id")
-                        if item.get("id") is not None
-                        else item.get("value")
-                    )
-                    if item_id not in match_ids:
-                        continue
-                    pin = item.get("prompt_price")
-                    pout = item.get("completion_price")
-                    if pin is None or pout is None:
-                        pin = item.get("price_input_per_million")
-                        pout = item.get("price_output_per_million")
-                    if pin is not None and pout is not None:
-                        return (float(pin), float(pout))
-                    pricing = item.get("pricing")
-                    if isinstance(pricing, Mapping):
-                        prompt = pricing.get("prompt")
-                        completion = pricing.get("completion")
-                        if prompt is not None and completion is not None:
-                            return (
-                                float(prompt) * 1_000_000.0,
-                                float(completion) * 1_000_000.0,
-                            )
+                default_out = float(
+                    getattr(connection, "price_output_per_million", 0.0) or 0.0
+                )
+                if not math.isfinite(default_in) or default_in < 0:
+                    default_in = 0.0
+                if not math.isfinite(default_out) or default_out < 0:
+                    default_out = 0.0
+                svc = TranslatorSettingsService(
+                    store,
+                    options_source=worker_options,
+                    pricing_source=worker_resolve_model_pricing,
+                )
+                return svc.resolve_model_pricing(
+                    connection.instance_id,
+                    connection.backend_type,
+                    override_model,
+                    saved or {},
+                    default_input_price=default_in,
+                    default_output_price=default_out,
+                )
             except Exception:
                 return None
-            return None
 
         try:
             outcome = Dispatcher(resolve_model_pricing=_resolve_model_pricing).run(spec)

@@ -222,13 +222,38 @@ def install_summary(
         )
     if not closure.members:
         raise ValueError("a consent summary needs a plugin to describe")
+    from .capabilities import declared_capabilities_of
+
+    provided_in_closure = {
+        cap for member in closure.members for cap in member.plugin.provides
+    }
+    satisfied_in_closure = {
+        str(item.get("capability"))
+        for item in closure.satisfied_by
+        if isinstance(item, Mapping) and item.get("capability")
+    }
+    external = list(closure.external)
+    seen_external = set(external)
+    for member in closure.members:
+        raw_manifest = (
+            member.entry.get("manifest") if isinstance(member.entry, Mapping) else None
+        )
+        if isinstance(raw_manifest, Mapping):
+            for cap in sorted(declared_capabilities_of(raw_manifest)):
+                if (
+                    cap not in seen_external
+                    and cap not in provided_in_closure
+                    and cap not in satisfied_in_closure
+                ):
+                    external.append(cap)
+                    seen_external.add(cap)
     root = closure.members[-1]
     facts = {
         "members": [_member_facts(member, plat) for member in closure.members],
         "satisfied_by": sorted(
             (item["id"], item["capability"]) for item in closure.satisfied_by
         ),
-        "external": list(closure.external),
+        "external": external,
     }
     return {
         "plugin": {
@@ -239,7 +264,7 @@ def install_summary(
         },
         "members": members,
         "already_installed": list(closure.satisfied_by),
-        "external_requirements": list(closure.external),
+        "external_requirements": external,
         "permissions": [
             {"name": name, "mark": permissions[name]} for name in sorted(permissions)
         ],
@@ -255,12 +280,25 @@ def install_summary(
     }
 
 
+_UI_PANEL_KEYS = ("settings_panel", "media_panel")
+
+
 def _declared_requirements(plugin: PluginManifest | None) -> set[str]:
-    """Host capabilities and non-self-provided requirements declared by ``plugin``."""
+    """Host capabilities (including legacy flags) and non-self-provided requirements of ``plugin``."""
     if plugin is None:
         return set()
+    from .capabilities import declared_capabilities_of
+
     provided = set(plugin.provides)
-    return {capability for capability in plugin.requires if capability not in provided}
+    declared = set(plugin.requires) | set(declared_capabilities_of(plugin.raw))
+    return {capability for capability in declared if capability not in provided}
+
+
+def _declared_ui_panels(plugin: PluginManifest | None) -> set[str]:
+    """Sandboxed UI panels declared by ``plugin``."""
+    if plugin is None or not isinstance(plugin.ui, Mapping):
+        return set()
+    return {key for key in _UI_PANEL_KEYS if isinstance(plugin.ui.get(key), Mapping)}
 
 
 def update_delta(
@@ -273,9 +311,10 @@ def update_delta(
     """What updating to ``new_entry`` adds to what is installed, and whether that needs the person's consent.
 
     A new destination (a fixed origin, or a settings field the user points at an address), a new
-    permission, a new declared capability requirement, a binary or container the plugin did not run
-    before, or a plugin joining its closure asks again. A changed package set inside the plugin's
-    own hashed environment, or a new version of a binary it already runs, asks nothing.
+    permission, a new declared capability requirement, a new sandboxed UI panel, a binary or
+    container the plugin did not run before, or a plugin joining its closure asks again. A changed
+    package set inside the plugin's own hashed environment, or a new version of a binary it already
+    runs, asks nothing.
     """
     from .plugin_manifest import parse_plugin_manifest
 
@@ -289,11 +328,13 @@ def update_delta(
     old_fields = _destination_fields(old) if old else set()
     old_hardware = set(_hardware_access(old)) if old else set()
     old_requirements = _declared_requirements(old)
+    old_ui_panels = _declared_ui_panels(old)
     added_destinations = sorted(set(new.all_endpoints) - old_destinations)
     added_fields = sorted(_destination_fields(new) - old_fields)
     added_permissions = sorted(set(new.permissions) - old_permissions)
     added_hardware = sorted(set(_hardware_access(new)) - old_hardware)
     added_requirements = sorted(_declared_requirements(new) - old_requirements)
+    added_ui_panels = sorted(_declared_ui_panels(new) - old_ui_panels)
     added_binaries = [
         binary
         for binary in _binaries(new)
@@ -347,6 +388,7 @@ def update_delta(
         "binaries": added_binaries,
         "hardware_access": added_hardware,
         "external_requirements": added_requirements,
+        "ui_panels": added_ui_panels,
         "plugins": added_plugins,
     }
     needs = any(added[key] for key in added)
@@ -361,6 +403,7 @@ def update_delta(
         "binaries": added_binaries,
         "hardware_access": added_hardware,
         "external_requirements": added_requirements,
+        "ui_panels": added_ui_panels,
         # Everything about each plugin that joins, so a dependency changed after the person agreed no
         # longer matches.
         "plugins": [_member_facts(member) for member in joining],
@@ -405,6 +448,8 @@ def delta_text(delta: Mapping[str, Any]) -> str:
         )
     if added.get("external_requirements"):
         parts.append("it requires " + ", ".join(added["external_requirements"]))
+    if added.get("ui_panels"):
+        parts.append("it adds UI panels " + ", ".join(added["ui_panels"]))
     if added["plugins"]:
         parts.append(
             "it installs "

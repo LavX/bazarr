@@ -2,7 +2,7 @@
 """Universal cached contribution registry for live-worker plugins.
 
 Plugins declare tasks, event subscriptions, inbound webhooks, subtitle and media
-UI actions, and selectable options (such as fallback workflow pins) via a single
+UI actions, and selectable options (such as per-profile option pins) via a single
 pure, zero-secret ``contributions(config)`` call. The host validates host-safety
 invariants (schedule cadence, ``host_only`` webhook secrets, canonical event
 names) and caches the normalized snapshot until the plugin changes.
@@ -32,6 +32,7 @@ _MAX_TASKS = _sdk_contributions.MAX_TASKS
 _MAX_EVENTS = _sdk_contributions.MAX_EVENTS
 _MAX_WEBHOOKS = _sdk_contributions.MAX_WEBHOOKS
 _MAX_OPTIONS_PER_SLOT = _sdk_contributions.MAX_OPTIONS_PER_SLOT
+_SLOT_RE = _sdk_contributions._SLOT_RE
 
 _LOCK = threading.RLock()
 _CACHE: dict[str, dict[str, Any]] = {}
@@ -101,6 +102,97 @@ def _validate_events(
     return parsed
 
 
+def _extract_option_slots(
+    raw: Mapping[str, Any],
+    *,
+    skip_invalid: bool,
+    plugin_id: str,
+) -> dict[str, dict[str, str]]:
+    """Extract optional slot label and description metadata from raw contributions."""
+    meta: dict[str, dict[str, str]] = {}
+
+    def _clean_text(value: Any, max_len: int, field: str) -> str | None:
+        if value is None:
+            return None
+        if not isinstance(value, str) or len(value) > max_len or "\x00" in value:
+            msg = f"{field} must be a string up to {max_len} characters"
+            if skip_invalid:
+                logger.warning("Plugin %s: %s", plugin_id, msg)
+                return None
+            raise ValueError(msg)
+        return value.strip()
+
+    raw_slots = raw.get("option_slots")
+    if raw_slots is not None:
+        if not isinstance(raw_slots, Mapping):
+            msg = "contributions.option_slots must be an object"
+            if skip_invalid:
+                logger.warning("Plugin %s: %s", plugin_id, msg)
+            else:
+                raise ValueError(msg)
+        else:
+            for slot, entry in raw_slots.items():
+                if (
+                    not isinstance(slot, str)
+                    or not _SLOT_RE.match(slot)
+                    or not isinstance(entry, Mapping)
+                ):
+                    msg = f"invalid option_slots entry '{slot}'"
+                    if skip_invalid:
+                        logger.warning("Plugin %s: %s", plugin_id, msg)
+                        continue
+                    raise ValueError(msg)
+                label = _clean_text(
+                    entry.get("label"), 128, f"option_slots.{slot}.label"
+                )
+                desc = _clean_text(
+                    entry.get("description"), 256, f"option_slots.{slot}.description"
+                )
+                slot_info: dict[str, str] = {}
+                if label:
+                    slot_info["label"] = label
+                if desc is not None and desc:
+                    slot_info["description"] = desc
+                if slot_info:
+                    meta[slot] = slot_info
+
+    raw_opts = raw.get("selectable_options")
+    if isinstance(raw_opts, Mapping):
+        for slot, entries in raw_opts.items():
+            if (
+                not isinstance(slot, str)
+                or not _SLOT_RE.match(slot)
+                or not isinstance(entries, list)
+            ):
+                continue
+            for entry in entries[:_MAX_OPTIONS_PER_SLOT]:
+                if not isinstance(entry, Mapping):
+                    continue
+                if "slot_label" not in entry and "slot_description" not in entry:
+                    continue
+                slot_info = meta.setdefault(slot, {})
+                if not slot_info.get("label") and "slot_label" in entry:
+                    label = _clean_text(
+                        entry.get("slot_label"),
+                        128,
+                        f"selectable_options.{slot}.slot_label",
+                    )
+                    if label:
+                        slot_info["label"] = label
+                if not slot_info.get("description") and "slot_description" in entry:
+                    desc = _clean_text(
+                        entry.get("slot_description"),
+                        256,
+                        f"selectable_options.{slot}.slot_description",
+                    )
+                    if desc:
+                        slot_info["description"] = desc
+            if slot in meta and not meta[slot]:
+                meta.pop(slot, None)
+
+    return meta
+
+
 def invalidate(plugin_id: str | None = None) -> None:
     with _LOCK:
         if plugin_id is None:
@@ -128,9 +220,15 @@ def validate_contributions(
     )
     raw_for_sdk: Mapping[str, Any] | None = raw
     has_events = isinstance(raw, Mapping) and "events" in raw
-    if has_events:
-        assert isinstance(raw, Mapping)
-        raw_for_sdk = {k: v for k, v in raw.items() if k != "events"}
+    option_slots: dict[str, dict[str, str]] = {}
+    if isinstance(raw, Mapping):
+        option_slots = _extract_option_slots(
+            raw, skip_invalid=skip_invalid, plugin_id=plugin_id
+        )
+        if has_events or "option_slots" in raw:
+            raw_for_sdk = {
+                k: v for k, v in raw.items() if k not in ("events", "option_slots")
+            }
     normalized = _sdk_contributions.validate_contributions(
         plugin_id,
         raw_for_sdk,
@@ -143,6 +241,8 @@ def validate_contributions(
         normalized["events"] = _validate_events(
             plugin_id, raw.get("events"), skip_invalid=skip_invalid
         )
+    if option_slots:
+        normalized["option_slots"] = option_slots
     checked_tasks: list[dict[str, Any]] = []
     for task in normalized["tasks"]:
         sched = task.get("schedule") or {}
@@ -310,3 +410,94 @@ def has_selectable_option(slot: str) -> tuple[bool, str]:
         if contribs.get("selectable_options", {}).get(slot):
             return (True, "")
     return (False, "")
+
+
+def _default_slot_label(slot: str) -> str:
+    return slot.replace("_", " ").replace("-", " ").strip().title()
+
+
+def option_slot_metadata() -> dict[str, dict[str, Any]]:
+    """Return ``{slot: {"label": str, "description": str, "has_consumer": bool}}`` for known slots."""
+    from .capabilities import required_option_slot
+
+    installations = plugin_host.load_installations()
+    consumers: set[str] = set()
+    for plugin_id, row in installations.items():
+        if not is_installation_active_and_enabled(plugin_id, row):
+            continue
+        manifest = row.get("manifest") if isinstance(row, Mapping) else None
+        slot = required_option_slot(manifest)
+        if slot:
+            consumers.add(slot)
+
+    all_c = all_contributions()
+    slots: set[str] = set(consumers)
+    contributed_meta: dict[str, dict[str, str]] = {}
+    for plugin_id in sorted(all_c):
+        contribs = all_c[plugin_id]
+        if not isinstance(contribs, Mapping):
+            continue
+        sel = contribs.get("selectable_options") or {}
+        if isinstance(sel, Mapping):
+            for slot in sel:
+                if isinstance(slot, str) and slot:
+                    slots.add(slot)
+    for plugin_id in sorted(all_c):
+        contribs = all_c[plugin_id]
+        if not isinstance(contribs, Mapping):
+            continue
+        meta_map = contribs.get("option_slots")
+        if isinstance(meta_map, Mapping):
+            for slot, meta in sorted(meta_map.items()):
+                if not isinstance(slot, str) or not isinstance(meta, Mapping):
+                    continue
+                if slot in slots:
+                    existing = contributed_meta.setdefault(slot, {})
+                    raw_lbl = meta.get("label")
+                    if (
+                        not existing.get("label")
+                        and isinstance(raw_lbl, str)
+                        and raw_lbl.strip()
+                    ):
+                        existing["label"] = raw_lbl.strip()[:128]
+                    raw_desc = meta.get("description")
+                    if (
+                        not existing.get("description")
+                        and isinstance(raw_desc, str)
+                        and raw_desc.strip()
+                    ):
+                        existing["description"] = raw_desc.strip()[:256]
+        sel = contribs.get("selectable_options") or {}
+        if isinstance(sel, Mapping):
+            for slot in sorted(k for k in sel if isinstance(k, str) and k):
+                entries = sel.get(slot)
+                if not isinstance(entries, list):
+                    continue
+                for entry in entries:
+                    if not isinstance(entry, Mapping):
+                        continue
+                    existing = contributed_meta.setdefault(slot, {})
+                    raw_lbl = entry.get("slot_label")
+                    if (
+                        not existing.get("label")
+                        and isinstance(raw_lbl, str)
+                        and raw_lbl.strip()
+                    ):
+                        existing["label"] = raw_lbl.strip()[:128]
+                    raw_desc = entry.get("slot_description")
+                    if (
+                        not existing.get("description")
+                        and isinstance(raw_desc, str)
+                        and raw_desc.strip()
+                    ):
+                        existing["description"] = raw_desc.strip()[:256]
+
+    result: dict[str, dict[str, Any]] = {}
+    for slot in sorted(slots):
+        meta = contributed_meta.get(slot) or {}
+        result[slot] = {
+            "label": meta.get("label") or _default_slot_label(slot),
+            "description": meta.get("description") or "",
+            "has_consumer": slot in consumers,
+        }
+    return result

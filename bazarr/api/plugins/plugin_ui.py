@@ -27,7 +27,7 @@ from flask_restx import Namespace, Resource
 
 from api.utils import authenticate
 from provider_hub import host_ops, plugin_host
-from provider_hub.plugin_manifest import PLUGIN_ID_RE, UI_MEDIA_TYPES
+from provider_hub.plugin_manifest import MEDIA_PANEL_TYPES, PLUGIN_ID_RE
 from provider_hub.runtime.errors import HostCallError
 from provider_hub.state import provider_hub_dir
 from provider_hub.traits import is_installation_active_and_enabled
@@ -46,7 +46,33 @@ _ALLOWED_UI_MIME = {
     ".json": "application/json; charset=utf-8",
 }
 _MAX_UI_ASSET_BYTES = 2 * 1024 * 1024  # 2 MiB
-_UI_CSP = (
+_UI_HTML_CSP = (
+    "sandbox allow-scripts; "
+    "default-src 'none'; "
+    "script-src 'self'; "
+    "style-src 'self' 'unsafe-inline'; "
+    "img-src 'self' data:; "
+    "connect-src 'none'; "
+    "object-src 'none'; "
+    "frame-src 'none'; "
+    "frame-ancestors 'self'; "
+    "base-uri 'none'; "
+    "form-action 'none'"
+)
+_UI_SVG_CSP = (
+    "sandbox; "
+    "default-src 'none'; "
+    "script-src 'none'; "
+    "style-src 'self' 'unsafe-inline'; "
+    "img-src 'self' data:; "
+    "connect-src 'none'; "
+    "object-src 'none'; "
+    "frame-src 'none'; "
+    "frame-ancestors 'self'; "
+    "base-uri 'none'; "
+    "form-action 'none'"
+)
+_UI_SUBRESOURCE_CSP = (
     "default-src 'none'; "
     "script-src 'self'; "
     "style-src 'self' 'unsafe-inline'; "
@@ -57,12 +83,12 @@ _UI_CSP = (
     "form-action 'none'"
 )
 _UI_BRIDGE_FILENAME = "bazarr-ui-bridge.v1.js"
-_MEDIA_PANEL_TYPES = frozenset({"episode", "movie", "series", "sports", "source"})
 _ACTION_ID_RE = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}\Z")
 _BASE_TARGET_KEYS = frozenset(
     {"media_type", "id", "arr_instance_id", "arr_instance_key"}
 )
-_SPORTS_ENTITIES = frozenset({"event", "league"})
+_SPORTS_ENTITIES = frozenset({"league"})
+_UNSET = object()
 
 
 def _ui_bridge_path() -> Path:
@@ -127,7 +153,11 @@ def _media_panel_descriptor(
         return None
     media_types: list[str] = []
     for item in raw_types:
-        if isinstance(item, str) and item in UI_MEDIA_TYPES and item not in media_types:
+        if (
+            isinstance(item, str)
+            and item in MEDIA_PANEL_TYPES
+            and item not in media_types
+        ):
             media_types.append(item)
     if not media_types:
         return None
@@ -250,7 +280,7 @@ class PluginUiBridgeSdk(Resource):
     def get(self):
         data = _read_regular_file(_ui_bridge_path(), _MAX_UI_ASSET_BYTES)
         if data is None:
-            return {"error": "UI bridge SDK not found"}, 404
+            return {"error": "UI bridge SDK not found", "code": "not_found"}, 404
         resp = Response(data, status=200, content_type="text/javascript; charset=utf-8")
         resp.headers["X-Content-Type-Options"] = "nosniff"
         resp.headers["Referrer-Policy"] = "no-referrer"
@@ -266,9 +296,12 @@ class PluginMediaPanels(Resource):
     @api_ns_plugin_ui.response(401, "Not Authenticated")
     def get(self):
         media_type = str(request.args.get("media_type") or "").strip().lower()
-        if media_type not in _MEDIA_PANEL_TYPES:
-            allowed = ", ".join(sorted(_MEDIA_PANEL_TYPES))
-            return {"error": f"media_type must be one of: {allowed}."}, 400
+        if media_type not in MEDIA_PANEL_TYPES:
+            allowed = ", ".join(sorted(MEDIA_PANEL_TYPES))
+            return {
+                "error": f"media_type must be one of: {allowed}.",
+                "code": "invalid_request",
+            }, 400
         installations = plugin_host.load_installations()
         panels: list[dict[str, Any]] = []
         for plugin_id, row in installations.items():
@@ -289,21 +322,33 @@ class PluginMediaPanelAction(Resource):
     @api_ns_plugin_ui.response(404, "Plugin, media panel, or target not found")
     def post(self, plugin_id: str):
         if not isinstance(plugin_id, str) or not PLUGIN_ID_RE.fullmatch(plugin_id):
-            return {"error": "Plugin not found."}, 404
+            return {"error": "Plugin not found.", "code": "not_found"}, 404
         data = request.get_json(silent=True)
         if not isinstance(data, Mapping):
-            return {"error": "JSON object body is required."}, 400
+            return {
+                "error": "JSON object body is required.",
+                "code": "invalid_request",
+            }, 400
         raw_action = data.get("action")
         if not isinstance(raw_action, str) or not _ACTION_ID_RE.fullmatch(raw_action):
-            return {"error": "action must be a valid action identifier."}, 400
+            return {
+                "error": "action must be a valid action identifier.",
+                "code": "invalid_request",
+            }, 400
         action = raw_action
         raw_target = data.get("target")
         if not isinstance(raw_target, Mapping):
-            return {"error": "target must be an object."}, 400
+            return {
+                "error": "target must be an object.",
+                "code": "invalid_request",
+            }, 400
         target_media_type = str(raw_target.get("media_type") or "").strip().lower()
-        if target_media_type not in _MEDIA_PANEL_TYPES:
-            allowed = ", ".join(sorted(_MEDIA_PANEL_TYPES))
-            return {"error": f"target.media_type must be one of: {allowed}."}, 400
+        if target_media_type not in MEDIA_PANEL_TYPES:
+            allowed = ", ".join(sorted(MEDIA_PANEL_TYPES))
+            return {
+                "error": f"target.media_type must be one of: {allowed}.",
+                "code": "invalid_request",
+            }, 400
         allowed_keys = (
             _BASE_TARGET_KEYS | {"entity"}
             if target_media_type == "sports"
@@ -312,16 +357,20 @@ class PluginMediaPanelAction(Resource):
         unknown_keys = sorted(str(key) for key in raw_target if key not in allowed_keys)
         if unknown_keys:
             return {
-                "error": f"target contains unsupported fields: {', '.join(unknown_keys)}."
+                "error": f"target contains unsupported fields: {', '.join(unknown_keys)}.",
+                "code": "invalid_request",
             }, 400
-        entity = "event"
+        entity = "league"
         if target_media_type == "sports" and raw_target.get("entity") is not None:
             raw_entity = raw_target.get("entity")
             if (
                 not isinstance(raw_entity, str)
                 or raw_entity.strip().lower() not in _SPORTS_ENTITIES
             ):
-                return {"error": "target.entity must be 'event' or 'league'."}, 400
+                return {
+                    "error": "target.entity must be 'league'.",
+                    "code": "invalid_request",
+                }, 400
             entity = raw_entity.strip().lower()
         raw_params = data.get("params")
         if raw_params is None:
@@ -329,15 +378,22 @@ class PluginMediaPanelAction(Resource):
         elif isinstance(raw_params, Mapping):
             params = dict(raw_params)
         else:
-            return {"error": "params must be an object."}, 400
+            return {
+                "error": "params must be an object.",
+                "code": "invalid_request",
+            }, 400
 
         row = plugin_host.installation(plugin_id)
         panel = _media_panel_descriptor(plugin_id, row)
         if panel is None:
-            return {"error": f"Plugin '{plugin_id}' has no active media panel."}, 404
+            return {
+                "error": f"Plugin '{plugin_id}' has no active media panel.",
+                "code": "not_found",
+            }, 404
         if target_media_type not in panel["media_types"]:
             return {
-                "error": f"Plugin '{plugin_id}' does not declare a media panel for '{target_media_type}'."
+                "error": f"Plugin '{plugin_id}' does not declare a media panel for '{target_media_type}'.",
+                "code": "denied",
             }, 403
 
         clean_target: dict[str, Any] = {
@@ -357,7 +413,7 @@ class PluginMediaPanelAction(Resource):
                 rt = host_ops.resolve_media_target(clean_target)
         except HostCallError as exc:
             status = 404 if exc.code == "not_found" else 400
-            return {"error": exc.message}, status
+            return {"error": exc.message, "code": exc.code or "invalid"}, status
 
         canonical_target: dict[str, Any] = {
             "media_type": rt.media_type,
@@ -367,10 +423,16 @@ class PluginMediaPanelAction(Resource):
         if target_media_type == "sports" and entity == "league":
             canonical_target["entity"] = "league"
 
+        manifest = row.get("manifest") if isinstance(row, Mapping) else {}
+        perms = manifest.get("permissions") if isinstance(manifest, Mapping) else ()
+        allow_network = isinstance(perms, list) and "network" in perms
+
         try:
             ctx, cfg, secrets = plugin_host.optional_context_config(plugin_id)
             call_secrets = (
-                plugin_host._secrets_for(ctx, cfg, secrets) if ctx is not None else None
+                plugin_host._secrets_for(ctx, cfg, secrets)
+                if ctx is not None and getattr(ctx, "page", _UNSET) is not None
+                else None
             )
             result = plugin_host.call_plugin(
                 plugin_id,
@@ -383,12 +445,15 @@ class PluginMediaPanelAction(Resource):
                 },
                 secrets=call_secrets or None,
                 heavy=False,
-                network=False,
+                network=allow_network,
                 allow_video_path_from_params=False,
                 spillover_io=True,
             )
         except plugin_host.PluginHostError as exc:
-            return {"error": exc.message}, exc.status_code
+            return {
+                "error": exc.message,
+                "code": exc.code or "internal",
+            }, exc.status_code
         return {"data": result}, 200
 
 
@@ -399,11 +464,17 @@ class PluginUiAsset(Resource):
     def get(self, plugin_id: str, asset_path: str):
         asset = _safe_ui_asset(plugin_id, asset_path)
         if asset is None:
-            return {"error": "UI asset not found"}, 404
+            return {"error": "UI asset not found", "code": "not_found"}, 404
         data, mime = asset
         resp = Response(data, status=200, content_type=mime)
         resp.headers["X-Content-Type-Options"] = "nosniff"
         resp.headers["Referrer-Policy"] = "no-referrer"
         resp.headers["Cache-Control"] = "no-store"
-        resp.headers["Content-Security-Policy"] = _UI_CSP
+        ext = PurePosixPath(asset_path).suffix.lower()
+        if ext == ".html":
+            resp.headers["Content-Security-Policy"] = _UI_HTML_CSP
+        elif ext == ".svg":
+            resp.headers["Content-Security-Policy"] = _UI_SVG_CSP
+        else:
+            resp.headers["Content-Security-Policy"] = _UI_SUBRESOURCE_CSP
         return resp

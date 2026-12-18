@@ -126,9 +126,8 @@ BACKEND_HOST_FIELD_KEYS = frozenset(
 # type marked secret would be drawn as a plain input, so a manifest that does that is refused.
 SECRET_FLAG_TYPES = frozenset({"text", "secret", "key_list"})
 HOST_CAPABILITY_PREFIX = "host."
-UI_MEDIA_TYPES = frozenset(
-    {"movie", "series", "episode", "source", "source_group", "sports"}
-)
+MEDIA_PANEL_TYPES = frozenset({"movie", "series", "source", "sports"})
+UI_MEDIA_TYPES = MEDIA_PANEL_TYPES
 UI_KEYS = frozenset({"entry", "media_panel", "settings_panel"})
 # CPython compatibility tags of the wheels an entry's closure ships (cp312,
 # cp313, cp314, cp315), or py3 when every wheel is pure Python.
@@ -842,7 +841,7 @@ def _ui(manifest: dict[str, Any]) -> dict[str, Any] | None:
             raise ManifestValidationError(
                 "ui.media_panel.media_types must not be empty"
             )
-        unknown_types = [mt for mt in media_types if mt not in UI_MEDIA_TYPES]
+        unknown_types = [mt for mt in media_types if mt not in MEDIA_PANEL_TYPES]
         if unknown_types:
             raise ManifestValidationError(
                 f"ui.media_panel.media_types contains unsupported types: {', '.join(unknown_types)}"

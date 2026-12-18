@@ -1,5 +1,5 @@
 # coding=utf-8
-"""Dual-database migration tests for table_languages_profiles.workflow_id."""
+"""Dual-database migration tests for table_languages_profiles.plugin_options."""
 
 from __future__ import annotations
 
@@ -22,9 +22,10 @@ DOWN_REVISION = "e9a2c4f6b810"
 def _migration():
     path = (
         Path(__file__).parents[2]
-        / "migrations/versions/f9b1c2d3e405_profile_workflow_id.py"
+        / "migrations/versions/f9b1c2d3e405_profile_plugin_options.py"
     )
-    spec = importlib.util.spec_from_file_location("profile_workflow_id_mig", path)
+    spec = importlib.util.spec_from_file_location("profile_plugin_options_mig", path)
+    assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -55,23 +56,26 @@ def _exercise(connection):
         mig.upgrade()
         mig.upgrade()  # idempotent
     cols = {c["name"]: c for c in sa.inspect(connection).get_columns(TABLE)}
-    assert "workflow_id" in cols
-    assert cols["workflow_id"]["nullable"] is True
+    assert "plugin_options" in cols
+    assert cols["plugin_options"]["nullable"] is True
     assert (
         connection.execute(
-            sa.text(f"SELECT workflow_id FROM {TABLE} WHERE profileId = 1")
+            sa.text(f"SELECT plugin_options FROM {TABLE} WHERE profileId = 1")
         ).scalar()
         is None
     )
     connection.execute(
-        sa.text(f"UPDATE {TABLE} SET workflow_id = 'wf_a' WHERE profileId = 1")
+        sa.text(
+            f'UPDATE {TABLE} SET plugin_options = \'{{"fallback_slot":"opt_a"}}\' '
+            "WHERE profileId = 1"
+        )
     )
 
     with Operations.context(ctx):
         mig.downgrade()
         mig.downgrade()  # idempotent
     cols_after_down = {c["name"] for c in sa.inspect(connection).get_columns(TABLE)}
-    assert "workflow_id" not in cols_after_down
+    assert "plugin_options" not in cols_after_down
     assert (
         connection.execute(
             sa.text(f"SELECT name FROM {TABLE} WHERE profileId = 1")
@@ -81,7 +85,7 @@ def _exercise(connection):
 
     with Operations.context(ctx):
         mig.upgrade()
-    assert "workflow_id" in {
+    assert "plugin_options" in {
         c["name"] for c in sa.inspect(connection).get_columns(TABLE)
     }
 
@@ -112,8 +116,8 @@ def test_single_alembic_head():
     assert sorted(revs - parents) == [REVISION]
 
 
-def test_sqlite_profile_workflow_id_migration(tmp_path):
-    engine = sa.create_engine(f"sqlite:///{tmp_path / 'wf.db'}")
+def test_sqlite_profile_plugin_options_migration(tmp_path):
+    engine = sa.create_engine(f"sqlite:///{tmp_path / 'opts.db'}")
     try:
         with engine.begin() as conn:
             _exercise(conn)
@@ -135,12 +139,12 @@ def test_fresh_column_matches_migration(tmp_path):
         f_col = next(
             c
             for c in sa.inspect(fresh).get_columns(TABLE)
-            if c["name"] == "workflow_id"
+            if c["name"] == "plugin_options"
         )
         m_col = next(
             c
             for c in sa.inspect(migrated).get_columns(TABLE)
-            if c["name"] == "workflow_id"
+            if c["name"] == "plugin_options"
         )
         assert str(f_col["type"]) == str(m_col["type"])
         assert bool(f_col["nullable"]) == bool(m_col["nullable"])
@@ -149,12 +153,12 @@ def test_fresh_column_matches_migration(tmp_path):
         migrated.dispose()
 
 
-def test_postgres_profile_workflow_id_migration():
+def test_postgres_profile_plugin_options_migration():
     url = os.environ.get("BAZARR_PG_TEST_URL")
     if not url:
         pytest.skip("BAZARR_PG_TEST_URL is required for the PostgreSQL lane")
     engine = sa.create_engine(url)
-    schema = "profile_wf_" + uuid4().hex
+    schema = "profile_opts_" + uuid4().hex
     try:
         with engine.begin() as conn:
             conn.execute(sa.text(f"CREATE SCHEMA {schema}"))

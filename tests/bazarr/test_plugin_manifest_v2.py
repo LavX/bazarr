@@ -737,3 +737,48 @@ def test_an_image_pin_on_a_runtime_that_is_not_oci_is_ignored_like_any_unknown_k
     )
 
     assert plugin.oci_reference is None
+
+
+def test_media_panel_types_canonical_set_and_validation():
+    import hashlib
+
+    from provider_hub.manifest import ManifestValidationError
+    from provider_hub.plugin_manifest import MEDIA_PANEL_TYPES, UI_MEDIA_TYPES
+
+    assert MEDIA_PANEL_TYPES == frozenset({"movie", "series", "source", "sports"})
+    assert UI_MEDIA_TYPES == MEDIA_PANEL_TYPES
+
+    html_sha = hashlib.sha256(b"<html></html>").hexdigest()
+    py_sha = hashlib.sha256(b"class Ext: pass\n").hexdigest()
+
+    def _ext(media_types: list[str]) -> dict:
+        return {
+            "schema_version": 2,
+            "id": "panel_ext",
+            "name": "Panel Ext",
+            "version": "1.0.0",
+            "kind": "extension",
+            "kind_api": "bazarr.extension.v1",
+            "platforms": ["any"],
+            "python_tags": ["py3"],
+            "runtime": {"artifact": "python", "process": "worker"},
+            "entry_module": "ext",
+            "entry_class": "Ext",
+            "files": {"ext.py": py_sha, "ui/index.html": html_sha},
+            "ui": {
+                "entry": "ui/index.html",
+                "media_panel": {"label": "Panel", "media_types": media_types},
+            },
+        }
+
+    parsed = _parse(_ext(["movie", "series", "source", "sports"]))
+    assert parsed.ui is not None
+    assert parsed.ui["media_panel"]["media_types"] == [
+        "movie",
+        "series",
+        "source",
+        "sports",
+    ]
+    for unsupported in ("episode", "source_group"):
+        with pytest.raises(ManifestValidationError, match="unsupported types"):
+            _parse(_ext([unsupported]))

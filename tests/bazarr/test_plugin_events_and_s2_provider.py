@@ -253,8 +253,8 @@ class TestHostEventsValidationAndDispatch:
             )
         assert e_big.value.code == "invalid"
 
-        # Depth cap
-        token = host_ops._ACTIVE_CALL_STACK.set(("x", "y"))
+        # Depth cap uses _EVENT_DEPTH (not _ACTIVE_CALL_STACK)
+        token = host_ops._EVENT_DEPTH.set(host_ops.MAX_EVENT_DEPTH)
         try:
             with pytest.raises(HostCallError) as e_depth:
                 host_ops.host_events_call(
@@ -262,7 +262,22 @@ class TestHostEventsValidationAndDispatch:
                 )
             assert e_depth.value.code == "denied"
         finally:
-            host_ops._ACTIVE_CALL_STACK.reset(token)
+            host_ops._EVENT_DEPTH.reset(token)
+
+        # Dropped count is forwarded only when non-zero
+        monkeypatch.setattr(
+            events,
+            "emit_custom_plugin_event",
+            lambda ev, payload, *, caller_id, depth=1: {"queued": 0, "dropped": 2},
+        )
+        drop_res = host_ops.host_events_call(
+            {"op": "emit", "event": "dropped"}, 5.0, caller_id="alpha"
+        )
+        assert drop_res == {
+            "event": "plugin.alpha.dropped",
+            "queued": 0,
+            "dropped": 2,
+        }
 
     def test_contributions_accept_core_and_custom_events(self, monkeypatch):
         from provider_hub import contributions, plugin_host
@@ -356,6 +371,10 @@ class TestHostEventsValidationAndDispatch:
         from provider_hub.hooks import events
         from provider_hub.runtime.errors import HostCallError
 
+        with events._PENDING_EVENTS_LOCK:
+            events._PENDING_EVENTS_BY_PLUGIN.clear()
+            events._PENDING_EVENTS_GLOBAL.clear()
+
         queued: list[dict] = []
         monkeypatch.setattr(
             "app.jobs_queue.jobs_queue.feed_jobs_pending_queue",
@@ -363,22 +382,15 @@ class TestHostEventsValidationAndDispatch:
         )
 
         # Rejects core event, spoofing, and excessive depth
-        assert (
-            events.emit_custom_plugin_event(
-                "subtitle_downloaded", {}, caller_id="a", depth=1
-            )
-            == 0
-        )
-        assert (
-            events.emit_custom_plugin_event("plugin.b.x", {}, caller_id="a", depth=1)
-            == 0
-        )
-        assert (
-            events.emit_custom_plugin_event(
-                "plugin.a.x", {}, caller_id="a", depth=host_ops.MAX_CALL_DEPTH + 1
-            )
-            == 0
-        )
+        assert events.emit_custom_plugin_event(
+            "subtitle_downloaded", {}, caller_id="a", depth=1
+        ) == {"queued": 0, "dropped": 0}
+        assert events.emit_custom_plugin_event(
+            "plugin.b.x", {}, caller_id="a", depth=1
+        ) == {"queued": 0, "dropped": 0}
+        assert events.emit_custom_plugin_event(
+            "plugin.a.x", {}, caller_id="a", depth=host_ops.MAX_EVENT_DEPTH + 1
+        ) == {"queued": 0, "dropped": 0}
 
         subscribers_by_event = {
             "plugin.a.one": [
@@ -401,7 +413,7 @@ class TestHostEventsValidationAndDispatch:
             "installation",
             lambda pid: {
                 "provider_id": pid,
-                "kind": "extension",
+                "kind": "post_processor" if pid == "sync_helper" else "extension",
                 "state": "active",
                 "enabled": True,
                 "manifest": {"permissions": []},
@@ -411,15 +423,29 @@ class TestHostEventsValidationAndDispatch:
             events, "is_installation_active_and_enabled", lambda pid, row: True
         )
         monkeypatch.setattr(
+            host_ops, "is_installation_active_and_enabled", lambda pid, row: True
+        )
+        monkeypatch.setattr(
             plugin_host, "optional_context_config", lambda pid: (None, {}, {})
         )
 
-        delivered: list[tuple[str, dict, tuple[str, ...]]] = []
+        delivered: list[tuple[str, dict, int, tuple[str, ...], tuple[str, ...]]] = []
         c_error: list[str] = []
+        c_sync_ok: list[bool] = []
 
         def fake_call_plugin(pid, op, params, **kwargs):
+            if op == "describe" and pid == "sync_helper":
+                return {"ok": True}
             assert op == "on_event"
-            delivered.append((pid, params["event"], host_ops._ACTIVE_CALL_STACK.get()))
+            delivered.append(
+                (
+                    pid,
+                    params["event"],
+                    host_ops._EVENT_DEPTH.get(),
+                    host_ops._EVENT_ANCESTORS.get(),
+                    host_ops._ACTIVE_CALL_STACK.get(),
+                )
+            )
             if pid == "b":
                 hop2 = host_ops.host_events_call(
                     {"op": "emit", "event": "two", "payload": {"n": 2}},
@@ -429,6 +455,17 @@ class TestHostEventsValidationAndDispatch:
                 # 'a' is skipped by cycle guard; only 'c' is queued
                 assert hop2 == {"event": "plugin.b.two", "queued": 1}
             elif pid == "c":
+                # Even on event hop 2, bounded sync host.plugins.v1 call still succeeds.
+                sync_res = host_ops.host_plugins_call(
+                    {
+                        "op": "call",
+                        "plugin_id": "sync_helper",
+                        "target_op": "describe",
+                    },
+                    5.0,
+                    caller_id="c",
+                )
+                c_sync_ok.append(sync_res == {"ok": True})
                 try:
                     host_ops.host_events_call(
                         {"op": "emit", "event": "three", "payload": {"n": 3}},
@@ -450,11 +487,16 @@ class TestHostEventsValidationAndDispatch:
         assert queued[0]["func"] == "_deliver_custom_event_job"
         assert queued[0]["kwargs"]["plugin_ids"] == ["b"]
         assert queued[0]["kwargs"]["depth"] == 1
-        assert queued[0]["kwargs"]["call_stack"] == ["a"]
+        assert queued[0]["kwargs"]["ancestors"] == ["a"]
+        hop1_event_id = queued[0]["kwargs"]["event_id"]
+        assert isinstance(hop1_event_id, str) and len(hop1_event_id) == 32
 
         # Simulate async execution of hop 1 on a clean worker thread
+        assert host_ops._EVENT_DEPTH.get() == 0
         assert host_ops._ACTIVE_CALL_STACK.get() == ()
         events._deliver_custom_event_job(**queued[0]["kwargs"])
+        assert host_ops._EVENT_DEPTH.get() == 0
+        assert host_ops._EVENT_ANCESTORS.get() == ()
         assert host_ops._ACTIVE_CALL_STACK.get() == ()
         assert delivered[0] == (
             "b",
@@ -463,38 +505,224 @@ class TestHostEventsValidationAndDispatch:
                 "type": "plugin.a.one",
                 "source_plugin": "a",
                 "payload": {"n": 1},
+                "event_id": hop1_event_id,
             },
+            1,
             ("a",),
+            (),
         )
         assert len(queued) == 2
         assert queued[1]["kwargs"]["plugin_ids"] == ["c"]
         assert queued[1]["kwargs"]["depth"] == 2
-        assert queued[1]["kwargs"]["call_stack"] == ["a", "b"]
+        assert queued[1]["kwargs"]["ancestors"] == ["a", "b"]
 
-        # Simulate async execution of hop 2; c must be blocked from emitting hop 3
+        # Simulate async execution of hop 2; c can call sync plugin op, but cannot emit hop 3
         events._deliver_custom_event_job(**queued[1]["kwargs"])
-        assert host_ops._ACTIVE_CALL_STACK.get() == ()
+        assert host_ops._EVENT_DEPTH.get() == 0
+        assert host_ops._EVENT_ANCESTORS.get() == ()
         assert delivered[1][0] == "c"
-        assert delivered[1][2] == ("a", "b")
+        assert delivered[1][2] == 2
+        assert delivered[1][3] == ("a", "b")
+        assert delivered[1][4] == ()
+        assert c_sync_ok == [True]
         assert c_error == ["denied"]
         assert len(queued) == 2
 
-        # Direct emit with depth=2 pads stack so further emission is denied
+        # Direct emit with depth=2 restores _EVENT_DEPTH=2 without polluting _ACTIVE_CALL_STACK
         queued.clear()
         events.emit_custom_plugin_event("plugin.a.one", {}, caller_id="a", depth=2)
         assert len(queued) == 1
         assert queued[0]["kwargs"]["depth"] == 2
-        seen_depth: list[int] = []
+        seen_depth: list[tuple[int, int]] = []
         monkeypatch.setattr(
             plugin_host,
             "call_plugin",
             lambda *_a, **_kw: (
-                seen_depth.append(len(host_ops._ACTIVE_CALL_STACK.get()))
+                seen_depth.append(
+                    (
+                        host_ops._EVENT_DEPTH.get(),
+                        len(host_ops._ACTIVE_CALL_STACK.get()),
+                    )
+                )
                 or {"handled": True}
             ),
         )
         events._deliver_custom_event_job(**queued[0]["kwargs"])
-        assert seen_depth == [2]
+        assert seen_depth == [(2, 0)]
+
+        with events._PENDING_EVENTS_LOCK:
+            assert events._PENDING_EVENTS_GLOBAL == set()
+            assert events._PENDING_EVENTS_BY_PLUGIN == {}
+
+    def test_custom_event_caps_non_coalescing_dropped_and_job_depth_carry(
+        self, monkeypatch
+    ):
+        from app.jobs_queue import JobsQueue
+        from provider_hub import contributions, host_ops, plugin_host
+        from provider_hub.hooks import events
+        from provider_hub.runtime.errors import HostCallError
+
+        with events._PENDING_EVENTS_LOCK:
+            events._PENDING_EVENTS_BY_PLUGIN.clear()
+            events._PENDING_EVENTS_GLOBAL.clear()
+        try:
+            monkeypatch.setattr(
+                contributions,
+                "list_subscribers",
+                lambda ev: (
+                    [(10, "listener", "extension")]
+                    if ev.endswith(".ping")
+                    else [(10, "a", "extension"), (20, "c", "extension")]
+                ),
+            )
+            # Identical emissions get distinct event_ids and are NOT coalesced by JobsQueue.
+            assert events.MAX_PENDING_EVENTS_PER_PLUGIN == 32
+            assert events.MAX_PENDING_EVENTS_GLOBAL == 256
+            monkeypatch.setattr("app.jobs_queue._job_event", lambda *_a, **_kw: None)
+            monkeypatch.setattr("app.jobs_queue.event_stream", lambda *_a, **_kw: None)
+            real_q = JobsQueue()
+            monkeypatch.setattr(
+                "app.jobs_queue.jobs_queue.feed_jobs_pending_queue",
+                real_q.feed_jobs_pending_queue,
+            )
+            monkeypatch.setattr(
+                "app.jobs_queue.jobs_queue.set_pending_remove_callback",
+                real_q.set_pending_remove_callback,
+            )
+            r1 = host_ops.host_events_call(
+                {"op": "emit", "event": "ping", "payload": {"k": 1}},
+                5.0,
+                caller_id="alpha",
+            )
+            r2 = host_ops.host_events_call(
+                {"op": "emit", "event": "ping", "payload": {"k": 1}},
+                5.0,
+                caller_id="alpha",
+            )
+            assert r1 == {"event": "plugin.alpha.ping", "queued": 1}
+            assert r2 == {"event": "plugin.alpha.ping", "queued": 1}
+            assert len(real_q.jobs_pending_queue) == 2
+            ids = {j.kwargs["event_id"] for j in real_q.jobs_pending_queue}
+            assert len(ids) == 2
+
+            # Removing pending job runs callback and releases reservation.
+            first_job = real_q.jobs_pending_queue[0]
+            real_q.remove_job_from_pending_queue(first_job.job_id)
+            assert len(events._PENDING_EVENTS_BY_PLUGIN["alpha"]) == 1
+            second_job = real_q.jobs_pending_queue[0]
+            real_q.remove_job_from_pending_queue(second_job.job_id)
+            assert "alpha" not in events._PENDING_EVENTS_BY_PLUGIN
+
+            # Rejected feed_jobs_pending_queue (False) reports dropped and frees slot.
+            monkeypatch.setattr(
+                "app.jobs_queue.jobs_queue.feed_jobs_pending_queue", lambda **_kw: False
+            )
+            rej = host_ops.host_events_call(
+                {"op": "emit", "event": "ping", "payload": {}}, 5.0, caller_id="alpha"
+            )
+            assert rej == {"event": "plugin.alpha.ping", "queued": 0, "dropped": 1}
+            assert events._PENDING_EVENTS_GLOBAL == set()
+
+            # Per-plugin cap (default 32) and release on delivery.
+            monkeypatch.setattr(events, "MAX_PENDING_EVENTS_PER_PLUGIN", 2)
+            monkeypatch.setattr(events, "MAX_PENDING_EVENTS_GLOBAL", 3)
+            captured_kwargs: list[dict] = []
+            monkeypatch.setattr(
+                "app.jobs_queue.jobs_queue.feed_jobs_pending_queue",
+                lambda **kw: (
+                    captured_kwargs.append(kw["kwargs"]) or len(captured_kwargs)
+                ),
+            )
+            events.emit_custom_plugin_event("plugin.alpha.ping", {}, caller_id="alpha")
+            events.emit_custom_plugin_event("plugin.alpha.ping", {}, caller_id="alpha")
+            with pytest.raises(HostCallError) as exc_plugin:
+                host_ops.host_events_call(
+                    {"op": "emit", "event": "ping"}, 5.0, caller_id="alpha"
+                )
+            assert exc_plugin.value.code == "rate_limited"
+
+            # Global cap (3) across plugins.
+            events.emit_custom_plugin_event("plugin.beta.ping", {}, caller_id="beta")
+            with pytest.raises(HostCallError) as exc_global:
+                events.emit_custom_plugin_event(
+                    "plugin.gamma.ping", {}, caller_id="gamma"
+                )
+            assert exc_global.value.code == "rate_limited"
+
+            # Running delivery releases slot even if subscriber raises.
+            monkeypatch.setattr(
+                events,
+                "_call_subscriber",
+                lambda *_a, **_kw: (_ for _ in ()).throw(RuntimeError("boom")),
+            )
+            with pytest.raises(RuntimeError):
+                events._deliver_custom_event_job(**captured_kwargs[0])
+            events.emit_custom_plugin_event("plugin.alpha.ping", {}, caller_id="alpha")
+
+            # host.jobs.v1 captures and run_queued_plugin_job restores _EVENT_DEPTH/_EVENT_ANCESTORS.
+            job_enqueues: list[dict] = []
+            monkeypatch.setattr(
+                "app.jobs_queue.jobs_queue.feed_jobs_pending_queue",
+                lambda **kw: job_enqueues.append(kw["kwargs"]) or len(job_enqueues),
+            )
+            host_ops._ENQUEUED_BY_PLUGIN.pop("b", None)
+            dt = host_ops._EVENT_DEPTH.set(1)
+            at = host_ops._EVENT_ANCESTORS.set(("a",))
+            try:
+                host_ops.host_jobs_call(
+                    {"op": "enqueue", "target_op": "run", "request": {}},
+                    5.0,
+                    caller_id="b",
+                )
+            finally:
+                host_ops._EVENT_ANCESTORS.reset(at)
+                host_ops._EVENT_DEPTH.reset(dt)
+            assert job_enqueues[-1]["event_depth"] == 1
+            assert job_enqueues[-1]["event_ancestors"] == ["a"]
+
+            seen_in_job: list[tuple[int, tuple[str, ...]]] = []
+            monkeypatch.setattr(
+                plugin_host,
+                "installation",
+                lambda pid: {
+                    "provider_id": pid,
+                    "kind": "extension",
+                    "state": "active",
+                    "enabled": True,
+                    "manifest": {"permissions": []},
+                },
+            )
+            monkeypatch.setattr(
+                host_ops, "is_installation_active_and_enabled", lambda *_a: True
+            )
+            monkeypatch.setattr(
+                plugin_host, "optional_context_config", lambda _pid: (None, {}, {})
+            )
+            monkeypatch.setattr(events, "MAX_PENDING_EVENTS_PER_PLUGIN", 32)
+            monkeypatch.setattr(events, "MAX_PENDING_EVENTS_GLOBAL", 256)
+
+            def _job_call(_pid, _op, _params, **_kw):
+                seen_in_job.append(
+                    (host_ops._EVENT_DEPTH.get(), host_ops._EVENT_ANCESTORS.get())
+                )
+                return host_ops.host_events_call(
+                    {"op": "emit", "event": "next"}, 5.0, caller_id="b"
+                )
+
+            monkeypatch.setattr(plugin_host, "call_plugin", _job_call)
+            out = host_ops.run_queued_plugin_job(**job_enqueues[-1])
+            # 'a' is an ancestor so only 'c' is queued at depth 2.
+            assert out == {"event": "plugin.b.next", "queued": 1}
+            assert job_enqueues[-1]["plugin_ids"] == ["c"]
+            assert job_enqueues[-1]["depth"] == 2
+            assert seen_in_job == [(1, ("a",))]
+            assert host_ops._EVENT_DEPTH.get() == 0
+            assert host_ops._EVENT_ANCESTORS.get() == ()
+        finally:
+            host_ops._ENQUEUED_BY_PLUGIN.pop("b", None)
+            with events._PENDING_EVENTS_LOCK:
+                events._PENDING_EVENTS_BY_PLUGIN.clear()
+                events._PENDING_EVENTS_GLOBAL.clear()
 
 
 class TestSchema2SdkSubtitleProvider:

@@ -1,4 +1,4 @@
-"""Add nullable workflow_id column to table_languages_profiles.
+"""Add nullable plugin_options column to table_languages_profiles.
 
 Revision ID: f9b1c2d3e405
 Revises: e9a2c4f6b810
@@ -20,13 +20,13 @@ def _columns_of(table_name: str) -> set[str]:
 
 
 def upgrade() -> None:
-    if "workflow_id" not in _columns_of("table_languages_profiles"):
+    if "plugin_options" not in _columns_of("table_languages_profiles"):
         op.add_column(
             "table_languages_profiles",
-            sa.Column("workflow_id", sa.Text(), nullable=True),
+            sa.Column("plugin_options", sa.Text(), nullable=True),
         )
 
 
 def downgrade() -> None:
-    if "workflow_id" in _columns_of("table_languages_profiles"):
-        op.drop_column("table_languages_profiles", "workflow_id")
+    if "plugin_options" in _columns_of("table_languages_profiles"):
+        op.drop_column("table_languages_profiles", "plugin_options")

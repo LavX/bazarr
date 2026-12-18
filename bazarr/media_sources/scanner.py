@@ -1086,18 +1086,26 @@ def _scan_library_snapshot(
     scan_result = refuse(
         result.status, _summary(result, matching, listing, denied_paths=denied_paths)
     )
-    if rows:
+    written_ids = set(result.item_ids)
+    imported_ids = {
+        item_id for item_id, _found in (inserted or ()) if item_id in written_ids
+    }
+    for row_obj, _found, _handover in decisions.repathed:
+        if row_obj is not None and row_obj.id in written_ids:
+            imported_ids.add(row_obj.id)
+    for row_obj, _found in decisions.path_only:
+        if row_obj is not None and row_obj.id in written_ids:
+            imported_ids.add(row_obj.id)
+    if imported_ids:
         from provider_hub.hooks.events import emit_plugin_event
 
-        imported_ids = {entry[0] for entry in (inserted or ())}
-        for group_attr in ("updated", "repathed", "path_only"):
-            for entry in getattr(decisions, group_attr, ()) or ():
-                row_obj = getattr(entry, "row", None)
-                if row_obj is not None and getattr(row_obj, "id", None) is not None:
-                    imported_ids.add(row_obj.id)
         for imp_id in sorted(imported_ids):
             rec = repository.get_item(imp_id, session)
-            if rec is not None and getattr(rec, "path", None):
+            if (
+                rec is not None
+                and getattr(rec, "path", None)
+                and rec.path not in denied_paths
+            ):
                 emit_plugin_event(
                     "media_imported",
                     {

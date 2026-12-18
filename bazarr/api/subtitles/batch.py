@@ -96,12 +96,12 @@ class BatchOperation(Resource):
             "action_id": fields.String(
                 description="Action ID for plugin batch actions"
             ),
-            "workflow_id": fields.String(
-                description="Workflow ID for workflow batch actions"
+            "option_id": fields.String(
+                description="Optional option ID for plugin batch actions"
             ),
             "params": fields.Raw(description="Optional plugin parameter object"),
             "target_language": fields.String(
-                description="Optional target language for workflow actions"
+                description="Optional target language for plugin actions"
             ),
         },
     )

@@ -39,15 +39,15 @@ from .processing import process_subtitle
 from .search_result import marshal_search_results
 
 
-def _pinned_workflow_for_profile(profile_id):
+def _profile_plugin_options_for(profile_id):
     if profile_id is None:
-        return None
+        return {}
     try:
-        from subtitles.language_profiles import get_pinned_workflow_id
+        from subtitles.language_profiles import get_profile_plugin_options
 
-        return get_pinned_workflow_id(get_profiles_list(profile_id=profile_id))
+        return get_profile_plugin_options(get_profiles_list(profile_id=profile_id))
     except Exception:
-        return None
+        return {}
 
 
 @update_pools
@@ -64,7 +64,7 @@ def manual_search(path, profile_id, providers, sceneName, title, media_type, *, 
         job_id=getattr(cancel, "job_id", None),
         cancel_event=cancel_event,
         profile_id=profile_id,
-        pinned_workflow_id=_pinned_workflow_for_profile(profile_id),
+        profile_options=_profile_plugin_options_for(profile_id),
     ):
         if not observed:
             # A search run by a queue job is observed through the job itself.
@@ -453,7 +453,7 @@ def manual_download_subtitle(path, audio_language, hi, forced, subtitle, provide
                 job_id=job_id,
                 cancel_event=cancel_event,
                 profile_id=profile_id,
-                pinned_workflow_id=_pinned_workflow_for_profile(profile_id),
+                profile_options=_profile_plugin_options_for(profile_id),
             ):
                 download_subtitles([subtitle], _get_pool(media_type, profile_id, **pool_args))
             logging.debug(f'BAZARR Subtitles file downloaded for this file: {path}')  # noqa: G004

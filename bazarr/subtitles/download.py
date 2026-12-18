@@ -141,9 +141,9 @@ def generate_subtitles(path, languages, audio_language, sceneName, title, media_
                 host_search_context,
                 was_transcriber_attempted,
             )
-            from subtitles.language_profiles import get_pinned_workflow_id
+            from subtitles.language_profiles import get_profile_plugin_options
 
-            pinned_workflow_id = get_pinned_workflow_id(profile)
+            profile_options = get_profile_plugin_options(profile)
             attempted_transcriber_keys: set[tuple[str, str]] = set()
             for language in language_set:
                 hi_required = "force HI" if language.hi else "don't prefer"
@@ -172,7 +172,7 @@ def generate_subtitles(path, languages, audio_language, sceneName, title, media_
                                 job_id=job_id,
                                 attempted_transcriber_keys=attempted_transcriber_keys,
                                 profile_id=profile_id,
-                                pinned_workflow_id=pinned_workflow_id,
+                                profile_options=profile_options,
                                 target_language=language,
                             ):
                                 downloaded_subtitles = download_best_subtitles(videos={video},

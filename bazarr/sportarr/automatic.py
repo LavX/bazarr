@@ -350,7 +350,7 @@ def search_event(
                 host_search_context,
                 was_transcriber_attempted,
             )
-            from subtitles.language_profiles import get_pinned_workflow_id
+            from subtitles.language_profiles import get_profile_plugin_options
 
             attempted_transcriber_keys: set[tuple[str, str]] = set()
             if whisper_only:
@@ -370,7 +370,7 @@ def search_event(
                     cancel_event=cancel_event_for(check=cancel),
                     attempted_transcriber_keys=attempted_transcriber_keys,
                     profile_id=context.profile_id,
-                    pinned_workflow_id=get_pinned_workflow_id(profile),
+                    profile_options=get_profile_plugin_options(profile),
                     target_language=next(iter(language_set), None),
                 ):
                     selected = _provider_result(

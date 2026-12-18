@@ -294,6 +294,12 @@ class Subtitles(Resource):
         help="Plugin-contributed action ID for plugin_action",
     )
     patch_request_parser.add_argument(
+        "option_id",
+        type=str,
+        required=False,
+        help="Optional plugin-contributed option ID for plugin_action",
+    )
+    patch_request_parser.add_argument(
         "params",
         type=str,
         required=False,
@@ -976,29 +982,32 @@ def _queue_patch_plugin_action(
         except ValueError:
             return "params must be valid JSON.", 400
     action_id = str(args.get("action_id") or "").strip() or None
-    workflow_id = str(args.get("workflow_id") or "").strip() or None
+    option_id = str(args.get("option_id") or "").strip() or None
+    lookup_id = action_id or option_id
     contribs = contributions.get_plugin_contributions(plugin_id)
     default_op = "process" if action == "post_process" else None
     matched_action = None
     for bucket in ("subtitle_actions", "media_actions"):
         for item in contribs.get(bucket) or ():
-            if (action_id or workflow_id) and item.get("id") == (
-                action_id or workflow_id
-            ):
+            if lookup_id and item.get("id") == lookup_id:
                 matched_action = item
                 break
-            if (
-                not (action_id or workflow_id)
-                and default_op
-                and item.get("op") == default_op
-            ):
+            if not lookup_id and default_op and item.get("op") == default_op:
                 matched_action = item
                 break
         if matched_action is not None:
             break
-    if matched_action is None and not workflow_id:
+    if matched_action is None and not action_id and option_id:
+        for opts in (contribs.get("selectable_options") or {}).values():
+            for item in opts or ():
+                if item.get("id") == option_id:
+                    matched_action = item
+                    break
+            if matched_action is not None:
+                break
+    if matched_action is None:
         return "Unknown plugin action.", 404
-    op = str((matched_action or {}).get("op") or "run")
+    op = str(matched_action.get("op") or "run")
     if op not in ("process", "run"):
         return f"Unsupported action op '{op}'.", 400
     req_payload = {
@@ -1007,8 +1016,7 @@ def _queue_patch_plugin_action(
             "id": media_id,
             "arr_instance_id": arr_instance_id,
         },
-        "action_id": action_id,
-        "workflow_id": workflow_id or (action_id if op == "run" else None),
+        "action_id": lookup_id,
         "mode": "manual",
         "language": language,
         "hi": bool(hi),
@@ -1017,11 +1025,13 @@ def _queue_patch_plugin_action(
         "write": True,
         "subtitle_ref": {"language": language, "hi": bool(hi), "forced": bool(forced)},
     }
+    if option_id is not None:
+        req_payload["option_id"] = option_id
     job_kwargs = {"plugin_id": plugin_id, "op": op, "request_payload": req_payload}
     if op == "process" and subtitles_path:
         job_kwargs["host_subtitle_path"] = subtitles_path
     jid = jobs_queue.feed_jobs_pending_queue(
-        job_name=f"Plugin {plugin_id}: {action_id or workflow_id or op}",
+        job_name=f"Plugin {plugin_id}: {lookup_id or op}",
         module="provider_hub.host_ops",
         func="run_queued_plugin_job",
         kwargs=job_kwargs,

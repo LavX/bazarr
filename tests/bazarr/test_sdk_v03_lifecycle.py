@@ -407,7 +407,7 @@ def test_lifecycle_hooks_wire_to_live_kind_and_service(tmp_path, monkeypatch, ca
         None,
         False,
         False,
-        False,
+        True,
     )
 
     # Unsupported hook codes are ignored quietly at debug level.
@@ -667,3 +667,730 @@ def test_jobs_local_plugin_forwards_replace_flag(tmp_path, monkeypatch):
     )
     assert staged_calls and staged_calls[0]["replace"] is True
     assert staged_calls[0]["consent_digest"] == "sha256:abc"
+
+
+def _sdk_subtitle_manifest(version: str = "1.0.0") -> dict:
+    return {
+        "schema_version": 2,
+        "id": "demo_sdk_sub",
+        "kind": "subtitle_provider",
+        "kind_api": "bazarr.subtitle_provider.v1",
+        "name": "Demo SDK Sub",
+        "version": version,
+        "runtime": {"artifact": "python", "process": "worker", "entry": "mod:Sub"},
+    }
+
+
+def _legacy_subtitle_manifest(version: str = "1.0.0") -> dict:
+    return {
+        "schema_version": 1,
+        "api_version": "bazarr.provider-hub.v1",
+        "provider_id": "demo_legacy_sub",
+        "name": "Demo Legacy Sub",
+        "version": version,
+    }
+
+
+def test_subtitle_provider_kind_dispatches_sdk_lifecycle_hooks_only(monkeypatch):
+    from provider_hub import plugin_host
+    from provider_hub.kinds import subtitle_provider as sp_kind_mod
+
+    kind = sp_kind_mod.SubtitleProviderKind()
+    assert kind.defer_on_activated is True
+
+    calls: list[tuple] = []
+    activated: list[str] = []
+    changed: list[str] = []
+    monkeypatch.setattr(
+        plugin_host,
+        "invoke_lifecycle_hook",
+        lambda pid, hook, **kw: calls.append((pid, hook, kw)) or True,
+    )
+    monkeypatch.setattr(plugin_host, "plugin_activated", activated.append)
+    monkeypatch.setattr(plugin_host, "plugin_changed", changed.append)
+
+    sdk_v1 = _sdk_subtitle_manifest("1.0.0")
+    sdk_v2 = _sdk_subtitle_manifest("2.0.0")
+    sdk_row = {"provider_id": "demo_sdk_sub", "manifest": sdk_v2}
+    monkeypatch.setattr(
+        plugin_host,
+        "installation",
+        lambda pid: sdk_row if pid == "demo_sdk_sub" else None,
+    )
+
+    kind.on_activated("demo_sdk_sub", None, sdk_v1)
+    kind.on_activated("demo_sdk_sub", sdk_v1, sdk_v2)
+    kind.on_enabled_changed("demo_sdk_sub", True, row=sdk_row)
+    kind.on_enabled_changed("demo_sdk_sub", False, row=sdk_row)
+    monkeypatch.setattr(sp_kind_mod, "set_bazarr_provider_enabled", lambda pid, v: True)
+    assert kind.on_removed("demo_sdk_sub") is True
+
+    assert calls == [
+        ("demo_sdk_sub", "on_install", {}),
+        ("demo_sdk_sub", "on_upgrade", {"from_version": "1.0.0"}),
+        ("demo_sdk_sub", "on_enable", {"row": sdk_row}),
+        ("demo_sdk_sub", "on_disable", {"row": sdk_row}),
+        ("demo_sdk_sub", "on_uninstall", {}),
+    ]
+    assert activated == ["demo_sdk_sub", "demo_sdk_sub"]
+    assert changed == ["demo_sdk_sub"]
+
+    # Failed disable during removal does not fire on_uninstall.
+    calls.clear()
+    monkeypatch.setattr(
+        sp_kind_mod, "set_bazarr_provider_enabled", lambda pid, v: False
+    )
+    assert kind.on_removed("demo_sdk_sub") is False
+    assert calls == []
+
+    # Legacy schema-1 providers never trigger SDK lifecycle hooks.
+    legacy_row = {
+        "provider_id": "demo_legacy_sub",
+        "manifest": _legacy_subtitle_manifest(),
+    }
+    monkeypatch.setattr(
+        plugin_host,
+        "installation",
+        lambda pid: legacy_row if pid == "demo_legacy_sub" else None,
+    )
+    monkeypatch.setattr(sp_kind_mod, "set_bazarr_provider_enabled", lambda pid, v: True)
+    kind.on_activated("demo_legacy_sub", None, legacy_row["manifest"])
+    kind.on_enabled_changed("demo_legacy_sub", False, row=legacy_row)
+    assert kind.on_removed("demo_legacy_sub") is True
+    assert calls == []
+
+
+def test_invoke_lifecycle_hook_allows_on_uninstall_when_disabled(tmp_path, monkeypatch):
+    from provider_hub import plugin_host
+
+    base_row = {
+        "provider_id": "demo_ext",
+        "kind": "extension",
+        "state": "active",
+        "active_version": "1.0.0",
+        "enabled": False,
+        "manifest": {"name": "Demo Ext"},
+    }
+    resolved = plugin_host.ResolvedWorker(
+        plugin_id="demo_ext",
+        interpreter=tmp_path / "py",
+        bundle=tmp_path,
+        entry="mod:Ext",
+        manifest={"name": "Demo Ext"},
+        kind="extension",
+    )
+    monkeypatch.setattr(plugin_host, "installation", lambda pid: base_row)
+    monkeypatch.setattr(
+        plugin_host,
+        "resolve_worker",
+        lambda pid, row=None: resolved if row and row.get("enabled") else None,
+    )
+    recorded: list[dict] = []
+
+    def fake_call(pid, op, params, **kw):
+        recorded.append({"pid": pid, "op": op, "params": params, **kw})
+        return None
+
+    monkeypatch.setattr(plugin_host, "call_plugin", fake_call)
+
+    assert plugin_host.invoke_lifecycle_hook("demo_ext", "on_install") is False
+    assert plugin_host.invoke_lifecycle_hook("demo_ext", "on_uninstall") is True
+    assert recorded == [
+        {
+            "pid": "demo_ext",
+            "op": "on_uninstall",
+            "params": {},
+            "secrets": None,
+            "timeout": plugin_host.LIFECYCLE_HOOK_TIMEOUT,
+            "heavy": False,
+            "network": False,
+            "apply_grants": False,
+            "allow_disabled": True,
+        }
+    ]
+
+    for bad_flag in ({"revoked": True}, {"blocked": True}, {"state": "staged"}):
+        assert (
+            plugin_host.invoke_lifecycle_hook(
+                "demo_ext", "on_uninstall", row={**base_row, **bad_flag}
+            )
+            is False
+        )
+
+
+def test_settings_endpoint_supports_panel_only_and_distinct_no_settings_code(
+    monkeypatch,
+):
+    from flask import Flask
+    from flask_restx import Api
+
+    from api.plugins import plugins as plugins_api
+    from app.config import settings
+    from provider_hub import plugin_host
+
+    panel_row = {
+        "provider_id": "panel_only",
+        "kind": "extension",
+        "state": "active",
+        "active_version": "1.0.0",
+        "enabled": True,
+        "trusted": False,
+        "manifest": {
+            "name": "Panel Only",
+            "ui": {
+                "entry": "ui/index.html",
+                "settings_panel": {"label": "Custom Panel", "full_bleed": True},
+            },
+            "files": {"ui/index.html": "a" * 64},
+        },
+    }
+    plain_row = {
+        "provider_id": "no_ui",
+        "kind": "extension",
+        "state": "active",
+        "active_version": "1.0.0",
+        "enabled": True,
+        "manifest": {"name": "No UI"},
+    }
+    rows = {"panel_only": panel_row, "no_ui": plain_row}
+    monkeypatch.setattr(plugin_host, "load_installations", lambda: dict(rows))
+    monkeypatch.setattr(plugin_host, "is_live", lambda r: r in rows.values())
+    monkeypatch.setattr(settings.auth, "apikey", "test-key")
+
+    app = Flask(__name__)
+    api = Api(app, prefix="/api")
+    api.add_namespace(plugins_api.api_ns_plugins, path="/")
+    client = app.test_client()
+    headers = {"X-API-KEY": "test-key"}
+
+    resp_panel = client.get("/api/plugins/panel_only/settings", headers=headers)
+    assert resp_panel.status_code == 200
+    payload = resp_panel.get_json()["data"]
+    assert payload["settings_page"] is None
+    assert payload["ui_settings_panel"] == {
+        "url": "/api/plugins/panel_only/ui/index.html",
+        "label": "Custom Panel",
+        "full_bleed": True,
+    }
+    assert payload["available"] is True
+
+    pages = plugin_host.list_settings_pages()
+    assert [p["plugin_id"] for p in pages] == ["panel_only"]
+    assert pages[0]["title"] == "Custom Panel"
+
+    resp_plain = client.get("/api/plugins/no_ui/settings", headers=headers)
+    assert resp_plain.status_code == 404
+    assert resp_plain.get_json()["code"] == "no_settings_page"
+
+    resp_missing = client.get("/api/plugins/missing_plugin/settings", headers=headers)
+    assert resp_missing.status_code == 404
+    assert resp_missing.get_json()["code"] == "not_found"
+
+
+def test_normalize_sdk_candidate_preserves_forced_and_hi_flags():
+    from provider_hub.protocol import candidate_from_worker
+    from provider_hub.registry import _normalize_sdk_candidate
+
+    norm_str = _normalize_sdk_candidate({"id": "c1", "language": "en", "forced": True})
+    assert norm_str["language"]["forced"] is True
+    sub = candidate_from_worker("demo", norm_str)
+    assert sub.language.forced is True
+    assert sub._reported_forced is True
+
+    norm_hi = _normalize_sdk_candidate({"id": "c2", "language": "en", "hi": True})
+    assert norm_hi["language"]["hi"] is True
+    assert norm_hi["hearing_impaired"] is True
+    sub_hi = candidate_from_worker("demo", norm_hi)
+    assert sub_hi.language.hi is True
+    assert sub_hi.hearing_impaired is True
+    assert sub_hi._reported_hearing_impaired is True
+
+    raw_lang = {"alpha3": "eng", "forced": False}
+    norm_dict = _normalize_sdk_candidate(
+        {"id": "c3", "language": raw_lang, "forced": True, "hearing_impaired": True}
+    )
+    assert raw_lang == {"alpha3": "eng", "forced": False}
+    assert norm_dict["language"]["forced"] is True
+    assert norm_dict["language"]["hi"] is True
+
+    keep_dict = _normalize_sdk_candidate(
+        {"id": "c4", "language": {"alpha3": "eng", "forced": True}, "forced": False}
+    )
+    assert keep_dict["language"]["forced"] is True
+
+
+def test_sdk_hub_proxy_forwards_cancel_check_and_job_id(monkeypatch):
+    import threading
+
+    from subliminal_patch.core import ProviderCallInterruptedError
+
+    from provider_hub import plugin_host
+    from provider_hub.capabilities import host_search_context
+    from provider_hub.registry import SdkHubProxyProvider
+
+    class DemoProxy(SdkHubProxyProvider):
+        provider_name = "demo_sdk"
+        manifest = SimpleNamespace(raw={"permissions": []}, secret_fields=())
+
+    monkeypatch.setattr(
+        plugin_host, "optional_context_config", lambda pid: (None, {}, {})
+    )
+    captured: dict = {}
+
+    def fake_call(pid, op, params, **kw):
+        captured.update(kw)
+        if kw["cancel_check"]():
+            raise plugin_host.PluginHostError(
+                "cancelled", code="cancelled", status_code=499
+            )
+        return {"candidates": []}
+
+    monkeypatch.setattr(plugin_host, "call_plugin", fake_call)
+
+    cancel_ev = threading.Event()
+    proxy = DemoProxy()
+    with host_search_context(job_id=77, cancel_event=cancel_ev):
+        assert proxy._call_sdk("search", {}) == {"candidates": []}
+        assert captured["job_id"] == 77
+        assert callable(captured["cancel_check"])
+        assert captured["cancel_check"]() is False
+        cancel_ev.set()
+        with pytest.raises(ProviderCallInterruptedError):
+            proxy._call_sdk("search", {})
+
+    proxy._stopping = True
+    assert captured["cancel_check"]() is True
+
+
+def test_profile_plugin_options_validation_and_generic_actions(monkeypatch, tmp_path):
+    from flask import Flask
+    from flask_restx import Api
+
+    from api.subtitles import plugin_actions as pa_mod
+    from app.config import settings
+    from app.database import _parse_profile_plugin_options
+    from provider_hub import contributions, host_ops, plugin_host
+    from provider_hub.runtime import pool as rt_pool, session as rt_session
+    from subtitles.language_profiles import (
+        ProfilePluginOptionError,
+        get_profile_plugin_options,
+        validate_profile_plugin_options,
+    )
+
+    assert validate_profile_plugin_options(None) == {}
+    assert validate_profile_plugin_options({}) == {}
+    assert validate_profile_plugin_options(
+        {
+            "primary_slot": "  opt_a  ",
+            "ns.sub-slot": "plugin_x:opt-1.2",
+            "cleared_none": None,
+            "cleared_blank": "   ",
+        }
+    ) == {"primary_slot": "opt_a", "ns.sub-slot": "plugin_x:opt-1.2"}
+
+    for bad in (
+        "not-a-dict",
+        ["a"],
+        {"BadSlot": "ok"},
+        {"1slot": "ok"},
+        {"ok_slot": 123},
+        {"ok_slot": "bad/value"},
+        {"ok_slot": "a:b:c"},
+    ):
+        with pytest.raises(ProfilePluginOptionError):
+            validate_profile_plugin_options(bad)
+
+    assert get_profile_plugin_options({"plugin_options": {"slot_a": "opt_1"}}) == {
+        "slot_a": "opt_1"
+    }
+    assert get_profile_plugin_options(
+        SimpleNamespace(plugin_options='{"slot_a": "opt_2"}')
+    ) == {"slot_a": "opt_2"}
+    assert get_profile_plugin_options(SimpleNamespace(plugin_options="{bad")) == {}
+    assert _parse_profile_plugin_options(None) == {}
+    assert _parse_profile_plugin_options('{"slot_a": "opt_1", "bad": 5}') == {
+        "slot_a": "opt_1"
+    }
+
+    # Generic plugin-actions endpoint uses option_slots and action_id/option_id.
+    contribs = {
+        "runner": {
+            "subtitle_actions": [],
+            "media_actions": [{"id": "act_one", "label": "Act One", "op": "run"}],
+            "selectable_options": {
+                "slot_a": [{"plugin_id": "runner", "id": "opt_only", "label": "Opt"}]
+            },
+        }
+    }
+    monkeypatch.setattr(contributions, "all_contributions", lambda: contribs)
+    monkeypatch.setattr(
+        contributions,
+        "get_plugin_contributions",
+        lambda pid: contribs.get(pid, contributions.empty_contributions()),
+    )
+    monkeypatch.setattr(
+        contributions,
+        "option_slot_metadata",
+        lambda: {
+            "slot_a": {"label": "Slot A", "description": "", "has_consumer": True}
+        },
+    )
+    monkeypatch.setattr(plugin_host, "installation", lambda pid: {"state": "active"})
+    monkeypatch.setattr(
+        pa_mod, "is_installation_active_and_enabled", lambda pid, row: True
+    )
+    monkeypatch.setattr(
+        host_ops,
+        "resolve_media_target",
+        lambda target: SimpleNamespace(
+            media_type="movie", item_id=10, arr_instance_id=1, title="Test"
+        ),
+    )
+    queued: list[dict] = []
+    monkeypatch.setattr(
+        pa_mod.jobs_queue,
+        "feed_jobs_pending_queue",
+        lambda **kw: queued.append(kw) or 99,
+    )
+    monkeypatch.setattr(settings.auth, "apikey", "test-key")
+
+    app = Flask(__name__)
+    api = Api(app, prefix="/api")
+    api.add_namespace(pa_mod.api_ns_plugin_actions, path="/")
+    client = app.test_client()
+    headers = {"X-API-KEY": "test-key"}
+
+    listed = client.get("/api/subtitles/plugin-actions", headers=headers).get_json()
+    assert "has_workflow_provider" not in listed
+    assert listed["option_slots"] == {
+        "slot_a": {"label": "Slot A", "description": "", "has_consumer": True}
+    }
+
+    r_action = client.post(
+        "/api/subtitles/plugin-action",
+        headers=headers,
+        json={
+            "plugin_id": "runner",
+            "action_id": "act_one",
+            "media_type": "movie",
+            "id": 10,
+        },
+    )
+    assert r_action.status_code == 202
+    req_payload = queued[-1]["kwargs"]["request_payload"]
+    assert req_payload["action_id"] == "act_one"
+    assert "workflow_id" not in req_payload
+    assert "option_id" not in req_payload
+
+    r_opt = client.post(
+        "/api/subtitles/plugin-action",
+        headers=headers,
+        json={
+            "plugin_id": "runner",
+            "option_id": "opt_only",
+            "media_type": "movie",
+            "id": 10,
+        },
+    )
+    assert r_opt.status_code == 202
+    assert queued[-1]["kwargs"]["request_payload"]["action_id"] == "opt_only"
+    assert queued[-1]["kwargs"]["request_payload"]["option_id"] == "opt_only"
+
+    r_bad = client.post(
+        "/api/subtitles/plugin-action",
+        headers=headers,
+        json={
+            "plugin_id": "runner",
+            "action_id": "missing",
+            "option_id": "opt_only",
+            "media_type": "movie",
+            "id": 10,
+        },
+    )
+    assert r_bad.status_code == 404
+
+    # call_plugin strips secrets using SDK kind specs even when manifest omits kind_api.
+    submitted: dict = {}
+
+    class FakeHandle:
+        def wait(self, timeout=None):
+            return SimpleNamespace(result={"ok": True}, data=b"")
+
+    class FakeSession:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def start(self):
+            pass
+
+        def submit(self, op, params, timeout=None, secrets=None, on_progress=None):
+            submitted["secrets"] = secrets
+            return FakeHandle()
+
+        def close(self):
+            pass
+
+    resolved = plugin_host.ResolvedWorker(
+        plugin_id="p_no_api",
+        interpreter=tmp_path / "py",
+        bundle=tmp_path,
+        entry="m:C",
+        manifest={},
+        kind="workflow",
+    )
+    monkeypatch.setattr(plugin_host, "require_worker", lambda pid: resolved)
+    monkeypatch.setattr(
+        plugin_host, "plugin_dirs", lambda pid: (tmp_path / "run", tmp_path / "data")
+    )
+    monkeypatch.setattr(plugin_host, "call_ports", lambda **kw: ())
+    monkeypatch.setattr(
+        plugin_host, "get_kind", lambda k: (_ for _ in ()).throw(KeyError(k))
+    )
+    monkeypatch.setattr(rt_pool, "launcher_spawn", lambda fn, **kw: fn)
+    monkeypatch.setattr(rt_session, "WorkerSession", FakeSession)
+    plugin_host.call_plugin(
+        "p_no_api",
+        "run",
+        {"request": {}},
+        secrets={"token": "secret"},
+        apply_grants=False,
+    )
+    assert submitted["secrets"] is None
+
+
+def test_patch_and_batch_plugin_actions_use_generic_action_and_option_id(monkeypatch):
+    from api.subtitles import subtitles as sub_api
+    from app.jobs_queue import JobFailed, jobs_queue
+    from provider_hub import contributions, host_ops, plugin_host
+    from provider_hub import traits as hub_traits
+    from subtitles import mass_operations
+
+    contribs = {
+        "runner": {
+            "subtitle_actions": [
+                {"id": "clean_sub", "label": "Clean", "op": "process"}
+            ],
+            "media_actions": [{"id": "run_task", "label": "Run", "op": "run"}],
+            "selectable_options": {
+                "slot_a": [{"plugin_id": "runner", "id": "opt_x", "label": "Opt X"}]
+            },
+        }
+    }
+    monkeypatch.setattr(
+        contributions,
+        "get_plugin_contributions",
+        lambda pid: contribs.get(pid, contributions.empty_contributions()),
+    )
+    monkeypatch.setattr(plugin_host, "installation", lambda pid: {"state": "active"})
+    monkeypatch.setattr(
+        hub_traits, "is_installation_active_and_enabled", lambda pid, row: True
+    )
+    queued: list[dict] = []
+    monkeypatch.setattr(
+        jobs_queue,
+        "feed_jobs_pending_queue",
+        lambda **kw: queued.append(kw) or 12,
+    )
+    monkeypatch.setattr(jobs_queue, "update_job_progress", lambda **kw: True)
+    monkeypatch.setattr(jobs_queue, "raise_if_cancelled", lambda job_id: None)
+
+    _body, status = sub_api._queue_patch_plugin_action(
+        args={"plugin_id": "runner", "option_id": "opt_x"},
+        action="plugin_action",
+        media_type="movie",
+        media_id=5,
+        arr_instance_id=1,
+        subtitles_path=None,
+        language="en",
+        hi=False,
+        forced=False,
+    )
+    assert status == 202
+    req = queued[-1]["kwargs"]["request_payload"]
+    assert req["action_id"] == "opt_x"
+    assert req["option_id"] == "opt_x"
+    assert "workflow_id" not in req
+
+    _err, bad_status = sub_api._queue_patch_plugin_action(
+        args={"plugin_id": "runner", "action_id": "unknown", "option_id": "opt_x"},
+        action="plugin_action",
+        media_type="movie",
+        media_id=5,
+        arr_instance_id=1,
+        subtitles_path=None,
+        language="en",
+        hi=False,
+        forced=False,
+    )
+    assert bad_status == 404
+
+    ran: list[tuple[str, str, dict]] = []
+    monkeypatch.setattr(
+        host_ops,
+        "run_queued_plugin_job",
+        lambda pid, op, body, **kw: ran.append((pid, op, dict(body))),
+    )
+    summary = mass_operations.mass_batch_operation(
+        items=[{"type": "movie", "radarrId": 5, "arr_instance_id": 1}],
+        action="plugin_action",
+        options={"plugin_id": "runner", "action_id": "run_task", "option_id": "opt_x"},
+        job_id=7,
+    )
+    assert summary == {"queued": 1, "skipped": 0, "errors": []}
+    assert ran[0][0] == "runner" and ran[0][1] == "run"
+    assert ran[0][2]["action_id"] == "run_task"
+    assert ran[0][2]["option_id"] == "opt_x"
+    assert "workflow_id" not in ran[0][2]
+
+    with pytest.raises(JobFailed):
+        mass_operations.mass_batch_operation(
+            items=[{"type": "movie", "radarrId": 5, "arr_instance_id": 1}],
+            action="plugin_action",
+            options={
+                "plugin_id": "runner",
+                "action_id": "bogus",
+                "option_id": "opt_x",
+            },
+            job_id=8,
+        )
+
+
+def test_settings_api_validates_profile_plugin_options_per_slot(monkeypatch, tmp_path):
+    import sqlalchemy as sa
+    from flask import Flask
+    from flask_restx import Api
+    from sqlalchemy import insert, select
+
+    from api.system import settings as settings_api
+    from app import database as db_module
+    from app.config import settings
+    from app.database import TableLanguagesProfiles
+    from provider_hub import contributions
+
+    engine = sa.create_engine(f"sqlite:///{tmp_path / 'settings_opts.db'}")
+    TableLanguagesProfiles.__table__.create(engine)
+    conn = engine.connect()
+    try:
+        conn.execute(
+            insert(TableLanguagesProfiles).values(
+                profileId=1,
+                name="Default",
+                items="[]",
+                cutoff=None,
+                plugin_options=json.dumps({"slot_keep": "orphan_val", "slot_a": "a1"}),
+            )
+        )
+        conn.commit()
+        monkeypatch.setattr(settings_api, "database", conn)
+        monkeypatch.setattr(db_module, "database", conn)
+        monkeypatch.setattr(settings_api, "save_settings", lambda *a, **kw: None)
+        monkeypatch.setattr(settings_api, "_after_settings_rows", lambda *a, **kw: True)
+        monkeypatch.setattr(settings_api, "clear_failed_translations", lambda: None)
+        monkeypatch.setattr(
+            settings_api,
+            "update_profile_id_list",
+            SimpleNamespace(invalidate=lambda: None),
+        )
+        monkeypatch.setattr(settings.auth, "apikey", "test-key")
+
+        checked: list[tuple[str, str]] = []
+
+        def fake_resolve(slot, value):
+            checked.append((slot, value))
+            if value == "bad_opt":
+                return ("invalid", "Unknown option")
+            return ("ok", "")
+
+        monkeypatch.setattr(contributions, "resolve_selectable_option", fake_resolve)
+
+        app = Flask(__name__)
+        api = Api(app, prefix="/api")
+        api.add_namespace(settings_api.api_ns_system_settings, path="/")
+        client = app.test_client()
+        headers = {"X-API-KEY": "test-key"}
+
+        def base_profile(plugin_options):
+            return {
+                "profileId": 1,
+                "name": "Default",
+                "items": [],
+                "cutoff": None,
+                "mustContain": [],
+                "mustNotContain": [],
+                "originalFormat": False,
+                "tag": None,
+                "plugin_options": plugin_options,
+            }
+
+        # Non-dict plugin_options fails with 400.
+        r_bad_type = client.post(
+            "/api/system/settings",
+            headers=headers,
+            data={"languages-profiles": json.dumps([base_profile("nope")])},
+        )
+        assert r_bad_type.status_code == 400
+
+        # Changed slot failing resolution returns 400; unchanged orphan slot is not checked.
+        checked.clear()
+        r_bad_opt = client.post(
+            "/api/system/settings",
+            headers=headers,
+            data={
+                "languages-profiles": json.dumps(
+                    [base_profile({"slot_keep": "orphan_val", "slot_a": "bad_opt"})]
+                )
+            },
+        )
+        assert r_bad_opt.status_code == 400
+        assert checked == [("slot_a", "bad_opt")]
+
+        # Valid change + cleared slot succeeds and skips resolution for unchanged/null entries.
+        checked.clear()
+        r_ok = client.post(
+            "/api/system/settings",
+            headers=headers,
+            data={
+                "languages-profiles": json.dumps(
+                    [
+                        base_profile(
+                            {
+                                "slot_keep": "orphan_val",
+                                "slot_a": None,
+                                "slot_b": "b2",
+                            }
+                        )
+                    ]
+                )
+            },
+        )
+        assert r_ok.status_code in (200, 204)
+        assert checked == [("slot_b", "b2")]
+        stored = conn.execute(
+            select(TableLanguagesProfiles.plugin_options).where(
+                TableLanguagesProfiles.profileId == 1
+            )
+        ).scalar()
+        assert json.loads(stored) == {"slot_b": "b2", "slot_keep": "orphan_val"}
+
+        # Clearing all slots stores NULL.
+        checked.clear()
+        r_clear = client.post(
+            "/api/system/settings",
+            headers=headers,
+            data={
+                "languages-profiles": json.dumps(
+                    [base_profile({"slot_keep": None, "slot_b": "  "})]
+                )
+            },
+        )
+        assert r_clear.status_code in (200, 204)
+        assert checked == []
+        stored_cleared = conn.execute(
+            select(TableLanguagesProfiles.plugin_options).where(
+                TableLanguagesProfiles.profileId == 1
+            )
+        ).scalar()
+        assert stored_cleared is None
+    finally:
+        conn.close()
+        engine.dispose()

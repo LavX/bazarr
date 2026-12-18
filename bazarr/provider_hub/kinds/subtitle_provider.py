@@ -493,6 +493,7 @@ class SubtitleProviderKind(Kind):
     )
     attach_policy = ATTACH_LIVE
     detach_policy = DETACH_LIVE
+    defer_on_activated = True
     noun = "provider"
     keeps_data = True
 
@@ -545,6 +546,22 @@ class SubtitleProviderKind(Kind):
             else registry.retire_provider_instances(plugin_id, grace)
         )
         return drains
+
+    def on_activated(
+        self,
+        plugin_id: str,
+        previous_manifest: dict[str, Any] | None,
+        manifest: dict[str, Any],
+    ) -> str | None:
+        if not is_sdk_subtitle_provider(manifest):
+            return None
+        from provider_hub import plugin_host
+
+        from .live import dispatch_activated_hook
+
+        plugin_host.plugin_activated(plugin_id)
+        dispatch_activated_hook(plugin_id, previous_manifest)
+        return None
 
     def on_attached_live(
         self,
@@ -611,7 +628,37 @@ class SubtitleProviderKind(Kind):
         return set_bazarr_provider_enabled(plugin_id, True)
 
     def on_removed(self, plugin_id: str) -> bool:
-        return set_bazarr_provider_enabled(plugin_id, False)
+        if not set_bazarr_provider_enabled(plugin_id, False):
+            return False
+        from provider_hub import plugin_host
+
+        from .live import dispatch_removed_hook
+
+        row = plugin_host.installation(plugin_id)
+        if is_sdk_subtitle_provider(
+            row.get("manifest") if isinstance(row, Mapping) else None
+        ):
+            dispatch_removed_hook(plugin_id)
+            plugin_host.plugin_changed(plugin_id)
+        return True
+
+    def on_enabled_changed(
+        self,
+        plugin_id: str,
+        enabled: bool,
+        *,
+        row: Mapping[str, Any] | None = None,
+    ) -> None:
+        from provider_hub import plugin_host
+
+        from .live import dispatch_enabled_changed_hook
+
+        target = (
+            row if isinstance(row, Mapping) else plugin_host.installation(plugin_id)
+        )
+        manifest = target.get("manifest") if isinstance(target, Mapping) else None
+        if is_sdk_subtitle_provider(manifest):
+            dispatch_enabled_changed_hook(plugin_id, enabled, row=row)
 
     def set_enabled(self, installation: dict[str, Any], enabled: bool) -> bool:
         installation["enabled"] = bool(enabled)

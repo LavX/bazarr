@@ -170,6 +170,61 @@ def installed_plugin(plugin_id: str) -> InstalledPlugin | None:
 PluginValidator = Callable[[str, str, str, Mapping[str, Any]], Mapping[str, str] | None]
 # (engine instance id, back-end type or '' for the engine's own field, field key, draft values without secrets)
 OptionsSource = Callable[[int, str, str, Mapping[str, Any]], Mapping[str, Any] | None]
+# Optional pricing resolver: (instance_id, backend_type, model, non_secret_settings, *, default_input_price, default_output_price)
+PricingSource = Callable[..., tuple[float, float] | Mapping[str, Any] | None]
+
+
+def _clean_strict_price(value: Any) -> float | None:
+    if not is_finite_number(value):
+        return None
+    num = float(value)
+    return num if num >= 0.0 else None
+
+
+def _clean_option_price(value: Any) -> float | None:
+    if isinstance(value, bool) or value is None:
+        return None
+    try:
+        num = float(value)
+    except (TypeError, ValueError):
+        return None
+    return num if math.isfinite(num) and num >= 0.0 else None
+
+
+def _parse_pricing_pair(raw: Any) -> tuple[float, float] | None:
+    if isinstance(raw, Mapping):
+        pin = _clean_strict_price(raw.get("price_input_per_million"))
+        pout = _clean_strict_price(raw.get("price_output_per_million"))
+    elif isinstance(raw, (tuple, list)) and len(raw) == 2:
+        pin = _clean_strict_price(raw[0])
+        pout = _clean_strict_price(raw[1])
+    else:
+        return None
+    if pin is None or pout is None:
+        return None
+    return (pin, pout)
+
+
+def _parse_option_item_pricing(item: Mapping[str, Any]) -> tuple[float, float] | None:
+    pin = _clean_option_price(item.get("prompt_price"))
+    pout = _clean_option_price(item.get("completion_price"))
+    if pin is not None and pout is not None:
+        return (pin, pout)
+    pin = _clean_option_price(item.get("price_input_per_million"))
+    pout = _clean_option_price(item.get("price_output_per_million"))
+    if pin is not None and pout is not None:
+        return (pin, pout)
+    pricing = item.get("pricing")
+    if isinstance(pricing, Mapping):
+        prompt = _clean_option_price(pricing.get("prompt"))
+        completion = _clean_option_price(pricing.get("completion"))
+        if prompt is not None and completion is not None:
+            scaled_in = prompt * 1_000_000.0
+            scaled_out = completion * 1_000_000.0
+            if math.isfinite(scaled_in) and math.isfinite(scaled_out):
+                return (scaled_in, scaled_out)
+    return None
+
 
 # The most a connection test may send and receive, so its worst-case charge is small and known before it runs.
 TEST_INPUT_TOKENS = 4096
@@ -412,6 +467,7 @@ class TranslatorSettingsService:
         plugin_lookup: Callable[[str], InstalledPlugin | None] | None = None,
         plugin_validator: PluginValidator | None = None,
         options_source: OptionsSource | None = None,
+        pricing_source: PricingSource | None = None,
         connection_probe: ConnectionProbe | None = None,
         catalog_engines: Callable[[], list[dict[str, Any]]] | None = None,
         update_lookup: Callable[[str], str | None] | None = None,
@@ -424,6 +480,7 @@ class TranslatorSettingsService:
         self._plugin = plugin_lookup or installed_plugin
         self._validator = plugin_validator
         self._options_source = options_source
+        self._pricing_source = pricing_source
         self._probe = connection_probe
         # Whether something can answer a test right now (a worker is bound). None means always.
         self._test_ready = test_ready
@@ -1454,6 +1511,79 @@ class TranslatorSettingsService:
         )
         choices = answer.get("items") if answer else None
         return choices if isinstance(choices, list) else None
+
+    def resolve_model_pricing(
+        self,
+        instance_id: int,
+        backend_type: str,
+        model: str,
+        saved_settings: Mapping[str, Any],
+        *,
+        default_input_price: float = 0.0,
+        default_output_price: float = 0.0,
+    ) -> tuple[float, float] | None:
+        """Resolve per-1M USD ``(input, output)`` pricing for ``model``, or None when unknown."""
+        if not isinstance(model, str) or not model.strip():
+            return None
+        source = self._pricing_source
+        if source is not None:
+            clean_settings: dict[str, Any] = {}
+            if isinstance(saved_settings, Mapping):
+                try:
+                    instance = self._instance(instance_id)
+                    plugin = self._plugin(instance.plugin_id)
+                    display = self._display_schema(plugin)
+                    if display is not None:
+                        if backend_type:
+                            definition = display["backend_types"].get(backend_type)
+                            fields = (
+                                definition["fields"] if definition is not None else ()
+                            )
+                        else:
+                            fields = display["fields"]
+                        clean_settings = {
+                            item["key"]: saved_settings[item["key"]]
+                            for item in fields
+                            if item["key"] in saved_settings
+                            and not is_secret_field(item)
+                        }
+                except Exception:
+                    clean_settings = {}
+            try:
+                raw = source(
+                    instance_id,
+                    backend_type,
+                    model,
+                    clean_settings,
+                    default_input_price=default_input_price,
+                    default_output_price=default_output_price,
+                )
+            except Exception:
+                raw = None
+            parsed = _parse_pricing_pair(raw)
+            if parsed is not None:
+                return parsed
+        try:
+            res = self.options(
+                instance_id,
+                backend_type,
+                "model",
+                saved_settings if isinstance(saved_settings, Mapping) else {},
+            )
+        except Exception:
+            return None
+        for item in res.get("items") or ():
+            if not isinstance(item, Mapping):
+                continue
+            item_id = (
+                item.get("id") if item.get("id") is not None else item.get("value")
+            )
+            if item_id != model:
+                continue
+            pair = _parse_option_item_pricing(item)
+            if pair is not None:
+                return pair
+        return None
 
     # --------------------------------------------------------------- test
     def test_connection(

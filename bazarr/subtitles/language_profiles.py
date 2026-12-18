@@ -74,46 +74,66 @@ def get_combine_rule(profile):
     return {"languages": list(rule["languages"]), "format": rule["format"]}
 
 
-class WorkflowPinError(ValueError):
+class ProfilePluginOptionError(ValueError):
     pass
 
 
+import json as _json  # noqa: E402
 import re as _re  # noqa: E402
 
-_WORKFLOW_SLUG_RE = _re.compile(r"\A[a-z][a-z0-9_-]{0,63}\Z")
-_WORKFLOW_QUALIFIED_RE = _re.compile(r"\A[a-z][a-z0-9_-]{0,63}:[a-z][a-z0-9_-]{0,63}\Z")
+_OPTION_SLOT_RE = _re.compile(r"\A[a-z][a-z0-9_.-]{0,63}\Z")
+_OPTION_SLUG_RE = _re.compile(r"\A[a-z][a-z0-9_.-]{0,63}\Z")
+_OPTION_QUALIFIED_RE = _re.compile(r"\A[a-z][a-z0-9_-]{0,63}:[a-z][a-z0-9_.-]{0,63}\Z")
 
 
-def validate_workflow_pin(value):
-    """Validate an optional Language Profile workflow_id pin.
+def validate_profile_plugin_options(options):
+    """Validate optional per-slot Language Profile plugin options.
 
-    Accepts None / empty string (unpinned), a bare workflow slug, or a qualified
-    ``<plugin_id>:<workflow_id>`` identifier. Returns the normalized string or None.
+    Accepts None or a mapping from slot keys to string or null option IDs.
+    Strips empty and null entries and returns a normalized ``dict[str, str]``.
     """
-    if value is None:
-        return None
-    if not isinstance(value, str):
-        raise WorkflowPinError("workflow_id must be a string or null")
-    cleaned = value.strip()
-    if not cleaned:
-        return None
-    if _WORKFLOW_SLUG_RE.match(cleaned) or _WORKFLOW_QUALIFIED_RE.match(cleaned):
-        return cleaned
-    raise WorkflowPinError(
-        "workflow_id must be a workflow slug or '<plugin_id>:<workflow_id>'"
-    )
+    if options is None:
+        return {}
+    if not isinstance(options, dict):
+        raise ProfilePluginOptionError("plugin_options must be an object or null")
+    normalized = {}
+    for slot, value in options.items():
+        if not isinstance(slot, str) or not _OPTION_SLOT_RE.match(slot):
+            raise ProfilePluginOptionError(
+                f"plugin_options slot {slot!r} must be a lowercase identifier"
+            )
+        if value is None:
+            continue
+        if not isinstance(value, str):
+            raise ProfilePluginOptionError(
+                f"plugin_options[{slot!r}] must be a string or null"
+            )
+        cleaned = value.strip()
+        if not cleaned:
+            continue
+        if not (_OPTION_SLUG_RE.match(cleaned) or _OPTION_QUALIFIED_RE.match(cleaned)):
+            raise ProfilePluginOptionError(
+                f"plugin_options[{slot!r}] must be an option slug or '<plugin_id>:<option_id>'"
+            )
+        normalized[slot] = cleaned
+    return normalized
 
 
-def get_pinned_workflow_id(profile):
-    """Return the validated pinned workflow_id for a profile, or None."""
+def get_profile_plugin_options(profile):
+    """Return the validated ``plugin_options`` mapping for a profile, or ``{}``."""
     if not profile:
-        return None
+        return {}
     raw = (
-        profile.get("workflow_id")
+        profile.get("plugin_options")
         if isinstance(profile, dict)
-        else getattr(profile, "workflow_id", None)
+        else getattr(profile, "plugin_options", None)
     )
+    if isinstance(raw, str):
+        try:
+            raw = _json.loads(raw)
+        except ValueError:
+            return {}
     try:
-        return validate_workflow_pin(raw)
-    except WorkflowPinError:
-        return None
+        return validate_profile_plugin_options(raw)
+    except ProfilePluginOptionError:
+        return {}

@@ -34,7 +34,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, Callable, Mapping
+from typing import Any, Callable, Mapping, Sequence
 
 from . import capabilities as hub_caps
 from . import contributions, plugin_host
@@ -50,6 +50,7 @@ from .traits import (
 logger = logging.getLogger(__name__)
 
 MAX_CALL_DEPTH = 2
+MAX_EVENT_DEPTH = 2
 MAX_EVENT_PAYLOAD_BYTES = 32768
 MAX_SELF_ENQUEUED_JOBS = 200
 MAX_LIST_ITEMS = 500
@@ -58,6 +59,11 @@ BACKUP_MAX_FILES = 200
 BACKUP_MAX_BYTES = 50 * 1024 * 1024
 ALLOWED_SELF_JOB_OPS = frozenset({"run", "on_task", "on_event", "process"})
 ALLOWED_FORMATS = frozenset({"srt", "ass", "ssa", "vtt"})
+_MUTATING_SUBTITLE_OPS = frozenset({"write", "save", "delete", "modify"})
+_OWNERSHIP_TARGET_KEYS = frozenset(
+    {"media_type", "id", "arr_instance_id", "arr_instance_key"}
+)
+_UNSET = object()
 _ARR_KIND_MAP = {"episode": "sonarr", "movie": "radarr", "sports": "sportarr"}
 _SAFE_NAME_RE = re.compile(r"[^A-Za-z0-9._-]+")
 _EVENT_CALLER_RE = re.compile(r"\A[a-z][a-z0-9_-]{0,63}\Z")
@@ -65,6 +71,15 @@ _EVENT_SHORT_NAME_RE = re.compile(r"\A[a-z][a-z0-9_.-]{0,63}\Z")
 
 _ACTIVE_CALL_STACK: contextvars.ContextVar[tuple[str, ...]] = contextvars.ContextVar(
     "provider_hub_active_call_stack", default=()
+)
+_EVENT_DEPTH: contextvars.ContextVar[int] = contextvars.ContextVar(
+    "provider_hub_event_depth", default=0
+)
+_EVENT_ANCESTORS: contextvars.ContextVar[tuple[str, ...]] = contextvars.ContextVar(
+    "provider_hub_event_ancestors", default=()
+)
+_NO_SUBTITLE_WRITE: contextvars.ContextVar[bool] = contextvars.ContextVar(
+    "provider_hub_no_subtitle_write", default=False
 )
 _HOST_VERSION_TRACKER: contextvars.ContextVar[dict[str, str | None] | None] = (
     contextvars.ContextVar("provider_hub_host_version_tracker", default=None)
@@ -78,6 +93,20 @@ _MAX_TRACKED_JOB_OWNERS = 5000
 
 def active_call_depth() -> int:
     return len(_ACTIVE_CALL_STACK.get())
+
+
+def event_depth() -> int:
+    return _EVENT_DEPTH.get()
+
+
+def event_ancestors() -> tuple[str, ...]:
+    return _EVENT_ANCESTORS.get()
+
+
+def subtitle_writes_blocked() -> bool:
+    return bool(
+        _NO_SUBTITLE_WRITE.get() or hub_caps.current_search_context() is not None
+    )
 
 
 @contextlib.contextmanager
@@ -1258,6 +1287,10 @@ def host_subtitles_call(
     if not isinstance(payload, Mapping):
         raise _err("invalid", "Payload must be an object.")
     op = payload.get("op")
+    if op in _MUTATING_SUBTITLE_OPS and subtitle_writes_blocked():
+        raise _err(
+            "denied", "Subtitle writes are not permitted during provider search."
+        )
     rt = resolve_media_target(payload.get("target"))
 
     if op == "read":
@@ -1776,35 +1809,115 @@ def _build_catalog() -> dict[str, Any]:
     }
 
 
-def _check_pinned_workflow_allowed(
-    target_plugin: str, request_obj: Mapping[str, Any], pin: str
+def _check_pinned_option_allowed(
+    slot: str, target_plugin: str, request_obj: Mapping[str, Any], pin: str
 ) -> None:
-    wf_id = str(request_obj.get("workflow_id") or "").strip()
-    if not wf_id:
-        raise _err("denied", "Profile pin requires an explicit workflow_id.")
+    option_id = str(
+        request_obj.get("action_id")
+        or request_obj.get("option_id")
+        or request_obj.get("workflow_id")
+        or ""
+    ).strip()
+    if not option_id:
+        raise _err(
+            "denied", f"Profile pin for '{slot}' requires an explicit option id."
+        )
     if ":" in pin:
-        pin_pid, pin_wf = pin.split(":", 1)
-        if (target_plugin, wf_id) != (pin_pid, pin_wf):
+        pin_pid, pin_opt = pin.split(":", 1)
+        if (target_plugin, option_id) != (pin_pid, pin_opt):
             raise _err(
                 "denied",
-                f"Workflow '{target_plugin}:{wf_id}' does not match pinned workflow '{pin}'.",
+                f"Option '{target_plugin}:{option_id}' does not match pinned option '{pin}' for '{slot}'.",
             )
-        status, reason = contributions.resolve_selectable_option(
-            "fallback_workflow", pin
-        )
+        status, reason = contributions.resolve_selectable_option(slot, pin)
         if status != "ok":
-            raise _err("denied", reason or f"Pinned workflow '{pin}' is not active.")
+            raise _err(
+                "denied", reason or f"Pinned option '{pin}' for '{slot}' is not active."
+            )
         return
-    status, reason, owner = contributions.resolve_selectable_option_owner(
-        "fallback_workflow", pin
-    )
+    status, reason, owner = contributions.resolve_selectable_option_owner(slot, pin)
     if status != "ok":
-        raise _err("denied", reason or f"Pinned workflow '{pin}' is not active.")
-    if owner != target_plugin or wf_id != pin:
+        raise _err(
+            "denied", reason or f"Pinned option '{pin}' for '{slot}' is not active."
+        )
+    if owner != target_plugin or option_id != pin:
         raise _err(
             "denied",
-            f"Workflow '{target_plugin}:{wf_id}' does not match pinned workflow '{pin}'.",
+            f"Option '{target_plugin}:{option_id}' does not match pinned option '{pin}' for '{slot}'.",
         )
+
+
+def _canonical_ownership_target(ownership: Mapping[str, Any]) -> dict[str, Any] | None:
+    iid = ownership.get("arr_instance_id")
+    if iid is not None and (isinstance(iid, bool) or not isinstance(iid, int)):
+        try:
+            iid = int(iid)
+        except (TypeError, ValueError):
+            iid = None
+    if ownership.get("sonarrEpisodeId"):
+        return {
+            "media_type": "episode",
+            "id": int(ownership["sonarrEpisodeId"]),
+            "arr_instance_id": iid,
+        }
+    if ownership.get("radarrId"):
+        return {
+            "media_type": "movie",
+            "id": int(ownership["radarrId"]),
+            "arr_instance_id": iid,
+        }
+    ov_path = (
+        ownership.get("original_path")
+        or ownership.get("video_path")
+        or ownership.get("path")
+    )
+    if ov_path:
+        for candidate_type in ("episode", "movie", "sports", "source"):
+            resolved_target = resolve_target_by_path(candidate_type, str(ov_path), iid)
+            if resolved_target is not None:
+                return resolved_target
+    return None
+
+
+def _verify_supplied_target(supplied: Any, canonical: Mapping[str, Any]) -> None:
+    if not isinstance(supplied, Mapping):
+        raise _err("denied", "Caller target does not match the active media item.")
+    if any(str(key) not in _OWNERSHIP_TARGET_KEYS for key in supplied):
+        raise _err("denied", "Caller target does not match the active media item.")
+    sup_type = str(supplied.get("media_type") or "").strip().lower()
+    if sup_type == "series":
+        sup_type = "episode"
+    sup_id = supplied.get("id")
+    if isinstance(sup_id, bool) or not isinstance(sup_id, int):
+        raise _err("denied", "Caller target does not match the active media item.")
+    can_type = str(canonical.get("media_type") or "").strip().lower()
+    can_id = canonical.get("id")
+    can_iid = canonical.get("arr_instance_id")
+    sup_iid = supplied.get("arr_instance_id")
+    raw_key = supplied.get("arr_instance_key")
+    if raw_key not in (None, ""):
+        try:
+            sup_iid = resolve_instance_id(sup_type, sup_iid, raw_key)
+        except HostCallError:
+            raise _err(
+                "denied", "Caller target does not match the active media item."
+            ) from None
+    elif sup_iid is not None and (
+        isinstance(sup_iid, bool) or not isinstance(sup_iid, int)
+    ):
+        raise _err("denied", "Caller target does not match the active media item.")
+    if (
+        sup_type != can_type
+        or sup_id != can_id
+        or (sup_iid is not None and sup_iid != can_iid)
+        or (
+            can_iid is not None
+            and "arr_instance_id" in supplied
+            and supplied.get("arr_instance_id") is None
+        )
+        or (can_type == "source" and sup_iid is not None)
+    ):
+        raise _err("denied", "Caller target does not match the active media item.")
 
 
 def host_plugins_call(
@@ -1874,42 +1987,63 @@ def host_plugins_call(
 
         # Attach sanitized read-only search context and host-verified target when called from a provider search.
         search_ctx = hub_caps.current_search_context()
-        pin = (
-            str(search_ctx.get("pinned_workflow_id") or "").strip()
-            if search_ctx is not None
-            else ""
-        )
+        caller_slot: str | None = None
+        profile_options: dict[str, str] = {}
+        pin = ""
         sc_out: dict[str, Any] | None = None
         if search_ctx is not None:
+            caller_row = plugin_host.installation(caller_id) if caller_id else None
+            caller_manifest = (
+                caller_row.get("manifest") if isinstance(caller_row, Mapping) else None
+            )
+            caller_slot = hub_caps.required_option_slot(caller_manifest)
+            raw_profile_options = search_ctx.get("profile_options")
+            if isinstance(raw_profile_options, Mapping):
+                profile_options = {
+                    str(k): str(v).strip()
+                    for k, v in raw_profile_options.items()
+                    if isinstance(k, str) and isinstance(v, str) and v.strip()
+                }
+            if caller_slot:
+                pin = profile_options.get(caller_slot, "")
             sc_out = {
                 "is_upgrade": bool(search_ctx.get("is_upgrade", False)),
                 "profile_id": search_ctx.get("profile_id"),
-                "pinned_workflow_id": pin or None,
+                "profile_options": dict(profile_options),
             }
 
         def _with_match_context(body: dict[str, Any]) -> dict[str, Any]:
             if sc_out is not None and target_op == "match":
-                body["search_context"] = dict(sc_out)
+                body["search_context"] = {
+                    **sc_out,
+                    "profile_options": dict(profile_options),
+                }
                 body["is_upgrade"] = bool(sc_out["is_upgrade"])
-                if pin:
-                    body["pinned_workflow_id"] = pin
             return body
 
+        no_write = bool(_NO_SUBTITLE_WRITE.get() or search_ctx is not None)
+        if no_write:
+            if req_dict.get("write") not in (None, False):
+                raise _err(
+                    "denied",
+                    "Subtitle writes are not permitted during provider search.",
+                )
+            if target_op == "run" and req_dict.get("write") is None:
+                req_dict["write"] = False
+
         if search_ctx is not None:
-            if pin and target_op == "match":
+            if caller_slot and pin and target_op == "match":
                 if ":" in pin:
                     if pin.split(":", 1)[0] != target_plugin:
                         return _with_match_context({"candidates": []})
                     pin_status, _ = contributions.resolve_selectable_option(
-                        "fallback_workflow", pin
+                        caller_slot, pin
                     )
                     if pin_status != "ok":
                         return _with_match_context({"candidates": []})
                 else:
                     pin_status, _reason, pin_owner = (
-                        contributions.resolve_selectable_option_owner(
-                            "fallback_workflow", pin
-                        )
+                        contributions.resolve_selectable_option_owner(caller_slot, pin)
                     )
                     if pin_status == "ambiguous":
                         return _with_match_context(
@@ -1917,44 +2051,31 @@ def host_plugins_call(
                         )
                     if pin_status != "ok" or pin_owner != target_plugin:
                         return _with_match_context({"candidates": []})
-            if pin and target_op == "run":
-                _check_pinned_workflow_allowed(target_plugin, req_dict, pin)
+            if caller_slot and pin and target_op == "run":
+                _check_pinned_option_allowed(caller_slot, target_plugin, req_dict, pin)
             assert sc_out is not None
-            req_dict["search_context"] = dict(sc_out)
+            req_dict["search_context"] = {
+                **sc_out,
+                "profile_options": dict(profile_options),
+            }
             if job_id is None:
                 job_id = search_ctx.get("job_id")
             cancelled = hub_caps._combine_cancel_events(
                 search_ctx.get("cancel_event"), cancelled
             )
         ownership = hub_caps._HOST_VIDEO_OWNERSHIP.get()
-        if isinstance(ownership, Mapping) and "target" not in req_dict:
-            iid = ownership.get("arr_instance_id")
-            if ownership.get("sonarrEpisodeId"):
-                req_dict["target"] = {
-                    "media_type": "episode",
-                    "id": int(ownership["sonarrEpisodeId"]),
-                    "arr_instance_id": iid,
-                }
-            elif ownership.get("radarrId"):
-                req_dict["target"] = {
-                    "media_type": "movie",
-                    "id": int(ownership["radarrId"]),
-                    "arr_instance_id": iid,
-                }
-            else:
-                ov_path = (
-                    ownership.get("original_path")
-                    or ownership.get("video_path")
-                    or ownership.get("path")
+        if isinstance(ownership, Mapping):
+            canonical = _canonical_ownership_target(ownership)
+            supplied = req_dict.get("target")
+            if canonical is not None:
+                if supplied is not None:
+                    _verify_supplied_target(supplied, canonical)
+                req_dict["target"] = dict(canonical)
+            elif supplied is not None:
+                raise _err(
+                    "denied",
+                    "Caller target cannot be supplied when verified media ownership cannot be resolved.",
                 )
-                if ov_path:
-                    for candidate_type in ("episode", "movie", "sports", "source"):
-                        resolved_target = resolve_target_by_path(
-                            candidate_type, str(ov_path), iid
-                        )
-                        if resolved_target is not None:
-                            req_dict["target"] = resolved_target
-                            break
 
         if target_op == "match" and req_dict.get("target") is not None:
             try:
@@ -1968,10 +2089,29 @@ def host_plugins_call(
                 req_dict.pop("has_existing_subtitle", None)
 
         try:
-            _ctx, cfg, _ = plugin_host.optional_context_config(target_plugin)
+            target_ctx, cfg, target_secrets = plugin_host.optional_context_config(
+                target_plugin
+            )
         except plugin_host.PluginHostError as exc:
             raise _err(exc.code or "failed", exc.message) from exc
         req_dict["config"] = cfg
+        if target_op == "describe":
+            call_secrets: dict[str, str] | None = None
+            allow_network = False
+        else:
+            target_manifest = row.get("manifest") if isinstance(row, Mapping) else {}
+            target_perms = (
+                target_manifest.get("permissions")
+                if isinstance(target_manifest, Mapping)
+                else ()
+            )
+            allow_network = isinstance(target_perms, list) and "network" in target_perms
+            call_secrets = (
+                plugin_host._secrets_for(target_ctx, cfg, target_secrets)
+                if target_ctx is not None
+                and getattr(target_ctx, "page", _UNSET) is not None
+                else None
+            )
         raw_timeout = payload.get("timeout")
         if raw_timeout is None:
             call_timeout = remaining
@@ -1998,15 +2138,17 @@ def host_plugins_call(
             return False
 
         token = _ACTIVE_CALL_STACK.set((*stack, caller_id))
+        no_write_token = _NO_SUBTITLE_WRITE.set(no_write)
         try:
             call_params = {} if target_op == "describe" else {"request": req_dict}
             result = plugin_host.call_plugin(
                 target_plugin,
                 target_op,
                 call_params,
+                secrets=call_secrets or None,
                 timeout=call_timeout,
                 heavy=(target_op in ("run", "process")),
-                network=False,
+                network=allow_network,
                 job_id=job_id,
                 cancel_check=_is_plugin_call_cancelled,
                 allow_video_path_from_params=False,
@@ -2015,6 +2157,7 @@ def host_plugins_call(
         except plugin_host.PluginHostError as exc:
             raise _err(exc.code or "failed", exc.message) from exc
         finally:
+            _NO_SUBTITLE_WRITE.reset(no_write_token)
             _ACTIVE_CALL_STACK.reset(token)
         out = _with_match_context(
             dict(result) if isinstance(result, dict) else {"result": result}
@@ -2044,10 +2187,26 @@ def run_queued_plugin_job(
     *,
     job_id: int | None = None,
     host_subtitle_path: str | None = None,
+    event_depth: int = 0,
+    event_ancestors: Sequence[str] = (),
+    no_subtitle_write: bool = False,
 ) -> Any:
     """``JobsQueue`` worker entry for self-enqueued plugin jobs and UI actions."""
     from app.jobs_queue import JobCancelled, JobFailed, jobs_queue
 
+    restored_depth = (
+        max(0, event_depth)
+        if isinstance(event_depth, int) and not isinstance(event_depth, bool)
+        else 0
+    )
+    restored_ancestors = tuple(
+        str(item) for item in event_ancestors if isinstance(item, str) and item
+    )
+    depth_token = _EVENT_DEPTH.set(restored_depth)
+    ancestors_token = _EVENT_ANCESTORS.set(restored_ancestors)
+    no_write_token = _NO_SUBTITLE_WRITE.set(
+        bool(no_subtitle_write or _NO_SUBTITLE_WRITE.get())
+    )
     try:
         row = plugin_host.installation(plugin_id)
         if not is_installation_active_and_enabled(plugin_id, row):
@@ -2062,7 +2221,9 @@ def run_queued_plugin_job(
         perms = manifest.get("permissions") if isinstance(manifest, Mapping) else ()
         allow_network = isinstance(perms, list) and "network" in perms
         call_secrets = (
-            plugin_host._secrets_for(ctx, cfg, secrets) if ctx is not None else None
+            plugin_host._secrets_for(ctx, cfg, secrets)
+            if ctx is not None and getattr(ctx, "page", _UNSET) is not None
+            else None
         )
 
         def _on_progress(event: dict[str, Any]) -> None:
@@ -2175,6 +2336,11 @@ def run_queued_plugin_job(
                 elif isinstance(result.get("content"), str):
                     out_raw = result["content"].encode("utf-8")
                 if out_raw is not None:
+                    if subtitle_writes_blocked():
+                        raise JobFailed(
+                            "Subtitle writes are not permitted during provider search.",
+                            retryable=False,
+                        )
                     create_backup = bool(cfg.get("create_backup", True))
                     summary = str(result.get("summary") or f"Processed by {plugin_id}")[
                         :256
@@ -2209,6 +2375,9 @@ def run_queued_plugin_job(
                 raise JobCancelled("Cancelled", job_id=job_id) from exc
             raise JobFailed(exc.message, retryable=False) from exc
     finally:
+        _NO_SUBTITLE_WRITE.reset(no_write_token)
+        _EVENT_ANCESTORS.reset(ancestors_token)
+        _EVENT_DEPTH.reset(depth_token)
         if job_id is not None:
             with _ENQUEUED_LOCK:
                 bucket = _ENQUEUED_BY_PLUGIN.get(plugin_id)
@@ -2250,6 +2419,19 @@ def host_jobs_call(
         job_name = str(payload.get("job_name") or f"Plugin {caller_id}: {target_op}")[
             :160
         ]
+        cur_event_depth = _EVENT_DEPTH.get()
+        cur_event_ancestors = _EVENT_ANCESTORS.get()
+        cur_no_write = subtitle_writes_blocked()
+        job_kwargs: dict[str, Any] = {
+            "plugin_id": caller_id,
+            "op": target_op,
+            "request_payload": req_dict,
+        }
+        if cur_event_depth > 0 or cur_event_ancestors:
+            job_kwargs["event_depth"] = cur_event_depth
+            job_kwargs["event_ancestors"] = list(cur_event_ancestors)
+        if cur_no_write:
+            job_kwargs["no_subtitle_write"] = True
         with _ENQUEUED_LOCK:
             bucket = _ENQUEUED_BY_PLUGIN.setdefault(caller_id, set())
             if len(bucket) >= MAX_SELF_ENQUEUED_JOBS:
@@ -2258,11 +2440,7 @@ def host_jobs_call(
                 job_name=job_name,
                 module="provider_hub.host_ops",
                 func="run_queued_plugin_job",
-                kwargs={
-                    "plugin_id": caller_id,
-                    "op": target_op,
-                    "request_payload": req_dict,
-                },
+                kwargs=job_kwargs,
                 is_progress=True,
             )
             jid: int | None = (
@@ -2346,16 +2524,25 @@ def host_events_call(
             f"Event payload exceeds {MAX_EVENT_PAYLOAD_BYTES} bytes.",
         )
     clean_payload = json.loads(encoded.decode("utf-8"))
-    stack = _ACTIVE_CALL_STACK.get()
-    if len(stack) >= MAX_CALL_DEPTH:
+    current_depth = _EVENT_DEPTH.get()
+    if current_depth >= MAX_EVENT_DEPTH:
         raise _err("denied", "Maximum plugin event call depth exceeded.")
     full_event = f"plugin.{caller_id}.{short_name}"
     from .hooks import events as plugin_events
 
-    queued = plugin_events.emit_custom_plugin_event(
+    emitted = plugin_events.emit_custom_plugin_event(
         full_event,
         clean_payload,
         caller_id=caller_id,
-        depth=len(stack) + 1,
+        depth=current_depth + 1,
     )
-    return {"event": full_event, "queued": int(queued)}
+    if isinstance(emitted, Mapping):
+        queued = int(emitted.get("queued", 0))
+        dropped = int(emitted.get("dropped", 0))
+    else:
+        queued = int(emitted)
+        dropped = 0
+    result: dict[str, Any] = {"event": full_event, "queued": queued}
+    if dropped > 0:
+        result["dropped"] = dropped
+    return result
