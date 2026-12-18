@@ -2905,3 +2905,193 @@ class TestSdk020Upgrades:
                 },
                 plugin_id="act",
             )
+
+
+class TestLiveWorkflowRegressions:
+    def test_to_alpha2_converts_alpha3_without_truncation(self):
+        from provider_hub import host_ops
+
+        assert host_ops._to_alpha2("spa") == "es"
+        assert host_ops._to_alpha2("ces") == "cs"
+        assert host_ops._to_alpha2("pol") == "pl"
+        assert host_ops._to_alpha2("swe") == "sv"
+        assert host_ops._to_alpha2("jpn") == "ja"
+        assert host_ops._to_alpha2("eng:hi") == "en"
+        assert host_ops._to_alpha2("hu") == "hu"
+        assert host_ops._to_alpha2("") == "en"
+
+    def test_dispatch_transform_mode_never_picks_non_ai_engine(self, monkeypatch):
+        from provider_hub import capabilities
+        from subtitles.tools.translate.runtime import dispatch, gate
+
+        google = SimpleNamespace(id=1, plugin_id="google_translate", enabled=True)
+        ai = SimpleNamespace(id=2, plugin_id="ai_translator", enabled=True)
+        rows = {
+            "google_translate": {"manifest": {}},
+            "ai_translator": {
+                "manifest": {"provides": [capabilities.AI_TRANSFORM_BACKEND_CAPABILITY]}
+            },
+        }
+        monkeypatch.setattr(capabilities, "live_row", lambda pid: rows.get(pid))
+
+        class FakeStore:
+            def __init__(self, instances, pointers):
+                self._instances = {i.id: i for i in instances}
+                self._pointers = pointers
+
+            def pointers(self):
+                return self._pointers
+
+            def get_instance(self, iid, fresh=False):
+                return self._instances.get(iid)
+
+            def list_instances(self):
+                return list(self._instances.values())
+
+            def get_connection(self, cid, fresh=False):
+                if cid == 10:
+                    return SimpleNamespace(id=10, instance_id=1, enabled=True)
+                return None
+
+            def list_connections(self, iid):
+                return []
+
+            def connection_usable(self, conn):
+                return True
+
+        monkeypatch.setattr(
+            gate,
+            "engine_state",
+            lambda store, inst, holds, workers, connection=None: gate.GateResult(
+                True, "", "", inst.id
+            ),
+        )
+        spec = dispatch.JobSpec(
+            source_key="repair:1",
+            target_key="repair:en",
+            lines=["hi"],
+            source_language="en",
+            target_language="en",
+            transform_mode=True,
+            system_prompt="Fix",
+        )
+
+        # Only google_translate exists: fail closed instead of leaking transform mode.
+        d_only_google = object.__new__(dispatch.Dispatcher)
+        d_only_google.store = FakeStore([google], (1, None))
+        d_only_google.holds = None
+        d_only_google._workers = SimpleNamespace()
+        with pytest.raises(dispatch.GateClosed) as exc:
+            d_only_google._plan(spec)
+        assert exc.value.cause == gate.NOT_CONFIGURED
+
+        # Pinned google_translate connection is rejected for transform mode.
+        spec_pinned = dispatch.JobSpec(
+            source_key="repair:1",
+            target_key="repair:en",
+            lines=["hi"],
+            source_language="en",
+            target_language="en",
+            transform_mode=True,
+            system_prompt="Fix",
+            pinned_connection_id=10,
+        )
+        with pytest.raises(dispatch.GateClosed, match="does not support AI transform"):
+            d_only_google._plan(spec_pinned)
+
+        # google_translate primary + ai_translator secondary: skips google and picks ai.
+        d_both = object.__new__(dispatch.Dispatcher)
+        d_both.store = FakeStore([google, ai], (1, None))
+        d_both.holds = None
+        d_both._workers = SimpleNamespace()
+        chain, _ = d_both._plan(spec)
+        assert [c.instance.plugin_id for c in chain] == ["ai_translator"]
+
+    def test_extract_maps_not_extractable_and_normalizes_alpha3(self, monkeypatch):
+        from provider_hub import host_ops
+        from provider_hub.runtime.errors import HostCallError
+        from subtitles.tools import embedded_extract
+
+        seen = {}
+        monkeypatch.setattr(
+            host_ops,
+            "resolve_media_target",
+            lambda t: SimpleNamespace(
+                media_type="source", item_id=1, arr_instance_id=None
+            ),
+        )
+
+        def fake_resolve(mt, mid, iid, lang, hi, forced):
+            seen["lang"] = lang
+            return SimpleNamespace(label="Spanish")
+
+        monkeypatch.setattr(embedded_extract, "resolve_track", fake_resolve)
+        monkeypatch.setattr(
+            embedded_extract,
+            "_extract_files",
+            lambda *a, **kw: (_ for _ in ()).throw(
+                embedded_extract.NotExtractable("no text track")
+            ),
+        )
+        with pytest.raises(HostCallError) as exc:
+            host_ops.host_subtitles_call(
+                {
+                    "op": "run_tool",
+                    "tool": "extract",
+                    "target": {"media_type": "source", "id": 1},
+                    "language": "spa",
+                },
+                timeout=10.0,
+            )
+        assert exc.value.code == "not_found"
+        assert seen["lang"] == "es"
+
+    def test_write_subtitle_atomically_preserves_existing_file_mode(
+        self, tmp_path, monkeypatch
+    ):
+        import contextlib
+        import os
+        import stat
+        from provider_hub import host_ops
+
+        srt = tmp_path / "movie.en.srt"
+        srt.write_bytes(b"old")
+        os.chmod(srt, 0o644)
+        monkeypatch.setattr(
+            host_ops,
+            "_find_indexed_subtitle",
+            lambda rt, ref: ({"path": str(srt), "language": "en"}, str(srt)),
+        )
+        monkeypatch.setattr(
+            "subtitles.tools.subsync_engines.subtitle_mutation",
+            lambda *a, **kw: contextlib.nullcontext(),
+        )
+        monkeypatch.setattr(
+            "subtitles.tools.embedded_extract.log_extracted", lambda *a, **kw: None
+        )
+        monkeypatch.setattr(
+            "subtitles.tools.embedded_extract.reindex", lambda *a, **kw: None
+        )
+        monkeypatch.setattr("utilities.post_processing.set_chmod", lambda **kw: None)
+        rt = SimpleNamespace(
+            media_type="source",
+            item_id=1,
+            series_id=None,
+            arr_instance_id=None,
+            video_path=str(tmp_path / "movie.mkv"),
+            db_path=str(tmp_path / "movie.mkv"),
+            source_context=SimpleNamespace(item_id=1),
+        )
+        dest, _ = host_ops._write_subtitle_atomically(
+            rt,
+            content=b"new",
+            language="en",
+            hi=False,
+            forced=False,
+            fmt="srt",
+            expected_file_version=None,
+            create_backup=False,
+        )
+        assert dest == str(srt)
+        assert srt.read_bytes() == b"new"
+        assert stat.S_IMODE(os.stat(srt).st_mode) == 0o644

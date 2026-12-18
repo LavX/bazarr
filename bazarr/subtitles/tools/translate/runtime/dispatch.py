@@ -622,6 +622,14 @@ class Dispatcher:
                 raise GateClosed(
                     gate_module.PICK_ENGINE_MISSING, gate_module.ENGINE_MISSING
                 )
+            if spec.transform_mode:
+                from provider_hub.capabilities import instance_supports_ai_transform
+
+                if not instance_supports_ai_transform(instance):
+                    raise GateClosed(
+                        "The selected engine does not support AI transform.",
+                        gate_module.NOT_CONFIGURED,
+                    )
             if store.list_connections(instance.id):
                 raise GateClosed(
                     gate_module.PICK_ENGINE_HAS_BACKENDS, gate_module.NOT_CONFIGURED
@@ -642,6 +650,14 @@ class Dispatcher:
                     "The back end that was picked no longer exists",
                     gate_module.ENGINE_MISSING,
                 )
+            if spec.transform_mode:
+                from provider_hub.capabilities import instance_supports_ai_transform
+
+                if not instance_supports_ai_transform(instance):
+                    raise GateClosed(
+                        "The selected back end does not support AI transform.",
+                        gate_module.NOT_CONFIGURED,
+                    )
             state = gate_module.engine_state(
                 store, instance, self.holds, self.workers, connection=connection
             )
@@ -653,6 +669,44 @@ class Dispatcher:
                     gate_module.NOT_CONFIGURED,
                 )
             return [_Choice(instance, connection)], notices
+        if spec.transform_mode:
+            from provider_hub.capabilities import instance_supports_ai_transform
+
+            engine_id, fallback_id = store.pointers()
+            seen: set[int] = set()
+            candidates = []
+            for iid in (engine_id, fallback_id):
+                if iid is None or iid in seen:
+                    continue
+                seen.add(iid)
+                inst = store.get_instance(iid, fresh=True)
+                if inst is not None:
+                    candidates.append(inst)
+            for inst in store.list_instances():
+                if inst.id not in seen:
+                    seen.add(inst.id)
+                    candidates.append(inst)
+            ai_chain: list[_Choice] = []
+            last_reason: str | None = None
+            last_cause = gate_module.NOT_CONFIGURED
+            for inst in candidates:
+                if not getattr(inst, "enabled", True):
+                    continue
+                if not instance_supports_ai_transform(inst):
+                    continue
+                state = gate_module.engine_state(store, inst, self.holds, self.workers)
+                if state.available:
+                    ai_chain.append(_Choice(inst))
+                else:
+                    last_reason = state.reason
+                    last_cause = state.cause or gate_module.NOT_CONFIGURED
+            if not ai_chain:
+                raise GateClosed(
+                    last_reason
+                    or "No enabled AI Subtitle Translator connection is configured.",
+                    last_cause,
+                )
+            return ai_chain, notices
         result = gate_module.evaluate(store, self.holds, self.workers)
         if not result.available:
             raise GateClosed(result.reason, result.cause)

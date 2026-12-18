@@ -47,6 +47,7 @@ HOST_MEDIA = "host.media.v1"
 HOST_SUBTITLES = "host.subtitles.v1"
 HOST_PLUGINS = "host.plugins.v1"
 HOST_JOBS = "host.jobs.v1"
+AI_TRANSFORM_BACKEND_CAPABILITY = "ai_translator.backend.v1"
 
 _SPILLOVER_INLINE_LIMIT = _sdk_spillover.SPILLOVER_INLINE_LIMIT
 _SPILLOVER_MAX_BYTES = _sdk_spillover.SPILLOVER_MAX_BYTES
@@ -256,15 +257,23 @@ def resolve(capability: str, installation, settings=None) -> Binding:
                         False,
                         f"Required parent plugin '{parent_id}' is not installed and enabled.",
                     )
-            from subtitles.tools.translate.availability import translation_available
+            from app.database import database
+            from subtitles.tools.translate.runtime.store import TranslatorStore
 
-            availability = translation_available()
-            if not availability.available:
+            store = TranslatorStore(database)
+            has_ai_conn = any(
+                bool(getattr(conn, "enabled", False))
+                for instance in store.list_instances()
+                if getattr(instance, "enabled", True)
+                and instance_supports_ai_transform(instance)
+                for conn in store.list_connections(instance.id)
+            )
+            if not has_ai_conn:
                 return Binding(
                     capability,
                     SOURCE_NONE,
                     False,
-                    str(availability.reason or "No translator backend is configured."),
+                    "No enabled AI Subtitle Translator connection is configured.",
                 )
             return Binding(capability, SOURCE_HOST, True)
         if capability in (HOST_MEDIA, HOST_SUBTITLES, HOST_JOBS):
@@ -1105,6 +1114,21 @@ def _write_spillover_json(call_temp_dir: Any, filename: str, data: Any) -> str:
         raise HostTranslationCallError(exc.code, str(exc)) from None
 
 
+def instance_supports_ai_transform(instance: Any) -> bool:
+    """True when the translator instance's active plugin declares ``ai_translator.backend.v1``."""
+    plugin_id = str(getattr(instance, "plugin_id", "") or "").strip()
+    if not plugin_id:
+        return False
+    row = live_row(plugin_id)
+    if row is None:
+        return False
+    provides = _manifest_of(row).get("provides")
+    return (
+        isinstance(provides, (list, tuple))
+        and AI_TRANSFORM_BACKEND_CAPABILITY in provides
+    )
+
+
 def host_ai_transform_call(
     payload: Any,
     timeout: float,
@@ -1143,6 +1167,8 @@ def host_ai_transform_call(
         for instance in store.list_instances():
             if not getattr(instance, "enabled", True):
                 continue
+            if not instance_supports_ai_transform(instance):
+                continue
             items.extend(
                 {
                     "id": str(conn.id),
@@ -1179,6 +1205,9 @@ def host_ai_transform_call(
         store = TranslatorStore(database)
         conn = store.get_connection(conn_id)
         if conn is None:
+            return {"models": []}
+        instance = store.get_instance(conn.instance_id)
+        if instance is None or not instance_supports_ai_transform(instance):
             return {"models": []}
         svc = TranslatorSettingsService(store, options_source=worker_options)
         saved = store.settings_of(conn)
@@ -1385,11 +1414,14 @@ def host_ai_transform_call(
             ) from exc
         except (DispatchFailed, GateClosed) as exc:
             err_reason = str(getattr(exc, "reason", "") or "").lower()
+            err_cause = str(getattr(exc, "cause", "") or "").lower()
             err_class = str(getattr(exc, "error_class", "") or "").lower()
             if err_reason == "unknown_model_pricing":
                 code = "unknown_model_pricing"
             elif "cap" in err_class or "cap" in err_reason:
                 code = "budget_exceeded"
+            elif err_cause in ("not_configured", "engine_missing"):
+                code = "unavailable"
             else:
                 code = "failed"
             raise HostTranslationCallError(code, scrub_text(str(exc))) from exc

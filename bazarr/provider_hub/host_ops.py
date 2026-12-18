@@ -127,6 +127,31 @@ def _parse_lang_tag(raw: Any) -> tuple[str, bool, bool]:
     return code, ("hi" in flags), ("forced" in flags)
 
 
+def _to_alpha2(raw: Any, default: str = "en") -> str:
+    """Normalize an alpha-2 or alpha-3 language tag (stripping flags) to alpha-2 when known."""
+    code, _, _ = _parse_lang_tag(raw)
+    if not code:
+        return default
+    if len(code) == 3:
+        try:
+            from languages.get_languages import alpha2_from_alpha3
+
+            converted = alpha2_from_alpha3(code)
+            if converted:
+                return str(converted).strip().lower()
+        except Exception:
+            pass
+        try:
+            from subzero.language import Language
+
+            alpha2 = getattr(Language(code), "alpha2", None)
+            if alpha2:
+                return str(alpha2).strip().lower()
+        except Exception:
+            pass
+    return code
+
+
 def _format_lang_tag(code: str, hi: bool, forced: bool) -> str:
     out = code.strip().lower()
     if hi:
@@ -1033,17 +1058,9 @@ def _write_subtitle_atomically(
             _backup_subtitle(destination)
         parent = os.path.dirname(destination) or "."
         os.makedirs(parent, exist_ok=True)
-        fd, tmp_path = tempfile.mkstemp(
-            prefix=".bazarr_plugin_", suffix=f".{ext}", dir=parent
-        )
-        try:
-            with os.fdopen(fd, "wb") as handle:
-                handle.write(content)
-            os.replace(tmp_path, destination)
-        except Exception:
-            with contextlib.suppress(OSError):
-                os.unlink(tmp_path)
-            raise
+        from subtitles.new_subtitle import write_bytes_atomically
+
+        write_bytes_atomically(destination, content, replace=True)
         with contextlib.suppress(Exception):
             set_chmod(subtitles_path=destination)
         return _serialize_version(regular_subtitle_version(destination))
@@ -1182,7 +1199,7 @@ def host_subtitles_call(
 
     if op == "write":
         raw = _decode_bytes(payload, call_temp_dir)
-        lang = str(payload.get("language") or "en")
+        lang = _to_alpha2(payload.get("language"), "en")
         hi = bool(payload.get("hi", False))
         forced = bool(payload.get("forced", False))
         fmt = str(payload.get("format") or "srt").lower()
@@ -1386,7 +1403,7 @@ def host_subtitles_call(
         fmt = str(payload.get("format") or "srt").lower()
         if fmt not in ALLOWED_FORMATS:
             fmt = "srt"
-        lang = str(payload.get("language") or "en")
+        lang = _to_alpha2(payload.get("language"), "en")
         with tempfile.TemporaryDirectory(prefix="bazarr_htool_") as stage:
             os.chmod(stage, 0o700)
             if tool in ("sync", "mods"):
@@ -1437,21 +1454,29 @@ def host_subtitles_call(
                 return {**_encode_bytes(out_bytes, call_temp_dir, tool), "format": fmt}
             if tool == "extract":
                 from subtitles.tools.embedded_extract import (
+                    ExtractionError,
+                    NotExtractable,
+                    TrackNotFound,
                     _extract_files,
                     resolve_track,
                 )
 
-                track = resolve_track(
-                    rt.media_type,
-                    rt.item_id,
-                    rt.arr_instance_id,
-                    lang,
-                    bool(payload.get("hi", False)),
-                    bool(payload.get("forced", False)),
-                )
-                exts, files = _extract_files(
-                    track, params.get("codec"), stage, text_only=True
-                )
+                try:
+                    track = resolve_track(
+                        rt.media_type,
+                        rt.item_id,
+                        rt.arr_instance_id,
+                        lang,
+                        bool(payload.get("hi", False)),
+                        bool(payload.get("forced", False)),
+                    )
+                    exts, files = _extract_files(
+                        track, params.get("codec"), stage, text_only=True
+                    )
+                except (NotExtractable, TrackNotFound) as exc:
+                    raise _err("not_found", str(exc)) from exc
+                except ExtractionError as exc:
+                    raise _err("invalid", str(exc)) from exc
                 if not files:
                     raise _err(
                         "not_found", "No matching embedded text track was extracted."
@@ -1465,8 +1490,14 @@ def host_subtitles_call(
                 }
             if tool == "ocr":
                 from languages.get_languages import alpha3_from_alpha2
-                from subtitles.tools.embedded_extract import resolve_track
+                from subtitles.tools.embedded_extract import (
+                    ExtractionError,
+                    NotExtractable,
+                    TrackNotFound,
+                    resolve_track,
+                )
                 from subtitles.tools.embedded_ocr import (
+                    OcrBusy,
                     bitmap_family,
                     ocr_codec,
                     ocr_engine,
@@ -1481,28 +1512,35 @@ def host_subtitles_call(
                     raise _err(
                         "unavailable", "OCR is not available on this installation."
                     )
-                track = resolve_track(
-                    rt.media_type,
-                    rt.item_id,
-                    rt.arr_instance_id,
-                    lang,
-                    bool(payload.get("hi", False)),
-                    bool(payload.get("forced", False)),
-                )
-                codec = ocr_codec(track, params.get("codec"))
-                alpha3 = alpha3_from_alpha2(track.language) or track.language
-                with one_run_at_a_time():
-                    index = ocr_stream(track, codec)
-                    canvas = subtitle_canvas(
-                        track.video_path, index, bitmap_family(codec)
+                try:
+                    track = resolve_track(
+                        rt.media_type,
+                        rt.item_id,
+                        rt.arr_instance_id,
+                        lang,
+                        bool(payload.get("hi", False)),
+                        bool(payload.get("forced", False)),
                     )
-                    res = run_ocr(
-                        track.video_path,
-                        index,
-                        alpha3,
-                        ocr_engine(),
-                        canvas_size=canvas,
-                    )
+                    codec = ocr_codec(track, params.get("codec"))
+                    alpha3 = alpha3_from_alpha2(track.language) or track.language
+                    with one_run_at_a_time():
+                        index = ocr_stream(track, codec)
+                        canvas = subtitle_canvas(
+                            track.video_path, index, bitmap_family(codec)
+                        )
+                        res = run_ocr(
+                            track.video_path,
+                            index,
+                            alpha3,
+                            ocr_engine(),
+                            canvas_size=canvas,
+                        )
+                except OcrBusy as exc:
+                    raise _err("rate_limited", str(exc)) from exc
+                except (NotExtractable, TrackNotFound) as exc:
+                    raise _err("not_found", str(exc)) from exc
+                except ExtractionError as exc:
+                    raise _err("invalid", str(exc)) from exc
                 return {
                     **_encode_bytes(res.srt.encode("utf-8"), call_temp_dir, "ocr"),
                     "format": "srt",
