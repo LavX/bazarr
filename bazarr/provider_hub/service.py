@@ -2689,9 +2689,9 @@ def refresh_catalog(
         # run it again: it fails with a conflict and the refresh is retried.
         result = mutate_state(refresh, retry_on_conflict=False)
         try:
-            from .registry import revoke_untrusted_host_calls
+            from .registry import revoke_inactive_host_calls
 
-            revoke_untrusted_host_calls()
+            revoke_inactive_host_calls()
         except Exception:
             logging.getLogger(__name__).exception(
                 "Provider Hub: could not revoke host capabilities after the refresh"

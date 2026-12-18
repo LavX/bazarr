@@ -141,20 +141,12 @@ def declared_capabilities(manifest) -> tuple[str, ...]:
     return tuple(sorted(found))
 
 
-def _trusted(installation) -> bool:
-    value = (
-        installation.get("trusted")
-        if isinstance(installation, dict)
-        else getattr(installation, "trusted", False)
-    )
-    return value is True
-
-
 def _eligible(capability: str, installation) -> bool:
     """Whether the host may hand this capability to the plugin at all.
 
     FlareSolverr fetches any address it is given and a captcha service spends the user's
-    balance, so neither goes to a plugin that merely has a field of the right name.
+    balance, so neither goes to a plugin that merely has a field of the right name. Any
+    installed plugin may use a host capability it explicitly declares in its manifest.
     """
     if capability == FLARESOLVERR:
         return endpoints.may_receive_flaresolverr(installation)
@@ -168,9 +160,7 @@ def _eligible(capability: str, installation) -> bool:
         HOST_PLUGINS,
         HOST_JOBS,
     ):
-        return _trusted(installation) and capability in declared_capabilities(
-            _manifest_of(installation)
-        )
+        return capability in declared_capabilities(_manifest_of(installation))
     return False
 
 
@@ -178,11 +168,16 @@ def resolve(capability: str, installation, settings=None) -> Binding:
     """Whether and how the host can supply ``capability`` to this plugin. Never raises."""
     try:
         if not _eligible(capability, installation):
+            reason = (
+                "This capability is not supported by the host."
+                if capability not in CAPABILITIES
+                else "This plugin does not declare this capability."
+            )
             return Binding(
                 capability,
                 SOURCE_NONE,
                 False,
-                "This capability is only offered to trusted plugins.",
+                reason,
             )
         if capability == FLARESOLVERR:
             # An address the user typed wins over a service Bazarr+ runs: detection and installs suggest, they never
@@ -444,6 +439,28 @@ def live_trust(provider_id) -> bool:
     is not trust."""
     row = live_row(provider_id)
     return row is not None and row.get("trusted") is True
+
+
+def live_active(provider_id) -> bool:
+    """Whether the installation is active and enabled right now, read from the stored record.
+
+    An unreadable, missing, revoked, blocked, removed, or disabled record returns False.
+    """
+    if not provider_id:
+        return False
+    row = live_row(provider_id)
+    if row is None:
+        return False
+    if row.get("state") is None and row.get("active_version") is None:
+        # Minimal in-memory installation record without slot fields.
+        return (
+            bool(row.get("enabled", True))
+            and not row.get("revoked")
+            and not row.get("blocked")
+        )
+    from .traits import is_installation_active_and_enabled
+
+    return is_installation_active_and_enabled(str(provider_id), row)
 
 
 _VALID_SOURCE_PRIORITIES = frozenset(
@@ -915,7 +932,7 @@ def host_translation_call(
     allowed: Callable[[], bool] | None = None,
     video_ownership: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Answer one ``host.translation.v1`` call from a trusted AutoTranslate worker."""
+    """Answer one ``host.translation.v1`` call from an active plugin worker."""
     if allowed is not None and not allowed():
         raise HostTranslationCallError(
             "denied", "This plugin may not use the translation service."
@@ -1410,9 +1427,9 @@ def host_call_handlers(
 ) -> dict[str, Callable[[dict, float, threading.Event], dict]]:
     """The functions that answer a worker's calls, for the ``call`` capabilities it may use.
 
-    Built when a worker is made, for a plugin that declares the capability and is trusted then. Each call
-    asks again, against the stored record, and is refused once the plugin has lost its trust; the solver
-    re-reads the settings as well, so a key the user changes applies to the next call.
+    Built when a worker is made, for a plugin that declares the capability. Each call asks again,
+    against the stored record, and is refused once the plugin is disabled, removed, blocked, or
+    revoked; the solver re-reads the settings as well, so a key the user changes applies to the next call.
     """
     handlers: dict[str, Callable[[dict, float, threading.Event], dict]] = {}
     provider_id = (
@@ -1421,42 +1438,24 @@ def host_call_handlers(
         else getattr(installation, "provider_id", None)
     )
 
-    def trusted_now() -> bool:
-        return live_trust(provider_id)
+    def active_now() -> bool:
+        return live_active(provider_id)
 
     if _eligible(HOST_CAPTCHA, installation):
         from . import captcha
 
         def solve(payload, timeout, cancelled):
-            return captcha.solve_call(payload, timeout, cancelled, allowed=trusted_now)
+            return captcha.solve_call(payload, timeout, cancelled, allowed=active_now)
 
         handlers[HOST_CAPTCHA] = solve
     if _eligible(HOST_TRANSLATION, installation):
 
         def translate(payload, timeout, cancelled):
             return host_translation_call(
-                payload, timeout, cancelled, allowed=trusted_now
+                payload, timeout, cancelled, allowed=active_now
             )
 
         handlers[HOST_TRANSLATION] = translate
-
-    def trusted_and_active_now() -> bool:
-        if not live_trust(provider_id):
-            return False
-        from .traits import is_installation_active_and_enabled
-
-        row = live_row(provider_id)
-        if row is None:
-            return False
-        if row.get("state") is None and row.get("active_version") is None:
-            # Minimal test/in-memory installation record without slot fields.
-            return (
-                bool(row.get("enabled", True))
-                and not row.get("revoked")
-                and not row.get("blocked")
-            )
-        return is_installation_active_and_enabled(str(provider_id or ""), row)
-
     if _eligible(HOST_AI_TRANSFORM, installation):
 
         def ai_transform(payload, timeout, cancelled):
@@ -1464,7 +1463,7 @@ def host_call_handlers(
                 payload,
                 timeout,
                 cancelled,
-                allowed=trusted_and_active_now,
+                allowed=active_now,
                 call_temp_dir=call_temp_dir,
                 on_progress=on_progress,
                 job_id=job_id,
@@ -1475,9 +1474,7 @@ def host_call_handlers(
         from . import host_ops
 
         handlers[HOST_MEDIA] = lambda payload, timeout, cancelled: (
-            host_ops.host_media_call(
-                payload, timeout, cancelled, allowed=trusted_and_active_now
-            )
+            host_ops.host_media_call(payload, timeout, cancelled, allowed=active_now)
         )
     if _eligible(HOST_SUBTITLES, installation):
         from . import host_ops
@@ -1487,7 +1484,7 @@ def host_call_handlers(
                 payload,
                 timeout,
                 cancelled,
-                allowed=trusted_and_active_now,
+                allowed=active_now,
                 caller_id=str(provider_id or "plugin"),
                 call_temp_dir=call_temp_dir,
                 on_progress=on_progress,
@@ -1502,7 +1499,7 @@ def host_call_handlers(
                 payload,
                 timeout,
                 cancelled,
-                allowed=trusted_and_active_now,
+                allowed=active_now,
                 caller_id=str(provider_id or "plugin"),
                 call_temp_dir=call_temp_dir,
                 job_id=job_id,
@@ -1516,7 +1513,7 @@ def host_call_handlers(
                 payload,
                 timeout,
                 cancelled,
-                allowed=trusted_and_active_now,
+                allowed=active_now,
                 caller_id=str(provider_id or "plugin"),
             )
         )

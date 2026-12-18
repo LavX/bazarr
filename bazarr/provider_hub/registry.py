@@ -125,13 +125,13 @@ _PROXY_OPERATIONS_ENDED = threading.Condition(_PROXY_LOCK)
 # Names each proxy instance as the holder of the leases its calls take, so a drained instance gives back exactly those.
 _LEASE_OWNERS = itertools.count(1)
 
-# The workers that hold a host capability, by provider id, so a withdrawn trust can take it back at once.
+# The workers that hold a host capability, by provider id, so deactivation or revocation can take it back at once.
 _HOST_CALL_CLIENTS: dict[str, "weakref.WeakSet"] = {}
 
 
-def revoke_untrusted_host_calls() -> None:
-    """Take the host capabilities back from every running worker whose plugin is no longer trusted."""
-    from .capabilities import live_trust
+def revoke_inactive_host_calls() -> None:
+    """Take the host capabilities back from every running worker whose plugin is no longer active."""
+    from .capabilities import live_active
 
     with _PROXY_LOCK:
         held = {
@@ -139,7 +139,7 @@ def revoke_untrusted_host_calls() -> None:
             for provider_id, clients in _HOST_CALL_CLIENTS.items()
         }
     for provider_id, clients in held.items():
-        if clients and not live_trust(provider_id):
+        if clients and not live_active(provider_id):
             for client in clients:
                 client.revoke_host_calls()
 
@@ -426,16 +426,15 @@ class HubProxyProvider(Provider):
         runner = Path(__file__).with_name("worker_runner.py")
         from types import SimpleNamespace
 
-        from .capabilities import host_call_handlers, live_trust
+        from .capabilities import host_call_handlers
 
-        # The grant follows the installation's live trust record.
+        # Host calls require manifest declaration and check live active state per call.
         host_calls = host_call_handlers(
             SimpleNamespace(
                 provider_id=self.provider_name,
                 manifest=getattr(
                     getattr(self.__class__, "manifest", None), "raw", None
                 ),
-                trusted=live_trust(self.provider_name),
             )
         )
         self.worker_client = ProviderWorkerClient(

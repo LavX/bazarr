@@ -931,17 +931,17 @@ def test_host_translation_handler_availability_discover_and_translate(
     video_path.write_bytes(b"video")
     srt_path = _write_srt(tmp_path / "Show.S01E02.en.srt", ENGLISH_SRT)
 
-    trust_state = {"trusted": True}
+    active_state = {"active": True}
     monkeypatch.setattr(
         capabilities,
-        "live_trust",
-        lambda pid: pid == "autotranslate" and trust_state["trusted"],
+        "live_active",
+        lambda pid: pid == "autotranslate" and active_state["active"],
     )
 
     installation = SimpleNamespace(
         provider_id="autotranslate",
         manifest={"host_translation": True},
-        trusted=True,
+        trusted=False,
     )
     handler = capabilities.host_call_handlers(installation)[
         capabilities.HOST_TRANSLATION
@@ -1067,8 +1067,8 @@ def test_host_translation_handler_availability_discover_and_translate(
     )
     assert empty_res == {"empty": True}
 
-    # 5. Mid-session trust withdrawal denies subsequent calls
-    trust_state["trusted"] = False
+    # 5. Mid-session deactivation denies subsequent calls
+    active_state["active"] = False
     with pytest.raises(capabilities.HostTranslationCallError) as exc_info:
         handler({"op": "availability"}, 10.0, threading.Event())
     assert exc_info.value.code == "denied"
@@ -1081,11 +1081,11 @@ def test_host_translation_handler_rejects_invalid_paths_and_inputs(
     import pytest
     from provider_hub import capabilities
 
-    monkeypatch.setattr(capabilities, "live_trust", lambda pid: pid == "autotranslate")
+    monkeypatch.setattr(capabilities, "live_active", lambda pid: pid == "autotranslate")
     installation = SimpleNamespace(
         provider_id="autotranslate",
         manifest={"requires": ["host.translation.v1"]},
-        trusted=True,
+        trusted=False,
     )
     handler = capabilities.host_call_handlers(installation)[
         capabilities.HOST_TRANSLATION

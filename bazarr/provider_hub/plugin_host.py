@@ -1500,7 +1500,6 @@ def call_plugin(
                 {
                     "provider_id": plugin_id,
                     "manifest": resolved.manifest,
-                    "trusted": hub_capabilities.live_trust(plugin_id),
                 },
                 call_temp_dir=temp_dir,
                 on_progress=on_progress,

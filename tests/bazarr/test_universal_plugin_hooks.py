@@ -726,14 +726,13 @@ class TestEventsAndHostOps:
         ]
 
     def test_host_plugins_call_guards_recursion_and_video_path(self, monkeypatch):
-        from provider_hub import capabilities, host_ops, plugin_host
+        from provider_hub import host_ops, plugin_host
         from provider_hub.runtime.errors import HostCallError
 
         row = _make_live_row("target_p", "workflow", kind_api="bazarr.workflow.v1")
         monkeypatch.setattr(
             plugin_host, "installation", lambda pid: row if pid == "target_p" else None
         )
-        monkeypatch.setattr(capabilities, "live_trust", lambda pid: True)
         monkeypatch.setattr(
             host_ops, "is_installation_active_and_enabled", lambda pid, r: r is not None
         )
@@ -1587,7 +1586,7 @@ class TestReviewRegressions:
     def test_b6_content_file_rejected_without_temp_dir_and_staged_in_call_plugin(
         self, tmp_path, monkeypatch
     ):
-        from provider_hub import capabilities, host_ops, plugin_host
+        from provider_hub import host_ops, plugin_host
         from provider_hub.runtime.errors import HostCallError
 
         monkeypatch.setattr(
@@ -1600,7 +1599,6 @@ class TestReviewRegressions:
         monkeypatch.setattr(
             host_ops, "is_installation_active_and_enabled", lambda pid, r: True
         )
-        monkeypatch.setattr(capabilities, "live_trust", lambda pid: True)
         with pytest.raises(HostCallError) as exc:
             host_ops.host_plugins_call(
                 {
@@ -1786,7 +1784,6 @@ class TestReviewRegressions:
         monkeypatch.setattr(
             host_ops, "is_installation_active_and_enabled", lambda pid, r: True
         )
-        monkeypatch.setattr(capabilities, "live_trust", lambda pid: True)
         with capabilities.host_search_context(pinned_workflow_id="shared"):
             res = host_ops.host_plugins_call(
                 {
@@ -1979,7 +1976,9 @@ class TestReviewRegressions:
         monkeypatch.setattr(
             plugin_host,
             "installation",
-            lambda pid: _make_live_row(pid, "workflow", kind_api="bazarr.workflow.v1"),
+            lambda pid: _make_live_row(
+                pid, "workflow", kind_api="bazarr.workflow.v1", trusted=False
+            ),
         )
         monkeypatch.setattr(
             plugin_host, "context", lambda pid: SimpleNamespace(page=None)
@@ -1988,7 +1987,7 @@ class TestReviewRegressions:
         monkeypatch.setattr(
             host_ops, "is_installation_active_and_enabled", lambda pid, r: True
         )
-        monkeypatch.setattr(capabilities, "live_trust", lambda pid: True)
+        monkeypatch.setattr(capabilities, "live_trust", lambda pid: False)
         monkeypatch.setattr(
             plugin_host, "call_plugin", lambda *a, **kw: {"content_b64": big_b64}
         )
@@ -2108,7 +2107,6 @@ class TestReviewRegressions:
         monkeypatch.setattr(
             host_ops, "is_installation_active_and_enabled", lambda pid, r: True
         )
-        monkeypatch.setattr(capabilities, "live_trust", lambda pid: True)
         monkeypatch.setattr(
             plugin_host,
             "call_plugin",

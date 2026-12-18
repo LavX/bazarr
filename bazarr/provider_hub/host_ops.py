@@ -1725,8 +1725,6 @@ def host_plugins_call(
         row = plugin_host.installation(target_plugin)
         if not is_installation_active_and_enabled(target_plugin, row):
             raise _err("not_found", f"Plugin '{target_plugin}' is not active.")
-        if not hub_caps.live_trust(target_plugin):
-            raise _err("denied", f"Plugin '{target_plugin}' is not trusted.")
         kind = get_kind(kind_of(row))
         public_ops = getattr(kind, "public_ops", frozenset())
         if target_op not in public_ops:
