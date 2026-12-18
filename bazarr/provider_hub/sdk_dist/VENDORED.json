@@ -9,7 +9,7 @@
     "_protocol/worker_channel.py": "233f09dc429e69394da293172cbbe0c23942f1219fb1cbb502b459b19105ecdf",
     "_result.py": "30c95fa05abc56a814a4d93fce97f9c6f272fb4b191f5b3e5f37d25d37c4895c",
     "_scrub.py": "d3ae70c646edefc016728c12ab88923bbca681d310ac7fc2e92009f7240bb757",
-    "cli.py": "bf1a9f1e22876a915081d41d7d6236f03d27315b30f19042ae28d6e78a2390de",
+    "cli.py": "df3924084b7518f06fd53c946ef89d3feb46223a950b51f50ea506f0c07346c4",
     "context.py": "dadcd863234613e8f10c39a6602d9f00280a4338281b03609469ca45eb5315fe",
     "contributions.py": "fc09f8283b8a773cea60deb91548e0e575efa8899eee23037975187154e18bac",
     "errors.py": "6c0e1573c04972c33b059a32e67174b695cc17fb398bd0a9c4f20069671e1b10",
@@ -18,7 +18,7 @@
     "fs.py": "a12f89733a1446e334ece18ff30f75a0ed19f60c4c45a984db54c49f7c3b3e26",
     "host.py": "63b3d2d2ae8c9325ac207855e26b171cd49e35cd1c8ba05fc995ae77711817c2",
     "kinds.py": "a6f9d16c3c8c2b88d8e77c3c2ce3002dccbb97692f6018d554ddf2ade8fcc55b",
-    "manifest_schema.py": "bab9c5435f67b699b4b468656c506feee7dfde3f097ade646e7521a590207c5a",
+    "manifest_schema.py": "2817ca738667165ee672b2a72dae8e8a6771be2cd3f9aec5d6e27bdff0938c27",
     "post_processor/__init__.py": "479698d202b7eaf8751ae574786a228a2af6aad24c91b0d18c85fe78c7e5a47e",
     "post_processor/v1.py": "4573268eb1803c271f7540ea104872220d95c704908c21a64676b47bd0f73281",
     "protocol.py": "be0480366543156bc52f7586fb30d5a90c1838533fd37786a1780d86a51c6ab7",
@@ -36,12 +36,12 @@
     "translator/__init__.py": "421ef78a4384852dee8a5116ca50ff769108db41853a1967bf7d8825836b00cd",
     "translator/v1.py": "52dce6340e70521dfd2e5cdaf2b3e8530298d1df356027e0fad6a7d05878ebe7",
     "ui/bazarr-ui-bridge.v1.d.ts": "ca8ae691c13a916417ea975a748b75e780e4a417729129a665961e7e1fac8962",
-    "ui/bazarr-ui-bridge.v1.js": "0a3e3fe4855644cc9cac10cfac620f41569a0961c2f8767cdcba3a15005993e2",
+    "ui/bazarr-ui-bridge.v1.js": "9ccaac1eda9cddfce53789e88a0df833251e37f79c768710e399fd225c5ad684",
     "workflow/__init__.py": "85fb87a906244d8264c5b98ca16fba338657fac513fbb11b2fdc490dfad0369b",
     "workflow/v1.py": "ce36ad4a51ac5e371b162c79f7f1d7a9d150b992ced417a41b4bac69c8e66268"
   },
   "package": "bazarr_plugin_sdk",
-  "source_commit": "2cbb95dc3448393939bbaccb428ae8a6d7bbf07f",
+  "source_commit": "a9f5eb31daf4f7187d25d842a0fc74fedc31f809",
   "tag": null,
   "version": "0.3.0"
 }

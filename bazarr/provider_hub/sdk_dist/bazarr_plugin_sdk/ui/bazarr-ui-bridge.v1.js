@@ -147,7 +147,12 @@
     return err;
   }
 
+  let activeConnectPromise = null;
+
   function connect(opts) {
+    if (activeConnectPromise !== null) {
+      return activeConnectPromise;
+    }
     const options = isPlainObject(opts) ? opts : {};
     const targetOrigin = typeof options.targetOrigin === "string" && options.targetOrigin
       ? options.targetOrigin
@@ -183,6 +188,7 @@
       resolveInit = resolve;
       rejectInit = reject;
     });
+    activeConnectPromise = readyPromise;
 
     function post(message) {
       if (destroyed) {
@@ -421,6 +427,9 @@
         destroy() {
           if (destroyed) return;
           destroyed = true;
+          if (activeConnectPromise === readyPromise) {
+            activeConnectPromise = null;
+          }
           if (initTimer !== null) {
             global.clearTimeout(initTimer);
             initTimer = null;
@@ -570,6 +579,9 @@
     initTimer = global.setTimeout(() => {
       if (!initialized && !destroyed) {
         destroyed = true;
+        if (activeConnectPromise === readyPromise) {
+          activeConnectPromise = null;
+        }
         global.removeEventListener("message", onMessage);
         if (rejectInit) {
           rejectInit(makeRpcError("Timed out waiting for host bazarr:plugin-ui-init handshake.", "timeout"));

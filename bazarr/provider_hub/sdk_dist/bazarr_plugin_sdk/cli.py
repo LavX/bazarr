@@ -49,6 +49,7 @@ from .manifest_schema import (
     find_manifest_path,
     generate_plugin_json_schema,
     load_plugin_json_schema,
+    parse_schema_version,
     read_manifest,
     refresh_manifest_hashes,
     validate_baked_wheels,
@@ -1641,7 +1642,7 @@ def _snapshot_plugin_dir(
 ) -> dict[str, tuple[int, int, str]]:
     manifest_path = find_manifest_path(root)
     manifest = read_manifest(manifest_path)
-    schema_version = int(manifest.get("schema_version", SCHEMA_VERSION_PLUGIN))
+    schema_version = parse_schema_version(manifest.get("schema_version"))
     rel_files = [manifest_path.name, *discover_bundle_files(root, schema_version=schema_version)]
     snap: dict[str, tuple[int, int, str]] = {}
     for rel in sorted(set(rel_files)):

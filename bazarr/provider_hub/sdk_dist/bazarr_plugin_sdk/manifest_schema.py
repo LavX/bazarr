@@ -768,6 +768,17 @@ def discover_bundle_files(
     return sorted(files)
 
 
+def parse_schema_version(value: Any) -> int:
+    """Return validated ``schema_version`` (1 or 2), rejecting booleans and other types."""
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, int)
+        or value not in (SCHEMA_VERSION_PROVIDER, SCHEMA_VERSION_PLUGIN)
+    ):
+        raise ManifestValidationError("schema_version must be 1 or 2")
+    return value
+
+
 def compute_manifest_hashes(
     manifest: Mapping[str, Any],
     root: str | os.PathLike[str],
@@ -779,8 +790,12 @@ def compute_manifest_hashes(
     version = schema_version
     if version is None:
         raw_version = manifest.get("schema_version")
-        if raw_version in (SCHEMA_VERSION_PROVIDER, SCHEMA_VERSION_PLUGIN):
-            version = int(raw_version)
+        if (
+            not isinstance(raw_version, bool)
+            and isinstance(raw_version, int)
+            and raw_version in (SCHEMA_VERSION_PROVIDER, SCHEMA_VERSION_PLUGIN)
+        ):
+            version = raw_version
         else:
             version = SCHEMA_VERSION_PLUGIN
     rel_files = discover_bundle_files(root_path, schema_version=version)
@@ -798,9 +813,7 @@ def refresh_manifest_hashes(
     root = Path(directory).resolve()
     manifest_path = find_manifest_path(root)
     manifest = read_manifest(manifest_path)
-    schema_version = manifest.get("schema_version")
-    if schema_version not in (SCHEMA_VERSION_PROVIDER, SCHEMA_VERSION_PLUGIN):
-        raise ManifestValidationError("schema_version must be 1 or 2")
+    schema_version = parse_schema_version(manifest.get("schema_version"))
     files, digest = compute_manifest_hashes(manifest, root, schema_version=schema_version)
     updated = dict(manifest)
     updated["files"] = files
@@ -2259,6 +2272,7 @@ _PEP440_RE = re.compile(
     r"(?:\+(?P<local>[a-z0-9]+(?:[-_.][a-z0-9]+)*))?\Z",
     re.IGNORECASE,
 )
+_PEP508_IDENT_RE = re.compile(r"\A[A-Za-z0-9](?:[A-Za-z0-9_.-]*[A-Za-z0-9])?\Z")
 _PEP508_REQ_RE = re.compile(
     r"\A(?P<name>[A-Za-z0-9](?:[A-Za-z0-9_.-]*[A-Za-z0-9])?)"
     r"(?:\s*\[(?P<extras>[^\[\]]*)\])?"
@@ -2364,7 +2378,65 @@ def _prefix_match(candidate: _ParsedVersion, target: _ParsedVersion) -> bool:
     return padded[:n] == target.release
 
 
+def _validate_specifier_clause(op: str, rhs_str: str, where: str) -> None:
+    if op == "===":
+        if not rhs_str or any(ch.isspace() for ch in rhs_str):
+            raise ManifestValidationError(f"{where} has invalid version specifier {op}{rhs_str!r}")
+        return
+    if op in ("==", "!=") and rhs_str.endswith(".*"):
+        prefix = rhs_str[:-2]
+        if not prefix or prefix != prefix.strip():
+            raise ManifestValidationError(f"{where} has invalid version specifier {op}{rhs_str!r}")
+        target = _parse_pep440(prefix)
+        if (
+            target is None
+            or target.pre is not None
+            or target.post is not None
+            or target.dev is not None
+            or target.local
+        ):
+            raise ManifestValidationError(f"{where} has invalid version specifier {op}{rhs_str!r}")
+        return
+    target = _parse_pep440(rhs_str)
+    if target is None:
+        raise ManifestValidationError(f"{where} has invalid version specifier {op}{rhs_str!r}")
+    if op == "~=" and (target.local or len(target.release) < 2):
+        raise ManifestValidationError(
+            f"{where} compatible release {op}{rhs_str!r} needs at least two segments and no local label"
+        )
+    if op in ("<=", ">=", "<", ">") and target.local:
+        raise ManifestValidationError(f"{where} ordering specifier {op}{rhs_str!r} cannot include a local version")
+    if op not in ("==", "!=", "<=", ">=", "<", ">", "~="):
+        raise ManifestValidationError(f"{where} has unsupported specifier operator {op!r}")
+
+
+def _parse_specifier(specifier: str, where: str) -> tuple[tuple[str, str], ...]:
+    cleaned = specifier.strip()
+    if len(cleaned) > MAX_REQUIRES_DIST_LINE_LEN:
+        raise ManifestValidationError(f"{where} has overly long version specifier")
+    if cleaned.startswith("(") and cleaned.endswith(")"):
+        cleaned = cleaned[1:-1].strip()
+    if not cleaned:
+        return ()
+    parts = cleaned.split(",")
+    if parts and not parts[-1].strip() and len(parts) > 1:
+        parts = parts[:-1]
+    clauses: list[tuple[str, str]] = []
+    for raw_clause in parts:
+        clause = raw_clause.strip()
+        if not clause or len(clause) > _MAX_VERSION_LEN + 8:
+            raise ManifestValidationError(f"{where} has invalid version specifier {_preview_text(specifier)}")
+        match = _SPEC_CLAUSE_RE.match(clause)
+        if match is None:
+            raise ManifestValidationError(f"{where} has invalid version specifier {_preview_text(specifier)}")
+        op, rhs = match.group(1), match.group(2)
+        _validate_specifier_clause(op, rhs, where)
+        clauses.append((op, rhs))
+    return tuple(clauses)
+
+
 def _version_matches_clause(candidate_str: str, op: str, rhs_str: str, where: str) -> bool:
+    _validate_specifier_clause(op, rhs_str, where)
     if op == "===":
         return candidate_str.strip().lower() == rhs_str.strip().lower()
     cand = _parse_pep440(candidate_str)
@@ -2372,18 +2444,12 @@ def _version_matches_clause(candidate_str: str, op: str, rhs_str: str, where: st
         raise ManifestValidationError(f"{where} has invalid version {candidate_str!r}")
     if op in ("==", "!=") and rhs_str.endswith(".*"):
         target = _parse_pep440(rhs_str[:-2])
-        if target is None or target.local:
-            raise ManifestValidationError(f"{where} has invalid version specifier {op}{rhs_str!r}")
+        assert target is not None
         matched = _prefix_match(cand, target)
         return matched if op == "==" else not matched
     target = _parse_pep440(rhs_str)
-    if target is None:
-        raise ManifestValidationError(f"{where} has invalid version specifier {op}{rhs_str!r}")
+    assert target is not None
     if op == "~=":
-        if target.local or len(target.release) < 2:
-            raise ManifestValidationError(
-                f"{where} compatible release {op}{rhs_str!r} needs at least two segments and no local label"
-            )
         prefix_target = _ParsedVersion(
             raw=rhs_str,
             epoch=target.epoch,
@@ -2396,8 +2462,6 @@ def _version_matches_clause(candidate_str: str, op: str, rhs_str: str, where: st
             local=(),
         )
         return cand.key_no_local >= target.key_no_local and _prefix_match(cand, prefix_target)
-    if op in ("<=", ">=", "<", ">") and target.local:
-        raise ManifestValidationError(f"{where} ordering specifier {op}{rhs_str!r} cannot include a local version")
     if op == "==":
         return (cand.full_key == target.full_key) if target.local else (cand.key_no_local == target.key_no_local)
     if op == "!=":
@@ -2414,33 +2478,17 @@ def _version_matches_clause(candidate_str: str, op: str, rhs_str: str, where: st
         bound_pre_key = (-1, "", 0) if target.post is None else target.key_no_local[2]
         upper_bound = (target.epoch, target.trimmed, bound_pre_key, target.key_no_local[3], (0, 0))
         return cand.key_no_local < upper_bound
-    if op == ">":
-        # PEP 440 exclusive ordered comparison: >V excludes V, V+local, and any
-        # post-release of V (including V.postN.devM) when V has no post or dev label.
-        if target.dev is not None or target.post is not None:
-            return cand.key_no_local > target.key_no_local
-        return cand.key_no_local[:3] > target.key_no_local[:3]
-    raise ManifestValidationError(f"{where} has unsupported specifier operator {op!r}")
+    # op == ">": excludes V, V+local, and any post-release of V (including
+    # V.postN.devM) when V has no post or dev label.
+    if target.dev is not None or target.post is not None:
+        return cand.key_no_local > target.key_no_local
+    return cand.key_no_local[:3] > target.key_no_local[:3]
 
 
 def _version_matches_specifier(candidate_str: str, specifier: str, where: str) -> bool:
-    cleaned = specifier.strip()
-    if len(cleaned) > MAX_REQUIRES_DIST_LINE_LEN:
-        raise ManifestValidationError(f"{where} has overly long version specifier")
-    if cleaned.startswith("(") and cleaned.endswith(")"):
-        cleaned = cleaned[1:-1].strip()
-    if not cleaned:
-        return True
-    for raw_clause in cleaned.split(","):
-        clause = raw_clause.strip()
-        if not clause:
-            continue
-        if len(clause) > _MAX_VERSION_LEN + 8:
-            raise ManifestValidationError(f"{where} has invalid version specifier {_preview_text(specifier)}")
-        match = _SPEC_CLAUSE_RE.match(clause)
-        if match is None:
-            raise ManifestValidationError(f"{where} has invalid version specifier {_preview_text(specifier)}")
-        if not _version_matches_clause(candidate_str, match.group(1), match.group(2), where):
+    clauses = _parse_specifier(specifier, where)
+    for op, rhs in clauses:
+        if not _version_matches_clause(candidate_str, op, rhs, where):
             return False
     return True
 
@@ -2471,7 +2519,25 @@ def _marker_environment(extra: str) -> dict[str, str]:
     }
 
 
-def _evaluate_marker(marker: str, extra: str, where: str) -> bool:
+_MARKER_ENV_KEYS = frozenset(
+    {
+        "os_name",
+        "sys_platform",
+        "platform_machine",
+        "platform_python_implementation",
+        "platform_release",
+        "platform_system",
+        "platform_version",
+        "python_version",
+        "python_full_version",
+        "implementation_name",
+        "implementation_version",
+        "extra",
+    }
+)
+
+
+def _tokenize_marker(marker: str, where: str) -> list[tuple[str, str]]:
     if len(marker) > MAX_REQUIRES_DIST_LINE_LEN:
         raise ManifestValidationError(f"{where} has a marker exceeding {MAX_REQUIRES_DIST_LINE_LEN} characters")
     tokens: list[tuple[str, str]] = []
@@ -2493,6 +2559,71 @@ def _evaluate_marker(marker: str, extra: str, where: str) -> bool:
             raise ManifestValidationError(f"{where} has a marker exceeding {MAX_MARKER_TOKENS} tokens")
         tokens.append((kind, val))
         pos = match.end()
+    return tokens
+
+
+def _validate_marker_syntax(marker: str, where: str) -> None:
+    tokens = _tokenize_marker(marker, where)
+    idx = 0
+    depth = 0
+
+    def parse_or() -> None:
+        nonlocal idx
+        parse_and()
+        while idx < len(tokens) and tokens[idx] == ("logic", "or"):
+            idx += 1
+            parse_and()
+
+    def parse_and() -> None:
+        nonlocal idx
+        parse_atom()
+        while idx < len(tokens) and tokens[idx] == ("logic", "and"):
+            idx += 1
+            parse_atom()
+
+    def parse_value() -> None:
+        nonlocal idx
+        if idx >= len(tokens):
+            raise ManifestValidationError(f"{where} has an incomplete marker: {_preview_text(marker)}")
+        kind, val = tokens[idx]
+        idx += 1
+        if kind == "str":
+            return
+        if kind == "ident" and val in _MARKER_ENV_KEYS:
+            return
+        raise ManifestValidationError(f"{where} has an unsupported marker term {val!r} in {_preview_text(marker)}")
+
+    def parse_atom() -> None:
+        nonlocal idx, depth
+        if idx < len(tokens) and tokens[idx][0] == "lparen":
+            depth += 1
+            if depth > MAX_MARKER_DEPTH:
+                raise ManifestValidationError(f"{where} has a marker exceeding nesting depth {MAX_MARKER_DEPTH}")
+            idx += 1
+            try:
+                parse_or()
+            finally:
+                depth -= 1
+            if idx >= len(tokens) or tokens[idx][0] != "rparen":
+                raise ManifestValidationError(f"{where} has an unmatched '(' in marker {_preview_text(marker)}")
+            idx += 1
+            return
+        parse_value()
+        if idx >= len(tokens) or tokens[idx][0] != "op":
+            raise ManifestValidationError(f"{where} expects a comparison operator in marker {_preview_text(marker)}")
+        idx += 1
+        parse_value()
+
+    try:
+        parse_or()
+    except RecursionError as exc:
+        raise ManifestValidationError(f"{where} has a marker exceeding nesting depth {MAX_MARKER_DEPTH}") from exc
+    if idx != len(tokens):
+        raise ManifestValidationError(f"{where} has trailing tokens in marker {_preview_text(marker)}")
+
+
+def _evaluate_marker(marker: str, extra: str, where: str) -> bool:
+    tokens = _tokenize_marker(marker, where)
 
     env = _marker_environment(extra)
     idx = 0
@@ -2595,13 +2726,16 @@ class _ParsedRequirement:
 
 
 def _parse_requires_dist(line: str, path: str) -> _ParsedRequirement:
+    where = f"{path} requirement {_preview_text(line)}"
     if len(line) > MAX_REQUIRES_DIST_LINE_LEN:
         raise ManifestValidationError(
             f"{path} has a Requires-Dist line exceeding {MAX_REQUIRES_DIST_LINE_LEN} characters: {_preview_text(line)}"
         )
     if ";" in line:
         req_part, marker_part = line.split(";", 1)
-        marker = marker_part.strip() or None
+        marker = marker_part.strip()
+        if not marker:
+            raise ManifestValidationError(f"{path} asks for {_preview_text(line)}, which has an empty marker")
     else:
         req_part = line
         marker = None
@@ -2609,8 +2743,14 @@ def _parse_requires_dist(line: str, path: str) -> _ParsedRequirement:
     if match is None:
         raise ManifestValidationError(f"{path} asks for {_preview_text(line)}, which is not a valid requirement")
     name = match.group("name")
-    raw_extras = match.group("extras") or ""
-    raw_extra_items = [item.strip() for item in raw_extras.split(",") if item.strip()]
+    raw_extras_group = match.group("extras")
+    raw_extra_items: list[str] = []
+    if raw_extras_group is not None and raw_extras_group.strip():
+        for raw_item in raw_extras_group.split(","):
+            item = raw_item.strip()
+            if not item or not _PEP508_IDENT_RE.match(item):
+                raise ManifestValidationError(f"{path} asks for {_preview_text(line)}, which has malformed extras")
+            raw_extra_items.append(item)
     if len(raw_extra_items) > MAX_EXTRAS:
         raise ManifestValidationError(f"{path} asks for {name} with more than {MAX_EXTRAS} extras")
     extras = tuple(normalize_package_name(item) for item in raw_extra_items)
@@ -2620,6 +2760,12 @@ def _parse_requires_dist(line: str, path: str) -> _ParsedRequirement:
     if rest.startswith("@"):
         url = rest[1:].strip()
         raise ManifestValidationError(f"{path} asks for {name} from a URL ({url}), which is not allowed")
+    # Validate every specifier clause and marker syntax upfront, before marker
+    # applicability is evaluated.
+    if rest:
+        _parse_specifier(rest, where)
+    if marker is not None:
+        _validate_marker_syntax(marker, where)
     return _ParsedRequirement(
         raw=line,
         name=name,
@@ -3690,6 +3836,7 @@ __all__ = [
     "generate_plugin_json_schema",
     "load_plugin_json_schema",
     "normalize_package_name",
+    "parse_schema_version",
     "parse_wheel_filename",
     "read_manifest",
     "refresh_manifest_hashes",
