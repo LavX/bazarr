@@ -114,7 +114,7 @@ $tones: (
   color: var(--bz-text-tertiary);
 }
 
-/* Banner alert - 3px left accent + 10% tinted bg, 12px radius */
+/* Banner alert: 10% tinted bg, uniform border, 12px radius */
 .banner {
   display: flex;
   align-items: flex-start;
@@ -126,22 +126,10 @@ $tones: (
   margin-bottom: 16px;
 }
 
-.banner::before {
-  content: "";
-  position: absolute;
-  left: 0;
-  top: 0;
-  bottom: 0;
-  width: 3px;
-}
-
 @each $name, $color in $tones {
   .banner.banner-#{$name} {
     background: color-mix(in srgb, #{$color} 10%, transparent);
     border: 1px solid color-mix(in srgb, #{$color} 22%, transparent);
-  }
-  .banner.banner-#{$name}::before {
-    background: #{$color};
   }
   .banner.banner-#{$name} .bannerIcon {
     color: #{$color};
@@ -396,7 +384,11 @@ $tones: (
 }
 
 .activityRow.activityRowFailed {
-  box-shadow: inset 2px 0 0 0 var(--bz-stat-failed);
+  background: color-mix(in srgb, var(--bz-stat-failed) 7%, transparent);
+}
+
+.activityRow.activityRowFailed:hover {
+  background: color-mix(in srgb, var(--bz-stat-failed) 12%, transparent);
 }
 
 .activityRowIcon {
