@@ -1115,7 +1115,7 @@ class Dispatcher:
                 and float(prices[1]) == 0.0
             )
 
-        if budget_tight:
+        if budget_tight and candidates:
             # Nothing can be reserved. A call whose worst-case charge is 0 still fits, so a free connection runs
             # and a priced one is skipped. A model override that differs from the connection model is not assumed
             # free unless pricing is explicitly resolved as (0, 0).
@@ -1179,7 +1179,7 @@ class Dispatcher:
                     skip_connection_id=None if connection is None else connection.id,
                     transform_mode=bool(spec.transform_mode),
                 )
-                if budget_tight:
+                if budget_tight and next_candidates:
                     free = [
                         item for item in next_candidates if _fits_tight_budget(item)
                     ]
@@ -1326,6 +1326,11 @@ class Dispatcher:
             return [choice.pinned]
         connections = store.list_connections(instance.id)
         if not connections:
+            if transform_mode:
+                from provider_hub.capabilities import connection_supports_ai_transform
+
+                if not connection_supports_ai_transform(instance):
+                    return []
             return [None]
         if start_connection_id is not None:
             self.windows.clear_connection(start_connection_id)
@@ -1416,26 +1421,38 @@ class Dispatcher:
 
     # ------------------------------------------------------------------------------------------- attempt
     def _secrets(self, instance, connection, info, serving) -> dict[str, str]:
-        """The stored secrets this attempt may carry: the engine's and the connection's, each only to the
-        destinations it was entered for. The connection's win a name they share."""
+        """The stored secrets this attempt may carry, each only to the destinations it was entered for.
+
+        Separately served extension connections (``serving_plugin_id != instance.plugin_id``) receive
+        only the connection's own secrets and never inherit parent-engine secrets.
+        """
+        from .settings_service import serving_plugin_id
+
         store = self.store
+        parent_pid = serving_plugin_id(instance) or serving_plugin_id(info)
+        effective_pid = serving_plugin_id(instance, connection) or serving_plugin_id(
+            info, connection
+        )
+        include_engine_secrets = effective_pid == parent_pid
         try:
-            engine_schema = schema_for_engine(info.manifest)
-            engine_destinations = effective_destinations(
-                engine_schema, store.settings_of(instance)
-            )
-            self._refuse_stale(
-                (INSTANCE, instance.id),
-                engine_destinations,
-                engine_schema.secret_fields,
-            )
-            granted = dict(
-                store.secrets_for_request(
+            granted: dict[str, str] = {}
+            if include_engine_secrets:
+                engine_schema = schema_for_engine(info.manifest)
+                engine_destinations = effective_destinations(
+                    engine_schema, store.settings_of(instance)
+                )
+                self._refuse_stale(
                     (INSTANCE, instance.id),
                     engine_destinations,
-                    fields=engine_schema.secret_fields,
+                    engine_schema.secret_fields,
                 )
-            )
+                granted.update(
+                    store.secrets_for_request(
+                        (INSTANCE, instance.id),
+                        engine_destinations,
+                        fields=engine_schema.secret_fields,
+                    )
+                )
             if connection is not None:
                 schema = schema_for_backend(serving.manifest, connection.backend_type)
                 destinations = effective_destinations(
@@ -1456,7 +1473,7 @@ class Dispatcher:
         except Exception:
             logger.warning(
                 "The manifest of translator %s could not be read for a request",
-                info.plugin_id,
+                info.plugin_id if include_engine_secrets else effective_pid,
                 exc_info=True,
             )
             raise AttemptFailure(
@@ -1508,6 +1525,15 @@ class Dispatcher:
                 "The plugin that serves this back end is not "
                 "installed or is turned off.",
             )
+        if spec.transform_mode:
+            from provider_hub.capabilities import connection_supports_ai_transform
+
+            effective_inst = instance if getattr(instance, "plugin_id", None) else info
+            if not connection_supports_ai_transform(effective_inst, connection):
+                raise AttemptFailure(
+                    fail.DEPENDENCY_UNAVAILABLE,
+                    "The selected back end does not support AI transform.",
+                )
         stored = jobs.finished_batches(state.job_id)
         context = AttemptContext(
             session=self.session,
@@ -1726,6 +1752,16 @@ class Dispatcher:
             try:
                 with self.holds.drain_admission():
                     self._check_drain(instance, serving_id)
+                    if spec.transform_mode:
+                        from provider_hub.capabilities import (
+                            plugin_supports_ai_transform,
+                        )
+
+                        if not plugin_supports_ai_transform(serving_id):
+                            raise AttemptFailure(
+                                fail.DEPENDENCY_UNAVAILABLE,
+                                "The selected back end does not support AI transform.",
+                            )
                     handle = self.workers.submit(
                         serving_id,
                         request,

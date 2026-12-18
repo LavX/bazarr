@@ -359,10 +359,21 @@ def enqueue_media_imported_batch(
             return 0
         plugin_ids = [pid for _, pid, _ in subs]
         prepared: list[dict[str, Any]] = []
-        for item in items:
+        for idx, item in enumerate(items):
             if not isinstance(item, Mapping):
+                logger.warning(
+                    "Skipping non-mapping media_imported item at index %d", idx
+                )
                 continue
-            clean = _prepare_event_payload("media_imported", item)
+            try:
+                clean = _prepare_event_payload("media_imported", item)
+            except Exception:
+                logger.warning(
+                    "Skipping malformed media_imported item at index %d",
+                    idx,
+                    exc_info=True,
+                )
+                continue
             if clean is not None:
                 prepared.append(clean)
         if not prepared:
@@ -372,17 +383,26 @@ def enqueue_media_imported_batch(
         queued_jobs = 0
         for offset in range(0, len(prepared), size):
             chunk = prepared[offset : offset + size]
-            raw_jid = jobs_queue.feed_jobs_pending_queue(
-                job_name=f"Plugin event: media_imported ({len(chunk)} items)",
-                module="provider_hub.hooks.events",
-                func="_deliver_event_batch_job",
-                kwargs={
-                    "event_type": "media_imported",
-                    "payloads": chunk,
-                    "plugin_ids": plugin_ids,
-                },
-                is_progress=False,
-            )
+            try:
+                raw_jid = jobs_queue.feed_jobs_pending_queue(
+                    job_name=f"Plugin event: media_imported ({len(chunk)} items)",
+                    module="provider_hub.hooks.events",
+                    func="_deliver_event_batch_job",
+                    kwargs={
+                        "event_type": "media_imported",
+                        "payloads": chunk,
+                        "plugin_ids": plugin_ids,
+                    },
+                    is_progress=False,
+                )
+            except Exception:
+                logger.warning(
+                    "Could not enqueue media_imported batch chunk at offset %d (%d items)",
+                    offset,
+                    len(chunk),
+                    exc_info=True,
+                )
+                continue
             if isinstance(raw_jid, int) and not isinstance(raw_jid, bool):
                 queued_jobs += 1
         return queued_jobs
@@ -615,6 +635,7 @@ def enqueue_post_download_events(
             "provider_traits": {
                 "generated_subtitle": traits.generated_subtitle,
                 "skip_auto_translate": traits.skip_auto_translate,
+                # Legacy schema-1 compatibility trait; remove when schema-1 host_workflow support ends.
                 "host_workflow": traits.host_workflow,
             },
             "percent_score": percent_score,

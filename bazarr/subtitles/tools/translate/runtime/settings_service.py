@@ -1723,13 +1723,16 @@ class TranslatorSettingsService:
             owner, destinations, fields=schema.secret_fields
         )
         engine_values = dict(self._store.settings_of(instance))
-        engine_refusal, engine_secrets = self._engine_secrets(instance, engine_values)
-        if engine_refusal:
-            return self._test_result(False, engine_refusal, outcome=REFUSED)
-        secrets = {
-            **engine_secrets,
-            **secrets,
-        }  # the connection's win a name they share
+        if serving_plugin_id(instance, connection) == serving_plugin_id(instance):
+            engine_refusal, engine_secrets = self._engine_secrets(
+                instance, engine_values
+            )
+            if engine_refusal:
+                return self._test_result(False, engine_refusal, outcome=REFUSED)
+            secrets = {
+                **engine_secrets,
+                **secrets,
+            }  # the connection's win a name they share
         # Every saved secret of the connection and of its engine, for masking only.
         held = {
             **{
@@ -1965,7 +1968,7 @@ class TranslatorSettingsService:
             output_token_limit=TEST_OUTPUT_TOKENS,
             timeout_seconds=TEST_TIMEOUT_SECONDS,
             secrets=dict(secrets),
-            plugin_id=connection.plugin_id or instance.plugin_id,
+            plugin_id=serving_plugin_id(instance, connection),
             engine_values=dict(engine_values or {}),
             price_input_per_million=_price(connection.price_input_per_million),
             price_output_per_million=_price(connection.price_output_per_million),

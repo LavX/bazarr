@@ -153,6 +153,7 @@ def required_option_slot(manifest: Mapping[str, Any] | None) -> str | None:
         if cleaned in _RESERVED_OPTION_SLOT_KEYS:
             return None
         return cleaned
+    # Legacy schema-1 compatibility mapping; remove when schema-1 host_workflow support ends.
     if manifest.get("host_workflow") is True:
         return "fallback_workflow"
     return None
@@ -170,6 +171,7 @@ def required_provided_capabilities(
         for item in req_provides:
             if isinstance(item, str) and item.strip():
                 found.add(item.strip())
+    # Legacy schema-1 compatibility mapping; remove when schema-1 host_workflow support ends.
     if manifest.get("host_workflow") is True:
         found.add("workflow.v1")
     return frozenset(found)

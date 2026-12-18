@@ -975,6 +975,121 @@ class TestHostEventsValidationAndDispatch:
         with pytest.raises(JobCancelled):
             events._deliver_event_batch_job(**queued[0]["kwargs"], job_id=7)
 
+    def test_jobs_queue_notification_failure_keeps_job_id_and_admission(
+        self, monkeypatch
+    ):
+        from app.jobs_queue import JobsQueue
+        from provider_hub import contributions, host_ops
+        from provider_hub.hooks import events
+
+        real_q = JobsQueue()
+        fail_notify = {"on": True, "calls": 0}
+
+        def _boom_event(*_a, **_kw):
+            if fail_notify["on"]:
+                fail_notify["calls"] += 1
+                raise RuntimeError("socket down")
+
+        monkeypatch.setattr("app.jobs_queue._job_event", _boom_event)
+        monkeypatch.setattr("app.jobs_queue.event_stream", lambda *_a, **_kw: None)
+        monkeypatch.setattr(
+            "app.jobs_queue.jobs_queue.feed_jobs_pending_queue",
+            real_q.feed_jobs_pending_queue,
+        )
+        monkeypatch.setattr(
+            contributions,
+            "list_subscribers",
+            lambda _ev: [(10, "sub_a", "extension")],
+        )
+        with events._PENDING_EVENTS_LOCK:
+            events._PENDING_EVENTS_BY_PLUGIN.clear()
+            events._PENDING_EVENTS_GLOBAL.clear()
+        host_ops._ENQUEUED_BY_PLUGIN.pop("alpha", None)
+        try:
+            jid = real_q.feed_jobs_pending_queue(job_name="plain", module="m", func="f")
+            assert isinstance(jid, int) and not isinstance(jid, bool)
+            jid_pair = real_q.feed_jobs_pending_queue(
+                job_name="plain2", module="m", func="f2", return_created=True
+            )
+            assert jid_pair[1] is True and isinstance(jid_pair[0], int)
+
+            emit_res = host_ops.host_events_call(
+                {"op": "emit", "event": "notify_fail", "payload": {}},
+                5.0,
+                caller_id="alpha",
+            )
+            assert emit_res == {"event": "plugin.alpha.notify_fail", "queued": 1}
+            assert len(events._PENDING_EVENTS_BY_PLUGIN["alpha"]) == 1
+            assert len(events._PENDING_EVENTS_GLOBAL) == 1
+
+            job_res = host_ops.host_jobs_call(
+                {"op": "enqueue", "target_op": "run", "request": {}},
+                5.0,
+                caller_id="alpha",
+            )
+            assert isinstance(job_res["job_id"], int)
+            assert len(host_ops._ENQUEUED_BY_PLUGIN["alpha"]) == 1
+            assert fail_notify["calls"] == 4
+
+            fail_notify["on"] = False
+            assert real_q.remove_job_from_pending_queue(jid) is True
+            assert real_q.remove_job_from_pending_queue(jid_pair[0]) is True
+            real_q.empty_jobs_queue("pending")
+            assert "alpha" not in events._PENDING_EVENTS_BY_PLUGIN
+            assert events._PENDING_EVENTS_GLOBAL == set()
+            assert host_ops._ENQUEUED_BY_PLUGIN["alpha"] == set()
+        finally:
+            host_ops._ENQUEUED_BY_PLUGIN.pop("alpha", None)
+            host_ops._JOB_RELEASE.clear()
+            with events._PENDING_EVENTS_LOCK:
+                events._PENDING_EVENTS_BY_PLUGIN.clear()
+                events._PENDING_EVENTS_GLOBAL.clear()
+
+    def test_enqueue_media_imported_batch_isolates_item_and_chunk_failures(
+        self, monkeypatch
+    ):
+        from provider_hub import contributions
+        from provider_hub.hooks import events
+
+        monkeypatch.setattr(
+            contributions,
+            "list_subscribers",
+            lambda ev: [(10, "p1", "extension")] if ev == "media_imported" else [],
+        )
+
+        def _fake_prepare(_event_type, item):
+            if item.get("boom"):
+                raise RuntimeError("boom")
+            return {"id": item["id"]}
+
+        monkeypatch.setattr(events, "_prepare_event_payload", _fake_prepare)
+
+        calls = {"n": 0}
+        queued_chunks: list[list[int]] = []
+
+        def _fake_feed(**kw):
+            calls["n"] += 1
+            if calls["n"] == 2:
+                raise RuntimeError("queue blip")
+            queued_chunks.append([p["id"] for p in kw["kwargs"]["payloads"]])
+            return calls["n"]
+
+        monkeypatch.setattr(
+            "app.jobs_queue.jobs_queue.feed_jobs_pending_queue", _fake_feed
+        )
+        items = [
+            "bad",
+            {"id": 1},
+            {"id": 99, "boom": True},
+            {"id": 2},
+            {"id": 3},
+            {"id": 4},
+            {"id": 5},
+            {"id": 6},
+        ]
+        assert events.enqueue_media_imported_batch(items, chunk_size=2) == 2
+        assert queued_chunks == [[1, 2], [5, 6]]
+
 
 class TestSchema2SdkSubtitleProvider:
     def test_detection_and_validation(self, monkeypatch):

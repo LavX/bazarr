@@ -4173,3 +4173,268 @@ class TestRound2ReviewFixes:
             ("ext_with_cap", "resolve_model_pricing"),
             ("ext_with_cap", workers.OPTIONS_OP),
         ]
+
+
+class TestRound3ReviewFixes:
+    def test_transform_dispatch_rejects_deleted_extension_fallback_and_revalidates(
+        self, monkeypatch
+    ):
+        from contextlib import nullcontext
+
+        from provider_hub import capabilities
+        from subtitles.tools.translate.runtime import dispatch, failure as fail, gate
+
+        plain_parent = SimpleNamespace(id=2, plugin_id="plain_parent", enabled=True)
+        cap_parent = SimpleNamespace(id=3, plugin_id="cap_parent", enabled=True)
+        conn_ext_cap = SimpleNamespace(
+            id=12,
+            instance_id=2,
+            plugin_id="ext_with_cap",
+            backend_type="ext_b",
+            model="m2",
+            enabled=True,
+            price_input_per_million=0.0,
+            price_output_per_million=0.0,
+        )
+        rows = {
+            "plain_parent": {"manifest": {"provides": []}},
+            "cap_parent": {
+                "manifest": {"provides": [capabilities.AI_TRANSFORM_BACKEND_CAPABILITY]}
+            },
+            "ext_with_cap": {
+                "manifest": {"provides": [capabilities.AI_TRANSFORM_BACKEND_CAPABILITY]}
+            },
+        }
+        monkeypatch.setattr(capabilities, "live_row", lambda pid: rows.get(pid))
+        monkeypatch.setattr(
+            gate,
+            "engine_state",
+            lambda store, inst, holds, workers, connection=None: gate.GateResult(
+                True, "", "", inst.id
+            ),
+        )
+        active_conns = {2: [conn_ext_cap], 3: []}
+        monkeypatch.setattr(
+            "subtitles.tools.translate.runtime.store.TranslatorStore.list_connections",
+            lambda _s, iid: list(active_conns.get(iid, ())),
+        )
+        submitted: list[tuple] = []
+        attempted: list[tuple] = []
+        disp = object.__new__(dispatch.Dispatcher)
+        disp.store = SimpleNamespace(
+            pointers=lambda: (2, None),
+            get_instance=lambda iid, fresh=False: {2: plain_parent, 3: cap_parent}.get(
+                iid
+            ),
+            list_instances=lambda: [plain_parent],
+            get_connection=lambda cid, fresh=False: {
+                c.id: c for conns in active_conns.values() for c in conns
+            }.get(cid),
+            list_connections=lambda iid: list(active_conns.get(iid, ())),
+            connection_usable=lambda _c: True,
+        )
+        disp.holds = SimpleNamespace(
+            paused=lambda *_a: False,
+            drain_admission=lambda: nullcontext(),
+        )
+        disp.windows = SimpleNamespace(
+            waiting=lambda *_a: None, clear_connection=lambda *_a: None
+        )
+        disp.routing = SimpleNamespace(pop_start=lambda *_a: None)
+        disp.plugins = lambda pid: SimpleNamespace(plugin_id=pid, name=pid, manifest={})
+        disp.resolve_model_pricing = None
+        disp._workers = SimpleNamespace(
+            submit=lambda *a, **kw: submitted.append((a, kw))
+        )
+        monkeypatch.setattr(disp, "_check_drain", lambda *_a: None)
+
+        unpinned = dispatch.JobSpec(
+            source_key="r:1",
+            target_key="r:en",
+            lines=["hi"],
+            source_language="en",
+            target_language="en",
+            transform_mode=True,
+        )
+        chain, _ = disp._plan(unpinned)
+        assert [c.instance.id for c in chain] == [2]
+
+        # Delete the sole extension connection between planning and execution.
+        active_conns[2] = []
+        assert (
+            disp._candidates(
+                dispatch._Choice(plain_parent), plain_parent, transform_mode=True
+            )
+            == []
+        )
+        # Connectionless parent that declares AI transform support still runs with [None].
+        assert disp._candidates(
+            dispatch._Choice(cap_parent), cap_parent, transform_mode=True
+        ) == [None]
+
+        plain_info = SimpleNamespace(
+            plugin_id="plain_parent", name="Plain", manifest={}
+        )
+        state = SimpleNamespace(job_id=1, ledger_id=1, stop_reason=None, watch=None)
+        budget_status = {"status": "ok"}
+        monkeypatch.setattr(
+            disp,
+            "_job_budget",
+            lambda *_a: SimpleNamespace(status=budget_status["status"]),
+        )
+        monkeypatch.setattr(
+            disp,
+            "_attempt",
+            lambda *a, **kw: attempted.append((a, kw)),
+        )
+        for status in ("ok", dispatch.MONTH_SPENT):
+            budget_status["status"] = status
+            with pytest.raises(dispatch.AttemptFailure) as exc_info:
+                disp._run_plugin(
+                    unpinned,
+                    dispatch._Choice(plain_parent),
+                    plain_info,
+                    state,
+                    None,
+                    None,
+                    None,
+                )
+            assert exc_info.value.error_class == fail.NO_USABLE_CONNECTION
+        assert attempted == []
+        assert submitted == []
+
+        # Direct _attempt and _submit_worker revalidation before worker submission.
+        monkeypatch.undo()
+        monkeypatch.setattr(capabilities, "live_row", lambda pid: rows.get(pid))
+        monkeypatch.setattr(disp, "_check_drain", lambda *_a: None)
+        with pytest.raises(dispatch.AttemptFailure) as attempt_exc:
+            disp._attempt(
+                unpinned, state, None, None, plain_parent, plain_info, None, None, None
+            )
+        assert attempt_exc.value.error_class == fail.DEPENDENCY_UNAVAILABLE
+
+        rows["ext_with_cap"] = {"manifest": {"provides": []}}
+        with pytest.raises(dispatch.AttemptFailure) as conn_exc:
+            disp._attempt(
+                unpinned,
+                state,
+                None,
+                None,
+                plain_parent,
+                plain_info,
+                conn_ext_cap,
+                None,
+                None,
+            )
+        assert conn_exc.value.error_class == fail.DEPENDENCY_UNAVAILABLE
+
+        with pytest.raises(dispatch.AttemptFailure) as submit_exc:
+            disp._submit_worker(
+                unpinned,
+                state,
+                plain_parent,
+                "ext_with_cap",
+                "Ext",
+                {},
+                {},
+                None,
+                lambda _p: None,
+            )
+        assert submit_exc.value.error_class == fail.DEPENDENCY_UNAVAILABLE
+        assert submitted == []
+
+    def test_dispatcher_secrets_withhold_parent_engine_secrets_from_extensions(self):
+        from plugin_platform_helpers import service_manifest
+        from subtitles.tools.translate.runtime import dispatch
+        from subtitles.tools.translate.runtime.store import CONNECTION, INSTANCE
+
+        parent_secret = "parent-engine-secret"  # pragma: allowlist secret
+        same_secret = "same-conn-secret"  # pragma: allowlist secret
+        ext_secret = "ext-conn-secret"  # pragma: allowlist secret
+
+        parent_inst = SimpleNamespace(id=1, plugin_id="ai_translator")
+        same_conn = SimpleNamespace(
+            id=10, instance_id=1, plugin_id="ai_translator", backend_type="primary"
+        )
+        ext_conn = SimpleNamespace(
+            id=12, instance_id=1, plugin_id="ext_with_cap", backend_type="ext_b"
+        )
+        parent_info = SimpleNamespace(
+            plugin_id="ai_translator",
+            name="AI Translator",
+            manifest=service_manifest(
+                "ai_translator",
+                settings_version=1,
+                kind="translator",
+                kind_api="bazarr.translator.v1",
+                settings={
+                    "fields": [{"key": "service_token", "type": "secret"}],
+                    "backend_types": {
+                        "primary": {
+                            "label": "Primary",
+                            "fields": [{"key": "api_key", "type": "secret"}],
+                        }
+                    },
+                },
+            ),
+        )
+        ext_serving = SimpleNamespace(
+            plugin_id="ext_with_cap",
+            name="Ext",
+            manifest=service_manifest(
+                "ext_with_cap",
+                settings_version=1,
+                kind="translator",
+                kind_api="bazarr.translator.v1",
+                settings={
+                    "fields": [],
+                    "backend_types": {
+                        "ext_b": {
+                            "label": "Ext",
+                            "fields": [
+                                {"key": "ext_key", "type": "secret"},
+                                {"key": "service_token", "type": "secret"},
+                            ],
+                        }
+                    },
+                },
+            ),
+        )
+        stored = {
+            (INSTANCE, 1): {"service_token": parent_secret},
+            (CONNECTION, 10): {"api_key": same_secret},
+            (CONNECTION, 12): {"ext_key": ext_secret},
+        }
+        stale_owners: set[tuple[str, int]] = set()
+        queried_owners: list[tuple[str, int]] = []
+
+        def _secrets_for_request(owner, _destinations, *, fields=None):
+            queried_owners.append(owner)
+            data = stored.get(owner, {})
+            if fields is None:
+                return dict(data)
+            return {k: v for k, v in data.items() if k in fields}
+
+        disp = object.__new__(dispatch.Dispatcher)
+        disp.store = SimpleNamespace(
+            settings_of=lambda _obj: {},
+            has_stale_secrets=lambda owner, _dest, fields=None: owner in stale_owners,
+            secrets_for_request=_secrets_for_request,
+        )
+
+        # Extension-served connection never inherits parent engine secrets or trips on stale parent secrets.
+        stale_owners.add((INSTANCE, 1))
+        assert disp._secrets(parent_inst, ext_conn, parent_info, ext_serving) == {
+            "ext_key": ext_secret
+        }
+        assert (INSTANCE, 1) not in queried_owners
+
+        # Same-plugin connection and connectionless parent engine retain engine secrets.
+        stale_owners.clear()
+        assert disp._secrets(parent_inst, same_conn, parent_info, parent_info) == {
+            "service_token": parent_secret,
+            "api_key": same_secret,
+        }
+        assert disp._secrets(parent_inst, None, parent_info, parent_info) == {
+            "service_token": parent_secret
+        }

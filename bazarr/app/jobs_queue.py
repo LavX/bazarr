@@ -535,10 +535,16 @@ class JobsQueue:
             )
 
         logging.debug(f"Task {job_name} ({new_job_id}) added to queue")  # noqa: G004
-        _job_event(
-            "update",
-            {"job_id": new_job_id, "progress_value": None, "status": "pending"},
-        )
+        try:
+            _job_event(
+                "update",
+                {"job_id": new_job_id, "progress_value": None, "status": "pending"},
+            )
+        except Exception:
+            logging.exception(
+                "BAZARR could not announce that job %s was added to the queue",
+                new_job_id,
+            )
         return (new_job_id, True) if return_created else new_job_id
 
     def list_jobs_from_queue(self, job_id: int = None, status: str = None):
