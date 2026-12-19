@@ -1026,6 +1026,10 @@ def test_ui_pages_widgets_and_media_panel_validation():
         {"entry": "ui/index.html", "pages": [{"id": "h", "label": "A\x00B"}]},
         {"entry": "ui/index.html", "pages": [{"id": "h", "label": " " + "a" * 48}]},
         {"entry": "ui/index.html", "media_panel": None},
+        {"entry": "ui/..html"},
+        {"entry": "ui/.html"},
+        {"entry": "ui/...html"},
+        None,
     ]
     for bad_ui in invalid_cases:
         with pytest.raises(ManifestValidationError):

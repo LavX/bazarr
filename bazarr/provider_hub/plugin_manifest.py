@@ -840,7 +840,12 @@ def _ui_html_entry(raw_value: Any, field: str, raw_files: Any) -> str:
         raise ManifestValidationError(f"unsafe {field} path: {entry}")
     if len(parsed.parts) < 2 or parsed.parts[0] != "ui":
         raise ManifestValidationError(f"{field} must be a relative path under ui/")
-    if parsed.suffix != ".html":
+    filename = parsed.name
+    if (
+        not filename.endswith(".html")
+        or len(filename) <= 5
+        or set(filename[:-5]) == {"."}
+    ):
         raise ManifestValidationError(f"{field} must end with .html")
     entry_posix = parsed.as_posix()
     if raw_files is not None:
@@ -904,9 +909,9 @@ def _ui_slot_common(
 
 def _ui(manifest: dict[str, Any]) -> dict[str, Any] | None:
     """Validate optional ``ui`` block for sandboxed plugin-bundled UIs."""
-    raw = manifest.get("ui")
-    if raw is None:
+    if "ui" not in manifest:
         return None
+    raw = manifest["ui"]
     if not isinstance(raw, dict):
         raise ManifestValidationError("ui must be an object")
     unknown = sorted(str(key) for key in raw if key not in UI_KEYS)
