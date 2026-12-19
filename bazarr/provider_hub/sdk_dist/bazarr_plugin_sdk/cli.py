@@ -1335,43 +1335,43 @@ _HOST_AUTHORITY_RE = re.compile(r"([A-Za-z0-9.-]+)(?::([0-9]{1,5}))?")
 
 def _reject_url_control_chars(raw: str, original_url: str) -> None:
     if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in raw):
-        raise CliError(_sanitize_secrets(f"invalid Bazarr+ URL: {original_url}", ()), fatal=True)
+        raise CliError(_sanitize_secrets("invalid Bazarr+ URL", ()), fatal=True)
 
 
 def _parse_strict_authority(netloc: str, original_url: str) -> tuple[str, int | None]:
     """Validate host[:port] strictly across Python versions, rejecting userinfo, %, and trailing bracket junk."""
     if not netloc:
-        raise CliError(_sanitize_secrets(f"invalid Bazarr+ URL: {original_url}", ()), fatal=True)
+        raise CliError(_sanitize_secrets("invalid Bazarr+ URL", ()), fatal=True)
     if "@" in netloc:
         raise CliError(
             "Bazarr+ URL must not include embedded credentials; use --username with --password-file or --password-stdin",
             fatal=True,
         )
     if "%" in netloc or any(ord(ch) <= 0x20 or ord(ch) == 0x7F for ch in netloc):
-        raise CliError(_sanitize_secrets(f"invalid Bazarr+ URL: {original_url}", ()), fatal=True)
+        raise CliError(_sanitize_secrets("invalid Bazarr+ URL", ()), fatal=True)
     if netloc.startswith("["):
         match = _IPV6_AUTHORITY_RE.fullmatch(netloc)
         if not match:
-            raise CliError(_sanitize_secrets(f"invalid Bazarr+ URL: {original_url}", ()), fatal=True)
+            raise CliError(_sanitize_secrets("invalid Bazarr+ URL", ()), fatal=True)
         host, port_text = match.group(1), match.group(2)
         try:
             ipaddress.IPv6Address(host)
         except ValueError:
-            raise CliError(_sanitize_secrets(f"invalid Bazarr+ URL: {original_url}", ()), fatal=True) from None
+            raise CliError(_sanitize_secrets("invalid Bazarr+ URL", ()), fatal=True) from None
     else:
         if "[" in netloc or "]" in netloc:
-            raise CliError(_sanitize_secrets(f"invalid Bazarr+ URL: {original_url}", ()), fatal=True)
+            raise CliError(_sanitize_secrets("invalid Bazarr+ URL", ()), fatal=True)
         match = _HOST_AUTHORITY_RE.fullmatch(netloc)
         if not match:
-            raise CliError(_sanitize_secrets(f"invalid Bazarr+ URL: {original_url}", ()), fatal=True)
+            raise CliError(_sanitize_secrets("invalid Bazarr+ URL", ()), fatal=True)
         host, port_text = match.group(1), match.group(2)
         if not host.strip(".") or ".." in host or host.startswith("."):
-            raise CliError(_sanitize_secrets(f"invalid Bazarr+ URL: {original_url}", ()), fatal=True)
+            raise CliError(_sanitize_secrets("invalid Bazarr+ URL", ()), fatal=True)
     port: int | None = None
     if port_text is not None:
         port = int(port_text)
         if not (1 <= port <= 65535):
-            raise CliError(_sanitize_secrets(f"invalid Bazarr+ URL: {original_url}", ()), fatal=True)
+            raise CliError(_sanitize_secrets("invalid Bazarr+ URL", ()), fatal=True)
     return host.lower().rstrip("."), port
 
 
@@ -1385,9 +1385,9 @@ def _validate_base_url(url: str) -> str:
         parsed = urllib.parse.urlsplit(base)
         _ = parsed.port
     except ValueError:
-        raise CliError(_sanitize_secrets(f"invalid Bazarr+ URL: {url}", ()), fatal=True) from None
+        raise CliError(_sanitize_secrets("invalid Bazarr+ URL", ()), fatal=True) from None
     if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc or not parsed.hostname:
-        raise CliError(_sanitize_secrets(f"invalid Bazarr+ URL: {url}", ()), fatal=True)
+        raise CliError(_sanitize_secrets("invalid Bazarr+ URL", ()), fatal=True)
     _parse_strict_authority(parsed.netloc, url)
     if parsed.username is not None or parsed.password is not None:
         raise CliError(
@@ -1406,10 +1406,10 @@ def _canonical_destination(url: str) -> tuple[str, str, int | None, str]:
         parsed = urllib.parse.urlsplit(raw)
         _ = parsed.port
     except ValueError:
-        raise CliError(_sanitize_secrets(f"invalid Bazarr+ URL: {url}", ()), fatal=True) from None
+        raise CliError(_sanitize_secrets("invalid Bazarr+ URL", ()), fatal=True) from None
     scheme = parsed.scheme.lower()
     if scheme not in ("http", "https"):
-        raise CliError(_sanitize_secrets(f"invalid Bazarr+ URL: {url}", ()), fatal=True)
+        raise CliError(_sanitize_secrets("invalid Bazarr+ URL", ()), fatal=True)
     host, port = _parse_strict_authority(parsed.netloc, url)
     return (scheme, host, _effective_port(scheme, port), parsed.path.rstrip("/"))
 
@@ -1853,7 +1853,7 @@ def _ensure_password_transport(session: _AuthSession, url: str) -> None:
     """Enforce https:// or verified, pinned loopback http:// before transmitting passwords."""
     if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in url):
         session.clear()
-        raise CliError(_sanitize_secrets(f"invalid Bazarr+ URL: {url}", ()), fatal=True)
+        raise CliError(_sanitize_secrets("invalid Bazarr+ URL", ()), fatal=True)
     parsed = urllib.parse.urlsplit(url)
     scheme = parsed.scheme.lower()
     if scheme != "http" or session.allow_insecure_password:
