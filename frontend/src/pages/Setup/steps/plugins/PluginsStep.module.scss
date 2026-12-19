@@ -103,3 +103,13 @@
   color: var(--mantine-color-red-text);
   line-height: 1.35;
 }
+
+.itemNote {
+  font-size: var(--mantine-font-size-xs);
+  color: var(--mantine-color-dimmed);
+  line-height: 1.4;
+
+  code {
+    font-size: inherit;
+  }
+}

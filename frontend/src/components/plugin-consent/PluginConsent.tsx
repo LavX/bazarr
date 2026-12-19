@@ -1,4 +1,4 @@
-import { FunctionComponent, useRef, useState } from "react";
+import { FunctionComponent, useEffect, useRef, useState } from "react";
 import {
   Alert,
   Button,
@@ -82,8 +82,12 @@ export interface PluginConsentProps {
   onInstall?: (digest: string) => Promise<void>;
   /** Optional progress suffix shown in the modal title during sequential installs, e.g. "1 of 3". */
   stepLabel?: string;
+  /** Whether more plugins remain after this one in a sequential install queue. */
+  hasMoreInQueue?: boolean;
   /** Called when an install/update/rollback attempt fails inside the dialog. */
   onError?: (target: PluginConsentTarget, message: string) => void;
+  /** Called to stop the entire sequential install queue from inside the dialog. */
+  onStopQueue?: () => void;
 }
 
 /** How a target is worded to the person: its own action, unless the caller said otherwise. */
@@ -123,7 +127,9 @@ const PluginConsent: FunctionComponent<PluginConsentProps> = ({
   costCaps,
   onInstall,
   stepLabel,
+  hasMoreInQueue = false,
   onError,
+  onStopQueue,
 }) => {
   const client = useQueryClient();
   const runGated = useGatedAction();
@@ -208,7 +214,14 @@ const PluginConsent: FunctionComponent<PluginConsentProps> = ({
   const [busy, setBusy] = useState(false);
   const running = useRef(false);
 
-  const close = () => {
+  // Reset transient error/job state whenever the modal advances to a new target in a queue.
+  const targetPluginId = target?.pluginId ?? null;
+  useEffect(() => {
+    setProblem("");
+    setActiveJobId(null);
+  }, [targetPluginId]);
+
+  const reportLoadErrorIfNeeded = () => {
     if (target && query.isError) {
       const loadMessage =
         reasonOf(query.error) ||
@@ -217,9 +230,20 @@ const PluginConsent: FunctionComponent<PluginConsentProps> = ({
           : "What this would add could not be loaded, so it cannot be agreed to yet.");
       onError?.(target, loadMessage);
     }
+  };
+
+  const close = () => {
+    reportLoadErrorIfNeeded();
     setProblem("");
     setActiveJobId(null);
     onClose();
+  };
+
+  const stopQueue = () => {
+    reportLoadErrorIfNeeded();
+    setProblem("");
+    setActiveJobId(null);
+    onStopQueue?.();
   };
 
   const runInBackground = () => {
@@ -518,9 +542,25 @@ const PluginConsent: FunctionComponent<PluginConsentProps> = ({
                 Run in background
               </Button>
             ) : (
-              <Button variant="default" onClick={close} disabled={busy}>
-                Cancel
-              </Button>
+              <>
+                {onStopQueue && hasMoreInQueue && (
+                  <Button
+                    variant="subtle"
+                    color="gray"
+                    onClick={stopQueue}
+                    disabled={busy}
+                  >
+                    Stop remaining
+                  </Button>
+                )}
+                <Button variant="default" onClick={close} disabled={busy}>
+                  {hasMoreInQueue
+                    ? "Skip"
+                    : query.isError && stepLabel
+                      ? "Close"
+                      : "Cancel"}
+                </Button>
+              </>
             )}
             {query.isError ? (
               <Button

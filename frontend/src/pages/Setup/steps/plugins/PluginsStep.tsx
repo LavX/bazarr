@@ -1,6 +1,7 @@
 import { FC, useCallback, useMemo, useRef, useState } from "react";
 import {
   Alert,
+  Anchor,
   Button,
   Checkbox,
   Group,
@@ -30,6 +31,21 @@ type PluginQueueState =
   | { status: "installed" }
   | { status: "skipped" }
   | { status: "failed"; error: string };
+
+const MANAGED_SERVICES_GUIDE_URL =
+  "https://lavx.github.io/bazarr/guides/managed-services.html";
+
+function blockedReasonOf(entry: ProviderHubCatalogEntry): string | null {
+  const reason = entry.blocked_reason;
+  if (typeof reason === "string" && reason.trim().length > 0) {
+    return reason.trim();
+  }
+  return null;
+}
+
+function isOciBlocker(reason: string): boolean {
+  return /oci daemon runtime|managed container/i.test(reason);
+}
 
 function descriptionOf(entry: ProviderHubCatalogEntry): string | undefined {
   const manifest = parseManifest(entry);
@@ -123,14 +139,20 @@ const PluginsStep: FC<WizardStepProps> = ({ onNext, onBack, onWritten }) => {
   }, [recommended, more]);
 
   const installableRecommended = useMemo(
-    () => recommended.filter((entry) => !installedIds.has(entry.provider_id)),
+    () =>
+      recommended.filter(
+        (entry) =>
+          !installedIds.has(entry.provider_id) &&
+          blockedReasonOf(entry) === null,
+      ),
     [recommended, installedIds],
   );
 
   const effectiveSelected = useMemo(() => {
     const next = new Set<string>();
     for (const id of selectedIds) {
-      if (!installedIds.has(id) && allEntriesById.has(id)) {
+      const entry = allEntriesById.get(id);
+      if (entry && !installedIds.has(id) && blockedReasonOf(entry) === null) {
         next.add(id);
       }
     }
@@ -145,7 +167,13 @@ const PluginsStep: FC<WizardStepProps> = ({ onNext, onBack, onWritten }) => {
 
   const togglePlugin = useCallback(
     (providerId: string) => {
-      if (queueActive || installedIds.has(providerId)) {
+      const entry = allEntriesById.get(providerId);
+      if (
+        queueActive ||
+        installedIds.has(providerId) ||
+        !entry ||
+        blockedReasonOf(entry) !== null
+      ) {
         return;
       }
       setSelectedIds((prev) => {
@@ -158,7 +186,7 @@ const PluginsStep: FC<WizardStepProps> = ({ onNext, onBack, onWritten }) => {
         return next;
       });
     },
-    [queueActive, installedIds],
+    [queueActive, installedIds, allEntriesById],
   );
 
   const selectRecommended = useCallback(() => {
@@ -212,9 +240,14 @@ const PluginsStep: FC<WizardStepProps> = ({ onNext, onBack, onWritten }) => {
     setStatuses((prev) => {
       const next = { ...prev };
       for (const entry of remaining) {
-        if (next[entry.provider_id]?.status !== "installed") {
-          next[entry.provider_id] = { status: "skipped" };
+        const id = entry.provider_id;
+        if (next[id]?.status === "installed") {
+          continue;
         }
+        const errorMessage = errorInModalRef.current[id];
+        next[id] = errorMessage
+          ? { status: "failed", error: errorMessage }
+          : { status: "skipped" };
       }
       return next;
     });
@@ -296,16 +329,18 @@ const PluginsStep: FC<WizardStepProps> = ({ onNext, onBack, onWritten }) => {
     const name = entry.name || id;
     const description = descriptionOf(entry);
     const isInstalled = installedIds.has(id);
+    const blockedReason = isInstalled ? null : blockedReasonOf(entry);
+    const isBlocked = blockedReason !== null;
     const isSelected = effectiveSelected.has(id);
     const queueState = statuses[id];
-    const disabled = isInstalled || queueActive;
+    const disabled = isInstalled || isBlocked || queueActive;
 
     return (
       <label
         key={id}
         className={[
           styles.item,
-          isSelected && !isInstalled ? styles.itemSelected : "",
+          isSelected && !isInstalled && !isBlocked ? styles.itemSelected : "",
           disabled ? styles.itemDisabled : "",
         ]
           .filter(Boolean)
@@ -326,6 +361,8 @@ const PluginsStep: FC<WizardStepProps> = ({ onNext, onBack, onWritten }) => {
             )}
             {isInstalled ? (
               <StatusBadge tone="success" label="Installed" />
+            ) : isBlocked ? (
+              <StatusBadge tone="neutral" label="Unavailable" />
             ) : queueState?.status === "installing" ? (
               <StatusBadge tone="info" label="Installing" />
             ) : queueState?.status === "skipped" ? (
@@ -336,6 +373,27 @@ const PluginsStep: FC<WizardStepProps> = ({ onNext, onBack, onWritten }) => {
           </div>
           {description && (
             <span className={styles.itemDescription}>{description}</span>
+          )}
+          {blockedReason && (
+            <span className={styles.itemNote} role="note">
+              {isOciBlocker(blockedReason) ? (
+                <>
+                  Needs <code>BAZARR_MANAGED_CONTAINERS=true</code> and Docker
+                  access (bridge network).{" "}
+                  <Anchor
+                    href={MANAGED_SERVICES_GUIDE_URL}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    size="xs"
+                    onClick={(event) => event.stopPropagation()}
+                  >
+                    Managed container setup guide
+                  </Anchor>
+                </>
+              ) : (
+                blockedReason
+              )}
+            </span>
           )}
           {queueState?.status === "failed" && (
             <span className={styles.itemError} role="alert">
@@ -490,9 +548,11 @@ const PluginsStep: FC<WizardStepProps> = ({ onNext, onBack, onWritten }) => {
       <PluginConsent
         target={activeTarget}
         stepLabel={stepLabel}
+        hasMoreInQueue={queueActive && queueIndex < queue.length - 1}
         onClose={handleConsentClose}
         onDone={handleConsentDone}
         onError={handleConsentError}
+        onStopQueue={cancelRemaining}
       />
     </StepLayout>
   );

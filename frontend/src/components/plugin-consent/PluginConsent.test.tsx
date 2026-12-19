@@ -1002,11 +1002,58 @@ describe("consent-load failure callback", () => {
       await within(dialog).findByText("Signed feed unavailable"),
     ).toBeVisible();
 
-    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await user.click(
+      within(dialog).getAllByRole("button", { name: "Close" }).at(-1)!,
+    );
     expect(onError).toHaveBeenCalledWith(
       installTarget,
       "Signed feed unavailable",
     );
     expect(onClose).toHaveBeenCalled();
+  });
+
+  it("offers Skip and Stop remaining when hasMoreInQueue is true", async () => {
+    server.use(
+      http.get("/api/plugins/catalog/consent", () =>
+        HttpResponse.json(
+          { message: "needs the oci daemon runtime" },
+          { status: 400 },
+        ),
+      ),
+    );
+    const onError = vi.fn();
+    const onClose = vi.fn();
+    const onStopQueue = vi.fn();
+    const user = userEvent.setup();
+    customRender(
+      <PluginConsent
+        target={installTarget}
+        stepLabel="1 of 3"
+        hasMoreInQueue
+        onClose={onClose}
+        onError={onError}
+        onStopQueue={onStopQueue}
+      />,
+    );
+
+    const dialog = await screen.findByRole("dialog", {
+      name: /Install AI Subtitle Translator\? \(1 of 3\)/,
+    });
+    expect(
+      await within(dialog).findByText("needs the oci daemon runtime"),
+    ).toBeVisible();
+    expect(
+      within(dialog).getByRole("button", { name: "Skip" }),
+    ).toBeInTheDocument();
+
+    await user.click(
+      within(dialog).getByRole("button", { name: "Stop remaining" }),
+    );
+    expect(onError).toHaveBeenCalledWith(
+      installTarget,
+      "needs the oci daemon runtime",
+    );
+    expect(onStopQueue).toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
   });
 });

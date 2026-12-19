@@ -41,9 +41,11 @@ vi.mock("@/components/plugin-consent/PluginConsent", () => ({
   default: ({
     target,
     stepLabel,
+    hasMoreInQueue,
     onDone,
     onClose,
     onError,
+    onStopQueue,
   }: PluginConsentProps) => {
     if (!target) {
       return null;
@@ -72,6 +74,17 @@ vi.mock("@/components/plugin-consent/PluginConsent", () => ({
         >
           Fail install
         </button>
+        {hasMoreInQueue && onStopQueue && (
+          <button
+            type="button"
+            onClick={() => {
+              onError?.(target, "Stopped on error");
+              onStopQueue();
+            }}
+          >
+            Stop remaining
+          </button>
+        )}
         <button type="button" onClick={onClose}>
           Decline consent
         </button>
@@ -85,6 +98,7 @@ function makeEntry(
   name: string,
   kind: string,
   description = `${name} description`,
+  blockedReason?: string,
 ): ProviderHubCatalogEntry {
   return {
     // eslint-disable-next-line camelcase -- API transport field.
@@ -93,6 +107,8 @@ function makeEntry(
     version: "1.0.0",
     source: "official_plugins",
     trusted: true,
+    // eslint-disable-next-line camelcase -- API transport field.
+    ...(blockedReason ? { blocked_reason: blockedReason } : {}),
     manifest: { kind, description },
   };
 }
@@ -322,5 +338,90 @@ describe("PluginsStep", () => {
     expect(
       screen.getByText("Network timeout during install"),
     ).toBeInTheDocument();
+  });
+
+  it("disables blocked OCI plugins before selection, shows Unavailable + guide link, and excludes them from Select recommended", async () => {
+    const user = userEvent.setup();
+    mockCatalog.mockReturnValue({
+      data: {
+        sources: [],
+        entries: [
+          makeEntry("ai_repair", "AI Subtitle Repair", "post_processor"),
+          makeEntry(
+            "context_memory",
+            "Per-Title Context Memory",
+            "extension",
+            "Context memory",
+            "Requires newer host version",
+          ),
+          makeEntry(
+            "ai_harness",
+            "AI Harness",
+            "helper",
+            "Managed CLI runner",
+            "needs the oci daemon runtime, which this Bazarr+ does not provide",
+          ),
+        ],
+      },
+      isPending: false,
+      isError: false,
+      isFetching: false,
+      refetch: vi.fn(),
+    });
+
+    renderStep(<PluginsStep onNext={vi.fn()} />);
+
+    const harnessBox = screen.getByRole("checkbox", { name: "AI Harness" });
+    expect(harnessBox).toBeDisabled();
+    expect(harnessBox).not.toBeChecked();
+
+    expect(screen.getAllByText("Unavailable")).toHaveLength(2);
+    expect(screen.getByText("BAZARR_MANAGED_CONTAINERS=true")).toBeVisible();
+    const guideLink = screen.getByRole("link", {
+      name: "Managed container setup guide",
+    });
+    expect(guideLink).toHaveAttribute(
+      "href",
+      "https://lavx.github.io/bazarr/guides/managed-services.html",
+    );
+    expect(screen.getByText("Requires newer host version")).toBeVisible();
+
+    await user.click(
+      screen.getByRole("button", { name: "Select recommended" }),
+    );
+    // Only ai_repair is installable; context_memory is blocked.
+    expect(
+      screen.getByRole("button", { name: "Install selected (1)" }),
+    ).toBeInTheDocument();
+  });
+
+  it("lets Stop remaining exit the entire sequential queue cleanly from inside the modal", async () => {
+    const user = userEvent.setup();
+    renderStep(<PluginsStep onNext={vi.fn()} />);
+
+    await user.click(
+      screen.getByRole("checkbox", { name: "AI Subtitle Repair" }),
+    );
+    await user.click(
+      screen.getByRole("checkbox", { name: "Per-Title Context Memory" }),
+    );
+    await user.click(
+      screen.getByRole("button", { name: "Install selected (2)" }),
+    );
+
+    expect(
+      screen.getByRole("heading", {
+        name: "Install AI Subtitle Repair? (1 of 2)",
+      }),
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Stop remaining" }));
+
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+    );
+    expect(screen.getByText("Failed")).toBeInTheDocument();
+    expect(screen.getByText("Stopped on error")).toBeInTheDocument();
+    expect(screen.getByText("Skipped")).toBeInTheDocument();
   });
 });
