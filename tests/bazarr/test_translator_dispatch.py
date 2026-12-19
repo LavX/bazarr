@@ -1894,7 +1894,8 @@ def test_the_secrets_of_a_connection_served_by_another_plugin_follow_that_plugin
         ),
     )
     env.dispatcher().run(make_spec()).complete()
-    assert seen == [("engine", PLUGIN), ("backend", SECOND_PLUGIN)]
+    # Parent engine secrets and schema are withheld from separately served connections.
+    assert seen == [("backend", SECOND_PLUGIN)]
     assert env.requests()[0]["secrets"] == {"api_key": KEY}
 
 

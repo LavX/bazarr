@@ -1,5 +1,6 @@
 import { FunctionComponent } from "react";
 import {
+  Autocomplete,
   Button,
   Group,
   NumberInput,
@@ -25,9 +26,11 @@ export interface SecretState {
 }
 
 interface FieldControlProps {
+  id?: string;
   field: PluginSettingsField;
   value: PluginFieldValue | undefined;
   onChange: (value: PluginFieldValue) => void;
+  disabled?: boolean;
   secret?: SecretState;
   onSecretChange?: (value: string) => void;
   onSecretClear?: () => void;
@@ -35,7 +38,7 @@ interface FieldControlProps {
 }
 
 function asString(value: PluginFieldValue | undefined): string {
-  if (value === undefined || value === null) {
+  if (value === undefined || value === null || Array.isArray(value)) {
     return "";
   }
   return String(value);
@@ -62,9 +65,11 @@ function decimalScaleOf(step: number | undefined): number | undefined {
 
 /** Renders one scalar field. Pickers have their own components. */
 export const FieldControl: FunctionComponent<FieldControlProps> = ({
+  id,
   field,
   value,
   onChange,
+  disabled,
   secret,
   onSecretChange,
   onSecretClear,
@@ -79,20 +84,41 @@ export const FieldControl: FunctionComponent<FieldControlProps> = ({
       return (
         <Stack gap={4}>
           <Switch
+            id={id}
             label={field.label}
             checked={value === true}
+            disabled={disabled}
             onChange={(event) => onChange(event.currentTarget.checked)}
           />
           {description}
         </Stack>
       );
     case "choice":
+      if (field.free_text) {
+        return (
+          <Stack gap={4}>
+            <Autocomplete
+              id={id}
+              label={field.label}
+              placeholder={field.placeholder}
+              required={field.required}
+              disabled={disabled}
+              data={(field.options ?? []).map((option) => String(option.value))}
+              value={asString(value)}
+              onChange={onChange}
+            />
+            {description}
+          </Stack>
+        );
+      }
       return (
         <Stack gap={4}>
           <Select
+            id={id}
             label={field.label}
             placeholder={field.placeholder}
             required={field.required}
+            disabled={disabled}
             data={(field.options ?? []).map((option) => ({
               value: option.value,
               label: option.label,
@@ -122,9 +148,11 @@ export const FieldControl: FunctionComponent<FieldControlProps> = ({
       return (
         <Stack gap={4}>
           <NumberInput
+            id={id}
             label={field.label}
             placeholder={field.placeholder}
             required={field.required}
+            disabled={disabled}
             min={field.min}
             max={field.max}
             step={field.step ?? (isInteger ? 1 : undefined)}
@@ -149,9 +177,11 @@ export const FieldControl: FunctionComponent<FieldControlProps> = ({
       return (
         <Stack gap={4}>
           <Textarea
+            id={id}
             label={field.label}
             placeholder={field.placeholder}
             required={field.required}
+            disabled={disabled}
             maxLength={field.max_length}
             rows={3}
             value={asString(value)}
@@ -172,9 +202,11 @@ export const FieldControl: FunctionComponent<FieldControlProps> = ({
         <Stack gap={4}>
           <Group align="flex-end" gap="sm" wrap="nowrap">
             <PasswordInput
+              id={id}
               style={{ flex: 1, minWidth: 0 }}
               label={field.label}
               required={field.required && !storedActive}
+              disabled={disabled}
               maxLength={field.max_length}
               placeholder={
                 storedActive
@@ -186,7 +218,11 @@ export const FieldControl: FunctionComponent<FieldControlProps> = ({
               onChange={(event) => onSecretChange?.(event.currentTarget.value)}
             />
             {storedActive && (
-              <Button variant="default" onClick={onSecretClear}>
+              <Button
+                variant="default"
+                disabled={disabled}
+                onClick={onSecretClear}
+              >
                 Clear
               </Button>
             )}
@@ -212,10 +248,12 @@ export const FieldControl: FunctionComponent<FieldControlProps> = ({
       return (
         <Stack gap={4}>
           <TextInput
+            id={id}
             label={field.label}
             type={field.url ? "url" : undefined}
             placeholder={field.placeholder}
             required={field.required}
+            disabled={disabled}
             maxLength={field.max_length}
             value={asString(value)}
             onChange={(event) => onChange(event.currentTarget.value)}

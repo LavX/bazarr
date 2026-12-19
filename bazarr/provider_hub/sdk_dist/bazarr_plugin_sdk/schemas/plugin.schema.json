@@ -1,0 +1,1682 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/LavX/bazarr-plugin-sdk/main/schemas/plugin.schema.json",
+  "title": "Bazarr+ Plugin Manifest",
+  "description": "Schema-2 manifest (plugin.json) for Bazarr+ plugins.",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "id",
+    "kind",
+    "kind_api",
+    "name",
+    "version",
+    "files",
+    "bundle_sha256"
+  ],
+  "additionalProperties": true,
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 2048,
+      "description": "Optional JSON Schema URI for editor validation and autocomplete."
+    },
+    "schema_version": {
+      "const": 2,
+      "description": "Manifest envelope schema version (must be 2 for plugin.json)."
+    },
+    "id": {
+      "$ref": "#/$defs/pluginId",
+      "description": "Unique lowercase plugin identifier."
+    },
+    "provider_id": {
+      "$ref": "#/$defs/pluginId",
+      "description": "Optional legacy identifier; when present, must equal id."
+    },
+    "kind": {
+      "type": "string",
+      "enum": [
+        "extension",
+        "post_processor",
+        "service",
+        "subtitle_provider",
+        "transcriber",
+        "translator",
+        "workflow"
+      ],
+      "description": "Plugin kind defining the lifecycle and host integration contract."
+    },
+    "kind_api": {
+      "type": "string",
+      "pattern": "^bazarr\\.[a-z][a-z0-9_]*\\.v[1-9][0-9]*$",
+      "description": "Versioned kind API contract, such as bazarr.extension.v1."
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Human-readable display name shown in Bazarr+."
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.!+~-]*$",
+      "description": "Plugin release version identifier."
+    },
+    "description": {
+      "type": "string",
+      "description": "Short summary of what the plugin does."
+    },
+    "min_host_version": {
+      "$ref": "#/$defs/semver",
+      "description": "Optional minimum Bazarr+ host version required to install this plugin."
+    },
+    "min_sdk_version": {
+      "$ref": "#/$defs/semver",
+      "description": "Optional minimum bazarr-plugin-sdk version required by this plugin."
+    },
+    "platforms": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "enum": [
+          "any",
+          "linux-aarch64",
+          "linux-armv7l",
+          "linux-i686",
+          "linux-musl-aarch64",
+          "linux-musl-x86_64",
+          "linux-x86_64",
+          "macos-arm64",
+          "macos-x86_64",
+          "windows-x86_64"
+        ]
+      },
+      "description": "Supported host platforms, or ['any'] for platform-independent plugins."
+    },
+    "python_tags": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^(?:cp3[0-9]{1,2}|py3)$"
+      },
+      "description": "Compatible CPython tags (e.g. cp313, cp314, cp315) or py3."
+    },
+    "runtime": {
+      "$ref": "#/$defs/runtime"
+    },
+    "entry_module": {
+      "type": "string",
+      "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+      "description": "Top-level Python module name for python worker plugins (without .py)."
+    },
+    "entry_class": {
+      "type": "string",
+      "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+      "description": "Plugin subclass name exported by entry_module."
+    },
+    "permissions": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "enum": [
+          "binaries",
+          "data_dir",
+          "docker",
+          "interactive_login",
+          "media_read",
+          "network"
+        ]
+      },
+      "description": "Sandbox permissions requested by this plugin."
+    },
+    "requires": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/capability"
+      },
+      "description": "Host or plugin capabilities required at runtime."
+    },
+    "requires_option_slot": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+      "not": {
+        "enum": [
+          "__proto__",
+          "constructor",
+          "prototype"
+        ]
+      },
+      "description": "Optional profile option slot consumed by this plugin (matches a producer's selectable_options key)."
+    },
+    "requires_provides": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "allOf": [
+          {
+            "$ref": "#/$defs/capability"
+          },
+          {
+            "not": {
+              "pattern": "^host\\."
+            }
+          }
+        ]
+      },
+      "description": "Optional plugin-provided capabilities (such as workflow.v1) expected alongside this plugin."
+    },
+    "provides": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "allOf": [
+          {
+            "$ref": "#/$defs/capability"
+          },
+          {
+            "not": {
+              "pattern": "^host\\."
+            }
+          }
+        ]
+      },
+      "description": "Capabilities exported by this plugin (cannot start with host.)."
+    },
+    "extends": {
+      "type": "object",
+      "required": [
+        "id",
+        "capability"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/pluginId"
+        },
+        "capability": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/capability"
+            },
+            {
+              "not": {
+                "pattern": "^host\\."
+              }
+            }
+          ]
+        }
+      }
+    },
+    "endpoints": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/endpoint"
+      },
+      "description": "Fixed outbound origins contacted by the plugin (scheme://host:port)."
+    },
+    "login": {
+      "type": "object",
+      "required": [
+        "argv",
+        "flow",
+        "paths"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "argv": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 64,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "flow": {
+          "type": "string",
+          "enum": [
+            "device_code",
+            "paste_code"
+          ]
+        },
+        "paths": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[^/\\\\].*$"
+          }
+        }
+      }
+    },
+    "service_spec": {
+      "$ref": "#/$defs/serviceSpec"
+    },
+    "settings_version": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Positive integer version for stored plugin settings schema."
+    },
+    "settings": {
+      "$ref": "#/$defs/settings"
+    },
+    "settings_page": {
+      "$ref": "#/$defs/settingsPage"
+    },
+    "ui": {
+      "$ref": "#/$defs/ui"
+    },
+    "config_schema": {
+      "$ref": "#/$defs/providerConfigSchema"
+    },
+    "secret_fields": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/settingKey"
+      }
+    },
+    "supported_media": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "enum": [
+          "episode",
+          "movie"
+        ]
+      }
+    },
+    "languages": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "dependencies": {
+      "$ref": "#/$defs/dependencies"
+    },
+    "files": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": {
+        "$ref": "#/$defs/sha256"
+      },
+      "propertyNames": {
+        "type": "string",
+        "minLength": 1,
+        "not": {
+          "anyOf": [
+            {
+              "const": "plugin.json"
+            },
+            {
+              "const": "provider.json"
+            },
+            {
+              "pattern": "^/"
+            },
+            {
+              "pattern": "\\\\"
+            },
+            {
+              "pattern": "(^|/)\\.\\.(/|$)"
+            }
+          ]
+        }
+      },
+      "description": "Map of relative POSIX bundle file paths to lowercase SHA-256 hex digests."
+    },
+    "bundle_sha256": {
+      "$ref": "#/$defs/sha256",
+      "description": "SHA-256 digest over sorted (path, NUL, byte length, NUL, bytes, NUL)."
+    },
+    "source": {
+      "$ref": "#/$defs/source"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "settings": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "settings"
+        ]
+      },
+      "then": {
+        "required": [
+          "settings_version"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "settings_version": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "settings_version"
+        ]
+      },
+      "then": {
+        "anyOf": [
+          {
+            "required": [
+              "settings"
+            ]
+          },
+          {
+            "required": [
+              "settings_page"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "subtitle_provider"
+          }
+        }
+      },
+      "then": {
+        "not": {
+          "required": [
+            "settings"
+          ]
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "secret_fields"
+        ],
+        "properties": {
+          "secret_fields": {
+            "type": "array",
+            "minItems": 1
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "config_schema"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "login": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "login"
+        ]
+      },
+      "then": {
+        "required": [
+          "permissions"
+        ],
+        "properties": {
+          "permissions": {
+            "contains": {
+              "const": "interactive_login"
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "runtime": {
+            "type": "object",
+            "properties": {
+              "artifact": {
+                "const": "oci"
+              }
+            },
+            "required": [
+              "artifact"
+            ]
+          }
+        },
+        "required": [
+          "runtime"
+        ]
+      },
+      "then": {
+        "required": [
+          "permissions"
+        ],
+        "properties": {
+          "permissions": {
+            "contains": {
+              "const": "docker"
+            }
+          },
+          "runtime": {
+            "required": [
+              "image",
+              "index_digest"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "runtime": {
+            "type": "object",
+            "properties": {
+              "artifact": {
+                "const": "archive"
+              },
+              "process": {
+                "const": "daemon"
+              }
+            },
+            "required": [
+              "artifact",
+              "process"
+            ]
+          }
+        },
+        "required": [
+          "runtime"
+        ]
+      },
+      "then": {
+        "required": [
+          "permissions",
+          "platforms"
+        ],
+        "properties": {
+          "permissions": {
+            "contains": {
+              "const": "binaries"
+            }
+          },
+          "platforms": {
+            "not": {
+              "contains": {
+                "const": "any"
+              }
+            }
+          },
+          "runtime": {
+            "required": [
+              "archives"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "runtime": {
+            "type": "object",
+            "properties": {
+              "artifact": {
+                "const": "archive"
+              }
+            },
+            "required": [
+              "artifact"
+            ]
+          }
+        },
+        "required": [
+          "runtime"
+        ]
+      },
+      "then": {
+        "required": [
+          "platforms"
+        ],
+        "properties": {
+          "platforms": {
+            "not": {
+              "contains": {
+                "const": "any"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "platforms": {
+            "type": "array",
+            "contains": {
+              "const": "any"
+            }
+          }
+        },
+        "required": [
+          "platforms"
+        ]
+      },
+      "then": {
+        "properties": {
+          "platforms": {
+            "maxItems": 1
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "pluginId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]{1,63}$"
+    },
+    "settingKey": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]{0,63}$"
+    },
+    "capability": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*(?:\\.[a-z][a-z0-9_]*)*\\.v[1-9][0-9]*$"
+    },
+    "semver": {
+      "type": "string",
+      "pattern": "^v?(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)(?:-[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?$"
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-fA-F]{64}$"
+    },
+    "endpoint": {
+      "type": "string",
+      "pattern": "^(?:https|http)://(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}:[1-9][0-9]{0,4}$"
+    },
+    "archiveAsset": {
+      "type": "object",
+      "required": [
+        "url",
+        "sha256",
+        "size",
+        "format",
+        "entrypoint"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "url": {
+          "type": "string",
+          "format": "uri",
+          "pattern": "^https://",
+          "maxLength": 2048
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1073741824
+        },
+        "format": {
+          "type": "string",
+          "enum": [
+            "tar.gz",
+            "zip"
+          ]
+        },
+        "entrypoint": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[^/\\\\].*$"
+        }
+      }
+    },
+    "runtime": {
+      "type": "object",
+      "required": [
+        "artifact",
+        "process"
+      ],
+      "additionalProperties": true,
+      "properties": {
+        "artifact": {
+          "type": "string",
+          "enum": [
+            "archive",
+            "none",
+            "oci",
+            "python"
+          ]
+        },
+        "process": {
+          "type": "string",
+          "enum": [
+            "daemon",
+            "external",
+            "worker"
+          ]
+        },
+        "image": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "index_digest": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "memory_request": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 8589934592
+        },
+        "archives": {
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": {
+            "enum": [
+              "linux-aarch64",
+              "linux-armv7l",
+              "linux-i686",
+              "linux-musl-aarch64",
+              "linux-musl-x86_64",
+              "linux-x86_64",
+              "macos-arm64",
+              "macos-x86_64",
+              "windows-x86_64"
+            ]
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/archiveAsset"
+          }
+        }
+      },
+      "oneOf": [
+        {
+          "properties": {
+            "artifact": {
+              "const": "archive"
+            },
+            "process": {
+              "const": "daemon"
+            }
+          }
+        },
+        {
+          "properties": {
+            "artifact": {
+              "const": "archive"
+            },
+            "process": {
+              "const": "worker"
+            }
+          }
+        },
+        {
+          "properties": {
+            "artifact": {
+              "const": "none"
+            },
+            "process": {
+              "const": "external"
+            }
+          }
+        },
+        {
+          "properties": {
+            "artifact": {
+              "const": "oci"
+            },
+            "process": {
+              "const": "daemon"
+            }
+          }
+        },
+        {
+          "properties": {
+            "artifact": {
+              "const": "python"
+            },
+            "process": {
+              "const": "worker"
+            }
+          }
+        }
+      ]
+    },
+    "settingField": {
+      "type": "object",
+      "required": [
+        "key",
+        "type"
+      ],
+      "additionalProperties": true,
+      "properties": {
+        "key": {
+          "$ref": "#/$defs/settingKey"
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "choice",
+            "integer",
+            "key_list",
+            "list",
+            "number",
+            "options",
+            "orderable_list",
+            "secret",
+            "text",
+            "toggle"
+          ]
+        },
+        "label": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "secret": {
+          "type": "boolean"
+        },
+        "required": {
+          "type": "boolean"
+        },
+        "destination": {
+          "type": "boolean"
+        }
+      }
+    },
+    "settings": {
+      "type": "object",
+      "required": [
+        "fields"
+      ],
+      "additionalProperties": true,
+      "properties": {
+        "fields": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/settingField"
+          }
+        },
+        "backend_types": {
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/settingKey"
+          },
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": true,
+            "properties": {
+              "endpoints": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/endpoint"
+                }
+              },
+              "fields": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/settingField"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "settingsPage": {
+      "type": "object",
+      "required": [
+        "title",
+        "sections"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "slug": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048
+        },
+        "test_action": {
+          "type": "object",
+          "required": [
+            "label",
+            "op"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "label": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 80
+            },
+            "op": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]{0,63}$"
+            }
+          }
+        },
+        "service_capability": {
+          "$ref": "#/$defs/capability"
+        },
+        "service_field": {
+          "$ref": "#/$defs/settingKey"
+        },
+        "service_mode_field": {
+          "$ref": "#/$defs/settingKey"
+        },
+        "service_mode_value": {
+          "type": "string"
+        },
+        "origin_field": {
+          "$ref": "#/$defs/settingKey"
+        },
+        "sections": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 32,
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "title",
+              "fields"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]{0,63}$"
+              },
+              "title": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 80
+              },
+              "description": {
+                "type": "string",
+                "maxLength": 2048
+              },
+              "visible_when": {
+                "type": "object",
+                "minProperties": 1
+              },
+              "fields": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 64,
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "key",
+                    "type",
+                    "label"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "key": {
+                      "$ref": "#/$defs/settingKey"
+                    },
+                    "type": {
+                      "type": "string",
+                      "enum": [
+                        "choice",
+                        "integer",
+                        "model_picker",
+                        "number",
+                        "object_list",
+                        "secret",
+                        "service_picker",
+                        "text",
+                        "textarea",
+                        "toggle"
+                      ]
+                    },
+                    "label": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 160
+                    },
+                    "description": {
+                      "type": "string"
+                    },
+                    "default": {},
+                    "required": {
+                      "type": "boolean"
+                    },
+                    "options": {
+                      "type": "array"
+                    },
+                    "min": {
+                      "type": "number"
+                    },
+                    "max": {
+                      "type": "number"
+                    },
+                    "step": {
+                      "type": "number"
+                    },
+                    "placeholder": {
+                      "type": "string"
+                    },
+                    "visible_when": {
+                      "type": "object"
+                    },
+                    "options_op": {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9_]{0,63}$"
+                    },
+                    "options_depends_on": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/$defs/settingKey"
+                      }
+                    },
+                    "download_action": {
+                      "type": "string"
+                    },
+                    "delete_action": {
+                      "type": "string"
+                    },
+                    "grant": {
+                      "type": "string",
+                      "enum": [
+                        "executable",
+                        "read_file"
+                      ]
+                    },
+                    "executable_names": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "companion_names": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "extensions": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "pattern": "^\\.[a-z0-9]{1,16}$"
+                      }
+                    },
+                    "origin_bound_secret": {
+                      "type": "boolean"
+                    },
+                    "host_only": {
+                      "type": "boolean"
+                    },
+                    "free_text": {
+                      "type": "boolean"
+                    },
+                    "options_autoload": {
+                      "type": "boolean"
+                    },
+                    "pattern": {
+                      "type": "string",
+                      "maxLength": 256
+                    },
+                    "url": {
+                      "type": "boolean"
+                    },
+                    "max_length": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 65536
+                    },
+                    "fields": {
+                      "type": "array"
+                    },
+                    "min_items": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "max_items": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 200
+                    },
+                    "item_label_field": {
+                      "$ref": "#/$defs/settingKey"
+                    },
+                    "add_label": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "actions": {
+          "type": "array",
+          "maxItems": 16,
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "op",
+              "label",
+              "network",
+              "heavy"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]{0,63}$"
+              },
+              "op": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]{0,63}$"
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 80
+              },
+              "network": {
+                "type": "boolean"
+              },
+              "heavy": {
+                "type": "boolean"
+              },
+              "description": {
+                "type": "string"
+              },
+              "section": {
+                "type": "string"
+              },
+              "visible_when": {
+                "type": "object"
+              },
+              "params": {
+                "type": "object"
+              },
+              "inputs": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 8
+              },
+              "result_field": {
+                "$ref": "#/$defs/settingKey"
+              },
+              "confirm": {
+                "type": [
+                  "boolean",
+                  "string"
+                ]
+              }
+            }
+          }
+        },
+        "local_assets": {
+          "type": "array",
+          "maxItems": 16,
+          "items": {
+            "type": "object"
+          }
+        }
+      }
+    },
+    "serviceSpec": {
+      "type": "object",
+      "required": [
+        "gpu_profile",
+        "health_path",
+        "port",
+        "route_profile"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "port": {
+          "type": "integer",
+          "minimum": 1024,
+          "maximum": 65535
+        },
+        "memory_mb": {
+          "type": "integer",
+          "minimum": 128,
+          "maximum": 16384
+        },
+        "pids_limit": {
+          "type": "integer",
+          "minimum": 32,
+          "maximum": 4096
+        },
+        "shm_mb": {
+          "type": "integer",
+          "minimum": 64,
+          "maximum": 1024
+        },
+        "startup_timeout_seconds": {
+          "type": "integer",
+          "minimum": 5,
+          "maximum": 3600
+        },
+        "pull_deadline_seconds": {
+          "type": "integer",
+          "minimum": 60,
+          "maximum": 3600
+        },
+        "pull_idle_timeout_seconds": {
+          "type": "integer",
+          "minimum": 30,
+          "maximum": 600
+        },
+        "health_start_period_seconds": {
+          "type": "integer",
+          "minimum": 5,
+          "maximum": 120
+        },
+        "idle_timeout_seconds": {
+          "type": "integer",
+          "minimum": 30,
+          "maximum": 86400
+        },
+        "health_path": {
+          "type": "string",
+          "pattern": "^/",
+          "maxLength": 128
+        },
+        "gpu_profile": {
+          "type": "string",
+          "enum": [
+            "cuda",
+            "none",
+            "vulkan"
+          ]
+        },
+        "route_profile": {
+          "type": "string",
+          "enum": [
+            "ai_harness",
+            "flaresolverr",
+            "openai_audio"
+          ]
+        },
+        "env": {
+          "type": "object",
+          "maxProperties": 32,
+          "propertyNames": {
+            "pattern": "^[A-Z][A-Z0-9_]{1,63}$"
+          },
+          "additionalProperties": {
+            "type": "string",
+            "maxLength": 512
+          }
+        },
+        "cache_volume": {
+          "type": "string",
+          "pattern": "^/",
+          "maxLength": 256
+        },
+        "read_only_rootfs": {
+          "type": "boolean"
+        },
+        "tmpfs": {
+          "type": "object",
+          "minProperties": 1,
+          "maxProperties": 4,
+          "additionalProperties": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,3}[mM]$"
+          }
+        },
+        "cpus": {
+          "type": "number",
+          "minimum": 0.25,
+          "maximum": 16.0
+        },
+        "gpu_help": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      }
+    },
+    "uiHtmlEntry": {
+      "type": "string",
+      "pattern": "^ui/(?:(?!\\.\\.?/)[^/\\\\#?%\\x00-\\x1f\\x7f]+/)*(?!\\.+\\.html(?!\\n)$)[^/\\\\#?%\\x00-\\x1f\\x7f]+\\.html(?!\\n)$",
+      "description": "Relative POSIX path to a lowercase .html entrypoint under ui/ declared in files."
+    },
+    "ui": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "media_panel"
+            ]
+          },
+          "then": {
+            "required": [
+              "entry"
+            ]
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "settings_panel"
+            ],
+            "properties": {
+              "settings_panel": {
+                "not": {
+                  "required": [
+                    "entry"
+                  ]
+                }
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "entry"
+            ]
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "pages"
+            ],
+            "properties": {
+              "pages": {
+                "contains": {
+                  "not": {
+                    "required": [
+                      "entry"
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "entry"
+            ]
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "widgets"
+            ],
+            "properties": {
+              "widgets": {
+                "contains": {
+                  "not": {
+                    "required": [
+                      "entry"
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "entry"
+            ]
+          }
+        }
+      ],
+      "properties": {
+        "entry": {
+          "$ref": "#/$defs/uiHtmlEntry"
+        },
+        "settings_panel": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "entry": {
+              "$ref": "#/$defs/uiHtmlEntry"
+            },
+            "label": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 80,
+              "pattern": "^[^\\x00-\\x1f\\x7f]*[^\\s\\x00-\\x1f\\x7f][^\\x00-\\x1f\\x7f]*(?!\\n)$"
+            },
+            "full_bleed": {
+              "type": "boolean"
+            }
+          }
+        },
+        "media_panel": {
+          "type": "object",
+          "required": [
+            "label",
+            "media_types"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "label": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 80,
+              "pattern": "^[^\\x00-\\x1f\\x7f]*[^\\s\\x00-\\x1f\\x7f][^\\x00-\\x1f\\x7f]*(?!\\n)$"
+            },
+            "icon": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_-]{0,31}(?!\\n)$"
+            },
+            "media_types": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "enum": [
+                  "episode",
+                  "movie",
+                  "series",
+                  "source",
+                  "sports",
+                  "sports_event"
+                ]
+              },
+              "description": "Supported mounted media-panel types: movie, series, episode, source, sports (league view with entity 'league'), and sports_event (event row modal, delivered with canonical target media_type 'sports' and entity 'event')."
+            }
+          }
+        },
+        "pages": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 2,
+          "description": "Optional top-level sidebar pages hosted at /plugins/<plugin_id>/<id>.",
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "label"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_-]{0,31}(?!\\n)$",
+                "not": {
+                  "enum": [
+                    "__proto__",
+                    "constructor",
+                    "prototype"
+                  ]
+                }
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 48,
+                "pattern": "^[^\\x00-\\x1f\\x7f]*[^\\s\\x00-\\x1f\\x7f][^\\x00-\\x1f\\x7f]*(?!\\n)$"
+              },
+              "entry": {
+                "$ref": "#/$defs/uiHtmlEntry"
+              },
+              "icon": {
+                "type": "string",
+                "enum": [
+                  "activity",
+                  "bolt",
+                  "chart",
+                  "clock",
+                  "file",
+                  "film",
+                  "folder",
+                  "globe",
+                  "list",
+                  "plug",
+                  "puzzle",
+                  "search",
+                  "sliders",
+                  "table",
+                  "tv",
+                  "wrench"
+                ],
+                "default": "puzzle"
+              },
+              "full_bleed": {
+                "type": "boolean",
+                "default": false
+              }
+            }
+          }
+        },
+        "widgets": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 2,
+          "description": "Optional dashboard widgets rendered in the Discover Plugins section.",
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "label"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_-]{0,31}(?!\\n)$",
+                "not": {
+                  "enum": [
+                    "__proto__",
+                    "constructor",
+                    "prototype"
+                  ]
+                }
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 48,
+                "pattern": "^[^\\x00-\\x1f\\x7f]*[^\\s\\x00-\\x1f\\x7f][^\\x00-\\x1f\\x7f]*(?!\\n)$"
+              },
+              "entry": {
+                "$ref": "#/$defs/uiHtmlEntry"
+              },
+              "size": {
+                "type": "string",
+                "enum": [
+                  "full",
+                  "half"
+                ],
+                "default": "half"
+              },
+              "height": {
+                "type": "integer",
+                "minimum": 160,
+                "maximum": 480,
+                "default": 240
+              }
+            }
+          }
+        }
+      }
+    },
+    "providerConfigSchema": {
+      "type": "object",
+      "required": [
+        "type"
+      ],
+      "properties": {
+        "type": {
+          "const": "object"
+        },
+        "properties": {
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/settingKey"
+          },
+          "additionalProperties": {
+            "type": "object",
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "boolean",
+                  "integer",
+                  "number",
+                  "string"
+                ]
+              }
+            }
+          }
+        },
+        "required": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/settingKey"
+          }
+        },
+        "additionalProperties": {
+          "type": "boolean"
+        }
+      }
+    },
+    "dependencyRequirement": {
+      "type": "object",
+      "required": [
+        "name",
+        "version",
+        "hashes"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$"
+        },
+        "version": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.!+~-]*$"
+        },
+        "hashes": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-fA-F]{64}$"
+          }
+        }
+      }
+    },
+    "dependencies": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "requirements": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/dependencyRequirement"
+          }
+        }
+      }
+    },
+    "source": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": [
+            "type"
+          ],
+          "additionalProperties": true,
+          "properties": {
+            "type": {
+              "const": "local"
+            },
+            "commit": {
+              "type": "string",
+              "pattern": "^[0-9a-fA-F]{40}$"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "type",
+            "repo",
+            "ref",
+            "commit"
+          ],
+          "additionalProperties": true,
+          "properties": {
+            "type": {
+              "const": "github"
+            },
+            "repo": {
+              "type": "string",
+              "pattern": "^[^/]+/[^/]+$"
+            },
+            "ref": {
+              "type": "string",
+              "minLength": 1
+            },
+            "commit": {
+              "type": "string",
+              "pattern": "^[0-9a-fA-F]{40}$"
+            },
+            "path": {
+              "type": "string"
+            },
+            "bundle_path": {
+              "type": "string"
+            },
+            "trusted": {
+              "type": "boolean"
+            },
+            "catalog_url": {
+              "type": "string"
+            }
+          }
+        }
+      ]
+    }
+  }
+}

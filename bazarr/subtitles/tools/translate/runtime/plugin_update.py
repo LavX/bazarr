@@ -69,6 +69,9 @@ def bring_up_to_date(
     awaiting = []
     for kind, row in store.owners_of_plugin(plugin_id):
         fields = fields_of(kind, row)
+        # Legacy 2.7 migration only: pending_secret_field resolves pre-2.8 OpenRouter/Gemini
+        # credentials waiting on the official engine's TableTranslatorLegacyMigration receipt;
+        # third-party translator plugins never hold legacy migration receipts.
         pending = (
             pending_secret_field(store, row)
             if plugin_id == OFFICIAL_ENGINE_PLUGIN_ID and kind == CONNECTION

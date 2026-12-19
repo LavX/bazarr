@@ -19,6 +19,7 @@ Rules kept here:
 
 from __future__ import annotations
 
+import inspect
 import json
 import logging
 import math
@@ -168,8 +169,95 @@ def installed_plugin(plugin_id: str) -> InstalledPlugin | None:
 # Hooks the translation worker binds once it exists. With no worker, a value that passes the schema is accepted as is and the
 # model list is unavailable, which the page shows as a free-text model field.
 PluginValidator = Callable[[str, str, str, Mapping[str, Any]], Mapping[str, str] | None]
-# (engine instance id, back-end type or '' for the engine's own field, field key, draft values without secrets)
-OptionsSource = Callable[[int, str, str, Mapping[str, Any]], Mapping[str, Any] | None]
+# (engine instance id, back-end type or '' for the engine's own field, field key, draft values without secrets[, plugin_id])
+OptionsSource = Callable[..., Mapping[str, Any] | None]
+# Optional pricing resolver: (instance_id, backend_type, model, non_secret_settings, *, default_input_price, default_output_price[, plugin_id])
+PricingSource = Callable[..., tuple[float, float] | Mapping[str, Any] | None]
+
+
+def serving_plugin_id(instance: Any, connection: Any = None) -> str:
+    """Return the effective plugin ID serving ``connection`` when set, else ``instance``'s plugin ID."""
+    conn_pid = (
+        getattr(connection, "plugin_id", None) if connection is not None else None
+    )
+    if isinstance(conn_pid, str) and conn_pid.strip():
+        return conn_pid.strip()
+    inst_pid = getattr(instance, "plugin_id", None) if instance is not None else None
+    if isinstance(inst_pid, str) and inst_pid.strip():
+        return inst_pid.strip()
+    return ""
+
+
+def _accepts_kwarg(fn: Callable[..., Any], name: str) -> bool:
+    try:
+        params = inspect.signature(fn).parameters.values()
+    except (TypeError, ValueError):
+        return False
+    return any(
+        param.kind is inspect.Parameter.VAR_KEYWORD
+        or (
+            param.name == name
+            and param.kind
+            in (
+                inspect.Parameter.POSITIONAL_OR_KEYWORD,
+                inspect.Parameter.KEYWORD_ONLY,
+            )
+        )
+        for param in params
+    )
+
+
+def _clean_strict_price(value: Any) -> float | None:
+    if not is_finite_number(value):
+        return None
+    num = float(value)
+    return num if num >= 0.0 else None
+
+
+def _clean_option_price(value: Any) -> float | None:
+    if isinstance(value, bool) or value is None:
+        return None
+    try:
+        num = float(value)
+    except (TypeError, ValueError):
+        return None
+    return num if math.isfinite(num) and num >= 0.0 else None
+
+
+def _parse_pricing_pair(raw: Any) -> tuple[float, float] | None:
+    if isinstance(raw, Mapping):
+        pin = _clean_strict_price(raw.get("price_input_per_million"))
+        pout = _clean_strict_price(raw.get("price_output_per_million"))
+    elif isinstance(raw, (tuple, list)) and len(raw) == 2:
+        pin = _clean_strict_price(raw[0])
+        pout = _clean_strict_price(raw[1])
+    else:
+        return None
+    if pin is None or pout is None:
+        return None
+    return (pin, pout)
+
+
+def _parse_option_item_pricing(item: Mapping[str, Any]) -> tuple[float, float] | None:
+    pin = _clean_option_price(item.get("prompt_price"))
+    pout = _clean_option_price(item.get("completion_price"))
+    if pin is not None and pout is not None:
+        return (pin, pout)
+    pin = _clean_option_price(item.get("price_input_per_million"))
+    pout = _clean_option_price(item.get("price_output_per_million"))
+    if pin is not None and pout is not None:
+        return (pin, pout)
+    pricing = item.get("pricing")
+    if isinstance(pricing, Mapping):
+        prompt = _clean_option_price(pricing.get("prompt"))
+        completion = _clean_option_price(pricing.get("completion"))
+        if prompt is not None and completion is not None:
+            scaled_in = prompt * 1_000_000.0
+            scaled_out = completion * 1_000_000.0
+            if math.isfinite(scaled_in) and math.isfinite(scaled_out):
+                return (scaled_in, scaled_out)
+    return None
+
 
 # The most a connection test may send and receive, so its worst-case charge is small and known before it runs.
 TEST_INPUT_TOKENS = 4096
@@ -412,6 +500,7 @@ class TranslatorSettingsService:
         plugin_lookup: Callable[[str], InstalledPlugin | None] | None = None,
         plugin_validator: PluginValidator | None = None,
         options_source: OptionsSource | None = None,
+        pricing_source: PricingSource | None = None,
         connection_probe: ConnectionProbe | None = None,
         catalog_engines: Callable[[], list[dict[str, Any]]] | None = None,
         update_lookup: Callable[[str], str | None] | None = None,
@@ -424,6 +513,7 @@ class TranslatorSettingsService:
         self._plugin = plugin_lookup or installed_plugin
         self._validator = plugin_validator
         self._options_source = options_source
+        self._pricing_source = pricing_source
         self._probe = connection_probe
         # Whether something can answer a test right now (a worker is bound). None means always.
         self._test_ready = test_ready
@@ -496,12 +586,8 @@ class TranslatorSettingsService:
         return schema.secret_fields
 
     def _serving_plugin(self, instance, connection=None) -> InstalledPlugin | None:
-        plugin_id = (
-            connection.plugin_id
-            if connection is not None and connection.plugin_id
-            else instance.plugin_id
-        )
-        return self._plugin(plugin_id)
+        plugin_id = serving_plugin_id(instance, connection)
+        return self._plugin(plugin_id) if plugin_id else None
 
     def _display_schema(self, plugin: InstalledPlugin | None) -> dict[str, Any] | None:
         parsed = self._parsed(plugin)
@@ -578,14 +664,16 @@ class TranslatorSettingsService:
             if plugin is not None and self._parsed(plugin)
             else None
         )
-        if instance.plugin_id == OFFICIAL_ENGINE_PLUGIN_ID and plugin is not None:
+        if plugin is not None:
             parsed = self._parsed(plugin)
-            if parsed is not None:
+            if parsed is not None and parsed.backend_fields:
                 from . import ai_harness
 
-                ai_harness.migrate_legacy_harness_connections(
-                    store, instance.id, dict(parsed.backend_fields).keys()
-                )
+                declared_types = dict(parsed.backend_fields).keys()
+                if declared_types & ai_harness.HARNESS_BACKEND_TYPES.keys():
+                    ai_harness.migrate_legacy_harness_connections(
+                        store, instance.id, declared_types
+                    )
         view = {
             "id": instance.id,
             "plugin_id": instance.plugin_id,
@@ -615,6 +703,7 @@ class TranslatorSettingsService:
         }
         if isinstance(description, str) and description.strip():
             view["description"] = description.strip()[:300]
+        # Legacy 2.7 migration only: cached-install takeover state belongs solely to the official engine.
         if instance.plugin_id == OFFICIAL_ENGINE_PLUGIN_ID and self._legacy:
             from . import cached_install, runtime_v2_flag
 
@@ -1086,7 +1175,10 @@ class TranslatorSettingsService:
         plugin_id = payload.get("plugin_id") or ""
         if not isinstance(plugin_id, str):
             raise ServiceError("plugin_id must be text")
-        plugin = self._plugin(plugin_id or instance.plugin_id)
+        plugin = self._serving_plugin(
+            instance,
+            type("_ConnRef", (), {"plugin_id": plugin_id})(),
+        )
         if plugin is None or not plugin.active:
             raise PluginUnavailableError(
                 "The plugin that serves this back end is not installed."
@@ -1209,6 +1301,8 @@ class TranslatorSettingsService:
         retired = False
         pending = None
         with self._store.transaction():
+            # Legacy 2.7 migration only: only the official engine owns TableTranslatorLegacyMigration
+            # receipts for pre-2.8 OpenRouter and Gemini credentials; third-party plugins must never touch them.
             if instance.plugin_id == OFFICIAL_ENGINE_PLUGIN_ID:
                 from . import runtime_v2_flag
                 from .legacy_migration import (
@@ -1310,6 +1404,7 @@ class TranslatorSettingsService:
             raise StaleRevisionError(
                 "The back end changed since it was loaded.", revision=error.revision
             ) from error
+        # Legacy 2.7 migration only: retire migrated OpenRouter and Gemini credentials tied to the official engine receipt.
         if instance.plugin_id == OFFICIAL_ENGINE_PLUGIN_ID:
             from .legacy_migration import retire_legacy_credentials
 
@@ -1441,13 +1536,126 @@ class TranslatorSettingsService:
         if errors:
             raise InvalidValuesError("The values are not valid.", field_errors=errors)
         source = self._options_source
-        answer = (
-            source(instance_id, backend_type, field_key, clean)
-            if source is not None
-            else None
-        )
+        if source is not None:
+            if plugin is not None and _accepts_kwarg(source, "plugin_id"):
+                answer = source(
+                    instance_id,
+                    backend_type,
+                    field_key,
+                    clean,
+                    plugin_id=plugin.plugin_id,
+                )
+            else:
+                answer = source(instance_id, backend_type, field_key, clean)
+        else:
+            answer = None
         choices = answer.get("items") if answer else None
         return choices if isinstance(choices, list) else None
+
+    def resolve_model_pricing(
+        self,
+        instance_id: int,
+        backend_type: str,
+        model: str,
+        saved_settings: Mapping[str, Any],
+        *,
+        default_input_price: float = 0.0,
+        default_output_price: float = 0.0,
+        plugin_id: str | None = None,
+    ) -> tuple[float, float] | None:
+        """Resolve per-1M USD ``(input, output)`` pricing for ``model``, or None when unknown."""
+        if not isinstance(model, str) or not model.strip():
+            return None
+        instance: Any = None
+        try:
+            instance = self._instance(instance_id)
+        except Exception:
+            instance = None
+        explicit_pid = (
+            plugin_id.strip()
+            if isinstance(plugin_id, str) and plugin_id.strip()
+            else ""
+        )
+        inst_pid = serving_plugin_id(instance)
+        effective_pid = explicit_pid or inst_pid
+        is_extension = bool(explicit_pid and explicit_pid != inst_pid)
+        serving_plugin: InstalledPlugin | None = None
+        if effective_pid:
+            try:
+                serving_plugin = self._plugin(effective_pid)
+            except Exception:
+                serving_plugin = None
+        if is_extension and serving_plugin is None:
+            return None
+        source = self._pricing_source
+        if source is not None:
+            clean_settings: dict[str, Any] = {}
+            if isinstance(saved_settings, Mapping) and serving_plugin is not None:
+                try:
+                    display = self._display_schema(serving_plugin)
+                    if display is not None:
+                        if backend_type:
+                            definition = display["backend_types"].get(backend_type)
+                            fields = (
+                                definition["fields"] if definition is not None else ()
+                            )
+                        else:
+                            fields = display["fields"]
+                        clean_settings = {
+                            item["key"]: saved_settings[item["key"]]
+                            for item in fields
+                            if item["key"] in saved_settings
+                            and not is_secret_field(item)
+                        }
+                except Exception:
+                    clean_settings = {}
+            try:
+                if effective_pid and _accepts_kwarg(source, "plugin_id"):
+                    raw = source(
+                        instance_id,
+                        backend_type,
+                        model,
+                        clean_settings,
+                        default_input_price=default_input_price,
+                        default_output_price=default_output_price,
+                        plugin_id=effective_pid,
+                    )
+                else:
+                    raw = source(
+                        instance_id,
+                        backend_type,
+                        model,
+                        clean_settings,
+                        default_input_price=default_input_price,
+                        default_output_price=default_output_price,
+                    )
+            except Exception:
+                raw = None
+            parsed = _parse_pricing_pair(raw)
+            if parsed is not None:
+                return parsed
+        try:
+            draft = saved_settings if isinstance(saved_settings, Mapping) else {}
+            if is_extension and serving_plugin is not None:
+                res = self.options(
+                    instance_id, backend_type, "model", draft, plugin=serving_plugin
+                )
+            else:
+                res = self.options(instance_id, backend_type, "model", draft)
+        except Exception:
+            return None
+        for item in res.get("items") or ():
+            if not isinstance(item, Mapping):
+                continue
+            item_id = (
+                item.get("id") if item.get("id") is not None else item.get("value")
+            )
+            if item_id != model:
+                continue
+            pair = _parse_option_item_pricing(item)
+            if pair is not None:
+                return pair
+        return None
 
     # --------------------------------------------------------------- test
     def test_connection(
@@ -1515,13 +1723,16 @@ class TranslatorSettingsService:
             owner, destinations, fields=schema.secret_fields
         )
         engine_values = dict(self._store.settings_of(instance))
-        engine_refusal, engine_secrets = self._engine_secrets(instance, engine_values)
-        if engine_refusal:
-            return self._test_result(False, engine_refusal, outcome=REFUSED)
-        secrets = {
-            **engine_secrets,
-            **secrets,
-        }  # the connection's win a name they share
+        if serving_plugin_id(instance, connection) == serving_plugin_id(instance):
+            engine_refusal, engine_secrets = self._engine_secrets(
+                instance, engine_values
+            )
+            if engine_refusal:
+                return self._test_result(False, engine_refusal, outcome=REFUSED)
+            secrets = {
+                **engine_secrets,
+                **secrets,
+            }  # the connection's win a name they share
         # Every saved secret of the connection and of its engine, for masking only.
         held = {
             **{
@@ -1757,7 +1968,7 @@ class TranslatorSettingsService:
             output_token_limit=TEST_OUTPUT_TOKENS,
             timeout_seconds=TEST_TIMEOUT_SECONDS,
             secrets=dict(secrets),
-            plugin_id=connection.plugin_id or instance.plugin_id,
+            plugin_id=serving_plugin_id(instance, connection),
             engine_values=dict(engine_values or {}),
             price_input_per_million=_price(connection.price_input_per_million),
             price_output_per_million=_price(connection.price_output_per_million),

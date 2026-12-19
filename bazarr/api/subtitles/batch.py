@@ -41,6 +41,9 @@ ACTION_LABELS = {
     "upgrade": "Upgrading Subtitles",
     "extract": "Extracting Embedded Tracks",
     "ocr": "Reading Image Subtitles with OCR",
+    "post_process": "Running Post-Processor Plugin",
+    "plugin_action": "Running Plugin Action",
+    "workflow": "Running Workflow Plugin",
 }
 
 logger = logging.getLogger(__name__)
@@ -86,6 +89,19 @@ class BatchOperation(Resource):
             ),
             "engine_id": fields.Integer(
                 description="Translate only: the id of one engine with no back ends to run every job on"
+            ),
+            "plugin_id": fields.String(
+                description="Plugin ID for plugin batch actions"
+            ),
+            "action_id": fields.String(
+                description="Action ID for plugin batch actions"
+            ),
+            "option_id": fields.String(
+                description="Optional option ID for plugin batch actions"
+            ),
+            "params": fields.Raw(description="Optional plugin parameter object"),
+            "target_language": fields.String(
+                description="Optional target language for plugin actions"
             ),
         },
     )
@@ -152,11 +168,12 @@ class BatchOperation(Resource):
             "radarrId",
             "sportsEventId",
             "sportsLeagueId",
+            "sourceItemId",
             "arr_instance_id",
         }
         # 'sports' names an event, as it does everywhere else in the sports
         # code, and 'sportsLeague' names a league the way 'series' names a show.
-        VALID_TYPES = {"episode", "movie", "series", "sports", "sportsLeague"}
+        VALID_TYPES = {"episode", "movie", "series", "sports", "sportsLeague", "source"}
 
         sanitized_items = []
         for item in items:
@@ -194,6 +211,18 @@ class BatchOperation(Resource):
             )
             if not availability.available:
                 return {"error": availability.reason}, 409
+
+        if action in ("post_process", "plugin_action", "workflow"):
+            raw_opts = data.get("options")
+            if raw_opts is not None and not isinstance(raw_opts, dict):
+                return {"error": "options must be an object."}, 400
+            opts = raw_opts if isinstance(raw_opts, dict) else {}
+            if not str(opts.get("plugin_id") or "").strip():
+                return {"error": "options.plugin_id is required."}, 400
+            if opts.get("params") is not None and not isinstance(
+                opts.get("params"), dict
+            ):
+                return {"error": "options.params must be an object."}, 400
 
         # Use Sportarr off leaves the instance rows enabled, so the Sports
         # pages could still queue work here. The sports rows are dropped and

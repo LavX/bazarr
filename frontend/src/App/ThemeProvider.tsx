@@ -6,6 +6,7 @@ import {
   createTheme,
   Input,
   MantineProvider,
+  Notification,
   Pagination,
   Popover,
   Progress,
@@ -19,6 +20,7 @@ import actionIconClasses from "@/assets/action_icon.module.scss";
 import badgeClasses from "@/assets/badge.module.scss";
 import buttonClasses from "@/assets/button.module.scss";
 import inputClasses from "@/assets/input.module.scss";
+import notificationClasses from "@/assets/notification.module.scss";
 import paginationClasses from "@/assets/pagination.module.scss";
 import progressClasses from "@/assets/progress.module.scss";
 
@@ -221,6 +223,9 @@ const themeProvider = createTheme({
     }),
     Input: Input.extend({
       classNames: inputClasses,
+    }),
+    Notification: Notification.extend({
+      classNames: notificationClasses,
     }),
     Pagination: Pagination.extend({
       classNames: paginationClasses,

@@ -33,6 +33,7 @@ import {
   faPaintBrush,
   faPencil,
   faPlay,
+  faPlug,
   faRotateRight,
   faSearch,
   faSpellCheck,
@@ -47,6 +48,15 @@ import {
   useEmbeddedTrackOcr,
   useSubtitleAction,
 } from "@/apis/hooks";
+import {
+  actionMatchesFormats,
+  actionMatchesMediaTypes,
+  extractSubtitleFormat,
+  groupPluginActions,
+  normalizeSubtitleFormat,
+  usePluginActions,
+} from "@/apis/hooks/pluginTools";
+import type { PluginMediaType } from "@/apis/raw/pluginTools";
 import { ColorToolModal } from "@/components/forms/ColorToolForm";
 import { FrameRateModal } from "@/components/forms/FrameRateForm";
 import {
@@ -56,9 +66,15 @@ import {
 import { ScoreOverrideModal } from "@/components/forms/ScoreOverrideForm";
 import { TimeOffsetModal } from "@/components/forms/TimeOffsetForm";
 import { TranslationModal } from "@/components/forms/TranslationForm";
+import {
+  PluginActionModal,
+  type PluginActionTarget,
+} from "@/components/modals/PluginActionModal";
 import ResponsiveMenu from "@/components/ResponsiveMenu";
 import { useModals } from "@/modules/modals";
 import { ModalComponent } from "@/modules/modals/WithModal";
+import { fromPython } from "@/utilities";
+import { basename } from "@/utilities/files";
 import {
   embeddedTrackLabel,
   isBitmapCodec,
@@ -256,7 +272,8 @@ interface Props {
   missingLanguage?: Subtitle;
   translationSources?: Subtitle[];
   mediaId?: number;
-  mediaType?: "episode" | "movie" | "sports";
+  mediaType?: PluginMediaType;
+  subtitleFormat?: string | null;
   // Owning Sonarr/Radarr instance id (#156) for the missing-subtitle translate
   // path, which builds its ModifySubtitle form explicitly from mediaId/mediaType.
   arrInstanceId?: number;
@@ -294,6 +311,7 @@ const SubtitleToolsMenu: FunctionComponent<Props> = ({
   translationSources,
   mediaId,
   mediaType,
+  subtitleFormat,
   arrInstanceId,
   embeddedTrack,
   trackLabel,
@@ -339,6 +357,7 @@ const SubtitleToolsMenu: FunctionComponent<Props> = ({
 
   const toolGroups = useToolGroups();
   const modals = useModals();
+  const { data: pluginActions } = usePluginActions();
 
   // A manual score belongs to an existing subtitle file.
   const isSource = selections.some((selection) => selection.type === "source");
@@ -352,6 +371,51 @@ const SubtitleToolsMenu: FunctionComponent<Props> = ({
   const hasSources = (translationSources ?? []).length > 0;
   const embeddedMode = isMissing ? null : embeddedMenuMode(embeddedTrack);
   const isEmbedded = embeddedMode !== null;
+
+  const pluginActionGroups = useMemo(() => {
+    const actions = pluginActions?.subtitle_actions ?? [];
+    if (actions.length === 0) return [];
+    const mediaTypes =
+      actionSelections.length > 0
+        ? Array.from(new Set(actionSelections.map((s) => s.type)))
+        : mediaType
+          ? [mediaType]
+          : [];
+    if (mediaTypes.length === 0) return [];
+
+    const formats = subtitleFormat
+      ? [normalizeSubtitleFormat(subtitleFormat)]
+      : Array.from(
+          new Set(
+            actionSelections
+              .map((s) => extractSubtitleFormat(s.path))
+              .filter((fmt): fmt is string => fmt !== null),
+          ),
+        );
+
+    const matching = actions.filter((action) => {
+      if (
+        isMissing &&
+        (action.requires_existing_subtitle ||
+          action.op !== "run" ||
+          mediaId === undefined)
+      ) {
+        return false;
+      }
+      if (!actionMatchesMediaTypes(action, mediaTypes)) {
+        return false;
+      }
+      return actionMatchesFormats(action, formats);
+    });
+    return groupPluginActions(matching);
+  }, [
+    actionSelections,
+    isMissing,
+    mediaId,
+    mediaType,
+    pluginActions,
+    subtitleFormat,
+  ]);
 
   return (
     <ResponsiveMenu
@@ -435,6 +499,66 @@ const SubtitleToolsMenu: FunctionComponent<Props> = ({
             })}
           </div>
         ))}
+        {pluginActionGroups.map((group) => (
+          <div key={`plugin-group:${group.group}`}>
+            <Divider />
+            <Menu.Label>{group.group}</Menu.Label>
+            {group.actions.map((action) => {
+              const actionDisabled = isMissing
+                ? mediaId === undefined || !mediaType
+                : disabledTools ||
+                  embeddedMode === "bitmap" ||
+                  (action.requires_existing_subtitle &&
+                    actionSelections.some((s) => !s.path));
+              return (
+                <Menu.Item
+                  key={`${action.plugin_id}:${action.id}`}
+                  disabled={actionDisabled}
+                  leftSection={<FontAwesomeIcon icon={faPlug} />}
+                  onClick={() => {
+                    if (actionDisabled) return;
+                    const targets: PluginActionTarget[] = isMissing
+                      ? [
+                          {
+                            mediaType: mediaType!,
+                            id: mediaId!,
+                            arrInstanceId,
+                            label: trackLabel ?? missingLanguage?.name,
+                          },
+                        ]
+                      : actionSelections.map((s) => ({
+                          mediaType: s.type,
+                          id: s.id,
+                          arrInstanceId: s.arr_instance_id,
+                          subtitleRef: {
+                            language: s.language,
+                            hi: fromPython(s.hi),
+                            forced: fromPython(s.forced),
+                          },
+                          label: s.path ? basename(s.path) : s.language,
+                          validateSource: s.validateSource
+                            ? () => s.validateSource!()
+                            : undefined,
+                        }));
+                    modals.openContextModal(
+                      PluginActionModal,
+                      {
+                        action,
+                        targets,
+                        initialTargetLanguage: isMissing
+                          ? missingLanguage?.code2
+                          : undefined,
+                      },
+                      { title: action.label },
+                    );
+                  }}
+                >
+                  {action.label}
+                </Menu.Item>
+              );
+            })}
+          </div>
+        ))}
         <Divider></Divider>
         <Menu.Label>Actions</Menu.Label>
         {embeddedMode === "bitmap" && isOcrCodec(embeddedTrack?.codec) && (
@@ -468,10 +592,11 @@ const SubtitleToolsMenu: FunctionComponent<Props> = ({
           </Menu.Item>
         )}
         {/* Open source + engine + back-end modal for missing subtitles */}
-        {isMissing && canTranslate && hasSources && (
+        {isMissing && canTranslate && hasSources && mediaType !== "source" && (
           <Menu.Item
             leftSection={<FontAwesomeIcon icon={faLanguage} />}
             onClick={() => {
+              if (!mediaType) return;
               const targetLabel = embeddedTrackLabel(missingLanguage!);
               modals.openContextModal(
                 MissingTranslationModal,
@@ -479,7 +604,7 @@ const SubtitleToolsMenu: FunctionComponent<Props> = ({
                   missingLanguage: missingLanguage!,
                   translationSources: translationSources!,
                   mediaId: mediaId!,
-                  mediaType: mediaType!,
+                  mediaType,
                   arrInstanceId,
                 },
                 {

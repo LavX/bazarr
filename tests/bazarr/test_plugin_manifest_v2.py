@@ -737,3 +737,300 @@ def test_an_image_pin_on_a_runtime_that_is_not_oci_is_ignored_like_any_unknown_k
     )
 
     assert plugin.oci_reference is None
+
+
+def test_media_panel_types_canonical_set_and_validation():
+    import hashlib
+
+    from provider_hub.manifest import ManifestValidationError
+    from provider_hub.plugin_manifest import MEDIA_PANEL_TYPES, UI_MEDIA_TYPES
+
+    assert MEDIA_PANEL_TYPES == frozenset(
+        {"movie", "series", "episode", "source", "sports", "sports_event"}
+    )
+    assert UI_MEDIA_TYPES == MEDIA_PANEL_TYPES
+
+    html_sha = hashlib.sha256(b"<html></html>").hexdigest()
+    py_sha = hashlib.sha256(b"class Ext: pass\n").hexdigest()
+
+    def _ext(media_types: list[str]) -> dict:
+        return {
+            "schema_version": 2,
+            "id": "panel_ext",
+            "name": "Panel Ext",
+            "version": "1.0.0",
+            "kind": "extension",
+            "kind_api": "bazarr.extension.v1",
+            "platforms": ["any"],
+            "python_tags": ["py3"],
+            "runtime": {"artifact": "python", "process": "worker"},
+            "entry_module": "ext",
+            "entry_class": "Ext",
+            "files": {"ext.py": py_sha, "ui/index.html": html_sha},
+            "ui": {
+                "entry": "ui/index.html",
+                "media_panel": {"label": "Panel", "media_types": media_types},
+            },
+        }
+
+    all_types = ["movie", "series", "episode", "source", "sports", "sports_event"]
+    parsed = _parse(_ext(all_types))
+    assert parsed.ui is not None
+    assert parsed.ui["media_panel"]["media_types"] == all_types
+    assert parsed.ui["media_panel"]["icon"] == "puzzle"
+    for unsupported in ("source_group", "show", ""):
+        with pytest.raises(ManifestValidationError, match="unsupported types"):
+            _parse(_ext([unsupported]))
+
+
+def test_ui_pages_widgets_and_media_panel_validation():
+    import hashlib
+
+    from provider_hub.manifest import ManifestValidationError
+    from provider_hub.plugin_manifest import (
+        UI_ICON_ALLOWLIST,
+        UI_KEYS,
+        UI_MAX_PAGES,
+        UI_MAX_WIDGETS,
+        UI_SLOT_LABEL_MAX,
+        UI_WIDGET_HEIGHT_DEFAULT,
+        UI_WIDGET_HEIGHT_MAX,
+        UI_WIDGET_HEIGHT_MIN,
+        UI_WIDGET_SIZES,
+    )
+
+    assert UI_KEYS == frozenset(
+        {"entry", "media_panel", "settings_panel", "pages", "widgets"}
+    )
+    assert (UI_MAX_PAGES, UI_MAX_WIDGETS, UI_SLOT_LABEL_MAX) == (2, 2, 48)
+    assert (UI_WIDGET_HEIGHT_MIN, UI_WIDGET_HEIGHT_MAX, UI_WIDGET_HEIGHT_DEFAULT) == (
+        160,
+        480,
+        240,
+    )
+    assert UI_WIDGET_SIZES == frozenset({"half", "full"})
+    assert len(UI_ICON_ALLOWLIST) == 16
+
+    html_sha = hashlib.sha256(b"<html></html>").hexdigest()
+    py_sha = hashlib.sha256(b"class Ext: pass\n").hexdigest()
+    base_files = {
+        "ext.py": py_sha,
+        "ui/index.html": html_sha,
+        "ui/settings.html": html_sha,
+        "ui/page.html": html_sha,
+        "ui/widget.html": html_sha,
+    }
+
+    def _manifest(ui: dict, files: dict | None = None) -> dict:
+        return {
+            "schema_version": 2,
+            "id": "slot_ext",
+            "name": "Slot Ext",
+            "version": "1.0.0",
+            "kind": "extension",
+            "kind_api": "bazarr.extension.v1",
+            "platforms": ["any"],
+            "python_tags": ["py3"],
+            "runtime": {"artifact": "python", "process": "worker"},
+            "entry_module": "ext",
+            "entry_class": "Ext",
+            "files": base_files if files is None else files,
+            "ui": ui,
+        }
+
+    # settings_panel-only, pages-only, and widgets-only do not require top-level ui.entry when own entry is given.
+    sp_only = _parse(_manifest({"settings_panel": {"entry": "ui/settings.html"}}))
+    assert sp_only.ui == {
+        "settings_panel": {"entry": "ui/settings.html", "full_bleed": False}
+    }
+
+    no_root_entry = _parse(
+        _manifest(
+            {
+                "pages": [
+                    {"id": "overview", "label": " Overview ", "entry": "ui/page.html"},
+                    {
+                        "id": "second",
+                        "label": "Second",
+                        "entry": "ui/page.html",
+                        "icon": "chart",
+                        "full_bleed": True,
+                    },
+                ],
+                "widgets": [
+                    {"id": "overview", "label": "Summary", "entry": "ui/widget.html"},
+                    {
+                        "id": "wide",
+                        "label": "Wide",
+                        "entry": "ui/widget.html",
+                        "size": "full",
+                        "height": 480,
+                    },
+                ],
+            }
+        )
+    )
+    assert no_root_entry.ui is not None
+    assert "entry" not in no_root_entry.ui
+    assert no_root_entry.ui["pages"][0] == {
+        "id": "overview",
+        "label": "Overview",
+        "entry": "ui/page.html",
+        "icon": "puzzle",
+        "full_bleed": False,
+    }
+    assert no_root_entry.ui["widgets"][0] == {
+        "id": "overview",
+        "label": "Summary",
+        "entry": "ui/widget.html",
+        "size": "half",
+        "height": 240,
+    }
+
+    # Omitted per-slot entry inherits ui.entry; media_panel still accepts UI_ICON_RE icons like "sparkles".
+    inherited = _parse(
+        _manifest(
+            {
+                "entry": "ui/index.html",
+                "media_panel": {
+                    "label": "Inspector",
+                    "icon": "sparkles",
+                    "media_types": ["episode", "sports_event"],
+                },
+                "pages": [{"id": "main", "label": "Main"}],
+                "widgets": [{"id": "kpi", "label": "KPI", "height": 160}],
+            }
+        )
+    )
+    assert inherited.ui is not None
+    assert inherited.ui["pages"][0]["entry"] == "ui/index.html"
+    assert inherited.ui["widgets"][0]["entry"] == "ui/index.html"
+    assert inherited.ui["media_panel"]["icon"] == "sparkles"
+
+    invalid_cases = [
+        {},
+        {"entry": None},
+        {"media_panel": {"label": "P", "media_types": ["movie"]}},
+        {
+            "entry": "ui/index.html",
+            "media_panel": {
+                "label": "P",
+                "media_types": ["movie"],
+                "entry": "ui/page.html",
+            },
+        },
+        {
+            "entry": "ui/index.html",
+            "media_panel": {"label": "P", "media_types": ["movie"], "icon": "BadIcon"},
+        },
+        {"settings_panel": {"label": "No entry"}},
+        {"pages": []},
+        {"widgets": []},
+        {
+            "pages": [
+                {"id": f"p{i}", "label": f"P{i}", "entry": "ui/page.html"}
+                for i in range(3)
+            ]
+        },
+        {
+            "widgets": [
+                {"id": f"w{i}", "label": f"W{i}", "entry": "ui/widget.html"}
+                for i in range(3)
+            ]
+        },
+        {
+            "pages": [
+                {"id": "dup", "label": "A", "entry": "ui/page.html"},
+                {"id": "dup", "label": "B", "entry": "ui/page.html"},
+            ]
+        },
+        {
+            "widgets": [
+                {"id": "dup", "label": "A", "entry": "ui/widget.html"},
+                {"id": "dup", "label": "B", "entry": "ui/widget.html"},
+            ]
+        },
+        {"pages": [{"id": "Bad", "label": "A", "entry": "ui/page.html"}]},
+        {"pages": [{"id": "a" * 33, "label": "A", "entry": "ui/page.html"}]},
+        {"pages": [{"id": "ok\n", "label": "A", "entry": "ui/page.html"}]},
+        {"pages": [{"id": "constructor", "label": "A", "entry": "ui/page.html"}]},
+        {"pages": [{"id": "__proto__", "label": "A", "entry": "ui/page.html"}]},
+        {"widgets": [{"id": "prototype", "label": "A", "entry": "ui/widget.html"}]},
+        {"pages": [{"id": "p", "label": "   ", "entry": "ui/page.html"}]},
+        {"pages": [{"id": "p", "label": "x" * 49, "entry": "ui/page.html"}]},
+        {"pages": [{"id": "p", "label": "No entry"}]},
+        {"widgets": [{"id": "w", "label": "No entry"}]},
+        {"pages": [{"id": "p", "label": "A", "entry": "ui/missing.html"}]},
+        {"widgets": [{"id": "w", "label": "A", "entry": "ui/missing.html"}]},
+        {"pages": [{"id": "p", "label": "A", "entry": "ui/./page.html"}]},
+        {
+            "pages": [
+                {"id": "p", "label": "A", "entry": "ui/page.html", "icon": "sparkles"}
+            ]
+        },
+        {
+            "pages": [
+                {"id": "p", "label": "A", "entry": "ui/page.html", "full_bleed": "yes"}
+            ]
+        },
+        {"pages": [{"id": "p", "label": "A", "entry": "ui/page.html", "extra": 1}]},
+        {
+            "widgets": [
+                {"id": "w", "label": "A", "entry": "ui/widget.html", "size": "md"}
+            ]
+        },
+        {
+            "widgets": [
+                {"id": "w", "label": "A", "entry": "ui/widget.html", "height": 159}
+            ]
+        },
+        {
+            "widgets": [
+                {"id": "w", "label": "A", "entry": "ui/widget.html", "height": 481}
+            ]
+        },
+        {
+            "widgets": [
+                {"id": "w", "label": "A", "entry": "ui/widget.html", "height": True}
+            ]
+        },
+        {
+            "widgets": [
+                {"id": "w", "label": "A", "entry": "ui/widget.html", "height": False}
+            ]
+        },
+        {
+            "widgets": [
+                {"id": "w", "label": "A", "entry": "ui/widget.html", "height": 240.0}
+            ]
+        },
+        {"widgets": [{"id": "w", "label": "A", "entry": "ui/widget.html", "extra": 1}]},
+        {"entry": "ui/index.html", "pages": [{"id": "h", "label": "A", "icon": None}]},
+        {"entry": "ui/index.html", "pages": [{"id": "h", "label": "A", "entry": None}]},
+        {
+            "entry": "ui/index.html",
+            "pages": [{"id": "h", "label": "A", "entry": "ui/a/b.HTML"}],
+        },
+        {
+            "entry": "ui/index.html",
+            "pages": [{"id": "h", "label": "A", "entry": "ui/a#b.html"}],
+        },
+        {
+            "entry": "ui/index.html",
+            "pages": [{"id": "h", "label": "A", "entry": "ui/a?b.html"}],
+        },
+        {
+            "entry": "ui/index.html",
+            "pages": [{"id": "h", "label": "A", "entry": "ui/a%20b.html"}],
+        },
+        {"entry": "ui/index.html", "pages": [{"id": "h", "label": "A\x00B"}]},
+        {"entry": "ui/index.html", "pages": [{"id": "h", "label": " " + "a" * 48}]},
+        {"entry": "ui/index.html", "media_panel": None},
+        {"entry": "ui/..html"},
+        {"entry": "ui/.html"},
+        {"entry": "ui/...html"},
+        None,
+    ]
+    for bad_ui in invalid_cases:
+        with pytest.raises(ManifestValidationError):
+            _parse(_manifest(bad_ui))

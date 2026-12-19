@@ -1083,9 +1083,41 @@ def _scan_library_snapshot(
         if result.status == "ok":
             result.status = "partial"
 
-    return refuse(
+    scan_result = refuse(
         result.status, _summary(result, matching, listing, denied_paths=denied_paths)
     )
+    written_ids = set(result.item_ids)
+    imported_ids = {
+        item_id for item_id, _found in (inserted or ()) if item_id in written_ids
+    }
+    for row_obj, _found, _handover in decisions.repathed:
+        if row_obj is not None and row_obj.id in written_ids:
+            imported_ids.add(row_obj.id)
+    for row_obj, _found in decisions.path_only:
+        if row_obj is not None and row_obj.id in written_ids:
+            imported_ids.add(row_obj.id)
+    if imported_ids:
+        items = []
+        for imp_id in sorted(imported_ids):
+            rec = repository.get_item(imp_id, session)
+            if (
+                rec is not None
+                and getattr(rec, "path", None)
+                and rec.path not in denied_paths
+            ):
+                items.append(
+                    {
+                        "media_type": "source",
+                        "id": imp_id,
+                        "arr_instance_id": None,
+                        "video_path": rec.path,
+                    }
+                )
+        if items:
+            from provider_hub.hooks.events import enqueue_media_imported_batch
+
+            enqueue_media_imported_batch(items)
+    return scan_result
 
 
 def _write_library(

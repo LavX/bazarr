@@ -126,6 +126,45 @@ BACKEND_HOST_FIELD_KEYS = frozenset(
 # type marked secret would be drawn as a plain input, so a manifest that does that is refused.
 SECRET_FLAG_TYPES = frozenset({"text", "secret", "key_list"})
 HOST_CAPABILITY_PREFIX = "host."
+MEDIA_PANEL_TYPES = frozenset(
+    {"movie", "series", "episode", "source", "sports", "sports_event"}
+)
+UI_MEDIA_TYPES = MEDIA_PANEL_TYPES
+UI_KEYS = frozenset({"entry", "media_panel", "settings_panel", "pages", "widgets"})
+UI_MEDIA_PANEL_KEYS = frozenset({"label", "icon", "media_types"})
+UI_SETTINGS_PANEL_KEYS = frozenset({"entry", "label", "full_bleed"})
+UI_PAGE_KEYS = frozenset({"id", "label", "entry", "icon", "full_bleed"})
+UI_WIDGET_KEYS = frozenset({"id", "label", "entry", "size", "height"})
+UI_ICON_RE = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
+UI_SLOT_ID_RE = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
+UI_RESERVED_SLOT_IDS = frozenset({"constructor", "__proto__", "prototype"})
+UI_SLOT_LABEL_MAX = 48
+UI_MAX_PAGES = 2
+UI_MAX_WIDGETS = 2
+UI_ICON_ALLOWLIST = frozenset(
+    {
+        "puzzle",
+        "plug",
+        "wrench",
+        "sliders",
+        "bolt",
+        "clock",
+        "list",
+        "table",
+        "chart",
+        "activity",
+        "file",
+        "folder",
+        "search",
+        "globe",
+        "film",
+        "tv",
+    }
+)
+UI_WIDGET_SIZES = frozenset({"half", "full"})
+UI_WIDGET_HEIGHT_MIN = 160
+UI_WIDGET_HEIGHT_MAX = 480
+UI_WIDGET_HEIGHT_DEFAULT = 240
 # CPython compatibility tags of the wheels an entry's closure ships (cp312,
 # cp313, cp314, cp315), or py3 when every wheel is pure Python.
 PYTHON_TAG_RE = re.compile(r"^(?:cp3[0-9]{1,2}|py3)$")
@@ -186,6 +225,12 @@ class PluginManifest:
     service_spec: ServiceSpec | None = None
     # The validated declarative settings page (settings_schema.SettingsPage), or None when none is declared.
     settings_page: Any = None
+    # Optional sandboxed plugin UI declaration (``entry`` under ``ui/``, optional ``media_panel``, ``settings_panel``, ``pages``, ``widgets``).
+    ui: dict[str, Any] | None = None
+    # Optional JSON Schema URI from ``$schema`` on schema-2 manifests.
+    schema_uri: str | None = None
+    # Optional minimum bazarr-plugin-sdk semantic version on schema-2 manifests.
+    min_sdk_version: str | None = None
 
     def archive_for(self, plat: str) -> ArchiveAsset | None:
         """Return the pinned archive asset for ``plat``, or None if not declared."""
@@ -707,9 +752,19 @@ def _settings(
     settings_version = manifest.get("settings_version")
     if settings is None:
         if settings_version is not None:
-            raise ManifestValidationError(
-                "settings_version is set but there are no settings"
-            )
+            if manifest.get("settings_page") is None:
+                raise ManifestValidationError(
+                    "settings_version is set but there are no settings"
+                )
+            if (
+                isinstance(settings_version, bool)
+                or not isinstance(settings_version, int)
+                or settings_version < 1
+            ):
+                raise ManifestValidationError(
+                    "settings_version must be a positive integer"
+                )
+            return settings_version, (), (), ()
         return None, (), (), ()
     if not isinstance(settings, dict):
         raise ManifestValidationError("settings must be an object")
@@ -762,6 +817,288 @@ def _settings_page(manifest: dict[str, Any], plugin_id: str, kind_api: str) -> A
     return parse_settings_page(
         manifest["settings_page"], plugin_id=plugin_id, kind_api=kind_api
     )
+
+
+def _ui_html_entry(raw_value: Any, field: str, raw_files: Any) -> str:
+    if (
+        not isinstance(raw_value, str)
+        or not raw_value.strip()
+        or raw_value != raw_value.strip()
+        or any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in raw_value)
+    ):
+        raise ManifestValidationError(f"unsafe {field} path: {raw_value!r}")
+    entry = raw_value
+    if (
+        entry.startswith("/")
+        or "\\" in entry
+        or any(ch in entry for ch in ("#", "?", "%"))
+        or any(part in ("", ".", "..") for part in entry.split("/"))
+    ):
+        raise ManifestValidationError(f"unsafe {field} path: {entry}")
+    parsed = PurePosixPath(entry)
+    if any(part in ("", ".", "..") for part in parsed.parts):
+        raise ManifestValidationError(f"unsafe {field} path: {entry}")
+    if len(parsed.parts) < 2 or parsed.parts[0] != "ui":
+        raise ManifestValidationError(f"{field} must be a relative path under ui/")
+    filename = parsed.name
+    if (
+        not filename.endswith(".html")
+        or len(filename) <= 5
+        or set(filename[:-5]) == {"."}
+    ):
+        raise ManifestValidationError(f"{field} must end with .html")
+    entry_posix = parsed.as_posix()
+    if raw_files is not None:
+        if not isinstance(raw_files, dict) or entry_posix not in raw_files:
+            raise ManifestValidationError(
+                f"{field} must be declared in files with a SHA-256 digest: {entry_posix}"
+            )
+        digest = raw_files.get(entry_posix)
+        if not isinstance(digest, str) or not ARCHIVE_SHA256_RE.fullmatch(
+            digest.lower()
+        ):
+            raise ManifestValidationError(
+                f"files.{entry_posix} must be a SHA256 hex digest"
+            )
+    return entry_posix
+
+
+def _ui_slot_common(
+    item: Any,
+    where: str,
+    allowed_keys: frozenset[str],
+    seen_ids: set[str],
+    default_entry: str | None,
+    raw_files: Any,
+) -> tuple[str, str, str]:
+    if not isinstance(item, dict):
+        raise ManifestValidationError(f"{where} must be an object")
+    unknown = sorted(str(key) for key in item if key not in allowed_keys)
+    if unknown:
+        raise ManifestValidationError(
+            f"{where} contains unsupported keys: {', '.join(unknown)}"
+        )
+    slot_id = item.get("id")
+    if not isinstance(slot_id, str) or not UI_SLOT_ID_RE.fullmatch(slot_id):
+        raise ManifestValidationError(f"{where}.id must be a lowercase slot identifier")
+    if slot_id in UI_RESERVED_SLOT_IDS:
+        raise ManifestValidationError(f"{where}.id uses a reserved name: {slot_id}")
+    if slot_id in seen_ids:
+        raise ManifestValidationError(f"{where}.id duplicates an earlier id: {slot_id}")
+    seen_ids.add(slot_id)
+    raw_label = item.get("label")
+    if (
+        not isinstance(raw_label, str)
+        or not raw_label.strip()
+        or any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in raw_label)
+    ):
+        raise ManifestValidationError(f"{where}.label must be a non-empty string")
+    if len(raw_label) > UI_SLOT_LABEL_MAX:
+        raise ManifestValidationError(
+            f"{where}.label must be at most {UI_SLOT_LABEL_MAX} characters"
+        )
+    label = raw_label.strip()
+    if "entry" in item:
+        resolved_entry = _ui_html_entry(item["entry"], f"{where}.entry", raw_files)
+    elif default_entry is not None:
+        resolved_entry = default_entry
+    else:
+        raise ManifestValidationError(f"{where}.entry or ui.entry is required")
+    return slot_id, label, resolved_entry
+
+
+def _ui(manifest: dict[str, Any]) -> dict[str, Any] | None:
+    """Validate optional ``ui`` block for sandboxed plugin-bundled UIs."""
+    if "ui" not in manifest:
+        return None
+    raw = manifest["ui"]
+    if not isinstance(raw, dict):
+        raise ManifestValidationError("ui must be an object")
+    unknown = sorted(str(key) for key in raw if key not in UI_KEYS)
+    if unknown:
+        raise ManifestValidationError(
+            f"ui contains unsupported keys: {', '.join(unknown)}"
+        )
+    raw_files = manifest.get("files")
+    result: dict[str, Any] = {}
+    entry_posix: str | None = None
+    if "entry" in raw:
+        entry_posix = _ui_html_entry(raw["entry"], "ui.entry", raw_files)
+        result["entry"] = entry_posix
+    if "media_panel" in raw:
+        panel = raw["media_panel"]
+        if not isinstance(panel, dict):
+            raise ManifestValidationError("ui.media_panel must be an object")
+        unknown_p = sorted(str(key) for key in panel if key not in UI_MEDIA_PANEL_KEYS)
+        if unknown_p:
+            raise ManifestValidationError(
+                f"ui.media_panel contains unsupported keys: {', '.join(unknown_p)}"
+            )
+        if entry_posix is None:
+            raise ManifestValidationError(
+                "ui.entry is required when ui.media_panel is declared"
+            )
+        raw_mp_label = panel.get("label")
+        if (
+            not isinstance(raw_mp_label, str)
+            or not raw_mp_label.strip()
+            or len(raw_mp_label) > 80
+            or any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in raw_mp_label)
+        ):
+            raise ManifestValidationError(
+                "ui.media_panel.label must be 1 to 80 characters without control characters"
+            )
+        label = raw_mp_label.strip()
+        if "icon" not in panel:
+            icon = "puzzle"
+        elif isinstance(panel["icon"], str) and UI_ICON_RE.fullmatch(panel["icon"]):
+            icon = panel["icon"]
+        else:
+            raise ManifestValidationError(
+                "ui.media_panel.icon must be a lowercase icon identifier"
+            )
+        media_types = _string_list(
+            panel.get("media_types"), "ui.media_panel.media_types"
+        )
+        if not media_types:
+            raise ManifestValidationError(
+                "ui.media_panel.media_types must not be empty"
+            )
+        unknown_types = [mt for mt in media_types if mt not in MEDIA_PANEL_TYPES]
+        if unknown_types:
+            raise ManifestValidationError(
+                f"ui.media_panel.media_types contains unsupported types: {', '.join(unknown_types)}"
+            )
+        result["media_panel"] = {
+            "label": label,
+            "icon": icon,
+            "media_types": media_types,
+        }
+    if "settings_panel" in raw:
+        settings_panel = raw["settings_panel"]
+        if not isinstance(settings_panel, dict):
+            raise ManifestValidationError("ui.settings_panel must be an object")
+        unknown_sp = sorted(
+            str(key) for key in settings_panel if key not in UI_SETTINGS_PANEL_KEYS
+        )
+        if unknown_sp:
+            raise ManifestValidationError(
+                f"ui.settings_panel contains unsupported keys: {', '.join(unknown_sp)}"
+            )
+        if "entry" in settings_panel:
+            sp_entry = _ui_html_entry(
+                settings_panel["entry"], "ui.settings_panel.entry", raw_files
+            )
+        elif entry_posix is not None:
+            sp_entry = entry_posix
+        else:
+            raise ManifestValidationError(
+                "ui.settings_panel.entry or ui.entry is required"
+            )
+        if "label" in settings_panel:
+            raw_sp_label = settings_panel["label"]
+            if (
+                not isinstance(raw_sp_label, str)
+                or not raw_sp_label.strip()
+                or len(raw_sp_label) > 80
+                or any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in raw_sp_label)
+            ):
+                raise ManifestValidationError(
+                    "ui.settings_panel.label must be 1 to 80 characters without control characters"
+                )
+            sp_label: str | None = raw_sp_label.strip()
+        else:
+            sp_label = None
+        full_bleed = settings_panel.get("full_bleed", False)
+        if not isinstance(full_bleed, bool):
+            raise ManifestValidationError(
+                "ui.settings_panel.full_bleed must be a boolean"
+            )
+        sp_out: dict[str, Any] = {"entry": sp_entry, "full_bleed": full_bleed}
+        if sp_label is not None:
+            sp_out["label"] = sp_label
+        result["settings_panel"] = sp_out
+    if "pages" in raw:
+        raw_pages = raw["pages"]
+        if not isinstance(raw_pages, list) or not 1 <= len(raw_pages) <= UI_MAX_PAGES:
+            raise ManifestValidationError(
+                f"ui.pages must be a list of 1 to {UI_MAX_PAGES} items"
+            )
+        seen_page_ids: set[str] = set()
+        pages_out: list[dict[str, Any]] = []
+        for idx, item in enumerate(raw_pages):
+            where = f"ui.pages[{idx}]"
+            slot_id, label, page_entry = _ui_slot_common(
+                item, where, UI_PAGE_KEYS, seen_page_ids, entry_posix, raw_files
+            )
+            if "icon" not in item:
+                page_icon = "puzzle"
+            elif isinstance(item["icon"], str) and item["icon"] in UI_ICON_ALLOWLIST:
+                page_icon = item["icon"]
+            else:
+                allowed = ", ".join(sorted(UI_ICON_ALLOWLIST))
+                raise ManifestValidationError(f"{where}.icon must be one of: {allowed}")
+            page_full_bleed = item.get("full_bleed", False)
+            if not isinstance(page_full_bleed, bool):
+                raise ManifestValidationError(f"{where}.full_bleed must be a boolean")
+            pages_out.append(
+                {
+                    "id": slot_id,
+                    "label": label,
+                    "entry": page_entry,
+                    "icon": page_icon,
+                    "full_bleed": page_full_bleed,
+                }
+            )
+        result["pages"] = pages_out
+    if "widgets" in raw:
+        raw_widgets = raw["widgets"]
+        if (
+            not isinstance(raw_widgets, list)
+            or not 1 <= len(raw_widgets) <= UI_MAX_WIDGETS
+        ):
+            raise ManifestValidationError(
+                f"ui.widgets must be a list of 1 to {UI_MAX_WIDGETS} items"
+            )
+        seen_widget_ids: set[str] = set()
+        widgets_out: list[dict[str, Any]] = []
+        for idx, item in enumerate(raw_widgets):
+            where = f"ui.widgets[{idx}]"
+            slot_id, label, widget_entry = _ui_slot_common(
+                item, where, UI_WIDGET_KEYS, seen_widget_ids, entry_posix, raw_files
+            )
+            if "size" not in item:
+                size = "half"
+            elif isinstance(item["size"], str) and item["size"] in UI_WIDGET_SIZES:
+                size = item["size"]
+            else:
+                allowed = ", ".join(sorted(UI_WIDGET_SIZES))
+                raise ManifestValidationError(f"{where}.size must be one of: {allowed}")
+            height_raw = item.get("height", UI_WIDGET_HEIGHT_DEFAULT)
+            if (
+                not isinstance(height_raw, int)
+                or isinstance(height_raw, bool)
+                or not UI_WIDGET_HEIGHT_MIN <= height_raw <= UI_WIDGET_HEIGHT_MAX
+            ):
+                raise ManifestValidationError(
+                    f"{where}.height must be an integer between "
+                    f"{UI_WIDGET_HEIGHT_MIN} and {UI_WIDGET_HEIGHT_MAX}"
+                )
+            widgets_out.append(
+                {
+                    "id": slot_id,
+                    "label": label,
+                    "entry": widget_entry,
+                    "size": size,
+                    "height": height_raw,
+                }
+            )
+        result["widgets"] = widgets_out
+    if not result:
+        raise ManifestValidationError(
+            "ui must declare entry or at least one UI panel, page, or widget"
+        )
+    return result
 
 
 def parse_plugin_manifest(manifest: Any) -> PluginManifest:
@@ -820,9 +1157,18 @@ def parse_plugin_manifest(manifest: Any) -> PluginManifest:
     kind_api = _text(manifest.get("kind_api"), "kind_api")
     if not KIND_API_RE.match(kind_api):
         raise ManifestValidationError("kind_api must look like bazarr.<kind>.v<major>")
+    schema_uri = manifest.get("$schema")
+    if schema_uri is not None:
+        if not isinstance(schema_uri, str) or not schema_uri.strip():
+            raise ManifestValidationError("$schema must be a non-empty string")
+        if len(schema_uri) > 2048 or any(ord(ch) < 32 for ch in schema_uri):
+            raise ManifestValidationError("$schema must be a clean string")
     min_host_version = manifest.get("min_host_version")
     if min_host_version is not None:
         min_host_version = _validate_version_text(min_host_version, "min_host_version")
+    min_sdk_version = manifest.get("min_sdk_version")
+    if min_sdk_version is not None:
+        min_sdk_version = _validate_version_text(min_sdk_version, "min_sdk_version")
     artifact, process = _runtime(manifest.get("runtime"))
     settings_version, settings_fields, backend_endpoints, backend_fields = _settings(
         manifest
@@ -871,6 +1217,9 @@ def parse_plugin_manifest(manifest: Any) -> PluginManifest:
         memory_request=memory_request,
         service_spec=service_spec,
         settings_page=_settings_page(manifest, plugin_id, kind_api),
+        ui=_ui(manifest),
+        schema_uri=schema_uri,
+        min_sdk_version=min_sdk_version,
     )
 
 

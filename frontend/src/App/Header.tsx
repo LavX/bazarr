@@ -18,6 +18,7 @@ const pageNames: Record<string, string> = {
   blacklist: "Excluded subtitles",
   "subtitle-hub": "Subtitle Hub",
   "plugin-hub": "Plugin Hub",
+  plugins: "Plugins",
   translation: "Translation",
   "distribution-hub": "Distribution Hub",
   settings: "Settings",
@@ -49,12 +50,21 @@ const AppHeader: FunctionComponent = () => {
   const routes = useRouteItems();
   const section = pageNames[parts[1]] ?? "Bazarr+";
   const appRoutes = routes.find((route) => route.path === "/")?.children ?? [];
+  const fullSubpath = parts.slice(1).join("/");
+  const pluginPage =
+    parts[1] === "plugins"
+      ? (appRoutes.find(
+          (route: CustomRouteObject) =>
+            !route.hidden && route.path === fullSubpath,
+        ) as CustomRouteObject | undefined)
+      : undefined;
   const parent = appRoutes.find((route) => route.path === parts[1]);
   const subpage = parent?.children?.find(
     (route: CustomRouteObject) => !route.hidden && route.path === parts[2],
   ) as CustomRouteObject | undefined;
-  const page =
-    ["system", "settings"].includes(parts[1]) && subpage?.name
+  const page = pluginPage?.name
+    ? pluginPage.name
+    : ["system", "settings"].includes(parts[1]) && subpage?.name
       ? subpage.name
       : section;
   return (

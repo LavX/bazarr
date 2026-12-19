@@ -64,7 +64,7 @@ from . import (
     secret_paths,
     seed,
 )
-from .bundle import bundle_sha256, verify_bundle_tree
+from .bundle import BundleValidationError, bundle_sha256, verify_bundle_tree
 from .compatibility import (
     CATALOG_LIST_PLUGINS,
     CATALOG_LIST_PROVIDERS,
@@ -84,6 +84,7 @@ from .migration import (
     validation_built_in_provider_ids,
 )
 from .plugin_manifest import parse_plugin_manifest
+from .versions import version_key
 from .state import (
     CATALOG_SCOPE_PROVIDERS,
     CATALOG_SCOPES,
@@ -2689,9 +2690,9 @@ def refresh_catalog(
         # run it again: it fails with a conflict and the refresh is retried.
         result = mutate_state(refresh, retry_on_conflict=False)
         try:
-            from .registry import revoke_untrusted_host_calls
+            from .registry import revoke_inactive_host_calls
 
-            revoke_untrusted_host_calls()
+            revoke_inactive_host_calls()
         except Exception:
             logging.getLogger(__name__).exception(
                 "Provider Hub: could not revoke host capabilities after the refresh"
@@ -3429,6 +3430,8 @@ def update_provider(
     # locks.
     from .state import state_write_lock
 
+    was_enabled: bool | None = None
+    now_enabled: bool | None = None
     with state_write_lock():
         if config is None:
             outcome = mutate_state(update_installation)
@@ -3452,8 +3455,17 @@ def update_provider(
             # The toggle writes Bazarr's own settings store. It runs once, after
             # the state commit is known, and a refusal puts the row back so the
             # whole update is refused, configuration included.
+            kind = get_kind(kind_of(provider))
+            previous, _written = changes
+            before_row = {**provider, "provider_id": provider_id}
+            prev_enabled_raw = previous.get("enabled", _ABSENT)
+            if prev_enabled_raw is _ABSENT:
+                before_row.pop("enabled", None)
+            else:
+                before_row["enabled"] = prev_enabled_raw
+            was_enabled = bool(kind.is_enabled(before_row))
             try:
-                saved = get_kind(kind_of(provider)).set_enabled(provider, bool(enabled))
+                saved = kind.set_enabled(provider, bool(enabled))
             except Exception:
                 _restore_after_refused_update(provider_id, changes, restore_previous)
                 raise
@@ -3463,6 +3475,13 @@ def update_provider(
                     f"Could not {'enable' if enabled else 'disable'} {provider_id}: "
                     f"{ENABLED_PROVIDERS_NOT_SAVED}"
                 )
+            now_enabled = bool(
+                kind.is_enabled({**provider, "provider_id": provider_id})
+            )
+    if enabled is not None and was_enabled is not None and now_enabled != was_enabled:
+        notify = getattr(get_kind(kind_of(provider)), "on_enabled_changed", None)
+        if callable(notify):
+            notify(provider_id, bool(now_enabled), row=provider)
     if enabled is False:
         _stop_serving(provider_id, provider)
     if config is not None:
@@ -4156,13 +4175,12 @@ def _validation_built_in_provider_ids(
     )
 
 
-def _bundle_path_for(manifest) -> Path:
+def _bundle_path_for(manifest, *, origin: str | None = None) -> Path:
+    leaf = manifest.source_commit
+    if origin == "local" and getattr(manifest, "bundle_sha256", None):
+        leaf = f"{manifest.source_commit}-{str(manifest.bundle_sha256).lower()[:12]}"
     return (
-        provider_hub_dir()
-        / "bundles"
-        / manifest.provider_id
-        / manifest.version
-        / manifest.source_commit
+        provider_hub_dir() / "bundles" / manifest.provider_id / manifest.version / leaf
     )
 
 
@@ -4426,13 +4444,45 @@ def _find_local_manifest(extracted: Path) -> tuple[dict[str, Any], Path]:
     return manifest, manifest_file.parent
 
 
+def _local_bundle_in_use(target: Path) -> bool:
+    """Return True if ``target`` is referenced by any installation or retained release."""
+    target_key = path_key(target)
+    try:
+        state = load_state_strict()
+    except Exception:
+        return True
+    for row in (state.get("installations") or {}).values():
+        if not isinstance(row, dict):
+            continue
+        for key in ("active_path", "staged_path"):
+            value = row.get(key)
+            if isinstance(value, str) and value and path_key(value) == target_key:
+                return True
+    for release in getattr(state, "retained_releases", ()):
+        value = release.get("bundle_path")
+        if isinstance(value, str) and value and path_key(value) == target_key:
+            return True
+    return False
+
+
 def _stage_local_bundle(validated, source_dir: Path) -> Path:
     """Stage a bundle from already-extracted local files (no network fetch)."""
-    target = _bundle_path_for(validated)
+    hub = provider_hub_dir()
+    target = _bundle_path_for(validated, origin="local")
+    if validated_bundle_path(hub, target) is None:
+        raise ProviderHubInstallError(
+            "bundle path is not inside the hub bundles directory"
+        )
     if target.exists():
         _remove_bundle_runtime_artifacts(target)
-        verify_bundle_tree(validated, target)
-        return target
+        try:
+            verify_bundle_tree(validated, target)
+            return target
+        except BundleValidationError:
+            with datadir.release_lock, _ENV_LOCK:
+                if _local_bundle_in_use(target):
+                    raise
+                env_registry.remove_inside_hub(hub, target)
 
     target.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(
@@ -4441,6 +4491,10 @@ def _stage_local_bundle(validated, source_dir: Path) -> Path:
         tmp_path = Path(tmp_dir)
         for relative_path in validated.files:
             source_file = source_dir / relative_path
+            if source_file.is_symlink():
+                raise ProviderHubInstallError(
+                    f"symlink not allowed in package: {relative_path}"
+                )
             if not source_file.is_file():
                 raise ProviderHubInstallError(
                     f"package is missing declared file: {relative_path}"
@@ -4667,10 +4721,41 @@ def _install_refusal(
     return None
 
 
+def _installed_sdk_version() -> str | None:
+    try:
+        from .sdk_dist import bazarr_plugin_sdk
+
+        version = getattr(bazarr_plugin_sdk, "__version__", None)
+        return (
+            str(version).strip()
+            if isinstance(version, str) and version.strip()
+            else None
+        )
+    except Exception:
+        return None
+
+
 def _host_refusal(entry: dict[str, Any], host: HostFacts) -> str | None:
     """Why this Bazarr+ cannot run a catalog entry, or None when it can."""
     compatible, reason = entry_compatibility(entry, host)
-    return None if compatible else reason
+    if not compatible:
+        return reason
+    raw_manifest = entry.get("manifest") if isinstance(entry, Mapping) else None
+    if isinstance(raw_manifest, dict):
+        try:
+            plugin = parse_plugin_manifest(raw_manifest)
+        except ManifestValidationError:
+            plugin = None
+        if plugin is not None and plugin.min_sdk_version:
+            sdk_version = _installed_sdk_version()
+            sdk_key = version_key(sdk_version) if sdk_version else None
+            min_key = version_key(plugin.min_sdk_version)
+            if sdk_key is not None and min_key is not None and sdk_key < min_key:
+                return refusal_text(
+                    f"needs bazarr-plugin-sdk {plugin.min_sdk_version} or later "
+                    f"(this Bazarr+ ships {sdk_version})"
+                )
+    return None
 
 
 def _entry_usable(state: dict[str, Any], host: HostFacts):
@@ -5593,7 +5678,7 @@ def _stage_validated(
                     if migration_install is not None
                     else "Downloading the provider"
                 )
-                _pin(_bundle_path_for(validated))
+                _pin(_bundle_path_for(validated, origin=origin))
                 bundle_path = bundle_stager(validated, deadline)
                 if migration_install is None:
                     staged.append(bundle_path)
@@ -6988,6 +7073,7 @@ def stage_install_local(
     activate_live: bool = True,
     consent_digest: str | None = None,
     allow_non_provider: bool = True,
+    replace: bool = False,
 ) -> dict[str, Any]:
     """Install a Provider Hub plugin or subtitle provider from an uploaded .zip package.
 
@@ -6997,10 +7083,13 @@ def stage_install_local(
     origin="local" and forced untrusted: it can never shadow a built-in provider
     or an official catalog id. Its files are still hash-verified against the
     manifest and smoke-tested before activation, exactly like a catalog install.
+    When ``replace`` is True and the plugin is already installed, it is replaced
+    in place while preserving same-owner settings and keeping enabled subtitle
+    providers in ``settings.general.enabled_providers``.
     """
     state = load_state()
     with _open_local_package(package) as work_dir:
-        validated, bundle_root, _kind, entry, resolved = _inspect_local_package_dir(
+        validated, bundle_root, kind, entry, resolved = _inspect_local_package_dir(
             work_dir, state, allow_non_provider=allow_non_provider
         )
         summary = _local_install_summary(state, entry, resolved)
@@ -7009,7 +7098,16 @@ def stage_install_local(
                 raise ProviderHubConsentError(CONSENT_CHANGED_REASON, changed=True)
         elif summary.get("needs_consent") or _closure_needs_consent(resolved):
             raise ProviderHubConsentError(CONSENT_MISSING_REASON)
-        return _stage_validated(
+        existing = (state.get("installations") or {}).get(validated.provider_id)
+        preserve_enabled = (
+            replace
+            and isinstance(existing, dict)
+            and existing.get("state") != "removed"
+            and kind_of(existing) == SUBTITLE_PROVIDER
+            and kind.name == SUBTITLE_PROVIDER
+            and kind.is_enabled({**existing, "provider_id": validated.provider_id})
+        )
+        installed = _stage_validated(
             validated,
             source_trusted=False,
             origin="local",
@@ -7021,6 +7119,17 @@ def stage_install_local(
             checkpoint=checkpoint,
             activate_live=activate_live,
         )
+        if preserve_enabled and not kind.is_enabled(
+            {**installed, "provider_id": validated.provider_id}
+        ):
+            if not kind.set_enabled(
+                {**installed, "provider_id": validated.provider_id}, True
+            ):
+                raise ProviderHubSettingsError(
+                    f"Could not keep {validated.provider_id} enabled after replace: "
+                    f"{ENABLED_PROVIDERS_NOT_SAVED}"
+                )
+        return installed
 
 
 BLOCKED_BY_REVOCATION = "revoked"
@@ -7783,14 +7892,18 @@ def _keyless_stage_owner(
 
 def _verify_restaged_bundle(installation: dict[str, Any]) -> None:
     kind = get_kind(kind_of(installation))
+    origin = installation.get("origin")
     manifest = _validate_kind_manifest(
         kind,
         installation["staged_manifest"],
         bool(installation.get("trusted")),
-        allow_local_source=(installation.get("origin") == "local"),
+        allow_local_source=(origin == "local"),
     )
     path = validated_bundle_path(provider_hub_dir(), installation.get("staged_path"))
-    if path is None or path != _bundle_path_for(manifest).resolve():
+    expected = {_bundle_path_for(manifest, origin=origin).resolve()}
+    if origin == "local":
+        expected.add(_bundle_path_for(manifest).resolve())
+    if path is None or path not in expected:
         raise ProviderHubInstallError(
             "the staged bundle path does not match its manifest"
         )
@@ -8232,10 +8345,20 @@ def activate_release(
                 and not reconcile_after_commit
                 and kind_of(installation) == SERVICE
             )
+            post_commit_live_hook = (
+                migration_install is None
+                and not reconcile_after_commit
+                and bool(
+                    getattr(
+                        get_kind(kind_of(installation)), "defer_on_activated", False
+                    )
+                )
+            )
             attention = (
                 None
                 if reconcile_after_commit
                 or post_commit_service_hook
+                or post_commit_live_hook
                 or migration_install is not None
                 else activation_attention(manifest)
             )
@@ -8485,7 +8608,9 @@ def activate_release(
             _finish_rollback_activation(
                 load_state_strict(), provider_id, just_promoted=True
             )
-        if post_commit_service_hook and installation.get("enabled", True):
+        if (
+            post_commit_service_hook and installation.get("enabled", True)
+        ) or post_commit_live_hook:
             service_attention = activation_attention(manifest)
             if service_attention:
                 attention_text = refusal_text(service_attention)
@@ -9097,8 +9222,8 @@ def rollback_consent(
     """What going back to the previous release adds to what the active release is allowed, or None.
 
     Uses the retained manifest and settings rather than relying on the catalog to list the old release.
-    The Subtitle Hub has no consent step for a provider without dependencies, as for an update. The digest in the
-    result is what ``rollback_release`` takes as ``consent_digest``.
+    A subtitle provider with neither added access nor restored destination changes returns None. The digest
+    in the result is what ``rollback_release`` takes as ``consent_digest``.
     """
     state = _state if _state is not None else load_state()
     row = (
@@ -9110,16 +9235,10 @@ def rollback_consent(
     if not isinstance(row, dict) or target is None or target.manifest is None:
         return None
     settings_copy = release_settings.read(release_settings.record_for(row, target))
-    provider = kind_of(row) == SUBTITLE_PROVIDER
-    ordinary_provider = provider and not closure.has_needs(target.manifest)
-    delta = (
-        None
-        if ordinary_provider
-        else consent.update_delta(
-            state, row.get("manifest"), {"manifest": target.manifest}, closure.Closure()
-        )
+    delta = consent.update_delta(
+        state, row.get("manifest"), {"manifest": target.manifest}, closure.Closure()
     )
-    if provider:
+    if kind_of(row) == SUBTITLE_PROVIDER:
         plan = (
             _provider_rollback_plan(state, provider_id, row, target, settings_copy)
             if _provider_plan is _UNSET
@@ -9127,28 +9246,7 @@ def rollback_consent(
         )
         changed = plan["changed"]
         if not changed:
-            return delta
-        if delta is None:
-            delta = {
-                "plugin": {
-                    "id": provider_id,
-                    "name": row.get("name") or provider_id,
-                    "from_version": row.get("active_version"),
-                    "to_version": target.version,
-                    "kind": SUBTITLE_PROVIDER,
-                },
-                "added": {
-                    key: []
-                    for key in (
-                        "destinations",
-                        "destination_fields",
-                        "permissions",
-                        "binaries",
-                        "plugins",
-                    )
-                },
-                "digest": _rollback_confirmation(state, row, target),
-            }
+            return delta if delta["needs_consent"] else None
         restored = [address for addresses in changed.values() for address in addresses]
         delta["added"]["destination_fields"] = sorted(
             set(delta["added"]["destination_fields"]) | set(changed)
@@ -11074,9 +11172,6 @@ def _update_delta(
     ``marks`` asks the sandbox probe which permissions this host enforces, which only a summary shown to
     a person needs; the digest and the decision do not.
     """
-    # Legacy manifests cannot declare consent facts. A schema 2 update can add them even when it needs no plugins.
-    if entry["manifest"].get("schema_version") == 1:
-        return None
     return consent.update_delta(
         state,
         provider.get("manifest"),
@@ -11087,7 +11182,7 @@ def _update_delta(
 
 
 def update_consent(provider_id: str) -> dict[str, Any] | None:
-    """The consent delta of the update ``apply_update`` would stage, or None for a legacy or unavailable update."""
+    """The consent delta of the update ``apply_update`` would stage, or None for an unavailable update."""
     provider = get_provider(provider_id, redact=False)
     if not provider or provider.get("origin") == "local":
         return None

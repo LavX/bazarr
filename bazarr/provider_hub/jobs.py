@@ -13,6 +13,7 @@ provider's name and the reason, which is what marks the job failed.
 import inspect
 import threading
 import time
+from typing import Any
 
 from app.job_errors import reason_of
 from app.jobs_queue import JobCancelled, JobFailed, jobs_queue
@@ -246,7 +247,9 @@ def queue_install_local(package_path, filename=None):
     return job_id
 
 
-def queue_install_local_plugin(package_path, filename=None, *, consent=None):
+def queue_install_local_plugin(
+    package_path, filename=None, *, consent=None, replace=False
+):
     """Queue the install of a plugin package the upload route spooled to disk."""
     _discard_abandoned_packages()
     label = (
@@ -262,6 +265,8 @@ def queue_install_local_plugin(package_path, filename=None, *, consent=None):
     }
     if consent is not None:
         kwargs["consent"] = consent
+    if replace:
+        kwargs["replace"] = True
     job_id = _enqueue(
         label,
         "install_local_provider",
@@ -447,15 +452,18 @@ def install_local_provider(
     consent=None,
     allow_non_provider=False,
     noun="provider",
+    replace=False,
 ):
     label = filename or "the uploaded package"
     try:
-        kwargs = {"checkpoint": _checkpoint(job_id)}
+        kwargs: dict[str, Any] = {"checkpoint": _checkpoint(job_id)}
         params = inspect.signature(service.stage_install_local).parameters
         if "allow_non_provider" in params:
             kwargs["allow_non_provider"] = allow_non_provider
         if consent is not None and "consent_digest" in params:
             kwargs["consent_digest"] = consent
+        if replace and "replace" in params:
+            kwargs["replace"] = True
         installation = service.stage_install_local(package_path, **kwargs)
     except service.ProviderHubStopped as stopped:
         raise JobCancelled(str(stopped)) from stopped

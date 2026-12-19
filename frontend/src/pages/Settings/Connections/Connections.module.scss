@@ -28,29 +28,13 @@
   }
 }
 
-// The default instance carries a brand-colored rail and a tinted border so it
-// reads at a glance without shouting.
+// The default instance carries a tinted border alongside its Default badge.
 .card[data-default] {
   border-color: color-mix(
     in srgb,
     var(--mantine-color-brand-5) 35%,
     var(--bz-border-card)
   );
-
-  &::before {
-    content: "";
-    position: absolute;
-    top: 10px;
-    bottom: 10px;
-    left: -1px;
-    width: 3px;
-    border-radius: 0 3px 3px 0;
-    background: linear-gradient(
-      180deg,
-      var(--mantine-color-brand-4),
-      var(--mantine-color-brand-6)
-    );
-  }
 }
 
 .card[data-disabled] .dimmable {

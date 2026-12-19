@@ -94,8 +94,77 @@ export interface PluginUpdateDelta {
     permissions: PluginPermission[];
     binaries: PluginBinary[];
     plugins: PluginAddedMember[];
+    external_requirements?: string[];
+    ui_panels?: string[];
   };
   digest: string;
+}
+
+export type MediaPanelType =
+  | "movie"
+  | "series"
+  | "episode"
+  | "source"
+  | "sports"
+  | "sports_event";
+
+/** One sandboxed media panel declared by an installed, enabled plugin. */
+export interface MediaPanelItem {
+  plugin_id: string;
+  label: string;
+  icon: string;
+  url: string;
+  media_types: string[];
+  version?: string | null;
+}
+
+export interface MediaPanelTarget {
+  media_type: MediaPanelType;
+  id: number;
+  arr_instance_id?: number | null;
+  entity?: "league";
+}
+
+export interface MediaPanelActionRequest {
+  action: string;
+  target: MediaPanelTarget;
+  params?: Record<string, unknown>;
+}
+
+/** One top-level sidebar page declared by an installed, enabled plugin. */
+export interface PluginPageSlot {
+  plugin_id: string;
+  plugin_name: string;
+  version: string;
+  id: string;
+  label: string;
+  icon: string;
+  full_bleed: boolean;
+  url: string;
+}
+
+/** One dashboard widget declared by an installed, enabled plugin. */
+export interface PluginWidgetSlot {
+  plugin_id: string;
+  plugin_name: string;
+  version: string;
+  id: string;
+  label: string;
+  size: "half" | "full";
+  height: number;
+  url: string;
+}
+
+export interface PluginUiSlotsResponse {
+  pages: PluginPageSlot[];
+  widgets: PluginWidgetSlot[];
+}
+
+export interface PluginPanelActionRequest {
+  panel_kind: "page" | "dashboard_widget";
+  panel_id: string;
+  action: string;
+  params?: Record<string, unknown>;
 }
 
 export interface PluginCatalogEntry extends ProviderHubCatalogEntry {
@@ -247,7 +316,9 @@ class PluginsApi extends BaseApi {
   }
 
   installation(id: string) {
-    return this.get<PluginInstallation>(`/installations/${id}`);
+    return this.get<PluginInstallation>(
+      `/installations/${encodeURIComponent(id)}`,
+    );
   }
 
   installConsent(source: string, id: string, version: string) {
@@ -263,12 +334,14 @@ class PluginsApi extends BaseApi {
   }
 
   rollbackPreview(id: string) {
-    return this.get<PluginRollbackPreview>(`/installations/${id}/rollback`);
+    return this.get<PluginRollbackPreview>(
+      `/installations/${encodeURIComponent(id)}/rollback`,
+    );
   }
 
   async rollback(id: string, request: PluginRollbackRequest) {
     const response = await this.postRaw<PluginRollbackResult>(
-      `/installations/${id}/rollback`,
+      `/installations/${encodeURIComponent(id)}/rollback`,
       request,
     );
     return response.data;
@@ -331,7 +404,7 @@ class PluginsApi extends BaseApi {
 
   async setEnabled(id: string, enabled: boolean) {
     const response = await this.patchRaw<PluginInstallation>(
-      `/installations/${id}`,
+      `/installations/${encodeURIComponent(id)}`,
       { enabled },
     );
     return response.data;
@@ -339,7 +412,7 @@ class PluginsApi extends BaseApi {
 
   async repair(id: string) {
     const response = await this.postRaw<ProviderHubJobRef>(
-      `/installations/${id}/repair`,
+      `/installations/${encodeURIComponent(id)}/repair`,
     );
     return response.data;
   }
@@ -347,7 +420,7 @@ class PluginsApi extends BaseApi {
   /** `keepData` keeps the plugin's saved settings and data folder, and false deletes them. */
   async remove(id: string, keepData: boolean) {
     const response = await this.delete<ProviderHubJobRef>(
-      `/installations/${id}`,
+      `/installations/${encodeURIComponent(id)}`,
       undefined,
       // eslint-disable-next-line camelcase -- transport name
       { keep_data: keepData },
@@ -356,11 +429,60 @@ class PluginsApi extends BaseApi {
   }
 
   log(id: string) {
-    return this.get<PluginLog>(`/installations/${id}/log`);
+    return this.get<PluginLog>(`/installations/${encodeURIComponent(id)}/log`);
   }
 
   async dismissReview(id: string) {
-    await this.postRaw(`/installations/${id}/review/dismiss`);
+    await this.postRaw(
+      `/installations/${encodeURIComponent(id)}/review/dismiss`,
+    );
+  }
+
+  async fetchMediaPanels(
+    mediaType: MediaPanelType,
+    signal?: AbortSignal,
+  ): Promise<MediaPanelItem[]> {
+    const response = await this.get<{ panels?: MediaPanelItem[] }>(
+      "/media-panels",
+      // eslint-disable-next-line camelcase -- transport name
+      { media_type: mediaType },
+      signal,
+    );
+    return Array.isArray(response?.panels) ? response.panels : [];
+  }
+
+  async runMediaPanelAction(
+    pluginId: string,
+    payload: MediaPanelActionRequest,
+  ): Promise<unknown> {
+    const response = await this.postRaw<{ data?: unknown }>(
+      `/${encodeURIComponent(pluginId)}/media-panel-action`,
+      payload,
+    );
+    return response.data?.data;
+  }
+
+  async fetchUiSlots(signal?: AbortSignal): Promise<PluginUiSlotsResponse> {
+    const response = await this.get<Partial<PluginUiSlotsResponse>>(
+      "/ui-slots",
+      undefined,
+      signal,
+    );
+    return {
+      pages: Array.isArray(response?.pages) ? response.pages : [],
+      widgets: Array.isArray(response?.widgets) ? response.widgets : [],
+    };
+  }
+
+  async runPanelAction(
+    pluginId: string,
+    payload: PluginPanelActionRequest,
+  ): Promise<unknown> {
+    const response = await this.postRaw<{ data?: unknown }>(
+      `/${encodeURIComponent(pluginId)}/panel-action`,
+      payload,
+    );
+    return response.data?.data;
   }
 }
 

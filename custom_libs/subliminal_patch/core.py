@@ -13,7 +13,6 @@ import weakref
 import time
 import operator
 import unicodedata
-import itertools
 import rarfile
 import requests
 
@@ -2108,14 +2107,33 @@ class SZProviderPool(ProviderPool):
                     skip_reasons[subtitle.provider_name] = subtitle.skip_reason
 
         if defer_fallback_providers:
+            try:
+                from provider_hub.traits import is_fallback_provider
+                from app.get_providers import get_provider_priority
+            except Exception:
+                is_fallback_provider = lambda name: name in self._FALLBACK_PROVIDER_NAMES  # noqa: E731
+                get_provider_priority = lambda name: (  # noqa: E731
+                    1000 if name == 'autotranslate' else 2000 if name == 'whisperai' else 100
+                )
+
             regular_scored = [
                 entry for entry in scored_subtitles
                 if entry[0].provider_name not in self._FALLBACK_PROVIDER_NAMES
+                and not is_fallback_provider(entry[0].provider_name)
             ]
             _try_tier(regular_scored)
-            for tier_name in ('autotranslate', 'whisperai'):
+            fallback_names = sorted(
+                {
+                    entry[0].provider_name
+                    for entry in scored_subtitles
+                    if entry[0].provider_name in self._FALLBACK_PROVIDER_NAMES
+                    or is_fallback_provider(entry[0].provider_name)
+                },
+                key=lambda name: (get_provider_priority(name), name),
+            )
+            for tier_name in fallback_names:
                 if tier_name == 'whisperai' and fallback_allowed:
-                    break  # handled by download_fallback_subtitles below
+                    continue  # handled by download_fallback_subtitles below
                 tier = [
                     entry for entry in scored_subtitles
                     if entry[0].provider_name == tier_name
@@ -2320,11 +2338,23 @@ class SZAsyncProviderPool(SZProviderPool):
 
         subtitles = []
 
+        import contextvars
+
+        parent_ctx = contextvars.copy_context()
+
+        def _run_provider(ctx, provider):
+            return ctx.run(
+                self.list_subtitles_provider,
+                provider,
+                video,
+                languages,
+                discard_on_failure=True,
+            )
+
         with ThreadPoolExecutor(self.max_workers) as executor:
-            for _, provider_subtitles in executor.map(partial(self.list_subtitles_provider,
-                                                                     discard_on_failure=True), providers,
-                                                             itertools.repeat(video, len(providers)),
-                                                             itertools.repeat(languages, len(providers))):
+            futures = [executor.submit(_run_provider, parent_ctx.copy(), p) for p in providers]
+            for future in futures:
+                _, provider_subtitles = future.result()
                 if provider_subtitles is not None:
                     subtitles.extend(provider_subtitles)
 

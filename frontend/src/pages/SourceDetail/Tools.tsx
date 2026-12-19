@@ -159,6 +159,7 @@ function SourceToolsView({
             selections={chosen.map(({ item, subtitle }) =>
               sourceSubtitleSelection(item, subtitle),
             )}
+            mediaType="source"
             fileActions={false}
             canSync={chosen.every(({ subtitle }) =>
               canSynchronizeSourceSubtitle(subtitle),

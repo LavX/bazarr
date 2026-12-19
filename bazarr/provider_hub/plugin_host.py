@@ -21,6 +21,8 @@ names any one plugin.
 
 from __future__ import annotations
 
+import contextvars
+import copy
 import json
 import logging
 import os
@@ -39,6 +41,7 @@ from . import settings_schema as schema
 from .kinds import get_kind, kind_of, known_kinds
 from .manifest import ManifestValidationError
 from .plugin_manifest import PLUGIN_ID_RE
+from .sdk_dist.bazarr_plugin_sdk import spillover as _sdk_spillover
 
 logger = logging.getLogger(__name__)
 
@@ -78,6 +81,31 @@ _OP_LOCKS: dict[str, threading.Lock] = {}
 _SETTINGS_LOCK = threading.RLock()
 
 
+_ERROR_STATUS_MAP: dict[str, int] = {
+    "invalid": 400,
+    "invalid_request": 400,
+    "invalid_config": 400,
+    "auth_required": 401,
+    "budget_exceeded": 402,
+    "denied": 403,
+    "unauthorized": 403,
+    "forbidden": 403,
+    "not_found": 404,
+    "conflict": 409,
+    "rate_limited": 429,
+    "cancelled": 499,
+    "unavailable": 503,
+    "not_configured": 503,
+    "dependency_unavailable": 503,
+    "timeout": 504,
+}
+
+
+def status_code_for_error(code: str, default: int = 502) -> int:
+    """Return the HTTP status code mapped from a plugin or host error code."""
+    return _ERROR_STATUS_MAP.get(str(code or "").strip().lower(), default)
+
+
 class PluginHostError(RuntimeError):
     """A plugin host operation failed; carries the API code and HTTP status."""
 
@@ -86,13 +114,15 @@ class PluginHostError(RuntimeError):
         message: str,
         *,
         code: str = "internal",
-        status_code: int = 502,
+        status_code: int | None = None,
         field_errors: Mapping[str, str] | None = None,
     ):
         super().__init__(message)
         self.message = message
         self.code = code
-        self.status_code = status_code
+        self.status_code = (
+            status_code_for_error(code) if status_code is None else status_code
+        )
         self.field_errors = dict(field_errors or {})
 
 
@@ -144,6 +174,10 @@ def _cancelled() -> PluginHostError:
     return PluginHostError(
         "The request was cancelled.", code="cancelled", status_code=499
     )
+
+
+def _conflict(message: str) -> PluginHostError:
+    return PluginHostError(message, code="conflict", status_code=409)
 
 
 # --------------------------------------------------------------------------- installations
@@ -248,8 +282,14 @@ def context(
     resolved_kind = kind_of(row) if row is not None else (kind or "")
     page = settings_page_for(plugin_id, row, resolved_kind or None)
     if page is None:
+        if row is None:
+            raise PluginHostError(
+                "Plugin not found.", code="not_found", status_code=404
+            )
         raise PluginHostError(
-            "This plugin has no settings page.", code="not_found", status_code=404
+            "This plugin has no settings page.",
+            code="no_settings_page",
+            status_code=404,
         )
     return PluginContext(plugin_id, resolved_kind, row, page)
 
@@ -489,6 +529,13 @@ def merge_draft(
     return merged, secrets
 
 
+def _stamp_settings_version(ctx: PluginContext, stored: dict[str, Any]) -> None:
+    manifest = (ctx.row or {}).get("manifest") if isinstance(ctx.row, Mapping) else None
+    raw = manifest.get("settings_version") if isinstance(manifest, Mapping) else None
+    if isinstance(raw, int) and not isinstance(raw, bool) and raw >= 1:
+        stored["_settings_version"] = raw
+
+
 def save_plugin_settings(
     plugin_id: str,
     payload: Mapping[str, Any],
@@ -507,19 +554,77 @@ def save_plugin_settings(
     if host_flags is not None and not isinstance(host_flags, Mapping):
         raise _invalid("host_flags must be an object")
     if patch or values or cleared:
-        with _SETTINGS_LOCK:
-            stored = dict(load_stored(ctx))
-            old_config, _ = effective_config(ctx)
-            new_config = {**old_config, **patch}
-            drop = cleared | schema.origin_bound_to_clear(
-                ctx.page, old_config, new_config, values
-            )
-            stored.update(patch)
-            for key in drop:
-                stored.pop(key, None)
-            for key, value in values.items():
-                stored[key] = encrypt_secret(value)
-            write_stored(ctx.plugin_id, stored)
+        validate_hook = (
+            _kind_hook(ctx.kind, "validate_config")
+            if (patch and ctx.kind and ctx.row is not None)
+            else None
+        )
+        if validate_hook is not None:
+            saved = False
+            for _attempt in range(2):
+                with _SETTINGS_LOCK:
+                    stored_before = copy.deepcopy(dict(load_stored(ctx)))
+                    old_config, _ = effective_config(ctx)
+                    new_config = {**old_config, **patch}
+                if is_live(ctx.row):
+                    try:
+                        validate_hook(ctx, new_config)
+                    except schema.SettingsValidationError as exc:
+                        raise _invalid(str(exc), exc.field_errors) from exc
+                else:
+                    logger.debug(
+                        "Skipping worker-backed config validation for inactive plugin %s",
+                        ctx.plugin_id,
+                    )
+                with _SETTINGS_LOCK:
+                    current_stored = dict(load_stored(ctx))
+                    if current_stored != stored_before:
+                        continue
+                    drop = cleared | schema.origin_bound_to_clear(
+                        ctx.page, old_config, new_config, values
+                    )
+                    current_stored.update(patch)
+                    for key in drop:
+                        current_stored.pop(key, None)
+                    for key, value in values.items():
+                        current_stored[key] = encrypt_secret(value)
+                    _stamp_settings_version(ctx, current_stored)
+                    write_stored(ctx.plugin_id, current_stored)
+                    saved = True
+                    break
+            if not saved:
+                raise _conflict(
+                    "Plugin settings changed concurrently. Please save again."
+                )
+        else:
+            with _SETTINGS_LOCK:
+                stored = dict(load_stored(ctx))
+                old_config, _ = effective_config(ctx)
+                new_config = {**old_config, **patch}
+                drop = cleared | schema.origin_bound_to_clear(
+                    ctx.page, old_config, new_config, values
+                )
+                stored.update(patch)
+                for key in drop:
+                    stored.pop(key, None)
+                for key, value in values.items():
+                    stored[key] = encrypt_secret(value)
+                _stamp_settings_version(ctx, stored)
+                write_stored(ctx.plugin_id, stored)
+        saved_hook = (
+            _kind_hook(ctx.kind, "on_config_saved")
+            if (ctx.kind and ctx.row is not None)
+            else None
+        )
+        if saved_hook is not None:
+            try:
+                saved_hook(ctx.plugin_id)
+            except Exception:
+                logger.warning(
+                    "Could not run on_config_saved hook for plugin %s",
+                    ctx.plugin_id,
+                    exc_info=True,
+                )
     if host_flags:
         hook = _kind_hook(ctx.kind, "save_host_flags") if ctx.kind else None
         if hook is not None:
@@ -789,6 +894,101 @@ def _host_flags(kind: str) -> dict[str, Any] | None:
     return dict(flags) if isinstance(flags, Mapping) and flags.get("flags") else None
 
 
+def _ui_settings_panel_for(
+    plugin_id: str, name: str, row: Mapping[str, Any] | None
+) -> dict[str, Any] | None:
+    """Return the sandboxed UI settings panel descriptor when the active plugin declares one."""
+    if row is None or not is_live(row):
+        return None
+    manifest = row.get("manifest")
+    if not isinstance(manifest, Mapping):
+        return None
+    ui = manifest.get("ui")
+    if not isinstance(ui, Mapping):
+        return None
+    panel = ui.get("settings_panel")
+    if not isinstance(panel, Mapping):
+        return None
+    raw_entry = panel.get("entry") or ui.get("entry")
+    if not isinstance(raw_entry, str) or not raw_entry.startswith("ui/"):
+        return None
+    rel = raw_entry[len("ui/") :]
+    if not rel or "\\" in rel or "\x00" in rel or ".." in Path(rel).parts:
+        return None
+    if not rel.lower().endswith(".html"):
+        return None
+    manifest_files = manifest.get("files")
+    if not isinstance(manifest_files, Mapping) or raw_entry not in manifest_files:
+        return None
+    label = panel.get("label")
+    from urllib.parse import quote
+
+    encoded_rel = "/".join(quote(seg, safe="") for seg in rel.split("/"))
+    return {
+        "url": f"/api/plugins/{quote(plugin_id, safe='')}/ui/{encoded_rel}",
+        "label": str(label) if isinstance(label, str) and label.strip() else name,
+        "full_bleed": panel.get("full_bleed") is True,
+    }
+
+
+def _ui_settings_panel(ctx: PluginContext) -> dict[str, Any] | None:
+    """Return the sandboxed UI settings panel descriptor when the active plugin declares one."""
+    return _ui_settings_panel_for(ctx.plugin_id, ctx.name, ctx.row)
+
+
+def _panel_only_settings(
+    plugin_id: str,
+    installations: Mapping[str, Any] | None = None,
+) -> dict[str, Any] | None:
+    """Return a panel-only settings payload when an installed plugin has ``ui.settings_panel`` and no ``settings_page``."""
+    row = installation(plugin_id, installations)
+    if row is None or kind_of(row) not in known_kinds():
+        return None
+    manifest = row.get("manifest")
+    name = (
+        str(manifest["name"])
+        if isinstance(manifest, Mapping) and isinstance(manifest.get("name"), str)
+        else plugin_id
+    )
+    panel = _ui_settings_panel_for(plugin_id, name, row)
+    if panel is None:
+        return None
+    resolved_kind = kind_of(row)
+    enabled = bool(row.get("enabled", True))
+    active = bool(
+        row.get("active_version")
+        and row.get("state") == "active"
+        and not row.get("revoked")
+        and not row.get("blocked")
+        and plugin_id not in _WITHDRAWN_PLUGINS
+    )
+    reason = ""
+    if not enabled:
+        reason = f"{name} is disabled in Plugin Hub."
+    elif not active:
+        reason = f"{name} is not active."
+    available = enabled and active
+    return {
+        "plugin_id": plugin_id,
+        "version": _row_version(row),
+        "installed": True,
+        "enabled": enabled,
+        "active": active,
+        "configured": available,
+        "available": available,
+        "reason": reason,
+        "name": name,
+        "kind": resolved_kind,
+        "settings_page": None,
+        "config": {},
+        "secrets_configured": {},
+        "linked_services": None,
+        "host_flags": _host_flags(resolved_kind),
+        "trusted": bool(row.get("trusted") is True),
+        "ui_settings_panel": panel,
+    }
+
+
 def get_plugin_settings(
     plugin_id: str,
     *,
@@ -796,7 +996,14 @@ def get_plugin_settings(
     require_installed: bool = True,
     include_image_inspect: bool = True,
 ) -> dict[str, Any]:
-    ctx = context(plugin_id, kind=kind, require_installed=require_installed)
+    try:
+        ctx = context(plugin_id, kind=kind, require_installed=require_installed)
+    except PluginHostError as exc:
+        if exc.code == "no_settings_page":
+            panel_settings = _panel_only_settings(plugin_id)
+            if panel_settings is not None:
+                return panel_settings
+        raise
     try:
         config, secrets = effective_config(ctx)
     except Exception:
@@ -818,6 +1025,8 @@ def get_plugin_settings(
             ctx, config, include_image_inspect=include_image_inspect
         ),
         "host_flags": _host_flags(ctx.kind),
+        "trusted": bool(ctx.row is not None and ctx.row.get("trusted") is True),
+        "ui_settings_panel": _ui_settings_panel(ctx),
     }
 
 
@@ -828,7 +1037,25 @@ def list_settings_pages() -> list[dict[str, Any]]:
     for plugin_id in sorted(installations):
         try:
             ctx = context(plugin_id, installations=installations)
-        except PluginHostError:
+        except PluginHostError as exc:
+            if exc.code == "no_settings_page":
+                panel_settings = _panel_only_settings(
+                    plugin_id, installations=installations
+                )
+                if panel_settings is not None:
+                    panel = panel_settings["ui_settings_panel"]
+                    pages.append(
+                        {
+                            "plugin_id": plugin_id,
+                            "slug": plugin_id,
+                            "title": str(panel.get("label") or panel_settings["name"]),
+                            "kind": panel_settings["kind"],
+                            "enabled": panel_settings["enabled"],
+                            "available": panel_settings["available"],
+                            "version": panel_settings["version"],
+                            "route": f"/settings/plugins/{plugin_id}",
+                        }
+                    )
             continue
         availability = plugin_availability(ctx)
         pages.append(
@@ -932,9 +1159,26 @@ def resolve_worker(
     )
 
 
-def require_worker(plugin_id: str) -> ResolvedWorker:
-    row = require_live(plugin_id)
-    resolved = resolve_worker(plugin_id, row)
+def require_worker(plugin_id: str, *, allow_disabled: bool = False) -> ResolvedWorker:
+    if allow_disabled:
+        row = installation(plugin_id)
+        if row is None:
+            raise _unavailable(f"Plugin '{plugin_id}' is not installed.")
+        name = str((row.get("manifest") or {}).get("name") or plugin_id)
+        if (
+            not row.get("active_version")
+            or row.get("state") != "active"
+            or row.get("revoked")
+            or row.get("blocked")
+            or plugin_id in _WITHDRAWN_PLUGINS
+        ):
+            raise _unavailable(f"{name} is not active.")
+        resolved = resolve_worker(
+            plugin_id, {**row, "provider_id": plugin_id, "enabled": True}
+        )
+    else:
+        row = require_live(plugin_id)
+        resolved = resolve_worker(plugin_id, row)
     if resolved is None:
         name = str((row.get("manifest") or {}).get("name") or plugin_id)
         raise _unavailable(f"{name} has no active release.")
@@ -1076,6 +1320,7 @@ def worker_spec(
     extra_read_files: Iterable[str | os.PathLike[str]] = (),
     extra_execute_files: Iterable[str | os.PathLike[str]] = (),
     companion_names: Mapping[str, tuple[str, ...]] | None = None,
+    granted_host_calls: Iterable[str] = (),
 ):
     """The sandboxed RuntimeSpec of one worker process."""
     from app.get_args import args
@@ -1218,6 +1463,9 @@ def worker_spec(
         extra={
             "BAZARR_PLUGIN_DATA_DIR": os.fspath(data),
             "BAZARR_PLUGIN_TEMP_DIR": os.fspath(temp),
+            "BAZARR_HOST_CALLS": json.dumps(
+                sorted({str(name) for name in granted_host_calls if name})
+            ),
         },
     )
     interp_bin = os.fspath(resolved.interpreter.parent)
@@ -1277,16 +1525,10 @@ def translate_worker_error(exc: Exception) -> PluginHostError:
         )
     if isinstance(exc, RequestFailed):
         code = str(getattr(exc, "code", "") or "internal")
-        status_map = {
-            "invalid_config": 400,
-            "auth_required": 401,
-            "dependency_unavailable": 503,
-            "cancelled": 499,
-        }
         return PluginHostError(
             str(exc) or "Plugin worker error",
             code=code,
-            status_code=status_map.get(code, 502),
+            status_code=status_code_for_error(code),
         )
     return PluginHostError(str(exc) or "Plugin worker error", code="internal")
 
@@ -1323,15 +1565,26 @@ def call_plugin(
     network: bool = False,
     apply_grants: bool = True,
     skip_op_lock: bool = False,
+    allow_video_path_from_params: bool = True,
+    host_calls: Mapping[str, Callable[..., Any]] | None = None,
+    job_id: int | None = None,
+    spillover_io: bool = False,
+    allow_disabled: bool = False,
 ) -> Any:
     """Run one operation of exactly ``plugin_id`` in a fresh sandboxed worker."""
+    from . import capabilities as hub_capabilities
+    from .runtime.errors import HostCallError
     from .runtime.pool import launcher_spawn
     from .runtime.session import SessionLimits, WorkerSession
 
-    resolved = require_worker(plugin_id)
+    resolved = (
+        require_worker(plugin_id, allow_disabled=True)
+        if allow_disabled
+        else require_worker(plugin_id)
+    )
     run_dir, data_dir = plugin_dirs(plugin_id)
     cfg = _call_config(params)
-    if video_path is None:
+    if video_path is None and allow_video_path_from_params:
         request = params.get("request")
         if isinstance(request, Mapping) and request.get("video_path"):
             video_path = str(request["video_path"])
@@ -1348,6 +1601,7 @@ def call_plugin(
     call_dir = run_dir / "call" / uuid.uuid4().hex[:12]
     temp_dir = call_dir / "tmp"
     session = None
+    call_cancel_event: threading.Event | None = None
     session_key = f"{plugin_id}:{call_dir.name}"
     try:
         if cancel_check and cancel_check():
@@ -1355,7 +1609,11 @@ def call_plugin(
         if acquired:
             # Re-check this exact installation after the wait: a plugin switched off, removed or revoked
             # meanwhile stops queued work instead of running on.
-            resolved = require_worker(plugin_id)
+            resolved = (
+                require_worker(plugin_id, allow_disabled=True)
+                if allow_disabled
+                else require_worker(plugin_id)
+            )
         read_files: list[Path] = []
         execute_files: list[Path] = []
         companions: dict[str, tuple[str, ...]] = {}
@@ -1372,6 +1630,53 @@ def call_plugin(
                         if value:
                             companions[value] = spec.companion_names
 
+        temp_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        call_cancel_event = threading.Event()
+        raw_host_calls = (
+            dict(host_calls)
+            if host_calls is not None
+            else hub_capabilities.host_call_handlers(
+                {
+                    "provider_id": plugin_id,
+                    "manifest": resolved.manifest,
+                },
+                call_temp_dir=temp_dir,
+                on_progress=on_progress,
+                job_id=job_id,
+            )
+        )
+
+        caller_ctx = contextvars.copy_context()
+
+        def _wrap_host_call(fn: Callable[..., Any]) -> Callable[[Any], Any]:
+            def _dispatch(call: Any) -> Any:
+                req_remaining = call.session.request_remaining_timeout(call.request_id)
+                eff_timeout = float(timeout if req_remaining is None else req_remaining)
+                req_cancel = call.session.request_cancel_event(call.request_id)
+                eff_cancel = (
+                    hub_capabilities._combine_cancel_events(
+                        req_cancel, call_cancel_event
+                    )
+                    or call_cancel_event
+                )
+                try:
+                    return caller_ctx.copy().run(
+                        fn, call.params, eff_timeout, eff_cancel
+                    )
+                except HostCallError:
+                    raise
+                except Exception as err:
+                    code = getattr(err, "code", None)
+                    message = getattr(err, "message", None)
+                    if isinstance(code, str) and isinstance(message, str):
+                        raise HostCallError(code, message) from err
+                    raise
+
+            return _dispatch
+
+        session_host_calls = {
+            name: _wrap_host_call(fn) for name, fn in raw_host_calls.items()
+        }
         spawn = launcher_spawn(
             lambda: worker_spec(
                 resolved,
@@ -1382,28 +1687,104 @@ def call_plugin(
                 extra_read_files=read_files,
                 extra_execute_files=execute_files,
                 companion_names=companions,
+                granted_host_calls=sorted(raw_host_calls),
             ),
             require_sandbox=False,
         )
         limits = SessionLimits(handshake_timeout=min(30.0, max(5.0, float(timeout))))
         session = WorkerSession(
-            spawn=spawn, kind=resolved.kind, limits=limits, name=plugin_id
+            spawn=spawn,
+            kind=resolved.kind,
+            limits=limits,
+            name=plugin_id,
+            host_calls=session_host_calls or None,
         )
         with _POOL_LOCK:
             if plugin_id in _WITHDRAWN_PLUGINS:
                 raise _unavailable(f"Plugin '{plugin_id}' is not active.")
             _ACTIVE_SESSIONS[session_key] = session
+        wire_secrets = dict(secrets or {}) or None
+        if wire_secrets is not None:
+            raw_kind_api = (
+                resolved.manifest.get("kind_api")
+                if isinstance(resolved.manifest.get("kind_api"), str)
+                else ""
+            )
+            if not raw_kind_api and resolved.kind:
+                try:
+                    kind_obj = get_kind(resolved.kind)
+                    raw_kind_api = str(getattr(kind_obj, "kind_api", "") or "")
+                    if not raw_kind_api:
+                        kind_apis = sorted(
+                            str(api)
+                            for api in getattr(kind_obj, "kind_apis", ())
+                            if api
+                        )
+                        if kind_apis:
+                            raw_kind_api = kind_apis[-1]
+                except Exception:
+                    raw_kind_api = ""
+            if not raw_kind_api and resolved.kind:
+                try:
+                    import importlib
+
+                    from .sdk_dist.bazarr_plugin_sdk import kinds as sdk_kinds
+
+                    for api, module_name in sorted(sdk_kinds._KIND_MODULES.items()):
+                        sdk_mod: Any = importlib.import_module(
+                            f"provider_hub.sdk_dist.{module_name}"
+                        )
+                        sdk_spec = getattr(sdk_mod, "SPEC", None)
+                        if (
+                            sdk_spec is not None
+                            and getattr(sdk_spec, "wire_kind", None) == resolved.kind
+                        ):
+                            raw_kind_api = api
+                            break
+                except Exception:
+                    raw_kind_api = ""
+            if raw_kind_api:
+                method_spec = schema.sdk_method_specs(raw_kind_api).get(op)
+                if (
+                    method_spec is not None
+                    and not getattr(method_spec, "secrets", False)
+                    and not getattr(method_spec, "embed_secrets_in", None)
+                ):
+                    wire_secrets = None
+
+        submit_params = params
+        if spillover_io and isinstance(params.get("request"), Mapping):
+            try:
+                packed_req = _sdk_spillover.pack_fields(
+                    temp_dir,
+                    params["request"],
+                    file_key="content_file",
+                    keys=("content_b64", "srt_b64", "content"),
+                    prefix="req_content",
+                )
+            except _sdk_spillover.SpilloverError as exc:
+                raise PluginHostError(
+                    str(exc),
+                    code="invalid_config" if exc.code == "invalid" else "internal",
+                    status_code=400 if exc.code == "invalid" else 500,
+                ) from exc
+            submit_params = {**params, "request": packed_req}
+
         session.start()
         handle = session.submit(
             op,
-            params,
+            submit_params,
             timeout=float(timeout),
-            secrets=dict(secrets or {}) or None,
+            secrets=wire_secrets,
             on_progress=on_progress,
         )
+        add_done = getattr(handle, "add_done_callback", None)
+        if callable(add_done):
+            add_done(call_cancel_event.set)
         if cancel_check is not None:
             while True:
                 if cancel_check():
+                    call_cancel_event.set()
                     handle.cancel("cancelled")
                     raise _cancelled()
                 try:
@@ -1413,10 +1794,27 @@ def call_plugin(
                     continue
         else:
             result = handle.wait(timeout=float(timeout) + 5.0)
-        return unpack_result(result)
+        unpacked = unpack_result(result)
+        if spillover_io and isinstance(unpacked, Mapping):
+            try:
+                unpacked = _sdk_spillover.unpack_fields(
+                    temp_dir,
+                    unpacked,
+                    file_keys=("content_file", "result_file"),
+                    allowed_keys=("content_b64", "srt_b64", "content", "lines"),
+                )
+            except _sdk_spillover.SpilloverError as exc:
+                raise PluginHostError(
+                    str(exc),
+                    code="internal",
+                    status_code=502,
+                ) from exc
+        return unpacked
     except Exception as exc:
         raise translate_worker_error(exc) from exc
     finally:
+        if call_cancel_event is not None:
+            call_cancel_event.set()
         with _POOL_LOCK:
             _ACTIVE_SESSIONS.pop(session_key, None)
         if session is not None:
@@ -1539,6 +1937,20 @@ def method_params(
     return params
 
 
+def optional_context_config(
+    plugin_id: str,
+) -> tuple[PluginContext | None, dict[str, Any], dict[str, str]]:
+    """Return ``(ctx, cfg, secrets)``, allowing settings-less plugins (404 from ``context``)."""
+    try:
+        ctx = context(plugin_id)
+        cfg, secrets = effective_config(ctx)
+        return ctx, cfg, secrets
+    except PluginHostError as exc:
+        if exc.status_code == 404:
+            return None, {}, {}
+        raise
+
+
 def _secrets_for(
     ctx: PluginContext, config: Mapping[str, Any], secrets: Mapping[str, str]
 ) -> dict[str, str] | None:
@@ -1549,7 +1961,7 @@ def _secrets_for(
     filtered: dict[str, str] = {}
     for key, value in secrets.items():
         spec = ctx.page.fields.get(key)
-        if spec is None or not spec.secret or not value:
+        if spec is None or not spec.secret or spec.host_only or not value:
             continue
         if not ctx.page.field_visible(key, config):
             continue
@@ -2074,6 +2486,95 @@ def smoke_test_worker(
                 datadir.remove(base_dir)
 
 
+LIFECYCLE_HOOK_OPS = frozenset(
+    {"on_install", "on_upgrade", "on_uninstall", "on_enable", "on_disable"}
+)
+_UNSUPPORTED_HOOK_CODES = frozenset(
+    {"unknown_op", "not_found", "method_not_found", "unsupported", "not_implemented"}
+)
+LIFECYCLE_HOOK_TIMEOUT = 15.0
+
+
+def invoke_lifecycle_hook(
+    plugin_id: str,
+    hook: str,
+    *,
+    from_version: str | None = None,
+    row: Mapping[str, Any] | None = None,
+    timeout: float = LIFECYCLE_HOOK_TIMEOUT,
+) -> bool:
+    """Invoke an optional lifecycle hook on a worker plugin without passing secrets.
+
+    Returns True when the hook succeeded and False when the plugin is not runnable,
+    does not implement the hook, or the hook failed (logged as a warning so install,
+    upgrade, enable, disable, and uninstall are never blocked).
+    """
+    if hook not in LIFECYCLE_HOOK_OPS:
+        raise ValueError(f"Unsupported lifecycle hook: {hook!r}")
+    if not isinstance(plugin_id, str) or not PLUGIN_ID_RE.match(plugin_id):
+        return False
+    target_row = row if row is not None else installation(plugin_id)
+    if not isinstance(target_row, Mapping):
+        return False
+    if (
+        not target_row.get("active_version")
+        or target_row.get("state") != "active"
+        or target_row.get("revoked")
+        or target_row.get("blocked")
+        or plugin_id in _WITHDRAWN_PLUGINS
+    ):
+        return False
+    allow_disabled = hook in ("on_disable", "on_uninstall")
+    if not allow_disabled and not target_row.get("enabled", True):
+        return False
+    check_row: dict[str, Any] = {**target_row, "provider_id": plugin_id}
+    if allow_disabled:
+        check_row["enabled"] = True
+    if resolve_worker(plugin_id, check_row) is None:
+        return False
+
+    params: dict[str, Any] = (
+        {"from_version": str(from_version or "")} if hook == "on_upgrade" else {}
+    )
+    call_kwargs: dict[str, Any] = {
+        "secrets": None,
+        "timeout": timeout,
+        "heavy": False,
+        "network": False,
+        "apply_grants": False,
+    }
+    if allow_disabled:
+        call_kwargs["allow_disabled"] = True
+    try:
+        call_plugin(plugin_id, hook, params, **call_kwargs)
+        return True
+    except PluginHostError as exc:
+        if str(exc.code or "").strip().lower() in _UNSUPPORTED_HOOK_CODES:
+            logger.debug(
+                "Plugin %s does not implement lifecycle hook %s (%s)",
+                plugin_id,
+                hook,
+                exc.code,
+            )
+        else:
+            logger.warning(
+                "Lifecycle hook %s failed for plugin %s (%s): %s",
+                hook,
+                plugin_id,
+                exc.code,
+                exc.message,
+            )
+        return False
+    except Exception:
+        logger.warning(
+            "Lifecycle hook %s failed for plugin %s",
+            hook,
+            plugin_id,
+            exc_info=True,
+        )
+        return False
+
+
 def plugin_changed(plugin_id: str) -> None:
     """Close in-flight sessions of ``plugin_id`` and cancel any service prepare it owns."""
     _invalidate_prepare(plugin_id, cancel=True)
@@ -2113,6 +2614,7 @@ class PluginWorkerHost:
     call_plugin = staticmethod(call_plugin)
     execute = staticmethod(execute)
     smoke_test_worker = staticmethod(smoke_test_worker)
+    invoke_lifecycle_hook = staticmethod(invoke_lifecycle_hook)
     plugin_changed = staticmethod(plugin_changed)
     plugin_activated = staticmethod(plugin_activated)
     plugin_detached = staticmethod(plugin_detached)

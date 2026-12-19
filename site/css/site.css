@@ -358,15 +358,15 @@ h3 {
 /* --- the two ways to run it ----------------------------------------------- */
 /* Two panels rather than one paragraph with a clause in it. The release changed
    what the product is, so a reader who only skims has to be able to see that
-   there are two answers now, not one answer with an exception. The amber rule
-   marks the one that is new; it is the only thing on the page that moved. */
+   there are two answers now, not one answer with an exception. The amber border
+   and label mark the one that is new; it is the only thing on the page that moved. */
 .paths {
   display: grid; grid-template-columns: repeat(2, 1fr); gap: 1px;
   background: var(--hair); border: 1px solid var(--hair);
   border-radius: var(--radius); overflow: hidden;
 }
 .path { padding: 30px; background: var(--plane-1); }
-.path-new { background: var(--plane-2); box-shadow: inset 3px 0 0 var(--amber); }
+.path-new { background: var(--plane-2); box-shadow: inset 0 0 0 1px var(--amber-line); }
 .path-name {
   font-size: 0.78rem; letter-spacing: 0.14em; text-transform: uppercase;
   color: var(--ink-3); margin-bottom: 14px;

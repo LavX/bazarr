@@ -120,6 +120,7 @@ class WebHooksRadarr(Resource):
         )
 
         movie = database.execute(q).first()
+        synced_from_webhook = False
         if not movie and radarr_id:
             logging.debug(
                 f"No movie matching file ID {movie_file_id} found in the database. Attempting to sync from Radarr."  # noqa: G004
@@ -129,16 +130,32 @@ class WebHooksRadarr(Resource):
             else:
                 update_one_movie(radarr_id, "updated")
             movie = database.execute(q).first()
+            synced_from_webhook = movie is not None
         if not movie:
             message = f"No movie matching file ID {movie_file_id} found in the database. Nothing to do."
             logging.debug(message)
             return message, 200
 
+        mapped_mv_path = path_mappings.path_replace_instance(
+            movie.path, arr_instance_id, "movie"
+        )
         store_subtitles_movie(
             movie.path,
-            path_mappings.path_replace_instance(movie.path, arr_instance_id, "movie"),
+            mapped_mv_path,
             arr_instance_id=arr_instance_id,
         )
+        if not synced_from_webhook:
+            from provider_hub.hooks.events import emit_plugin_event
+
+            emit_plugin_event(
+                "media_imported",
+                {
+                    "media_type": "movie",
+                    "id": movie.radarrId,
+                    "arr_instance_id": arr_instance_id,
+                    "video_path": mapped_mv_path,
+                },
+            )
         movies_download_subtitles(no=movie.radarrId, arr_instance_id=arr_instance_id)
 
         return "Finished processing subtitles.", 200

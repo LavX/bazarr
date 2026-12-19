@@ -115,6 +115,11 @@ class JobSpec:
     # A source scan may requeue a recorded retry when setup failed before any engine invocation.
     retry_setup_errors: bool = False
     owns_native_queue_job: bool = False
+    transform_mode: bool = False
+    system_prompt: str | None = None
+    chunk_size: int | None = None
+    overlap_context: int | None = None
+    model_override: str | None = None
 
 
 @dataclass
@@ -391,6 +396,8 @@ class Dispatcher:
         budget_wait: float = BUDGET_WAIT_SECONDS,
         worker_wait: float = WORKER_WAIT_SECONDS,
         deadlines: dict | None = None,
+        resolve_model_pricing: Callable[[Any, str], tuple[float, float] | None]
+        | None = None,
     ):
         if session is None:
             from app.database import database
@@ -411,6 +418,7 @@ class Dispatcher:
         self.budget_wait = budget_wait
         self.worker_wait = worker_wait
         self.deadlines = dict(deadlines or {})
+        self.resolve_model_pricing = resolve_model_pricing
 
     @property
     def workers(self) -> WorkerPort:
@@ -614,6 +622,14 @@ class Dispatcher:
                 raise GateClosed(
                     gate_module.PICK_ENGINE_MISSING, gate_module.ENGINE_MISSING
                 )
+            if spec.transform_mode:
+                from provider_hub.capabilities import connection_supports_ai_transform
+
+                if not connection_supports_ai_transform(instance):
+                    raise GateClosed(
+                        "The selected engine does not support AI transform.",
+                        gate_module.NOT_CONFIGURED,
+                    )
             if store.list_connections(instance.id):
                 raise GateClosed(
                     gate_module.PICK_ENGINE_HAS_BACKENDS, gate_module.NOT_CONFIGURED
@@ -634,6 +650,14 @@ class Dispatcher:
                     "The back end that was picked no longer exists",
                     gate_module.ENGINE_MISSING,
                 )
+            if spec.transform_mode:
+                from provider_hub.capabilities import connection_supports_ai_transform
+
+                if not connection_supports_ai_transform(instance, connection):
+                    raise GateClosed(
+                        "The selected back end does not support AI transform.",
+                        gate_module.NOT_CONFIGURED,
+                    )
             state = gate_module.engine_state(
                 store, instance, self.holds, self.workers, connection=connection
             )
@@ -645,6 +669,52 @@ class Dispatcher:
                     gate_module.NOT_CONFIGURED,
                 )
             return [_Choice(instance, connection)], notices
+        if spec.transform_mode:
+            from provider_hub.capabilities import connection_supports_ai_transform
+
+            engine_id, fallback_id = store.pointers()
+            seen: set[int] = set()
+            candidates = []
+            for iid in (engine_id, fallback_id):
+                if iid is None or iid in seen:
+                    continue
+                seen.add(iid)
+                inst = store.get_instance(iid, fresh=True)
+                if inst is not None:
+                    candidates.append(inst)
+            for inst in store.list_instances():
+                if inst.id not in seen:
+                    seen.add(inst.id)
+                    candidates.append(inst)
+            ai_chain: list[_Choice] = []
+            last_reason: str | None = None
+            last_cause = gate_module.NOT_CONFIGURED
+            for inst in candidates:
+                if not getattr(inst, "enabled", True):
+                    continue
+                inst_conns = store.list_connections(inst.id)
+                if inst_conns:
+                    if not any(
+                        store.connection_usable(conn)
+                        and connection_supports_ai_transform(inst, conn)
+                        for conn in inst_conns
+                    ):
+                        continue
+                elif not connection_supports_ai_transform(inst):
+                    continue
+                state = gate_module.engine_state(store, inst, self.holds, self.workers)
+                if state.available:
+                    ai_chain.append(_Choice(inst))
+                else:
+                    last_reason = state.reason
+                    last_cause = state.cause or gate_module.NOT_CONFIGURED
+            if not ai_chain:
+                raise GateClosed(
+                    last_reason
+                    or "No enabled AI Subtitle Translator connection is configured.",
+                    last_cause,
+                )
+            return ai_chain, notices
         result = gate_module.evaluate(store, self.holds, self.workers)
         if not result.available:
             raise GateClosed(result.reason, result.cause)
@@ -979,6 +1049,18 @@ class Dispatcher:
     # -------------------------------------------------------------------------------------------- plugin
     def _languages(self, spec: JobSpec) -> tuple[LanguageSpec, LanguageSpec]:
         try:
+            if spec.transform_mode:
+                from .request import AUTO_DETECT, normalize_source_language
+
+                raw_target = (spec.target_language or "").strip()
+                if not raw_target or raw_target.lower() in (AUTO_DETECT, "und"):
+                    source = normalize_source_language(
+                        spec.source_language, spec.source_name
+                    )
+                    target = normalize_source_language(
+                        raw_target or AUTO_DETECT, spec.target_name
+                    )
+                    return source, target
             return normalize_request_languages(
                 spec.source_language,
                 spec.target_language,
@@ -1003,14 +1085,41 @@ class Dispatcher:
         override = self.routing.pop_start(spec.source_key, spec.target_key)
         start_id, skip_id = override if override is not None else (None, None)
         candidates = self._candidates(
-            choice, instance, start_connection_id=start_id, skip_connection_id=skip_id
+            choice,
+            instance,
+            start_connection_id=start_id,
+            skip_connection_id=skip_id,
+            transform_mode=bool(spec.transform_mode),
         )
         budget = self._job_budget(spec, state, ledger)
         budget_tight = budget.status in (MONTH_SPENT, JOB_CAP_SPENT)
-        if budget_tight:
+        override_model_norm = (
+            spec.model_override.strip() if isinstance(spec.model_override, str) else ""
+        )
+
+        def _fits_tight_budget(item) -> bool:
+            if not _is_free(item):
+                return False
+            if (
+                not override_model_norm
+                or item is None
+                or override_model_norm == item.model
+            ):
+                return True
+            if self.resolve_model_pricing is None:
+                return False
+            prices = self.resolve_model_pricing(item, override_model_norm)
+            return (
+                prices is not None
+                and float(prices[0]) == 0.0
+                and float(prices[1]) == 0.0
+            )
+
+        if budget_tight and candidates:
             # Nothing can be reserved. A call whose worst-case charge is 0 still fits, so a free connection runs
-            # and a priced one is skipped.
-            free = [item for item in candidates if _is_free(item)]
+            # and a priced one is skipped. A model override that differs from the connection model is not assumed
+            # free unless pricing is explicitly resolved as (0, 0).
+            free = [item for item in candidates if _fits_tight_budget(item)]
             if not free:
                 raise AttemptFailure(
                     fail.MONTH_CAP if budget.status == MONTH_SPENT else fail.JOB_CAP,
@@ -1024,12 +1133,13 @@ class Dispatcher:
         while remaining:
             connection = remaining.pop(0)
             more = bool(remaining)
+            from .settings_service import serving_plugin_id
+
+            serving_id = serving_plugin_id(info, connection)
             serving_info = (
                 info
-                if connection is None
-                or not connection.plugin_id
-                or connection.plugin_id == info.plugin_id
-                else self.plugins(connection.plugin_id)
+                if not serving_id or serving_id == info.plugin_id
+                else self.plugins(serving_id)
             )
             conn_label = _connection_label(serving_info, connection, info)
             if connection is not None:
@@ -1067,9 +1177,12 @@ class Dispatcher:
                     instance,
                     start_connection_id=handoff.target_connection_id,
                     skip_connection_id=None if connection is None else connection.id,
+                    transform_mode=bool(spec.transform_mode),
                 )
-                if budget_tight:
-                    free = [item for item in next_candidates if _is_free(item)]
+                if budget_tight and next_candidates:
+                    free = [
+                        item for item in next_candidates if _fits_tight_budget(item)
+                    ]
                     if not free:
                         raise AttemptFailure(
                             fail.MONTH_CAP
@@ -1187,10 +1300,19 @@ class Dispatcher:
         *,
         start_connection_id: int | None = None,
         skip_connection_id: int | None = None,
+        transform_mode: bool = False,
     ) -> list:
         """The connections to try, in order. A connectionless engine is one attempt with ``None``."""
         store = self.store
         if choice.pinned is not None and start_connection_id is None:
+            if transform_mode:
+                from provider_hub.capabilities import connection_supports_ai_transform
+
+                if not connection_supports_ai_transform(instance, choice.pinned):
+                    raise GateClosed(
+                        "The selected back end does not support AI transform.",
+                        gate_module.NOT_CONFIGURED,
+                    )
             # A pick still respects the retry time the back end reported: it is answered with that reason, and the
             # job waits for it like any other that hit the window.
             waiting = self.windows.waiting(choice.pinned.id)
@@ -1204,10 +1326,23 @@ class Dispatcher:
             return [choice.pinned]
         connections = store.list_connections(instance.id)
         if not connections:
+            if transform_mode:
+                from provider_hub.capabilities import connection_supports_ai_transform
+
+                if not connection_supports_ai_transform(instance):
+                    return []
             return [None]
         if start_connection_id is not None:
             self.windows.clear_connection(start_connection_id)
         usable = [item for item in connections if store.connection_usable(item)]
+        if transform_mode:
+            from provider_hub.capabilities import connection_supports_ai_transform
+
+            usable = [
+                item
+                for item in usable
+                if connection_supports_ai_transform(instance, item)
+            ]
         if not usable:
             raise AttemptFailure(
                 fail.NO_USABLE_CONNECTION, fail.MESSAGES[fail.NO_USABLE_CONNECTION]
@@ -1286,26 +1421,38 @@ class Dispatcher:
 
     # ------------------------------------------------------------------------------------------- attempt
     def _secrets(self, instance, connection, info, serving) -> dict[str, str]:
-        """The stored secrets this attempt may carry: the engine's and the connection's, each only to the
-        destinations it was entered for. The connection's win a name they share."""
+        """The stored secrets this attempt may carry, each only to the destinations it was entered for.
+
+        Separately served extension connections (``serving_plugin_id != instance.plugin_id``) receive
+        only the connection's own secrets and never inherit parent-engine secrets.
+        """
+        from .settings_service import serving_plugin_id
+
         store = self.store
+        parent_pid = serving_plugin_id(instance) or serving_plugin_id(info)
+        effective_pid = serving_plugin_id(instance, connection) or serving_plugin_id(
+            info, connection
+        )
+        include_engine_secrets = effective_pid == parent_pid
         try:
-            engine_schema = schema_for_engine(info.manifest)
-            engine_destinations = effective_destinations(
-                engine_schema, store.settings_of(instance)
-            )
-            self._refuse_stale(
-                (INSTANCE, instance.id),
-                engine_destinations,
-                engine_schema.secret_fields,
-            )
-            granted = dict(
-                store.secrets_for_request(
+            granted: dict[str, str] = {}
+            if include_engine_secrets:
+                engine_schema = schema_for_engine(info.manifest)
+                engine_destinations = effective_destinations(
+                    engine_schema, store.settings_of(instance)
+                )
+                self._refuse_stale(
                     (INSTANCE, instance.id),
                     engine_destinations,
-                    fields=engine_schema.secret_fields,
+                    engine_schema.secret_fields,
                 )
-            )
+                granted.update(
+                    store.secrets_for_request(
+                        (INSTANCE, instance.id),
+                        engine_destinations,
+                        fields=engine_schema.secret_fields,
+                    )
+                )
             if connection is not None:
                 schema = schema_for_backend(serving.manifest, connection.backend_type)
                 destinations = effective_destinations(
@@ -1326,7 +1473,7 @@ class Dispatcher:
         except Exception:
             logger.warning(
                 "The manifest of translator %s could not be read for a request",
-                info.plugin_id,
+                info.plugin_id if include_engine_secrets else effective_pid,
                 exc_info=True,
             )
             raise AttemptFailure(
@@ -1368,12 +1515,9 @@ class Dispatcher:
         target,
     ):
         from app.jobs_queue import JobCancelled
+        from .settings_service import serving_plugin_id
 
-        serving_id = (
-            info.plugin_id
-            if connection is None or not connection.plugin_id
-            else connection.plugin_id
-        )
+        serving_id = serving_plugin_id(info, connection)
         serving = info if serving_id == info.plugin_id else self.plugins(serving_id)
         if serving is None:
             raise AttemptFailure(
@@ -1381,18 +1525,68 @@ class Dispatcher:
                 "The plugin that serves this back end is not "
                 "installed or is turned off.",
             )
+        if spec.transform_mode:
+            from provider_hub.capabilities import connection_supports_ai_transform
+
+            effective_inst = instance if getattr(instance, "plugin_id", None) else info
+            if not connection_supports_ai_transform(effective_inst, connection):
+                raise AttemptFailure(
+                    fail.DEPENDENCY_UNAVAILABLE,
+                    "The selected back end does not support AI transform.",
+                )
         stored = jobs.finished_batches(state.job_id)
         context = AttemptContext(
             session=self.session,
             job_id=state.job_id,
             connection_id=None if connection is None else connection.id,
             backend_type="" if connection is None else connection.backend_type,
-            model="" if connection is None else connection.model,
+            model=(
+                spec.model_override.strip()
+                if isinstance(spec.model_override, str) and spec.model_override.strip()
+                else ("" if connection is None else connection.model)
+            ),
             limits=self.limits,
             clock=self.clock,
             next_batch=(max(stored) + 1) if stored else 0,
             activity=state.watch.activity,
         )
+        connection_payload = None
+        if connection is not None:
+            connection_payload = wire.connection_wire(
+                connection, self.store.settings_of(connection)
+            )
+            override_model = (
+                str(spec.model_override).strip()
+                if isinstance(spec.model_override, str)
+                else ""
+            )
+            if override_model and override_model != connection.model:
+                resolved_prices = (
+                    self.resolve_model_pricing(connection, override_model)
+                    if self.resolve_model_pricing is not None
+                    else None
+                )
+                active_limits = self.limits()
+                has_cap = (
+                    active_limits.month_cap is not None
+                    or active_limits.job_cap is not None
+                )
+                if resolved_prices is None and has_cap:
+                    raise AttemptFailure(
+                        fail.INVALID_CONFIG,
+                        f"Pricing for overridden model '{override_model}' is unknown while a spend cap is active.",
+                        reason="unknown_model_pricing",
+                    )
+                # Leave conn_settings["model"] unchanged so the translator worker sees
+                # opened.model != model_override and executes resolve_model_override
+                # (output ceiling clamping, pricing override, and fail-closed checks).
+                conn_settings = dict(connection_payload["settings"])
+                if resolved_prices is not None:
+                    conn_settings["price_input_per_million"] = float(resolved_prices[0])
+                    conn_settings["price_output_per_million"] = float(
+                        resolved_prices[1]
+                    )
+                connection_payload = {**connection_payload, "settings": conn_settings}
         request = wire.build_request(
             job_id=state.ledger_id,
             source=source,
@@ -1400,11 +1594,18 @@ class Dispatcher:
             lines=list(spec.lines),
             media=spec.media,
             engine_settings=self.store.settings_of(instance),
-            connection=None
-            if connection is None
-            else wire.connection_wire(connection, self.store.settings_of(connection)),
+            connection=connection_payload,
             checkpoints=stored_checkpoints(stored),
             budget=self._remaining_budget(ledger, state),
+            task_mode="transform" if spec.transform_mode else None,
+            system_prompt=spec.system_prompt if spec.transform_mode else None,
+            chunk_size=spec.chunk_size,
+            overlap_context=spec.overlap_context,
+            model_override=(
+                spec.model_override.strip()
+                if isinstance(spec.model_override, str) and spec.model_override.strip()
+                else None
+            ),
         )
         secrets = self._secrets(instance, connection, info, serving)
         conn_label = _connection_label(serving, connection, info)
@@ -1551,6 +1752,16 @@ class Dispatcher:
             try:
                 with self.holds.drain_admission():
                     self._check_drain(instance, serving_id)
+                    if spec.transform_mode:
+                        from provider_hub.capabilities import (
+                            plugin_supports_ai_transform,
+                        )
+
+                        if not plugin_supports_ai_transform(serving_id):
+                            raise AttemptFailure(
+                                fail.DEPENDENCY_UNAVAILABLE,
+                                "The selected back end does not support AI transform.",
+                            )
                     handle = self.workers.submit(
                         serving_id,
                         request,
@@ -1693,11 +1904,12 @@ class Dispatcher:
                     f"{fail.MESSAGES[fail.OUTPUT_CHECK_FAILED]} {violations[0].message}.",
                     reason=violations[0].code,
                 )
-        marked = add_rtl_marks(
-            [output[position] for position in translated], target.rtl
-        )
-        for position, text in zip(translated, marked):
-            output[position] = text
+        if not spec.transform_mode:
+            marked = add_rtl_marks(
+                [output[position] for position in translated], target.rtl
+            )
+            for position, text in zip(translated, marked):
+                output[position] = text
         partial_error = None
         if result.partial or untranslated:
             partial_error = (

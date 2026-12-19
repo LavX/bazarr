@@ -27,12 +27,14 @@ import math
 import os
 import re
 import threading
+import time
 from dataclasses import dataclass
 from typing import Any, Callable, Mapping
 
 from . import endpoints, leases, service_health
 from .kinds import SUBTITLE_PROVIDER, get_kind, kind_of
 from .plugin_manifest import PluginManifest
+from .sdk_dist.bazarr_plugin_sdk import spillover as _sdk_spillover
 
 logger = logging.getLogger(__name__)
 
@@ -40,6 +42,16 @@ FLARESOLVERR = endpoints.FLARESOLVERR_CAPABILITY
 AI_HARNESS = endpoints.AI_HARNESS_CAPABILITY
 HOST_CAPTCHA = "host.captcha.v1"
 HOST_TRANSLATION = "host.translation.v1"
+HOST_AI_TRANSFORM = "host.ai_transform.v1"
+HOST_MEDIA = "host.media.v1"
+HOST_SUBTITLES = "host.subtitles.v1"
+HOST_PLUGINS = "host.plugins.v1"
+HOST_JOBS = "host.jobs.v1"
+HOST_EVENTS = "host.events.v1"
+AI_TRANSFORM_BACKEND_CAPABILITY = "ai_translator.backend.v1"
+
+_SPILLOVER_INLINE_LIMIT = _sdk_spillover.SPILLOVER_INLINE_LIMIT
+_SPILLOVER_MAX_BYTES = _sdk_spillover.SPILLOVER_MAX_BYTES
 
 DELIVERY_URL = "url"
 DELIVERY_CALL = "call"
@@ -59,6 +71,12 @@ CAPABILITIES: Mapping[str, str] = {
     AI_HARNESS: DELIVERY_URL,
     HOST_CAPTCHA: DELIVERY_CALL,
     HOST_TRANSLATION: DELIVERY_CALL,
+    HOST_AI_TRANSFORM: DELIVERY_CALL,
+    HOST_MEDIA: DELIVERY_CALL,
+    HOST_SUBTITLES: DELIVERY_CALL,
+    HOST_PLUGINS: DELIVERY_CALL,
+    HOST_JOBS: DELIVERY_CALL,
+    HOST_EVENTS: DELIVERY_CALL,
 }
 
 # Catalog manifests that predate ``requires`` say the same thing with a flag.
@@ -66,6 +84,7 @@ _LEGACY_FLAGS = {
     "flaresolverr": FLARESOLVERR,
     "anti_captcha": HOST_CAPTCHA,
     "host_translation": HOST_TRANSLATION,
+    "host_workflow": HOST_PLUGINS,
 }
 
 
@@ -105,47 +124,85 @@ def _manifest_of(installation) -> dict:
     return manifest if isinstance(manifest, dict) else {}
 
 
-def declared_capabilities(manifest) -> tuple[str, ...]:
-    """The capabilities the host binds that a manifest declares, in a fixed order."""
-    if not isinstance(manifest, dict):
-        return ()
-    found = set()
+def declared_capabilities_of(manifest: Mapping[str, Any] | None) -> frozenset[str]:
+    """Return all declared capabilities from ``requires`` and legacy schema-1 flags."""
+    if not isinstance(manifest, Mapping):
+        return frozenset()
+    found: set[str] = set()
     requires = manifest.get("requires")
     if isinstance(requires, (list, tuple)):
         for item in requires:
-            if (
-                isinstance(item, str)
-                and _CAPABILITY_RE.match(item)
-                and item in CAPABILITIES
-            ):
+            if isinstance(item, str) and _CAPABILITY_RE.match(item):
                 found.add(item)
     for flag, capability in _LEGACY_FLAGS.items():
         if manifest.get(flag) is True:
             found.add(capability)
-    return tuple(sorted(found))
+    return frozenset(found)
 
 
-def _trusted(installation) -> bool:
-    value = (
-        installation.get("trusted")
-        if isinstance(installation, dict)
-        else getattr(installation, "trusted", False)
-    )
-    return value is True
+_RESERVED_OPTION_SLOT_KEYS = frozenset({"constructor", "__proto__", "prototype"})
+
+
+def required_option_slot(manifest: Mapping[str, Any] | None) -> str | None:
+    """Return the profile option slot required by ``manifest``, or None."""
+    if not isinstance(manifest, Mapping):
+        return None
+    raw_slot = manifest.get("requires_option_slot")
+    if isinstance(raw_slot, str) and raw_slot.strip():
+        cleaned = raw_slot.strip()
+        if cleaned in _RESERVED_OPTION_SLOT_KEYS:
+            return None
+        return cleaned
+    # Legacy schema-1 compatibility mapping; remove when schema-1 host_workflow support ends.
+    if manifest.get("host_workflow") is True:
+        return "fallback_workflow"
+    return None
+
+
+def required_provided_capabilities(
+    manifest: Mapping[str, Any] | None,
+) -> frozenset[str]:
+    """Return plugin-provided capabilities required by ``manifest``."""
+    if not isinstance(manifest, Mapping):
+        return frozenset()
+    found: set[str] = set()
+    req_provides = manifest.get("requires_provides")
+    if isinstance(req_provides, (list, tuple)):
+        for item in req_provides:
+            if isinstance(item, str) and item.strip():
+                found.add(item.strip())
+    # Legacy schema-1 compatibility mapping; remove when schema-1 host_workflow support ends.
+    if manifest.get("host_workflow") is True:
+        found.add("workflow.v1")
+    return frozenset(found)
+
+
+def declared_capabilities(manifest) -> tuple[str, ...]:
+    """The capabilities the host binds that a manifest declares, in a fixed order."""
+    return tuple(sorted(declared_capabilities_of(manifest) & CAPABILITIES.keys()))
 
 
 def _eligible(capability: str, installation) -> bool:
     """Whether the host may hand this capability to the plugin at all.
 
     FlareSolverr fetches any address it is given and a captcha service spends the user's
-    balance, so neither goes to a plugin that merely has a field of the right name.
+    balance, so neither goes to a plugin that merely has a field of the right name. Any
+    installed plugin may use a host capability it explicitly declares in its manifest.
     """
     if capability == FLARESOLVERR:
         return endpoints.may_receive_flaresolverr(installation)
-    if capability in (AI_HARNESS, HOST_CAPTCHA, HOST_TRANSLATION):
-        return _trusted(installation) and capability in declared_capabilities(
-            _manifest_of(installation)
-        )
+    if capability in (
+        AI_HARNESS,
+        HOST_CAPTCHA,
+        HOST_TRANSLATION,
+        HOST_AI_TRANSFORM,
+        HOST_MEDIA,
+        HOST_SUBTITLES,
+        HOST_PLUGINS,
+        HOST_JOBS,
+        HOST_EVENTS,
+    ):
+        return capability in declared_capabilities(_manifest_of(installation))
     return False
 
 
@@ -153,11 +210,16 @@ def resolve(capability: str, installation, settings=None) -> Binding:
     """Whether and how the host can supply ``capability`` to this plugin. Never raises."""
     try:
         if not _eligible(capability, installation):
+            reason = (
+                "This capability is not supported by the host."
+                if capability not in CAPABILITIES
+                else "This plugin does not declare this capability."
+            )
             return Binding(
                 capability,
                 SOURCE_NONE,
                 False,
-                "This capability is only offered to trusted plugins.",
+                reason,
             )
         if capability == FLARESOLVERR:
             # An address the user typed wins over a service Bazarr+ runs: detection and installs suggest, they never
@@ -220,6 +282,71 @@ def resolve(capability: str, installation, settings=None) -> Binding:
                     False,
                     str(availability.reason or "No translator is configured."),
                 )
+            return Binding(capability, SOURCE_HOST, True)
+        if capability == HOST_AI_TRANSFORM:
+            manifest = _manifest_of(installation)
+            extends = manifest.get("extends")
+            if isinstance(extends, Mapping) and extends.get("id"):
+                parent_id = str(extends["id"])
+                parent_row = live_row(parent_id)
+                from .traits import is_installation_active_and_enabled
+
+                if not is_installation_active_and_enabled(parent_id, parent_row):
+                    return Binding(
+                        capability,
+                        SOURCE_NONE,
+                        False,
+                        f"Required parent plugin '{parent_id}' is not installed and enabled.",
+                    )
+            from app.database import database
+            from subtitles.tools.translate.runtime.store import TranslatorStore
+
+            store = TranslatorStore(database)
+            has_ai_conn = any(
+                bool(getattr(conn, "enabled", False))
+                and connection_supports_ai_transform(instance, conn)
+                for instance in store.list_instances()
+                if getattr(instance, "enabled", True)
+                for conn in store.list_connections(instance.id)
+            )
+            if not has_ai_conn:
+                return Binding(
+                    capability,
+                    SOURCE_NONE,
+                    False,
+                    "No enabled AI Subtitle Translator connection is configured.",
+                )
+            return Binding(capability, SOURCE_HOST, True)
+        if capability in (HOST_MEDIA, HOST_SUBTITLES, HOST_JOBS, HOST_EVENTS):
+            return Binding(capability, SOURCE_HOST, True)
+        if capability == HOST_PLUGINS:
+            manifest = _manifest_of(installation)
+            req_provides = sorted(required_provided_capabilities(manifest))
+            if req_provides:
+                from . import host_ops
+
+                active_plugins = host_ops._build_catalog()["plugins"]
+                for needed in req_provides:
+                    if not any(needed in p["provides"] for p in active_plugins):
+                        return Binding(
+                            capability,
+                            SOURCE_NONE,
+                            False,
+                            f"Install and enable a plugin providing '{needed}'.",
+                        )
+            req_slot = required_option_slot(manifest)
+            if req_slot:
+                from .contributions import has_selectable_option
+
+                ok, reason = has_selectable_option(req_slot)
+                if not ok:
+                    return Binding(
+                        capability,
+                        SOURCE_NONE,
+                        False,
+                        reason
+                        or f"Enable at least one plugin option for '{req_slot}'.",
+                    )
             return Binding(capability, SOURCE_HOST, True)
     except Exception:
         logger.exception("Could not resolve %s", capability)
@@ -345,6 +472,28 @@ def live_trust(provider_id) -> bool:
     is not trust."""
     row = live_row(provider_id)
     return row is not None and row.get("trusted") is True
+
+
+def live_active(provider_id) -> bool:
+    """Whether the installation is active and enabled right now, read from the stored record.
+
+    An unreadable, missing, revoked, blocked, removed, or disabled record returns False.
+    """
+    if not provider_id:
+        return False
+    row = live_row(provider_id)
+    if row is None:
+        return False
+    if row.get("state") is None and row.get("active_version") is None:
+        # Minimal in-memory installation record without slot fields.
+        return (
+            bool(row.get("enabled", True))
+            and not row.get("revoked")
+            and not row.get("blocked")
+        )
+    from .traits import is_installation_active_and_enabled
+
+    return is_installation_active_and_enabled(str(provider_id), row)
 
 
 _VALID_SOURCE_PRIORITIES = frozenset(
@@ -537,6 +686,194 @@ def host_video_ownership(ownership: Mapping[str, Any] | None):
         _HOST_VIDEO_OWNERSHIP.reset(token)
 
 
+_HOST_SEARCH_CONTEXT: contextvars.ContextVar[dict[str, Any] | None] = (
+    contextvars.ContextVar("provider_hub_host_search_context", default=None)
+)
+
+
+@contextlib.contextmanager
+def host_search_context(
+    *,
+    is_upgrade: bool = False,
+    job_id: int | None = None,
+    cancel_event: threading.Event | None = None,
+    attempted_transcriber_keys: set[tuple[str, str]] | None = None,
+    profile_id: int | None = None,
+    profile_options: Mapping[str, str] | None = None,
+    target_language: Any = None,
+):
+    """Bind per-search state without changing provider method signatures."""
+    eff_cancel = cancel_event
+    if job_id is not None:
+        eff_cancel = _combine_cancel_events(eff_cancel, cancel_event_for(job_id=job_id))
+    ctx: dict[str, Any] = {
+        "is_upgrade": bool(is_upgrade),
+        "job_id": job_id,
+        "cancel_event": eff_cancel,
+        "attempted_transcriber_keys": (
+            attempted_transcriber_keys
+            if attempted_transcriber_keys is not None
+            else set()
+        ),
+        "profile_id": profile_id,
+        "profile_options": dict(profile_options) if profile_options else {},
+        "target_language": target_language,
+    }
+    token = _HOST_SEARCH_CONTEXT.set(ctx)
+    try:
+        yield ctx
+    finally:
+        _HOST_SEARCH_CONTEXT.reset(token)
+
+
+def current_search_context() -> dict[str, Any] | None:
+    return _HOST_SEARCH_CONTEXT.get()
+
+
+def transcriber_attempt_key(video_path: str | None, language: Any) -> tuple[str, str]:
+    """Canonical deduplication key shared by workflow transcriber steps and whisper fallback."""
+    real_path = os.path.realpath(str(video_path or ""))
+    if hasattr(language, "alpha3") and getattr(language, "alpha3", None):
+        code = str(language.alpha3).strip().lower()
+    else:
+        code = str(language or "").split(":", 1)[0].strip().lower()
+        if len(code) == 2:
+            mapped = None
+            try:
+                from languages.get_languages import alpha3_from_alpha2
+
+                mapped = alpha3_from_alpha2(code)
+            except Exception:
+                mapped = None
+            if not mapped:
+                try:
+                    from babelfish import Language as _BabelfishLanguage
+
+                    mapped = _BabelfishLanguage.fromalpha2(code).alpha3
+                except Exception:
+                    mapped = None
+            if mapped:
+                code = str(mapped).strip().lower()
+    return (real_path, code)
+
+
+def was_transcriber_attempted(
+    attempted: set[tuple[str, str]], video_path: str | None, language: Any
+) -> bool:
+    """True when ``video_path`` was already transcribed for ``language`` or with ``auto``."""
+    key = transcriber_attempt_key(video_path, language)
+    return key in attempted or (key[0], "auto") in attempted
+
+
+class _CallbackCancelEvent(threading.Event):
+    """Event wrapper that polls a boolean or raising cancellation callback."""
+
+    def __init__(self, check: Callable[[], bool]):
+        super().__init__()
+        self._check = check
+
+    def is_set(self) -> bool:
+        if super().is_set():
+            return True
+        try:
+            if self._check():
+                super().set()
+                return True
+        except Exception:
+            super().set()
+            return True
+        return False
+
+    def wait(self, timeout: float | None = None) -> bool:
+        if self.is_set():
+            return True
+        deadline = (
+            None if timeout is None else time.monotonic() + max(0.0, float(timeout))
+        )
+        while not self.is_set():
+            if deadline is not None:
+                rem = deadline - time.monotonic()
+                if rem <= 0:
+                    return self.is_set()
+                step = min(0.05, rem)
+            else:
+                step = 0.05
+            super().wait(step)
+        return True
+
+
+def cancel_event_for(
+    *,
+    job_id: int | None = None,
+    check: Callable[[], Any] | None = None,
+) -> threading.Event | None:
+    """Adapt a ``job_id`` and/or raising/boolean cancel callable into a ``threading.Event``."""
+    if job_id is None and check is None:
+        return None
+    if isinstance(check, threading.Event) and job_id is None:
+        return check
+
+    def _poll() -> bool:
+        if check is not None:
+            is_set_fn = getattr(check, "is_set", None)
+            if callable(is_set_fn):
+                if is_set_fn():
+                    return True
+            elif callable(check) and check():
+                return True
+        if job_id is not None:
+            from app.jobs_queue import JobCancelled, jobs_queue
+
+            try:
+                jobs_queue.raise_if_cancelled(job_id)
+            except JobCancelled:
+                return True
+        return False
+
+    return _CallbackCancelEvent(_poll)
+
+
+class _CombinedCancelEvent(threading.Event):
+    """Event set when either parent or child cancellation event fires."""
+
+    def __init__(self, first: threading.Event, second: threading.Event):
+        super().__init__()
+        self._first = first
+        self._second = second
+
+    def is_set(self) -> bool:
+        return super().is_set() or self._first.is_set() or self._second.is_set()
+
+    def wait(self, timeout: float | None = None) -> bool:
+        if self.is_set():
+            return True
+        deadline = (
+            None if timeout is None else time.monotonic() + max(0.0, float(timeout))
+        )
+        while not self.is_set():
+            if deadline is not None:
+                rem = deadline - time.monotonic()
+                if rem <= 0:
+                    return self.is_set()
+                step = min(0.05, rem)
+            else:
+                step = 0.05
+            self._first.wait(step)
+            if self.is_set():
+                return True
+        return True
+
+
+def _combine_cancel_events(
+    first: threading.Event | None, second: threading.Event | None
+) -> threading.Event | None:
+    if first is None:
+        return second
+    if second is None or second is first:
+        return first
+    return _CombinedCancelEvent(first, second)
+
+
 def _reconstruct_video(
     raw_video: Any,
     fallback_video_path: str,
@@ -628,7 +965,7 @@ def host_translation_call(
     allowed: Callable[[], bool] | None = None,
     video_ownership: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Answer one ``host.translation.v1`` call from a trusted AutoTranslate worker."""
+    """Answer one ``host.translation.v1`` call from an active plugin worker."""
     if allowed is not None and not allowed():
         raise HostTranslationCallError(
             "denied", "This plugin may not use the translation service."
@@ -778,14 +1115,372 @@ def host_translation_call(
     raise HostTranslationCallError("unsupported", "Unsupported translation operation.")
 
 
+def _validate_spillover_filename(name: Any, field: str) -> str:
+    try:
+        return _sdk_spillover.validate_filename(name, field)
+    except _sdk_spillover.SpilloverError as exc:
+        raise HostTranslationCallError(exc.code, str(exc)) from None
+
+
+def _read_spillover_json(call_temp_dir: Any, filename: str) -> Any:
+    try:
+        return _sdk_spillover.read_json(call_temp_dir, filename, field="filename")
+    except _sdk_spillover.SpilloverError as exc:
+        raise HostTranslationCallError(exc.code, str(exc)) from None
+
+
+def _write_spillover_json(call_temp_dir: Any, filename: str, data: Any) -> str:
+    try:
+        return _sdk_spillover.write_json(
+            call_temp_dir, filename, data, field="filename"
+        )
+    except _sdk_spillover.SpilloverError as exc:
+        raise HostTranslationCallError(exc.code, str(exc)) from None
+
+
+def plugin_supports_ai_transform(plugin_id: str | None) -> bool:
+    """True when ``plugin_id`` is live and declares ``ai_translator.backend.v1``."""
+    pid = str(plugin_id or "").strip()
+    if not pid:
+        return False
+    row = live_row(pid)
+    if row is None:
+        return False
+    provides = _manifest_of(row).get("provides")
+    return (
+        isinstance(provides, (list, tuple))
+        and AI_TRANSFORM_BACKEND_CAPABILITY in provides
+    )
+
+
+def connection_supports_ai_transform(instance: Any, connection: Any = None) -> bool:
+    """True when the effective plugin serving ``connection`` (or ``instance``) supports AI transform."""
+    from subtitles.tools.translate.runtime.settings_service import serving_plugin_id
+
+    return plugin_supports_ai_transform(serving_plugin_id(instance, connection))
+
+
+def instance_supports_ai_transform(instance: Any) -> bool:
+    """True when the translator instance's active plugin declares ``ai_translator.backend.v1``."""
+    return connection_supports_ai_transform(instance)
+
+
+def host_ai_transform_call(
+    payload: Any,
+    timeout: float,
+    cancelled: threading.Event | None = None,
+    *,
+    allowed: Callable[[], bool] | None = None,
+    call_temp_dir: Any = None,
+    on_progress: Callable[[dict[str, Any]], None] | None = None,
+    job_id: int | None = None,
+) -> dict[str, Any]:
+    """Answer one ``host.ai_transform.v1`` call without exposing raw translator credentials."""
+    import json
+    import uuid
+    from secret_store.scrub import scrub_text
+
+    if allowed is not None and not allowed():
+        raise HostTranslationCallError(
+            "denied", "This plugin may not use the AI transform capability."
+        )
+    if cancelled is not None and cancelled.is_set():
+        raise HostTranslationCallError("cancelled", "The request was cancelled.")
+    if float(timeout) <= 0:
+        raise HostTranslationCallError("timeout", "The request ran out of time.")
+    if not isinstance(payload, dict):
+        raise HostTranslationCallError(
+            "invalid", "AI transform payload must be an object."
+        )
+
+    op = payload.get("op")
+    if op == "list_connections":
+        from app.database import database
+        from subtitles.tools.translate.runtime.store import TranslatorStore
+
+        store = TranslatorStore(database)
+        items: list[dict[str, Any]] = []
+        for instance in store.list_instances():
+            if not getattr(instance, "enabled", True):
+                continue
+            items.extend(
+                {
+                    "id": str(conn.id),
+                    "label": str(
+                        getattr(conn, "label", None)
+                        or getattr(conn, "name", None)
+                        or f"{conn.backend_type} ({conn.model})"
+                    ),
+                    "backend_type": str(conn.backend_type or ""),
+                    "model": str(conn.model or ""),
+                    "enabled": bool(conn.enabled),
+                }
+                for conn in store.list_connections(instance.id)
+                if connection_supports_ai_transform(instance, conn)
+            )
+        return {"connections": items}
+
+    if op == "list_models":
+        raw_conn_id = payload.get("connection_id")
+        if raw_conn_id in (None, ""):
+            return {"models": []}
+        try:
+            conn_id = int(raw_conn_id)
+        except (TypeError, ValueError):
+            raise HostTranslationCallError(
+                "invalid", "connection_id must be an integer."
+            ) from None
+        from app.database import database
+        from subtitles.tools.translate.runtime.probe import worker_options
+        from subtitles.tools.translate.runtime.settings_service import (
+            TranslatorSettingsService,
+        )
+        from subtitles.tools.translate.runtime.store import TranslatorStore
+
+        store = TranslatorStore(database)
+        conn = store.get_connection(conn_id)
+        if conn is None:
+            return {"models": []}
+        instance = store.get_instance(conn.instance_id)
+        if instance is None or not connection_supports_ai_transform(instance, conn):
+            return {"models": []}
+        svc = TranslatorSettingsService(store, options_source=worker_options)
+        serving = svc._serving_plugin(instance, conn)
+        if getattr(conn, "plugin_id", None) and serving is None:
+            return {"models": []}
+        saved = store.settings_of(conn)
+        try:
+            res = svc.options(
+                conn.instance_id, conn.backend_type, "model", saved, plugin=serving
+            )
+        except Exception:
+            return {"models": []}
+        models = [
+            {"value": item["id"], "label": item.get("name") or item["id"]}
+            for item in (res.get("items") or [])
+            if isinstance(item, Mapping) and item.get("id")
+        ]
+        return {"models": models}
+
+    if op == "transform_lines":
+        from app.jobs_queue import JobCancelled, jobs_queue
+        from subtitles.tools.translate.runtime.dispatch import (
+            DispatchFailed,
+            Dispatcher,
+            GateClosed,
+            JobSpec,
+        )
+
+        lines = payload.get("lines")
+        if payload.get("payload_file") is not None:
+            fname = _validate_spillover_filename(
+                payload.get("payload_file"), "payload_file"
+            )
+            lines = _read_spillover_json(call_temp_dir, fname)
+            if isinstance(lines, dict) and "lines" in lines:
+                lines = lines["lines"]
+        if not isinstance(lines, list) or not all(isinstance(x, str) for x in lines):
+            raise HostTranslationCallError(
+                "invalid", "lines must be a list of strings."
+            )
+        system_prompt = payload.get("system_prompt")
+        if not isinstance(system_prompt, str) or not system_prompt.strip():
+            raise HostTranslationCallError("invalid", "system_prompt is required.")
+        language = str(payload.get("language") or "auto").strip() or "auto"
+        task_tag = str(payload.get("task_tag") or "repair").strip()
+        if not re.fullmatch(r"[a-z0-9_-]{1,32}", task_tag):
+            task_tag = "repair"
+        raw_conn_id = payload.get("connection_id")
+        pinned_conn_id = None
+        if raw_conn_id not in (None, ""):
+            try:
+                pinned_conn_id = int(raw_conn_id)
+            except (TypeError, ValueError):
+                raise HostTranslationCallError(
+                    "invalid", "connection_id must be an integer."
+                ) from None
+        model_override = _optional_str(payload.get("model_override"), "model_override")
+        chunk_size = payload.get("chunk_size")
+        if chunk_size is not None and (
+            isinstance(chunk_size, bool)
+            or not isinstance(chunk_size, int)
+            or chunk_size <= 0
+        ):
+            raise HostTranslationCallError(
+                "invalid", "chunk_size must be a positive integer."
+            )
+        overlap_context = payload.get("overlap_context")
+        if overlap_context is not None and (
+            isinstance(overlap_context, bool)
+            or not isinstance(overlap_context, int)
+            or overlap_context < 0
+        ):
+            raise HostTranslationCallError(
+                "invalid", "overlap_context must be a non-negative integer."
+            )
+        raw_media = payload.get("media")
+        media: Mapping[str, Any] = raw_media if isinstance(raw_media, Mapping) else {}
+        run_key = str(job_id) if job_id is not None else uuid.uuid4().hex[:12]
+        source_key = (
+            f"repair:{run_key}"
+            if task_tag == "repair"
+            else f"transform:{task_tag}:{run_key}"
+        )
+        target_key = f"{task_tag}:{language}"
+
+        def _check_cancel() -> None:
+            if cancelled is not None and cancelled.is_set():
+                raise JobCancelled("Cancelled", job_id=job_id)
+            if job_id is not None:
+                jobs_queue.raise_if_cancelled(job_id)
+
+        def _progress(done: int, total: int, message: str) -> None:
+            if on_progress is not None:
+                try:
+                    on_progress(
+                        {"message": message, "data": {"done": done, "total": total}}
+                    )
+                except Exception:
+                    pass
+            if job_id is not None:
+                try:
+                    jobs_queue.update_job_progress(
+                        job_id=job_id,
+                        progress_value=done,
+                        progress_max=total,
+                        progress_message=message,
+                    )
+                except Exception:
+                    pass
+
+        spec = JobSpec(
+            source_key=source_key,
+            target_key=target_key,
+            lines=list(lines),
+            source_language=language,
+            target_language=language,
+            media=dict(media),
+            history_media={
+                "media_type": str(media.get("type") or task_tag),
+                "media_title": media.get("title"),
+            },
+            pinned_connection_id=pinned_conn_id,
+            queue_job_id=job_id,
+            check_cancel=_check_cancel,
+            progress=_progress,
+            transform_mode=True,
+            system_prompt=system_prompt,
+            chunk_size=chunk_size,
+            overlap_context=overlap_context,
+            model_override=model_override,
+        )
+
+        def _resolve_model_pricing(
+            connection: Any, override_model: str
+        ) -> tuple[float, float] | None:
+            try:
+                from app.database import database
+                from subtitles.tools.translate.runtime.probe import (
+                    worker_options,
+                    worker_resolve_model_pricing,
+                )
+                from subtitles.tools.translate.runtime.settings_service import (
+                    TranslatorSettingsService,
+                    serving_plugin_id,
+                )
+                from subtitles.tools.translate.runtime.store import TranslatorStore
+
+                store = TranslatorStore(database)
+                saved = store.settings_of(connection)
+                instance: Any = None
+                try:
+                    instance = store.get_instance(connection.instance_id, fresh=True)
+                except Exception:
+                    instance = None
+                target_plugin_id = serving_plugin_id(instance, connection) or None
+                default_in = float(
+                    getattr(connection, "price_input_per_million", 0.0) or 0.0
+                )
+                default_out = float(
+                    getattr(connection, "price_output_per_million", 0.0) or 0.0
+                )
+                if not math.isfinite(default_in) or default_in < 0:
+                    default_in = 0.0
+                if not math.isfinite(default_out) or default_out < 0:
+                    default_out = 0.0
+                svc = TranslatorSettingsService(
+                    store,
+                    options_source=worker_options,
+                    pricing_source=worker_resolve_model_pricing,
+                )
+                return svc.resolve_model_pricing(
+                    connection.instance_id,
+                    connection.backend_type,
+                    override_model,
+                    saved or {},
+                    default_input_price=default_in,
+                    default_output_price=default_out,
+                    plugin_id=target_plugin_id,
+                )
+            except Exception:
+                return None
+
+        try:
+            outcome = Dispatcher(resolve_model_pricing=_resolve_model_pricing).run(spec)
+        except JobCancelled as exc:
+            raise HostTranslationCallError(
+                "cancelled", "The transform was cancelled."
+            ) from exc
+        except (DispatchFailed, GateClosed) as exc:
+            err_reason = str(getattr(exc, "reason", "") or "").lower()
+            err_cause = str(getattr(exc, "cause", "") or "").lower()
+            err_class = str(getattr(exc, "error_class", "") or "").lower()
+            if err_reason == "unknown_model_pricing":
+                code = "unknown_model_pricing"
+            elif "cap" in err_class or "cap" in err_reason:
+                code = "budget_exceeded"
+            elif err_cause in ("not_configured", "engine_missing"):
+                code = "unavailable"
+            else:
+                code = "failed"
+            raise HostTranslationCallError(code, scrub_text(str(exc))) from exc
+        if outcome.kind == "skipped" or outcome.lines is None:
+            raise HostTranslationCallError(
+                "failed", "The transform did not produce output lines."
+            )
+        if outcome.complete is not None:
+            outcome.complete()
+        out_lines = list(outcome.lines)
+        reply: dict[str, Any] = {
+            "model": str(getattr(outcome, "model", "") or model_override or ""),
+            "partial_error": outcome.partial_error,
+        }
+        encoded = json.dumps({"lines": out_lines}, separators=(",", ":")).encode(
+            "utf-8"
+        )
+        if len(encoded) > _SPILLOVER_INLINE_LIMIT:
+            reply["result_file"] = _write_spillover_json(
+                call_temp_dir, "transform_out.json", {"lines": out_lines}
+            )
+        else:
+            reply["lines"] = out_lines
+        return reply
+
+    raise HostTranslationCallError("unsupported", "Unsupported AI transform operation.")
+
+
 def host_call_handlers(
     installation,
+    *,
+    call_temp_dir: Any = None,
+    on_progress: Callable[[dict[str, Any]], None] | None = None,
+    job_id: int | None = None,
 ) -> dict[str, Callable[[dict, float, threading.Event], dict]]:
     """The functions that answer a worker's calls, for the ``call`` capabilities it may use.
 
-    Built when a worker is made, for a plugin that declares the capability and is trusted then. Each call
-    asks again, against the stored record, and is refused once the plugin has lost its trust; the solver
-    re-reads the settings as well, so a key the user changes applies to the next call.
+    Built when a worker is made, for a plugin that declares the capability. Each call asks again,
+    against the stored record, and is refused once the plugin is disabled, removed, blocked, or
+    revoked; the solver re-reads the settings as well, so a key the user changes applies to the next call.
     """
     handlers: dict[str, Callable[[dict, float, threading.Event], dict]] = {}
     provider_id = (
@@ -794,24 +1489,97 @@ def host_call_handlers(
         else getattr(installation, "provider_id", None)
     )
 
-    def trusted_now() -> bool:
-        return live_trust(provider_id)
+    def active_now() -> bool:
+        return live_active(provider_id)
 
     if _eligible(HOST_CAPTCHA, installation):
         from . import captcha
 
         def solve(payload, timeout, cancelled):
-            return captcha.solve_call(payload, timeout, cancelled, allowed=trusted_now)
+            return captcha.solve_call(payload, timeout, cancelled, allowed=active_now)
 
         handlers[HOST_CAPTCHA] = solve
     if _eligible(HOST_TRANSLATION, installation):
 
         def translate(payload, timeout, cancelled):
             return host_translation_call(
-                payload, timeout, cancelled, allowed=trusted_now
+                payload, timeout, cancelled, allowed=active_now
             )
 
         handlers[HOST_TRANSLATION] = translate
+    if _eligible(HOST_AI_TRANSFORM, installation):
+
+        def ai_transform(payload, timeout, cancelled):
+            return host_ai_transform_call(
+                payload,
+                timeout,
+                cancelled,
+                allowed=active_now,
+                call_temp_dir=call_temp_dir,
+                on_progress=on_progress,
+                job_id=job_id,
+            )
+
+        handlers[HOST_AI_TRANSFORM] = ai_transform
+    if _eligible(HOST_MEDIA, installation):
+        from . import host_ops
+
+        handlers[HOST_MEDIA] = lambda payload, timeout, cancelled: (
+            host_ops.host_media_call(payload, timeout, cancelled, allowed=active_now)
+        )
+    if _eligible(HOST_SUBTITLES, installation):
+        from . import host_ops
+
+        handlers[HOST_SUBTITLES] = lambda payload, timeout, cancelled: (
+            host_ops.host_subtitles_call(
+                payload,
+                timeout,
+                cancelled,
+                allowed=active_now,
+                caller_id=str(provider_id or "plugin"),
+                call_temp_dir=call_temp_dir,
+                on_progress=on_progress,
+                job_id=job_id,
+            )
+        )
+    if _eligible(HOST_PLUGINS, installation):
+        from . import host_ops
+
+        handlers[HOST_PLUGINS] = lambda payload, timeout, cancelled: (
+            host_ops.host_plugins_call(
+                payload,
+                timeout,
+                cancelled,
+                allowed=active_now,
+                caller_id=str(provider_id or "plugin"),
+                call_temp_dir=call_temp_dir,
+                job_id=job_id,
+            )
+        )
+    if _eligible(HOST_JOBS, installation):
+        from . import host_ops
+
+        handlers[HOST_JOBS] = lambda payload, timeout, cancelled: (
+            host_ops.host_jobs_call(
+                payload,
+                timeout,
+                cancelled,
+                allowed=active_now,
+                caller_id=str(provider_id or "plugin"),
+            )
+        )
+    if _eligible(HOST_EVENTS, installation):
+        from . import host_ops
+
+        handlers[HOST_EVENTS] = lambda payload, timeout, cancelled: (
+            host_ops.host_events_call(
+                payload,
+                timeout,
+                cancelled,
+                allowed=active_now,
+                caller_id=str(provider_id or "plugin"),
+            )
+        )
     return handlers
 
 

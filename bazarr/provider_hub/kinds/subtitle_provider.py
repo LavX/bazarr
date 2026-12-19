@@ -11,9 +11,11 @@ pool reads a plugin's credentials from.
 from __future__ import annotations
 
 import logging
+import re
 
+from dataclasses import replace
 from types import MappingProxyType
-from typing import Any, Sequence
+from typing import Any, Mapping, Sequence
 
 from . import ATTACH_LIVE, DETACH_LIVE, SUBTITLE_PROVIDER, Kind, kind_of, register_kind
 
@@ -23,6 +25,153 @@ logger = logging.getLogger(__name__)
 # Provider Hub API string, which means the same contract.
 SUBTITLE_PROVIDER_KIND_API = "bazarr.subtitle_provider.v1"
 LEGACY_PROVIDER_HUB_API = "bazarr.provider-hub.v1"
+
+_SDK_ENTRY_MODULE_RE = re.compile(
+    r"\A[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*\Z"
+)
+_SDK_ENTRY_CLASS_RE = re.compile(r"\A[A-Za-z_][A-Za-z0-9_]*\Z")
+
+
+def is_sdk_subtitle_provider(manifest: Mapping[str, Any] | None) -> bool:
+    """True when a schema-2 ``subtitle_provider`` manifest targets the SDK worker runtime."""
+    if not isinstance(manifest, Mapping):
+        return False
+    if manifest.get("schema_version") != 2:
+        return False
+    if manifest.get("kind") != SUBTITLE_PROVIDER:
+        return False
+    kind_api = manifest.get("kind_api") or manifest.get("api_version")
+    if kind_api != SUBTITLE_PROVIDER_KIND_API:
+        return False
+    runtime = manifest.get("runtime")
+    if isinstance(runtime, Mapping):
+        if runtime.get("protocol") == "sdk" or runtime.get("entry") is not None:
+            return True
+        if runtime.get("artifact") == "python" and runtime.get("process") == "worker":
+            return True
+    if manifest.get("settings_page") is not None:
+        return True
+    if "config_schema" not in manifest:
+        return True
+    return False
+
+
+def validate_sdk_subtitle_provider_manifest(
+    manifest: dict[str, Any],
+    *,
+    built_in_provider_ids: set[str] | None = None,
+    allow_local_source: bool = False,
+):
+    """Validate a schema-2 SDK ``subtitle_provider`` manifest via ``validate_plugin_bundle``."""
+    from provider_hub.manifest import (
+        ManifestValidationError,
+        _check_provider_ownership,
+        _require_mapping,
+        _require_text,
+        _validate_config_schema,
+        _validate_file_path,
+        validate_plugin_bundle,
+    )
+
+    validated = validate_plugin_bundle(manifest, allow_local_source=allow_local_source)
+    if (
+        validated.kind != SUBTITLE_PROVIDER
+        or validated.api_version != SUBTITLE_PROVIDER_KIND_API
+    ):
+        raise ManifestValidationError(
+            f"this is not a {SUBTITLE_PROVIDER_KIND_API} manifest"
+        )
+    if built_in_provider_ids is not None:
+        _check_provider_ownership(validated.provider_id, built_in_provider_ids)
+    runtime = manifest.get("runtime")
+    if isinstance(runtime, Mapping):
+        artifact = runtime.get("artifact")
+        process = runtime.get("process")
+        if (artifact, process) != ("python", "worker"):
+            raise ManifestValidationError(
+                "SDK subtitle providers must use the python worker runtime"
+            )
+    raw_entry = runtime.get("entry") if isinstance(runtime, Mapping) else None
+    raw_module = manifest.get("entry_module")
+    raw_class = manifest.get("entry_class")
+    if raw_entry is not None:
+        entry_text = _require_text(raw_entry, "runtime.entry")
+        mod_part, sep, cls_part = entry_text.partition(":")
+        if not sep or ":" in cls_part:
+            raise ManifestValidationError("runtime.entry must use module:Class syntax")
+        entry_module = mod_part
+        entry_class = cls_part
+        if raw_module is not None and raw_module != entry_module:
+            raise ManifestValidationError("entry_module must match runtime.entry")
+        if raw_class is not None and raw_class != entry_class:
+            raise ManifestValidationError("entry_class must match runtime.entry")
+    else:
+        entry_module = _require_text(raw_module, "entry_module")
+        entry_class = _require_text(raw_class, "entry_class")
+    if not _SDK_ENTRY_MODULE_RE.fullmatch(entry_module):
+        raise ManifestValidationError("entry_module must be a valid Python module name")
+    if not _SDK_ENTRY_CLASS_RE.fullmatch(entry_class):
+        raise ManifestValidationError("entry_class must be a valid Python class name")
+    entry_file = _validate_file_path(f"{entry_module.replace('.', '/')}.py")
+    if entry_file not in validated.files:
+        raise ManifestValidationError(
+            f"entry_module must resolve to a declared file: {entry_file}"
+        )
+
+    raw_media = manifest.get("supported_media")
+    if raw_media is None:
+        supported_media: tuple[str, ...] = ("movie", "episode")
+    else:
+        if (
+            not isinstance(raw_media, list)
+            or not raw_media
+            or any(item not in ("movie", "episode") for item in raw_media)
+        ):
+            raise ManifestValidationError(
+                "supported_media must be a non-empty list of 'movie' and/or 'episode'"
+            )
+        supported_media = tuple(raw_media)
+
+    raw_languages = manifest.get("languages")
+    if raw_languages is None:
+        languages: tuple[str, ...] = ()
+    else:
+        if not isinstance(raw_languages, list) or not all(
+            isinstance(item, str) for item in raw_languages
+        ):
+            raise ManifestValidationError("languages must be a string list")
+        languages = tuple(raw_languages)
+
+    raw_secret_fields = manifest.get("secret_fields", [])
+    if not isinstance(raw_secret_fields, list) or not all(
+        isinstance(item, str) for item in raw_secret_fields
+    ):
+        raise ManifestValidationError("secret_fields must be a string list")
+    raw_schema = manifest.get("config_schema")
+    if raw_schema is None:
+        config_schema: dict[str, Any] = {"type": "object", "properties": {}}
+        if raw_secret_fields:
+            raise ManifestValidationError(
+                "secret_fields requires a matching config_schema declaration"
+            )
+    else:
+        config_schema = dict(_require_mapping(raw_schema, "config_schema"))
+        _validate_config_schema(config_schema, raw_secret_fields)
+
+    normalized_raw = dict(validated.raw)
+    normalized_raw["provider_id"] = validated.provider_id
+    normalized_raw["entry_module"] = entry_module
+    normalized_raw["entry_class"] = entry_class
+    return replace(
+        validated,
+        raw=normalized_raw,
+        entry_module=entry_module,
+        entry_class=entry_class,
+        config_schema=config_schema,
+        secret_fields=tuple(raw_secret_fields),
+        supported_media=supported_media,
+        languages=languages,
+    )
 
 
 def bazarr_enabled_providers() -> list[str]:
@@ -344,6 +493,7 @@ class SubtitleProviderKind(Kind):
     )
     attach_policy = ATTACH_LIVE
     detach_policy = DETACH_LIVE
+    defer_on_activated = True
     noun = "provider"
     keeps_data = True
 
@@ -355,7 +505,16 @@ class SubtitleProviderKind(Kind):
         grace: float | None = None,
         release_key: str | None = None,
     ):
-        from provider_hub import registry
+        from provider_hub import plugin_host, registry
+
+        row = plugin_host.load_installations().get(plugin_id)
+        if is_sdk_subtitle_provider(
+            row.get("manifest") if isinstance(row, Mapping) else None
+        ):
+            if withdraw:
+                plugin_host.plugin_detached(plugin_id)
+            else:
+                plugin_host.plugin_changed(plugin_id)
 
         if withdraw:
             # First: a pool that builds an instance from here on finds no class, and the built-in a plugin had
@@ -388,6 +547,22 @@ class SubtitleProviderKind(Kind):
         )
         return drains
 
+    def on_activated(
+        self,
+        plugin_id: str,
+        previous_manifest: dict[str, Any] | None,
+        manifest: dict[str, Any],
+    ) -> str | None:
+        if not is_sdk_subtitle_provider(manifest):
+            return None
+        from provider_hub import plugin_host
+
+        from .live import dispatch_activated_hook
+
+        plugin_host.plugin_activated(plugin_id)
+        dispatch_activated_hook(plugin_id, previous_manifest)
+        return None
+
     def on_attached_live(
         self,
         plugin_id: str,
@@ -396,7 +571,10 @@ class SubtitleProviderKind(Kind):
         *,
         draining: bool = False,
     ) -> None:
-        from provider_hub import registry
+        from provider_hub import plugin_host, registry
+
+        if is_sdk_subtitle_provider(manifest):
+            plugin_host.plugin_activated(plugin_id)
 
         registry.register_provider_class(plugin_id)
         try:
@@ -450,7 +628,37 @@ class SubtitleProviderKind(Kind):
         return set_bazarr_provider_enabled(plugin_id, True)
 
     def on_removed(self, plugin_id: str) -> bool:
-        return set_bazarr_provider_enabled(plugin_id, False)
+        if not set_bazarr_provider_enabled(plugin_id, False):
+            return False
+        from provider_hub import plugin_host
+
+        from .live import dispatch_removed_hook
+
+        row = plugin_host.installation(plugin_id)
+        if is_sdk_subtitle_provider(
+            row.get("manifest") if isinstance(row, Mapping) else None
+        ):
+            dispatch_removed_hook(plugin_id)
+            plugin_host.plugin_changed(plugin_id)
+        return True
+
+    def on_enabled_changed(
+        self,
+        plugin_id: str,
+        enabled: bool,
+        *,
+        row: Mapping[str, Any] | None = None,
+    ) -> None:
+        from provider_hub import plugin_host
+
+        from .live import dispatch_enabled_changed_hook
+
+        target = (
+            row if isinstance(row, Mapping) else plugin_host.installation(plugin_id)
+        )
+        manifest = target.get("manifest") if isinstance(target, Mapping) else None
+        if is_sdk_subtitle_provider(manifest):
+            dispatch_enabled_changed_hook(plugin_id, enabled, row=row)
 
     def set_enabled(self, installation: dict[str, Any], enabled: bool) -> bool:
         installation["enabled"] = bool(enabled)
@@ -464,6 +672,13 @@ class SubtitleProviderKind(Kind):
         return str(installation.get("provider_id") or "") in bazarr_enabled_providers()
 
     def on_config_saved(self, plugin_id: str) -> None:
+        from provider_hub import plugin_host
+
+        row = plugin_host.installation(plugin_id)
+        if is_sdk_subtitle_provider(
+            row.get("manifest") if isinstance(row, Mapping) else None
+        ):
+            plugin_host.plugin_changed(plugin_id)
         forget_credential_throttle(plugin_id)
 
     def validate_manifest(
@@ -478,11 +693,16 @@ class SubtitleProviderKind(Kind):
         from provider_hub import service
         from provider_hub.manifest import validate_manifest
 
+        built_in = service._validation_built_in_provider_ids(manifest, trusted)
+        if is_sdk_subtitle_provider(manifest):
+            return validate_sdk_subtitle_provider_manifest(
+                manifest,
+                built_in_provider_ids=built_in,
+                allow_local_source=allow_local_source,
+            )
         return validate_manifest(
             manifest,
-            built_in_provider_ids=service._validation_built_in_provider_ids(
-                manifest, trusted
-            ),
+            built_in_provider_ids=built_in,
             allow_local_source=allow_local_source,
         )
 
@@ -490,8 +710,19 @@ class SubtitleProviderKind(Kind):
         self, validated, bundle_path, python_path, timeout=None, *, data_dir=None
     ) -> None:
         # Looked up at call time, so a test that patches the service function reaches it.
-        from provider_hub import service
+        from provider_hub import plugin_host, service
 
+        raw_manifest = getattr(validated, "raw", None)
+        if is_sdk_subtitle_provider(raw_manifest):
+            plugin_host.smoke_test_worker(
+                validated,
+                bundle_path,
+                python_path,
+                kind=self.name,
+                timeout=timeout,
+                data_dir=data_dir,
+            )
+            return
         arguments = {}
         if timeout is not None:
             arguments["timeout"] = timeout

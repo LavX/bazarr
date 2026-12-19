@@ -356,8 +356,9 @@ export function ManualSearchView<T extends SupportType>(props: Props<T>) {
                 style={
                   provider.status === "failed"
                     ? {
-                        borderLeft: "3px solid #fa5252",
-                        paddingLeft: "0.5rem",
+                        backgroundColor: "rgba(250, 82, 82, 0.08)",
+                        borderRadius: "var(--mantine-radius-sm)",
+                        padding: "0.25rem 0.5rem",
                       }
                     : undefined
                 }

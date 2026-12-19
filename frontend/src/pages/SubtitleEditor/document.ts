@@ -72,7 +72,8 @@ export type CueOperationType =
   | "EDIT_TEXT"
   | "EDIT_TIMING"
   | "SPLIT_CUE"
-  | "MERGE_CUES";
+  | "MERGE_CUES"
+  | "REPLACE_CUES";
 
 export interface CueOperation {
   type: CueOperationType;
@@ -270,6 +271,19 @@ export function createMergeCues(indices: number[]): CueOperation {
           return createMergeCues(sorted.map((_, i) => insertAt + i));
         },
       };
+    },
+  };
+}
+
+export function createReplaceCues(nextCues: Cue[]): CueOperation {
+  const snapshot = nextCues.map((cue) => ({ ...cue }));
+  return {
+    type: "REPLACE_CUES",
+    apply() {
+      return snapshot.map((cue) => ({ ...cue }));
+    },
+    inverse(cues) {
+      return createReplaceCues(cues);
     },
   };
 }

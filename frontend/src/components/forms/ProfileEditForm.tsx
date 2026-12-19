@@ -19,6 +19,8 @@ import { useForm } from "@mantine/form";
 import { faTrash } from "@fortawesome/free-solid-svg-icons";
 import { ColumnDef } from "@tanstack/react-table";
 import { useTranslationAvailability } from "@/apis/hooks";
+import { usePluginActions } from "@/apis/hooks/pluginTools";
+import type { PluginSelectableOption } from "@/apis/raw/pluginTools";
 import { Action, Selector, SelectorOption } from "@/components";
 import ChipInput from "@/components/inputs/ChipInput";
 import SimpleTable from "@/components/tables/SimpleTable";
@@ -205,6 +207,93 @@ function normalizeProfileItems(
   }));
 }
 
+function formatOptionSlotLabel(slot: string): string {
+  const words = slot
+    .split(/[_\-.]+/)
+    .map((part) => part.trim())
+    .filter(Boolean);
+  if (words.length === 0) {
+    return slot;
+  }
+  return words
+    .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
+    .join(" ");
+}
+
+const RESERVED_SLOT_KEYS = new Set(["constructor", "__proto__", "prototype"]);
+const hasOwn = Object.prototype.hasOwnProperty;
+
+function isSafeSlotKey(slot: string): boolean {
+  return slot.length > 0 && !RESERVED_SLOT_KEYS.has(slot);
+}
+
+function getOwnSlotValue<T>(
+  record: Record<string, T> | null | undefined,
+  slot: string,
+): T | undefined {
+  if (
+    !isSafeSlotKey(slot) ||
+    !record ||
+    typeof record !== "object" ||
+    Array.isArray(record)
+  ) {
+    return undefined;
+  }
+  return hasOwn.call(record, slot) ? record[slot] : undefined;
+}
+
+function normalizePluginOptions(
+  raw: Record<string, string> | null | undefined,
+): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return out;
+  }
+  for (const [key, value] of Object.entries(raw)) {
+    if (!isSafeSlotKey(key)) {
+      continue;
+    }
+    const trimmed = typeof value === "string" ? value.trim() : "";
+    if (trimmed) {
+      out[key] = trimmed;
+    }
+  }
+  return out;
+}
+
+function buildOptionSlotData(
+  options: readonly PluginSelectableOption[],
+  currentValue: string | null,
+  isFetched: boolean,
+): { value: string; label: string }[] {
+  const idCounts = new Map<string, number>();
+  for (const opt of options) {
+    idCounts.set(opt.id, (idCounts.get(opt.id) ?? 0) + 1);
+  }
+
+  const active = options.map((opt) => {
+    const qualified = `${opt.plugin_id}:${opt.id}`;
+    const ambiguous = (idCounts.get(opt.id) ?? 0) > 1;
+    const keepQualified = currentValue === qualified;
+    return {
+      value: ambiguous || keepQualified ? qualified : opt.id,
+      label: ambiguous ? `${opt.label} (${opt.plugin_id})` : opt.label,
+    };
+  });
+
+  if (currentValue && !active.some((item) => item.value === currentValue)) {
+    return [
+      {
+        value: currentValue,
+        label: isFetched ? `${currentValue} (unavailable)` : currentValue,
+      },
+      ...active,
+    ];
+  }
+
+  return active;
+}
+
 const ProfileEditForm: FunctionComponent<Props> = ({
   onComplete,
   languages,
@@ -212,13 +301,25 @@ const ProfileEditForm: FunctionComponent<Props> = ({
 }) => {
   const modals = useModals();
   const translation = useTranslationAvailability();
+  const pluginActions = usePluginActions();
+
+  const initialPluginOptions = useMemo(
+    () => normalizePluginOptions(profile.plugin_options),
+    [profile.plugin_options],
+  );
 
   const normalizedInitialProfile = useMemo(
     () => ({
       ...profile,
       items: normalizeProfileItems(profile.items),
+      ...(profile.plugin_options !== undefined
+        ? {
+            // eslint-disable-next-line camelcase -- backend API contract
+            plugin_options: initialPluginOptions,
+          }
+        : {}),
     }),
-    [profile],
+    [initialPluginOptions, profile],
   );
 
   const form = useForm({
@@ -283,6 +384,39 @@ const ProfileEditForm: FunctionComponent<Props> = ({
   const action = useArrayAction<Language.ProfileItem>((fn) => {
     form.setValues((values) => ({ ...values, items: fn(values.items ?? []) }));
   });
+
+  const selectableOptions = pluginActions.data?.selectable_options;
+  const optionSlotsMeta = pluginActions.data?.option_slots;
+  const currentPluginOptions = useMemo(() => {
+    const raw = form.values.plugin_options;
+    return raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
+  }, [form.values.plugin_options]);
+
+  const optionSlotKeys = useMemo(() => {
+    const keys = new Set<string>();
+    if (
+      selectableOptions &&
+      typeof selectableOptions === "object" &&
+      !Array.isArray(selectableOptions)
+    ) {
+      for (const [slot, items] of Object.entries(selectableOptions)) {
+        if (isSafeSlotKey(slot) && Array.isArray(items) && items.length > 0) {
+          keys.add(slot);
+        }
+      }
+    }
+    for (const slot of Object.keys(initialPluginOptions)) {
+      if (isSafeSlotKey(slot)) {
+        keys.add(slot);
+      }
+    }
+    for (const [slot, value] of Object.entries(currentPluginOptions)) {
+      if (isSafeSlotKey(slot) && typeof value === "string" && value.trim()) {
+        keys.add(slot);
+      }
+    }
+    return [...keys].sort((a, b) => a.localeCompare(b));
+  }, [currentPluginOptions, initialPluginOptions, selectableOptions]);
 
   const addItem = useCallback(() => {
     const id =
@@ -499,6 +633,12 @@ const ProfileEditForm: FunctionComponent<Props> = ({
         const normalizedValue: Language.Profile = {
           ...value,
           items: normalizeProfileItems(value.items),
+          ...(value.plugin_options !== undefined
+            ? {
+                // eslint-disable-next-line camelcase -- backend API contract
+                plugin_options: normalizePluginOptions(value.plugin_options),
+              }
+            : {}),
         };
         LOG("info", "Submitting language profile", normalizedValue);
         onComplete?.(normalizedValue);
@@ -599,6 +739,72 @@ const ProfileEditForm: FunctionComponent<Props> = ({
           value={form.values.combine ?? null}
           onChange={(next) => form.setFieldValue("combine", next)}
         />
+        {optionSlotKeys.length > 0 && (
+          <Stack gap="xs">
+            <Divider label="Plugin options (optional)" labelPosition="left" />
+            {optionSlotKeys.map((slot) => {
+              const meta = getOwnSlotValue(optionSlotsMeta, slot);
+              const label =
+                typeof meta?.label === "string" && meta.label.trim()
+                  ? meta.label.trim()
+                  : formatOptionSlotLabel(slot);
+              const description =
+                typeof meta?.description === "string" && meta.description.trim()
+                  ? meta.description.trim()
+                  : undefined;
+              const rawValue = getOwnSlotValue(currentPluginOptions, slot);
+              const currentValue =
+                typeof rawValue === "string" ? rawValue.trim() || null : null;
+              const rawOptions = getOwnSlotValue(selectableOptions, slot);
+              const selectData = buildOptionSlotData(
+                Array.isArray(rawOptions) ? rawOptions : [],
+                currentValue,
+                pluginActions.isFetched,
+              );
+              const missingConsumer =
+                currentValue !== null && meta?.has_consumer === false;
+              return (
+                <Stack key={slot} gap={4}>
+                  <Select
+                    label={label}
+                    description={description}
+                    placeholder="None"
+                    clearable
+                    clearButtonProps={{
+                      "aria-label": `Clear ${label}`,
+                      "aria-hidden": false,
+                      tabIndex: 0,
+                    }}
+                    data={selectData}
+                    value={currentValue}
+                    onChange={(next) => {
+                      if (!isSafeSlotKey(slot)) {
+                        return;
+                      }
+                      const updated =
+                        normalizePluginOptions(currentPluginOptions);
+                      const trimmed =
+                        typeof next === "string" ? next.trim() : "";
+                      if (trimmed) {
+                        updated[slot] = trimmed;
+                      } else {
+                        delete updated[slot];
+                      }
+                      form.setFieldValue("plugin_options", updated);
+                    }}
+                  />
+                  {missingConsumer && (
+                    <Text size="xs" c="dimmed">
+                      No enabled plugin currently uses this option. The saved
+                      selection remains until you clear it or enable a matching
+                      plugin.
+                    </Text>
+                  )}
+                </Stack>
+              );
+            })}
+          </Stack>
+        )}
         <Button type="submit">Save</Button>
       </Stack>
     </form>

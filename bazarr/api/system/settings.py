@@ -33,7 +33,12 @@ from app.config import (
 )
 from app.scheduler import scheduler  # noqa: F401
 from subtitles.indexer.missing_refresh import queue_missing_subtitles_recalculation
-from subtitles.language_profiles import validate_combine_rule, CombineRuleError
+from subtitles.language_profiles import (
+    validate_combine_rule,
+    CombineRuleError,
+    validate_profile_plugin_options,
+    ProfilePluginOptionError,
+)
 from subtitles.tools.translate.failure_record import clear_failed_translations
 from arr_instances.resolution import forget_deleted_language_profiles
 
@@ -123,29 +128,41 @@ def _write_settings_rows(enabled_languages, profiles, notifications):
         for item in profiles:
             combine_rule = item.get("combine")
             combine_value = json.dumps(combine_rule) if combine_rule else None
+            has_plugin_options = "plugin_options" in item
+            plugin_options_value = None
+            if has_plugin_options:
+                plugin_options = validate_profile_plugin_options(
+                    item.get("plugin_options")
+                )
+                plugin_options_value = (
+                    json.dumps(plugin_options, sort_keys=True)
+                    if plugin_options
+                    else None
+                )
             # A client may omit the optional per-language keys, and the
             # migration that adds them runs at startup only. Storing the
             # item as sent left every indexing pass raising KeyError on it
             # until the next restart, so fill them in here instead.
             normalize_profile_items(item["items"])
             if item["profileId"] in existing:
-                # Update existing profiles
+                # Update existing profiles; preserve plugin_options when omitted.
+                update_values = dict(
+                    name=item["name"],
+                    cutoff=item["cutoff"] if item["cutoff"] not in None_Keys else None,
+                    items=json.dumps(item["items"]),
+                    mustContain=str(item["mustContain"]),
+                    mustNotContain=str(item["mustNotContain"]),
+                    originalFormat=int(item["originalFormat"])
+                    if item["originalFormat"] not in None_Keys
+                    else None,
+                    tag=item["tag"] if "tag" in item else None,
+                    combine=combine_value,
+                )
+                if has_plugin_options:
+                    update_values["plugin_options"] = plugin_options_value
                 database.execute(
                     update(TableLanguagesProfiles)
-                    .values(
-                        name=item["name"],
-                        cutoff=item["cutoff"]
-                        if item["cutoff"] not in None_Keys
-                        else None,
-                        items=json.dumps(item["items"]),
-                        mustContain=str(item["mustContain"]),
-                        mustNotContain=str(item["mustNotContain"]),
-                        originalFormat=int(item["originalFormat"])
-                        if item["originalFormat"] not in None_Keys
-                        else None,
-                        tag=item["tag"] if "tag" in item else None,
-                        combine=combine_value,
-                    )
+                    .values(**update_values)
                     .where(TableLanguagesProfiles.profileId == item["profileId"])
                 )
                 existing.remove(item["profileId"])
@@ -166,6 +183,7 @@ def _write_settings_rows(enabled_languages, profiles, notifications):
                         else None,
                         tag=item["tag"] if "tag" in item else None,
                         combine=combine_value,
+                        plugin_options=plugin_options_value,
                     )
                 )
         for profileId in existing:
@@ -317,6 +335,41 @@ class SystemSettings(Resource):
                         f"Invalid combine rule for profile '{item.get('name')}': {error}",
                         400,
                     )
+            if "plugin_options" in item:
+                try:
+                    normalized_options = validate_profile_plugin_options(
+                        item.get("plugin_options")
+                    )
+                except ProfilePluginOptionError as error:
+                    return (
+                        f"Invalid plugin_options for profile '{item.get('name')}': {error}",
+                        400,
+                    )
+                if normalized_options:
+                    prior_row = database.execute(
+                        select(TableLanguagesProfiles.plugin_options).where(
+                            TableLanguagesProfiles.profileId == item.get("profileId")
+                        )
+                    ).first()
+                    prior_options: dict[str, str] = {}
+                    if prior_row and prior_row.plugin_options:
+                        try:
+                            loaded = json.loads(prior_row.plugin_options)
+                            if isinstance(loaded, dict):
+                                prior_options = loaded
+                        except ValueError:
+                            prior_options = {}
+                    from provider_hub.contributions import resolve_selectable_option
+
+                    for slot, value in normalized_options.items():
+                        if value == prior_options.get(slot):
+                            continue
+                        status, reason = resolve_selectable_option(slot, value)
+                        if status in ("ambiguous", "invalid", "missing_when_active"):
+                            return (
+                                f"Invalid plugin_options.{slot} for profile '{item.get('name')}': {reason}",
+                                400,
+                            )
         notifications = [
             json.loads(item) for item in request.form.getlist("notifications-providers")
         ]

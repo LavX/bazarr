@@ -1,0 +1,81 @@
+.section {
+  margin: 0 0 32px;
+  padding-top: 22px;
+  border-top: 1px solid var(--bz-border-card);
+  min-width: 0;
+}
+
+.heading {
+  margin: 0 0 16px;
+  font-size: 1.0625rem;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  line-height: 1.35;
+  color: var(--bz-text-primary);
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  min-width: 0;
+}
+
+@media (max-width: 56em) {
+  .grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.tile {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  background: var(--bz-surface-raised);
+  border: 1px solid var(--bz-border-card);
+  border-radius: var(--bz-radius-md);
+  overflow: hidden;
+}
+
+.tileFull {
+  grid-column: 1 / -1;
+}
+
+.tileHeader {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--bz-border-divider);
+  min-width: 0;
+}
+
+.tileTitle {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--bz-text-primary);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tilePlugin {
+  font-size: 12px;
+  line-height: 1.35;
+  color: var(--bz-text-tertiary);
+  flex-shrink: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.frame {
+  width: 100%;
+  min-width: 0;
+  overflow: hidden;
+}

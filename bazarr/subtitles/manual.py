@@ -39,31 +39,52 @@ from .processing import process_subtitle
 from .search_result import marshal_search_results
 
 
+def _profile_plugin_options_for(profile_id):
+    if profile_id is None:
+        return {}
+    try:
+        from subtitles.language_profiles import get_profile_plugin_options
+
+        return get_profile_plugin_options(get_profiles_list(profile_id=profile_id))
+    except Exception:
+        return {}
+
+
 @update_pools
 def manual_search(path, profile_id, providers, sceneName, title, media_type, *, context=None,
                   language_set=None, original_format=False, cancel=None, arr_instance_id=None, observed=True,
                   provider_outcomes=None, source=None):
     logging.debug(f'BAZARR Manually searching subtitles for this file: {path}')  # noqa: G004
+    from provider_hub.capabilities import host_search_context
+    import threading
 
-    if not observed:
-        # A search run by a queue job is observed through the job itself.
-        # Observing it here too would list one search as two operations.
-        return _manual_search(path, profile_id, providers, sceneName, title, media_type,
-                              context=context, language_set=language_set,
-                              original_format=original_format, cancel=cancel,
-                              arr_instance_id=arr_instance_id, provider_outcomes=provider_outcomes, source=source)
+    cancel_event = cancel if isinstance(cancel, threading.Event) else None
+    with host_search_context(
+        is_upgrade=False,
+        job_id=getattr(cancel, "job_id", None),
+        cancel_event=cancel_event,
+        profile_id=profile_id,
+        profile_options=_profile_plugin_options_for(profile_id),
+    ):
+        if not observed:
+            # A search run by a queue job is observed through the job itself.
+            # Observing it here too would list one search as two operations.
+            return _manual_search(path, profile_id, providers, sceneName, title, media_type,
+                                  context=context, language_set=language_set,
+                                  original_format=original_format, cancel=cancel,
+                                  arr_instance_id=arr_instance_id, provider_outcomes=provider_outcomes, source=source)
 
-    publication_type = source.publication_type if source is not None else ('episode' if media_type == 'series' else 'movie')
-    # A manual search that answers a request runs on the request thread and
-    # never enters the jobs queue, so without this observation it is invisible
-    # to any status reader while it is the only thing the server is actually
-    # doing.
-    with activity.observed_operation('manual_search', scope_kind='media',
-                                     media_type=publication_type, title=title):
-        return _manual_search(path, profile_id, providers, sceneName, title, media_type,
-                              context=context, language_set=language_set,
-                              original_format=original_format, cancel=cancel,
-                              arr_instance_id=arr_instance_id, provider_outcomes=provider_outcomes, source=source)
+        publication_type = source.publication_type if source is not None else ('episode' if media_type == 'series' else 'movie')
+        # A manual search that answers a request runs on the request thread and
+        # never enters the jobs queue, so without this observation it is invisible
+        # to any status reader while it is the only thing the server is actually
+        # doing.
+        with activity.observed_operation('manual_search', scope_kind='media',
+                                         media_type=publication_type, title=title):
+            return _manual_search(path, profile_id, providers, sceneName, title, media_type,
+                                  context=context, language_set=language_set,
+                                  original_format=original_format, cancel=cancel,
+                                  arr_instance_id=arr_instance_id, provider_outcomes=provider_outcomes, source=source)
 
 
 class _Stopped(Exception):
@@ -423,7 +444,18 @@ def manual_download_subtitle(path, audio_language, hi, forced, subtitle, provide
                                f'mapping is right.')
     try:
         if provider:
-            download_subtitles([subtitle], _get_pool(media_type, profile_id, **pool_args))
+            import threading
+            from provider_hub.capabilities import host_search_context
+
+            cancel_event = cancel if isinstance(cancel, threading.Event) else None
+            with host_search_context(
+                is_upgrade=False,
+                job_id=job_id,
+                cancel_event=cancel_event,
+                profile_id=profile_id,
+                profile_options=_profile_plugin_options_for(profile_id),
+            ):
+                download_subtitles([subtitle], _get_pool(media_type, profile_id, **pool_args))
             logging.debug(f'BAZARR Subtitles file downloaded for this file: {path}')  # noqa: G004
         else:
             logging.info("BAZARR All providers are throttled")

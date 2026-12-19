@@ -1944,7 +1944,11 @@ def test_a_rollback_to_a_release_that_needs_a_helper_removed_since_is_refused_be
 def test_a_rollback_to_a_release_that_needs_a_helper_that_is_there_records_the_binding(
     hub, service_kind, monkeypatch
 ):
-    from provider_hub.service import rollback_release
+    from provider_hub.service import (
+        ProviderHubConsentError,
+        rollback_consent,
+        rollback_release,
+    )
     from provider_hub.state import load_state
 
     _seed(
@@ -1965,7 +1969,11 @@ def test_a_rollback_to_a_release_that_needs_a_helper_that_is_there_records_the_b
         supplied_by={"translit.v1": "dep"},
     )
 
-    assert rollback_release("main").activated
+    with pytest.raises(ProviderHubConsentError, match="translit.v1"):
+        rollback_release("main")
+    delta = rollback_consent("main")
+    assert delta["added"]["external_requirements"] == ["translit.v1"]
+    assert rollback_release("main", consent_digest=delta["digest"]).activated
 
     assert load_state()["installations"]["main"]["supplied_by"] == {
         "translit.v1": "dep"
@@ -2192,7 +2200,7 @@ def test_a_need_only_another_sources_catalog_provides_does_not_block_a_rollback(
 ):
     """Install resolves a need from the plugin's own source and what is installed: another source's listing is not
     a reason to refuse a release the active one's own needs would allow."""
-    from provider_hub.service import rollback_release
+    from provider_hub.service import rollback_consent, rollback_release
     from provider_hub.state import load_state, mutate_state
 
     needing = service_manifest("main", "1.0.0", requires=["translit.v1"])
@@ -2218,7 +2226,9 @@ def test_a_need_only_another_sources_catalog_provides_does_not_block_a_rollback(
         )
     )
 
-    assert rollback_release("main").activated
+    delta = rollback_consent("main")
+    assert delta["added"]["external_requirements"] == ["translit.v1"]
+    assert rollback_release("main", consent_digest=delta["digest"]).activated
     assert load_state()["installations"]["main"]["active_version"] == "1.0.0"
 
 
@@ -2429,11 +2439,13 @@ def test_a_rollback_is_refused_when_any_link_of_the_chain_of_suppliers_would_be_
 def test_a_rollback_goes_ahead_when_every_supplier_in_the_chain_runs_after_the_restart(
     hub, service_kind, monkeypatch
 ):
-    from provider_hub.service import rollback_release
+    from provider_hub.service import rollback_consent, rollback_release
     from provider_hub.state import load_state
 
     _chain_world(hub, monkeypatch)
-    assert rollback_release("main").activated
+    delta = rollback_consent("main")
+    assert delta["added"]["external_requirements"] == ["translit.v1"]
+    assert rollback_release("main", consent_digest=delta["digest"]).activated
 
     assert load_state()["installations"]["main"]["supplied_by"] == {
         "translit.v1": "bravo"
@@ -5766,7 +5778,12 @@ def test_legacy_rollback_refuses_to_replace_a_working_release_without_its_data(s
     _seed(alpha=_row("alpha", active="1.0.0", manifest=old_manifest))
     _seed(alpha=_row("alpha", active="2.0.0"))
 
-    assert service.rollback_release("alpha").outcome == service.ACTIVATION_WAITING
+    delta = service.rollback_consent("alpha")
+    assert delta is not None and delta["needs_consent"] is True
+    assert (
+        service.rollback_release("alpha", consent_digest=delta["digest"]).outcome
+        == service.ACTIVATION_WAITING
+    )
     assert not service.activate_staged_installations()
     row = load_state()["installations"]["alpha"]
     assert row["active_version"] == "2.0.0"

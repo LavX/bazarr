@@ -43,5 +43,26 @@ describe("navbar grouping", () => {
       "sports",
     );
     expect(groups.find((g) => g.label === "Other")).toBeUndefined();
+    expect(groups.find((g) => g.label === "Plugins")).toBeUndefined();
+  });
+
+  it("places top-level plugin pages in a Plugins group between Management and System", () => {
+    const routes = [
+      ...mediaRoutes(),
+      { name: "Overview", path: "plugins/sample_ext/overview" },
+      { name: "Queue", path: "plugins/other_ext/queue" },
+    ] as CustomRouteObject[];
+
+    const groups = groupRoutes(routes);
+    expect(groups.map((g) => g.label)).toEqual([
+      "Media",
+      "Management",
+      "Plugins",
+      "System",
+    ]);
+    expect(
+      groups.find((g) => g.label === "Plugins")?.items.map((i) => i.path),
+    ).toEqual(["plugins/sample_ext/overview", "plugins/other_ext/queue"]);
+    expect(groups.find((g) => g.label === "Other")).toBeUndefined();
   });
 });

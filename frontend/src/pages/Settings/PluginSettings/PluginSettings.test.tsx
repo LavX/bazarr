@@ -1,13 +1,20 @@
 /* eslint-disable camelcase -- transport field names match backend API. */
+import { createMemoryRouter, RouterProvider } from "react-router";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { beforeEach, describe, expect, it } from "vitest";
 import type {
   LinkedServices,
+  PluginObjectRow,
   PluginSettingsData,
   PluginSettingsPageSchema,
 } from "@/apis/raw/pluginSettings";
 import PluginSettingsView from "@/pages/Settings/PluginSettings";
+import {
+  initialConfig,
+  isEmpty,
+  matchesWhen,
+} from "@/pages/Settings/PluginSettings/schema";
 import { AllProviders } from "@/providers";
 import { useRoutes } from "@/Router";
 import type { CustomRouteObject } from "@/Router/type";
@@ -258,6 +265,49 @@ describe("Schema-driven plugin settings", () => {
     });
   });
 
+  it("redirects /settings/plugins to /plugin-hub while keeping /settings/plugins/:pluginId", async () => {
+    server.use(
+      http.get("/api/system/status", () => HttpResponse.json({ data: {} })),
+      http.get("/api/badges", () => HttpResponse.json({})),
+    );
+    function PluginsIndexProbe() {
+      const [{ children }] = useRoutes();
+      const top: CustomRouteObject[] = children ?? [];
+      const settings = top.find((route) => route.path === "settings");
+      const { children: settingsChildren = [] } = settings ?? {};
+      const pluginsRoute = settingsChildren.find(
+        (route: CustomRouteObject) => route.path === "plugins",
+      ) as CustomRouteObject | undefined;
+      const router = createMemoryRouter(
+        [
+          {
+            path: "/settings/plugins",
+            element: pluginsRoute?.element ?? <span>Missing</span>,
+          },
+          {
+            path: "/settings/plugins/:pluginId",
+            element: <span>Plugin Detail</span>,
+          },
+          { path: "/plugin-hub", element: <span>Plugin Hub Page</span> },
+        ],
+        { initialEntries: ["/settings/plugins"] },
+      );
+      return (
+        <>
+          {pluginsRoute?.hidden && <span>Hidden</span>}
+          <RouterProvider router={router} />
+        </>
+      );
+    }
+    rawRender(
+      <AllProviders>
+        <PluginsIndexProbe />
+      </AllProviders>,
+    );
+    expect(await screen.findByText("Plugin Hub Page")).toBeVisible();
+    expect(screen.getByText("Hidden")).toBeInTheDocument();
+  });
+
   it("shows an install prompt when the plugin is not installed", async () => {
     server.use(
       http.get(settingsUrl, () =>
@@ -273,6 +323,149 @@ describe("Schema-driven plugin settings", () => {
     expect(
       screen.getByRole("link", { name: /Open Plugin Hub/i }),
     ).toHaveAttribute("href", "/plugin-hub");
+  });
+
+  it("shows No Settings Page linking to Subtitle Hub for an installed subtitle provider", async () => {
+    server.use(
+      http.get("/api/plugins/workflow_provider/settings", () =>
+        HttpResponse.json(
+          { message: "This plugin has no settings page.", code: "not_found" },
+          { status: 404 },
+        ),
+      ),
+      http.get("/api/plugins/installations/workflow_provider", () =>
+        HttpResponse.json({
+          provider_id: "workflow_provider",
+          name: "Workflow Provider",
+          kind: "subtitle_provider",
+          state: "active",
+        }),
+      ),
+    );
+
+    customRender(<PluginSettingsView pluginId="workflow_provider" />);
+    expect(await screen.findByText("No Settings Page")).toBeVisible();
+    expect(
+      screen.getByRole("heading", { name: "Workflow Provider" }),
+    ).toBeVisible();
+    expect(screen.queryByText(/Plugin Not Installed/i)).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: "Open Subtitle Hub" }),
+    ).toHaveAttribute("href", "/subtitle-hub");
+  });
+
+  it("shows No Settings Page linking to Plugin Hub for an installed plugin without settings", async () => {
+    server.use(
+      http.get("/api/plugins/sample_ext/settings", () =>
+        HttpResponse.json(
+          { message: "This plugin has no settings page.", code: "not_found" },
+          { status: 404 },
+        ),
+      ),
+      http.get("/api/plugins/installations/sample_ext", () =>
+        HttpResponse.json({
+          provider_id: "sample_ext",
+          name: "Sample Extension",
+          kind: "extension",
+          state: "active",
+        }),
+      ),
+    );
+
+    customRender(<PluginSettingsView pluginId="sample_ext" />);
+    expect(await screen.findByText("No Settings Page")).toBeVisible();
+    expect(
+      screen.getByRole("heading", { name: "Sample Extension" }),
+    ).toBeVisible();
+    expect(screen.queryByText(/Plugin Not Installed/i)).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: "Open Plugin Hub" }),
+    ).toHaveAttribute("href", "/plugin-hub?tab=installed&type=extension");
+  });
+
+  it("still shows No Settings Page when settings returns code no_settings_page and installation lookup fails", async () => {
+    server.use(
+      http.get("/api/plugins/sample_ext/settings", () =>
+        HttpResponse.json(
+          {
+            message: "This plugin has no settings page.",
+            code: "no_settings_page",
+          },
+          { status: 404 },
+        ),
+      ),
+      http.get(
+        "/api/plugins/installations/sample_ext",
+        () => new HttpResponse(null, { status: 500 }),
+      ),
+    );
+
+    customRender(<PluginSettingsView pluginId="sample_ext" />);
+    expect(await screen.findByText("No Settings Page")).toBeVisible();
+    expect(screen.queryByText(/Plugin Not Installed/i)).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: "Open Plugin Hub" }),
+    ).toHaveAttribute("href", "/plugin-hub?tab=installed");
+  });
+
+  it("treats an installation with state removed as not installed", async () => {
+    server.use(
+      http.get("/api/plugins/sample_ext/settings", () =>
+        HttpResponse.json(
+          { message: "Plugin not found.", code: "not_found" },
+          { status: 404 },
+        ),
+      ),
+      http.get("/api/plugins/installations/sample_ext", () =>
+        HttpResponse.json({
+          provider_id: "sample_ext",
+          name: "Sample Extension",
+          kind: "extension",
+          state: "removed",
+        }),
+      ),
+    );
+
+    customRender(<PluginSettingsView pluginId="sample_ext" />);
+    expect(await screen.findByText(/Plugin Not Installed/i)).toBeVisible();
+    expect(screen.queryByText("No Settings Page")).not.toBeInTheDocument();
+  });
+
+  it("shows an error with retry instead of Plugin Not Installed when installation lookup fails with a non-404 status", async () => {
+    let attempts = 0;
+    server.use(
+      http.get("/api/plugins/sample_ext/settings", () =>
+        HttpResponse.json(
+          { message: "Plugin not found.", code: "not_found" },
+          { status: 404 },
+        ),
+      ),
+      http.get("/api/plugins/installations/sample_ext", () => {
+        attempts += 1;
+        if (attempts === 1) {
+          return new HttpResponse(null, { status: 503 });
+        }
+        return HttpResponse.json({
+          provider_id: "sample_ext",
+          name: "Sample Extension",
+          kind: "extension",
+          state: "active",
+        });
+      }),
+    );
+
+    const user = userEvent.setup();
+    customRender(<PluginSettingsView pluginId="sample_ext" />);
+    expect(
+      await screen.findByText("Could Not Load Plugin Settings"),
+    ).toBeVisible();
+    expect(
+      screen.getByText(/Could not verify whether sample_ext is installed\./),
+    ).toBeVisible();
+    expect(screen.queryByText(/Plugin Not Installed/i)).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText("No Settings Page")).toBeVisible();
   });
 
   it("renders declared fields, follows visible_when, and saves config, secrets and host flags", async () => {
@@ -1284,5 +1477,511 @@ describe("Schema-driven plugin settings", () => {
         "sudo nvidia-ctk runtime configure --runtime=docker",
       ),
     ).toBeVisible();
+  });
+
+  it("loads dynamic options for choice fields with options_op and options_depends_on without model download or delete buttons", async () => {
+    const requestedRegions: unknown[] = [];
+    const dynamicPage: PluginSettingsPageSchema = {
+      slug: "dynamic-choice",
+      title: "Dynamic Choice Plugin",
+      sections: [
+        {
+          id: "general",
+          title: "General",
+          fields: [
+            {
+              key: "region",
+              type: "choice",
+              label: "Region",
+              default: "us",
+              options: [
+                { value: "us", label: "United States" },
+                { value: "eu", label: "Europe" },
+                { value: "ap", label: "Asia Pacific" },
+              ],
+            },
+            {
+              key: "preset",
+              type: "choice",
+              label: "Preset",
+              options_op: "options",
+              options_autoload: true,
+              options_depends_on: ["region"],
+            },
+          ],
+        },
+      ],
+    };
+
+    server.use(
+      http.get(settingsUrl, () =>
+        HttpResponse.json({
+          data: payload({
+            settings_page: dynamicPage,
+            config: { region: "us", preset: "us-alpha" },
+            host_flags: null,
+          }),
+        }),
+      ),
+      http.post(`/api/plugins/${PLUGIN}/options`, async ({ request }) => {
+        const body = (await request.json()) as {
+          field: string;
+          config: Record<string, unknown>;
+        };
+        if (body.field === "preset") {
+          requestedRegions.push(body.config.region);
+          if (body.config.region === "us") {
+            return HttpResponse.json({
+              data: [
+                { value: "us-alpha", label: "US Alpha", downloaded: true },
+                { value: "us-beta", label: "US Beta" },
+              ],
+            });
+          }
+          if (body.config.region === "eu") {
+            return HttpResponse.json({
+              data: [{ value: "eu-gamma", label: "EU Gamma" }],
+            });
+          }
+          return HttpResponse.json({ data: [] });
+        }
+        return HttpResponse.json({ data: [] });
+      }),
+    );
+
+    const user = userEvent.setup();
+    customRender(<PluginSettingsView pluginId={PLUGIN} />);
+
+    await waitFor(() => expect(requestedRegions).toEqual(["us"]));
+    const presetInput = screen.getByRole("combobox", {
+      name: "Preset",
+    });
+    expect(presetInput).toHaveAttribute("placeholder", "Select an option");
+    await waitFor(() => expect(presetInput).toHaveValue("US Alpha"));
+    expect(
+      screen.queryByRole("button", { name: /Download/i }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /Delete|Remove/i }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText(/stored locally/i)).not.toBeInTheDocument();
+
+    await chooseOption(user, /^Region$/i, /^Europe$/);
+    await waitFor(() => expect(requestedRegions).toEqual(["us", "eu"]));
+    await waitFor(() => expect(presetInput).toHaveValue("EU Gamma"));
+
+    await chooseOption(user, /^Region$/i, /^Asia Pacific$/);
+    await waitFor(() => expect(requestedRegions).toEqual(["us", "eu", "ap"]));
+    await user.click(presetInput);
+    expect(await screen.findByText("No options available")).toBeVisible();
+  });
+
+  it("supports adding, editing, reordering, removing, bounds, and row-scoped visibility in object_list", async () => {
+    const schemaDefault: PluginObjectRow[] = [
+      { name: "Seed", kind: "local", retries: 1, enabled: true },
+    ];
+    const seededData = payload({
+      settings_page: {
+        slug: "seed",
+        title: "Seed",
+        sections: [
+          {
+            id: "s",
+            title: "S",
+            fields: [
+              {
+                key: "rules",
+                type: "object_list",
+                label: "Rules",
+                default: schemaDefault,
+                fields: [],
+              },
+            ],
+          },
+        ],
+      },
+      config: {},
+    });
+    const initialized = initialConfig(seededData);
+    (initialized.rules as PluginObjectRow[])[0].name = "Mutated";
+    expect(schemaDefault[0].name).toBe("Seed");
+    expect(isEmpty([])).toBe(true);
+    expect(isEmpty([{ name: "x" }])).toBe(false);
+    expect(matchesWhen({ rules: "" }, { rules: [] })).toBe(false);
+    expect(matchesWhen({ rules: false }, { rules: [] })).toBe(false);
+
+    const savedPayloads: Array<Record<string, unknown>> = [];
+    const listPage: PluginSettingsPageSchema = {
+      slug: "rules",
+      title: "Rules Plugin",
+      sections: [
+        {
+          id: "rules-section",
+          title: "Rules",
+          fields: [
+            {
+              key: "rules",
+              type: "object_list",
+              label: "Processing Rules",
+              description: "Ordered list of rules.",
+              min_items: 1,
+              max_items: 2,
+              item_label_field: "name",
+              add_label: "Add rule",
+              fields: [
+                { key: "name", type: "text", label: "Rule Name" },
+                {
+                  key: "kind",
+                  type: "choice",
+                  label: "Kind",
+                  default: "local",
+                  options: [
+                    { value: "local", label: "Local" },
+                    { value: "remote", label: "Remote" },
+                  ],
+                },
+                {
+                  key: "endpoint",
+                  type: "text",
+                  label: "Endpoint",
+                  visible_when: { kind: "remote" },
+                },
+                { key: "retries", type: "integer", label: "Retries" },
+                { key: "enabled", type: "toggle", label: "Enabled" },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+
+    server.use(
+      http.get(settingsUrl, () =>
+        HttpResponse.json({
+          data: payload({
+            settings_page: listPage,
+            config: {},
+            host_flags: null,
+          }),
+        }),
+      ),
+      http.post(settingsUrl, async ({ request }) => {
+        const body = (await request.json()) as {
+          config: Record<string, unknown>;
+        };
+        savedPayloads.push(body.config);
+        return HttpResponse.json({
+          data: payload({
+            settings_page: listPage,
+            config: body.config as PluginSettingsData["config"],
+            host_flags: null,
+          }),
+        });
+      }),
+    );
+
+    const user = userEvent.setup();
+    customRender(<PluginSettingsView pluginId={PLUGIN} />);
+
+    expect(await screen.findByText("No items configured.")).toBeVisible();
+    const addButton = screen.getByRole("button", { name: "Add rule" });
+    await user.click(addButton);
+
+    expect(screen.getByText("Item 1")).toBeVisible();
+    expect(
+      screen.getByRole("button", { name: "Move item 1 up" }),
+    ).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: "Move item 1 down" }),
+    ).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: "Remove item 1" }),
+    ).toBeDisabled();
+    expect(screen.queryByLabelText("Endpoint")).not.toBeInTheDocument();
+
+    await user.type(screen.getByLabelText("Rule Name"), "Primary");
+    expect(screen.getByText("Primary")).toBeVisible();
+
+    await chooseOption(user, /^Kind$/i, /^Remote$/);
+    const endpointInput = await screen.findByLabelText("Endpoint");
+    await user.type(endpointInput, "https://example.test");
+
+    await user.click(addButton);
+    expect(addButton).toBeDisabled();
+    expect(screen.getByText("Item 2")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Remove item 1" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Remove item 2" })).toBeEnabled();
+    // Row 2 defaults to local, so only row 1 shows Endpoint.
+    expect(screen.getAllByLabelText("Endpoint")).toHaveLength(1);
+
+    const nameInputs = screen.getAllByLabelText("Rule Name");
+    await user.type(nameInputs[1], "Secondary");
+    expect(screen.getByText("Secondary")).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: "Move item 2 up" }));
+    expect(
+      (screen.getAllByLabelText("Rule Name") as HTMLInputElement[]).map(
+        (input) => input.value,
+      ),
+    ).toEqual(["Secondary", "Primary"]);
+    await user.click(screen.getByRole("button", { name: "Move item 1 down" }));
+    expect(
+      (screen.getAllByLabelText("Rule Name") as HTMLInputElement[]).map(
+        (input) => input.value,
+      ),
+    ).toEqual(["Primary", "Secondary"]);
+    await user.click(screen.getByRole("button", { name: "Move item 2 up" }));
+
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(savedPayloads).toHaveLength(1));
+    expect(savedPayloads[0].rules).toEqual([
+      {
+        name: "Secondary",
+        kind: "local",
+        endpoint: "",
+        retries: 0,
+        enabled: false,
+      },
+      {
+        name: "Primary",
+        kind: "remote",
+        endpoint: "https://example.test",
+        retries: 0,
+        enabled: false,
+      },
+    ]);
+
+    await user.click(screen.getByRole("button", { name: "Remove item 1" }));
+    const remainingNames = screen.getAllByLabelText(
+      "Rule Name",
+    ) as HTMLInputElement[];
+    expect(remainingNames.map((input) => input.value)).toEqual(["Primary"]);
+    expect(
+      screen.getByRole("button", { name: "Remove item 1" }),
+    ).toBeDisabled();
+    expect(addButton).toBeEnabled();
+  });
+
+  it("defaultObjectRow honors min and first choice option", async () => {
+    const { defaultObjectRow } = await import("./schema");
+    expect(
+      defaultObjectRow([
+        { key: "count", type: "integer", label: "Count", min: 3 },
+        { key: "ratio", type: "number", label: "Ratio", min: 1.5 },
+        {
+          key: "mode",
+          type: "choice",
+          label: "Mode",
+          options: [
+            { value: "fast", label: "Fast" },
+            { value: "slow", label: "Slow" },
+          ],
+        },
+        { key: "flag", type: "toggle", label: "Flag" },
+      ]),
+    ).toEqual({ count: 3, ratio: 1.5, mode: "fast", flag: false });
+  });
+
+  it("mounts sandboxed iframe and bridges save/action when ui_settings_panel is declared", async () => {
+    const savedBodies: unknown[] = [];
+    const actionBodies: unknown[] = [];
+    const panelData: PluginSettingsData = {
+      plugin_id: PLUGIN,
+      name: "Acme Builder",
+      kind: "workflow",
+      installed: true,
+      enabled: true,
+      available: true,
+      configured: true,
+      version: "0.1.0",
+      trusted: true,
+      settings_page: { slug: "acme", title: "Acme Builder", sections: [] },
+      ui_settings_panel: {
+        url: `/api/plugins/${PLUGIN}/ui/index.html`,
+        label: "Acme Builder",
+        full_bleed: true,
+      },
+      config: { items_json: "[]" },
+      secrets_configured: { webhook_secret: true },
+    };
+
+    server.use(
+      http.get(`/api/plugins/${PLUGIN}/settings`, () =>
+        HttpResponse.json({ data: panelData }),
+      ),
+      http.post(`/api/plugins/${PLUGIN}/settings`, async ({ request }) => {
+        const body = (await request.json()) as Record<string, unknown>;
+        savedBodies.push(body);
+        return HttpResponse.json({
+          data: { ...panelData, config: body.config },
+        });
+      }),
+      http.post(
+        `/api/plugins/${PLUGIN}/actions/validate_all`,
+        async ({ request }) => {
+          actionBodies.push(await request.json());
+          return HttpResponse.json({ data: { ok: true, message: "Valid" } });
+        },
+      ),
+    );
+
+    customRender(<PluginSettingsView pluginId={PLUGIN} />);
+    const iframe = (await screen.findByTitle(
+      "Acme Builder",
+    )) as HTMLIFrameElement;
+    expect(iframe.getAttribute("sandbox")).toBe("allow-scripts");
+    expect(iframe.getAttribute("referrerpolicy")).toBe("no-referrer");
+    expect(iframe.getAttribute("src")).toContain(
+      `/api/plugins/${PLUGIN}/ui/index.html?v=0.1.0`,
+    );
+    expect(screen.getByTestId("plugin-settings-panel")).toHaveAttribute(
+      "data-fills-viewport",
+      "",
+    );
+
+    const received: unknown[] = [];
+    const portMessages: unknown[] = [];
+    let port: MessagePort | null = null;
+    const fakeWindow = {
+      postMessage: (
+        msg: unknown,
+        _origin?: string,
+        transfer?: Transferable[],
+      ) => {
+        received.push(msg);
+        const transferred = Array.isArray(transfer) ? transfer[0] : undefined;
+        if (
+          transferred &&
+          "onmessage" in transferred &&
+          "postMessage" in transferred
+        ) {
+          port = transferred as MessagePort;
+          port.onmessage = (event: MessageEvent) => {
+            portMessages.push(event.data);
+          };
+          port.start();
+        }
+      },
+    } as unknown as Window;
+    Object.defineProperty(iframe, "contentWindow", { value: fakeWindow });
+
+    try {
+      // Ignore foreign event.source.
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          data: { type: "bazarr:plugin-ui-ready" },
+          source: window,
+        }),
+      );
+      expect(received).toHaveLength(0);
+
+      // Ignore settings save sent over window before handshake.
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          data: {
+            type: "bazarr:plugin-settings-save",
+            id: "s-pre",
+            config: { items_json: "[9]" },
+          },
+          source: fakeWindow,
+        }),
+      );
+      expect(savedBodies).toHaveLength(0);
+
+      // Ready -> init (without secret values) and transferred MessagePort.
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          data: { type: "bazarr:plugin-ui-ready" },
+          source: fakeWindow,
+        }),
+      );
+      expect(received[0]).toMatchObject({
+        type: "bazarr:plugin-init",
+        protocolVersion: 1,
+        sdkVersion: "0.3.0",
+        pluginId: PLUGIN,
+        panelKind: "settings",
+        trusted: true,
+        config: { items_json: "[]" },
+        secretsConfigured: { webhook_secret: true },
+        theme: {
+          colorScheme: expect.stringMatching(/^(light|dark)$/),
+          vars: expect.objectContaining({ "--bg": expect.any(String) }),
+          tokens: expect.objectContaining({
+            "--bz-surface-base": expect.any(String),
+          }),
+        },
+      });
+      expect(received[0]).not.toHaveProperty("hostVersion");
+      expect(port).not.toBeNull();
+      const boundPort = port!;
+
+      // Window RPC remains ignored after handshake.
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          data: {
+            type: "bazarr:plugin-settings-save",
+            id: "s-win",
+            config: { items_json: "[8]" },
+          },
+          source: fakeWindow,
+        }),
+      );
+      expect(savedBodies).toHaveLength(0);
+
+      // Action RPC over MessagePort.
+      boundPort.postMessage({
+        type: "bazarr:plugin-settings-action",
+        id: "a1",
+        actionId: "validate_all",
+        config: { items_json: "[]" },
+      });
+      await waitFor(() =>
+        expect(portMessages).toContainEqual({
+          type: "bazarr:plugin-rpc-result",
+          id: "a1",
+          ok: true,
+          data: { ok: true, message: "Valid" },
+          error: null,
+        }),
+      );
+      expect(actionBodies).toHaveLength(1);
+      expect(received).toHaveLength(1);
+
+      // Invalid actionId refused over port before network.
+      boundPort.postMessage({
+        type: "bazarr:plugin-settings-action",
+        id: "a2",
+        actionId: "../bad",
+        config: {},
+      });
+      await waitFor(() =>
+        expect(portMessages).toContainEqual({
+          type: "bazarr:plugin-rpc-result",
+          id: "a2",
+          ok: false,
+          data: null,
+          error: "Invalid plugin action.",
+        }),
+      );
+
+      // Save RPC over MessagePort.
+      boundPort.postMessage({
+        type: "bazarr:plugin-settings-save",
+        id: "s1",
+        config: { items_json: "[1]" },
+      });
+      await waitFor(() =>
+        expect(savedBodies).toEqual([{ config: { items_json: "[1]" } }]),
+      );
+      await waitFor(() =>
+        expect(
+          portMessages.some((m) => (m as { id?: string }).id === "s1"),
+        ).toBe(true),
+      );
+      expect(received).toHaveLength(1);
+    } finally {
+      (port as MessagePort | null)?.close();
+    }
   });
 });

@@ -12,6 +12,7 @@ import movies from "./movies";
 import plex from "./plex";
 import plugins from "./plugins";
 import pluginSettings from "./pluginSettings";
+import pluginTools from "./pluginTools";
 import providerHub from "./providerHub";
 import providers from "./providers";
 import seerr from "./seerr";
@@ -42,6 +43,7 @@ const api = {
   providerHub,
   plugins,
   pluginSettings,
+  pluginTools,
   distributionHub,
   arrInstances,
   seerr,

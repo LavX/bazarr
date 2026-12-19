@@ -1245,3 +1245,101 @@ def test_a_double_underscore_below_the_section_is_still_a_valid_settings_key(
 
     assert response.status_code == 204
     assert settings_saves == [{key: ["value"]}]
+
+
+def test_plugin_local_install_auth_type_and_account_no_store_headers(
+    monkeypatch, tmp_path
+):
+    from api.plugins import plugins as plugins_api
+
+    pkg = tmp_path / "demo.zip"
+    pkg.write_bytes(b"PK\x05\x06" + b"\x00" * 18)
+    queued: list[int] = []
+    monkeypatch.setattr(
+        plugins_api, "_spool_local_package", lambda: (pkg, "demo.zip", None)
+    )
+    monkeypatch.setattr(
+        plugins_api.service, "check_local_install_consent", lambda *_a, **_kw: None
+    )
+    monkeypatch.setattr(
+        plugins_api.service, "discard_local_package", lambda *_a, **_kw: None
+    )
+    monkeypatch.setattr(
+        plugins_api.hub_jobs,
+        "queue_install_local_plugin",
+        lambda *_a, **_kw: queued.append(100 + len(queued) + 1) or queued[-1],
+    )
+
+    def _upload(client, auth=None):
+        return client.post(
+            "/api/plugins/installations/local",
+            data={"package": (io.BytesIO(b"zip"), "demo.zip")},
+            headers=_api_headers(),
+            auth=auth,
+        )
+
+    # Form mode: API key alone gets 403 confirm_password + auth_type="form".
+    _auth(monkeypatch, "form")
+    client = _client()
+    refused_form = _upload(client)
+    _assert_confirm_refusal(refused_form)
+    assert refused_form.get_json()["auth_type"] == "form"
+
+    unauth_confirm = client.post(
+        "/api/system/account/confirm", data={"password": PASSWORD}
+    )
+    assert unauth_confirm.status_code == 401
+    assert unauth_confirm.headers.get("Cache-Control") == "no-store"
+
+    no_session_confirm = _confirm(client)
+    assert no_session_confirm.status_code == 401
+    assert no_session_confirm.headers.get("Cache-Control") == "no-store"
+
+    bad_login = _login(client, password="wrong")
+    assert bad_login.status_code == 403
+    assert bad_login.headers.get("Cache-Control") == "no-store"
+
+    ok_login = _login(client)
+    assert ok_login.status_code == 204
+    assert ok_login.headers.get("Cache-Control") == "no-store"
+
+    # Logged in but unconfirmed still refuses.
+    still_refused = _upload(client)
+    _assert_confirm_refusal(still_refused)
+    assert still_refused.get_json()["auth_type"] == "form"
+
+    bad_confirm = _confirm(client, password="wrong")
+    assert bad_confirm.status_code == 403
+    assert bad_confirm.headers.get("Cache-Control") == "no-store"
+
+    ok_confirm = _confirm(client)
+    assert ok_confirm.status_code == 204
+    assert ok_confirm.headers.get("Cache-Control") == "no-store"
+
+    ok_install_form = _upload(client)
+    assert ok_install_form.status_code == 202
+    assert ok_install_form.get_json() == {"job_id": 101}
+
+    # Basic mode: API key alone gets 403 confirm_password + auth_type="basic".
+    _auth(monkeypatch, "basic")
+    basic_client = _client()
+    refused_basic = _upload(basic_client)
+    _assert_confirm_refusal(refused_basic)
+    assert refused_basic.get_json()["auth_type"] == "basic"
+
+    refused_basic_hdr = _upload(basic_client, auth=_basic_auth())
+    _assert_confirm_refusal(refused_basic_hdr)
+    assert refused_basic_hdr.get_json()["auth_type"] == "basic"
+
+    ok_basic_confirm = _confirm(basic_client, auth=_basic_auth())
+    assert ok_basic_confirm.status_code == 204
+    assert ok_basic_confirm.headers.get("Cache-Control") == "no-store"
+
+    # Confirmed cookie without Basic header still refuses in basic mode.
+    missing_basic_hdr = _upload(basic_client)
+    _assert_confirm_refusal(missing_basic_hdr)
+    assert missing_basic_hdr.get_json()["auth_type"] == "basic"
+
+    ok_install_basic = _upload(basic_client, auth=_basic_auth())
+    assert ok_install_basic.status_code == 202
+    assert ok_install_basic.get_json() == {"job_id": 102}

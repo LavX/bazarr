@@ -19,9 +19,34 @@ const server = setupServer(
     HttpResponse.json({ data: [] }),
   ),
   http.get("/api/plugins/installations", () => HttpResponse.json({ data: [] })),
+  http.get(
+    "/api/plugins/installations/:id",
+    () => new HttpResponse("Plugin not found", { status: 404 }),
+  ),
   // The Settings menu lists every plugin settings page. None unless a test says so.
   http.get("/api/plugins/settings-pages", () =>
     HttpResponse.json({ data: [] }),
+  ),
+  // Media detail views query plugin-supplied media panels. None unless a test says so.
+  http.get("/api/plugins/media-panels", () =>
+    HttpResponse.json({ panels: [] }),
+  ),
+  // Navigation, plugin pages, and Discover home query plugin UI slots. None unless a test says so.
+  http.get("/api/plugins/ui-slots", () =>
+    HttpResponse.json({ pages: [], widgets: [] }),
+  ),
+  // Subtitle menus, detail bars, the editor, and profile forms query plugin actions.
+  http.get(
+    "/api/subtitles/plugin-actions",
+    () =>
+      /* eslint-disable camelcase -- backend API contract */
+      HttpResponse.json({
+        subtitle_actions: [],
+        media_actions: [],
+        selectable_options: {},
+        option_slots: {},
+      }),
+    /* eslint-enable camelcase */
   ),
   // The movie, episode and sports tables ask which embedded tracks are
   // hidden as soon as they render. Nothing hidden unless a test says so.

@@ -281,6 +281,30 @@ class Subtitles(Resource):
         required=False,
         help="Codec the embedded track's row shows (extract picks between same-language tracks by it)",
     )
+    patch_request_parser.add_argument(
+        "plugin_id",
+        type=str,
+        required=False,
+        help="Plugin ID for post_process or plugin_action",
+    )
+    patch_request_parser.add_argument(
+        "action_id",
+        type=str,
+        required=False,
+        help="Plugin-contributed action ID for plugin_action",
+    )
+    patch_request_parser.add_argument(
+        "option_id",
+        type=str,
+        required=False,
+        help="Optional plugin-contributed option ID for plugin_action",
+    )
+    patch_request_parser.add_argument(
+        "params",
+        type=str,
+        required=False,
+        help="Optional JSON object of plugin parameters",
+    )
 
     # Its own name: models register by name and the last wins, and series and
     # movies answer with {job_id, session} under theirs. Not every answer here
@@ -863,6 +887,18 @@ class Subtitles(Resource):
                 return str(exc), 409
             except OSError:
                 return "Unable to edit subtitles file. Check logs.", 409
+        elif action in ("post_process", "plugin_action"):
+            return _queue_patch_plugin_action(
+                args=args,
+                action=action,
+                media_type=media_type,
+                media_id=id,
+                arr_instance_id=arr_instance_id,
+                subtitles_path=subtitles_path,
+                language=language,
+                hi=hi,
+                forced=forced,
+            )
         else:
             # Queued, like sync and translate above: a mod rewrites the file and
             # re-indexes the media, which used to hold this request, and its
@@ -910,6 +946,98 @@ def _is_valid_sync_reference(reference, video_path, media_type, arr_instance_id)
     ):
         return True
     return is_indexed_subtitle_path(resolved_ref, session=database)
+
+
+def _queue_patch_plugin_action(
+    *,
+    args,
+    action,
+    media_type,
+    media_id,
+    arr_instance_id,
+    subtitles_path,
+    language,
+    hi,
+    forced,
+):
+    import json
+    from app.jobs_queue import jobs_queue
+    from provider_hub import contributions, plugin_host
+    from provider_hub.traits import is_installation_active_and_enabled
+
+    plugin_id = str(args.get("plugin_id") or "").strip()
+    if not plugin_id:
+        return "plugin_id is required.", 400
+    row = plugin_host.installation(plugin_id)
+    if not is_installation_active_and_enabled(plugin_id, row):
+        return f"Plugin '{plugin_id}' is not active.", 404
+    raw_params = args.get("params")
+    params = {}
+    if raw_params:
+        try:
+            parsed = json.loads(raw_params)
+            if not isinstance(parsed, dict):
+                return "params must be a JSON object.", 400
+            params = parsed
+        except ValueError:
+            return "params must be valid JSON.", 400
+    action_id = str(args.get("action_id") or "").strip() or None
+    option_id = str(args.get("option_id") or "").strip() or None
+    lookup_id = action_id or option_id
+    contribs = contributions.get_plugin_contributions(plugin_id)
+    default_op = "process" if action == "post_process" else None
+    matched_action = None
+    for bucket in ("subtitle_actions", "media_actions"):
+        for item in contribs.get(bucket) or ():
+            if lookup_id and item.get("id") == lookup_id:
+                matched_action = item
+                break
+            if not lookup_id and default_op and item.get("op") == default_op:
+                matched_action = item
+                break
+        if matched_action is not None:
+            break
+    if matched_action is None and not action_id and option_id:
+        for opts in (contribs.get("selectable_options") or {}).values():
+            for item in opts or ():
+                if item.get("id") == option_id:
+                    matched_action = item
+                    break
+            if matched_action is not None:
+                break
+    if matched_action is None:
+        return "Unknown plugin action.", 404
+    op = str(matched_action.get("op") or "run")
+    if op not in ("process", "run"):
+        return f"Unsupported action op '{op}'.", 400
+    req_payload = {
+        "target": {
+            "media_type": media_type,
+            "id": media_id,
+            "arr_instance_id": arr_instance_id,
+        },
+        "action_id": lookup_id,
+        "mode": "manual",
+        "language": language,
+        "hi": bool(hi),
+        "forced": bool(forced),
+        "params": params,
+        "write": True,
+        "subtitle_ref": {"language": language, "hi": bool(hi), "forced": bool(forced)},
+    }
+    if option_id is not None:
+        req_payload["option_id"] = option_id
+    job_kwargs = {"plugin_id": plugin_id, "op": op, "request_payload": req_payload}
+    if op == "process" and subtitles_path:
+        job_kwargs["host_subtitle_path"] = subtitles_path
+    jid = jobs_queue.feed_jobs_pending_queue(
+        job_name=f"Plugin {plugin_id}: {lookup_id or op}",
+        module="provider_hub.host_ops",
+        func="run_queued_plugin_job",
+        kwargs=job_kwargs,
+        is_progress=True,
+    )
+    return queued_job_response(jid or None), 202
 
 
 def _source_subtitle_action(args, subtitles_path, language, hi, forced, pin):
@@ -983,6 +1111,19 @@ def _source_subtitle_action(args, subtitles_path, language, hi, forced, pin):
                 source_tool=source_tool,
             )
             return queued_job_response(job_id or None), 202
+
+        if action in ("post_process", "plugin_action"):
+            return _queue_patch_plugin_action(
+                args=args,
+                action=action,
+                media_type="source",
+                media_id=source.item_id,
+                arr_instance_id=None,
+                subtitles_path=subtitle.path,
+                language=subtitle.language.split(":", 1)[0],
+                hi=hi,
+                forced=forced,
+            )
 
         job_id = apply_subtitle_mods(
             language=subtitle.language.split(":", 1)[0],

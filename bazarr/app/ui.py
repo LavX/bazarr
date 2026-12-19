@@ -294,6 +294,9 @@ def catch_all(path):
     page = make_response(
         render_template("index.html", BAZARR_SERVER_INJECT=inject, baseUrl=template_url)
     )
+    page.headers["Content-Security-Policy"] = _with_frame_src_self(
+        page.headers.get("Content-Security-Policy")
+    )
     if "apiKey" in inject:
         # The document carries the API key, so it is per signed-in browser and
         # must never be stored or replayed: a shared cache or the back button
@@ -303,6 +306,19 @@ def catch_all(path):
         page.headers["Cache-Control"] = "no-store"
         page.vary.add("Cookie")
     return page
+
+
+def _with_frame_src_self(csp: str | None) -> str:
+    """Ensure a Content-Security-Policy header includes ``frame-src 'self'``."""
+    if not csp or not csp.strip():
+        return "frame-src 'self'"
+    directives = [part.strip() for part in csp.split(";") if part.strip()]
+    if any(
+        directive.lower().split(None, 1)[0] == "frame-src" for directive in directives
+    ):
+        return "; ".join(directives)
+    directives.append("frame-src 'self'")
+    return "; ".join(directives)
 
 
 @ui_bp.route("/" + FILE_LOG)

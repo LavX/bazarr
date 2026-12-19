@@ -474,8 +474,10 @@ def get_provider_priority(provider_name):
     if provider_name in priorities:
         return priorities[provider_name]
     default_priority = priorities.get("default", 100)
-    fallback_offset = DEFAULT_FALLBACK_PROVIDER_PRIORITY_OFFSETS.get(provider_name)
-    if fallback_offset is not None:
+    from provider_hub.traits import provider_traits
+
+    fallback_offset = provider_traits(provider_name).default_priority_offset
+    if fallback_offset:
         return default_priority + fallback_offset
     return default_priority
 
