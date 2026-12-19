@@ -10,12 +10,14 @@ import base64
 import getpass
 import hashlib
 import html
+import http.client
 import http.cookiejar
 import io
 import ipaddress
 import json
 import os
 import re
+import socket
 import sys
 import tempfile
 import time
@@ -82,6 +84,11 @@ SETTINGS_PATH = "/api/system/settings"
 ACCOUNT_PATH = "/api/system/account"
 ACCOUNT_CONFIRM_PATH = "/api/system/account/confirm"
 _SECURE_COOKIE_ATTR_RE = re.compile(r";\s*secure(?:\s*;|\s*$)", re.IGNORECASE)
+_URL_USERINFO_RE = re.compile(r"((?:[a-zA-Z][a-zA-Z0-9+.-]*:|(?<![a-zA-Z0-9+.-:/]))//)([^\s/?#<>]+)@")
+_URL_SECRET_PARAM_RE = re.compile(
+    r"([?&](?:apikey|api_key|password|passwd|token|secret)=)([^&\s#<>]+)",
+    re.IGNORECASE,
+)
 _CONFIRM_PASSWORD_GUIDANCE = (
     "HTTP 403 (confirm_password): this Bazarr+ instance has form or basic login enabled. "
     "Installing local plugins requires password confirmation rather than an API key alone. "
@@ -93,17 +100,30 @@ _CONFIRM_PASSWORD_GUIDANCE = (
 class CliError(Exception):
     """User-facing CLI error printed cleanly to stderr without a traceback."""
 
-    def __init__(self, message: str, *, fatal: bool = False) -> None:
+    def __init__(self, message: str, *, fatal: bool = False, status_code: int | None = None) -> None:
         super().__init__(message)
         self.fatal = fatal
+        self.status_code = status_code
 
 
 class _ConfirmPasswordRequired(CliError):
     """Internal signal raised when the host returns HTTP 403 confirm_password."""
 
     def __init__(self, message: str, *, auth_type: str | None = None) -> None:
-        super().__init__(message, fatal=True)
+        super().__init__(message, fatal=True, status_code=403)
         self.auth_type = auth_type
+
+
+def _safe_quote_variants(value: str) -> list[str]:
+    if not value:
+        return []
+    out = [value]
+    try:
+        out.append(urllib.parse.quote_plus(value))
+        out.append(urllib.parse.quote(value, safe=""))
+    except UnicodeEncodeError:
+        pass
+    return out
 
 
 def _sanitize_secrets(text: str, secrets: Iterable[str | None]) -> str:
@@ -111,6 +131,8 @@ def _sanitize_secrets(text: str, secrets: Iterable[str | None]) -> str:
     cleaned = text
     for token in tokens:
         cleaned = cleaned.replace(token, "[REDACTED]")
+    cleaned = _URL_USERINFO_RE.sub(r"\1[REDACTED]@", cleaned)
+    cleaned = _URL_SECRET_PARAM_RE.sub(r"\1[REDACTED]", cleaned)
     return cleaned
 
 
@@ -1208,6 +1230,128 @@ def _is_loopback_host(hostname: str | None) -> bool:
         return False
 
 
+_AddrInfo = tuple[int, int, int, str, tuple[Any, ...]]
+
+
+def _resolve_verified_loopback(hostname: str | None, port: int | None = None) -> tuple[_AddrInfo, ...] | None:
+    """Resolve loopback target once and return verified socket addresses, or None if not loopback."""
+    if not hostname:
+        return None
+    lower = hostname.strip().lower().rstrip(".")
+    target_port = port if port is not None else 80
+    try:
+        literal = ipaddress.ip_address(lower.split("%", 1)[0])
+    except ValueError:
+        literal = None
+    if literal is not None:
+        if not literal.is_loopback:
+            return None
+        if literal.version == 6:
+            return ((int(socket.AF_INET6), int(socket.SOCK_STREAM), 0, "", (str(literal), target_port, 0, 0)),)
+        return ((int(socket.AF_INET), int(socket.SOCK_STREAM), 0, "", (str(literal), target_port)),)
+    if lower != "localhost":
+        return None
+    try:
+        infos = socket.getaddrinfo(lower, target_port, type=socket.SOCK_STREAM)
+    except OSError:
+        return None
+    if not infos:
+        return None
+    verified: list[_AddrInfo] = []
+    for info in infos:
+        addr = info[4][0]
+        if not isinstance(addr, str):
+            return None
+        try:
+            ip = ipaddress.ip_address(addr.split("%", 1)[0])
+        except ValueError:
+            return None
+        if not ip.is_loopback:
+            return None
+        verified.append((int(info[0]), int(info[1]), int(info[2]), str(info[3]), tuple(info[4])))
+    return tuple(verified)
+
+
+def _is_verified_loopback_host(hostname: str | None, port: int | None = None) -> bool:
+    """Return True only when hostname is a literal loopback IP or 'localhost' resolving solely to loopback."""
+    return _resolve_verified_loopback(hostname, port) is not None
+
+
+class _LoopbackPinnedHTTPHandler(urllib.request.HTTPHandler):
+    """Connect http://localhost directly to pre-verified loopback addresses without a second DNS lookup."""
+
+    def __init__(self, expected_host: str, pinned_infos: tuple[_AddrInfo, ...]) -> None:
+        super().__init__()
+        self._expected_host = expected_host.strip().lower().rstrip(".")
+        self._pinned_infos = pinned_infos
+
+    def http_open(self, req: urllib.request.Request) -> Any:
+        parsed = urllib.parse.urlsplit(req.full_url)
+        req_host = (parsed.hostname or "").strip().lower().rstrip(".")
+        if req_host != self._expected_host:
+            return super().http_open(req)
+        pinned_infos = self._pinned_infos
+
+        class _PinnedConnection(http.client.HTTPConnection):
+            def connect(self) -> None:
+                last_err: OSError | None = None
+                for family, socktype, proto, _, sockaddr in pinned_infos:
+                    sock: socket.socket | None = None
+                    try:
+                        sock = socket.socket(family, socktype, proto)
+                        timeout = self.timeout
+                        if isinstance(timeout, (int, float)) or timeout is None:
+                            sock.settimeout(timeout)
+                        sock.connect(sockaddr)
+                        self.sock = sock
+                        return
+                    except OSError as exc:
+                        last_err = exc
+                        if sock is not None:
+                            sock.close()
+                if last_err is not None:
+                    raise last_err
+                raise OSError("no verified loopback addresses available")
+
+        return self.do_open(_PinnedConnection, req)
+
+
+def _validate_base_url(url: str) -> str:
+    raw = url.strip()
+    if "?" in raw or "#" in raw:
+        raise CliError("Bazarr+ base URL must not include a query string or fragment", fatal=True)
+    base = raw.rstrip("/")
+    try:
+        parsed = urllib.parse.urlsplit(base)
+        port = parsed.port
+    except ValueError:
+        raise CliError(_sanitize_secrets(f"invalid Bazarr+ URL: {url}", ()), fatal=True) from None
+    if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc or not parsed.hostname:
+        raise CliError(_sanitize_secrets(f"invalid Bazarr+ URL: {url}", ()), fatal=True)
+    if port is not None and not (1 <= port <= 65535):
+        raise CliError(_sanitize_secrets(f"invalid Bazarr+ URL: {url}", ()), fatal=True)
+    if parsed.username is not None or parsed.password is not None:
+        raise CliError(
+            "Bazarr+ URL must not include embedded credentials; use --username with --password-file or --password-stdin",
+            fatal=True,
+        )
+    return base
+
+
+def _canonical_destination(url: str) -> tuple[str, str, int | None, str]:
+    raw = url.strip()
+    if "?" in raw or "#" in raw:
+        raise CliError("Bazarr+ base URL must not include a query string or fragment", fatal=True)
+    try:
+        parsed = urllib.parse.urlsplit(raw)
+        port = parsed.port
+    except ValueError:
+        raise CliError(_sanitize_secrets(f"invalid Bazarr+ URL: {url}", ()), fatal=True) from None
+    scheme = parsed.scheme.lower()
+    host = (parsed.hostname or "").lower().rstrip(".")
+    return (scheme, host, _effective_port(scheme, port), parsed.path.rstrip("/"))
+
+
 def _effective_port(scheme: str | None, port: int | None) -> int | None:
     if port is not None:
         return port
@@ -1340,6 +1484,7 @@ def _build_opener(
     url: str,
     *,
     cookie_jar: http.cookiejar.CookieJar | None = None,
+    pinned_loopback: tuple[_AddrInfo, ...] | None = None,
 ) -> urllib.request.OpenerDirector:
     parsed = urllib.parse.urlsplit(url)
     if _is_loopback_host(parsed.hostname) or _matches_no_proxy(parsed.hostname, parsed.scheme, parsed.port):
@@ -1348,6 +1493,8 @@ def _build_opener(
         proxies = {k.lower(): v for k, v in urllib.request.getproxies().items() if k.lower() != "no" and v}
         proxy_handler = _AuthoritativeProxyHandler(proxies)
     handlers: list[urllib.request.BaseHandler] = [proxy_handler, _NoRedirectHandler()]
+    if pinned_loopback and parsed.scheme.lower() == "http" and parsed.hostname:
+        handlers.append(_LoopbackPinnedHTTPHandler(parsed.hostname, pinned_loopback))
     if cookie_jar is not None:
         handlers.append(urllib.request.HTTPCookieProcessor(cookie_jar))
     return urllib.request.build_opener(*handlers)
@@ -1372,10 +1519,13 @@ class _AuthSession:
         username_prompt_fn: Callable[[str], str] | None = None,
         password_prompt_fn: Callable[[str], str] | None = None,
     ) -> None:
-        self.base_url = base_url.strip().rstrip("/")
+        self.base_url = _validate_base_url(base_url)
+        self.destination = _canonical_destination(self.base_url)
         self.api_key = api_key
         self.cookie_jar = http.cookiejar.CookieJar()
         self.opener = _build_opener(self.base_url, cookie_jar=self.cookie_jar)
+        self._default_opener = self.opener
+        self._pinned_loopback: tuple[_AddrInfo, ...] | None = None
         self.username = username
         self.password = password
         self.password_file = password_file
@@ -1391,16 +1541,10 @@ class _AuthSession:
         if self.api_key:
             items.append(self.api_key)
         if self.password:
-            items.append(self.password)
-            items.append(urllib.parse.quote_plus(self.password))
-            items.append(urllib.parse.quote(self.password, safe=""))
+            items.extend(_safe_quote_variants(self.password))
         env_pw = os.environ.get("BAZARR_PASSWORD")
         if env_pw:
-            trimmed_env = env_pw.rstrip("\r\n")
-            if trimmed_env:
-                items.append(trimmed_env)
-                items.append(urllib.parse.quote_plus(trimmed_env))
-                items.append(urllib.parse.quote(trimmed_env, safe=""))
+            items.extend(_safe_quote_variants(env_pw.rstrip("\r\n")))
         if self.basic_header:
             items.append(self.basic_header)
             if self.basic_header.startswith("Basic "):
@@ -1419,6 +1563,7 @@ class _AuthSession:
         self.password = None
         self.basic_header = None
         self.logged_in = False
+        self._pinned_loopback = None
         self.cookie_jar.clear()
 
 
@@ -1473,7 +1618,7 @@ def _http_request(
             raw = response.read().decode("utf-8", errors="replace")
             return status, resp_headers, raw
     except CliError as exc:
-        raise CliError(_sanitize_secrets(str(exc), all_secrets), fatal=exc.fatal) from None
+        raise CliError(_sanitize_secrets(str(exc), all_secrets), fatal=exc.fatal, status_code=exc.status_code) from None
     except urllib.error.HTTPError as exc:
         raw_err = ""
         resp_headers = exc.headers if exc.headers is not None else Message()
@@ -1529,7 +1674,10 @@ def _http_json(
                 auth_type = raw_auth_type.strip().lower() if isinstance(raw_auth_type, str) else None
                 raise _ConfirmPasswordRequired(_CONFIRM_PASSWORD_GUIDANCE, auth_type=auth_type) from None
         detail = stripped or f"HTTP {status}"
-        raise CliError(_sanitize_secrets(f"HTTP {status} from {method} {url}: {detail}", all_secrets)) from None
+        raise CliError(
+            _sanitize_secrets(f"HTTP {status} from {method} {url}: {detail}", all_secrets),
+            status_code=status,
+        ) from None
 
     if not raw.strip():
         return status, {}
@@ -1542,7 +1690,7 @@ def _http_json(
 def _read_password_file(path_str: str) -> str:
     path = Path(os.path.expanduser(path_str))
     try:
-        raw = path.read_text(encoding="utf-8")
+        raw = path.read_bytes().decode("utf-8", errors="strict")
     except UnicodeDecodeError:
         raise CliError(f"password file is not valid UTF-8: {path_str}", fatal=True) from None
     except OSError as exc:
@@ -1551,6 +1699,24 @@ def _read_password_file(path_str: str) -> str:
     if not password:
         raise CliError(f"password file is empty: {path_str}", fatal=True)
     return password
+
+
+def _read_stdin_utf8(label: str) -> str:
+    buf = getattr(sys.stdin, "buffer", None)
+    try:
+        if buf is not None:
+            raw_bytes = buf.read()
+            if isinstance(raw_bytes, str):
+                raw_bytes.encode("utf-8", errors="strict")
+                return raw_bytes
+            return raw_bytes.decode("utf-8", errors="strict")
+        raw_text = sys.stdin.read()
+        raw_text.encode("utf-8", errors="strict")
+        return raw_text
+    except (UnicodeDecodeError, UnicodeEncodeError):
+        raise CliError(f"{label} on stdin is not valid UTF-8", fatal=True) from None
+    except OSError as exc:
+        raise CliError(f"could not read {label} from stdin: {exc}", fatal=True) from None
 
 
 def _check_secure_cookie(session: _AuthSession, headers: Message, step: str) -> None:
@@ -1579,8 +1745,8 @@ def _raise_account_error(session: _AuthSession, step: str, status: int, headers:
         message = _sanitize_secrets(f"Bazarr+ {step} failed (HTTP {status}): {detail}", active_secrets)
     else:
         message = _sanitize_secrets(f"Bazarr+ {step} failed unexpectedly (HTTP {status}): {detail}", active_secrets)
-    session.clear_password()
-    raise CliError(message, fatal=True)
+    session.clear()
+    raise CliError(message, fatal=True, status_code=status)
 
 
 def _post_account_form(
@@ -1590,6 +1756,7 @@ def _post_account_form(
     *,
     include_basic: bool = False,
 ) -> tuple[int, Message, str]:
+    _ensure_password_transport(session, session.base_url)
     body = urllib.parse.urlencode(form_fields).encode("utf-8")
     unredirected = {"Authorization": session.basic_header} if (include_basic and session.basic_header) else None
     return _http_request(
@@ -1604,8 +1771,37 @@ def _post_account_form(
     )
 
 
+def _ensure_password_transport(session: _AuthSession, url: str) -> None:
+    """Enforce https:// or verified, pinned loopback http:// before transmitting passwords."""
+    parsed = urllib.parse.urlsplit(url)
+    if parsed.scheme.lower() != "http" or session.allow_insecure_password:
+        return
+    if session._pinned_loopback is not None:
+        return
+    pinned = _resolve_verified_loopback(parsed.hostname, parsed.port)
+    if not pinned:
+        session.clear()
+        raise CliError(
+            "refusing to transmit a login password over non-loopback http://; "
+            "use https:// or pass --allow-insecure-password",
+            fatal=True,
+        )
+    session._pinned_loopback = pinned
+    host_lower = (parsed.hostname or "").strip().lower().rstrip(".")
+    if (
+        host_lower == "localhost"
+        and session.opener is session._default_opener
+        and isinstance(session.opener, urllib.request.OpenerDirector)
+    ):
+        pinned_opener = _build_opener(session.base_url, cookie_jar=session.cookie_jar, pinned_loopback=pinned)
+        session.opener = pinned_opener
+        session._default_opener = pinned_opener
+
+
 def _authenticate_and_confirm(session: _AuthSession, auth_type_hint: str | None) -> None:
     """Authenticate (form only) and confirm password in memory after 403 confirm_password."""
+    _ensure_password_transport(session, session.base_url)
+
     auth_type = auth_type_hint if auth_type_hint in ("form", "basic") else session.auth_type
     if auth_type not in ("form", "basic") or not session.username:
         try:
@@ -1616,7 +1812,15 @@ def _authenticate_and_confirm(session: _AuthSession, auth_type_hint: str | None)
                 api_key=session.api_key,
                 secrets=session.secrets(),
             )
-        except CliError:
+        except CliError as exc:
+            if exc.status_code in (401, 403, 429):
+                active = session.secrets()
+                session.clear()
+                raise CliError(
+                    _sanitize_secrets(str(exc), active),
+                    fatal=True,
+                    status_code=exc.status_code,
+                ) from None
             settings_payload = None
         if isinstance(settings_payload, dict):
             auth_cfg = settings_payload.get("auth")
@@ -1631,18 +1835,9 @@ def _authenticate_and_confirm(session: _AuthSession, auth_type_hint: str | None)
                         session.username = raw_user.strip()
 
     if auth_type not in ("form", "basic"):
-        session.clear_password()
+        session.clear()
         raise CliError(_CONFIRM_PASSWORD_GUIDANCE, fatal=True)
     session.auth_type = auth_type
-
-    parsed = urllib.parse.urlsplit(session.base_url)
-    if parsed.scheme == "http" and not _is_loopback_host(parsed.hostname) and not session.allow_insecure_password:
-        session.clear_password()
-        raise CliError(
-            "refusing to transmit a login password over non-loopback http://; "
-            "use https:// or pass --allow-insecure-password",
-            fatal=True,
-        )
 
     if not session.username:
         if sys.stdin.isatty() or session._username_prompt_fn is not None:
@@ -1827,10 +2022,7 @@ def install_package(
     """Pack (if directory), inspect consent, upload, and poll install completion."""
     if not api_key or not api_key.strip():
         raise CliError("an API key is required (set BAZARR_API_KEY, or pass --api-key-file or --api-key-stdin)")
-    base = url.strip().rstrip("/")
-    parsed = urllib.parse.urlsplit(base)
-    if parsed.scheme not in ("http", "https") or not parsed.netloc:
-        raise CliError(f"invalid Bazarr+ URL: {url}")
+    base = _validate_base_url(url)
 
     target_path = Path(target).resolve()
     temp_dir: tempfile.TemporaryDirectory[str] | None = None
@@ -1871,18 +2063,65 @@ def install_package(
         session = owned_session
     else:
         session = auth_session
+        if session.destination != _canonical_destination(base):
+            raise CliError("auth_session base URL does not match target URL", fatal=True)
 
     try:
-        opener = session.opener
+
+        def _run_http_json(
+            method: str,
+            req_url: str,
+            *,
+            body: bytes | None = None,
+            content_type: str | None = None,
+            unredirected_headers: dict[str, str] | None = None,
+            allow_confirm_signal: bool = False,
+        ) -> tuple[int, Any]:
+            if unredirected_headers and any(
+                k.lower() == "authorization" and v.lower().startswith("basic ") for k, v in unredirected_headers.items()
+            ):
+                _ensure_password_transport(session, req_url)
+            try:
+                return _http_json(
+                    session.opener,
+                    method,
+                    req_url,
+                    api_key=api_key,
+                    body=body,
+                    content_type=content_type,
+                    secrets=session.secrets(),
+                    unredirected_headers=unredirected_headers,
+                )
+            except _ConfirmPasswordRequired:
+                if allow_confirm_signal:
+                    raise
+                active = session.secrets()
+                session.clear()
+                raise CliError(
+                    _sanitize_secrets(
+                        "HTTP 403 (confirm_password) persisted after password confirmation.",
+                        active,
+                    ),
+                    fatal=True,
+                    status_code=403,
+                ) from None
+            except CliError as exc:
+                if exc.status_code in (401, 403, 429):
+                    active = session.secrets()
+                    session.clear()
+                    raise CliError(
+                        _sanitize_secrets(str(exc), active),
+                        fatal=True,
+                        status_code=exc.status_code,
+                    ) from None
+                raise
+
         consent_body, consent_ct = _encode_multipart([], [("package", package_name, "application/zip", zip_bytes)])
-        _, summary = _http_json(
-            opener,
+        _, summary = _run_http_json(
             "POST",
             f"{base}{CONSENT_PATH}",
-            api_key=api_key,
             body=consent_body,
             content_type=consent_ct,
-            secrets=session.secrets(),
         )
         if not isinstance(summary, dict):
             raise CliError("unexpected consent response from Bazarr+")
@@ -1909,15 +2148,13 @@ def install_package(
             {"Authorization": session.basic_header} if (session.auth_type == "basic" and session.basic_header) else None
         )
         try:
-            status, install_resp = _http_json(
-                opener,
+            status, install_resp = _run_http_json(
                 "POST",
                 f"{base}{INSTALL_PATH}",
-                api_key=api_key,
                 body=install_body,
                 content_type=install_ct,
-                secrets=session.secrets(),
                 unredirected_headers=basic_hdr,
+                allow_confirm_signal=True,
             )
         except _ConfirmPasswordRequired as exc:
             _authenticate_and_confirm(session, exc.auth_type)
@@ -1926,27 +2163,13 @@ def install_package(
                 if (session.auth_type == "basic" and session.basic_header)
                 else None
             )
-            try:
-                status, install_resp = _http_json(
-                    opener,
-                    "POST",
-                    f"{base}{INSTALL_PATH}",
-                    api_key=api_key,
-                    body=install_body,
-                    content_type=install_ct,
-                    secrets=session.secrets(),
-                    unredirected_headers=retry_basic_hdr,
-                )
-            except _ConfirmPasswordRequired as retry_exc:
-                active = session.secrets()
-                session.clear_password()
-                raise CliError(
-                    _sanitize_secrets(
-                        f"HTTP 403 (confirm_password) persisted after password confirmation. {retry_exc}",
-                        active,
-                    ),
-                    fatal=True,
-                ) from None
+            status, install_resp = _run_http_json(
+                "POST",
+                f"{base}{INSTALL_PATH}",
+                body=install_body,
+                content_type=install_ct,
+                unredirected_headers=retry_basic_hdr,
+            )
 
         job_id = install_resp.get("job_id") if isinstance(install_resp, dict) else None
         if job_id is None:
@@ -1959,7 +2182,7 @@ def install_package(
         deadline = time.monotonic() + max(timeout, 0.1)
         poll_url = f"{base}{JOBS_PATH}?id={urllib.parse.quote(str(job_id))}"
         while True:
-            _, jobs_payload = _http_json(opener, "GET", poll_url, api_key=api_key, secrets=session.secrets())
+            _, jobs_payload = _run_http_json("GET", poll_url)
             job = _extract_job(jobs_payload, job_id)
             if job is not None:
                 job_status = str(job.get("status") or "").lower()
@@ -1975,7 +2198,11 @@ def install_package(
                 raise CliError(f"timed out waiting for install job {job_id}")
             sleep_fn(max(poll_interval, 0.01))
     except CliError as exc:
-        raise CliError(_sanitize_secrets(str(exc), session.secrets()), fatal=exc.fatal) from None
+        raise CliError(
+            _sanitize_secrets(str(exc), session.secrets()),
+            fatal=exc.fatal,
+            status_code=exc.status_code,
+        ) from None
     except ManifestValidationError as exc:
         raise ManifestValidationError(_sanitize_secrets(str(exc), session.secrets())) from None
     finally:
@@ -1999,7 +2226,7 @@ def _resolve_api_key(args: argparse.Namespace) -> str:
     elif key_file is not None:
         path = Path(os.path.expanduser(str(key_file)))
         try:
-            key = path.read_text(encoding="utf-8").strip()
+            key = path.read_bytes().decode("utf-8", errors="strict").strip()
         except UnicodeDecodeError:
             raise CliError(f"API key file is not valid UTF-8: {key_file}", fatal=True) from None
         except OSError as exc:
@@ -2009,12 +2236,7 @@ def _resolve_api_key(args: argparse.Namespace) -> str:
     elif from_stdin:
         if not bool(getattr(args, "yes", False)):
             raise CliError("--api-key-stdin cannot be combined with interactive prompts; pass --yes")
-        try:
-            key = sys.stdin.read().strip()
-        except UnicodeDecodeError:
-            raise CliError("API key on stdin is not valid UTF-8", fatal=True) from None
-        except OSError as exc:
-            raise CliError(f"could not read API key from stdin: {exc}", fatal=True) from None
+        key = _read_stdin_utf8("API key").strip()
         if not key:
             raise CliError("no API key provided on stdin")
     else:
@@ -2046,12 +2268,7 @@ def _resolve_auth_options(args: argparse.Namespace) -> tuple[str | None, str | N
         raise CliError("--password-stdin cannot be combined with interactive prompts; pass --yes")
     password: str | None = None
     if pw_stdin:
-        try:
-            password = sys.stdin.read().rstrip("\r\n")
-        except UnicodeDecodeError:
-            raise CliError("password on stdin is not valid UTF-8", fatal=True) from None
-        except OSError as exc:
-            raise CliError(f"could not read password from stdin: {exc}", fatal=True) from None
+        password = _read_stdin_utf8("password").rstrip("\r\n")
         if not password:
             raise CliError("no password provided on stdin")
     allow_insecure = bool(getattr(args, "allow_insecure_password", False))
@@ -2083,7 +2300,11 @@ def cmd_install(args: argparse.Namespace) -> int:
             auth_session=session,
         )
     except CliError as exc:
-        raise CliError(_sanitize_secrets(str(exc), session.secrets()), fatal=exc.fatal) from None
+        raise CliError(
+            _sanitize_secrets(str(exc), session.secrets()),
+            fatal=exc.fatal,
+            status_code=exc.status_code,
+        ) from None
     except ManifestValidationError as exc:
         raise ManifestValidationError(_sanitize_secrets(str(exc), session.secrets())) from None
     finally:
@@ -2156,10 +2377,11 @@ def watch_and_install(
     find_manifest_path(root)
     poll_step = max(interval, 0.05)
 
+    validated_url = _validate_base_url(url)
     owned_session: _AuthSession | None = None
     if auth_session is None:
         owned_session = _AuthSession(
-            url,
+            validated_url,
             api_key=api_key,
             username=username,
             password=password,
@@ -2169,6 +2391,8 @@ def watch_and_install(
         session = owned_session
     else:
         session = auth_session
+        if session.destination != _canonical_destination(validated_url):
+            raise CliError("auth_session base URL does not match target URL", fatal=True)
 
     def _deploy(reason: str) -> tuple[bool, dict[str, tuple[int, int, str]] | None]:
         print(f"dev: {reason}; packing and installing with --replace")
@@ -2309,7 +2533,11 @@ def cmd_dev(args: argparse.Namespace) -> int:
             auth_session=session,
         )
     except CliError as exc:
-        raise CliError(_sanitize_secrets(str(exc), session.secrets()), fatal=exc.fatal) from None
+        raise CliError(
+            _sanitize_secrets(str(exc), session.secrets()),
+            fatal=exc.fatal,
+            status_code=exc.status_code,
+        ) from None
     except ManifestValidationError as exc:
         raise ManifestValidationError(_sanitize_secrets(str(exc), session.secrets())) from None
     finally:
@@ -2447,13 +2675,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         env_pw = os.environ.get("BAZARR_PASSWORD", "")
         trimmed_env_pw = env_pw.rstrip("\r\n")
-        fallback_secrets = (
-            api_key,
-            env_pw,
-            trimmed_env_pw,
-            urllib.parse.quote_plus(trimmed_env_pw) if trimmed_env_pw else "",
-            urllib.parse.quote(trimmed_env_pw, safe="") if trimmed_env_pw else "",
-        )
+        fallback_secrets = (api_key, *_safe_quote_variants(env_pw), *_safe_quote_variants(trimmed_env_pw))
         print(f"error: {_sanitize_secrets(str(exc), fallback_secrets)}", file=sys.stderr)
         return 1
     except KeyboardInterrupt:

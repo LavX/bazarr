@@ -1276,8 +1276,8 @@
     },
     "uiHtmlEntry": {
       "type": "string",
-      "pattern": "^ui/[^/\\\\].*\\.html$",
-      "description": "Relative POSIX path to an HTML entrypoint under ui/ declared in files."
+      "pattern": "^ui/(?:(?!\\.\\.?/)[^/\\\\#?%\\x00-\\x1f\\x7f]+/)*(?!\\.+\\.html(?!\\n)$)[^/\\\\#?%\\x00-\\x1f\\x7f]+\\.html(?!\\n)$",
+      "description": "Relative POSIX path to a lowercase .html entrypoint under ui/ declared in files."
     },
     "ui": {
       "type": "object",
@@ -1378,7 +1378,8 @@
             "label": {
               "type": "string",
               "minLength": 1,
-              "maxLength": 80
+              "maxLength": 80,
+              "pattern": "^[^\\x00-\\x1f\\x7f]*[^\\s\\x00-\\x1f\\x7f][^\\x00-\\x1f\\x7f]*(?!\\n)$"
             },
             "full_bleed": {
               "type": "boolean"
@@ -1396,11 +1397,12 @@
             "label": {
               "type": "string",
               "minLength": 1,
-              "maxLength": 80
+              "maxLength": 80,
+              "pattern": "^[^\\x00-\\x1f\\x7f]*[^\\s\\x00-\\x1f\\x7f][^\\x00-\\x1f\\x7f]*(?!\\n)$"
             },
             "icon": {
               "type": "string",
-              "pattern": "^[a-z][a-z0-9_-]{0,31}$"
+              "pattern": "^[a-z][a-z0-9_-]{0,31}(?!\\n)$"
             },
             "media_types": {
               "type": "array",
@@ -1436,7 +1438,7 @@
             "properties": {
               "id": {
                 "type": "string",
-                "pattern": "^[a-z][a-z0-9_-]{0,31}$",
+                "pattern": "^[a-z][a-z0-9_-]{0,31}(?!\\n)$",
                 "not": {
                   "enum": [
                     "__proto__",
@@ -1449,7 +1451,7 @@
                 "type": "string",
                 "minLength": 1,
                 "maxLength": 48,
-                "pattern": "\\S"
+                "pattern": "^[^\\x00-\\x1f\\x7f]*[^\\s\\x00-\\x1f\\x7f][^\\x00-\\x1f\\x7f]*(?!\\n)$"
               },
               "entry": {
                 "$ref": "#/$defs/uiHtmlEntry"
@@ -1498,7 +1500,7 @@
             "properties": {
               "id": {
                 "type": "string",
-                "pattern": "^[a-z][a-z0-9_-]{0,31}$",
+                "pattern": "^[a-z][a-z0-9_-]{0,31}(?!\\n)$",
                 "not": {
                   "enum": [
                     "__proto__",
@@ -1511,7 +1513,7 @@
                 "type": "string",
                 "minLength": 1,
                 "maxLength": 48,
-                "pattern": "\\S"
+                "pattern": "^[^\\x00-\\x1f\\x7f]*[^\\s\\x00-\\x1f\\x7f][^\\x00-\\x1f\\x7f]*(?!\\n)$"
               },
               "entry": {
                 "$ref": "#/$defs/uiHtmlEntry"

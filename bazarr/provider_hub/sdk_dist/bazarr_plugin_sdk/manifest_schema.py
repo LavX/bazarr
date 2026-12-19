@@ -1894,8 +1894,16 @@ def _validate_ui_html_entry(
     *,
     ignore_hashes: bool,
 ) -> str:
-    entry = _text(raw_value, field)
-    if entry.startswith("/") or "\\" in entry or "\x00" in entry or entry != entry.strip():
+    if not isinstance(raw_value, str) or not raw_value.strip() or raw_value != raw_value.strip():
+        raise ManifestValidationError(f"unsafe {field} path: {raw_value!r}")
+    entry = raw_value
+    if (
+        entry.startswith("/")
+        or "\\" in entry
+        or entry != entry.strip()
+        or any(ch in entry for ch in ("#", "?", "%"))
+        or any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in entry)
+    ):
         raise ManifestValidationError(f"unsafe {field} path: {entry}")
     if any(part in ("", ".", "..") for part in entry.split("/")):
         raise ManifestValidationError(f"unsafe {field} path: {entry}")
@@ -1904,7 +1912,8 @@ def _validate_ui_html_entry(
         raise ManifestValidationError(f"unsafe {field} path: {entry}")
     if len(parsed.parts) < 2 or parsed.parts[0] != "ui":
         raise ManifestValidationError(f"{field} must be a relative path under ui/")
-    if parsed.suffix.lower() != ".html":
+    filename = parsed.name
+    if not filename.endswith(".html") or len(filename) <= 5 or set(filename[:-5]) == {"."}:
         raise ManifestValidationError(f"{field} must end with .html")
     entry_posix = parsed.as_posix()
     if raw_files is not None:
@@ -1930,34 +1939,36 @@ def _validate_ui_slot_id(raw_value: Any, field: str, seen: set[str]) -> str:
     return raw_value
 
 
-def _validate_ui_slot_label(raw_value: Any, field: str) -> str:
+def _validate_ui_slot_label(raw_value: Any, field: str, limit: int = UI_SLOT_LABEL_MAX) -> str:
     if not isinstance(raw_value, str):
         raise ManifestValidationError(f"{field} must be a non-empty string")
+    if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in raw_value):
+        raise ManifestValidationError(f"{field} must not contain control characters")
     label = raw_value.strip()
-    if not label or len(label) > UI_SLOT_LABEL_MAX:
-        raise ManifestValidationError(f"{field} must be 1 to {UI_SLOT_LABEL_MAX} non-whitespace characters")
+    if not label or len(raw_value) > limit:
+        raise ManifestValidationError(f"{field} must be 1 to {limit} characters with non-whitespace text")
     return label
 
 
 def _resolve_ui_slot_entry(
-    raw_entry: Any,
+    item: Mapping[str, Any],
     field: str,
     default_entry: str | None,
     raw_files: Any,
     *,
     ignore_hashes: bool,
 ) -> str:
-    if raw_entry is not None:
-        return _validate_ui_html_entry(raw_entry, field, raw_files, ignore_hashes=ignore_hashes)
+    if "entry" in item:
+        return _validate_ui_html_entry(item["entry"], field, raw_files, ignore_hashes=ignore_hashes)
     if default_entry is not None:
         return default_entry
     raise ManifestValidationError(f"{field} is required when ui.entry is omitted")
 
 
 def _validate_ui(manifest: Mapping[str, Any], *, ignore_hashes: bool) -> dict[str, Any] | None:
-    raw = manifest.get("ui")
-    if raw is None:
+    if "ui" not in manifest:
         return None
+    raw = manifest["ui"]
     if not isinstance(raw, dict):
         raise ManifestValidationError("ui must be an object")
     unknown = sorted(str(key) for key in raw if key not in UI_KEYS)
@@ -1966,23 +1977,23 @@ def _validate_ui(manifest: Mapping[str, Any], *, ignore_hashes: bool) -> dict[st
     raw_files = manifest.get("files")
     result: dict[str, Any] = {}
     entry_posix: str | None = None
-    if raw.get("entry") is not None:
-        entry_posix = _validate_ui_html_entry(raw.get("entry"), "ui.entry", raw_files, ignore_hashes=ignore_hashes)
+    if "entry" in raw:
+        entry_posix = _validate_ui_html_entry(raw["entry"], "ui.entry", raw_files, ignore_hashes=ignore_hashes)
         result["entry"] = entry_posix
-    panel = raw.get("media_panel")
-    if panel is not None:
-        if entry_posix is None:
-            raise ManifestValidationError("ui.entry is required when ui.media_panel is declared")
+    if "media_panel" in raw:
+        panel = raw["media_panel"]
         if not isinstance(panel, dict):
             raise ManifestValidationError("ui.media_panel must be an object")
+        if entry_posix is None:
+            raise ManifestValidationError("ui.entry is required when ui.media_panel is declared")
         unknown_p = sorted(str(key) for key in panel if key not in UI_MEDIA_PANEL_KEYS)
         if unknown_p:
             raise ManifestValidationError(f"ui.media_panel contains unsupported keys: {', '.join(unknown_p)}")
-        label = _text(panel.get("label"), "ui.media_panel.label")
-        icon_raw = panel.get("icon")
-        if icon_raw is None:
+        label = _validate_ui_slot_label(panel.get("label"), "ui.media_panel.label", limit=SETTINGS_PAGE_TITLE_MAX)
+        if "icon" not in panel:
             icon = "puzzle"
         else:
+            icon_raw = panel["icon"]
             if not isinstance(icon_raw, str) or UI_ICON_RE.fullmatch(icon_raw) is None:
                 raise ManifestValidationError("ui.media_panel.icon must be a lowercase icon identifier")
             icon = icon_raw
@@ -1999,23 +2010,23 @@ def _validate_ui(manifest: Mapping[str, Any], *, ignore_hashes: bool) -> dict[st
             "icon": icon,
             "media_types": media_types,
         }
-    settings_panel = raw.get("settings_panel")
-    if settings_panel is not None:
+    if "settings_panel" in raw:
+        settings_panel = raw["settings_panel"]
         if not isinstance(settings_panel, dict):
             raise ManifestValidationError("ui.settings_panel must be an object")
         unknown_sp = sorted(str(key) for key in settings_panel if key not in UI_SETTINGS_PANEL_KEYS)
         if unknown_sp:
             raise ManifestValidationError(f"ui.settings_panel contains unsupported keys: {', '.join(unknown_sp)}")
         sp_entry = _resolve_ui_slot_entry(
-            settings_panel.get("entry"),
+            settings_panel,
             "ui.settings_panel.entry",
             entry_posix,
             raw_files,
             ignore_hashes=ignore_hashes,
         )
         sp_label = (
-            _text(settings_panel.get("label"), "ui.settings_panel.label")
-            if settings_panel.get("label") is not None
+            _validate_ui_slot_label(settings_panel["label"], "ui.settings_panel.label", limit=SETTINGS_PAGE_TITLE_MAX)
+            if "label" in settings_panel
             else None
         )
         full_bleed = settings_panel.get("full_bleed", False)
@@ -2025,8 +2036,8 @@ def _validate_ui(manifest: Mapping[str, Any], *, ignore_hashes: bool) -> dict[st
         if sp_label is not None:
             sp_out["label"] = sp_label
         result["settings_panel"] = sp_out
-    pages = raw.get("pages")
-    if pages is not None:
+    if "pages" in raw:
+        pages = raw["pages"]
         if not isinstance(pages, list) or not (1 <= len(pages) <= UI_MAX_PAGES):
             raise ManifestValidationError(f"ui.pages must be a list of 1 to {UI_MAX_PAGES} items")
         seen_page_ids: set[str] = set()
@@ -2040,16 +2051,16 @@ def _validate_ui(manifest: Mapping[str, Any], *, ignore_hashes: bool) -> dict[st
             pid = _validate_ui_slot_id(item.get("id"), f"ui.pages[{idx}].id", seen_page_ids)
             plabel = _validate_ui_slot_label(item.get("label"), f"ui.pages[{idx}].label")
             pentry = _resolve_ui_slot_entry(
-                item.get("entry"),
+                item,
                 f"ui.pages[{idx}].entry",
                 entry_posix,
                 raw_files,
                 ignore_hashes=ignore_hashes,
             )
-            picon_raw = item.get("icon")
-            if picon_raw is None:
+            if "icon" not in item:
                 picon = "puzzle"
             else:
+                picon_raw = item["icon"]
                 if not isinstance(picon_raw, str) or picon_raw not in UI_ICON_ALLOWLIST:
                     raise ManifestValidationError(
                         f"ui.pages[{idx}].icon must be one of: {', '.join(sorted(UI_ICON_ALLOWLIST))}"
@@ -2068,8 +2079,8 @@ def _validate_ui(manifest: Mapping[str, Any], *, ignore_hashes: bool) -> dict[st
                 }
             )
         result["pages"] = parsed_pages
-    widgets = raw.get("widgets")
-    if widgets is not None:
+    if "widgets" in raw:
+        widgets = raw["widgets"]
         if not isinstance(widgets, list) or not (1 <= len(widgets) <= UI_MAX_WIDGETS):
             raise ManifestValidationError(f"ui.widgets must be a list of 1 to {UI_MAX_WIDGETS} items")
         seen_widget_ids: set[str] = set()
@@ -2083,16 +2094,16 @@ def _validate_ui(manifest: Mapping[str, Any], *, ignore_hashes: bool) -> dict[st
             wid = _validate_ui_slot_id(item.get("id"), f"ui.widgets[{idx}].id", seen_widget_ids)
             wlabel = _validate_ui_slot_label(item.get("label"), f"ui.widgets[{idx}].label")
             wentry = _resolve_ui_slot_entry(
-                item.get("entry"),
+                item,
                 f"ui.widgets[{idx}].entry",
                 entry_posix,
                 raw_files,
                 ignore_hashes=ignore_hashes,
             )
-            wsize_raw = item.get("size")
-            if wsize_raw is None:
+            if "size" not in item:
                 wsize = "half"
             else:
+                wsize_raw = item["size"]
                 if not isinstance(wsize_raw, str) or wsize_raw not in UI_WIDGET_SIZES:
                     raise ManifestValidationError(
                         f"ui.widgets[{idx}].size must be one of: {', '.join(sorted(UI_WIDGET_SIZES))}"
@@ -3803,8 +3814,8 @@ def generate_plugin_json_schema() -> dict[str, Any]:
             },
             "uiHtmlEntry": {
                 "type": "string",
-                "pattern": "^ui/[^/\\\\].*\\.html$",
-                "description": "Relative POSIX path to an HTML entrypoint under ui/ declared in files.",
+                "pattern": r"^ui/(?:(?!\.\.?/)[^/\\#?%\x00-\x1f\x7f]+/)*(?!\.+\.html(?!\n)$)[^/\\#?%\x00-\x1f\x7f]+\.html(?!\n)$",
+                "description": "Relative POSIX path to a lowercase .html entrypoint under ui/ declared in files.",
             },
             "ui": {
                 "type": "object",
@@ -3848,6 +3859,7 @@ def generate_plugin_json_schema() -> dict[str, Any]:
                                 "type": "string",
                                 "minLength": 1,
                                 "maxLength": SETTINGS_PAGE_TITLE_MAX,
+                                "pattern": r"^[^\x00-\x1f\x7f]*[^\s\x00-\x1f\x7f][^\x00-\x1f\x7f]*(?!\n)$",
                             },
                             "full_bleed": {"type": "boolean"},
                         },
@@ -3861,10 +3873,11 @@ def generate_plugin_json_schema() -> dict[str, Any]:
                                 "type": "string",
                                 "minLength": 1,
                                 "maxLength": SETTINGS_PAGE_TITLE_MAX,
+                                "pattern": r"^[^\x00-\x1f\x7f]*[^\s\x00-\x1f\x7f][^\x00-\x1f\x7f]*(?!\n)$",
                             },
                             "icon": {
                                 "type": "string",
-                                "pattern": "^[a-z][a-z0-9_-]{0,31}$",
+                                "pattern": r"^[a-z][a-z0-9_-]{0,31}(?!\n)$",
                             },
                             "media_types": {
                                 "type": "array",
@@ -3891,14 +3904,14 @@ def generate_plugin_json_schema() -> dict[str, Any]:
                             "properties": {
                                 "id": {
                                     "type": "string",
-                                    "pattern": UI_SLOT_ID_RE.pattern,
+                                    "pattern": r"^[a-z][a-z0-9_-]{0,31}(?!\n)$",
                                     "not": {"enum": sorted(RESERVED_OPTION_SLOTS)},
                                 },
                                 "label": {
                                     "type": "string",
                                     "minLength": 1,
                                     "maxLength": UI_SLOT_LABEL_MAX,
-                                    "pattern": "\\S",
+                                    "pattern": r"^[^\x00-\x1f\x7f]*[^\s\x00-\x1f\x7f][^\x00-\x1f\x7f]*(?!\n)$",
                                 },
                                 "entry": {"$ref": "#/$defs/uiHtmlEntry"},
                                 "icon": {
@@ -3922,14 +3935,14 @@ def generate_plugin_json_schema() -> dict[str, Any]:
                             "properties": {
                                 "id": {
                                     "type": "string",
-                                    "pattern": UI_SLOT_ID_RE.pattern,
+                                    "pattern": r"^[a-z][a-z0-9_-]{0,31}(?!\n)$",
                                     "not": {"enum": sorted(RESERVED_OPTION_SLOTS)},
                                 },
                                 "label": {
                                     "type": "string",
                                     "minLength": 1,
                                     "maxLength": UI_SLOT_LABEL_MAX,
-                                    "pattern": "\\S",
+                                    "pattern": r"^[^\x00-\x1f\x7f]*[^\s\x00-\x1f\x7f][^\x00-\x1f\x7f]*(?!\n)$",
                                 },
                                 "entry": {"$ref": "#/$defs/uiHtmlEntry"},
                                 "size": {
