@@ -9,8 +9,13 @@ Exposes:
   for sandboxed plugin iframes.
 - ``GET /api/plugins/media-panels``: list active, enabled plugins declaring
   ``ui.media_panel`` for a requested ``media_type``.
+- ``GET /api/plugins/ui-slots``: list active, enabled plugins declaring
+  ``ui.pages`` and ``ui.widgets``.
 - ``POST /api/plugins/<plugin_id>/media-panel-action``: dispatch a scoped
   ``run_action`` call for an active plugin's declared ``ui.media_panel``.
+- ``POST /api/plugins/<plugin_id>/panel-action``: dispatch a target-less
+  ``run_action`` call for an active plugin's declared ``ui.pages`` or
+  ``ui.widgets`` slot.
 """
 
 from __future__ import annotations
@@ -27,8 +32,22 @@ from flask_restx import Namespace, Resource
 
 from api.utils import authenticate
 from provider_hub import host_ops, plugin_host
-from provider_hub.plugin_manifest import MEDIA_PANEL_TYPES, PLUGIN_ID_RE
+from provider_hub.plugin_manifest import (
+    MEDIA_PANEL_TYPES,
+    PLUGIN_ID_RE,
+    UI_ICON_ALLOWLIST,
+    UI_MAX_PAGES,
+    UI_MAX_WIDGETS,
+    UI_RESERVED_SLOT_IDS,
+    UI_SLOT_ID_RE,
+    UI_SLOT_LABEL_MAX,
+    UI_WIDGET_HEIGHT_DEFAULT,
+    UI_WIDGET_HEIGHT_MAX,
+    UI_WIDGET_HEIGHT_MIN,
+    UI_WIDGET_SIZES,
+)
 from provider_hub.runtime.errors import HostCallError
+from provider_hub.settings_schema import sdk_method_specs
 from provider_hub.state import provider_hub_dir
 from provider_hub.traits import is_installation_active_and_enabled
 from provider_hub.venv import validated_bundle_path
@@ -88,6 +107,11 @@ _BASE_TARGET_KEYS = frozenset(
     {"media_type", "id", "arr_instance_id", "arr_instance_key"}
 )
 _SPORTS_ENTITIES = frozenset({"league"})
+_PANEL_ACTION_KEYS = frozenset({"panel_kind", "panel_id", "action", "params"})
+_PANEL_ACTION_KINDS = frozenset({"page", "dashboard_widget"})
+_NON_ACTION_KINDS = frozenset(
+    {"service", "translator", "transcriber", "subtitle_provider"}
+)
 _UNSET = object()
 
 
@@ -131,10 +155,10 @@ def _read_regular_file(
                 pass
 
 
-def _media_panel_descriptor(
+def _live_ui_manifest(
     plugin_id: str, row: Mapping[str, Any] | None
-) -> dict[str, Any] | None:
-    """Return the descriptor for an active, enabled plugin's ``ui.media_panel``, or None."""
+) -> tuple[Mapping[str, Any], Mapping[str, Any]] | None:
+    """Return ``(manifest, ui)`` for an active, enabled plugin with a valid ID and ``ui`` object."""
     if not isinstance(plugin_id, str) or not PLUGIN_ID_RE.fullmatch(plugin_id):
         return None
     if not is_installation_active_and_enabled(plugin_id, row) or row is None:
@@ -145,6 +169,46 @@ def _media_panel_descriptor(
     ui = manifest.get("ui")
     if not isinstance(ui, Mapping):
         return None
+    return manifest, ui
+
+
+def _resolve_ui_entry_rel(raw_entry: Any, manifest: Mapping[str, Any]) -> str | None:
+    """Validate and normalize a manifest-pinned ``ui/*.html`` entry relative to ``ui/``."""
+    if (
+        not isinstance(raw_entry, str)
+        or not raw_entry.startswith("ui/")
+        or "\\" in raw_entry
+        or "\x00" in raw_entry
+    ):
+        return None
+    rel_text = raw_entry[len("ui/") :]
+    if not rel_text or any(part in ("", ".", "..") for part in rel_text.split("/")):
+        return None
+    rel = PurePosixPath(rel_text)
+    if (
+        rel.is_absolute()
+        or any(part in ("", ".", "..") for part in rel.parts)
+        or rel.suffix.lower() != ".html"
+    ):
+        return None
+    rel_posix = rel.as_posix()
+    manifest_files = manifest.get("files")
+    if (
+        not isinstance(manifest_files, Mapping)
+        or f"ui/{rel_posix}" not in manifest_files
+    ):
+        return None
+    return rel_posix
+
+
+def _media_panel_descriptor(
+    plugin_id: str, row: Mapping[str, Any] | None
+) -> dict[str, Any] | None:
+    """Return the descriptor for an active, enabled plugin's ``ui.media_panel``, or None."""
+    live = _live_ui_manifest(plugin_id, row)
+    if live is None or row is None:
+        return None
+    manifest, ui = live
     panel = ui.get("media_panel")
     if not isinstance(panel, Mapping):
         return None
@@ -161,29 +225,8 @@ def _media_panel_descriptor(
             media_types.append(item)
     if not media_types:
         return None
-    raw_entry = panel.get("entry") or ui.get("entry")
-    if (
-        not isinstance(raw_entry, str)
-        or not raw_entry.startswith("ui/")
-        or "\\" in raw_entry
-        or "\x00" in raw_entry
-    ):
-        return None
-    rel_text = raw_entry[len("ui/") :]
-    rel = PurePosixPath(rel_text)
-    if (
-        not rel_text
-        or rel.is_absolute()
-        or any(part in ("", ".", "..") for part in rel.parts)
-        or rel.suffix.lower() != ".html"
-    ):
-        return None
-    rel_posix = rel.as_posix()
-    manifest_files = manifest.get("files")
-    if (
-        not isinstance(manifest_files, Mapping)
-        or f"ui/{rel_posix}" not in manifest_files
-    ):
+    rel_posix = _resolve_ui_entry_rel(ui.get("entry"), manifest)
+    if rel_posix is None:
         return None
     raw_label = panel.get("label")
     label = (
@@ -204,6 +247,226 @@ def _media_panel_descriptor(
         "media_types": media_types,
         "version": version,
     }
+
+
+def _ui_slots_for_row(
+    plugin_id: str, row: Mapping[str, Any] | None
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Return ``(pages, widgets)`` descriptors for an active, enabled plugin."""
+    live = _live_ui_manifest(plugin_id, row)
+    if live is None or row is None:
+        return [], []
+    manifest, ui = live
+    plugin_name = str(manifest.get("name") or plugin_id).strip()
+    version = str(row.get("active_version") or manifest.get("version") or "")
+    default_entry = ui.get("entry")
+    pages: list[dict[str, Any]] = []
+    raw_pages = ui.get("pages")
+    if isinstance(raw_pages, list):
+        seen_pages: set[str] = set()
+        for item in raw_pages:
+            if len(pages) >= UI_MAX_PAGES:
+                break
+            if not isinstance(item, Mapping):
+                continue
+            slot_id = item.get("id")
+            if (
+                not isinstance(slot_id, str)
+                or not UI_SLOT_ID_RE.fullmatch(slot_id)
+                or slot_id in UI_RESERVED_SLOT_IDS
+                or slot_id in seen_pages
+            ):
+                continue
+            raw_label = item.get("label")
+            if not isinstance(raw_label, str) or not raw_label.strip():
+                continue
+            label = raw_label.strip()
+            if len(label) > UI_SLOT_LABEL_MAX:
+                continue
+            raw_entry = (
+                item.get("entry") if item.get("entry") is not None else default_entry
+            )
+            rel_posix = _resolve_ui_entry_rel(raw_entry, manifest)
+            if rel_posix is None:
+                continue
+            raw_icon = item.get("icon")
+            icon = (
+                raw_icon
+                if isinstance(raw_icon, str) and raw_icon in UI_ICON_ALLOWLIST
+                else "puzzle"
+            )
+            seen_pages.add(slot_id)
+            pages.append(
+                {
+                    "plugin_id": plugin_id,
+                    "plugin_name": plugin_name,
+                    "version": version,
+                    "id": slot_id,
+                    "label": label,
+                    "icon": icon,
+                    "full_bleed": item.get("full_bleed") is True,
+                    "url": f"/api/plugins/{plugin_id}/ui/{rel_posix}",
+                }
+            )
+    widgets: list[dict[str, Any]] = []
+    raw_widgets = ui.get("widgets")
+    if isinstance(raw_widgets, list):
+        seen_widgets: set[str] = set()
+        for item in raw_widgets:
+            if len(widgets) >= UI_MAX_WIDGETS:
+                break
+            if not isinstance(item, Mapping):
+                continue
+            slot_id = item.get("id")
+            if (
+                not isinstance(slot_id, str)
+                or not UI_SLOT_ID_RE.fullmatch(slot_id)
+                or slot_id in UI_RESERVED_SLOT_IDS
+                or slot_id in seen_widgets
+            ):
+                continue
+            raw_label = item.get("label")
+            if not isinstance(raw_label, str) or not raw_label.strip():
+                continue
+            label = raw_label.strip()
+            if len(label) > UI_SLOT_LABEL_MAX:
+                continue
+            raw_entry = (
+                item.get("entry") if item.get("entry") is not None else default_entry
+            )
+            rel_posix = _resolve_ui_entry_rel(raw_entry, manifest)
+            if rel_posix is None:
+                continue
+            raw_size = item.get("size")
+            size = (
+                raw_size
+                if isinstance(raw_size, str) and raw_size in UI_WIDGET_SIZES
+                else "half"
+            )
+            raw_height = item.get("height")
+            if isinstance(raw_height, int) and not isinstance(raw_height, bool):
+                height = max(
+                    UI_WIDGET_HEIGHT_MIN, min(UI_WIDGET_HEIGHT_MAX, raw_height)
+                )
+            else:
+                height = UI_WIDGET_HEIGHT_DEFAULT
+            seen_widgets.add(slot_id)
+            widgets.append(
+                {
+                    "plugin_id": plugin_id,
+                    "plugin_name": plugin_name,
+                    "version": version,
+                    "id": slot_id,
+                    "label": label,
+                    "size": size,
+                    "height": height,
+                    "url": f"/api/plugins/{plugin_id}/ui/{rel_posix}",
+                }
+            )
+    return pages, widgets
+
+
+def _parse_action_and_params(
+    data: Mapping[str, Any],
+) -> tuple[str | None, dict[str, Any], tuple[dict[str, str], int] | None]:
+    raw_action = data.get("action")
+    if not isinstance(raw_action, str) or not _ACTION_ID_RE.fullmatch(raw_action):
+        return (
+            None,
+            {},
+            (
+                {
+                    "error": "action must be a valid action identifier.",
+                    "code": "invalid_request",
+                },
+                400,
+            ),
+        )
+    raw_params = data.get("params")
+    if raw_params is None:
+        return raw_action, {}, None
+    if isinstance(raw_params, Mapping):
+        return raw_action, dict(raw_params), None
+    return (
+        None,
+        {},
+        (
+            {
+                "error": "params must be an object.",
+                "code": "invalid_request",
+            },
+            400,
+        ),
+    )
+
+
+def _supports_run_action(row: Mapping[str, Any] | None) -> bool:
+    if not isinstance(row, Mapping):
+        return False
+    manifest = row.get("manifest")
+    kind_api = (
+        str(manifest.get("kind_api") or "").strip()
+        if isinstance(manifest, Mapping)
+        else ""
+    )
+    if kind_api:
+        specs = sdk_method_specs(kind_api)
+        if specs:
+            return "run_action" in specs
+    kind = str(
+        (manifest.get("kind") if isinstance(manifest, Mapping) else None)
+        or row.get("kind")
+        or ""
+    ).strip()
+    return kind not in _NON_ACTION_KINDS
+
+
+def _invoke_panel_run_action(
+    plugin_id: str,
+    row: Mapping[str, Any] | None,
+    action: str,
+    params: dict[str, Any],
+    *,
+    target: dict[str, Any] | None = None,
+) -> tuple[dict[str, Any], int]:
+    if not _supports_run_action(row):
+        return {
+            "error": f"Plugin '{plugin_id}' does not support panel actions.",
+            "code": "invalid_request",
+        }, 400
+    manifest = row.get("manifest") if isinstance(row, Mapping) else {}
+    perms = manifest.get("permissions") if isinstance(manifest, Mapping) else ()
+    allow_network = isinstance(perms, list) and "network" in perms
+    try:
+        ctx, cfg, secrets = plugin_host.optional_context_config(plugin_id)
+        call_secrets = (
+            plugin_host._secrets_for(ctx, cfg, secrets)
+            if ctx is not None and getattr(ctx, "page", _UNSET) is not None
+            else None
+        )
+        payload: dict[str, Any] = {
+            "action": action,
+            "params": params,
+            "config": cfg,
+        }
+        if target is not None:
+            payload["target"] = target
+        result = plugin_host.call_plugin(
+            plugin_id,
+            "run_action",
+            payload,
+            secrets=call_secrets or None,
+            heavy=False,
+            network=allow_network,
+            allow_video_path_from_params=False,
+            spillover_io=True,
+        )
+    except plugin_host.PluginHostError as exc:
+        return {
+            "error": exc.message,
+            "code": exc.code or "internal",
+        }, exc.status_code
+    return {"data": result}, 200
 
 
 def _safe_ui_asset(plugin_id: str, asset_path: str) -> tuple[bytes, str] | None:
@@ -312,6 +575,84 @@ class PluginMediaPanels(Resource):
         return {"panels": panels}, 200
 
 
+@api_ns_plugin_ui.route("plugins/ui-slots")
+class PluginUiSlots(Resource):
+    @authenticate
+    @api_ns_plugin_ui.response(200, "Declared plugin pages and dashboard widgets")
+    @api_ns_plugin_ui.response(401, "Not Authenticated")
+    def get(self):
+        installations = plugin_host.load_installations()
+        pages: list[dict[str, Any]] = []
+        widgets: list[dict[str, Any]] = []
+        for plugin_id, row in installations.items():
+            row_pages, row_widgets = _ui_slots_for_row(str(plugin_id), row)
+            pages.extend(row_pages)
+            widgets.extend(row_widgets)
+        pages.sort(
+            key=lambda item: (item["label"].lower(), item["plugin_id"], item["id"])
+        )
+        widgets.sort(
+            key=lambda item: (item["label"].lower(), item["plugin_id"], item["id"])
+        )
+        return {"pages": pages, "widgets": widgets}, 200
+
+
+@api_ns_plugin_ui.route("plugins/<string:plugin_id>/panel-action")
+class PluginPanelAction(Resource):
+    @authenticate
+    @api_ns_plugin_ui.response(200, "Action succeeded")
+    @api_ns_plugin_ui.response(400, "Invalid request")
+    @api_ns_plugin_ui.response(401, "Not Authenticated")
+    @api_ns_plugin_ui.response(404, "Plugin or UI slot not found")
+    def post(self, plugin_id: str):
+        if not isinstance(plugin_id, str) or not PLUGIN_ID_RE.fullmatch(plugin_id):
+            return {"error": "Plugin not found.", "code": "not_found"}, 404
+        data = request.get_json(silent=True)
+        if not isinstance(data, Mapping):
+            return {
+                "error": "JSON object body is required.",
+                "code": "invalid_request",
+            }, 400
+        unknown_keys = sorted(str(key) for key in data if key not in _PANEL_ACTION_KEYS)
+        if unknown_keys:
+            return {
+                "error": f"Request contains unsupported fields: {', '.join(unknown_keys)}.",
+                "code": "invalid_request",
+            }, 400
+        panel_kind = data.get("panel_kind")
+        if not isinstance(panel_kind, str) or panel_kind not in _PANEL_ACTION_KINDS:
+            allowed = ", ".join(sorted(_PANEL_ACTION_KINDS))
+            return {
+                "error": f"panel_kind must be one of: {allowed}.",
+                "code": "invalid_request",
+            }, 400
+        panel_id = data.get("panel_id")
+        if (
+            not isinstance(panel_id, str)
+            or not UI_SLOT_ID_RE.fullmatch(panel_id)
+            or panel_id in UI_RESERVED_SLOT_IDS
+        ):
+            return {
+                "error": "panel_id must be a valid slot identifier.",
+                "code": "invalid_request",
+            }, 400
+        action, params, err = _parse_action_and_params(data)
+        if err is not None or action is None:
+            return err or (
+                {"error": "Invalid action request.", "code": "invalid_request"},
+                400,
+            )
+        row = plugin_host.installation(plugin_id)
+        pages, widgets = _ui_slots_for_row(plugin_id, row)
+        slots = pages if panel_kind == "page" else widgets
+        if not any(slot["id"] == panel_id for slot in slots):
+            return {
+                "error": f"Plugin '{plugin_id}' has no active {panel_kind} slot '{panel_id}'.",
+                "code": "not_found",
+            }, 404
+        return _invoke_panel_run_action(plugin_id, row, action, params)
+
+
 @api_ns_plugin_ui.route("plugins/<string:plugin_id>/media-panel-action")
 class PluginMediaPanelAction(Resource):
     @authenticate
@@ -329,13 +670,12 @@ class PluginMediaPanelAction(Resource):
                 "error": "JSON object body is required.",
                 "code": "invalid_request",
             }, 400
-        raw_action = data.get("action")
-        if not isinstance(raw_action, str) or not _ACTION_ID_RE.fullmatch(raw_action):
-            return {
-                "error": "action must be a valid action identifier.",
-                "code": "invalid_request",
-            }, 400
-        action = raw_action
+        action, params, err = _parse_action_and_params(data)
+        if err is not None or action is None:
+            return err or (
+                {"error": "Invalid action request.", "code": "invalid_request"},
+                400,
+            )
         raw_target = data.get("target")
         if not isinstance(raw_target, Mapping):
             return {
@@ -372,16 +712,6 @@ class PluginMediaPanelAction(Resource):
                     "code": "invalid_request",
                 }, 400
             entity = raw_entity.strip().lower()
-        raw_params = data.get("params")
-        if raw_params is None:
-            params: dict[str, Any] = {}
-        elif isinstance(raw_params, Mapping):
-            params = dict(raw_params)
-        else:
-            return {
-                "error": "params must be an object.",
-                "code": "invalid_request",
-            }, 400
 
         row = plugin_host.installation(plugin_id)
         panel = _media_panel_descriptor(plugin_id, row)
@@ -409,6 +739,10 @@ class PluginMediaPanelAction(Resource):
                 rt = host_ops.resolve_series_target(clean_target)
             elif target_media_type == "sports" and entity == "league":
                 rt = host_ops.resolve_sports_league_target(clean_target)
+            elif target_media_type == "sports_event":
+                rt = host_ops.resolve_media_target(
+                    {**clean_target, "media_type": "sports"}
+                )
             else:
                 rt = host_ops.resolve_media_target(clean_target)
         except HostCallError as exc:
@@ -416,45 +750,20 @@ class PluginMediaPanelAction(Resource):
             return {"error": exc.message, "code": exc.code or "invalid"}, status
 
         canonical_target: dict[str, Any] = {
-            "media_type": rt.media_type,
+            "media_type": (
+                "sports" if target_media_type == "sports_event" else rt.media_type
+            ),
             "id": rt.item_id,
             "arr_instance_id": rt.arr_instance_id,
         }
         if target_media_type == "sports" and entity == "league":
             canonical_target["entity"] = "league"
+        elif target_media_type == "sports_event":
+            canonical_target["entity"] = "event"
 
-        manifest = row.get("manifest") if isinstance(row, Mapping) else {}
-        perms = manifest.get("permissions") if isinstance(manifest, Mapping) else ()
-        allow_network = isinstance(perms, list) and "network" in perms
-
-        try:
-            ctx, cfg, secrets = plugin_host.optional_context_config(plugin_id)
-            call_secrets = (
-                plugin_host._secrets_for(ctx, cfg, secrets)
-                if ctx is not None and getattr(ctx, "page", _UNSET) is not None
-                else None
-            )
-            result = plugin_host.call_plugin(
-                plugin_id,
-                "run_action",
-                {
-                    "action": action,
-                    "target": canonical_target,
-                    "params": params,
-                    "config": cfg,
-                },
-                secrets=call_secrets or None,
-                heavy=False,
-                network=allow_network,
-                allow_video_path_from_params=False,
-                spillover_io=True,
-            )
-        except plugin_host.PluginHostError as exc:
-            return {
-                "error": exc.message,
-                "code": exc.code or "internal",
-            }, exc.status_code
-        return {"data": result}, 200
+        return _invoke_panel_run_action(
+            plugin_id, row, action, params, target=canonical_target
+        )
 
 
 @api_ns_plugin_ui.route("plugins/<string:plugin_id>/ui/<path:asset_path>")

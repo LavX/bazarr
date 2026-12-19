@@ -303,14 +303,15 @@ def test_media_panels_list_auth_validation_and_filtering(monkeypatch):
     client = _make_ui_client(monkeypatch)
     headers = {"X-API-KEY": _TEST_API_KEY}
 
-    assert MEDIA_PANEL_TYPES == frozenset({"movie", "series", "source", "sports"})
+    assert MEDIA_PANEL_TYPES == frozenset(
+        {"movie", "series", "episode", "source", "sports", "sports_event"}
+    )
     assert UI_MEDIA_TYPES == MEDIA_PANEL_TYPES
     assert client.get("/api/plugins/media-panels?media_type=movie").status_code == 401
     for bad_query in (
         "/api/plugins/media-panels",
         "/api/plugins/media-panels?media_type=invalid",
         "/api/plugins/media-panels?media_type=source_group",
-        "/api/plugins/media-panels?media_type=episode",
     ):
         bad_resp = client.get(bad_query, headers=headers)
         assert bad_resp.status_code == 400
@@ -362,7 +363,7 @@ def test_media_panels_list_auth_validation_and_filtering(monkeypatch):
                 "label": "Alpha",
                 "icon": "wand",
                 "url": "/api/plugins/alpha_ext/ui/panel/view.html",
-                "media_types": ["movie", "series"],
+                "media_types": ["movie", "episode", "series"],
                 "version": "1.2.3",
             },
             {
@@ -375,7 +376,14 @@ def test_media_panels_list_auth_validation_and_filtering(monkeypatch):
             },
         ]
     }
-    for valid_type in ("movie", "series", "sports", "source"):
+    for valid_type in (
+        "movie",
+        "series",
+        "episode",
+        "sports",
+        "sports_event",
+        "source",
+    ):
         check = client.get(
             f"/api/plugins/media-panels?media_type={valid_type}", headers=headers
         )
@@ -390,7 +398,8 @@ def test_media_panel_action_dispatch_and_validation(monkeypatch):
     client = _make_ui_client(monkeypatch)
     headers = {"X-API-KEY": _TEST_API_KEY}
     row = _media_panel_row(
-        "demo_panel", media_types=["movie", "series", "sports", "source"]
+        "demo_panel",
+        media_types=["movie", "series", "episode", "sports", "sports_event", "source"],
     )
     net_panel = _media_panel_row(
         "net_panel", media_types=["movie"], permissions=["network"]
@@ -428,8 +437,11 @@ def test_media_panel_action_dispatch_and_validation(monkeypatch):
         {"action": "run\n", "target": {"media_type": "movie", "id": 1}},
         {"action": "run", "target": "movie:1"},
         {"action": "run", "target": {"media_type": "bogus", "id": 1}},
-        {"action": "run", "target": {"media_type": "episode", "id": 1}},
         {"action": "run", "target": {"media_type": "source_group", "id": 1}},
+        {
+            "action": "run",
+            "target": {"media_type": "sports_event", "id": 1, "entity": "event"},
+        },
         {
             "action": "run",
             "target": {"media_type": "movie", "id": 1, "video_path": "/etc/passwd"},
@@ -622,6 +634,45 @@ def test_media_panel_action_dispatch_and_validation(monkeypatch):
     assert resolved_calls[-1][0] == "league"
     assert calls[-1]["params"]["target"]["entity"] == "league"
 
+    ok_episode = client.post(
+        "/api/plugins/demo_panel/media-panel-action",
+        json={
+            "action": "ep_inspect",
+            "target": {"media_type": "episode", "id": 44, "arr_instance_id": 1},
+        },
+        headers=headers,
+    )
+    assert ok_episode.status_code == 200
+    assert resolved_calls[-1] == (
+        "media",
+        {"media_type": "episode", "id": 44, "arr_instance_id": 1},
+    )
+    assert calls[-1]["params"]["target"] == {
+        "media_type": "episode",
+        "id": 44,
+        "arr_instance_id": 1,
+    }
+
+    ok_sports_event = client.post(
+        "/api/plugins/demo_panel/media-panel-action",
+        json={
+            "action": "match_info",
+            "target": {"media_type": "sports_event", "id": 55, "arr_instance_id": 3},
+        },
+        headers=headers,
+    )
+    assert ok_sports_event.status_code == 200
+    assert resolved_calls[-1] == (
+        "media",
+        {"media_type": "sports", "id": 55, "arr_instance_id": 3},
+    )
+    assert calls[-1]["params"]["target"] == {
+        "media_type": "sports",
+        "entity": "event",
+        "id": 55,
+        "arr_instance_id": 3,
+    }
+
     ok_net = client.post(
         "/api/plugins/net_panel/media-panel-action",
         json={"action": "fetch", "target": {"media_type": "movie", "id": 12}},
@@ -772,3 +823,275 @@ def test_spa_shell_sets_frame_src_self_csp(monkeypatch):
     with app.test_request_context("/"):
         resp = catch_all("")
     assert resp.headers["Content-Security-Policy"] == "frame-src 'self'"
+
+
+def test_ui_slots_and_panel_action_endpoints(monkeypatch):
+    client = _make_ui_client(monkeypatch)
+    headers = {"X-API-KEY": _TEST_API_KEY}
+
+    def _slot_row(
+        plugin_id: str,
+        *,
+        name: str = "Slot Plugin",
+        kind: str = "extension",
+        kind_api: str = "bazarr.extension.v1",
+        ui: dict,
+        files: dict | None = None,
+        enabled: bool = True,
+        state: str = "active",
+        version: str = "1.0.0",
+        permissions: list[str] | None = None,
+    ) -> dict:
+        default_files = {
+            "entry.py": _sha("pass"),
+            "ui/index.html": _sha("<html></html>"),
+            "ui/page.html": _sha("<html></html>"),
+            "ui/widget.html": _sha("<html></html>"),
+        }
+        return {
+            "provider_id": plugin_id,
+            "kind": kind,
+            "state": state,
+            "enabled": enabled,
+            "active_version": version,
+            "manifest": {
+                "schema_version": 2,
+                "id": plugin_id,
+                "name": name,
+                "version": version,
+                "kind": kind,
+                "kind_api": kind_api,
+                "permissions": list(permissions or ()),
+                "files": default_files if files is None else files,
+                "ui": ui,
+            },
+        }
+
+    rows = {
+        "zeta_ext": _slot_row(
+            "zeta_ext",
+            name="Zeta",
+            ui={
+                "entry": "ui/index.html",
+                "pages": [{"id": "z_page", "label": "Zeta", "icon": "globe"}],
+                "widgets": [
+                    {"id": "z_w", "label": "Zeta Widget", "size": "full", "height": 320}
+                ],
+            },
+            permissions=["network"],
+        ),
+        "alpha_ext": _slot_row(
+            "alpha_ext",
+            name="Alpha",
+            ui={
+                "pages": [
+                    {
+                        "id": "a_page",
+                        "label": "alpha",
+                        "entry": "ui/page.html",
+                        "full_bleed": True,
+                    },
+                    {"id": "missing", "label": "Missing", "entry": "ui/missing.html"},
+                ],
+                "widgets": [
+                    {"id": "a_w", "label": "Alpha Widget", "entry": "ui/widget.html"}
+                ],
+            },
+            version="2.0.0",
+        ),
+        "off_ext": _slot_row(
+            "off_ext",
+            enabled=False,
+            ui={
+                "pages": [{"id": "off", "label": "Off", "entry": "ui/page.html"}],
+                "widgets": [{"id": "off", "label": "Off", "entry": "ui/widget.html"}],
+            },
+        ),
+        "escape_ext": _slot_row(
+            "escape_ext",
+            ui={"pages": [{"id": "bad", "label": "Bad", "entry": "ui/../secret.html"}]},
+        ),
+        "tr_ext": _slot_row(
+            "tr_ext",
+            kind="translator",
+            kind_api="bazarr.translator.v1",
+            ui={"pages": [{"id": "dash", "label": "Dash", "entry": "ui/page.html"}]},
+        ),
+    }
+    monkeypatch.setattr(
+        "api.plugins.plugin_ui.plugin_host.load_installations", lambda: rows
+    )
+    monkeypatch.setattr(
+        "api.plugins.plugin_ui.plugin_host.installation", lambda pid: rows.get(pid)
+    )
+    monkeypatch.setattr(
+        "api.plugins.plugin_ui.is_installation_active_and_enabled",
+        lambda pid, r: bool(
+            r and r.get("state") == "active" and r.get("enabled", True)
+        ),
+    )
+
+    assert client.get("/api/plugins/ui-slots").status_code == 401
+    slots_resp = client.get("/api/plugins/ui-slots", headers=headers)
+    assert slots_resp.status_code == 200
+    assert slots_resp.get_json() == {
+        "pages": [
+            {
+                "plugin_id": "alpha_ext",
+                "plugin_name": "Alpha",
+                "version": "2.0.0",
+                "id": "a_page",
+                "label": "alpha",
+                "icon": "puzzle",
+                "full_bleed": True,
+                "url": "/api/plugins/alpha_ext/ui/page.html",
+            },
+            {
+                "plugin_id": "tr_ext",
+                "plugin_name": "Slot Plugin",
+                "version": "1.0.0",
+                "id": "dash",
+                "label": "Dash",
+                "icon": "puzzle",
+                "full_bleed": False,
+                "url": "/api/plugins/tr_ext/ui/page.html",
+            },
+            {
+                "plugin_id": "zeta_ext",
+                "plugin_name": "Zeta",
+                "version": "1.0.0",
+                "id": "z_page",
+                "label": "Zeta",
+                "icon": "globe",
+                "full_bleed": False,
+                "url": "/api/plugins/zeta_ext/ui/index.html",
+            },
+        ],
+        "widgets": [
+            {
+                "plugin_id": "alpha_ext",
+                "plugin_name": "Alpha",
+                "version": "2.0.0",
+                "id": "a_w",
+                "label": "Alpha Widget",
+                "size": "half",
+                "height": 240,
+                "url": "/api/plugins/alpha_ext/ui/widget.html",
+            },
+            {
+                "plugin_id": "zeta_ext",
+                "plugin_name": "Zeta",
+                "version": "1.0.0",
+                "id": "z_w",
+                "label": "Zeta Widget",
+                "size": "full",
+                "height": 320,
+                "url": "/api/plugins/zeta_ext/ui/index.html",
+            },
+        ],
+    }
+
+    assert (
+        client.post("/api/plugins/alpha_ext/panel-action", json={}).status_code == 401
+    )
+    assert (
+        client.post(
+            "/api/plugins/BAD-ID/panel-action", json={}, headers=headers
+        ).status_code
+        == 404
+    )
+    for bad_body in (
+        {
+            "panel_kind": "page",
+            "panel_id": "a_page",
+            "action": "run",
+            "target": {"media_type": "movie", "id": 1},
+        },
+        {"panel_kind": "page", "panel_id": "a_page", "action": "run", "extra": True},
+        {"panel_kind": "media", "panel_id": "a_page", "action": "run"},
+        {"panel_kind": "page", "panel_id": "constructor", "action": "run"},
+        {"panel_kind": "page", "panel_id": "Bad", "action": "run"},
+        {"panel_kind": "page", "panel_id": "a_page", "action": ""},
+        {"panel_kind": "page", "panel_id": "a_page", "action": "run", "params": []},
+    ):
+        resp = client.post(
+            "/api/plugins/alpha_ext/panel-action", json=bad_body, headers=headers
+        )
+        assert resp.status_code == 400, bad_body
+        assert resp.get_json()["code"] == "invalid_request"
+
+    for pid, body in (
+        ("alpha_ext", {"panel_kind": "page", "panel_id": "unknown", "action": "run"}),
+        (
+            "alpha_ext",
+            {"panel_kind": "dashboard_widget", "panel_id": "a_page", "action": "run"},
+        ),
+        ("off_ext", {"panel_kind": "page", "panel_id": "off", "action": "run"}),
+    ):
+        resp = client.post(
+            f"/api/plugins/{pid}/panel-action", json=body, headers=headers
+        )
+        assert resp.status_code == 404, (pid, body)
+
+    calls: list[dict] = []
+    monkeypatch.setattr(
+        "api.plugins.plugin_ui.plugin_host.optional_context_config",
+        lambda pid: (
+            SimpleNamespace(plugin_id=pid),
+            {"k": "v"},
+            {"tok": "secret-val"},  # pragma: allowlist secret
+        ),
+    )
+    monkeypatch.setattr(
+        "api.plugins.plugin_ui.plugin_host._secrets_for",
+        lambda _ctx, _cfg, sec: dict(sec),
+    )
+    monkeypatch.setattr(
+        "api.plugins.plugin_ui.plugin_host.call_plugin",
+        lambda pid, op, params, **kw: (
+            calls.append({"plugin_id": pid, "op": op, "params": params, "kwargs": kw})
+            or {"ok": True}
+        ),
+    )
+
+    unsupported = client.post(
+        "/api/plugins/tr_ext/panel-action",
+        json={"panel_kind": "page", "panel_id": "dash", "action": "refresh"},
+        headers=headers,
+    )
+    assert unsupported.status_code == 400
+    assert unsupported.get_json()["code"] == "invalid_request"
+    assert calls == []
+
+    ok_page = client.post(
+        "/api/plugins/alpha_ext/panel-action",
+        json={
+            "panel_kind": "page",
+            "panel_id": "a_page",
+            "action": "refresh",
+            "params": {"page": 2},
+        },
+        headers=headers,
+    )
+    assert ok_page.status_code == 200
+    assert ok_page.get_json() == {"data": {"ok": True}}
+    assert "target" not in calls[-1]["params"]
+    assert calls[-1]["params"] == {
+        "action": "refresh",
+        "params": {"page": 2},
+        "config": {"k": "v"},
+    }
+    assert calls[-1]["kwargs"]["network"] is False
+    assert calls[-1]["kwargs"]["allow_video_path_from_params"] is False
+    assert calls[-1]["kwargs"]["secrets"] == {
+        "tok": "secret-val"
+    }  # pragma: allowlist secret
+
+    ok_widget = client.post(
+        "/api/plugins/zeta_ext/panel-action",
+        json={"panel_kind": "dashboard_widget", "panel_id": "z_w", "action": "stats"},
+        headers=headers,
+    )
+    assert ok_widget.status_code == 200
+    assert "target" not in calls[-1]["params"]
+    assert calls[-1]["kwargs"]["network"] is True

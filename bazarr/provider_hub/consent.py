@@ -281,6 +281,7 @@ def install_summary(
 
 
 _UI_PANEL_KEYS = ("settings_panel", "media_panel")
+_EXTRA_MEDIA_PANEL_TYPES = frozenset({"episode", "sports_event"})
 
 
 def _declared_requirements(plugin: PluginManifest | None) -> set[str]:
@@ -298,7 +299,38 @@ def _declared_ui_panels(plugin: PluginManifest | None) -> set[str]:
     """Sandboxed UI panels declared by ``plugin``."""
     if plugin is None or not isinstance(plugin.ui, Mapping):
         return set()
-    return {key for key in _UI_PANEL_KEYS if isinstance(plugin.ui.get(key), Mapping)}
+    panels = {key for key in _UI_PANEL_KEYS if isinstance(plugin.ui.get(key), Mapping)}
+    media_panel = plugin.ui.get("media_panel")
+    if isinstance(media_panel, Mapping):
+        raw_types = media_panel.get("media_types")
+        if isinstance(raw_types, list):
+            for media_type in raw_types:
+                if (
+                    isinstance(media_type, str)
+                    and media_type in _EXTRA_MEDIA_PANEL_TYPES
+                ):
+                    panels.add(f"media_panel:{media_type}")
+    for raw_key, prefix in (("pages", "page"), ("widgets", "dashboard_widget")):
+        items = plugin.ui.get(raw_key)
+        if isinstance(items, list):
+            for item in items:
+                if isinstance(item, Mapping):
+                    slot_id = item.get("id")
+                    if isinstance(slot_id, str) and slot_id:
+                        panels.add(f"{prefix}:{slot_id}")
+    return panels
+
+
+def _format_ui_panel_token(token: str) -> str:
+    if token == "media_panel:episode":
+        return "episode detail panel"
+    if token == "media_panel:sports_event":
+        return "sports event detail panel"
+    if token.startswith("page:"):
+        return f"sidebar page ({token[len('page:') :]})"
+    if token.startswith("dashboard_widget:"):
+        return f"dashboard widget ({token[len('dashboard_widget:') :]})"
+    return token
 
 
 def update_delta(
@@ -449,7 +481,10 @@ def delta_text(delta: Mapping[str, Any]) -> str:
     if added.get("external_requirements"):
         parts.append("it requires " + ", ".join(added["external_requirements"]))
     if added.get("ui_panels"):
-        parts.append("it adds UI panels " + ", ".join(added["ui_panels"]))
+        parts.append(
+            "it adds UI panels "
+            + ", ".join(_format_ui_panel_token(item) for item in added["ui_panels"])
+        )
     if added["plugins"]:
         parts.append(
             "it installs "

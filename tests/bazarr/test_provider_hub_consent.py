@@ -1963,3 +1963,106 @@ def test_update_delta_requires_consent_for_added_ui_panels(world):
     assert delta_media["added"]["ui_panels"] == ["media_panel"]
     assert delta_media["digest"] != unchanged["digest"]
     assert "media_panel" in delta_text(delta_media)
+
+
+def test_update_delta_ui_panel_tokens_and_digest_compat(world):
+    from provider_hub.consent import delta_text
+
+    ui_files = {
+        "ui/index.html": "b" * 64,
+        "ui/page.html": "c" * 64,
+        "ui/widget.html": "d" * 64,
+    }
+    base = _plugin("addon", "1.0.0", files=ui_files)
+    legacy_one = _plugin(
+        "addon",
+        "1.1.0",
+        files=ui_files,
+        ui={
+            "entry": "ui/index.html",
+            "settings_panel": {"label": "Settings"},
+            "media_panel": {"label": "Inspector", "media_types": ["movie"]},
+        },
+    )
+    legacy_four = _plugin(
+        "addon",
+        "1.1.0",
+        files=ui_files,
+        ui={
+            "entry": "ui/index.html",
+            "settings_panel": {"label": "Settings"},
+            "media_panel": {
+                "label": "Inspector",
+                "media_types": ["movie", "series", "source", "sports"],
+            },
+        },
+    )
+    _update_world(world, base, legacy_one)
+    delta_one = _delta()
+    _update_world(world, base, legacy_four)
+    delta_four = _delta()
+    assert delta_one["added"]["ui_panels"] == ["media_panel", "settings_panel"]
+    assert delta_four["added"]["ui_panels"] == ["media_panel", "settings_panel"]
+    assert delta_four["digest"] == delta_one["digest"]
+
+    _update_world(world, legacy_one, legacy_four | {"version": "1.1.1"})
+    assert _delta()["needs_consent"] is False
+
+    with_extra_media = _plugin(
+        "addon",
+        "1.2.0",
+        files=ui_files,
+        ui={
+            "entry": "ui/index.html",
+            "settings_panel": {"label": "Settings"},
+            "media_panel": {
+                "label": "Inspector",
+                "media_types": [
+                    "movie",
+                    "series",
+                    "source",
+                    "sports",
+                    "episode",
+                    "sports_event",
+                ],
+            },
+        },
+    )
+    _update_world(world, legacy_four, with_extra_media)
+    delta_extra = _delta()
+    assert delta_extra["needs_consent"] is True
+    assert delta_extra["added"]["ui_panels"] == [
+        "media_panel:episode",
+        "media_panel:sports_event",
+    ]
+    extra_text = delta_text(delta_extra)
+    assert "episode detail panel" in extra_text
+    assert "sports event detail panel" in extra_text
+
+    with_slots = _plugin(
+        "addon",
+        "1.3.0",
+        files=ui_files,
+        ui={
+            "entry": "ui/index.html",
+            "settings_panel": {"label": "Settings"},
+            "media_panel": with_extra_media["ui"]["media_panel"],
+            "pages": [{"id": "board", "label": "Board", "entry": "ui/page.html"}],
+            "widgets": [{"id": "stats", "label": "Stats", "entry": "ui/widget.html"}],
+        },
+    )
+    _update_world(world, with_extra_media, with_slots)
+    delta_slots = _delta()
+    assert delta_slots["needs_consent"] is True
+    assert delta_slots["added"]["ui_panels"] == [
+        "dashboard_widget:stats",
+        "page:board",
+    ]
+    slots_text = delta_text(delta_slots)
+    assert "dashboard widget (stats)" in slots_text
+    assert "sidebar page (board)" in slots_text
+
+    _update_world(world, with_slots, with_slots | {"version": "1.3.1"})
+    still_same = _delta()
+    assert still_same["needs_consent"] is False
+    assert still_same["added"]["ui_panels"] == []
