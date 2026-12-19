@@ -92,6 +92,7 @@ DEP002 = [
     "ftfy",
     "msgpack",
     "numpy",
+    "pymediainfo",
     "pysrt",
     "python-anticaptcha",
     "setuptools",

@@ -770,3 +770,12 @@ def test_parse_video_metadata_reports_permission_denied_without_calling_know(
         video_analyzer.parse_video_metadata("/tmp/bad\x00name.mkv", 5, use_cache=False)
         is None
     )
+
+
+def test_knowit_initializes_with_installed_pymediainfo(monkeypatch):
+    """Guard against pymediainfo breaking knowit provider initialization."""
+    from knowit import api as knowit_api
+
+    monkeypatch.setattr(knowit_api, "available_providers", {})
+    knowit_api.initialize({})
+    assert "mediainfo" in knowit_api.available_providers
