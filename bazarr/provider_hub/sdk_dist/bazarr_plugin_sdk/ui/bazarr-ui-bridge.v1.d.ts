@@ -1,6 +1,6 @@
 export type PluginColorScheme = "dark" | "light";
 
-export type PluginPanelKind = "settings" | "media";
+export type PluginPanelKind = "settings" | "media" | "page" | "dashboard_widget";
 
 export type PluginToastKind = "info" | "success" | "warning" | "error";
 
@@ -11,7 +11,8 @@ export interface PluginTheme {
 }
 
 export interface PluginMediaTarget {
-  media_type: "movie" | "series" | "source" | "sports";
+  media_type: "movie" | "series" | "episode" | "source" | "sports" | "sports_event";
+  entity?: "league" | "event";
   id: number | string;
   arr_instance_id?: number | string | null;
   [key: string]: unknown;
@@ -30,6 +31,7 @@ export interface PluginInitState {
   configured: boolean;
   reason: string;
   panelKind: PluginPanelKind;
+  panelId: string | null;
   target: PluginMediaTarget | null;
   theme: PluginTheme;
   config: Record<string, unknown>;

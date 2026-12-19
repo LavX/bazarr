@@ -1281,10 +1281,89 @@
     },
     "ui": {
       "type": "object",
-      "required": [
-        "entry"
-      ],
+      "minProperties": 1,
       "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "media_panel"
+            ]
+          },
+          "then": {
+            "required": [
+              "entry"
+            ]
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "settings_panel"
+            ],
+            "properties": {
+              "settings_panel": {
+                "not": {
+                  "required": [
+                    "entry"
+                  ]
+                }
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "entry"
+            ]
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "pages"
+            ],
+            "properties": {
+              "pages": {
+                "contains": {
+                  "not": {
+                    "required": [
+                      "entry"
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "entry"
+            ]
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "widgets"
+            ],
+            "properties": {
+              "widgets": {
+                "contains": {
+                  "not": {
+                    "required": [
+                      "entry"
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "entry"
+            ]
+          }
+        }
+      ],
       "properties": {
         "entry": {
           "$ref": "#/$defs/uiHtmlEntry"
@@ -1330,13 +1409,127 @@
               "items": {
                 "type": "string",
                 "enum": [
+                  "episode",
                   "movie",
                   "series",
                   "source",
-                  "sports"
+                  "sports",
+                  "sports_event"
                 ]
               },
-              "description": "Supported mounted detail-page types: movie, series, source, and sports (sports currently mounts on the league view with entity 'league')."
+              "description": "Supported mounted media-panel types: movie, series, episode, source, sports (league view with entity 'league'), and sports_event (event row modal, delivered with canonical target media_type 'sports' and entity 'event')."
+            }
+          }
+        },
+        "pages": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 2,
+          "description": "Optional top-level sidebar pages hosted at /plugins/<plugin_id>/<id>.",
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "label"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_-]{0,31}$",
+                "not": {
+                  "enum": [
+                    "__proto__",
+                    "constructor",
+                    "prototype"
+                  ]
+                }
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 48,
+                "pattern": "\\S"
+              },
+              "entry": {
+                "$ref": "#/$defs/uiHtmlEntry"
+              },
+              "icon": {
+                "type": "string",
+                "enum": [
+                  "activity",
+                  "bolt",
+                  "chart",
+                  "clock",
+                  "file",
+                  "film",
+                  "folder",
+                  "globe",
+                  "list",
+                  "plug",
+                  "puzzle",
+                  "search",
+                  "sliders",
+                  "table",
+                  "tv",
+                  "wrench"
+                ],
+                "default": "puzzle"
+              },
+              "full_bleed": {
+                "type": "boolean",
+                "default": false
+              }
+            }
+          }
+        },
+        "widgets": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 2,
+          "description": "Optional dashboard widgets rendered in the Discover Plugins section.",
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "label"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_-]{0,31}$",
+                "not": {
+                  "enum": [
+                    "__proto__",
+                    "constructor",
+                    "prototype"
+                  ]
+                }
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 48,
+                "pattern": "\\S"
+              },
+              "entry": {
+                "$ref": "#/$defs/uiHtmlEntry"
+              },
+              "size": {
+                "type": "string",
+                "enum": [
+                  "full",
+                  "half"
+                ],
+                "default": "half"
+              },
+              "height": {
+                "type": "integer",
+                "minimum": 160,
+                "maximum": 480,
+                "default": 240
+              }
             }
           }
         }

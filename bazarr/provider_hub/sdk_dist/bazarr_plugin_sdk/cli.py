@@ -7,8 +7,10 @@ from __future__ import annotations
 
 import argparse
 import base64
+import getpass
 import hashlib
 import html
+import http.cookiejar
 import io
 import ipaddress
 import json
@@ -22,7 +24,7 @@ import urllib.parse
 import urllib.request
 import uuid
 import zipfile
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from email.message import Message
 from pathlib import Path
 from typing import IO, Any
@@ -76,6 +78,16 @@ API_KEY_HEADER = "X-API-KEY"
 CONSENT_PATH = "/api/plugins/installations/local/consent"
 INSTALL_PATH = "/api/plugins/installations/local"
 JOBS_PATH = "/api/system/jobs"
+SETTINGS_PATH = "/api/system/settings"
+ACCOUNT_PATH = "/api/system/account"
+ACCOUNT_CONFIRM_PATH = "/api/system/account/confirm"
+_SECURE_COOKIE_ATTR_RE = re.compile(r";\s*secure(?:\s*;|\s*$)", re.IGNORECASE)
+_CONFIRM_PASSWORD_GUIDANCE = (
+    "HTTP 403 (confirm_password): this Bazarr+ instance has form or basic login enabled. "
+    "Installing local plugins requires password confirmation rather than an API key alone. "
+    "Provide a password via --password-file, --password-stdin (with --yes), BAZARR_PASSWORD, "
+    "or an interactive TTY, upload the packed .zip in Plugin Hub, or target an instance without login enabled."
+)
 
 
 class CliError(Exception):
@@ -86,10 +98,24 @@ class CliError(Exception):
         self.fatal = fatal
 
 
+class _ConfirmPasswordRequired(CliError):
+    """Internal signal raised when the host returns HTTP 403 confirm_password."""
+
+    def __init__(self, message: str, *, auth_type: str | None = None) -> None:
+        super().__init__(message, fatal=True)
+        self.auth_type = auth_type
+
+
+def _sanitize_secrets(text: str, secrets: Iterable[str | None]) -> str:
+    tokens = sorted({item for item in secrets if item}, key=len, reverse=True)
+    cleaned = text
+    for token in tokens:
+        cleaned = cleaned.replace(token, "[REDACTED]")
+    return cleaned
+
+
 def _sanitize_secret(text: str, secret: str | None) -> str:
-    if secret:
-        return text.replace(secret, "[REDACTED]")
-    return text
+    return _sanitize_secrets(text, (secret,))
 
 
 def _derive_plugin_id(directory: Path) -> str:
@@ -1310,14 +1336,90 @@ class _AuthoritativeProxyHandler(urllib.request.ProxyHandler):
         return self.parent.open(req, timeout=req.timeout)
 
 
-def _build_opener(url: str) -> urllib.request.OpenerDirector:
+def _build_opener(
+    url: str,
+    *,
+    cookie_jar: http.cookiejar.CookieJar | None = None,
+) -> urllib.request.OpenerDirector:
     parsed = urllib.parse.urlsplit(url)
     if _is_loopback_host(parsed.hostname) or _matches_no_proxy(parsed.hostname, parsed.scheme, parsed.port):
         proxy_handler: urllib.request.ProxyHandler = urllib.request.ProxyHandler({})
     else:
         proxies = {k.lower(): v for k, v in urllib.request.getproxies().items() if k.lower() != "no" and v}
         proxy_handler = _AuthoritativeProxyHandler(proxies)
-    return urllib.request.build_opener(proxy_handler, _NoRedirectHandler())
+    handlers: list[urllib.request.BaseHandler] = [proxy_handler, _NoRedirectHandler()]
+    if cookie_jar is not None:
+        handlers.append(urllib.request.HTTPCookieProcessor(cookie_jar))
+    return urllib.request.build_opener(*handlers)
+
+
+class _AuthSession:
+    """In-memory authentication state for login-enabled Bazarr+ hosts.
+
+    Cookies and credentials stay strictly in memory and are cleared on exit.
+    Never calls action=logout because doing so revokes all browser sessions.
+    """
+
+    def __init__(
+        self,
+        base_url: str,
+        *,
+        api_key: str,
+        username: str | None = None,
+        password: str | None = None,
+        password_file: str | None = None,
+        allow_insecure_password: bool = False,
+        username_prompt_fn: Callable[[str], str] | None = None,
+        password_prompt_fn: Callable[[str], str] | None = None,
+    ) -> None:
+        self.base_url = base_url.strip().rstrip("/")
+        self.api_key = api_key
+        self.cookie_jar = http.cookiejar.CookieJar()
+        self.opener = _build_opener(self.base_url, cookie_jar=self.cookie_jar)
+        self.username = username
+        self.password = password
+        self.password_file = password_file
+        self.allow_insecure_password = allow_insecure_password
+        self.auth_type: str | None = None
+        self.basic_header: str | None = None
+        self.logged_in = False
+        self._username_prompt_fn = username_prompt_fn
+        self._password_prompt_fn = password_prompt_fn
+
+    def secrets(self) -> list[str]:
+        items: list[str] = []
+        if self.api_key:
+            items.append(self.api_key)
+        if self.password:
+            items.append(self.password)
+            items.append(urllib.parse.quote_plus(self.password))
+            items.append(urllib.parse.quote(self.password, safe=""))
+        env_pw = os.environ.get("BAZARR_PASSWORD")
+        if env_pw:
+            trimmed_env = env_pw.rstrip("\r\n")
+            if trimmed_env:
+                items.append(trimmed_env)
+                items.append(urllib.parse.quote_plus(trimmed_env))
+                items.append(urllib.parse.quote(trimmed_env, safe=""))
+        if self.basic_header:
+            items.append(self.basic_header)
+            if self.basic_header.startswith("Basic "):
+                items.append(self.basic_header[6:])
+        for cookie in self.cookie_jar:
+            if cookie.value:
+                items.append(cookie.value)
+                items.append(urllib.parse.quote_plus(cookie.value))
+        return [item for item in items if item]
+
+    def clear_password(self) -> None:
+        self.password = None
+        self.basic_header = None
+
+    def clear(self) -> None:
+        self.password = None
+        self.basic_header = None
+        self.logged_in = False
+        self.cookie_jar.clear()
 
 
 def _encode_multipart(
@@ -1344,6 +1446,53 @@ def _encode_multipart(
     return b"".join(chunks), f"multipart/form-data; boundary={boundary}"
 
 
+def _http_request(
+    opener: urllib.request.OpenerDirector,
+    method: str,
+    url: str,
+    *,
+    api_key: str,
+    body: bytes | None = None,
+    content_type: str | None = None,
+    timeout: float = HTTP_TIMEOUT_SECONDS,
+    secrets: Iterable[str | None] = (),
+    unredirected_headers: dict[str, str] | None = None,
+) -> tuple[int, Message, str]:
+    headers = {API_KEY_HEADER: api_key, "Accept": "application/json"}
+    if content_type is not None:
+        headers["Content-Type"] = content_type
+    request = urllib.request.Request(url, data=body, headers=headers, method=method)
+    if unredirected_headers:
+        for hname, hval in unredirected_headers.items():
+            request.add_unredirected_header(hname, hval)
+    all_secrets = (api_key, *secrets)
+    try:
+        with opener.open(request, timeout=timeout) as response:
+            status = int(response.status)
+            resp_headers = response.headers
+            raw = response.read().decode("utf-8", errors="replace")
+            return status, resp_headers, raw
+    except CliError as exc:
+        raise CliError(_sanitize_secrets(str(exc), all_secrets), fatal=exc.fatal) from None
+    except urllib.error.HTTPError as exc:
+        raw_err = ""
+        resp_headers = exc.headers if exc.headers is not None else Message()
+        try:
+            raw_err = exc.read().decode("utf-8", errors="replace")
+        except Exception:
+            raw_err = str(exc.reason or "")
+        finally:
+            try:
+                exc.close()
+            except Exception:
+                pass
+        return int(exc.code), resp_headers, raw_err
+    except urllib.error.URLError as exc:
+        raise CliError(_sanitize_secrets(f"request failed for {method} {url}: {exc.reason}", all_secrets)) from None
+    except OSError as exc:
+        raise CliError(_sanitize_secrets(f"request failed for {method} {url}: {exc}", all_secrets)) from None
+
+
 def _http_json(
     opener: urllib.request.OpenerDirector,
     method: str,
@@ -1353,51 +1502,236 @@ def _http_json(
     body: bytes | None = None,
     content_type: str | None = None,
     timeout: float = HTTP_TIMEOUT_SECONDS,
+    secrets: Iterable[str | None] = (),
+    unredirected_headers: dict[str, str] | None = None,
 ) -> tuple[int, Any]:
-    headers = {API_KEY_HEADER: api_key, "Accept": "application/json"}
-    if content_type is not None:
-        headers["Content-Type"] = content_type
-    request = urllib.request.Request(url, data=body, headers=headers, method=method)
-    try:
-        with opener.open(request, timeout=timeout) as response:
-            status = int(response.status)
-            raw = response.read().decode("utf-8", errors="replace")
-    except CliError as exc:
-        raise CliError(_sanitize_secret(str(exc), api_key), fatal=exc.fatal) from None
-    except urllib.error.HTTPError as exc:
-        raw_err = ""
-        try:
-            raw_err = exc.read().decode("utf-8", errors="replace").strip()
-        except Exception:
-            pass
-        if exc.code == 403 and raw_err:
+    all_secrets = (api_key, *secrets)
+    status, _headers, raw = _http_request(
+        opener,
+        method,
+        url,
+        api_key=api_key,
+        body=body,
+        content_type=content_type,
+        timeout=timeout,
+        secrets=all_secrets,
+        unredirected_headers=unredirected_headers,
+    )
+    if status >= 400:
+        stripped = raw.strip()
+        if status == 403 and stripped:
             try:
-                err_payload = json.loads(raw_err)
+                err_payload = json.loads(stripped)
             except json.JSONDecodeError:
                 err_payload = None
             if isinstance(err_payload, dict) and err_payload.get("code") == "confirm_password":
-                raise CliError(
-                    "HTTP 403 (confirm_password): this Bazarr+ instance has form or basic login enabled. "
-                    "Installing local plugins requires a signed-in browser session with recent password "
-                    "confirmation rather than an API key alone. Upload the packed .zip in Plugin Hub, "
-                    "or target an instance without login enabled.",
-                    fatal=True,
-                ) from None
-        detail = _sanitize_secret(raw_err or str(exc.reason), api_key)
-        raise CliError(f"HTTP {exc.code} from {method} {url}: {detail}") from None
-    except urllib.error.URLError as exc:
-        detail = _sanitize_secret(str(exc.reason), api_key)
-        raise CliError(f"request failed for {method} {url}: {detail}") from None
-    except OSError as exc:
-        detail = _sanitize_secret(str(exc), api_key)
-        raise CliError(f"request failed for {method} {url}: {detail}") from None
+                raw_auth_type = err_payload.get("auth_type")
+                auth_type = raw_auth_type.strip().lower() if isinstance(raw_auth_type, str) else None
+                raise _ConfirmPasswordRequired(_CONFIRM_PASSWORD_GUIDANCE, auth_type=auth_type) from None
+        detail = stripped or f"HTTP {status}"
+        raise CliError(_sanitize_secrets(f"HTTP {status} from {method} {url}: {detail}", all_secrets)) from None
 
     if not raw.strip():
         return status, {}
     try:
         return status, json.loads(raw)
     except json.JSONDecodeError as exc:
-        raise CliError(f"invalid JSON response from {method} {url}: {_sanitize_secret(str(exc), api_key)}") from None
+        raise CliError(_sanitize_secrets(f"invalid JSON response from {method} {url}: {exc}", all_secrets)) from None
+
+
+def _read_password_file(path_str: str) -> str:
+    path = Path(os.path.expanduser(path_str))
+    try:
+        raw = path.read_text(encoding="utf-8")
+    except UnicodeDecodeError:
+        raise CliError(f"password file is not valid UTF-8: {path_str}", fatal=True) from None
+    except OSError as exc:
+        raise CliError(f"could not read password file {path_str}: {exc}", fatal=True) from None
+    password = raw.rstrip("\r\n")
+    if not password:
+        raise CliError(f"password file is empty: {path_str}", fatal=True)
+    return password
+
+
+def _check_secure_cookie(session: _AuthSession, headers: Message, step: str) -> None:
+    parsed = urllib.parse.urlsplit(session.base_url)
+    if parsed.scheme != "http":
+        return
+    set_cookies = headers.get_all("Set-Cookie") or []
+    has_secure_attr = any(_SECURE_COOKIE_ATTR_RE.search(header) for header in set_cookies)
+    if has_secure_attr or len(session.cookie_jar) == 0:
+        session.clear_password()
+        raise CliError(
+            f"Bazarr+ returned a Secure session cookie or no cookie was retained after {step} over http://. "
+            "Connect over https:// or set auth.cookie_secure to auto in Bazarr+ settings.",
+            fatal=True,
+        )
+
+
+def _raise_account_error(session: _AuthSession, step: str, status: int, headers: Message, raw: str) -> None:
+    active_secrets = session.secrets()
+    detail = raw.strip() or f"HTTP {status}"
+    if status == 429:
+        retry_after = headers.get("Retry-After")
+        suffix = f" (Retry-After: {retry_after.strip()})" if retry_after and retry_after.strip() else ""
+        message = _sanitize_secrets(f"Bazarr+ {step} rate limited (HTTP 429){suffix}: {detail}", active_secrets)
+    elif status in (401, 403):
+        message = _sanitize_secrets(f"Bazarr+ {step} failed (HTTP {status}): {detail}", active_secrets)
+    else:
+        message = _sanitize_secrets(f"Bazarr+ {step} failed unexpectedly (HTTP {status}): {detail}", active_secrets)
+    session.clear_password()
+    raise CliError(message, fatal=True)
+
+
+def _post_account_form(
+    session: _AuthSession,
+    path: str,
+    form_fields: Sequence[tuple[str, str]],
+    *,
+    include_basic: bool = False,
+) -> tuple[int, Message, str]:
+    body = urllib.parse.urlencode(form_fields).encode("utf-8")
+    unredirected = {"Authorization": session.basic_header} if (include_basic and session.basic_header) else None
+    return _http_request(
+        session.opener,
+        "POST",
+        f"{session.base_url}{path}",
+        api_key=session.api_key,
+        body=body,
+        content_type="application/x-www-form-urlencoded",
+        secrets=session.secrets(),
+        unredirected_headers=unredirected,
+    )
+
+
+def _authenticate_and_confirm(session: _AuthSession, auth_type_hint: str | None) -> None:
+    """Authenticate (form only) and confirm password in memory after 403 confirm_password."""
+    auth_type = auth_type_hint if auth_type_hint in ("form", "basic") else session.auth_type
+    if auth_type not in ("form", "basic") or not session.username:
+        try:
+            _, settings_payload = _http_json(
+                session.opener,
+                "GET",
+                f"{session.base_url}{SETTINGS_PATH}",
+                api_key=session.api_key,
+                secrets=session.secrets(),
+            )
+        except CliError:
+            settings_payload = None
+        if isinstance(settings_payload, dict):
+            auth_cfg = settings_payload.get("auth")
+            if isinstance(auth_cfg, dict):
+                if auth_type not in ("form", "basic"):
+                    raw_type = auth_cfg.get("type")
+                    if isinstance(raw_type, str) and raw_type.strip().lower() in ("form", "basic"):
+                        auth_type = raw_type.strip().lower()
+                if not session.username:
+                    raw_user = auth_cfg.get("username")
+                    if isinstance(raw_user, str) and raw_user.strip():
+                        session.username = raw_user.strip()
+
+    if auth_type not in ("form", "basic"):
+        session.clear_password()
+        raise CliError(_CONFIRM_PASSWORD_GUIDANCE, fatal=True)
+    session.auth_type = auth_type
+
+    parsed = urllib.parse.urlsplit(session.base_url)
+    if parsed.scheme == "http" and not _is_loopback_host(parsed.hostname) and not session.allow_insecure_password:
+        session.clear_password()
+        raise CliError(
+            "refusing to transmit a login password over non-loopback http://; "
+            "use https:// or pass --allow-insecure-password",
+            fatal=True,
+        )
+
+    if not session.username:
+        if sys.stdin.isatty() or session._username_prompt_fn is not None:
+            prompter = session._username_prompt_fn or input
+            try:
+                entered_user = prompter("Bazarr username: ").strip()
+            except EOFError:
+                entered_user = ""
+            if not entered_user:
+                session.clear_password()
+                raise CliError("Bazarr username must not be empty", fatal=True)
+            session.username = entered_user
+        else:
+            session.clear_password()
+            raise CliError(
+                "HTTP 403 (confirm_password): Bazarr username is required for password confirmation. "
+                "Pass --username, set BAZARR_USERNAME, run in an interactive TTY, "
+                "or upload the packed .zip in Plugin Hub.",
+                fatal=True,
+            )
+
+    if auth_type == "basic" and ":" in session.username:
+        session.clear_password()
+        raise CliError("HTTP Basic authentication username cannot contain ':'", fatal=True)
+
+    # Resolve password lazily (re-reading --password-file on each refresh).
+    if session.password_file is not None:
+        session.password = _read_password_file(session.password_file)
+    elif session.password is None:
+        env_pw = os.environ.get("BAZARR_PASSWORD")
+        if env_pw is not None:
+            trimmed = env_pw.rstrip("\r\n")
+            if not trimmed:
+                raise CliError("BAZARR_PASSWORD must not be empty", fatal=True)
+            session.password = trimmed
+        elif sys.stdin.isatty() or session._password_prompt_fn is not None:
+            pw_prompter = session._password_prompt_fn or getpass.getpass
+            try:
+                entered_pw = pw_prompter("Bazarr password: ").rstrip("\r\n")
+            except EOFError:
+                entered_pw = ""
+            if not entered_pw:
+                raise CliError("Bazarr password must not be empty", fatal=True)
+            session.password = entered_pw
+        else:
+            raise CliError(_CONFIRM_PASSWORD_GUIDANCE, fatal=True)
+
+    username = session.username
+    password = session.password
+    assert username is not None and password is not None
+
+    confirm_fields = [("username", username), ("password", password)]
+    if auth_type == "form":
+        login_fields = [("action", "login"), ("username", username), ("password", password)]
+        if session.logged_in:
+            status, headers, raw = _post_account_form(session, ACCOUNT_CONFIRM_PATH, confirm_fields)
+            if status == 401:
+                session.logged_in = False
+                l_status, l_headers, l_raw = _post_account_form(session, ACCOUNT_PATH, login_fields)
+                if l_status >= 400:
+                    _raise_account_error(session, "login", l_status, l_headers, l_raw)
+                _check_secure_cookie(session, l_headers, "login")
+                c_status, c_headers, c_raw = _post_account_form(session, ACCOUNT_CONFIRM_PATH, confirm_fields)
+                if c_status >= 400:
+                    _raise_account_error(session, "password confirmation", c_status, c_headers, c_raw)
+                _check_secure_cookie(session, c_headers, "password confirmation")
+            elif status >= 400:
+                _raise_account_error(session, "password confirmation", status, headers, raw)
+            else:
+                _check_secure_cookie(session, headers, "password confirmation")
+        else:
+            l_status, l_headers, l_raw = _post_account_form(session, ACCOUNT_PATH, login_fields)
+            if l_status >= 400:
+                _raise_account_error(session, "login", l_status, l_headers, l_raw)
+            _check_secure_cookie(session, l_headers, "login")
+            c_status, c_headers, c_raw = _post_account_form(session, ACCOUNT_CONFIRM_PATH, confirm_fields)
+            if c_status >= 400:
+                _raise_account_error(session, "password confirmation", c_status, c_headers, c_raw)
+            _check_secure_cookie(session, c_headers, "password confirmation")
+        session.logged_in = True
+    else:
+        token = base64.b64encode(f"{username}:{password}".encode("utf-8")).decode("ascii")
+        session.basic_header = f"Basic {token}"
+        c_status, c_headers, c_raw = _post_account_form(
+            session, ACCOUNT_CONFIRM_PATH, confirm_fields, include_basic=True
+        )
+        if c_status >= 400:
+            _raise_account_error(session, "password confirmation", c_status, c_headers, c_raw)
+        _check_secure_cookie(session, c_headers, "password confirmation")
 
 
 def _print_consent_summary(summary: dict[str, Any]) -> None:
@@ -1484,6 +1818,11 @@ def install_package(
     prompt_fn: Callable[[str], str] | None = None,
     sleep_fn: Callable[[float], None] = time.sleep,
     snapshot_out: dict[str, tuple[int, int, str]] | None = None,
+    username: str | None = None,
+    password: str | None = None,
+    password_file: str | None = None,
+    allow_insecure_password: bool = False,
+    auth_session: _AuthSession | None = None,
 ) -> dict[str, Any]:
     """Pack (if directory), inspect consent, upload, and poll install completion."""
     if not api_key or not api_key.strip():
@@ -1519,70 +1858,129 @@ def install_package(
         if temp_dir is not None:
             temp_dir.cleanup()
 
-    opener = _build_opener(base)
-    consent_body, consent_ct = _encode_multipart([], [("package", package_name, "application/zip", zip_bytes)])
-    _, summary = _http_json(
-        opener,
-        "POST",
-        f"{base}{CONSENT_PATH}",
-        api_key=api_key,
-        body=consent_body,
-        content_type=consent_ct,
-    )
-    if not isinstance(summary, dict):
-        raise CliError("unexpected consent response from Bazarr+")
-    _print_consent_summary(summary)
+    owned_session: _AuthSession | None = None
+    if auth_session is None:
+        owned_session = _AuthSession(
+            base,
+            api_key=api_key,
+            username=username,
+            password=password,
+            password_file=password_file,
+            allow_insecure_password=allow_insecure_password,
+        )
+        session = owned_session
+    else:
+        session = auth_session
 
-    if not yes:
-        prompter = input if prompt_fn is None else prompt_fn
+    try:
+        opener = session.opener
+        consent_body, consent_ct = _encode_multipart([], [("package", package_name, "application/zip", zip_bytes)])
+        _, summary = _http_json(
+            opener,
+            "POST",
+            f"{base}{CONSENT_PATH}",
+            api_key=api_key,
+            body=consent_body,
+            content_type=consent_ct,
+            secrets=session.secrets(),
+        )
+        if not isinstance(summary, dict):
+            raise CliError("unexpected consent response from Bazarr+")
+        _print_consent_summary(summary)
+
+        if not yes:
+            prompter = input if prompt_fn is None else prompt_fn
+            try:
+                answer = prompter("Proceed with install? [y/N]: ").strip().lower()
+            except EOFError:
+                answer = ""
+            if answer not in ("y", "yes"):
+                raise CliError("install aborted")
+
+        fields: list[tuple[str, str]] = []
+        digest = summary.get("digest")
+        if isinstance(digest, str) and digest:
+            fields.append(("consent", digest))
+        if replace:
+            fields.append(("replace", "true"))
+
+        install_body, install_ct = _encode_multipart(fields, [("package", package_name, "application/zip", zip_bytes)])
+        basic_hdr = (
+            {"Authorization": session.basic_header} if (session.auth_type == "basic" and session.basic_header) else None
+        )
         try:
-            answer = prompter("Proceed with install? [y/N]: ").strip().lower()
-        except EOFError:
-            answer = ""
-        if answer not in ("y", "yes"):
-            raise CliError("install aborted")
-
-    fields: list[tuple[str, str]] = []
-    digest = summary.get("digest")
-    if isinstance(digest, str) and digest:
-        fields.append(("consent", digest))
-    if replace:
-        fields.append(("replace", "true"))
-
-    install_body, install_ct = _encode_multipart(fields, [("package", package_name, "application/zip", zip_bytes)])
-    status, install_resp = _http_json(
-        opener,
-        "POST",
-        f"{base}{INSTALL_PATH}",
-        api_key=api_key,
-        body=install_body,
-        content_type=install_ct,
-    )
-    job_id = install_resp.get("job_id") if isinstance(install_resp, dict) else None
-    if job_id is None:
-        if status in (200, 201, 202):
-            print("installed")
-            return {"status": "completed", "response": install_resp}
-        raise CliError("Bazarr+ did not return a job_id for the local install")
-
-    print(f"queued install job {job_id}")
-    deadline = time.monotonic() + max(timeout, 0.1)
-    poll_url = f"{base}{JOBS_PATH}?id={urllib.parse.quote(str(job_id))}"
-    while True:
-        _, jobs_payload = _http_json(opener, "GET", poll_url, api_key=api_key)
-        job = _extract_job(jobs_payload, job_id)
-        if job is not None:
-            job_status = str(job.get("status") or "").lower()
-            if job_status in TERMINAL_JOB_STATUSES:
-                if job_status in SUCCESS_JOB_STATUSES:
-                    print(f"install job {job_id} completed")
-                    return job
-                raise CliError(
-                    f"install job {job_id} {job_status}: {_sanitize_secret(_format_job_error(job), api_key)}"
+            status, install_resp = _http_json(
+                opener,
+                "POST",
+                f"{base}{INSTALL_PATH}",
+                api_key=api_key,
+                body=install_body,
+                content_type=install_ct,
+                secrets=session.secrets(),
+                unredirected_headers=basic_hdr,
+            )
+        except _ConfirmPasswordRequired as exc:
+            _authenticate_and_confirm(session, exc.auth_type)
+            retry_basic_hdr = (
+                {"Authorization": session.basic_header}
+                if (session.auth_type == "basic" and session.basic_header)
+                else None
+            )
+            try:
+                status, install_resp = _http_json(
+                    opener,
+                    "POST",
+                    f"{base}{INSTALL_PATH}",
+                    api_key=api_key,
+                    body=install_body,
+                    content_type=install_ct,
+                    secrets=session.secrets(),
+                    unredirected_headers=retry_basic_hdr,
                 )
-        if time.monotonic() >= deadline:
-            raise CliError(f"timed out waiting for install job {job_id}")
-        sleep_fn(max(poll_interval, 0.01))
+            except _ConfirmPasswordRequired as retry_exc:
+                active = session.secrets()
+                session.clear_password()
+                raise CliError(
+                    _sanitize_secrets(
+                        f"HTTP 403 (confirm_password) persisted after password confirmation. {retry_exc}",
+                        active,
+                    ),
+                    fatal=True,
+                ) from None
+
+        job_id = install_resp.get("job_id") if isinstance(install_resp, dict) else None
+        if job_id is None:
+            if status in (200, 201, 202):
+                print("installed")
+                return {"status": "completed", "response": install_resp}
+            raise CliError("Bazarr+ did not return a job_id for the local install")
+
+        print(f"queued install job {job_id}")
+        deadline = time.monotonic() + max(timeout, 0.1)
+        poll_url = f"{base}{JOBS_PATH}?id={urllib.parse.quote(str(job_id))}"
+        while True:
+            _, jobs_payload = _http_json(opener, "GET", poll_url, api_key=api_key, secrets=session.secrets())
+            job = _extract_job(jobs_payload, job_id)
+            if job is not None:
+                job_status = str(job.get("status") or "").lower()
+                if job_status in TERMINAL_JOB_STATUSES:
+                    if job_status in SUCCESS_JOB_STATUSES:
+                        print(f"install job {job_id} completed")
+                        return job
+                    raise CliError(
+                        f"install job {job_id} {job_status}: "
+                        f"{_sanitize_secrets(_format_job_error(job), session.secrets())}"
+                    )
+            if time.monotonic() >= deadline:
+                raise CliError(f"timed out waiting for install job {job_id}")
+            sleep_fn(max(poll_interval, 0.01))
+    except CliError as exc:
+        raise CliError(_sanitize_secrets(str(exc), session.secrets()), fatal=exc.fatal) from None
+    except ManifestValidationError as exc:
+        raise ManifestValidationError(_sanitize_secrets(str(exc), session.secrets())) from None
+    finally:
+        if owned_session is not None:
+            owned_session.clear()
 
 
 def _resolve_api_key(args: argparse.Namespace) -> str:
@@ -1602,14 +2000,21 @@ def _resolve_api_key(args: argparse.Namespace) -> str:
         path = Path(os.path.expanduser(str(key_file)))
         try:
             key = path.read_text(encoding="utf-8").strip()
+        except UnicodeDecodeError:
+            raise CliError(f"API key file is not valid UTF-8: {key_file}", fatal=True) from None
         except OSError as exc:
-            raise CliError(f"could not read API key file {key_file}: {exc}") from None
+            raise CliError(f"could not read API key file {key_file}: {exc}", fatal=True) from None
         if not key:
             raise CliError(f"API key file is empty: {key_file}")
     elif from_stdin:
         if not bool(getattr(args, "yes", False)):
             raise CliError("--api-key-stdin cannot be combined with interactive prompts; pass --yes")
-        key = sys.stdin.read().strip()
+        try:
+            key = sys.stdin.read().strip()
+        except UnicodeDecodeError:
+            raise CliError("API key on stdin is not valid UTF-8", fatal=True) from None
+        except OSError as exc:
+            raise CliError(f"could not read API key from stdin: {exc}", fatal=True) from None
         if not key:
             raise CliError("no API key provided on stdin")
     else:
@@ -1620,19 +2025,69 @@ def _resolve_api_key(args: argparse.Namespace) -> str:
     return key
 
 
+def _resolve_auth_options(args: argparse.Namespace) -> tuple[str | None, str | None, str | None, bool]:
+    raw_user = getattr(args, "username", None)
+    if raw_user is not None:
+        username = str(raw_user).strip()
+        if not username:
+            raise CliError("--username must not be empty")
+    else:
+        env_user = os.environ.get("BAZARR_USERNAME", "").strip()
+        username = env_user or None
+
+    pw_file = getattr(args, "password_file", None)
+    if pw_file is not None and not str(pw_file).strip():
+        raise CliError("--password-file must not be empty")
+    pw_stdin = bool(getattr(args, "password_stdin", False))
+    api_key_stdin = bool(getattr(args, "api_key_stdin", False))
+    if pw_stdin and api_key_stdin:
+        raise CliError("--password-stdin cannot be combined with --api-key-stdin")
+    if pw_stdin and not bool(getattr(args, "yes", False)):
+        raise CliError("--password-stdin cannot be combined with interactive prompts; pass --yes")
+    password: str | None = None
+    if pw_stdin:
+        try:
+            password = sys.stdin.read().rstrip("\r\n")
+        except UnicodeDecodeError:
+            raise CliError("password on stdin is not valid UTF-8", fatal=True) from None
+        except OSError as exc:
+            raise CliError(f"could not read password from stdin: {exc}", fatal=True) from None
+        if not password:
+            raise CliError("no password provided on stdin")
+    allow_insecure = bool(getattr(args, "allow_insecure_password", False))
+    return username, password, (str(pw_file) if pw_file is not None else None), allow_insecure
+
+
 def cmd_install(args: argparse.Namespace) -> int:
+    username, password, password_file, allow_insecure = _resolve_auth_options(args)
     api_key = _resolve_api_key(args)
-    install_package(
-        args.target,
-        url=args.url,
+    session = _AuthSession(
+        args.url,
         api_key=api_key,
-        yes=bool(args.yes),
-        replace=bool(args.replace),
-        update_hashes=bool(args.update_hashes),
-        wheels_dir=args.wheels_dir,
-        timeout=float(args.timeout),
-        poll_interval=float(args.poll_interval),
+        username=username,
+        password=password,
+        password_file=password_file,
+        allow_insecure_password=allow_insecure,
     )
+    try:
+        install_package(
+            args.target,
+            url=args.url,
+            api_key=api_key,
+            yes=bool(args.yes),
+            replace=bool(args.replace),
+            update_hashes=bool(args.update_hashes),
+            wheels_dir=args.wheels_dir,
+            timeout=float(args.timeout),
+            poll_interval=float(args.poll_interval),
+            auth_session=session,
+        )
+    except CliError as exc:
+        raise CliError(_sanitize_secrets(str(exc), session.secrets()), fatal=exc.fatal) from None
+    except ManifestValidationError as exc:
+        raise ManifestValidationError(_sanitize_secrets(str(exc), session.secrets())) from None
+    finally:
+        session.clear()
     return 0
 
 
@@ -1687,6 +2142,11 @@ def watch_and_install(
     monotonic_fn: Callable[[], float] = time.monotonic,
     max_backoff: float = 30.0,
     poll_interval: float = 0.5,
+    username: str | None = None,
+    password: str | None = None,
+    password_file: str | None = None,
+    allow_insecure_password: bool = False,
+    auth_session: _AuthSession | None = None,
 ) -> int:
     """Poll plugin files for changes and run pack + install --replace on each change."""
     if not api_key or not api_key.strip():
@@ -1695,6 +2155,20 @@ def watch_and_install(
     wdir = Path(wheels_dir).resolve() if wheels_dir is not None else None
     find_manifest_path(root)
     poll_step = max(interval, 0.05)
+
+    owned_session: _AuthSession | None = None
+    if auth_session is None:
+        owned_session = _AuthSession(
+            url,
+            api_key=api_key,
+            username=username,
+            password=password,
+            password_file=password_file,
+            allow_insecure_password=allow_insecure_password,
+        )
+        session = owned_session
+    else:
+        session = auth_session
 
     def _deploy(reason: str) -> tuple[bool, dict[str, tuple[int, int, str]] | None]:
         print(f"dev: {reason}; packing and installing with --replace")
@@ -1711,111 +2185,135 @@ def watch_and_install(
                 wheels_dir=wdir,
                 poll_interval=poll_interval,
                 snapshot_out=packaged_snapshot,
+                auth_session=session,
             )
             return True, (packaged_snapshot or pre_snapshot)
         except CliError as exc:
             if exc.fatal:
                 raise
-            print(f"error: {_sanitize_secret(str(exc), api_key)}", file=sys.stderr)
+            print(f"error: {_sanitize_secrets(str(exc), session.secrets())}", file=sys.stderr)
             return False, (packaged_snapshot or pre_snapshot)
         except ManifestValidationError as exc:
-            print(f"error: {_sanitize_secret(str(exc), api_key)}", file=sys.stderr)
+            print(f"error: {_sanitize_secrets(str(exc), session.secrets())}", file=sys.stderr)
             return False, (packaged_snapshot or pre_snapshot)
 
     try:
-        initial_ok, initial_snapshot = _deploy("initial sync")
-    except CliError as exc:
-        print(f"error: {_sanitize_secret(str(exc), api_key)}", file=sys.stderr)
-        return 1
+        try:
+            initial_ok, initial_snapshot = _deploy("initial sync")
+        except CliError as exc:
+            print(f"error: {_sanitize_secrets(str(exc), session.secrets())}", file=sys.stderr)
+            return 1
 
-    if max_polls == 0:
-        return 0 if initial_ok else 1
+        if max_polls == 0:
+            return 0 if initial_ok else 1
 
-    last_success_snapshot = initial_snapshot if initial_ok else None
-    last_attempted_snapshot = initial_snapshot
-    consecutive_failures = 0 if initial_ok else 1
-    snapshot_failed = not initial_ok and initial_snapshot is None
-    next_retry_at: float | None = None
-    if not initial_ok:
-        delay = _backoff_delay(poll_step, consecutive_failures, max_backoff)
-        next_retry_at = monotonic_fn() + delay
-        print(f"dev: retrying in {delay:.1f}s (or sooner on file change)", file=sys.stderr)
+        last_success_snapshot = initial_snapshot if initial_ok else None
+        last_attempted_snapshot = initial_snapshot
+        consecutive_failures = 0 if initial_ok else 1
+        snapshot_failed = not initial_ok and initial_snapshot is None
+        next_retry_at: float | None = None
+        if not initial_ok:
+            delay = _backoff_delay(poll_step, consecutive_failures, max_backoff)
+            next_retry_at = monotonic_fn() + delay
+            print(f"dev: retrying in {delay:.1f}s (or sooner on file change)", file=sys.stderr)
 
-    polls = 0
-    try:
-        while max_polls is None or polls < max_polls:
-            sleep_fn(poll_step)
-            polls += 1
-            now = monotonic_fn()
-            if snapshot_failed and next_retry_at is not None and now < next_retry_at:
-                continue
-            try:
-                current = _snapshot_plugin_dir(root, wdir)
-            except (ManifestValidationError, OSError) as exc:
-                consecutive_failures += 1
-                delay = _backoff_delay(poll_step, consecutive_failures, max_backoff)
-                next_retry_at = now + delay
-                snapshot_failed = True
-                print(f"error: {exc} (retrying in {delay:.1f}s)", file=sys.stderr)
-                continue
-            snapshot_failed = False
+        polls = 0
+        try:
+            while max_polls is None or polls < max_polls:
+                sleep_fn(poll_step)
+                polls += 1
+                now = monotonic_fn()
+                if snapshot_failed and next_retry_at is not None and now < next_retry_at:
+                    continue
+                try:
+                    current = _snapshot_plugin_dir(root, wdir)
+                except (ManifestValidationError, OSError) as exc:
+                    consecutive_failures += 1
+                    delay = _backoff_delay(poll_step, consecutive_failures, max_backoff)
+                    next_retry_at = now + delay
+                    snapshot_failed = True
+                    print(f"error: {exc} (retrying in {delay:.1f}s)", file=sys.stderr)
+                    continue
+                snapshot_failed = False
 
-            needs_deploy = last_success_snapshot is None or current != last_success_snapshot
-            if not needs_deploy:
-                last_attempted_snapshot = current
-                consecutive_failures = 0
-                next_retry_at = None
-                continue
+                needs_deploy = last_success_snapshot is None or current != last_success_snapshot
+                if not needs_deploy:
+                    last_attempted_snapshot = current
+                    consecutive_failures = 0
+                    next_retry_at = None
+                    continue
 
-            changed_since_attempt = last_attempted_snapshot is None or current != last_attempted_snapshot
-            reason: str | None = None
-            if changed_since_attempt:
-                base_snap = last_attempted_snapshot or last_success_snapshot or {}
-                changed = sorted(key for key in set(current) | set(base_snap) if current.get(key) != base_snap.get(key))
-                label = ", ".join(changed[:4])
-                if len(changed) > 4:
-                    label += f" (+{len(changed) - 4} more)"
-                reason = f"change detected ({label})" if label else "change detected"
-                consecutive_failures = 0
-            elif next_retry_at is not None and now >= next_retry_at:
-                reason = "retrying failed sync"
+                changed_since_attempt = last_attempted_snapshot is None or current != last_attempted_snapshot
+                reason: str | None = None
+                if changed_since_attempt:
+                    base_snap = last_attempted_snapshot or last_success_snapshot or {}
+                    changed = sorted(
+                        key for key in set(current) | set(base_snap) if current.get(key) != base_snap.get(key)
+                    )
+                    label = ", ".join(changed[:4])
+                    if len(changed) > 4:
+                        label += f" (+{len(changed) - 4} more)"
+                    reason = f"change detected ({label})" if label else "change detected"
+                    consecutive_failures = 0
+                elif next_retry_at is not None and now >= next_retry_at:
+                    reason = "retrying failed sync"
 
-            if reason is None:
-                continue
+                if reason is None:
+                    continue
 
-            try:
-                ok, packaged_snapshot = _deploy(reason)
-            except CliError as exc:
-                print(f"error: {_sanitize_secret(str(exc), api_key)}", file=sys.stderr)
-                return 1
+                try:
+                    ok, packaged_snapshot = _deploy(reason)
+                except CliError as exc:
+                    print(f"error: {_sanitize_secrets(str(exc), session.secrets())}", file=sys.stderr)
+                    return 1
 
-            recorded_snapshot = packaged_snapshot if packaged_snapshot is not None else current
-            last_attempted_snapshot = recorded_snapshot
-            if ok:
-                last_success_snapshot = recorded_snapshot
-                consecutive_failures = 0
-                next_retry_at = None
-            else:
-                consecutive_failures += 1
-                delay = _backoff_delay(poll_step, consecutive_failures, max_backoff)
-                next_retry_at = monotonic_fn() + delay
-                print(f"dev: retrying in {delay:.1f}s (or sooner on file change)", file=sys.stderr)
-    except KeyboardInterrupt:
-        print("dev: stopped")
-    return 0
+                recorded_snapshot = packaged_snapshot if packaged_snapshot is not None else current
+                last_attempted_snapshot = recorded_snapshot
+                if ok:
+                    last_success_snapshot = recorded_snapshot
+                    consecutive_failures = 0
+                    next_retry_at = None
+                else:
+                    consecutive_failures += 1
+                    delay = _backoff_delay(poll_step, consecutive_failures, max_backoff)
+                    next_retry_at = monotonic_fn() + delay
+                    print(f"dev: retrying in {delay:.1f}s (or sooner on file change)", file=sys.stderr)
+        except KeyboardInterrupt:
+            print("dev: stopped")
+        return 0
+    finally:
+        if owned_session is not None:
+            owned_session.clear()
 
 
 def cmd_dev(args: argparse.Namespace) -> int:
+    username, password, password_file, allow_insecure = _resolve_auth_options(args)
     api_key = _resolve_api_key(args)
-    return watch_and_install(
-        args.directory,
-        url=args.url,
+    session = _AuthSession(
+        args.url,
         api_key=api_key,
-        yes=bool(args.yes),
-        interval=float(args.interval),
-        wheels_dir=args.wheels_dir,
-        max_polls=0 if args.once else None,
+        username=username,
+        password=password,
+        password_file=password_file,
+        allow_insecure_password=allow_insecure,
     )
+    try:
+        return watch_and_install(
+            args.directory,
+            url=args.url,
+            api_key=api_key,
+            yes=bool(args.yes),
+            interval=float(args.interval),
+            wheels_dir=args.wheels_dir,
+            max_polls=0 if args.once else None,
+            auth_session=session,
+        )
+    except CliError as exc:
+        raise CliError(_sanitize_secrets(str(exc), session.secrets()), fatal=exc.fatal) from None
+    except ManifestValidationError as exc:
+        raise ManifestValidationError(_sanitize_secrets(str(exc), session.secrets())) from None
+    finally:
+        session.clear()
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -1878,6 +2376,31 @@ def build_parser() -> argparse.ArgumentParser:
             help="Bazarr+ API key (discouraged: visible in process list; prefer BAZARR_API_KEY, --api-key-file, or --api-key-stdin)",
         )
 
+    def _add_auth_options(cmd: argparse.ArgumentParser) -> None:
+        cmd.add_argument(
+            "--username",
+            help="Bazarr+ login username when password confirmation is required (or set BAZARR_USERNAME)",
+        )
+        pw_group = cmd.add_mutually_exclusive_group()
+        pw_group.add_argument(
+            "--password-file",
+            metavar="PATH",
+            help=(
+                "read Bazarr+ login password from file when required "
+                "(strips only trailing CR/LF; re-read on refresh; or set BAZARR_PASSWORD)"
+            ),
+        )
+        pw_group.add_argument(
+            "--password-stdin",
+            action="store_true",
+            help="read Bazarr+ login password from stdin (requires --yes; cannot be combined with --api-key-stdin)",
+        )
+        cmd.add_argument(
+            "--allow-insecure-password",
+            action="store_true",
+            help="allow transmitting the login password over non-loopback http:// URLs",
+        )
+
     p_install = sub.add_parser(
         "install",
         help="install a local plugin directory or zip into Bazarr+ (reads BAZARR_API_KEY by default)",
@@ -1885,6 +2408,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_install.add_argument("target", help="plugin directory or .zip package")
     p_install.add_argument("--url", required=True, help="Bazarr+ base URL (e.g. http://127.0.0.1:6767)")
     _add_api_key_options(p_install)
+    _add_auth_options(p_install)
     p_install.add_argument("--yes", action="store_true", help="skip interactive consent prompt")
     p_install.add_argument("--replace", action="store_true", help="replace an existing installation")
     p_install.add_argument("--update-hashes", action="store_true", help="refresh hashes before packing a directory")
@@ -1900,6 +2424,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_dev.add_argument("directory", nargs="?", default=".", help="plugin directory (default: .)")
     p_dev.add_argument("--url", required=True, help="Bazarr+ base URL")
     _add_api_key_options(p_dev)
+    _add_auth_options(p_dev)
     p_dev.add_argument("--yes", action="store_true", help="skip interactive consent prompt")
     p_dev.add_argument("--interval", type=float, default=1.0, help="poll interval in seconds")
     p_dev.add_argument("--wheels-dir", help="directory of locked .whl files to bundle under wheels/")
@@ -1920,7 +2445,16 @@ def main(argv: Sequence[str] | None = None) -> int:
             or getattr(args, "api_key", None)
             or os.environ.get("BAZARR_API_KEY", "")
         )
-        print(f"error: {_sanitize_secret(str(exc), api_key)}", file=sys.stderr)
+        env_pw = os.environ.get("BAZARR_PASSWORD", "")
+        trimmed_env_pw = env_pw.rstrip("\r\n")
+        fallback_secrets = (
+            api_key,
+            env_pw,
+            trimmed_env_pw,
+            urllib.parse.quote_plus(trimmed_env_pw) if trimmed_env_pw else "",
+            urllib.parse.quote(trimmed_env_pw, safe="") if trimmed_env_pw else "",
+        )
+        print(f"error: {_sanitize_secrets(str(exc), fallback_secrets)}", file=sys.stderr)
         return 1
     except KeyboardInterrupt:
         return 130

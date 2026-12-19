@@ -105,6 +105,8 @@
     }
   }
 
+  const VALID_PANEL_KINDS = new Set(["settings", "media", "page", "dashboard_widget"]);
+
   function normalizeInit(msg) {
     const pluginId = typeof msg.pluginId === "string" ? msg.pluginId : "";
     return {
@@ -119,7 +121,11 @@
       available: Boolean(msg.available),
       configured: Boolean(msg.configured),
       reason: typeof msg.reason === "string" ? msg.reason : "",
-      panelKind: msg.panelKind === "media" ? "media" : "settings",
+      panelKind:
+        typeof msg.panelKind === "string" && VALID_PANEL_KINDS.has(msg.panelKind)
+          ? msg.panelKind
+          : "settings",
+      panelId: typeof msg.panelId === "string" && msg.panelId ? msg.panelId : null,
       target: isPlainObject(msg.target) ? Object.assign({}, msg.target) : null,
       theme: normalizeTheme(msg.theme),
       config: isPlainObject(msg.config) ? Object.assign({}, msg.config) : {},
@@ -307,6 +313,9 @@
         },
         get panelKind() {
           return state.panelKind;
+        },
+        get panelId() {
+          return state.panelId;
         },
         get target() {
           return state.target ? Object.assign({}, state.target) : null;

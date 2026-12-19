@@ -149,11 +149,41 @@ BACKEND_HOST_FIELD_KEYS = frozenset({"model", "price_input_per_million", "price_
 SECRET_FLAG_TYPES = frozenset({"text", "secret", "key_list"})
 HOST_CAPABILITY_PREFIX = "host."
 
-UI_KEYS = frozenset({"entry", "media_panel", "settings_panel"})
+UI_KEYS = frozenset({"entry", "media_panel", "settings_panel", "pages", "widgets"})
 UI_MEDIA_PANEL_KEYS = frozenset({"label", "icon", "media_types"})
 UI_SETTINGS_PANEL_KEYS = frozenset({"entry", "label", "full_bleed"})
-UI_MEDIA_TYPES = frozenset({"movie", "series", "source", "sports"})
+UI_MEDIA_TYPES = frozenset({"movie", "series", "episode", "source", "sports", "sports_event"})
 UI_ICON_RE = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
+UI_SLOT_ID_RE = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
+UI_SLOT_LABEL_MAX = 48
+UI_MAX_PAGES = 2
+UI_MAX_WIDGETS = 2
+UI_ICON_ALLOWLIST = frozenset(
+    {
+        "puzzle",
+        "plug",
+        "wrench",
+        "sliders",
+        "bolt",
+        "clock",
+        "list",
+        "table",
+        "chart",
+        "activity",
+        "file",
+        "folder",
+        "search",
+        "globe",
+        "film",
+        "tv",
+    }
+)
+UI_PAGE_KEYS = frozenset({"id", "label", "entry", "icon", "full_bleed"})
+UI_WIDGET_KEYS = frozenset({"id", "label", "entry", "size", "height"})
+UI_WIDGET_SIZES = frozenset({"half", "full"})
+UI_WIDGET_HEIGHT_MIN = 160
+UI_WIDGET_HEIGHT_MAX = 480
+UI_WIDGET_HEIGHT_DEFAULT = 240
 
 SUPPORTED_PROVIDER_MEDIA = frozenset({"movie", "episode"})
 SUPPORTED_CONFIG_TYPES = frozenset({"string", "boolean", "number", "integer"})
@@ -1865,7 +1895,9 @@ def _validate_ui_html_entry(
     ignore_hashes: bool,
 ) -> str:
     entry = _text(raw_value, field)
-    if entry.startswith("/") or "\\" in entry or "\x00" in entry:
+    if entry.startswith("/") or "\\" in entry or "\x00" in entry or entry != entry.strip():
+        raise ManifestValidationError(f"unsafe {field} path: {entry}")
+    if any(part in ("", ".", "..") for part in entry.split("/")):
         raise ManifestValidationError(f"unsafe {field} path: {entry}")
     parsed = PurePosixPath(entry)
     if any(part in ("", ".", "..") for part in parsed.parts):
@@ -1885,6 +1917,43 @@ def _validate_ui_html_entry(
     return entry_posix
 
 
+def _validate_ui_slot_id(raw_value: Any, field: str, seen: set[str]) -> str:
+    if not isinstance(raw_value, str) or not raw_value:
+        raise ManifestValidationError(f"{field} must be a non-empty slot identifier")
+    if raw_value in RESERVED_OPTION_SLOTS:
+        raise ManifestValidationError(f"{field} cannot use reserved name {raw_value!r}")
+    if UI_SLOT_ID_RE.fullmatch(raw_value) is None:
+        raise ManifestValidationError(f"{field} entry {raw_value!r} must match {UI_SLOT_ID_RE.pattern}")
+    if raw_value in seen:
+        raise ManifestValidationError(f"{field} duplicates slot id {raw_value!r}")
+    seen.add(raw_value)
+    return raw_value
+
+
+def _validate_ui_slot_label(raw_value: Any, field: str) -> str:
+    if not isinstance(raw_value, str):
+        raise ManifestValidationError(f"{field} must be a non-empty string")
+    label = raw_value.strip()
+    if not label or len(label) > UI_SLOT_LABEL_MAX:
+        raise ManifestValidationError(f"{field} must be 1 to {UI_SLOT_LABEL_MAX} non-whitespace characters")
+    return label
+
+
+def _resolve_ui_slot_entry(
+    raw_entry: Any,
+    field: str,
+    default_entry: str | None,
+    raw_files: Any,
+    *,
+    ignore_hashes: bool,
+) -> str:
+    if raw_entry is not None:
+        return _validate_ui_html_entry(raw_entry, field, raw_files, ignore_hashes=ignore_hashes)
+    if default_entry is not None:
+        return default_entry
+    raise ManifestValidationError(f"{field} is required when ui.entry is omitted")
+
+
 def _validate_ui(manifest: Mapping[str, Any], *, ignore_hashes: bool) -> dict[str, Any] | None:
     raw = manifest.get("ui")
     if raw is None:
@@ -1895,10 +1964,15 @@ def _validate_ui(manifest: Mapping[str, Any], *, ignore_hashes: bool) -> dict[st
     if unknown:
         raise ManifestValidationError(f"ui contains unsupported keys: {', '.join(unknown)}")
     raw_files = manifest.get("files")
-    entry_posix = _validate_ui_html_entry(raw.get("entry"), "ui.entry", raw_files, ignore_hashes=ignore_hashes)
-    result: dict[str, Any] = {"entry": entry_posix}
+    result: dict[str, Any] = {}
+    entry_posix: str | None = None
+    if raw.get("entry") is not None:
+        entry_posix = _validate_ui_html_entry(raw.get("entry"), "ui.entry", raw_files, ignore_hashes=ignore_hashes)
+        result["entry"] = entry_posix
     panel = raw.get("media_panel")
     if panel is not None:
+        if entry_posix is None:
+            raise ManifestValidationError("ui.entry is required when ui.media_panel is declared")
         if not isinstance(panel, dict):
             raise ManifestValidationError("ui.media_panel must be an object")
         unknown_p = sorted(str(key) for key in panel if key not in UI_MEDIA_PANEL_KEYS)
@@ -1909,7 +1983,7 @@ def _validate_ui(manifest: Mapping[str, Any], *, ignore_hashes: bool) -> dict[st
         if icon_raw is None:
             icon = "puzzle"
         else:
-            if not isinstance(icon_raw, str) or not UI_ICON_RE.match(icon_raw):
+            if not isinstance(icon_raw, str) or UI_ICON_RE.fullmatch(icon_raw) is None:
                 raise ManifestValidationError("ui.media_panel.icon must be a lowercase icon identifier")
             icon = icon_raw
         media_types = _string_list(panel.get("media_types"), "ui.media_panel.media_types")
@@ -1932,15 +2006,12 @@ def _validate_ui(manifest: Mapping[str, Any], *, ignore_hashes: bool) -> dict[st
         unknown_sp = sorted(str(key) for key in settings_panel if key not in UI_SETTINGS_PANEL_KEYS)
         if unknown_sp:
             raise ManifestValidationError(f"ui.settings_panel contains unsupported keys: {', '.join(unknown_sp)}")
-        sp_entry = (
-            _validate_ui_html_entry(
-                settings_panel.get("entry"),
-                "ui.settings_panel.entry",
-                raw_files,
-                ignore_hashes=ignore_hashes,
-            )
-            if settings_panel.get("entry") is not None
-            else entry_posix
+        sp_entry = _resolve_ui_slot_entry(
+            settings_panel.get("entry"),
+            "ui.settings_panel.entry",
+            entry_posix,
+            raw_files,
+            ignore_hashes=ignore_hashes,
         )
         sp_label = (
             _text(settings_panel.get("label"), "ui.settings_panel.label")
@@ -1954,6 +2025,104 @@ def _validate_ui(manifest: Mapping[str, Any], *, ignore_hashes: bool) -> dict[st
         if sp_label is not None:
             sp_out["label"] = sp_label
         result["settings_panel"] = sp_out
+    pages = raw.get("pages")
+    if pages is not None:
+        if not isinstance(pages, list) or not (1 <= len(pages) <= UI_MAX_PAGES):
+            raise ManifestValidationError(f"ui.pages must be a list of 1 to {UI_MAX_PAGES} items")
+        seen_page_ids: set[str] = set()
+        parsed_pages: list[dict[str, Any]] = []
+        for idx, item in enumerate(pages):
+            if not isinstance(item, dict):
+                raise ManifestValidationError(f"ui.pages[{idx}] must be an object")
+            unknown_pg = sorted(str(key) for key in item if key not in UI_PAGE_KEYS)
+            if unknown_pg:
+                raise ManifestValidationError(f"ui.pages[{idx}] contains unsupported keys: {', '.join(unknown_pg)}")
+            pid = _validate_ui_slot_id(item.get("id"), f"ui.pages[{idx}].id", seen_page_ids)
+            plabel = _validate_ui_slot_label(item.get("label"), f"ui.pages[{idx}].label")
+            pentry = _resolve_ui_slot_entry(
+                item.get("entry"),
+                f"ui.pages[{idx}].entry",
+                entry_posix,
+                raw_files,
+                ignore_hashes=ignore_hashes,
+            )
+            picon_raw = item.get("icon")
+            if picon_raw is None:
+                picon = "puzzle"
+            else:
+                if not isinstance(picon_raw, str) or picon_raw not in UI_ICON_ALLOWLIST:
+                    raise ManifestValidationError(
+                        f"ui.pages[{idx}].icon must be one of: {', '.join(sorted(UI_ICON_ALLOWLIST))}"
+                    )
+                picon = picon_raw
+            pfull_bleed = item.get("full_bleed", False)
+            if not isinstance(pfull_bleed, bool):
+                raise ManifestValidationError(f"ui.pages[{idx}].full_bleed must be a boolean")
+            parsed_pages.append(
+                {
+                    "id": pid,
+                    "label": plabel,
+                    "entry": pentry,
+                    "icon": picon,
+                    "full_bleed": pfull_bleed,
+                }
+            )
+        result["pages"] = parsed_pages
+    widgets = raw.get("widgets")
+    if widgets is not None:
+        if not isinstance(widgets, list) or not (1 <= len(widgets) <= UI_MAX_WIDGETS):
+            raise ManifestValidationError(f"ui.widgets must be a list of 1 to {UI_MAX_WIDGETS} items")
+        seen_widget_ids: set[str] = set()
+        parsed_widgets: list[dict[str, Any]] = []
+        for idx, item in enumerate(widgets):
+            if not isinstance(item, dict):
+                raise ManifestValidationError(f"ui.widgets[{idx}] must be an object")
+            unknown_wg = sorted(str(key) for key in item if key not in UI_WIDGET_KEYS)
+            if unknown_wg:
+                raise ManifestValidationError(f"ui.widgets[{idx}] contains unsupported keys: {', '.join(unknown_wg)}")
+            wid = _validate_ui_slot_id(item.get("id"), f"ui.widgets[{idx}].id", seen_widget_ids)
+            wlabel = _validate_ui_slot_label(item.get("label"), f"ui.widgets[{idx}].label")
+            wentry = _resolve_ui_slot_entry(
+                item.get("entry"),
+                f"ui.widgets[{idx}].entry",
+                entry_posix,
+                raw_files,
+                ignore_hashes=ignore_hashes,
+            )
+            wsize_raw = item.get("size")
+            if wsize_raw is None:
+                wsize = "half"
+            else:
+                if not isinstance(wsize_raw, str) or wsize_raw not in UI_WIDGET_SIZES:
+                    raise ManifestValidationError(
+                        f"ui.widgets[{idx}].size must be one of: {', '.join(sorted(UI_WIDGET_SIZES))}"
+                    )
+                wsize = wsize_raw
+            if "height" in item:
+                wheight = item["height"]
+                if (
+                    isinstance(wheight, bool)
+                    or not isinstance(wheight, int)
+                    or not (UI_WIDGET_HEIGHT_MIN <= wheight <= UI_WIDGET_HEIGHT_MAX)
+                ):
+                    raise ManifestValidationError(
+                        f"ui.widgets[{idx}].height must be an integer between "
+                        f"{UI_WIDGET_HEIGHT_MIN} and {UI_WIDGET_HEIGHT_MAX}"
+                    )
+            else:
+                wheight = UI_WIDGET_HEIGHT_DEFAULT
+            parsed_widgets.append(
+                {
+                    "id": wid,
+                    "label": wlabel,
+                    "entry": wentry,
+                    "size": wsize,
+                    "height": wheight,
+                }
+            )
+        result["widgets"] = parsed_widgets
+    if not result:
+        raise ManifestValidationError("ui.entry is required when no UI slot declares an entry")
     return result
 
 
@@ -3639,8 +3808,35 @@ def generate_plugin_json_schema() -> dict[str, Any]:
             },
             "ui": {
                 "type": "object",
-                "required": ["entry"],
+                "minProperties": 1,
                 "additionalProperties": False,
+                "allOf": [
+                    {
+                        "if": {"required": ["media_panel"]},
+                        "then": {"required": ["entry"]},
+                    },
+                    {
+                        "if": {
+                            "required": ["settings_panel"],
+                            "properties": {"settings_panel": {"not": {"required": ["entry"]}}},
+                        },
+                        "then": {"required": ["entry"]},
+                    },
+                    {
+                        "if": {
+                            "required": ["pages"],
+                            "properties": {"pages": {"contains": {"not": {"required": ["entry"]}}}},
+                        },
+                        "then": {"required": ["entry"]},
+                    },
+                    {
+                        "if": {
+                            "required": ["widgets"],
+                            "properties": {"widgets": {"contains": {"not": {"required": ["entry"]}}}},
+                        },
+                        "then": {"required": ["entry"]},
+                    },
+                ],
                 "properties": {
                     "entry": {"$ref": "#/$defs/uiHtmlEntry"},
                     "settings_panel": {
@@ -3676,9 +3872,77 @@ def generate_plugin_json_schema() -> dict[str, Any]:
                                 "uniqueItems": True,
                                 "items": {"type": "string", "enum": sorted(UI_MEDIA_TYPES)},
                                 "description": (
-                                    "Supported mounted detail-page types: movie, series, source, and sports "
-                                    "(sports currently mounts on the league view with entity 'league')."
+                                    "Supported mounted media-panel types: movie, series, episode, source, sports "
+                                    "(league view with entity 'league'), and sports_event (event row modal, delivered "
+                                    "with canonical target media_type 'sports' and entity 'event')."
                                 ),
+                            },
+                        },
+                    },
+                    "pages": {
+                        "type": "array",
+                        "minItems": 1,
+                        "maxItems": UI_MAX_PAGES,
+                        "description": "Optional top-level sidebar pages hosted at /plugins/<plugin_id>/<id>.",
+                        "items": {
+                            "type": "object",
+                            "required": ["id", "label"],
+                            "additionalProperties": False,
+                            "properties": {
+                                "id": {
+                                    "type": "string",
+                                    "pattern": UI_SLOT_ID_RE.pattern,
+                                    "not": {"enum": sorted(RESERVED_OPTION_SLOTS)},
+                                },
+                                "label": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": UI_SLOT_LABEL_MAX,
+                                    "pattern": "\\S",
+                                },
+                                "entry": {"$ref": "#/$defs/uiHtmlEntry"},
+                                "icon": {
+                                    "type": "string",
+                                    "enum": sorted(UI_ICON_ALLOWLIST),
+                                    "default": "puzzle",
+                                },
+                                "full_bleed": {"type": "boolean", "default": False},
+                            },
+                        },
+                    },
+                    "widgets": {
+                        "type": "array",
+                        "minItems": 1,
+                        "maxItems": UI_MAX_WIDGETS,
+                        "description": "Optional dashboard widgets rendered in the Discover Plugins section.",
+                        "items": {
+                            "type": "object",
+                            "required": ["id", "label"],
+                            "additionalProperties": False,
+                            "properties": {
+                                "id": {
+                                    "type": "string",
+                                    "pattern": UI_SLOT_ID_RE.pattern,
+                                    "not": {"enum": sorted(RESERVED_OPTION_SLOTS)},
+                                },
+                                "label": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": UI_SLOT_LABEL_MAX,
+                                    "pattern": "\\S",
+                                },
+                                "entry": {"$ref": "#/$defs/uiHtmlEntry"},
+                                "size": {
+                                    "type": "string",
+                                    "enum": sorted(UI_WIDGET_SIZES),
+                                    "default": "half",
+                                },
+                                "height": {
+                                    "type": "integer",
+                                    "minimum": UI_WIDGET_HEIGHT_MIN,
+                                    "maximum": UI_WIDGET_HEIGHT_MAX,
+                                    "default": UI_WIDGET_HEIGHT_DEFAULT,
+                                },
                             },
                         },
                     },
@@ -3823,8 +4087,22 @@ __all__ = [
     "SUBTITLE_PROVIDER",
     "TRANSCRIBER",
     "TRANSLATOR",
+    "UI_ICON_ALLOWLIST",
+    "UI_ICON_RE",
     "UI_KEYS",
+    "UI_MAX_PAGES",
+    "UI_MAX_WIDGETS",
+    "UI_MEDIA_PANEL_KEYS",
     "UI_MEDIA_TYPES",
+    "UI_PAGE_KEYS",
+    "UI_SETTINGS_PANEL_KEYS",
+    "UI_SLOT_ID_RE",
+    "UI_SLOT_LABEL_MAX",
+    "UI_WIDGET_HEIGHT_DEFAULT",
+    "UI_WIDGET_HEIGHT_MAX",
+    "UI_WIDGET_HEIGHT_MIN",
+    "UI_WIDGET_KEYS",
+    "UI_WIDGET_SIZES",
     "ValidatedManifest",
     "WHEELS_DIR",
     "WORKFLOW",
