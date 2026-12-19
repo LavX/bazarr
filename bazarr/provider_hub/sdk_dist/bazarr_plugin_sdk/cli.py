@@ -1219,7 +1219,7 @@ def cmd_schema(args: argparse.Namespace) -> int:
 
 
 def _is_loopback_host(hostname: str | None) -> bool:
-    if not hostname:
+    if not hostname or "%" in hostname:
         return False
     lower = hostname.strip().lower().rstrip(".")
     if lower in ("localhost", "localhost.localdomain"):
@@ -1235,12 +1235,12 @@ _AddrInfo = tuple[int, int, int, str, tuple[Any, ...]]
 
 def _resolve_verified_loopback(hostname: str | None, port: int | None = None) -> tuple[_AddrInfo, ...] | None:
     """Resolve loopback target once and return verified socket addresses, or None if not loopback."""
-    if not hostname:
+    if not hostname or "%" in hostname:
         return None
     lower = hostname.strip().lower().rstrip(".")
     target_port = port if port is not None else 80
     try:
-        literal = ipaddress.ip_address(lower.split("%", 1)[0])
+        literal = ipaddress.ip_address(lower)
     except ValueError:
         literal = None
     if literal is not None:
@@ -1260,10 +1260,10 @@ def _resolve_verified_loopback(hostname: str | None, port: int | None = None) ->
     verified: list[_AddrInfo] = []
     for info in infos:
         addr = info[4][0]
-        if not isinstance(addr, str):
+        if not isinstance(addr, str) or "%" in addr:
             return None
         try:
-            ip = ipaddress.ip_address(addr.split("%", 1)[0])
+            ip = ipaddress.ip_address(addr)
         except ValueError:
             return None
         if not ip.is_loopback:
@@ -1278,18 +1278,28 @@ def _is_verified_loopback_host(hostname: str | None, port: int | None = None) ->
 
 
 class _LoopbackPinnedHTTPHandler(urllib.request.HTTPHandler):
-    """Connect http://localhost directly to pre-verified loopback addresses without a second DNS lookup."""
+    """Connect http:// directly to pre-verified loopback addresses without re-resolving or redirecting."""
 
-    def __init__(self, expected_host: str, pinned_infos: tuple[_AddrInfo, ...]) -> None:
+    def __init__(self, expected_host: str, expected_port: int, pinned_infos: tuple[_AddrInfo, ...]) -> None:
         super().__init__()
         self._expected_host = expected_host.strip().lower().rstrip(".")
+        self._expected_port = expected_port
         self._pinned_infos = pinned_infos
 
     def http_open(self, req: urllib.request.Request) -> Any:
-        parsed = urllib.parse.urlsplit(req.full_url)
+        try:
+            parsed = urllib.parse.urlsplit(req.full_url)
+            req_port = _effective_port(parsed.scheme, parsed.port)
+        except ValueError:
+            raise CliError("refusing HTTP request to malformed destination", fatal=True) from None
         req_host = (parsed.hostname or "").strip().lower().rstrip(".")
-        if req_host != self._expected_host:
-            return super().http_open(req)
+        if (
+            "%" in parsed.netloc
+            or parsed.scheme.lower() != "http"
+            or req_host != self._expected_host
+            or req_port != self._expected_port
+        ):
+            raise CliError("refusing HTTP request to unpinned destination", fatal=True)
         pinned_infos = self._pinned_infos
 
         class _PinnedConnection(http.client.HTTPConnection):
@@ -1316,6 +1326,47 @@ class _LoopbackPinnedHTTPHandler(urllib.request.HTTPHandler):
         return self.do_open(_PinnedConnection, req)
 
 
+_IPV6_AUTHORITY_RE = re.compile(r"\[([0-9a-fA-F:]+)\](?::([0-9]{1,5}))?")
+_HOST_AUTHORITY_RE = re.compile(r"([A-Za-z0-9.-]+)(?::([0-9]{1,5}))?")
+
+
+def _parse_strict_authority(netloc: str, original_url: str) -> tuple[str, int | None]:
+    """Validate host[:port] strictly across Python versions, rejecting userinfo, %, and trailing bracket junk."""
+    if not netloc:
+        raise CliError(_sanitize_secrets(f"invalid Bazarr+ URL: {original_url}", ()), fatal=True)
+    if "@" in netloc:
+        raise CliError(
+            "Bazarr+ URL must not include embedded credentials; use --username with --password-file or --password-stdin",
+            fatal=True,
+        )
+    if "%" in netloc or any(ord(ch) <= 0x20 or ord(ch) == 0x7F for ch in netloc):
+        raise CliError(_sanitize_secrets(f"invalid Bazarr+ URL: {original_url}", ()), fatal=True)
+    if netloc.startswith("["):
+        match = _IPV6_AUTHORITY_RE.fullmatch(netloc)
+        if not match:
+            raise CliError(_sanitize_secrets(f"invalid Bazarr+ URL: {original_url}", ()), fatal=True)
+        host, port_text = match.group(1), match.group(2)
+        try:
+            ipaddress.IPv6Address(host)
+        except ValueError:
+            raise CliError(_sanitize_secrets(f"invalid Bazarr+ URL: {original_url}", ()), fatal=True) from None
+    else:
+        if "[" in netloc or "]" in netloc:
+            raise CliError(_sanitize_secrets(f"invalid Bazarr+ URL: {original_url}", ()), fatal=True)
+        match = _HOST_AUTHORITY_RE.fullmatch(netloc)
+        if not match:
+            raise CliError(_sanitize_secrets(f"invalid Bazarr+ URL: {original_url}", ()), fatal=True)
+        host, port_text = match.group(1), match.group(2)
+        if not host.strip(".") or ".." in host or host.startswith("."):
+            raise CliError(_sanitize_secrets(f"invalid Bazarr+ URL: {original_url}", ()), fatal=True)
+    port: int | None = None
+    if port_text is not None:
+        port = int(port_text)
+        if not (1 <= port <= 65535):
+            raise CliError(_sanitize_secrets(f"invalid Bazarr+ URL: {original_url}", ()), fatal=True)
+    return host.lower().rstrip("."), port
+
+
 def _validate_base_url(url: str) -> str:
     raw = url.strip()
     if "?" in raw or "#" in raw:
@@ -1323,13 +1374,12 @@ def _validate_base_url(url: str) -> str:
     base = raw.rstrip("/")
     try:
         parsed = urllib.parse.urlsplit(base)
-        port = parsed.port
+        _ = parsed.port
     except ValueError:
         raise CliError(_sanitize_secrets(f"invalid Bazarr+ URL: {url}", ()), fatal=True) from None
     if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc or not parsed.hostname:
         raise CliError(_sanitize_secrets(f"invalid Bazarr+ URL: {url}", ()), fatal=True)
-    if port is not None and not (1 <= port <= 65535):
-        raise CliError(_sanitize_secrets(f"invalid Bazarr+ URL: {url}", ()), fatal=True)
+    _parse_strict_authority(parsed.netloc, url)
     if parsed.username is not None or parsed.password is not None:
         raise CliError(
             "Bazarr+ URL must not include embedded credentials; use --username with --password-file or --password-stdin",
@@ -1344,11 +1394,13 @@ def _canonical_destination(url: str) -> tuple[str, str, int | None, str]:
         raise CliError("Bazarr+ base URL must not include a query string or fragment", fatal=True)
     try:
         parsed = urllib.parse.urlsplit(raw)
-        port = parsed.port
+        _ = parsed.port
     except ValueError:
         raise CliError(_sanitize_secrets(f"invalid Bazarr+ URL: {url}", ()), fatal=True) from None
     scheme = parsed.scheme.lower()
-    host = (parsed.hostname or "").lower().rstrip(".")
+    if scheme not in ("http", "https"):
+        raise CliError(_sanitize_secrets(f"invalid Bazarr+ URL: {url}", ()), fatal=True)
+    host, port = _parse_strict_authority(parsed.netloc, url)
     return (scheme, host, _effective_port(scheme, port), parsed.path.rstrip("/"))
 
 
@@ -1494,7 +1546,8 @@ def _build_opener(
         proxy_handler = _AuthoritativeProxyHandler(proxies)
     handlers: list[urllib.request.BaseHandler] = [proxy_handler, _NoRedirectHandler()]
     if pinned_loopback and parsed.scheme.lower() == "http" and parsed.hostname:
-        handlers.append(_LoopbackPinnedHTTPHandler(parsed.hostname, pinned_loopback))
+        eff_port = _effective_port("http", parsed.port) or 80
+        handlers.append(_LoopbackPinnedHTTPHandler(parsed.hostname, eff_port, pinned_loopback))
     if cookie_jar is not None:
         handlers.append(urllib.request.HTTPCookieProcessor(cookie_jar))
     return urllib.request.build_opener(*handlers)
@@ -1771,14 +1824,39 @@ def _post_account_form(
     )
 
 
+def _build_pinned_http_opener(
+    host: str,
+    port: int,
+    *,
+    cookie_jar: http.cookiejar.CookieJar,
+    pinned_loopback: tuple[_AddrInfo, ...],
+) -> urllib.request.OpenerDirector:
+    return urllib.request.build_opener(
+        urllib.request.ProxyHandler({}),
+        _NoRedirectHandler(),
+        _LoopbackPinnedHTTPHandler(host, port, pinned_loopback),
+        urllib.request.HTTPCookieProcessor(cookie_jar),
+    )
+
+
 def _ensure_password_transport(session: _AuthSession, url: str) -> None:
     """Enforce https:// or verified, pinned loopback http:// before transmitting passwords."""
     parsed = urllib.parse.urlsplit(url)
-    if parsed.scheme.lower() != "http" or session.allow_insecure_password:
+    scheme = parsed.scheme.lower()
+    if scheme != "http" or session.allow_insecure_password:
         return
+    try:
+        host, port = _parse_strict_authority(parsed.netloc, url)
+    except CliError:
+        session.clear()
+        raise
+    eff_port = _effective_port("http", port) or 80
+    if (scheme, host, eff_port) != session.destination[:3]:
+        session.clear()
+        raise CliError("auth_session base URL does not match target URL", fatal=True)
     if session._pinned_loopback is not None:
         return
-    pinned = _resolve_verified_loopback(parsed.hostname, parsed.port)
+    pinned = _resolve_verified_loopback(host, eff_port)
     if not pinned:
         session.clear()
         raise CliError(
@@ -1787,13 +1865,8 @@ def _ensure_password_transport(session: _AuthSession, url: str) -> None:
             fatal=True,
         )
     session._pinned_loopback = pinned
-    host_lower = (parsed.hostname or "").strip().lower().rstrip(".")
-    if (
-        host_lower == "localhost"
-        and session.opener is session._default_opener
-        and isinstance(session.opener, urllib.request.OpenerDirector)
-    ):
-        pinned_opener = _build_opener(session.base_url, cookie_jar=session.cookie_jar, pinned_loopback=pinned)
+    if session.opener is session._default_opener and isinstance(session.opener, urllib.request.OpenerDirector):
+        pinned_opener = _build_pinned_http_opener(host, eff_port, cookie_jar=session.cookie_jar, pinned_loopback=pinned)
         session.opener = pinned_opener
         session._default_opener = pinned_opener
 
