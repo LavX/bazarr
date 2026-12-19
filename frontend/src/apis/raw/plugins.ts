@@ -100,7 +100,13 @@ export interface PluginUpdateDelta {
   digest: string;
 }
 
-export type MediaPanelType = "movie" | "series" | "source" | "sports";
+export type MediaPanelType =
+  | "movie"
+  | "series"
+  | "episode"
+  | "source"
+  | "sports"
+  | "sports_event";
 
 /** One sandboxed media panel declared by an installed, enabled plugin. */
 export interface MediaPanelItem {
@@ -122,6 +128,42 @@ export interface MediaPanelTarget {
 export interface MediaPanelActionRequest {
   action: string;
   target: MediaPanelTarget;
+  params?: Record<string, unknown>;
+}
+
+/** One top-level sidebar page declared by an installed, enabled plugin. */
+export interface PluginPageSlot {
+  plugin_id: string;
+  plugin_name: string;
+  version: string;
+  id: string;
+  label: string;
+  icon: string;
+  full_bleed: boolean;
+  url: string;
+}
+
+/** One dashboard widget declared by an installed, enabled plugin. */
+export interface PluginWidgetSlot {
+  plugin_id: string;
+  plugin_name: string;
+  version: string;
+  id: string;
+  label: string;
+  size: "half" | "full";
+  height: number;
+  url: string;
+}
+
+export interface PluginUiSlotsResponse {
+  pages: PluginPageSlot[];
+  widgets: PluginWidgetSlot[];
+}
+
+export interface PluginPanelActionRequest {
+  panel_kind: "page" | "dashboard_widget";
+  panel_id: string;
+  action: string;
   params?: Record<string, unknown>;
 }
 
@@ -415,6 +457,29 @@ class PluginsApi extends BaseApi {
   ): Promise<unknown> {
     const response = await this.postRaw<{ data?: unknown }>(
       `/${encodeURIComponent(pluginId)}/media-panel-action`,
+      payload,
+    );
+    return response.data?.data;
+  }
+
+  async fetchUiSlots(signal?: AbortSignal): Promise<PluginUiSlotsResponse> {
+    const response = await this.get<Partial<PluginUiSlotsResponse>>(
+      "/ui-slots",
+      undefined,
+      signal,
+    );
+    return {
+      pages: Array.isArray(response?.pages) ? response.pages : [],
+      widgets: Array.isArray(response?.widgets) ? response.widgets : [],
+    };
+  }
+
+  async runPanelAction(
+    pluginId: string,
+    payload: PluginPanelActionRequest,
+  ): Promise<unknown> {
+    const response = await this.postRaw<{ data?: unknown }>(
+      `/${encodeURIComponent(pluginId)}/panel-action`,
       payload,
     );
     return response.data?.data;

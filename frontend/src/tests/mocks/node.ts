@@ -31,6 +31,10 @@ const server = setupServer(
   http.get("/api/plugins/media-panels", () =>
     HttpResponse.json({ panels: [] }),
   ),
+  // Navigation, plugin pages, and Discover home query plugin UI slots. None unless a test says so.
+  http.get("/api/plugins/ui-slots", () =>
+    HttpResponse.json({ pages: [], widgets: [] }),
+  ),
   // Subtitle menus, detail bars, the editor, and profile forms query plugin actions.
   http.get(
     "/api/subtitles/plugin-actions",

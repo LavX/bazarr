@@ -49,6 +49,7 @@ import { SportsSearchModal } from "@/components/modals/SportsSearchModal";
 import SyncOutputCompareModal from "@/components/modals/SyncOutputCompareModal";
 import PlayOnMenu from "@/components/PlayOnMenu";
 import PluginMediaActionsMenu from "@/components/PluginMediaActionsMenu";
+import { PluginMediaPanelsActionButton } from "@/components/PluginMediaPanelsModal";
 import SubtitleToolsMenu from "@/components/SubtitleToolsMenu";
 import TextPopover from "@/components/TextPopover";
 import { useModals } from "@/modules/modals";
@@ -664,6 +665,14 @@ const EventRowActions: FunctionComponent<{
         arrInstanceId={event.arr_instance_id}
         itemLabel={event.title}
         variant="action"
+        disabled={disabled || !event.hasFile}
+        className={tableStyles.actionIcon}
+      />
+      <PluginMediaPanelsActionButton
+        mediaType="sports_event"
+        itemId={event.id}
+        arrInstanceId={event.arr_instance_id}
+        title={event.title || "Event"}
         disabled={disabled || !event.hasFile}
         className={tableStyles.actionIcon}
       />

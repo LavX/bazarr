@@ -132,7 +132,7 @@ export default function NavigationRail({
               aria-current={isCurrent ? "page" : undefined}
             >
               {iconWithBadge}
-              <span>{label}</span>
+              <span className={styles.railLabel}>{label}</span>
               <FontAwesomeIcon
                 icon={faChevronRight}
                 className={styles.menuChevron}
@@ -181,7 +181,7 @@ export default function NavigationRail({
           onClick={() => show(false)}
         >
           {iconWithBadge}
-          <span>{label}</span>
+          <span className={styles.railLabel}>{label}</span>
         </NavLink>
       </Tooltip>
     );

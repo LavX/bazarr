@@ -47,16 +47,27 @@ export function kindLabel(kind: string): string {
   return KIND_LABELS[kind] ?? kind.replace(/_/g, " ");
 }
 
+const hasOwn = Object.prototype.hasOwnProperty;
+
 const UI_PANEL_LABELS: Record<string, string> = {
   settings_panel: "Custom settings panel",
   media_panel: "Media detail panel",
+  "media_panel:episode": "Episode detail panel",
+  "media_panel:sports_event": "Sports event detail panel",
 };
 
 /** What a declared plugin UI panel means in words. Unknown keys are formatted cleanly. */
 export function uiPanelLabel(panel: string): string {
-  const known = UI_PANEL_LABELS[panel];
-  if (known) {
-    return known;
+  if (hasOwn.call(UI_PANEL_LABELS, panel)) {
+    return UI_PANEL_LABELS[panel];
+  }
+  if (panel.startsWith("page:")) {
+    const id = panel.slice("page:".length).trim();
+    return id ? `Sidebar page (${id})` : "Sidebar page";
+  }
+  if (panel.startsWith("dashboard_widget:")) {
+    const id = panel.slice("dashboard_widget:".length).trim();
+    return id ? `Dashboard widget (${id})` : "Dashboard widget";
   }
   const words = panel.split(/[_-]+/).filter(Boolean).join(" ");
   return words ? words.charAt(0).toUpperCase() + words.slice(1) : panel;

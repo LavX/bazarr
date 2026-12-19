@@ -1,6 +1,8 @@
 import { FunctionComponent, useCallback, useId, useMemo } from "react";
-import { useQuery } from "@tanstack/react-query";
-import { QueryKeys } from "@/apis/queries/keys";
+import {
+  mediaPanelsQueryKey,
+  usePluginMediaPanels,
+} from "@/apis/hooks/plugins";
 import api from "@/apis/raw";
 import { withInlineErrors } from "@/apis/raw/inlineWrites";
 import type {
@@ -9,21 +11,16 @@ import type {
   MediaPanelType,
 } from "@/apis/raw/plugins";
 import {
-  asRecord,
   extractPluginErrorCode,
   extractPluginErrorMessage,
+  parsePanelActionMessage,
   type PluginIframeMessageContext,
   PluginIframePanel,
   resolvePluginUiUrl,
 } from "@/components/PluginIframePanel";
 import styles from "./PluginMediaPanels.module.scss";
 
-const MEDIA_PANELS_STALE_TIME = 30_000;
-const VALID_PANEL_ACTION_RE = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/;
-
-export function mediaPanelsQueryKey(mediaType: MediaPanelType) {
-  return [QueryKeys.Plugins, "media-panels", mediaType] as const;
-}
+export { mediaPanelsQueryKey };
 
 interface MediaPanelSectionProps {
   panel: MediaPanelItem;
@@ -37,31 +34,18 @@ const MediaPanelSection: FunctionComponent<MediaPanelSectionProps> = ({
   headingId,
 }) => {
   const handleMessage = useCallback(
-    ({ type, record, id, validId, reply }: PluginIframeMessageContext) => {
-      if (type !== "bazarr:plugin-panel-action" || !validId) {
+    (context: PluginIframeMessageContext) => {
+      const parsed = parsePanelActionMessage(context);
+      if (!parsed) {
         return;
       }
-      const rawAction =
-        typeof record.action === "string"
-          ? record.action
-          : typeof record.actionId === "string"
-            ? record.actionId
-            : "";
-      const action = rawAction.trim();
-      if (!VALID_PANEL_ACTION_RE.test(action)) {
-        reply(id, false, null, "Invalid plugin action.");
-        return;
-      }
-      const params =
-        record.params !== undefined && record.params !== null
-          ? asRecord(record.params)
-          : undefined;
+      const { id, reply } = context;
       // Always post the host-bound target from this page; ignore any target field from the iframe.
       void withInlineErrors(() =>
         api.plugins.runMediaPanelAction(panel.plugin_id, {
-          action,
+          action: parsed.action,
           target,
-          ...(params !== undefined ? { params } : {}),
+          ...(parsed.params !== undefined ? { params: parsed.params } : {}),
         }),
       )
         .then((result) => reply(id, true, result ?? null, null))
@@ -126,14 +110,7 @@ const PluginMediaPanels: FunctionComponent<PluginMediaPanelsProps> = ({
   const idPrefix = useId();
   const validItemId = typeof itemId === "number" && Number.isFinite(itemId);
 
-  const { data: panels } = useQuery({
-    queryKey: mediaPanelsQueryKey(mediaType),
-    queryFn: ({ signal }) =>
-      withInlineErrors(() => api.plugins.fetchMediaPanels(mediaType, signal)),
-    enabled: validItemId,
-    staleTime: MEDIA_PANELS_STALE_TIME,
-    retry: false,
-  });
+  const { data: panels } = usePluginMediaPanels(mediaType, validItemId);
 
   const target = useMemo<MediaPanelTarget | null>(() => {
     if (!validItemId) {

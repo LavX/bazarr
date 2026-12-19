@@ -9,6 +9,7 @@ import { QueryKeys } from "@/apis/queries/keys";
 import api from "@/apis/raw";
 import { inlineWhen, withInlineErrors } from "@/apis/raw/inlineWrites";
 import type {
+  MediaPanelType,
   PluginInstallRequest,
   PluginRollbackRequest,
   PluginUpdateApplyRequest,
@@ -18,6 +19,13 @@ import { waitForJob } from "@/utilities/jobs";
 const pluginsKey = [QueryKeys.Plugins];
 /** The second part of the key of every consent read. */
 export const CONSENT = "consent";
+const PLUGIN_UI_STALE_TIME = 30_000;
+
+export const uiSlotsQueryKey = [QueryKeys.Plugins, "ui-slots"] as const;
+
+export function mediaPanelsQueryKey(mediaType: MediaPanelType) {
+  return [QueryKeys.Plugins, "media-panels", mediaType] as const;
+}
 
 /**
  * An install or an update changes what the plugin routes list, what the Subtitle Hub lists, the engines
@@ -88,6 +96,32 @@ export function usePluginInstallation(
     refetchOnWindowFocus: false,
     staleTime: options?.staleTime,
     refetchOnMount: options?.refetchOnMount,
+  });
+}
+
+/** Active, enabled plugin sidebar pages and dashboard widgets. */
+export function usePluginUiSlots() {
+  return useQuery({
+    queryKey: uiSlotsQueryKey,
+    queryFn: ({ signal }) =>
+      withInlineErrors(() => api.plugins.fetchUiSlots(signal)),
+    staleTime: PLUGIN_UI_STALE_TIME,
+    retry: false,
+  });
+}
+
+/** Active, enabled plugin media panels declared for one media type. */
+export function usePluginMediaPanels(
+  mediaType: MediaPanelType,
+  enabled = true,
+) {
+  return useQuery({
+    queryKey: mediaPanelsQueryKey(mediaType),
+    queryFn: ({ signal }) =>
+      withInlineErrors(() => api.plugins.fetchMediaPanels(mediaType, signal)),
+    enabled,
+    staleTime: PLUGIN_UI_STALE_TIME,
+    retry: false,
   });
 }
 

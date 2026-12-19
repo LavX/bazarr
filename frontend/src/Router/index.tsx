@@ -23,11 +23,13 @@ import {
   faTrophy,
 } from "@fortawesome/free-solid-svg-icons";
 import { useBadges } from "@/apis/hooks";
+import { usePluginUiSlots } from "@/apis/hooks/plugins";
 import { usePluginSettingsPages } from "@/apis/hooks/pluginSettings";
 import { useMediaNavigation } from "@/apis/hooks/site";
 import { useTranslationRouteStatus } from "@/apis/hooks/translation";
 import App from "@/App";
 import { Lazy } from "@/components/async";
+import { resolvePluginSlotIcon } from "@/components/PluginSlotIcons";
 import Authentication from "@/pages/Authentication";
 import BlacklistMoviesView from "@/pages/Blacklist/Movies";
 import BlacklistSeriesView from "@/pages/Blacklist/Series";
@@ -42,6 +44,7 @@ import SportsHistoryView from "@/pages/History/Sports";
 import MovieView from "@/pages/Movies";
 import MovieDetailView from "@/pages/Movies/Details";
 import PluginHubView from "@/pages/PluginHub";
+import PluginPageView from "@/pages/PluginPage";
 import SeriesView from "@/pages/Series";
 import SettingsConnectionsView from "@/pages/Settings/Connections";
 import SettingsGeneralView from "@/pages/Settings/General";
@@ -301,6 +304,14 @@ const STATIC_ROUTES: CustomRouteObject[] = [
         element: <PluginHubView></PluginHubView>,
       },
       {
+        path: "plugins",
+        element: <Navigate to="/plugin-hub" replace />,
+      },
+      {
+        path: "plugins/:pluginId/:panelId",
+        element: <PluginPageView />,
+      },
+      {
         path: "translation",
         element: (
           <TranslationGate>
@@ -501,6 +512,7 @@ export function useRoutes(): CustomRouteObject[] {
   const translationReady = runtime === "ready";
   const showLegacyTranslator = runtime === "legacy";
   const { data: pluginSettingsPages } = usePluginSettingsPages();
+  const { data: pluginUiSlots } = usePluginUiSlots();
   const pluginSettingsRoutes = useMemo<CustomRouteObject[]>(
     () =>
       (pluginSettingsPages ?? []).map((page) => ({
@@ -511,6 +523,16 @@ export function useRoutes(): CustomRouteObject[] {
         ),
       })),
     [pluginSettingsPages],
+  );
+  const pluginPageRoutes = useMemo<CustomRouteObject[]>(
+    () =>
+      (pluginUiSlots?.pages ?? []).map((page) => ({
+        path: `plugins/${encodeURIComponent(page.plugin_id)}/${encodeURIComponent(page.id)}`,
+        name: page.label,
+        icon: resolvePluginSlotIcon(page.icon),
+        element: <PluginPageView />,
+      })),
+    [pluginUiSlots?.pages],
   );
 
   return useMemo(
@@ -705,6 +727,7 @@ export function useRoutes(): CustomRouteObject[] {
             path: "plugin-hub",
             element: <PluginHubView></PluginHubView>,
           },
+          ...pluginPageRoutes,
           {
             icon: faLanguage,
             name: "Translation",
@@ -972,11 +995,12 @@ export function useRoutes(): CustomRouteObject[] {
       translationReady,
       showLegacyTranslator,
       pluginSettingsRoutes,
+      pluginPageRoutes,
     ],
   );
 }
 
-const RouterItemContext = createContext<CustomRouteObject[]>([]);
+export const RouterItemContext = createContext<CustomRouteObject[]>([]);
 
 export const Router: FunctionComponent = () => {
   const routes = useRoutes();

@@ -31,6 +31,7 @@ import {
 import { useLanguageProfiles, useLanguages } from "@/apis/hooks/languages";
 import { useProviderHubProviders } from "@/apis/hooks/providerHub";
 import { useAppTitle, useEnabledStatus } from "@/apis/hooks/site";
+import PluginDashboardWidgets from "@/components/PluginDashboardWidgets";
 import { useDiscover } from "@/contexts/Discover";
 import {
   discoverPageKey,
@@ -761,6 +762,7 @@ export default function Discover() {
                     )}
                   </>
                 )}
+                <PluginDashboardWidgets />
                 <Trending showIntro={showLibraryHalf} />
                 {state.browsing.trendingFilter !== "movie" && (
                   <RecentEpisodes />

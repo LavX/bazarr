@@ -507,7 +507,15 @@ describe("the update dialog", () => {
           needs_consent: true,
           added: {
             ...quietDelta.added,
-            ui_panels: ["settings_panel", "media_panel", "toolbar_panel"],
+            ui_panels: [
+              "settings_panel",
+              "media_panel",
+              "media_panel:episode",
+              "media_panel:sports_event",
+              "page:overview",
+              "dashboard_widget:queue",
+              "toolbar_panel",
+            ],
           },
           digest: "sha256:panels",
         }),
@@ -520,6 +528,10 @@ describe("the update dialog", () => {
     });
     expect(within(panels).getByText("Custom settings panel")).toBeVisible();
     expect(within(panels).getByText("Media detail panel")).toBeVisible();
+    expect(within(panels).getByText("Episode detail panel")).toBeVisible();
+    expect(within(panels).getByText("Sports event detail panel")).toBeVisible();
+    expect(within(panels).getByText("Sidebar page (overview)")).toBeVisible();
+    expect(within(panels).getByText("Dashboard widget (queue)")).toBeVisible();
     expect(within(panels).getByText("Toolbar panel")).toBeVisible();
     await user.click(within(dialog).getByRole("button", { name: "Update" }));
     await waitFor(() =>

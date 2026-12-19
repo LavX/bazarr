@@ -43,6 +43,7 @@ import { EpisodeHistoryModal } from "@/components/modals";
 import { EpisodeSearchModal } from "@/components/modals/ManualSearchModal";
 import PlayOnMenu from "@/components/PlayOnMenu";
 import PluginMediaActionsMenu from "@/components/PluginMediaActionsMenu";
+import { PluginMediaPanelsActionButton } from "@/components/PluginMediaPanelsModal";
 import TextPopover from "@/components/TextPopover";
 import { useModals } from "@/modules/modals";
 import { filterSubtitleBy } from "@/utilities";
@@ -523,6 +524,14 @@ const ActionsCell = ({ episode }: { episode: Item.Episode }) => {
         arrInstanceId={episode.arr_instance_id}
         itemLabel={episodeCode(episode.season, episode.episode)}
         variant="action"
+        disabled={disabled}
+        className={tableStyles.actionIcon}
+      />
+      <PluginMediaPanelsActionButton
+        mediaType="episode"
+        itemId={episode.sonarrEpisodeId}
+        arrInstanceId={episode.arr_instance_id}
+        title={episode.title || "Episode"}
         disabled={disabled}
         className={tableStyles.actionIcon}
       />

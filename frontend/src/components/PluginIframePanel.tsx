@@ -36,7 +36,13 @@ const TOAST_RATE_LIMIT_MAX = 5;
 const TOAST_RATE_LIMIT_WINDOW_MS = 10_000;
 const UTF8_ENCODER = new TextEncoder();
 
-type PluginPanelKind = "settings" | "media";
+export const VALID_PANEL_ACTION_RE = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/;
+
+export type PluginPanelKind =
+  | "settings"
+  | "media"
+  | "page"
+  | "dashboard_widget";
 
 interface PluginIframeTheme {
   colorScheme: "light" | "dark";
@@ -321,9 +327,35 @@ function formatPluginToastTitle(
   return `${label}: ${supplied}`.slice(0, MAX_TOAST_TITLE_CHARS);
 }
 
+export function parsePanelActionMessage(
+  context: PluginIframeMessageContext,
+): { action: string; params?: Record<string, unknown> } | null {
+  const { type, record, id, validId, reply } = context;
+  if (type !== "bazarr:plugin-panel-action" || !validId) {
+    return null;
+  }
+  const rawAction =
+    typeof record.action === "string"
+      ? record.action
+      : typeof record.actionId === "string"
+        ? record.actionId
+        : "";
+  const action = rawAction.trim();
+  if (!VALID_PANEL_ACTION_RE.test(action)) {
+    reply(id, false, null, "Invalid plugin action.");
+    return null;
+  }
+  const params =
+    record.params !== undefined && record.params !== null
+      ? asRecord(record.params)
+      : undefined;
+  return params !== undefined ? { action, params } : { action };
+}
+
 function buildInitPayload(
   pluginId: string,
   panelKind: PluginPanelKind,
+  panelId: string | null,
   theme: PluginIframeTheme,
   initData?: Record<string, unknown>,
   target?: PluginIframeTarget,
@@ -337,6 +369,7 @@ function buildInitPayload(
     sdkVersion: PLUGIN_UI_SDK_VERSION,
     pluginId,
     panelKind,
+    panelId,
     ...(target !== undefined ? { target } : {}),
     theme,
   };
@@ -345,6 +378,7 @@ function buildInitPayload(
 interface PluginIframePanelProps {
   pluginId: string;
   panelKind: PluginPanelKind;
+  panelId?: string;
   title: string;
   url: string;
   version?: string | null;
@@ -352,6 +386,7 @@ interface PluginIframePanelProps {
   target?: PluginIframeTarget;
   allowDirty?: boolean;
   fillsViewport?: boolean;
+  height?: number;
   testId?: string;
   className?: string;
   style?: CSSProperties;
@@ -362,6 +397,7 @@ interface PluginIframePanelProps {
 export const PluginIframePanel: FunctionComponent<PluginIframePanelProps> = ({
   pluginId,
   panelKind,
+  panelId,
   title,
   url,
   version,
@@ -369,6 +405,7 @@ export const PluginIframePanel: FunctionComponent<PluginIframePanelProps> = ({
   target,
   allowDirty = panelKind === "settings",
   fillsViewport = false,
+  height,
   testId,
   className,
   style,
@@ -617,6 +654,7 @@ export const PluginIframePanel: FunctionComponent<PluginIframePanelProps> = ({
           buildInitPayload(
             pluginId,
             panelKind,
+            panelId ?? null,
             current.theme,
             current.initData,
             current.target,
@@ -637,7 +675,15 @@ export const PluginIframePanel: FunctionComponent<PluginIframePanelProps> = ({
       loadCountRef.current = 0;
       closePort();
     };
-  }, [pluginId, panelKind, iframeSrc, reloadNonce, closePort, severChannel]);
+  }, [
+    pluginId,
+    panelKind,
+    panelId,
+    iframeSrc,
+    reloadNonce,
+    closePort,
+    severChannel,
+  ]);
 
   useEffect(() => {
     if (
@@ -650,12 +696,19 @@ export const PluginIframePanel: FunctionComponent<PluginIframePanelProps> = ({
     portRef.current.postMessage({ type: "bazarr:plugin-theme", theme });
   }, [theme]);
 
+  const boxStyle = useMemo<CSSProperties | undefined>(() => {
+    if (height === undefined) {
+      return style;
+    }
+    return { ...style, height: `${height}px` };
+  }, [height, style]);
+
   return (
     <Box
       data-testid={testId}
       data-fills-viewport={fillsViewport ? "" : undefined}
       className={className}
-      style={style}
+      style={boxStyle}
     >
       {channelSevered ? (
         <Alert
@@ -678,7 +731,7 @@ export const PluginIframePanel: FunctionComponent<PluginIframePanelProps> = ({
       ) : (
         // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- onLoad detects iframe navigation after initial load.
         <iframe
-          key={`${iframeSrc}:${reloadNonce}`}
+          key={`${iframeSrc}:${panelId ?? ""}:${reloadNonce}`}
           ref={iframeRef}
           title={title}
           src={iframeSrc}

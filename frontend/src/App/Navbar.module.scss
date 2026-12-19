@@ -104,14 +104,28 @@
   display: inline-flex;
   align-items: center;
   width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   padding: 8px 12px;
   font-size: 13px;
   font-weight: 450;
   color: var(--bz-text-tertiary);
 }
 
+.label {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .icon {
   width: 1rem;
+  flex-shrink: 0;
   margin-right: var(--mantine-spacing-xs);
   opacity: 0.7;
 }
@@ -130,6 +144,7 @@
 
 .badge {
   margin-left: auto;
+  flex-shrink: 0;
   text-decoration: none;
   border-radius: var(--bz-radius-sm);
   font-size: 10px;
