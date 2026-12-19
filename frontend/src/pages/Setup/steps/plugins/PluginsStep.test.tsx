@@ -278,4 +278,49 @@ describe("PluginsStep", () => {
     await user.click(screen.getByRole("button", { name: "Continue" }));
     expect(onNext).toHaveBeenCalledWith(NOTHING_WRITTEN);
   });
+
+  it("marks a plugin Failed (not Skipped) when consent loading fails and advances the queue", async () => {
+    const user = userEvent.setup();
+    const onWritten = vi.fn();
+
+    renderStep(<PluginsStep onNext={vi.fn()} onWritten={onWritten} />);
+
+    await user.click(
+      screen.getByRole("checkbox", { name: "AI Subtitle Repair" }),
+    );
+    await user.click(
+      screen.getByRole("checkbox", { name: "Per-Title Context Memory" }),
+    );
+    await user.click(
+      screen.getByRole("button", { name: "Install selected (2)" }),
+    );
+
+    // 1 of 2: consent load fails -> closes with onError -> marked Failed, queue advances to 2 of 2.
+    expect(
+      screen.getByRole("heading", {
+        name: "Install AI Subtitle Repair? (1 of 2)",
+      }),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Fail install" }));
+
+    // 2 of 2: succeeds cleanly.
+    expect(
+      await screen.findByRole("heading", {
+        name: "Install Per-Title Context Memory? (2 of 2)",
+      }),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Confirm install" }));
+
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+    );
+
+    expect(onWritten).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("Failed")).toBeInTheDocument();
+    expect(screen.queryByText("Skipped")).not.toBeInTheDocument();
+    expect(screen.getByText("Installed")).toBeInTheDocument();
+    expect(
+      screen.getByText("Network timeout during install"),
+    ).toBeInTheDocument();
+  });
 });

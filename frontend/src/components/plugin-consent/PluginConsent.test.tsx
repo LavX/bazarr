@@ -3,7 +3,7 @@ import { FunctionComponent, useState } from "react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { readFileSync } from "node:fs";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import queryClient from "@/apis/queries";
 import { QueryKeys } from "@/apis/queries/keys";
 import { customRender, screen, waitFor, within } from "@/tests";
@@ -970,5 +970,43 @@ describe("installedFacts", () => {
       "https://beta.example:443",
       "https://zeta.example:443",
     ]);
+  });
+});
+
+describe("consent-load failure callback", () => {
+  it("reports catalogConsent HTTP failure via onError when closed", async () => {
+    server.use(
+      http.get("/api/plugins/catalog/consent", () =>
+        HttpResponse.json(
+          { message: "Signed feed unavailable" },
+          { status: 503 },
+        ),
+      ),
+    );
+    const onError = vi.fn();
+    const onClose = vi.fn();
+    const user = userEvent.setup();
+    customRender(
+      <PluginConsent
+        target={installTarget}
+        stepLabel="1 of 2"
+        onClose={onClose}
+        onError={onError}
+      />,
+    );
+
+    const dialog = await screen.findByRole("dialog", {
+      name: /Install AI Subtitle Translator\? \(1 of 2\)/,
+    });
+    expect(
+      await within(dialog).findByText("Signed feed unavailable"),
+    ).toBeVisible();
+
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(onError).toHaveBeenCalledWith(
+      installTarget,
+      "Signed feed unavailable",
+    );
+    expect(onClose).toHaveBeenCalled();
   });
 });
