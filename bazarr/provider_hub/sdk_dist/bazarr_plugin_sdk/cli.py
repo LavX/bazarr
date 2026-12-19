@@ -1287,8 +1287,11 @@ class _LoopbackPinnedHTTPHandler(urllib.request.HTTPHandler):
         self._pinned_infos = pinned_infos
 
     def http_open(self, req: urllib.request.Request) -> Any:
+        raw_url = req.full_url
+        if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in raw_url):
+            raise CliError("refusing HTTP request to malformed destination", fatal=True)
         try:
-            parsed = urllib.parse.urlsplit(req.full_url)
+            parsed = urllib.parse.urlsplit(raw_url)
             req_port = _effective_port(parsed.scheme, parsed.port)
         except ValueError:
             raise CliError("refusing HTTP request to malformed destination", fatal=True) from None
@@ -1326,8 +1329,13 @@ class _LoopbackPinnedHTTPHandler(urllib.request.HTTPHandler):
         return self.do_open(_PinnedConnection, req)
 
 
-_IPV6_AUTHORITY_RE = re.compile(r"\[([0-9a-fA-F:]+)\](?::([0-9]{1,5}))?")
+_IPV6_AUTHORITY_RE = re.compile(r"\[([0-9a-fA-F:.]+)\](?::([0-9]{1,5}))?")
 _HOST_AUTHORITY_RE = re.compile(r"([A-Za-z0-9.-]+)(?::([0-9]{1,5}))?")
+
+
+def _reject_url_control_chars(raw: str, original_url: str) -> None:
+    if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in raw):
+        raise CliError(_sanitize_secrets(f"invalid Bazarr+ URL: {original_url}", ()), fatal=True)
 
 
 def _parse_strict_authority(netloc: str, original_url: str) -> tuple[str, int | None]:
@@ -1368,6 +1376,7 @@ def _parse_strict_authority(netloc: str, original_url: str) -> tuple[str, int | 
 
 
 def _validate_base_url(url: str) -> str:
+    _reject_url_control_chars(url, url)
     raw = url.strip()
     if "?" in raw or "#" in raw:
         raise CliError("Bazarr+ base URL must not include a query string or fragment", fatal=True)
@@ -1389,6 +1398,7 @@ def _validate_base_url(url: str) -> str:
 
 
 def _canonical_destination(url: str) -> tuple[str, str, int | None, str]:
+    _reject_url_control_chars(url, url)
     raw = url.strip()
     if "?" in raw or "#" in raw:
         raise CliError("Bazarr+ base URL must not include a query string or fragment", fatal=True)
@@ -1841,6 +1851,9 @@ def _build_pinned_http_opener(
 
 def _ensure_password_transport(session: _AuthSession, url: str) -> None:
     """Enforce https:// or verified, pinned loopback http:// before transmitting passwords."""
+    if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in url):
+        session.clear()
+        raise CliError(_sanitize_secrets(f"invalid Bazarr+ URL: {url}", ()), fatal=True)
     parsed = urllib.parse.urlsplit(url)
     scheme = parsed.scheme.lower()
     if scheme != "http" or session.allow_insecure_password:
