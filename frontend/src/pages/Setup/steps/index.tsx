@@ -1,6 +1,7 @@
 import { kindName } from "@/pages/Settings/MediaServers/kinds";
 import type { MediaServerDraftSummary } from "@/pages/Setup/useOnboardingSelection";
 import MediaServerConfigureStep from "./mediaServer/MediaServerConfigureStep";
+import PluginsStep from "./plugins/PluginsStep";
 import ProvidersStep from "./providers/ProvidersStep";
 import ArrStep from "./ArrStep";
 import FinishStep from "./FinishStep";
@@ -132,6 +133,14 @@ export const ONBOARDING_STEPS: WizardStepDef[] = [
     phase: "subtitles",
     optional: true,
     Component: TranslatorStep,
+  },
+  {
+    key: "plugins",
+    label: "Plugins",
+    phase: "subtitles",
+    optional: true,
+    skipLabel: "I will pick plugins later",
+    Component: PluginsStep,
   },
   {
     key: "general",

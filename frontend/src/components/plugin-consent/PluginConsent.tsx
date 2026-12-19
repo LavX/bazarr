@@ -80,6 +80,10 @@ export interface PluginConsentProps {
   costCaps?: PluginCostCaps;
   /** Use the same consent and password gate when an install belongs to another setting. */
   onInstall?: (digest: string) => Promise<void>;
+  /** Optional progress suffix shown in the modal title during sequential installs, e.g. "1 of 3". */
+  stepLabel?: string;
+  /** Called when an install/update/rollback attempt fails inside the dialog. */
+  onError?: (target: PluginConsentTarget, message: string) => void;
 }
 
 /** How a target is worded to the person: its own action, unless the caller said otherwise. */
@@ -118,6 +122,8 @@ const PluginConsent: FunctionComponent<PluginConsentProps> = ({
   onClosed,
   costCaps,
   onInstall,
+  stepLabel,
+  onError,
 }) => {
   const client = useQueryClient();
   const runGated = useGatedAction();
@@ -341,15 +347,18 @@ const PluginConsent: FunctionComponent<PluginConsentProps> = ({
         queryKey: [QueryKeys.Plugins, CONSENT],
       });
       if (consentChanged(error)) {
-        setProblem(
+        const message =
           reasonOf(error) ||
-            (rollingBack
-              ? "The previous release or its access has changed. Review it again before confirming."
-              : "What this would add has changed since it was shown to you. Review it again before you agree."),
-        );
+          (rollingBack
+            ? "The previous release or its access has changed. Review it again before confirming."
+            : "What this would add has changed since it was shown to you. Review it again before you agree.");
+        setProblem(message);
+        onError?.(target, message);
         return;
       }
-      setProblem(reasonOf(error) || FAILED[wordingOf(target)]);
+      const message = reasonOf(error) || FAILED[wordingOf(target)];
+      setProblem(message);
+      onError?.(target, message);
     } finally {
       if (runIdRef.current === thisRun) {
         running.current = false;
@@ -366,7 +375,9 @@ const PluginConsent: FunctionComponent<PluginConsentProps> = ({
       : current && wordingOf(current) === "update"
         ? "Update"
         : "Install";
-  const title = current ? `${verb} ${name}?` : "";
+  const baseTitle = current ? `${verb} ${name}?` : "";
+  const title =
+    baseTitle && stepLabel ? `${baseTitle} (${stepLabel})` : baseTitle;
 
   return (
     <Modal

@@ -1146,7 +1146,7 @@ describe("the rail, visited and completed", () => {
       "sk-or-typed",
     );
     await user.click(screen.getByRole("button", { name: /^continue$/i }));
-    await screen.findByRole("heading", { name: /general basics/i });
+    await screen.findByRole("heading", { name: /^plugins$/i });
     expect(
       JSON.parse(localStorage.getItem("bazarr.onboarding.answered") ?? "[]"),
     ).toEqual(["translator"]);
@@ -1158,7 +1158,7 @@ describe("the rail, visited and completed", () => {
         name: /continue without translation/i,
       }),
     );
-    await screen.findByRole("heading", { name: /general basics/i });
+    await screen.findByRole("heading", { name: /^plugins$/i });
 
     expect(
       JSON.parse(localStorage.getItem("bazarr.onboarding.skipped") ?? "[]"),
@@ -1278,6 +1278,11 @@ describe("the rail, visited and completed", () => {
         name: /continue without translation/i,
       }),
     );
+    await user.click(
+      await screen.findByRole("button", {
+        name: /i will pick plugins later/i,
+      }),
+    );
     await screen.findByRole("heading", { name: /general basics/i });
 
     expect(mutate).not.toHaveBeenCalled();
@@ -1381,6 +1386,11 @@ describe("the rail, visited and completed", () => {
     await user.click(
       await screen.findByRole("button", {
         name: /continue without translation/i,
+      }),
+    );
+    await user.click(
+      await screen.findByRole("button", {
+        name: /i will pick plugins later/i,
       }),
     );
     await screen.findByRole("heading", { name: /general basics/i });
@@ -1513,7 +1523,7 @@ describe("the rail, visited and completed", () => {
       "sk-or-typed",
     );
     await user.click(screen.getByRole("button", { name: /^continue$/i }));
-    await screen.findByRole("heading", { name: /general basics/i });
+    await screen.findByRole("heading", { name: /^plugins$/i });
 
     expect(mutate).toHaveBeenCalled();
     expect(
@@ -1532,7 +1542,7 @@ describe("the rail, visited and completed", () => {
         name: /continue without translation/i,
       }),
     );
-    await screen.findByRole("heading", { name: /general basics/i });
+    await screen.findByRole("heading", { name: /^plugins$/i });
 
     expect(mutate).not.toHaveBeenCalled();
     expect(

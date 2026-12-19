@@ -334,7 +334,7 @@ describe("the wizard's own URL", () => {
     act(() => landed?.());
 
     await waitFor(() =>
-      expect(router.state.location.pathname).toBe("/setup/general"),
+      expect(router.state.location.pathname).toBe("/setup/plugins"),
     );
   });
 

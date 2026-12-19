@@ -1,0 +1,281 @@
+import { ReactNode } from "react";
+import { MantineProvider } from "@mantine/core";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type {
+  ProviderHubCatalog,
+  ProviderHubCatalogEntry,
+  ProviderHubInstallation,
+} from "@/apis/raw/providerHub";
+import type { PluginConsentProps } from "@/components/plugin-consent/PluginConsent";
+import { NOTHING_WRITTEN } from "@/pages/Setup/steps/types";
+import { StepBusyProvider } from "@/pages/Setup/useStepBusy";
+import PluginsStep from "./PluginsStep";
+
+const mockCatalog = vi.fn<
+  () => {
+    data?: ProviderHubCatalog;
+    isPending: boolean;
+    isError: boolean;
+    isFetching: boolean;
+    error?: unknown;
+    refetch: ReturnType<typeof vi.fn>;
+  }
+>();
+
+const mockInstallations = vi.fn<
+  () => {
+    data?: ProviderHubInstallation[];
+    isPending: boolean;
+  }
+>();
+
+vi.mock("@/apis/hooks/plugins", () => ({
+  usePluginCatalog: () => mockCatalog(),
+  usePluginInstallations: () => mockInstallations(),
+}));
+
+vi.mock("@/components/plugin-consent/PluginConsent", () => ({
+  default: ({
+    target,
+    stepLabel,
+    onDone,
+    onClose,
+    onError,
+  }: PluginConsentProps) => {
+    if (!target) {
+      return null;
+    }
+    return (
+      <div role="dialog" aria-label={`Consent for ${target.pluginId}`}>
+        <h2>
+          Install {target.name ?? target.pluginId}?
+          {stepLabel ? ` (${stepLabel})` : ""}
+        </h2>
+        <button
+          type="button"
+          onClick={() => {
+            onDone?.(target);
+            onClose();
+          }}
+        >
+          Confirm install
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            onError?.(target, "Network timeout during install");
+            onClose();
+          }}
+        >
+          Fail install
+        </button>
+        <button type="button" onClick={onClose}>
+          Decline consent
+        </button>
+      </div>
+    );
+  },
+}));
+
+function makeEntry(
+  providerId: string,
+  name: string,
+  kind: string,
+  description = `${name} description`,
+): ProviderHubCatalogEntry {
+  return {
+    // eslint-disable-next-line camelcase -- API transport field.
+    provider_id: providerId,
+    name,
+    version: "1.0.0",
+    source: "official_plugins",
+    trusted: true,
+    manifest: { kind, description },
+  };
+}
+
+function renderStep(ui: ReactNode) {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  return render(
+    <MantineProvider>
+      <QueryClientProvider client={client}>
+        <StepBusyProvider>{ui}</StepBusyProvider>
+      </QueryClientProvider>
+    </MantineProvider>,
+  );
+}
+
+const SAMPLE_CATALOG: ProviderHubCatalog = {
+  sources: [],
+  entries: [
+    makeEntry("ai_repair", "AI Subtitle Repair", "post_processor"),
+    makeEntry("context_memory", "Per-Title Context Memory", "extension"),
+    makeEntry("context_sources", "External Context Sources", "extension"),
+    makeEntry("workflow", "Subtitle Workflows", "automation"),
+    makeEntry("ai_translator", "AI Subtitle Translator", "translator"),
+    makeEntry("whisper", "WhisperAI", "transcription"),
+  ],
+};
+
+describe("PluginsStep", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockCatalog.mockReturnValue({
+      data: SAMPLE_CATALOG,
+      isPending: false,
+      isError: false,
+      isFetching: false,
+      refetch: vi.fn(),
+    });
+    mockInstallations.mockReturnValue({
+      data: [],
+      isPending: false,
+    });
+  });
+
+  it("renders Recommended and More plugins, excludes translators, and marks installed plugins disabled", () => {
+    mockInstallations.mockReturnValue({
+      data: [
+        {
+          // eslint-disable-next-line camelcase -- API transport field.
+          provider_id: "ai_repair",
+          name: "AI Subtitle Repair",
+          state: "active",
+        },
+      ],
+      isPending: false,
+    });
+
+    renderStep(<PluginsStep onNext={vi.fn()} />);
+
+    expect(
+      screen.getByRole("heading", { name: "Recommended" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { name: "More plugins" }),
+    ).toBeInTheDocument();
+
+    expect(screen.getByText("AI Subtitle Repair")).toBeInTheDocument();
+    expect(screen.getByText("Per-Title Context Memory")).toBeInTheDocument();
+    expect(screen.getByText("WhisperAI")).toBeInTheDocument();
+    expect(
+      screen.queryByText("AI Subtitle Translator"),
+    ).not.toBeInTheDocument();
+
+    const repairBox = screen.getByRole("checkbox", {
+      name: "AI Subtitle Repair",
+    });
+    expect(repairBox).toBeDisabled();
+    expect(repairBox).toBeChecked();
+    expect(screen.getByText("Installed")).toBeInTheDocument();
+  });
+
+  it("selects recommended plugins and runs sequential consent queue with install, decline, and error states", async () => {
+    const user = userEvent.setup();
+    const onNext = vi.fn();
+    const onWritten = vi.fn();
+
+    renderStep(<PluginsStep onNext={onNext} onWritten={onWritten} />);
+
+    await user.click(
+      screen.getByRole("button", { name: "Select recommended" }),
+    );
+    expect(
+      screen.getByRole("button", { name: "Install selected (4)" }),
+    ).toBeInTheDocument();
+
+    await user.click(
+      screen.getByRole("button", { name: "Install selected (4)" }),
+    );
+
+    // 1 of 4: ai_repair -> Confirm install
+    expect(
+      screen.getByRole("heading", {
+        name: "Install AI Subtitle Repair? (1 of 4)",
+      }),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Confirm install" }));
+
+    // 2 of 4: context_memory -> Decline consent
+    expect(
+      await screen.findByRole("heading", {
+        name: "Install Per-Title Context Memory? (2 of 4)",
+      }),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Decline consent" }));
+
+    // 3 of 4: context_sources -> Fail install
+    expect(
+      await screen.findByRole("heading", {
+        name: "Install External Context Sources? (3 of 4)",
+      }),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Fail install" }));
+
+    // 4 of 4: workflow -> Confirm install
+    expect(
+      await screen.findByRole("heading", {
+        name: "Install Subtitle Workflows? (4 of 4)",
+      }),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Confirm install" }));
+
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+    );
+
+    expect(onWritten).toHaveBeenCalledTimes(2);
+    expect(screen.getAllByText("Installed")).toHaveLength(2);
+    expect(screen.getByText("Skipped")).toBeInTheDocument();
+    expect(screen.getByText("Failed")).toBeInTheDocument();
+    expect(
+      screen.getByText("Network timeout during install"),
+    ).toBeInTheDocument();
+
+    // Since at least one plugin installed, Continue advances as answered.
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+    expect(onNext).toHaveBeenCalledWith();
+  });
+
+  it("advances with NOTHING_WRITTEN when nothing was installed", async () => {
+    const user = userEvent.setup();
+    const onNext = vi.fn();
+
+    renderStep(<PluginsStep onNext={onNext} />);
+
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+    expect(onNext).toHaveBeenCalledWith(NOTHING_WRITTEN);
+  });
+
+  it("shows an inline alert and keeps Continue enabled when catalog loading fails", async () => {
+    const user = userEvent.setup();
+    const onNext = vi.fn();
+    const refetch = vi.fn();
+    mockCatalog.mockReturnValue({
+      data: undefined,
+      isPending: false,
+      isError: true,
+      isFetching: false,
+      error: new Error("Catalog offline"),
+      refetch,
+    });
+
+    renderStep(<PluginsStep onNext={onNext} />);
+
+    expect(
+      screen.getByText("Could not load the plugin catalog"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Catalog offline")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    expect(refetch).toHaveBeenCalled();
+
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+    expect(onNext).toHaveBeenCalledWith(NOTHING_WRITTEN);
+  });
+});
