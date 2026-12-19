@@ -41,7 +41,7 @@
     "workflow/v1.py": "ce36ad4a51ac5e371b162c79f7f1d7a9d150b992ced417a41b4bac69c8e66268"
   },
   "package": "bazarr_plugin_sdk",
-  "source_commit": "49e2dbbf64b4bbb1d032ac54a05339ff60e4dbea",
+  "source_commit": "b442cc09c80b5b7ad43f086202edc0c285e28399",
   "tag": null,
   "version": "0.3.0"
 }
