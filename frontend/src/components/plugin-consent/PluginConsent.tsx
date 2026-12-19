@@ -209,6 +209,14 @@ const PluginConsent: FunctionComponent<PluginConsentProps> = ({
   const running = useRef(false);
 
   const close = () => {
+    if (target && query.isError) {
+      const loadMessage =
+        reasonOf(query.error) ||
+        (rollingBack
+          ? "The previous release could not be loaded, so this roll back cannot be confirmed yet."
+          : "What this would add could not be loaded, so it cannot be agreed to yet.");
+      onError?.(target, loadMessage);
+    }
     setProblem("");
     setActiveJobId(null);
     onClose();
