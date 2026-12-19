@@ -32,9 +32,15 @@ const mockInstallations = vi.fn<
   }
 >();
 
+const mockRefreshMutate = vi.fn();
+
 vi.mock("@/apis/hooks/plugins", () => ({
   usePluginCatalog: () => mockCatalog(),
   usePluginInstallations: () => mockInstallations(),
+  usePluginRefreshCatalog: () => ({
+    mutate: mockRefreshMutate,
+    isPending: false,
+  }),
 }));
 
 vi.mock("@/components/plugin-consent/PluginConsent", () => ({
@@ -50,12 +56,17 @@ vi.mock("@/components/plugin-consent/PluginConsent", () => ({
     if (!target) {
       return null;
     }
+    const verb =
+      target.action === "install" && target.wording === "update"
+        ? "Update"
+        : "Install";
     return (
       <div role="dialog" aria-label={`Consent for ${target.pluginId}`}>
         <h2>
-          Install {target.name ?? target.pluginId}?
+          {verb} {target.name ?? target.pluginId}?
           {stepLabel ? ` (${stepLabel})` : ""}
         </h2>
+        {target.action === "install" && <span>version:{target.version}</span>}
         <button
           type="button"
           onClick={() => {
@@ -99,12 +110,13 @@ function makeEntry(
   kind: string,
   description = `${name} description`,
   blockedReason?: string,
+  version = "1.0.0",
 ): ProviderHubCatalogEntry {
   return {
     // eslint-disable-next-line camelcase -- API transport field.
     provider_id: providerId,
     name,
-    version: "1.0.0",
+    version,
     source: "official_plugins",
     trusted: true,
     // eslint-disable-next-line camelcase -- API transport field.
@@ -423,5 +435,101 @@ describe("PluginsStep", () => {
     expect(screen.getByText("Failed")).toBeInTheDocument();
     expect(screen.getByText("Stopped on error")).toBeInTheDocument();
     expect(screen.getByText("Skipped")).toBeInTheDocument();
+  });
+
+  it("refreshes catalog once on mount, installs the latest version, and offers updates for outdated installed plugins", async () => {
+    const user = userEvent.setup();
+    mockCatalog.mockReturnValue({
+      data: {
+        sources: [],
+        entries: [
+          makeEntry(
+            "ai_repair",
+            "AI Subtitle Repair",
+            "post_processor",
+            "Repair",
+            undefined,
+            "1.2.0",
+          ),
+          makeEntry(
+            "ai_repair",
+            "AI Subtitle Repair",
+            "post_processor",
+            "Repair",
+            undefined,
+            "1.10.0",
+          ),
+          makeEntry(
+            "context_memory",
+            "Per-Title Context Memory",
+            "extension",
+            "Memory",
+            undefined,
+            "1.0.0",
+          ),
+        ],
+      },
+      isPending: false,
+      isError: false,
+      isFetching: false,
+      refetch: vi.fn(),
+    });
+    mockInstallations.mockReturnValue({
+      data: [
+        {
+          // eslint-disable-next-line camelcase -- API transport field.
+          provider_id: "ai_repair",
+          name: "AI Subtitle Repair",
+          // eslint-disable-next-line camelcase -- API transport field.
+          active_version: "1.0.0",
+          state: "active",
+        },
+        {
+          // eslint-disable-next-line camelcase -- API transport field.
+          provider_id: "context_memory",
+          name: "Per-Title Context Memory",
+          // eslint-disable-next-line camelcase -- API transport field.
+          active_version: "1.0.0",
+          state: "active",
+        },
+      ],
+      isPending: false,
+    });
+
+    renderStep(<PluginsStep onNext={vi.fn()} onWritten={vi.fn()} />);
+
+    expect(mockRefreshMutate).toHaveBeenCalledTimes(1);
+
+    // context_memory is already at latest 1.0.0 -> Installed and disabled.
+    const memoryBox = screen.getByRole("checkbox", {
+      name: "Per-Title Context Memory",
+    });
+    expect(memoryBox).toBeDisabled();
+    expect(memoryBox).toBeChecked();
+    expect(screen.getByText("Installed")).toBeInTheDocument();
+
+    // ai_repair is outdated (1.0.0 -> 1.10.0) -> Update available and selectable.
+    const repairBox = screen.getByRole("checkbox", {
+      name: "AI Subtitle Repair",
+    });
+    expect(repairBox).toBeEnabled();
+    expect(screen.getByText("Update available")).toBeInTheDocument();
+    expect(screen.getByText("v1.0.0 -> v1.10.0")).toBeInTheDocument();
+
+    await user.click(repairBox);
+    await user.click(
+      screen.getByRole("button", { name: "Install selected (1)" }),
+    );
+
+    expect(
+      screen.getByRole("heading", { name: "Update AI Subtitle Repair?" }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("version:1.10.0")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Confirm install" }));
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+    );
+    expect(screen.getAllByText("Installed")).toHaveLength(2);
   });
 });

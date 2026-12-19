@@ -1,4 +1,4 @@
-import { FC, useCallback, useMemo, useRef, useState } from "react";
+import { FC, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Alert,
   Anchor,
@@ -10,10 +10,17 @@ import {
   Text,
 } from "@mantine/core";
 import { AxiosError } from "axios";
-import { usePluginCatalog, usePluginInstallations } from "@/apis/hooks/plugins";
-import type { ProviderHubCatalogEntry } from "@/apis/raw/providerHub";
+import {
+  usePluginCatalog,
+  usePluginInstallations,
+  usePluginRefreshCatalog,
+} from "@/apis/hooks/plugins";
+import type {
+  ProviderHubCatalogEntry,
+  ProviderHubInstallation,
+} from "@/apis/raw/providerHub";
 import { StatusBadge } from "@/components/hub/StatusBadge";
-import { parseManifest } from "@/components/hub/utils";
+import { compareSemverParts, parseManifest } from "@/components/hub/utils";
 import PluginConsent, {
   type PluginConsentTarget,
 } from "@/components/plugin-consent/PluginConsent";
@@ -69,7 +76,10 @@ function describeCatalogError(error: unknown): string {
   return "Bazarr+ could not load the plugin catalog.";
 }
 
-function targetFromEntry(entry: ProviderHubCatalogEntry): PluginConsentTarget {
+function targetFromEntry(
+  entry: ProviderHubCatalogEntry,
+  wording?: "install" | "update",
+): PluginConsentTarget {
   return {
     action: "install",
     pluginId: entry.provider_id,
@@ -77,7 +87,17 @@ function targetFromEntry(entry: ProviderHubCatalogEntry): PluginConsentTarget {
     source: entry.source ?? "official_plugins",
     version: entry.version,
     kind: pluginKindOf(entry) || undefined,
+    ...(wording ? { wording } : {}),
   };
+}
+
+function installedVersionOf(
+  installation: ProviderHubInstallation | undefined,
+): string | null {
+  const version = installation?.active_version || installation?.staged_version;
+  return typeof version === "string" && version.trim().length > 0
+    ? version.trim()
+    : null;
 }
 
 /**
@@ -88,6 +108,19 @@ function targetFromEntry(entry: ProviderHubCatalogEntry): PluginConsentTarget {
 const PluginsStep: FC<WizardStepProps> = ({ onNext, onBack, onWritten }) => {
   const catalogQuery = usePluginCatalog();
   const installationsQuery = usePluginInstallations();
+  const refreshCatalog = usePluginRefreshCatalog({ inlineErrors: true });
+  const refreshTriggeredRef = useRef(false);
+
+  // Best-effort refresh once on mount so the wizard offers the latest catalog
+  // releases; failures stay silent so offline/dev setups are never disrupted.
+  useEffect(() => {
+    if (refreshTriggeredRef.current) {
+      return;
+    }
+    refreshTriggeredRef.current = true;
+    refreshCatalog.mutate(undefined, { onError: () => undefined });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- run once on mount.
+  }, []);
 
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [statuses, setStatuses] = useState<Record<string, PluginQueueState>>(
@@ -103,27 +136,18 @@ const PluginsStep: FC<WizardStepProps> = ({ onNext, onBack, onWritten }) => {
 
   const queueActive = queueIndex >= 0 && queueIndex < queue.length;
   const currentEntry = queueActive ? queue[queueIndex] : null;
-  const activeTarget = useMemo(
-    () => (currentEntry ? targetFromEntry(currentEntry) : null),
-    [currentEntry],
-  );
 
   useReportStepBusy(queueActive);
 
-  const installedIds = useMemo(() => {
-    const ids = new Set<string>();
+  const installationsById = useMemo(() => {
+    const map = new Map<string, ProviderHubInstallation>();
     for (const inst of installationsQuery.data ?? []) {
       if (inst.provider_id) {
-        ids.add(inst.provider_id);
+        map.set(inst.provider_id, inst);
       }
     }
-    for (const [id, st] of Object.entries(statuses)) {
-      if (st.status === "installed") {
-        ids.add(id);
-      }
-    }
-    return ids;
-  }, [installationsQuery.data, statuses]);
+    return map;
+  }, [installationsQuery.data]);
 
   const { recommended, more } = useMemo(
     () => partitionCatalogPlugins(catalogQuery.data?.entries ?? []),
@@ -138,26 +162,70 @@ const PluginsStep: FC<WizardStepProps> = ({ onNext, onBack, onWritten }) => {
     return map;
   }, [recommended, more]);
 
+  const isUpdateAvailableFor = useCallback(
+    (entry: ProviderHubCatalogEntry): boolean => {
+      if (statuses[entry.provider_id]?.status === "installed") {
+        return false;
+      }
+      const inst = installationsById.get(entry.provider_id);
+      if (!inst) {
+        return false;
+      }
+      const currentVersion = installedVersionOf(inst);
+      if (!currentVersion || !entry.version) {
+        return false;
+      }
+      return compareSemverParts(entry.version, currentVersion) > 0;
+    },
+    [installationsById, statuses],
+  );
+
+  const isUpToDateInstalled = useCallback(
+    (entry: ProviderHubCatalogEntry): boolean => {
+      if (statuses[entry.provider_id]?.status === "installed") {
+        return true;
+      }
+      if (!installationsById.has(entry.provider_id)) {
+        return false;
+      }
+      return !isUpdateAvailableFor(entry);
+    },
+    [installationsById, statuses, isUpdateAvailableFor],
+  );
+
+  const activeTarget = useMemo(() => {
+    if (!currentEntry) {
+      return null;
+    }
+    return targetFromEntry(
+      currentEntry,
+      isUpdateAvailableFor(currentEntry) ? "update" : "install",
+    );
+  }, [currentEntry, isUpdateAvailableFor]);
+
   const installableRecommended = useMemo(
     () =>
       recommended.filter(
         (entry) =>
-          !installedIds.has(entry.provider_id) &&
-          blockedReasonOf(entry) === null,
+          !isUpToDateInstalled(entry) && blockedReasonOf(entry) === null,
       ),
-    [recommended, installedIds],
+    [recommended, isUpToDateInstalled],
   );
 
   const effectiveSelected = useMemo(() => {
     const next = new Set<string>();
     for (const id of selectedIds) {
       const entry = allEntriesById.get(id);
-      if (entry && !installedIds.has(id) && blockedReasonOf(entry) === null) {
+      if (
+        entry &&
+        !isUpToDateInstalled(entry) &&
+        blockedReasonOf(entry) === null
+      ) {
         next.add(id);
       }
     }
     return next;
-  }, [selectedIds, installedIds, allEntriesById]);
+  }, [selectedIds, isUpToDateInstalled, allEntriesById]);
 
   const allRecommendedSelected =
     installableRecommended.length > 0 &&
@@ -170,8 +238,8 @@ const PluginsStep: FC<WizardStepProps> = ({ onNext, onBack, onWritten }) => {
       const entry = allEntriesById.get(providerId);
       if (
         queueActive ||
-        installedIds.has(providerId) ||
         !entry ||
+        isUpToDateInstalled(entry) ||
         blockedReasonOf(entry) !== null
       ) {
         return;
@@ -186,7 +254,7 @@ const PluginsStep: FC<WizardStepProps> = ({ onNext, onBack, onWritten }) => {
         return next;
       });
     },
-    [queueActive, installedIds, allEntriesById],
+    [queueActive, isUpToDateInstalled, allEntriesById],
   );
 
   const selectRecommended = useCallback(() => {
@@ -328,7 +396,9 @@ const PluginsStep: FC<WizardStepProps> = ({ onNext, onBack, onWritten }) => {
     const id = entry.provider_id;
     const name = entry.name || id;
     const description = descriptionOf(entry);
-    const isInstalled = installedIds.has(id);
+    const installedVersion = installedVersionOf(installationsById.get(id));
+    const hasUpdate = isUpdateAvailableFor(entry);
+    const isInstalled = isUpToDateInstalled(entry);
     const blockedReason = isInstalled ? null : blockedReasonOf(entry);
     const isBlocked = blockedReason !== null;
     const isSelected = effectiveSelected.has(id);
@@ -356,9 +426,13 @@ const PluginsStep: FC<WizardStepProps> = ({ onNext, onBack, onWritten }) => {
         <div className={styles.itemBody}>
           <div className={styles.itemHeader}>
             <span className={styles.itemName}>{name}</span>
-            {entry.version && (
+            {hasUpdate && installedVersion && entry.version ? (
+              <span className={styles.itemVersion}>
+                v{installedVersion} -&gt; v{entry.version}
+              </span>
+            ) : entry.version ? (
               <span className={styles.itemVersion}>v{entry.version}</span>
-            )}
+            ) : null}
             {isInstalled ? (
               <StatusBadge tone="success" label="Installed" />
             ) : isBlocked ? (
@@ -369,6 +443,8 @@ const PluginsStep: FC<WizardStepProps> = ({ onNext, onBack, onWritten }) => {
               <StatusBadge tone="neutral" label="Skipped" />
             ) : queueState?.status === "failed" ? (
               <StatusBadge tone="danger" label="Failed" />
+            ) : hasUpdate ? (
+              <StatusBadge tone="warning" label="Update available" />
             ) : null}
           </div>
           {description && (
@@ -511,7 +587,9 @@ const PluginsStep: FC<WizardStepProps> = ({ onNext, onBack, onWritten }) => {
                   ? `Reviewing ${queueIndex + 1} of ${queue.length}: ${currentEntry.name || currentEntry.provider_id}`
                   : effectiveSelected.size > 0
                     ? `${effectiveSelected.size} selected`
-                    : "Select plugins to review and install"}
+                    : refreshCatalog.isPending
+                      ? "Checking for latest versions..."
+                      : "Select plugins to review and install"}
               </Text>
             </div>
 

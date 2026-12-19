@@ -10,6 +10,7 @@ function entry(
   providerId: string,
   kind: string,
   name = providerId,
+  overrides: Partial<ProviderHubCatalogEntry> = {},
 ): ProviderHubCatalogEntry {
   return {
     // eslint-disable-next-line camelcase -- API transport field.
@@ -19,6 +20,7 @@ function entry(
     source: "official_plugins",
     trusted: true,
     manifest: { kind, description: `${name} description` },
+    ...overrides,
   };
 }
 
@@ -53,16 +55,48 @@ describe("recommended plugin helpers", () => {
     expect(more.map((p) => p.provider_id)).toEqual(["flaresolverr", "whisper"]);
   });
 
-  it("deduplicates entries by provider_id", () => {
+  it("picks the highest semver version when multiple versions exist", () => {
     const entries = [
-      entry("ai_repair", "post_processor", "AI Subtitle Repair"),
-      entry("ai_repair", "post_processor", "Duplicate"),
-      entry("whisper", "transcription", "WhisperAI"),
+      entry("ai_repair", "post_processor", "AI Subtitle Repair", {
+        version: "1.2.0",
+      }),
+      entry("ai_repair", "post_processor", "AI Subtitle Repair", {
+        version: "1.10.0",
+      }),
+      entry("ai_repair", "post_processor", "AI Subtitle Repair", {
+        version: "1.3.0",
+      }),
+    ];
+
+    const { recommended } = partitionCatalogPlugins(entries);
+    expect(recommended).toHaveLength(1);
+    expect(recommended[0].version).toBe("1.10.0");
+  });
+
+  it("prefers non-bundled entries over bundled snapshots and unblocked over blocked", () => {
+    const entries = [
+      entry("ai_repair", "post_processor", "AI Subtitle Repair", {
+        version: "2.0.0",
+        origin: "bundled",
+      }),
+      entry("ai_repair", "post_processor", "AI Subtitle Repair", {
+        version: "1.5.0",
+        origin: null,
+      }),
+      entry("whisper", "transcription", "WhisperAI", {
+        version: "3.0.0",
+        // eslint-disable-next-line camelcase -- API transport field.
+        blocked_reason: "needs newer host",
+      }),
+      entry("whisper", "transcription", "WhisperAI", {
+        version: "2.5.0",
+      }),
     ];
 
     const { recommended, more } = partitionCatalogPlugins(entries);
-    expect(recommended).toHaveLength(1);
-    expect(recommended[0].name).toBe("AI Subtitle Repair");
-    expect(more).toHaveLength(1);
+    expect(recommended[0].version).toBe("1.5.0");
+    expect(recommended[0].origin).toBeNull();
+    expect(more[0].version).toBe("2.5.0");
+    expect(more[0].blocked_reason).toBeUndefined();
   });
 });
