@@ -225,17 +225,47 @@ function buildTheme(colorScheme: "light" | "dark"): PluginIframeTheme {
   return { colorScheme, vars, tokens };
 }
 
+function hasControlChars(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code < 0x20 || code === 0x7f) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function resolvePluginUiUrl(
   url: string,
   version: string | null | undefined,
+  pluginId?: string,
 ): string {
-  if (!url.startsWith("/api/plugins/") || url.includes("\\")) {
+  if (
+    !url.startsWith("/api/plugins/") ||
+    url.includes("\\") ||
+    url.includes("#") ||
+    url.includes("?") ||
+    hasControlChars(url)
+  ) {
     return "about:blank";
   }
   try {
     const parsed = new URL(url, "http://localhost");
-    if (!parsed.pathname.startsWith("/api/plugins/")) {
+    const lowerPath = parsed.pathname.toLowerCase();
+    if (
+      !parsed.pathname.startsWith("/api/plugins/") ||
+      parsed.pathname.includes("//") ||
+      lowerPath.includes("%2f") ||
+      lowerPath.includes("%5c") ||
+      lowerPath.includes("%2e")
+    ) {
       return "about:blank";
+    }
+    if (pluginId) {
+      const expectedPrefix = `/api/plugins/${encodeURIComponent(pluginId)}/ui/`;
+      if (!parsed.pathname.startsWith(expectedPrefix)) {
+        return "about:blank";
+      }
     }
   } catch {
     return "about:blank";
@@ -245,8 +275,7 @@ export function resolvePluginUiUrl(
   if (!version) {
     return resolved;
   }
-  const sep = resolved.includes("?") ? "&" : "?";
-  return `${resolved}${sep}v=${encodeURIComponent(version)}`;
+  return `${resolved}?v=${encodeURIComponent(version)}`;
 }
 
 function readHostVersion(): string | undefined {
@@ -425,8 +454,8 @@ export const PluginIframePanel: FunctionComponent<PluginIframePanelProps> = ({
   const colorScheme = useComputedColorScheme("dark");
   const theme = useMemo(() => buildTheme(colorScheme), [colorScheme]);
   const iframeSrc = useMemo(
-    () => resolvePluginUiUrl(url, version),
-    [url, version],
+    () => resolvePluginUiUrl(url, version, pluginId),
+    [url, version, pluginId],
   );
 
   const latestRef = useRef({

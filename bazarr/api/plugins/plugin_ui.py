@@ -23,6 +23,7 @@ from __future__ import annotations
 import os
 import re
 import stat
+from urllib.parse import quote
 from collections.abc import Mapping
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -243,10 +244,15 @@ def _media_panel_descriptor(
         "plugin_id": plugin_id,
         "label": label,
         "icon": icon,
-        "url": f"/api/plugins/{plugin_id}/ui/{rel_posix}",
+        "url": _encode_plugin_ui_url(plugin_id, rel_posix),
         "media_types": media_types,
         "version": version,
     }
+
+
+def _encode_plugin_ui_url(plugin_id: str, rel_posix: str) -> str:
+    encoded_rel = "/".join(quote(seg, safe="") for seg in rel_posix.split("/"))
+    return f"/api/plugins/{quote(plugin_id, safe='')}/ui/{encoded_rel}"
 
 
 def _ui_slots_for_row(
@@ -305,7 +311,7 @@ def _ui_slots_for_row(
                     "label": label,
                     "icon": icon,
                     "full_bleed": item.get("full_bleed") is True,
-                    "url": f"/api/plugins/{plugin_id}/ui/{rel_posix}",
+                    "url": _encode_plugin_ui_url(plugin_id, rel_posix),
                 }
             )
     widgets: list[dict[str, Any]] = []
@@ -360,7 +366,7 @@ def _ui_slots_for_row(
                     "label": label,
                     "size": size,
                     "height": height,
-                    "url": f"/api/plugins/{plugin_id}/ui/{rel_posix}",
+                    "url": _encode_plugin_ui_url(plugin_id, rel_posix),
                 }
             )
     return pages, widgets

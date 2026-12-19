@@ -195,6 +195,7 @@ const PluginSettingsView: FunctionComponent<PluginSettingsViewProps> = ({
     const panelSrc = resolvePluginUiUrl(
       data.ui_settings_panel.url,
       data.version,
+      pluginId,
     );
     body = (
       <PluginSettingsPanel

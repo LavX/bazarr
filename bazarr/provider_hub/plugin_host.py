@@ -921,8 +921,11 @@ def _ui_settings_panel_for(
     if not isinstance(manifest_files, Mapping) or raw_entry not in manifest_files:
         return None
     label = panel.get("label")
+    from urllib.parse import quote
+
+    encoded_rel = "/".join(quote(seg, safe="") for seg in rel.split("/"))
     return {
-        "url": f"/api/plugins/{plugin_id}/ui/{rel}",
+        "url": f"/api/plugins/{quote(plugin_id, safe='')}/ui/{encoded_rel}",
         "label": str(label) if isinstance(label, str) and label.strip() else name,
         "full_bleed": panel.get("full_bleed") is True,
     }

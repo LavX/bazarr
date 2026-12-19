@@ -469,4 +469,27 @@ describe("Plugin UI slots", () => {
     ]);
     await user.keyboard("{Escape}");
   });
+
+  it("rejects unsafe plugin UI URLs and wrong pluginId prefixes", async () => {
+    const { resolvePluginUiUrl } =
+      await import("@/components/PluginIframePanel");
+    expect(
+      resolvePluginUiUrl("/api/plugins/demo/ui/index.html", "1.0.0", "demo"),
+    ).toBe("/api/plugins/demo/ui/index.html?v=1.0.0");
+    expect(
+      resolvePluginUiUrl("/api/plugins/demo/ui/a#b.html", "1.0.0", "demo"),
+    ).toBe("about:blank");
+    expect(
+      resolvePluginUiUrl("/api/plugins/demo/ui/a?b.html", "1.0.0", "demo"),
+    ).toBe("about:blank");
+    expect(
+      resolvePluginUiUrl("/api/plugins/demo/ui/a%2fb.html", "1.0.0", "demo"),
+    ).toBe("about:blank");
+    expect(
+      resolvePluginUiUrl("/api/plugins/other/ui/index.html", "1.0.0", "demo"),
+    ).toBe("about:blank");
+    expect(
+      resolvePluginUiUrl("/api/plugins/demo/ui/a\nb.html", "1.0.0", "demo"),
+    ).toBe("about:blank");
+  });
 });

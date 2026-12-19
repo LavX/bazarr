@@ -67,7 +67,11 @@ const PluginPageFrame: FunctionComponent<PluginPageFrameProps> = ({ slot }) => {
     () => ({ label, panelId: slot.id }),
     [label, slot.id],
   );
-  const resolvedUrl = resolvePluginUiUrl(slot.url, slot.version);
+  const resolvedUrl = resolvePluginUiUrl(
+    slot.url,
+    slot.version,
+    slot.plugin_id,
+  );
   const fullBleed = slot.full_bleed === true;
 
   const containerStyle = useMemo(

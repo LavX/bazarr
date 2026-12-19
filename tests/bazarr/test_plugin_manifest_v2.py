@@ -1005,6 +1005,27 @@ def test_ui_pages_widgets_and_media_panel_validation():
             ]
         },
         {"widgets": [{"id": "w", "label": "A", "entry": "ui/widget.html", "extra": 1}]},
+        {"entry": "ui/index.html", "pages": [{"id": "h", "label": "A", "icon": None}]},
+        {"entry": "ui/index.html", "pages": [{"id": "h", "label": "A", "entry": None}]},
+        {
+            "entry": "ui/index.html",
+            "pages": [{"id": "h", "label": "A", "entry": "ui/a/b.HTML"}],
+        },
+        {
+            "entry": "ui/index.html",
+            "pages": [{"id": "h", "label": "A", "entry": "ui/a#b.html"}],
+        },
+        {
+            "entry": "ui/index.html",
+            "pages": [{"id": "h", "label": "A", "entry": "ui/a?b.html"}],
+        },
+        {
+            "entry": "ui/index.html",
+            "pages": [{"id": "h", "label": "A", "entry": "ui/a%20b.html"}],
+        },
+        {"entry": "ui/index.html", "pages": [{"id": "h", "label": "A\x00B"}]},
+        {"entry": "ui/index.html", "pages": [{"id": "h", "label": " " + "a" * 48}]},
+        {"entry": "ui/index.html", "media_panel": None},
     ]
     for bad_ui in invalid_cases:
         with pytest.raises(ManifestValidationError):

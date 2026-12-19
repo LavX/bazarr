@@ -74,7 +74,11 @@ const WidgetTile: FunctionComponent<WidgetTileProps> = ({
     () => ({ label, panelId: widget.id }),
     [label, widget.id],
   );
-  const resolvedUrl = resolvePluginUiUrl(widget.url, widget.version);
+  const resolvedUrl = resolvePluginUiUrl(
+    widget.url,
+    widget.version,
+    widget.plugin_id,
+  );
   const height = clampWidgetHeight(widget.height);
 
   return (
