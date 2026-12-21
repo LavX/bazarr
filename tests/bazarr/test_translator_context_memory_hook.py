@@ -74,10 +74,13 @@ def test_resolve_optional_context_prompt_skips_empty_context_pack(monkeypatch):
         return {
             "ok": True,
             "context_pack": {
-                "entities": [],
+                "version": 1,
+                "token_budget": 550,
+                "estimated_tokens": 0,
+                "characters": [],
                 "glossary": [],
-                "registers": [],
-                "fact_cards": [],
+                "relationships": [],
+                "notes": [],
             },
             "system_prompt_preview": "PROMPT",
         }
@@ -110,10 +113,13 @@ def test_resolve_optional_context_prompt_returns_prompt_when_active(monkeypatch)
         return {
             "ok": True,
             "context_pack": {
-                "entities": [{"canonical_name": "Takeshi Kovacs"}],
-                "glossary": [{"source_term": "sleeve", "target_term": "burok"}],
-                "registers": [],
-                "fact_cards": [],
+                "version": 1,
+                "token_budget": 550,
+                "estimated_tokens": 42,
+                "characters": [{"canonical_name": "Takeshi Kovacs"}],
+                "glossary": [],
+                "relationships": [],
+                "notes": [],
             },
             "system_prompt_preview": "SYSTEM PROMPT WITH CONTEXT",
         }
@@ -139,6 +145,8 @@ def test_resolve_optional_context_prompt_returns_prompt_when_active(monkeypatch)
 
 
 def test_resolve_optional_context_prompt_reraises_cancel_and_swallows_errors(monkeypatch):
+    from provider_hub.host_ops import HostCallError
+
     monkeypatch.setattr(settings.translator, "use_context_memory", True)
 
     def _cancel(*args, **kwargs):
@@ -157,6 +165,26 @@ def test_resolve_optional_context_prompt_reraises_cancel_and_swallows_errors(mon
             source_language="en",
             target_language="hu",
             lines=["Hi"],
+            job_id=77,
+        )
+
+    def _host_cancel(*args, **kwargs):
+        raise HostCallError("cancelled", "Stopped")
+
+    monkeypatch.setattr("provider_hub.host_ops.host_plugins_call", _host_cancel)
+    with pytest.raises(JobCancelled):
+        _resolve_optional_context_prompt(
+            media_type="movie",
+            radarr_id=10,
+            sonarr_episode_id=None,
+            arr_instance_id=1,
+            sports_operation=None,
+            source=None,
+            media={},
+            source_language="en",
+            target_language="hu",
+            lines=["Hi"],
+            job_id=77,
         )
 
     def _err(*args, **kwargs):

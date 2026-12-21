@@ -474,13 +474,29 @@ class Dispatcher:
                 chain, state.notices = self._plan(spec)
                 source_digest = line_digest(spec.lines)
                 if not spec.transform_mode and spec.context_system_prompt:
-                    import hashlib
+                    from provider_hub.capabilities import (
+                        connection_supports_ai_transform,
+                        plugin_supports_ai_transform,
+                    )
 
-                    source_digest = hashlib.sha256(
-                        f"{source_digest}\nctx:{spec.context_system_prompt}".encode(
-                            "utf-8"
+                    chain_uses_ai = any(
+                        plugin_supports_ai_transform(choice.instance.plugin_id)
+                        and (
+                            choice.pinned is None
+                            or connection_supports_ai_transform(
+                                choice.instance, choice.pinned
+                            )
                         )
-                    ).hexdigest()
+                        for choice in chain
+                    )
+                    if chain_uses_ai:
+                        import hashlib
+
+                        source_digest = hashlib.sha256(
+                            f"{source_digest}\nctx:{spec.context_system_prompt}".encode(
+                                "utf-8"
+                            )
+                        ).hexdigest()
                 return self._run_chain(
                     spec, chain, state, jobs, history, ledger, source_digest
                 )

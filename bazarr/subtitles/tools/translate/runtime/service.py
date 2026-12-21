@@ -189,6 +189,8 @@ def _resolve_optional_context_prompt(
     source_language: str,
     target_language: str,
     lines: list[str],
+    job_id: int | None = None,
+    check_cancel: Any = None,
 ) -> str | None:
     """Query an optional active context_memory.v1 plugin for a title prompt when enabled.
 
@@ -198,6 +200,8 @@ def _resolve_optional_context_prompt(
     from app.config import settings
     from app.jobs_queue import JobCancelled
 
+    if check_cancel is not None:
+        check_cancel()
     if not bool(getattr(settings.translator, "use_context_memory", True)):
         return None
     target: dict[str, Any] | None = None
@@ -220,13 +224,16 @@ def _resolve_optional_context_prompt(
     if target is None:
         return None
     try:
-        from provider_hub.host_ops import host_plugins_call
+        from provider_hub.host_ops import HostCallError, host_plugins_call
 
         listed = host_plugins_call(
             {"op": "list", "provides": "context_memory.v1"},
             5.0,
             caller_id="__host__",
+            job_id=job_id,
         )
+        if check_cancel is not None:
+            check_cancel()
         plugins = listed.get("plugins") if isinstance(listed, dict) else []
         cm_id = next(
             (
@@ -256,16 +263,16 @@ def _resolve_optional_context_prompt(
             },
             15.0,
             caller_id="__host__",
+            job_id=job_id,
         )
+        if check_cancel is not None:
+            check_cancel()
         if not isinstance(res, dict):
             return None
         pack = res.get("context_pack")
         if not isinstance(pack, dict):
             return None
-        has_context = any(
-            bool(pack.get(section))
-            for section in ("entities", "glossary", "registers", "fact_cards")
-        )
+        has_context = any(isinstance(v, list) and len(v) > 0 for v in pack.values())
         if not has_context:
             return None
         prompt = res.get("system_prompt_preview")
@@ -274,6 +281,14 @@ def _resolve_optional_context_prompt(
         return None
     except JobCancelled:
         raise
+    except HostCallError as exc:
+        if getattr(exc, "code", "") == "cancelled":
+            raise JobCancelled("Cancelled", job_id=job_id) from exc
+        logger.debug(
+            "Optional context_memory.v1 lookup skipped during translation",
+            exc_info=True,
+        )
+        return None
     except Exception:
         logger.debug(
             "Optional context_memory.v1 lookup skipped during translation",
@@ -502,6 +517,8 @@ class RuntimeTranslatorService:
             source_language=self.from_lang,
             target_language=self.orig_to_lang,
             lines=lines,
+            job_id=self._job_id,
+            check_cancel=self._check,
         )
         spec = JobSpec(
             source_key=self.source_key,
