@@ -1518,3 +1518,82 @@ def test_host_media_list_items_filters_by_source_group_and_season(monkeypatch):
     )
     assert [it["target"]["id"] for it in res["items"]] == [1]
     assert res["items"][0]["profile_languages"] == ["hu"]
+
+
+def test_host_media_list_items_scopes_episodes_by_arr_instance_id(monkeypatch):
+    from provider_hub import host_ops
+
+    captured_stmts = []
+    episode_rows = [
+        SimpleNamespace(
+            sonarrEpisodeId=101,
+            arr_instance_id=1,
+            profileId=1,
+            missing_subtitles="[]",
+        ),
+        SimpleNamespace(
+            sonarrEpisodeId=202,
+            arr_instance_id=2,
+            profileId=1,
+            missing_subtitles="[]",
+        ),
+    ]
+
+    class _FakeExecResult:
+        def __init__(self, rows):
+            self._rows = rows
+
+        def all(self):
+            return self._rows
+
+    def _fake_execute(stmt):
+        captured_stmts.append(stmt)
+        compiled = str(stmt.compile(compile_kwargs={"literal_binds": True}))
+        if "table_episodes.arr_instance_id = 2" in compiled:
+            return _FakeExecResult([r for r in episode_rows if r.arr_instance_id == 2])
+        return _FakeExecResult(episode_rows)
+
+    monkeypatch.setattr("app.database.database.execute", _fake_execute)
+    monkeypatch.setattr(host_ops, "resolve_instance_id", lambda kind, iid, key: iid)
+    monkeypatch.setattr(
+        host_ops,
+        "resolve_media_target",
+        lambda tgt, allow_legacy_unscoped=False: host_ops.ResolvedTarget(
+            media_type="episode",
+            item_id=tgt["id"],
+            arr_instance_id=tgt.get("arr_instance_id"),
+            video_path="",
+            db_path=f"/tv/ep{tgt['id']}.mkv",
+            title=f"Ep {tgt['id']}",
+            year=2024,
+            profile_id=1,
+            series_id=1,
+            scene_name=None,
+            raw_subtitles=[],
+            missing_subtitles=[],
+            audio_language=[],
+            season_number=1,
+            episode_number=1,
+        ),
+    )
+    monkeypatch.setattr(host_ops, "_subtitle_entries", lambda _rt: [])
+    monkeypatch.setattr(host_ops, "_profile_languages", lambda _pid: ["en"])
+
+    res = host_ops.host_media_call(
+        {
+            "op": "list_items",
+            "media_types": ["episode"],
+            "series_id": 1,
+            "arr_instance_id": 2,
+        },
+        5.0,
+    )
+    assert len(captured_stmts) == 1
+    compiled_sql = str(
+        captured_stmts[0].compile(compile_kwargs={"literal_binds": True})
+    )
+    assert "table_episodes.arr_instance_id = 2" in compiled_sql
+    assert 'table_episodes."sonarrSeriesId" = 1' in compiled_sql
+    assert [
+        (it["target"]["id"], it["target"]["arr_instance_id"]) for it in res["items"]
+    ] == [(202, 2)]

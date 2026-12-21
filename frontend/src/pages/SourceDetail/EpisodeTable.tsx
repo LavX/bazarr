@@ -689,7 +689,7 @@ function SourceEpisodeActionsCell({ episode }: { episode: SourceItem }) {
         mediaType="source"
         itemId={episode.id}
         title={label || "Episode"}
-        disabled={!available}
+        disabled={!available || Boolean(episode.server_missing)}
         className={tableStyles.actionIcon}
       />
       <Action

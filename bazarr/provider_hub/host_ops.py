@@ -1227,6 +1227,24 @@ def host_media_call(
             if payload.get("season_number") is not None
             else payload.get("season")
         )
+        raw_arr_instance_id = payload.get("arr_instance_id")
+        raw_arr_instance_key = payload.get("arr_instance_key")
+        has_instance_filter = (
+            raw_arr_instance_id is not None or raw_arr_instance_key not in (None, "")
+        )
+
+        def _resolve_list_instance(norm_type: str) -> tuple[bool, int | None]:
+            if not has_instance_filter:
+                return (True, None)
+            try:
+                inst = resolve_instance_id(
+                    norm_type, raw_arr_instance_id, raw_arr_instance_key
+                )
+                return (True, inst)
+            except HostCallError as exc:
+                if len(media_types) > 1 and exc.code == "not_found":
+                    return (False, None)
+                raise
 
         from app.database import (
             TableEpisodes,
@@ -1244,6 +1262,9 @@ def host_media_call(
             if len(items) >= limit:
                 break
             if norm == "episode":
+                ok_inst, filter_inst_id = _resolve_list_instance("episode")
+                if not ok_inst:
+                    continue
                 from sqlalchemy import and_, or_
 
                 same_owner = or_(
@@ -1269,6 +1290,10 @@ def host_media_call(
                     )
                     .order_by(TableEpisodes.id.desc())
                 )
+                if has_instance_filter:
+                    stmt = _scope_owner(
+                        stmt, TableEpisodes.arr_instance_id, filter_inst_id
+                    )
                 if filter_series_id is not None:
                     stmt = stmt.where(TableEpisodes.sonarrSeriesId == filter_series_id)
                 if filter_season is not None:
@@ -1299,12 +1324,19 @@ def host_media_call(
                     if len(items) >= limit:
                         break
             elif norm == "movie":
+                ok_inst, filter_inst_id = _resolve_list_instance("movie")
+                if not ok_inst:
+                    continue
                 stmt = select(
                     TableMovies.radarrId,
                     TableMovies.arr_instance_id,
                     TableMovies.profileId,
                     TableMovies.missing_subtitles,
                 ).order_by(TableMovies.radarrId.desc())
+                if has_instance_filter:
+                    stmt = _scope_owner(
+                        stmt, TableMovies.arr_instance_id, filter_inst_id
+                    )
                 for r in database.execute(stmt).all():
                     if pid_set is not None and r.profileId not in pid_set:
                         continue
@@ -1331,11 +1363,18 @@ def host_media_call(
                     if len(items) >= limit:
                         break
             elif norm == "sports":
+                ok_inst, filter_inst_id = _resolve_list_instance("sports")
+                if not ok_inst:
+                    continue
                 stmt = select(
                     TableSportsEvents.id,
                     TableSportsEvents.arr_instance_id,
                     TableSportsEvents.missing_subtitles,
                 ).order_by(TableSportsEvents.id.desc())
+                if has_instance_filter:
+                    stmt = _scope_owner(
+                        stmt, TableSportsEvents.arr_instance_id, filter_inst_id
+                    )
                 if filter_league_id is not None:
                     stmt = stmt.where(TableSportsEvents.league_id == filter_league_id)
                 if filter_season is not None:
@@ -1363,6 +1402,8 @@ def host_media_call(
                     if len(items) >= limit:
                         break
             elif norm == "source":
+                if has_instance_filter:
+                    continue
                 from media_sources import repository
 
                 page_size = min(MAX_LIST_ITEMS, max(50, limit))
