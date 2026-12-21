@@ -316,6 +316,24 @@ def _backup_subtitle(subtitle_path: str) -> None:
         logger.warning("Could not write subtitle backup snapshot", exc_info=True)
 
 
+def _norm_str_id(value: Any) -> str | None:
+    if value is None:
+        return None
+    text = str(value).strip()
+    return text or None
+
+
+def _norm_int(value: Any) -> int | None:
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    text = str(value).strip()
+    if text.isdigit():
+        return int(text)
+    return None
+
+
 @dataclass
 class ResolvedTarget:
     media_type: str
@@ -333,6 +351,17 @@ class ResolvedTarget:
     audio_language: list[str]
     source_context: Any = None
     sports_context: Any = None
+    entity: str | None = None
+    tmdb_id: str | None = None
+    tvdb_id: int | None = None
+    imdb_id: str | None = None
+    season_number: int | None = None
+    episode_number: int | None = None
+    league_id: int | None = None
+    sport: str | None = None
+    season: int | None = None
+    source_group_id: int | None = None
+    source_kind: str | None = None
 
 
 def _parse_int_id(value: Any, label: str, *, allow_none: bool = False) -> int | None:
@@ -435,6 +464,7 @@ def resolve_media_target(
         TableMovies,
         TableShows,
         TableSportsEvents,
+        TableSportsLeagues,
         database,
         select,
     )
@@ -457,6 +487,9 @@ def resolve_media_target(
                     TableShows.profileId,
                     TableShows.title.label("series_title"),
                     TableShows.year,
+                    TableShows.tmdbId.label("show_tmdb_id"),
+                    TableShows.tvdbId.label("show_tvdb_id"),
+                    TableShows.imdbId.label("show_imdb_id"),
                 )
                 .join(
                     TableShows,
@@ -477,6 +510,8 @@ def resolve_media_target(
         mapped = path_mappings.path_replace_instance(
             ep.path, ep.arr_instance_id, "episode"
         )
+        season_num = _norm_int(getattr(ep, "season", None))
+        episode_num = _norm_int(getattr(ep, "episode", None))
         return ResolvedTarget(
             media_type="episode",
             item_id=ep.sonarrEpisodeId,
@@ -496,6 +531,12 @@ def resolve_media_target(
                 str(x.get("name") or x) if isinstance(x, Mapping) else str(x)
                 for x in _parse_json_or_literal(ep.audio_language)
             ],
+            tmdb_id=_norm_str_id(getattr(row, "show_tmdb_id", None)),
+            tvdb_id=_norm_int(getattr(row, "show_tvdb_id", None)),
+            imdb_id=_norm_str_id(getattr(row, "show_imdb_id", None)),
+            season_number=season_num,
+            episode_number=episode_num,
+            season=season_num,
         )
 
     if media_type == "movie":
@@ -531,6 +572,8 @@ def resolve_media_target(
                 str(x.get("name") or x) if isinstance(x, Mapping) else str(x)
                 for x in _parse_json_or_literal(mv.audio_language)
             ],
+            tmdb_id=_norm_str_id(getattr(mv, "tmdbId", None)),
+            imdb_id=_norm_str_id(getattr(mv, "imdbId", None)),
         )
 
     if media_type == "sports":
@@ -547,6 +590,20 @@ def resolve_media_target(
         from sportarr.identity import resolve_event_in_session
 
         sctx = resolve_event_in_session(database, ev.id, ev.arr_instance_id)
+        league_row = None
+        if getattr(ev, "league_id", None) is not None:
+            league_row = database.execute(
+                _scope_owner(
+                    select(TableSportsLeagues).where(
+                        TableSportsLeagues.id == ev.league_id
+                    ),
+                    TableSportsLeagues.arr_instance_id,
+                    ev.arr_instance_id,
+                    match_null=match_null,
+                )
+            ).scalar_one_or_none()
+        ev_season = _norm_int(getattr(ev, "season", None))
+        ev_episode = _norm_int(getattr(ev, "episode", None))
         return ResolvedTarget(
             media_type="sports",
             item_id=ev.id,
@@ -567,6 +624,14 @@ def resolve_media_target(
                 for x in _parse_json_or_literal(ev.audio_language)
             ],
             sports_context=sctx,
+            entity="event",
+            league_id=_norm_int(getattr(ev, "league_id", None)),
+            sport=_norm_str_id(getattr(league_row, "sport", None))
+            if league_row is not None
+            else None,
+            season=ev_season,
+            season_number=ev_season,
+            episode_number=ev_episode,
         )
 
     if media_type == "source":
@@ -580,6 +645,34 @@ def resolve_media_target(
         row = repository.get_item(item_id)
         if row is None:
             raise _err("not_found", f"Source item {item_id} not found.")
+        group_id = _norm_int(getattr(row, "group_id", None))
+        source_kind = _norm_str_id(getattr(row, "kind", None))
+        group = repository.get_group(group_id) if group_id is not None else None
+        if source_kind == "episode" and group is not None:
+            tmdb_id = _norm_str_id(getattr(group, "tmdb_id", None)) or _norm_str_id(
+                getattr(row, "tmdb_id", None)
+            )
+            tvdb_id = _norm_int(getattr(group, "tvdb_id", None)) or _norm_int(
+                getattr(row, "tvdb_id", None)
+            )
+            imdb_id = _norm_str_id(getattr(group, "imdb_id", None)) or _norm_str_id(
+                getattr(row, "imdb_id", None)
+            )
+        else:
+            tmdb_id = _norm_str_id(getattr(row, "tmdb_id", None))
+            tvdb_id = _norm_int(getattr(row, "tvdb_id", None))
+            imdb_id = _norm_str_id(getattr(row, "imdb_id", None))
+        row_season = _norm_int(getattr(row, "season", None))
+        row_episode = _norm_int(getattr(row, "episode", None))
+        resolved_season = (
+            row_season
+            if row_season is not None
+            else (
+                _norm_int(getattr(row, "year", None))
+                if source_kind == "sports_event"
+                else None
+            )
+        )
         return ResolvedTarget(
             media_type="source",
             item_id=sctx.item_id,
@@ -598,6 +691,14 @@ def resolve_media_target(
             ],
             audio_language=[sctx.audio_language] if sctx.audio_language else [],
             source_context=sctx,
+            tmdb_id=tmdb_id,
+            tvdb_id=tvdb_id,
+            imdb_id=imdb_id,
+            season_number=row_season,
+            episode_number=row_episode,
+            season=resolved_season,
+            source_group_id=group_id,
+            source_kind=source_kind,
         )
 
     raise _err("invalid", f"Unsupported media_type '{media_type}'.")
@@ -639,6 +740,9 @@ def resolve_series_target(target: Any) -> ResolvedTarget:
         raw_subtitles=[],
         missing_subtitles=[],
         audio_language=[],
+        tmdb_id=_norm_str_id(getattr(show, "tmdbId", None)),
+        tvdb_id=_norm_int(getattr(show, "tvdbId", None)),
+        imdb_id=_norm_str_id(getattr(show, "imdbId", None)),
     )
 
 
@@ -678,6 +782,48 @@ def resolve_sports_league_target(target: Any) -> ResolvedTarget:
         raw_subtitles=[],
         missing_subtitles=[],
         audio_language=[],
+        entity="league",
+        league_id=league.id,
+        sport=_norm_str_id(getattr(league, "sport", None)),
+    )
+
+
+def resolve_source_group_target(target: Any) -> ResolvedTarget:
+    """Resolve a DB-ID-only Local Media Source group target against ``TableSourceGroups.id``."""
+    if not isinstance(target, Mapping):
+        raise _err("invalid", "target must be an object.")
+    media_type = str(target.get("media_type") or "").strip().lower()
+    if media_type != "source":
+        raise _err("invalid", f"Unsupported media_type '{media_type}'.")
+    item_id = _parse_int_id(target.get("id"), "target.id")
+    resolve_instance_id(
+        "source", target.get("arr_instance_id"), target.get("arr_instance_key")
+    )
+    from media_sources import repository
+
+    group = repository.get_group(item_id)
+    if group is None:
+        raise _err("not_found", f"Source group {item_id} not found.")
+    return ResolvedTarget(
+        media_type="source",
+        item_id=group.id,
+        arr_instance_id=None,
+        video_path="",
+        db_path=str(getattr(group, "group_key", "") or ""),
+        title=str(getattr(group, "title", "") or ""),
+        year=_norm_int(getattr(group, "year", None)),
+        profile_id=getattr(group, "profile_id", None),
+        series_id=None,
+        scene_name=None,
+        raw_subtitles=[],
+        missing_subtitles=[],
+        audio_language=[],
+        entity="group",
+        tmdb_id=_norm_str_id(getattr(group, "tmdb_id", None)),
+        tvdb_id=_norm_int(getattr(group, "tvdb_id", None)),
+        imdb_id=_norm_str_id(getattr(group, "imdb_id", None)),
+        source_group_id=group.id,
+        source_kind=_norm_str_id(getattr(group, "kind", None)),
     )
 
 
@@ -831,12 +977,15 @@ def _serialize_target(rt: ResolvedTarget) -> dict[str, Any]:
 
     has_file = bool(rt.video_path and os.path.isfile(rt.video_path))
     subs = [desc for desc, _ in _subtitle_entries(rt)]
+    target_obj: dict[str, Any] = {
+        "media_type": rt.media_type,
+        "id": rt.item_id,
+        "arr_instance_id": rt.arr_instance_id,
+    }
+    if rt.entity is not None:
+        target_obj["entity"] = rt.entity
     return {
-        "target": {
-            "media_type": rt.media_type,
-            "id": rt.item_id,
-            "arr_instance_id": rt.arr_instance_id,
-        },
+        "target": target_obj,
         "title": rt.title,
         "year": rt.year,
         "profile_id": rt.profile_id,
@@ -847,6 +996,18 @@ def _serialize_target(rt: ResolvedTarget) -> dict[str, Any]:
         "audio_languages": list(rt.audio_language),
         "subtitles": subs,
         "missing_subtitles": list(rt.missing_subtitles),
+        "entity": rt.entity,
+        "tmdb_id": rt.tmdb_id,
+        "tvdb_id": rt.tvdb_id,
+        "imdb_id": rt.imdb_id,
+        "series_id": rt.series_id,
+        "season_number": rt.season_number,
+        "episode_number": rt.episode_number,
+        "league_id": rt.league_id,
+        "sport": rt.sport,
+        "season": rt.season,
+        "source_group_id": rt.source_group_id,
+        "source_kind": rt.source_kind,
     }
 
 
@@ -900,7 +1061,20 @@ def host_media_call(
         )
         return {"arr_instance_id": iid}
     if op == "get_item":
-        rt = resolve_media_target(payload.get("target"))
+        raw_target = payload.get("target")
+        if isinstance(raw_target, Mapping):
+            target_mt = str(raw_target.get("media_type") or "").strip().lower()
+            target_entity = str(raw_target.get("entity") or "").strip().lower() or None
+            if target_mt == "series":
+                rt = resolve_series_target(raw_target)
+            elif target_mt == "sports" and target_entity == "league":
+                rt = resolve_sports_league_target(raw_target)
+            elif target_mt == "source" and target_entity == "group":
+                rt = resolve_source_group_target(raw_target)
+            else:
+                rt = resolve_media_target(raw_target)
+        else:
+            rt = resolve_media_target(raw_target)
         return {"item": _serialize_target(rt)}
     if op == "list_items":
         media_types = payload.get("media_types") or [

@@ -1095,3 +1095,295 @@ def test_ui_slots_and_panel_action_endpoints(monkeypatch):
     assert ok_widget.status_code == 200
     assert "target" not in calls[-1]["params"]
     assert calls[-1]["kwargs"]["network"] is True
+
+
+def test_resolve_source_group_target_and_media_panel_action(monkeypatch):
+    from provider_hub import host_ops
+    from provider_hub.runtime.errors import HostCallError
+
+    fake_show_group = SimpleNamespace(
+        id=11,
+        kind="show",
+        group_key="/tv/Fullmetal Alchemist",
+        title="Fullmetal Alchemist",
+        year="2009",
+        profile_id=2,
+        tmdb_id="31911",
+        tvdb_id=85249,
+        imdb_id="tt1355642",
+    )
+    fake_league_group = SimpleNamespace(
+        id=12,
+        kind="league",
+        group_key="/sports/Formula 1",
+        title="Formula 1",
+        year=None,
+        profile_id=3,
+        tmdb_id=None,
+        tvdb_id=None,
+        imdb_id=None,
+    )
+    groups = {11: fake_show_group, 12: fake_league_group}
+    monkeypatch.setattr(
+        "media_sources.repository.get_group", lambda gid: groups.get(gid)
+    )
+
+    rt_show = host_ops.resolve_source_group_target(
+        {"media_type": "source", "id": 11, "entity": "group"}
+    )
+    assert rt_show.media_type == "source"
+    assert rt_show.item_id == 11
+    assert rt_show.entity == "group"
+    assert rt_show.source_group_id == 11
+    assert rt_show.source_kind == "show"
+    assert rt_show.tmdb_id == "31911"
+    assert rt_show.tvdb_id == 85249
+    assert rt_show.imdb_id == "tt1355642"
+    assert rt_show.year == 2009
+
+    rt_league = host_ops.resolve_source_group_target(
+        {"media_type": "source", "id": 12, "entity": "group"}
+    )
+    assert rt_league.source_kind == "league"
+    assert rt_league.source_group_id == 12
+    assert rt_league.entity == "group"
+
+    with pytest.raises(HostCallError) as missing_exc:
+        host_ops.resolve_source_group_target({"media_type": "source", "id": 999})
+    assert missing_exc.value.code == "not_found"
+
+    with pytest.raises(HostCallError) as bad_type_exc:
+        host_ops.resolve_source_group_target({"media_type": "movie", "id": 11})
+    assert bad_type_exc.value.code == "invalid"
+
+    # Verify /api/plugins/<id>/media-panel-action accepts media_type="source", entity="group".
+    client = _make_ui_client(monkeypatch)
+    headers = {"X-API-KEY": _TEST_API_KEY}
+    demo_row = {
+        "provider_id": "demo_panel",
+        "kind": "extension",
+        "state": "active",
+        "enabled": True,
+        "active_version": "1.0.0",
+        "manifest": {
+            "schema_version": 2,
+            "id": "demo_panel",
+            "name": "Demo Panel",
+            "version": "1.0.0",
+            "kind": "extension",
+            "kind_api": "bazarr.extension.v1",
+            "permissions": [],
+            "files": {"entry.py": _sha("pass"), "ui/panel.html": _sha("<html></html>")},
+            "ui": {
+                "entry": "ui/panel.html",
+                "media_panel": {
+                    "label": "Demo Panel",
+                    "icon": "puzzle",
+                    "media_types": ["source"],
+                },
+            },
+        },
+    }
+    monkeypatch.setattr(
+        "api.plugins.plugin_ui.plugin_host.installation",
+        lambda pid: demo_row if pid == "demo_panel" else None,
+    )
+    monkeypatch.setattr(
+        "api.plugins.plugin_ui.is_installation_active_and_enabled",
+        lambda _pid, r: bool(r and r.get("state") == "active" and r.get("enabled")),
+    )
+    monkeypatch.setattr(
+        "api.plugins.plugin_ui.plugin_host.optional_context_config",
+        lambda pid: (SimpleNamespace(plugin_id=pid, page=None), {}, {}),
+    )
+    calls: list[dict] = []
+    monkeypatch.setattr(
+        "api.plugins.plugin_ui.plugin_host.call_plugin",
+        lambda pid, op, params, **kwargs: (
+            calls.append({"pid": pid, "op": op, "params": params, "kwargs": kwargs})
+            or {"ok": True}
+        ),
+    )
+
+    bad_entity = client.post(
+        "/api/plugins/demo_panel/media-panel-action",
+        json={
+            "action": "inspect",
+            "target": {"media_type": "source", "id": 11, "entity": "bogus"},
+        },
+        headers=headers,
+    )
+    assert bad_entity.status_code == 400
+
+    ok_group = client.post(
+        "/api/plugins/demo_panel/media-panel-action",
+        json={
+            "action": "inspect",
+            "target": {"media_type": "source", "id": 11, "entity": "group"},
+        },
+        headers=headers,
+    )
+    assert ok_group.status_code == 200
+    assert calls[-1]["params"]["target"] == {
+        "media_type": "source",
+        "id": 11,
+        "arr_instance_id": None,
+        "entity": "group",
+    }
+
+
+def test_host_media_get_item_container_and_metadata_fields(monkeypatch):
+    from provider_hub import host_ops
+
+    monkeypatch.setattr(host_ops, "_subtitle_entries", lambda _rt: [])
+
+    monkeypatch.setattr(
+        host_ops,
+        "resolve_series_target",
+        lambda _t: host_ops.ResolvedTarget(
+            media_type="series",
+            item_id=10,
+            arr_instance_id=1,
+            video_path="",
+            db_path="/tv/FMA",
+            title="Fullmetal Alchemist",
+            year=2009,
+            profile_id=1,
+            series_id=10,
+            scene_name=None,
+            raw_subtitles=[],
+            missing_subtitles=[],
+            audio_language=[],
+            tmdb_id="31911",
+            tvdb_id=85249,
+            imdb_id="tt1355642",
+        ),
+    )
+    series_item = host_ops.host_media_call(
+        {"op": "get_item", "target": {"media_type": "series", "id": 10}}, 5.0
+    )["item"]
+    assert series_item["target"] == {
+        "media_type": "series",
+        "id": 10,
+        "arr_instance_id": 1,
+    }
+    assert series_item["tmdb_id"] == "31911"
+    assert series_item["tvdb_id"] == 85249
+    assert series_item["imdb_id"] == "tt1355642"
+    assert series_item["series_id"] == 10
+    assert series_item["entity"] is None
+
+    monkeypatch.setattr(
+        host_ops,
+        "resolve_sports_league_target",
+        lambda _t: host_ops.ResolvedTarget(
+            media_type="sports",
+            item_id=5,
+            arr_instance_id=2,
+            video_path="",
+            db_path="/sports/F1",
+            title="Formula 1",
+            year=None,
+            profile_id=1,
+            series_id=None,
+            scene_name=None,
+            raw_subtitles=[],
+            missing_subtitles=[],
+            audio_language=[],
+            entity="league",
+            league_id=5,
+            sport="Motorsport",
+        ),
+    )
+    league_item = host_ops.host_media_call(
+        {
+            "op": "get_item",
+            "target": {"media_type": "sports", "id": 5, "entity": "league"},
+        },
+        5.0,
+    )["item"]
+    assert league_item["target"] == {
+        "media_type": "sports",
+        "id": 5,
+        "arr_instance_id": 2,
+        "entity": "league",
+    }
+    assert league_item["entity"] == "league"
+    assert league_item["league_id"] == 5
+    assert league_item["sport"] == "Motorsport"
+
+    monkeypatch.setattr(
+        host_ops,
+        "resolve_source_group_target",
+        lambda _t: host_ops.ResolvedTarget(
+            media_type="source",
+            item_id=11,
+            arr_instance_id=None,
+            video_path="",
+            db_path="/tv/FMA",
+            title="Fullmetal Alchemist",
+            year=2009,
+            profile_id=1,
+            series_id=None,
+            scene_name=None,
+            raw_subtitles=[],
+            missing_subtitles=[],
+            audio_language=[],
+            entity="group",
+            tmdb_id="31911",
+            tvdb_id=85249,
+            imdb_id="tt1355642",
+            source_group_id=11,
+            source_kind="show",
+        ),
+    )
+    group_item = host_ops.host_media_call(
+        {
+            "op": "get_item",
+            "target": {"media_type": "source", "id": 11, "entity": "group"},
+        },
+        5.0,
+    )["item"]
+    assert group_item["target"] == {
+        "media_type": "source",
+        "id": 11,
+        "arr_instance_id": None,
+        "entity": "group",
+    }
+    assert group_item["source_group_id"] == 11
+    assert group_item["source_kind"] == "show"
+    assert group_item["tvdb_id"] == 85249
+
+    monkeypatch.setattr(
+        host_ops,
+        "resolve_media_target",
+        lambda _t: host_ops.ResolvedTarget(
+            media_type="episode",
+            item_id=101,
+            arr_instance_id=1,
+            video_path="",
+            db_path="/tv/FMA/S01E01.mkv",
+            title="Fullmetal Alchemist - Ep 1",
+            year=2009,
+            profile_id=1,
+            series_id=10,
+            scene_name=None,
+            raw_subtitles=[],
+            missing_subtitles=[],
+            audio_language=[],
+            tmdb_id="31911",
+            tvdb_id=85249,
+            imdb_id="tt1355642",
+            season_number=1,
+            episode_number=1,
+            season=1,
+        ),
+    )
+    ep_item = host_ops.host_media_call(
+        {"op": "get_item", "target": {"media_type": "episode", "id": 101}}, 5.0
+    )["item"]
+    assert ep_item["series_id"] == 10
+    assert ep_item["season_number"] == 1
+    assert ep_item["episode_number"] == 1
+    assert ep_item["season"] == 1
+    assert ep_item["tvdb_id"] == 85249

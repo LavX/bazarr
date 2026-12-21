@@ -122,7 +122,7 @@ export interface MediaPanelTarget {
   media_type: MediaPanelType;
   id: number;
   arr_instance_id?: number | null;
-  entity?: "league";
+  entity?: "league" | "group";
 }
 
 export interface MediaPanelActionRequest {

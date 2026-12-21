@@ -799,4 +799,81 @@ describe("PluginMediaPanels", () => {
     });
     await waitFor(() => expect(saveSpy).toHaveBeenCalledTimes(1));
   });
+
+  it("forwards entity='group' for local media source group panels", async () => {
+    const postedBodies: unknown[] = [];
+    server.use(
+      http.get("/api/plugins/media-panels", () =>
+        HttpResponse.json({
+          panels: [
+            {
+              plugin_id: "group_ext",
+              label: "Group Panel",
+              icon: "puzzle",
+              url: "/api/plugins/group_ext/ui/panel.html",
+              media_types: ["source"],
+            },
+          ],
+        }),
+      ),
+      http.post(
+        "/api/plugins/group_ext/media-panel-action",
+        async ({ request }) => {
+          postedBodies.push(await request.json());
+          return HttpResponse.json({ data: { ok: true } });
+        },
+      ),
+    );
+
+    customRender(
+      <PluginMediaPanels
+        mediaType="source"
+        entity="group"
+        itemId={15}
+        defaultExpanded
+      />,
+    );
+
+    const iframe = (await screen.findByTitle(
+      "Group Panel",
+    )) as HTMLIFrameElement;
+    const bridge = attachIframeBridge(iframe);
+    bridge.sendReady();
+    expect(bridge.windowMessages[0]).toMatchObject({
+      name: "Group Panel",
+      target: {
+        media_type: "source",
+        id: 15,
+        arr_instance_id: null,
+        entity: "group",
+      },
+    });
+
+    bridge.sendOnPort({
+      type: "bazarr:plugin-panel-action",
+      id: "grp-1",
+      action: "inspect",
+    });
+
+    await waitFor(() =>
+      expect(bridge.portMessages).toContainEqual({
+        type: "bazarr:plugin-rpc-result",
+        id: "grp-1",
+        ok: true,
+        data: { ok: true },
+        error: null,
+      }),
+    );
+    expect(postedBodies).toEqual([
+      {
+        action: "inspect",
+        target: {
+          media_type: "source",
+          id: 15,
+          arr_instance_id: null,
+          entity: "group",
+        },
+      },
+    ]);
+  });
 });

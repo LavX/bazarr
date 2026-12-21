@@ -136,7 +136,7 @@ interface PluginMediaPanelsProps {
   mediaType: MediaPanelType;
   itemId: number | null | undefined;
   arrInstanceId?: number | null;
-  entity?: "league";
+  entity?: "league" | "group";
   /** Whether panels start expanded. Defaults to false for inline detail pages. */
   defaultExpanded?: boolean;
 }
@@ -165,7 +165,9 @@ const PluginMediaPanels: FunctionComponent<PluginMediaPanelsProps> = ({
       arr_instance_id: arrInstanceId ?? null,
       ...(mediaType === "sports" && entity === "league"
         ? { entity: "league" }
-        : {}),
+        : mediaType === "source" && entity === "group"
+          ? { entity: "group" }
+          : {}),
     };
     /* eslint-enable camelcase */
   }, [arrInstanceId, entity, itemId, mediaType, validItemId]);

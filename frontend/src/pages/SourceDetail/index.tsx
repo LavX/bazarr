@@ -741,6 +741,11 @@ export function SourceSeriesDetailView() {
                 item={asOverview(item, tmdb, fallbackAudios)}
                 details={details}
               />
+              <PluginMediaPanels
+                mediaType="source"
+                entity="group"
+                itemId={item.id}
+              />
               <QueryOverlay result={episodesQuery}>
                 {episodesQuery.isError && (
                   <Alert color="red">{sourceError(episodesQuery.error)}</Alert>
@@ -968,6 +973,11 @@ export function SourceLeagueDetailView() {
               <ItemOverview
                 item={asOverview(item, undefined, fallbackAudios)}
                 details={details}
+              />
+              <PluginMediaPanels
+                mediaType="source"
+                entity="group"
+                itemId={item.id}
               />
               {eventsQuery.data === null ? (
                 <Alert color="red" role="alert">
