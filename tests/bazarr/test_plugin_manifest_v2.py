@@ -1034,3 +1034,56 @@ def test_ui_pages_widgets_and_media_panel_validation():
     for bad_ui in invalid_cases:
         with pytest.raises(ManifestValidationError):
             _parse(_manifest(bad_ui))
+
+
+def test_optional_author_and_link_metadata_fields():
+    from provider_hub.manifest import ManifestValidationError
+
+    parsed = _parse(
+        service_manifest(
+            "meta_plugin",
+            author="LavX",
+            docs_url="https://lavx.github.io/bazarr/guides/ai-translation.html",
+            repository="https://github.com/LavX/ai-subtitle-translator",
+            homepage="https://lavx.github.io/bazarr/",
+        )
+    )
+    assert parsed.author == "LavX"
+    assert parsed.docs_url == "https://lavx.github.io/bazarr/guides/ai-translation.html"
+    assert parsed.repository == "https://github.com/LavX/ai-subtitle-translator"
+    assert parsed.homepage == "https://lavx.github.io/bazarr/"
+
+    defaulted = _parse(service_manifest("plain_plugin"))
+    assert (
+        defaulted.author,
+        defaulted.docs_url,
+        defaulted.repository,
+        defaulted.homepage,
+    ) == (None, None, None, None)
+
+    for overrides in (
+        {"author": ""},
+        {"author": "   "},
+        {"author": "x" * 121},
+        {"author": "LavX\nInjected"},
+        {"author": "\nLavX"},
+        {"author": "LavX\u00a0Team"},
+        {"author": 42},
+        {"docs_url": "javascript:alert(1)"},
+        {"docs_url": "ftp://example.com/docs"},
+        {"docs_url": "https://user:pass@example.com/docs"},
+        {"docs_url": "https://@example.com/docs"},
+        {"docs_url": "https://example.com/with space"},
+        {"docs_url": "https://example.com/with\u00a0nbsp"},
+        {"docs_url": "https://example.com/docs\n"},
+        {"docs_url": " https://example.com/docs"},
+        {"docs_url": "https://[::1"},
+        {"docs_url": "https://example.com:99999/docs"},
+        {"docs_url": "https://example.com:abc/docs"},
+        {"docs_url": "https://"},
+        {"repository": "not-a-url"},
+        {"repository": "https://example.com/" + "a" * 2048},
+        {"homepage": ["https://example.com"]},
+    ):
+        with pytest.raises(ManifestValidationError):
+            _parse(service_manifest("bad_meta", **overrides))

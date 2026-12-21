@@ -28,6 +28,9 @@ export type TypeFilter =
   | "translator"
   | "translator_backend"
   | "transcriber"
+  | "post_processor"
+  | "workflow"
+  | "extension"
   | "service";
 
 export const TYPE_FILTERS: Array<{ value: TypeFilter; label: string }> = [
@@ -35,6 +38,9 @@ export const TYPE_FILTERS: Array<{ value: TypeFilter; label: string }> = [
   { value: "translator", label: "Translator" },
   { value: "translator_backend", label: "Translator back end" },
   { value: "transcriber", label: "Transcriber" },
+  { value: "post_processor", label: "Post-processor" },
+  { value: "workflow", label: "Workflow" },
+  { value: "extension", label: "Extension" },
   { value: "service", label: "Service" },
 ];
 
@@ -106,6 +112,12 @@ export const KIND_PURPOSE: Record<TypeFilter, string> = {
     "Translator back ends give the AI Subtitle Translator another way to reach a model, for example through a command line tool you already use.",
   transcriber:
     "Transcribers generate subtitles directly from video audio, such as WhisperAI.",
+  post_processor:
+    "Post-processors clean, repair, or transform subtitle files after download or transcription.",
+  workflow:
+    "Workflows combine subtitle search, transcription, repair, sync, and translation into multi-step pipelines.",
+  extension:
+    "Extensions add capabilities such as per-title context memory, metadata fetchers, or custom panels.",
   service:
     "Services are helpers other plugins can call, for example FlareSolverr, which gets providers past browser checks.",
 };
@@ -193,6 +205,10 @@ const strings = (value: unknown): string[] =>
 /** What a manifest says about what a plugin is, needs and gives, for a card. */
 export interface ManifestFacts {
   description: string;
+  author: string | null;
+  docsUrl: string | null;
+  repositoryUrl: string | null;
+  homepageUrl: string | null;
   permissions: string[];
   requires: string[];
   provides: string[];
@@ -206,6 +222,100 @@ export interface ManifestFacts {
   runtimeArtifact: string | null;
   /** Whether a settings field lets the person point the plugin at an address of their own. */
   hasDestinationField: boolean;
+}
+
+const GITHUB_REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+const SAFE_REF_RE = /^[A-Za-z0-9._/-]{1,128}$/;
+const SAFE_PATH_RE = /^[A-Za-z0-9._/-]{1,256}$/;
+const AUTHORITY_USERINFO_RE = /^https?:\/\/[^/?#]*@/i;
+
+function hasDisallowedChars(text: string, allowAsciiSpace: boolean): boolean {
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    const code = ch.charCodeAt(0);
+    if (code <= 0x1f || code === 0x7f) {
+      return true;
+    }
+    if (/\s/.test(ch) && (!allowAsciiSpace || ch !== " ")) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function hasSafePathSegments(value: string): boolean {
+  const segments = value.split("/");
+  return (
+    segments.length > 0 &&
+    segments.every((seg) => seg.length > 0 && seg !== "." && seg !== "..")
+  );
+}
+
+/** Return a clean http/https URL, or null for empty, malformed, credentialed, or non-HTTP links. */
+export function safeHttpUrl(value: unknown): string | null {
+  if (typeof value !== "string") {
+    return null;
+  }
+  if (
+    !value ||
+    value.length > 2048 ||
+    hasDisallowedChars(value, false) ||
+    AUTHORITY_USERINFO_RE.test(value)
+  ) {
+    return null;
+  }
+  try {
+    const parsed = new URL(value);
+    if (
+      (parsed.protocol !== "https:" && parsed.protocol !== "http:") ||
+      !parsed.hostname ||
+      parsed.username ||
+      parsed.password
+    ) {
+      return null;
+    }
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
+function cleanAuthor(value: unknown): string | null {
+  if (typeof value !== "string" || hasDisallowedChars(value, true)) {
+    return null;
+  }
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.length > 120) {
+    return null;
+  }
+  return trimmed;
+}
+
+function fallbackGitHubUrl(manifest: Record<string, unknown>): string | null {
+  const src = manifest.source as
+    | { type?: unknown; repo?: unknown; ref?: unknown; path?: unknown }
+    | undefined;
+  if (src?.type !== "github" || typeof src.repo !== "string") {
+    return null;
+  }
+  const repo = src.repo.trim();
+  if (!GITHUB_REPO_RE.test(repo) || !hasSafePathSegments(repo)) {
+    return null;
+  }
+  const rawPath = typeof src.path === "string" ? src.path.trim() : "";
+  const rawRef = typeof src.ref === "string" ? src.ref.trim() : "main";
+  const cleanRef = rawRef.replace(/^\/+|\/+$/g, "");
+  const ref =
+    cleanRef && SAFE_REF_RE.test(cleanRef) && hasSafePathSegments(cleanRef)
+      ? cleanRef
+      : "main";
+  if (rawPath && SAFE_PATH_RE.test(rawPath)) {
+    const cleanPath = rawPath.replace(/^\/+|\/+$/g, "");
+    if (cleanPath && hasSafePathSegments(cleanPath)) {
+      return `https://github.com/${repo}/tree/${encodeURI(ref)}/${encodeURI(cleanPath)}`;
+    }
+  }
+  return `https://github.com/${repo}`;
 }
 
 function runtimeArtifactOf(manifest: Record<string, unknown>): string | null {
@@ -258,8 +368,20 @@ export function manifestFacts(
     (typeof manifest.description === "string" && manifest.description) ||
     (typeof manifest.summary === "string" && manifest.summary) ||
     "";
+  const docsUrl = safeHttpUrl(manifest.docs_url);
+  const repositoryUrl =
+    safeHttpUrl(manifest.repository) ?? fallbackGitHubUrl(manifest);
+  const rawHomepage = safeHttpUrl(manifest.homepage);
+  const homepageUrl =
+    rawHomepage && rawHomepage !== docsUrl && rawHomepage !== repositoryUrl
+      ? rawHomepage
+      : null;
   return {
     description,
+    author: cleanAuthor(manifest.author),
+    docsUrl,
+    repositoryUrl,
+    homepageUrl,
     permissions: strings(manifest.permissions),
     requires: strings(manifest.requires),
     provides: strings(manifest.provides),
@@ -315,6 +437,8 @@ export interface PluginRow {
   facts: ManifestFacts;
   entry: PluginCatalogEntry | null;
   installation: PluginInstallation | null;
+  /** Display name of the parent plugin this plugin extends, if any. */
+  extendsName: string | null;
   /** The names of the installed plugins the server says depend on this one, which is what a removal refuses over. */
   dependents: string[];
   /** The same, counting only those that are switched on, which is what switching it off refuses over. */
@@ -372,10 +496,56 @@ function rowOf(
       ) as PluginCatalogEntry | null)
     : given;
   // What is installed is described by what was installed, and a catalog row by its entry.
-  const facts = manifestFacts(
-    (isInstalled(installation) ? installation : (entry ?? installation))!,
-  );
+  // For catalog-bound installs whose older manifest snapshot lacks creator/link metadata,
+  // fill only those non-security display fields from the matching bound catalog entry.
   const id = installation?.provider_id ?? entry!.provider_id;
+  const boundCatalogEntry =
+    installation &&
+    installation.origin !== "local" &&
+    installation.source_bound &&
+    installation.source_id
+      ? entry && entry.source === installation.source_id
+        ? entry
+        : (getLatestCatalogEntry(
+            catalog,
+            id,
+            installation.source_id,
+          ) as PluginCatalogEntry | null)
+      : null;
+  const facts = (() => {
+    if (!isInstalled(installation)) {
+      return manifestFacts((entry ?? installation)!);
+    }
+    const installedFacts = manifestFacts(installation!);
+    if (!boundCatalogEntry) {
+      return installedFacts;
+    }
+    const catalogFacts = manifestFacts(boundCatalogEntry);
+    const installedManifest = parseManifest(installation!) ?? {};
+    const catalogManifest = parseManifest(boundCatalogEntry) ?? {};
+    const explicitInstalledRepo = safeHttpUrl(installedManifest.repository);
+    const explicitCatalogRepo = safeHttpUrl(catalogManifest.repository);
+    const docsUrl = installedFacts.docsUrl ?? catalogFacts.docsUrl;
+    const repositoryUrl =
+      explicitInstalledRepo ??
+      explicitCatalogRepo ??
+      installedFacts.repositoryUrl ??
+      catalogFacts.repositoryUrl;
+    const rawHomepage =
+      safeHttpUrl(installedManifest.homepage) ??
+      safeHttpUrl(catalogManifest.homepage);
+    const homepageUrl =
+      rawHomepage && rawHomepage !== docsUrl && rawHomepage !== repositoryUrl
+        ? rawHomepage
+        : null;
+    return {
+      ...installedFacts,
+      author: installedFacts.author ?? catalogFacts.author,
+      docsUrl,
+      repositoryUrl,
+      homepageUrl,
+    };
+  })();
   const sourceId = entry
     ? (entry.source ?? null)
     : (installation!.source_id ?? null);
@@ -410,6 +580,17 @@ function rowOf(
     facts,
     entry,
     installation,
+    extendsName: facts.extendsId
+      ? (installations.find((item) => item.provider_id === facts.extendsId)
+          ?.name ??
+        catalog?.entries.find(
+          (item) =>
+            item.provider_id === facts.extendsId && item.source === sourceId,
+        )?.name ??
+        catalog?.entries.find((item) => item.provider_id === facts.extendsId)
+          ?.name ??
+        facts.extendsId)
+      : null,
     dependents: namesOf(installation?.dependents, installations),
     enabledDependents: namesOf(installation?.enabled_dependents, installations),
     update: offered?.version ?? null,
@@ -480,7 +661,13 @@ export function matchesQuery(row: PluginRow, query: string): boolean {
   if (!text) {
     return true;
   }
-  return [row.name, row.id, row.sourceName, row.facts.description]
+  return [
+    row.name,
+    row.id,
+    row.sourceName,
+    row.facts.author ?? "",
+    row.facts.description,
+  ]
     .join(" ")
     .toLowerCase()
     .includes(text);

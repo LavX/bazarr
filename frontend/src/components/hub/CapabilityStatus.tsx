@@ -13,6 +13,17 @@ import styles from "@/components/hub/hub.module.scss";
 const LABELS: Record<string, string> = {
   "flaresolverr.v1": "FlareSolverr",
   "host.captcha.v1": "Captcha solver",
+  "host.ai_transform.v1": "AI text transform",
+  "host.events.v1": "Host events",
+  "host.jobs.v1": "Background jobs",
+  "host.media.v1": "Media library",
+  "host.plugins.v1": "Plugin bridge",
+  "host.subtitles.v1": "Subtitle files",
+  "workflow.v1": "Subtitle Workflows",
+  "context_memory.v1": "Context Memory",
+  "whisper.transcriber.v1": "WhisperAI",
+  "ai_translator.backend.v1": "AI Translator back end",
+  "ai_harness.v1": "AI Harness",
 };
 
 /** The name a person knows a capability by. An id the host has no name for is shown as it is. */

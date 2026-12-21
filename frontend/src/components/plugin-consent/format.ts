@@ -38,6 +38,9 @@ const KIND_LABELS: Record<string, string> = {
   translator: "Translator",
   translator_backend: "Translator back end",
   transcriber: "Transcriber",
+  post_processor: "Post-processor",
+  workflow: "Workflow",
+  extension: "Extension",
   service: "Service",
   subtitle_provider: "Subtitle provider",
 };

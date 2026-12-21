@@ -1,7 +1,16 @@
 /* eslint-disable camelcase -- transport names. */
 import { describe, expect, it } from "vitest";
 import "@/tests";
-import { permissionMark, sandboxNote } from "./model";
+import { catalog, entry, installation, officialSource } from "./fixtures";
+import {
+  installedRows,
+  manifestFacts,
+  marketplaceRows,
+  matchesQuery,
+  permissionMark,
+  safeHttpUrl,
+  sandboxNote,
+} from "./model";
 
 describe("PluginHub sandbox model helpers", () => {
   const enforcedSandbox = {
@@ -39,5 +48,121 @@ describe("PluginHub sandbox model helpers", () => {
     expect(sandboxNote(["network"], unsandboxed, "oci")).toBeNull();
     expect(sandboxNote(["network"], unsandboxed, "archive")).toBeNull();
     expect(sandboxNote(["network"], enforcedSandbox, "python")).toBeNull();
+  });
+});
+
+describe("PluginHub metadata and link sanitization", () => {
+  it("accepts clean http/https URLs and rejects unsafe, credentialed, whitespace, or malformed links", () => {
+    expect(safeHttpUrl("https://github.com/LavX/bazarr")).toBe(
+      "https://github.com/LavX/bazarr",
+    );
+    expect(safeHttpUrl("http://example.com/docs")).toBe(
+      "http://example.com/docs",
+    );
+    expect(safeHttpUrl("  http://example.com/docs  ")).toBeNull();
+    expect(safeHttpUrl("javascript:alert(1)")).toBeNull();
+    expect(safeHttpUrl("data:text/html,<script>alert(1)</script>")).toBeNull();
+    expect(safeHttpUrl("ftp://example.com/file")).toBeNull();
+    expect(safeHttpUrl("https://user:pass@example.com/docs")).toBeNull();
+    expect(safeHttpUrl("https://@example.com/docs")).toBeNull();
+    expect(safeHttpUrl("https://example.com/bad\nline")).toBeNull();
+    expect(safeHttpUrl("https://example.com/docs\n")).toBeNull();
+    expect(safeHttpUrl("https://example.com/bad\u00a0nbsp")).toBeNull();
+    expect(safeHttpUrl("https://[::1")).toBeNull();
+    expect(safeHttpUrl("https://example.com:99999/docs")).toBeNull();
+    expect(safeHttpUrl("not a url")).toBeNull();
+    expect(safeHttpUrl(null)).toBeNull();
+  });
+
+  it("extracts author and links, deduplicates homepage, and safely derives a GitHub fallback", () => {
+    const withExplicit = entry("alpha", "translator", {
+      author: "  LavX  ",
+      docs_url: "https://lavx.github.io/bazarr/guides/ai-translation.html",
+      repository: "https://github.com/LavX/ai-subtitle-translator",
+      homepage: "https://lavx.github.io/bazarr/guides/ai-translation.html",
+    });
+    const facts = manifestFacts(withExplicit);
+    expect(facts.author).toBe("LavX");
+    expect(facts.docsUrl).toBe(
+      "https://lavx.github.io/bazarr/guides/ai-translation.html",
+    );
+    expect(facts.repositoryUrl).toBe(
+      "https://github.com/LavX/ai-subtitle-translator",
+    );
+    expect(facts.homepageUrl).toBeNull();
+
+    const withBadAuthor = entry("bad_author", "translator", {
+      author: "LavX\u00a0Team",
+    });
+    expect(manifestFacts(withBadAuthor).author).toBeNull();
+
+    const withFallback = entry("beta", "extension", {
+      source: {
+        type: "github",
+        repo: "LavX/bazarr-plugin-catalog",
+        ref: "/main/",
+        path: "/plugins/beta/",
+      },
+    });
+    expect(manifestFacts(withFallback).repositoryUrl).toBe(
+      "https://github.com/LavX/bazarr-plugin-catalog/tree/main/plugins/beta",
+    );
+
+    const withTraversalRepo = entry("evil", "extension", {
+      source: {
+        type: "github",
+        repo: "../attacker",
+        ref: "main",
+        path: "plugins/evil",
+      },
+    });
+    expect(manifestFacts(withTraversalRepo).repositoryUrl).toBeNull();
+  });
+
+  it("fills missing creator and link metadata from a bound catalog entry without leaking to local installs", () => {
+    const catEntry = entry("ai_translator", "translator", {
+      author: "LavX",
+      docs_url: "https://lavx.github.io/bazarr/guides/ai-translation.html",
+      repository: "https://github.com/LavX/ai-subtitle-translator",
+    });
+    const oldBoundInstall = installation("ai_translator", "translator", {
+      source: {
+        type: "github",
+        repo: "LavX/bazarr-plugin-catalog",
+        ref: "main",
+        path: "plugins/ai_translator",
+      },
+    });
+    const localInstall = installation(
+      "ai_translator",
+      "translator",
+      {},
+      {
+        origin: "local",
+        source_id: null,
+        source_name: null,
+        source_bound: false,
+      },
+    );
+    const cat = catalog([catEntry], [officialSource]);
+
+    const [boundRow] = installedRows(cat, [oldBoundInstall], "all");
+    expect(boundRow.facts.author).toBe("LavX");
+    expect(boundRow.facts.docsUrl).toBe(
+      "https://lavx.github.io/bazarr/guides/ai-translation.html",
+    );
+    expect(boundRow.facts.repositoryUrl).toBe(
+      "https://github.com/LavX/ai-subtitle-translator",
+    );
+    expect(matchesQuery(boundRow, "lavx")).toBe(true);
+
+    const [localRow] = installedRows(cat, [localInstall], "all");
+    expect(localRow.facts.author).toBeNull();
+    expect(localRow.facts.docsUrl).toBeNull();
+    expect(localRow.facts.repositoryUrl).toBeNull();
+
+    const [marketLocalRow] = marketplaceRows(cat, [localInstall], "all");
+    expect(marketLocalRow.facts.author).toBeNull();
+    expect(marketLocalRow.facts.docsUrl).toBeNull();
   });
 });
