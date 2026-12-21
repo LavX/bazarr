@@ -1,7 +1,13 @@
 /* eslint-disable camelcase -- transport names. */
 import { describe, expect, it } from "vitest";
 import "@/tests";
-import { catalog, entry, installation, officialSource } from "./fixtures";
+import {
+  catalog,
+  communitySource,
+  entry,
+  installation,
+  officialSource,
+} from "./fixtures";
 import {
   installedRows,
   manifestFacts,
@@ -164,5 +170,70 @@ describe("PluginHub metadata and link sanitization", () => {
     const [marketLocalRow] = marketplaceRows(cat, [localInstall], "all");
     expect(marketLocalRow.facts.author).toBeNull();
     expect(marketLocalRow.facts.docsUrl).toBeNull();
+
+    const explicitRepoInstall = installation("ai_translator", "translator", {
+      repository: "https://github.com/LavX/pinned-translator-fork",
+    });
+    const [pinnedRow] = installedRows(cat, [explicitRepoInstall], "all");
+    expect(pinnedRow.facts.repositoryUrl).toBe(
+      "https://github.com/LavX/pinned-translator-fork",
+    );
+  });
+
+  it("keeps extendsName scoped to the same catalog source instead of leaking names from unrelated sources", () => {
+    const officialChild = entry(
+      "whisper_gpu",
+      "service",
+      {
+        extends: { id: "whisper", capability: "whisper.transcriber.v1" },
+      },
+      { name: "Whisper GPU" },
+    );
+    const thirdPartyParent = entry(
+      "whisper",
+      "transcriber",
+      {},
+      {
+        source: "community",
+        source_name: "Community",
+        name: "Spoofed Community Whisper",
+        trusted: false,
+      },
+    );
+    const thirdPartyInstalledParent = installation(
+      "whisper",
+      "transcriber",
+      {},
+      {
+        source_id: "community",
+        source_name: "Community",
+        name: "Spoofed Installed Whisper",
+        trusted: false,
+      },
+    );
+    const cat = catalog(
+      [officialChild, thirdPartyParent],
+      [officialSource, communitySource],
+    );
+
+    const [row] = marketplaceRows(cat, [thirdPartyInstalledParent], "service");
+    expect(row.extendsName).toBe("whisper");
+
+    const officialParent = entry(
+      "whisper",
+      "transcriber",
+      {},
+      { name: "WhisperAI" },
+    );
+    const sameSourceCat = catalog(
+      [officialChild, officialParent, thirdPartyParent],
+      [officialSource, communitySource],
+    );
+    const [sameSourceRow] = marketplaceRows(
+      sameSourceCat,
+      [thirdPartyInstalledParent],
+      "service",
+    );
+    expect(sameSourceRow.extendsName).toBe("WhisperAI");
   });
 });

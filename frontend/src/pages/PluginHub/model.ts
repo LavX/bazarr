@@ -526,6 +526,9 @@ function rowOf(
     const explicitInstalledRepo = safeHttpUrl(installedManifest.repository);
     const explicitCatalogRepo = safeHttpUrl(catalogManifest.repository);
     const docsUrl = installedFacts.docsUrl ?? catalogFacts.docsUrl;
+    // Prefer an explicit repository from the installed manifest; when the installed snapshot
+    // omitted `repository`, fill it from the matching bound catalog before falling back to
+    // the derived `source` tree URL.
     const repositoryUrl =
       explicitInstalledRepo ??
       explicitCatalogRepo ??
@@ -559,6 +562,35 @@ function rowOf(
     isUpdateAvailable(installation, catalog)
       ? getLatestCatalogEntry(catalog, id, installation.source_id ?? null)
       : null;
+  const extendsName = (() => {
+    if (!facts.extendsId) {
+      return null;
+    }
+    if (isInstalled(installation)) {
+      return (
+        installations.find((item) => item.provider_id === facts.extendsId)
+          ?.name ??
+        catalog?.entries.find(
+          (item) =>
+            item.provider_id === facts.extendsId && item.source === sourceId,
+        )?.name ??
+        facts.extendsId
+      );
+    }
+    return (
+      catalog?.entries.find(
+        (item) =>
+          item.provider_id === facts.extendsId && item.source === sourceId,
+      )?.name ??
+      installations.find(
+        (item) =>
+          item.provider_id === facts.extendsId &&
+          item.source_bound &&
+          item.source_id === sourceId,
+      )?.name ??
+      facts.extendsId
+    );
+  })();
   return {
     key: `${sourceId ?? ""}\u0000${id}`,
     id,
@@ -580,17 +612,7 @@ function rowOf(
     facts,
     entry,
     installation,
-    extendsName: facts.extendsId
-      ? (installations.find((item) => item.provider_id === facts.extendsId)
-          ?.name ??
-        catalog?.entries.find(
-          (item) =>
-            item.provider_id === facts.extendsId && item.source === sourceId,
-        )?.name ??
-        catalog?.entries.find((item) => item.provider_id === facts.extendsId)
-          ?.name ??
-        facts.extendsId)
-      : null,
+    extendsName,
     dependents: namesOf(installation?.dependents, installations),
     enabledDependents: namesOf(installation?.enabled_dependents, installations),
     update: offered?.version ?? null,
