@@ -231,6 +231,11 @@ class PluginManifest:
     schema_uri: str | None = None
     # Optional minimum bazarr-plugin-sdk semantic version on schema-2 manifests.
     min_sdk_version: str | None = None
+    # Optional display metadata shown on Plugin Hub cards and detail sheets.
+    author: str | None = None
+    docs_url: str | None = None
+    repository: str | None = None
+    homepage: str | None = None
 
     def archive_for(self, plat: str) -> ArchiveAsset | None:
         """Return the pinned archive asset for ``plat``, or None if not declared."""
@@ -262,6 +267,56 @@ class PluginManifest:
 def _text(value: Any, field: str) -> str:
     if not isinstance(value, str) or not value.strip():
         raise ManifestValidationError(f"{field} must be a non-empty string")
+    return value
+
+
+def _optional_author(value: Any) -> str | None:
+    if value is None:
+        return None
+    if (
+        not isinstance(value, str)
+        or not value.strip()
+        or any(
+            ord(ch) < 0x20 or ord(ch) == 0x7F or (ch.isspace() and ch != " ")
+            for ch in value
+        )
+    ):
+        raise ManifestValidationError(
+            "author must be a clean non-empty string up to 120 characters"
+        )
+    cleaned = value.strip()
+    if len(cleaned) > 120:
+        raise ManifestValidationError(
+            "author must be a clean non-empty string up to 120 characters"
+        )
+    return cleaned
+
+
+def _optional_http_url(value: Any, field: str) -> str | None:
+    if value is None:
+        return None
+    if (
+        not isinstance(value, str)
+        or not value
+        or len(value) > ARCHIVE_MAX_URL_CHARS
+        or any(ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7F for ch in value)
+    ):
+        raise ManifestValidationError(f"{field} must be a clean http or https URL")
+    try:
+        parts = urlsplit(value)
+        _ = parts.port
+    except ValueError as exc:
+        raise ManifestValidationError(
+            f"{field} must be a clean http or https URL"
+        ) from exc
+    if (
+        parts.scheme not in ("http", "https")
+        or not parts.hostname
+        or parts.username is not None
+        or parts.password is not None
+        or "@" in parts.netloc
+    ):
+        raise ManifestValidationError(f"{field} must be an http or https URL")
     return value
 
 
@@ -1220,6 +1275,10 @@ def parse_plugin_manifest(manifest: Any) -> PluginManifest:
         ui=_ui(manifest),
         schema_uri=schema_uri,
         min_sdk_version=min_sdk_version,
+        author=_optional_author(manifest.get("author")),
+        docs_url=_optional_http_url(manifest.get("docs_url"), "docs_url"),
+        repository=_optional_http_url(manifest.get("repository"), "repository"),
+        homepage=_optional_http_url(manifest.get("homepage"), "homepage"),
     )
 
 

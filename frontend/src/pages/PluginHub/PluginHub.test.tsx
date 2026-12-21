@@ -357,22 +357,32 @@ describe("the Official mark", () => {
 });
 
 describe("what the cards say about this host", () => {
-  it("marks a permission enforced only where the sandbox probe says so", async () => {
+  it("marks a permission enforced only where the sandbox probe says so in the details modal", async () => {
+    const user = userEvent.setup();
     showPage();
     await card("AI Subtitle Translator");
-    expect(
-      screen.getAllByText("Network access: enforced").length,
-    ).toBeGreaterThan(0);
-    expect(
-      screen.getByText("Keep its own data folder: declared"),
-    ).toBeVisible();
     // The workers are sandboxed here, so no card says they are not.
     expect(
       screen.queryByText("Not sandboxed on this host"),
     ).not.toBeInTheDocument();
+    // Permissions stay out of the card face and live inside the details modal.
+    expect(
+      screen.queryByText("Network access: enforced"),
+    ).not.toBeInTheDocument();
+    await user.click(
+      screen.getByRole("button", {
+        name: "Details for AI Subtitle Translator",
+      }),
+    );
+    const dialog = await dialogNamed("AI Subtitle Translator Official");
+    expect(within(dialog).getByText("Network access: enforced")).toBeVisible();
+    expect(
+      within(dialog).getByText("Keep its own data folder: declared"),
+    ).toBeVisible();
   });
 
   it("calls everything declared, in neutral words, on a host that cannot sandbox", async () => {
+    const user = userEvent.setup();
     sandbox = {
       workers_sandboxed: false,
       network: "declared",
@@ -382,13 +392,21 @@ describe("what the cards say about this host", () => {
     };
     showPage();
     await card("AI Subtitle Translator");
-    expect(screen.queryByText(/: enforced/)).not.toBeInTheDocument();
     expect(
       screen.getAllByText("Not sandboxed on this host").length,
     ).toBeGreaterThan(0);
+    await user.click(
+      screen.getByRole("button", {
+        name: "Details for AI Subtitle Translator",
+      }),
+    );
+    const dialog = await dialogNamed("AI Subtitle Translator Official");
+    expect(within(dialog).queryByText(/: enforced/)).not.toBeInTheDocument();
+    expect(within(dialog).getByText("Network access: declared")).toBeVisible();
   });
 
   it("omits the Python worker Landlock note and keeps permissions declared on OCI container services", async () => {
+    const user = userEvent.setup();
     current = catalog([flaresolverr]);
     sandbox = {
       workers_sandboxed: false,
@@ -402,22 +420,32 @@ describe("what the cards say about this host", () => {
     expect(
       screen.queryByText("Not sandboxed on this host"),
     ).not.toBeInTheDocument();
-    expect(screen.getByText("Network access: declared")).toBeVisible();
+    await user.click(
+      screen.getByRole("button", { name: "Details for FlareSolverr" }),
+    );
+    const dialog = await dialogNamed("FlareSolverr Official");
+    expect(within(dialog).getByText("Network access: declared")).toBeVisible();
   });
 
   it("keeps OCI container service permissions declared rather than Landlock-enforced", async () => {
+    const user = userEvent.setup();
     current = catalog([flaresolverr]);
     showPage();
     await card("FlareSolverr");
-    expect(screen.getByText("Network access: declared")).toBeVisible();
+    await user.click(
+      screen.getByRole("button", { name: "Details for FlareSolverr" }),
+    );
+    const dialog = await dialogNamed("FlareSolverr Official");
+    expect(within(dialog).getByText("Network access: declared")).toBeVisible();
     expect(
-      screen.queryByText("Network access: enforced"),
+      within(dialog).queryByText("Network access: enforced"),
     ).not.toBeInTheDocument();
   });
 });
 
 describe("what an installed plugin asks the host for", () => {
-  it("lists each capability as ready or not, with the reason, on the Installed tab", async () => {
+  it("surfaces unmet requirements on the card and lists every capability in the details modal", async () => {
+    const user = userEvent.setup();
     installed = [
       installation(
         "ai_translator",
@@ -443,7 +471,26 @@ describe("what an installed plugin asks the host for", () => {
       ),
     ];
     showPage("?tab=installed");
-    const list = await screen.findByRole("list", { name: "Host capabilities" });
+    const alerts = await screen.findByRole("list", {
+      name: "Unmet requirements",
+    });
+    expect(within(alerts).getByText("FlareSolverr")).toBeVisible();
+    expect(
+      within(alerts).getByText(/No FlareSolverr address is set\./),
+    ).toBeVisible();
+    expect(
+      screen.queryByRole("list", { name: "Host capabilities" }),
+    ).not.toBeInTheDocument();
+
+    await user.click(
+      screen.getByRole("button", {
+        name: "Details for AI Subtitle Translator",
+      }),
+    );
+    const dialog = await dialogNamed("AI Subtitle Translator Official");
+    const list = within(dialog).getByRole("list", {
+      name: "Host capabilities",
+    });
     const [solver, captcha] = within(list).getAllByRole("listitem");
     expect(within(solver).getByText("Not ready")).toBeVisible();
     expect(
@@ -452,13 +499,163 @@ describe("what an installed plugin asks the host for", () => {
     expect(within(captcha).getByText("Ready")).toBeVisible();
   });
 
-  it("shows no capability list for a plugin that needs nothing", async () => {
+  it("shows no capability alert or capability list for a plugin that needs nothing", async () => {
+    const user = userEvent.setup();
     installed = [installedTranslator];
     showPage("?tab=installed");
     await card("AI Subtitle Translator");
     expect(
-      screen.queryByRole("list", { name: "Host capabilities" }),
+      screen.queryByRole("list", { name: "Unmet requirements" }),
     ).not.toBeInTheDocument();
+    await user.click(
+      screen.getByRole("button", {
+        name: "Details for AI Subtitle Translator",
+      }),
+    );
+    const dialog = await dialogNamed("AI Subtitle Translator Official");
+    expect(
+      within(dialog).queryByRole("list", { name: "Host capabilities" }),
+    ).not.toBeInTheDocument();
+  });
+});
+
+describe("creator metadata, links, and the details modal", () => {
+  it("shows creator name, Docs, GitHub, and Website links, strips unsafe URLs, and searches by creator", async () => {
+    const user = userEvent.setup();
+    current = catalog([
+      {
+        ...aiTranslator,
+        manifest: {
+          ...(aiTranslator.manifest as Record<string, unknown>),
+          author: "LavX",
+          docs_url: "https://lavx.github.io/bazarr/guides/ai-translation.html",
+          repository: "https://github.com/LavX/ai-subtitle-translator",
+          homepage: "https://lavx.github.io/bazarr/",
+        },
+      },
+      {
+        ...googleTranslate,
+        manifest: {
+          ...(googleTranslate.manifest as Record<string, unknown>),
+          author: "Community Dev",
+          docs_url: "javascript:alert(1)",
+          repository: "https://codeberg.org/dev/google-translate",
+        },
+      },
+    ]);
+    showPage();
+    expect(await screen.findByText(/by LavX, Translator/)).toBeVisible();
+    const docsLink = screen.getByRole("link", {
+      name: "Docs for AI Subtitle Translator",
+    });
+    expect(docsLink).toHaveAttribute(
+      "href",
+      "https://lavx.github.io/bazarr/guides/ai-translation.html",
+    );
+    expect(docsLink).toHaveAttribute("target", "_blank");
+    expect(docsLink).toHaveAttribute("rel", "noopener noreferrer");
+    expect(
+      screen.getByRole("link", {
+        name: "GitHub repository for AI Subtitle Translator",
+      }),
+    ).toHaveAttribute("href", "https://github.com/LavX/ai-subtitle-translator");
+    expect(
+      screen.getByRole("link", { name: "Website for AI Subtitle Translator" }),
+    ).toHaveAttribute("href", "https://lavx.github.io/bazarr/");
+    expect(
+      screen.getByRole("link", {
+        name: "Source repository for Google Translate",
+      }),
+    ).toHaveAttribute("href", "https://codeberg.org/dev/google-translate");
+    // Unsafe javascript: docs_url is rejected so only the one valid Docs link renders.
+    expect(screen.getAllByRole("link", { name: /^Docs for / })).toHaveLength(1);
+    // Official cards do not duplicate Trusted in the footer.
+    expect(screen.queryByText("Trusted")).not.toBeInTheDocument();
+
+    await user.type(screen.getByLabelText("Search plugins"), "Community Dev");
+    expect(await screen.findByText("Google Translate")).toBeVisible();
+    expect(
+      screen.queryByText("AI Subtitle Translator"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("filters Post-processor, Workflow, and Extension kinds", async () => {
+    const user = userEvent.setup();
+    current = catalog([
+      {
+        ...aiTranslator,
+        provider_id: "ai_repair",
+        name: "AI Subtitle Repair",
+        manifest: {
+          schema_version: 2,
+          id: "ai_repair",
+          kind: "post_processor",
+          name: "AI Subtitle Repair",
+          version: "0.1.0",
+        },
+      },
+      {
+        ...aiTranslator,
+        provider_id: "workflow",
+        name: "Subtitle Workflows",
+        manifest: {
+          schema_version: 2,
+          id: "workflow",
+          kind: "workflow",
+          name: "Subtitle Workflows",
+          version: "0.1.0",
+        },
+      },
+      {
+        ...aiTranslator,
+        provider_id: "context_memory",
+        name: "Per-Title Context Memory",
+        manifest: {
+          schema_version: 2,
+          id: "context_memory",
+          kind: "extension",
+          name: "Per-Title Context Memory",
+          version: "1.0.0",
+        },
+      },
+    ]);
+    showPage();
+    await card("AI Subtitle Repair");
+    await user.click(screen.getByRole("radio", { name: "Workflow" }));
+    expect(await screen.findByText("Subtitle Workflows")).toBeVisible();
+    expect(screen.queryByText("AI Subtitle Repair")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("radio", { name: "Extension" }));
+    expect(await screen.findByText("Per-Title Context Memory")).toBeVisible();
+    expect(screen.queryByText("Subtitle Workflows")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("radio", { name: "Post-processor" }));
+    expect(await screen.findByText("AI Subtitle Repair")).toBeVisible();
+  });
+
+  it("shows declared requires in the details modal when an installed plugin has no live capabilities list", async () => {
+    const user = userEvent.setup();
+    installed = [
+      installation(
+        "ai_translator",
+        "translator",
+        { requires: ["host.ai_transform.v1", "host.subtitles.v1"] },
+        {
+          name: "AI Subtitle Translator",
+          state: "staged",
+          staged_version: "2.0.0",
+          capabilities: [],
+        },
+      ),
+    ];
+    showPage("?tab=installed");
+    await user.click(
+      await screen.findByRole("button", {
+        name: "Details for AI Subtitle Translator",
+      }),
+    );
+    const dialog = await dialogNamed("AI Subtitle Translator Official");
+    expect(
+      within(dialog).getByText("Requires AI text transform, Subtitle files"),
+    ).toBeVisible();
   });
 });
 
@@ -1186,7 +1383,7 @@ describe("official catalog channel and sources controls", () => {
 
     const user = userEvent.setup();
     showPage("?tab=installed");
-    expect(await screen.findByText(/v.*from Local package/)).toBeVisible();
+    expect(await screen.findByText(/v.*Local package/)).toBeVisible();
     await user.click(screen.getByRole("tab", { name: "Marketplace" }));
     const panel = await screen.findByRole("tabpanel", { name: /Marketplace/i });
     // The package picker is a hidden native file input behind the button.
