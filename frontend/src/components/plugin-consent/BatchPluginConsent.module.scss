@@ -1,0 +1,84 @@
+.heading {
+  font-weight: 600;
+  outline: none;
+}
+
+.summaryBlock {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: var(--mantine-radius-md);
+  background: var(--mantine-color-default-hover);
+}
+
+.summaryRow {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.summaryLabel {
+  font-size: var(--mantine-font-size-xs);
+  font-weight: 600;
+  color: var(--mantine-color-dimmed);
+}
+
+.summaryValue {
+  font-size: var(--mantine-font-size-sm);
+  line-height: 1.4;
+  word-break: break-word;
+}
+
+.pluginList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--mantine-color-default-border);
+}
+
+.pluginRow {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--mantine-color-default-border);
+}
+
+.pluginRowHeader {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.pluginRowTitle {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.pluginName {
+  font-weight: 600;
+  font-size: var(--mantine-font-size-sm);
+}
+
+.pluginVersion {
+  font-size: var(--mantine-font-size-xs);
+  color: var(--mantine-color-dimmed);
+}
+
+.pluginMeta {
+  font-size: var(--mantine-font-size-xs);
+  color: var(--mantine-color-dimmed);
+  line-height: 1.35;
+}
+
+.pluginError {
+  font-size: var(--mantine-font-size-xs);
+  color: var(--mantine-color-red-text);
+  line-height: 1.35;
+}

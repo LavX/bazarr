@@ -80,6 +80,8 @@ export interface PluginConsentProps {
   costCaps?: PluginCostCaps;
   /** Use the same consent and password gate when an install belongs to another setting. */
   onInstall?: (digest: string) => Promise<void>;
+  /** Called when an install/update/rollback attempt or consent load fails inside the dialog. */
+  onError?: (target: PluginConsentTarget, message: string) => void;
 }
 
 /** How a target is worded to the person: its own action, unless the caller said otherwise. */
@@ -118,6 +120,7 @@ const PluginConsent: FunctionComponent<PluginConsentProps> = ({
   onClosed,
   costCaps,
   onInstall,
+  onError,
 }) => {
   const client = useQueryClient();
   const runGated = useGatedAction();
@@ -203,6 +206,14 @@ const PluginConsent: FunctionComponent<PluginConsentProps> = ({
   const running = useRef(false);
 
   const close = () => {
+    if (target && query.isError) {
+      const loadMessage =
+        reasonOf(query.error) ||
+        (rollingBack
+          ? "The previous release could not be loaded, so this roll back cannot be confirmed yet."
+          : "What this would add could not be loaded, so it cannot be agreed to yet.");
+      onError?.(target, loadMessage);
+    }
     setProblem("");
     setActiveJobId(null);
     onClose();
@@ -341,15 +352,18 @@ const PluginConsent: FunctionComponent<PluginConsentProps> = ({
         queryKey: [QueryKeys.Plugins, CONSENT],
       });
       if (consentChanged(error)) {
-        setProblem(
+        const message =
           reasonOf(error) ||
-            (rollingBack
-              ? "The previous release or its access has changed. Review it again before confirming."
-              : "What this would add has changed since it was shown to you. Review it again before you agree."),
-        );
+          (rollingBack
+            ? "The previous release or its access has changed. Review it again before confirming."
+            : "What this would add has changed since it was shown to you. Review it again before you agree.");
+        setProblem(message);
+        onError?.(target, message);
         return;
       }
-      setProblem(reasonOf(error) || FAILED[wordingOf(target)]);
+      const message = reasonOf(error) || FAILED[wordingOf(target)];
+      setProblem(message);
+      onError?.(target, message);
     } finally {
       if (runIdRef.current === thisRun) {
         running.current = false;

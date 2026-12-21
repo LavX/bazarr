@@ -105,6 +105,7 @@ describe("onboarding step registry", () => {
       "languages",
       "providers",
       "translator",
+      "plugins",
       "general",
       "finish",
     ]);
@@ -123,6 +124,7 @@ describe("onboarding step registry", () => {
       "languages",
       "providers",
       "translator",
+      "plugins",
       "general",
       "finish",
     ]);
