@@ -1,6 +1,6 @@
 .root {
   display: grid;
-  gap: 20px;
+  gap: 12px;
   margin: 16px 0;
   padding: 0 12px;
   min-width: 0;
@@ -9,27 +9,75 @@
 .section {
   display: grid;
   gap: 10px;
-  padding-top: 16px;
+  padding-top: 12px;
   border-top: 1px solid var(--bz-border-divider);
   min-width: 0;
 }
 
 .heading {
   margin: 0;
-  font-size: 16px;
+  min-width: 0;
+}
+
+.toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: var(--bz-radius-md);
+  background: transparent;
+  color: var(--bz-text-primary);
+  font: inherit;
+  font-size: 15px;
   font-weight: 600;
   line-height: 1.35;
-  color: var(--bz-text-primary);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 120ms ease;
+
+  &:hover {
+    background: var(--mantine-color-default-hover);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--mantine-primary-color-filled);
+    outline-offset: 2px;
+  }
+}
+
+.label {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
+.toggleMeta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--mantine-color-dimmed);
+}
+
+.chevron {
+  width: 12px;
+  height: 12px;
+}
+
+.body {
+  min-width: 0;
+}
+
 .frame {
   width: 100%;
-  height: 360px;
-  min-height: 220px;
+  height: 440px;
+  min-height: 260px;
   border-radius: var(--bz-radius-md);
   background: var(--bz-surface-raised);
   overflow: hidden;

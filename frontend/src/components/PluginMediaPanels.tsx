@@ -1,4 +1,12 @@
-import { FunctionComponent, useCallback, useId, useMemo } from "react";
+import {
+  FunctionComponent,
+  useCallback,
+  useId,
+  useMemo,
+  useState,
+} from "react";
+import { faChevronDown, faChevronUp } from "@fortawesome/free-solid-svg-icons";
+import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import {
   mediaPanelsQueryKey,
   usePluginMediaPanels,
@@ -26,13 +34,19 @@ interface MediaPanelSectionProps {
   panel: MediaPanelItem;
   target: MediaPanelTarget;
   headingId: string;
+  contentId: string;
+  defaultExpanded: boolean;
 }
 
 const MediaPanelSection: FunctionComponent<MediaPanelSectionProps> = ({
   panel,
   target,
   headingId,
+  contentId,
+  defaultExpanded,
 }) => {
+  const [expanded, setExpanded] = useState(defaultExpanded);
+
   const handleMessage = useCallback(
     (context: PluginIframeMessageContext) => {
       const parsed = parsePanelActionMessage(context);
@@ -77,22 +91,43 @@ const MediaPanelSection: FunctionComponent<MediaPanelSectionProps> = ({
       aria-labelledby={headingId}
       data-testid={`plugin-media-panel-${panel.plugin_id}`}
     >
-      <h3 id={headingId} className={styles.heading}>
-        {label}
+      <h3 className={styles.heading}>
+        <button
+          type="button"
+          className={styles.toggle}
+          aria-expanded={expanded}
+          aria-controls={contentId}
+          onClick={() => setExpanded((prev) => !prev)}
+        >
+          <span id={headingId} className={styles.label}>
+            {label}
+          </span>
+          <span className={styles.toggleMeta} aria-hidden="true">
+            <span>{expanded ? "Collapse" : "Expand"}</span>
+            <FontAwesomeIcon
+              icon={expanded ? faChevronUp : faChevronDown}
+              className={styles.chevron}
+            />
+          </span>
+        </button>
       </h3>
-      <PluginIframePanel
-        key={frameKey}
-        pluginId={panel.plugin_id}
-        panelKind="media"
-        title={label}
-        url={panel.url}
-        version={panel.version ?? null}
-        initData={initData}
-        target={target}
-        allowDirty={false}
-        className={styles.frame}
-        onMessage={handleMessage}
-      />
+      {expanded && (
+        <div id={contentId} className={styles.body}>
+          <PluginIframePanel
+            key={frameKey}
+            pluginId={panel.plugin_id}
+            panelKind="media"
+            title={label}
+            url={panel.url}
+            version={panel.version ?? null}
+            initData={initData}
+            target={target}
+            allowDirty={false}
+            className={styles.frame}
+            onMessage={handleMessage}
+          />
+        </div>
+      )}
     </section>
   );
 };
@@ -102,6 +137,8 @@ interface PluginMediaPanelsProps {
   itemId: number | null | undefined;
   arrInstanceId?: number | null;
   entity?: "league";
+  /** Whether panels start expanded. Defaults to false for inline detail pages. */
+  defaultExpanded?: boolean;
 }
 
 /** Renders sandboxed media panels registered by enabled plugins, or null when none exist. */
@@ -110,6 +147,7 @@ const PluginMediaPanels: FunctionComponent<PluginMediaPanelsProps> = ({
   itemId,
   arrInstanceId,
   entity,
+  defaultExpanded = false,
 }) => {
   const idPrefix = useId();
   const validItemId = typeof itemId === "number" && Number.isFinite(itemId);
@@ -144,6 +182,8 @@ const PluginMediaPanels: FunctionComponent<PluginMediaPanelsProps> = ({
           panel={panel}
           target={target}
           headingId={`${idPrefix}-${index}`}
+          contentId={`${idPrefix}-${index}-content`}
+          defaultExpanded={defaultExpanded}
         />
       ))}
     </div>

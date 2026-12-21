@@ -19,6 +19,7 @@ const PluginMediaPanelsModalBody: FunctionComponent<
     mediaType={mediaType}
     itemId={itemId}
     arrInstanceId={arrInstanceId}
+    defaultExpanded
   />
 );
 
