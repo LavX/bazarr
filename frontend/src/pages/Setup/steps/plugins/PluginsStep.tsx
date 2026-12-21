@@ -21,6 +21,9 @@ import type {
 } from "@/apis/raw/providerHub";
 import { StatusBadge } from "@/components/hub/StatusBadge";
 import { compareSemverParts, parseManifest } from "@/components/hub/utils";
+import BatchPluginConsent, {
+  type BatchInstallTarget,
+} from "@/components/plugin-consent/BatchPluginConsent";
 import PluginConsent, {
   type PluginConsentTarget,
 } from "@/components/plugin-consent/PluginConsent";
@@ -33,8 +36,7 @@ import { useReportStepBusy } from "@/pages/Setup/useStepBusy";
 import { partitionCatalogPlugins, pluginKindOf } from "./recommended";
 import styles from "./PluginsStep.module.scss";
 
-type PluginQueueState =
-  | { status: "installing" }
+type PluginInstallState =
   | { status: "installed" }
   | { status: "skipped" }
   | { status: "failed"; error: string };
@@ -79,7 +81,7 @@ function describeCatalogError(error: unknown): string {
 function targetFromEntry(
   entry: ProviderHubCatalogEntry,
   wording?: "install" | "update",
-): PluginConsentTarget {
+): BatchInstallTarget {
   return {
     action: "install",
     pluginId: entry.provider_id,
@@ -103,7 +105,9 @@ function installedVersionOf(
 /**
  * Optional onboarding step that lets users install recommended plugins (and
  * browse other non-translator plugins from the active catalog) through the
- * real Plugin Hub consent flow.
+ * real Plugin Hub consent flow. Selecting one plugin opens PluginConsent;
+ * selecting two or more opens BatchPluginConsent for a single combined review
+ * and one-click mass install.
  */
 const PluginsStep: FC<WizardStepProps> = ({ onNext, onBack, onWritten }) => {
   const catalogQuery = usePluginCatalog();
@@ -123,21 +127,20 @@ const PluginsStep: FC<WizardStepProps> = ({ onNext, onBack, onWritten }) => {
   }, []);
 
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
-  const [statuses, setStatuses] = useState<Record<string, PluginQueueState>>(
+  const [statuses, setStatuses] = useState<Record<string, PluginInstallState>>(
     {},
   );
   const [installedThisVisit, setInstalledThisVisit] = useState(false);
 
-  // Sequential install queue driven by the real PluginConsent modal.
-  const [queue, setQueue] = useState<ProviderHubCatalogEntry[]>([]);
-  const [queueIndex, setQueueIndex] = useState<number>(-1);
-  const completedInModalRef = useRef<Set<string>>(new Set());
-  const errorInModalRef = useRef<Record<string, string>>({});
+  const [singleTarget, setSingleTarget] = useState<BatchInstallTarget | null>(
+    null,
+  );
+  const [batchTargets, setBatchTargets] = useState<BatchInstallTarget[]>([]);
+  const singleDoneRef = useRef(false);
+  const singleErrorRef = useRef<string | null>(null);
 
-  const queueActive = queueIndex >= 0 && queueIndex < queue.length;
-  const currentEntry = queueActive ? queue[queueIndex] : null;
-
-  useReportStepBusy(queueActive);
+  const modalOpen = singleTarget !== null || batchTargets.length > 0;
+  useReportStepBusy(modalOpen);
 
   const installationsById = useMemo(() => {
     const map = new Map<string, ProviderHubInstallation>();
@@ -193,16 +196,6 @@ const PluginsStep: FC<WizardStepProps> = ({ onNext, onBack, onWritten }) => {
     [installationsById, statuses, isUpdateAvailableFor],
   );
 
-  const activeTarget = useMemo(() => {
-    if (!currentEntry) {
-      return null;
-    }
-    return targetFromEntry(
-      currentEntry,
-      isUpdateAvailableFor(currentEntry) ? "update" : "install",
-    );
-  }, [currentEntry, isUpdateAvailableFor]);
-
   const installableRecommended = useMemo(
     () =>
       recommended.filter(
@@ -237,7 +230,7 @@ const PluginsStep: FC<WizardStepProps> = ({ onNext, onBack, onWritten }) => {
     (providerId: string) => {
       const entry = allEntriesById.get(providerId);
       if (
-        queueActive ||
+        modalOpen ||
         !entry ||
         isUpToDateInstalled(entry) ||
         blockedReasonOf(entry) !== null
@@ -254,11 +247,11 @@ const PluginsStep: FC<WizardStepProps> = ({ onNext, onBack, onWritten }) => {
         return next;
       });
     },
-    [queueActive, isUpToDateInstalled, allEntriesById],
+    [modalOpen, isUpToDateInstalled, allEntriesById],
   );
 
   const selectRecommended = useCallback(() => {
-    if (queueActive) {
+    if (modalOpen) {
       return;
     }
     setSelectedIds((prev) => {
@@ -268,121 +261,114 @@ const PluginsStep: FC<WizardStepProps> = ({ onNext, onBack, onWritten }) => {
       }
       return next;
     });
-  }, [queueActive, installableRecommended]);
+  }, [modalOpen, installableRecommended]);
 
   const clearSelection = useCallback(() => {
-    if (queueActive) {
+    if (modalOpen) {
       return;
     }
     setSelectedIds(new Set());
-  }, [queueActive]);
+  }, [modalOpen]);
 
-  const startQueue = useCallback(() => {
-    if (queueActive || effectiveSelected.size === 0) {
+  const startInstall = useCallback(() => {
+    if (modalOpen || effectiveSelected.size === 0) {
       return;
     }
-    const ordered: ProviderHubCatalogEntry[] = [];
+    const ordered: BatchInstallTarget[] = [];
     for (const entry of [...recommended, ...more]) {
       if (effectiveSelected.has(entry.provider_id)) {
-        ordered.push(entry);
+        ordered.push(
+          targetFromEntry(
+            entry,
+            isUpdateAvailableFor(entry) ? "update" : "install",
+          ),
+        );
       }
     }
     if (ordered.length === 0) {
       return;
     }
-    completedInModalRef.current = new Set();
-    errorInModalRef.current = {};
-    setStatuses((prev) => ({
-      ...prev,
-      [ordered[0].provider_id]: { status: "installing" },
-    }));
-    setQueue(ordered);
-    setQueueIndex(0);
-  }, [queueActive, effectiveSelected, recommended, more]);
-
-  const cancelRemaining = useCallback(() => {
-    if (!queueActive) {
-      return;
+    if (ordered.length === 1) {
+      singleDoneRef.current = false;
+      singleErrorRef.current = null;
+      setSingleTarget(ordered[0]);
+    } else {
+      setBatchTargets(ordered);
     }
-    const remaining = queue.slice(queueIndex);
-    setStatuses((prev) => {
-      const next = { ...prev };
-      for (const entry of remaining) {
-        const id = entry.provider_id;
-        if (next[id]?.status === "installed") {
-          continue;
-        }
-        const errorMessage = errorInModalRef.current[id];
-        next[id] = errorMessage
-          ? { status: "failed", error: errorMessage }
-          : { status: "skipped" };
-      }
-      return next;
-    });
-    setQueue([]);
-    setQueueIndex(-1);
-  }, [queueActive, queue, queueIndex]);
+  }, [modalOpen, effectiveSelected, recommended, more, isUpdateAvailableFor]);
 
-  const handleConsentDone = useCallback(
-    (target: PluginConsentTarget) => {
-      completedInModalRef.current.add(target.pluginId);
+  const markPluginInstalled = useCallback(
+    (pluginId: string) => {
       setInstalledThisVisit(true);
       onWritten?.();
       setStatuses((prev) => ({
         ...prev,
-        [target.pluginId]: { status: "installed" },
+        [pluginId]: { status: "installed" },
       }));
       setSelectedIds((prev) => {
-        if (!prev.has(target.pluginId)) {
+        if (!prev.has(pluginId)) {
           return prev;
         }
         const next = new Set(prev);
-        next.delete(target.pluginId);
+        next.delete(pluginId);
         return next;
       });
     },
     [onWritten],
   );
 
-  const handleConsentError = useCallback(
-    (target: PluginConsentTarget, message: string) => {
-      errorInModalRef.current[target.pluginId] = message;
+  const markPluginFailed = useCallback((pluginId: string, message: string) => {
+    setStatuses((prev) => ({
+      ...prev,
+      [pluginId]: { status: "failed", error: message },
+    }));
+  }, []);
+
+  const handleSingleDone = useCallback(
+    (target: PluginConsentTarget) => {
+      singleDoneRef.current = true;
+      markPluginInstalled(target.pluginId);
+    },
+    [markPluginInstalled],
+  );
+
+  const handleSingleError = useCallback(
+    (_target: PluginConsentTarget, message: string) => {
+      singleErrorRef.current = message;
     },
     [],
   );
 
-  const handleConsentClose = useCallback(() => {
-    if (!currentEntry) {
-      setQueue([]);
-      setQueueIndex(-1);
-      return;
-    }
-    const finishedId = currentEntry.provider_id;
-    const wasInstalled = completedInModalRef.current.has(finishedId);
-    const errorMessage = errorInModalRef.current[finishedId];
-
-    if (!wasInstalled) {
+  const handleSingleClose = useCallback(() => {
+    if (singleTarget && !singleDoneRef.current) {
+      const err = singleErrorRef.current;
       setStatuses((prev) => ({
         ...prev,
-        [finishedId]: errorMessage
-          ? { status: "failed", error: errorMessage }
+        [singleTarget.pluginId]: err
+          ? { status: "failed", error: err }
           : { status: "skipped" },
       }));
     }
+    setSingleTarget(null);
+  }, [singleTarget]);
 
-    const nextIdx = queueIndex + 1;
-    if (nextIdx < queue.length) {
-      const nextEntry = queue[nextIdx];
-      setStatuses((prev) => ({
-        ...prev,
-        [nextEntry.provider_id]: { status: "installing" },
-      }));
-      setQueueIndex(nextIdx);
-    } else {
-      setQueue([]);
-      setQueueIndex(-1);
-    }
-  }, [currentEntry, queueIndex, queue]);
+  const handleBatchDone = useCallback(
+    (target: BatchInstallTarget) => {
+      markPluginInstalled(target.pluginId);
+    },
+    [markPluginInstalled],
+  );
+
+  const handleBatchError = useCallback(
+    (target: BatchInstallTarget, message: string) => {
+      markPluginFailed(target.pluginId, message);
+    },
+    [markPluginFailed],
+  );
+
+  const handleBatchClose = useCallback(() => {
+    setBatchTargets([]);
+  }, []);
 
   const handleContinue = () => {
     if (installedThisVisit) {
@@ -402,8 +388,8 @@ const PluginsStep: FC<WizardStepProps> = ({ onNext, onBack, onWritten }) => {
     const blockedReason = isInstalled ? null : blockedReasonOf(entry);
     const isBlocked = blockedReason !== null;
     const isSelected = effectiveSelected.has(id);
-    const queueState = statuses[id];
-    const disabled = isInstalled || isBlocked || queueActive;
+    const installState = statuses[id];
+    const disabled = isInstalled || isBlocked || modalOpen;
 
     return (
       <label
@@ -437,11 +423,9 @@ const PluginsStep: FC<WizardStepProps> = ({ onNext, onBack, onWritten }) => {
               <StatusBadge tone="success" label="Installed" />
             ) : isBlocked ? (
               <StatusBadge tone="neutral" label="Unavailable" />
-            ) : queueState?.status === "installing" ? (
-              <StatusBadge tone="info" label="Installing" />
-            ) : queueState?.status === "skipped" ? (
+            ) : installState?.status === "skipped" ? (
               <StatusBadge tone="neutral" label="Skipped" />
-            ) : queueState?.status === "failed" ? (
+            ) : installState?.status === "failed" ? (
               <StatusBadge tone="danger" label="Failed" />
             ) : hasUpdate ? (
               <StatusBadge tone="warning" label="Update available" />
@@ -471,9 +455,9 @@ const PluginsStep: FC<WizardStepProps> = ({ onNext, onBack, onWritten }) => {
               )}
             </span>
           )}
-          {queueState?.status === "failed" && (
+          {installState?.status === "failed" && (
             <span className={styles.itemError} role="alert">
-              {queueState.error}
+              {installState.error}
             </span>
           )}
         </div>
@@ -482,10 +466,6 @@ const PluginsStep: FC<WizardStepProps> = ({ onNext, onBack, onWritten }) => {
   };
 
   const hasCatalogEntries = recommended.length > 0 || more.length > 0;
-  const stepLabel =
-    queueActive && queue.length > 1
-      ? `${queueIndex + 1} of ${queue.length}`
-      : undefined;
 
   return (
     <StepLayout
@@ -497,27 +477,29 @@ const PluginsStep: FC<WizardStepProps> = ({ onNext, onBack, onWritten }) => {
         <Group justify="space-between" w="100%">
           <div>
             {onBack && (
-              <Button variant="default" onClick={onBack} disabled={queueActive}>
+              <Button variant="default" onClick={onBack} disabled={modalOpen}>
                 Back
               </Button>
             )}
           </div>
           <Group gap="sm">
-            {queueActive ? (
-              <Button variant="default" onClick={cancelRemaining}>
-                Cancel remaining
-              </Button>
-            ) : effectiveSelected.size > 0 ? (
+            {effectiveSelected.size > 0 ? (
               <>
-                <Button variant="default" onClick={handleContinue}>
+                <Button
+                  variant="default"
+                  onClick={handleContinue}
+                  disabled={modalOpen}
+                >
                   Continue
                 </Button>
-                <Button onClick={startQueue}>
+                <Button onClick={startInstall} disabled={modalOpen}>
                   Install selected ({effectiveSelected.size})
                 </Button>
               </>
             ) : (
-              <Button onClick={handleContinue}>Continue</Button>
+              <Button onClick={handleContinue} disabled={modalOpen}>
+                Continue
+              </Button>
             )}
           </Group>
         </Group>
@@ -563,7 +545,7 @@ const PluginsStep: FC<WizardStepProps> = ({ onNext, onBack, onWritten }) => {
                   variant="light"
                   onClick={selectRecommended}
                   disabled={
-                    queueActive ||
+                    modalOpen ||
                     installableRecommended.length === 0 ||
                     allRecommendedSelected
                   }
@@ -576,20 +558,18 @@ const PluginsStep: FC<WizardStepProps> = ({ onNext, onBack, onWritten }) => {
                     variant="subtle"
                     color="gray"
                     onClick={clearSelection}
-                    disabled={queueActive}
+                    disabled={modalOpen}
                   >
                     Clear selection
                   </Button>
                 )}
               </Group>
               <Text size="sm" c="dimmed">
-                {queueActive && currentEntry
-                  ? `Reviewing ${queueIndex + 1} of ${queue.length}: ${currentEntry.name || currentEntry.provider_id}`
-                  : effectiveSelected.size > 0
-                    ? `${effectiveSelected.size} selected`
-                    : refreshCatalog.isPending
-                      ? "Checking for latest versions..."
-                      : "Select plugins to review and install"}
+                {effectiveSelected.size > 0
+                  ? `${effectiveSelected.size} selected`
+                  : refreshCatalog.isPending
+                    ? "Checking for latest versions..."
+                    : "Select plugins to review and install"}
               </Text>
             </div>
 
@@ -624,13 +604,17 @@ const PluginsStep: FC<WizardStepProps> = ({ onNext, onBack, onWritten }) => {
       </Stack>
 
       <PluginConsent
-        target={activeTarget}
-        stepLabel={stepLabel}
-        hasMoreInQueue={queueActive && queueIndex < queue.length - 1}
-        onClose={handleConsentClose}
-        onDone={handleConsentDone}
-        onError={handleConsentError}
-        onStopQueue={cancelRemaining}
+        target={singleTarget}
+        onClose={handleSingleClose}
+        onDone={handleSingleDone}
+        onError={handleSingleError}
+      />
+
+      <BatchPluginConsent
+        targets={batchTargets}
+        onClose={handleBatchClose}
+        onPluginDone={handleBatchDone}
+        onPluginError={handleBatchError}
       />
     </StepLayout>
   );

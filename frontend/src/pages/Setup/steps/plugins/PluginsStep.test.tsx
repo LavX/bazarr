@@ -9,6 +9,7 @@ import type {
   ProviderHubCatalogEntry,
   ProviderHubInstallation,
 } from "@/apis/raw/providerHub";
+import type { BatchPluginConsentProps } from "@/components/plugin-consent/BatchPluginConsent";
 import type { PluginConsentProps } from "@/components/plugin-consent/PluginConsent";
 import { NOTHING_WRITTEN } from "@/pages/Setup/steps/types";
 import { StepBusyProvider } from "@/pages/Setup/useStepBusy";
@@ -44,15 +45,7 @@ vi.mock("@/apis/hooks/plugins", () => ({
 }));
 
 vi.mock("@/components/plugin-consent/PluginConsent", () => ({
-  default: ({
-    target,
-    stepLabel,
-    hasMoreInQueue,
-    onDone,
-    onClose,
-    onError,
-    onStopQueue,
-  }: PluginConsentProps) => {
+  default: ({ target, onDone, onClose, onError }: PluginConsentProps) => {
     if (!target) {
       return null;
     }
@@ -61,10 +54,9 @@ vi.mock("@/components/plugin-consent/PluginConsent", () => ({
         ? "Update"
         : "Install";
     return (
-      <div role="dialog" aria-label={`Consent for ${target.pluginId}`}>
+      <div role="dialog" aria-label={`Single consent for ${target.pluginId}`}>
         <h2>
           {verb} {target.name ?? target.pluginId}?
-          {stepLabel ? ` (${stepLabel})` : ""}
         </h2>
         {target.action === "install" && <span>version:{target.version}</span>}
         <button
@@ -74,7 +66,7 @@ vi.mock("@/components/plugin-consent/PluginConsent", () => ({
             onClose();
           }}
         >
-          Confirm install
+          Confirm single
         </button>
         <button
           type="button"
@@ -83,21 +75,54 @@ vi.mock("@/components/plugin-consent/PluginConsent", () => ({
             onClose();
           }}
         >
-          Fail install
+          Fail single
         </button>
-        {hasMoreInQueue && onStopQueue && (
-          <button
-            type="button"
-            onClick={() => {
-              onError?.(target, "Stopped on error");
-              onStopQueue();
-            }}
-          >
-            Stop remaining
-          </button>
-        )}
         <button type="button" onClick={onClose}>
-          Decline consent
+          Decline single
+        </button>
+      </div>
+    );
+  },
+}));
+
+vi.mock("@/components/plugin-consent/BatchPluginConsent", () => ({
+  default: ({
+    targets,
+    onClose,
+    onPluginDone,
+    onPluginError,
+  }: BatchPluginConsentProps) => {
+    if (targets.length === 0) {
+      return null;
+    }
+    return (
+      <div role="dialog" aria-label="Batch plugin consent">
+        <h2>Install {targets.length} plugins?</h2>
+        <button
+          type="button"
+          onClick={() => {
+            for (const target of targets) {
+              onPluginDone?.(target);
+            }
+            onClose();
+          }}
+        >
+          Install all ({targets.length})
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            onPluginError?.(targets[0], "Batch failure on first");
+            for (const target of targets.slice(1)) {
+              onPluginDone?.(target);
+            }
+            onClose();
+          }}
+        >
+          Partial fail batch
+        </button>
+        <button type="button" onClick={onClose}>
+          Cancel batch
         </button>
       </div>
     );
@@ -203,7 +228,7 @@ describe("PluginsStep", () => {
     expect(screen.getByText("Installed")).toBeInTheDocument();
   });
 
-  it("selects recommended plugins and runs sequential consent queue with install, decline, and error states", async () => {
+  it("opens BatchPluginConsent when multiple plugins are selected and mass-installs in one click", async () => {
     const user = userEvent.setup();
     const onNext = vi.fn();
     const onWritten = vi.fn();
@@ -221,53 +246,78 @@ describe("PluginsStep", () => {
       screen.getByRole("button", { name: "Install selected (4)" }),
     );
 
-    // 1 of 4: ai_repair -> Confirm install
     expect(
-      screen.getByRole("heading", {
-        name: "Install AI Subtitle Repair? (1 of 4)",
-      }),
+      screen.getByRole("heading", { name: "Install 4 plugins?" }),
     ).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Confirm install" }));
 
-    // 2 of 4: context_memory -> Decline consent
-    expect(
-      await screen.findByRole("heading", {
-        name: "Install Per-Title Context Memory? (2 of 4)",
-      }),
-    ).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Decline consent" }));
-
-    // 3 of 4: context_sources -> Fail install
-    expect(
-      await screen.findByRole("heading", {
-        name: "Install External Context Sources? (3 of 4)",
-      }),
-    ).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Fail install" }));
-
-    // 4 of 4: workflow -> Confirm install
-    expect(
-      await screen.findByRole("heading", {
-        name: "Install Subtitle Workflows? (4 of 4)",
-      }),
-    ).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Confirm install" }));
+    await user.click(screen.getByRole("button", { name: "Install all (4)" }));
 
     await waitFor(() =>
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
     );
 
-    expect(onWritten).toHaveBeenCalledTimes(2);
-    expect(screen.getAllByText("Installed")).toHaveLength(2);
-    expect(screen.getByText("Skipped")).toBeInTheDocument();
+    expect(onWritten).toHaveBeenCalledTimes(4);
+    expect(screen.getAllByText("Installed")).toHaveLength(4);
+
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+    expect(onNext).toHaveBeenCalledWith();
+  });
+
+  it("surfaces partial batch failures alongside installed plugins", async () => {
+    const user = userEvent.setup();
+    const onWritten = vi.fn();
+
+    renderStep(<PluginsStep onNext={vi.fn()} onWritten={onWritten} />);
+
+    await user.click(
+      screen.getByRole("checkbox", { name: "AI Subtitle Repair" }),
+    );
+    await user.click(
+      screen.getByRole("checkbox", { name: "Per-Title Context Memory" }),
+    );
+    await user.click(
+      screen.getByRole("button", { name: "Install selected (2)" }),
+    );
+
+    await user.click(
+      screen.getByRole("button", { name: "Partial fail batch" }),
+    );
+
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+    );
+
+    expect(onWritten).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("Failed")).toBeInTheDocument();
+    expect(screen.getByText("Batch failure on first")).toBeInTheDocument();
+    expect(screen.getByText("Installed")).toBeInTheDocument();
+  });
+
+  it("opens single PluginConsent when 1 plugin is selected and marks Failed on error", async () => {
+    const user = userEvent.setup();
+
+    renderStep(<PluginsStep onNext={vi.fn()} />);
+
+    await user.click(
+      screen.getByRole("checkbox", { name: "AI Subtitle Repair" }),
+    );
+    await user.click(
+      screen.getByRole("button", { name: "Install selected (1)" }),
+    );
+
+    expect(
+      screen.getByRole("heading", { name: "Install AI Subtitle Repair?" }),
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Fail single" }));
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+    );
+
     expect(screen.getByText("Failed")).toBeInTheDocument();
     expect(
       screen.getByText("Network timeout during install"),
     ).toBeInTheDocument();
-
-    // Since at least one plugin installed, Continue advances as answered.
-    await user.click(screen.getByRole("button", { name: "Continue" }));
-    expect(onNext).toHaveBeenCalledWith();
   });
 
   it("advances with NOTHING_WRITTEN when nothing was installed", async () => {
@@ -305,51 +355,6 @@ describe("PluginsStep", () => {
 
     await user.click(screen.getByRole("button", { name: "Continue" }));
     expect(onNext).toHaveBeenCalledWith(NOTHING_WRITTEN);
-  });
-
-  it("marks a plugin Failed (not Skipped) when consent loading fails and advances the queue", async () => {
-    const user = userEvent.setup();
-    const onWritten = vi.fn();
-
-    renderStep(<PluginsStep onNext={vi.fn()} onWritten={onWritten} />);
-
-    await user.click(
-      screen.getByRole("checkbox", { name: "AI Subtitle Repair" }),
-    );
-    await user.click(
-      screen.getByRole("checkbox", { name: "Per-Title Context Memory" }),
-    );
-    await user.click(
-      screen.getByRole("button", { name: "Install selected (2)" }),
-    );
-
-    // 1 of 2: consent load fails -> closes with onError -> marked Failed, queue advances to 2 of 2.
-    expect(
-      screen.getByRole("heading", {
-        name: "Install AI Subtitle Repair? (1 of 2)",
-      }),
-    ).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Fail install" }));
-
-    // 2 of 2: succeeds cleanly.
-    expect(
-      await screen.findByRole("heading", {
-        name: "Install Per-Title Context Memory? (2 of 2)",
-      }),
-    ).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Confirm install" }));
-
-    await waitFor(() =>
-      expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
-    );
-
-    expect(onWritten).toHaveBeenCalledTimes(1);
-    expect(screen.getByText("Failed")).toBeInTheDocument();
-    expect(screen.queryByText("Skipped")).not.toBeInTheDocument();
-    expect(screen.getByText("Installed")).toBeInTheDocument();
-    expect(
-      screen.getByText("Network timeout during install"),
-    ).toBeInTheDocument();
   });
 
   it("disables blocked OCI plugins before selection, shows Unavailable + guide link, and excludes them from Select recommended", async () => {
@@ -401,40 +406,9 @@ describe("PluginsStep", () => {
     await user.click(
       screen.getByRole("button", { name: "Select recommended" }),
     );
-    // Only ai_repair is installable; context_memory is blocked.
     expect(
       screen.getByRole("button", { name: "Install selected (1)" }),
     ).toBeInTheDocument();
-  });
-
-  it("lets Stop remaining exit the entire sequential queue cleanly from inside the modal", async () => {
-    const user = userEvent.setup();
-    renderStep(<PluginsStep onNext={vi.fn()} />);
-
-    await user.click(
-      screen.getByRole("checkbox", { name: "AI Subtitle Repair" }),
-    );
-    await user.click(
-      screen.getByRole("checkbox", { name: "Per-Title Context Memory" }),
-    );
-    await user.click(
-      screen.getByRole("button", { name: "Install selected (2)" }),
-    );
-
-    expect(
-      screen.getByRole("heading", {
-        name: "Install AI Subtitle Repair? (1 of 2)",
-      }),
-    ).toBeInTheDocument();
-
-    await user.click(screen.getByRole("button", { name: "Stop remaining" }));
-
-    await waitFor(() =>
-      expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
-    );
-    expect(screen.getByText("Failed")).toBeInTheDocument();
-    expect(screen.getByText("Stopped on error")).toBeInTheDocument();
-    expect(screen.getByText("Skipped")).toBeInTheDocument();
   });
 
   it("refreshes catalog once on mount, installs the latest version, and offers updates for outdated installed plugins", async () => {
@@ -500,7 +474,6 @@ describe("PluginsStep", () => {
 
     expect(mockRefreshMutate).toHaveBeenCalledTimes(1);
 
-    // context_memory is already at latest 1.0.0 -> Installed and disabled.
     const memoryBox = screen.getByRole("checkbox", {
       name: "Per-Title Context Memory",
     });
@@ -508,7 +481,6 @@ describe("PluginsStep", () => {
     expect(memoryBox).toBeChecked();
     expect(screen.getByText("Installed")).toBeInTheDocument();
 
-    // ai_repair is outdated (1.0.0 -> 1.10.0) -> Update available and selectable.
     const repairBox = screen.getByRole("checkbox", {
       name: "AI Subtitle Repair",
     });
@@ -526,7 +498,7 @@ describe("PluginsStep", () => {
     ).toBeInTheDocument();
     expect(screen.getByText("version:1.10.0")).toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: "Confirm install" }));
+    await user.click(screen.getByRole("button", { name: "Confirm single" }));
     await waitFor(() =>
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
     );

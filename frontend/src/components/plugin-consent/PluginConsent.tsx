@@ -1,4 +1,4 @@
-import { FunctionComponent, useEffect, useRef, useState } from "react";
+import { FunctionComponent, useRef, useState } from "react";
 import {
   Alert,
   Button,
@@ -80,14 +80,8 @@ export interface PluginConsentProps {
   costCaps?: PluginCostCaps;
   /** Use the same consent and password gate when an install belongs to another setting. */
   onInstall?: (digest: string) => Promise<void>;
-  /** Optional progress suffix shown in the modal title during sequential installs, e.g. "1 of 3". */
-  stepLabel?: string;
-  /** Whether more plugins remain after this one in a sequential install queue. */
-  hasMoreInQueue?: boolean;
-  /** Called when an install/update/rollback attempt fails inside the dialog. */
+  /** Called when an install/update/rollback attempt or consent load fails inside the dialog. */
   onError?: (target: PluginConsentTarget, message: string) => void;
-  /** Called to stop the entire sequential install queue from inside the dialog. */
-  onStopQueue?: () => void;
 }
 
 /** How a target is worded to the person: its own action, unless the caller said otherwise. */
@@ -126,10 +120,7 @@ const PluginConsent: FunctionComponent<PluginConsentProps> = ({
   onClosed,
   costCaps,
   onInstall,
-  stepLabel,
-  hasMoreInQueue = false,
   onError,
-  onStopQueue,
 }) => {
   const client = useQueryClient();
   const runGated = useGatedAction();
@@ -214,14 +205,7 @@ const PluginConsent: FunctionComponent<PluginConsentProps> = ({
   const [busy, setBusy] = useState(false);
   const running = useRef(false);
 
-  // Reset transient error/job state whenever the modal advances to a new target in a queue.
-  const targetPluginId = target?.pluginId ?? null;
-  useEffect(() => {
-    setProblem("");
-    setActiveJobId(null);
-  }, [targetPluginId]);
-
-  const reportLoadErrorIfNeeded = () => {
+  const close = () => {
     if (target && query.isError) {
       const loadMessage =
         reasonOf(query.error) ||
@@ -230,20 +214,9 @@ const PluginConsent: FunctionComponent<PluginConsentProps> = ({
           : "What this would add could not be loaded, so it cannot be agreed to yet.");
       onError?.(target, loadMessage);
     }
-  };
-
-  const close = () => {
-    reportLoadErrorIfNeeded();
     setProblem("");
     setActiveJobId(null);
     onClose();
-  };
-
-  const stopQueue = () => {
-    reportLoadErrorIfNeeded();
-    setProblem("");
-    setActiveJobId(null);
-    onStopQueue?.();
   };
 
   const runInBackground = () => {
@@ -407,9 +380,7 @@ const PluginConsent: FunctionComponent<PluginConsentProps> = ({
       : current && wordingOf(current) === "update"
         ? "Update"
         : "Install";
-  const baseTitle = current ? `${verb} ${name}?` : "";
-  const title =
-    baseTitle && stepLabel ? `${baseTitle} (${stepLabel})` : baseTitle;
+  const title = current ? `${verb} ${name}?` : "";
 
   return (
     <Modal
@@ -542,25 +513,9 @@ const PluginConsent: FunctionComponent<PluginConsentProps> = ({
                 Run in background
               </Button>
             ) : (
-              <>
-                {onStopQueue && hasMoreInQueue && (
-                  <Button
-                    variant="subtle"
-                    color="gray"
-                    onClick={stopQueue}
-                    disabled={busy}
-                  >
-                    Stop remaining
-                  </Button>
-                )}
-                <Button variant="default" onClick={close} disabled={busy}>
-                  {hasMoreInQueue
-                    ? "Skip"
-                    : query.isError && stepLabel
-                      ? "Close"
-                      : "Cancel"}
-                </Button>
-              </>
+              <Button variant="default" onClick={close} disabled={busy}>
+                Cancel
+              </Button>
             )}
             {query.isError ? (
               <Button
