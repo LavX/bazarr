@@ -19,6 +19,7 @@ import {
   faAlignJustify,
   faClock,
   faClosedCaptioning,
+  faCloudUploadAlt,
   faCode,
   faDownload,
   faExchangeAlt,
@@ -30,12 +31,14 @@ import {
   faImage,
   faLanguage,
   faMagic,
+  faMicrophone,
   faPaintBrush,
   faPencil,
   faPlay,
   faPlug,
   faRotateRight,
   faSearch,
+  faSearchPlus,
   faSpellCheck,
   faStar,
   faTextHeight,
@@ -225,6 +228,10 @@ interface Props {
   menu?: Omit<MenuProps, "children">;
   canSync?: boolean;
   canTranslate?: boolean;
+  canSearch?: boolean;
+  canManualSearch?: boolean;
+  canTranscribe?: boolean;
+  canUpload?: boolean;
   fileActions?: boolean;
   extraActions?: ReactNode;
   allowSearchExisting?: boolean;
@@ -232,6 +239,9 @@ interface Props {
     action:
       | "delete"
       | "search"
+      | "manual-search"
+      | "transcribe"
+      | "upload"
       | "view"
       | "edit"
       | "compare-sync"
@@ -281,6 +291,10 @@ const SubtitleToolsMenu: FunctionComponent<Props> = ({
   menu,
   canSync = true,
   canTranslate = true,
+  canSearch = true,
+  canManualSearch = false,
+  canTranscribe = false,
+  canUpload = false,
   fileActions = true,
   extraActions,
   allowSearchExisting = false,
@@ -400,6 +414,191 @@ const SubtitleToolsMenu: FunctionComponent<Props> = ({
   const scoreDisabled =
     disabledTools || embeddedMode === "bitmap" || isEmbedded;
 
+  const renderPluginActionGroups = () =>
+    pluginActionGroups.map((group) => (
+      <ResponsiveMenu.Sub
+        key={`plugin-group:${group.group}`}
+        label={group.group}
+        leftSection={<FontAwesomeIcon icon={faPlug} />}
+      >
+        {group.actions.map((action) => {
+          const actionDisabled = isMissing
+            ? mediaId === undefined || !mediaType
+            : disabledTools ||
+              embeddedMode === "bitmap" ||
+              (action.requires_existing_subtitle &&
+                actionSelections.some((s) => !s.path));
+          return (
+            <Menu.Item
+              key={`${action.plugin_id}:${action.id}`}
+              disabled={actionDisabled}
+              leftSection={<FontAwesomeIcon icon={faPlug} />}
+              onClick={() => {
+                if (actionDisabled) return;
+                const targets: PluginActionTarget[] = isMissing
+                  ? [
+                      {
+                        mediaType: mediaType!,
+                        id: mediaId!,
+                        arrInstanceId,
+                        label: trackLabel ?? missingLanguage?.name,
+                      },
+                    ]
+                  : actionSelections.map((s) => ({
+                      mediaType: s.type,
+                      id: s.id,
+                      arrInstanceId: s.arr_instance_id,
+                      subtitleRef: {
+                        language: s.language,
+                        hi: fromPython(s.hi),
+                        forced: fromPython(s.forced),
+                      },
+                      label: s.path ? basename(s.path) : s.language,
+                      validateSource: s.validateSource
+                        ? () => s.validateSource!()
+                        : undefined,
+                    }));
+                modals.openContextModal(
+                  PluginActionModal,
+                  {
+                    action,
+                    targets,
+                    initialTargetLanguage: isMissing
+                      ? missingLanguage?.code2
+                      : undefined,
+                  },
+                  { title: action.label },
+                );
+              }}
+            >
+              {action.label}
+            </Menu.Item>
+          );
+        })}
+      </ResponsiveMenu.Sub>
+    ));
+
+  if (isMissing) {
+    const hasMissingPrimary =
+      (canSearch && onAction !== undefined) ||
+      (canManualSearch && onAction !== undefined) ||
+      canTranslate ||
+      (canTranscribe && onAction !== undefined) ||
+      (canUpload && onAction !== undefined) ||
+      (fileActions && onAction !== undefined && canOpenInEditor);
+
+    return (
+      <ResponsiveMenu
+        withArrow
+        withinPortal
+        position="left-end"
+        middlewares={{ flip: true, shift: { padding: 8 } }}
+        sheetTitle={trackLabel ?? "Missing subtitle actions"}
+        {...menu}
+      >
+        <Menu.Target>{children}</Menu.Target>
+        <ResponsiveMenu.Dropdown>
+          {canSearch && onAction !== undefined && (
+            <Menu.Item
+              leftSection={<FontAwesomeIcon icon={faSearch} />}
+              onClick={() => {
+                onAction("search");
+              }}
+            >
+              Search
+            </Menu.Item>
+          )}
+          {canManualSearch && onAction !== undefined && (
+            <Menu.Item
+              leftSection={<FontAwesomeIcon icon={faSearchPlus} />}
+              onClick={() => {
+                onAction("manual-search");
+              }}
+            >
+              Manual Search...
+            </Menu.Item>
+          )}
+          {canTranslate && hasSources && (
+            <Menu.Item
+              leftSection={<FontAwesomeIcon icon={faLanguage} />}
+              onClick={() => {
+                if (!mediaType) return;
+                const targetLabel = embeddedTrackLabel(missingLanguage!);
+                modals.openContextModal(
+                  MissingTranslationModal,
+                  {
+                    missingLanguage: missingLanguage!,
+                    translationSources: translationSources!,
+                    mediaId: mediaId!,
+                    mediaType,
+                    arrInstanceId,
+                  },
+                  {
+                    title: `Translate to ${targetLabel}`,
+                  },
+                );
+              }}
+            >
+              Translate...
+            </Menu.Item>
+          )}
+          {canTranslate && !hasSources && (
+            <Menu.Item
+              disabled
+              leftSection={<FontAwesomeIcon icon={faLanguage} />}
+            >
+              No source subtitles to translate from
+            </Menu.Item>
+          )}
+          {canTranscribe && onAction !== undefined && (
+            <Menu.Item
+              leftSection={<FontAwesomeIcon icon={faMicrophone} />}
+              onClick={() => {
+                onAction("transcribe");
+              }}
+            >
+              Transcribe with WhisperAI...
+            </Menu.Item>
+          )}
+          {canUpload && onAction !== undefined && (
+            <Menu.Item
+              leftSection={<FontAwesomeIcon icon={faCloudUploadAlt} />}
+              onClick={() => {
+                onAction("upload");
+              }}
+            >
+              Upload...
+            </Menu.Item>
+          )}
+          {fileActions && onAction !== undefined && canOpenInEditor && (
+            <Menu.Item
+              leftSection={<FontAwesomeIcon icon={faPencil} />}
+              onClick={() => {
+                onAction("edit");
+              }}
+            >
+              {canUpload ? "Create in Editor" : "Create / Upload"}
+            </Menu.Item>
+          )}
+          {pluginActionGroups.length > 0 && (
+            <>
+              {hasMissingPrimary && <Divider />}
+              {renderPluginActionGroups()}
+            </>
+          )}
+          {extraActions && (
+            <>
+              {(hasMissingPrimary || pluginActionGroups.length > 0) && (
+                <Divider />
+              )}
+              {extraActions}
+            </>
+          )}
+        </ResponsiveMenu.Dropdown>
+      </ResponsiveMenu>
+    );
+  }
+
   return (
     <ResponsiveMenu
       withArrow
@@ -467,39 +666,6 @@ const SubtitleToolsMenu: FunctionComponent<Props> = ({
             }}
           >
             Translate...
-          </Menu.Item>
-        )}
-        {/* Open source + engine + back-end modal for missing subtitles */}
-        {isMissing && canTranslate && hasSources && mediaType !== "source" && (
-          <Menu.Item
-            leftSection={<FontAwesomeIcon icon={faLanguage} />}
-            onClick={() => {
-              if (!mediaType) return;
-              const targetLabel = embeddedTrackLabel(missingLanguage!);
-              modals.openContextModal(
-                MissingTranslationModal,
-                {
-                  missingLanguage: missingLanguage!,
-                  translationSources: translationSources!,
-                  mediaId: mediaId!,
-                  mediaType,
-                  arrInstanceId,
-                },
-                {
-                  title: `Translate to ${targetLabel}`,
-                },
-              );
-            }}
-          >
-            Translate...
-          </Menu.Item>
-        )}
-        {isMissing && canTranslate && !hasSources && (
-          <Menu.Item
-            disabled
-            leftSection={<FontAwesomeIcon icon={faLanguage} />}
-          >
-            No source subtitles to translate from
           </Menu.Item>
         )}
         {canCompareSyncOutputs && (
@@ -640,68 +806,7 @@ const SubtitleToolsMenu: FunctionComponent<Props> = ({
             Set Score...
           </Menu.Item>
         )}
-        {pluginActionGroups.map((group) => (
-          <ResponsiveMenu.Sub
-            key={`plugin-group:${group.group}`}
-            label={group.group}
-            leftSection={<FontAwesomeIcon icon={faPlug} />}
-          >
-            {group.actions.map((action) => {
-              const actionDisabled = isMissing
-                ? mediaId === undefined || !mediaType
-                : disabledTools ||
-                  embeddedMode === "bitmap" ||
-                  (action.requires_existing_subtitle &&
-                    actionSelections.some((s) => !s.path));
-              return (
-                <Menu.Item
-                  key={`${action.plugin_id}:${action.id}`}
-                  disabled={actionDisabled}
-                  leftSection={<FontAwesomeIcon icon={faPlug} />}
-                  onClick={() => {
-                    if (actionDisabled) return;
-                    const targets: PluginActionTarget[] = isMissing
-                      ? [
-                          {
-                            mediaType: mediaType!,
-                            id: mediaId!,
-                            arrInstanceId,
-                            label: trackLabel ?? missingLanguage?.name,
-                          },
-                        ]
-                      : actionSelections.map((s) => ({
-                          mediaType: s.type,
-                          id: s.id,
-                          arrInstanceId: s.arr_instance_id,
-                          subtitleRef: {
-                            language: s.language,
-                            hi: fromPython(s.hi),
-                            forced: fromPython(s.forced),
-                          },
-                          label: s.path ? basename(s.path) : s.language,
-                          validateSource: s.validateSource
-                            ? () => s.validateSource!()
-                            : undefined,
-                        }));
-                    modals.openContextModal(
-                      PluginActionModal,
-                      {
-                        action,
-                        targets,
-                        initialTargetLanguage: isMissing
-                          ? missingLanguage?.code2
-                          : undefined,
-                      },
-                      { title: action.label },
-                    );
-                  }}
-                >
-                  {action.label}
-                </Menu.Item>
-              );
-            })}
-          </ResponsiveMenu.Sub>
-        ))}
+        {renderPluginActionGroups()}
         <Divider />
         {extraActions}
         {isEmbedded && (

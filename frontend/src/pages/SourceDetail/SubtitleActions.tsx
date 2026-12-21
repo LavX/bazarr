@@ -15,6 +15,7 @@ import api from "@/apis/raw";
 import { withInlineErrors } from "@/apis/raw/inlineWrites";
 import { Action, Toolbox } from "@/components";
 import { CombineModal } from "@/components/forms/CombineForm";
+import { WhisperTranscribeModal } from "@/components/forms/WhisperTranscribeForm";
 import SubtitleToolsMenu from "@/components/SubtitleToolsMenu";
 import { useModals } from "@/modules/modals";
 import { notification } from "@/modules/notification";
@@ -34,8 +35,12 @@ import {
   sourceDetailApi,
   sourceError,
   SourceItem,
+  sourceItemHasFile,
+  useSourceOwnerAvailable,
+  useSourceSearch,
   useSourceWrite,
 } from "./api";
+import { SourceManualSearchModal, SourceUploadModal } from "./forms";
 import {
   sourceHistoryApi,
   sourceReleaseForSubtitle,
@@ -511,5 +516,85 @@ export function SourceSubtitleMenu({
         </Text>
       )}
     </Stack>
+  );
+}
+
+export function SourceMissingSubtitleMenu({
+  item,
+  language,
+  target,
+}: {
+  item: SourceItem;
+  language: Language.Info;
+  target?: ReactElement;
+}) {
+  const modals = useModals();
+  const search = useSourceSearch();
+  const available = useSourceOwnerAvailable(item);
+  const hasFile = available && sourceItemHasFile(item);
+  const filesAvailable =
+    available && Boolean(item.path) && !item.server_missing;
+  const effectiveProfileId =
+    item.effective_profile_id !== undefined
+      ? item.effective_profile_id
+      : item.profile_id;
+  const ready =
+    effectiveProfileId !== null &&
+    hasFile &&
+    ["identified", "parsed"].includes(item.identity_state);
+  const manualReady = item.kind === "sports_event" ? filesAvailable : ready;
+  const canTranscribe = item.kind === "sports_event" ? filesAvailable : hasFile;
+  const missingSubtitle: Subtitle = {
+    code2: language.code2,
+    name: language.name,
+    hi: Boolean(language.hi),
+    forced: Boolean(language.forced),
+    path: null,
+  };
+  const translationSources = (item.subtitles ?? []).filter(
+    (s) => !isSyncOutputSubtitle(s) && !isCombinedOutputSubtitle(s),
+  );
+
+  return (
+    <SubtitleToolsMenu
+      selections={[]}
+      missingLanguage={missingSubtitle}
+      translationSources={translationSources}
+      mediaId={item.id}
+      mediaType="source"
+      trackLabel={embeddedTrackLabel(missingSubtitle)}
+      fileActions={false}
+      canSearch={item.kind !== "sports_event" && ready}
+      canManualSearch={manualReady}
+      canTranscribe={canTranscribe}
+      canUpload={manualReady}
+      menu={target ? { trigger: "click" } : undefined}
+      onAction={(action) => {
+        if (action === "search") {
+          search.mutate(item.id);
+        } else if (action === "manual-search") {
+          modals.openContextModal(SourceManualSearchModal, { item });
+        } else if (action === "transcribe") {
+          modals.openContextModal(WhisperTranscribeModal, {
+            target: {
+              kind: "source",
+              itemId: item.id,
+              title: item.title,
+              profileId: effectiveProfileId,
+            },
+          });
+        } else if (action === "upload") {
+          modals.openContextModal(SourceUploadModal, { item });
+        }
+      }}
+    >
+      {target ?? (
+        <Action
+          label="Missing Subtitle Actions"
+          icon={faEllipsis}
+          disabled={search.isPending}
+        />
+      )}
+    </SubtitleToolsMenu>
   );
 }

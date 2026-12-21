@@ -558,8 +558,12 @@ describe("SubtitleToolsMenu OCR to text", () => {
         </SubtitleToolsMenu>,
       );
       await user.click(screen.getByRole("button", { name: "Tools" }));
-      await screen.findByRole("menuitem", { name: "Cleanup & Style" });
-      await user.click(await menuItem("Translate..."));
+      await user.click(
+        await screen.findByRole("menuitem", {
+          name: "Translate...",
+          hidden: true,
+        }),
+      );
       await screen.findByRole("dialog", { name: "Translate to Hungarian" });
       return user;
     }

@@ -74,6 +74,7 @@ import { SourceManualSearchModal } from "./forms";
 import { SourceHistoryModal } from "./History";
 import {
   type OpenSourceEditor,
+  SourceMissingSubtitleMenu,
   SourceSubtitleMenu,
   useSourceCombineAction,
 } from "./SubtitleActions";
@@ -467,8 +468,7 @@ function MissingSubtitlePill({
   language: Language.Info;
   canSearch: boolean;
 }) {
-  const modals = useModals();
-  return (
+  const badgeEl = (
     <Badge
       variant="missing"
       title="Missing"
@@ -477,17 +477,21 @@ function MissingSubtitlePill({
         flexShrink: 0,
         cursor: canSearch ? "pointer" : undefined,
       }}
-      onClick={
-        canSearch
-          ? () =>
-              modals.openContextModal(SourceManualSearchModal, {
-                item: episode,
-              })
-          : undefined
-      }
     >
       <Language.Text value={language} long={false} span />
     </Badge>
+  );
+
+  if (!canSearch) {
+    return badgeEl;
+  }
+
+  return (
+    <SourceMissingSubtitleMenu
+      item={episode}
+      language={language}
+      target={badgeEl}
+    />
   );
 }
 

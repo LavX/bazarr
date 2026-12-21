@@ -1581,3 +1581,26 @@ it("renders unified Sports league detail with header counts, season GroupTable, 
     await screen.findByRole("button", { name: "Classic Exhibition" }),
   ).toBeVisible();
 });
+
+it("offers full missing-subtitle alternatives on source movie rows", async () => {
+  const user = userEvent.setup();
+  openPage("movie");
+
+  const trigger = await screen.findByRole("button", {
+    name: "Missing Subtitle Actions",
+  });
+  await user.click(trigger);
+
+  expect(await screen.findByRole("menuitem", { name: "Search" })).toBeEnabled();
+  expect(
+    screen.getByRole("menuitem", { name: "Manual Search..." }),
+  ).toBeEnabled();
+  expect(screen.getByRole("menuitem", { name: "Translate..." })).toBeEnabled();
+  expect(
+    screen.getByRole("menuitem", { name: "Transcribe with WhisperAI..." }),
+  ).toBeEnabled();
+  expect(screen.getByRole("menuitem", { name: "Upload..." })).toBeEnabled();
+  expect(
+    screen.queryByRole("menuitem", { name: "Delete..." }),
+  ).not.toBeInTheDocument();
+});

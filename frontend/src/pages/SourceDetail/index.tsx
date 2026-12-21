@@ -30,7 +30,7 @@ import {
 import { ColumnDef, Table as TableInstance } from "@tanstack/react-table";
 import { useMediaSources } from "@/apis/hooks/mediaSources";
 import { useAppTitle } from "@/apis/hooks/site";
-import { Action, Toolbox } from "@/components";
+import { Toolbox } from "@/components";
 import { QueryOverlay } from "@/components/async";
 import Language from "@/components/bazarr/Language";
 import SourceBadge from "@/components/bazarr/SourceBadge";
@@ -77,6 +77,7 @@ import { SourceHistoryButton, SourceUpgradeButton } from "./History";
 import {
   OpenSourceEditor,
   SourceCombineButton,
+  SourceMissingSubtitleMenu,
   SourceSubtitleMenu,
 } from "./SubtitleActions";
 import { SourceToolsModal } from "./Tools";
@@ -444,17 +445,6 @@ export function SourceSeriesActions({
 
 const SOURCE_MISSING_SUBTITLE_PATH = "Missing Subtitles";
 
-function SourceMissingSearchAction({ item }: { item: SourceItem }) {
-  const modals = useModals();
-  return (
-    <Action
-      label="Search Missing Subtitle"
-      icon={faSearch}
-      onClick={() => modals.openContextModal(SourceManualSearchModal, { item })}
-    />
-  );
-}
-
 export function SourceSubtitleTable({
   item,
   openEditor,
@@ -531,7 +521,9 @@ export function SourceSubtitleTable({
         id: "actions",
         cell: ({ row }) => {
           if (row.original.path === SOURCE_MISSING_SUBTITLE_PATH) {
-            return canSearch ? <SourceMissingSearchAction item={item} /> : null;
+            return canSearch ? (
+              <SourceMissingSubtitleMenu item={item} language={row.original} />
+            ) : null;
           }
           return canSearch ? (
             <SourceSubtitleMenu
