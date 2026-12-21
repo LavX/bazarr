@@ -532,7 +532,7 @@ const ActionsCell = ({ episode }: { episode: Item.Episode }) => {
         itemId={episode.sonarrEpisodeId}
         arrInstanceId={episode.arr_instance_id}
         title={episode.title || "Episode"}
-        disabled={disabled}
+        disabled={!episode.path}
         className={tableStyles.actionIcon}
       />
     </Group>

@@ -1387,3 +1387,134 @@ def test_host_media_get_item_container_and_metadata_fields(monkeypatch):
     assert ep_item["episode_number"] == 1
     assert ep_item["season"] == 1
     assert ep_item["tvdb_id"] == 85249
+
+
+def test_host_media_serialize_seasons_titles_and_profile_languages(monkeypatch):
+    from provider_hub import host_ops
+
+    monkeypatch.setattr(host_ops, "_subtitle_entries", lambda _rt: [])
+    monkeypatch.setattr(
+        host_ops,
+        "_profile_languages",
+        lambda pid: ["hu", "en"] if pid == 7 else [],
+    )
+
+    rt_series = host_ops.ResolvedTarget(
+        media_type="series",
+        item_id=10,
+        arr_instance_id=1,
+        video_path="",
+        db_path="/tv/FMA",
+        title="Fullmetal Alchemist",
+        year=2009,
+        profile_id=7,
+        series_id=10,
+        scene_name=None,
+        raw_subtitles=[],
+        missing_subtitles=[],
+        audio_language=[],
+        series_title="Fullmetal Alchemist",
+        seasons=[1, 2],
+    )
+    ser = host_ops._serialize_target(rt_series)
+    assert ser["series_title"] == "Fullmetal Alchemist"
+    assert ser["league_title"] is None
+    assert ser["seasons"] == [1, 2]
+    assert ser["profile_languages"] == ["hu", "en"]
+
+    rt_league = host_ops.ResolvedTarget(
+        media_type="sports",
+        item_id=5,
+        arr_instance_id=2,
+        video_path="",
+        db_path="/sports/F1",
+        title="Formula 1",
+        year=None,
+        profile_id=None,
+        series_id=None,
+        scene_name=None,
+        raw_subtitles=[],
+        missing_subtitles=[],
+        audio_language=[],
+        entity="league",
+        league_id=5,
+        league_title="Formula 1",
+        sport="Motorsport",
+        seasons=[2024, 2025],
+    )
+    leg = host_ops._serialize_target(rt_league)
+    assert leg["league_title"] == "Formula 1"
+    assert leg["seasons"] == [2024, 2025]
+    assert leg["profile_languages"] == []
+
+
+def test_host_media_list_items_filters_by_source_group_and_season(monkeypatch):
+    from provider_hub import host_ops
+
+    fake_items = [
+        SimpleNamespace(
+            id=1,
+            group_id=11,
+            kind="episode",
+            season=1,
+            year=2009,
+            missing_subtitles="[]",
+        ),
+        SimpleNamespace(
+            id=2,
+            group_id=11,
+            kind="episode",
+            season=2,
+            year=2010,
+            missing_subtitles="[]",
+        ),
+        SimpleNamespace(
+            id=3,
+            group_id=99,
+            kind="episode",
+            season=1,
+            year=2020,
+            missing_subtitles="[]",
+        ),
+    ]
+    monkeypatch.setattr(
+        "media_sources.repository.list_items",
+        lambda limit=50, offset=0: fake_items if offset == 0 else [],
+    )
+    monkeypatch.setattr(
+        host_ops,
+        "resolve_media_target",
+        lambda tgt: host_ops.ResolvedTarget(
+            media_type="source",
+            item_id=tgt["id"],
+            arr_instance_id=None,
+            video_path="",
+            db_path=f"/tv/ep{tgt['id']}.mkv",
+            title=f"Ep {tgt['id']}",
+            year=2009,
+            profile_id=1,
+            series_id=None,
+            scene_name=None,
+            raw_subtitles=[],
+            missing_subtitles=[],
+            audio_language=[],
+            source_group_id=11 if tgt["id"] in (1, 2) else 99,
+            source_kind="episode",
+            season_number=1 if tgt["id"] in (1, 3) else 2,
+            season=1 if tgt["id"] in (1, 3) else 2,
+        ),
+    )
+    monkeypatch.setattr(host_ops, "_subtitle_entries", lambda _rt: [])
+    monkeypatch.setattr(host_ops, "_profile_languages", lambda _pid: ["hu"])
+
+    res = host_ops.host_media_call(
+        {
+            "op": "list_items",
+            "media_types": ["source"],
+            "source_group_id": 11,
+            "season_number": 1,
+        },
+        5.0,
+    )
+    assert [it["target"]["id"] for it in res["items"]] == [1]
+    assert res["items"][0]["profile_languages"] == ["hu"]

@@ -47,6 +47,7 @@ import { WhisperOverrideModal } from "@/components/forms/WhisperOverrideForm";
 import { WhisperTranscribeModal } from "@/components/forms/WhisperTranscribeForm";
 import HiddenTracks from "@/components/HiddenTracks";
 import PlayOnMenu from "@/components/PlayOnMenu";
+import { PluginMediaPanelsActionButton } from "@/components/PluginMediaPanelsModal";
 import TextPopover from "@/components/TextPopover";
 import { useModals } from "@/modules/modals";
 import { BuildKey, filterSubtitleBy } from "@/utilities";
@@ -683,6 +684,13 @@ function SourceEpisodeActionsCell({ episode }: { episode: SourceItem }) {
           })
         }
         icon={faMicrophone}
+      />
+      <PluginMediaPanelsActionButton
+        mediaType="source"
+        itemId={episode.id}
+        title={label || "Episode"}
+        disabled={!available}
+        className={tableStyles.actionIcon}
       />
       <Action
         label="Edit"
