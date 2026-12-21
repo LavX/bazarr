@@ -964,6 +964,9 @@ validators = [
         "translator.translator_info", must_exist=True, default=True, is_type_of=bool
     ),
     Validator(
+        "translator.use_context_memory", must_exist=True, default=True, is_type_of=bool
+    ),
+    Validator(
         "translator.translator_type",
         must_exist=True,
         default="google_translate",

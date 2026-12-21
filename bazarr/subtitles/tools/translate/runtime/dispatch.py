@@ -117,6 +117,8 @@ class JobSpec:
     owns_native_queue_job: bool = False
     transform_mode: bool = False
     system_prompt: str | None = None
+    # Optional prompt from an installed context plugin; applied only to AI-transform-capable connections.
+    context_system_prompt: str | None = None
     chunk_size: int | None = None
     overlap_context: int | None = None
     model_override: str | None = None
@@ -470,8 +472,17 @@ class Dispatcher:
         try:
             try:
                 chain, state.notices = self._plan(spec)
+                source_digest = line_digest(spec.lines)
+                if not spec.transform_mode and spec.context_system_prompt:
+                    import hashlib
+
+                    source_digest = hashlib.sha256(
+                        f"{source_digest}\nctx:{spec.context_system_prompt}".encode(
+                            "utf-8"
+                        )
+                    ).hexdigest()
                 return self._run_chain(
-                    spec, chain, state, jobs, history, ledger, line_digest(spec.lines)
+                    spec, chain, state, jobs, history, ledger, source_digest
                 )
             except GateClosed as closed:
                 # Closed before the plan or, for a drain, while the chain was admitting or sending.
@@ -1525,15 +1536,25 @@ class Dispatcher:
                 "The plugin that serves this back end is not "
                 "installed or is turned off.",
             )
+        effective_inst = instance if getattr(instance, "plugin_id", None) else info
+        use_context_prompt = False
         if spec.transform_mode:
             from provider_hub.capabilities import connection_supports_ai_transform
 
-            effective_inst = instance if getattr(instance, "plugin_id", None) else info
             if not connection_supports_ai_transform(effective_inst, connection):
                 raise AttemptFailure(
                     fail.DEPENDENCY_UNAVAILABLE,
                     "The selected back end does not support AI transform.",
                 )
+        elif spec.context_system_prompt and connection is not None:
+            from provider_hub.capabilities import (
+                connection_supports_ai_transform,
+                plugin_supports_ai_transform,
+            )
+
+            use_context_prompt = connection_supports_ai_transform(
+                effective_inst, connection
+            ) and plugin_supports_ai_transform(serving_id)
         stored = jobs.finished_batches(state.job_id)
         context = AttemptContext(
             session=self.session,
@@ -1587,6 +1608,17 @@ class Dispatcher:
                         resolved_prices[1]
                     )
                 connection_payload = {**connection_payload, "settings": conn_settings}
+        effective_transform = bool(spec.transform_mode or use_context_prompt)
+        effective_prompt = (
+            spec.system_prompt
+            if spec.transform_mode
+            else (spec.context_system_prompt if use_context_prompt else None)
+        )
+        effective_overlap = (
+            spec.overlap_context
+            if spec.overlap_context is not None
+            else (2 if use_context_prompt else None)
+        )
         request = wire.build_request(
             job_id=state.ledger_id,
             source=source,
@@ -1597,10 +1629,10 @@ class Dispatcher:
             connection=connection_payload,
             checkpoints=stored_checkpoints(stored),
             budget=self._remaining_budget(ledger, state),
-            task_mode="transform" if spec.transform_mode else None,
-            system_prompt=spec.system_prompt if spec.transform_mode else None,
+            task_mode="transform" if effective_transform else None,
+            system_prompt=effective_prompt,
             chunk_size=spec.chunk_size,
-            overlap_context=spec.overlap_context,
+            overlap_context=effective_overlap,
             model_override=(
                 spec.model_override.strip()
                 if isinstance(spec.model_override, str) and spec.model_override.strip()

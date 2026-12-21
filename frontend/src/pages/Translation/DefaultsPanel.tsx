@@ -9,6 +9,7 @@ import {
   Switch,
 } from "@mantine/core";
 import { useSettingsMutation, useSystemSettings } from "@/apis/hooks";
+import { usePluginInstallations } from "@/apis/hooks/plugins";
 import {
   afterStateDelivered,
   readRefusal,
@@ -29,6 +30,7 @@ interface Draft {
   min_source_score?: Typed;
   min_source_wait_minutes?: Typed;
   translator_info?: boolean;
+  use_context_memory?: boolean;
   max_concurrent?: Typed;
   job_cap?: Typed;
   month_cap?: Typed;
@@ -91,6 +93,7 @@ const DefaultsPanel: FunctionComponent<{ summary?: TranslationSummary }> = ({
   summary,
 }) => {
   const settings = useSystemSettings();
+  const installations = usePluginInstallations();
   const saveSettings = useSettingsMutation(false, { inlineErrors: true });
   const saveLimits = useSaveLimits();
   // Only what was changed. A field left alone follows what is saved.
@@ -99,6 +102,13 @@ const DefaultsPanel: FunctionComponent<{ summary?: TranslationSummary }> = ({
   // The saved values are being loaded back, to confirm what the fields will show.
   const [confirming, setConfirming] = useState(false);
   const stored = settings.data?.translator;
+  const hasContextMemory = (installations.data ?? []).some(
+    (item) =>
+      Boolean(item.enabled) &&
+      item.state !== "removed" &&
+      Array.isArray(item.manifest?.provides) &&
+      item.manifest.provides.includes("context_memory.v1"),
+  );
 
   if (settings.isLoading && !stored) {
     return (
@@ -170,6 +180,10 @@ const DefaultsPanel: FunctionComponent<{ summary?: TranslationSummary }> = ({
     }
     if (draft.translator_info !== undefined) {
       changes["settings-translator-translator_info"] = draft.translator_info;
+    }
+    if (draft.use_context_memory !== undefined) {
+      changes["settings-translator-use_context_memory"] =
+        draft.use_context_memory;
     }
     const maxConcurrent = whole(draft.max_concurrent);
     if (maxConcurrent !== null) {
@@ -312,6 +326,28 @@ const DefaultsPanel: FunctionComponent<{ summary?: TranslationSummary }> = ({
           }
         />
       </section>
+
+      {hasContextMemory && (
+        <section
+          className={styles.fieldGroup}
+          aria-labelledby="defaults-context"
+        >
+          <h2 className={styles.sectionTitle} id="defaults-context">
+            Context
+          </h2>
+          <Switch
+            label="Use Context Memory for AI translations"
+            description="Inject verified title entities, glossary rules, and tone from Context Memory when translating with AI engines. Non-AI engines ignore this."
+            checked={
+              draft.use_context_memory ?? stored.use_context_memory ?? true
+            }
+            disabled={busy}
+            onChange={(event) =>
+              set({ use_context_memory: event.currentTarget.checked })
+            }
+          />
+        </section>
+      )}
 
       <section className={styles.fieldGroup} aria-labelledby="defaults-limits">
         <div>

@@ -177,6 +177,111 @@ def _media_context(
     return {key: value for key, value in context.items() if value is not None}
 
 
+def _resolve_optional_context_prompt(
+    *,
+    media_type: str,
+    radarr_id: Any,
+    sonarr_episode_id: Any,
+    arr_instance_id: Any,
+    sports_operation: Any,
+    source: Any,
+    media: dict[str, Any],
+    source_language: str,
+    target_language: str,
+    lines: list[str],
+) -> str | None:
+    """Query an optional active context_memory.v1 plugin for a title prompt when enabled.
+
+    Returns None when disabled in settings, when no context_memory.v1 plugin is active,
+    when the title has no stored active context entries, or if the optional plugin fails.
+    """
+    from app.config import settings
+    from app.jobs_queue import JobCancelled
+
+    if not bool(getattr(settings.translator, "use_context_memory", True)):
+        return None
+    target: dict[str, Any] | None = None
+    if source is not None:
+        target = {"media_type": "source", "id": source.item_id}
+    elif sports_operation is not None:
+        event_id = getattr(getattr(sports_operation, "context", None), "event_id", None)
+        if event_id is not None:
+            target = {"media_type": "sports", "id": event_id}
+            if arr_instance_id is not None:
+                target["arr_instance_id"] = arr_instance_id
+    elif media_type == "episode" and sonarr_episode_id is not None:
+        target = {"media_type": "episode", "id": sonarr_episode_id}
+        if arr_instance_id is not None:
+            target["arr_instance_id"] = arr_instance_id
+    elif radarr_id is not None:
+        target = {"media_type": "movie", "id": radarr_id}
+        if arr_instance_id is not None:
+            target["arr_instance_id"] = arr_instance_id
+    if target is None:
+        return None
+    try:
+        from provider_hub.host_ops import host_plugins_call
+
+        listed = host_plugins_call(
+            {"op": "list", "provides": "context_memory.v1"},
+            5.0,
+            caller_id="__host__",
+        )
+        plugins = listed.get("plugins") if isinstance(listed, dict) else []
+        cm_id = next(
+            (
+                str(item.get("id") or "").strip()
+                for item in (plugins or [])
+                if isinstance(item, dict) and str(item.get("id") or "").strip()
+            ),
+            "",
+        )
+        if not cm_id:
+            return None
+        res = host_plugins_call(
+            {
+                "op": "call",
+                "plugin_id": cm_id,
+                "target_op": "run",
+                "timeout": 15.0,
+                "request": {
+                    "op": "translate_with_context",
+                    "dry_run": True,
+                    "target": target,
+                    "media": media,
+                    "source_lang": source_language,
+                    "target_lang": target_language,
+                    "source_cues": lines,
+                },
+            },
+            15.0,
+            caller_id="__host__",
+        )
+        if not isinstance(res, dict):
+            return None
+        pack = res.get("context_pack")
+        if not isinstance(pack, dict):
+            return None
+        has_context = any(
+            bool(pack.get(section))
+            for section in ("entities", "glossary", "registers", "fact_cards")
+        )
+        if not has_context:
+            return None
+        prompt = res.get("system_prompt_preview")
+        if isinstance(prompt, str) and prompt.strip():
+            return prompt
+        return None
+    except JobCancelled:
+        raise
+    except Exception:
+        logger.debug(
+            "Optional context_memory.v1 lookup skipped during translation",
+            exc_info=True,
+        )
+        return None
+
+
 class RuntimeTranslatorService:
     """A library translation through the runtime. Takes what the old services take, plus the job's key."""
 
@@ -377,6 +482,27 @@ class RuntimeTranslatorService:
                 hi=self.hi,
             )
         )
+        media_ctx = _media_context(
+            self.media_type,
+            self.radarr_id,
+            self.sonarr_series_id,
+            self.sonarr_episode_id,
+            self.arr_instance_id,
+            self.sports_operation,
+            **({"source": self.source} if self.source is not None else {}),
+        )
+        context_prompt = _resolve_optional_context_prompt(
+            media_type=self.media_type,
+            radarr_id=self.radarr_id,
+            sonarr_episode_id=self.sonarr_episode_id,
+            arr_instance_id=self.arr_instance_id,
+            sports_operation=self.sports_operation,
+            source=self.source,
+            media=media_ctx,
+            source_language=self.from_lang,
+            target_language=self.orig_to_lang,
+            lines=lines,
+        )
         spec = JobSpec(
             source_key=self.source_key,
             target_key=target_key(self.orig_to_lang, self.forced, self.hi),
@@ -385,15 +511,8 @@ class RuntimeTranslatorService:
             target_language=self.orig_to_lang,
             source_name=language_from_alpha2(self.from_lang) or None,
             target_name=language_from_alpha2(self.orig_to_lang) or None,
-            media=_media_context(
-                self.media_type,
-                self.radarr_id,
-                self.sonarr_series_id,
-                self.sonarr_episode_id,
-                self.arr_instance_id,
-                self.sports_operation,
-                **({"source": self.source} if self.source is not None else {}),
-            ),
+            media=media_ctx,
+            context_system_prompt=context_prompt,
             history_media=history_media,
             pinned_connection_id=self.pinned_connection_id,
             pin_from_job=True,
