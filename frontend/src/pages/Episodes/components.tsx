@@ -329,6 +329,7 @@ export const Subtitle: FunctionComponent<Props> = ({
           isCombinedOutput
           menu={{
             trigger: "click",
+            position: "bottom-start",
             onOpen: () => setOpen(true),
             onClose: () => setOpen(false),
           }}
@@ -397,6 +398,7 @@ export const Subtitle: FunctionComponent<Props> = ({
       <SubtitleToolsMenu
         menu={{
           trigger: "click",
+          position: "bottom-start",
           onOpen: () => setOpen(true),
           onClose: () => setOpen(false),
         }}
@@ -405,6 +407,13 @@ export const Subtitle: FunctionComponent<Props> = ({
           isEmbedded ? { codec: subtitle.codec ?? null } : undefined
         }
         trackLabel={embeddedTrackLabel(subtitle)}
+        mediaLabel={
+          episode
+            ? episode.season != null && episode.episode != null
+              ? `S${String(episode.season).padStart(2, "0")}E${String(episode.episode).padStart(2, "0")} ${episode.title}`
+              : episode.title
+            : undefined
+        }
         coveredTracks={
           isEmbedded
             ? embeddedTracksSharingKey(subtitle, availableSubtitles ?? []).map(

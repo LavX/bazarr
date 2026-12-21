@@ -710,10 +710,13 @@ export function SourceSeriesDetailView() {
       ...(ownerSource?.name
         ? [{ icon: faServer, text: ownerSource.name }]
         : []),
-      { icon: faHdd, text: `${fileCount} files` },
+      {
+        icon: faHdd,
+        text: `${fileCount} ${fileCount === 1 ? "file" : "files"}`,
+      },
       {
         icon: faTriangleExclamation,
-        text: `${missingCount} missing subtitles`,
+        text: `${missingCount} missing ${missingCount === 1 ? "subtitle" : "subtitles"}`,
       },
     ];
   }, [item, episodes, ownerSource]);
@@ -931,10 +934,13 @@ export function SourceLeagueDetailView() {
       ...(ownerSource?.name
         ? [{ icon: faServer, text: ownerSource.name }]
         : []),
-      { icon: faHdd, text: `${fileCount} files` },
+      {
+        icon: faHdd,
+        text: `${fileCount} ${fileCount === 1 ? "file" : "files"}`,
+      },
       {
         icon: faTriangleExclamation,
-        text: `${missingCount} missing subtitles`,
+        text: `${missingCount} missing ${missingCount === 1 ? "subtitle" : "subtitles"}`,
       },
     ];
   }, [item, events, ownerSource]);

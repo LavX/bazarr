@@ -1437,7 +1437,7 @@ it("renders unified season-grouped series detail with header counts, TMDB overvi
 
   // Header shows show counts, source name, and TMDB overview
   expect(await screen.findByText("2 files")).toBeVisible();
-  expect(screen.getByText("1 missing subtitles")).toBeVisible();
+  expect(screen.getByText("1 missing subtitle")).toBeVisible();
   expect(
     await screen.findByText(/Before there were parenting blogs/),
   ).toBeVisible();
@@ -1556,7 +1556,7 @@ it("renders unified Sports league detail with header counts, season GroupTable, 
 
   // Header shows event file/missing counts
   expect(await screen.findByText("2 files")).toBeVisible();
-  expect(screen.getByText("1 missing subtitles")).toBeVisible();
+  expect(screen.getByText("1 missing subtitle")).toBeVisible();
 
   // Highest season (Season 2026) auto-expands with inline scored subtitle + missing pill + actions
   expect(await screen.findByText("Season 2026")).toBeVisible();

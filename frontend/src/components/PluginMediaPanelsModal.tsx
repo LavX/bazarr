@@ -20,6 +20,7 @@ const PluginMediaPanelsModalBody: FunctionComponent<
     itemId={itemId}
     arrInstanceId={arrInstanceId}
     defaultExpanded
+    inModal
   />
 );
 

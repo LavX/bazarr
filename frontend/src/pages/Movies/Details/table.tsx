@@ -580,6 +580,7 @@ const CodeCell: FunctionComponent<{ item: Subtitle }> = ({ item }) => {
         mediaId={radarrId}
         mediaType="movie"
         arrInstanceId={movie.arr_instance_id}
+        mediaLabel={movie.title}
         canManualSearch={!disabled && isNumber(movie.profileId)}
         canTranscribe={!disabled}
         canUpload={!disabled && isNumber(movie.profileId)}

@@ -188,8 +188,9 @@ describe("PluginMediaPanels", () => {
 
     const iframe = await screen.findByTitle("Context Memory");
     expect(iframe).toBeInTheDocument();
-    const toggle = screen.getByRole("button", { name: /Context Memory/i });
-    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(
+      screen.queryByRole("button", { name: /Context Memory/i }),
+    ).not.toBeInTheDocument();
   });
 
   it("renders sandboxed iframes, sends versioned init, and binds target against spoofing", async () => {

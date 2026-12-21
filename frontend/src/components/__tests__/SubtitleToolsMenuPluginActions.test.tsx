@@ -234,6 +234,7 @@ describe("SubtitleToolsMenu dynamic plugin actions", () => {
         mediaId={42}
         mediaType="movie"
         arrInstanceId={3}
+        mediaLabel="The Matrix"
       >
         <Button>Tools</Button>
       </SubtitleToolsMenu>,
@@ -254,6 +255,9 @@ describe("SubtitleToolsMenu dynamic plugin actions", () => {
 
     await user.click(runItem);
     const dialog = await screen.findByRole("dialog", { name: "Build Track" });
+    expect(
+      within(dialog).getByText("Target: The Matrix (Hungarian)"),
+    ).toBeInTheDocument();
     const langInput = within(dialog).getByLabelText("Target language");
     expect(langInput).toHaveValue("hu");
     await user.clear(langInput);

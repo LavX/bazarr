@@ -331,6 +331,7 @@ export function SourceSubtitleMenu({
       selections={[sourceSubtitleSelection(item, subtitle)]}
       menu={{
         disabled: busy,
+        ...(target ? { position: "bottom-start" } : {}),
         onChange: (open) => {
           setOpened(open);
           onOpenChange?.(open);
@@ -554,6 +555,10 @@ export function SourceMissingSubtitleMenu({
   const translationSources = (item.subtitles ?? []).filter(
     (s) => !isSyncOutputSubtitle(s) && !isCombinedOutputSubtitle(s),
   );
+  const mediaLabel =
+    item.season != null && item.episode != null
+      ? `S${String(item.season).padStart(2, "0")}E${String(item.episode).padStart(2, "0")} ${item.title}`
+      : item.title;
 
   return (
     <SubtitleToolsMenu
@@ -563,12 +568,13 @@ export function SourceMissingSubtitleMenu({
       mediaId={item.id}
       mediaType="source"
       trackLabel={embeddedTrackLabel(missingSubtitle)}
+      mediaLabel={mediaLabel}
       fileActions={false}
       canSearch={item.kind !== "sports_event" && ready}
       canManualSearch={manualReady}
       canTranscribe={canTranscribe}
       canUpload={manualReady}
-      menu={target ? { trigger: "click" } : undefined}
+      menu={target ? { trigger: "click", position: "bottom-start" } : undefined}
       onAction={(action) => {
         if (action === "search") {
           search.mutate(item.id);

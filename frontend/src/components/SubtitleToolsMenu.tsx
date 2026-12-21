@@ -277,6 +277,8 @@ interface Props {
   embeddedTrack?: EmbeddedTrack;
   /** How the Hide track confirmation names the track, "English (HI)". */
   trackLabel?: string;
+  /** Human-readable media title for missing-subtitle action targets, e.g. "S01E03 In a Lonely Place". */
+  mediaLabel?: string;
   /**
    * Every embedded track the Hide takes, one label each. Tracks are told
    * apart by language, HI and forced only, so an SRT and a PGS English track
@@ -310,6 +312,7 @@ const SubtitleToolsMenu: FunctionComponent<Props> = ({
   arrInstanceId,
   embeddedTrack,
   trackLabel,
+  mediaLabel,
   coveredTracks,
 }) => {
   const { mutate } = useSubtitleAction();
@@ -414,12 +417,18 @@ const SubtitleToolsMenu: FunctionComponent<Props> = ({
   const scoreDisabled =
     disabledTools || embeddedMode === "bitmap" || isEmbedded;
 
+  const subPosition =
+    menu?.position?.startsWith("bottom") || menu?.position?.startsWith("right")
+      ? "right-start"
+      : "left-start";
+
   const renderPluginActionGroups = () =>
     pluginActionGroups.map((group) => (
       <ResponsiveMenu.Sub
         key={`plugin-group:${group.group}`}
         label={group.group}
         leftSection={<FontAwesomeIcon icon={faPlug} />}
+        subProps={{ position: subPosition }}
       >
         {group.actions.map((action) => {
           const actionDisabled = isMissing
@@ -435,13 +444,18 @@ const SubtitleToolsMenu: FunctionComponent<Props> = ({
               leftSection={<FontAwesomeIcon icon={faPlug} />}
               onClick={() => {
                 if (actionDisabled) return;
+                const langLabel = trackLabel ?? missingLanguage?.name;
+                const missingTargetLabel =
+                  mediaLabel && langLabel
+                    ? `${mediaLabel} (${langLabel})`
+                    : (mediaLabel ?? langLabel);
                 const targets: PluginActionTarget[] = isMissing
                   ? [
                       {
                         mediaType: mediaType!,
                         id: mediaId!,
                         arrInstanceId,
-                        label: trackLabel ?? missingLanguage?.name,
+                        label: missingTargetLabel,
                       },
                     ]
                   : actionSelections.map((s) => ({
@@ -758,6 +772,7 @@ const SubtitleToolsMenu: FunctionComponent<Props> = ({
               key={group.label}
               label={group.label}
               leftSection={<FontAwesomeIcon icon={group.icon} />}
+              subProps={{ position: subPosition }}
             >
               {groupTools.map((tool) => {
                 // An image-based track has no text for any tool. On a text

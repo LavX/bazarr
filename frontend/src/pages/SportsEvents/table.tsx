@@ -285,7 +285,7 @@ const EventSubtitleBadge: FunctionComponent<{
     <>
       <SubtitleToolsMenu
         selections={selections}
-        menu={{ trigger: "click" }}
+        menu={{ trigger: "click", position: "bottom-start" }}
         canSync={!missing && canSynchronizeSubtitle(subtitle)}
         canSearch={Boolean(missing && event.hasFile)}
         canTranscribe={Boolean(missing && event.hasFile)}
@@ -296,6 +296,7 @@ const EventSubtitleBadge: FunctionComponent<{
         mediaId={event.id}
         mediaType="sports"
         arrInstanceId={event.arr_instance_id}
+        mediaLabel={event.title}
         embeddedTrack={
           isEmbedded ? { codec: subtitle.codec ?? null } : undefined
         }

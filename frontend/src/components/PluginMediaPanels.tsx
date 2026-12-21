@@ -36,6 +36,7 @@ interface MediaPanelSectionProps {
   headingId: string;
   contentId: string;
   defaultExpanded: boolean;
+  bare?: boolean;
 }
 
 const MediaPanelSection: FunctionComponent<MediaPanelSectionProps> = ({
@@ -44,6 +45,7 @@ const MediaPanelSection: FunctionComponent<MediaPanelSectionProps> = ({
   headingId,
   contentId,
   defaultExpanded,
+  bare = false,
 }) => {
   const [expanded, setExpanded] = useState(defaultExpanded);
 
@@ -84,6 +86,29 @@ const MediaPanelSection: FunctionComponent<MediaPanelSectionProps> = ({
     panel.plugin_id,
   );
   const frameKey = `${panel.plugin_id}:${resolvedUrl}:${target.media_type}:${target.entity ?? ""}:${target.id}:${target.arr_instance_id ?? ""}`;
+
+  if (bare) {
+    return (
+      <div
+        className={styles.body}
+        data-testid={`plugin-media-panel-${panel.plugin_id}`}
+      >
+        <PluginIframePanel
+          key={frameKey}
+          pluginId={panel.plugin_id}
+          panelKind="media"
+          title={label}
+          url={panel.url}
+          version={panel.version ?? null}
+          initData={initData}
+          target={target}
+          allowDirty={false}
+          className={styles.frame}
+          onMessage={handleMessage}
+        />
+      </div>
+    );
+  }
 
   return (
     <section
@@ -139,6 +164,8 @@ interface PluginMediaPanelsProps {
   entity?: "league" | "group";
   /** Whether panels start expanded. Defaults to false for inline detail pages. */
   defaultExpanded?: boolean;
+  /** When true and only one panel exists, omit outer section chrome and collapse toggle. */
+  inModal?: boolean;
 }
 
 /** Renders sandboxed media panels registered by enabled plugins, or null when none exist. */
@@ -148,6 +175,7 @@ const PluginMediaPanels: FunctionComponent<PluginMediaPanelsProps> = ({
   arrInstanceId,
   entity,
   defaultExpanded = false,
+  inModal = false,
 }) => {
   const idPrefix = useId();
   const validItemId = typeof itemId === "number" && Number.isFinite(itemId);
@@ -176,8 +204,13 @@ const PluginMediaPanels: FunctionComponent<PluginMediaPanelsProps> = ({
     return null;
   }
 
+  const bareSingle = inModal && panels.length === 1;
+
   return (
-    <div className={styles.root} data-testid="plugin-media-panels">
+    <div
+      className={bareSingle ? styles.modalRoot : styles.root}
+      data-testid="plugin-media-panels"
+    >
       {panels.map((panel, index) => (
         <MediaPanelSection
           key={panel.plugin_id}
@@ -186,6 +219,7 @@ const PluginMediaPanels: FunctionComponent<PluginMediaPanelsProps> = ({
           headingId={`${idPrefix}-${index}`}
           contentId={`${idPrefix}-${index}-content`}
           defaultExpanded={defaultExpanded}
+          bare={bareSingle}
         />
       ))}
     </div>
