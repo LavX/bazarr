@@ -566,6 +566,9 @@ describe.each<Kind>(["movie", "episode"])(
       await openItem(user, item);
       await openMenu(user, item);
       expect(writes).toEqual([]);
+      await user.hover(
+        await screen.findByRole("menuitem", { name: "Cleanup & Style" }),
+      );
       await user.click(
         await screen.findByRole("menuitem", { name: "Common Fixes" }),
       );
@@ -584,6 +587,9 @@ describe.each<Kind>(["movie", "episode"])(
       });
       expect(writes[0].body).not.toHaveProperty("arr_instance_id");
       await openMenu(user, item);
+      await user.hover(
+        await screen.findByRole("menuitem", { name: "Sync & Timing" }),
+      );
       await user.click(
         await screen.findByRole("menuitem", { name: "Sync..." }),
       );
@@ -656,6 +662,9 @@ describe.each<Kind>(["movie", "episode"])(
             : condition === "moved item"
               ? { ...item, path: "/media/replaced.mkv" }
               : { ...item, subtitles: [] };
+        await user.hover(
+          await screen.findByRole("menuitem", { name: "Cleanup & Style" }),
+        );
         await user.click(
           await screen.findByRole("menuitem", { name: "Common Fixes" }),
         );
@@ -697,6 +706,9 @@ describe.each<Kind>(["movie", "episode"])(
       const { item, state } = openPage(kind);
       await openItem(user, item);
       await openMenu(user, item);
+      await user.hover(
+        await screen.findByRole("menuitem", { name: "Sync & Timing" }),
+      );
       await user.click(
         await screen.findByRole("menuitem", { name: "Sync..." }),
       );

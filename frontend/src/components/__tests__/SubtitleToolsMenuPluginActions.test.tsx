@@ -104,7 +104,7 @@ describe("SubtitleToolsMenu dynamic plugin actions", () => {
 
     await user.click(screen.getByRole("button", { name: "Tools" }));
     expect(
-      await screen.findByRole("menuitem", { name: "Remove HI Tags" }),
+      await screen.findByRole("menuitem", { name: "Cleanup & Style" }),
     ).toBeInTheDocument();
     expect(screen.queryByText("Polish Tools")).not.toBeInTheDocument();
     expect(screen.queryByText("Automation")).not.toBeInTheDocument();
@@ -140,12 +140,16 @@ describe("SubtitleToolsMenu dynamic plugin actions", () => {
     await waitForActionsLoaded();
 
     await user.click(screen.getByRole("button", { name: "Tools" }));
-    const tidyItem = await screen.findByRole("menuitem", { name: "Tidy Text" });
-    expect(screen.getByText("Polish Tools")).toBeInTheDocument();
-    expect(screen.getByText("Automation")).toBeInTheDocument();
+    const polishSub = await screen.findByRole("menuitem", {
+      name: "Polish Tools",
+    });
+    const automationSub = screen.getByRole("menuitem", { name: "Automation" });
+    await user.hover(automationSub);
     expect(
-      screen.getByRole("menuitem", { name: "Build Track" }),
+      await screen.findByRole("menuitem", { name: "Build Track" }),
     ).toBeInTheDocument();
+    await user.hover(polishSub);
+    const tidyItem = await screen.findByRole("menuitem", { name: "Tidy Text" });
     expect(
       screen.queryByRole("menuitem", { name: "ASS Layout" }),
     ).not.toBeInTheDocument();
@@ -237,12 +241,16 @@ describe("SubtitleToolsMenu dynamic plugin actions", () => {
     await waitForActionsLoaded();
 
     await user.click(screen.getByRole("button", { name: "Tools" }));
+    const automationSub = await screen.findByRole("menuitem", {
+      name: "Automation",
+    });
+    expect(
+      screen.queryByRole("menuitem", { name: "Polish Tools" }),
+    ).not.toBeInTheDocument();
+    await user.hover(automationSub);
     const runItem = await screen.findByRole("menuitem", {
       name: "Build Track",
     });
-    expect(
-      screen.queryByRole("menuitem", { name: "Tidy Text" }),
-    ).not.toBeInTheDocument();
 
     await user.click(runItem);
     const dialog = await screen.findByRole("dialog", { name: "Build Track" });
@@ -299,11 +307,15 @@ describe("SubtitleToolsMenu dynamic plugin actions", () => {
     await waitForActionsLoaded();
 
     await user.click(screen.getByRole("button", { name: "Tools" }));
+    const polishSub = await screen.findByRole("menuitem", {
+      name: "Polish Tools",
+    });
+    expect(
+      screen.queryByRole("menuitem", { name: "Automation" }),
+    ).not.toBeInTheDocument();
+    await user.hover(polishSub);
     expect(
       await screen.findByRole("menuitem", { name: "Tidy Text" }),
     ).toBeInTheDocument();
-    expect(
-      screen.queryByRole("menuitem", { name: "Build Track" }),
-    ).not.toBeInTheDocument();
   });
 });

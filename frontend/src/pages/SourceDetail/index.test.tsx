@@ -390,6 +390,9 @@ it("opens subtitle tools for the selected Sports recording and uses its source f
   expect(
     screen.queryByRole("menuitem", { name: /OCR to text|Extract to file/i }),
   ).toBeNull();
+  await user.hover(
+    await screen.findByRole("menuitem", { name: "Cleanup & Style" }),
+  );
   await user.click(
     await screen.findByRole("menuitem", { name: "Remove Style Tags" }),
   );
@@ -405,6 +408,9 @@ it("opens subtitle tools for the selected Sports recording and uses its source f
   );
 
   await user.click(tools.getByRole("button", { name: "Actions" }));
+  await user.hover(
+    await screen.findByRole("menuitem", { name: "Sync & Timing" }),
+  );
   await user.click(await screen.findByRole("menuitem", { name: "Sync..." }));
   const sync = within(
     await screen.findByRole("dialog", { name: "Sync Subtitle Options" }),
@@ -1149,6 +1155,9 @@ it("invalidates Sports source queries when a source subtitle action finishes", a
       await screen.findByRole("dialog", { name: "Subtitle Tools" }),
     );
     await user.click(await tools.findByRole("button", { name: "Actions" }));
+    await user.hover(
+      await screen.findByRole("menuitem", { name: "Cleanup & Style" }),
+    );
     await user.click(
       await screen.findByRole("menuitem", { name: "Remove Style Tags" }),
     );

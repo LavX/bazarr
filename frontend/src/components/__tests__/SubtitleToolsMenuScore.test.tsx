@@ -74,7 +74,7 @@ describe("SubtitleToolsMenu score item", () => {
       </SubtitleToolsMenu>,
     );
 
-    await screen.findByRole("menuitem", { name: "Sync..." });
+    await screen.findByRole("menuitem", { name: "Sync & Timing" });
     expect(
       screen.queryByRole("menuitem", { name: "Set Score..." }),
     ).not.toBeInTheDocument();
