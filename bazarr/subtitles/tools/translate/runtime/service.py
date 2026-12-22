@@ -225,7 +225,13 @@ def _resolve_optional_context_prompt(
         return None
     try:
         from provider_hub.host_ops import HostCallError, host_plugins_call
-
+    except Exception:
+        logger.debug(
+            "Optional context_memory.v1 lookup skipped during translation",
+            exc_info=True,
+        )
+        return None
+    try:
         listed = host_plugins_call(
             {"op": "list", "provides": "context_memory.v1"},
             5.0,

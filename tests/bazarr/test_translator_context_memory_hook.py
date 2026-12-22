@@ -144,7 +144,9 @@ def test_resolve_optional_context_prompt_returns_prompt_when_active(monkeypatch)
     assert calls[1]["request"]["target"] == {"media_type": "source", "id": 7}
 
 
-def test_resolve_optional_context_prompt_reraises_cancel_and_swallows_errors(monkeypatch):
+def test_resolve_optional_context_prompt_reraises_cancel_and_swallows_errors(
+    monkeypatch,
+):
     from provider_hub.host_ops import HostCallError
 
     monkeypatch.setattr(settings.translator, "use_context_memory", True)
@@ -235,7 +237,9 @@ def test_dispatcher_applies_context_prompt_only_to_ai_transform_connections(
     dispatcher._remaining_budget = lambda ledger, state: None
     dispatcher._secrets = lambda *a, **kw: {}
 
-    def _capture_submit(spec, state, instance, serving_id, conn_label, request, *a, **kw):
+    def _capture_submit(
+        spec, state, instance, serving_id, conn_label, request, *a, **kw
+    ):
         captured_requests.append(request)
         raise _FakeSentinel()
 
