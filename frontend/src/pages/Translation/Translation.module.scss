@@ -702,13 +702,23 @@
 .fieldPair {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  align-items: end;
+  align-items: start;
   gap: 14px;
 }
 
 @media (min-width: 36em) {
   .fieldPair {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: auto auto auto auto;
+    column-gap: 14px;
+    row-gap: 0;
+  }
+
+  .fieldPair > :global(.mantine-InputWrapper-root) {
+    display: grid;
+    grid-row: span 4;
+    grid-template-rows: subgrid;
+    align-items: start;
   }
 }
 
