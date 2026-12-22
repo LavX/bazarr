@@ -849,10 +849,18 @@ def resolve_source_group_target(target: Any) -> ResolvedTarget:
         "source", target.get("arr_instance_id"), target.get("arr_instance_key")
     )
     from media_sources import repository
+    from media_sources.indexer import effective_profile_id
 
     group = repository.get_group(item_id)
     if group is None:
         raise _err("not_found", f"Source group {item_id} not found.")
+    lib_id = getattr(group, "library_id", None)
+    library = repository.get_library(lib_id) if lib_id is not None else None
+    if library is not None and getattr(library, "source_id", None) != getattr(
+        group, "source_id", None
+    ):
+        library = None
+    group_profile_id = effective_profile_id(group, library=library)
     source_kind = _norm_str_id(getattr(group, "kind", None))
     group_seasons: list[int] = []
     try:
@@ -882,7 +890,7 @@ def resolve_source_group_target(target: Any) -> ResolvedTarget:
         db_path=str(getattr(group, "group_key", "") or ""),
         title=title_str,
         year=_norm_int(getattr(group, "year", None)),
-        profile_id=getattr(group, "profile_id", None),
+        profile_id=group_profile_id,
         series_id=None,
         scene_name=None,
         raw_subtitles=[],

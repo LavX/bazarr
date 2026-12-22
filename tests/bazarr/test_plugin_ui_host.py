@@ -1857,15 +1857,21 @@ def test_host_ops_norm_int_profile_languages_and_target_resolvers(monkeypatch):
         "media_sources.repository.get_group",
         lambda gid: SimpleNamespace(
             id=gid,
+            source_id=3,
+            library_id=11,
             kind="league",
             title="NHL",
             tmdb_id=None,
             tvdb_id=None,
             imdb_id=None,
             year=2026,
-            profile_id=1,
+            profile_id=None,
             group_key="league-5",
         ),
+    )
+    monkeypatch.setattr(
+        "media_sources.repository.get_library",
+        lambda lid: SimpleNamespace(id=lid, source_id=3, profile_id=9),
     )
     monkeypatch.setattr(
         "app.database.database.execute",
@@ -1879,6 +1885,17 @@ def test_host_ops_norm_int_profile_languages_and_target_resolvers(monkeypatch):
     rt_grp = host_ops.resolve_source_group_target({"media_type": "source", "id": 5})
     assert rt_grp.seasons == [2025, 2026]
     assert rt_grp.league_title == "NHL"
+    assert rt_grp.profile_id == 9
+
+    # Mismatched source_id on library must NOT inherit profile
+    monkeypatch.setattr(
+        "media_sources.repository.get_library",
+        lambda lid: SimpleNamespace(id=lid, source_id=999, profile_id=9),
+    )
+    rt_grp_mismatch = host_ops.resolve_source_group_target(
+        {"media_type": "source", "id": 5}
+    )
+    assert rt_grp_mismatch.profile_id is None
 
     monkeypatch.setattr("app.database.database.execute", _boom)
     rt_grp_err = host_ops.resolve_source_group_target({"media_type": "source", "id": 5})
