@@ -1095,3 +1095,970 @@ def test_ui_slots_and_panel_action_endpoints(monkeypatch):
     assert ok_widget.status_code == 200
     assert "target" not in calls[-1]["params"]
     assert calls[-1]["kwargs"]["network"] is True
+
+
+def test_resolve_source_group_target_and_media_panel_action(monkeypatch):
+    from provider_hub import host_ops
+    from provider_hub.runtime.errors import HostCallError
+
+    fake_show_group = SimpleNamespace(
+        id=11,
+        kind="show",
+        group_key="/tv/Fullmetal Alchemist",
+        title="Fullmetal Alchemist",
+        year="2009",
+        profile_id=2,
+        tmdb_id="31911",
+        tvdb_id=85249,
+        imdb_id="tt1355642",
+    )
+    fake_league_group = SimpleNamespace(
+        id=12,
+        kind="league",
+        group_key="/sports/Formula 1",
+        title="Formula 1",
+        year=None,
+        profile_id=3,
+        tmdb_id=None,
+        tvdb_id=None,
+        imdb_id=None,
+    )
+    groups = {11: fake_show_group, 12: fake_league_group}
+    monkeypatch.setattr(
+        "media_sources.repository.get_group", lambda gid: groups.get(gid)
+    )
+
+    rt_show = host_ops.resolve_source_group_target(
+        {"media_type": "source", "id": 11, "entity": "group"}
+    )
+    assert rt_show.media_type == "source"
+    assert rt_show.item_id == 11
+    assert rt_show.entity == "group"
+    assert rt_show.source_group_id == 11
+    assert rt_show.source_kind == "show"
+    assert rt_show.tmdb_id == "31911"
+    assert rt_show.tvdb_id == 85249
+    assert rt_show.imdb_id == "tt1355642"
+    assert rt_show.year == 2009
+
+    rt_league = host_ops.resolve_source_group_target(
+        {"media_type": "source", "id": 12, "entity": "group"}
+    )
+    assert rt_league.source_kind == "league"
+    assert rt_league.source_group_id == 12
+    assert rt_league.entity == "group"
+
+    with pytest.raises(HostCallError) as missing_exc:
+        host_ops.resolve_source_group_target({"media_type": "source", "id": 999})
+    assert missing_exc.value.code == "not_found"
+
+    with pytest.raises(HostCallError) as bad_type_exc:
+        host_ops.resolve_source_group_target({"media_type": "movie", "id": 11})
+    assert bad_type_exc.value.code == "invalid"
+
+    # Verify /api/plugins/<id>/media-panel-action accepts media_type="source", entity="group".
+    client = _make_ui_client(monkeypatch)
+    headers = {"X-API-KEY": _TEST_API_KEY}
+    demo_row = {
+        "provider_id": "demo_panel",
+        "kind": "extension",
+        "state": "active",
+        "enabled": True,
+        "active_version": "1.0.0",
+        "manifest": {
+            "schema_version": 2,
+            "id": "demo_panel",
+            "name": "Demo Panel",
+            "version": "1.0.0",
+            "kind": "extension",
+            "kind_api": "bazarr.extension.v1",
+            "permissions": [],
+            "files": {"entry.py": _sha("pass"), "ui/panel.html": _sha("<html></html>")},
+            "ui": {
+                "entry": "ui/panel.html",
+                "media_panel": {
+                    "label": "Demo Panel",
+                    "icon": "puzzle",
+                    "media_types": ["source"],
+                },
+            },
+        },
+    }
+    monkeypatch.setattr(
+        "api.plugins.plugin_ui.plugin_host.installation",
+        lambda pid: demo_row if pid == "demo_panel" else None,
+    )
+    monkeypatch.setattr(
+        "api.plugins.plugin_ui.is_installation_active_and_enabled",
+        lambda _pid, r: bool(r and r.get("state") == "active" and r.get("enabled")),
+    )
+    monkeypatch.setattr(
+        "api.plugins.plugin_ui.plugin_host.optional_context_config",
+        lambda pid: (SimpleNamespace(plugin_id=pid, page=None), {}, {}),
+    )
+    calls: list[dict] = []
+    monkeypatch.setattr(
+        "api.plugins.plugin_ui.plugin_host.call_plugin",
+        lambda pid, op, params, **kwargs: (
+            calls.append({"pid": pid, "op": op, "params": params, "kwargs": kwargs})
+            or {"ok": True}
+        ),
+    )
+
+    bad_entity = client.post(
+        "/api/plugins/demo_panel/media-panel-action",
+        json={
+            "action": "inspect",
+            "target": {"media_type": "source", "id": 11, "entity": "bogus"},
+        },
+        headers=headers,
+    )
+    assert bad_entity.status_code == 400
+
+    ok_group = client.post(
+        "/api/plugins/demo_panel/media-panel-action",
+        json={
+            "action": "inspect",
+            "target": {"media_type": "source", "id": 11, "entity": "group"},
+        },
+        headers=headers,
+    )
+    assert ok_group.status_code == 200
+    assert calls[-1]["params"]["target"] == {
+        "media_type": "source",
+        "id": 11,
+        "arr_instance_id": None,
+        "entity": "group",
+    }
+
+
+def test_host_media_get_item_container_and_metadata_fields(monkeypatch):
+    from provider_hub import host_ops
+
+    monkeypatch.setattr(host_ops, "_subtitle_entries", lambda _rt: [])
+
+    monkeypatch.setattr(
+        host_ops,
+        "resolve_series_target",
+        lambda _t: host_ops.ResolvedTarget(
+            media_type="series",
+            item_id=10,
+            arr_instance_id=1,
+            video_path="",
+            db_path="/tv/FMA",
+            title="Fullmetal Alchemist",
+            year=2009,
+            profile_id=1,
+            series_id=10,
+            scene_name=None,
+            raw_subtitles=[],
+            missing_subtitles=[],
+            audio_language=[],
+            tmdb_id="31911",
+            tvdb_id=85249,
+            imdb_id="tt1355642",
+        ),
+    )
+    series_item = host_ops.host_media_call(
+        {"op": "get_item", "target": {"media_type": "series", "id": 10}}, 5.0
+    )["item"]
+    assert series_item["target"] == {
+        "media_type": "series",
+        "id": 10,
+        "arr_instance_id": 1,
+    }
+    assert series_item["tmdb_id"] == "31911"
+    assert series_item["tvdb_id"] == 85249
+    assert series_item["imdb_id"] == "tt1355642"
+    assert series_item["series_id"] == 10
+    assert series_item["entity"] is None
+
+    monkeypatch.setattr(
+        host_ops,
+        "resolve_sports_league_target",
+        lambda _t: host_ops.ResolvedTarget(
+            media_type="sports",
+            item_id=5,
+            arr_instance_id=2,
+            video_path="",
+            db_path="/sports/F1",
+            title="Formula 1",
+            year=None,
+            profile_id=1,
+            series_id=None,
+            scene_name=None,
+            raw_subtitles=[],
+            missing_subtitles=[],
+            audio_language=[],
+            entity="league",
+            league_id=5,
+            sport="Motorsport",
+        ),
+    )
+    league_item = host_ops.host_media_call(
+        {
+            "op": "get_item",
+            "target": {"media_type": "sports", "id": 5, "entity": "league"},
+        },
+        5.0,
+    )["item"]
+    assert league_item["target"] == {
+        "media_type": "sports",
+        "id": 5,
+        "arr_instance_id": 2,
+        "entity": "league",
+    }
+    assert league_item["entity"] == "league"
+    assert league_item["league_id"] == 5
+    assert league_item["sport"] == "Motorsport"
+
+    monkeypatch.setattr(
+        host_ops,
+        "resolve_source_group_target",
+        lambda _t: host_ops.ResolvedTarget(
+            media_type="source",
+            item_id=11,
+            arr_instance_id=None,
+            video_path="",
+            db_path="/tv/FMA",
+            title="Fullmetal Alchemist",
+            year=2009,
+            profile_id=1,
+            series_id=None,
+            scene_name=None,
+            raw_subtitles=[],
+            missing_subtitles=[],
+            audio_language=[],
+            entity="group",
+            tmdb_id="31911",
+            tvdb_id=85249,
+            imdb_id="tt1355642",
+            source_group_id=11,
+            source_kind="show",
+        ),
+    )
+    group_item = host_ops.host_media_call(
+        {
+            "op": "get_item",
+            "target": {"media_type": "source", "id": 11, "entity": "group"},
+        },
+        5.0,
+    )["item"]
+    assert group_item["target"] == {
+        "media_type": "source",
+        "id": 11,
+        "arr_instance_id": None,
+        "entity": "group",
+    }
+    assert group_item["source_group_id"] == 11
+    assert group_item["source_kind"] == "show"
+    assert group_item["tvdb_id"] == 85249
+
+    monkeypatch.setattr(
+        host_ops,
+        "resolve_media_target",
+        lambda _t: host_ops.ResolvedTarget(
+            media_type="episode",
+            item_id=101,
+            arr_instance_id=1,
+            video_path="",
+            db_path="/tv/FMA/S01E01.mkv",
+            title="Fullmetal Alchemist - Ep 1",
+            year=2009,
+            profile_id=1,
+            series_id=10,
+            scene_name=None,
+            raw_subtitles=[],
+            missing_subtitles=[],
+            audio_language=[],
+            tmdb_id="31911",
+            tvdb_id=85249,
+            imdb_id="tt1355642",
+            season_number=1,
+            episode_number=1,
+            season=1,
+        ),
+    )
+    ep_item = host_ops.host_media_call(
+        {"op": "get_item", "target": {"media_type": "episode", "id": 101}}, 5.0
+    )["item"]
+    assert ep_item["series_id"] == 10
+    assert ep_item["season_number"] == 1
+    assert ep_item["episode_number"] == 1
+    assert ep_item["season"] == 1
+    assert ep_item["tvdb_id"] == 85249
+
+
+def test_host_media_serialize_seasons_titles_and_profile_languages(monkeypatch):
+    from provider_hub import host_ops
+
+    monkeypatch.setattr(host_ops, "_subtitle_entries", lambda _rt: [])
+    monkeypatch.setattr(
+        host_ops,
+        "_profile_languages",
+        lambda pid: ["hu", "en"] if pid == 7 else [],
+    )
+
+    rt_series = host_ops.ResolvedTarget(
+        media_type="series",
+        item_id=10,
+        arr_instance_id=1,
+        video_path="",
+        db_path="/tv/FMA",
+        title="Fullmetal Alchemist",
+        year=2009,
+        profile_id=7,
+        series_id=10,
+        scene_name=None,
+        raw_subtitles=[],
+        missing_subtitles=[],
+        audio_language=[],
+        series_title="Fullmetal Alchemist",
+        seasons=[1, 2],
+    )
+    ser = host_ops._serialize_target(rt_series)
+    assert ser["series_title"] == "Fullmetal Alchemist"
+    assert ser["league_title"] is None
+    assert ser["seasons"] == [1, 2]
+    assert ser["profile_languages"] == ["hu", "en"]
+
+    rt_league = host_ops.ResolvedTarget(
+        media_type="sports",
+        item_id=5,
+        arr_instance_id=2,
+        video_path="",
+        db_path="/sports/F1",
+        title="Formula 1",
+        year=None,
+        profile_id=None,
+        series_id=None,
+        scene_name=None,
+        raw_subtitles=[],
+        missing_subtitles=[],
+        audio_language=[],
+        entity="league",
+        league_id=5,
+        league_title="Formula 1",
+        sport="Motorsport",
+        seasons=[2024, 2025],
+    )
+    leg = host_ops._serialize_target(rt_league)
+    assert leg["league_title"] == "Formula 1"
+    assert leg["seasons"] == [2024, 2025]
+    assert leg["profile_languages"] == []
+
+
+def test_host_media_list_items_filters_by_source_group_and_season(monkeypatch):
+    from provider_hub import host_ops
+
+    fake_items = [
+        SimpleNamespace(
+            id=1,
+            group_id=11,
+            kind="episode",
+            season=1,
+            year=2009,
+            missing_subtitles="[]",
+        ),
+        SimpleNamespace(
+            id=2,
+            group_id=11,
+            kind="episode",
+            season=2,
+            year=2010,
+            missing_subtitles="[]",
+        ),
+        SimpleNamespace(
+            id=3,
+            group_id=99,
+            kind="episode",
+            season=1,
+            year=2020,
+            missing_subtitles="[]",
+        ),
+    ]
+    monkeypatch.setattr(
+        "media_sources.repository.list_items",
+        lambda limit=50, offset=0: fake_items if offset == 0 else [],
+    )
+    monkeypatch.setattr(
+        host_ops,
+        "resolve_media_target",
+        lambda tgt: host_ops.ResolvedTarget(
+            media_type="source",
+            item_id=tgt["id"],
+            arr_instance_id=None,
+            video_path="",
+            db_path=f"/tv/ep{tgt['id']}.mkv",
+            title=f"Ep {tgt['id']}",
+            year=2009,
+            profile_id=1,
+            series_id=None,
+            scene_name=None,
+            raw_subtitles=[],
+            missing_subtitles=[],
+            audio_language=[],
+            source_group_id=11 if tgt["id"] in (1, 2) else 99,
+            source_kind="episode",
+            season_number=1 if tgt["id"] in (1, 3) else 2,
+            season=1 if tgt["id"] in (1, 3) else 2,
+        ),
+    )
+    monkeypatch.setattr(host_ops, "_subtitle_entries", lambda _rt: [])
+    monkeypatch.setattr(host_ops, "_profile_languages", lambda _pid: ["hu"])
+
+    res = host_ops.host_media_call(
+        {
+            "op": "list_items",
+            "media_types": ["source"],
+            "source_group_id": 11,
+            "season_number": 1,
+        },
+        5.0,
+    )
+    assert [it["target"]["id"] for it in res["items"]] == [1]
+    assert res["items"][0]["profile_languages"] == ["hu"]
+
+
+def test_host_media_list_items_scopes_episodes_by_arr_instance_id(monkeypatch):
+    from provider_hub import host_ops
+
+    captured_stmts = []
+    episode_rows = [
+        SimpleNamespace(
+            sonarrEpisodeId=101,
+            arr_instance_id=1,
+            profileId=1,
+            missing_subtitles="[]",
+        ),
+        SimpleNamespace(
+            sonarrEpisodeId=202,
+            arr_instance_id=2,
+            profileId=1,
+            missing_subtitles="[]",
+        ),
+    ]
+
+    class _FakeExecResult:
+        def __init__(self, rows):
+            self._rows = rows
+
+        def all(self):
+            return self._rows
+
+    def _fake_execute(stmt):
+        captured_stmts.append(stmt)
+        compiled = str(stmt.compile(compile_kwargs={"literal_binds": True}))
+        if "table_episodes.arr_instance_id = 2" in compiled:
+            return _FakeExecResult([r for r in episode_rows if r.arr_instance_id == 2])
+        return _FakeExecResult(episode_rows)
+
+    monkeypatch.setattr("app.database.database.execute", _fake_execute)
+    monkeypatch.setattr(host_ops, "resolve_instance_id", lambda kind, iid, key: iid)
+    monkeypatch.setattr(
+        host_ops,
+        "resolve_media_target",
+        lambda tgt, allow_legacy_unscoped=False: host_ops.ResolvedTarget(
+            media_type="episode",
+            item_id=tgt["id"],
+            arr_instance_id=tgt.get("arr_instance_id"),
+            video_path="",
+            db_path=f"/tv/ep{tgt['id']}.mkv",
+            title=f"Ep {tgt['id']}",
+            year=2024,
+            profile_id=1,
+            series_id=1,
+            scene_name=None,
+            raw_subtitles=[],
+            missing_subtitles=[],
+            audio_language=[],
+            season_number=1,
+            episode_number=1,
+        ),
+    )
+    monkeypatch.setattr(host_ops, "_subtitle_entries", lambda _rt: [])
+    monkeypatch.setattr(host_ops, "_profile_languages", lambda _pid: ["en"])
+
+    res = host_ops.host_media_call(
+        {
+            "op": "list_items",
+            "media_types": ["episode"],
+            "series_id": 1,
+            "arr_instance_id": 2,
+        },
+        5.0,
+    )
+    assert len(captured_stmts) == 1
+    compiled_sql = str(
+        captured_stmts[0].compile(compile_kwargs={"literal_binds": True})
+    )
+    assert "table_episodes.arr_instance_id = 2" in compiled_sql
+    assert 'table_episodes."sonarrSeriesId" = 1' in compiled_sql
+    assert [
+        (it["target"]["id"], it["target"]["arr_instance_id"]) for it in res["items"]
+    ] == [(202, 2)]
+
+
+def test_host_ops_norm_int_profile_languages_and_target_resolvers(monkeypatch):
+    from provider_hub import host_ops
+
+    # 1. _norm_int edge cases
+    assert host_ops._norm_int(None) is None
+    assert host_ops._norm_int(True) is None
+    assert host_ops._norm_int(7) == 7
+    assert host_ops._norm_int("42") == 42
+    assert host_ops._norm_int("not-a-number") is None
+
+    # 2. _profile_languages: None, valid JSON string, non-list JSON, DB error
+    assert host_ops._profile_languages(None) == []
+
+    class _ScalarRes:
+        def __init__(self, val):
+            self._val = val
+
+        def scalar_one_or_none(self):
+            return self._val
+
+    monkeypatch.setattr(
+        "app.database.database.execute",
+        lambda _stmt: _ScalarRes(
+            '[{"language": "en"}, {"language": "hu"}, {"language": "en"}, {"language": ""}, "de"]'
+        ),
+    )
+    assert host_ops._profile_languages(1) == ["en", "hu", "de"]
+
+    monkeypatch.setattr(
+        "app.database.database.execute", lambda _stmt: _ScalarRes('{"bad": true}')
+    )
+    assert host_ops._profile_languages(1) == []
+
+    def _boom(_stmt):
+        raise RuntimeError("db error")
+
+    monkeypatch.setattr("app.database.database.execute", _boom)
+    assert host_ops._profile_languages(1) == []
+
+    # 3. resolve_media_target for episode (season/episode), sports event (league + season), source (episode group fallback + sports_event year fallback)
+    monkeypatch.setattr(host_ops, "resolve_instance_id", lambda kind, iid, key: iid)
+
+    class _FirstRes:
+        def __init__(self, val):
+            self._val = val
+
+        def first(self):
+            return self._val
+
+        def scalar_one_or_none(self):
+            return self._val
+
+        def scalars(self):
+            return self._val
+
+        def all(self):
+            return self._val
+
+    ep_obj = SimpleNamespace(
+        sonarrEpisodeId=55,
+        sonarrSeriesId=10,
+        arr_instance_id=1,
+        path="/tv/show/s02e03.mkv",
+        title="Ep Title",
+        sceneName="Show.S02E03",
+        subtitles="[]",
+        missing_subtitles="[]",
+        audio_language="[]",
+        season=2,
+        episode=3,
+    )
+    ep_row = SimpleNamespace(
+        series_title="Show",
+        year="2024",
+        profileId=1,
+        tmdbId="111",
+        tvdbId=222,
+        imdbId="tt333",
+    )
+
+    class _TupleRow:
+        def __getitem__(self, idx):
+            return ep_obj
+
+        series_title = ep_row.series_title
+        year = ep_row.year
+        profileId = ep_row.profileId
+        tmdbId = ep_row.tmdbId
+        tvdbId = ep_row.tvdbId
+        imdbId = ep_row.imdbId
+
+    monkeypatch.setattr(
+        "utilities.path_mappings.path_mappings.path_replace_instance",
+        lambda p, *_a, **_kw: p,
+    )
+    monkeypatch.setattr(
+        "app.database.database.execute", lambda _stmt: _FirstRes(_TupleRow())
+    )
+    rt_ep = host_ops.resolve_media_target(
+        {"media_type": "episode", "id": 55, "arr_instance_id": 1}
+    )
+    assert rt_ep.season_number == 2
+    assert rt_ep.episode_number == 3
+
+    # Sports event with league lookup
+    ev_obj = SimpleNamespace(
+        id=88,
+        arr_instance_id=1,
+        league_id=5,
+        path="/sports/f1.mkv",
+        title="Monaco GP",
+        sceneName=None,
+        subtitles="[]",
+        missing_subtitles="[]",
+        audio_language="[]",
+        season=2026,
+        episode=7,
+    )
+    lg_obj = SimpleNamespace(id=5, title="Formula 1", sport="Motorsport")
+    sp_calls = {"n": 0}
+
+    def _sp_exec(_stmt):
+        sp_calls["n"] += 1
+        return _FirstRes(ev_obj if sp_calls["n"] == 1 else lg_obj)
+
+    monkeypatch.setattr("app.database.database.execute", _sp_exec)
+    monkeypatch.setattr(
+        "sportarr.identity.resolve_event_in_session",
+        lambda _db, eid, aid: SimpleNamespace(
+            mapped_path="/sports/f1.mkv", profile_id=1
+        ),
+    )
+    rt_sp = host_ops.resolve_media_target(
+        {"media_type": "sports", "id": 88, "arr_instance_id": 1}
+    )
+    assert rt_sp.league_title == "Formula 1"
+    assert rt_sp.sport == "Motorsport"
+    assert rt_sp.season_number == 2026
+    assert rt_sp.episode_number == 7
+
+    # Source item: episode with group metadata fallback, then sports_event with year fallback
+    monkeypatch.setattr(
+        "media_sources.context.resolve_item",
+        lambda iid: SimpleNamespace(
+            item_id=iid,
+            path="/media/ep.mkv",
+            title="Ep",
+            year=2025,
+            profile_id=1,
+            scene_name=None,
+            subtitles=[],
+            missing_subtitles=[],
+            audio_language=[],
+        ),
+    )
+    monkeypatch.setattr(
+        "media_sources.repository.get_item",
+        lambda iid: SimpleNamespace(
+            id=iid,
+            group_id=9,
+            kind="episode",
+            tmdb_id=None,
+            tvdb_id=None,
+            imdb_id=None,
+            season=1,
+            episode=4,
+            year=2025,
+        ),
+    )
+    monkeypatch.setattr(
+        "media_sources.repository.get_group",
+        lambda gid: SimpleNamespace(
+            id=gid,
+            kind="show",
+            title="Local Show",
+            tmdb_id="777",
+            tvdb_id=888,
+            imdb_id="tt999",
+            year=2025,
+            profile_id=1,
+            group_key="show-9",
+        ),
+    )
+    rt_src_ep = host_ops.resolve_media_target({"media_type": "source", "id": 12})
+    assert rt_src_ep.tmdb_id == "777"
+    assert rt_src_ep.tvdb_id == 888
+    assert rt_src_ep.imdb_id == "tt999"
+    assert rt_src_ep.season_number == 1
+    assert rt_src_ep.episode_number == 4
+
+    monkeypatch.setattr(
+        "media_sources.repository.get_item",
+        lambda iid: SimpleNamespace(
+            id=iid,
+            group_id=None,
+            kind="sports_event",
+            tmdb_id="1",
+            tvdb_id=2,
+            imdb_id="tt3",
+            season=None,
+            episode=None,
+            year=2026,
+        ),
+    )
+    rt_src_sp = host_ops.resolve_media_target({"media_type": "source", "id": 13})
+    assert rt_src_sp.season == 2026
+
+    # 4. Container resolvers: series seasons, sports league seasons, source group league year + non-mapping error
+    show_obj = SimpleNamespace(
+        sonarrSeriesId=10,
+        arr_instance_id=1,
+        path="/tv/Show",
+        title="Show",
+        year="2024",
+        profileId=1,
+        tmdbId="1",
+        tvdbId=2,
+        imdbId="tt3",
+    )
+    sr_calls = {"n": 0}
+
+    def _sr_exec(_stmt):
+        sr_calls["n"] += 1
+        return _FirstRes(show_obj if sr_calls["n"] == 1 else [2, 1, None, 0])
+
+    monkeypatch.setattr("app.database.database.execute", _sr_exec)
+    rt_ser = host_ops.resolve_series_target(
+        {"media_type": "series", "id": 10, "arr_instance_id": 1}
+    )
+    assert rt_ser.seasons == [1, 2]
+
+    lg_full = SimpleNamespace(
+        id=5,
+        arr_instance_id=1,
+        path="/sports/F1",
+        title="Formula 1",
+        profileId=1,
+        sport="Motorsport",
+    )
+    lg_calls = {"n": 0}
+
+    def _lg_exec(_stmt):
+        lg_calls["n"] += 1
+        return _FirstRes(lg_full if lg_calls["n"] == 1 else [2026, 2025])
+
+    monkeypatch.setattr("app.database.database.execute", _lg_exec)
+    rt_lg = host_ops.resolve_sports_league_target(
+        {"media_type": "sports", "id": 5, "arr_instance_id": 1}
+    )
+    assert rt_lg.seasons == [2025, 2026]
+
+    with pytest.raises(host_ops.HostCallError):
+        host_ops.resolve_source_group_target("not-a-dict")
+
+    monkeypatch.setattr(
+        "media_sources.repository.get_group",
+        lambda gid: SimpleNamespace(
+            id=gid,
+            source_id=3,
+            library_id=11,
+            kind="league",
+            title="NHL",
+            tmdb_id=None,
+            tvdb_id=None,
+            imdb_id=None,
+            year=2026,
+            profile_id=None,
+            group_key="league-5",
+        ),
+    )
+    monkeypatch.setattr(
+        "media_sources.repository.get_library",
+        lambda lid: SimpleNamespace(id=lid, source_id=3, profile_id=9),
+    )
+    monkeypatch.setattr(
+        "app.database.database.execute",
+        lambda _stmt: _FirstRes(
+            [
+                SimpleNamespace(season=None, year=2026),
+                SimpleNamespace(season=None, year=2025),
+            ]
+        ),
+    )
+    rt_grp = host_ops.resolve_source_group_target({"media_type": "source", "id": 5})
+    assert rt_grp.seasons == [2025, 2026]
+    assert rt_grp.league_title == "NHL"
+    assert rt_grp.profile_id == 9
+
+    # Mismatched source_id on library must NOT inherit profile
+    monkeypatch.setattr(
+        "media_sources.repository.get_library",
+        lambda lid: SimpleNamespace(id=lid, source_id=999, profile_id=9),
+    )
+    rt_grp_mismatch = host_ops.resolve_source_group_target(
+        {"media_type": "source", "id": 5}
+    )
+    assert rt_grp_mismatch.profile_id is None
+
+    monkeypatch.setattr("app.database.database.execute", _boom)
+    rt_grp_err = host_ops.resolve_source_group_target({"media_type": "source", "id": 5})
+    assert rt_grp_err.seasons == []
+
+    # 5. host_media_call get_item non-mapping target falls through and raises invalid
+    with pytest.raises(host_ops.HostCallError):
+        host_ops.host_media_call({"op": "get_item", "target": "bad"}, 5.0)
+
+
+def test_host_media_list_items_multi_type_filters_and_source_instance_error(
+    monkeypatch,
+):
+    from provider_hub import host_ops
+
+    # Single-type source with arr_instance_id raises explicit invalid error
+    with pytest.raises(host_ops.HostCallError) as exc_info:
+        host_ops.host_media_call(
+            {"op": "list_items", "media_types": ["source"], "arr_instance_id": 1},
+            5.0,
+        )
+    assert exc_info.value.code == "invalid"
+
+    # Multi-type with arr_instance_id where episode/movie/sports resolve or skip not_found,
+    # and source cleanly skips via continue.
+    def _fake_resolve_inst(norm_type, iid, key):
+        if norm_type == "episode":
+            raise host_ops.HostCallError("not_found", "no sonarr instance")
+        return iid
+
+    monkeypatch.setattr(host_ops, "resolve_instance_id", _fake_resolve_inst)
+
+    class _AllRes:
+        def __init__(self, rows):
+            self._rows = rows
+
+        def all(self):
+            return self._rows
+
+    def _fake_exec(stmt):
+        sql = str(stmt)
+        if "table_movies" in sql:
+            return _AllRes(
+                [
+                    SimpleNamespace(
+                        radarrId=11,
+                        arr_instance_id=2,
+                        profileId=1,
+                        missing_subtitles="[]",
+                    )
+                ]
+            )
+        if "table_sports_events" in sql:
+            return _AllRes(
+                [SimpleNamespace(id=33, arr_instance_id=2, missing_subtitles="[]")]
+            )
+        return _AllRes([])
+
+    monkeypatch.setattr("app.database.database.execute", _fake_exec)
+    monkeypatch.setattr(
+        host_ops,
+        "resolve_media_target",
+        lambda tgt, allow_legacy_unscoped=False: host_ops.ResolvedTarget(
+            media_type=tgt["media_type"],
+            item_id=tgt["id"],
+            arr_instance_id=tgt.get("arr_instance_id"),
+            video_path="",
+            db_path="/path.mkv",
+            title=f"{tgt['media_type']}-{tgt['id']}",
+            year=2026,
+            profile_id=1,
+            series_id=None,
+            scene_name=None,
+            raw_subtitles=[],
+            missing_subtitles=[],
+            audio_language=[],
+        ),
+    )
+    monkeypatch.setattr(host_ops, "_subtitle_entries", lambda _rt: [])
+    monkeypatch.setattr(host_ops, "_profile_languages", lambda _pid: ["en"])
+
+    multi = host_ops.host_media_call(
+        {
+            "op": "list_items",
+            "media_types": ["episode", "movie", "sports", "source"],
+            "arr_instance_id": 2,
+            "league_id": 5,
+            "season_number": 2026,
+        },
+        5.0,
+    )
+    assert [
+        (it["target"]["media_type"], it["target"]["id"]) for it in multi["items"]
+    ] == [
+        ("movie", 11),
+        ("sports", 33),
+    ]
+
+    # Multi-type with movie & sports missing instance skips cleanly + episode season filter returns only matching season
+    ep_rows = [
+        SimpleNamespace(
+            sonarrEpisodeId=701,
+            arr_instance_id=1,
+            profileId=1,
+            season=1,
+            missing_subtitles="[]",
+        ),
+        SimpleNamespace(
+            sonarrEpisodeId=702,
+            arr_instance_id=1,
+            profileId=1,
+            season=2,
+            missing_subtitles="[]",
+        ),
+    ]
+
+    def _ep_season_exec(stmt):
+        compiled = str(stmt.compile(compile_kwargs={"literal_binds": True}))
+        if "table_episodes.season = 1" in compiled:
+            return _AllRes([r for r in ep_rows if r.season == 1])
+        return _AllRes(ep_rows)
+
+    monkeypatch.setattr("app.database.database.execute", _ep_season_exec)
+    monkeypatch.setattr(
+        host_ops,
+        "resolve_instance_id",
+        lambda norm_type, iid, key: (
+            (_ for _ in ()).throw(host_ops.HostCallError("not_found", "missing"))
+            if norm_type in ("movie", "sports")
+            else iid
+        ),
+    )
+    multi2 = host_ops.host_media_call(
+        {
+            "op": "list_items",
+            "media_types": ["episode", "movie", "sports"],
+            "arr_instance_id": 1,
+            "season_number": 1,
+        },
+        5.0,
+    )
+    assert [it["target"]["id"] for it in multi2["items"]] == [701]
+
+    # Source sports_event season filter falls back to year when season is None
+    monkeypatch.setattr(
+        "media_sources.repository.list_items",
+        lambda limit=50, offset=0: (
+            [
+                SimpleNamespace(
+                    id=501,
+                    group_id=9,
+                    kind="sports_event",
+                    season=None,
+                    year=2026,
+                    missing_subtitles="[]",
+                )
+            ]
+            if offset == 0
+            else []
+        ),
+    )
+    src_sp = host_ops.host_media_call(
+        {"op": "list_items", "media_types": ["source"], "season_number": 2026},
+        5.0,
+    )
+    assert [it["target"]["id"] for it in src_sp["items"]] == [501]

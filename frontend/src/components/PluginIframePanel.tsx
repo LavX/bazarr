@@ -54,7 +54,7 @@ interface PluginIframeTarget {
   media_type: string;
   id: number;
   arr_instance_id?: number | null;
-  entity?: "league";
+  entity?: "league" | "group";
 }
 
 type PluginIframeReply = (

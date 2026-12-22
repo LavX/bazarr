@@ -41,11 +41,14 @@ export const OCR_TRANSLATE_NOTE =
 export const SPORTS_OCR_NOTE =
   "Not available for sports events. Run OCR to text on this track first, then translate the file it writes.";
 
+export const SOURCE_EMBEDDED_NOTE =
+  "Source translation requires an indexed external subtitle file. Extract an embedded track to file first, or upload an external subtitle.";
+
 export interface MissingTranslationFormProps {
   missingLanguage: Subtitle;
   translationSources: Subtitle[];
   mediaId: number;
-  mediaType: "episode" | "movie" | "sports";
+  mediaType: "episode" | "movie" | "sports" | "source";
   arrInstanceId?: number;
 }
 
@@ -57,6 +60,7 @@ interface SourceOption {
   isEmbedded: boolean;
   isOcr: boolean;
   ocrUnavailableOnSports: boolean;
+  embeddedUnavailableOnSource: boolean;
 }
 
 interface EngineChoiceOption {
@@ -81,7 +85,7 @@ function fileBasename(path: string | null | undefined): string {
 
 function buildSourceOptions(
   sources: Subtitle[],
-  mediaType: "episode" | "movie" | "sports",
+  mediaType: "episode" | "movie" | "sports" | "source",
 ): SourceOption[] {
   const entries = sources.map((source, index) => {
     const isEmbedded = !source.path;
@@ -89,6 +93,7 @@ function buildSourceOptions(
     const isOcr = isEmbedded && isOcrCodec(source.codec);
     const isUnreadable = isImage && !isOcr;
     const ocrUnavailableOnSports = isOcr && mediaType === "sports";
+    const embeddedUnavailableOnSource = isEmbedded && mediaType === "source";
     const flags = [source.hi && "HI", source.forced && "forced"]
       .filter(Boolean)
       .join(", ");
@@ -96,7 +101,10 @@ function buildSourceOptions(
     const codecLabel = subtitleCodecLabel(source.codec);
 
     let baseLabel: string;
-    if (isUnreadable) {
+    if (embeddedUnavailableOnSource) {
+      const codecPart = codecLabel ? `embedded ${codecLabel}` : "embedded";
+      baseLabel = `${lang} (${codecPart}, extract to file first)`;
+    } else if (isUnreadable) {
       baseLabel = `${lang} (embedded ${codecLabel}, no text)`;
     } else if (isOcr) {
       baseLabel = `${lang} (embedded ${codecLabel}, read with OCR${flags ? `, ${flags}` : ""})`;
@@ -115,11 +123,13 @@ function buildSourceOptions(
     return {
       value: String(index),
       baseLabel,
-      disabled: isUnreadable || ocrUnavailableOnSports,
+      disabled:
+        isUnreadable || ocrUnavailableOnSports || embeddedUnavailableOnSource,
       source,
       isEmbedded,
       isOcr,
       ocrUnavailableOnSports,
+      embeddedUnavailableOnSource,
     };
   });
 
@@ -160,6 +170,7 @@ function buildSourceOptions(
       isEmbedded: item.isEmbedded,
       isOcr: item.isOcr,
       ocrUnavailableOnSports: item.ocrUnavailableOnSports,
+      embeddedUnavailableOnSource: item.embeddedUnavailableOnSource,
     };
   });
 }
@@ -363,6 +374,9 @@ const MissingTranslationForm: FunctionComponent<
   const hasSportsOcrSource = sourceOptions.some(
     (item) => item.ocrUnavailableOnSports,
   );
+  const hasSourceEmbedded = sourceOptions.some(
+    (item) => item.embeddedUnavailableOnSource,
+  );
 
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -380,14 +394,15 @@ const MissingTranslationForm: FunctionComponent<
           forced: toPython(missingLanguage.forced),
           hi: toPython(missingLanguage.hi),
           // eslint-disable-next-line camelcase
-          from_language: isEmbedded ? source.code2 : undefined,
+          from_language:
+            isEmbedded || mediaType === "source" ? source.code2 : undefined,
           // eslint-disable-next-line camelcase
           from_hi: isEmbedded ? toPython(source.hi) : undefined,
           // eslint-disable-next-line camelcase
           from_forced: isEmbedded ? toPython(source.forced) : undefined,
           codec: isEmbedded ? (source.codec ?? undefined) : undefined,
           // eslint-disable-next-line camelcase
-          arr_instance_id: arrInstanceId,
+          arr_instance_id: mediaType === "source" ? undefined : arrInstanceId,
           ...pickFields,
         },
       });
@@ -434,7 +449,9 @@ const MissingTranslationForm: FunctionComponent<
             <Text size="sm">
               {hasSportsOcrSource
                 ? SPORTS_OCR_NOTE
-                : "No readable text or OCR-supported subtitle tracks are available for translation."}
+                : hasSourceEmbedded
+                  ? SOURCE_EMBEDDED_NOTE
+                  : "No readable text or OCR-supported subtitle tracks are available for translation."}
             </Text>
           </Alert>
         )}

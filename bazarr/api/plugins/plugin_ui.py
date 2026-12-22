@@ -697,7 +697,7 @@ class PluginMediaPanelAction(Resource):
             }, 400
         allowed_keys = (
             _BASE_TARGET_KEYS | {"entity"}
-            if target_media_type == "sports"
+            if target_media_type in ("sports", "source")
             else _BASE_TARGET_KEYS
         )
         unknown_keys = sorted(str(key) for key in raw_target if key not in allowed_keys)
@@ -706,7 +706,7 @@ class PluginMediaPanelAction(Resource):
                 "error": f"target contains unsupported fields: {', '.join(unknown_keys)}.",
                 "code": "invalid_request",
             }, 400
-        entity = "league"
+        entity: str | None = "league" if target_media_type == "sports" else None
         if target_media_type == "sports" and raw_target.get("entity") is not None:
             raw_entity = raw_target.get("entity")
             if (
@@ -718,6 +718,14 @@ class PluginMediaPanelAction(Resource):
                     "code": "invalid_request",
                 }, 400
             entity = raw_entity.strip().lower()
+        elif target_media_type == "source" and raw_target.get("entity") is not None:
+            raw_entity = raw_target.get("entity")
+            if not isinstance(raw_entity, str) or raw_entity.strip().lower() != "group":
+                return {
+                    "error": "target.entity must be 'group'.",
+                    "code": "invalid_request",
+                }, 400
+            entity = "group"
 
         row = plugin_host.installation(plugin_id)
         panel = _media_panel_descriptor(plugin_id, row)
@@ -745,6 +753,8 @@ class PluginMediaPanelAction(Resource):
                 rt = host_ops.resolve_series_target(clean_target)
             elif target_media_type == "sports" and entity == "league":
                 rt = host_ops.resolve_sports_league_target(clean_target)
+            elif target_media_type == "source" and entity == "group":
+                rt = host_ops.resolve_source_group_target(clean_target)
             elif target_media_type == "sports_event":
                 rt = host_ops.resolve_media_target(
                     {**clean_target, "media_type": "sports"}
@@ -764,6 +774,8 @@ class PluginMediaPanelAction(Resource):
         }
         if target_media_type == "sports" and entity == "league":
             canonical_target["entity"] = "league"
+        elif target_media_type == "source" and entity == "group":
+            canonical_target["entity"] = "group"
         elif target_media_type == "sports_event":
             canonical_target["entity"] = "event"
 

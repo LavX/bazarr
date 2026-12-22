@@ -19,6 +19,7 @@ import {
   faAlignJustify,
   faClock,
   faClosedCaptioning,
+  faCloudUploadAlt,
   faCode,
   faDownload,
   faExchangeAlt,
@@ -30,12 +31,14 @@ import {
   faImage,
   faLanguage,
   faMagic,
+  faMicrophone,
   faPaintBrush,
   faPencil,
   faPlay,
   faPlug,
   faRotateRight,
   faSearch,
+  faSearchPlus,
   faSpellCheck,
   faStar,
   faTextHeight,
@@ -95,6 +98,7 @@ export interface ToolOptions {
 
 export interface ToolGroup {
   label: string;
+  icon: IconDefinition;
   tools: ToolOptions[];
 }
 
@@ -133,6 +137,7 @@ export function useToolGroups() {
     () => [
       {
         label: "Sync & Timing",
+        icon: faClock,
         tools: [
           {
             key: "sync",
@@ -161,7 +166,8 @@ export function useToolGroups() {
         ],
       },
       {
-        label: "Cleanup",
+        label: "Cleanup & Style",
+        icon: faMagic,
         tools: [
           {
             key: "remove_HI",
@@ -198,33 +204,11 @@ export function useToolGroups() {
             icon: faExchangeAlt,
             name: "Reverse RTL",
           },
-        ],
-      },
-      {
-        label: "Style & Language",
-        tools: [
           {
             key: "add_color",
             icon: faPaintBrush,
             name: "Add Color...",
             modal: ColorToolModal,
-          },
-          {
-            key: "translation",
-            icon: faLanguage,
-            name: "Translate...",
-            modal: TranslationModal,
-          },
-        ],
-      },
-      {
-        label: "Score",
-        tools: [
-          {
-            key: "score_override",
-            icon: faStar,
-            name: "Set Score...",
-            modal: ScoreOverrideModal,
           },
         ],
       },
@@ -244,6 +228,10 @@ interface Props {
   menu?: Omit<MenuProps, "children">;
   canSync?: boolean;
   canTranslate?: boolean;
+  canSearch?: boolean;
+  canManualSearch?: boolean;
+  canTranscribe?: boolean;
+  canUpload?: boolean;
   fileActions?: boolean;
   extraActions?: ReactNode;
   allowSearchExisting?: boolean;
@@ -251,6 +239,9 @@ interface Props {
     action:
       | "delete"
       | "search"
+      | "manual-search"
+      | "transcribe"
+      | "upload"
       | "view"
       | "edit"
       | "compare-sync"
@@ -286,6 +277,8 @@ interface Props {
   embeddedTrack?: EmbeddedTrack;
   /** How the Hide track confirmation names the track, "English (HI)". */
   trackLabel?: string;
+  /** Human-readable media title for missing-subtitle action targets, e.g. "S01E03 In a Lonely Place". */
+  mediaLabel?: string;
   /**
    * Every embedded track the Hide takes, one label each. Tracks are told
    * apart by language, HI and forced only, so an SRT and a PGS English track
@@ -300,6 +293,10 @@ const SubtitleToolsMenu: FunctionComponent<Props> = ({
   menu,
   canSync = true,
   canTranslate = true,
+  canSearch = true,
+  canManualSearch = false,
+  canTranscribe = false,
+  canUpload = false,
   fileActions = true,
   extraActions,
   allowSearchExisting = false,
@@ -315,6 +312,7 @@ const SubtitleToolsMenu: FunctionComponent<Props> = ({
   arrInstanceId,
   embeddedTrack,
   trackLabel,
+  mediaLabel,
   coveredTracks,
 }) => {
   const { mutate } = useSubtitleAction();
@@ -361,10 +359,7 @@ const SubtitleToolsMenu: FunctionComponent<Props> = ({
 
   // A manual score belongs to an existing subtitle file.
   const isSource = selections.some((selection) => selection.type === "source");
-  const hasScoreGroup = !isCombinedOutput && !missingLanguage && !isSource;
-  const visibleGroups = toolGroups.filter(
-    (group) => group.label !== "Score" || hasScoreGroup,
-  );
+  const hasScoreItem = !isCombinedOutput && !missingLanguage && !isSource;
 
   const disabledTools = selections.length === 0;
   const isMissing = !!missingLanguage;
@@ -417,11 +412,213 @@ const SubtitleToolsMenu: FunctionComponent<Props> = ({
     subtitleFormat,
   ]);
 
+  const showDirectTranslate = !isMissing && !isCombinedOutput && canTranslate;
+  const directTranslateDisabled = disabledTools || embeddedMode === "bitmap";
+  const scoreDisabled =
+    disabledTools || embeddedMode === "bitmap" || isEmbedded;
+
+  const subPosition =
+    menu?.position?.startsWith("bottom") || menu?.position?.startsWith("right")
+      ? "right-start"
+      : "left-start";
+
+  const renderPluginActionGroups = () =>
+    pluginActionGroups.map((group) => (
+      <ResponsiveMenu.Sub
+        key={`plugin-group:${group.group}`}
+        label={group.group}
+        leftSection={<FontAwesomeIcon icon={faPlug} />}
+        subProps={{ position: subPosition }}
+      >
+        {group.actions.map((action) => {
+          const actionDisabled = isMissing
+            ? mediaId === undefined || !mediaType
+            : disabledTools ||
+              embeddedMode === "bitmap" ||
+              (action.requires_existing_subtitle &&
+                actionSelections.some((s) => !s.path));
+          return (
+            <Menu.Item
+              key={`${action.plugin_id}:${action.id}`}
+              disabled={actionDisabled}
+              leftSection={<FontAwesomeIcon icon={faPlug} />}
+              onClick={() => {
+                if (actionDisabled) return;
+                const langLabel = trackLabel ?? missingLanguage?.name;
+                const missingTargetLabel =
+                  mediaLabel && langLabel
+                    ? `${mediaLabel} (${langLabel})`
+                    : (mediaLabel ?? langLabel);
+                const targets: PluginActionTarget[] = isMissing
+                  ? [
+                      {
+                        mediaType: mediaType!,
+                        id: mediaId!,
+                        arrInstanceId,
+                        label: missingTargetLabel,
+                      },
+                    ]
+                  : actionSelections.map((s) => ({
+                      mediaType: s.type,
+                      id: s.id,
+                      arrInstanceId: s.arr_instance_id,
+                      subtitleRef: {
+                        language: s.language,
+                        hi: fromPython(s.hi),
+                        forced: fromPython(s.forced),
+                      },
+                      label: s.path ? basename(s.path) : s.language,
+                      validateSource: s.validateSource
+                        ? () => s.validateSource!()
+                        : undefined,
+                    }));
+                modals.openContextModal(
+                  PluginActionModal,
+                  {
+                    action,
+                    targets,
+                    initialTargetLanguage: isMissing
+                      ? missingLanguage?.code2
+                      : undefined,
+                  },
+                  { title: action.label },
+                );
+              }}
+            >
+              {action.label}
+            </Menu.Item>
+          );
+        })}
+      </ResponsiveMenu.Sub>
+    ));
+
+  if (isMissing) {
+    const hasMissingPrimary =
+      (canSearch && onAction !== undefined) ||
+      (canManualSearch && onAction !== undefined) ||
+      canTranslate ||
+      (canTranscribe && onAction !== undefined) ||
+      (canUpload && onAction !== undefined) ||
+      (fileActions && onAction !== undefined && canOpenInEditor);
+
+    return (
+      <ResponsiveMenu
+        withArrow
+        withinPortal
+        position="left-end"
+        middlewares={{ flip: true, shift: { padding: 8 } }}
+        sheetTitle={trackLabel ?? "Missing subtitle actions"}
+        {...menu}
+      >
+        <Menu.Target>{children}</Menu.Target>
+        <ResponsiveMenu.Dropdown>
+          {canSearch && onAction !== undefined && (
+            <Menu.Item
+              leftSection={<FontAwesomeIcon icon={faSearch} />}
+              onClick={() => {
+                onAction("search");
+              }}
+            >
+              Search
+            </Menu.Item>
+          )}
+          {canManualSearch && onAction !== undefined && (
+            <Menu.Item
+              leftSection={<FontAwesomeIcon icon={faSearchPlus} />}
+              onClick={() => {
+                onAction("manual-search");
+              }}
+            >
+              Manual Search...
+            </Menu.Item>
+          )}
+          {canTranslate && hasSources && (
+            <Menu.Item
+              leftSection={<FontAwesomeIcon icon={faLanguage} />}
+              onClick={() => {
+                if (!mediaType) return;
+                const targetLabel = embeddedTrackLabel(missingLanguage!);
+                modals.openContextModal(
+                  MissingTranslationModal,
+                  {
+                    missingLanguage: missingLanguage!,
+                    translationSources: translationSources!,
+                    mediaId: mediaId!,
+                    mediaType,
+                    arrInstanceId,
+                  },
+                  {
+                    title: `Translate to ${targetLabel}`,
+                  },
+                );
+              }}
+            >
+              Translate...
+            </Menu.Item>
+          )}
+          {canTranslate && !hasSources && (
+            <Menu.Item
+              disabled
+              leftSection={<FontAwesomeIcon icon={faLanguage} />}
+            >
+              No source subtitles to translate from
+            </Menu.Item>
+          )}
+          {canTranscribe && onAction !== undefined && (
+            <Menu.Item
+              leftSection={<FontAwesomeIcon icon={faMicrophone} />}
+              onClick={() => {
+                onAction("transcribe");
+              }}
+            >
+              Transcribe with WhisperAI...
+            </Menu.Item>
+          )}
+          {canUpload && onAction !== undefined && (
+            <Menu.Item
+              leftSection={<FontAwesomeIcon icon={faCloudUploadAlt} />}
+              onClick={() => {
+                onAction("upload");
+              }}
+            >
+              Upload...
+            </Menu.Item>
+          )}
+          {fileActions && onAction !== undefined && canOpenInEditor && (
+            <Menu.Item
+              leftSection={<FontAwesomeIcon icon={faPencil} />}
+              onClick={() => {
+                onAction("edit");
+              }}
+            >
+              {canUpload ? "Create in Editor" : "Create / Upload"}
+            </Menu.Item>
+          )}
+          {pluginActionGroups.length > 0 && (
+            <>
+              {hasMissingPrimary && <Divider />}
+              {renderPluginActionGroups()}
+            </>
+          )}
+          {extraActions && (
+            <>
+              {(hasMissingPrimary || pluginActionGroups.length > 0) && (
+                <Divider />
+              )}
+              {extraActions}
+            </>
+          )}
+        </ResponsiveMenu.Dropdown>
+      </ResponsiveMenu>
+    );
+  }
+
   return (
     <ResponsiveMenu
       withArrow
       withinPortal
       position="left-end"
+      middlewares={{ flip: true, shift: { padding: 8 } }}
       sheetTitle={trackLabel ?? "Subtitle actions"}
       {...menu}
     >
@@ -433,134 +630,14 @@ const SubtitleToolsMenu: FunctionComponent<Props> = ({
           </Text>
         )}
         {isCombinedOutput && (
-          <>
-            <Menu.Label>Combined Output</Menu.Label>
-            <Menu.Item
-              disabled={onAction === undefined}
-              leftSection={<FontAwesomeIcon icon={faRotateRight} />}
-              onClick={() => onAction?.("rebuild")}
-            >
-              Rebuild
-            </Menu.Item>
-            <Divider />
-          </>
+          <Menu.Item
+            disabled={onAction === undefined}
+            leftSection={<FontAwesomeIcon icon={faRotateRight} />}
+            onClick={() => onAction?.("rebuild")}
+          >
+            Rebuild
+          </Menu.Item>
         )}
-        {visibleGroups.map((group, groupIdx) => (
-          <div key={group.label}>
-            {groupIdx > 0 && <Divider />}
-            <Menu.Label>{group.label}</Menu.Label>
-            {group.tools.map((tool) => {
-              // Hide translate from the tools section when showing missing-sub menu
-              // (it appears instead in the Actions section as "Translate from X")
-              if (tool.key === "translation" && isMissing) {
-                return null;
-              }
-              if (tool.key === "sync" && !canSync) {
-                return null;
-              }
-              // Translate doesn't make sense for combined-output files
-              // (the file is already a composition, not a single language).
-              if (
-                tool.key === "translation" &&
-                (isCombinedOutput || !canTranslate)
-              ) {
-                return null;
-              }
-              // An image-based track has no text for any tool. On a text
-              // track every tool runs on the file Extract to file writes,
-              // except Two-Point Fit, whose lines are picked from a file.
-              const toolDisabled =
-                disabledTools ||
-                embeddedMode === "bitmap" ||
-                (isEmbedded &&
-                  (tool.key === "two_point_fit" ||
-                    tool.key === "score_override"));
-              return (
-                <Menu.Item
-                  key={tool.key}
-                  disabled={toolDisabled}
-                  leftSection={
-                    <FontAwesomeIcon icon={tool.icon}></FontAwesomeIcon>
-                  }
-                  onClick={() => {
-                    if (toolDisabled) return;
-                    if (tool.modal) {
-                      modals.openContextModal(tool.modal, {
-                        selections: actionSelections,
-                      });
-                    } else {
-                      process(tool.key);
-                    }
-                  }}
-                >
-                  {tool.name}
-                </Menu.Item>
-              );
-            })}
-          </div>
-        ))}
-        {pluginActionGroups.map((group) => (
-          <div key={`plugin-group:${group.group}`}>
-            <Divider />
-            <Menu.Label>{group.group}</Menu.Label>
-            {group.actions.map((action) => {
-              const actionDisabled = isMissing
-                ? mediaId === undefined || !mediaType
-                : disabledTools ||
-                  embeddedMode === "bitmap" ||
-                  (action.requires_existing_subtitle &&
-                    actionSelections.some((s) => !s.path));
-              return (
-                <Menu.Item
-                  key={`${action.plugin_id}:${action.id}`}
-                  disabled={actionDisabled}
-                  leftSection={<FontAwesomeIcon icon={faPlug} />}
-                  onClick={() => {
-                    if (actionDisabled) return;
-                    const targets: PluginActionTarget[] = isMissing
-                      ? [
-                          {
-                            mediaType: mediaType!,
-                            id: mediaId!,
-                            arrInstanceId,
-                            label: trackLabel ?? missingLanguage?.name,
-                          },
-                        ]
-                      : actionSelections.map((s) => ({
-                          mediaType: s.type,
-                          id: s.id,
-                          arrInstanceId: s.arr_instance_id,
-                          subtitleRef: {
-                            language: s.language,
-                            hi: fromPython(s.hi),
-                            forced: fromPython(s.forced),
-                          },
-                          label: s.path ? basename(s.path) : s.language,
-                          validateSource: s.validateSource
-                            ? () => s.validateSource!()
-                            : undefined,
-                        }));
-                    modals.openContextModal(
-                      PluginActionModal,
-                      {
-                        action,
-                        targets,
-                        initialTargetLanguage: isMissing
-                          ? missingLanguage?.code2
-                          : undefined,
-                      },
-                      { title: action.label },
-                    );
-                  }}
-                >
-                  {action.label}
-                </Menu.Item>
-              );
-            })}
-          </div>
-        ))}
-        <Divider></Divider>
-        <Menu.Label>Actions</Menu.Label>
         {embeddedMode === "bitmap" && isOcrCodec(embeddedTrack?.codec) && (
           // No confirmation: the job in Jobs is the feedback.
           <Tooltip label={OCR_TOOLTIP} position="left" multiline w={260}>
@@ -591,37 +668,18 @@ const SubtitleToolsMenu: FunctionComponent<Props> = ({
             Extract to file
           </Menu.Item>
         )}
-        {/* Open source + engine + back-end modal for missing subtitles */}
-        {isMissing && canTranslate && hasSources && mediaType !== "source" && (
+        {showDirectTranslate && (
           <Menu.Item
+            disabled={directTranslateDisabled}
             leftSection={<FontAwesomeIcon icon={faLanguage} />}
             onClick={() => {
-              if (!mediaType) return;
-              const targetLabel = embeddedTrackLabel(missingLanguage!);
-              modals.openContextModal(
-                MissingTranslationModal,
-                {
-                  missingLanguage: missingLanguage!,
-                  translationSources: translationSources!,
-                  mediaId: mediaId!,
-                  mediaType,
-                  arrInstanceId,
-                },
-                {
-                  title: `Translate to ${targetLabel}`,
-                },
-              );
+              if (directTranslateDisabled) return;
+              modals.openContextModal(TranslationModal, {
+                selections: actionSelections,
+              });
             }}
           >
             Translate...
-          </Menu.Item>
-        )}
-        {isMissing && canTranslate && !hasSources && (
-          <Menu.Item
-            disabled
-            leftSection={<FontAwesomeIcon icon={faLanguage} />}
-          >
-            No source subtitles to translate from
           </Menu.Item>
         )}
         {canCompareSyncOutputs && (
@@ -703,6 +761,69 @@ const SubtitleToolsMenu: FunctionComponent<Props> = ({
             Search
           </Menu.Item>
         )}
+        <Divider />
+        {toolGroups.map((group) => {
+          const groupTools = group.tools.filter(
+            (tool) => !(tool.key === "sync" && !canSync),
+          );
+          if (groupTools.length === 0) return null;
+          return (
+            <ResponsiveMenu.Sub
+              key={group.label}
+              label={group.label}
+              leftSection={<FontAwesomeIcon icon={group.icon} />}
+              subProps={{ position: subPosition }}
+            >
+              {groupTools.map((tool) => {
+                // An image-based track has no text for any tool. On a text
+                // track every tool runs on the file Extract to file writes,
+                // except Two-Point Fit, whose lines are picked from a file.
+                const toolDisabled =
+                  disabledTools ||
+                  embeddedMode === "bitmap" ||
+                  (isEmbedded && tool.key === "two_point_fit");
+                return (
+                  <Menu.Item
+                    key={tool.key}
+                    disabled={toolDisabled}
+                    leftSection={
+                      <FontAwesomeIcon icon={tool.icon}></FontAwesomeIcon>
+                    }
+                    onClick={() => {
+                      if (toolDisabled) return;
+                      if (tool.modal) {
+                        modals.openContextModal(tool.modal, {
+                          selections: actionSelections,
+                        });
+                      } else {
+                        process(tool.key);
+                      }
+                    }}
+                  >
+                    {tool.name}
+                  </Menu.Item>
+                );
+              })}
+            </ResponsiveMenu.Sub>
+          );
+        })}
+        {hasScoreItem && (
+          <Menu.Item
+            disabled={scoreDisabled}
+            leftSection={<FontAwesomeIcon icon={faStar} />}
+            onClick={() => {
+              if (scoreDisabled) return;
+              modals.openContextModal(ScoreOverrideModal, {
+                selections: actionSelections,
+              });
+            }}
+          >
+            Set Score...
+          </Menu.Item>
+        )}
+        {renderPluginActionGroups()}
+        <Divider />
+        {extraActions}
         {isEmbedded && (
           // Bazarr+ never rewrites a media file, so on an embedded row the red
           // slot hides the track rather than deleting anything.
@@ -751,7 +872,6 @@ const SubtitleToolsMenu: FunctionComponent<Props> = ({
             Hide track...
           </Menu.Item>
         )}
-        {extraActions}
         {!isEmbedded && (
           <Menu.Item
             disabled={selections.length === 0 || onAction === undefined}

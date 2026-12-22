@@ -77,6 +77,7 @@ import { SourceHistoryButton, SourceUpgradeButton } from "./History";
 import {
   OpenSourceEditor,
   SourceCombineButton,
+  SourceMissingSubtitleMenu,
   SourceSubtitleMenu,
 } from "./SubtitleActions";
 import { SourceToolsModal } from "./Tools";
@@ -442,6 +443,8 @@ export function SourceSeriesActions({
   );
 }
 
+const SOURCE_MISSING_SUBTITLE_PATH = "Missing Subtitles";
+
 export function SourceSubtitleTable({
   item,
   openEditor,
@@ -450,27 +453,55 @@ export function SourceSubtitleTable({
   openEditor: OpenSourceEditor;
 }) {
   const available = useSourceOwnerAvailable(item);
+  const canSearch = available && sourceItemHasFile(item);
+  const rows = useMemo<Subtitle[]>(() => {
+    const missing: Subtitle[] = (item.missing_subtitles ?? []).map((lang) => ({
+      ...lang,
+      hi: Boolean(lang.hi),
+      forced: Boolean(lang.forced),
+      path: SOURCE_MISSING_SUBTITLE_PATH,
+    }));
+    return [...(item.subtitles ?? []), ...missing];
+  }, [item.subtitles, item.missing_subtitles]);
   const columns = useMemo<ColumnDef<Subtitle>[]>(
     () => [
       {
         header: "Language",
         accessorKey: "code2",
-        cell: ({ row }) => (
-          <Badge>
-            <Language.Text value={row.original} />
-          </Badge>
-        ),
+        cell: ({ row }) => {
+          const isMissing = row.original.path === SOURCE_MISSING_SUBTITLE_PATH;
+          return (
+            <Badge
+              variant={isMissing ? "missing" : undefined}
+              style={{ whiteSpace: "nowrap" }}
+            >
+              <Language.Text value={row.original} />
+            </Badge>
+          );
+        },
       },
       {
         header: "Type",
         id: "type",
-        cell: ({ row }) => (row.original.path ? "External" : "Embedded"),
+        cell: ({ row }) => {
+          if (row.original.path === SOURCE_MISSING_SUBTITLE_PATH) {
+            return "Missing";
+          }
+          return row.original.path ? "External" : "Embedded";
+        },
       },
       {
         header: "Subtitle Path",
         accessorKey: "path",
-        cell: ({ row }) =>
-          row.original.path ? (
+        cell: ({ row }) => {
+          if (row.original.path === SOURCE_MISSING_SUBTITLE_PATH) {
+            return (
+              <Text size="sm" c="var(--bz-text-tertiary)">
+                {SOURCE_MISSING_SUBTITLE_PATH}
+              </Text>
+            );
+          }
+          return row.original.path ? (
             <Text size="sm" style={{ overflowWrap: "anywhere" }}>
               {basename(row.original.path)}
             </Text>
@@ -483,43 +514,42 @@ export function SourceSubtitleTable({
                 </Badge>
               )}
             </Group>
-          ),
+          );
+        },
       },
       {
         id: "actions",
-        cell: ({ row }) =>
-          sourceItemHasFile(item) && available ? (
+        cell: ({ row }) => {
+          if (row.original.path === SOURCE_MISSING_SUBTITLE_PATH) {
+            return canSearch ? (
+              <SourceMissingSubtitleMenu item={item} language={row.original} />
+            ) : null;
+          }
+          return canSearch ? (
             <SourceSubtitleMenu
               item={item}
               subtitle={row.original}
               openEditor={openEditor}
             />
-          ) : null,
+          ) : null;
+        },
       },
     ],
-    [item, available, openEditor],
+    [item, canSearch, openEditor],
   );
   return (
     <Stack gap="xs">
       <SimpleTable
         columns={columns}
-        data={item.subtitles ?? []}
+        data={rows}
         getRowId={(row, index) =>
-          `${row.code2}:${row.hi}:${row.forced}:${row.path ?? index}`
+          row.path === SOURCE_MISSING_SUBTITLE_PATH
+            ? `missing:${row.code2}:${row.hi}:${row.forced}:${index}`
+            : `${row.code2}:${row.hi}:${row.forced}:${row.path ?? index}`
         }
         tableStyles={{ emptyText: "No subtitles" }}
       />
       <HiddenTracks mediaType="source" mediaId={item.id} align="end" />
-      {(item.missing_subtitles ?? []).length > 0 && (
-        <Group>
-          <Text size="sm">Missing Subtitles</Text>
-          {item.missing_subtitles.map((language, index) => (
-            <Badge color="yellow" key={index}>
-              <Language.Text value={language} />
-            </Badge>
-          ))}
-        </Group>
-      )}
     </Stack>
   );
 }
@@ -680,10 +710,13 @@ export function SourceSeriesDetailView() {
       ...(ownerSource?.name
         ? [{ icon: faServer, text: ownerSource.name }]
         : []),
-      { icon: faHdd, text: `${fileCount} files` },
+      {
+        icon: faHdd,
+        text: `${fileCount} ${fileCount === 1 ? "file" : "files"}`,
+      },
       {
         icon: faTriangleExclamation,
-        text: `${missingCount} missing subtitles`,
+        text: `${missingCount} missing ${missingCount === 1 ? "subtitle" : "subtitles"}`,
       },
     ];
   }, [item, episodes, ownerSource]);
@@ -756,6 +789,11 @@ export function SourceSeriesDetailView() {
                   onAllRowsExpandedChanged={setIsAllRowExpanded}
                 />
               </QueryOverlay>
+              <PluginMediaPanels
+                mediaType="source"
+                entity="group"
+                itemId={item.id}
+              />
             </Stack>
           </>
         )}
@@ -896,10 +934,13 @@ export function SourceLeagueDetailView() {
       ...(ownerSource?.name
         ? [{ icon: faServer, text: ownerSource.name }]
         : []),
-      { icon: faHdd, text: `${fileCount} files` },
+      {
+        icon: faHdd,
+        text: `${fileCount} ${fileCount === 1 ? "file" : "files"}`,
+      },
       {
         icon: faTriangleExclamation,
-        text: `${missingCount} missing subtitles`,
+        text: `${missingCount} missing ${missingCount === 1 ? "subtitle" : "subtitles"}`,
       },
     ];
   }, [item, events, ownerSource]);
@@ -990,6 +1031,11 @@ export function SourceLeagueDetailView() {
                   />
                 </QueryOverlay>
               )}
+              <PluginMediaPanels
+                mediaType="source"
+                entity="group"
+                itemId={item.id}
+              />
             </Stack>
           </>
         )}

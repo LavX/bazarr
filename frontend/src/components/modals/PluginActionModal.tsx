@@ -238,6 +238,7 @@ function PluginActionContent({
             value={targetLanguage}
             onChange={(event) => setTargetLanguage(event.currentTarget.value)}
             disabled={submitting}
+            data-autofocus
           />
           <Text size="xs" c="dimmed">
             Optional language code override.
@@ -257,6 +258,7 @@ function PluginActionContent({
           onClick={() => void handleConfirm()}
           loading={submitting}
           disabled={pendingTargets.length === 0}
+          data-autofocus={!showTargetLanguage ? true : undefined}
         >
           Confirm
         </Button>

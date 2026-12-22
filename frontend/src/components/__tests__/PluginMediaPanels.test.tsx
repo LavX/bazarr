@@ -12,6 +12,7 @@ import {
 import PluginMediaPanels, {
   mediaPanelsQueryKey,
 } from "@/components/PluginMediaPanels";
+import { PluginMediaPanelsActionButton } from "@/components/PluginMediaPanelsModal";
 import { customRender, fireEvent, screen, waitFor } from "@/tests";
 import server from "@/tests/mocks/node";
 import type { BazarrServer } from "@/types/window";
@@ -115,6 +116,83 @@ describe("PluginMediaPanels", () => {
     expect(screen.queryByTestId("plugin-media-panels")).not.toBeInTheDocument();
   });
 
+  it("starts collapsed by default without mounting iframe until expanded, and collapses cleanly", async () => {
+    const user = userEvent.setup();
+    server.use(
+      http.get("/api/plugins/media-panels", () =>
+        HttpResponse.json({
+          panels: [
+            {
+              plugin_id: "context_memory",
+              label: "Context Memory",
+              icon: "database",
+              url: "/api/plugins/context_memory/ui/index.html",
+              media_types: ["movie"],
+              version: "1.0.0",
+            },
+          ],
+        }),
+      ),
+    );
+
+    customRender(<PluginMediaPanels mediaType="movie" itemId={42} />);
+
+    const toggle = await screen.findByRole("button", {
+      name: /Context Memory/i,
+    });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(toggle).toHaveTextContent("Expand");
+    expect(screen.queryByTitle("Context Memory")).not.toBeInTheDocument();
+
+    await user.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(toggle).toHaveTextContent("Collapse");
+    expect(screen.getByTitle("Context Memory")).toBeInTheDocument();
+
+    await user.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByTitle("Context Memory")).not.toBeInTheDocument();
+  });
+
+  it("opens expanded by default inside PluginMediaPanelsModal", async () => {
+    const user = userEvent.setup();
+    server.use(
+      http.get("/api/plugins/media-panels", () =>
+        HttpResponse.json({
+          panels: [
+            {
+              plugin_id: "context_memory",
+              label: "Context Memory",
+              icon: "database",
+              url: "/api/plugins/context_memory/ui/index.html",
+              media_types: ["episode"],
+              version: "1.0.0",
+            },
+          ],
+        }),
+      ),
+    );
+
+    customRender(
+      <PluginMediaPanelsActionButton
+        mediaType="episode"
+        itemId={99}
+        title="Episode Panels"
+      />,
+    );
+
+    const openBtn = await screen.findByRole("button", {
+      name: "Plugin panels",
+    });
+    await user.click(openBtn);
+
+    const iframe = await screen.findByTitle("Context Memory");
+    expect(iframe).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /Context Memory/i }),
+    ).not.toBeInTheDocument();
+  });
+
   it("renders sandboxed iframes, sends versioned init, and binds target against spoofing", async () => {
     const requestedTypes: string[] = [];
     const postedBodies: Array<{ pluginId: string; body: unknown }> = [];
@@ -159,7 +237,12 @@ describe("PluginMediaPanels", () => {
     );
 
     customRender(
-      <PluginMediaPanels mediaType="movie" itemId={42} arrInstanceId={3} />,
+      <PluginMediaPanels
+        mediaType="movie"
+        itemId={42}
+        arrInstanceId={3}
+        defaultExpanded
+      />,
     );
 
     const region = await screen.findByRole("region", {
@@ -341,6 +424,7 @@ describe("PluginMediaPanels", () => {
         entity="league"
         itemId={7}
         arrInstanceId={1}
+        defaultExpanded
       />,
     );
 
@@ -436,7 +520,9 @@ describe("PluginMediaPanels", () => {
       }),
     );
 
-    customRender(<PluginMediaPanels mediaType="movie" itemId={9} />);
+    customRender(
+      <PluginMediaPanels mediaType="movie" itemId={9} defaultExpanded />,
+    );
     const iframe = (await screen.findByTitle("Nav Panel")) as HTMLIFrameElement;
     const bridge1 = attachIframeBridge(iframe);
 
@@ -653,7 +739,9 @@ describe("PluginMediaPanels", () => {
       ),
     );
 
-    customRender(<PluginMediaPanels mediaType="movie" itemId={12} />);
+    customRender(
+      <PluginMediaPanels mediaType="movie" itemId={12} defaultExpanded />,
+    );
     const iframe = (await screen.findByTitle(
       "Toast Plugin",
     )) as HTMLIFrameElement;
@@ -711,5 +799,82 @@ describe("PluginMediaPanels", () => {
       content: '{"ok":true}',
     });
     await waitFor(() => expect(saveSpy).toHaveBeenCalledTimes(1));
+  });
+
+  it("forwards entity='group' for local media source group panels", async () => {
+    const postedBodies: unknown[] = [];
+    server.use(
+      http.get("/api/plugins/media-panels", () =>
+        HttpResponse.json({
+          panels: [
+            {
+              plugin_id: "group_ext",
+              label: "Group Panel",
+              icon: "puzzle",
+              url: "/api/plugins/group_ext/ui/panel.html",
+              media_types: ["source"],
+            },
+          ],
+        }),
+      ),
+      http.post(
+        "/api/plugins/group_ext/media-panel-action",
+        async ({ request }) => {
+          postedBodies.push(await request.json());
+          return HttpResponse.json({ data: { ok: true } });
+        },
+      ),
+    );
+
+    customRender(
+      <PluginMediaPanels
+        mediaType="source"
+        entity="group"
+        itemId={15}
+        defaultExpanded
+      />,
+    );
+
+    const iframe = (await screen.findByTitle(
+      "Group Panel",
+    )) as HTMLIFrameElement;
+    const bridge = attachIframeBridge(iframe);
+    bridge.sendReady();
+    expect(bridge.windowMessages[0]).toMatchObject({
+      name: "Group Panel",
+      target: {
+        media_type: "source",
+        id: 15,
+        arr_instance_id: null,
+        entity: "group",
+      },
+    });
+
+    bridge.sendOnPort({
+      type: "bazarr:plugin-panel-action",
+      id: "grp-1",
+      action: "inspect",
+    });
+
+    await waitFor(() =>
+      expect(bridge.portMessages).toContainEqual({
+        type: "bazarr:plugin-rpc-result",
+        id: "grp-1",
+        ok: true,
+        data: { ok: true },
+        error: null,
+      }),
+    );
+    expect(postedBodies).toEqual([
+      {
+        action: "inspect",
+        target: {
+          media_type: "source",
+          id: 15,
+          arr_instance_id: null,
+          entity: "group",
+        },
+      },
+    ]);
   });
 });

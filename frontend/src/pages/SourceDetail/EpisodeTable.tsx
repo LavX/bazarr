@@ -47,6 +47,7 @@ import { WhisperOverrideModal } from "@/components/forms/WhisperOverrideForm";
 import { WhisperTranscribeModal } from "@/components/forms/WhisperTranscribeForm";
 import HiddenTracks from "@/components/HiddenTracks";
 import PlayOnMenu from "@/components/PlayOnMenu";
+import { PluginMediaPanelsActionButton } from "@/components/PluginMediaPanelsModal";
 import TextPopover from "@/components/TextPopover";
 import { useModals } from "@/modules/modals";
 import { BuildKey, filterSubtitleBy } from "@/utilities";
@@ -73,6 +74,7 @@ import { SourceManualSearchModal } from "./forms";
 import { SourceHistoryModal } from "./History";
 import {
   type OpenSourceEditor,
+  SourceMissingSubtitleMenu,
   SourceSubtitleMenu,
   useSourceCombineAction,
 } from "./SubtitleActions";
@@ -466,8 +468,7 @@ function MissingSubtitlePill({
   language: Language.Info;
   canSearch: boolean;
 }) {
-  const modals = useModals();
-  return (
+  const badgeEl = (
     <Badge
       variant="missing"
       title="Missing"
@@ -476,17 +477,21 @@ function MissingSubtitlePill({
         flexShrink: 0,
         cursor: canSearch ? "pointer" : undefined,
       }}
-      onClick={
-        canSearch
-          ? () =>
-              modals.openContextModal(SourceManualSearchModal, {
-                item: episode,
-              })
-          : undefined
-      }
     >
       <Language.Text value={language} long={false} span />
     </Badge>
+  );
+
+  if (!canSearch) {
+    return badgeEl;
+  }
+
+  return (
+    <SourceMissingSubtitleMenu
+      item={episode}
+      language={language}
+      target={badgeEl}
+    />
   );
 }
 
@@ -683,6 +688,13 @@ function SourceEpisodeActionsCell({ episode }: { episode: SourceItem }) {
           })
         }
         icon={faMicrophone}
+      />
+      <PluginMediaPanelsActionButton
+        mediaType="source"
+        itemId={episode.id}
+        title={label || "Episode"}
+        disabled={!available || Boolean(episode.server_missing)}
+        className={tableStyles.actionIcon}
       />
       <Action
         label="Edit"

@@ -13,6 +13,7 @@ import {
   Container,
   Group,
   Menu,
+  Stack,
   Text,
 } from "@mantine/core";
 import { useDocumentTitle } from "@mantine/hooks";
@@ -458,45 +459,49 @@ const SportsEventsView: FunctionComponent = () => {
             </Menu>
           </Group>
         </Toolbox>
-        <ItemOverview item={overviewItem} details={details}></ItemOverview>
-        {automatic.isError && (
-          <Alert color="red" mb="md">
-            Could not queue the sports search.
-          </Alert>
-        )}
-        {indexSubtitles.isError && (
-          <Alert color="red" mb="md">
-            Could not index subtitles. Check the file path and try again.
-          </Alert>
-        )}
-        {combine.isError && (
-          <Alert color="red" mb="md">
-            Could not combine subtitles for this league.
-          </Alert>
-        )}
-        <SportsJobFeedback
-          queued={automatic.data}
-          owner={automatic.variables?.owner}
-        />
-        <Table
-          events={events}
-          ref={tableRef}
-          disabled={automatic.isPending}
-          profile={profile}
-          indexingId={
-            indexSubtitles.isPending ? indexSubtitles.variables?.id : undefined
-          }
-          onIndex={onIndex}
-          onAllRowsExpandedChanged={setIsAllRowExpanded}
-        ></Table>
-        {league && (
-          <PluginMediaPanels
-            mediaType="sports"
-            entity="league"
-            itemId={league.id}
-            arrInstanceId={league.arr_instance_id}
+        <Stack>
+          <ItemOverview item={overviewItem} details={details}></ItemOverview>
+          {automatic.isError && (
+            <Alert color="red" mb="md">
+              Could not queue the sports search.
+            </Alert>
+          )}
+          {indexSubtitles.isError && (
+            <Alert color="red" mb="md">
+              Could not index subtitles. Check the file path and try again.
+            </Alert>
+          )}
+          {combine.isError && (
+            <Alert color="red" mb="md">
+              Could not combine subtitles for this league.
+            </Alert>
+          )}
+          <SportsJobFeedback
+            queued={automatic.data}
+            owner={automatic.variables?.owner}
           />
-        )}
+          <Table
+            events={events}
+            ref={tableRef}
+            disabled={automatic.isPending}
+            profile={profile}
+            indexingId={
+              indexSubtitles.isPending
+                ? indexSubtitles.variables?.id
+                : undefined
+            }
+            onIndex={onIndex}
+            onAllRowsExpandedChanged={setIsAllRowExpanded}
+          ></Table>
+          {league && (
+            <PluginMediaPanels
+              mediaType="sports"
+              entity="league"
+              itemId={league.id}
+              arrInstanceId={league.arr_instance_id}
+            />
+          )}
+        </Stack>
       </QueryOverlay>
     </Container>
   );

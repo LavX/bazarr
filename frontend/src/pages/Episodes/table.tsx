@@ -196,6 +196,7 @@ const SubtitlesCell = React.memo(({ row }: { row: Row<Item.Episode> }) => {
     disabled,
     episodeIds,
     onlyDesired,
+    profile,
     profileItems,
     historyMap,
     manualScoreMap,
@@ -263,6 +264,8 @@ const SubtitlesCell = React.memo(({ row }: { row: Row<Item.Episode> }) => {
         arrInstanceId={episode.arr_instance_id}
         subtitle={val}
         availableSubtitles={episode.subtitles}
+        episode={episode}
+        profileId={profile?.profileId ?? null}
       ></Subtitle>
     ));
 
@@ -299,6 +302,7 @@ const SubtitlesCell = React.memo(({ row }: { row: Row<Item.Episode> }) => {
     episode,
     seriesId,
     onlyDesired,
+    profile?.profileId,
     profileItems,
     historyMap,
     manualScoreMap,
@@ -532,7 +536,7 @@ const ActionsCell = ({ episode }: { episode: Item.Episode }) => {
         itemId={episode.sonarrEpisodeId}
         arrInstanceId={episode.arr_instance_id}
         title={episode.title || "Episode"}
-        disabled={disabled}
+        disabled={!episode.path}
         className={tableStyles.actionIcon}
       />
     </Group>

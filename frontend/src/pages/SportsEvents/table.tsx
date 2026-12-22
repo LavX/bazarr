@@ -285,8 +285,10 @@ const EventSubtitleBadge: FunctionComponent<{
     <>
       <SubtitleToolsMenu
         selections={selections}
-        menu={{ trigger: "click" }}
+        menu={{ trigger: "click", position: "bottom-start" }}
         canSync={!missing && canSynchronizeSubtitle(subtitle)}
+        canSearch={Boolean(missing && event.hasFile)}
+        canTranscribe={Boolean(missing && event.hasFile)}
         canCompareSyncOutputs={canCompareSyncOutputs}
         isCombinedOutput={isCombinedOutput}
         missingLanguage={missing ? subtitle : undefined}
@@ -294,6 +296,7 @@ const EventSubtitleBadge: FunctionComponent<{
         mediaId={event.id}
         mediaType="sports"
         arrInstanceId={event.arr_instance_id}
+        mediaLabel={event.title}
         embeddedTrack={
           isEmbedded ? { codec: subtitle.codec ?? null } : undefined
         }
@@ -319,6 +322,17 @@ const EventSubtitleBadge: FunctionComponent<{
               language: subtitle.code2,
               hi: subtitle.hi,
               forced: subtitle.forced,
+            });
+          } else if (action === "transcribe") {
+            if (!event.hasFile) return;
+            modals.openContextModal(WhisperTranscribeModal, {
+              target: {
+                kind: "sports",
+                eventId: event.id,
+                arrInstanceId: event.arr_instance_id,
+                title: event.title,
+                profileId: event.profileId,
+              },
             });
           } else if (action === "download") {
             fileDownload.mutate({

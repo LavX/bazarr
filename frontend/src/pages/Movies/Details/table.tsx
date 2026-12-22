@@ -16,9 +16,11 @@ import {
 } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { ColumnDef } from "@tanstack/react-table";
-import { isString } from "lodash";
+import { isNumber, isString } from "lodash";
 import {
+  useDownloadMovieSubtitles,
   useEmbeddedTrackVisibility,
+  useMoviesProvider,
   useMovieSubtitleModification,
   useSubtitleFileDownload,
   useSubtitleSyncStatus,
@@ -29,10 +31,14 @@ import { useShowOnlyDesired } from "@/apis/hooks/site";
 import { Action } from "@/components";
 import { CombinedSubtitleBadge, HistoryIcon } from "@/components/bazarr";
 import Language from "@/components/bazarr/Language";
+import { MovieUploadModal } from "@/components/forms/MovieUploadForm";
+import { WhisperTranscribeModal } from "@/components/forms/WhisperTranscribeForm";
 import HiddenTracks from "@/components/HiddenTracks";
+import { MovieSearchModal } from "@/components/modals/ManualSearchModal";
 import SyncOutputCompareModal from "@/components/modals/SyncOutputCompareModal";
 import SubtitleToolsMenu from "@/components/SubtitleToolsMenu";
 import SimpleTable from "@/components/tables/SimpleTable";
+import { useModals } from "@/modules/modals";
 import { subtitleEditorUrl } from "@/pages/SubtitleEditor/editorScope";
 import { filterSubtitleBy, toPython } from "@/utilities";
 import { basename } from "@/utilities/files";
@@ -465,7 +471,9 @@ const CodeCell: FunctionComponent<{ item: Subtitle }> = ({ item }) => {
   const { movie, disabled, availableSources, setCompareSelection } =
     useMovieTable();
   const navigate = useNavigate();
+  const modals = useModals();
   const { download, remove } = useMovieSubtitleModification();
+  const { mutateAsync: downloadManual } = useDownloadMovieSubtitles();
   const { hide } = useEmbeddedTrackVisibility();
   const combine = useCombineSubtitles();
   const fileDownload = useSubtitleFileDownload();
@@ -572,6 +580,10 @@ const CodeCell: FunctionComponent<{ item: Subtitle }> = ({ item }) => {
         mediaId={radarrId}
         mediaType="movie"
         arrInstanceId={movie.arr_instance_id}
+        mediaLabel={movie.title}
+        canManualSearch={!disabled && isNumber(movie.profileId)}
+        canTranscribe={!disabled}
+        canUpload={!disabled && isNumber(movie.profileId)}
         onAction={async (action) => {
           if (action === "edit") {
             void navigate(
@@ -592,6 +604,40 @@ const CodeCell: FunctionComponent<{ item: Subtitle }> = ({ item }) => {
                 forced,
                 hi,
               },
+            });
+          } else if (action === "manual-search") {
+            modals.openContextModal(MovieSearchModal, {
+              item: movie,
+              query: useMoviesProvider,
+              download: (targetMovie, result) =>
+                downloadManual({
+                  radarrId: targetMovie.radarrId,
+                  arrInstanceId: targetMovie.arr_instance_id,
+                  form: {
+                    language: result.language,
+                    hi: result.hearing_impaired,
+                    forced: result.forced,
+                    provider: result.provider,
+                    subtitle: result.subtitle,
+                    // eslint-disable-next-line camelcase
+                    original_format: result.original_format,
+                  },
+                }),
+            });
+          } else if (action === "transcribe") {
+            modals.openContextModal(WhisperTranscribeModal, {
+              target: {
+                kind: "movie",
+                radarrId: movie.radarrId,
+                arrInstanceId: movie.arr_instance_id ?? undefined,
+                title: movie.title,
+                profileId: movie.profileId,
+              },
+            });
+          } else if (action === "upload") {
+            modals.openContextModal(MovieUploadModal, {
+              files: [],
+              movie,
             });
           }
         }}

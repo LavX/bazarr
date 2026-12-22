@@ -117,6 +117,10 @@ class JobSpec:
     owns_native_queue_job: bool = False
     transform_mode: bool = False
     system_prompt: str | None = None
+    # Optional prompt from an installed context plugin; applied only to AI-transform-capable connections.
+    context_system_prompt: str | None = None
+    # Lazy resolver invoked only after planning confirms the active chain can use AI transform.
+    context_prompt_resolver: Callable[[], str | None] | None = None
     chunk_size: int | None = None
     overlap_context: int | None = None
     model_override: str | None = None
@@ -470,8 +474,36 @@ class Dispatcher:
         try:
             try:
                 chain, state.notices = self._plan(spec)
+                source_digest = line_digest(spec.lines)
+                active_spec = spec
+                if not spec.transform_mode and (
+                    spec.context_system_prompt
+                    or spec.context_prompt_resolver is not None
+                ):
+                    chain_uses_ai = any(
+                        self._choice_uses_ai(choice) for choice in chain
+                    )
+                    if chain_uses_ai:
+                        context_prompt = spec.context_system_prompt
+                        if (
+                            not context_prompt
+                            and spec.context_prompt_resolver is not None
+                        ):
+                            context_prompt = spec.context_prompt_resolver()
+                            if context_prompt:
+                                from dataclasses import replace
+
+                                active_spec = replace(
+                                    spec, context_system_prompt=context_prompt
+                                )
+                        if context_prompt:
+                            import hashlib
+
+                            source_digest = hashlib.sha256(
+                                f"{source_digest}\nctx:{context_prompt}".encode("utf-8")
+                            ).hexdigest()
                 return self._run_chain(
-                    spec, chain, state, jobs, history, ledger, line_digest(spec.lines)
+                    active_spec, chain, state, jobs, history, ledger, source_digest
                 )
             except GateClosed as closed:
                 # Closed before the plan or, for a drain, while the chain was admitting or sending.
@@ -605,6 +637,30 @@ class Dispatcher:
             # added runs it.
             spec.pinned_connection_id = row.pinned_connection_id
         return row
+
+    def _choice_uses_ai(self, choice: "_Choice") -> bool:
+        from provider_hub.capabilities import (
+            connection_supports_ai_transform,
+            plugin_supports_ai_transform,
+        )
+        from .settings_service import serving_plugin_id
+
+        def _supports(conn: Any = None) -> bool:
+            serving_id = serving_plugin_id(choice.instance, conn)
+            return connection_supports_ai_transform(
+                choice.instance, conn
+            ) and plugin_supports_ai_transform(serving_id)
+
+        if choice.pinned is not None:
+            return _supports(choice.pinned)
+        inst_id = getattr(choice.instance, "id", None)
+        inst_conns = self.store.list_connections(inst_id) if inst_id is not None else []
+        if inst_conns:
+            return any(
+                self.store.connection_usable(conn) and _supports(conn)
+                for conn in inst_conns
+            )
+        return _supports(None)
 
     def _plan(self, spec: JobSpec) -> tuple[list[_Choice], list[Notice]]:
         """The engines to try, in order. Raises ``GateClosed`` when the job cannot run at all."""
@@ -1525,15 +1581,25 @@ class Dispatcher:
                 "The plugin that serves this back end is not "
                 "installed or is turned off.",
             )
+        effective_inst = instance if getattr(instance, "plugin_id", None) else info
+        use_context_prompt = False
         if spec.transform_mode:
             from provider_hub.capabilities import connection_supports_ai_transform
 
-            effective_inst = instance if getattr(instance, "plugin_id", None) else info
             if not connection_supports_ai_transform(effective_inst, connection):
                 raise AttemptFailure(
                     fail.DEPENDENCY_UNAVAILABLE,
                     "The selected back end does not support AI transform.",
                 )
+        elif spec.context_system_prompt:
+            from provider_hub.capabilities import (
+                connection_supports_ai_transform,
+                plugin_supports_ai_transform,
+            )
+
+            use_context_prompt = connection_supports_ai_transform(
+                effective_inst, connection
+            ) and plugin_supports_ai_transform(serving_id)
         stored = jobs.finished_batches(state.job_id)
         context = AttemptContext(
             session=self.session,
@@ -1587,6 +1653,17 @@ class Dispatcher:
                         resolved_prices[1]
                     )
                 connection_payload = {**connection_payload, "settings": conn_settings}
+        effective_transform = bool(spec.transform_mode or use_context_prompt)
+        effective_prompt = (
+            spec.system_prompt
+            if spec.transform_mode
+            else (spec.context_system_prompt if use_context_prompt else None)
+        )
+        effective_overlap = (
+            spec.overlap_context
+            if spec.overlap_context is not None
+            else (2 if use_context_prompt else None)
+        )
         request = wire.build_request(
             job_id=state.ledger_id,
             source=source,
@@ -1597,10 +1674,10 @@ class Dispatcher:
             connection=connection_payload,
             checkpoints=stored_checkpoints(stored),
             budget=self._remaining_budget(ledger, state),
-            task_mode="transform" if spec.transform_mode else None,
-            system_prompt=spec.system_prompt if spec.transform_mode else None,
+            task_mode="transform" if effective_transform else None,
+            system_prompt=effective_prompt,
             chunk_size=spec.chunk_size,
-            overlap_context=spec.overlap_context,
+            overlap_context=effective_overlap,
             model_override=(
                 spec.model_override.strip()
                 if isinstance(spec.model_override, str) and spec.model_override.strip()

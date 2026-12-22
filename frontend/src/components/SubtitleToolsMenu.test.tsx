@@ -6,7 +6,7 @@
  * made immediately, one per selection.
  */
 
-import { Button } from "@mantine/core";
+import { Button, Menu } from "@mantine/core";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import api from "@/apis/raw";
@@ -64,6 +64,9 @@ describe("SubtitleToolsMenu", () => {
     );
 
     await user.click(screen.getByRole("button", { name: "Tools" }));
+    await user.hover(
+      await screen.findByRole("menuitem", { name: "Cleanup & Style" }),
+    );
     await user.click(await screen.findByText("Remove HI Tags"));
 
     await waitFor(() => expect(api.subtitles.modify).toHaveBeenCalledTimes(2));
@@ -166,10 +169,8 @@ describe("SubtitleToolsMenu red slot", () => {
 });
 
 describe("SubtitleToolsMenu modes", () => {
-  const TOOLS = [
-    "Sync...",
-    "Change Frame Rate...",
-    "Adjust Times...",
+  const SYNC_TOOLS = ["Sync...", "Change Frame Rate...", "Adjust Times..."];
+  const CLEANUP_TOOLS = [
     "Remove HI Tags",
     "Remove Style Tags",
     "Remove Emoji",
@@ -178,7 +179,6 @@ describe("SubtitleToolsMenu modes", () => {
     "Fix Uppercase",
     "Reverse RTL",
     "Add Color...",
-    "Translate...",
   ];
 
   async function open(props: Partial<Parameters<typeof SubtitleToolsMenu>[0]>) {
@@ -193,7 +193,7 @@ describe("SubtitleToolsMenu modes", () => {
       </SubtitleToolsMenu>,
     );
     await user.click(screen.getByRole("button", { name: "Tools" }));
-    await screen.findByText("Remove HI Tags");
+    await screen.findByRole("menuitem", { name: "Cleanup & Style" });
     return user;
   }
 
@@ -206,16 +206,22 @@ describe("SubtitleToolsMenu modes", () => {
     screen.queryByRole("menuitem", { name, hidden: true });
 
   it("external file: every tool, no Extract to file, Delete", async () => {
-    await open({ selections: [selection("/m/a.en.srt")] });
+    const user = await open({ selections: [selection("/m/a.en.srt")] });
 
-    for (const name of [
-      ...TOOLS,
-      "Two-Point Fit...",
-      "View",
-      "Edit",
-      "Download",
-    ]) {
+    for (const name of ["Translate...", "View", "Edit", "Download"]) {
       expect(item(name)).toBeEnabled();
+    }
+    await user.hover(item("Sync & Timing"));
+    for (const name of [...SYNC_TOOLS, "Two-Point Fit..."]) {
+      expect(
+        await screen.findByRole("menuitem", { name, hidden: true }),
+      ).toBeEnabled();
+    }
+    await user.hover(item("Cleanup & Style"));
+    for (const name of CLEANUP_TOOLS) {
+      expect(
+        await screen.findByRole("menuitem", { name, hidden: true }),
+      ).toBeEnabled();
     }
     expect(noItem("Extract to file")).not.toBeInTheDocument();
     expect(item("Delete...")).toBeEnabled();
@@ -224,13 +230,28 @@ describe("SubtitleToolsMenu modes", () => {
   it.each([["subrip"], [null]])(
     "embedded text track (codec %s): every tool but Two-Point Fit, Extract to file, Hide",
     async (codec) => {
-      await open({ embeddedTrack: { codec } });
+      const user = await open({ embeddedTrack: { codec } });
 
-      for (const name of TOOLS) {
-        expect(item(name)).toBeEnabled();
+      expect(item("Translate...")).toBeEnabled();
+      await user.hover(item("Sync & Timing"));
+      for (const name of SYNC_TOOLS) {
+        expect(
+          await screen.findByRole("menuitem", { name, hidden: true }),
+        ).toBeEnabled();
       }
       // Its lines are picked from a file, so it waits for Extract to file.
-      expect(item("Two-Point Fit...")).toBeDisabled();
+      expect(
+        await screen.findByRole("menuitem", {
+          name: "Two-Point Fit...",
+          hidden: true,
+        }),
+      ).toBeDisabled();
+      await user.hover(item("Cleanup & Style"));
+      for (const name of CLEANUP_TOOLS) {
+        expect(
+          await screen.findByRole("menuitem", { name, hidden: true }),
+        ).toBeEnabled();
+      }
       expect(item("Extract to file")).toBeEnabled();
       // They read the track out of the video; nothing is written until Save.
       for (const name of ["View", "Edit", "Download"]) {
@@ -259,18 +280,29 @@ describe("SubtitleToolsMenu modes", () => {
   ])(
     "embedded image-based track (%s): OCR where it can read it, Extract to file and Hide",
     async (codec, note) => {
-      await open({ embeddedTrack: { codec } });
+      const user = await open({ embeddedTrack: { codec } });
 
       expect(screen.getByText(note)).toBeInTheDocument();
       for (const name of [
-        ...TOOLS,
-        "Two-Point Fit...",
+        "Translate...",
         "View",
         "Edit",
         "Download",
         "Search",
       ]) {
         expect(item(name)).toBeDisabled();
+      }
+      await user.hover(item("Sync & Timing"));
+      for (const name of [...SYNC_TOOLS, "Two-Point Fit..."]) {
+        expect(
+          await screen.findByRole("menuitem", { name, hidden: true }),
+        ).toBeDisabled();
+      }
+      await user.hover(item("Cleanup & Style"));
+      for (const name of CLEANUP_TOOLS) {
+        expect(
+          await screen.findByRole("menuitem", { name, hidden: true }),
+        ).toBeDisabled();
       }
       expect(item("Extract to file")).toBeEnabled();
       expect(item("Hide track...")).toBeEnabled();
@@ -281,7 +313,13 @@ describe("SubtitleToolsMenu modes", () => {
     vi.mocked(api.subtitles.modify).mockClear();
     const user = await open({ embeddedTrack: { codec: "ass" } });
 
-    await user.click(item("Remove HI Tags"));
+    await user.hover(item("Cleanup & Style"));
+    await user.click(
+      await screen.findByRole("menuitem", {
+        name: "Remove HI Tags",
+        hidden: true,
+      }),
+    );
 
     await waitFor(() => expect(api.subtitles.modify).toHaveBeenCalledTimes(1));
     expect(vi.mocked(api.subtitles.modify).mock.calls[0]).toEqual([
@@ -392,7 +430,7 @@ describe("SubtitleToolsMenu OCR to text", () => {
       </SubtitleToolsMenu>,
     );
     await user.click(screen.getByRole("button", { name: "Tools" }));
-    await screen.findByText("Remove HI Tags");
+    await screen.findByRole("menuitem", { name: "Cleanup & Style" });
     return user;
   }
 
@@ -520,8 +558,12 @@ describe("SubtitleToolsMenu OCR to text", () => {
         </SubtitleToolsMenu>,
       );
       await user.click(screen.getByRole("button", { name: "Tools" }));
-      await screen.findByText("Remove HI Tags");
-      await user.click(await menuItem("Translate..."));
+      await user.click(
+        await screen.findByRole("menuitem", {
+          name: "Translate...",
+          hidden: true,
+        }),
+      );
       await screen.findByRole("dialog", { name: "Translate to Hungarian" });
       return user;
     }
@@ -651,6 +693,70 @@ describe("SubtitleToolsMenu OCR to text", () => {
       );
       const form = vi.mocked(api.subtitles.modify).mock.calls[0][1];
       expect(form.codec).toBeUndefined();
+    });
+
+    it("invokes edit action and renders extraActions divider on missing menu", async () => {
+      const user = userEvent.setup();
+      const onAction = vi.fn();
+      customRender(
+        <SubtitleToolsMenu
+          selections={[]}
+          missingLanguage={{
+            code2: "hu",
+            name: "Hungarian",
+            hi: false,
+            forced: false,
+            path: null,
+          }}
+          mediaId={5}
+          mediaType="movie"
+          fileActions
+          canSearch
+          canUpload
+          canOpenInEditor
+          onAction={onAction}
+          extraActions={<Menu.Item>Extra Missing Action</Menu.Item>}
+        >
+          <Button>Missing</Button>
+        </SubtitleToolsMenu>,
+      );
+
+      await user.click(screen.getByRole("button", { name: "Missing" }));
+      expect(
+        await screen.findByRole("menuitem", {
+          name: "Extra Missing Action",
+          hidden: true,
+        }),
+      ).toBeInTheDocument();
+      await user.click(
+        await screen.findByRole("menuitem", {
+          name: "Create in Editor",
+          hidden: true,
+        }),
+      );
+      expect(onAction).toHaveBeenCalledWith("edit");
+    });
+
+    it("opens TranslationModal when clicking direct Translate... on a regular track", async () => {
+      const user = userEvent.setup();
+      customRender(
+        <SubtitleToolsMenu
+          selections={[selection("/movies/a.en.srt")]}
+          mediaId={5}
+          mediaType="movie"
+        >
+          <Button>Tools</Button>
+        </SubtitleToolsMenu>,
+      );
+
+      await user.click(screen.getByRole("button", { name: "Tools" }));
+      await user.click(
+        await screen.findByRole("menuitem", {
+          name: "Translate...",
+          hidden: true,
+        }),
+      );
+      expect(await screen.findByRole("dialog")).toBeInTheDocument();
     });
   });
 });

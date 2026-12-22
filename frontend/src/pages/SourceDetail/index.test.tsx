@@ -390,6 +390,9 @@ it("opens subtitle tools for the selected Sports recording and uses its source f
   expect(
     screen.queryByRole("menuitem", { name: /OCR to text|Extract to file/i }),
   ).toBeNull();
+  await user.hover(
+    await screen.findByRole("menuitem", { name: "Cleanup & Style" }),
+  );
   await user.click(
     await screen.findByRole("menuitem", { name: "Remove Style Tags" }),
   );
@@ -405,6 +408,9 @@ it("opens subtitle tools for the selected Sports recording and uses its source f
   );
 
   await user.click(tools.getByRole("button", { name: "Actions" }));
+  await user.hover(
+    await screen.findByRole("menuitem", { name: "Sync & Timing" }),
+  );
   await user.click(await screen.findByRole("menuitem", { name: "Sync..." }));
   const sync = within(
     await screen.findByRole("dialog", { name: "Sync Subtitle Options" }),
@@ -1149,6 +1155,9 @@ it("invalidates Sports source queries when a source subtitle action finishes", a
       await screen.findByRole("dialog", { name: "Subtitle Tools" }),
     );
     await user.click(await tools.findByRole("button", { name: "Actions" }));
+    await user.hover(
+      await screen.findByRole("menuitem", { name: "Cleanup & Style" }),
+    );
     await user.click(
       await screen.findByRole("menuitem", { name: "Remove Style Tags" }),
     );
@@ -1428,7 +1437,7 @@ it("renders unified season-grouped series detail with header counts, TMDB overvi
 
   // Header shows show counts, source name, and TMDB overview
   expect(await screen.findByText("2 files")).toBeVisible();
-  expect(screen.getByText("1 missing subtitles")).toBeVisible();
+  expect(screen.getByText("1 missing subtitle")).toBeVisible();
   expect(
     await screen.findByText(/Before there were parenting blogs/),
   ).toBeVisible();
@@ -1547,7 +1556,7 @@ it("renders unified Sports league detail with header counts, season GroupTable, 
 
   // Header shows event file/missing counts
   expect(await screen.findByText("2 files")).toBeVisible();
-  expect(screen.getByText("1 missing subtitles")).toBeVisible();
+  expect(screen.getByText("1 missing subtitle")).toBeVisible();
 
   // Highest season (Season 2026) auto-expands with inline scored subtitle + missing pill + actions
   expect(await screen.findByText("Season 2026")).toBeVisible();
@@ -1571,4 +1580,27 @@ it("renders unified Sports league detail with header counts, season GroupTable, 
   expect(
     await screen.findByRole("button", { name: "Classic Exhibition" }),
   ).toBeVisible();
+});
+
+it("offers full missing-subtitle alternatives on source movie rows", async () => {
+  const user = userEvent.setup();
+  openPage("movie");
+
+  const trigger = await screen.findByRole("button", {
+    name: "Missing Subtitle Actions",
+  });
+  await user.click(trigger);
+
+  expect(await screen.findByRole("menuitem", { name: "Search" })).toBeEnabled();
+  expect(
+    screen.getByRole("menuitem", { name: "Manual Search..." }),
+  ).toBeEnabled();
+  expect(screen.getByRole("menuitem", { name: "Translate..." })).toBeEnabled();
+  expect(
+    screen.getByRole("menuitem", { name: "Transcribe with WhisperAI..." }),
+  ).toBeEnabled();
+  expect(screen.getByRole("menuitem", { name: "Upload..." })).toBeEnabled();
+  expect(
+    screen.queryByRole("menuitem", { name: "Delete..." }),
+  ).not.toBeInTheDocument();
 });
