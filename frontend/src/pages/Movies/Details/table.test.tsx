@@ -377,7 +377,14 @@ describe("score and provider of a subtitle file", () => {
     await user.click(
       await screen.findByRole("menuitem", { name: "Upload...", hidden: true }),
     );
-    expect(await screen.findByRole("dialog")).toBeInTheDocument();
+    const uploadDialog = await screen.findByRole("dialog", {
+      name: "Upload Subtitles",
+    });
+    expect(uploadDialog).toBeInTheDocument();
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    expect(
+      screen.getByRole("dialog", { name: "Upload Subtitles" }),
+    ).toBeInTheDocument();
     await user.keyboard("{Escape}");
   });
 });

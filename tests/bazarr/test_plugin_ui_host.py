@@ -1977,7 +1977,31 @@ def test_host_media_list_items_multi_type_filters_and_source_instance_error(
         ("sports", 33),
     ]
 
-    # Multi-type with movie & sports missing instance skips cleanly + episode season filter + source sports_event year filter
+    # Multi-type with movie & sports missing instance skips cleanly + episode season filter returns only matching season
+    ep_rows = [
+        SimpleNamespace(
+            sonarrEpisodeId=701,
+            arr_instance_id=1,
+            profileId=1,
+            season=1,
+            missing_subtitles="[]",
+        ),
+        SimpleNamespace(
+            sonarrEpisodeId=702,
+            arr_instance_id=1,
+            profileId=1,
+            season=2,
+            missing_subtitles="[]",
+        ),
+    ]
+
+    def _ep_season_exec(stmt):
+        compiled = str(stmt.compile(compile_kwargs={"literal_binds": True}))
+        if "table_episodes.season = 1" in compiled:
+            return _AllRes([r for r in ep_rows if r.season == 1])
+        return _AllRes(ep_rows)
+
+    monkeypatch.setattr("app.database.database.execute", _ep_season_exec)
     monkeypatch.setattr(
         host_ops,
         "resolve_instance_id",
@@ -1996,7 +2020,7 @@ def test_host_media_list_items_multi_type_filters_and_source_instance_error(
         },
         5.0,
     )
-    assert multi2["items"] == []
+    assert [it["target"]["id"] for it in multi2["items"]] == [701]
 
     # Source sports_event season filter falls back to year when season is None
     monkeypatch.setattr(

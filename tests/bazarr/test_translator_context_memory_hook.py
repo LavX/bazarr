@@ -416,6 +416,12 @@ def test_dispatcher_run_lazy_context_prompt_resolver_and_checkpoint_digest(monke
             "provider_hub.capabilities.connection_supports_ai_transform",
             ai_check,
         )
+        monkeypatch.setattr(
+            "provider_hub.capabilities.plugin_supports_ai_transform",
+            lambda pid: (
+                pid in ("ai_subtitle_translator", "connectionless_ai", "ai_serving_ext")
+            ),
+        )
         spec = JobSpec(
             source_key="src",
             target_key="dst",
@@ -449,7 +455,9 @@ def test_dispatcher_run_lazy_context_prompt_resolver_and_checkpoint_digest(monke
 
     # 2. Non-AI parent engine with an AI-serving connection: resolver IS invoked, digest salted.
     ext_inst = SimpleNamespace(id=2, plugin_id="custom_engine")
-    ai_conn = SimpleNamespace(id=20, backend_type="openai", enabled=True)
+    ai_conn = SimpleNamespace(
+        id=20, backend_type="openai", plugin_id="ai_serving_ext", enabled=True
+    )
     calls, run_spec, digest = _run_case(
         [_Choice(ext_inst)],
         {2: [ai_conn]},
@@ -458,6 +466,18 @@ def test_dispatcher_run_lazy_context_prompt_resolver_and_checkpoint_digest(monke
     assert calls == 1
     assert run_spec.context_system_prompt == "CTX PROMPT"
     assert digest == expected_ctx_digest
+
+    # 2b. Non-AI serving plugin (serving_id fails plugin_supports_ai_transform): resolver NEVER invoked.
+    non_ai_serving_conn = SimpleNamespace(
+        id=21, backend_type="openai", plugin_id="legacy_non_ai", enabled=True
+    )
+    calls, run_spec, digest = _run_case(
+        [_Choice(ext_inst)],
+        {2: [non_ai_serving_conn]},
+        ai_check=lambda inst, conn=None: True,
+    )
+    assert calls == 0
+    assert digest == base_digest
 
     # 3. Connectionless AI engine (no connections): resolver IS invoked, digest salted.
     cl_inst = SimpleNamespace(id=3, plugin_id="connectionless_ai")

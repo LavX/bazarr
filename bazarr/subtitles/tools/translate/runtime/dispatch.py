@@ -639,19 +639,28 @@ class Dispatcher:
         return row
 
     def _choice_uses_ai(self, choice: "_Choice") -> bool:
-        from provider_hub.capabilities import connection_supports_ai_transform
+        from provider_hub.capabilities import (
+            connection_supports_ai_transform,
+            plugin_supports_ai_transform,
+        )
+        from .settings_service import serving_plugin_id
+
+        def _supports(conn: Any = None) -> bool:
+            serving_id = serving_plugin_id(choice.instance, conn)
+            return connection_supports_ai_transform(
+                choice.instance, conn
+            ) and plugin_supports_ai_transform(serving_id)
 
         if choice.pinned is not None:
-            return connection_supports_ai_transform(choice.instance, choice.pinned)
+            return _supports(choice.pinned)
         inst_id = getattr(choice.instance, "id", None)
         inst_conns = self.store.list_connections(inst_id) if inst_id is not None else []
         if inst_conns:
             return any(
-                self.store.connection_usable(conn)
-                and connection_supports_ai_transform(choice.instance, conn)
+                self.store.connection_usable(conn) and _supports(conn)
                 for conn in inst_conns
             )
-        return connection_supports_ai_transform(choice.instance)
+        return _supports(None)
 
     def _plan(self, spec: JobSpec) -> tuple[list[_Choice], list[Notice]]:
         """The engines to try, in order. Raises ``GateClosed`` when the job cannot run at all."""

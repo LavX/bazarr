@@ -134,6 +134,7 @@ export const SubtitleBatchUploadForm: FunctionComponent<BatchProps> = ({
   const [processing, setProcessing] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [ready, setReady] = useState(false);
+  const [hasSeenFiles, setHasSeenFiles] = useState(files.length > 0);
 
   const form = useForm({
     initialValues: {
@@ -212,10 +213,19 @@ export const SubtitleBatchUploadForm: FunctionComponent<BatchProps> = ({
   }, []);
 
   useEffect(() => {
-    if (shouldAutoCloseUpload(ready, processing, form.values.files.length)) {
+    if (form.values.files.length > 0 && !hasSeenFiles) {
+      setHasSeenFiles(true);
+    }
+  }, [form.values.files.length, hasSeenFiles]);
+
+  useEffect(() => {
+    if (
+      hasSeenFiles &&
+      shouldAutoCloseUpload(ready, processing, form.values.files.length)
+    ) {
       modals.closeSelf();
     }
-  }, [ready, processing, form.values.files.length, modals]);
+  }, [hasSeenFiles, ready, processing, form.values.files.length, modals]);
 
   const action = useArrayAction<SubtitleFile>((fn) => {
     form.setValues((values) => {
