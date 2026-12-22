@@ -1403,6 +1403,11 @@ def host_media_call(
                         break
             elif norm == "source":
                 if has_instance_filter:
+                    if len(media_types) == 1:
+                        raise _err(
+                            "invalid",
+                            "arr_instance_id and arr_instance_key are not supported for source items.",
+                        )
                     continue
                 from media_sources import repository
 

@@ -119,6 +119,8 @@ class JobSpec:
     system_prompt: str | None = None
     # Optional prompt from an installed context plugin; applied only to AI-transform-capable connections.
     context_system_prompt: str | None = None
+    # Lazy resolver invoked only after planning confirms the active chain can use AI transform.
+    context_prompt_resolver: Callable[[], str | None] | None = None
     chunk_size: int | None = None
     overlap_context: int | None = None
     model_override: str | None = None
@@ -473,32 +475,35 @@ class Dispatcher:
             try:
                 chain, state.notices = self._plan(spec)
                 source_digest = line_digest(spec.lines)
-                if not spec.transform_mode and spec.context_system_prompt:
-                    from provider_hub.capabilities import (
-                        connection_supports_ai_transform,
-                        plugin_supports_ai_transform,
-                    )
-
+                active_spec = spec
+                if not spec.transform_mode and (
+                    spec.context_system_prompt
+                    or spec.context_prompt_resolver is not None
+                ):
                     chain_uses_ai = any(
-                        plugin_supports_ai_transform(choice.instance.plugin_id)
-                        and (
-                            choice.pinned is None
-                            or connection_supports_ai_transform(
-                                choice.instance, choice.pinned
-                            )
-                        )
-                        for choice in chain
+                        self._choice_uses_ai(choice) for choice in chain
                     )
                     if chain_uses_ai:
-                        import hashlib
+                        context_prompt = spec.context_system_prompt
+                        if (
+                            not context_prompt
+                            and spec.context_prompt_resolver is not None
+                        ):
+                            context_prompt = spec.context_prompt_resolver()
+                            if context_prompt:
+                                from dataclasses import replace
 
-                        source_digest = hashlib.sha256(
-                            f"{source_digest}\nctx:{spec.context_system_prompt}".encode(
-                                "utf-8"
-                            )
-                        ).hexdigest()
+                                active_spec = replace(
+                                    spec, context_system_prompt=context_prompt
+                                )
+                        if context_prompt:
+                            import hashlib
+
+                            source_digest = hashlib.sha256(
+                                f"{source_digest}\nctx:{context_prompt}".encode("utf-8")
+                            ).hexdigest()
                 return self._run_chain(
-                    spec, chain, state, jobs, history, ledger, source_digest
+                    active_spec, chain, state, jobs, history, ledger, source_digest
                 )
             except GateClosed as closed:
                 # Closed before the plan or, for a drain, while the chain was admitting or sending.
@@ -632,6 +637,21 @@ class Dispatcher:
             # added runs it.
             spec.pinned_connection_id = row.pinned_connection_id
         return row
+
+    def _choice_uses_ai(self, choice: "_Choice") -> bool:
+        from provider_hub.capabilities import connection_supports_ai_transform
+
+        if choice.pinned is not None:
+            return connection_supports_ai_transform(choice.instance, choice.pinned)
+        inst_id = getattr(choice.instance, "id", None)
+        inst_conns = self.store.list_connections(inst_id) if inst_id is not None else []
+        if inst_conns:
+            return any(
+                self.store.connection_usable(conn)
+                and connection_supports_ai_transform(choice.instance, conn)
+                for conn in inst_conns
+            )
+        return connection_supports_ai_transform(choice.instance)
 
     def _plan(self, spec: JobSpec) -> tuple[list[_Choice], list[Notice]]:
         """The engines to try, in order. Raises ``GateClosed`` when the job cannot run at all."""
@@ -1562,7 +1582,7 @@ class Dispatcher:
                     fail.DEPENDENCY_UNAVAILABLE,
                     "The selected back end does not support AI transform.",
                 )
-        elif spec.context_system_prompt and connection is not None:
+        elif spec.context_system_prompt:
             from provider_hub.capabilities import (
                 connection_supports_ai_transform,
                 plugin_supports_ai_transform,

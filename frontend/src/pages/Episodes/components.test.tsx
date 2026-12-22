@@ -1,7 +1,9 @@
 import { MantineProvider } from "@mantine/core";
 import userEvent from "@testing-library/user-event";
+import { http, HttpResponse } from "msw";
 import { describe, expect, it } from "vitest";
 import { customRender, screen } from "@/tests";
+import server from "@/tests/mocks/node";
 import {
   buildEpisodeSubtitleToolSelections,
   Subtitle,
@@ -258,5 +260,70 @@ describe("Subtitle badge score", () => {
       await screen.findByText("Provider: opensubtitles"),
     ).toBeInTheDocument();
     expect(await screen.findByText("resolution")).toBeInTheDocument();
+  });
+
+  it("wires missing-badge Manual Search and Transcribe actions", async () => {
+    const user = userEvent.setup();
+    server.use(
+      http.get("/api/system/settings", () =>
+        HttpResponse.json({
+          general: { theme: "auto" },
+          auth: {},
+        }),
+      ),
+      http.get("/api/plugins", () =>
+        HttpResponse.json({
+          data: [
+            {
+              id: "whisper",
+              enabled: true,
+              capabilities: ["subtitle.transcribe"],
+            },
+          ],
+        }),
+      ),
+      http.get("/api/providers/episodes", () =>
+        HttpResponse.json({ data: [] }),
+      ),
+    );
+    const ep = {
+      sonarrSeriesId: 1,
+      sonarrEpisodeId: 42,
+      title: "Episode 8",
+      path: "/tv/Show/Season 1/Show S01E08.mkv",
+      arr_instance_id: 1,
+      subtitles: [],
+      missing_subtitles: [sub(null)],
+    } as unknown as Item.Episode;
+    customRender(
+      <Subtitle
+        seriesId={1}
+        episodeId={42}
+        localEpisodeId={42}
+        episode={ep}
+        profileId={1}
+        subtitle={sub(null)}
+        missing
+      />,
+    );
+
+    await user.click(await screen.findByTitle("Missing"));
+    await user.click(
+      await screen.findByRole("menuitem", {
+        name: "Manual Search...",
+        hidden: true,
+      }),
+    );
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+
+    await user.click(await screen.findByTitle("Missing"));
+    await user.click(
+      await screen.findByRole("menuitem", {
+        name: "Transcribe with WhisperAI...",
+        hidden: true,
+      }),
+    );
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
   });
 });

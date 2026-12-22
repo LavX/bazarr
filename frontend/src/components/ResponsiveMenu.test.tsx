@@ -99,4 +99,29 @@ describe("ResponsiveMenu", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(onItem).not.toHaveBeenCalled();
   });
+
+  it("flattens ResponsiveMenu.Sub into labeled items on phones", async () => {
+    phone = true;
+    const onSubItem = vi.fn();
+    customRender(
+      <ResponsiveMenu sheetTitle="Subtitle Tools">
+        <Menu.Target>
+          <Button>Open</Button>
+        </Menu.Target>
+        <ResponsiveMenu.Dropdown>
+          <ResponsiveMenu.Sub label="Cleanup & Style">
+            <Menu.Item onClick={onSubItem}>Remove HI Tags</Menu.Item>
+          </ResponsiveMenu.Sub>
+        </ResponsiveMenu.Dropdown>
+      </ResponsiveMenu>,
+    );
+    await userEvent.click(await screen.findByRole("button", { name: "Open" }));
+
+    const sheet = await screen.findByRole("dialog");
+    expect(sheet).toHaveTextContent("Cleanup & Style");
+    await userEvent.click(
+      screen.getByRole("menuitem", { name: "Remove HI Tags" }),
+    );
+    expect(onSubItem).toHaveBeenCalledTimes(1);
+  });
 });

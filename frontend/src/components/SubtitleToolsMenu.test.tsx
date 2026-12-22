@@ -6,7 +6,7 @@
  * made immediately, one per selection.
  */
 
-import { Button } from "@mantine/core";
+import { Button, Menu } from "@mantine/core";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import api from "@/apis/raw";
@@ -693,6 +693,70 @@ describe("SubtitleToolsMenu OCR to text", () => {
       );
       const form = vi.mocked(api.subtitles.modify).mock.calls[0][1];
       expect(form.codec).toBeUndefined();
+    });
+
+    it("invokes edit action and renders extraActions divider on missing menu", async () => {
+      const user = userEvent.setup();
+      const onAction = vi.fn();
+      customRender(
+        <SubtitleToolsMenu
+          selections={[]}
+          missingLanguage={{
+            code2: "hu",
+            name: "Hungarian",
+            hi: false,
+            forced: false,
+            path: null,
+          }}
+          mediaId={5}
+          mediaType="movie"
+          fileActions
+          canSearch
+          canUpload
+          canOpenInEditor
+          onAction={onAction}
+          extraActions={<Menu.Item>Extra Missing Action</Menu.Item>}
+        >
+          <Button>Missing</Button>
+        </SubtitleToolsMenu>,
+      );
+
+      await user.click(screen.getByRole("button", { name: "Missing" }));
+      expect(
+        await screen.findByRole("menuitem", {
+          name: "Extra Missing Action",
+          hidden: true,
+        }),
+      ).toBeInTheDocument();
+      await user.click(
+        await screen.findByRole("menuitem", {
+          name: "Create in Editor",
+          hidden: true,
+        }),
+      );
+      expect(onAction).toHaveBeenCalledWith("edit");
+    });
+
+    it("opens TranslationModal when clicking direct Translate... on a regular track", async () => {
+      const user = userEvent.setup();
+      customRender(
+        <SubtitleToolsMenu
+          selections={[selection("/movies/a.en.srt")]}
+          mediaId={5}
+          mediaType="movie"
+        >
+          <Button>Tools</Button>
+        </SubtitleToolsMenu>,
+      );
+
+      await user.click(screen.getByRole("button", { name: "Tools" }));
+      await user.click(
+        await screen.findByRole("menuitem", {
+          name: "Translate...",
+          hidden: true,
+        }),
+      );
+      expect(await screen.findByRole("dialog")).toBeInTheDocument();
     });
   });
 });

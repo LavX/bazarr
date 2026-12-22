@@ -1621,3 +1621,73 @@ it("keeps file actions available for a forced source subtitle without offering a
     }),
   ).not.toBeInTheDocument();
 });
+
+it("wires missing-subtitle search, manual search, transcribe, and upload actions on a source item", async () => {
+  const user = userEvent.setup();
+  let searchCalls = 0;
+  server.use(
+    http.post("/api/sources/items/7/search", () => {
+      searchCalls += 1;
+      return HttpResponse.json({ ok: true });
+    }),
+    http.get("/api/plugins", () =>
+      HttpResponse.json({
+        data: [
+          {
+            id: "whisper",
+            enabled: true,
+            capabilities: ["subtitle.transcribe"],
+          },
+        ],
+      }),
+    ),
+    http.get("/api/sources/items/7/providers", () =>
+      HttpResponse.json({ data: [] }),
+    ),
+  );
+  const { item } = openPage("movie", {
+    missing_subtitles: [
+      { code2: "hu", name: "Hungarian", hi: false, forced: false },
+    ],
+  });
+  await openItem(user, item);
+
+  const missingRow = await screen.findByRole("row", { name: /HU|Hungarian/i });
+  const openMissing = async () => {
+    await user.click(
+      within(missingRow).getByLabelText("Missing Subtitle Actions"),
+    );
+  };
+
+  await openMissing();
+  await user.click(
+    await screen.findByRole("menuitem", { name: "Search", hidden: true }),
+  );
+  await waitFor(() => expect(searchCalls).toBe(1));
+
+  await openMissing();
+  await user.click(
+    await screen.findByRole("menuitem", {
+      name: "Manual Search...",
+      hidden: true,
+    }),
+  );
+  expect(await screen.findByRole("dialog")).toBeInTheDocument();
+  await user.keyboard("{Escape}");
+
+  await openMissing();
+  await user.click(
+    await screen.findByRole("menuitem", {
+      name: "Transcribe with WhisperAI...",
+      hidden: true,
+    }),
+  );
+  expect(await screen.findByRole("dialog")).toBeInTheDocument();
+  await user.keyboard("{Escape}");
+
+  await openMissing();
+  await user.click(
+    await screen.findByRole("menuitem", { name: "Upload...", hidden: true }),
+  );
+  expect(await screen.findByRole("dialog")).toBeInTheDocument();
+});
