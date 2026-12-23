@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Per-Title Context Memory - Bazarr+ Plugins</title>
+  <meta name="description" content="Official Per-Title Context Memory plugin v1.0.0 for Bazarr+. Offline SQLite WAL + FTS5 + pure-Python hybrid vector store for character glossaries, T/V address registers, sports League-to-Event inheritance, and verified Altered Carbon S01E03 translation benchmarks.">
+  <link rel="canonical" href="https://lavx.github.io/bazarr/plugins/context-memory.html">
+
+  <!-- Open Graph -->
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Per-Title Context Memory - Bazarr+ Plugins">
+  <meta property="og:description" content="Offline per-title glossaries, character registries, T/V address rules, and League-to-Event sports inheritance for AI subtitle repair and translation in Bazarr+.">
+  <meta property="og:url" content="https://lavx.github.io/bazarr/plugins/context-memory.html">
+  <meta property="og:image" content="https://lavx.github.io/bazarr/screenshots/og-image.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:site_name" content="Bazarr+">
+  <meta property="og:locale" content="en_US">
+  <meta property="og:image:alt" content="Bazarr+ Per-Title Context Memory plugin">
+
+  <!-- Twitter Card -->
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Per-Title Context Memory - Bazarr+ Plugins">
+  <meta name="twitter:description" content="Offline per-title glossaries, character registries, T/V address rules, and League-to-Event sports inheritance for Bazarr+.">
+  <meta name="twitter:image" content="https://lavx.github.io/bazarr/screenshots/og-image.png">
+
+  <link rel="preload" href="../fonts/Geist-Variable.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="icon" href="../favicon.ico" sizes="any">
+  <meta name="theme-color" content="#121125">
+  <link rel="apple-touch-icon" href="../apple-touch-icon.png">
+  <link rel="stylesheet" href="../css/site.css">
+
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "BreadcrumbList",
+    "itemListElement": [
+      {
+        "@type": "ListItem",
+        "position": 1,
+        "name": "Home",
+        "item": "https://lavx.github.io/bazarr/"
+      },
+      {
+        "@type": "ListItem",
+        "position": 2,
+        "name": "Plugins",
+        "item": "https://lavx.github.io/bazarr/plugins/"
+      },
+      {
+        "@type": "ListItem",
+        "position": 3,
+        "name": "Per-Title Context Memory",
+        "item": "https://lavx.github.io/bazarr/plugins/context-memory.html"
+      }
+    ]
+  }
+  </script>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "TechArticle",
+    "headline": "Per-Title Context Memory Plugin",
+    "description": "Offline per-title translation memory for Bazarr+ with structured glossaries, T/V registers, Review Inbox anti-poisoning, sports League-to-Event inheritance, and real Altered Carbon S01E03 benchmarks.",
+    "url": "https://lavx.github.io/bazarr/plugins/context-memory.html",
+    "author": {
+      "@type": "Person",
+      "name": "LavX",
+      "sameAs": "https://github.com/LavX"
+    },
+    "isPartOf": {
+      "@type": "WebSite",
+      "name": "Bazarr+",
+      "url": "https://lavx.github.io/bazarr/"
+    }
+  }
+  </script>
+</head>
+<body>
+
+<a class="skip" href="#main-content">Skip to content</a>
+
+<header class="nav">
+  <div class="container">
+    <a class="wordmark" href="../" aria-label="Bazarr+"><img src="../screenshots/logo128.png" width="32" height="32" alt="" decoding="async"><span>Bazarr<b>+</b></span></a>
+    <nav aria-label="Primary">
+      <ul>
+        <li class="nav-inpage"><a href="../#what">What it does</a></li>
+        <li class="nav-deep"><a href="../#proof">Screenshots</a></li>
+        <li class="nav-inpage"><a href="../#compare">Compare</a></li>
+        <li><a href="../#start">Install</a></li>
+        <li class="nav-deep"><a href="../#faq">FAQ</a></li>
+        <li class="nav-deep"><a href="../#next">Roadmap</a></li>
+        <li class="nav-sep"><a href="../guides/">Guides</a></li>
+        <li><a href="./">Plugins</a></li>
+        <li class="nav-offsite"><a href="https://github.com/LavX/bazarr" rel="noopener">GitHub</a></li>
+        <li class="nav-offsite"><a href="https://discord.gg/fpp5JXmB8f" rel="noopener">Discord</a></li>
+      </ul>
+    </nav>
+  </div>
+</header>
+
+<main id="main-content" class="guide-page">
+  <div class="container">
+    <nav class="breadcrumb" aria-label="Breadcrumb">
+      <a href="../">Home</a><span class="sep">/</span><a href="./">Plugins</a><span class="sep">/</span><span>Per-Title Context Memory</span>
+    </nav>
+    <h1>Per-Title Context Memory <span class="badge-new" aria-label="Version 1.0.0">v1.0.0</span></h1>
+
+    <nav class="guide-rail" id="guide-rail" aria-label="On this page"></nav>
+
+    <article class="content">
+
+      <p class="lede">An optional, strictly offline per-title knowledge store for movies, series, media sources, sports leagues, and sports events. It eliminates literal machine-translation mistakes (such as translating <em>sleeve</em> as "coat" or <em>Envoy</em> as "embassy" in sci-fi) by injecting verified glossaries, canonical character spellings, directed T/V address rules, and distilled lore into <a href="ai-translator.html">AI Subtitle Translator</a> and <a href="ai-repair.html">AI Subtitle Repair</a>.</p>
+
+      <dl class="plugin-meta">
+        <div><dt>Kind</dt><dd>Extension (<code>bazarr.extension.v1</code>)</dd></div>
+        <div><dt>Version</dt><dd>1.0.0</dd></div>
+        <div><dt>Runtime</dt><dd>Pure Python worker (zero external wheels)</dd></div>
+        <div><dt>Permissions</dt><dd><code>data_dir</code> only (zero network)</dd></div>
+        <div><dt>Min Bazarr+</dt><dd>2.8.3 (SDK 0.3.0)</dd></div>
+        <div><dt>Catalog</dt><dd><a href="https://github.com/LavX/bazarr-plugin-catalog/tree/main/plugins/context_memory" rel="noopener">LavX/bazarr-plugin-catalog</a></dd></div>
+      </dl>
+
+      <div class="plugin-pills">
+        <a class="plugin-pill" href="context-sources.html">External Context Sources</a>
+        <a class="plugin-pill" href="ai-translator.html">AI Subtitle Translator</a>
+        <a class="plugin-pill" href="ai-repair.html">AI Subtitle Repair</a>
+        <a class="plugin-pill" href="workflow.html">Subtitle Workflows</a>
+      </div>
+
+      <h2 id="how-it-works">Hybrid architecture and anti-poisoning</h2>
+      <p>Pure vector databases struggle with subtitles: short cues like <em>"Tell him now."</em> carry little semantic signal for character gender or formal vs. informal address, and subword embeddings blur rare proper nouns. Per-Title Context Memory uses a three-layer hybrid store inside a single plugin-owned SQLite WAL database (no external vector server, no Bazarr+ database migrations, works identically on SQLite and PostgreSQL hosts):</p>
+      <ol>
+        <li><strong>Structured registry:</strong> Language-neutral entities (<code>person</code>, <code>place</code>, <code>org</code>, <code>item</code>, <code>idiom</code>, plus sports types <code>team</code>, <code>athlete</code>, <code>venue</code>, <code>jargon</code>), BCP-47 language-scoped glossary rules with <code>do_not_translate</code>, and directed pairwise T/V address registers.</li>
+        <li><strong>Deterministic lexical matcher and dual FTS5:</strong> Exact word-boundary matching (case-sensitive for short 3-letter names like <code>Al</code> or <code>Ed</code>), inflection prefix matching, CJK substring and honorific matching, and dual FTS5 indexes (<code>unicode61</code> + CJK <code>trigram</code>).</li>
+        <li><strong>Optional pure-Python hybrid vector retrieval:</strong> For deep franchises with more than 30 approved Fact Cards, scores compact 512-dim <code>int8</code> vectors in C via Python's stdlib <code>math.sumprod</code> combined with Entity-Graph and FTS5 BM25 via Reciprocal Rank Fusion (RRF), falling back automatically to FTS5 when embeddings are unconfigured.</li>
+      </ol>
+
+      <p><strong>Anti-poisoning Review Inbox:</strong> Entries follow strict trust precedence (<code>pinned</code> &gt; <code>metadata</code> / <code>human_sub</code> &gt; <code>external_structured</code> &gt; <code>promoted</code> &gt; <code>candidate</code>, plus <code>banned</code> tombstones). AI-extracted target terms and external wiki prose are never auto-promoted into prompts; they land in the Review Inbox with provenance badges until you approve or pin them.</p>
+
+      <figure class="screenshot-frame">
+        <figcaption class="shot-label">Per-Title Context Memory - Entities, Glossary, and Review Inbox inside the sandboxed media panel</figcaption>
+        <picture>
+          <source type="image/webp" srcset="../screenshots/plugins/context-memory-entities.webp">
+          <img src="../screenshots/plugins/context-memory-entities.png" alt="Per-Title Context Memory panel showing active characters, pinned glossary rules, storage usage bar, and tabbed navigation inside a series detail page" loading="lazy" decoding="async" width="1440" height="900">
+        </picture>
+      </figure>
+
+      <h2 id="cross-episode-and-sports">Cross-episode learning and Sports League inheritance</h2>
+      <ul>
+        <li><strong>Cross-episode corroboration (v2.1):</strong> Running Season Pre-Scan or translating Episode 1 harvests recurring source-side terms into the Review Inbox. On <em>Altered Carbon</em>, <strong>7 of 7 high-signal recurring inbox items</strong> (including <code>The Raven</code> hotel as <code>do_not_translate</code>) surfaced cleanly across episodes, fixing Episode 3's Hungarian line from literal <code>A Holloban vagy</code> ("You are in the crow") to <code>A Ravenben vagy</code> ("You are at The Raven").</li>
+        <li><strong>Sports League-to-Event inheritance:</strong> Sports leagues (<code>sports:league:*</code>) and individual games or races (<code>sports:event:*</code>) maintain separate memories. Linking an event to its parent league merges rosters, team names, venues, and broadcast jargon automatically, with event-specific entries overriding league defaults within a single token budget.</li>
+        <li><strong>AI-only boundary:</strong> Context Memory binds strictly to <a href="ai-translator.html">AI Subtitle Translator</a> connections and never leaks onto <a href="google-translate.html">Google Translate</a> or legacy non-AI engines.</li>
+      </ul>
+
+      <figure class="screenshot-frame">
+        <figcaption class="shot-label">Per-Title Context Memory - Actions and External Sources tab</figcaption>
+        <picture>
+          <source type="image/webp" srcset="../screenshots/plugins/context-memory-sources.webp">
+          <img src="../screenshots/plugins/context-memory-sources.png" alt="Per-Title Context Memory Actions and Sources tab showing Season Pre-Scan, External Sources enrichment toggles, JSON pack export and import, and storage compaction" loading="lazy" decoding="async" width="1440" height="900">
+        </picture>
+      </figure>
+
+      <h2 id="configuration">Configuration</h2>
+      <div class="table-wrap">
+        <table class="bench-table">
+          <thead>
+            <tr><th>Setting</th><th>Default</th><th>Notes</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><strong>Default Token Budget</strong></td><td><code>550</code> (120 to 1,000)</td><td>Token ceiling for injected context packs; automatically capped at 250 tokens on models with 8K or smaller context windows.</td></tr>
+            <tr><td><strong>Translation Batch Size</strong></td><td><code>40</code> (10 to 120)</td><td>Cues per batch when translating directly from the panel's Translate tab.</td></tr>
+            <tr><td><strong>Auto-Bootstrap on Media Import</strong></td><td><code>false</code></td><td>Off by default for explicit on-demand control.</td></tr>
+            <tr><td><strong>Enable Out-of-Band LLM Extraction</strong></td><td><code>false</code></td><td>Uses your host AI connection out-of-band to propose candidate terms into the Review Inbox.</td></tr>
+            <tr><td><strong>Enable Hybrid Vector Retrieval</strong></td><td><code>true</code></td><td>Activates <code>math.sumprod</code> <code>int8</code> RRF on titles with over 30 approved Fact Cards; falls back to FTS5 automatically if no embedder is configured.</td></tr>
+            <tr><td><strong>Storage guardrail</strong></td><td>40 MiB warn / 50 MiB compact</td><td>Uses SQLite <code>auto_vacuum = INCREMENTAL</code> and <code>wal_checkpoint(TRUNCATE)</code> (never full <code>VACUUM</code>) to stay well inside Bazarr+'s 64 MiB upgrade probe ceiling.</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h2 id="benchmarks">Benchmarks: Altered Carbon S01E03 (OFF vs ON)</h2>
+      <p>Full unmodified 51m 07s episode (<strong>644 cues</strong>, English to Hungarian) translated through Bazarr+'s standard GUI <strong>Translate</strong> action with <code>z-ai/glm-5.3-flash</code>, toggling <strong>Translation &gt; Defaults &gt; Use Context Memory for AI translations</strong> OFF vs ON. Zero hand-seeding: the 29 active cast entities and 13 glossary rules came strictly from <a href="context-sources.html">External Context Sources</a> (Wikidata + approved Wikimedia Cast + AI Suggest).</p>
+
+      <div class="table-wrap">
+        <table class="bench-table">
+          <thead>
+            <tr>
+              <th>Domain Term / Metric</th>
+              <th class="num">EN Cues</th>
+              <th>Standard Translate (Context OFF)</th>
+              <th>Standard Translate (Context ON)</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td><strong>Wall-Clock / LLM Time</strong></td><td class="num">644</td><td>29.51s (25.6s LLM)</td><td>37.03s (32.3s LLM)</td></tr>
+            <tr><td><strong>OpenRouter Cost</strong></td><td class="num">644</td><td>$0.0087 (61,349 in tok)</td><td>$0.0109 (+$0.0022 total)</td></tr>
+            <tr><td><strong><code>sleeve</code> &rarr; <code>burok</code></strong></td><td class="num">11</td><td class="bad">0 / 11 (<code>testet</code>, <code>kopeny</code>, <code>hej</code>, <code>hejam</code>)</td><td class="good">11 / 11 (100%)</td></tr>
+            <tr><td><strong><code>Envoy</code> &rarr; <code>Küldött</code></strong></td><td class="num">4</td><td class="bad">0 / 4 (<code>kovetseg</code> = "embassy")</td><td class="good">4 / 4 (100%)</td></tr>
+            <tr><td><strong><code>stack</code> &rarr; <code>verem</code></strong></td><td class="num">1</td><td class="bad">0 / 1 (<code>veretet</code>)</td><td class="good">1 / 1 (100%)</td></tr>
+            <tr><td><strong><code>real death</code> &rarr; <code>valodi halal</code></strong></td><td class="num">1</td><td class="bad">0 / 1 (<code>igazi halal</code>)</td><td class="good">1 / 1 (100%)</td></tr>
+            <tr><td><strong><code>Meth</code> / <code>Meths</code> preserved</strong></td><td class="num">2</td><td class="bad">1 / 2 (turned <code>meths</code> into <code>massal</code>)</td><td class="good">2 / 2 (100%)</td></tr>
+            <tr><td><strong>Cross-episode <code>Raven</code> (v2.1)</strong></td><td class="num">S01E03</td><td class="bad"><code>A Holloban vagy</code> ("in the crow")</td><td class="good"><code>A Ravenben vagy</code> ("at The Raven")</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h3 id="cue-diffs">Cue-by-Cue Translation Diffs (Altered Carbon S01E03, EN to HU)</h3>
+      <div class="table-wrap">
+        <table class="bench-table">
+          <thead>
+            <tr><th>Cue</th><th>English Source</th><th>Without Context Memory (OFF)</th><th>With Context Memory (ON)</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><strong>#167</strong> <code>00:10:45</code></td><td>He'll sleeve to save his life.</td><td class="bad">Menteskor uj testet kap.</td><td class="good">Burokba kerul, hogy megmentse az eletet.</td></tr>
+            <tr><td><strong>#197</strong> <code>00:12:36</code></td><td>...along with all these other meths.</td><td class="bad">...mindazokkal a tobbi massal egyutt.</td><td class="good">...minden mas Meth-tel egyutt.</td></tr>
+            <tr><td><strong>#245</strong> <code>00:16:10</code></td><td>This sleeve is a tool.</td><td class="bad">Ez a kopeny csak egy eszkoz.</td><td class="good">Ez a burok csak egy eszkoz.</td></tr>
+            <tr><td><strong>#329</strong> <code>00:23:11</code></td><td>My sleeve. I killed it in the last bout.</td><td class="bad">Az en hejam.</td><td class="good">A burokom.</td></tr>
+            <tr><td><strong>#445</strong> <code>00:31:08</code></td><td>Wearing her mother's sleeve.</td><td class="bad">Az edesanyja testeben.</td><td class="good">Az anyja burokjaban.</td></tr>
+            <tr><td><strong>#447</strong> <code>00:31:14</code></td><td>...if my father dies, like real death dies...</td><td class="bad">...mint igazi halal...</td><td class="good">...valodi halallal...</td></tr>
+            <tr><td><strong>#466</strong> <code>00:32:40</code></td><td>And you're the envoy.</td><td class="bad">Es On a kovetseg.</td><td class="good">Es te vagy a Küldött.</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <p><strong>Local retrieval performance:</strong> On a 300-card title with 512-dim <code>int8</code> vectors, median end-to-end query latency measures <strong>2.80 ms to 3.91 ms</strong>, isolated worker peak RSS stays at <strong>27.35 MiB to 30.73 MiB</strong>, and total database size for 300 cards plus dual FTS5 indexes is <strong>708 KiB</strong>.</p>
+
+      <h2 id="related-plugins">Related plugins and guides</h2>
+      <div class="crosslinks">
+        <a class="crosslink-card" href="context-sources.html">
+          <strong>External Context Sources</strong>
+          <span>Optional stateless fetcher feeding Wikidata, TheSportsDB, AniList, Wikimedia REST, and TMDB facts into Context Memory.</span>
+        </a>
+        <a class="crosslink-card" href="ai-repair.html">
+          <strong>AI Subtitle Repair</strong>
+          <span>Queries Context Memory automatically to fix Whisper and OCR misspellings of proper names and jargon.</span>
+        </a>
+        <a class="crosslink-card" href="workflow.html">
+          <strong>Subtitle Workflows</strong>
+          <span>Run idempotent <code>context_enrich</code> steps automatically before Whisper transcription, repair, and translation.</span>
+        </a>
+        <a class="crosslink-card" href="../guides/ai-translation.html">
+          <strong>Guide: AI Translation Setup</strong>
+          <span>Configure AI Subtitle Translator connections, SmartFast routing, and the Context Memory default toggle.</span>
+        </a>
+      </div>
+
+      <nav class="plugin-pager" aria-label="Plugin navigation">
+        <a href="google-translate.html">&larr; Google Translate</a>
+        <a href="context-sources.html">External Context Sources &rarr;</a>
+      </nav>
+
+    </article>
+  </div>
+</main>
+
+<footer>
+  <div class="container">
+    <p>Bazarr+ is a hard fork of <a class="inline" href="https://github.com/morpheus65535/bazarr" rel="noopener">Bazarr</a>, GPL-3, maintained by <a class="inline" href="https://github.com/LavX" rel="noopener">LavX</a>.</p>
+    <ul>
+      <li><a href="../">Home</a></li>
+      <li><a href="../guides/getting-started.html">Getting Started</a></li>
+      <li><a href="../guides/migration.html">Migration</a></li>
+      <li><a href="../guides/provider-hub.html">Provider Hub</a></li>
+      <li><a href="../guides/managed-services.html">Managed Services</a></li>
+      <li><a href="../guides/ai-translation.html">AI Translation</a></li>
+      <li><a href="../guides/bulk-operations.html">Bulk Operations</a></li>
+      <li><a href="../guides/external-integration.html">External Integration</a></li>
+      <li><a href="../guides/">All guides</a></li>
+      <li><a href="./">Plugins</a></li>
+      <li><a href="https://github.com/LavX/bazarr/releases" rel="noopener">Releases</a></li>
+      <li><a href="https://github.com/LavX/bazarr/issues" rel="noopener">Issues</a></li>
+      <li><a href="https://github.com/LavX/bazarr/wiki" rel="noopener">Wiki</a></li>
+      <li><a href="https://discord.gg/fpp5JXmB8f" rel="noopener">Discord</a></li>
+    </ul>
+  </div>
+</footer>
+
+<script src="../js/site.js"></script>
+
+</body>
+</html>

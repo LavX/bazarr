@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Whisper GPU (AMD / Intel Vulkan) Plugin - Bazarr+ Plugins</title>
+  <meta name="description" content="Official Whisper GPU (AMD / Intel Vulkan) managed service plugin for Bazarr+: transcribe.cpp Vulkan GGUF Whisper Large-v3-Turbo and Parakeet TDT v3 with Silero VAD on /dev/dri.">
+  <link rel="canonical" href="https://lavx.github.io/bazarr/plugins/whisper-gpu-vulkan.html">
+
+  <!-- Open Graph -->
+  <meta property="og:type" content="article">
+  <meta property="og:title" content="Whisper GPU (AMD / Intel Vulkan) Plugin - Bazarr+ Plugins">
+  <meta property="og:description" content="Official Whisper GPU (AMD / Intel Vulkan) managed service plugin for Bazarr+: transcribe.cpp Vulkan GGUF Whisper Large-v3-Turbo and Parakeet TDT v3 with Silero VAD on /dev/dri.">
+  <meta property="og:url" content="https://lavx.github.io/bazarr/plugins/whisper-gpu-vulkan.html">
+  <meta property="og:image" content="https://lavx.github.io/bazarr/screenshots/og-image.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:site_name" content="Bazarr+">
+  <meta property="og:locale" content="en_US">
+  <meta property="og:image:alt" content="Bazarr+ Whisper GPU AMD Intel Vulkan plugin">
+
+  <!-- Twitter Card -->
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Whisper GPU (AMD / Intel Vulkan) Plugin - Bazarr+ Plugins">
+  <meta name="twitter:description" content="Isolated managed Vulkan GGUF Whisper and Parakeet TDT v3 container for AMD and Intel GPUs in Bazarr+.">
+  <meta name="twitter:image" content="https://lavx.github.io/bazarr/screenshots/og-image.png">
+
+  <!-- Geist font: self-hosted variable font -->
+  <link rel="preload" href="../fonts/Geist-Variable.woff2" as="font" type="font/woff2" crossorigin>
+
+  <link rel="icon" href="../favicon.ico" sizes="any">
+  <meta name="theme-color" content="#121125">
+  <link rel="apple-touch-icon" href="../apple-touch-icon.png">
+  <link rel="stylesheet" href="../css/site.css">
+
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "BreadcrumbList",
+    "itemListElement": [
+      {
+        "@type": "ListItem",
+        "position": 1,
+        "name": "Home",
+        "item": "https://lavx.github.io/bazarr/"
+      },
+      {
+        "@type": "ListItem",
+        "position": 2,
+        "name": "Plugins",
+        "item": "https://lavx.github.io/bazarr/plugins/"
+      },
+      {
+        "@type": "ListItem",
+        "position": 3,
+        "name": "Whisper GPU (AMD / Intel Vulkan)",
+        "item": "https://lavx.github.io/bazarr/plugins/whisper-gpu-vulkan.html"
+      }
+    ]
+  }
+  </script>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "TechArticle",
+    "headline": "Whisper GPU (AMD / Intel Vulkan) Plugin for Bazarr+",
+    "description": "GPU-accelerated transcribe.cpp Vulkan GGUF Whisper Large-v3-Turbo and Parakeet TDT v3 transcription on AMD and Intel GPUs via /dev/dri.",
+    "url": "https://lavx.github.io/bazarr/plugins/whisper-gpu-vulkan.html",
+    "author": {
+      "@type": "Person",
+      "name": "LavX",
+      "sameAs": "https://github.com/LavX"
+    },
+    "isPartOf": {
+      "@type": "WebSite",
+      "name": "Bazarr+",
+      "url": "https://lavx.github.io/bazarr/"
+    }
+  }
+  </script>
+</head>
+<body>
+
+<a class="skip" href="#main-content">Skip to content</a>
+
+<header class="nav">
+  <div class="container">
+    <a class="wordmark" href="../" aria-label="Bazarr+"><img src="../screenshots/logo128.png" width="32" height="32" alt="" decoding="async"><span>Bazarr<b>+</b></span></a>
+    <nav aria-label="Primary">
+      <ul>
+        <li class="nav-inpage"><a href="../#what">What it does</a></li>
+        <li class="nav-deep"><a href="../#proof">Screenshots</a></li>
+        <li class="nav-inpage"><a href="../#compare">Compare</a></li>
+        <li><a href="../#start">Install</a></li>
+        <li class="nav-deep"><a href="../#faq">FAQ</a></li>
+        <li class="nav-deep"><a href="../#next">Roadmap</a></li>
+        <li class="nav-sep"><a href="../guides/">Guides</a></li>
+        <li><a href="./">Plugins</a></li>
+        <li class="nav-offsite"><a href="https://github.com/LavX/bazarr" rel="noopener">GitHub</a></li>
+        <li class="nav-offsite"><a href="https://discord.gg/fpp5JXmB8f" rel="noopener">Discord</a></li>
+      </ul>
+    </nav>
+  </div>
+</header>
+
+<main id="main-content" class="guide-page">
+  <div class="container">
+    <nav class="breadcrumb" aria-label="Breadcrumb">
+      <a href="../">Home</a><span class="sep">/</span><a href="./">Plugins</a><span class="sep">/</span><span>Whisper GPU (AMD / Intel Vulkan)</span>
+    </nav>
+    <h1>Whisper GPU (AMD / Intel Vulkan) <span class="badge-new" aria-label="Version 0.10.1">v0.10.1</span></h1>
+
+    <nav class="guide-rail" id="guide-rail" aria-label="On this page"></nav>
+
+    <article class="content">
+
+      <div class="plugin-meta">
+        <div><strong>Kind</strong><span>Managed Service (<code>bazarr.service.v1</code>)</span></div>
+        <div><strong>Version</strong><span>0.10.1</span></div>
+        <div><strong>Runtime</strong><span>OCI daemon (<code>ghcr.io/godsquantum/speaches-reloaded</code>)</span></div>
+        <div><strong>Permissions</strong><span><code>docker</code>, <code>network</code></span></div>
+        <div><strong>Min Bazarr+</strong><span>v2.8.1</span></div>
+        <div><strong>Catalog source</strong><span><a href="https://github.com/LavX/bazarr-plugin-catalog/tree/main/plugins/whisper_gpu_vulkan" rel="noopener">LavX/bazarr-plugin-catalog</a></span></div>
+      </div>
+
+      <p class="lede"><strong>Whisper GPU (AMD / Intel Vulkan)</strong> extends <a href="whisper.html">WhisperAI</a> with Vulkan-accelerated <strong>transcribe.cpp</strong> GGUF models (<strong>Whisper Large-v3-Turbo</strong> and <strong>NVIDIA Parakeet TDT v3</strong>) plus <strong>Silero VAD</strong> on AMD Radeon and Intel Arc / integrated GPUs through <code>/dev/dri</code> inside an isolated Bazarr-managed container.</p>
+
+      <div class="plugin-pills">
+        <a class="plugin-pill" href="whisper.html">Extends: WhisperAI</a>
+        <a class="plugin-pill" href="whisper-gpu-cuda.html">Alternative: Whisper GPU (NVIDIA CUDA)</a>
+        <a class="plugin-pill" href="ai-repair.html">Next step: AI Subtitle Repair</a>
+      </div>
+
+      <h2 id="overview">Overview</h2>
+      <p>Many media servers run on Intel Quick Sync iGPUs, Intel Arc cards, or AMD Radeon GPUs where CUDA is unavailable and ROCm setup can be brittle. This plugin pulls the digest-pinned <code>ghcr.io/godsquantum/speaches-reloaded</code> image (~14.5 GB) and runs Vulkan compute over standard Linux DRM render nodes (<code>/dev/dri</code>), exposing <code>whisper_gpu.v1</code> / <code>whisper_gpu_vulkan.v1</code> to WhisperAI on a private internal bridge network.</p>
+      <ul>
+        <li><strong>Two GPU model families:</strong> supports both <strong>Whisper Large-v3-Turbo</strong> (GGUF, 99 languages) and <strong>Parakeet TDT v3</strong> (fast high-accuracy decoding across 25 European languages) with Silero VAD pre-filtering.</li>
+        <li><strong>Persistent model cache:</strong> model weights download automatically on first use into a managed volume so restarts do not re-download models.</li>
+        <li><strong>Automatic idle shutdown:</strong> starts on demand when WhisperAI begins a transcription and stops after idle timeout so your iGPU or discrete GPU stays available for media transcoding.</li>
+      </ul>
+
+      <h2 id="requirements">Host requirements and <code>/dev/dri</code> passthrough</h2>
+      <ol class="steps">
+        <li><strong>Linux host with Vulkan-capable AMD or Intel GPU:</strong> confirm <code>/dev/dri/renderD128</code> (or your GPU render node) exists on the host with Mesa RADV (AMD) or ANV (Intel) Vulkan support.</li>
+        <li><strong>Managed containers enabled on Bazarr+:</strong> set <code>BAZARR_MANAGED_CONTAINERS=true</code> on your Bazarr+ container (bridge network, not host mode) and configure Docker socket or socket proxy access. See the <a href="../guides/managed-services.html#whisper-gpu">Managed Services guide</a> for details.</li>
+        <li><strong>Disk headroom (~14.5 GB image):</strong> allocate at least 18 to 20 GB of free space on your Docker storage volume to accommodate the pulled image plus cached GGUF models.</li>
+      </ol>
+
+      <h2 id="configuration">Configuration</h2>
+      <ol class="steps">
+        <li>Install <a href="whisper.html">WhisperAI</a> and <strong>Whisper GPU (AMD / Intel Vulkan)</strong> from <strong>Plugin Hub &gt; Marketplace</strong>.</li>
+        <li>In <strong>Settings &gt; WhisperAI</strong>, set <strong>Engine Mode</strong> (<code>api_mode</code>) to <strong>Managed GPU Container</strong>.</li>
+        <li>Set <strong>Managed GPU Service</strong> (<code>gpu_service_id</code>) to <code>whisper_gpu_vulkan</code> if needed, pick <strong>Whisper Large-v3-Turbo</strong> (multilingual) or <strong>Parakeet TDT v3</strong> (European languages), and keep <strong>VAD Filter</strong> enabled.</li>
+      </ol>
+
+      <h2 id="tradeoffs">Performance and tradeoffs</h2>
+      <div class="table-wrap">
+        <table class="bench-table">
+          <thead>
+            <tr><th>Choice</th><th>Strengths</th><th>Tradeoffs</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><strong>Whisper Large-v3-Turbo (Vulkan GGUF)</strong></td><td>99 languages, strong non-English and accented dialogue coverage.</td><td>Slightly slower per minute than Parakeet TDT v3 on European tracks.</td></tr>
+            <tr><td><strong>Parakeet TDT v3 (Vulkan GGUF)</strong></td><td>Very fast GPU throughput across 25 European languages.</td><td>Limited to its 25 supported European languages; use Whisper for Japanese, Korean, or Chinese audio.</td></tr>
+            <tr><td><strong>Vulkan container vs local CPU</strong></td><td>Offloads heavy ASR work from NAS/server CPUs and releases GPU memory on idle.</td><td>~14.5 GB container image download and requires Linux <code>/dev/dri</code> plus managed Docker access.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>As with all ASR backends, follow Whisper GPU transcription with <a href="ai-repair.html">AI Subtitle Repair</a> and <a href="context-memory.html">Per-Title Context Memory</a> to correct phonetic proper nouns and series terminology.</p>
+
+      <h2 id="related-plugins">Related plugins and guides</h2>
+      <div class="crosslinks">
+        <a class="crosslink-card" href="whisper.html">
+          <strong>WhisperAI</strong>
+          <span>Core transcriber plugin with local CPU, managed GPU, and external server modes.</span>
+        </a>
+        <a class="crosslink-card" href="whisper-gpu-cuda.html">
+          <strong>Whisper GPU (NVIDIA CUDA)</strong>
+          <span>Faster-Whisper CUDA container for hosts with NVIDIA GPUs.</span>
+        </a>
+        <a class="crosslink-card" href="ai-repair.html">
+          <strong>AI Subtitle Repair</strong>
+          <span>Repairs ASR misspellings, punctuation, and hallucination loops automatically.</span>
+        </a>
+        <a class="crosslink-card" href="../guides/managed-services.html#whisper-gpu">
+          <strong>Guide: Managed Services</strong>
+          <span>Host requirements, Compose flags, and security notices for Bazarr-managed containers.</span>
+        </a>
+      </div>
+
+      <nav class="plugin-pager" aria-label="Plugin pagination">
+        <a href="whisper-gpu-cuda.html">&larr; Previous: Whisper GPU (NVIDIA CUDA)</a>
+        <a href="flaresolverr.html">Next: FlareSolverr &rarr;</a>
+      </nav>
+
+    </article>
+  </div>
+</main>
+
+<!-- Footer -->
+<footer>
+  <div class="container">
+    <p>Bazarr+ is a hard fork of <a class="inline" href="https://github.com/morpheus65535/bazarr" rel="noopener">Bazarr</a>, GPL-3, maintained by <a class="inline" href="https://github.com/LavX" rel="noopener">LavX</a>.</p>
+    <ul>
+      <li><a href="../">Home</a></li>
+      <li><a href="../guides/getting-started.html">Getting Started</a></li>
+      <li><a href="../guides/migration.html">Migration</a></li>
+      <li><a href="../guides/provider-hub.html">Provider Hub</a></li>
+      <li><a href="../guides/managed-services.html">Managed Services</a></li>
+      <li><a href="../guides/ai-translation.html">AI Translation</a></li>
+      <li><a href="../guides/bulk-operations.html">Bulk Operations</a></li>
+      <li><a href="../guides/external-integration.html">External Integration</a></li>
+      <li><a href="../guides/">All guides</a></li>
+      <li><a href="./">Plugins</a></li>
+      <li><a href="https://github.com/LavX/bazarr/releases" rel="noopener">Releases</a></li>
+      <li><a href="https://github.com/LavX/bazarr/issues" rel="noopener">Issues</a></li>
+      <li><a href="https://github.com/LavX/bazarr/wiki" rel="noopener">Wiki</a></li>
+      <li><a href="https://discord.gg/fpp5JXmB8f" rel="noopener">Discord</a></li>
+    </ul>
+  </div>
+</footer>
+
+<script src="../js/site.js"></script>
+
+</body>
+</html>

@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AI Subtitle Translator - Bazarr+ Plugins</title>
+  <meta name="description" content="Official AI Subtitle Translator plugin v2.5.0 for Bazarr+. Multi-backend LLM subtitle translation with OpenRouter SmartFast routing, Gemini, Anthropic, OpenAI-compatible servers, CLI AI Harnesses, prompt-cache preservation, and real 10-title benchmark data.">
+  <link rel="canonical" href="https://lavx.github.io/bazarr/plugins/ai-translator.html">
+
+  <!-- Open Graph -->
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="AI Subtitle Translator - Bazarr+ Plugins">
+  <meta property="og:description" content="Multi-backend LLM subtitle translation in Bazarr+ with ordered failover, SmartFast routing, transform mode for AI repair, and verified 10-title benchmarks.">
+  <meta property="og:url" content="https://lavx.github.io/bazarr/plugins/ai-translator.html">
+  <meta property="og:image" content="https://lavx.github.io/bazarr/screenshots/og-image.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:site_name" content="Bazarr+">
+  <meta property="og:locale" content="en_US">
+  <meta property="og:image:alt" content="Bazarr+ AI Subtitle Translator plugin">
+
+  <!-- Twitter Card -->
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="AI Subtitle Translator - Bazarr+ Plugins">
+  <meta name="twitter:description" content="Multi-backend LLM subtitle translation in Bazarr+ with ordered failover, SmartFast routing, transform mode, and verified 10-title benchmarks.">
+  <meta name="twitter:image" content="https://lavx.github.io/bazarr/screenshots/og-image.png">
+
+  <link rel="preload" href="../fonts/Geist-Variable.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="icon" href="../favicon.ico" sizes="any">
+  <meta name="theme-color" content="#121125">
+  <link rel="apple-touch-icon" href="../apple-touch-icon.png">
+  <link rel="stylesheet" href="../css/site.css">
+
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "BreadcrumbList",
+    "itemListElement": [
+      {
+        "@type": "ListItem",
+        "position": 1,
+        "name": "Home",
+        "item": "https://lavx.github.io/bazarr/"
+      },
+      {
+        "@type": "ListItem",
+        "position": 2,
+        "name": "Plugins",
+        "item": "https://lavx.github.io/bazarr/plugins/"
+      },
+      {
+        "@type": "ListItem",
+        "position": 3,
+        "name": "AI Subtitle Translator",
+        "item": "https://lavx.github.io/bazarr/plugins/ai-translator.html"
+      }
+    ]
+  }
+  </script>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "TechArticle",
+    "headline": "AI Subtitle Translator Plugin",
+    "description": "Official AI Subtitle Translator plugin v2.5.0 for Bazarr+ with multi-backend failover, SmartFast provider routing, transform mode, and 10-title 7-language benchmarks.",
+    "url": "https://lavx.github.io/bazarr/plugins/ai-translator.html",
+    "author": {
+      "@type": "Person",
+      "name": "LavX",
+      "sameAs": "https://github.com/LavX"
+    },
+    "isPartOf": {
+      "@type": "WebSite",
+      "name": "Bazarr+",
+      "url": "https://lavx.github.io/bazarr/"
+    }
+  }
+  </script>
+</head>
+<body>
+
+<a class="skip" href="#main-content">Skip to content</a>
+
+<header class="nav">
+  <div class="container">
+    <a class="wordmark" href="../" aria-label="Bazarr+"><img src="../screenshots/logo128.png" width="32" height="32" alt="" decoding="async"><span>Bazarr<b>+</b></span></a>
+    <nav aria-label="Primary">
+      <ul>
+        <li class="nav-inpage"><a href="../#what">What it does</a></li>
+        <li class="nav-deep"><a href="../#proof">Screenshots</a></li>
+        <li class="nav-inpage"><a href="../#compare">Compare</a></li>
+        <li><a href="../#start">Install</a></li>
+        <li class="nav-deep"><a href="../#faq">FAQ</a></li>
+        <li class="nav-deep"><a href="../#next">Roadmap</a></li>
+        <li class="nav-sep"><a href="../guides/">Guides</a></li>
+        <li><a href="./">Plugins</a></li>
+        <li class="nav-offsite"><a href="https://github.com/LavX/bazarr" rel="noopener">GitHub</a></li>
+        <li class="nav-offsite"><a href="https://discord.gg/fpp5JXmB8f" rel="noopener">Discord</a></li>
+      </ul>
+    </nav>
+  </div>
+</header>
+
+<main id="main-content" class="guide-page">
+  <div class="container">
+    <nav class="breadcrumb" aria-label="Breadcrumb">
+      <a href="../">Home</a><span class="sep">/</span><a href="./">Plugins</a><span class="sep">/</span><span>AI Subtitle Translator</span>
+    </nav>
+    <h1>AI Subtitle Translator <span class="badge-new" aria-label="Version 2.5.0">v2.5.0</span></h1>
+
+    <nav class="guide-rail" id="guide-rail" aria-label="On this page"></nav>
+
+    <article class="content">
+
+      <p class="lede">The official LLM subtitle translation engine for Bazarr+. It runs in-process inside an isolated Python worker, supports seven back-end families with ordered failover, preserves inline subtitle markup and timing, and exposes <code>ai_translator.backend.v1</code> so companion plugins like <a href="ai-repair.html">AI Subtitle Repair</a> and <a href="context-memory.html">Per-Title Context Memory</a> share your configured connections and spending caps without duplicating API keys.</p>
+
+      <dl class="plugin-meta">
+        <div><dt>Kind</dt><dd>Translator (<code>bazarr.translator.v1</code>)</dd></div>
+        <div><dt>Version</dt><dd>2.5.0</dd></div>
+        <div><dt>Runtime</dt><dd>Python worker (<code>lavx-ai-subtitle-translator==2.5.0</code>)</dd></div>
+        <div><dt>Permissions</dt><dd><code>network</code></dd></div>
+        <div><dt>Min Bazarr+</dt><dd>2.8.0-rc1</dd></div>
+        <div><dt>Catalog</dt><dd><a href="https://github.com/LavX/bazarr-plugin-catalog/tree/main/plugins/ai_translator" rel="noopener">LavX/bazarr-plugin-catalog</a></dd></div>
+      </dl>
+
+      <div class="plugin-pills">
+        <a class="plugin-pill" href="context-memory.html">Per-Title Context Memory</a>
+        <a class="plugin-pill" href="ai-repair.html">AI Subtitle Repair</a>
+        <a class="plugin-pill" href="ai-harness.html">AI Harness</a>
+        <a class="plugin-pill" href="workflow.html">Subtitle Workflows</a>
+      </div>
+
+      <h2 id="overview">What it does</h2>
+      <p>Unlike literal line-by-line machine translation, AI Subtitle Translator sends structured cue batches with media metadata and optional per-title glossaries so dialogue stays natural across long movies, multi-season series, and live sports broadcasts.</p>
+      <ul>
+        <li><strong>Seven back-end families:</strong> OpenRouter, Gemini, Anthropic, OpenAI-compatible (OpenAI, DeepSeek, Groq, Mistral, xAI, Together, Fireworks, Cerebras, Moonshot, Alibaba, Z.ai, Ollama, LM Studio, or custom endpoints), plus three CLI harness back ends (Claude Code, Codex CLI, OpenCode) powered by <a href="ai-harness.html">AI Harness</a>.</li>
+        <li><strong>Ordered failover and checkpointing:</strong> Configure multiple back ends in priority order. If a provider hits a rate limit, quota exhaustion, or network error, Bazarr+ resumes from saved batch checkpoints on the next back end instead of restarting from cue 1.</li>
+        <li><strong>Prompt-cache preservation:</strong> Keeps the system prompt static across parallel root batches and pins ephemeral cache headers where supported so repeated batches reuse the prompt cache.</li>
+        <li><strong>Transform mode (<code>v2.5.0</code>):</strong> Exports <code>ai_translator.backend.v1</code> for host-mediated <code>host.ai_transform.v1</code> calls. <a href="ai-repair.html">AI Subtitle Repair</a> and <a href="context-memory.html">Per-Title Context Memory</a> call through your existing connections and monthly budget ledger without ever reading your API keys.</li>
+        <li><strong>Strict output checks:</strong> Preserves original timestamps, inline styling tags (<code>&lt;i&gt;</code>, <code>&lt;b&gt;</code>, <code>&lt;u&gt;</code>, <code>&lt;s&gt;</code>), line counts, and RTL marks, halving batch sizes automatically if a model truncates JSON output.</li>
+      </ul>
+
+      <figure class="screenshot-frame">
+        <figcaption class="shot-label">Translation - Engine and ordered failover back ends</figcaption>
+        <picture>
+          <source type="image/webp" srcset="../screenshots/v2.8.0/translation-engine.webp">
+          <img src="../screenshots/v2.8.0/translation-engine.png" alt="Translation Engine tab showing AI Subtitle Translator active with ordered OpenRouter and Codex CLI failover back ends, live pricing, Test and Edit actions, and Google Translate and Lingarr options" loading="lazy" decoding="async" width="1024" height="640">
+        </picture>
+      </figure>
+
+      <h2 id="configuration">Configuration and Defaults</h2>
+      <p>Manage engines and connections from <strong>Translation &gt; Engine</strong> (<code>/translation?tab=engine</code>) and global runtime limits from <strong>Translation &gt; Defaults</strong> (<code>/translation?tab=defaults</code>).</p>
+
+      <div class="table-wrap">
+        <table class="bench-table">
+          <thead>
+            <tr><th>Setting</th><th>Default</th><th>Effect</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><strong>Provider Routing (OpenRouter)</strong></td><td><code>SmartFast</code></td><td>Filters out unhealthy or overpriced endpoints, keeps fast candidates within a latency band, selects the cheapest, and stays sticky for prompt-cache reuse.</td></tr>
+            <tr><td><strong>Cost cap per job / per month</strong></td><td>Configurable</td><td>Stops paid back ends once a budget ceiling is reached while allowing free or local back ends to continue.</td></tr>
+            <tr><td><strong>Translations at once</strong></td><td><code>1</code> to <code>10</code></td><td>Controls concurrent translation jobs across your library.</td></tr>
+            <tr><td><strong>Use Context Memory for AI translations</strong></td><td>Opt-in toggle</td><td>When <a href="context-memory.html">Per-Title Context Memory</a> is installed, attaches the per-title glossary, character registry, and T/V register rules to standard GUI and automatic AI translations.</td></tr>
+            <tr><td><strong>Minimum source wait</strong></td><td><code>0</code> to <code>10080</code> min</td><td>Delays automatic translation after download or indexing so human-authored provider subtitles get first chance. Sports ignore this wait.</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <figure class="screenshot-frame">
+        <figcaption class="shot-label">Translation - Defaults with Context Memory toggle and spending caps</figcaption>
+        <picture>
+          <source type="image/webp" srcset="../screenshots/plugins/translation-defaults.webp">
+          <img src="../screenshots/plugins/translation-defaults.png" alt="Translation Defaults page showing spending caps, concurrency limits, source score thresholds, and the Use Context Memory for AI translations switch" loading="lazy" decoding="async" width="1440" height="900">
+        </picture>
+      </figure>
+
+      <figure class="screenshot-frame">
+        <figcaption class="shot-label">Translation - Live Activity telemetry and manual failover</figcaption>
+        <picture>
+          <source type="image/webp" srcset="../screenshots/v2.8.0/translation-activity.webp">
+          <img src="../screenshots/v2.8.0/translation-activity.png" alt="Translation Activity tab showing a running job with progress bar, batch status, tokens, throughput speed, cost, engine version, and Pass to next back end button" loading="lazy" decoding="async" width="1024" height="640">
+        </picture>
+      </figure>
+
+      <h2 id="benchmarks">Benchmarks: 10-Title, 7-Language Head-to-Head</h2>
+      <p>To measure real production cost, reliability, and speed, we ran two fast OpenRouter models head-to-head across <strong>10 unmodified full titles (5,720 total cues across 7 languages: en, hu, ja, ko, es, de, fr)</strong> through identical full-file Whisper SRTs and identical Context Memory databases using <code>SmartFast</code> routing and low reasoning.</p>
+
+      <div class="table-wrap">
+        <table class="bench-table">
+          <thead>
+            <tr>
+              <th>Title</th>
+              <th>Lang</th>
+              <th class="num">Cues</th>
+              <th class="num">DeepSeek V4.1 Flash<br>S2 / S3 Time</th>
+              <th class="num">DeepSeek V4.1<br>Total Cost</th>
+              <th class="num">GLM 5.3 Flash<br>S2 / S3 Time</th>
+              <th class="num">GLM 5.3 Flash<br>Total Cost</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td>2036: Nexus Dawn</td><td><code>en &rarr; hu</code></td><td class="num">73</td><td class="num">18.1s / 38.1s</td><td class="num">$0.0059</td><td class="num">10.0s / 8.0s</td><td class="num good">$0.0015</td></tr>
+            <tr><td>Coherence (2013)</td><td><code>en &rarr; hu</code></td><td class="num">1,571</td><td class="num">116.3s / 130.4s</td><td class="num">$0.1228</td><td class="num">48.1s / 46.1s</td><td class="num good">$0.0363</td></tr>
+            <tr><td>Szabadság - Különjárat</td><td><code>hu &rarr; en</code></td><td class="num">562</td><td class="num">148.4s / 126.4s</td><td class="num">$0.1008</td><td class="num">110.3s / 22.1s</td><td class="num good">$0.0497</td></tr>
+            <tr><td>Bluey S01E01</td><td><code>en &rarr; hu</code></td><td class="num">78</td><td class="num">20.1s / 26.1s</td><td class="num">$0.0100</td><td class="num">28.1s / 14.0s</td><td class="num good">$0.0054</td></tr>
+            <tr><td>Cyberpunk: Edgerunners</td><td><code>ja &rarr; en</code></td><td class="num">262</td><td class="num good">34.1s / 36.1s</td><td class="num">$0.0217</td><td class="num">124.4s / 22.1s</td><td class="num">$0.0225</td></tr>
+            <tr><td>Bargain S01E01</td><td><code>ko &rarr; en</code></td><td class="num">303</td><td class="num">40.1s / 50.2s</td><td class="num">$0.0332</td><td class="num">32.1s / 22.1s</td><td class="num good">$0.0188</td></tr>
+            <tr><td>Money Heist S01E01</td><td><code>es &rarr; en</code></td><td class="num">495</td><td class="num">68.2s / 56.2s</td><td class="num">$0.0504</td><td class="num">26.1s / 16.1s</td><td class="num good">$0.0144</td></tr>
+            <tr><td>The Empress S01E01</td><td><code>de &rarr; en</code></td><td class="num">562</td><td class="num">64.2s / 44.2s</td><td class="num">$0.0438</td><td class="num">62.2s / 32.1s</td><td class="num good">$0.0275</td></tr>
+            <tr><td>Lupin S01E01</td><td><code>fr &rarr; en</code></td><td class="num">482</td><td class="num">90.3s / 56.2s</td><td class="num">$0.0506</td><td class="num">46.1s / 18.1s</td><td class="num good">$0.0239</td></tr>
+            <tr><td>NHL 2026: Sharks vs Wild</td><td><code>hu &rarr; en</code></td><td class="num">1,332</td><td class="num good">359.0s / 238.2s (100% ok)</td><td class="num good">$0.2649</td><td class="num bad">1012.8s / 143.2s (partial)</td><td class="num bad">$0.5232</td></tr>
+            <tr><td><strong>Total (10 titles, 20 jobs)</strong></td><td><strong>7 langs</strong></td><td class="num"><strong>5,720</strong></td><td class="num good"><strong>20/20 completed (0 partial)</strong></td><td class="num"><strong>$0.7042</strong></td><td class="num"><strong>18/20 completed (2 partial)</strong></td><td class="num"><strong>$0.7232</strong></td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="note">
+        <strong>Practical takeaway:</strong> On the 9 scripted movies and episodes, <code>z-ai/glm-5.3-flash</code> finished all 18 jobs for <strong>$0.2000 total</strong> (~2.2x cheaper and faster on 7 of 9 scripted titles). On long, noisy sports commentary (1,332 cues), <code>deepseek/deepseek-v4.1-flash-1214</code> was <strong>2.8x faster</strong>, half the cost ($0.2649 vs $0.5232), and completed 100% of batches with zero partial fallbacks. Average full-pipeline cost across all 10 titles (both AI Repair and Translation) is roughly <strong>$0.07 per title</strong>.
+      </div>
+
+      <h2 id="related-plugins">Related plugins and guides</h2>
+      <div class="crosslinks">
+        <a class="crosslink-card" href="context-memory.html">
+          <strong>Per-Title Context Memory</strong>
+          <span>Attach per-title glossaries, character registries, and T/V address rules so AI translations stay consistent across episodes.</span>
+        </a>
+        <a class="crosslink-card" href="ai-repair.html">
+          <strong>AI Subtitle Repair</strong>
+          <span>Fix Whisper hallucinations, OCR errors, and proper noun misspellings using your configured AI Translator back ends.</span>
+        </a>
+        <a class="crosslink-card" href="ai-harness.html">
+          <strong>AI Harness</strong>
+          <span>Run Claude Code, Codex CLI, or OpenCode as managed translation back ends with zero host binary installs.</span>
+        </a>
+        <a class="crosslink-card" href="../guides/ai-translation.html">
+          <strong>Guide: AI Translation Setup</strong>
+          <span>Step-by-step setup for OpenRouter, SmartFast routing, Auto Translate fallback, and spending limits.</span>
+        </a>
+      </div>
+
+      <nav class="plugin-pager" aria-label="Plugin navigation">
+        <a href="./">&larr; All Plugins</a>
+        <a href="ai-harness.html">AI Harness &rarr;</a>
+      </nav>
+
+    </article>
+  </div>
+</main>
+
+<footer>
+  <div class="container">
+    <p>Bazarr+ is a hard fork of <a class="inline" href="https://github.com/morpheus65535/bazarr" rel="noopener">Bazarr</a>, GPL-3, maintained by <a class="inline" href="https://github.com/LavX" rel="noopener">LavX</a>.</p>
+    <ul>
+      <li><a href="../">Home</a></li>
+      <li><a href="../guides/getting-started.html">Getting Started</a></li>
+      <li><a href="../guides/migration.html">Migration</a></li>
+      <li><a href="../guides/provider-hub.html">Provider Hub</a></li>
+      <li><a href="../guides/managed-services.html">Managed Services</a></li>
+      <li><a href="../guides/ai-translation.html">AI Translation</a></li>
+      <li><a href="../guides/bulk-operations.html">Bulk Operations</a></li>
+      <li><a href="../guides/external-integration.html">External Integration</a></li>
+      <li><a href="../guides/">All guides</a></li>
+      <li><a href="./">Plugins</a></li>
+      <li><a href="https://github.com/LavX/bazarr/releases" rel="noopener">Releases</a></li>
+      <li><a href="https://github.com/LavX/bazarr/issues" rel="noopener">Issues</a></li>
+      <li><a href="https://github.com/LavX/bazarr/wiki" rel="noopener">Wiki</a></li>
+      <li><a href="https://discord.gg/fpp5JXmB8f" rel="noopener">Discord</a></li>
+    </ul>
+  </div>
+</footer>
+
+<script src="../js/site.js"></script>
+
+</body>
+</html>

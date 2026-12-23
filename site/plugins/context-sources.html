@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>External Context Sources - Bazarr+ Plugins</title>
+  <meta name="description" content="Official External Context Sources plugin v1.0.0 for Bazarr+. Stateless, privilege-separated fetcher for Wikidata, TheSportsDB, AniList, Wikimedia REST, optional TMDB, and optional embeddings with zero access to user memory.">
+  <link rel="canonical" href="https://lavx.github.io/bazarr/plugins/context-sources.html">
+
+  <!-- Open Graph -->
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="External Context Sources - Bazarr+ Plugins">
+  <meta property="og:description" content="Stateless external API fetcher feeding Wikidata, TheSportsDB sports rosters, AniList, Wikimedia REST, and optional TMDB facts into Per-Title Context Memory.">
+  <meta property="og:url" content="https://lavx.github.io/bazarr/plugins/context-sources.html">
+  <meta property="og:image" content="https://lavx.github.io/bazarr/screenshots/og-image.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:site_name" content="Bazarr+">
+  <meta property="og:locale" content="en_US">
+  <meta property="og:image:alt" content="Bazarr+ External Context Sources plugin">
+
+  <!-- Twitter Card -->
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="External Context Sources - Bazarr+ Plugins">
+  <meta name="twitter:description" content="Stateless external API fetcher for Wikidata, TheSportsDB, AniList, Wikimedia REST, optional TMDB, and embeddings in Bazarr+.">
+  <meta name="twitter:image" content="https://lavx.github.io/bazarr/screenshots/og-image.png">
+
+  <link rel="preload" href="../fonts/Geist-Variable.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="icon" href="../favicon.ico" sizes="any">
+  <meta name="theme-color" content="#121125">
+  <link rel="apple-touch-icon" href="../apple-touch-icon.png">
+  <link rel="stylesheet" href="../css/site.css">
+
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "BreadcrumbList",
+    "itemListElement": [
+      {
+        "@type": "ListItem",
+        "position": 1,
+        "name": "Home",
+        "item": "https://lavx.github.io/bazarr/"
+      },
+      {
+        "@type": "ListItem",
+        "position": 2,
+        "name": "Plugins",
+        "item": "https://lavx.github.io/bazarr/plugins/"
+      },
+      {
+        "@type": "ListItem",
+        "position": 3,
+        "name": "External Context Sources",
+        "item": "https://lavx.github.io/bazarr/plugins/context-sources.html"
+      }
+    ]
+  }
+  </script>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "TechArticle",
+    "headline": "External Context Sources Plugin",
+    "description": "Stateless external API fetcher for Per-Title Context Memory covering Wikidata, TheSportsDB, AniList, Wikimedia REST, optional TMDB, and optional embeddings.",
+    "url": "https://lavx.github.io/bazarr/plugins/context-sources.html",
+    "author": {
+      "@type": "Person",
+      "name": "LavX",
+      "sameAs": "https://github.com/LavX"
+    },
+    "isPartOf": {
+      "@type": "WebSite",
+      "name": "Bazarr+",
+      "url": "https://lavx.github.io/bazarr/"
+    }
+  }
+  </script>
+</head>
+<body>
+
+<a class="skip" href="#main-content">Skip to content</a>
+
+<header class="nav">
+  <div class="container">
+    <a class="wordmark" href="../" aria-label="Bazarr+"><img src="../screenshots/logo128.png" width="32" height="32" alt="" decoding="async"><span>Bazarr<b>+</b></span></a>
+    <nav aria-label="Primary">
+      <ul>
+        <li class="nav-inpage"><a href="../#what">What it does</a></li>
+        <li class="nav-deep"><a href="../#proof">Screenshots</a></li>
+        <li class="nav-inpage"><a href="../#compare">Compare</a></li>
+        <li><a href="../#start">Install</a></li>
+        <li class="nav-deep"><a href="../#faq">FAQ</a></li>
+        <li class="nav-deep"><a href="../#next">Roadmap</a></li>
+        <li class="nav-sep"><a href="../guides/">Guides</a></li>
+        <li><a href="./">Plugins</a></li>
+        <li class="nav-offsite"><a href="https://github.com/LavX/bazarr" rel="noopener">GitHub</a></li>
+        <li class="nav-offsite"><a href="https://discord.gg/fpp5JXmB8f" rel="noopener">Discord</a></li>
+      </ul>
+    </nav>
+  </div>
+</header>
+
+<main id="main-content" class="guide-page">
+  <div class="container">
+    <nav class="breadcrumb" aria-label="Breadcrumb">
+      <a href="../">Home</a><span class="sep">/</span><a href="./">Plugins</a><span class="sep">/</span><span>External Context Sources</span>
+    </nav>
+    <h1>External Context Sources <span class="badge-new" aria-label="Version 1.0.0">v1.0.0</span></h1>
+
+    <nav class="guide-rail" id="guide-rail" aria-label="On this page"></nav>
+
+    <article class="content">
+
+      <p class="lede">An optional, stateless network fetcher that seeds <a href="context-memory.html">Per-Title Context Memory</a> on demand from official public APIs: Wikidata, TheSportsDB, AniList, Wikimedia REST, optional TMDB, and optional embedding providers. It holds zero access to your stored memory database.</p>
+
+      <dl class="plugin-meta">
+        <div><dt>Kind</dt><dd>Extension (<code>bazarr.extension.v1</code>)</dd></div>
+        <div><dt>Version</dt><dd>1.0.0</dd></div>
+        <div><dt>Runtime</dt><dd>Pure Python worker (zero external wheels)</dd></div>
+        <div><dt>Permissions</dt><dd><code>network</code> only (zero <code>data_dir</code>)</dd></div>
+        <div><dt>Min Bazarr+</dt><dd>2.8.3 (SDK 0.3.0)</dd></div>
+        <div><dt>Catalog</dt><dd><a href="https://github.com/LavX/bazarr-plugin-catalog/tree/main/plugins/context_sources" rel="noopener">LavX/bazarr-plugin-catalog</a></dd></div>
+      </dl>
+
+      <div class="plugin-pills">
+        <a class="plugin-pill" href="context-memory.html">Per-Title Context Memory</a>
+        <a class="plugin-pill" href="workflow.html">Subtitle Workflows</a>
+        <a class="plugin-pill" href="ai-repair.html">AI Subtitle Repair</a>
+      </div>
+
+      <h2 id="security-model">Zero-memory privilege separation</h2>
+      <p>Bazarr+ deliberately splits context storage and network access into two separate plugins:</p>
+      <ul>
+        <li><strong>No persistent storage access:</strong> External Context Sources has <code>permissions: ["network"]</code> only and no <code>data_dir</code>. It cannot read or mutate your SQLite memory store.</li>
+        <li><strong>Eight exact fixed HTTPS endpoints:</strong> Every outbound request is locked to a strict per-request host allowlist (zero wildcard domains, zero arbitrary user URLs, zero Fandom scraping or anti-bot bypasses).</li>
+        <li><strong>Hardened stdlib HTTP transport:</strong> Cross-host redirects are blocked, streaming <code>zlib</code> decompression caps every response at <code>1 MiB</code> decompressed bytes (preventing gzip bombs), Wikimedia calls send a compliant descriptive <code>User-Agent</code>, and AniList calls honor <code>X-RateLimit-Remaining</code> and <code>Retry-After</code> backoff.</li>
+        <li><strong>Quarantined ingestion:</strong> Returned bundles (<code>bazarr.context_facts.v1</code>) are validated by <a href="context-memory.html">Per-Title Context Memory</a>, where free-text wiki prose and unverified overrides stay in the Review Inbox until approved.</li>
+      </ul>
+
+      <h2 id="supported-sources">Supported sources and universal sports rosters</h2>
+      <div class="table-wrap">
+        <table class="bench-table">
+          <thead>
+            <tr><th>Source</th><th>Endpoint</th><th>Default</th><th>What it supplies</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><strong>Wikidata (CC0)</strong></td><td><code>www.wikidata.org:443</code></td><td>Enabled</td><td>Exact IMDb, TMDB, and TVDB ID resolution (CirrusSearch <code>haswbstatement</code> + <code>wbgetentities</code>, zero SPARQL), cast-to-character links (<code>P161 &rarr; P453</code>), multilingual entity labels, sports leagues/teams/venues, and Wikipedia sitelinks.</td></tr>
+            <tr><td><strong>TheSportsDB</strong></td><td><code>www.thesportsdb.com:443</code></td><td>Enabled</td><td>Universal sports rosters, clubs, alternate team names, and stadiums across football, hockey, motorsport, basketball, and more (uses public v1 key by default or an optional personal key).</td></tr>
+            <tr><td><strong>AniList GraphQL</strong></td><td><code>graphql.anilist.co:443</code></td><td>Enabled</td><td>Anime character native, romaji, English, and non-spoiler alternative names (<code>alternativeSpoiler</code> explicitly excluded), character gender, and multi-cour season bindings.</td></tr>
+            <tr><td><strong>Wikipedia Glossary</strong></td><td><code>api.wikimedia.org:443</code></td><td>Enabled</td><td>Non-spoiler terminology and multilingual term pairs resolved strictly through verified Wikidata sitelinks.</td></tr>
+            <tr><td><strong>Wikimedia REST (Lore Prose)</strong></td><td><code>api.wikimedia.org:443</code></td><td>Off (spoiler opt-in)</td><td>Diegetic Wikipedia sections (Premise, Characters, Terminology, Setting) with non-diegetic Production/Reception/Awards stripped. Off by default to avoid series spoilers.</td></tr>
+            <tr><td><strong>TMDB Metadata</strong></td><td><code>api.themoviedb.org:443</code></td><td>Off (optional key)</td><td>Structured cast credits and localized titles when you supply an optional TMDB v3 API key or v4 token.</td></tr>
+            <tr><td><strong>Optional Embeddings</strong></td><td><code>api.openai.com:443</code>, <code>openrouter.ai:443</code>, <code>generativelanguage.googleapis.com:443</code></td><td>Off (optional)</td><td>Supplies 512-dim vectors for Per-Title Context Memory's v2 <code>math.sumprod</code> hybrid RRF retrieval on titles with over 30 approved Fact Cards.</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <figure class="screenshot-frame">
+        <figcaption class="shot-label">Enriching a title from External Context Sources inside the Context Memory panel</figcaption>
+        <picture>
+          <source type="image/webp" srcset="../screenshots/plugins/context-memory-sources.webp">
+          <img src="../screenshots/plugins/context-memory-sources.png" alt="Context Memory Actions and Sources tab showing External Sources toggles for Wikidata, AniList, TheSportsDB, and Wikimedia spoiler opt-in" loading="lazy" decoding="async" width="1440" height="900">
+        </picture>
+      </figure>
+
+      <h2 id="configuration">Configuration</h2>
+      <p>Open <strong>Plugin Hub &gt; External Context Sources &gt; Settings</strong> to enable or disable individual APIs, set the per-request HTTPS timeout (3 to 60 seconds, default 15s), or supply optional secrets for TheSportsDB, TMDB, or an embedding provider. When <code>context_sources</code> is disabled or uninstalled, <a href="context-memory.html">Per-Title Context Memory</a> continues running offline without errors.</p>
+
+      <h2 id="benchmarks">Benchmarks and real-world enrichment</h2>
+      <p>Every enrichment run executes strictly on demand (never as an unprompted full-library background sweep) and skips sources that do not apply to the media type (for example, sports titles route to Wikidata sports + TheSportsDB and skip anime-only AniList).</p>
+
+      <div class="table-wrap">
+        <table class="bench-table">
+          <thead>
+            <tr><th>Scenario</th><th>Sources Used</th><th>Measured Result</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><strong>Altered Carbon (2018) S01E03</strong></td><td>Wikidata + approved Wikimedia Cast + Glossary</td><td class="good">29 active cast entities + 13 glossary rules with zero manual seeding; drove 11/11 <code>sleeve &rarr; burok</code> and 4/4 <code>Envoy &rarr; Küldött</code> in translation.</td></tr>
+            <tr><td><strong>NHL 2026: Sharks vs Wild</strong></td><td>Wikidata sports + TheSportsDB rosters</td><td class="good">Seeded clubs, rosters, and hockey terminology automatically; drove <code>San Jose 6 &rarr; 29</code>, <code>Minnesota 10 &rarr; 43</code>, and <code>Sharks 28 &rarr; 63</code> clean repairs.</td></tr>
+            <tr><td><strong>Workflow <code>context_enrich</code> step</strong></td><td>Cold fetch vs warm idempotent check</td><td class="num good">7.07s cold fetch &rarr; 2.02s warm idempotent re-run</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h2 id="related-plugins">Related plugins and guides</h2>
+      <div class="crosslinks">
+        <a class="crosslink-card" href="context-memory.html">
+          <strong>Per-Title Context Memory</strong>
+          <span>The offline SQLite store and media panel that consumes bundles from External Context Sources.</span>
+        </a>
+        <a class="crosslink-card" href="workflow.html">
+          <strong>Subtitle Workflows</strong>
+          <span>Automate idempotent <code>context_enrich</code> calls ahead of transcription, repair, and translation.</span>
+        </a>
+        <a class="crosslink-card" href="../guides/provider-hub.html">
+          <strong>Guide: Plugin Hub &amp; Permissions</strong>
+          <span>How Bazarr+ enforces Landlock permissions, endpoint allowlists, and install consent.</span>
+        </a>
+        <a class="crosslink-card" href="../guides/ai-translation.html">
+          <strong>Guide: AI Translation Setup</strong>
+          <span>Configure AI Subtitle Translator connections, SmartFast routing, and Context Memory defaults.</span>
+        </a>
+      </div>
+
+      <nav class="plugin-pager" aria-label="Plugin navigation">
+        <a href="context-memory.html">&larr; Per-Title Context Memory</a>
+        <a href="ai-repair.html">AI Subtitle Repair &rarr;</a>
+      </nav>
+
+    </article>
+  </div>
+</main>
+
+<footer>
+  <div class="container">
+    <p>Bazarr+ is a hard fork of <a class="inline" href="https://github.com/morpheus65535/bazarr" rel="noopener">Bazarr</a>, GPL-3, maintained by <a class="inline" href="https://github.com/LavX" rel="noopener">LavX</a>.</p>
+    <ul>
+      <li><a href="../">Home</a></li>
+      <li><a href="../guides/getting-started.html">Getting Started</a></li>
+      <li><a href="../guides/migration.html">Migration</a></li>
+      <li><a href="../guides/provider-hub.html">Provider Hub</a></li>
+      <li><a href="../guides/managed-services.html">Managed Services</a></li>
+      <li><a href="../guides/ai-translation.html">AI Translation</a></li>
+      <li><a href="../guides/bulk-operations.html">Bulk Operations</a></li>
+      <li><a href="../guides/external-integration.html">External Integration</a></li>
+      <li><a href="../guides/">All guides</a></li>
+      <li><a href="./">Plugins</a></li>
+      <li><a href="https://github.com/LavX/bazarr/releases" rel="noopener">Releases</a></li>
+      <li><a href="https://github.com/LavX/bazarr/issues" rel="noopener">Issues</a></li>
+      <li><a href="https://github.com/LavX/bazarr/wiki" rel="noopener">Wiki</a></li>
+      <li><a href="https://discord.gg/fpp5JXmB8f" rel="noopener">Discord</a></li>
+    </ul>
+  </div>
+</footer>
+
+<script src="../js/site.js"></script>
+
+</body>
+</html>

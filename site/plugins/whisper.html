@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>WhisperAI Plugin - Bazarr+ Plugins</title>
+  <meta name="description" content="Official WhisperAI transcriber plugin for Bazarr+: local whisper.cpp (99 languages), NVIDIA Parakeet TDT v3 (25 European languages), Silero VAD, managed GPU containers, and real full-episode ASR benchmarks.">
+  <link rel="canonical" href="https://lavx.github.io/bazarr/plugins/whisper.html">
+
+  <!-- Open Graph -->
+  <meta property="og:type" content="article">
+  <meta property="og:title" content="WhisperAI Plugin - Bazarr+ Plugins">
+  <meta property="og:description" content="Official WhisperAI transcriber plugin for Bazarr+: local whisper.cpp (99 languages), NVIDIA Parakeet TDT v3 (25 European languages), Silero VAD, managed GPU containers, and real full-episode ASR benchmarks.">
+  <meta property="og:url" content="https://lavx.github.io/bazarr/plugins/whisper.html">
+  <meta property="og:image" content="https://lavx.github.io/bazarr/screenshots/og-image.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:site_name" content="Bazarr+">
+  <meta property="og:locale" content="en_US">
+  <meta property="og:image:alt" content="Bazarr+ WhisperAI plugin settings">
+
+  <!-- Twitter Card -->
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="WhisperAI Plugin - Bazarr+ Plugins">
+  <meta name="twitter:description" content="Official WhisperAI transcriber plugin for Bazarr+: local whisper.cpp (99 languages), NVIDIA Parakeet TDT v3, Silero VAD, and managed GPU containers.">
+  <meta name="twitter:image" content="https://lavx.github.io/bazarr/screenshots/og-image.png">
+
+  <!-- Geist font: self-hosted variable font -->
+  <link rel="preload" href="../fonts/Geist-Variable.woff2" as="font" type="font/woff2" crossorigin>
+
+  <link rel="icon" href="../favicon.ico" sizes="any">
+  <meta name="theme-color" content="#121125">
+  <link rel="apple-touch-icon" href="../apple-touch-icon.png">
+  <link rel="stylesheet" href="../css/site.css">
+
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "BreadcrumbList",
+    "itemListElement": [
+      {
+        "@type": "ListItem",
+        "position": 1,
+        "name": "Home",
+        "item": "https://lavx.github.io/bazarr/"
+      },
+      {
+        "@type": "ListItem",
+        "position": 2,
+        "name": "Plugins",
+        "item": "https://lavx.github.io/bazarr/plugins/"
+      },
+      {
+        "@type": "ListItem",
+        "position": 3,
+        "name": "WhisperAI",
+        "item": "https://lavx.github.io/bazarr/plugins/whisper.html"
+      }
+    ]
+  }
+  </script>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "TechArticle",
+    "headline": "WhisperAI Plugin for Bazarr+",
+    "description": "Local and GPU-accelerated speech-to-text transcription in Bazarr+ with whisper.cpp, NVIDIA Parakeet TDT v3, Silero VAD, and downstream AI Subtitle Repair.",
+    "url": "https://lavx.github.io/bazarr/plugins/whisper.html",
+    "author": {
+      "@type": "Person",
+      "name": "LavX",
+      "sameAs": "https://github.com/LavX"
+    },
+    "isPartOf": {
+      "@type": "WebSite",
+      "name": "Bazarr+",
+      "url": "https://lavx.github.io/bazarr/"
+    }
+  }
+  </script>
+</head>
+<body>
+
+<a class="skip" href="#main-content">Skip to content</a>
+
+<header class="nav">
+  <div class="container">
+    <a class="wordmark" href="../" aria-label="Bazarr+"><img src="../screenshots/logo128.png" width="32" height="32" alt="" decoding="async"><span>Bazarr<b>+</b></span></a>
+    <nav aria-label="Primary">
+      <ul>
+        <li class="nav-inpage"><a href="../#what">What it does</a></li>
+        <li class="nav-deep"><a href="../#proof">Screenshots</a></li>
+        <li class="nav-inpage"><a href="../#compare">Compare</a></li>
+        <li><a href="../#start">Install</a></li>
+        <li class="nav-deep"><a href="../#faq">FAQ</a></li>
+        <li class="nav-deep"><a href="../#next">Roadmap</a></li>
+        <li class="nav-sep"><a href="../guides/">Guides</a></li>
+        <li><a href="./">Plugins</a></li>
+        <li class="nav-offsite"><a href="https://github.com/LavX/bazarr" rel="noopener">GitHub</a></li>
+        <li class="nav-offsite"><a href="https://discord.gg/fpp5JXmB8f" rel="noopener">Discord</a></li>
+      </ul>
+    </nav>
+  </div>
+</header>
+
+<main id="main-content" class="guide-page">
+  <div class="container">
+    <nav class="breadcrumb" aria-label="Breadcrumb">
+      <a href="../">Home</a><span class="sep">/</span><a href="./">Plugins</a><span class="sep">/</span><span>WhisperAI</span>
+    </nav>
+    <h1>WhisperAI <span class="badge-new" aria-label="Version 2.5.0">v2.5.0</span></h1>
+
+    <nav class="guide-rail" id="guide-rail" aria-label="On this page"></nav>
+
+    <article class="content">
+
+      <div class="plugin-meta">
+        <div><strong>Kind</strong><span>Transcriber (<code>bazarr.transcriber.v1</code>)</span></div>
+        <div><strong>Version</strong><span>2.5.0</span></div>
+        <div><strong>Runtime</strong><span>Python worker (<code>pywhispercpp</code> + <code>sherpa-onnx</code>)</span></div>
+        <div><strong>Permissions</strong><span><code>binaries</code>, <code>data_dir</code>, <code>media_read</code>, <code>network</code></span></div>
+        <div><strong>Min Bazarr+</strong><span>v2.8.1</span></div>
+        <div><strong>Catalog source</strong><span><a href="https://github.com/LavX/bazarr-plugin-catalog/tree/main/plugins/whisper" rel="noopener">LavX/bazarr-plugin-catalog</a></span></div>
+      </div>
+
+      <p class="lede"><strong>WhisperAI</strong> generates subtitles directly from a video's audio track when regular subtitle providers come up empty. It runs local CPU speech-to-text inside Bazarr+ with <strong>whisper.cpp</strong> (99 languages) or <strong>NVIDIA Parakeet TDT v3</strong> (25 European languages), supports <strong>Silero VAD</strong> to skip music and silence, and switches cleanly to a managed GPU container or external ASR server whenever you want faster transcription.</p>
+
+      <div class="plugin-pills">
+        <a class="plugin-pill" href="whisper-gpu-cuda.html">Extends with: Whisper GPU (NVIDIA CUDA)</a>
+        <a class="plugin-pill" href="whisper-gpu-vulkan.html">Extends with: Whisper GPU (AMD / Intel Vulkan)</a>
+        <a class="plugin-pill" href="ai-repair.html">Pairs with: AI Subtitle Repair</a>
+        <a class="plugin-pill" href="context-memory.html">Pairs with: Per-Title Context Memory</a>
+      </div>
+
+      <h2 id="overview">Overview</h2>
+      <p>Install <strong>WhisperAI</strong> from <strong>Plugin Hub &gt; Marketplace</strong> (filter by <strong>Transcriber</strong>). Once configured under <strong>Settings &gt; WhisperAI</strong>, it can run manually from any episode, movie, or sports row, sit at the end of your search waterfall as a fallback, or act as the first step in a <a href="workflow.html">Subtitle Workflow</a>.</p>
+      <ul>
+        <li><strong>Local CPU mode (default):</strong> runs quantized <code>whisper.cpp</code> GGML models (default <code>large-v3-turbo-q5_0</code>) for 99 languages, or <code>sherpa-onnx</code> NVIDIA Parakeet TDT v3 for fast transcription across 25 European languages. Models download automatically into the plugin data directory on first run.</li>
+        <li><strong>Managed GPU Container mode:</strong> delegates transcription to an isolated sibling container managed by Bazarr+, using either <a href="whisper-gpu-cuda.html">Whisper GPU (NVIDIA CUDA)</a> or <a href="whisper-gpu-vulkan.html">Whisper GPU (AMD / Intel Vulkan)</a>.</li>
+        <li><strong>External server mode:</strong> connects to an existing Whisper ASR webservice, Subgen, Speaches, or any OpenAI-compatible <code>/v1/audio/transcriptions</code> endpoint with optional Bearer API key authentication.</li>
+        <li><strong>Silero VAD filtering:</strong> enabled by default (<code>vad_filter: true</code>) to skip non-speech segments, reducing phantom subtitles during intros, music cues, and long pauses.</li>
+      </ul>
+
+      <figure class="screenshot-frame">
+        <figcaption class="shot-label">Settings - WhisperAI engine mode, model selection, and VAD controls</figcaption>
+        <picture>
+          <source type="image/webp" srcset="../screenshots/plugins/whisper-settings.webp">
+          <img src="../screenshots/plugins/whisper-settings.png" alt="Bazarr+ WhisperAI plugin settings showing engine mode selector, model dropdown, CPU threads, beam size, Silero VAD filter toggle, and ffmpeg path" loading="lazy" decoding="async" width="1440" height="900">
+        </picture>
+      </figure>
+
+      <h2 id="how-it-works">How it works and requirements</h2>
+      <p>When a transcription job starts, WhisperAI extracts the selected audio stream from the media file with <code>ffmpeg</code>, optionally runs Silero Voice Activity Detection to isolate speech regions, decodes the audio into timed cues, and returns clean SRT output back to Bazarr+.</p>
+      <ul>
+        <li><strong>Audio extraction:</strong> requires <code>ffmpeg</code> (bundled in official Bazarr+ Docker images; configurable via <code>ffmpeg_path</code>).</li>
+        <li><strong>Network access:</strong> scoped strictly to model download hosts (<code>huggingface.co</code>, <code>cas-bridge.xethub.hf.co</code>, <code>github.com</code>, <code>release-assets.githubusercontent.com</code>) or your configured external endpoint.</li>
+        <li><strong>Per-title overrides:</strong> global and per-media-type fallback lives in <strong>Settings &gt; WhisperAI</strong>, and you can override Whisper fallback on individual series, movies, episodes, or sports events.</li>
+      </ul>
+
+      <h2 id="configuration">Configuration reference</h2>
+      <p>Key settings exposed in <strong>Settings &gt; Plugins &gt; WhisperAI</strong>:</p>
+      <div class="table-wrap">
+        <table class="bench-table">
+          <thead>
+            <tr><th>Setting</th><th>Default</th><th>What it controls</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><code>api_mode</code></td><td><code>local</code></td><td>Choose local in-process CPU decoding, Managed GPU Container, or external Whisper ASR / OpenAI-compatible server.</td></tr>
+            <tr><td><code>model</code></td><td><code>large-v3-turbo-q5_0</code></td><td>Speech-to-text model (whisper.cpp GGML models or Parakeet TDT v3 in local mode; remote model ID in GPU/external mode).</td></tr>
+            <tr><td><code>gpu_service_id</code></td><td>Auto</td><td>Preferred managed GPU plugin ID (<code>whisper_gpu_cuda</code> or <code>whisper_gpu_vulkan</code>) when using Managed GPU Container mode.</td></tr>
+            <tr><td><code>vad_filter</code></td><td><code>true</code></td><td>Runs Silero VAD to strip music and silence before decoding, cutting hallucinated outro text.</td></tr>
+            <tr><td><code>threads</code> / <code>beam_size</code></td><td><code>0</code> / <code>5</code></td><td>CPU worker threads (<code>0</code> = automatic) and beam search width for local <code>whisper.cpp</code> decoding.</td></tr>
+            <tr><td><code>custom_model_path</code></td><td>Empty</td><td>Direct path to a local GGML <code>.bin</code> model file that overrides the dropdown in local mode.</td></tr>
+            <tr><td><code>initial_prompt</code></td><td>Empty</td><td>Optional prompt hint for recurring terminology, character names, or punctuation style.</td></tr>
+            <tr><td><code>audio_format</code></td><td><code>flac</code></td><td>Audio encoding sent to external OpenAI-compatible endpoints.</td></tr>
+            <tr><td><code>transcription_timeout_seconds</code></td><td><code>3600</code></td><td>Upper timeout bound (in seconds) for full audio extraction and transcription of long movies or sports broadcasts.</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h2 id="benchmarks">Benchmarks: raw Whisper vs repaired subtitles</h2>
+      <p>Even strong ASR models like Whisper Large-v3-Turbo produce phonetic misspellings on proper nouns, character names, and genre terminology. On a full unmodified <strong>51m 07s</strong> episode of <strong>Altered Carbon (2018) S01E03</strong> (644 dialogue cues), bare Whisper finished in <strong>67.05 seconds</strong> at $0 API cost, but mangled every occurrence of the lead character's surname (<code>Kovech</code>, <code>Kovac</code>, <code>Kovich</code>, <code>Kobats</code>, <code>Mr. Govage</code>) and turned <code>Laurens Bancroft</code> into <code>Lawrence</code> and <code>Beckroff</code>.</p>
+      <p>Pairing WhisperAI with <a href="ai-repair.html">AI Subtitle Repair</a> and <a href="context-memory.html">Per-Title Context Memory</a> fixes those ASR errors automatically before any translation runs:</p>
+
+      <div class="table-wrap">
+        <table class="bench-table">
+          <thead>
+            <tr>
+              <th>Metric (Altered Carbon S01E03, 51m 07s, 644 cues)</th>
+              <th class="num">Bare WhisperAI</th>
+              <th class="num">WhisperAI + AI Repair (No CM)</th>
+              <th class="num">WhisperAI + AI Repair + Context Memory</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Wall-clock time (fresh full-file run)</td>
+              <td class="num">67.05 s</td>
+              <td class="num">92.55 s</td>
+              <td class="num">181.13 s</td>
+            </tr>
+            <tr>
+              <td>LLM repair API cost (<code>z-ai/glm-5.3-flash</code>)</td>
+              <td class="num">$0.00</td>
+              <td class="num">$0.0090</td>
+              <td class="num">$0.0236</td>
+            </tr>
+            <tr>
+              <td>Exact <code>Kovacs</code> spelling</td>
+              <td class="bad num">0</td>
+              <td class="num">2</td>
+              <td class="good num">6 (fixed Kobats, Kovech, Kovac, Govage, Kovich)</td>
+            </tr>
+            <tr>
+              <td>Exact <code>Laurens</code> (vs ASR <code>Lawrence</code>)</td>
+              <td class="bad num">0 / 4</td>
+              <td class="bad num">0 / 4</td>
+              <td class="good num">4 / 4 (100%)</td>
+            </tr>
+            <tr>
+              <td>Exact <code>Bancroft</code> (vs <code>Beckroff</code>, <code>bankros</code>)</td>
+              <td class="num">7</td>
+              <td class="num">9</td>
+              <td class="good num">11</td>
+            </tr>
+            <tr>
+              <td>Exact <code>Konrad Harlan</code> (vs <code>Conrad Harlan</code>)</td>
+              <td class="bad num">0</td>
+              <td class="bad num">0</td>
+              <td class="good num">1</td>
+            </tr>
+            <tr>
+              <td>Capitalized <code>Envoy</code> (vs <code>envoy</code>, <code>envol</code>)</td>
+              <td class="bad num">0</td>
+              <td class="bad num">0</td>
+              <td class="good num">2</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="note">
+        <strong>One-click full pipeline:</strong> Install <a href="workflow.html">Subtitle Workflows</a> and enable the built-in <strong>Transcribe, Repair, and Translate</strong> preset to run WhisperAI, AI Subtitle Repair, and Context-Aware Translation automatically in a single DAG.
+      </div>
+
+      <h2 id="related-plugins">Related plugins and guides</h2>
+      <div class="crosslinks">
+        <a class="crosslink-card" href="whisper-gpu-cuda.html">
+          <strong>Whisper GPU (NVIDIA CUDA)</strong>
+          <span>Managed Faster-Whisper container for NVIDIA GPUs via NVIDIA Container Toolkit.</span>
+        </a>
+        <a class="crosslink-card" href="whisper-gpu-vulkan.html">
+          <strong>Whisper GPU (AMD / Intel Vulkan)</strong>
+          <span>Managed Vulkan GGUF container for AMD and Intel GPUs on <code>/dev/dri</code>.</span>
+        </a>
+        <a class="crosslink-card" href="ai-repair.html">
+          <strong>AI Subtitle Repair</strong>
+          <span>Fixes ASR proper-noun garbles, punctuation, and hallucination loops post-transcription.</span>
+        </a>
+        <a class="crosslink-card" href="../guides/managed-services.html#whisper-gpu">
+          <strong>Guide: Managed Services</strong>
+          <span>Docker setup, GPU passthrough, and lifecycle controls for managed GPU containers.</span>
+        </a>
+      </div>
+
+      <nav class="plugin-pager" aria-label="Plugin pagination">
+        <a href="workflow.html">&larr; Previous: Subtitle Workflows</a>
+        <a href="whisper-gpu-cuda.html">Next: Whisper GPU (NVIDIA CUDA) &rarr;</a>
+      </nav>
+
+    </article>
+  </div>
+</main>
+
+<!-- Footer -->
+<footer>
+  <div class="container">
+    <p>Bazarr+ is a hard fork of <a class="inline" href="https://github.com/morpheus65535/bazarr" rel="noopener">Bazarr</a>, GPL-3, maintained by <a class="inline" href="https://github.com/LavX" rel="noopener">LavX</a>.</p>
+    <ul>
+      <li><a href="../">Home</a></li>
+      <li><a href="../guides/getting-started.html">Getting Started</a></li>
+      <li><a href="../guides/migration.html">Migration</a></li>
+      <li><a href="../guides/provider-hub.html">Provider Hub</a></li>
+      <li><a href="../guides/managed-services.html">Managed Services</a></li>
+      <li><a href="../guides/ai-translation.html">AI Translation</a></li>
+      <li><a href="../guides/bulk-operations.html">Bulk Operations</a></li>
+      <li><a href="../guides/external-integration.html">External Integration</a></li>
+      <li><a href="../guides/">All guides</a></li>
+      <li><a href="./">Plugins</a></li>
+      <li><a href="https://github.com/LavX/bazarr/releases" rel="noopener">Releases</a></li>
+      <li><a href="https://github.com/LavX/bazarr/issues" rel="noopener">Issues</a></li>
+      <li><a href="https://github.com/LavX/bazarr/wiki" rel="noopener">Wiki</a></li>
+      <li><a href="https://discord.gg/fpp5JXmB8f" rel="noopener">Discord</a></li>
+    </ul>
+  </div>
+</footer>
+
+<script src="../js/site.js"></script>
+
+</body>
+</html>

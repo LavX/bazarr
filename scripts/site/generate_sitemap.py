@@ -21,7 +21,22 @@ def pages() -> list[pathlib.Path]:
     guide_pages = sorted(
         page for page in guide_root.glob("*.html") if page.name != "index.html"
     )
-    return [SITE_ROOT / "index.html", guide_root / "index.html", *guide_pages]
+    plugin_root = SITE_ROOT / "plugins"
+    plugin_index = [plugin_root / "index.html"] if (plugin_root / "index.html").is_file() else []
+    plugin_pages = (
+        sorted(
+            page for page in plugin_root.glob("*.html") if page.name != "index.html"
+        )
+        if plugin_root.is_dir()
+        else []
+    )
+    return [
+        SITE_ROOT / "index.html",
+        guide_root / "index.html",
+        *guide_pages,
+        *plugin_index,
+        *plugin_pages,
+    ]
 
 
 def public_url(page: pathlib.Path) -> str:
@@ -30,6 +45,8 @@ def public_url(page: pathlib.Path) -> str:
         return PUBLIC_ROOT
     if relative == "guides/index.html":
         return f"{PUBLIC_ROOT}guides/"
+    if relative == "plugins/index.html":
+        return f"{PUBLIC_ROOT}plugins/"
     return f"{PUBLIC_ROOT}{relative}"
 
 

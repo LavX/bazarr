@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>FlareSolverr Plugin - Bazarr+ Plugins</title>
+  <meta name="description" content="Official FlareSolverr managed service plugin for Bazarr+: isolated Cloudflare challenge solver for subtitle providers (ghcr.io/flaresolverr/flaresolverr) with zero exposed host ports and automatic idle stop.">
+  <link rel="canonical" href="https://lavx.github.io/bazarr/plugins/flaresolverr.html">
+
+  <!-- Open Graph -->
+  <meta property="og:type" content="article">
+  <meta property="og:title" content="FlareSolverr Plugin - Bazarr+ Plugins">
+  <meta property="og:description" content="Official FlareSolverr managed service plugin for Bazarr+: isolated Cloudflare challenge solver for subtitle providers with zero exposed host ports.">
+  <meta property="og:url" content="https://lavx.github.io/bazarr/plugins/flaresolverr.html">
+  <meta property="og:image" content="https://lavx.github.io/bazarr/screenshots/og-image.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:site_name" content="Bazarr+">
+  <meta property="og:locale" content="en_US">
+  <meta property="og:image:alt" content="Bazarr+ FlareSolverr managed service plugin">
+
+  <!-- Twitter Card -->
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="FlareSolverr Plugin - Bazarr+ Plugins">
+  <meta name="twitter:description" content="Isolated managed FlareSolverr container for Cloudflare-protected subtitle providers in Bazarr+.">
+  <meta name="twitter:image" content="https://lavx.github.io/bazarr/screenshots/og-image.png">
+
+  <!-- Geist font: self-hosted variable font -->
+  <link rel="preload" href="../fonts/Geist-Variable.woff2" as="font" type="font/woff2" crossorigin>
+
+  <link rel="icon" href="../favicon.ico" sizes="any">
+  <meta name="theme-color" content="#121125">
+  <link rel="apple-touch-icon" href="../apple-touch-icon.png">
+  <link rel="stylesheet" href="../css/site.css">
+
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "BreadcrumbList",
+    "itemListElement": [
+      {
+        "@type": "ListItem",
+        "position": 1,
+        "name": "Home",
+        "item": "https://lavx.github.io/bazarr/"
+      },
+      {
+        "@type": "ListItem",
+        "position": 2,
+        "name": "Plugins",
+        "item": "https://lavx.github.io/bazarr/plugins/"
+      },
+      {
+        "@type": "ListItem",
+        "position": 3,
+        "name": "FlareSolverr",
+        "item": "https://lavx.github.io/bazarr/plugins/flaresolverr.html"
+      }
+    ]
+  }
+  </script>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "TechArticle",
+    "headline": "FlareSolverr Plugin for Bazarr+",
+    "description": "Isolated Cloudflare challenge solver for subtitle providers in Bazarr+ with on-demand container lifecycle and zero exposed host ports.",
+    "url": "https://lavx.github.io/bazarr/plugins/flaresolverr.html",
+    "author": {
+      "@type": "Person",
+      "name": "LavX",
+      "sameAs": "https://github.com/LavX"
+    },
+    "isPartOf": {
+      "@type": "WebSite",
+      "name": "Bazarr+",
+      "url": "https://lavx.github.io/bazarr/"
+    }
+  }
+  </script>
+</head>
+<body>
+
+<a class="skip" href="#main-content">Skip to content</a>
+
+<header class="nav">
+  <div class="container">
+    <a class="wordmark" href="../" aria-label="Bazarr+"><img src="../screenshots/logo128.png" width="32" height="32" alt="" decoding="async"><span>Bazarr<b>+</b></span></a>
+    <nav aria-label="Primary">
+      <ul>
+        <li class="nav-inpage"><a href="../#what">What it does</a></li>
+        <li class="nav-deep"><a href="../#proof">Screenshots</a></li>
+        <li class="nav-inpage"><a href="../#compare">Compare</a></li>
+        <li><a href="../#start">Install</a></li>
+        <li class="nav-deep"><a href="../#faq">FAQ</a></li>
+        <li class="nav-deep"><a href="../#next">Roadmap</a></li>
+        <li class="nav-sep"><a href="../guides/">Guides</a></li>
+        <li><a href="./">Plugins</a></li>
+        <li class="nav-offsite"><a href="https://github.com/LavX/bazarr" rel="noopener">GitHub</a></li>
+        <li class="nav-offsite"><a href="https://discord.gg/fpp5JXmB8f" rel="noopener">Discord</a></li>
+      </ul>
+    </nav>
+  </div>
+</header>
+
+<main id="main-content" class="guide-page">
+  <div class="container">
+    <nav class="breadcrumb" aria-label="Breadcrumb">
+      <a href="../">Home</a><span class="sep">/</span><a href="./">Plugins</a><span class="sep">/</span><span>FlareSolverr</span>
+    </nav>
+    <h1>FlareSolverr <span class="badge-new" aria-label="Version 3.5.2.1">v3.5.2.1</span></h1>
+
+    <nav class="guide-rail" id="guide-rail" aria-label="On this page"></nav>
+
+    <article class="content">
+
+      <div class="plugin-meta">
+        <div><strong>Kind</strong><span>Managed Service (<code>bazarr.service.v1</code>)</span></div>
+        <div><strong>Version</strong><span>3.5.2.1</span></div>
+        <div><strong>Runtime</strong><span>OCI daemon (<code>ghcr.io/flaresolverr/flaresolverr</code>)</span></div>
+        <div><strong>Permissions</strong><span><code>docker</code>, <code>network</code></span></div>
+        <div><strong>Min Bazarr+</strong><span>v2.8.0</span></div>
+        <div><strong>Catalog source</strong><span><a href="https://github.com/LavX/bazarr-plugin-catalog/tree/main/plugins/flaresolverr" rel="noopener">LavX/bazarr-plugin-catalog</a></span></div>
+      </div>
+
+      <p class="lede"><strong>FlareSolverr</strong> solves Cloudflare browser challenges for subtitle providers inside an isolated Bazarr-managed container (<code>ghcr.io/flaresolverr/flaresolverr</code>) with zero exposed host ports. One shared capability (<code>flaresolverr.v1</code>) serves all nine FlareSolverr-capable official subtitle providers plus any third-party plugin that requests it.</p>
+
+      <div class="plugin-pills">
+        <a class="plugin-pill" href="workflow.html">Pairs with: Subtitle Workflows</a>
+        <a class="plugin-pill" href="../guides/managed-services.html">Guide: Managed Services &amp; FlareSolverr</a>
+      </div>
+
+      <h2 id="overview">Overview</h2>
+      <p>Subtitle providers including OpenSubtitles.org, LegendasDivx, NapiProjekt, Prijevodi-Online, SubScene, Subs4Series, TurkceAltyazi.org, Wizdom, and Yavka.net can encounter Cloudflare interstitials during search or download. Rather than running an always-on headless Chromium container or pasting the same URL into every provider, Bazarr+ manages FlareSolverr on demand.</p>
+      <ul>
+        <li><strong>On-demand lifecycle:</strong> Bazarr+ starts the digest-pinned <code>ghcr.io/flaresolverr/flaresolverr</code> container only when a provider requests a Cloudflare lease, and stops it after 10 minutes of idle time to reclaim RAM.</li>
+        <li><strong>Zero exposed host ports:</strong> traffic stays on a private Docker bridge network reachable only by Bazarr+.</li>
+        <li><strong>Three-tier precedence:</strong> a provider's own <code>flaresolverr_url</code> wins for that provider; otherwise the global <strong>Subtitle Hub &gt; My Providers &gt; FlareSolverr</strong> URL (or <code>FLARESOLVERR_URL</code>) is used; only when both are blank does Bazarr+ lease the managed container automatically.</li>
+      </ul>
+
+      <h2 id="requirements">Host requirements</h2>
+      <ul>
+        <li><strong>Bazarr-managed mode (Docker):</strong> Bazarr+ running on a Docker bridge network (not host mode), <code>BAZARR_MANAGED_CONTAINERS=true</code>, and a Docker socket or socket proxy with container, image, and network access.</li>
+        <li><strong>External URL alternative (zero Docker permissions):</strong> if you prefer not to grant Bazarr+ Docker API access, run FlareSolverr in your own Compose stack and enter its URL in <strong>Subtitle Hub &gt; My Providers &gt; FlareSolverr</strong> (or set <code>FLARESOLVERR_URL</code>).</li>
+      </ul>
+
+      <h2 id="configuration">Configuration</h2>
+      <ol class="steps">
+        <li>Install <strong>FlareSolverr</strong> from <strong>Plugin Hub &gt; Marketplace</strong> (under <strong>Managed Service</strong>).</li>
+        <li>Leave the global FlareSolverr address blank in <strong>Subtitle Hub &gt; My Providers &gt; FlareSolverr</strong> so eligible providers automatically lease the managed container on demand.</li>
+        <li>Check status, active leases, or manual start/stop controls in <strong>Plugin Hub &gt; Installed</strong>.</li>
+      </ol>
+
+      <h2 id="tradeoffs">Performance and tradeoffs</h2>
+      <div class="table-wrap">
+        <table class="bench-table">
+          <thead>
+            <tr><th>Mode</th><th>Idle RAM</th><th>Docker Socket Needed</th><th>Best fit</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><strong>Bazarr-managed plugin</strong></td><td class="good">0 MB when idle (stops after 10 min)</td><td>Yes (<code>BAZARR_MANAGED_CONTAINERS=true</code>)</td><td>Most Docker media servers wanting automatic RAM reclamation.</td></tr>
+            <tr><td><strong>External Compose container</strong></td><td>Always resident (~300 to 500 MB)</td><td class="good">No</td><td>Hardened setups that avoid mounting a Docker socket or proxy.</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h2 id="related-plugins">Related plugins and guides</h2>
+      <div class="crosslinks">
+        <a class="crosslink-card" href="../guides/managed-services.html">
+          <strong>Guide: Managed Services &amp; FlareSolverr</strong>
+          <span>Full Docker Compose snippets, socket proxy configuration, and precedence rules.</span>
+        </a>
+        <a class="crosslink-card" href="../guides/provider-hub.html">
+          <strong>Guide: Plugin Hub &amp; Provider Hub</strong>
+          <span>Installing subtitle providers, managing catalogs, and checking provider health.</span>
+        </a>
+        <a class="crosslink-card" href="whisper.html">
+          <strong>WhisperAI</strong>
+          <span>Transcribe audio directly when subtitle providers return no match.</span>
+        </a>
+        <a class="crosslink-card" href="./">
+          <strong>All Official Plugins</strong>
+          <span>Browse all 11 official Bazarr+ plugins and benchmark summaries.</span>
+        </a>
+      </div>
+
+      <nav class="plugin-pager" aria-label="Plugin pagination">
+        <a href="whisper-gpu-vulkan.html">&larr; Previous: Whisper GPU (AMD / Intel Vulkan)</a>
+        <a href="./">All Plugins &rarr;</a>
+      </nav>
+
+    </article>
+  </div>
+</main>
+
+<!-- Footer -->
+<footer>
+  <div class="container">
+    <p>Bazarr+ is a hard fork of <a class="inline" href="https://github.com/morpheus65535/bazarr" rel="noopener">Bazarr</a>, GPL-3, maintained by <a class="inline" href="https://github.com/LavX" rel="noopener">LavX</a>.</p>
+    <ul>
+      <li><a href="../">Home</a></li>
+      <li><a href="../guides/getting-started.html">Getting Started</a></li>
+      <li><a href="../guides/migration.html">Migration</a></li>
+      <li><a href="../guides/provider-hub.html">Provider Hub</a></li>
+      <li><a href="../guides/managed-services.html">Managed Services</a></li>
+      <li><a href="../guides/ai-translation.html">AI Translation</a></li>
+      <li><a href="../guides/bulk-operations.html">Bulk Operations</a></li>
+      <li><a href="../guides/external-integration.html">External Integration</a></li>
+      <li><a href="../guides/">All guides</a></li>
+      <li><a href="./">Plugins</a></li>
+      <li><a href="https://github.com/LavX/bazarr/releases" rel="noopener">Releases</a></li>
+      <li><a href="https://github.com/LavX/bazarr/issues" rel="noopener">Issues</a></li>
+      <li><a href="https://github.com/LavX/bazarr/wiki" rel="noopener">Wiki</a></li>
+      <li><a href="https://discord.gg/fpp5JXmB8f" rel="noopener">Discord</a></li>
+    </ul>
+  </div>
+</footer>
+
+<script src="../js/site.js"></script>
+
+</body>
+</html>
