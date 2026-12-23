@@ -114,16 +114,16 @@
 
     <article class="content">
 
-      <div class="plugin-meta">
-        <div><strong>Kind</strong><span>Managed Service (<code>bazarr.service.v1</code>)</span></div>
-        <div><strong>Version</strong><span>0.9.1</span></div>
-        <div><strong>Runtime</strong><span>OCI daemon (<code>ghcr.io/speaches-ai/speaches</code>)</span></div>
-        <div><strong>Permissions</strong><span><code>docker</code>, <code>network</code></span></div>
-        <div><strong>Min Bazarr+</strong><span>v2.8.1</span></div>
-        <div><strong>Catalog source</strong><span><a href="https://github.com/LavX/bazarr-plugin-catalog/tree/main/plugins/whisper_gpu_cuda" rel="noopener">LavX/bazarr-plugin-catalog</a></span></div>
-      </div>
-
       <p class="lede"><strong>Whisper GPU (NVIDIA CUDA)</strong> extends <a href="whisper.html">WhisperAI</a> with CUDA-accelerated <strong>Faster-Whisper</strong> (Large-v3-Turbo and Large-v3) and <strong>Silero VAD</strong> inside an isolated managed sibling container. Bazarr+ starts the container on demand, keeps model weights in a persistent cache, and stops the container automatically when idle so GPU VRAM is freed between jobs.</p>
+
+      <dl class="plugin-meta">
+        <div><dt>Kind</dt><dd>Managed Service (<code>bazarr.service.v1</code>)</dd></div>
+        <div><dt>Version</dt><dd>0.9.1</dd></div>
+        <div><dt>Runtime</dt><dd>OCI daemon (<code>ghcr.io/speaches-ai/speaches</code>)</dd></div>
+        <div><dt>Permissions</dt><dd><code>docker</code>, <code>network</code></dd></div>
+        <div><dt>Min Bazarr+</dt><dd>v2.8.1</dd></div>
+        <div><dt>Catalog</dt><dd><a href="https://github.com/LavX/bazarr-plugin-catalog/tree/main/plugins/whisper_gpu_cuda" rel="noopener">LavX/bazarr-plugin-catalog</a></dd></div>
+      </dl>
 
       <div class="plugin-pills">
         <a class="plugin-pill" href="whisper.html">Extends: WhisperAI</a>

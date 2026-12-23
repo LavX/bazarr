@@ -114,16 +114,16 @@
 
     <article class="content">
 
-      <div class="plugin-meta">
-        <div><strong>Kind</strong><span>Managed Service (<code>bazarr.service.v1</code>)</span></div>
-        <div><strong>Version</strong><span>0.1.1</span></div>
-        <div><strong>Runtime</strong><span>OCI daemon (<code>ghcr.io/lavx/bazarr-ai-harness</code>)</span></div>
-        <div><strong>Permissions</strong><span><code>docker</code>, <code>network</code></span></div>
-        <div><strong>Min Bazarr+</strong><span>v2.8.0</span></div>
-        <div><strong>Catalog source</strong><span><a href="https://github.com/LavX/bazarr-plugin-catalog/tree/main/plugins/ai_harness" rel="noopener">LavX/bazarr-plugin-catalog</a></span></div>
-      </div>
-
       <p class="lede"><strong>AI Harness</strong> runs CLI coding-agent translators (<strong>Claude Code</strong>, <strong>Codex CLI</strong>, and <strong>OpenCode</strong>) inside an isolated managed daemon container (<code>ghcr.io/lavx/bazarr-ai-harness</code>) so <a href="ai-translator.html">AI Subtitle Translator</a> can use your existing CLI subscriptions or sign-ins without installing Node toolchains or exposing your media filesystem to the CLI binaries.</p>
+
+      <dl class="plugin-meta">
+        <div><dt>Kind</dt><dd>Managed Service (<code>bazarr.service.v1</code>)</dd></div>
+        <div><dt>Version</dt><dd>0.1.1</dd></div>
+        <div><dt>Runtime</dt><dd>OCI daemon (<code>ghcr.io/lavx/bazarr-ai-harness</code>)</dd></div>
+        <div><dt>Permissions</dt><dd><code>docker</code>, <code>network</code></dd></div>
+        <div><dt>Min Bazarr+</dt><dd>v2.8.0</dd></div>
+        <div><dt>Catalog</dt><dd><a href="https://github.com/LavX/bazarr-plugin-catalog/tree/main/plugins/ai_harness" rel="noopener">LavX/bazarr-plugin-catalog</a></dd></div>
+      </dl>
 
       <div class="plugin-pills">
         <a class="plugin-pill" href="ai-translator.html">Used by: AI Subtitle Translator</a>
@@ -163,7 +163,7 @@
           <tbody>
             <tr><td>Billing model</td><td>Uses existing CLI subscription or account quota.</td><td>Pay-per-token API billing (or free tiers / local Ollama).</td></tr>
             <tr><td>Startup latency</td><td>Higher per-batch startup overhead from CLI process invocation.</td><td>Lowest latency and highest batch throughput.</td></tr>
-            <tr><td>Context Memory &amp; AI Repair</td><td class="good">Full support (supports <code>ai_translator.backend.v1</code>).</td><td class="good">Full support (supports <code>ai_translator.backend.v1</code>).</td></tr>
+            <tr><td>Context Memory &amp; AI Repair</td><td class="good">Full support (via <a href="ai-translator.html">AI Subtitle Translator</a>).</td><td class="good">Full support (via <a href="ai-translator.html">AI Subtitle Translator</a>).</td></tr>
             <tr><td>Best fit</td><td>Using included Claude/Codex/OpenCode quotas with API failover behind it.</td><td>Large bulk backfills where fast parallel batches matter most.</td></tr>
           </tbody>
         </table>

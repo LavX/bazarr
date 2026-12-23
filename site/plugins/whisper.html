@@ -114,16 +114,16 @@
 
     <article class="content">
 
-      <div class="plugin-meta">
-        <div><strong>Kind</strong><span>Transcriber (<code>bazarr.transcriber.v1</code>)</span></div>
-        <div><strong>Version</strong><span>2.5.0</span></div>
-        <div><strong>Runtime</strong><span>Python worker (<code>pywhispercpp</code> + <code>sherpa-onnx</code>)</span></div>
-        <div><strong>Permissions</strong><span><code>binaries</code>, <code>data_dir</code>, <code>media_read</code>, <code>network</code></span></div>
-        <div><strong>Min Bazarr+</strong><span>v2.8.1</span></div>
-        <div><strong>Catalog source</strong><span><a href="https://github.com/LavX/bazarr-plugin-catalog/tree/main/plugins/whisper" rel="noopener">LavX/bazarr-plugin-catalog</a></span></div>
-      </div>
-
       <p class="lede"><strong>WhisperAI</strong> generates subtitles directly from a video's audio track when regular subtitle providers come up empty. It runs local CPU speech-to-text inside Bazarr+ with <strong>whisper.cpp</strong> (99 languages) or <strong>NVIDIA Parakeet TDT v3</strong> (25 European languages), supports <strong>Silero VAD</strong> to skip music and silence, and switches cleanly to a managed GPU container or external ASR server whenever you want faster transcription.</p>
+
+      <dl class="plugin-meta">
+        <div><dt>Kind</dt><dd>Transcriber (<code>bazarr.transcriber.v1</code>)</dd></div>
+        <div><dt>Version</dt><dd>2.5.0</dd></div>
+        <div><dt>Runtime</dt><dd>Python worker (<code>pywhispercpp</code> + <code>sherpa-onnx</code>)</dd></div>
+        <div><dt>Permissions</dt><dd><code>binaries</code>, <code>data_dir</code>, <code>media_read</code>, <code>network</code></dd></div>
+        <div><dt>Min Bazarr+</dt><dd>v2.8.1</dd></div>
+        <div><dt>Catalog</dt><dd><a href="https://github.com/LavX/bazarr-plugin-catalog/tree/main/plugins/whisper" rel="noopener">LavX/bazarr-plugin-catalog</a></dd></div>
+      </dl>
 
       <div class="plugin-pills">
         <a class="plugin-pill" href="whisper-gpu-cuda.html">Extends with: Whisper GPU (NVIDIA CUDA)</a>

@@ -150,7 +150,7 @@
 
       <h2 id="cross-episode-and-sports">Cross-episode learning and Sports League inheritance</h2>
       <ul>
-        <li><strong>Cross-episode corroboration (v2.1):</strong> Running Season Pre-Scan or translating Episode 1 harvests recurring source-side terms into the Review Inbox. On <em>Altered Carbon</em>, <strong>7 of 7 high-signal recurring inbox items</strong> (including <code>The Raven</code> hotel as <code>do_not_translate</code>) surfaced cleanly across episodes, fixing Episode 3's Hungarian line from literal <code>A Holloban vagy</code> ("You are in the crow") to <code>A Ravenben vagy</code> ("You are at The Raven").</li>
+        <li><strong>Cross-episode corroboration:</strong> Running Season Pre-Scan or translating Episode 1 harvests recurring source-side terms into the Review Inbox. On <em>Altered Carbon</em>, <strong>7 of 7 high-signal recurring inbox items</strong> (including <code>The Raven</code> hotel as <code>do_not_translate</code>) surfaced cleanly across episodes, fixing Episode 3's Hungarian line from literal <code>A Hollóban vagy</code> ("You are in the crow") to <code>A Ravenben vagy</code> ("You are at The Raven").</li>
         <li><strong>Sports League-to-Event inheritance:</strong> Sports leagues (<code>sports:league:*</code>) and individual games or races (<code>sports:event:*</code>) maintain separate memories. Linking an event to its parent league merges rosters, team names, venues, and broadcast jargon automatically, with event-specific entries overriding league defaults within a single token budget.</li>
         <li><strong>AI-only boundary:</strong> Context Memory binds strictly to <a href="ai-translator.html">AI Subtitle Translator</a> connections and never leaks onto <a href="google-translate.html">Google Translate</a> or legacy non-AI engines.</li>
       </ul>
@@ -196,12 +196,12 @@
           <tbody>
             <tr><td><strong>Wall-Clock / LLM Time</strong></td><td class="num">644</td><td>29.51s (25.6s LLM)</td><td>37.03s (32.3s LLM)</td></tr>
             <tr><td><strong>OpenRouter Cost</strong></td><td class="num">644</td><td>$0.0087 (61,349 in tok)</td><td>$0.0109 (+$0.0022 total)</td></tr>
-            <tr><td><strong><code>sleeve</code> &rarr; <code>burok</code></strong></td><td class="num">11</td><td class="bad">0 / 11 (<code>testet</code>, <code>kopeny</code>, <code>hej</code>, <code>hejam</code>)</td><td class="good">11 / 11 (100%)</td></tr>
-            <tr><td><strong><code>Envoy</code> &rarr; <code>Küldött</code></strong></td><td class="num">4</td><td class="bad">0 / 4 (<code>kovetseg</code> = "embassy")</td><td class="good">4 / 4 (100%)</td></tr>
-            <tr><td><strong><code>stack</code> &rarr; <code>verem</code></strong></td><td class="num">1</td><td class="bad">0 / 1 (<code>veretet</code>)</td><td class="good">1 / 1 (100%)</td></tr>
-            <tr><td><strong><code>real death</code> &rarr; <code>valodi halal</code></strong></td><td class="num">1</td><td class="bad">0 / 1 (<code>igazi halal</code>)</td><td class="good">1 / 1 (100%)</td></tr>
-            <tr><td><strong><code>Meth</code> / <code>Meths</code> preserved</strong></td><td class="num">2</td><td class="bad">1 / 2 (turned <code>meths</code> into <code>massal</code>)</td><td class="good">2 / 2 (100%)</td></tr>
-            <tr><td><strong>Cross-episode <code>Raven</code> (v2.1)</strong></td><td class="num">S01E03</td><td class="bad"><code>A Holloban vagy</code> ("in the crow")</td><td class="good"><code>A Ravenben vagy</code> ("at The Raven")</td></tr>
+            <tr><td><strong><code>sleeve</code> &rarr; <code>burok</code></strong></td><td class="num">11</td><td class="bad">0 / 11 (<code>testet</code>, <code>köpeny</code>, <code>héj</code>, <code>héjam</code>)</td><td class="good">11 / 11 (100%)</td></tr>
+            <tr><td><strong><code>Envoy</code> &rarr; <code>Küldött</code></strong></td><td class="num">4</td><td class="bad">0 / 4 (<code>követség</code> = "embassy")</td><td class="good">4 / 4 (100%)</td></tr>
+            <tr><td><strong><code>stack</code> &rarr; <code>verem</code></strong></td><td class="num">1</td><td class="bad">0 / 1 (<code>véretet</code>)</td><td class="good">1 / 1 (100%)</td></tr>
+            <tr><td><strong><code>real death</code> &rarr; <code>valódi halál</code></strong></td><td class="num">1</td><td class="bad">0 / 1 (<code>igazi halál</code>)</td><td class="good">1 / 1 (100%)</td></tr>
+            <tr><td><strong><code>Meth</code> / <code>Meths</code> preserved</strong></td><td class="num">2</td><td class="bad">1 / 2 (turned <code>meths</code> into <code>mással</code>)</td><td class="good">2 / 2 (100%)</td></tr>
+            <tr><td><strong>Cross-episode <code>Raven</code></strong></td><td class="num">S01E03</td><td class="bad"><code>A Hollóban vagy</code> ("in the crow")</td><td class="good"><code>A Ravenben vagy</code> ("at The Raven")</td></tr>
           </tbody>
         </table>
       </div>
@@ -213,13 +213,13 @@
             <tr><th>Cue</th><th>English Source</th><th>Without Context Memory (OFF)</th><th>With Context Memory (ON)</th></tr>
           </thead>
           <tbody>
-            <tr><td><strong>#167</strong> <code>00:10:45</code></td><td>He'll sleeve to save his life.</td><td class="bad">Menteskor uj testet kap.</td><td class="good">Burokba kerul, hogy megmentse az eletet.</td></tr>
-            <tr><td><strong>#197</strong> <code>00:12:36</code></td><td>...along with all these other meths.</td><td class="bad">...mindazokkal a tobbi massal egyutt.</td><td class="good">...minden mas Meth-tel egyutt.</td></tr>
-            <tr><td><strong>#245</strong> <code>00:16:10</code></td><td>This sleeve is a tool.</td><td class="bad">Ez a kopeny csak egy eszkoz.</td><td class="good">Ez a burok csak egy eszkoz.</td></tr>
-            <tr><td><strong>#329</strong> <code>00:23:11</code></td><td>My sleeve. I killed it in the last bout.</td><td class="bad">Az en hejam.</td><td class="good">A burokom.</td></tr>
-            <tr><td><strong>#445</strong> <code>00:31:08</code></td><td>Wearing her mother's sleeve.</td><td class="bad">Az edesanyja testeben.</td><td class="good">Az anyja burokjaban.</td></tr>
-            <tr><td><strong>#447</strong> <code>00:31:14</code></td><td>...if my father dies, like real death dies...</td><td class="bad">...mint igazi halal...</td><td class="good">...valodi halallal...</td></tr>
-            <tr><td><strong>#466</strong> <code>00:32:40</code></td><td>And you're the envoy.</td><td class="bad">Es On a kovetseg.</td><td class="good">Es te vagy a Küldött.</td></tr>
+            <tr><td><strong>#167</strong> <code>00:10:45</code></td><td>He'll sleeve to save his life.</td><td class="bad">Mentéskor új testet kap.</td><td class="good">Burokba kerül, hogy megmentse az életét.</td></tr>
+            <tr><td><strong>#197</strong> <code>00:12:36</code></td><td>...along with all these other meths.</td><td class="bad">...mindazokkal a többi mással együtt.</td><td class="good">...minden más Meth-tel együtt.</td></tr>
+            <tr><td><strong>#245</strong> <code>00:16:10</code></td><td>This sleeve is a tool.</td><td class="bad">Ez a köpeny csak egy eszköz.</td><td class="good">Ez a burok csak egy eszköz.</td></tr>
+            <tr><td><strong>#329</strong> <code>00:23:11</code></td><td>My sleeve. I killed it in the last bout.</td><td class="bad">Az én héjam.</td><td class="good">A burokom.</td></tr>
+            <tr><td><strong>#445</strong> <code>00:31:08</code></td><td>Wearing her mother's sleeve.</td><td class="bad">Az édesanyja testében.</td><td class="good">Az anyja burokjában.</td></tr>
+            <tr><td><strong>#447</strong> <code>00:31:14</code></td><td>...if my father dies, like real death dies...</td><td class="bad">...mint igazi halál...</td><td class="good">...valódi halállal...</td></tr>
+            <tr><td><strong>#466</strong> <code>00:32:40</code></td><td>And you're the envoy.</td><td class="bad">És Ön a követség.</td><td class="good">És te vagy a Küldött.</td></tr>
           </tbody>
         </table>
       </div>
