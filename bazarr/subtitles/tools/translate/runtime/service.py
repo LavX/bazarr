@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import logging
 import os
-import re
 from dataclasses import dataclass
 from typing import Any
 
@@ -36,6 +35,7 @@ from subtitles.tools.subsync_engines import (
     validate_subtitle_versions,
 )
 
+from ..core import subrip_cues
 from ..core.translator_utils import (
     EmptySourceTranslation,
     load_translation_input,
@@ -59,24 +59,7 @@ from .dispatch import DispatchFailed, Dispatcher, JobSpec, LegacyDeclined, Legac
 from .jobs import line_digest, target_key
 
 logger = logging.getLogger(__name__)
-_SUBRIP_STYLE_MARKER = re.compile(r"\{\\([bius])([01])\}")
-
-
-def _subrip_style_tag(match: re.Match[str]) -> str:
-    tag, enabled = match.groups()
-    return f"<{tag}>" if enabled == "1" else f"</{tag}>"
-
-
-def _subrip_worker_text(cue: pysubs2.SSAEvent) -> str:
-    plain = cue.plaintext
-    if not plain.strip():
-        return plain
-    # pysubs2 reads supported SRT tags as SSA overrides. Convert only those standalone
-    # markers for the worker, keeping the original cue for an untranslated fallback.
-    styled = _SUBRIP_STYLE_MARKER.sub(_subrip_style_tag, cue.text)
-    if styled == cue.text or cue.OVERRIDE_SEQUENCE.search(styled):
-        return plain
-    return pysubs2.SSAEvent(text=styled).plaintext
+_subrip_worker_text = subrip_cues.worker_text
 
 
 class TranslationRuntimeError(JobFailed):
@@ -636,10 +619,18 @@ class RuntimeTranslatorService:
             allow_empty=not bool(self.sports_operation),
             **write_kwargs,
         ) as temporary:
+            subrip = subs.format == "srt"
             for line, source, text in zip(subs, source_lines, outcome.lines):
                 if text.strip() and text != source:
-                    line.text = text
-            subs.save(temporary)
+                    line.text = (
+                        subrip_cues.translated_cue_text(line.text, text)
+                        if subrip
+                        else text
+                    )
+            if subrip:
+                subrip_cues.save_subrip(subs, temporary)
+            else:
+                subs.save(temporary)
             translated = "partially translated" if self.partial_error else "translated"
             add_translator_info(
                 temporary, f"# Subtitles {translated} with {outcome.engine_name} #"

@@ -26,6 +26,7 @@ from subtitles.processing import ProcessSubtitlesResult  # noqa: F401
 from utilities.path_mappings import path_mappings  # noqa: F401
 
 from ..runtime.legacy_engines import request_target
+from ..core import subrip_cues
 from ..core.translator_utils import (
     load_translation_input,
     validate_source_translation_input,
@@ -155,15 +156,25 @@ class LingarrTranslatorService:
                     if isinstance(item, dict) and "position" in item and "line" in item:
                         translation_map[item["position"]] = item["line"]
 
+                subrip = subs.format == "srt"
                 for i, line in enumerate(subs):
                     if i in translation_map and translation_map[i]:
-                        line.text = translation_map[i]
+                        if subrip:
+                            if translation_map[i] != lines_list[i]:
+                                line.text = subrip_cues.translated_cue_text(
+                                    line.text, translation_map[i]
+                                )
+                        else:
+                            line.text = translation_map[i]
 
                 require_source_translation(
                     self.source, lines_list, (line.plaintext for line in subs)
                 )
                 try:
-                    subs.save(temporary)
+                    if subrip:
+                        subrip_cues.save_subrip(subs, temporary)
+                    else:
+                        subs.save(temporary)
                     add_translator_info(
                         temporary,
                         f"# Subtitles translated with Lingarr # ",  # noqa: F541

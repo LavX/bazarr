@@ -19,6 +19,8 @@ from charset_normalizer import detect as detect_charset
 from guess_language import guess_language
 import pysubs2
 
+from subtitles.tools.translate.core import subrip_cues
+
 logger = logging.getLogger(__name__)
 
 _SUBTITLE_EXTENSIONS = (".srt", ".ass", ".ssa", ".vtt")
@@ -66,7 +68,6 @@ _SPECIAL_TARGET_CODES = {
     ("zho", "TW"): "zt",
     ("spa", "MX"): "mx",
 }
-_SUBRIP_STYLE_MARKER = re.compile(r"\{\\([bius])([01])\}")
 
 
 @dataclass
@@ -772,17 +773,7 @@ def extract_embedded_stream(
     return None
 
 
-def _subrip_worker_text(cue: pysubs2.SSAEvent) -> str:
-    plain = cue.plaintext
-    if not plain.strip():
-        return plain
-    styled = _SUBRIP_STYLE_MARKER.sub(
-        lambda m: f"<{m.group(1)}>" if m.group(2) == "1" else f"</{m.group(1)}>",
-        cue.text,
-    )
-    if styled == cue.text or cue.OVERRIDE_SEQUENCE.search(styled):
-        return plain
-    return pysubs2.SSAEvent(text=styled).plaintext
+_subrip_worker_text = subrip_cues.worker_text
 
 
 def _load_pysubs2(source_path: str) -> pysubs2.SSAFile | None:
@@ -960,10 +951,13 @@ def translate_candidate_to_bytes(
         return None
     translated_lines, engine_name, complete_cb, failed_cb = (*result, None)[:4]
     try:
+        subrip = subs.format == "srt"
         for cue, orig, text in zip(subs, source_lines, translated_lines):
             if text.strip() and text != orig:
-                cue.text = text
-        raw_srt = subs.to_string("srt")
+                cue.text = (
+                    subrip_cues.translated_cue_text(cue.text, text) if subrip else text
+                )
+        raw_srt = subrip_cues.to_subrip(subs) if subrip else subs.to_string("srt")
         if complete_cb is not None:
             complete_cb()
         return raw_srt.encode("utf-8"), engine_name
