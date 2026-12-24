@@ -737,6 +737,77 @@ def test_serialization_failure_records_publication_failed_and_skips_complete(
     assert events == [("failed", "ValueError")]
 
 
+def test_autotranslate_preserves_ass_positioning_and_simultaneous_cues(
+    tmp_path, monkeypatch
+):
+    r"""LavX/bazarr#1041: Auto Translate preserves {\an8}/{\pos(...)} and inline italics."""
+    import pysubs2
+    from subtitles.tools.translate import provider_support
+
+    sub_path = tmp_path / "Movie.2024.en.srt"
+    sub_path.write_text(
+        "1\n00:00:01,000 --> 00:00:02,000\n{\\an8}SIGN AT TOP\n\n"
+        "2\n00:00:01,000 --> 00:00:02,000\nHello there.\n\n"
+        "3\n00:00:03,000 --> 00:00:04,000\n{\\an8}<i>Narrator</i>\n\n"
+        "4\n00:00:05,000 --> 00:00:06,000\n{\\pos(320,50)}Positioned\n",
+        encoding="utf-8",
+    )
+    video_path = tmp_path / "Movie.2024.mkv"
+    video_path.write_bytes(b"")
+    candidate = provider_support.LocalSourceCandidate(
+        kind="external",
+        video_path=str(video_path),
+        source_path=str(sub_path),
+        stream_index=None,
+        codec="srt",
+        declared_lang="en",
+        detected_lang="en",
+        effective_lang="en",
+        hi=False,
+        ext_or_codec="srt",
+        display_name="Movie.2024.en.srt",
+    )
+    seen_source_lines = []
+    monkeypatch.setattr(
+        "subtitles.tools.translate.availability.runtime_active", lambda: True
+    )
+
+    def fake_runtime(**kw):
+        seen_source_lines.extend(kw["source_lines"])
+        return (
+            [f"[hu] {line}" for line in kw["source_lines"]],
+            "AI Translator",
+            None,
+            None,
+        )
+
+    monkeypatch.setattr(provider_support, "_translate_via_runtime", fake_runtime)
+
+    result = provider_support.translate_candidate_to_bytes(
+        candidate,
+        Movie(name=str(video_path), title="Movie", year=2024),
+        Language("hun"),
+        verify_source_language=False,
+    )
+    assert result is not None
+    raw_bytes, engine_name = result
+    assert engine_name == "AI Translator"
+    assert seen_source_lines == [
+        "SIGN AT TOP",
+        "Hello there.",
+        "<i>Narrator</i>",
+        "Positioned",
+    ]
+    parsed = pysubs2.SSAFile.from_string(raw_bytes.decode("utf-8"), keep_html_tags=True)
+    assert [cue.text for cue in parsed] == [
+        r"{\an8}[hu] SIGN AT TOP",
+        "[hu] Hello there.",
+        r"{\an8}[hu] <i>Narrator</i>",
+        r"{\pos(320,50)}[hu] Positioned",
+    ]
+    assert (parsed[0].start, parsed[0].end) == (parsed[1].start, parsed[1].end)
+
+
 def test_scan_external_candidates_includes_configured_subfolder(tmp_path, monkeypatch):
     from app.config import settings
     from subtitles.tools.translate import provider_support

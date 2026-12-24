@@ -120,7 +120,21 @@ _RENDERERS = {"file": _render_file, "content": _render_content_production}
 @pytest.fixture(params=["file", "content"])
 def render(request, tmp_path):
     renderer = _RENDERERS[request.param]
-    return lambda srt, mods: renderer(srt, mods, tmp_path)
+
+    def _call(srt, mods):
+        return renderer(srt, mods, tmp_path)
+
+    _call.route = request.param
+    return _call
+
+
+def _with_route_alignment(lines, alignment, render):
+    """On the production content route (Subtitle.get_modified_content), leading
+    SSA positioning overrides survive SRT serialization (LavX/bazarr#1045). The
+    raw file route calls pysubs2's default to_string('srt'), which drops them."""
+    if lines is None or not lines or render.route != "content":
+        return lines
+    return [alignment + lines[0], *lines[1:]]
 
 
 KEEP_CUE = "3\n00:00:05,000 --> 00:00:06,000\nHallo.\n\n"
@@ -483,7 +497,20 @@ def test_unknown_markup_is_left_to_development(development_libs, tmp_path):
     current = _current_outputs(jobs, tmp_path)
     _assert_all_loaded(dev, jobs, "development")
     _assert_all_loaded(current, jobs, "current")
-    assert dev == current
+    # The frozen hi_reference snapshot predates LavX/bazarr#1049, where Common Fixes'
+    # CM_EN_lowercase_i capitalized literal <i>, </i>, and <i /> tags to <I>, </I>,
+    # and <I /> on the content route. Normalize only that known reference bug so the
+    # gate still proves every other byte matches, and assert current keeps lowercase.
+    italic_bug = re.compile(r"<(/?)I(\s*/?)>")
+    normalized_dev = []
+    for (_srt, mods), dev_pair, cur_pair in zip(jobs, dev, current):
+        if "common" in mods:
+            content_ref, file_ref = dev_pair
+            normalized_dev.append([italic_bug.sub(r"<\1i\2>", content_ref), file_ref])
+            assert not italic_bug.search(cur_pair[0]), cur_pair[0]
+        else:
+            normalized_dev.append(dev_pair)
+    assert normalized_dev == current
 
 
 # --- the tagged gate ----------------------------------------------------------
@@ -855,10 +882,11 @@ def test_positioning_is_kept_on_the_first_surviving_line(
 def test_default_srt_rendering_preserves_dialogue_without_alignment_override(
     dialogue, alignment, render
 ):
-    # The SRT writer omits SSA alignment by default. The mod only owns removal
-    # of the HI line, while serializers that support the override can retain it.
+    # Production SRT serialization (content route) preserves leading SSA alignment
+    # overrides on the first surviving line (LavX/bazarr#1045), while raw pysubs2
+    # to_string("srt") (file route) omits them by default.
     output = render(_pair_srt([alignment + "LAUGHING", dialogue]), ["remove_HI"])
-    assert _cue_text(output) == [dialogue]
+    assert _cue_text(output) == _with_route_alignment([dialogue], alignment, render)
 
 
 @pytest.mark.parametrize(
@@ -902,7 +930,7 @@ def test_aligned_multiline_cues_remove_only_supported_hi_content(
 ):
     srt = _pair_srt([r"{\an8}" + lines[0], *lines[1:]])
     output = render(srt, ["remove_HI"])
-    assert _cue_text(output) == expected
+    assert _cue_text(output) == _with_route_alignment(expected, r"{\an8}", render)
     assert "Hallo." in output
 
 
@@ -922,7 +950,7 @@ def test_aligned_multiline_hi_cannot_remove_separate_speech(lines, mods, render)
     else:
         expected = ["Please stay here."]
     output = render(_pair_srt([r"{\an8}" + lines[0], *lines[1:]]), mods)
-    assert _cue_text(output) == expected
+    assert _cue_text(output) == _with_route_alignment(expected, r"{\an8}", render)
     assert "Hallo." in output
 
 
@@ -986,7 +1014,9 @@ def test_aligned_lyrics_respect_visible_marker_boundaries(
     expected = [lines[i] for i in (kept_lines if keep_lyrics else default_lines)]
     mods = MODS[1] if keep_lyrics else MODS[0]
     output = render(_pair_srt([r"{\an8}" + lines[0], *lines[1:]]), mods)
-    assert _cue_text(output) == (expected or None)
+    assert _cue_text(output) == _with_route_alignment(
+        expected or None, r"{\an8}", render
+    )
     assert "Hallo." in output
 
 
@@ -1001,7 +1031,7 @@ def test_aligned_lyrics_do_not_join_separate_spans_over_dialogue(mods, render):
     ]
     expected = lines if mods == MODS[1] else ["Please stay here."]
     output = render(_pair_srt([r"{\an8}" + lines[0], *lines[1:]]), mods)
-    assert _cue_text(output) == expected
+    assert _cue_text(output) == _with_route_alignment(expected, r"{\an8}", render)
     assert "Hallo." in output
 
 
@@ -1012,7 +1042,7 @@ def test_alignment_and_inline_styles_cannot_turn_a_keypad_key_into_a_lyric(
 ):
     lines = [f"{key} To repeat this menu,", f"press <i>{key}</i>"]
     output = render(_pair_srt([r"{\an8}" + lines[0], lines[1]]), mods)
-    assert _cue_text(output) == lines
+    assert _cue_text(output) == _with_route_alignment(lines, r"{\an8}", render)
     assert "Hallo." in output
 
 
@@ -1025,7 +1055,7 @@ def test_legacy_marks_cannot_enclose_dialogue_across_a_styled_lyric_line(mods, r
     ]
     expected = lines if mods == MODS[1] else [lines[0], lines[2]]
     output = render(_pair_srt([r"{\an8}" + lines[0], *lines[1:]]), mods)
-    assert _cue_text(output) == expected
+    assert _cue_text(output) == _with_route_alignment(expected, r"{\an8}", render)
     assert "Hallo." in output
 
 
@@ -1051,7 +1081,8 @@ def test_standalone_legacy_mark_breaks_an_aligned_lyric_span(
     output = render(_pair_srt([r"{\an8}" + first, middle, last]), mods)
     lines = _cue_text(output)
     assert lines is not None
-    assert lines[0] == first
+    expected_first = r"{\an8}" + first if render.route == "content" else first
+    assert lines[0] == expected_first
     assert lines[-1] == last
 
 
@@ -1359,6 +1390,10 @@ def test_subzero_redos_fixes_stay_linear_on_pathological_50k_inputs():
             lambda: common_procs["CM_spaces_in_numbers"].process(
                 "1 " + " " * 50000 + "a"
             ),
+        ),
+        (
+            "CM_EN_lowercase_i",
+            lambda: common_procs["CM_EN_lowercase_i"].process("<a" * 25000),
         ),
         (
             "CM_RTL_reverse",

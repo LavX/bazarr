@@ -8,6 +8,7 @@ from media_servers.events import publication_callback
 
 from retry.api import retry
 from app.config import settings  # noqa: F401
+from ..core import subrip_cues
 from ..core.translator_utils import (
     load_translation_input,
     validate_source_translation_input,
@@ -185,10 +186,17 @@ class GoogleTranslatorService:
                 logger.debug(
                     f"BAZARR saving translated subtitles to {self.dest_srt_file}"  # noqa: G004
                 )
+                subrip = subs.format == "srt"
                 for i, line in enumerate(subs):
                     try:
                         if lines_list[i]:
-                            line.plaintext = lines_list[i]
+                            if subrip:
+                                if lines_list[i] != original_lines[i]:
+                                    line.text = subrip_cues.translated_cue_text(
+                                        line.text, lines_list[i].replace("\n", r"\N")
+                                    )
+                            else:
+                                line.plaintext = lines_list[i]
                         else:
                             # we assume that there was nothing to translate if Google returns None. ex.: "♪♪"
                             continue
@@ -207,7 +215,10 @@ class GoogleTranslatorService:
                     self.source, original_lines, (line.plaintext for line in subs)
                 )
                 try:
-                    subs.save(temporary)
+                    if subrip:
+                        subrip_cues.save_subrip(subs, temporary)
+                    else:
+                        subs.save(temporary)
                     add_translator_info(
                         temporary,
                         f"# Subtitles translated with Google Translate # ",  # noqa: F541
