@@ -231,8 +231,15 @@ def load_translation_input(translator, loader):
     automatic_source = source is not None and bool(
         getattr(translator, "expected_destination_versions", ())
     )
+    from_lang = getattr(translator, "from_lang", None)
     if source_tool is None and not automatic_source:
-        return loader(path, encoding="utf-8")
+        try:
+            return loader(path, encoding="utf-8")
+        except (UnicodeDecodeError, pysubs2.exceptions.FormatAutodetectionError):
+            with open(path, "rb") as handle:
+                raw = handle.read()
+            content, _ = decode_subtitle_bytes(raw, language=from_lang)
+            return pysubs2.SSAFile.from_file(StringIO(content, newline=None))
     try:
         if source_tool is not None:
             raw = source_tool.sidecar.read()
@@ -241,7 +248,7 @@ def load_translation_input(translator, loader):
                 path, runtime_versions[0].version, strict_metadata=True
             )
             validate_subtitle_versions(runtime_versions[:1], strict_metadata=True)
-        content, _ = decode_subtitle_bytes(raw)
+        content, _ = decode_subtitle_bytes(raw, language=from_lang)
         return pysubs2.SSAFile.from_file(StringIO(content, newline=None))
     except (OSError, SubtitleSourceChanged) as error:
         if source_tool is None and isinstance(error, OSError):
@@ -501,20 +508,22 @@ def create_process_result(
             return path
 
         score_type = "episode" if source.kind == "episode" else "movie"
-        score = int((settings.translator.default_score / 100) * MAX_SCORES[score_type])
+        score = round(
+            (settings.translator.default_score / 100) * MAX_SCORES[score_type]
+        )
     elif sports_context is not None:
         from sportarr.subtitles import reverse_path
 
         def prr(path):
             return reverse_path(sports_context, path)
 
-        score = int((settings.translator.default_score / 100) * MAX_SCORES["movie"])
+        score = round((settings.translator.default_score / 100) * MAX_SCORES["movie"])
     elif media_type == "episode":
         prr = path_mappings.path_replace_reverse
-        score = int((settings.translator.default_score / 100) * MAX_SCORES["episode"])
+        score = round((settings.translator.default_score / 100) * MAX_SCORES["episode"])
     else:
         prr = path_mappings.path_replace_reverse_movie
-        score = int((settings.translator.default_score / 100) * MAX_SCORES["movie"])
+        score = round((settings.translator.default_score / 100) * MAX_SCORES["movie"])
 
     return ProcessSubtitlesResult(
         message=message,

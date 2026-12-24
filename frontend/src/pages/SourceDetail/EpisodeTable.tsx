@@ -314,7 +314,9 @@ function resolveSubtitleScore(
   const base =
     record && [1, 2, 3, 8].includes(record.action)
       ? scoreInfoFromHistory(record)
-      : undefined;
+      : record && record.action === 6 && record.score
+        ? { score: record.score }
+        : undefined;
   const manual = manualScoreMap.get(key);
   if (manual?.score) return { ...base, score: manual.score };
   if (base) return base;

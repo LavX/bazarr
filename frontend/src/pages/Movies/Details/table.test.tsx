@@ -275,11 +275,40 @@ describe("score and provider of a subtitle file", () => {
     expect(await within(row).findByText("65%")).toBeInTheDocument();
   });
 
+  it("shows a translation's configured score without showing a provider", async () => {
+    const row = await rowFor([
+      record(6, 2, { score: "50.0%", provider: undefined }),
+      download,
+    ]);
+
+    expect(within(row).getByText("50.0%")).toBeInTheDocument();
+    expect(within(row).queryByText("81.0%")).not.toBeInTheDocument();
+    expect(within(row).queryByText("opensubtitles")).not.toBeInTheDocument();
+  });
+
+  it("shows a translation's zero score when recorded", async () => {
+    const row = await rowFor([
+      record(6, 2, { score: "0.0%", provider: undefined }),
+      download,
+    ]);
+
+    expect(within(row).getByText("0.0%")).toBeInTheDocument();
+    expect(within(row).queryByText("81.0%")).not.toBeInTheDocument();
+  });
+
   it("does not score a translation at the local score", async () => {
     withLocalScore(65);
     const row = await rowFor([record(6, 2, { score: undefined })]);
 
     await within(row).findByText("Test Movie.en.srt");
+    expect(within(row).queryByText("65%")).not.toBeInTheDocument();
+  });
+
+  it("shows a translation's own score instead of the local score", async () => {
+    withLocalScore(65);
+    const row = await rowFor([record(6, 2, { score: "50.0%" })]);
+
+    expect(await within(row).findByText("50.0%")).toBeInTheDocument();
     expect(within(row).queryByText("65%")).not.toBeInTheDocument();
   });
 

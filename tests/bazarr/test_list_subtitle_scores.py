@@ -279,7 +279,7 @@ def test_movies_scores_match_a_mapped_translation_of_the_same_file(
 
     result = _get_movies(movies, "/api/movies/movies?id[]=100&scores=1")
 
-    assert result["data"][0]["lowest_subtitle_score"] is None
+    assert result["data"][0]["lowest_subtitle_score"] == 50.0
 
 
 def test_movies_scores_match_windows_paths_under_different_roots(
@@ -289,7 +289,7 @@ def test_movies_scores_match_windows_paths_under_different_roots(
     # A Windows instance's paths, with the translation reversed through a
     # global mapping onto another drive. Windows names resolve
     # case-insensitively, so two roots and casings name the same file and the
-    # newer translation shadows the download's score.
+    # newer translation replaces the download's score with its own.
     _configure_mappings(
         monkeypatch,
         schema_session,
@@ -318,7 +318,7 @@ def test_movies_scores_match_windows_paths_under_different_roots(
 
     result = _get_movies(movies, "/api/movies/movies?id[]=100&scores=1")
 
-    assert result["data"][0]["lowest_subtitle_score"] is None
+    assert result["data"][0]["lowest_subtitle_score"] == 50.0
 
 
 def test_subtitle_file_name_splits_both_separator_styles():
@@ -361,7 +361,7 @@ def test_movies_scores_match_mixed_windows_and_linux_paths(schema_session, monke
 
     result = _get_movies(movies, "/api/movies/movies?id[]=100&scores=1")
 
-    assert result["data"][0]["lowest_subtitle_score"] is None
+    assert result["data"][0]["lowest_subtitle_score"] == 50.0
 
 
 def test_movies_case_distinct_unix_subtitles_stay_distinct(schema_session, monkeypatch):
@@ -417,7 +417,7 @@ def test_movies_scores_match_forward_slash_windows_paths(
 
     result = _get_movies(movies, "/api/movies/movies?id[]=100&scores=1")
 
-    assert result["data"][0]["lowest_subtitle_score"] is None
+    assert result["data"][0]["lowest_subtitle_score"] == 50.0
 
 
 def test_movies_ignores_history_for_deleted_subtitle_path(schema_session, monkeypatch):
@@ -782,15 +782,27 @@ def scored_media(request, monkeypatch, schema_session):
     return add, score, add_full_other_subtitle
 
 
-@pytest.mark.parametrize(
-    "action", [0, 4, 6], ids=["delete-then-reindex", "upload", "translation"]
-)
+@pytest.mark.parametrize("action", [0, 4], ids=["delete-then-reindex", "upload"])
 def test_latest_replacement_shadows_download_score(scored_media, action):
     add, score, _ = scored_media
     add(1, 1, 90, 100)
-    # Upload/translation can store a synthetic 100, but the detail page treats
-    # these replacements as having no provider-match score.
-    add(2, action, 100 if action in (4, 6) else None, 100 if action in (4, 6) else None)
+    # An upload stores a synthetic 100, but with local_subtitle_score at 0 it
+    # shadows the old download score without carrying a score of its own.
+    add(2, action, 100 if action == 4 else None, 100 if action == 4 else None)
+    assert score() is None
+
+
+def test_a_translation_shadows_an_older_download_with_its_own_score(scored_media):
+    add, score, _ = scored_media
+    add(1, 1, 90, 100)
+    add(2, 6, 50, 100)
+    assert score() == 50.0
+
+
+def test_an_unscored_translation_shadows_an_older_download(scored_media):
+    add, score, _ = scored_media
+    add(1, 1, 90, 100)
+    add(2, 6, None, None)
     assert score() is None
 
 
@@ -965,8 +977,8 @@ def test_translation_under_a_mapped_root_shadows_the_download(
         *item, instance_mapping=instance_mapping, global_mapping=global_mapping
     )
     add(1, 1, 90, item[1], item[0])
-    add(2, 6, 100, *translation)
-    assert score() is None
+    add(2, 6, 50, *translation)
+    assert score() == 50.0
 
 
 def test_translation_for_another_folder_under_a_mapped_root_does_not_shadow(
@@ -1227,9 +1239,9 @@ def test_translation_shadows_a_download_despite_a_later_record_under_its_root(
         global_mapping=[["/global", "/local"]],
     )
     add(1, 1, 40, "/instance/T.de.srt", "/instance/T.mkv")
-    add(2, 6, 100, "/global/T.de.srt", "/global/T.mkv")
+    add(2, 6, 50, "/global/T.de.srt", "/global/T.mkv")
     add(3, 1, 90, "/global/T.de.srt", "/global/T.mkv")
-    assert score() is None
+    assert score() == 50.0
 
 
 # --------------------------------------------------------------------------- #
@@ -1349,8 +1361,15 @@ def test_translation_is_unscored_even_with_the_local_score_set(
 ):
     add, score, _ = scored_media
     local_score(40)
-    add(1, 6, 100, 100)
+    add(1, 6, None, None)
     assert score() is None
+
+
+def test_translation_uses_its_own_score_not_local_score(scored_media, local_score):
+    add, score, _ = scored_media
+    local_score(40)
+    add(1, 6, 75, 100)
+    assert score() == 75.0
 
 
 def test_upload_counts_at_the_local_score_and_shadows_an_older_download(

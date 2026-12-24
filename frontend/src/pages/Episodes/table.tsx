@@ -225,7 +225,9 @@ const SubtitlesCell = React.memo(({ row }: { row: Row<Item.Episode> }) => {
       const base =
         record && [1, 2, 3, 8].includes(record.action)
           ? scoreInfoFromHistory(record)
-          : undefined;
+          : record && record.action === 6 && record.score
+            ? { score: record.score }
+            : undefined;
       // A pinned score replaces the one the file came with and keeps the rest.
       const manual = manualScoreMap.get(key);
       if (manual?.score) return { ...base, score: manual.score };

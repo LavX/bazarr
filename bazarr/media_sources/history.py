@@ -443,7 +443,9 @@ def history_log_source(
         provider=provider,
         ai_translated=ai_translated,
         score=score,
-        score_out_of=full if score or (ai_translated == 1 and score == 0) else None,
+        score_out_of=full
+        if score or (score == 0 and (ai_translated == 1 or action == 6))
+        else None,
         subs_id=str(result.subs_id) if result.subs_id is not None else None,
         subtitles_path=result.subs_path,
         published_file_version=published_file_version,

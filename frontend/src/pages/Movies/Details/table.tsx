@@ -885,12 +885,13 @@ const Table: FunctionComponent<Props> = ({
   }, [history]);
 
   // The score a file shows: that of the newest record that replaced the file
-  // or pinned a score on it (action 9). An upload takes the local score.
+  // or pinned a score on it (action 9). Translations show their configured
+  // score when recorded; an upload takes the local score.
   const fileScoreMap = useMemo(() => {
     const map = new Map<string, string | undefined>();
     newestFirst(history).forEach((h) => {
       if (!h.subtitles_path || map.has(h.subtitles_path)) return;
-      if (h.action === 9 || [1, 2, 3, 8].includes(h.action)) {
+      if (h.action === 9 || [1, 2, 3, 6, 8].includes(h.action)) {
         map.set(h.subtitles_path, h.score || undefined);
       } else if (h.action === 4) {
         map.set(
