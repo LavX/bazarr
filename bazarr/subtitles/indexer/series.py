@@ -739,15 +739,13 @@ def list_missing_subtitles(no=None, epno=None, arr_instance_id=None, cancel=None
                 # make the missing languages list looks like expected
                 missing_subtitles_output_list = []
                 for item in missing_subtitles_list:
-                    if is_search_given_up(
-                        item["language"], episode_subtitles.failedAttempts
-                    ):
-                        continue
                     lang = item["language"]
                     if item["forced"] == "True":
                         lang += ":forced"
                     elif item["hi"] == "True":
                         lang += ":hi"
+                    if is_search_given_up(lang, episode_subtitles.failedAttempts):
+                        continue
                     missing_subtitles_output_list.append(lang)
 
                 missing_subtitles_text = str(missing_subtitles_output_list)
