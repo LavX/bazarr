@@ -619,6 +619,9 @@ def ai_harness_spec(
         "index_digest": index_digest,
         "port": 8195,
         "env": {
+            # Managed containers run on a private Docker bridge reachable only
+            # through FrontRuntime, so bind all container interfaces explicitly.
+            "HARNESS_HOST": "0.0.0.0",
             "HARNESS_PORT": "8195",
             "DISABLE_AUTOUPDATER": "1",
             "OPENCODE_DISABLE_AUTOUPDATE": "1",

@@ -20,6 +20,7 @@ Standard library only.
 from __future__ import annotations
 
 import argparse
+import ast
 import hashlib
 import io
 import json
@@ -51,13 +52,30 @@ def tree_hashes(base: Path) -> dict[str, str]:
 
 
 def read_version(source_package: Path) -> str:
-    namespace: dict[str, object] = {}
-    for line in (
-        (source_package / "__init__.py").read_text(encoding="utf-8").splitlines()
-    ):
-        if line.startswith("__version__"):
-            exec(line, namespace)  # a literal assignment in our own file
-    return str(namespace["__version__"])
+    init_path = source_package / "__init__.py"
+    tree = ast.parse(init_path.read_text(encoding="utf-8"), filename=str(init_path))
+    for node in tree.body:
+        value_node = None
+        if isinstance(node, ast.Assign):
+            if any(
+                isinstance(target, ast.Name) and target.id == "__version__"
+                for target in node.targets
+            ):
+                value_node = node.value
+        elif (
+            isinstance(node, ast.AnnAssign)
+            and isinstance(node.target, ast.Name)
+            and node.target.id == "__version__"
+        ):
+            value_node = node.value
+        if value_node is not None:
+            value = ast.literal_eval(value_node)
+            if not isinstance(value, str) or not value:
+                raise ValueError(
+                    f"__version__ in {init_path} must be a non-empty string literal"
+                )
+            return value
+    raise KeyError("__version__")
 
 
 def _git(source: Path, *args: str) -> str | None:

@@ -14,6 +14,7 @@ import fcntl
 import hmac
 import http.server
 import inspect
+import ipaddress
 import json
 import logging
 import os
@@ -1954,12 +1955,47 @@ class HarnessHandler(http.server.BaseHTTPRequestHandler):
     do_GET = do_POST = do_DELETE = do_HEAD = _dispatch
 
 
+def _is_loopback_host(host: str) -> bool:
+    normalized = host.strip().lower().strip("[]")
+    if normalized == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(normalized).is_loopback
+    except ValueError:
+        return False
+
+
+def _resolve_bind_host(env: Mapping[str, str] | None = None) -> str:
+    """Resolve the bind host safely for both standalone and managed OCI modes.
+
+    When HARNESS_HOST is explicitly set, honor it (and warn if binding a
+    non-loopback address without HARNESS_BEARER_TOKEN, which is only safe on an
+    isolated internal Docker network behind an authenticating front). When
+    HARNESS_HOST is unset, default to 0.0.0.0 if HARNESS_BEARER_TOKEN is set
+    and 127.0.0.1 otherwise so standalone deployments do not bind all
+    interfaces without authentication.
+    """
+    source = os.environ if env is None else env
+    explicit = (source.get("HARNESS_HOST") or "").strip()
+    has_token = bool((source.get("HARNESS_BEARER_TOKEN") or "").strip())
+    if explicit:
+        if not has_token and not _is_loopback_host(explicit):
+            logger.warning(
+                "HARNESS_BEARER_TOKEN is unset while binding to %s; "
+                "only expose unauthenticated harness instances on an isolated "
+                "internal network behind an authenticating front.",
+                explicit,
+            )
+        return explicit
+    return "0.0.0.0" if has_token else "127.0.0.1"
+
+
 def main() -> int:
     logging.basicConfig(
         level=os.environ.get("LOG_LEVEL", "WARNING").upper(),
         format="%(levelname)s %(message)s",
     )
-    host = os.environ.get("HARNESS_HOST") or "0.0.0.0"
+    host = _resolve_bind_host()
     port = int(os.environ.get("HARNESS_PORT") or "8195")
     state = HarnessState()
     server = HarnessServer((host, port), state)

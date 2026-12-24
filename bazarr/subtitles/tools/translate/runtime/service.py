@@ -216,7 +216,7 @@ def _resolve_optional_context_prompt(
     try:
         from provider_hub.host_ops import HostCallError, host_plugins_call
     except Exception:
-        logger.debug(
+        logger.warning(
             "Optional context_memory.v1 lookup skipped during translation",
             exc_info=True,
         )
@@ -280,14 +280,16 @@ def _resolve_optional_context_prompt(
     except HostCallError as exc:
         if getattr(exc, "code", "") == "cancelled":
             raise JobCancelled("Cancelled", job_id=job_id) from exc
-        logger.debug(
-            "Optional context_memory.v1 lookup skipped during translation",
+        logger.warning(
+            "Optional context_memory.v1 lookup failed during translation (code=%s): %s",
+            getattr(exc, "code", ""),
+            exc,
             exc_info=True,
         )
         return None
     except Exception:
-        logger.debug(
-            "Optional context_memory.v1 lookup skipped during translation",
+        logger.warning(
+            "Optional context_memory.v1 lookup failed during translation",
             exc_info=True,
         )
         return None

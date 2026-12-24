@@ -44,9 +44,17 @@ HUB_ADD_SOURCE = "add-source"
 HUB_DEV_REF = "dev-ref"
 HUB_INSTALL = "install"
 HUB_UPLOAD = "upload"
+HUB_UNINSTALL = "uninstall"
 HUB_UPDATE = "update"
 
-HUB_GATED_ACTIONS = [HUB_ADD_SOURCE, HUB_DEV_REF, HUB_INSTALL, HUB_UPLOAD, HUB_UPDATE]
+HUB_GATED_ACTIONS = [
+    HUB_ADD_SOURCE,
+    HUB_DEV_REF,
+    HUB_INSTALL,
+    HUB_UPLOAD,
+    HUB_UNINSTALL,
+    HUB_UPDATE,
+]
 
 GATED_SETTINGS_SAVES = [
     {"settings-general-postprocessing_cmd": "/bin/touch /tmp/confirmed"},
@@ -55,6 +63,8 @@ GATED_SETTINGS_SAVES = [
     {"settings-auth-username": "someone-else"},
     {"settings-auth-password": "a-new-password"},
     {"settings-general-trusted_proxy": "10.9.9.9"},
+    {"settings-general-provider_hub_sandbox": "false"},
+    {"settings-cors-enabled": "true"},
 ]
 
 GATED_SETTINGS_SAVE_CASES = [
@@ -162,6 +172,12 @@ def _hub_action(client, name, auth=None):
         return client.post(
             "/api/provider-hub/installations/local",
             data={"file": (io.BytesIO(b"a package"), "plugin.zip")},
+            headers=_api_headers(),
+            auth=auth,
+        )
+    if name == HUB_UNINSTALL:
+        return client.delete(
+            "/api/provider-hub/installations/some-provider",
             headers=_api_headers(),
             auth=auth,
         )
@@ -304,6 +320,13 @@ def hub_calls(monkeypatch, tmp_path):
             "provider_id": provider_id,
             "name": "Some Provider",
         },
+    )
+    monkeypatch.setattr(
+        hub_jobs,
+        "queue_uninstall",
+        lambda provider_id, name: (
+            calls.append((HUB_UNINSTALL, provider_id)) or "job-uninstall"
+        ),
     )
     monkeypatch.setattr(
         hub_jobs,

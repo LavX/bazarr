@@ -1507,3 +1507,45 @@ def test_the_quote_scan_stays_linear_over_a_long_run_of_backslashes(
 
     # Eight times the run takes about eight times as long, far from its square (64).
     assert large_cost < max(small_cost, 0.002) * 40
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        (
+            "POST http://127.0.0.1:8080/l/" + "A" * 43 + "/v1 failed",
+            "POST http://127.0.0.1:8080/l/***/v1 failed",
+        ),
+        (
+            "GET http://127.0.0.1:8080/l/" + "B" * 43 + "/v1/models",
+            "GET http://127.0.0.1:8080/l/***/v1/models",
+        ),
+        (
+            "GET http://127.0.0.1:8080/l/" + "C" * 43 + "/health",
+            "GET http://127.0.0.1:8080/l/***/health",
+        ),
+        (
+            "POST http://127.0.0.1:8080/l/" + "D" * 43 + "/auth/claude/sync",
+            "POST http://127.0.0.1:8080/l/***/auth/claude/sync",
+        ),
+        (
+            "GET http://127.0.0.1:8080/l/" + "E" * 43 + "/models/claude?foo=1",
+            "GET http://127.0.0.1:8080/l/***/models/claude?foo=1",
+        ),
+        (
+            "lease prefix http://127.0.0.1:8080/l/" + "F" * 43,
+            "lease prefix http://127.0.0.1:8080/l/***",
+        ),
+        (
+            "http://127.0.0.1:8080/l/short/health",
+            "http://127.0.0.1:8080/l/short/health",
+        ),
+        (
+            "http://127.0.0.1:8080/l/" + "G" * 129 + "/health",
+            "http://127.0.0.1:8080/l/" + "G" * 129 + "/health",
+        ),
+    ],
+)
+def test_lease_url_pattern_scrubs_all_subpaths(scrub_registry, text, expected):
+    scrub_registry([])
+    assert scrub_text(text) == expected

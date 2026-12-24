@@ -8,6 +8,7 @@ import urllib.parse
 import requests
 import json
 import hashlib
+import hmac
 import stat
 
 from whichcraft import which
@@ -256,6 +257,19 @@ def get_binary(name):
             os.makedirs(exe_dir, exist_ok=True)
             logging.debug(f"BAZARR downloading {name} from {binary['url']}")  # noqa: G004
             r = _download_trusted_binary(binary["url"])
+            expected_checksum = str(binary.get("checksum") or "").strip().lower()
+            actual_checksum = (
+                hashlib.md5(r.content, usedforsecurity=False)
+                .hexdigest()
+                .lower()  # NOSONAR
+            )
+            if not expected_checksum or not hmac.compare_digest(
+                actual_checksum, expected_checksum
+            ):
+                raise ValueError(
+                    f"Checksum mismatch for downloaded binary {name}: "
+                    f"expected {expected_checksum or '<missing>'}, got {actual_checksum}"
+                )
             logging.debug(f"BAZARR saving {name} to {exe_dir}")  # noqa: G004
             with open(exe, "wb") as f:
                 f.write(r.content)
