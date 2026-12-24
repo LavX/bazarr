@@ -114,7 +114,7 @@ def is_search_given_up(desired_language, attempt_string):
     Requires at least two recorded attempts; compares the timespan between the first
     and last attempt against the configured adaptive_searching_max_age threshold.
 
-    @param desired_language: 2 letter language code to check
+    @param desired_language: language code to check (including optional :hi or :forced suffix)
     @type desired_language: str
     @param attempt_string: string representation of a list of lists from database column failedAttempts
     @type attempt_string: str
@@ -130,10 +130,13 @@ def is_search_given_up(desired_language, attempt_string):
         attempts = ast.literal_eval(attempt_string)
         if type(attempts) is not list:
             raise ValueError
-    except ValueError:
+    except (ValueError, SyntaxError):
         return False
 
-    matching_attempts = sorted([x for x in attempts if x[0] == desired_language], key=lambda x: x[1])
+    matching_attempts = sorted(
+        [x for x in attempts if isinstance(x, (list, tuple)) and len(x) >= 2 and x[0] == desired_language],
+        key=lambda x: x[1],
+    )
 
     if len(matching_attempts) < 2:
         return False

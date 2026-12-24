@@ -321,11 +321,13 @@ def _missing(profile_id, subtitles, audio_language, failed_attempts, *, profile=
             not audio_allowed(item)
             or excluded(item)
             or key(item) in actual
-            or is_search_given_up(item["language"], failed_attempts or "[]")
         ):
             continue
         base, forced, hi = key(item)
-        missing.append(base + (":forced" if forced else ":hi" if hi else ""))
+        lang = base + (":forced" if forced else ":hi" if hi else "")
+        if is_search_given_up(lang, failed_attempts or "[]"):
+            continue
+        missing.append(lang)
     return missing
 
 
