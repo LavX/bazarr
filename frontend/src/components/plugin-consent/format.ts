@@ -23,6 +23,7 @@ export function formatDollars(amount: number): string {
 const PERMISSION_LABELS: Record<string, string> = {
   network: "Network access",
   media_read: "Read your media folders",
+  media_write: "Modify or replace media files in the target media folder",
   data_dir: "Keep its own data folder",
   binaries: "Run programs it ships",
   docker: "Docker access",

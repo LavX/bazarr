@@ -1310,6 +1310,16 @@ def field_grants(
     return read_files, execute_files
 
 
+def manifest_has_permission(
+    manifest: Mapping[str, Any] | None, permission: str
+) -> bool:
+    """Return True when ``manifest`` explicitly declares ``permission``."""
+    if not isinstance(manifest, Mapping):
+        return False
+    perms = manifest.get("permissions")
+    return isinstance(perms, (list, tuple)) and permission in perms
+
+
 def worker_spec(
     resolved: ResolvedWorker,
     data: Path,
@@ -1317,6 +1327,7 @@ def worker_spec(
     ports: frozenset[int],
     *,
     video_path: str | os.PathLike[str] | None = None,
+    allow_media_write: bool = False,
     extra_read_files: Iterable[str | os.PathLike[str]] = (),
     extra_execute_files: Iterable[str | os.PathLike[str]] = (),
     companion_names: Mapping[str, tuple[str, ...]] | None = None,
@@ -1368,13 +1379,6 @@ def worker_spec(
         provider_tree_grants([*program_folders(), *binary_folders()], shields)
     )
 
-    read_files: list[str | os.PathLike[str]] = []
-    if video_path is not None and str(video_path).strip():
-        vpath = Path(os.fspath(video_path))
-        if vpath.is_file():
-            read_files.append(vpath)
-    read_files.extend(item for item in extra_read_files if str(item).strip())
-
     protected: list[Path] = [
         config_dir / "config",
         config_dir / "db",
@@ -1390,13 +1394,95 @@ def worker_spec(
     if legacy is not None:
         protected.append(legacy)
     hub_dir = provider_hub_dir()
-    writable_roots = (
+
+    media_write_dir: Path | None = None
+    media_write_lexical_dir: str | None = None
+    if (
+        allow_media_write
+        and manifest_has_permission(resolved.manifest, "media_write")
+        and video_path is not None
+        and str(video_path).strip()
+    ):
+        raw_vpath = os.fspath(video_path)
+        if (
+            "\x00" in raw_vpath
+            or not os.path.isabs(raw_vpath)
+            or ".." in re.split(r"[\\/]", raw_vpath)
+        ):
+            raise PluginHostError(
+                "Refusing media_write on invalid video path.",
+                code="denied",
+                status_code=403,
+            )
+        vpath = Path(raw_vpath)
+        try:
+            vst = os.lstat(vpath)
+        except OSError as exc:
+            raise PluginHostError(
+                f"Target video file does not exist: {vpath}",
+                code="not_found",
+                status_code=404,
+            ) from exc
+        if stat.S_ISLNK(vst.st_mode) or not stat.S_ISREG(vst.st_mode):
+            raise PluginHostError(
+                f"Refusing media_write on symlinked or non-regular video path: {vpath}",
+                code="denied",
+                status_code=403,
+            )
+        media_write_lexical_dir = os.path.normpath(
+            os.path.abspath(os.fspath(vpath.parent))
+        )
+        candidate_dir = Path(os.path.realpath(media_write_lexical_dir))
+        if not candidate_dir.is_dir() or os.fspath(candidate_dir) == "/":
+            raise PluginHostError(
+                "Refusing media_write on invalid target media directory.",
+                code="denied",
+                status_code=403,
+            )
+        disallowed_write_roots = [config_dir, hub_dir, *protected, data, temp]
+        if _is_path_inside(candidate_dir, disallowed_write_roots) or any(
+            _is_path_inside(root, (candidate_dir,)) for root in disallowed_write_roots
+        ):
+            raise PluginHostError(
+                "Refusing media_write on protected host directory.",
+                code="denied",
+                status_code=403,
+            )
+        media_write_dir = candidate_dir
+
+    read_files: list[str | os.PathLike[str]] = []
+    if media_write_dir is None:
+        if video_path is not None and str(video_path).strip():
+            vpath = Path(os.fspath(video_path))
+            if vpath.is_file():
+                read_files.append(vpath)
+        read_files.extend(item for item in extra_read_files if str(item).strip())
+    else:
+        for item in extra_read_files:
+            if not str(item).strip():
+                continue
+            if _is_path_inside(item, (media_write_dir,)):
+                continue
+            read_files.append(item)
+
+    writable_roots_list = [
         os.path.normpath(os.path.abspath(os.fspath(data))),
         os.path.normpath(os.path.abspath(os.fspath(temp))),
         os.path.realpath(os.fspath(data)),
         os.path.realpath(os.fspath(temp)),
-    )
+    ]
+    read_write_paths: list[Path] = [data, temp]
     disallowed_exec_roots = [config_dir, hub_dir, *protected, data, temp]
+    if media_write_dir is not None:
+        read_write_paths.append(media_write_dir)
+        disallowed_exec_roots.append(media_write_dir)
+        writable_roots_list.extend(
+            [
+                media_write_lexical_dir or os.fspath(media_write_dir),
+                os.fspath(media_write_dir),
+            ]
+        )
+    writable_roots = tuple(writable_roots_list)
     allowed_exec_roots = [managed_binaries]
 
     def can_grant(candidate: Path) -> str | None:
@@ -1448,7 +1534,7 @@ def worker_spec(
     policy = SandboxPolicy.for_interpreter(
         resolved.interpreter,
         read_only=extra_ro,
-        read_write=[data, temp],
+        read_write=read_write_paths,
         read_files=read_files,
         execute_files=execute_files,
         connect_ports=ports,
@@ -1566,6 +1652,8 @@ def call_plugin(
     apply_grants: bool = True,
     skip_op_lock: bool = False,
     allow_video_path_from_params: bool = True,
+    allow_media_write: bool = False,
+    extra_read_files: Iterable[str | os.PathLike[str]] = (),
     host_calls: Mapping[str, Callable[..., Any]] | None = None,
     job_id: int | None = None,
     spillover_io: bool = False,
@@ -1584,10 +1672,16 @@ def call_plugin(
     )
     run_dir, data_dir = plugin_dirs(plugin_id)
     cfg = _call_config(params)
+    host_supplied_video_path = video_path
     if video_path is None and allow_video_path_from_params:
         request = params.get("request")
         if isinstance(request, Mapping) and request.get("video_path"):
             video_path = str(request["video_path"])
+    grant_media_write = bool(
+        allow_media_write
+        and not allow_video_path_from_params
+        and host_supplied_video_path is not None
+    )
     ports = call_ports(network=network, endpoint_hints=[endpoint_hint])
 
     lock = op_lock(plugin_id) if heavy and not skip_op_lock else None
@@ -1614,7 +1708,9 @@ def call_plugin(
                 if allow_disabled
                 else require_worker(plugin_id)
             )
-        read_files: list[Path] = []
+        read_files: list[Path] = [
+            Path(os.fspath(item)) for item in extra_read_files if str(item).strip()
+        ]
         execute_files: list[Path] = []
         companions: dict[str, tuple[str, ...]] = {}
         if apply_grants and cfg is not None:
@@ -1623,12 +1719,18 @@ def call_plugin(
             except PluginHostError:
                 ctx = None
             if ctx is not None:
-                read_files, execute_files = field_grants(ctx, cfg, data_dir)
+                granted_reads, execute_files = field_grants(ctx, cfg, data_dir)
+                read_files.extend(granted_reads)
                 for spec in ctx.page.fields.values():
                     if spec.grant == "executable":
                         value = str(cfg.get(spec.key) or "").strip()
                         if value:
                             companions[value] = spec.companion_names
+
+        effective_media_write = bool(
+            grant_media_write
+            and manifest_has_permission(resolved.manifest, "media_write")
+        )
 
         temp_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
         call_cancel_event = threading.Event()
@@ -1684,6 +1786,7 @@ def call_plugin(
                 temp_dir,
                 ports,
                 video_path=video_path,
+                allow_media_write=effective_media_write,
                 extra_read_files=read_files,
                 extra_execute_files=execute_files,
                 companion_names=companions,

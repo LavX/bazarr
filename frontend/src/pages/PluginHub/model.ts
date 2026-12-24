@@ -68,7 +68,7 @@ export function providerPermissionMark(
   providers: ProviderSandboxFacts | null | undefined,
 ): PluginPermissionMark {
   if (
-    (name === "media_read" || name === "data_dir") &&
+    (name === "media_read" || name === "media_write" || name === "data_dir") &&
     providers?.enabled !== false &&
     providers?.state === "enforced"
   ) {
@@ -176,7 +176,7 @@ function usesWorkerSandbox(
 
 /**
  * Whether this host holds a plugin to a permission. The same rule the server applies to the
- * consent summary: only the network and the two folder permissions can be enforced on Python
+ * consent summary: only the network and the folder permissions can be enforced on Python
  * plugin workers, and only while workers actually run sandboxed. Managed OCI containers and native
  * archive daemons do not run inside the Landlock worker sandbox.
  */
@@ -191,7 +191,7 @@ export function permissionMark(
   if (name === "network") {
     return sandbox.network === "enforced" ? "enforced" : "declared";
   }
-  if (name === "media_read" || name === "data_dir") {
+  if (name === "media_read" || name === "media_write" || name === "data_dir") {
     return sandbox.filesystem === "enforced" ? "enforced" : "declared";
   }
   return "declared";
