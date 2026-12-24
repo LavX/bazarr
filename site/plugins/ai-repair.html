@@ -161,81 +161,18 @@
         </picture>
       </figure>
 
-      <h2 id="benchmarks">Benchmarks: 3-Column Whisper vs AI Repair vs Context Memory</h2>
-      <p>Full unmodified 51m 07s episode of <em>Altered Carbon (2018) S01E03</em> (<strong>644 cues</strong>, English) transcribed fresh with <a href="whisper.html">WhisperAI</a> and repaired with <code>z-ai/glm-5.3-flash</code> using zero hand-seeded entries (29 cast entities and 13 glossary rules populated automatically from <a href="context-sources.html">External Context Sources</a>).</p>
+      <h2 id="benchmarks">Benchmarks</h2>
+      <p>Across 10 diverse full titles (5,720 cues, 7 source languages), AI Subtitle Repair paired with Per-Title Context Memory recovered canonical character, franchise, and team spellings (such as <code>Bancroft</code>, <code>Kovacs</code>, <code>Laurens</code>, <code>Niander Wallace</code>, <code>Sisi</code>, and <code>San Jose Sharks</code>) that bare Whisper and unguided repair left mangled.</p>
 
-      <div class="table-wrap">
-        <table class="bench-table">
-          <thead>
-            <tr>
-              <th>Metric</th>
-              <th>Col 1: Bare Whisper</th>
-              <th>Col 2: AI Repair (No CM)</th>
-              <th>Col 3: AI Repair (With CM)</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr><td><strong>Wall-Clock / LLM Time</strong></td><td>67.05s</td><td>92.55s (21.9s LLM)</td><td>181.13s (110.5s LLM)</td></tr>
-            <tr><td><strong>OpenRouter Cost</strong></td><td>$0</td><td>$0.0090 (52,799 in tok)</td><td>$0.0236 (128,675 in tok)</td></tr>
-            <tr><td><strong>Cues Changed vs Col 1</strong></td><td>baseline (644 cues)</td><td>146 / 644</td><td>164 / 644 (123 differ vs Col 2)</td></tr>
-            <tr><td><strong><code>Kovacs</code> (exact spelling)</strong></td><td class="bad">0 (<code>Kovech</code> / <code>Kobats</code> / <code>Kovich</code>)</td><td>2</td><td class="good">6 (fixed <code>Kobats</code>, <code>Kovech</code>, <code>Kovac</code>, <code>Mr. Govage</code>, <code>Kovich</code>)</td></tr>
-            <tr><td><strong><code>Laurens</code> (vs ASR <code>Lawrence</code>)</strong></td><td class="bad">0 / 4</td><td class="bad">0 / 4</td><td class="good">4 / 4 (100%)</td></tr>
-            <tr><td><strong><code>Bancroft</code></strong></td><td>7 (<code>Beckroff</code>, <code>bankros</code>)</td><td>9 (turned <code>bankros</code> into <code>bank, Ross</code>)</td><td class="good">11 (fixed <code>Beckroff</code> and <code>the Bancrofts'</code>)</td></tr>
-            <tr><td><strong><code>Konrad Harlan</code></strong></td><td class="bad">0 (<code>Conrad Harlan</code>)</td><td class="bad">0 (<code>Conrad Harlan</code>)</td><td class="good">1 (<code>Konrad Harlan</code>)</td></tr>
-            <tr><td><strong><code>Envoy</code> (capitalized)</strong></td><td class="bad">0 (<code>envoy</code> / <code>envol</code>)</td><td class="bad">0 (<code>envoy</code>)</td><td class="good">2 (<code>Envoy</code>)</td></tr>
-            <tr><td><strong><code>Miriam</code></strong></td><td>3</td><td>3</td><td class="good">5</td></tr>
-          </tbody>
-        </table>
-      </div>
-
-      <h3 id="cue-diffs">Cue-by-Cue ASR Repair Diffs (Altered Carbon S01E03)</h3>
-      <div class="table-wrap">
-        <table class="bench-table">
-          <thead>
-            <tr><th>Cue</th><th>Col 1: Bare Whisper</th><th>Col 2: AI Repair (No CM)</th><th>Col 3: AI Repair (With CM)</th></tr>
-          </thead>
-          <tbody>
-            <tr><td><strong>#65</strong> <code>00:04:56</code></td><td class="bad">Beckroff. I believe he's smart enough...</td><td class="bad">Beckroff. I believe he's smart enough...</td><td class="good">Bancroft. I believe he's smart enough...</td></tr>
-            <tr><td><strong>#203</strong> <code>00:12:58</code></td><td class="bad">Jesse Kobats.</td><td class="bad">Jesse Kobats.</td><td class="good">Kovacs.</td></tr>
-            <tr><td><strong>#279</strong> <code>00:19:10</code></td><td class="bad">go to a bankros with you to a party.</td><td class="bad">go to a bank, Ross, with you to a party.</td><td class="good">go to the Bancrofts' with you to a party.</td></tr>
-            <tr><td><strong>#297</strong> <code>00:21:01</code></td><td class="bad">Lawrence asked everyone...</td><td class="bad">Lawrence asked everyone...</td><td class="good">Laurens asked everyone...</td></tr>
-            <tr><td><strong>#315</strong> <code>00:22:30</code></td><td class="bad">Son of a bitch, Kovech is here.</td><td class="bad">Son of a bitch, Kovech is here.</td><td class="good">Son of a bitch, Kovacs is here.</td></tr>
-            <tr><td><strong>#395</strong> <code>00:26:58</code></td><td class="bad">Mr. Govage, haven't you heard?</td><td>Mr. Kovac, haven't you heard?</td><td class="good">Mr. Kovacs, haven't you heard?</td></tr>
-            <tr><td><strong>#464</strong> <code>00:32:34</code></td><td class="bad">Kovich. Well, since we just met...</td><td class="bad">Kovich. Well, since we just met...</td><td class="good">Kovacs. Well, since we just met...</td></tr>
-            <tr><td><strong>#491</strong> <code>00:34:05</code></td><td class="bad">belong to Conrad Harlan.</td><td class="bad">belonging to Conrad Harlan.</td><td class="good">belonged to Konrad Harlan.</td></tr>
-            <tr><td><strong>#556</strong> <code>00:40:25</code></td><td class="bad">There's no paperwork on the envol.</td><td>There's no paperwork on the envoy.</td><td class="good">There's no paperwork on the Envoy.</td></tr>
-          </tbody>
-        </table>
-      </div>
-
-      <h3 id="ten-title-matrix">10-Title Stage 2 Edit and Speed Matrix (With Context Memory)</h3>
-      <p>Across 10 diverse titles (5,720 cues, 7 source languages), AI Subtitle Repair with Context Memory delivered high-precision edits at roughly <strong>1.59s/batch</strong> on fast models:</p>
-
-      <div class="table-wrap">
-        <table class="bench-table">
-          <thead>
-            <tr>
-              <th>Title</th>
-              <th>Source</th>
-              <th class="num">Cues</th>
-              <th class="num">DeepSeek V4.1<br>Time (Edits)</th>
-              <th class="num">GLM 5.3 Flash<br>Time (Edits)</th>
-              <th>Notable Context-Driven Fixes</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr><td>2036: Nexus Dawn</td><td><code>en</code></td><td class="num">73</td><td class="num">18.1s (18)</td><td class="num good">10.0s (18)</td><td><code>Neandelwalla &rarr; Niander Wallace</code>, <code>Nexus-9</code></td></tr>
-            <tr><td>Coherence (2013)</td><td><code>en</code></td><td class="num">1,571</td><td class="num">116.3s (604)</td><td class="num good">48.1s (502)</td><td><code>Lori 16 &rarr; 0</code>, <code>Laurie 4 &rarr; 22</code>, <code>Hugh 19 &rarr; 28</code></td></tr>
-            <tr><td>Szabadság - Különjárat</td><td><code>hu</code></td><td class="num">562</td><td class="num">148.4s (272)</td><td class="num">110.3s (282)</td><td>Preserved <code>Major Pacek</code>, <code>Halmai</code>, <code>Banovich</code>, <code>Zsuzsa</code></td></tr>
-            <tr><td>Bluey S01E01</td><td><code>en</code></td><td class="num">78</td><td class="num good">20.1s (24)</td><td class="num">28.1s (35)</td><td><code>Bluey 2 &rarr; 6</code>, <code>xylophone 3 &rarr; 6</code>, <code>bongos 0 &rarr; 7</code></td></tr>
-            <tr><td>Cyberpunk: Edgerunners</td><td><code>ja</code></td><td class="num">262</td><td class="num good">34.1s (80)</td><td class="num">124.4s (78)</td><td>Recovered <code>MaxTac</code>, <code>Sandevistan</code>, <code>ripperdoc</code></td></tr>
-            <tr><td>Bargain S01E01</td><td><code>ko</code></td><td class="num">303</td><td class="num">40.1s (72)</td><td class="num good">32.1s (62)</td><td>Locked <code>Joo-young 9/9</code> and domain terms</td></tr>
-            <tr><td>Money Heist S01E01</td><td><code>es</code></td><td class="num">495</td><td class="num">68.2s (188)</td><td class="num good">26.1s (177)</td><td>Fixed <code>Moscú</code> and <code>Fábrica Nacional</code></td></tr>
-            <tr><td>The Empress S01E01</td><td><code>de</code></td><td class="num">562</td><td class="num">64.2s (177)</td><td class="num">62.2s (184)</td><td><code>Sisi 0 &rarr; 10</code> (<code>Sissy/Sissi/Cissé &rarr; 0</code>), <code>Habsburg</code></td></tr>
-            <tr><td>Lupin S01E01</td><td><code>fr</code></td><td class="num">482</td><td class="num">90.3s (263)</td><td class="num good">46.1s (246)</td><td><code>Pelligrine &rarr; Pellegrini</code>, <code>Babaka &rarr; Babakar</code>, preserved <code>Kruger</code></td></tr>
-            <tr><td>NHL 2026: Sharks vs Wild</td><td><code>hu</code></td><td class="num">1,332</td><td class="num good">359.0s (764, 100%)</td><td class="num bad">1012.8s (895, partial)</td><td><code>San Jose 6 &rarr; 29</code>, <code>Minnesota 10 &rarr; 43</code>, <code>Sharks 28 &rarr; 63</code></td></tr>
-          </tbody>
-        </table>
+      <div class="crosslinks">
+        <a class="crosslink-card" href="benchmarks.html#whisper-and-repair">
+          <strong>3-Column Whisper vs AI Repair Diffs</strong>
+          <span>Full Altered Carbon S01E03 comparison showing Bare Whisper, AI Repair (No CM), and AI Repair (With CM) cue by cue.</span>
+        </a>
+        <a class="crosslink-card" href="benchmarks.html#ten-title-matrix">
+          <strong>10-Title Stage 2 Edit &amp; Speed Matrix</strong>
+          <span>Measured edit counts, wall-clock speeds, and notable context-driven fixes across 7 languages.</span>
+        </a>
       </div>
 
       <h2 id="related-plugins">Related plugins and guides</h2>
@@ -281,6 +218,7 @@
       <li><a href="../guides/external-integration.html">External Integration</a></li>
       <li><a href="../guides/">All guides</a></li>
       <li><a href="./">Plugins</a></li>
+      <li><a href="benchmarks.html">Benchmarks</a></li>
       <li><a href="https://github.com/LavX/bazarr/releases" rel="noopener">Releases</a></li>
       <li><a href="https://github.com/LavX/bazarr/issues" rel="noopener">Issues</a></li>
       <li><a href="https://github.com/LavX/bazarr/wiki" rel="noopener">Wiki</a></li>

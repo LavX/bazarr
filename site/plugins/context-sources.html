@@ -167,20 +167,17 @@
       <h2 id="configuration">Configuration</h2>
       <p>Open <strong>Plugin Hub &gt; External Context Sources &gt; Settings</strong> to enable or disable individual APIs, set the per-request HTTPS timeout (3 to 60 seconds, default 15s), or supply optional secrets for TheSportsDB, TMDB, or an embedding provider. When <code>context_sources</code> is disabled or uninstalled, <a href="context-memory.html">Per-Title Context Memory</a> continues running offline without errors.</p>
 
-      <h2 id="benchmarks">Benchmarks and real-world enrichment</h2>
-      <p>Every enrichment run executes strictly on demand (never as an unprompted full-library background sweep) and skips sources that do not apply to the media type (for example, sports titles route to Wikidata sports + TheSportsDB and skip anime-only AniList).</p>
-
-      <div class="table-wrap">
-        <table class="bench-table">
-          <thead>
-            <tr><th>Scenario</th><th>Sources Used</th><th>Measured Result</th></tr>
-          </thead>
-          <tbody>
-            <tr><td><strong>Altered Carbon (2018) S01E03</strong></td><td>Wikidata + approved Wikimedia Cast + Glossary</td><td class="good">29 active cast entities + 13 glossary rules with zero manual seeding; drove 11/11 <code>sleeve &rarr; burok</code> and 4/4 <code>Envoy &rarr; Küldött</code> in translation.</td></tr>
-            <tr><td><strong>NHL 2026: Sharks vs Wild</strong></td><td>Wikidata sports + TheSportsDB rosters</td><td class="good">Seeded clubs, rosters, and hockey terminology automatically; drove <code>San Jose 6 &rarr; 29</code>, <code>Minnesota 10 &rarr; 43</code>, and <code>Sharks 28 &rarr; 63</code> clean repairs.</td></tr>
-            <tr><td><strong>Workflow <code>context_enrich</code> step</strong></td><td>Cold fetch vs warm idempotent check</td><td class="num good">7.07s cold fetch &rarr; 2.02s warm idempotent re-run</td></tr>
-          </tbody>
-        </table>
+      <h2 id="benchmarks">Real-world enrichment results</h2>
+      <p>Every enrichment run executes strictly on demand (never as an unprompted full-library background sweep) and skips sources that do not apply to the media type. Cold workflow enrichment completes in <strong>7.07s</strong> and warm idempotent re-runs finish in <strong>2.02s</strong>, supplying all cast, glossary, and sports rosters used in our zero-hand-seeding benchmarks.</p>
+      <div class="crosslinks">
+        <a class="crosslink-card" href="benchmarks.html#enrichment-and-sports">
+          <strong>Enrichment &amp; Universal Sports Benchmarks</strong>
+          <span>Measured entity counts and repair impact across TV drama and free-tier NHL sports rosters.</span>
+        </a>
+        <a class="crosslink-card" href="benchmarks.html#pipeline-overview">
+          <strong>4-Stage Pipeline Timings</strong>
+          <span>Cold vs warm <code>context_enrich</code> timings inside an end-to-end workflow run.</span>
+        </a>
       </div>
 
       <h2 id="related-plugins">Related plugins and guides</h2>
@@ -226,6 +223,7 @@
       <li><a href="../guides/external-integration.html">External Integration</a></li>
       <li><a href="../guides/">All guides</a></li>
       <li><a href="./">Plugins</a></li>
+      <li><a href="benchmarks.html">Benchmarks</a></li>
       <li><a href="https://github.com/LavX/bazarr/releases" rel="noopener">Releases</a></li>
       <li><a href="https://github.com/LavX/bazarr/issues" rel="noopener">Issues</a></li>
       <li><a href="https://github.com/LavX/bazarr/wiki" rel="noopener">Wiki</a></li>

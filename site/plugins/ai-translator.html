@@ -182,40 +182,17 @@
         </picture>
       </figure>
 
-      <h2 id="benchmarks">Benchmarks: 10-Title, 7-Language Head-to-Head</h2>
-      <p>To measure real production cost, reliability, and speed, we ran two fast OpenRouter models head-to-head across <strong>10 unmodified full titles (5,720 total cues across 7 languages: en, hu, ja, ko, es, de, fr)</strong> through identical full-file Whisper SRTs and identical Context Memory databases using <code>SmartFast</code> routing and low reasoning.</p>
-
-      <div class="table-wrap">
-        <table class="bench-table">
-          <thead>
-            <tr>
-              <th>Title</th>
-              <th>Lang</th>
-              <th class="num">Cues</th>
-              <th class="num">DeepSeek V4.1 Flash<br>S2 / S3 Time</th>
-              <th class="num">DeepSeek V4.1<br>Total Cost</th>
-              <th class="num">GLM 5.3 Flash<br>S2 / S3 Time</th>
-              <th class="num">GLM 5.3 Flash<br>Total Cost</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr><td>2036: Nexus Dawn</td><td><code>en &rarr; hu</code></td><td class="num">73</td><td class="num">18.1s / 38.1s</td><td class="num">$0.0059</td><td class="num">10.0s / 8.0s</td><td class="num good">$0.0015</td></tr>
-            <tr><td>Coherence (2013)</td><td><code>en &rarr; hu</code></td><td class="num">1,571</td><td class="num">116.3s / 130.4s</td><td class="num">$0.1228</td><td class="num">48.1s / 46.1s</td><td class="num good">$0.0363</td></tr>
-            <tr><td>Szabadság - Különjárat</td><td><code>hu &rarr; en</code></td><td class="num">562</td><td class="num">148.4s / 126.4s</td><td class="num">$0.1008</td><td class="num">110.3s / 22.1s</td><td class="num good">$0.0497</td></tr>
-            <tr><td>Bluey S01E01</td><td><code>en &rarr; hu</code></td><td class="num">78</td><td class="num">20.1s / 26.1s</td><td class="num">$0.0100</td><td class="num">28.1s / 14.0s</td><td class="num good">$0.0054</td></tr>
-            <tr><td>Cyberpunk: Edgerunners</td><td><code>ja &rarr; en</code></td><td class="num">262</td><td class="num good">34.1s / 36.1s</td><td class="num">$0.0217</td><td class="num">124.4s / 22.1s</td><td class="num">$0.0225</td></tr>
-            <tr><td>Bargain S01E01</td><td><code>ko &rarr; en</code></td><td class="num">303</td><td class="num">40.1s / 50.2s</td><td class="num">$0.0332</td><td class="num">32.1s / 22.1s</td><td class="num good">$0.0188</td></tr>
-            <tr><td>Money Heist S01E01</td><td><code>es &rarr; en</code></td><td class="num">495</td><td class="num">68.2s / 56.2s</td><td class="num">$0.0504</td><td class="num">26.1s / 16.1s</td><td class="num good">$0.0144</td></tr>
-            <tr><td>The Empress S01E01</td><td><code>de &rarr; en</code></td><td class="num">562</td><td class="num">64.2s / 44.2s</td><td class="num">$0.0438</td><td class="num">62.2s / 32.1s</td><td class="num good">$0.0275</td></tr>
-            <tr><td>Lupin S01E01</td><td><code>fr &rarr; en</code></td><td class="num">482</td><td class="num">90.3s / 56.2s</td><td class="num">$0.0506</td><td class="num">46.1s / 18.1s</td><td class="num good">$0.0239</td></tr>
-            <tr><td>NHL 2026: Sharks vs Wild</td><td><code>hu &rarr; en</code></td><td class="num">1,332</td><td class="num good">359.0s / 238.2s (100% ok)</td><td class="num good">$0.2649</td><td class="num bad">1012.8s / 143.2s (partial)</td><td class="num bad">$0.5232</td></tr>
-            <tr><td><strong>Total (10 titles, 20 jobs)</strong></td><td><strong>7 langs</strong></td><td class="num"><strong>5,720</strong></td><td class="num good"><strong>20/20 completed (0 partial)</strong></td><td class="num"><strong>$0.7042</strong></td><td class="num"><strong>18/20 completed (2 partial)</strong></td><td class="num"><strong>$0.7232</strong></td></tr>
-          </tbody>
-        </table>
-      </div>
-
-      <div class="note">
-        <strong>Practical takeaway:</strong> On the 9 scripted movies and episodes, <code>z-ai/glm-5.3-flash</code> finished all 18 jobs for <strong>$0.2000 total</strong> (~2.2x cheaper and faster on 7 of 9 scripted titles). On long, noisy sports commentary (1,332 cues), <code>deepseek/deepseek-v4.1-flash-1214</code> was <strong>2.8x faster</strong>, half the cost ($0.2649 vs $0.5232), and completed 100% of batches with zero partial fallbacks. Average full-pipeline cost across all 10 titles (both AI Repair and Translation) is roughly <strong>$0.07 per title</strong>.
+      <h2 id="benchmarks">Benchmarks</h2>
+      <p>Across 10 unmodified full titles (5,720 cues in 7 languages, including anime and a 1,332-cue live NHL broadcast), full AI Repair + Context-Aware Translation averaged roughly <strong>$0.07/title</strong> on <code>deepseek/deepseek-v4.1-flash-1214</code> (20/20 jobs completed cleanly) and <strong>$0.022/title</strong> across the 9 scripted titles on <code>z-ai/glm-5.3-flash</code>.</p>
+      <div class="crosslinks">
+        <a class="crosslink-card" href="benchmarks.html#ten-title-matrix">
+          <strong>10-Title, 7-Language Head-to-Head Matrix</strong>
+          <span>Full timings, token costs, completion rates, and sports broadcast caveats comparing DeepSeek V4.1 and GLM 5.3 Flash.</span>
+        </a>
+        <a class="crosslink-card" href="benchmarks.html#context-memory">
+          <strong>Context OFF vs ON Translation Diffs</strong>
+          <span>Cue-by-cue Hungarian subtitle comparisons showing 0% to 100% term lock for +$0.0022/episode.</span>
+        </a>
       </div>
 
       <h2 id="related-plugins">Related plugins and guides</h2>
@@ -261,6 +238,7 @@
       <li><a href="../guides/external-integration.html">External Integration</a></li>
       <li><a href="../guides/">All guides</a></li>
       <li><a href="./">Plugins</a></li>
+      <li><a href="benchmarks.html">Benchmarks</a></li>
       <li><a href="https://github.com/LavX/bazarr/releases" rel="noopener">Releases</a></li>
       <li><a href="https://github.com/LavX/bazarr/issues" rel="noopener">Issues</a></li>
       <li><a href="https://github.com/LavX/bazarr/wiki" rel="noopener">Wiki</a></li>

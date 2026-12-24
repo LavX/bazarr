@@ -54,50 +54,54 @@
   </url>
   <url>
     <loc>https://lavx.github.io/bazarr/plugins/</loc>
-    <lastmod>2026-12-23</lastmod>
+    <lastmod>2026-12-24</lastmod>
   </url>
   <url>
     <loc>https://lavx.github.io/bazarr/plugins/ai-harness.html</loc>
-    <lastmod>2026-12-23</lastmod>
+    <lastmod>2026-12-24</lastmod>
   </url>
   <url>
     <loc>https://lavx.github.io/bazarr/plugins/ai-repair.html</loc>
-    <lastmod>2026-12-23</lastmod>
+    <lastmod>2026-12-24</lastmod>
   </url>
   <url>
     <loc>https://lavx.github.io/bazarr/plugins/ai-translator.html</loc>
-    <lastmod>2026-12-23</lastmod>
+    <lastmod>2026-12-24</lastmod>
+  </url>
+  <url>
+    <loc>https://lavx.github.io/bazarr/plugins/benchmarks.html</loc>
+    <lastmod>2026-12-24</lastmod>
   </url>
   <url>
     <loc>https://lavx.github.io/bazarr/plugins/context-memory.html</loc>
-    <lastmod>2026-12-23</lastmod>
+    <lastmod>2026-12-24</lastmod>
   </url>
   <url>
     <loc>https://lavx.github.io/bazarr/plugins/context-sources.html</loc>
-    <lastmod>2026-12-23</lastmod>
+    <lastmod>2026-12-24</lastmod>
   </url>
   <url>
     <loc>https://lavx.github.io/bazarr/plugins/flaresolverr.html</loc>
-    <lastmod>2026-12-23</lastmod>
+    <lastmod>2026-12-24</lastmod>
   </url>
   <url>
     <loc>https://lavx.github.io/bazarr/plugins/google-translate.html</loc>
-    <lastmod>2026-12-23</lastmod>
+    <lastmod>2026-12-24</lastmod>
   </url>
   <url>
     <loc>https://lavx.github.io/bazarr/plugins/whisper-gpu-cuda.html</loc>
-    <lastmod>2026-12-23</lastmod>
+    <lastmod>2026-12-24</lastmod>
   </url>
   <url>
     <loc>https://lavx.github.io/bazarr/plugins/whisper-gpu-vulkan.html</loc>
-    <lastmod>2026-12-23</lastmod>
+    <lastmod>2026-12-24</lastmod>
   </url>
   <url>
     <loc>https://lavx.github.io/bazarr/plugins/whisper.html</loc>
-    <lastmod>2026-12-23</lastmod>
+    <lastmod>2026-12-24</lastmod>
   </url>
   <url>
     <loc>https://lavx.github.io/bazarr/plugins/workflow.html</loc>
-    <lastmod>2026-12-23</lastmod>
+    <lastmod>2026-12-24</lastmod>
   </url>
 </urlset>

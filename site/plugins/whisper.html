@@ -178,65 +178,18 @@
         </table>
       </div>
 
-      <h2 id="benchmarks">Benchmarks: raw Whisper vs repaired subtitles</h2>
-      <p>Even strong ASR models like Whisper Large-v3-Turbo produce phonetic misspellings on proper nouns, character names, and genre terminology. On a full unmodified <strong>51m 07s</strong> episode of <strong>Altered Carbon (2018) S01E03</strong> (644 dialogue cues), bare Whisper finished in <strong>67.05 seconds</strong> at $0 API cost, but mangled every occurrence of the lead character's surname (<code>Kovech</code>, <code>Kovac</code>, <code>Kovich</code>, <code>Kobats</code>, <code>Mr. Govage</code>) and turned <code>Laurens Bancroft</code> into <code>Lawrence</code> and <code>Beckroff</code>.</p>
-      <p>Pairing WhisperAI with <a href="ai-repair.html">AI Subtitle Repair</a> and <a href="context-memory.html">Per-Title Context Memory</a> fixes those ASR errors automatically before any translation runs:</p>
+      <h2 id="benchmarks">Transcription speed and ASR repair benchmarks</h2>
+      <p>On a full 51m 07s episode of <em>Altered Carbon S01E03</em> (644 cues), WhisperAI with GPU CUDA finished in <strong>67.05 seconds</strong> at $0 API cost. Pairing raw Whisper output with <a href="ai-repair.html">AI Subtitle Repair</a> and <a href="context-memory.html">Per-Title Context Memory</a> repairs phonetic proper-noun guesses automatically before translation.</p>
 
-      <div class="table-wrap">
-        <table class="bench-table">
-          <thead>
-            <tr>
-              <th>Metric (Altered Carbon S01E03, 51m 07s, 644 cues)</th>
-              <th class="num">Bare WhisperAI</th>
-              <th class="num">WhisperAI + AI Repair (No CM)</th>
-              <th class="num">WhisperAI + AI Repair + Context Memory</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr>
-              <td>Wall-clock time (fresh full-file run)</td>
-              <td class="num">67.05 s</td>
-              <td class="num">92.55 s</td>
-              <td class="num">181.13 s</td>
-            </tr>
-            <tr>
-              <td>LLM repair API cost (<code>z-ai/glm-5.3-flash</code>)</td>
-              <td class="num">$0.00</td>
-              <td class="num">$0.0090</td>
-              <td class="num">$0.0236</td>
-            </tr>
-            <tr>
-              <td>Exact <code>Kovacs</code> spelling</td>
-              <td class="bad num">0</td>
-              <td class="num">2</td>
-              <td class="good num">6 (fixed Kobats, Kovech, Kovac, Govage, Kovich)</td>
-            </tr>
-            <tr>
-              <td>Exact <code>Laurens</code> (vs ASR <code>Lawrence</code>)</td>
-              <td class="bad num">0 / 4</td>
-              <td class="bad num">0 / 4</td>
-              <td class="good num">4 / 4 (100%)</td>
-            </tr>
-            <tr>
-              <td>Exact <code>Bancroft</code> (vs <code>Beckroff</code>, <code>bankros</code>)</td>
-              <td class="num">7</td>
-              <td class="num">9</td>
-              <td class="good num">11</td>
-            </tr>
-            <tr>
-              <td>Exact <code>Konrad Harlan</code> (vs <code>Conrad Harlan</code>)</td>
-              <td class="bad num">0</td>
-              <td class="bad num">0</td>
-              <td class="good num">1</td>
-            </tr>
-            <tr>
-              <td>Capitalized <code>Envoy</code> (vs <code>envoy</code>, <code>envol</code>)</td>
-              <td class="bad num">0</td>
-              <td class="bad num">0</td>
-              <td class="good num">2</td>
-            </tr>
-          </tbody>
-        </table>
+      <div class="crosslinks">
+        <a class="crosslink-card" href="benchmarks.html#whisper-and-repair">
+          <strong>Bare Whisper vs AI Repair Benchmarks</strong>
+          <span>3-column comparison and cue-by-cue diffs showing proper-noun recovery on full-episode Whisper output.</span>
+        </a>
+        <a class="crosslink-card" href="benchmarks.html#pipeline-overview">
+          <strong>Full 4-Stage Pipeline Timings</strong>
+          <span>End-to-end timings combining WhisperAI with Context Enrich, AI Repair, and Translation.</span>
+        </a>
       </div>
 
       <div class="note">
@@ -287,6 +240,7 @@
       <li><a href="../guides/external-integration.html">External Integration</a></li>
       <li><a href="../guides/">All guides</a></li>
       <li><a href="./">Plugins</a></li>
+      <li><a href="benchmarks.html">Benchmarks</a></li>
       <li><a href="https://github.com/LavX/bazarr/releases" rel="noopener">Releases</a></li>
       <li><a href="https://github.com/LavX/bazarr/issues" rel="noopener">Issues</a></li>
       <li><a href="https://github.com/LavX/bazarr/wiki" rel="noopener">Wiki</a></li>

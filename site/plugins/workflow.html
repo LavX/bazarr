@@ -162,22 +162,17 @@
         </table>
       </div>
 
-      <h2 id="benchmarks">Benchmarks: Idempotent Enrichment and Full 4-Stage Pipeline</h2>
-      <p>Measured live on an unmodified 51m 07s episode of <em>Altered Carbon (2018) S01E03</em> (644 cues) running the full <code>Enrich &rarr; Transcribe &rarr; AI Repair &rarr; Translate</code> pipeline:</p>
-
-      <div class="table-wrap">
-        <table class="bench-table">
-          <thead>
-            <tr><th>Pipeline Stage</th><th>Plugin / Engine</th><th class="num">Measured Timing</th><th>Key Outcome</th></tr>
-          </thead>
-          <tbody>
-            <tr><td><strong>1. Context Enrich (cold)</strong></td><td><code>context_enrich</code> &rarr; Context Sources</td><td class="num">7.07s</td><td>Populated cast, glossary, and external bindings automatically.</td></tr>
-            <tr><td><strong>1b. Context Enrich (warm)</strong></td><td><code>context_enrich</code> (idempotent re-run)</td><td class="num good">2.02s</td><td>Detected existing title memory; skipped redundant API calls.</td></tr>
-            <tr><td><strong>2. Transcribe</strong></td><td><a href="whisper.html">WhisperAI</a> (GPU CUDA)</td><td class="num">67.05s</td><td>Full 51m 07s audio &rarr; 644 raw English cues.</td></tr>
-            <tr><td><strong>3. AI Repair (With CM)</strong></td><td><a href="ai-repair.html">AI Subtitle Repair</a> + Context Memory</td><td class="num">110.5s LLM ($0.0236)</td><td>Fixed <code>Kovacs</code>, <code>Laurens 4/4</code>, <code>Bancroft</code>, <code>Konrad Harlan</code>, <code>Envoy</code>.</td></tr>
-            <tr><td><strong>4. Context-Aware Translate</strong></td><td><a href="ai-translator.html">AI Subtitle Translator</a> + Context Memory</td><td class="num good">32.3s LLM ($0.0109)</td><td>11/11 <code>sleeve &rarr; burok</code>, 4/4 <code>Envoy &rarr; Küldött</code>, 2/2 <code>Meth</code>.</td></tr>
-          </tbody>
-        </table>
+      <h2 id="benchmarks">Pipeline timings</h2>
+      <p>On a full 51m 07s episode of <em>Altered Carbon S01E03</em> (644 cues), the idempotent <code>context_enrich</code> node finished in <strong>7.07s cold</strong> and <strong>2.02s warm</strong>, followed by 67.05s Whisper CUDA transcription, context-aware AI Repair, and context-aware translation in one automated run.</p>
+      <div class="crosslinks">
+        <a class="crosslink-card" href="benchmarks.html#pipeline-overview">
+          <strong>Full 4-Stage Pipeline Benchmarks</strong>
+          <span>Stage-by-stage timings, LLM costs, and accuracy outcomes from Enrich through Translate.</span>
+        </a>
+        <a class="crosslink-card" href="benchmarks.html#ten-title-matrix">
+          <strong>10-Title, 7-Language Matrix</strong>
+          <span>Multi-title throughput and cost numbers across movies, series, anime, and live sports.</span>
+        </a>
       </div>
 
       <h2 id="related-plugins">Related plugins and guides</h2>
@@ -223,6 +218,7 @@
       <li><a href="../guides/external-integration.html">External Integration</a></li>
       <li><a href="../guides/">All guides</a></li>
       <li><a href="./">Plugins</a></li>
+      <li><a href="benchmarks.html">Benchmarks</a></li>
       <li><a href="https://github.com/LavX/bazarr/releases" rel="noopener">Releases</a></li>
       <li><a href="https://github.com/LavX/bazarr/issues" rel="noopener">Issues</a></li>
       <li><a href="https://github.com/LavX/bazarr/wiki" rel="noopener">Wiki</a></li>

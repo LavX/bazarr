@@ -1,0 +1,350 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Subtitle Pipeline Benchmarks - Bazarr+ Plugins</title>
+  <meta name="description" content="Real full-file benchmarks for the Bazarr+ subtitle pipeline: WhisperAI, AI Subtitle Repair, Per-Title Context Memory, Subtitle Workflows, and a 10-title, 7-language head-to-head comparison of DeepSeek V4.1 and GLM 5.3 Flash.">
+  <link rel="canonical" href="https://lavx.github.io/bazarr/plugins/benchmarks.html">
+
+  <!-- Open Graph -->
+  <meta property="og:type" content="article">
+  <meta property="og:title" content="Subtitle Pipeline Benchmarks - Bazarr+">
+  <meta property="og:description" content="Real full-file measurements from WhisperAI, AI Subtitle Repair, Per-Title Context Memory, and Context-Aware AI Translation across 10 titles and 7 languages.">
+  <meta property="og:url" content="https://lavx.github.io/bazarr/plugins/benchmarks.html">
+  <meta property="og:image" content="https://lavx.github.io/bazarr/screenshots/og-image.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Bazarr+ subtitle pipeline benchmarks">
+  <meta property="og:site_name" content="Bazarr+">
+  <meta property="og:locale" content="en_US">
+
+  <!-- Twitter Card -->
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Subtitle Pipeline Benchmarks - Bazarr+">
+  <meta name="twitter:description" content="Real full-file measurements from WhisperAI, AI Subtitle Repair, Per-Title Context Memory, and Context-Aware AI Translation across 10 titles and 7 languages.">
+  <meta name="twitter:image" content="https://lavx.github.io/bazarr/screenshots/og-image.png">
+
+  <!-- Geist font: self-hosted -->
+  <link rel="preload" href="../fonts/Geist-Variable.woff2" as="font" type="font/woff2" crossorigin>
+
+  <link rel="icon" href="../favicon.ico" sizes="any">
+  <meta name="theme-color" content="#121125">
+  <link rel="apple-touch-icon" href="../apple-touch-icon.png">
+  <link rel="stylesheet" href="../css/site.css">
+
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "BreadcrumbList",
+    "itemListElement": [
+      {
+        "@type": "ListItem",
+        "position": 1,
+        "name": "Home",
+        "item": "https://lavx.github.io/bazarr/"
+      },
+      {
+        "@type": "ListItem",
+        "position": 2,
+        "name": "Plugins",
+        "item": "https://lavx.github.io/bazarr/plugins/"
+      },
+      {
+        "@type": "ListItem",
+        "position": 3,
+        "name": "Benchmarks",
+        "item": "https://lavx.github.io/bazarr/plugins/benchmarks.html"
+      }
+    ]
+  }
+  </script>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "TechArticle",
+    "headline": "Bazarr+ Subtitle Pipeline Benchmarks",
+    "description": "End-to-end full-file benchmarks for WhisperAI, AI Subtitle Repair, Per-Title Context Memory, External Context Sources, Subtitle Workflows, and AI Subtitle Translator across 10 titles and 7 languages.",
+    "url": "https://lavx.github.io/bazarr/plugins/benchmarks.html",
+    "isPartOf": {
+      "@type": "WebSite",
+      "name": "Bazarr+",
+      "url": "https://lavx.github.io/bazarr/"
+    }
+  }
+  </script>
+</head>
+<body>
+
+<a class="skip" href="#main-content">Skip to content</a>
+
+<header class="nav">
+  <div class="container">
+    <a class="wordmark" href="../" aria-label="Bazarr+"><img src="../screenshots/logo128.png" width="32" height="32" alt="" decoding="async"><span>Bazarr<b>+</b></span></a>
+    <nav aria-label="Primary">
+      <ul>
+        <li class="nav-inpage"><a href="../#what">What it does</a></li>
+        <li class="nav-deep"><a href="../#proof">Screenshots</a></li>
+        <li class="nav-inpage"><a href="../#compare">Compare</a></li>
+        <li><a href="../#start">Install</a></li>
+        <li class="nav-deep"><a href="../#faq">FAQ</a></li>
+        <li class="nav-deep"><a href="../#next">Roadmap</a></li>
+        <li class="nav-sep"><a href="../guides/">Guides</a></li>
+        <li><a href="./" aria-current="page">Plugins</a></li>
+        <li class="nav-offsite"><a href="https://github.com/LavX/bazarr" rel="noopener">GitHub</a></li>
+        <li class="nav-offsite"><a href="https://discord.gg/fpp5JXmB8f" rel="noopener">Discord</a></li>
+      </ul>
+    </nav>
+  </div>
+</header>
+
+<main id="main-content" class="guide-page">
+  <div class="container">
+    <nav class="breadcrumb" aria-label="Breadcrumb">
+      <a href="../">Home</a><span class="sep">/</span><a href="./">Plugins</a><span class="sep">/</span><span>Benchmarks</span>
+    </nav>
+    <h1>Subtitle Pipeline Benchmarks</h1>
+
+    <nav class="guide-rail" id="guide-rail" aria-label="On this page"></nav>
+
+    <article class="content">
+
+      <p class="lede">Every benchmark on this page ran on unmodified, full-length media files through Bazarr+'s real GUI and workflow engine, with zero hand-seeded glossaries or clipped test excerpts. The goal is simple: measure whether optional plugins turn raw speech-to-text and literal machine translation into consistent, watchable subtitles, and show exact wall-clock times, token costs, and caveats.</p>
+
+      <div class="plugin-pills">
+        <a class="plugin-pill" href="whisper.html">WhisperAI</a>
+        <a class="plugin-pill" href="context-memory.html">Per-Title Context Memory</a>
+        <a class="plugin-pill" href="context-sources.html">External Context Sources</a>
+        <a class="plugin-pill" href="ai-repair.html">AI Subtitle Repair</a>
+        <a class="plugin-pill" href="ai-translator.html">AI Subtitle Translator</a>
+        <a class="plugin-pill" href="workflow.html">Subtitle Workflows</a>
+      </div>
+
+      <h2 id="methodology">Methodology</h2>
+      <ul>
+        <li><strong>Full unmodified files only:</strong> Every episode, film, anime, and live sports broadcast ran from first cue to final credit (no 90-second excerpts or synthetic transcripts).</li>
+        <li><strong>Zero hand-seeding:</strong> All entities, cast spellings, teams, and glossary terms came strictly from <a href="context-sources.html">External Context Sources</a> (Wikidata, TheSportsDB, AniList, Wikimedia REST, Wikipedia rosters/glossaries) plus Review Inbox approvals.</li>
+        <li><strong>Real GUI and workflow execution:</strong> Standard GUI <strong>Translate</strong> toggled <strong>Translation &gt; Defaults &gt; Use Context Memory for AI translations</strong> OFF vs ON; multi-stage runs executed via <a href="workflow.html">Subtitle Workflows</a> with OpenRouter <code>SmartFast</code> routing and low reasoning.</li>
+      </ul>
+
+      <h2 id="pipeline-overview">End-to-End 4-Stage Pipeline Timings</h2>
+      <p>Measured live on an unmodified 51m 07s episode of <em>Altered Carbon (2018) S01E03</em> (644 dialogue cues, English audio to Hungarian subtitles) running the full <code>Enrich &rarr; Transcribe &rarr; AI Repair &rarr; Translate</code> workflow:</p>
+
+      <div class="table-wrap">
+        <table class="bench-table">
+          <thead>
+            <tr><th>Pipeline Stage</th><th>Plugin / Engine</th><th class="num">Measured Timing</th><th>Key Outcome</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><strong>1. Context Enrich (cold)</strong></td><td><code>context_enrich</code> &rarr; <a href="context-sources.html">External Context Sources</a></td><td class="num">7.07s</td><td>Populated 29 active cast entities and 13 glossary rules automatically.</td></tr>
+            <tr><td><strong>1b. Context Enrich (warm)</strong></td><td><code>context_enrich</code> (idempotent re-run)</td><td class="num good">2.02s</td><td>Detected existing title memory and skipped redundant external API calls.</td></tr>
+            <tr><td><strong>2. Transcribe</strong></td><td><a href="whisper.html">WhisperAI</a> (<a href="whisper-gpu-cuda.html">GPU CUDA</a>)</td><td class="num">67.05s</td><td>Full 51m 07s audio &rarr; 644 raw English cues ($0 API cost).</td></tr>
+            <tr><td><strong>3. AI Repair (With CM)</strong></td><td><a href="ai-repair.html">AI Subtitle Repair</a> + <a href="context-memory.html">Context Memory</a></td><td class="num">110.5s LLM ($0.0236)</td><td>Fixed <code>Kovacs</code>, <code>Laurens 4/4</code>, <code>Bancroft</code>, <code>Konrad Harlan</code>, and <code>Envoy</code>.</td></tr>
+            <tr><td><strong>4. Context-Aware Translate</strong></td><td><a href="ai-translator.html">AI Subtitle Translator</a> + <a href="context-memory.html">Context Memory</a></td><td class="num good">32.3s LLM ($0.0109)</td><td>11/11 <code>sleeve &rarr; burok</code>, 4/4 <code>Envoy &rarr; Küldött</code>, 2/2 <code>Meth</code>.</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h2 id="whisper-and-repair">Stage 1 &amp; 2: Bare Whisper vs AI Repair (No CM vs With CM)</h2>
+      <p>Even strong ASR models like Whisper Large-v3-Turbo produce phonetic guesses on character names and genre terminology. On <em>Altered Carbon (2018) S01E03</em> (51m 07s, 644 cues, <code>z-ai/glm-5.3-flash</code>), running <a href="ai-repair.html">AI Subtitle Repair</a> without Context Memory fixed punctuation and common phrasing, but left phonetic proper-noun errors untouched (or invented wrong splits like <code>bank, Ross</code>). Attaching <a href="context-memory.html">Per-Title Context Memory</a> recovered the canonical spellings:</p>
+
+      <div class="table-wrap">
+        <table class="bench-table">
+          <thead>
+            <tr>
+              <th>Metric (Altered Carbon S01E03, 644 cues)</th>
+              <th>Col 1: Bare Whisper</th>
+              <th>Col 2: AI Repair (No CM)</th>
+              <th>Col 3: AI Repair (With CM)</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td><strong>Wall-Clock / LLM Time</strong></td><td>67.05s</td><td>92.55s (21.9s LLM)</td><td>181.13s (110.5s LLM)</td></tr>
+            <tr><td><strong>OpenRouter Cost</strong></td><td>$0.00</td><td>$0.0090 (52,799 in tok)</td><td>$0.0236 (128,675 in tok)</td></tr>
+            <tr><td><strong>Cues Changed vs Col 1</strong></td><td>baseline (644 cues)</td><td>146 / 644</td><td>164 / 644 (123 differ vs Col 2)</td></tr>
+            <tr><td><strong><code>Kovacs</code> (exact spelling)</strong></td><td class="bad">0 (<code>Kovech</code> / <code>Kobats</code> / <code>Kovich</code>)</td><td>2</td><td class="good">6 (fixed <code>Kobats</code>, <code>Kovech</code>, <code>Kovac</code>, <code>Mr. Govage</code>, <code>Kovich</code>)</td></tr>
+            <tr><td><strong><code>Laurens</code> (vs ASR <code>Lawrence</code>)</strong></td><td class="bad">0 / 4</td><td class="bad">0 / 4</td><td class="good">4 / 4 (100%)</td></tr>
+            <tr><td><strong><code>Bancroft</code></strong></td><td>7 (<code>Beckroff</code>, <code>bankros</code>)</td><td>9 (turned <code>bankros</code> into <code>bank, Ross</code>)</td><td class="good">11 (fixed <code>Beckroff</code> and <code>the Bancrofts'</code>)</td></tr>
+            <tr><td><strong><code>Konrad Harlan</code></strong></td><td class="bad">0 (<code>Conrad Harlan</code>)</td><td class="bad">0 (<code>Conrad Harlan</code>)</td><td class="good">1 (<code>Konrad Harlan</code>)</td></tr>
+            <tr><td><strong><code>Envoy</code> (capitalized)</strong></td><td class="bad">0 (<code>envoy</code> / <code>envol</code>)</td><td class="bad">0 (<code>envoy</code>)</td><td class="good">2 (<code>Envoy</code>)</td></tr>
+            <tr><td><strong><code>Miriam</code></strong></td><td>3</td><td>3</td><td class="good">5</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h3 id="repair-cue-diffs">Cue-by-Cue ASR Repair Diffs (Altered Carbon S01E03)</h3>
+      <div class="table-wrap">
+        <table class="bench-table">
+          <thead>
+            <tr><th>Cue</th><th>Col 1: Bare Whisper</th><th>Col 2: AI Repair (No CM)</th><th>Col 3: AI Repair (With CM)</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><strong>#65</strong> <code>00:04:56</code></td><td class="bad">Beckroff. I believe he's smart enough...</td><td class="bad">Beckroff. I believe he's smart enough...</td><td class="good">Bancroft. I believe he's smart enough...</td></tr>
+            <tr><td><strong>#203</strong> <code>00:12:58</code></td><td class="bad">Jesse Kobats.</td><td class="bad">Jesse Kobats.</td><td class="good">Kovacs.</td></tr>
+            <tr><td><strong>#279</strong> <code>00:19:10</code></td><td class="bad">go to a bankros with you to a party.</td><td class="bad">go to a bank, Ross, with you to a party.</td><td class="good">go to the Bancrofts' with you to a party.</td></tr>
+            <tr><td><strong>#297</strong> <code>00:21:01</code></td><td class="bad">Lawrence asked everyone...</td><td class="bad">Lawrence asked everyone...</td><td class="good">Laurens asked everyone...</td></tr>
+            <tr><td><strong>#315</strong> <code>00:22:30</code></td><td class="bad">Son of a bitch, Kovech is here.</td><td class="bad">Son of a bitch, Kovech is here.</td><td class="good">Son of a bitch, Kovacs is here.</td></tr>
+            <tr><td><strong>#395</strong> <code>00:26:58</code></td><td class="bad">Mr. Govage, haven't you heard?</td><td>Mr. Kovac, haven't you heard?</td><td class="good">Mr. Kovacs, haven't you heard?</td></tr>
+            <tr><td><strong>#464</strong> <code>00:32:34</code></td><td class="bad">Kovich. Well, since we just met...</td><td class="bad">Kovich. Well, since we just met...</td><td class="good">Kovacs. Well, since we just met...</td></tr>
+            <tr><td><strong>#491</strong> <code>00:34:05</code></td><td class="bad">belong to Conrad Harlan.</td><td class="bad">belonging to Conrad Harlan.</td><td class="good">belonged to Konrad Harlan.</td></tr>
+            <tr><td><strong>#556</strong> <code>00:40:25</code></td><td class="bad">There's no paperwork on the envol.</td><td>There's no paperwork on the envoy.</td><td class="good">There's no paperwork on the Envoy.</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h2 id="context-memory">Stage 3: Translation Without vs With Context Memory</h2>
+      <p>Line-by-line neural MT (<a href="google-translate.html">Google Translate</a>) and even unguided LLMs translate sci-fi, fantasy, anime, and sports jargon literally. On the same 51m 07s episode of <em>Altered Carbon S01E03</em> (644 cues, <code>en &rarr; hu</code>, <code>z-ai/glm-5.3-flash</code>), toggling <strong>Use Context Memory for AI translations</strong> ON locked every recurring show term and fixed cross-episode hotel names for <strong>+$0.0022</strong> total:</p>
+
+      <div class="table-wrap">
+        <table class="bench-table">
+          <thead>
+            <tr>
+              <th>Domain Term / Metric</th>
+              <th class="num">EN Cues</th>
+              <th>Standard Translate (Context OFF)</th>
+              <th>Standard Translate (Context ON)</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td><strong>Wall-Clock / LLM Time</strong></td><td class="num">644</td><td>29.51s (25.6s LLM)</td><td>37.03s (32.3s LLM)</td></tr>
+            <tr><td><strong>OpenRouter Cost</strong></td><td class="num">644</td><td>$0.0087 (61,349 in tok)</td><td>$0.0109 (+$0.0022 total)</td></tr>
+            <tr><td><strong><code>sleeve</code> &rarr; <code>burok</code></strong></td><td class="num">11</td><td class="bad">0 / 11 (<code>testet</code>, <code>köpeny</code>, <code>héj</code>, <code>héjam</code>)</td><td class="good">11 / 11 (100%)</td></tr>
+            <tr><td><strong><code>Envoy</code> &rarr; <code>Küldött</code></strong></td><td class="num">4</td><td class="bad">0 / 4 (<code>követség</code> = "embassy")</td><td class="good">4 / 4 (100%)</td></tr>
+            <tr><td><strong><code>stack</code> &rarr; <code>verem</code></strong></td><td class="num">1</td><td class="bad">0 / 1 (<code>veretét</code>)</td><td class="good">1 / 1 (100%)</td></tr>
+            <tr><td><strong><code>real death</code> &rarr; <code>valódi halál</code></strong></td><td class="num">1</td><td class="bad">0 / 1 (<code>igazi halál</code>)</td><td class="good">1 / 1 (100%)</td></tr>
+            <tr><td><strong><code>Meth</code> / <code>Meths</code> preserved</strong></td><td class="num">2</td><td class="bad">1 / 2 (turned <code>meths</code> into <code>mással</code>)</td><td class="good">2 / 2 (100%)</td></tr>
+            <tr><td><strong>Cross-episode <code>Raven</code></strong></td><td class="num">S01E03</td><td class="bad"><code>A Hollóban vagy</code> ("in the crow")</td><td class="good"><code>A Ravenben vagy</code> ("at The Raven")</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h3 id="translation-cue-diffs">Cue-by-Cue Translation Diffs (Altered Carbon S01E03, EN &rarr; HU)</h3>
+      <div class="table-wrap">
+        <table class="bench-table">
+          <thead>
+            <tr><th>Cue</th><th>English Source</th><th>Without Context Memory (OFF)</th><th>With Context Memory (ON)</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><strong>#167</strong> <code>00:10:45</code></td><td>He'll sleeve to save his life.</td><td class="bad">Mentéskor új testet kap.</td><td class="good">Burokba kerül, hogy megmentse az életét.</td></tr>
+            <tr><td><strong>#197</strong> <code>00:12:36</code></td><td>...along with all these other meths.</td><td class="bad">...mindazokkal a többi mással együtt.</td><td class="good">...minden más Meth-tel együtt.</td></tr>
+            <tr><td><strong>#245</strong> <code>00:16:10</code></td><td>This sleeve is a tool.</td><td class="bad">Ez a köpeny csak egy eszköz.</td><td class="good">Ez a burok csak egy eszköz.</td></tr>
+            <tr><td><strong>#329</strong> <code>00:23:11</code></td><td>My sleeve. I killed it in the last bout.</td><td class="bad">Az én héjam.</td><td class="good">A burokom.</td></tr>
+            <tr><td><strong>#445</strong> <code>00:31:08</code></td><td>Wearing her mother's sleeve.</td><td class="bad">Az édesanyja testében.</td><td class="good">Az anyja burokjában.</td></tr>
+            <tr><td><strong>#447</strong> <code>00:31:14</code></td><td>...if my father dies, like real death dies...</td><td class="bad">...mint igazi halál...</td><td class="good">...valódi halállal...</td></tr>
+            <tr><td><strong>#466</strong> <code>00:32:40</code></td><td>And you're the envoy.</td><td class="bad">És Ön a követség.</td><td class="good">És te vagy a Küldött.</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <p><strong>Local Context Memory footprint:</strong> On a 300-card title with 512-dim <code>int8</code> vectors, median end-to-end query latency measures <strong>2.80 ms to 3.91 ms</strong>, isolated worker peak RSS stays at <strong>27.35 MiB to 30.73 MiB</strong>, and total SQLite database size including dual FTS5 indexes is <strong>708 KiB</strong>.</p>
+
+      <h2 id="ten-title-matrix">10-Title, 7-Language Head-to-Head Matrix</h2>
+      <p>To measure real production cost, speed, edit precision, and reliability across genres and scripts, we ran two fast OpenRouter models head-to-head across <strong>10 unmodified full titles (5,720 total cues across 7 languages: en, hu, ja, ko, es, de, fr)</strong> through identical Whisper SRTs and identical Context Memory stores, measuring both Stage 2 (AI Repair) and Stage 3 (Context-Aware Translation):</p>
+
+      <div class="table-wrap">
+        <table class="bench-table">
+          <thead>
+            <tr>
+              <th>Title</th>
+              <th>Lang</th>
+              <th class="num">Cues</th>
+              <th class="num">DeepSeek V4.1<br>S2 (Edits) / S3</th>
+              <th class="num">DeepSeek V4.1<br>Total Cost</th>
+              <th class="num">GLM 5.3 Flash<br>S2 (Edits) / S3</th>
+              <th class="num">GLM 5.3 Flash<br>Total Cost</th>
+              <th>Notable Context-Driven Fixes</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td>2036: Nexus Dawn</td><td><code>en &rarr; hu</code></td><td class="num">73</td><td class="num">18.1s (18) / 38.1s</td><td class="num">$0.0059</td><td class="num">10.0s (18) / 8.0s</td><td class="num good">$0.0015</td><td><code>Neandelwalla &rarr; Niander Wallace</code>, <code>Nexus-9</code></td></tr>
+            <tr><td>Coherence (2013)</td><td><code>en &rarr; hu</code></td><td class="num">1,571</td><td class="num">116.3s (604) / 130.4s</td><td class="num">$0.1228</td><td class="num">48.1s (502) / 46.1s</td><td class="num good">$0.0363</td><td><code>Lori 16 &rarr; 0</code>, <code>Laurie 4 &rarr; 22</code>, <code>Hugh 19 &rarr; 28</code></td></tr>
+            <tr><td>Szabadság - Különjárat</td><td><code>hu &rarr; en</code></td><td class="num">562</td><td class="num">148.4s (272) / 126.4s</td><td class="num">$0.1008</td><td class="num">110.3s (282) / 22.1s</td><td class="num good">$0.0497</td><td>Preserved <code>Major Pacek</code>, <code>Halmai</code>, <code>Banovich</code>, <code>Zsuzsa</code></td></tr>
+            <tr><td>Bluey S01E01</td><td><code>en &rarr; hu</code></td><td class="num">78</td><td class="num">20.1s (24) / 26.1s</td><td class="num">$0.0100</td><td class="num">28.1s (35) / 14.0s</td><td class="num good">$0.0054</td><td><code>Bluey 2 &rarr; 6</code>, <code>xylophone 3 &rarr; 6</code>, <code>bongos 0 &rarr; 7</code></td></tr>
+            <tr><td>Cyberpunk: Edgerunners</td><td><code>ja &rarr; en</code></td><td class="num">262</td><td class="num good">34.1s (80) / 36.1s</td><td class="num">$0.0217</td><td class="num">124.4s (78) / 22.1s</td><td class="num">$0.0225</td><td>Recovered <code>MaxTac</code>, <code>Sandevistan</code>, <code>ripperdoc</code></td></tr>
+            <tr><td>Bargain S01E01</td><td><code>ko &rarr; en</code></td><td class="num">303</td><td class="num">40.1s (72) / 50.2s</td><td class="num">$0.0332</td><td class="num">32.1s (62) / 22.1s</td><td class="num good">$0.0188</td><td>Locked <code>Joo-young 9/9</code> and domain terms</td></tr>
+            <tr><td>Money Heist S01E01</td><td><code>es &rarr; en</code></td><td class="num">495</td><td class="num">68.2s (188) / 56.2s</td><td class="num">$0.0504</td><td class="num">26.1s (177) / 16.1s</td><td class="num good">$0.0144</td><td>Fixed <code>Moscú</code> and <code>Fábrica Nacional</code></td></tr>
+            <tr><td>The Empress S01E01</td><td><code>de &rarr; en</code></td><td class="num">562</td><td class="num">64.2s (177) / 44.2s</td><td class="num">$0.0438</td><td class="num">62.2s (184) / 32.1s</td><td class="num good">$0.0275</td><td><code>Sisi 0 &rarr; 10</code> (<code>Sissy/Sissi/Cissé &rarr; 0</code>), <code>Habsburg</code></td></tr>
+            <tr><td>Lupin S01E01</td><td><code>fr &rarr; en</code></td><td class="num">482</td><td class="num">90.3s (263) / 56.2s</td><td class="num">$0.0506</td><td class="num">46.1s (246) / 18.1s</td><td class="num good">$0.0239</td><td><code>Pelligrine &rarr; Pellegrini</code>, <code>Babaka &rarr; Babakar</code>, <code>Kruger</code></td></tr>
+            <tr><td>NHL 2026: Sharks vs Wild</td><td><code>hu &rarr; en</code></td><td class="num">1,332</td><td class="num good">359.0s (764) / 238.2s (100%)</td><td class="num good">$0.2649</td><td class="num bad">1012.8s (895) / 143.2s (partial)</td><td class="num bad">$0.5232</td><td><code>San Jose 6 &rarr; 29</code>, <code>Minnesota 10 &rarr; 43</code>, <code>Sharks 28 &rarr; 63</code></td></tr>
+            <tr><td><strong>Total (10 titles, 20 jobs)</strong></td><td><strong>7 langs</strong></td><td class="num"><strong>5,720</strong></td><td class="num good"><strong>20/20 ok (0 partial)</strong></td><td class="num"><strong>$0.7042</strong></td><td class="num"><strong>18/20 ok (2 partial)</strong></td><td class="num"><strong>$0.7232</strong></td><td><strong>~$0.07/title full Repair + Translate average</strong></td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="note">
+        <strong>Practical takeaway and honest caveats:</strong> On the 9 scripted movies and episodes, <code>z-ai/glm-5.3-flash</code> completed all 18 jobs cleanly for <strong>$0.2000 total</strong> (~2.2x cheaper and faster on 7 of 9 scripted titles). On long, noisy live sports commentary (1,332 cues), <code>deepseek/deepseek-v4.1-flash-1214</code> was <strong>2.8x faster</strong>, half the cost ($0.2649 vs $0.5232), and completed 100% of batches with zero partial fallbacks. Average full-pipeline cost across all 10 titles is roughly <strong>$0.07 per title</strong> (or $0.00 on free-tier/local Ollama models).
+      </div>
+
+      <h2 id="enrichment-and-sports">Zero-Seeding Enrichment &amp; Sports Rosters</h2>
+      <p>Every enrichment run executes strictly on demand and skips sources that do not apply to the media type (for example, sports titles query Wikidata sports, TheSportsDB, and Wikipedia sports rosters while skipping anime-only AniList):</p>
+
+      <div class="table-wrap">
+        <table class="bench-table">
+          <thead>
+            <tr><th>Scenario</th><th>Sources Used</th><th>Measured Result</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><strong>Altered Carbon (2018) S01E03</strong></td><td>Wikidata + approved Wikimedia Cast + Glossary</td><td class="good">29 active cast entities + 13 glossary rules with zero manual seeding; drove 11/11 <code>sleeve &rarr; burok</code> and 4/4 <code>Envoy &rarr; Küldött</code>.</td></tr>
+            <tr><td><strong>Cross-episode corroboration</strong></td><td>Season Pre-Scan / Episode 1 &rarr; Episode 3</td><td class="good">7/7 recurring high-signal inbox items surfaced automatically (fixing <code>The Raven</code> hotel across episodes).</td></tr>
+            <tr><td><strong>NHL 2026: Sharks vs Wild</strong></td><td>Wikidata sports + TheSportsDB + Wikipedia rosters</td><td class="good">Seeded clubs, rosters, and hockey terms with no paid API key; drove <code>San Jose 6 &rarr; 29</code>, <code>Minnesota 10 &rarr; 43</code>, and <code>Sharks 28 &rarr; 63</code> clean repairs.</td></tr>
+            <tr><td><strong>Workflow <code>context_enrich</code> step</strong></td><td>Cold fetch vs warm idempotent check</td><td class="num good">7.07s cold &rarr; 2.02s warm re-run</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h2 id="related-plugins">Explore the Plugins Behind These Numbers</h2>
+      <div class="crosslinks">
+        <a class="crosslink-card" href="context-memory.html">
+          <strong>Per-Title Context Memory</strong>
+          <span>Offline SQLite WAL + FTS5 + optional int8 vector store for names, glossaries, and T/V address rules.</span>
+        </a>
+        <a class="crosslink-card" href="ai-repair.html">
+          <strong>AI Subtitle Repair</strong>
+          <span>Zero-network post-processor fixing Whisper mishearings, OCR typos, and punctuation with Context Memory.</span>
+        </a>
+        <a class="crosslink-card" href="ai-translator.html">
+          <strong>AI Subtitle Translator</strong>
+          <span>Batch LLM translation with OpenRouter SmartFast routing, failover chains, and spending caps.</span>
+        </a>
+        <a class="crosslink-card" href="workflow.html">
+          <strong>Subtitle Workflows</strong>
+          <span>Visual DAG pipeline editor chaining Enrich, Transcribe, AI Repair, and Translate automatically.</span>
+        </a>
+      </div>
+
+      <nav class="plugin-pager" aria-label="Plugin navigation">
+        <a href="./">&larr; All Plugins</a>
+        <a class="next" href="ai-translator.html">AI Subtitle Translator &rarr;</a>
+      </nav>
+
+    </article>
+  </div>
+</main>
+
+<footer>
+  <div class="container">
+    <p>Bazarr+ is a hard fork of <a class="inline" href="https://github.com/morpheus65535/bazarr" rel="noopener">Bazarr</a>, GPL-3, maintained by <a class="inline" href="https://github.com/LavX" rel="noopener">LavX</a>.</p>
+    <ul>
+      <li><a href="../">Home</a></li>
+      <li><a href="../guides/getting-started.html">Getting Started</a></li>
+      <li><a href="../guides/migration.html">Migration</a></li>
+      <li><a href="../guides/provider-hub.html">Provider Hub</a></li>
+      <li><a href="../guides/managed-services.html">Managed Services</a></li>
+      <li><a href="../guides/ai-translation.html">AI Translation</a></li>
+      <li><a href="../guides/bulk-operations.html">Bulk Operations</a></li>
+      <li><a href="../guides/external-integration.html">External Integration</a></li>
+      <li><a href="../guides/">All guides</a></li>
+      <li><a href="./">Plugins</a></li>
+      <li><a href="benchmarks.html">Benchmarks</a></li>
+      <li><a href="https://github.com/LavX/bazarr/releases" rel="noopener">Releases</a></li>
+      <li><a href="https://github.com/LavX/bazarr/issues" rel="noopener">Issues</a></li>
+      <li><a href="https://github.com/LavX/bazarr/wiki" rel="noopener">Wiki</a></li>
+      <li><a href="https://discord.gg/fpp5JXmB8f" rel="noopener">Discord</a></li>
+    </ul>
+  </div>
+</footer>
+
+<script src="../js/site.js"></script>
+
+</body>
+</html>

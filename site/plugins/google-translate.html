@@ -146,45 +146,18 @@
         <li>Use <strong>Translation &gt; Defaults</strong> to configure concurrency, minimum source score, and translated subtitle score.</li>
       </ol>
 
-      <h2 id="benchmarks">When Google Translate is enough vs when AI + Context Memory matters</h2>
-      <p>Line-by-line neural MT works acceptably for straightforward modern dramas with literal everyday speech. On sci-fi, fantasy, anime, legal/medical dramas, or sports broadcasts, translating cues without title context produces jarring literal errors that break immersion. Even an unguided LLM without Context Memory falls into the same trap on domain terms, as measured on a full 644-cue episode of <strong>Altered Carbon (2018) S01E03</strong> (<code>en &rarr; hu</code>):</p>
+      <h2 id="benchmarks">When Google Translate is enough vs AI + Context Memory</h2>
+      <p>Line-by-line neural MT works acceptably for straightforward everyday dialogue. On sci-fi, fantasy, anime, legal/medical dramas, or sports broadcasts, translating cues without title context produces literal errors and formal/informal register drift, whereas full context-aware translation costs roughly <strong>$0.01 per episode</strong> on fast flash models (or $0.00 on free-tier or local Ollama models).</p>
 
-      <div class="table-wrap">
-        <table class="bench-table">
-          <thead>
-            <tr>
-              <th>English Source Cue</th>
-              <th>Literal / Unguided MT Failure</th>
-              <th>AI Translator + Context Memory</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr>
-              <td><code>This sleeve is a tool.</code></td>
-              <td class="bad"><code>Ez a <strong>k&ouml;peny</strong> csak egy eszk&ouml;z.</code> ("cloak/coat sleeve")</td>
-              <td class="good"><code>Ez a <strong>burok</strong> csak egy eszk&ouml;z.</code> (11/11 consistent)</td>
-            </tr>
-            <tr>
-              <td><code>And you're the envoy.</code></td>
-              <td class="bad"><code>&Eacute;s &Ouml;n a <strong>k&ouml;vets&eacute;g</strong>.</code> ("embassy" + wrong formal register)</td>
-              <td class="good"><code>&Eacute;s te vagy a <strong>K&uuml;ld&ouml;tt</strong>.</code> (4/4 consistent)</td>
-            </tr>
-            <tr>
-              <td><code>...along with all these other meths.</code></td>
-              <td class="bad"><code>...mindazokkal a t&ouml;bbi <strong>m&aacute;ssal</strong> egy&uuml;tt.</code> (dropped term)</td>
-              <td class="good"><code>...minden m&aacute;s <strong>Meth-tel</strong> egy&uuml;tt.</code> (2/2 preserved)</td>
-            </tr>
-            <tr>
-              <td><code>...like real death dies...</code></td>
-              <td class="bad"><code>...mint <strong>igazi hal&aacute;l</strong>...</code></td>
-              <td class="good"><code>...<strong>val&oacute;di hal&aacute;llal</strong>...</code> (canonical show term)</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-
-      <div class="note">
-        <strong>Cost perspective:</strong> On that same 51-minute episode (644 cues), full context-aware translation with <code>z-ai/glm-5.3-flash</code> cost <strong>$0.0109</strong> in <strong>37.03 seconds</strong> (and $0.00 on free-tier or local Ollama models), eliminating all 11 <code>sleeve</code> mistranslations and all 4 <code>Envoy</code> mistranslations.
+      <div class="crosslinks">
+        <a class="crosslink-card" href="benchmarks.html#context-memory">
+          <strong>See Literal vs Context-Aware Cue Diffs</strong>
+          <span>Side-by-side Hungarian subtitle comparisons on Altered Carbon S01E03 (644 cues).</span>
+        </a>
+        <a class="crosslink-card" href="benchmarks.html#ten-title-matrix">
+          <strong>10-Title Cost &amp; Speed Benchmarks</strong>
+          <span>Measured OpenRouter costs and wall-clock speeds across 7 languages.</span>
+        </a>
       </div>
 
       <h2 id="related-plugins">Related plugins and guides</h2>
@@ -231,6 +204,7 @@
       <li><a href="../guides/external-integration.html">External Integration</a></li>
       <li><a href="../guides/">All guides</a></li>
       <li><a href="./">Plugins</a></li>
+      <li><a href="benchmarks.html">Benchmarks</a></li>
       <li><a href="https://github.com/LavX/bazarr/releases" rel="noopener">Releases</a></li>
       <li><a href="https://github.com/LavX/bazarr/issues" rel="noopener">Issues</a></li>
       <li><a href="https://github.com/LavX/bazarr/wiki" rel="noopener">Wiki</a></li>

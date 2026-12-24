@@ -102,46 +102,15 @@
 
     <section aria-labelledby="pipeline-results">
       <h2 id="pipeline-results" class="plugin-group-title">Verified pipeline benchmarks</h2>
-      <p style="color: var(--ink-2); max-width: var(--measure); margin: 0 0 18px;">Every plugin is optional and installs from the signed <a class="inline" href="https://github.com/LavX/bazarr-plugin-catalog" rel="noopener">official catalog</a> inside Plugin Hub. Below are real full-file measurements from the 3-stage pipeline (WhisperAI &rarr; AI Subtitle Repair + Context Memory &rarr; Context-Aware AI Translation):</p>
+      <p style="color: var(--ink-2); max-width: var(--measure); margin: 0 0 18px;">Every plugin is optional and installs from the signed <a class="inline" href="https://github.com/LavX/bazarr-plugin-catalog" rel="noopener">official catalog</a> inside Plugin Hub. All real full-file measurements, cue-by-cue diffs, and 10-title / 7-language head-to-head cost comparisons live on one dedicated page:</p>
 
-      <div class="table-wrap">
-        <table class="bench-table">
-          <thead>
-            <tr>
-              <th>Benchmark</th>
-              <th>Without Context Memory</th>
-              <th>With Context Memory</th>
-              <th class="num">Measured result</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr>
-              <td><strong>Altered Carbon (2018) S01E03</strong> (en &rarr; hu, 644 cues)</td>
-              <td class="bad"><code>sleeve</code> &rarr; literal clothing (0/11), <code>Envoy</code> &rarr; 0/4</td>
-              <td class="good"><code>sleeve</code> &rarr; <code>burok</code> (11/11), <code>Envoy</code> &rarr; <code>Küldött</code> (4/4)</td>
-              <td class="num good">100% term lock</td>
-            </tr>
-            <tr>
-              <td><strong>Cross-episode venue consistency</strong> (Altered Carbon S01)</td>
-              <td class="bad"><code>Raven</code> &rarr; <code>A Hollóban vagy</code> (literal bird)</td>
-              <td class="good"><code>Raven</code> &rarr; <code>A Ravenben vagy</code> (proper hotel name)</td>
-              <td class="num good">7/7 inbox items</td>
-            </tr>
-            <tr>
-              <td><strong>10-title, 7-language matrix</strong> (5,720 cues total)</td>
-              <td>Generic per-line translation</td>
-              <td class="good">Title-scoped entities, glossary, and register rules</td>
-              <td class="num">~$0.07 / title</td>
-            </tr>
-            <tr>
-              <td><strong>Full-episode WhisperAI transcription</strong> (51m 07s)</td>
-              <td>Raw ASR mishears proper nouns and jargon</td>
-              <td class="good">Repaired with title entities + translated in one workflow</td>
-              <td class="num">67 s ASR</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
+      <a href="benchmarks.html" class="guide-card" style="margin-bottom: 24px;">
+        <div>
+          <div class="guide-card-title">Subtitle Pipeline Benchmarks <span class="badge-new">5,720 cues</span></div>
+          <div class="guide-card-desc">Full-file measurements across WhisperAI, AI Subtitle Repair, Per-Title Context Memory, and Context-Aware AI Translation: 0% to 100% term lock on Altered Carbon S01E03 (+$0.0022/episode), cross-episode hotel consistency (7/7 inbox items), and DeepSeek V4.1 vs GLM 5.3 Flash across 10 titles and 7 languages (~$0.07/title).</div>
+        </div>
+        <span class="guide-card-arrow">View full benchmarks &amp; cue diffs &rarr;</span>
+      </a>
 
       <figure style="margin: 28px 0 12px;">
         <div class="shot-label">Plugin Hub inside Bazarr+: browse, inspect permissions, and install signed plugins live</div>
@@ -162,7 +131,7 @@
             <div class="guide-card-title">AI Subtitle Translator <span class="badge-new">v2.5.0</span></div>
             <div class="guide-card-desc">Batch AI translation over OpenRouter, Gemini, and OpenAI-compatible endpoints with timing preservation, failover chains, cost tracking, and automatic Per-Title Context Memory injection.</div>
           </div>
-          <span class="guide-card-arrow">Read docs &amp; benchmarks &rarr;</span>
+          <span class="guide-card-arrow">Read docs &rarr;</span>
         </a>
 
         <a href="ai-harness.html" class="guide-card">
@@ -191,7 +160,7 @@
             <div class="guide-card-title">Per-Title Context Memory <span class="badge-new">v1.0.0</span></div>
             <div class="guide-card-desc">Per-movie, per-series, and per-league SQLite memory for character names, do-not-translate terms, glossary mappings, T/V register rules, and season-scoped lore with a Review Inbox.</div>
           </div>
-          <span class="guide-card-arrow">Read docs &amp; benchmarks &rarr;</span>
+          <span class="guide-card-arrow">Read docs &rarr;</span>
         </a>
 
         <a href="context-sources.html" class="guide-card">
@@ -207,7 +176,7 @@
             <div class="guide-card-title">AI Subtitle Repair <span class="badge-new">v0.1.0</span></div>
             <div class="guide-card-desc">Fix Whisper ASR mishearings, OCR typos, punctuation, and proper-noun casing against verified Per-Title Context Memory without altering subtitle timestamps.</div>
           </div>
-          <span class="guide-card-arrow">Read docs &amp; benchmarks &rarr;</span>
+          <span class="guide-card-arrow">Read docs &rarr;</span>
         </a>
       </div>
     </section>
@@ -220,7 +189,7 @@
             <div class="guide-card-title">WhisperAI <span class="badge-new">v2.5.0</span></div>
             <div class="guide-card-desc">Generate subtitles directly from video audio using local whisper.cpp (99 languages), NVIDIA Parakeet TDT v3 (25 European languages), Silero VAD, managed GPU containers, or external servers.</div>
           </div>
-          <span class="guide-card-arrow">Read docs &amp; benchmarks &rarr;</span>
+          <span class="guide-card-arrow">Read docs &rarr;</span>
         </a>
 
         <a href="whisper-gpu-cuda.html" class="guide-card">
@@ -249,7 +218,7 @@
             <div class="guide-card-title">Subtitle Workflows <span class="badge-new">v0.1.0</span></div>
             <div class="guide-card-desc">Visual node-graph DAG editor to chain Context Enrich, WhisperAI, AI Subtitle Repair, AI Translation, conditional gates, triggers, and webhooks into one-click or automatic pipelines.</div>
           </div>
-          <span class="guide-card-arrow">Read docs &amp; benchmarks &rarr;</span>
+          <span class="guide-card-arrow">Read docs &rarr;</span>
         </a>
 
         <a href="flaresolverr.html" class="guide-card">
@@ -301,6 +270,7 @@
       <li><a href="../guides/external-integration.html">External Integration</a></li>
       <li><a href="../guides/">All guides</a></li>
       <li><a href="./">Plugins</a></li>
+      <li><a href="benchmarks.html">Benchmarks</a></li>
       <li><a href="https://github.com/LavX/bazarr/releases" rel="noopener">Releases</a></li>
       <li><a href="https://github.com/LavX/bazarr/issues" rel="noopener">Issues</a></li>
       <li><a href="https://github.com/LavX/bazarr/wiki" rel="noopener">Wiki</a></li>

@@ -180,51 +180,19 @@
         </table>
       </div>
 
-      <h2 id="benchmarks">Benchmarks: Altered Carbon S01E03 (OFF vs ON)</h2>
-      <p>Full unmodified 51m 07s episode (<strong>644 cues</strong>, English to Hungarian) translated through Bazarr+'s standard GUI <strong>Translate</strong> action with <code>z-ai/glm-5.3-flash</code>, toggling <strong>Translation &gt; Defaults &gt; Use Context Memory for AI translations</strong> OFF vs ON. Zero hand-seeding: the 29 active cast entities and 13 glossary rules came strictly from <a href="context-sources.html">External Context Sources</a> (Wikidata + approved Wikimedia Cast + AI Suggest).</p>
+      <h2 id="benchmarks">Benchmarks and footprint</h2>
+      <p>On a 300-card title with 512-dim <code>int8</code> vectors, local query latency measures <strong>2.80 ms to 3.91 ms</strong>, isolated worker peak RSS stays at <strong>27.35 MiB to 30.73 MiB</strong>, and total SQLite database size including dual FTS5 indexes is <strong>708 KiB</strong>. In full-episode translation testing on <em>Altered Carbon S01E03</em> (644 cues, zero hand-seeding), enabling Context Memory moved domain terms from 0% to 100% consistency for <strong>+$0.0022</strong> extra API cost.</p>
 
-      <div class="table-wrap">
-        <table class="bench-table">
-          <thead>
-            <tr>
-              <th>Domain Term / Metric</th>
-              <th class="num">EN Cues</th>
-              <th>Standard Translate (Context OFF)</th>
-              <th>Standard Translate (Context ON)</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr><td><strong>Wall-Clock / LLM Time</strong></td><td class="num">644</td><td>29.51s (25.6s LLM)</td><td>37.03s (32.3s LLM)</td></tr>
-            <tr><td><strong>OpenRouter Cost</strong></td><td class="num">644</td><td>$0.0087 (61,349 in tok)</td><td>$0.0109 (+$0.0022 total)</td></tr>
-            <tr><td><strong><code>sleeve</code> &rarr; <code>burok</code></strong></td><td class="num">11</td><td class="bad">0 / 11 (<code>testet</code>, <code>köpeny</code>, <code>héj</code>, <code>héjam</code>)</td><td class="good">11 / 11 (100%)</td></tr>
-            <tr><td><strong><code>Envoy</code> &rarr; <code>Küldött</code></strong></td><td class="num">4</td><td class="bad">0 / 4 (<code>követség</code> = "embassy")</td><td class="good">4 / 4 (100%)</td></tr>
-            <tr><td><strong><code>stack</code> &rarr; <code>verem</code></strong></td><td class="num">1</td><td class="bad">0 / 1 (<code>véretet</code>)</td><td class="good">1 / 1 (100%)</td></tr>
-            <tr><td><strong><code>real death</code> &rarr; <code>valódi halál</code></strong></td><td class="num">1</td><td class="bad">0 / 1 (<code>igazi halál</code>)</td><td class="good">1 / 1 (100%)</td></tr>
-            <tr><td><strong><code>Meth</code> / <code>Meths</code> preserved</strong></td><td class="num">2</td><td class="bad">1 / 2 (turned <code>meths</code> into <code>mással</code>)</td><td class="good">2 / 2 (100%)</td></tr>
-            <tr><td><strong>Cross-episode <code>Raven</code></strong></td><td class="num">S01E03</td><td class="bad"><code>A Hollóban vagy</code> ("in the crow")</td><td class="good"><code>A Ravenben vagy</code> ("at The Raven")</td></tr>
-          </tbody>
-        </table>
+      <div class="crosslinks">
+        <a class="crosslink-card" href="benchmarks.html#context-memory">
+          <strong>Context Memory OFF vs ON Benchmarks</strong>
+          <span>Full Altered Carbon S01E03 term-lock table, cross-episode Raven hotel fix, and cue-by-cue Hungarian diffs.</span>
+        </a>
+        <a class="crosslink-card" href="benchmarks.html#whisper-and-repair">
+          <strong>ASR Repair Benchmarks (With Context Memory)</strong>
+          <span>3-column comparison showing how title entities fix Whisper phonetic mishearings before translation.</span>
+        </a>
       </div>
-
-      <h3 id="cue-diffs">Cue-by-Cue Translation Diffs (Altered Carbon S01E03, EN to HU)</h3>
-      <div class="table-wrap">
-        <table class="bench-table">
-          <thead>
-            <tr><th>Cue</th><th>English Source</th><th>Without Context Memory (OFF)</th><th>With Context Memory (ON)</th></tr>
-          </thead>
-          <tbody>
-            <tr><td><strong>#167</strong> <code>00:10:45</code></td><td>He'll sleeve to save his life.</td><td class="bad">Mentéskor új testet kap.</td><td class="good">Burokba kerül, hogy megmentse az életét.</td></tr>
-            <tr><td><strong>#197</strong> <code>00:12:36</code></td><td>...along with all these other meths.</td><td class="bad">...mindazokkal a többi mással együtt.</td><td class="good">...minden más Meth-tel együtt.</td></tr>
-            <tr><td><strong>#245</strong> <code>00:16:10</code></td><td>This sleeve is a tool.</td><td class="bad">Ez a köpeny csak egy eszköz.</td><td class="good">Ez a burok csak egy eszköz.</td></tr>
-            <tr><td><strong>#329</strong> <code>00:23:11</code></td><td>My sleeve. I killed it in the last bout.</td><td class="bad">Az én héjam.</td><td class="good">A burokom.</td></tr>
-            <tr><td><strong>#445</strong> <code>00:31:08</code></td><td>Wearing her mother's sleeve.</td><td class="bad">Az édesanyja testében.</td><td class="good">Az anyja burokjában.</td></tr>
-            <tr><td><strong>#447</strong> <code>00:31:14</code></td><td>...if my father dies, like real death dies...</td><td class="bad">...mint igazi halál...</td><td class="good">...valódi halállal...</td></tr>
-            <tr><td><strong>#466</strong> <code>00:32:40</code></td><td>And you're the envoy.</td><td class="bad">És Ön a követség.</td><td class="good">És te vagy a Küldött.</td></tr>
-          </tbody>
-        </table>
-      </div>
-
-      <p><strong>Local retrieval performance:</strong> On a 300-card title with 512-dim <code>int8</code> vectors, median end-to-end query latency measures <strong>2.80 ms to 3.91 ms</strong>, isolated worker peak RSS stays at <strong>27.35 MiB to 30.73 MiB</strong>, and total database size for 300 cards plus dual FTS5 indexes is <strong>708 KiB</strong>.</p>
 
       <h2 id="related-plugins">Related plugins and guides</h2>
       <div class="crosslinks">
@@ -269,6 +237,7 @@
       <li><a href="../guides/external-integration.html">External Integration</a></li>
       <li><a href="../guides/">All guides</a></li>
       <li><a href="./">Plugins</a></li>
+      <li><a href="benchmarks.html">Benchmarks</a></li>
       <li><a href="https://github.com/LavX/bazarr/releases" rel="noopener">Releases</a></li>
       <li><a href="https://github.com/LavX/bazarr/issues" rel="noopener">Issues</a></li>
       <li><a href="https://github.com/LavX/bazarr/wiki" rel="noopener">Wiki</a></li>
