@@ -1604,3 +1604,84 @@ it("offers full missing-subtitle alternatives on source movie rows", async () =>
     screen.queryByRole("menuitem", { name: "Delete..." }),
   ).not.toBeInTheDocument();
 });
+
+it("shows a translated subtitle's recorded score on source series episode rows", async () => {
+  server.use(
+    http.get("/api/sources/groups/7", () =>
+      HttpResponse.json({
+        ...movie,
+        id: 7,
+        kind: "show",
+        title: "The Goldbergs",
+        year: "2013",
+        tmdb_id: "49009",
+        episode_file_count: 1,
+        episode_missing_count: 0,
+        audio_language: ["English"],
+      }),
+    ),
+    http.get("/api/discover/metadata/shows/49009", () =>
+      HttpResponse.json({
+        data: { item: { backdrop_url: null, overview: null } },
+      }),
+    ),
+    http.get("/api/sources/items", () =>
+      HttpResponse.json({
+        data: [
+          {
+            ...movie,
+            id: 71,
+            kind: "episode",
+            group_id: 7,
+            title: "Jackie Likes Star Trek",
+            season: 5,
+            episode: 5,
+            path: "/tv/goldbergs/s05e05.mkv",
+            audio_language: ["English"],
+            subtitles: [
+              {
+                code2: "cs",
+                name: "Czech",
+                hi: false,
+                forced: false,
+                path: "/tv/goldbergs/s05e05.cs.srt",
+              },
+            ],
+            missing_subtitles: [],
+          },
+        ],
+        total: 1,
+      }),
+    ),
+    http.get("/api/sources/groups/7/history", () =>
+      HttpResponse.json({
+        data: [
+          {
+            item_id: 71,
+            history_id: 902,
+            action: 6,
+            language: {
+              code2: "cs",
+              name: "Czech",
+              hi: false,
+              forced: false,
+            },
+            provider: null,
+            score: "70.0%",
+            matches: [],
+            dont_matches: [],
+            timestamp_iso: "2026-12-15T10:05:00",
+            subtitles_path: "/tv/goldbergs/s05e05.cs.srt",
+          },
+        ],
+        total: 1,
+      }),
+    ),
+  );
+
+  openPage("series");
+  expect(
+    await screen.findByRole("button", { name: "Jackie Likes Star Trek" }),
+  ).toBeVisible();
+  expect(screen.getByText(/70%/)).toBeVisible();
+});
