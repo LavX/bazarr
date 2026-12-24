@@ -20,10 +20,18 @@
   <body>
     <noscript>You need to enable JavaScript to run this app.</noscript>
     <div id="root"></div>
+    <script id="bazarr-server-inject" type="application/json">
+      {{BAZARR_SERVER_INJECT | tojson | safe}}
+    </script>
     <script>
       try {
-        window.Bazarr = JSON.parse(`{{BAZARR_SERVER_INJECT | tojson | safe}}`);
-      } catch (error) {}
+        const injectEl = document.getElementById("bazarr-server-inject");
+        if (injectEl && injectEl.textContent) {
+          window.Bazarr = JSON.parse(injectEl.textContent);
+        }
+      } catch (error) {
+        // Unrendered template placeholder in local dev without Flask.
+      }
     </script>
     <script type="module" src="./src/dom.tsx"></script>
   </body>

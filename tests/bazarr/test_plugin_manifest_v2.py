@@ -1087,3 +1087,57 @@ def test_optional_author_and_link_metadata_fields():
     ):
         with pytest.raises(ManifestValidationError):
             _parse(service_manifest("bad_meta", **overrides))
+
+
+def test_settings_field_help_url_must_be_http_or_https():
+    from provider_hub.manifest import ManifestValidationError
+
+    ok_manifest = service_manifest(
+        "field_help_ok",
+        settings_version=1,
+        settings={
+            "fields": [
+                {
+                    "key": "api_key",
+                    "type": "secret",
+                    "help_url": "https://example.test/keys",
+                },
+                {
+                    "key": "endpoint",
+                    "type": "text",
+                    "help_url": "http://example.test/docs",
+                },
+            ],
+        },
+    )
+    parsed = _parse(ok_manifest)
+    assert [f["help_url"] for f in parsed.settings_fields] == [
+        "https://example.test/keys",
+        "http://example.test/docs",
+    ]
+
+    for bad_url in (
+        "javascript:alert(1)",
+        "data:text/html,<script>alert(1)</script>",
+        "file:///etc/passwd",
+        "mailto:help@example.test",
+        "https://user:pass@example.test/keys",
+        "not-a-url",
+        "",
+        123,
+    ):
+        bad_manifest = service_manifest(
+            "field_help_bad",
+            settings_version=1,
+            settings={
+                "fields": [
+                    {
+                        "key": "api_key",
+                        "type": "secret",
+                        "help_url": bad_url,
+                    }
+                ],
+            },
+        )
+        with pytest.raises(ManifestValidationError, match="help_url"):
+            _parse(bad_manifest)

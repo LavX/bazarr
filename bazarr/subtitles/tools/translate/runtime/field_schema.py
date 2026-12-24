@@ -4,7 +4,8 @@
 Pure functions. A field is whatever the signed manifest declares: a ``key``, a ``type`` out of the schema 2
 setting types, and optional attributes the renderer and this check both read:
 
-``label``, ``help``, ``help_url``, ``group``, ``placeholder``  display only.
+``label``, ``help``, ``group``, ``placeholder``  display only.
+``help_url``                 optional http:// or https:// documentation link (validated by ``validate_help_url``).
 ``default``                  the value used while nothing is entered; also the value of a destination field
                              that needs no consent.
 ``required``                 an empty value is refused (a stored secret counts as a value).
@@ -28,11 +29,45 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field as dataclass_field
 from typing import Any, Mapping, Sequence
+from urllib.parse import urlsplit
 
 from .destinations import DestinationError, normalize_destination
 
 TEXT_LIKE = frozenset({"text", "options"})
 LIST_TYPES = frozenset({"list", "key_list", "orderable_list"})
+HELP_URL_MAX_CHARS = 2048
+
+
+def validate_help_url(value: Any) -> str | None:
+    """Validate an optional field ``help_url``.
+
+    Returns ``None`` when absent, the cleaned URL when it is a clean ``http://`` or
+    ``https://`` address without embedded credentials or control/whitespace characters,
+    or raises ``ValueError`` otherwise.
+    """
+    if value is None:
+        return None
+    if (
+        not isinstance(value, str)
+        or not value
+        or len(value) > HELP_URL_MAX_CHARS
+        or any(ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7F for ch in value)
+    ):
+        raise ValueError("help_url must be a clean http:// or https:// URL")
+    try:
+        parts = urlsplit(value)
+        _ = parts.port
+    except ValueError as exc:
+        raise ValueError("help_url must be a clean http:// or https:// URL") from exc
+    if (
+        parts.scheme not in ("http", "https")
+        or not parts.hostname
+        or parts.username is not None
+        or parts.password is not None
+        or "@" in parts.netloc
+    ):
+        raise ValueError("help_url must be a clean http:// or https:// URL")
+    return value
 
 
 def is_secret_field(definition: Mapping[str, Any]) -> bool:

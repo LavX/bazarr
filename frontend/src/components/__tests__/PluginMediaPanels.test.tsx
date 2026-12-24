@@ -26,7 +26,7 @@ interface IframeBridgeHarness {
   windowMessages: unknown[];
   portMessages: unknown[];
   getPort: () => MessagePort | null;
-  sendOnWindow: (data: unknown) => void;
+  sendOnWindow: (data: unknown, origin?: string) => void;
   sendReady: (extra?: Record<string, unknown>) => void;
   sendOnPort: (data: unknown) => void;
 }
@@ -61,9 +61,9 @@ function attachIframeBridge(iframe: HTMLIFrameElement): IframeBridgeHarness {
   } as unknown as Window;
   Object.defineProperty(iframe, "contentWindow", { value: fakeWindow });
 
-  const sendOnWindow = (data: unknown) => {
+  const sendOnWindow = (data: unknown, origin = "null") => {
     window.dispatchEvent(
-      new MessageEvent("message", { data, source: fakeWindow }),
+      new MessageEvent("message", { data, origin, source: fakeWindow }),
     );
   };
 
@@ -265,10 +265,24 @@ describe("PluginMediaPanels", () => {
     window.dispatchEvent(
       new MessageEvent("message", {
         data: { type: "bazarr:plugin-ui-ready" },
+        origin: "null",
         source: window,
       }),
     );
     expect(bridge.windowMessages).toHaveLength(0);
+
+    // Ignore messages from the iframe window when origin is not opaque "null".
+    bridge.sendOnWindow({ type: "bazarr:plugin-ui-ready" }, "");
+    bridge.sendOnWindow(
+      { type: "bazarr:plugin-ui-ready" },
+      window.location.origin,
+    );
+    bridge.sendOnWindow(
+      { type: "bazarr:plugin-ui-ready" },
+      "https://evil.example",
+    );
+    expect(bridge.windowMessages).toHaveLength(0);
+    expect(bridge.getPort()).toBeNull();
 
     // Ignore privileged RPC and toast sent over window before handshake.
     const showSpy = vi.spyOn(notifications, "show").mockReturnValue("id");
@@ -799,6 +813,47 @@ describe("PluginMediaPanels", () => {
       content: '{"ok":true}',
     });
     await waitFor(() => expect(saveSpy).toHaveBeenCalledTimes(1));
+  });
+
+  it("rate-limits bazarr:plugin-download bursts per plugin window", async () => {
+    const saveSpy = vi
+      .spyOn(fileUtils, "saveBlobAs")
+      .mockImplementation(() => undefined);
+    let now = 1_000_000;
+    vi.spyOn(Date, "now").mockImplementation(() => now);
+
+    customRender(
+      <PluginIframePanel
+        pluginId="dl_ext"
+        panelKind="media"
+        title="Download Plugin"
+        url="/api/plugins/dl_ext/ui/panel.html"
+      />,
+    );
+    const iframe = screen.getByTitle("Download Plugin") as HTMLIFrameElement;
+    const bridge = attachIframeBridge(iframe);
+    bridge.sendReady();
+
+    // 5 downloads in one window -> capped at 3.
+    for (let i = 0; i < 5; i += 1) {
+      bridge.sendOnPort({
+        type: "bazarr:plugin-download",
+        filename: `export-${i}.json`,
+        content: `{"i":${i}}`,
+      });
+    }
+    await waitFor(() => expect(saveSpy).toHaveBeenCalledTimes(3));
+    await flushPort();
+    expect(saveSpy).toHaveBeenCalledTimes(3);
+
+    // After the 30s window elapses, downloads succeed again.
+    now += 31_000;
+    bridge.sendOnPort({
+      type: "bazarr:plugin-download",
+      filename: "after-window.json",
+      content: '{"ok":true}',
+    });
+    await waitFor(() => expect(saveSpy).toHaveBeenCalledTimes(4));
   });
 
   it("forwards entity='group' for local media source group panels", async () => {

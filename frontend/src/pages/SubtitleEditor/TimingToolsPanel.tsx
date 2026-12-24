@@ -555,6 +555,26 @@ function LinearCorrectionTab({
   );
 }
 
+const MAX_CONSECUTIVE_POLL_ERRORS = 5;
+
+function abortableDelay(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) {
+      reject(new DOMException("Aborted", "AbortError"));
+      return;
+    }
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new DOMException("Aborted", "AbortError"));
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
 function AutoSyncTab({
   mediaType,
   mediaId,
@@ -585,6 +605,24 @@ function AutoSyncTab({
     applyContent: TimingToolsPanelProps["onApplySyncedContent"];
   } | null>(null);
   const [selectedEngine, setSelectedEngine] = useState<string | null>(null);
+  const abortControllerRef = useRef<AbortController | null>(null);
+  const activeJobRef = useRef<{ jobId: number; jobSession?: string } | null>(
+    null,
+  );
+
+  useEffect(() => {
+    return () => {
+      abortControllerRef.current?.abort();
+      abortControllerRef.current = null;
+      if (activeJobRef.current) {
+        releaseJobClaim(
+          activeJobRef.current.jobId,
+          activeJobRef.current.jobSession,
+        );
+        activeJobRef.current = null;
+      }
+    };
+  }, []);
 
   const isSyncOutput = isSyncOutputLanguageKey(language);
   const canSync =
@@ -607,6 +645,10 @@ function AutoSyncTab({
       return;
     }
 
+    abortControllerRef.current?.abort();
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
     setSyncing(true);
     setProgressMsg("Submitting sync job...");
 
@@ -619,6 +661,7 @@ function AutoSyncTab({
       const submitResp = await fetch(`${Environment.baseUrl}/api/editor/sync`, {
         method: "POST",
         headers,
+        signal: controller.signal,
         body: JSON.stringify({
           mediaType,
           mediaId,
@@ -635,6 +678,7 @@ function AutoSyncTab({
       });
 
       const submitResult = await submitResp.json();
+      if (controller.signal.aborted) return;
       if (!submitResp.ok || !submitResult.jobKey) {
         showNotification({
           title: "Sync Failed",
@@ -655,20 +699,87 @@ function AutoSyncTab({
       // a socket reconnect to the same backend, and a restart drops it with
       // the job.
       claimJobCompletion(submitResult.jobId, jobSession);
+      activeJobRef.current = { jobId: submitResult.jobId, jobSession };
       setProgressMsg("Synchronization engines running...");
 
+      const handleNotFound = () => {
+        // The job left the queue without this panel seeing its finish:
+        // give back the claim and ask the queue once, so a finish that
+        // already happened is told instead of lost in silence.
+        activeJobRef.current = null;
+        releaseJobClaim(submitResult.jobId, jobSession);
+        void tellAbandonedSyncOutcome(submitResult.jobId, jobSession);
+        showNotification({
+          title: "Sync",
+          message: "Sync job lost. It may have completed or been cleaned up.",
+          color: "yellow",
+        });
+        setProgressMsg("");
+        setSyncing(false);
+      };
+
+      const failPoll = (message: string, checkAbandoned: boolean) => {
+        activeJobRef.current = null;
+        releaseJobClaim(submitResult.jobId, jobSession);
+        if (checkAbandoned) {
+          void tellAbandonedSyncOutcome(submitResult.jobId, jobSession);
+        }
+        showNotification({
+          title: "Sync Failed",
+          message,
+          color: "red",
+          autoClose: 5000,
+        });
+        setProgressMsg("");
+        setSyncing(false);
+      };
+
       // Poll for completion
+      let consecutiveErrors = 0;
       for (let i = 0; i < 600; i++) {
-        await new Promise((r) => setTimeout(r, 2000));
+        await abortableDelay(2000, controller.signal);
+        if (controller.signal.aborted) return;
 
         try {
           const pollResp = await fetch(
             `${Environment.baseUrl}/api/editor/sync?jobKey=${encodeURIComponent(jobKey)}`,
-            { headers: { "X-API-KEY": Environment.apiKey ?? "" } },
+            {
+              headers: { "X-API-KEY": Environment.apiKey ?? "" },
+              signal: controller.signal,
+            },
           );
+          if (controller.signal.aborted) return;
+
+          if (pollResp.status === 404) {
+            handleNotFound();
+            return;
+          }
+
+          if (!pollResp.ok) {
+            if (pollResp.status === 401 || pollResp.status === 403) {
+              failPoll(
+                "Authentication error while checking sync status",
+                false,
+              );
+              return;
+            }
+            consecutiveErrors += 1;
+            if (consecutiveErrors >= MAX_CONSECUTIVE_POLL_ERRORS) {
+              failPoll(
+                `Sync status check failed (HTTP ${pollResp.status})`,
+                true,
+              );
+              return;
+            }
+            continue;
+          }
+
+          consecutiveErrors = 0;
           const pollResult = await pollResp.json();
+          if (controller.signal.aborted) return;
 
           if (pollResult.status === "completed" && pollResult.content) {
+            activeJobRef.current = null;
             const results = Array.isArray(pollResult.results)
               ? (pollResult.results as SyncEngineContentResult[]).filter(
                   (item) => item.engine && item.content,
@@ -699,6 +810,7 @@ function AutoSyncTab({
           }
 
           if (pollResult.status === "failed") {
+            activeJobRef.current = null;
             showNotification({
               title: "Sync Failed",
               message: pollResult.message || "ffsubsync error",
@@ -711,19 +823,7 @@ function AutoSyncTab({
           }
 
           if (pollResult.status === "not_found") {
-            // The job left the queue without this panel seeing its finish:
-            // give back the claim and ask the queue once, so a finish that
-            // already happened is told instead of lost in silence.
-            releaseJobClaim(submitResult.jobId, jobSession);
-            void tellAbandonedSyncOutcome(submitResult.jobId, jobSession);
-            showNotification({
-              title: "Sync",
-              message:
-                "Sync job lost. It may have completed or been cleaned up.",
-              color: "yellow",
-            });
-            setProgressMsg("");
-            setSyncing(false);
+            handleNotFound();
             return;
           }
 
@@ -731,7 +831,12 @@ function AutoSyncTab({
             setProgressMsg(pollResult.message);
           }
         } catch {
-          // Network hiccup, keep polling
+          if (controller.signal.aborted) return;
+          consecutiveErrors += 1;
+          if (consecutiveErrors >= MAX_CONSECUTIVE_POLL_ERRORS) {
+            failPoll("Lost connection while checking sync status", true);
+            return;
+          }
         }
       }
 
@@ -739,6 +844,7 @@ function AutoSyncTab({
       // sync can outlast this patience: give back the claim so the late
       // finish is announced after all, and ask once for one that already
       // happened, so neither outcome is lost in silence.
+      activeJobRef.current = null;
       releaseJobClaim(submitResult.jobId, jobSession);
       void tellAbandonedSyncOutcome(submitResult.jobId, jobSession);
       showNotification({
@@ -747,14 +853,20 @@ function AutoSyncTab({
         color: "yellow",
       });
     } catch (err) {
+      if (controller.signal.aborted) return;
       showNotification({
         title: "Sync Failed",
         message: (err as Error).message || "Network error",
         color: "red",
       });
     } finally {
-      setSyncing(false);
-      setProgressMsg("");
+      if (abortControllerRef.current === controller) {
+        abortControllerRef.current = null;
+      }
+      if (!controller.signal.aborted) {
+        setSyncing(false);
+        setProgressMsg("");
+      }
     }
   }, [
     canSync,

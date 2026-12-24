@@ -34,6 +34,8 @@ const MAX_TOAST_TITLE_CHARS = 100;
 const MAX_PLUGIN_LABEL_CHARS = 60;
 const TOAST_RATE_LIMIT_MAX = 5;
 const TOAST_RATE_LIMIT_WINDOW_MS = 10_000;
+const DOWNLOAD_RATE_LIMIT_MAX = 3;
+const DOWNLOAD_RATE_LIMIT_WINDOW_MS = 30_000;
 const UTF8_ENCODER = new TextEncoder();
 
 export const VALID_PANEL_ACTION_RE = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/;
@@ -447,6 +449,7 @@ export const PluginIframePanel: FunctionComponent<PluginIframePanelProps> = ({
   const generationRef = useRef(0);
   const portRef = useRef<MessagePort | null>(null);
   const toastTimestampsRef = useRef<number[]>([]);
+  const downloadTimestampsRef = useRef<number[]>([]);
   const [dirty, setDirty] = useState(false);
   const [channelSevered, setChannelSevered] = useState(false);
   const [reloadNonce, setReloadNonce] = useState(0);
@@ -509,6 +512,7 @@ export const PluginIframePanel: FunctionComponent<PluginIframePanelProps> = ({
 
   useEffect(() => {
     toastTimestampsRef.current = [];
+    downloadTimestampsRef.current = [];
   }, [pluginId]);
 
   const handleLoad = useCallback(
@@ -601,6 +605,17 @@ export const PluginIframePanel: FunctionComponent<PluginIframePanelProps> = ({
       }
 
       if (type === "bazarr:plugin-download") {
+        const now = Date.now();
+        const recent = downloadTimestampsRef.current.filter(
+          (timestamp) => now - timestamp < DOWNLOAD_RATE_LIMIT_WINDOW_MS,
+        );
+        if (recent.length >= DOWNLOAD_RATE_LIMIT_MAX) {
+          downloadTimestampsRef.current = recent;
+          return;
+        }
+        recent.push(now);
+        downloadTimestampsRef.current = recent;
+
         const content =
           typeof record.content === "string"
             ? record.content
@@ -660,7 +675,7 @@ export const PluginIframePanel: FunctionComponent<PluginIframePanelProps> = ({
         return;
       }
       const source = iframeRef.current?.contentWindow;
-      if (!source || event.source !== source) {
+      if (!source || event.source !== source || event.origin !== "null") {
         return;
       }
       const record = asRecord(event.data);

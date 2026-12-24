@@ -722,6 +722,8 @@ def _field_list(
             raise ManifestValidationError(
                 f"settings field {key} is marked secret, which only a text or key list field can be"
             )
+        if "help_url" in item and item["help_url"] is not None:
+            _optional_http_url(item["help_url"], f"settings field {key} help_url")
         if key in host_keys and (
             item.get("type") == "secret"
             or item.get("secret") is True

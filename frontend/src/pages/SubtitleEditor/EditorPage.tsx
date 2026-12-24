@@ -1238,9 +1238,26 @@ export default function EditorPage() {
           const result = getParser(detectedFormat).parse(text);
           dispatch({ type: "LOAD", cues: result.cues });
           dispatch({ type: "MARK_DIRTY" });
-        } catch {
-          // Parse failure, ignore
+        } catch (err) {
+          showNotification({
+            title: "Upload Failed",
+            message:
+              err instanceof Error && err.message
+                ? `Could not parse subtitle file: ${err.message}`
+                : "Could not parse the uploaded subtitle file. Please check the file format.",
+            color: "red",
+            autoClose: 5000,
+          });
         }
+      };
+      reader.onerror = () => {
+        if (reloadVersion !== reloadVersionRef.current) return;
+        showNotification({
+          title: "Upload Failed",
+          message: "Could not read the selected subtitle file.",
+          color: "red",
+          autoClose: 5000,
+        });
       };
       reader.readAsText(file);
       // Reset so re-selecting the same file triggers change
