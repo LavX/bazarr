@@ -1,5 +1,6 @@
 # coding=utf-8
 
+import errno
 import logging
 import os
 import re
@@ -37,6 +38,50 @@ class _SubtitleWriteState:
 
     def revision(self, path):
         return self.revisions.setdefault(os.path.normcase(os.path.realpath(path)), 0)
+
+
+# What chmod answers where the filesystem, not the caller, decides permissions:
+# ZFS or other NFSv4 ACL datasets with aclmode=restricted (EPERM even for the
+# file's owner), and SMB, 9p/drvfs (Docker Desktop on Windows) or FUSE mounts.
+_CHMOD_UNSUPPORTED = frozenset(
+    code
+    for name in ("EPERM", "ENOTSUP", "EOPNOTSUPP", "ENOSYS")
+    if (code := getattr(errno, name, None)) is not None
+)
+
+
+def apply_mode_best_effort(path, mode):
+    """Give ``path`` the permission bits ``mode`` where the filesystem allows it.
+
+    A mode that is already in place is left alone, without a chmod call. Where
+    the filesystem refuses chmod because it manages permissions itself, the file
+    keeps the permissions the filesystem gave it (an inherited ACL or a mount's
+    fixed mode) and False is returned, so a replacement is not refused over a
+    mode it could never set. Any other error is raised. Returns True when
+    ``path`` has ``mode`` afterwards.
+    """
+    target_mode = stat.S_IMODE(mode)
+    if stat.S_IMODE(os.stat(path).st_mode) == target_mode:
+        return True
+    try:
+        os.chmod(path, target_mode)
+        return True
+    except OSError as error:
+        if error.errno not in _CHMOD_UNSUPPORTED:
+            raise
+        logging.debug(
+            "BAZARR could not set mode %o on %s (%s); it keeps the permissions "
+            "its filesystem gave it",
+            target_mode,
+            path,
+            error.strerror,
+        )
+        return False
+
+
+def copy_mode_best_effort(source, path):
+    """Copy permission bits from ``source`` to ``path``, with ``apply_mode_best_effort`` tolerance."""
+    return apply_mode_best_effort(path, stat.S_IMODE(os.stat(source).st_mode))
 
 
 def subtitle_write_lock(video_path, subtitle_directory):
@@ -382,9 +427,9 @@ def staged_subtitle_write(
                                 "Source subtitle changed during processing"
                             )
                         if mode is not None:
-                            os.chmod(temporary, mode)
+                            apply_mode_best_effort(temporary, mode)
                         elif os.path.isfile(destination):
-                            shutil.copymode(destination, temporary)
+                            copy_mode_best_effort(destination, temporary)
                         written = _replace_subtitle_file(
                             temporary,
                             destination,

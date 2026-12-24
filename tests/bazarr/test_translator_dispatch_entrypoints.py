@@ -1520,6 +1520,69 @@ def test_a_subtitle_that_cannot_be_written_leaves_the_job_awaiting_a_retry_and_s
     assert (row["status"], row["error_class"]) == ("awaiting_retry", "publish_failed")
 
 
+def test_a_permanent_publish_error_raises_non_retryable_failure_and_ends_the_job(
+    env, media, monkeypatch
+):
+    import errno as errno_mod
+    from subtitles.tools.translate.runtime import service
+
+    env.ai_engine()
+
+    def broken(*args, **kwargs):
+        raise PermissionError(errno_mod.EPERM, "Operation not permitted")
+
+    monkeypatch.setattr(service, "staged_subtitle_write", broken)
+    with pytest.raises(service.TranslationRuntimeError) as caught:
+        build_service(env, media).translate(job_id=None)
+    assert (
+        caught.value.reason,
+        caught.value.retry_later,
+        caught.value.retryable,
+    ) == ("publish_failed", False, False)
+    assert isinstance(caught.value.__cause__, PermissionError)
+    job = env.last_job()
+    assert (job.state, job.error_class) == ("failed", "publish_failed")
+    assert env.checkpoints() == []
+    row = env.history(job)
+    assert (row["status"], row["error_class"]) == ("failed", "publish_failed")
+
+
+def test_exhausted_transient_publish_failures_end_the_job_as_non_retryable(
+    env, media, monkeypatch
+):
+    import errno as errno_mod
+    from subtitles.tools.translate.runtime import failure as fail
+    from subtitles.tools.translate.runtime import service
+
+    env.ai_engine()
+
+    def broken(*args, **kwargs):
+        raise OSError(errno_mod.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(service, "staged_subtitle_write", broken)
+    for _ in range(fail.MAX_PUBLISH_ATTEMPTS - 1):
+        with pytest.raises(service.TranslationRuntimeError) as caught:
+            build_service(env, media).translate(job_id=None)
+        assert (caught.value.reason, caught.value.retry_later) == (
+            "publish_failed",
+            True,
+        )
+        assert env.last_job().state == "awaiting_retry"
+
+    with pytest.raises(service.TranslationRuntimeError) as caught:
+        build_service(env, media).translate(job_id=None)
+    assert (
+        caught.value.reason,
+        caught.value.retry_later,
+        caught.value.retryable,
+    ) == ("publish_failed", False, False)
+    job = env.last_job()
+    assert (job.state, job.error_class) == ("failed", "publish_failed")
+    assert env.checkpoints() == []
+    row = env.history(job)
+    assert (row["status"], row["error_class"]) == ("failed", "publish_failed")
+
+
 class _EditsDuring:
     """A dispatcher that lets something happen while the engine is being asked, then answers as it should."""
 

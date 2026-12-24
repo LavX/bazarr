@@ -37,6 +37,7 @@ from subtitles.tools.subsync_engines import (
 )
 
 from ..core.translator_utils import (
+    EmptySourceTranslation,
     load_translation_input,
     add_translator_info,
     create_process_result,
@@ -47,7 +48,13 @@ from ..core.translator_utils import (
     translation_write_kwargs,
     validate_source_translation_input,
 )
-from .failure import MESSAGES
+from .failure import (
+    MESSAGES,
+    PUBLISH_FAILED,
+    is_permanent_publish_error,
+    publish_failed_exhausted_message,
+    publish_failed_permanent_message,
+)
 from .dispatch import DispatchFailed, Dispatcher, JobSpec, LegacyDeclined, LegacyResult
 from .jobs import line_digest, target_key
 
@@ -578,6 +585,21 @@ class RuntimeTranslatorService:
             ):
                 raise TranslationRuntimeError(
                     MESSAGES[recorded], recorded, retry_later=True
+                ) from error
+            if (
+                isinstance(error, Exception)
+                and recorded == "failed"
+                and not isinstance(
+                    error, (SubtitleDestinationChanged, EmptySourceTranslation)
+                )
+            ):
+                message = (
+                    publish_failed_permanent_message(error)
+                    if is_permanent_publish_error(error)
+                    else publish_failed_exhausted_message()
+                )
+                raise TranslationRuntimeError(
+                    message, PUBLISH_FAILED, retry_later=False
                 ) from error
             raise error
         try:

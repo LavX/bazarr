@@ -2930,7 +2930,12 @@ def save_subtitles(file_path, subtitles, single=False, directory=None, chmod=Non
 
         # change chmod if requested
         if chmod and written_path is not None:
-            os.chmod(written_path, chmod)
+            try:
+                from subtitles.tools.subsync_engines import apply_mode_best_effort
+            except ImportError:
+                os.chmod(written_path, chmod)
+            else:
+                apply_mode_best_effort(written_path, chmod)
 
         saved_subtitles.append(subtitle)
 

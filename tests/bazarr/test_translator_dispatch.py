@@ -4,6 +4,7 @@ the error classes, against a real worker pool running a scripted fake translator
 Runs on SQLite, and on PostgreSQL when BAZARR_PG_TEST_URL is set.
 """
 
+import errno
 import json
 import threading
 import time
@@ -1508,6 +1509,54 @@ def test_a_publication_that_fails_keeps_the_batches_and_records_the_failure(env)
     ), "the retry resumes from the finished batches"
     row = env.history(job)
     assert (row["status"], row["error_class"]) == ("awaiting_retry", "publish_failed")
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        PermissionError(errno.EPERM, "Operation not permitted"),
+        PermissionError(errno.EACCES, "Permission denied"),
+        OSError(errno.EROFS, "Read-only file system"),
+        OSError(errno.ENAMETOOLONG, "File name too long"),
+        OSError(errno.EISDIR, "Is a directory"),
+        OSError(errno.ENOTDIR, "Not a directory"),
+    ],
+)
+def test_a_permanent_publish_error_ends_the_job_without_retrying(env, error):
+    env.ai_engine()
+    outcome = env.dispatcher().run(make_spec())
+    assert outcome.publication_failed(error) == "failed"
+    job = env.last_job()
+    assert (job.state, job.error_class) == ("failed", "publish_failed")
+    assert env.checkpoints() == []
+    row = env.history(job)
+    assert (row["status"], row["error_class"]) == ("failed", "publish_failed")
+
+
+def test_repeated_transient_publish_failures_stop_retrying_at_the_limit(env):
+    env.ai_engine()
+    for attempt in range(1, fail.MAX_PUBLISH_ATTEMPTS):
+        outcome = env.dispatcher().run(make_spec())
+        assert (
+            outcome.publication_failed(OSError(errno.ENOSPC, "No space left on device"))
+            == "publish_failed"
+        )
+        job = env.last_job()
+        assert (job.state, job.error_class) == ("awaiting_retry", "publish_failed")
+        assert len(env.checkpoints()) == 1
+        assert f"(attempt {attempt} of {fail.MAX_PUBLISH_ATTEMPTS})" in (
+            job.error_message or ""
+        )
+    outcome = env.dispatcher().run(make_spec())
+    assert (
+        outcome.publication_failed(OSError(errno.ENOSPC, "No space left on device"))
+        == "failed"
+    )
+    job = env.last_job()
+    assert (job.state, job.error_class) == ("failed", "publish_failed")
+    assert env.checkpoints() == []
+    row = env.history(job)
+    assert (row["status"], row["error_class"]) == ("failed", "publish_failed")
 
 
 def test_a_write_refused_because_the_source_was_edited_is_retried_later(env):

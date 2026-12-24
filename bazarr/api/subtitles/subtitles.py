@@ -26,6 +26,7 @@ from utilities.security_guards import subtitle_path_within_area
 from utilities.video_analyzer import subtitles_sync_references
 from subtitles.tools.subsyncer import SubSyncer  # noqa: F401
 from subtitles.tools.subsync_engines import (
+    apply_mode_best_effort,
     is_sync_engine_output,
     is_sync_stream_reference,
 )
@@ -1559,7 +1560,7 @@ def postprocess_subtitles(
         except ValueError:
             contained = False  # paths on different Windows drives: not contained
         if contained:
-            os.chmod(real_sub, chmod)
+            apply_mode_best_effort(real_sub, chmod)
         else:
             logging.warning(
                 "BAZARR refusing to chmod a subtitle outside the video's subtitle folder: %s",

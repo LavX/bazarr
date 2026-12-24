@@ -17,6 +17,7 @@ from sportarr.workflows import SportsJobSignal
 from subtitles.processing import ProcessSubtitlesResult, _postprocessing_config
 from subtitles.tools.subsync_engines import (
     SubtitlePublication,
+    apply_mode_best_effort,
     subtitle_source_version,
     subtitle_write_locks,
     release_subtitle_publication,
@@ -82,7 +83,7 @@ def upload_sports_subtitle(
             # Called after mutation revisions settle, while the writer still owns
             # the coordinator. No later writer can be adopted as this upload.
             if chmod:
-                os.chmod(destination, chmod)
+                apply_mode_best_effort(destination, chmod)
             publication = SubtitlePublication(
                 path, destination, subtitle_source_version(destination)
             )
