@@ -30,7 +30,7 @@ from .service_spec import GPU_PROFILE_CUDA, GPU_PROFILE_VULKAN
 DIGEST_PREFIX = "sha256:"
 ENFORCED = "enforced"
 DECLARED = "declared"
-_FILESYSTEM_PERMISSIONS = frozenset({"media_read", "data_dir"})
+_FILESYSTEM_PERMISSIONS = frozenset({"media_read", "media_write", "data_dir"})
 
 
 def permission_mark(

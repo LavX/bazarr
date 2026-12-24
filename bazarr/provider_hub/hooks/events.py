@@ -81,6 +81,48 @@ def _call_subscriber(
         else None
     )
 
+    delivery_event = dict(event_payload)
+    raw_sub_payload = delivery_event.get("payload")
+    sub_payload = (
+        dict(raw_sub_payload) if isinstance(raw_sub_payload, Mapping) else None
+    )
+    if sub_payload is not None:
+        sub_payload.pop("video_path", None)
+        sub_payload.pop("subtitle_path", None)
+        delivery_event["payload"] = sub_payload
+
+    mw_video_path: str | None = None
+    mw_extra_reads: list[str] = []
+    allow_media_write = False
+    if (
+        sub_payload is not None
+        and isinstance(sub_payload.get("target"), Mapping)
+        and not host_ops.subtitle_writes_blocked()
+        and plugin_host.manifest_has_permission(manifest, "media_write")
+    ):
+        try:
+            rt = host_ops.resolve_media_target(sub_payload["target"])
+        except HostCallError:
+            rt = None
+        if rt is not None:
+            host_subtitle_path = (
+                version_tracker.get("subtitle_path") or version_tracker.get("path")
+                if isinstance(version_tracker, Mapping)
+                else None
+            )
+            mw_video_path, mw_sub_path, mw_extra_reads = (
+                host_ops._resolve_media_write_paths(
+                    rt,
+                    host_subtitle_path=host_subtitle_path,
+                    subtitle_ref=sub_payload.get("subtitle"),
+                )
+            )
+            if mw_video_path is not None:
+                allow_media_write = True
+                sub_payload["video_path"] = mw_video_path
+                if mw_sub_path is not None:
+                    sub_payload["subtitle_path"] = mw_sub_path
+
     def _is_cancelled() -> bool:
         if job_id is None:
             return False
@@ -95,14 +137,17 @@ def _call_subscriber(
             plugin_host.call_plugin(
                 plugin_id,
                 "on_event",
-                {"event": event_payload, "config": cfg},
+                {"event": delivery_event, "config": cfg},
                 secrets=call_secrets or None,
                 timeout=EVENT_TIMEOUT_SECONDS,
+                video_path=mw_video_path,
                 heavy=True,
                 network=allow_network,
                 job_id=job_id,
                 cancel_check=_is_cancelled,
                 allow_video_path_from_params=False,
+                allow_media_write=allow_media_write,
+                extra_read_files=mw_extra_reads,
             )
     except plugin_host.PluginHostError as exc:
         if exc.code == "cancelled":
@@ -220,6 +265,7 @@ def _deliver_post_download_job(
     tracker: dict[str, str | None] = {
         "file_version": payload.get("file_version"),
         "path": os.path.realpath(subtitle_path) if subtitle_path else None,
+        "subtitle_path": subtitle_path,
     }
     current_payload = dict(payload)
     for plugin_id in plugin_ids:

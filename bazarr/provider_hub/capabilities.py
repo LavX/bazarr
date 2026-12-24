@@ -1530,6 +1530,24 @@ def host_call_handlers(
     if _eligible(HOST_SUBTITLES, installation):
         from . import host_ops
 
+        def _live_caller_permissions() -> frozenset[str]:
+            row = live_row(provider_id) if provider_id else None
+            manifest = (
+                row.get("manifest")
+                if isinstance(row, Mapping) and isinstance(row.get("manifest"), Mapping)
+                else (
+                    installation.get("manifest")
+                    if isinstance(installation, Mapping)
+                    else getattr(installation, "manifest", None)
+                )
+            )
+            perms = (
+                manifest.get("permissions") if isinstance(manifest, Mapping) else None
+            )
+            if isinstance(perms, (list, tuple)):
+                return frozenset(p for p in perms if isinstance(p, str))
+            return frozenset()
+
         handlers[HOST_SUBTITLES] = lambda payload, timeout, cancelled: (
             host_ops.host_subtitles_call(
                 payload,
@@ -1537,6 +1555,7 @@ def host_call_handlers(
                 cancelled,
                 allowed=active_now,
                 caller_id=str(provider_id or "plugin"),
+                caller_permissions=_live_caller_permissions(),
                 call_temp_dir=call_temp_dir,
                 on_progress=on_progress,
                 job_id=job_id,

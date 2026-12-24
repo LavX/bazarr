@@ -500,6 +500,7 @@ jobs:
             tests/bazarr/test_provider_hub_closure.py \
             tests/bazarr/test_provider_hub_revocation.py \
             tests/bazarr/test_provider_hub_consent.py \
+            tests/bazarr/test_media_write_capability.py \
             tests/bazarr/test_provider_hub_dev_source.py \
             tests/bazarr/test_provider_hub_releases.py \
             tests/bazarr/test_provider_hub_detach.py \
