@@ -2791,11 +2791,11 @@ def host_plugins_call(
         except plugin_host.PluginHostError as exc:
             raise _err(exc.code or "failed", exc.message) from exc
         req_dict["config"] = cfg
+        target_manifest = row.get("manifest") if isinstance(row, Mapping) else {}
         if target_op == "describe":
             call_secrets: dict[str, str] | None = None
             allow_network = False
         else:
-            target_manifest = row.get("manifest") if isinstance(row, Mapping) else {}
             target_perms = (
                 target_manifest.get("permissions")
                 if isinstance(target_manifest, Mapping)

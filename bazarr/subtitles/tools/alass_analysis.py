@@ -61,6 +61,8 @@ def _iqr(values):
         return ordered[-1] - ordered[0]
     q25 = _percentile(ordered, 0.25)
     q75 = _percentile(ordered, 0.75)
+    if q25 is None or q75 is None:
+        return 0.0
     return q75 - q25
 
 

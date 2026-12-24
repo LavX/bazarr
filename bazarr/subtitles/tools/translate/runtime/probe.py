@@ -74,7 +74,12 @@ def worker_probe(request: ProbeRequest) -> Mapping[str, Any]:
         )
     )
     config_values = dict(request.values)
-    if request.backend_type in ("openai_compatible", "anthropic", "openrouter", "gemini"):
+    if request.backend_type in (
+        "openai_compatible",
+        "anthropic",
+        "openrouter",
+        "gemini",
+    ):
         configured_limit = config_values.get("max_tokens")
         config_values["max_tokens"] = (
             min(request.output_token_limit, configured_limit)

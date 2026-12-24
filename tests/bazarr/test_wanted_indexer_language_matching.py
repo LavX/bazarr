@@ -126,9 +126,9 @@ def test_find_existing_subtitle_path_handles_path_mapping_and_regional_codes(tmp
             ["zh-TW:hi", "/remote/movie.zh-TW.hi.srt", 10],
         ]
     )
-    assert _find_existing_subtitle_path(
-        with_hi, "zh-TW", path_replace_fn=remap
-    ) == str(local_hi)
+    assert _find_existing_subtitle_path(with_hi, "zh-TW", path_replace_fn=remap) == str(
+        local_hi
+    )
 
 
 def test_find_existing_subtitle_path_rejects_embedded_empty_and_malformed():
@@ -190,7 +190,9 @@ def test_wanted_series_skips_non_full_source_and_falls_back_to_providers(
         patch(
             "subtitles.tools.translate.main.translate_subtitles_file"
         ) as mock_translate,
-        patch("subtitles.wanted.series.generate_subtitles", return_value=[]) as mock_gen,
+        patch(
+            "subtitles.wanted.series.generate_subtitles", return_value=[]
+        ) as mock_gen,
     ):
         mock_pm.path_replace.side_effect = lambda p: p
         _wanted_episode(episode, providers_list=[])
@@ -245,7 +247,9 @@ def test_wanted_series_accepts_hi_fallback_source(tmp_path):
         patch(
             "subtitles.tools.translate.main.translate_subtitles_file"
         ) as mock_translate,
-        patch("subtitles.wanted.series.generate_subtitles", return_value=[]) as mock_gen,
+        patch(
+            "subtitles.wanted.series.generate_subtitles", return_value=[]
+        ) as mock_gen,
     ):
         mock_pm.path_replace.side_effect = lambda p: p
         mock_settings.translator.min_source_score = 0
@@ -313,7 +317,9 @@ def test_wanted_movie_skips_non_full_source_and_falls_back_to_providers(
         patch(
             "subtitles.tools.translate.main.translate_subtitles_file"
         ) as mock_translate,
-        patch("subtitles.wanted.movies.generate_subtitles", return_value=[]) as mock_gen,
+        patch(
+            "subtitles.wanted.movies.generate_subtitles", return_value=[]
+        ) as mock_gen,
     ):
         mock_pm.path_replace_movie.side_effect = lambda p: p
         _wanted_movie(movie, providers_list=[])

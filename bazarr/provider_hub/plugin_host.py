@@ -1461,7 +1461,7 @@ def worker_spec(
         for item in extra_read_files:
             if not str(item).strip():
                 continue
-            if _is_path_inside(item, (media_write_dir,)):
+            if _is_path_inside(os.fspath(item), (media_write_dir,)):
                 continue
             read_files.append(item)
 

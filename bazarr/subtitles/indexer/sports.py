@@ -317,11 +317,7 @@ def _missing(profile_id, subtitles, audio_language, failed_attempts, *, profile=
             return []
     missing = []
     for item in profile["items"]:
-        if (
-            not audio_allowed(item)
-            or excluded(item)
-            or key(item) in actual
-        ):
+        if not audio_allowed(item) or excluded(item) or key(item) in actual:
             continue
         base, forced, hi = key(item)
         lang = base + (":forced" if forced else ":hi" if hi else "")
