@@ -71,8 +71,9 @@ Spec layout (JSON object)::
 rules and leaves every other connection alone; the provider profile uses it for Bazarr+'s own port.
 
 ``block_mptcp`` (default false) installs a small filter that keeps a worker on plain TCP (it refuses
-MPTCP and SMC sockets and ``io_uring``) where the architecture has one and the port rule is in effect
-(ABI 4 and above), for a spec that leaves the full metadata filter out.
+MPTCP and SMC sockets and ``io_uring``) where the architecture has one and a port rule
+(``connect_ports`` or ``deny_connect_ports``) is in effect (ABI 4 and above), whether or not the
+full metadata filter is also installed.
 
 ``require_capabilities`` (default true) false makes dropping the capabilities best effort, for a
 host whose architecture has no capability bindings; the provider profile uses it there.
@@ -309,10 +310,17 @@ def _child(spec, landlock, seccomp, capabilities, parent_pid, close_fds, report_
                 seccomp.apply_filter()
             except OSError as exc:
                 _say("metadata filter not applied: %s" % exc)
+        has_port_rule = spec.get("connect_ports") is not None or bool(
+            spec.get("deny_connect_ports")
+        )
+        min_abi = int(spec.get("min_abi", 1))
+        abi_cap = spec.get("abi_cap")
+        effective_abi = min(min_abi, int(abi_cap)) if abi_cap else min_abi
         if (
             spec.get("block_mptcp")
-            and spec.get("deny_connect_ports")
-            and int(spec.get("min_abi", 1)) >= 4
+            and spec.get("mode", "enforce") == "enforce"
+            and has_port_rule
+            and effective_abi >= 4
             and seccomp.supported()
         ):
             # Landlock's TCP rules do not cover MPTCP or SMC sockets, nor io_uring, so a worker given a
